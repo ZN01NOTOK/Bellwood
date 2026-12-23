@@ -911,67 +911,29 @@ code {
   contain: layout style;
 }
 /* Keep shell scroll tracks invisible when idle and reveal only a subtle thumb while scrolling or dragging. */
-.messages,
-.sidebar-list,
-.right-rail-scroll,
-.router-timeline,
-.page-fade,
-.dialog-body-fade {
+:is(.messages, .sidebar-list, .right-rail-scroll, .router-timeline, .page-fade, .dialog-body-fade, [data-scrolls]) {
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
-.messages[data-scrolling],
-.sidebar-list[data-scrolling],
-.right-rail-scroll[data-scrolling],
-.router-timeline[data-scrolling],
-.page-fade[data-scrolling],
-.dialog-body-fade[data-scrolling] {
+[data-scrolling] {
   scrollbar-color: color-mix(in srgb, var(--foreground) 26%, transparent) transparent;
 }
-.messages::-webkit-scrollbar,
-.sidebar-list::-webkit-scrollbar,
-.right-rail-scroll::-webkit-scrollbar,
-.router-timeline::-webkit-scrollbar,
-.page-fade::-webkit-scrollbar,
-.dialog-body-fade::-webkit-scrollbar {
+:is(.messages, .sidebar-list, .right-rail-scroll, .router-timeline, .page-fade, .dialog-body-fade, [data-scrolls])::-webkit-scrollbar {
   width: 6px;
   background: transparent;
 }
-.messages::-webkit-scrollbar-track,
-.sidebar-list::-webkit-scrollbar-track,
-.right-rail-scroll::-webkit-scrollbar-track,
-.router-timeline::-webkit-scrollbar-track,
-.page-fade::-webkit-scrollbar-track,
-.dialog-body-fade::-webkit-scrollbar-track {
+[data-scrolls]::-webkit-scrollbar {
+  height: 6px;
+}
+:is(.messages, .sidebar-list, .right-rail-scroll, .router-timeline, .page-fade, .dialog-body-fade, [data-scrolls])::-webkit-scrollbar-track {
   background: transparent;
 }
-.messages::-webkit-scrollbar-thumb,
-.sidebar-list::-webkit-scrollbar-thumb,
-.right-rail-scroll::-webkit-scrollbar-thumb,
-.router-timeline::-webkit-scrollbar-thumb,
-.page-fade::-webkit-scrollbar-thumb,
-.dialog-body-fade::-webkit-scrollbar-thumb {
+:is(.messages, .sidebar-list, .right-rail-scroll, .router-timeline, .page-fade, .dialog-body-fade, [data-scrolls])::-webkit-scrollbar-thumb {
   background: transparent;
   border-radius: 9999px;
 }
-.messages[data-scrolling]::-webkit-scrollbar-thumb,
-.sidebar-list[data-scrolling]::-webkit-scrollbar-thumb,
-.right-rail-scroll[data-scrolling]::-webkit-scrollbar-thumb,
-.router-timeline[data-scrolling]::-webkit-scrollbar-thumb,
-.page-fade[data-scrolling]::-webkit-scrollbar-thumb,
-.dialog-body-fade[data-scrolling]::-webkit-scrollbar-thumb,
-.messages::-webkit-scrollbar-thumb:hover,
-.sidebar-list::-webkit-scrollbar-thumb:hover,
-.right-rail-scroll::-webkit-scrollbar-thumb:hover,
-.router-timeline::-webkit-scrollbar-thumb:hover,
-.page-fade::-webkit-scrollbar-thumb:hover,
-.dialog-body-fade::-webkit-scrollbar-thumb:hover,
-.messages::-webkit-scrollbar-thumb:active,
-.sidebar-list::-webkit-scrollbar-thumb:active,
-.right-rail-scroll::-webkit-scrollbar-thumb:active,
-.router-timeline::-webkit-scrollbar-thumb:active,
-.page-fade::-webkit-scrollbar-thumb:active,
-.dialog-body-fade::-webkit-scrollbar-thumb:active {
+[data-scrolling]::-webkit-scrollbar-thumb,
+:is(.messages, .sidebar-list, .right-rail-scroll, .router-timeline, .page-fade, .dialog-body-fade, [data-scrolls])::-webkit-scrollbar-thumb:is(:hover, :active) {
   background: color-mix(in srgb, var(--foreground) 26%, transparent);
 }
 .messages-fade {

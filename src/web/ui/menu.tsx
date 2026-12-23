@@ -1,32 +1,32 @@
 import * as MenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { useEffect, useId, useRef } from "react";
 import type * as React from "react";
-import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { usePopupNavigation } from "../use-popup-navigation.ts";
 import { useAreaMark } from "./area.tsx";
 import type { Icon } from "./icons.ts";
+import { useScrollArea } from "./scroll-area.ts";
 import { Check } from "./target-icons.ts";
 import { TruncatedText } from "./truncated-text.tsx";
 
 /** A menu on the button passed as trigger. Arrows, Home, End, letters and Escape work, and the focus goes back to the button. */
-export function Menu({ trigger, children, side = "bottom", align = "start", open, onOpenChange, className }: {
+export function Menu({ trigger, children, side = "bottom", align = "start", open, onOpenChange }: {
   trigger: React.ReactElement;
   children: React.ReactNode;
   side?: "top" | "bottom";
   align?: "start" | "center" | "end";
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  className?: string;
 }) {
   const mark = useAreaMark();
   const navigation = usePopupNavigation("menu");
+  const scroll = useScrollArea<HTMLDivElement>();
   return (
     <MenuPrimitive.Root {...(open === undefined ? {} : { open })} {...(onOpenChange === undefined ? {} : { onOpenChange })}>
       <MenuPrimitive.Trigger asChild>{trigger}</MenuPrimitive.Trigger>
       <MenuPrimitive.Portal>
-        <MenuPrimitive.Content {...mark} {...navigation} side={side} align={align} sideOffset={8} collisionPadding={12} loop className={cn("t-float t-menu", className)}>
-          {children}
+        <MenuPrimitive.Content {...mark} {...navigation} side={side} align={align} sideOffset={8} collisionPadding={12} loop className="t-float t-menu">
+          <div ref={scroll}>{children}</div>
         </MenuPrimitive.Content>
       </MenuPrimitive.Portal>
     </MenuPrimitive.Root>
@@ -177,6 +177,7 @@ export function CommandList({ id, label, items, active, onActive, onPick }: {
   const own = useId();
   const listId = id ?? own;
   const list = useRef<HTMLDivElement>(null);
+  const scroll = useScrollArea(list);
   useEffect(() => {
     const box = list.current;
     const row = box?.querySelector<HTMLElement>("[aria-selected='true']");
@@ -185,26 +186,27 @@ export function CommandList({ id, label, items, active, onActive, onPick }: {
     box.scrollTop = Math.min(Math.max(box.scrollTop, row.offsetTop + row.offsetHeight - box.clientHeight), row.offsetTop);
   }, [active]);
   return (
-    <div ref={list} id={listId} role="listbox" aria-label={label} className="t-float t-menu" data-wide="">
-      {items.length === 0 && <div className="t-menu-none" role="status">No matches</div>}
-      {items.map((item) => (
-        <div
-          key={item.id}
-          id={`${listId}-${item.id}`}
-          role="option"
-          aria-selected={item.id === active}
-          className="t-menu-row"
-          data-command=""
-          onPointerMove={() => {
-            if (item.id !== active) onActive(item.id);
-          }}
-          // The text box must not lose the focus to the list.
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => onPick(item.id)}
-        >
-          <RowParts icon={item.icon} name={item.name} />
-        </div>
-      ))}
+    <div id={listId} role="listbox" aria-label={label} className="t-float t-menu" data-wide="">
+      <div ref={scroll}>
+        {items.length === 0 && <div className="t-menu-none" role="status">No matches</div>}
+        {items.map((item) => (
+          <div
+            key={item.id}
+            id={`${listId}-${item.id}`}
+            role="option"
+            aria-selected={item.id === active}
+            className="t-menu-row"
+            onPointerMove={() => {
+              if (item.id !== active) onActive(item.id);
+            }}
+            // The text box must not lose the focus to the list.
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => onPick(item.id)}
+          >
+            <RowParts icon={item.icon} name={item.name} />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

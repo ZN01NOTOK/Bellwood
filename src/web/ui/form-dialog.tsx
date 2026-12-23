@@ -4,6 +4,7 @@ import { useMobileShell } from "../shell-layout.ts";
 import { TargetButton, TargetIconButton } from "./button.tsx";
 import { TargetWindow } from "./dialog.tsx";
 import { TargetInput, TargetTextarea } from "./input.tsx";
+import { useScrollArea } from "./scroll-area.ts";
 import { Strip, type StripAction } from "./strip.tsx";
 import { X } from "./target-icons.ts";
 import { TruncatedText } from "./truncated-text.tsx";
@@ -29,6 +30,7 @@ export function FormDialog({ open, title, children, chips, verb = "Create", read
   const phone = useMobileShell();
   const locked = busy && !closeWhileBusy;
   const lines = useRef<HTMLFieldSetElement>(null);
+  const scroll = useScrollArea(lines);
   const submit = () => {
     if (ready && !busy) onSubmit();
   };
@@ -48,7 +50,7 @@ export function FormDialog({ open, title, children, chips, verb = "Create", read
         <TargetIconButton quiet aria-label="Close" disabled={locked} onClick={onClose}><X /></TargetIconButton>
       </header>
       {error && <Strip id={error} action={errorAction} place="window">{error}</Strip>}
-      <fieldset ref={lines} className="t-form" disabled={busy} data-busy={busy || undefined} onKeyDown={onKeyDown}>{children}</fieldset>
+      <fieldset ref={scroll} className="t-form" disabled={busy} data-busy={busy || undefined} onKeyDown={onKeyDown}>{children}</fieldset>
       <div className="t-form-foot">
         <fieldset className="t-form-chips" disabled={busy}>{chips}</fieldset>
         <span className="t-form-go"><TargetButton kind="main" size={phone ? "wide" : "default"} busy={busy} off={!ready} onClick={submit}>{verb}</TargetButton></span>

@@ -3,6 +3,7 @@ import { ANSWERED_NOTICE_MS } from "../limits.ts";
 import { useDismissGuard, usePressGuard } from "../use-press-guard.ts";
 import { TargetIconButton } from "./button.tsx";
 import { Loader } from "./loader.tsx";
+import { useScrollArea } from "./scroll-area.ts";
 import { Strip } from "./strip.tsx";
 import { ChevronLeft, ChevronRight, X } from "./target-icons.ts";
 
@@ -35,6 +36,8 @@ export function Question(props: QuestionProps) {
   const { id, text, answers, recommended, onAnswer, sending = null, error, onRetry, onDismissError, onFold, answeredElsewhere = false, pages, place = "edge", takeFocus = false } = props;
   const root = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
+  const textScroll = useScrollArea<HTMLDivElement>();
+  const answersScroll = useScrollArea<HTMLDivElement>();
   const setOver = useGoneNotice(id, answeredElsewhere, props.onGone);
   const failed = error != null && error !== "";
   const still = sending !== null || answeredElsewhere;
@@ -83,7 +86,7 @@ export function Question(props: QuestionProps) {
       }}
     >
       <div className="t-question-head">
-        <p className="t-question-text" role={answeredElsewhere ? "status" : undefined}>{answeredElsewhere ? "Already answered" : text}</p>
+        <div ref={textScroll} className="t-question-text"><p role={answeredElsewhere ? "status" : undefined}>{answeredElsewhere ? "Already answered" : text}</p></div>
         {pages && pages.of > 1 && (
           <span className="t-question-pages">
             <TargetIconButton quiet aria-label="Previous question" disabled={pages.at <= 1} {...page("previous", () => pages.onGo(pages.at - 1))}><ChevronLeft /></TargetIconButton>
@@ -93,7 +96,7 @@ export function Question(props: QuestionProps) {
         )}
         {onFold && <TargetIconButton quiet aria-label="Not now" {...guard("fold", onFold)}><X /></TargetIconButton>}
       </div>
-      <div className="t-answers">
+      <div ref={answersScroll} className="t-answers">
         {answers.map((answer, i) => (
           <button
             key={`${i}-${answer}`}

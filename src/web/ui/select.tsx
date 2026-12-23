@@ -6,6 +6,7 @@ import { usePopupNavigation } from "../use-popup-navigation.ts";
 import { useAreaMark } from "./area.tsx";
 import { Check, ChevronDown, ChevronUp } from "./icons.ts";
 import { Check as TargetCheck, ChevronDown as TargetChevronDown } from "./target-icons.ts";
+import { useScrollArea } from "./scroll-area.ts";
 import { TruncatedText } from "./truncated-text.tsx";
 
 // Radix Select treats value="" as cleared/placeholder, so map empty option values transparently.
@@ -188,6 +189,7 @@ export function TargetSelect({ label, value, options, onValueChange, disabled = 
 }) {
   const mark = useAreaMark();
   const navigation = usePopupNavigation("listbox");
+  const scroll = useScrollArea<HTMLDivElement>();
   const shown = options.find((option) => option.value === value)?.label ?? value;
   return (
     <SelectPrimitive.Root value={encodeValue(value) ?? ""} onValueChange={(next) => onValueChange(decodeValue(next))} disabled={disabled}>
@@ -196,8 +198,8 @@ export function TargetSelect({ label, value, options, onValueChange, disabled = 
         <TargetChevronDown />
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal>
-        <SelectPrimitive.Content {...mark} {...navigation} position="popper" align="end" alignOffset={-4} sideOffset={8} collisionPadding={12} className="t-float t-menu" data-fit="">
-          <SelectPrimitive.Viewport>
+        <SelectPrimitive.Content {...mark} {...navigation} position="popper" align="end" alignOffset={-4} sideOffset={8} collisionPadding={12} className="t-float t-menu">
+          <SelectPrimitive.Viewport ref={scroll}>
             {options.map((option) => (
               <SelectPrimitive.Item key={option.value} value={encodeValue(option.value) ?? ""} disabled={option.disabled ?? false} className="t-menu-row">
                 <TruncatedText className="t-menu-name"><SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText></TruncatedText>

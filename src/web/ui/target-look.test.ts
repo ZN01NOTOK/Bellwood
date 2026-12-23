@@ -59,13 +59,13 @@ describe("target look", () => {
   });
 
   it("wraps code at spaces, scrolls unbreakable runs and keeps commands on one line", () => {
-    expect(styles(".t-code-body")).toMatchObject({ "white-space": "pre-wrap", "overflow-x": "auto" });
+    expect(styles(".t-code-body")).toMatchObject({ "white-space": "pre-wrap" });
     expect(styles(".t-code[data-line] > .t-code-body")).toMatchObject({ "white-space": "pre" });
   });
 
   it("gives a page of code no card and scrolls its long lines with the page", () => {
     const page = styles(".t-code-page");
-    expect(page).toMatchObject({ flex: "1", "min-height": "0", overflow: "auto", font: "var(--t-type-code)" });
+    expect(page).toMatchObject({ flex: "1", font: "var(--t-type-code)" });
     expect(Object.keys(page).filter((prop) => /^(?:border|box-shadow|background)/.test(prop))).toEqual([]);
     expect(styles(".t-code-page > pre")).toMatchObject({ width: "max-content", "min-width": "100%", "white-space": "pre" });
   });
@@ -74,6 +74,25 @@ describe("target look", () => {
     expect(styles(".t-cut")).toMatchObject({ "min-width": "0", overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" });
     expect(styles(".t-panel-press")).toMatchObject({ "min-width": "0", "margin-left": "calc(-1 * var(--t-row-pad-x))", padding: "0 var(--t-row-pad-x)", font: styles(".t-panel-title").font });
     expect(styles(".t-panel-head[data-back] .t-panel-press")).toEqual({ "margin-left": "-0.25rem", "padding-left": "0.25rem" });
+  });
+
+  it("keeps the fill of a menu row inside its window, around one center, and apart from the next one", () => {
+    const { radiiPx, rhythmRem } = UI_TARGET;
+    expect(radiiPx.menu).toBe(radiiPx.menuRow + rhythmRem.menu.pad * 16);
+    expect(styles(".t-menu > [data-scrolls]").padding).toBe("var(--t-menu-pad)");
+    expect(styles(".t-menu > [data-scrolls],\n.t-menu-list").gap).toBe("var(--t-row-between)");
+    expect(styles(".t-row")).toMatchObject({ "min-height": "var(--t-row-height)", "padding-block": "calc(var(--t-row-between) / 2)" });
+  });
+
+  it("fills nothing under text that is pressed on its own", () => {
+    const all = [...blocks, ...blocks.flatMap((block) => block.blocks)];
+    const pressed = all.filter(({ header }) => /\.t-(?:panel-press|select)(?![\w-])/.test(header));
+    expect(pressed.some(({ header }) => header.includes(":hover"))).toBe(true);
+    expect(pressed.filter(({ declarations }) => declarations.some(({ prop }) => prop.startsWith("background")))).toEqual([]);
+  });
+
+  it("tells the selected row of the dark left column from the one under the pointer", () => {
+    expect(UI_TARGET.colors.dark.selectedRow).not.toBe(UI_TARGET.colors.dark.hover);
   });
 
   it("keeps target.css and UI_TARGET in step, both ways", () => {

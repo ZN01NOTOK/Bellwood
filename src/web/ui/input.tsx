@@ -1,6 +1,7 @@
 import { useId } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
+import { useScrollArea } from "./scroll-area.ts";
 
 const FIELD =
   "w-full border border-transparent bg-slot-bg px-3 type-row text-foreground outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground focus:field-focus aria-invalid:border-danger disabled:cursor-default disabled:bg-disabled disabled:text-disabled-foreground";
@@ -43,6 +44,6 @@ export function TargetInput({ className, ...props }: React.ComponentProps<"input
   return <input autoComplete="off" className={cn("t-input", className)} {...props} />;
 }
 
-export function TargetTextarea({ className, ...props }: React.ComponentProps<"textarea">) {
-  return <textarea className={cn("t-input", className)} {...props} />;
+export function TargetTextarea({ ref, className, ...props }: React.ComponentProps<"textarea">) {
+  return <textarea ref={useScrollArea(ref)} className={cn("t-input", className)} {...props} />;
 }

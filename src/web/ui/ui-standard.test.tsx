@@ -528,11 +528,14 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(css).not.toMatch(/contain:\s*strict/);
     expect(css).toMatch(/\.composer-dock\s*\{[^}]*contain:\s*layout style;/);
     expect(css).toMatch(/\.router-timeline\s*\{[^}]*contain:\s*layout style;/);
-    expect(css).toMatch(/\.messages,\s*\.sidebar-list,\s*\.right-rail-scroll,\s*\.router-timeline,\s*\.page-fade,\s*\.dialog-body-fade\s*\{[^}]*scrollbar-width:\s*thin;[^}]*scrollbar-color:\s*transparent transparent;/);
-    expect(css).toMatch(/\.messages\[data-scrolling\],[\s\S]*?\.dialog-body-fade\[data-scrolling\]\s*\{[^}]*scrollbar-color:\s*color-mix\(in srgb, var\(--foreground\) 26%, transparent\) transparent;/);
-    expect(css).toMatch(/\.messages::-webkit-scrollbar,[\s\S]*?\.dialog-body-fade::-webkit-scrollbar\s*\{[^}]*width:\s*6px;[^}]*background:\s*transparent;/);
-    expect(css).toMatch(/\.messages::-webkit-scrollbar-thumb,[\s\S]*?\.dialog-body-fade::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*transparent;[^}]*border-radius:\s*9999px;/);
-    expect(css).toMatch(/\.messages\[data-scrolling\]::-webkit-scrollbar-thumb,[\s\S]*?\.dialog-body-fade::-webkit-scrollbar-thumb:active\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--foreground\) 26%, transparent\);/);
+    const bars = ":is(.messages, .sidebar-list, .right-rail-scroll, .router-timeline, .page-fade, .dialog-body-fade, [data-scrolls])";
+    const thumb = "color-mix(in srgb, var(--foreground) 26%, transparent)";
+    const rule = (selector: string) => css.split(`\n${selector} {`)[1]?.split("}")[0]?.replace(/\s+/g, " ").trim();
+    expect(rule(bars)).toBe("scrollbar-width: thin; scrollbar-color: transparent transparent;");
+    expect(rule("[data-scrolling]")).toBe(`scrollbar-color: ${thumb} transparent;`);
+    expect(rule(`${bars}::-webkit-scrollbar`)).toBe("width: 6px; background: transparent;");
+    expect(rule(`${bars}::-webkit-scrollbar-thumb`)).toBe("background: transparent; border-radius: 9999px;");
+    expect(rule(`[data-scrolling]::-webkit-scrollbar-thumb,\n${bars}::-webkit-scrollbar-thumb:is(:hover, :active)`)).toBe(`background: ${thumb};`);
     const panelSrc = readFileSync("src/web/ui/panel.tsx", "utf8");
     expect(panelSrc, "panel.tsx").toContain("right-rail-scroll");
     expect(panelSrc, "panel.tsx").toContain("[contain:layout_style]");
@@ -550,14 +553,18 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
       const { unmount } = renderHook(() => useAutoHideScrollbars());
       const scroller = document.createElement("div");
       scroller.className = "sidebar-list";
+      const target = document.createElement("div");
+      target.dataset.scrolls = "";
       const ignored = document.createElement("div");
-      document.body.append(scroller, ignored);
+      document.body.append(scroller, target, ignored);
 
       act(() => {
         scroller.dispatchEvent(new Event("scroll"));
+        target.dispatchEvent(new Event("scroll"));
         ignored.dispatchEvent(new Event("scroll"));
       });
       expect(scroller.hasAttribute("data-scrolling")).toBe(true);
+      expect(target.hasAttribute("data-scrolling")).toBe(true);
       expect(ignored.hasAttribute("data-scrolling")).toBe(false);
 
       act(() => {
@@ -585,6 +592,7 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
       unmount();
       expect(vi.getTimerCount()).toBe(0);
       scroller.remove();
+      target.remove();
       ignored.remove();
     } finally {
       vi.useRealTimers();

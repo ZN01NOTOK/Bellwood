@@ -6,6 +6,7 @@ import { useMobileShell } from "../shell-layout.ts";
 import { cn } from "../lib/utils.ts";
 import { useAreaMark } from "./area.tsx";
 import { Button } from "./button.tsx";
+import { useScrollArea } from "./scroll-area.ts";
 
 export const Dialog = DialogPrimitive.Root;
 
@@ -205,6 +206,7 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
   const mark = useAreaMark();
   const opener = useRef<HTMLElement | null>(null);
   const log = useRef<HTMLElement | null>(null);
+  const scroll = useScrollArea<HTMLDivElement>();
   const rememberOpener = useCallback((overlay: HTMLDivElement | null) => {
     if (!overlay) return;
     opener.current = openerOf(document.activeElement);
@@ -247,7 +249,8 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
           }}
         >
           <DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>
-          {side === undefined ? children : <><div className="t-window-side">{side}</div><div className="t-window-main">{children}</div></>}
+          {side !== undefined ? <><div className="t-window-side"><div ref={scroll}>{side}</div></div><div className="t-window-main">{children}</div></>
+            : width === "confirm" ? <div ref={scroll}>{children}</div> : children}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

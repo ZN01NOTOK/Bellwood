@@ -4,22 +4,23 @@
   --t-type-message: 400 0.9375rem/1.625rem var(--font-ui);
   --t-type-filled-button: 500 0.9375rem/1.375rem var(--font-ui);
   --t-type-title: 600 0.9375rem/1.375rem var(--font-ui);
+  --t-type-menu: 400 0.875rem/1.25rem var(--font-ui);
+  --t-type-menu-title: 600 0.875rem/1.25rem var(--font-ui);
   --t-type-code: 400 0.875rem/1.375rem var(--font-code);
   --t-type-badge: 600 0.8125rem/1.25rem var(--font-ui);
   --t-row-height: 2.25rem;
   --t-row-pad-x: 0.75rem;
   --t-row-gap: 0.625rem;
+  --t-row-between: 0.125rem;
   --t-group-title-height: 2rem;
   --t-group-title-above: 0.875rem;
+  --t-group-title-fill: 1.75rem;
   --t-settings-row-min-height: 3.5rem;
   --t-settings-row-pad-x: 0.75rem;
   --t-settings-row-group-gap: 1.5rem;
   --t-answer-row-min-height: 2.75rem;
   --t-answer-row-pad-x: 0.75rem;
   --t-answer-row-gap: 0.875rem;
-  --t-command-row-height: 2.5rem;
-  --t-command-row-pad-x: 1.25rem;
-  --t-command-row-gap: 0.75rem;
   --t-checklist-row-min-height: 1.75rem;
   --t-checklist-row-gap: 0.625rem;
   --t-phone-row-height: 3rem;
@@ -55,8 +56,11 @@
   --t-message-box-gap: 0.625rem;
   --t-conversation-max-width: 42.5rem;
   --t-conversation-gap: 1.25rem;
-  --t-menu-pad-y: 0.5rem;
-  --t-menu-row-pad-x: 1rem;
+  --t-menu-pad: 0.375rem;
+  --t-menu-row-height: 1.75rem;
+  --t-menu-row-pad-x: 0.625rem;
+  --t-menu-row-gap: 0.5rem;
+  --t-scroll-fade: 1.5rem;
   --t-confirm-width: 25rem;
   --t-confirm-pad: 1.5rem;
   --t-confirm-gap: 1.5rem;
@@ -75,7 +79,8 @@
   --t-radius-window: 24px;
   --t-radius-card: 22px;
   --t-radius-own-message: 20px;
-  --t-radius-menu: 18px;
+  --t-radius-menu: 14px;
+  --t-radius-menu-row: 8px;
   --t-radius-code: 18px;
   --t-radius-file: 16px;
   --t-radius-settings-row: 16px;
@@ -125,7 +130,7 @@
     --t-own: #2a2a2a;
     --t-hover: #2a2a2a;
     --t-selected: #313131;
-    --t-selected-row: #2a2a2a;
+    --t-selected-row: #313131;
     --t-press: #3a3a3a;
     --t-hairline: #2e2e2e;
     --t-rim: #3d3d3d;
@@ -143,20 +148,24 @@
   }
 }
 
+/* The keyboard shows where it is, and the pointer does not have to. */
+:root[data-input="pointer"] { --t-focus: transparent; }
 /* Focus sits outside a part that stands alone and inside a row, where the next row would cover it. */
 .t-button:focus-visible,
 .t-icon-button:focus-visible,
 .t-panel-press:focus-visible,
 .t-chip:focus-visible,
 .t-switch:focus-visible {
-  outline: 2px solid var(--t-ink);
+  outline: 2px solid var(--t-focus, var(--t-ink));
   outline-offset: 2px;
 }
 .t-row-main:focus-visible,
-.t-group-toggle:focus-visible,
+:is(.t-row, .t-group) .t-icon-button:focus-visible,
+.t-menu-row:focus-visible,
+.t-group-toggle:focus-visible > .t-group-label,
 .t-answer:focus-visible,
 .t-effort:focus-visible {
-  outline: 2px solid var(--t-ink);
+  outline: 2px solid var(--t-focus, var(--t-ink));
   outline-offset: -2px;
 }
 @media (pointer: coarse) {
@@ -172,14 +181,6 @@
     height: max(100%, 2.75rem);
     transform: translate(-50%, -50%);
   }
-}
-
-/* These rows reach the edges of a rounded window, so their ring keeps clear of its corners. */
-.t-menu-row:focus-visible,
-.t-float-title:focus-visible {
-  border-radius: var(--t-radius-answer);
-  outline: 2px solid var(--t-ink);
-  outline-offset: -4px;
 }
 
 /* truncated-text.tsx */
@@ -289,7 +290,7 @@
   cursor: text;
 }
 .t-field:focus-within { box-shadow: inset 0 0 0 1px var(--t-edge); }
-.t-field:has(:focus-visible) { outline: 2px solid var(--t-ink); outline-offset: 2px; }
+.t-field:has(.t-input:focus-visible) { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: -2px; }
 .t-field[data-error] { box-shadow: inset 0 0 0 1.5px var(--t-ink); }
 .t-field-note { padding: 0.5rem 0.875rem 0; color: var(--t-ink); font: var(--t-type-paragraph); overflow-wrap: anywhere; }
 .t-input {
@@ -353,7 +354,7 @@ textarea.t-input { min-height: 4.75rem; max-height: 40dvh; resize: none; field-s
   .t-button, .t-switch, .t-switch-thumb, .t-group-turn, .t-float-turn, .t-effort-dot { transition: none; }
 }
 
-/* row.tsx */
+/* row.tsx: the fill leaves half of the slit free on each side, and the press reaches over it. */
 .t-row {
   position: relative;
   display: grid;
@@ -361,11 +362,13 @@ textarea.t-input { min-height: 4.75rem; max-height: 40dvh; resize: none; field-s
   width: 100%;
   min-height: var(--t-row-height);
   align-items: center;
+  padding-block: calc(var(--t-row-between) / 2);
   color: var(--t-ink);
   font: var(--t-type-text);
 }
 .t-row[data-phone] { min-height: var(--t-phone-row-height); }
 .t-row-main {
+  position: relative;
   display: grid;
   grid-column: 1 / -1;
   grid-row: 1;
@@ -377,6 +380,10 @@ textarea.t-input { min-height: 4.75rem; max-height: 40dvh; resize: none; field-s
   text-align: left;
 }
 button.t-row-main { cursor: pointer; }
+:is(button.t-row-main, .t-menu-row)::before,
+:is(button.t-row-main, .t-menu-row)::after { content: ""; position: absolute; right: 0; left: 0; height: calc(var(--t-row-between) / 2); }
+:is(button.t-row-main, .t-menu-row)::before { bottom: 100%; }
+:is(button.t-row-main, .t-menu-row)::after { top: 100%; }
 .t-slot { display: grid; width: 1rem; height: 1rem; flex: none; place-items: center; }
 .t-row-name { margin-left: var(--t-row-gap); }
 .t-row-end { display: flex; max-width: 12rem; align-items: center; margin-left: var(--t-row-gap); color: var(--t-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -387,7 +394,7 @@ button.t-row-main { cursor: pointer; }
 button.t-row-main:active:not([aria-disabled="true"]) { background: var(--t-press); }
 .t-row[data-selected] .t-row-main { background: var(--t-selected); color: var(--t-ink); }
 .t-row[data-selected][data-rail] .t-row-main { background: var(--t-selected-row); box-shadow: var(--t-shadow-selected-row); }
-.t-row-actions { display: flex; grid-column: 3 / -1; grid-row: 1; justify-self: end; margin: 0 0.125rem 0 var(--t-row-gap); }
+.t-row-actions { position: relative; display: flex; grid-column: 3 / -1; grid-row: 1; justify-self: end; margin: 0 0.125rem 0 var(--t-row-gap); }
 @media (hover: hover) {
   .t-row:not([data-selected]):hover button.t-row-main:not(:active, [aria-disabled="true"]) { background: var(--t-hover); }
   .t-row:not([data-phone], :hover, :has(:focus-visible, [aria-expanded="true"])) .t-row-actions { clip-path: inset(50%); }
@@ -408,6 +415,7 @@ button.t-row-main:active:not([aria-disabled="true"]) { background: var(--t-press
   font: var(--t-type-text);
 }
 .t-group[data-flush] { margin-top: 0; }
+/* The whole line takes the press, and only the name and its chevron are filled. */
 .t-group-toggle {
   display: flex;
   min-width: 0;
@@ -415,28 +423,42 @@ button.t-row-main:active:not([aria-disabled="true"]) { background: var(--t-press
   flex: 1;
   align-items: center;
   gap: var(--t-row-gap);
-  padding: 0 var(--t-row-pad-x);
-  border-radius: var(--t-radius-pill);
   text-align: left;
 }
-button.t-group-toggle { cursor: pointer; }
-button.t-group-toggle:active { background: var(--t-press); }
+button.t-group-toggle { cursor: pointer; outline: none; }
+.t-group-label { display: flex; min-width: 0; height: var(--t-group-title-fill); align-items: center; gap: var(--t-row-gap); padding: 0 var(--t-row-pad-x); border-radius: var(--t-radius-pill); }
+button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 
 .t-group-turn { display: grid; flex: none; margin-left: -0.375rem; transition: transform var(--t-motion-turn); }
-.t-group-toggle[aria-expanded="false"] > .t-group-turn { transform: rotate(-90deg); }
-.t-group-end { flex: none; margin-left: auto; }
+.t-group-toggle[aria-expanded="false"] .t-group-turn { transform: rotate(-90deg); }
+.t-group-end { flex: none; margin-left: auto; padding-right: var(--t-row-pad-x); }
 @media (hover: hover) {
-  button.t-group-toggle:hover:not(:active) { background: var(--t-hover); }
-  .t-group:not([data-phone]) .t-group-toggle[aria-expanded="true"]:not(:hover, :focus-visible) > .t-group-turn { clip-path: inset(50%); }
+  button.t-group-toggle:hover:not(:active) > .t-group-label { background: var(--t-hover); }
+  .t-group:not([data-phone]) .t-group-toggle[aria-expanded="true"]:not(:hover, :focus-visible) .t-group-turn { clip-path: inset(50%); }
 }
 
-/* popover.tsx and menu.tsx */
+/* scroll-area.ts: styles.css shows the bar while it moves. The script writes the --more parts and --bar, the width that the bar takes. */
+[data-scrolls] {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  mask-image:
+    linear-gradient(to bottom, transparent, black calc(var(--more-top, 0) * var(--fade-top, var(--t-scroll-fade))), black calc(100% - var(--more-bottom, 0) * var(--t-scroll-fade)), transparent),
+    linear-gradient(to right, transparent, black calc(var(--more-left, 0) * var(--t-scroll-fade)), black calc(100% - var(--more-right, 0) * var(--t-scroll-fade)), transparent);
+  mask-composite: intersect;
+}
+/* The bar stands in the space at the end, so rows keep the edge of what is above them. */
+[data-scrolls="list"] { overflow-x: hidden; padding-right: max(0px, calc(0.5rem - var(--bar, 0px))); padding-left: 0.5rem; }
+
+/* popover.tsx and menu.tsx: the float draws the window, and the area in it scrolls. */
 .t-float {
   z-index: 50;
+  display: flex;
   max-width: var(--radix-popper-available-width, 100%);
   max-height: var(--radix-popper-available-height, none);
-  overflow: hidden auto;
-  overscroll-behavior: contain;
+  flex-direction: column;
+  overflow: hidden;
   border-radius: var(--t-radius-window);
   background: var(--t-base);
   color: var(--t-ink);
@@ -444,37 +466,50 @@ button.t-group-toggle:active { background: var(--t-press); }
   box-shadow: var(--t-shadow-floating);
   outline: none;
 }
-.t-menu { width: 13.75rem; padding: var(--t-menu-pad-y) 0; border-radius: var(--t-radius-menu); }
-.t-menu[data-wide] { position: relative; width: 100%; max-width: none; max-height: 40dvh; }
-.t-menu-list { display: block; }
+.t-float > [data-scrolls] { flex: 1 1 auto; scrollbar-width: thin; }
+.t-menu { width: max-content; min-width: 10rem; max-width: min(22.5rem, var(--radix-popper-available-width, 22.5rem)); border-radius: var(--t-radius-menu); font: var(--t-type-menu); }
+.t-menu[data-wide] { width: 100%; max-width: none; max-height: 40dvh; }
+.t-menu > [data-scrolls] { position: relative; padding: var(--t-menu-pad); padding-right: max(0px, calc(var(--t-menu-pad) - var(--bar, 0px))); }
+.t-menu > [data-scrolls],
+.t-menu-list { display: flex; flex-direction: column; gap: var(--t-row-between); }
+.t-menu-list > [role="presentation"] { display: contents; }
 .t-menu-row {
+  position: relative;
   display: flex;
   width: 100%;
-  min-height: var(--t-row-height);
+  min-height: var(--t-menu-row-height);
   flex: none;
   align-items: center;
-  gap: var(--t-row-gap);
+  gap: var(--t-menu-row-gap);
   padding: 0 var(--t-menu-row-pad-x);
-  border-radius: 0;
+  border-radius: var(--t-radius-menu-row);
   color: var(--t-ink);
-  font: var(--t-type-text);
+  font: var(--t-type-menu);
   text-align: left;
   cursor: pointer;
   outline: none;
 }
 .t-menu-row[data-phone] { min-height: var(--t-phone-row-height); }
-.t-menu-row[data-command] { min-height: var(--t-command-row-height); gap: var(--t-command-row-gap); padding: 0 var(--t-command-row-pad-x); }
+@media (pointer: coarse) {
+  .t-menu-row:not([data-phone]) { min-height: var(--t-row-height); }
+}
 .t-menu-row[data-highlighted],
-.t-menu-row[aria-selected="true"] { background: var(--t-hover); }
+.t-menu-row[aria-selected="true"]:not([data-state]) { background: var(--t-selected); }
 .t-menu-row:active { background: var(--t-press); }
-.t-menu-row:is([data-disabled], [aria-disabled="true"]) { background: transparent; color: var(--t-disabled); cursor: default; }
+.t-menu-row:is([data-disabled], [aria-disabled="true"], :disabled) { background: transparent; color: var(--t-disabled); cursor: default; }
 @media (hover: hover) {
-  .t-menu-row:hover:not(:active, [data-disabled], [aria-disabled="true"]) { background: var(--t-hover); }
+  .t-menu-row:hover:not(:active, [data-disabled], [aria-disabled="true"], :disabled) { background: var(--t-selected); }
 }
 .t-menu-name { flex: 1; }
 .t-menu-end { flex: none; color: var(--t-soft); }
-.t-menu-line { height: 1px; flex: none; margin: 0.5rem var(--t-menu-row-pad-x); background: var(--t-hairline); }
-.t-menu-none { display: flex; min-height: var(--t-command-row-height); align-items: center; padding: 0 var(--t-command-row-pad-x); color: var(--t-soft); }
+.t-menu-row:is([data-disabled], [aria-disabled="true"], :disabled) > .t-menu-end { color: inherit; }
+.t-menu-line { height: 1px; flex: none; margin: 0.25rem var(--t-menu-row-pad-x); background: var(--t-hairline); }
+.t-menu-none { display: flex; min-height: var(--t-menu-row-height); align-items: center; padding: 0 var(--t-menu-row-pad-x); color: var(--t-soft); }
+
+/* The name at the top of a floating window is one more row over its list. */
+.t-float-title { gap: 0.25rem; font: var(--t-type-menu-title); }
+.t-float-turn { display: grid; flex: none; color: var(--t-soft); transition: transform var(--t-motion-turn); }
+.t-float-title[aria-expanded="true"] > .t-float-turn { transform: rotate(180deg); }
 
 /* chip.tsx and badge.tsx */
 .t-chip {
@@ -532,7 +567,7 @@ button.t-group-toggle:active { background: var(--t-press); }
 .t-strip[data-place="settings"][data-cross] { padding-right: calc(1.25rem + var(--t-icon-button-size) + var(--t-strip-gap)); }
 .t-strip[data-place="settings"] > .t-strip-cross { top: 0.625rem; right: 1.25rem; }
 .t-strip[data-place="window"] { min-height: 0; padding: 0 var(--t-form-pad-x) 0.5rem; }
-.t-strip[data-place="picker"] { min-height: 0; padding: 0 1rem; border-bottom: 0; }
+.t-strip[data-place="picker"] { min-height: 0; padding: 0 var(--t-menu-row-pad-x); border-bottom: 0; }
 .t-strip-text { min-width: 0; min-height: 2.5rem; flex: 1 1 auto; max-width: 100%; align-content: center; padding: 0.125rem 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .t-strip-text[data-line] { flex-basis: 100%; }
 .t-strip-actions { display: flex; flex: none; max-width: 100%; gap: var(--t-strip-gap); margin: 0.25rem 0; }
@@ -571,11 +606,11 @@ button.t-group-toggle:active { background: var(--t-press); }
 .t-question { display: flex; max-height: 45dvh; flex-direction: column; border-bottom: 1px solid var(--t-hairline); padding: 0.75rem 0.5rem 0.5rem; color: var(--t-ink); font: var(--t-type-paragraph); outline: none; }
 .t-question[data-card] { max-height: none; padding-bottom: 0.75rem; border: 0; border-radius: var(--t-radius-card); background: var(--t-base); box-shadow: inset 0 0 0 1px var(--t-rim); }
 .t-question-head { display: flex; min-height: 2.5rem; flex: none; align-items: flex-start; gap: 0.5rem; padding: 0 0.25rem 0.25rem 0.75rem; }
-.t-question-text { min-width: 0; max-height: 22dvh; flex: 1; overflow-y: auto; padding: 0.25rem 0; overflow-wrap: anywhere; text-wrap: pretty; }
+.t-question-text { max-height: 22dvh; flex: 1; padding: 0.25rem 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .t-question[data-card] .t-question-text { max-height: none; }
 .t-question[data-over] .t-question-text { color: var(--t-soft); }
 .t-question-pages { display: flex; flex: none; align-items: center; color: var(--t-soft); font: var(--t-type-text); font-variant-numeric: tabular-nums; }
-.t-answers { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.t-answers { display: flex; flex-direction: column; gap: var(--t-row-between); }
 .t-answer {
   display: flex;
   width: 100%;
@@ -614,7 +649,7 @@ button.t-group-toggle:active { background: var(--t-press); }
   max-width: calc(100% - 3rem);
   max-height: calc(100% - 3rem);
   flex-direction: column;
-  overflow: hidden auto;
+  overflow: hidden;
   border-radius: var(--t-radius-window);
   background: var(--t-base);
   color: var(--t-ink);
@@ -624,9 +659,10 @@ button.t-group-toggle:active { background: var(--t-press); }
   height: fit-content;
   margin: auto;
 }
-.t-window[data-width="form"] { width: var(--t-form-width); overflow: hidden; }
-.t-window[data-width="settings"] { width: var(--t-settings-width); height: var(--t-settings-height); flex-direction: row; overflow: hidden; border-radius: var(--t-radius-settings); }
-.t-window-side { width: var(--t-settings-nav); flex: none; padding: 0.625rem 0.75rem; overflow-y: auto; background: var(--t-side); }
+.t-window[data-width="form"] { width: var(--t-form-width); }
+.t-window[data-width="settings"] { width: var(--t-settings-width); height: var(--t-settings-height); flex-direction: row; border-radius: var(--t-radius-settings); }
+.t-window-side { display: flex; width: var(--t-settings-nav); flex: none; flex-direction: column; background: var(--t-side); }
+.t-window-side > [data-scrolls] { padding: 0.625rem max(0px, calc(0.75rem - var(--bar, 0px))) 0.625rem 0.75rem; }
 .t-window-main { display: flex; min-width: 0; flex: 1; flex-direction: column; }
 .t-window[data-phone] {
   box-shadow: none;
@@ -660,7 +696,7 @@ button.t-group-toggle:active { background: var(--t-press); }
 .t-lightbox-image { position: absolute; top: 50%; left: 50%; max-width: none; max-height: none; border-radius: var(--t-radius-file); }
 .t-lightbox-name { position: absolute; top: 1rem; left: 1.25rem; max-width: calc(100% - 5rem); padding-block: 0.4375rem; }
 .t-lightbox-close { position: absolute; top: 1rem; right: 0.75rem; }
-.t-lightbox-state { position: absolute; inset: 3.25rem 0; pointer-events: none; overflow: auto; }
+.t-lightbox-state { position: absolute; inset: 3.25rem 0; pointer-events: none; }
 .t-lightbox-state button { pointer-events: auto; }
 .t-lightbox-notice { position: fixed; top: 3.25rem; left: 0; right: 0; }
 .t-lightbox-tools { position: absolute; bottom: 1.25rem; left: 0; right: 0; display: flex; justify-content: center; flex-wrap: wrap; gap: 0.5rem; pointer-events: none; }
@@ -674,7 +710,7 @@ button.t-group-toggle:active { background: var(--t-press); }
 .t-window[data-phone] .t-confirm-actions { flex-direction: column-reverse; }
 .t-form-head { display: flex; height: var(--t-header-height); flex: none; align-items: center; gap: 0.25rem; padding: 0 var(--t-header-pad-end) 0 var(--t-form-pad-x); }
 .t-form-title { display: flex; min-width: 0; flex: 1; font: var(--t-type-title); }
-.t-form { min-width: 0; min-height: 0; overflow-y: auto; }
+.t-form { flex: 0 1 auto; }
 .t-form-row { display: flex; min-height: var(--t-form-row-height); gap: 1rem; padding: 0.875rem var(--t-form-pad-x); font: var(--t-type-paragraph); cursor: text; }
 .t-form-row + .t-form-row { min-height: calc(var(--t-form-row-height) + 1px); padding-top: calc(0.875rem + 1px); background: linear-gradient(var(--t-hairline), var(--t-hairline)) no-repeat center top / calc(100% - 2 * var(--t-form-pad-x)) 1px; }
 
@@ -696,19 +732,11 @@ button.t-group-toggle:active { background: var(--t-press); }
 .t-end-bar .t-strip-actions { margin: 0.125rem 0; }
 
 /* ModelPicker.tsx */
-.t-model { padding: 0.375rem 0 1rem; }
-.t-model-float { width: 18.75rem; }
-.t-float-title { display: flex; width: 100%; height: 2.75rem; align-items: center; gap: 0.25rem; padding: 0.25rem 1rem 0; color: var(--t-ink); font: var(--t-type-title); text-align: left; cursor: pointer; }
-.t-float-title:disabled { color: var(--t-disabled); cursor: default; }
-.t-float-title:active:not(:disabled) { background: var(--t-press); }
-@media (hover: hover) {
-  .t-float-title:hover:not(:active, :disabled) { background: var(--t-hover); }
-}
-.t-float-turn { display: grid; flex: none; color: var(--t-soft); transition: transform var(--t-motion-turn); }
-.t-float-title[aria-expanded="true"] > .t-float-turn { transform: rotate(180deg); }
+.t-model { display: flex; flex-direction: column; gap: var(--t-row-between); padding: var(--t-menu-pad); font: var(--t-type-menu); }
+.t-model-float { width: 17.5rem; border-radius: var(--t-radius-menu); }
 .t-model-wait { height: 9rem; }
-.t-model-name { padding: 0.25rem 1rem 0.5rem; }
-.t-model-line { display: flex; min-height: 2.75rem; align-items: center; gap: 0.75rem; padding: 0 1rem; }
+.t-model-name { padding: 0.25rem 0; }
+.t-model-line { display: flex; min-height: 2.25rem; align-items: center; gap: 0.75rem; padding: 0 var(--t-menu-row-pad-x); }
 .t-model-grow { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .t-effort { display: flex; height: 2rem; align-items: center; border-radius: var(--t-radius-answer); cursor: pointer; }
 .t-effort[aria-disabled="true"] { cursor: default; }
@@ -717,8 +745,7 @@ button.t-group-toggle:active { background: var(--t-press); }
 .t-effort-dot[data-on] { background: var(--t-ink); }
 .t-effort[aria-disabled="true"] .t-effort-dot[data-on] { background: var(--t-disabled); }
 .t-effort-label { min-width: 3.5rem; color: var(--t-soft); text-align: right; }
-.t-model-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; margin: 0.5rem 1rem 0; }
-.t-window[data-phone] .t-model { padding-inline: 0.25rem; }
+.t-model-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; padding: 0.375rem; }
 
 /* area.tsx */
 .t-area { display: contents; color: var(--t-ink); font: var(--t-type-text); }
@@ -739,13 +766,11 @@ button.t-group-toggle:active { background: var(--t-press); }
   cursor: pointer;
 }
 .t-select > svg { flex: none; }
-.t-select[data-state="open"], .t-select[aria-expanded="true"] { background: var(--t-hover); }
-.t-select:active { background: var(--t-press); }
+.t-select:is([data-state="open"], [aria-expanded="true"], :active) { color: var(--t-ink); }
 @media (hover: hover) {
-  .t-select:hover:not(:active, :disabled) { background: var(--t-hover); }
+  .t-select:hover { color: var(--t-ink); }
 }
-.t-select:disabled { background: transparent; color: var(--t-disabled); cursor: default; }
-.t-menu[data-fit] { width: max-content; min-width: 9rem; max-width: min(22.5rem, var(--radix-popper-available-width, 22.5rem)); }
+.t-select:disabled { color: var(--t-disabled); cursor: default; }
 
 /* resizable.tsx */
 .t-panes { min-width: 0; min-height: 0; flex: 1; }
@@ -766,7 +791,7 @@ button.t-group-toggle:active { background: var(--t-press); }
 .t-panel-head[data-back] { padding-left: 0.75rem; }
 .t-panel[data-place="settings"] > .t-panel-head[data-back] { padding-left: 1rem; }
 .t-panel-title { display: flex; min-width: 0; flex: 1; align-items: center; gap: var(--t-row-gap); font: var(--t-type-title); }
-/* The fill reaches past the name, so the name stays where a plain title has it. */
+/* A little under full ink, so that it can light up without a fill. */
 .t-panel-press {
   position: relative;
   display: flex;
@@ -777,24 +802,21 @@ button.t-group-toggle:active { background: var(--t-press); }
   margin-left: calc(-1 * var(--t-row-pad-x));
   padding: 0 var(--t-row-pad-x);
   border-radius: var(--t-radius-pill);
-  color: var(--t-ink);
+  color: color-mix(in srgb, var(--t-ink) 86%, var(--t-base));
   font: var(--t-type-title);
   text-align: left;
   cursor: pointer;
 }
 .t-panel-head[data-back] .t-panel-press { margin-left: -0.25rem; padding-left: 0.25rem; }
-.t-panel-press[aria-haspopup="menu"] { flex: 1; padding-right: 0.5rem; }
-.t-panel-press[aria-haspopup="menu"] > svg:last-child { flex: none; margin-left: auto; }
-.t-panel-press:active { background: var(--t-press); }
+.t-panel-press > svg:last-child { flex: none; }
+.t-panel-press:is(:active, [aria-expanded="true"]) { color: var(--t-ink); }
 @media (hover: hover) {
-  .t-panel-press:hover:not(:active) { background: var(--t-hover); }
+  .t-panel-press:hover { color: var(--t-ink); }
 }
-.t-panel-menu { width: 16.25rem; }
 .t-panel-body { min-width: 0; min-height: 0; flex: 1; }
-.t-panel-body[data-mode="scroll"] { padding: 0 0.5rem 0.75rem; overflow: hidden auto; overscroll-behavior: contain; }
-.t-panel-body[data-mode="virtual"] { padding: 0 0.5rem; overflow: hidden auto; overscroll-behavior: contain; }
+.t-panel-body[data-mode="scroll"] { padding-bottom: 0.75rem; }
 .t-panel-body[data-mode="fill"] { display: flex; flex-direction: column; overflow: hidden; }
-.t-panel[data-place="settings"] > .t-panel-body[data-mode="scroll"] { display: flex; flex-direction: column; gap: var(--t-settings-row-group-gap); padding: 0.25rem 1rem 1.5rem; }
+.t-panel[data-place="settings"] > .t-panel-body[data-mode="scroll"] { display: flex; flex-direction: column; gap: var(--t-settings-row-group-gap); padding: 0.25rem max(0px, calc(1rem - var(--bar, 0px))) 1.5rem 1rem; }
 .t-panel[data-place="settings"] > .t-panel-body[data-mode="scroll"] > * { flex: none; }
 .t-panel[data-place="settings"] .t-group { margin-top: 0; }
 .t-panel-foot { flex: none; padding: 0.25rem 1rem 1.25rem; }
@@ -867,14 +889,14 @@ button.t-set-main:active:not([aria-disabled="true"]) { background: var(--t-press
 .t-code { min-width: 0; overflow: hidden; border-radius: var(--t-radius-code); color: var(--t-ink); font: var(--t-type-text); box-shadow: inset 0 0 0 1px var(--t-hairline); }
 .t-code-head { display: flex; height: 2.75rem; align-items: center; gap: 0.5rem; padding: 0 0.5rem 0 1.125rem; }
 .t-code-name { flex: 1; color: var(--t-soft); }
-.t-code-body { margin: 0; padding: 0 1.125rem 1rem; overflow-x: auto; font: var(--t-type-code); white-space: pre-wrap; }
+.t-code-body { margin: 0; padding: 0 1.125rem 1rem; font: var(--t-type-code); white-space: pre-wrap; }
 .t-code-body > code { font: inherit; }
 .t-code[data-line] { display: flex; min-height: 3rem; align-items: center; gap: 0.5rem; padding-right: 0.5rem; border-radius: var(--t-radius-file); }
 .t-code[data-line] > .t-code-body { min-width: 0; flex: 1; padding-bottom: 0; white-space: pre; }
-.t-code-page { min-width: 0; min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; color: var(--t-ink); font: var(--t-type-code); }
+.t-code-page { flex: 1; color: var(--t-ink); font: var(--t-type-code); }
 .t-code-page > pre { width: max-content; min-width: 100%; margin: 0; padding: 0 1.25rem 0.75rem; font: inherit; white-space: pre; }
 .t-code-page > pre > code { font: inherit; }
-.t-code-page:focus-visible { outline: 2px solid var(--t-ink); outline-offset: -2px; }
+.t-code-page:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: -2px; }
 
 /* row.tsx in a conversation */
 .t-file { position: relative; display: inline-flex; max-width: 100%; align-items: center; border-radius: var(--t-radius-file); color: var(--t-ink); font: var(--t-type-text); box-shadow: inset 0 0 0 1px var(--t-hairline); }
@@ -929,8 +951,9 @@ button.t-quiet:not([data-bare]) > .t-quiet-main[data-marked] { margin-right: 0.3
 .t-table tbody > tr:last-child > td { border-bottom: 0; }
 
 /* file-content.tsx */
-.t-csv { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 1.25rem 0.75rem; color: var(--t-ink); font: var(--t-type-message); white-space: nowrap; }
-.t-csv:focus-visible { outline: 2px solid var(--t-ink); outline-offset: -2px; }
+/* Its headings stay at the top, so only its other edges fade. */
+.t-csv { --fade-top: 0rem; flex: 1; padding: 0 1.25rem 0.75rem; color: var(--t-ink); font: var(--t-type-message); white-space: nowrap; }
+.t-csv:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: -2px; }
 .t-csv > table { border-collapse: separate; border-spacing: 0; }
 .t-csv th { position: sticky; top: 0; background: var(--t-base); }
 .t-inline-file { width: 100%; height: 100%; min-height: 0; border: 0; object-fit: contain; }
@@ -963,7 +986,7 @@ iframe.t-inline-file[sandbox] { color-scheme: light; background: Canvas; }
 .t-chart[data-failed] { display: flex; min-height: 3.5rem; align-items: center; gap: 0.5rem; padding: 0.625rem 0.625rem 0.625rem 1.25rem; }
 .t-chart-head { display: flex; height: 3rem; align-items: center; padding: 0 0.5rem 0 1.25rem; }
 .t-chart-title { flex: 1; }
-.t-chart-body { position: relative; padding: 0.875rem 1.25rem 1.25rem; overflow-x: auto; }
+.t-chart-body { position: relative; padding: 0.875rem 1.25rem 1.25rem; }
 .t-chart-host svg { display: block; max-width: 100%; max-height: 30rem; margin: 0 auto; }
 .t-chart-host:has(+ .t-chart-wait) { visibility: hidden; }
 .t-chart-wait { position: absolute; inset: 0; }
@@ -978,7 +1001,7 @@ iframe.t-inline-file[sandbox] { color-scheme: light; background: Canvas; }
 .t-select:focus-visible,
 .t-set-main:focus-visible,
 .t-quiet:focus-visible,
-.t-file-main:focus-visible { outline: 2px solid var(--t-ink); outline-offset: -2px; }
+.t-file-main:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: -2px; }
 .t-send:focus-visible,
 .t-image-open:focus-visible,
-.t-link:focus-visible { outline: 2px solid var(--t-ink); outline-offset: 2px; }
+.t-link:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: 2px; }

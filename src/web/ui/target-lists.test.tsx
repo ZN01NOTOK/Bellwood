@@ -63,7 +63,7 @@ it("shows a row without onClick as text", () => {
   expect(screen.getByText("Only shown")).toBeInTheDocument();
 });
 
-it("marks finished work in History with the same check as a finished step", () => {
+it("marks finished work with the same check as a finished step", () => {
   const { container } = render(<>
     <GroupTitle name="History" />
     <Row name="#18 Reproduce the charge" state="done" end="13:26" />

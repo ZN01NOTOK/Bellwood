@@ -82,10 +82,12 @@ export function GroupTitle({ name, icon: TitleIcon, end, action, columns, open, 
   const phone = useMobileShell();
   const inside = (
     <>
-      {TitleIcon && <span className="t-slot"><TitleIcon /></span>}
-      <TruncatedText>{name}</TruncatedText>
-      {onToggle && <span className="t-group-turn"><ChevronDown /></span>}
-      {!onToggle && onOpen && <span className="t-group-turn"><ChevronRight /></span>}
+      <span className="t-group-label">
+        {TitleIcon && <span className="t-slot"><TitleIcon /></span>}
+        <TruncatedText>{name}</TruncatedText>
+        {onToggle && <span className="t-group-turn"><ChevronDown /></span>}
+        {!onToggle && onOpen && <span className="t-group-turn"><ChevronRight /></span>}
+      </span>
       {end && <span className="t-group-end">{end}</span>}
     </>
   );

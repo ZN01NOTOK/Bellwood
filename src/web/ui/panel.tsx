@@ -7,6 +7,7 @@ import { ArrowLeft, X } from "./icons.ts";
 import { Menu } from "./menu.tsx";
 import { StateMark, type TargetState } from "./status-glyphs.tsx";
 import { ArrowLeft as TargetArrowLeft, ChevronDown as TargetChevronDown, X as TargetX } from "./target-icons.ts";
+import { useScrollArea } from "./scroll-area.ts";
 import { TruncatedText } from "./truncated-text.tsx";
 
 export interface PanelHeaderProps {
@@ -319,6 +320,7 @@ export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", 
   bodyRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 } & PanelTitlePress) {
+  const scroll = useScrollArea(bodyRef, "list");
   const name = <>{state && <StateMark state={state} />}<TruncatedText>{title}</TruncatedText></>;
   return (
     <section aria-label={title} className="t-panel" data-place={place}>
@@ -326,7 +328,7 @@ export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", 
         {onBack && <TargetIconButton aria-label={backLabel} onClick={onBack}><TargetArrowLeft /></TargetIconButton>}
         <h2 className="t-panel-title">
           {titleMenu ? (
-            <Menu align="end" className="t-panel-menu" trigger={<button type="button" className="t-panel-press">{name}<TargetChevronDown /></button>}>{titleMenu}</Menu>
+            <Menu align="end" trigger={<button type="button" className="t-panel-press">{name}<TargetChevronDown /></button>}>{titleMenu}</Menu>
           ) : onTitle ? (
             <button type="button" className="t-panel-press" onClick={onTitle}>{name}</button>
           ) : name}
@@ -335,7 +337,7 @@ export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", 
         {onClose && <TargetIconButton quiet aria-label={closeLabel} onClick={onClose}><TargetX /></TargetIconButton>}
       </header>
       {strip}
-      <div ref={bodyRef} className="t-panel-body" data-mode={mode}>{children}</div>
+      <div ref={mode === "fill" ? bodyRef : scroll} className="t-panel-body" data-mode={mode}>{children}</div>
       {foot && <div className="t-panel-foot">{foot}</div>}
     </section>
   );

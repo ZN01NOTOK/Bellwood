@@ -293,6 +293,8 @@ describe("a value that changes while the picker is open", () => {
     catalog("claude", "Claude Code", ["opus", "sonnet", "haiku"], { customModelExample: "opus-next" }),
     catalog("codex", "Codex", ["sol", "astra"]),
   ];
+  /** Sonnet has no High here. */
+  const LIMITED = LISTED.map((entry) => ({ ...entry, models: entry.models.map((model) => (model.id === "sonnet" ? { ...model, efforts: ["low", "medium"] } : model)) }));
   const start = async (props: Partial<ModelPickerProps> = {}) => {
     const { save, view } = await opened({ catalogs: LISTED, ...props });
     return { save, show: (value: AgentSetting | null, more: Partial<ModelPickerProps> = {}) => view.rerender(<Page onSave={save} catalogs={LISTED} {...props} value={value} {...more} />) };
@@ -403,8 +405,7 @@ describe("a value that changes while the picker is open", () => {
   });
 
   it("does not use an effort that the new model or provider does not have", async () => {
-    const catalogs = LISTED.map((entry) => ({ ...entry, models: entry.models.map((model) => (model.id === "sonnet" ? { ...model, efforts: ["low", "medium"] } : model)) }));
-    const { save, show } = await start({ catalogs });
+    const { save, show } = await start({ catalogs: LIMITED });
     await pointerClick(screen.getByTitle("High"));
     show(set("sonnet"));
     expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", "Low");
@@ -416,6 +417,89 @@ describe("a value that changes while the picker is open", () => {
     await cannotSave(save);
     show(NOW);
     await cannotSave(save);
+  });
+
+  const pick = (name: string) => () => pointerClick(choice(name));
+  const dot = (name: string) => () => pointerClick(screen.getByTitle(name));
+  const provider = (name: string) => async () => {
+    await pointerClick(button(/^Provider/));
+    await pointerClick(choice(name));
+  };
+  const type = (name: string) => async () => {
+    await pointerClick(choice("Custom…"));
+    await pointerType(screen.getByRole("textbox"), name);
+  };
+  const HIGH = set("opus", "high");
+  const MEDIUM = set("opus", "medium");
+
+  it.each([
+    { did: "only the model", steps: [pick("sonnet")], then: MEDIUM, saved: set("sonnet", "medium") },
+    { did: "only the model, and nothing arrives", steps: [pick("sonnet")], then: HIGH, saved: set("sonnet", null) },
+    { did: "the default effort and then the model", steps: [dot("High"), pick("sonnet")], then: MEDIUM, saved: set("sonnet", null) },
+    { did: "the model and then the default effort", steps: [pick("sonnet"), dot("Low"), dot("Low")], then: MEDIUM, saved: set("sonnet", null) },
+    { did: "the model and an effort", steps: [pick("sonnet"), dot("Low")], then: MEDIUM, saved: set("sonnet", "low") },
+    { did: "an effort the next model does not have", from: set("opus"), steps: [dot("High"), pick("sonnet")], then: MEDIUM, saved: set("sonnet", null) },
+    { did: "that effort, and the first model again", from: set("opus"), steps: [dot("High"), pick("sonnet"), pick("opus")], then: MEDIUM, saved: HIGH },
+    { did: "only a name, past one without the effort", steps: [type("sonnet-next")], then: HIGH, saved: set("sonnet-next", "high") },
+    { did: "only a name without the effort", steps: [type("sonnet")], then: MEDIUM, saved: set("sonnet", "medium") },
+    { did: "only the provider", steps: [provider("Codex")], then: MEDIUM, saved: set(null, null, "codex") },
+    { did: "the provider and an effort", steps: [provider("Codex"), dot("Medium")], then: set("haiku"), saved: set(null, "medium", "codex") },
+    { did: "the provider and an effort, and another model of it arrives", steps: [provider("Codex"), dot("Medium")], then: set("sol", "low", "codex"), saved: set("sol", "medium", "codex") },
+  ])("saves what you chose and nothing that only followed from it: $did", async ({ from = HIGH, steps, then, saved }) => {
+    const { save, show } = await start({ catalogs: LIMITED, value: from });
+    for (const step of steps) await step();
+    show(then);
+    await pointerClick(button("Save"));
+    expect(save).toHaveBeenCalledExactlyOnceWith(saved);
+  });
+
+  it.each([
+    { did: "the model", steps: [pick("sonnet"), pick("opus")] },
+    { did: "the provider", steps: [provider("Codex"), provider("Claude Code")] },
+    { did: "Auto", steps: [provider("Auto"), provider("Claude Code")] },
+  ])("has nothing to save once you took $did back", async ({ steps }) => {
+    const { save, show } = await start({ auto: true, catalogs: LIMITED, value: HIGH });
+    for (const step of steps) await step();
+    for (const value of [HIGH, MEDIUM]) {
+      show(value);
+      uses("opus");
+      expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", value === HIGH ? "High" : "Medium");
+      await cannotSave(save);
+    }
+  });
+
+  it("follows the provider you chose once it is in use", async () => {
+    const { save, show } = await start();
+    await provider("Codex")();
+    show(set("sol", "high", "codex"));
+    uses("sol");
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", "High");
+    await cannotSave(save);
+  });
+
+  it("goes by the models it has while they are read again, and by the new ones after that", async () => {
+    const { save, show } = await start({ catalogs: LIMITED, value: HIGH });
+    const effort = (name: string) => expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", name);
+    await pick("sonnet")();
+    show(HIGH, { catalogs: LIMITED.map((entry) => ({ ...entry, source: "bundled", probing: true })) });
+    effort("Default");
+    show(HIGH, { catalogs: LISTED });
+    effort("High");
+    show(HIGH);
+    effort("Default");
+    await pointerClick(button("Save"));
+    expect(save).toHaveBeenCalledExactlyOnceWith(set("sonnet", null));
+  });
+
+  it("keeps only what you chose for the next try when a save fails", async () => {
+    const save = vi.fn<ModelPickerProps["onSave"]>().mockRejectedValueOnce(new Error("Could not save the model")).mockResolvedValue();
+    const { show } = await start({ onSave: save, catalogs: LIMITED, value: HIGH });
+    await pick("sonnet")();
+    await pointerClick(button("Save"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the model");
+    show(MEDIUM);
+    await pointerClick(button("Save"));
+    expect(save.mock.calls).toEqual([[set("sonnet", null)], [set("sonnet", "medium")]]);
   });
 
   it("keeps your choice when the models are read again, and when the save fails after a change", async () => {

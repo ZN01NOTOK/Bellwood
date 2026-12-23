@@ -25,8 +25,8 @@ import { Loader } from "../ui/loader.tsx";
 import { ChoiceList, MenuLine, type ChoiceItem } from "../ui/menu.tsx";
 import { Popover, PopoverTrigger, TargetFloatTitle, TargetPopoverContent } from "../ui/popover.tsx";
 import { Strip } from "../ui/strip.tsx";
-import { draftOf, modelOf, settingOf, withModel, type AgentDraft } from "./AgentRows.tsx";
-import { applyEdit, editOf, openEdit, type ModelEdit } from "./model-edit.ts";
+import { draftOf, modelOf, settingOf, type AgentDraft } from "./AgentRows.tsx";
+import { applyEdit, openEdit, type EditedFields, type ModelEdit } from "./model-edit.ts";
 
 const AUTO = "auto";
 const MANAGE = "manage";
@@ -149,8 +149,8 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
     return () => onStep(null);
   }, [onStep, listing]);
 
-  const change = (draft: AgentDraft | null) => {
-    setEdit(editOf(draft, inUse));
+  const change = (next: ModelEdit) => {
+    setEdit(openEdit(next, inUse));
     setError(null);
   };
   const pickProvider = (id: string) => {
@@ -161,7 +161,7 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
     }
     setListing(false);
     if (id === AUTO) change(null);
-    else if (id !== picked?.vendor) change({ vendor: id as AgentVendor, modelChoice: "", customModel: "", effort: "" });
+    else if (id !== picked?.vendor) change({ vendor: id as AgentVendor, picked: true });
     focusTitle();
   };
   const save = async () => {
@@ -190,7 +190,7 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
       {listing ? (
         <ChoiceList label="Provider" autoFocus items={providerItems(catalogs, unavailable, auto, onManageProviders !== undefined)} value={picked?.vendor ?? AUTO} onPick={pickProvider} />
       ) : (
-        picked !== null && catalog !== null && <ModelAndEffort draft={picked} catalog={catalog} locked={locked} onChange={change} onSubmit={() => void save()} />
+        picked !== null && catalog !== null && <ModelAndEffort draft={picked} catalog={catalog} locked={locked} onChange={(fields) => change({ ...edit, vendor: picked.vendor, ...fields })} onSubmit={() => void save()} />
       )}
       {!listing && signedOut && (
         <div className="t-model-line">
@@ -212,7 +212,8 @@ function ModelAndEffort({ draft, catalog, locked, onChange, onSubmit }: {
   draft: AgentDraft;
   catalog: ModelCatalog;
   locked: boolean;
-  onChange: (draft: AgentDraft) => void;
+  /** Only the field you changed. */
+  onChange: (fields: EditedFields) => void;
   onSubmit: () => void;
 }) {
   const field = useRef<HTMLInputElement>(null);
@@ -231,7 +232,7 @@ function ModelAndEffort({ draft, catalog, locked, onChange, onSubmit }: {
           value={draft.modelChoice}
           disabled={locked}
           onPick={(id) => {
-            onChange(withModel(draft, id, catalog));
+            onChange({ model: { modelChoice: id, customModel: id === CUSTOM_MODEL ? draft.customModel : "" } });
             if (id === CUSTOM_MODEL) requestAnimationFrame(() => field.current?.focus());
           }}
         />
@@ -248,7 +249,7 @@ function ModelAndEffort({ draft, catalog, locked, onChange, onSubmit }: {
             spellCheck={false}
             placeholder={catalog.customModelExample ?? "Model name"}
             error={modelNameProblem(draft)}
-            onChange={(event) => onChange(withModel({ ...draft, customModel: event.target.value }, CUSTOM_MODEL, catalog))}
+            onChange={(event) => onChange({ model: { modelChoice: CUSTOM_MODEL, customModel: event.target.value } })}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
               event.preventDefault();
@@ -260,7 +261,7 @@ function ModelAndEffort({ draft, catalog, locked, onChange, onSubmit }: {
       {efforts.length > 1 && (
         <>
           <MenuLine />
-          <EffortDots efforts={efforts} value={draft.effort} labelOf={(effort) => effortLabel(effort, draft.vendor, catalog)} disabled={locked} onChange={(effort) => onChange({ ...draft, effort })} />
+          <EffortDots efforts={efforts} value={draft.effort} labelOf={(effort) => effortLabel(effort, draft.vendor, catalog)} disabled={locked} onChange={(effort) => onChange({ effort })} />
         </>
       )}
     </>

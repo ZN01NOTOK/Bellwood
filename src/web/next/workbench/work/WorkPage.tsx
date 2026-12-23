@@ -1,18 +1,25 @@
 import type { WorkerEntry } from "../../../selectors.ts";
 import { Empty } from "../../../ui/empty.tsx";
 import { TargetPanel } from "../../../ui/panel.tsx";
+import type { NeedWorkersFn } from "../../../usePendingWorkerNavigation.ts";
 import { useWorkAccess } from "../../../work-visit.ts";
+import { DonePage } from "./DonePage.tsx";
+import { GraphHistory } from "./GraphHistory.tsx";
 import { GroupActivity } from "./GroupActivity.tsx";
 import { GroupMembers } from "./GroupMembers.tsx";
+import type { QuestionLinks } from "./needs-you.ts";
 import { ReportOriginal } from "./ReportOriginal.tsx";
 import { WorkerReports } from "./WorkerReports.tsx";
-import { WorkHome } from "./WorkHome.tsx";
+import { ProjectWorkHome, WorkHome } from "./WorkHome.tsx";
 
 /** The right column while it shows Work. Which page of it is up to the visit, and every visit starts its page anew. */
-export function WorkPage({ workers, deviceName, onBack, onClose, onOpenWorker, onOpenMessage }: {
+export function WorkPage({ workers, pmId, questionLinks, onNeedWorkers, deviceName, onBack, onClose, onOpenWorker, onOpenMessage }: {
   /** Every Worker of the project at hand, finished or not. */
   workers: readonly WorkerEntry[];
   deviceName: string;
+  pmId?: number | undefined;
+  questionLinks?: QuestionLinks;
+  onNeedWorkers?: NeedWorkersFn;
   /** Needed on every page behind the first one, which never shows it. */
   onBack: (() => void) | undefined;
   onClose: () => void;
@@ -21,14 +28,19 @@ export function WorkPage({ workers, deviceName, onBack, onClose, onOpenWorker, o
   onOpenMessage: (messageId: number) => void;
 }) {
   const access = useWorkAccess();
-  if (access === null) return <WorkHome access={null} workers={workers} onClose={onClose} onOpenWorker={onOpenWorker} />;
+  if (access === null) {
+    if (pmId === undefined) return <WorkHome deviceName={deviceName} access={null} workers={workers} onClose={onClose} onOpenWorker={onOpenWorker} />;
+    return <ProjectWorkHome deviceName={deviceName} pmId={pmId} questionLinks={questionLinks} access={null} workers={workers} onClose={onClose} onOpenWorker={onOpenWorker} />;
+  }
   if (access.denied) return <TargetPanel title="Work" onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
   const { pageId, visit: { target } } = access;
   switch (target.view) {
     case "overview":
-      return <WorkHome key={pageId} access={access} workers={workers} onClose={onClose} onOpenWorker={onOpenWorker} />;
+      return <ProjectWorkHome key={pageId} questionLinks={questionLinks} pmId={access.pmId} deviceName={deviceName} access={access} workers={workers} onClose={onClose} onOpenWorker={onOpenWorker} />;
     case "history":
-      return <TargetPanel title="Done" onBack={onBack} onClose={onClose}><Empty>Not ready yet</Empty></TargetPanel>;
+      return <DonePage key={pageId} access={access} deviceName={deviceName} onOpenWorker={onOpenWorker} onBack={onBack} onClose={onClose} />;
+    case "graph":
+      return <GraphHistory key={pageId} access={access} item={target.item} workers={workers} onNeedWorkers={onNeedWorkers} onOpenWorker={onOpenWorker} onBack={onBack} onClose={onClose} />;
     case "group":
       return <GroupMembers key={pageId} access={access} workers={workers} deviceName={deviceName} onBack={onBack} onClose={onClose} groupId={target.groupId} onOpenWorker={onOpenWorker} />;
     case "activity":

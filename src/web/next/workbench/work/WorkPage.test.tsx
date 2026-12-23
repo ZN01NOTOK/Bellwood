@@ -1,18 +1,21 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { GroupEvent, WorkQuery } from "../../../../shared/task-groups.ts";
+import type { GroupEvent, HistoryItem, WorkQuery } from "../../../../shared/task-groups.ts";
 import { createClient } from "../../../client.ts";
+import * as reads from "../../../data-view.ts";
 import { useWorkPage } from "../../../data-view.ts";
 import { DeviceScope } from "../../../device-scope.tsx";
-import { COMPLETED_WORK_MAX_PAGES, SETTLE_MS, WORK_WHOLE_READS_MAX } from "../../../limits.ts";
+import { COMPLETED_WORK_MAX_PAGES, SETTLE_MS, WORK_SEARCH_DELAY_MS, WORK_WHOLE_READS_MAX } from "../../../limits.ts";
 import { queryClient } from "../../../query-client.ts";
 import { manageReads } from "../../../read-cache.ts";
+import { revokeReadScope } from "../../../read-scope.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
 import { makeSnapshot } from "../../../test-utils.ts";
 import { conversationOf, crowd, liveOf, memberOf, PM_CONVERSATION, refused, reportOf, WorkWindowServer } from "../../../test-work-window.ts";
 import { rereadWork } from "../../../work-refresh.ts";
 import { WorkContext, WorkVisit, type WorkAccess, type WorkTarget } from "../../../work-visit.ts";
+import type { QuestionLinks } from "./needs-you.ts";
 import { WorkPage } from "./WorkPage.tsx";
 
 const REMOTE = "0f0e0d0c-0b0a-4908-8706-050403020100";
@@ -49,8 +52,8 @@ function computer(server: WorkWindowServer, device: string | null = null) {
   vi.spyOn(client, "fetchWorkPage").mockImplementation((_pmId, query) => server.answer(query));
   const actions = { onBack: vi.fn(), onClose: vi.fn(), onOpenWorker: vi.fn(), onOpenMessage: vi.fn() };
   const scope = (children: ReactNode) => <DeviceScope client={client} server={makeSnapshot().server}>{children}</DeviceScope>;
-  const page = (access: WorkAccess | null, workers: readonly WorkerEntry[] = server.live()) =>
-    scope(<WorkContext value={access}><WorkPage workers={workers} deviceName="Tokyo Mini" {...actions} /></WorkContext>);
+  const page = (access: WorkAccess | null, workers: readonly WorkerEntry[] = server.live(), questionLinks?: QuestionLinks) =>
+    scope(<WorkContext value={access}><WorkPage questionLinks={questionLinks} workers={workers} deviceName="Tokyo Mini" {...actions} /></WorkContext>);
   return { actions, scope, page };
 }
 
@@ -479,7 +482,7 @@ it("lists task groups and single Workers on the first page, and leaves side chat
   expect(document.activeElement).toBe(screen.getByRole("button", { name: /Payment fixes G12/ }));
 });
 
-it("still lists the first page for an older computer and for one that is away", () => {
+it("still lists the first page for an older computer and for one that is away", async () => {
   const { page, actions } = computer(crowd(0, 0));
   const group = liveOf(memberOf(5), { id: 12, name: "Payment fixes" });
   const single = { ...liveOf(memberOf(1), { id: 12, name: "" }), taskGroup: undefined };
@@ -495,6 +498,211 @@ it("still lists the first page for an older computer and for one that is away", 
   fireEvent.click(document.querySelector("li button")!);
   expect(access.open).toHaveBeenCalledWith({ view: "group", groupId: 12 });
   cleanup();
+  waiting([], []);
   render(page(accessOf(new WorkVisit({ view: "overview" })), []));
-  expect(screen.getByRole("status").textContent).toBe("Nothing running");
+  expect(await screen.findByText("Nothing running")).toBeInTheDocument();
+});
+
+function waiting(cards: reads.WaitingCard[], steps: reads.StepForYou[], complete = true) {
+  const live = { status: "online", updatedAt: 1, firstRead: false, error: null, retry: vi.fn() } as const;
+  const view: reads.ReadList<reads.WaitingCard> = { ...live, data: cards, complete };
+  const asks = vi.spyOn(reads, "useWaiting").mockReturnValue(view);
+  vi.spyOn(reads, "useStepsForYou").mockReturnValue({ ...live, data: steps });
+  return { asks, view, retry: live.retry };
+}
+
+function ask(key: string, askMessageId: number | null): reads.WaitingCard {
+  return {
+    key, askMessageId, kind: "question", device: REMOTE, conversationId: PM_CONVERSATION, pmId: 1, question: key,
+    createdAt: 1, expiresAt: null, options: [], recommended: null, context: null, files: [], deliverables: [],
+    decision: null, sandbox: null, app: null, ready: true, arrived: false,
+  };
+}
+
+it("counts only questions and keeps all three rows passive until both destinations are installed", async () => {
+  const { asks, view } = waiting([ask("Refund?", 7), ask("Allow?", null)], [{ key: "step", text: "Sign in", askMessageId: 8, blockerId: 2 }]);
+  const { page } = computer(crowd(0, 0), REMOTE);
+  const access = accessOf(new WorkVisit({ view: "overview" }));
+  const links = { openQuestion: vi.fn(), openRouterCard: vi.fn() };
+  const { rerender } = render(page(access));
+  const section = screen.getByRole("region", { name: "Needs you" });
+  expect(asks).toHaveBeenCalledWith(REMOTE, 1);
+  expect(section.textContent).toBe("Needs you2Refund?Allow?Sign in");
+  expect(within(section).queryByRole("button")).toBeNull();
+  rerender(page(access, [], links));
+  fireEvent.click(screen.getByText("Refund?"));
+  fireEvent.click(screen.getByText("Sign in"));
+  fireEvent.click(screen.getByText("Allow?"));
+  expect(links.openQuestion.mock.calls).toEqual([["Refund?"], ["step"]]);
+  expect(links.openRouterCard.mock.calls).toEqual([["Allow?"]]);
+  asks.mockReturnValue({ ...view, complete: false });
+  rerender(page({ ...access, online: false }, [], links));
+  expect(section.textContent).toBe("Needs youRefund?Allow?Sign in");
+  expect(within(section).queryByRole("button")).toBeNull();
+  await settled();
+});
+
+it("keeps the question during a failed refresh, retries only the failed read and clears everything on refusal", async () => {
+  const { asks, view, retry } = waiting([ask("Refund?", 7)], []);
+  const { page } = computer(crowd(2));
+  const access = accessOf(new WorkVisit({ view: "overview" }));
+  const { rerender } = render(page(access));
+  const error = (status: number) => ({ cause: refused(status), target: { device: "", pmId: 1 } });
+  asks.mockReturnValue({ ...view, complete: false, error: error(503) });
+  rerender(page(access));
+  expect(screen.getByText("Couldn’t refresh Work")).toBeInTheDocument();
+  expect(screen.getByText("Refund?")).toBeInTheDocument();
+  await pastTheGuard();
+  tryAgain();
+  expect(retry).toHaveBeenCalledTimes(1);
+  asks.mockReturnValue(view);
+  rerender(page(access));
+  expect(screen.queryByText("Couldn’t refresh Work")).toBeNull();
+  asks.mockReturnValue({ ...view, data: undefined, error: error(403) });
+  rerender(page(access));
+  expect(screen.getByText("Work isn’t available")).toBeInTheDocument();
+  expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+});
+
+const finished = (id: number): Extract<HistoryItem, { kind: "worker" }> => ({
+  kind: "worker", workerId: id, conversationId: conversationOf(id), title: `Job ${id}`, finishedAt: Date.now(), outcome: "done", prUrl: "https://example.org/pr",
+});
+
+it("fills three recent rows across short pages, then opens Done and shows results by day without PR links", async () => {
+  const server = crowd(0, 0);
+  server.completed = [finished(1), { ...finished(2), outcome: "cancelled" }, { ...finished(3), failure: "turn_failed" },
+    { ...finished(4), finishedAt: new Date().setHours(-1) }];
+  server.rowBytes = 40000;
+  const { page, actions } = computer(server);
+  const access = accessOf(new WorkVisit({ view: "overview" }));
+  const { rerender } = render(page(access));
+  await waitFor(() => expect(linesIn("Done")).toHaveLength(3));
+  expect(screen.queryByText("#4 Job 4")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  expect(access.open).toHaveBeenCalledWith({ view: "history" });
+  expect(access.visit.anchor?.key).toBe("history");
+  server.rowBytes = 900;
+  rerender(page(accessOf(new WorkVisit({ view: "history" }), { pageId: "done" })));
+  await screen.findByText("Yesterday");
+  expect(linesIn("Today")).toHaveLength(3);
+  expect(linesIn("Yesterday")).toHaveLength(1);
+  expect(screen.getByText("Cancelled")).toBeInTheDocument();
+  expect(screen.getByText("Turn failed")).toBeInTheDocument();
+  expect(screen.queryByRole("link")).toBeNull();
+  fireEvent.click(screen.getByText("#4 Job 4"));
+  expect(actions.onOpenWorker).toHaveBeenCalledWith(conversationOf(4));
+});
+
+it("searches both sections after composition, keeps a renamed match on return and clears with Escape", async () => {
+  const server = crowd(2);
+  server.groups = [{ ...server.group, matchedName: "Refund bugs" }];
+  const { page } = computer(server);
+  const access = accessOf(new WorkVisit({ view: "history" }));
+  const field = () => screen.getByRole("textbox", { name: "Search work history" });
+  const { unmount } = render(page(access));
+  fireEvent.compositionStart(field());
+  fireEvent.change(field(), { target: { value: "#2" } });
+  await act(() => new Promise((resolve) => setTimeout(resolve, WORK_SEARCH_DELAY_MS + 50)));
+  expect(server.asked("workers")).toHaveLength(0);
+  fireEvent.compositionEnd(field());
+  await screen.findByText("Was Refund bugs");
+  await screen.findByText("#2 Task 2");
+  expect(server.asked("workers")).toHaveLength(1);
+  fireEvent.click(screen.getByText("Payment fixes G12"));
+  expect(access.open).toHaveBeenCalledWith(GROUP);
+  expect(access.visit.anchor?.key).toBe("group:12");
+  unmount();
+  render(page(access));
+  expect(field()).toHaveValue("#2");
+  await waitFor(() => expect(screen.getByRole("button", { name: /Was Refund bugs/ })).toHaveFocus());
+  fireEvent.keyDown(field(), { key: "Escape" });
+  expect(field()).toHaveValue("");
+  expect(await screen.findByText("Nothing finished yet")).toBeInTheDocument();
+});
+
+it("shows only recorded step outcomes, and opens the last bound Worker by conversation", async () => {
+  const server = crowd(2);
+  const graph: Extract<HistoryItem, { kind: "graph" }> = {
+    kind: "graph", graphId: 9, title: "Migration", finishedAt: Date.now(), outcome: "cancelled", prUrl: null, edges: [],
+    steps: [
+      { key: "a", title: "List", skipped: false, done: true, workerIds: [1, 2] },
+      { key: "b", title: "Update", skipped: true, done: true },
+      { key: "c", title: "Publish", skipped: false, done: false },
+    ],
+  };
+  server.completed = [graph];
+  const { page, actions } = computer(server);
+  const access = accessOf(new WorkVisit({ view: "history" }));
+  const { rerender } = render(page(access));
+  fireEvent.click(await screen.findByText("Migration"));
+  expect(access.open).toHaveBeenCalledWith({ view: "graph", item: graph });
+  rerender(page(accessOf(new WorkVisit({ view: "graph", item: graph }), { pageId: "graph" })));
+  expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["#2 List", "UpdateSkipped", "PublishCancelled"]);
+  expect(screen.getAllByRole("button")).toHaveLength(3);
+  fireEvent.click(screen.getByText("#2 List"));
+  expect(actions.onOpenWorker).toHaveBeenCalledWith(conversationOf(2));
+  act(() => revokeReadScope({ kind: "project", device: "", pmId: 1, projectIds: [], conversationIds: [] }));
+  expect(screen.queryByText("Migration")).toBeNull();
+  expect(screen.getByText("Work isn’t available")).toBeInTheDocument();
+});
+
+it("keeps the previous twenty rows after a failed next page and retries at the same cursor", async () => {
+  const server = crowd(0, 0);
+  server.completed = upTo(24).map(finished);
+  server.before = ({ cursor }) => { if (cursor) throw refused(503); };
+  render(computer(server).page(accessOf(new WorkVisit({ view: "history" }))));
+  await screen.findByText("#20 Job 20");
+  const day = screen.getByRole("region", { name: "Today" });
+  fireEvent.scroll(day.parentElement!);
+  await screen.findByText("Couldn’t load more");
+  expect(within(day).getAllByRole("listitem")).toHaveLength(20);
+  server.before = undefined;
+  tryAgain();
+  await screen.findByText("#24 Job 24");
+  expect(server.asked("completed")).toEqual(["completed top", "completed 20", "completed 20"]);
+});
+
+it("shows a retry for the first read and a dismissible notice over retained recent rows", async () => {
+  const server = crowd(0, 0);
+  server.completed = [finished(8)];
+  server.before = () => { throw refused(503); };
+  const { page } = computer(server);
+  const access = accessOf(new WorkVisit({ view: "overview" }));
+  const { rerender } = render(page(access));
+  await screen.findByText("Can’t load work");
+  server.before = undefined;
+  tryAgain();
+  await screen.findByText("#8 Job 8");
+  server.before = () => { throw refused(503); };
+  await reread();
+  expect(screen.getByText("Couldn’t refresh Work")).toBeInTheDocument();
+  await pastTheGuard();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByText("Couldn’t refresh Work")).toBeNull();
+  rerender(page({ ...access, online: false }));
+  expect(screen.getByText("#8 Job 8")).toBeInTheDocument();
+  rerender(page({ ...access, denied: true }));
+  expect(screen.queryByText("#8 Job 8")).toBeNull();
+  expect(screen.getByText("Work isn’t available")).toBeInTheDocument();
+});
+
+it("does not report an empty search while one section is unread, and can recover that section alone", async () => {
+  const server = crowd(0, 0);
+  server.before = ({ window }) => { if (window === "groups") throw refused(503); };
+  render(computer(server).page(accessOf(new WorkVisit({ view: "history", search: "old" }))));
+  await screen.findByText("Can’t load work");
+  await settled();
+  expect(screen.queryByText("No matches")).toBeNull();
+  server.before = undefined;
+  tryAgain();
+  await screen.findByText("No matches");
+  expect(server.asked("workers")).toHaveLength(1);
+  expect(server.asked("groups")).toHaveLength(2);
+});
+
+it("does not use the idle message when an empty waiting list is partial", async () => {
+  waiting([], [], false);
+  render(computer(crowd(0, 0)).page(accessOf(new WorkVisit({ view: "overview" }))));
+  await screen.findByText("Nothing finished yet");
+  expect(screen.queryByText("Nothing running")).toBeNull();
 });

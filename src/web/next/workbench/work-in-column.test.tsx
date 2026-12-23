@@ -116,3 +116,23 @@ it("lists every Worker by itself for a computer without task groups", async () =
   await user.click(within(home).getByRole("button", { name: /#2 Task 2/ }));
   expect(await page("Task 2")).toBeInTheDocument();
 });
+
+it("returns through a graph to Done, then reopens at Work after Close", async () => {
+  const { user, server } = await open();
+  server.completed = [{
+    kind: "graph", graphId: 3, title: "Webhook signing", outcome: "done", finishedAt: Date.now(), prUrl: null, edges: [],
+    steps: [{ key: "one", title: "Check the signature", skipped: false, workerIds: [2] }],
+  }];
+  await user.click(within(await page("Work")).getByRole("button", { name: "Done" }));
+  await user.click(await screen.findByRole("button", { name: /Webhook signing/ }));
+  await user.click(within(await page("Webhook signing")).getByRole("button", { name: /#2 Check the signature/ }));
+  await back(user, "Task 2");
+  await back(user, "Webhook signing");
+  await waitFor(() => expect(screen.getByRole("button", { name: /Webhook signing/ })).toHaveFocus());
+  await user.click(within(await page("Done")).getByRole("button", { name: "Close" }));
+  const work = screen.getByRole("button", { name: "Work" });
+  await waitFor(() => expect(work).toHaveFocus());
+  await user.click(work);
+  expect(await page("Work")).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Search work history" })).toBeNull();
+});

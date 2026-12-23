@@ -30,7 +30,7 @@ const UNKNOWN_RANK = 4;
 
 export const workerName = (workerId: number, title?: string): string => (title ? `#${workerId} ${cleanWorkerTitle(title)}` : `#${workerId}`);
 
-function failureOf(report: GroupReport | null | undefined, failure?: WorkerFailure, reviewFailed = false): string {
+export function failureOf(report: GroupReport | null | undefined, failure?: WorkerFailure, reviewFailed = false): string {
   if (failure === "turn_failed") return "Turn failed";
   if (failure === "worktree_failed") return "Setup failed";
   if (report?.reportedVerdict === "FAIL") return "Review failed";

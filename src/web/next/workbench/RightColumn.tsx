@@ -50,6 +50,8 @@ export function RightColumn({ content, model, shell, terminal, files, onFilesLoc
       <WorkPage
         key={`${current.key}/${shell.activeId}`}
         workers={shell.railWorkers}
+        pmId={shell.active?.pm?.id}
+        onNeedWorkers={shell.ensureWorkers}
         deviceName={projectDeviceLabel(current, fleet.devices)}
         onBack={onBack}
         onClose={onClose}

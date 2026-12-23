@@ -206,7 +206,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
     legacy: ["PaneGroup", "Pane", "PaneHandle"],
   },
   popover: { target: ["TargetPopoverContent", "TargetFloatTitle"], shared: ["Popover", "PopoverTrigger"], legacy: ["PopoverContent"] },
-  menu: { target: ["Menu", "MenuItem", "MenuChoice", "MenuLine", "ChoiceList", "commandListProps", "moveCommand", "CommandList"] },
+  menu: { target: ["Menu", "MenuItem", "MenuDownload", "MenuChoice", "MenuLine", "ChoiceList", "commandListProps", "moveCommand", "CommandList"] },
   panel: { target: ["TargetPanel"], legacy: ["PanelHeader", "PanelBody", "PanelSection", "PanelSectionHeader", "PanelRow", "PanelState"] },
   dialog: { target: ["TargetWindow"], legacy: ["Dialog", "ZOOM_DIALOG", "DialogClose", "DialogContent", "DialogBody", "DialogForm", "DialogFooter"] },
   confirm: { target: ["Confirm"] },

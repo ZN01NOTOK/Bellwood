@@ -180,7 +180,7 @@ describe("target terminal input", () => {
     setup();
     const waiting = screen.getByRole("textbox", { name: "Terminal input" });
     fireEvent.compositionStart(waiting);
-    await act(async () => { await import("../components/TerminalSurface.tsx"); });
+    await act(async () => { await import("../terminal-screen.ts"); });
     expect(terminals).toHaveLength(0);
     expect(waiting).toBeInTheDocument();
     fireEvent.change(waiting, { target: { value: "你好" } });

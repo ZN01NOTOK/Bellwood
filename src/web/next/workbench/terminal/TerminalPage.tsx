@@ -6,7 +6,8 @@ import { TargetPanel } from "../../../ui/panel.tsx";
 import { PermissionStrip } from "../../../ui/strip.tsx";
 import { Eraser, Square } from "../../../ui/target-icons.ts";
 import { TargetTerminal } from "../../../ui/terminal.tsx";
-import { useTerminalPage, type TerminalProject } from "./use-terminal-page.ts";
+import { useTerminalPage } from "./use-terminal-page.ts";
+import type { TerminalProject } from "./use-terminal-page.ts";
 
 export function TerminalPage({ project, onBack, onClose }: {
   project: TerminalProject;

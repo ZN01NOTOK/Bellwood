@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TerminalClientFrame, TerminalServerFrame, TerminalSessionSummary } from "../../shared/index.ts";
-import type { TerminalInput } from "../components/TerminalSurface.tsx";
+import type { TerminalInput } from "../terminal-screen.ts";
 import { TerminalInputBuffer } from "../terminal-input.ts";
 import type { TerminalUiEvent } from "../terminal-model.ts";
 import { TargetButton, TargetIconButton } from "../ui/button.tsx";
@@ -26,6 +26,8 @@ const REPLAY = [
   PROMPT,
 ].join("\r\n");
 
+/** Long enough to type before the shell answers. */
+const ANSWER_MS = 600;
 const shells = new Map<string, SampleShell>();
 
 /** Answers in place of a shell and repeats what is typed. Nothing leaves the page. */
@@ -40,7 +42,7 @@ class SampleShell {
       id, pmId: 1, folderId: 1, folderName: "pay-gateway", cwd: "~/code/pay-gateway", status: "running", cols: 80, rows: 24,
       exitCode: null, signal: null, closeReason: null, createdAt: 0, updatedAt: 0, exitedAt: null,
     };
-    setTimeout(() => this.tell({ type: "ready", terminal, replay: REPLAY }), 600);
+    setTimeout(() => this.tell({ type: "ready", terminal, replay: REPLAY }), ANSWER_MS);
   }
 
   tell(frame: TerminalServerFrame): void {

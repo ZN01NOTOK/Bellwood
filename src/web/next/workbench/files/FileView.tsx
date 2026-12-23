@@ -7,7 +7,7 @@ import { TargetCsv, TargetInlineFile } from "../../../ui/file-content.tsx";
 import { TargetImage } from "../../../ui/image.tsx";
 import { TargetLightbox } from "../../../ui/lightbox.tsx";
 import { Loader } from "../../../ui/loader.tsx";
-import { Menu, MenuItem } from "../../../ui/menu.tsx";
+import { Menu, MenuDownload, MenuItem } from "../../../ui/menu.tsx";
 import { TargetPanel } from "../../../ui/panel.tsx";
 import { TargetProse } from "../../../ui/prose.tsx";
 import { Strip } from "../../../ui/strip.tsx";
@@ -26,7 +26,7 @@ export function FileView({ file, reading, onAgain, onBack, backLabel, onClose }:
   onClose: () => void;
 }) {
   const { bodyRef, codeRef, body, isSource, toggleSource, plugins, actions, isOpening, notice, cut, copied, copy } = useFileView(file, reading, onAgain);
-  const { download, reveal, open } = actions;
+  const { canDownload, reveal, open } = actions;
   const [expanded, setExpanded] = useState(false);
   const isCode = body.kind === "code" || (body.kind === "markdown" && isSource);
   return (
@@ -41,9 +41,9 @@ export function FileView({ file, reading, onAgain, onBack, backLabel, onClose }:
         <>
           {body.kind === "markdown" && <TargetIconButton aria-label="Source" aria-pressed={isSource} onClick={toggleSource}><Code /></TargetIconButton>}
           {(body.kind === "markdown" || body.kind === "code") && <TargetIconButton aria-label={copied ? "Copied" : "Copy"} onClick={copy}>{copied ? <Check /> : <Copy />}</TargetIconButton>}
-          {(download || reveal || open) && (
+          {(canDownload || reveal || open) && (
             <Menu align="end" trigger={<TargetIconButton aria-label="More"><MoreHorizontal /></TargetIconButton>}>
-              {download && <MenuItem name="Download" onSelect={download} />}
+              {canDownload && <MenuDownload name="Download" file={file} />}
               {reveal && <MenuItem name="Show in Finder" onSelect={reveal} />}
               {open && <MenuItem name="Open with default app" onSelect={open} />}
             </Menu>

@@ -1,17 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createStore } from "zustand";
 import { MAX_PREVIEW_TEXT_BYTES, previewKindOf, sentFileMime, serverInfoFor, type ProjectFileEntry, type ProjectFolder } from "../../../../shared/index.ts";
 import { UI_TARGET } from "../../../../shared/ui-target.ts";
 import { ApiError, createClient } from "../../../client.ts";
 import type { FilesLocation } from "../../../components/ProjectFilesPanel.tsx";
 import { DeviceScope } from "../../../device-scope.tsx";
+import { LOCAL_DEVICE } from "../../../devices.ts";
 import type { DeviceRead } from "../../../devices.ts";
 import type { WorkPanelPreview } from "../../../file-preview-host.tsx";
 import { DeviceReadsProvider } from "../../../read-view.ts";
 import { readRootRemPx } from "../../../shell-layout.ts";
+import { pointerClick } from "../../../test-pointer.ts";
 import { makeFolder } from "../../../test-utils.ts";
 import { FilesPage } from "./FilesPage.tsx";
 import { ReaderPage } from "./ReaderPage.tsx";
@@ -42,7 +44,7 @@ let broken: Set<string>;
 let searchLimit: number;
 const client = createClient(null);
 const refusal = (status: number) => new ApiError(status, { text: "no", code: status === 404 ? "not_found" : "internal", raw: "" });
-const link = (status: DeviceRead["status"], writable = status === "online") => new Map<string, DeviceRead>([["local", { status, lastOnlineAt: 1, writable }]]);
+const link = (status: DeviceRead["status"], writable = status === "online") => new Map<string, DeviceRead>([[LOCAL_DEVICE, { status, lastOnlineAt: 1, writable }]]);
 const reads = createStore(() => link("online"));
 
 const fileOf = (relPath: string): ProjectFileEntry => {
@@ -119,7 +121,7 @@ function show({ folders = [main], initial }: { folders?: ProjectFolder[]; initia
     <QueryClientProvider client={qc}>
       <DeviceReadsProvider value={reads}>
         <DeviceScope client={client} server={serverInfoFor("darwin")}>
-          <FilesPage deviceKey="local" files={{ pmId: 1, initial, folders: list }} onLocationChange={remember} onClose={onClose} />
+          <FilesPage deviceKey={LOCAL_DEVICE} files={{ pmId: 1, initial, folders: list }} onLocationChange={remember} onClose={onClose} />
         </DeviceScope>
       </DeviceReadsProvider>
     </QueryClientProvider>
@@ -360,7 +362,7 @@ describe("a file from the tree", () => {
     Object.defineProperty(document, "execCommand", { configurable: true, value: () => false });
     await user.click(screen.getByRole("button", { name: "Copied" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t copy");
-    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await pointerClick(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByText("Couldn’t copy")).toBeNull());
     expect(write).toHaveBeenCalledTimes(3);
     expect(write).toHaveBeenLastCalledWith("**Alpha**");
@@ -541,7 +543,7 @@ describe("a file from a conversation", () => {
     expect(screen.getByText("Can’t preview this file")).toBeInTheDocument();
     await press("Open");
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t open the file");
-    await press("Try again");
+    await pointerClick(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText(/The original file is gone/)).toBeInTheDocument();
     expect(screen.queryByText("Couldn’t open the file")).toBeNull();
     expect(run.mock.calls.map(([, action]) => action)).toEqual(["open", "open"]);
@@ -573,7 +575,14 @@ describe("a file from a conversation", () => {
     it("saves the file, shows it in its folder and opens it", async () => {
       const run = vi.spyOn(client, "postFileAction").mockResolvedValue({ target: "original" } as Awaited<ReturnType<typeof client.postFileAction>>);
       const saved: string[] = [];
-      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download, this.getAttribute("href")!); });
+      const onSave = (event: MouseEvent) => {
+        const link = (event.target as Element).closest("a");
+        if (!link) return;
+        event.preventDefault();
+        saved.push(link.download, link.getAttribute("href")!);
+      };
+      window.addEventListener("click", onSave);
+      onTestFinished(() => window.removeEventListener("click", onSave));
       open(preview());
       await screen.findByText("Read me");
       expect(await rows()).toEqual(["Download", "Show in Finder", "Open with default app"]);

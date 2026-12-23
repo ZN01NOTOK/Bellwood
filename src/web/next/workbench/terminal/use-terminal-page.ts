@@ -1,6 +1,6 @@
 import { useCallback, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { PmId, ProjectFolder, TerminalSessionSummary } from "../../../../shared/index.ts";
-import type { TerminalInput } from "../../../components/TerminalSurface.tsx";
+import type { TerminalInput } from "../../../terminal-screen.ts";
 import type { DeviceKey } from "../../../devices.ts";
 import { TERMINAL_MISSING, TERMINAL_TAKEN_OVER } from "../../../terminal-input.ts";
 import { resolveNextTerminalTarget, terminalHeaderModel } from "../../../terminal-model.ts";

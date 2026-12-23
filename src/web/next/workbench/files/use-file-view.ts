@@ -4,7 +4,6 @@ import { previewKindOfFile, resolveInlinePreviewUrl } from "../../../components/
 import type { PreviewFile } from "../../../components/FilePreview.tsx";
 import { useCopyFeedback } from "../../../copy-feedback.tsx";
 import { useClient } from "../../../device-scope.tsx";
-import { downloadFile } from "../../../download-file.ts";
 import { messagePlugins } from "../../../markdown-files.ts";
 import { useDeviceRead } from "../../../read-view.ts";
 import { useDeviceReturn } from "../../../use-device-return.ts";
@@ -12,7 +11,7 @@ import { useFileActionRun } from "../../../use-file-actions.ts";
 import { isBinaryText, textLimitOf, useFileText } from "../../../use-file-text.ts";
 import type { FileText } from "../../../use-file-text.ts";
 import { useKeptScroll, usePanelFocus } from "../../../use-kept-scroll.ts";
-import type { FileReading } from "../../../use-kept-scroll.ts";
+import type { FileReading, ScrollPosition } from "../../../use-kept-scroll.ts";
 
 type FileBody =
   | { readonly kind: "loading" }
@@ -57,14 +56,20 @@ function noticeOf({ busy, result, run, dismiss }: ReturnType<typeof useFileActio
   return copying.hasFailed ? { id: "copy-failed", kind: "error", text: "Couldn’t copy", action: { label: "Try again", onClick: copying.again, busy: false }, onDismiss: copying.dismiss } : null;
 }
 
+/** The owner of a reading keeps the object itself, so it is written in place. */
+const sourcePositionOf = (kept: FileReading): ScrollPosition => (kept.sourcePosition ??= { top: 0, left: 0 });
+const keepSide = (kept: FileReading, isSource: boolean): void => {
+  kept.isSource = isSource;
+};
+
 /** Which side of a file shows and where each of the two is scrolled. The owner's reading keeps both for the next time. */
 function useSides(reading: FileReading | undefined, body: FileBody) {
   const [own] = useState((): FileReading => ({ position: { top: 0, left: 0 } }));
   const kept = reading ?? own;
-  const [sourcePosition] = useState(() => (kept.sourcePosition ??= { top: 0, left: 0 }));
+  const [sourcePosition] = useState(() => sourcePositionOf(kept));
   const [isSource, setSource] = useState(kept.isSource === true);
   const toggleSource = useCallback(() => {
-    kept.isSource = !isSource;
+    keepSide(kept, !isSource);
     setSource(!isSource);
   }, [kept, isSource]);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -113,7 +118,7 @@ export function useFileView(file: PreviewFile, reading: FileReading | undefined,
   const isThere = body.kind !== "gone" && status === "online";
   const acts = isThere && writable && action.available;
   const actions = {
-    download: isThere ? () => downloadFile(file) : null,
+    canDownload: isThere,
     reveal: acts ? () => void action.run("reveal") : null,
     open: acts && action.canOpen ? () => void action.run("open") : null,
   };

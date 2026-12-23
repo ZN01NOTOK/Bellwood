@@ -27,7 +27,7 @@ export interface FileActionStyle {
 
 /** Download, Show in Finder, and Open for a previewed file, plus the line that reports how the last action went. */
 export function useFileActions(file: PreviewFile): { render: (style: FileActionStyle) => React.ReactNode; resultLine: React.ReactNode } {
-  const { available, canOpen, busy, result, run } = useFileActionRun(file);
+  const { available, canOpen, busy, result: ended, run } = useFileActionRun(file);
 
   const render = (style: FileActionStyle) => (
     <>
@@ -46,9 +46,9 @@ export function useFileActions(file: PreviewFile): { render: (style: FileActionS
       )}
     </>
   );
-  const text = result?.kind === "failed" ? result.text : COPY_NOTICE;
-  const resultLine = result === null || busy !== null ? null : (
-    <span className={result.kind === "failed" ? "text-danger" : undefined} title={errorTitle(text)}>{errorLine(text)}</span>
+  const result = ended === null || busy !== null ? null : ended.kind === "failed" ? { text: ended.text, error: true } : { text: COPY_NOTICE, error: false };
+  const resultLine = result === null ? null : (
+    <span className={result.error ? "text-danger" : undefined} title={errorTitle(result.text)}>{errorLine(result.text)}</span>
   );
   return { render, resultLine };
 }

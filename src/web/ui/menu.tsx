@@ -61,6 +61,16 @@ export function MenuItem({ name, icon, end, disabled = false, onSelect }: MenuRo
   );
 }
 
+/** A row that saves a file under its own name. It is a link, so the browser does the rest. */
+export function MenuDownload({ name, file }: { name: string; file: { readonly url: string; readonly name: string } }) {
+  const phone = useMobileShell();
+  return (
+    <MenuPrimitive.Item asChild>
+      <a className="t-menu-row" data-phone={phone || undefined} href={file.url} download={file.name}><RowParts name={name} /></a>
+    </MenuPrimitive.Item>
+  );
+}
+
 /** A row of a menu that picks one of several. */
 export function MenuChoice({ checked, name, icon, end, disabled = false, onSelect }: MenuRowProps & { checked: boolean }) {
   const phone = useMobileShell();

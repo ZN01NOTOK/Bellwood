@@ -73,7 +73,7 @@ async function ready(count = 1, terminal = shell) {
   await waitFor(() => expect(sockets).toHaveLength(count));
   const socket = sockets[count - 1]!;
   const frame: TerminalServerFrame = { type: "ready", terminal, replay: "previous output" };
-  act(() => socket.onmessage!(new MessageEvent("message", { data: JSON.stringify(frame) })));
+  act(() => { socket.onmessage!(new MessageEvent("message", { data: JSON.stringify(frame) })); });
   return socket;
 }
 const button = (name: string) => screen.getByRole("button", { name });
@@ -154,7 +154,7 @@ it("leaves the output offline and never replays input when the computer returns"
 it("does not steal the terminal back after a takeover, even after network recovery", async () => {
   const view = page();
   const first = await ready();
-  act(() => first.onclose!(new CloseEvent("close", { code: 1000, reason: "Terminal opened in another view" })));
+  act(() => { first.onclose!(new CloseEvent("close", { code: 1000, reason: "Terminal opened in another view" })); });
   expect(screen.getByText("Terminal disconnected")).toBeInTheDocument();
   view.online(false);
   view.online(true);
@@ -239,7 +239,7 @@ it("handles expiry between the list and the socket handshake without a new shell
   history.claim("", 1)(shell);
   page(history);
   await waitFor(() => expect(sockets).toHaveLength(1));
-  act(() => sockets[0]!.onclose!(new CloseEvent("close", { code: 1008, reason: "Unknown terminal" })));
+  act(() => { sockets[0]!.onclose!(new CloseEvent("close", { code: 1008, reason: "Unknown terminal" })); });
   expect(button("Restart")).toBeInTheDocument();
   expect(localClient.openTerminal).not.toHaveBeenCalled();
 });

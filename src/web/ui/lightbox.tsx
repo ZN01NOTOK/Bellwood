@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PreviewFile } from "../components/FilePreview.tsx";
 import { useClient, useContentOwner } from "../device-scope.tsx";
-import { downloadFile } from "../download-file.ts";
 import type { Size } from "../image-zoom.ts";
 import { cardTarget, holdRead, onReadScopeRemoved, readDevice, type CardOwner } from "../read-scope.ts";
 import { useDeviceRead } from "../read-view.ts";
@@ -34,7 +33,7 @@ function FileControls({ file }: { file: PreviewFile }) {
   return (
     <>
       <div className="t-lightbox-group" role="group" aria-label="File actions">
-        <TargetIconButton aria-label="Download" onClick={() => downloadFile(file)}><Download /></TargetIconButton>
+        <a className="t-icon-button" href={file.url} download={file.name} aria-label="Download" title="Download"><Download /></a>
         {reveal && (
           <TargetIconButton aria-label="Show in Finder" disabled={busy !== null} onClick={() => void run("reveal")}>
             {busy === "reveal" ? <Loader size="button" /> : <Folder />}

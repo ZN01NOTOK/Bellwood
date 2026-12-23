@@ -1,6 +1,7 @@
 import { LRUCache } from "lru-cache";
 import { useEffect, useState } from "react";
-import { terminalTargetOf, type PmId, type TerminalId, type TerminalSessionSummary, type TerminalTarget } from "../../../../shared/index.ts";
+import { terminalTargetOf } from "../../../../shared/index.ts";
+import type { PmId, TerminalId, TerminalSessionSummary, TerminalTarget } from "../../../../shared/index.ts";
 import type { ShellModel } from "../../../components/WorkPanelShell.tsx";
 import type { DeviceKey } from "../../../devices.ts";
 import { TERMINAL_PROJECTS_MAX } from "../../../limits.ts";

@@ -10,6 +10,7 @@ import { DeviceScope } from "../device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceRead } from "../devices.ts";
 import { revokeReadScope } from "../read-scope.ts";
 import { DeviceReadsProvider } from "../read-view.ts";
+import { withPointerClicks } from "../test-pointer.ts";
 import { AreaRoot } from "./area.tsx";
 import { TargetImage } from "./image.tsx";
 import { TargetLightbox } from "./lightbox.tsx";
@@ -205,16 +206,16 @@ it("returns focus to the exact thumbnail after Escape and Close", async () => {
 it("uses the download URL, retries only the failed action and drops unavailable actions live", async () => {
   const { dialog, reads, post } = show();
   load(dialog);
-  for (const name of ["Download", "Show in Finder", "Open with default app"]) expect(button(name)).toHaveAttribute("title", name);
-  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  fireEvent.click(button("Download"));
-  expect(download.mock.contexts[0]).toHaveAttribute("href", file.url);
-  expect(download.mock.contexts[0]).toHaveAttribute("download", file.name);
+  for (const name of ["Show in Finder", "Open with default app"]) expect(button(name)).toHaveAttribute("title", name);
+  const download = screen.getByRole("link", { name: "Download" });
+  expect(download).toHaveAttribute("title", "Download");
+  expect(download).toHaveAttribute("href", file.url);
+  expect(download).toHaveAttribute("download", file.name);
   post.mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce({ target: "copy" });
   fireEvent.click(button("Open with default app"));
   expect(button("Show in Finder")).toBeDisabled();
   expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t open the file");
-  await userEvent.setup({ pointerEventsCheck: 0 }).click(button("Try again"));
+  await withPointerClicks(() => userEvent.setup({ pointerEventsCheck: 0 }).click(button("Try again")));
   expect(await screen.findByText(/Showing the copy/)).toBeInTheDocument();
   expect(post.mock.calls).toEqual([[file.target, "open"], [file.target, "open"]]);
   post.mockRejectedValueOnce(new Error("Unavailable"));
@@ -223,7 +224,9 @@ it("uses the download URL, retries only the failed action and drops unavailable 
   expect(post).toHaveBeenLastCalledWith(file.target, "reveal");
   act(() => reads.setState(link("online", false), true));
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-  expect(within(screen.getByRole("group", { name: "File actions" })).getAllByRole("button")).toEqual([button("Download")]);
+  const actions = within(screen.getByRole("group", { name: "File actions" }));
+  expect(actions.queryByRole("button")).toBeNull();
+  expect(actions.getByRole("link", { name: "Download" })).toBeInTheDocument();
   act(() => reads.setState(link("offline", false), true));
   expect(screen.queryByRole("group", { name: "File actions" })).toBeNull();
   expect(button("Fit")).toBeInTheDocument();
@@ -246,7 +249,7 @@ it.each([
 ])("omits forbidden file actions for $over with server availability $enabled", ({ over, enabled, reveal }) => {
   const { dialog } = show(over, enabled);
   load(dialog);
-  expect(button("Download")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Download" })).toBeInTheDocument();
   expect(!!screen.queryByRole("button", { name: "Show in Finder" })).toBe(reveal);
   expect(screen.queryByRole("button", { name: "Open with default app" })).toBeNull();
 });

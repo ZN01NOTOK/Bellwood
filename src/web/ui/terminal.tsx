@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
 import { UI_TARGET } from "../../shared/ui-target.ts";
-import { ConnectingTerminalInput } from "../components/ConnectingTerminalInput.tsx";
-import type TerminalSurface from "../components/TerminalSurface.tsx";
-import type { TerminalInput, TerminalLook } from "../components/TerminalSurface.tsx";
 import type { TerminalInputBuffer } from "../terminal-input.ts";
+import { terminalKeyData } from "../terminal-keys.ts";
 import { terminalThemeOf, type TerminalUiEvent } from "../terminal-model.ts";
+import type { TerminalInput, TerminalLook, TerminalScreenProps, useTerminalScreen } from "../terminal-screen.ts";
 import { Loader } from "./loader.tsx";
 
 const LOOK: TerminalLook = {
@@ -32,8 +32,58 @@ interface TargetTerminalProps {
   dispatch: (event: TerminalUiEvent) => void;
 }
 
-function TerminalScreen({ Surface, opening, onInputReady, ...props }: TargetTerminalProps & { Surface: typeof TerminalSurface | null }) {
-  const { buffer } = props;
+/** Takes the focus and what is typed while the shell is on its way. */
+function WaitingInput({ buffer, onRelease, onComposing }: { buffer: TerminalInputBuffer; onRelease: (focused: boolean) => void; onComposing: (active: boolean) => void }) {
+  const field = useCallback((node: HTMLTextAreaElement | null) => {
+    if (node) return () => onRelease(node === node.ownerDocument.activeElement);
+  }, [onRelease]);
+  const take = (event: FormEvent<HTMLTextAreaElement>) => {
+    const { isComposing, inputType } = event.nativeEvent as InputEvent;
+    if (isComposing) return;
+    const { value } = event.currentTarget;
+    if (inputType === "insertFromPaste") buffer.queuePaste(value);
+    else buffer.send(value.replace(/\r?\n/g, "\r"));
+    event.currentTarget.value = "";
+  };
+  return (
+    <textarea
+      ref={field}
+      autoFocus
+      aria-label="Terminal input"
+      autoCapitalize="off"
+      autoCorrect="off"
+      spellCheck={false}
+      className="t-terminal-input"
+      onKeyDown={(event) => {
+        const data = terminalKeyData(event);
+        if (!data) return;
+        event.preventDefault();
+        buffer.send(data);
+      }}
+      onPaste={(event) => {
+        event.preventDefault();
+        buffer.queuePaste(event.clipboardData.getData("text/plain"));
+      }}
+      onCompositionStart={() => onComposing(true)}
+      onCompositionEnd={(event) => {
+        buffer.send(event.currentTarget.value);
+        event.currentTarget.value = "";
+        onComposing(false);
+      }}
+      onInput={take}
+    />
+  );
+}
+
+type UseScreen = typeof useTerminalScreen;
+
+/** The hook is loaded on demand and stays the same one while this is on the page. */
+function Shell({ useScreen, ...props }: TerminalScreenProps & { useScreen: UseScreen }) {
+  const element = useRef<HTMLDivElement>(null);
+  return <div ref={element} className="t-terminal-shell" onPasteCapture={useScreen(element, props)} />;
+}
+
+function TerminalScreen({ useScreen, opening, onInputReady, ...props }: TargetTerminalProps & { useScreen: UseScreen | null }) {
   const [composing, setComposing] = useState(false);
   const takesFocus = useRef(opening);
   const release = useCallback((focused: boolean) => { takesFocus.current = focused; }, []);
@@ -42,28 +92,27 @@ function TerminalScreen({ Surface, opening, onInputReady, ...props }: TargetTerm
     if (takesFocus.current) input?.focus();
   }, [onInputReady]);
   // Swapping the field in the middle of a composition would lose the unfinished word.
-  if (Surface && !composing) return <Surface {...props} onInputReady={ready} look={LOOK} />;
-  return opening
-    ? <ConnectingTerminalInput send={(data) => buffer.send(data)} paste={(text) => { buffer.queuePaste(text); }} onRelease={release} onComposing={setComposing} />
-    : null;
+  if (useScreen && !composing) return <Shell {...props} useScreen={useScreen} onInputReady={ready} look={LOOK} />;
+  return opening ? <WaitingInput buffer={props.buffer} onRelease={release} onComposing={setComposing} /> : null;
 }
 
 /** The screen of a terminal. It fills a panel in fill mode. What the shell needs from you stands outside it. */
 export function TargetTerminal(props: TargetTerminalProps) {
   const { requestSeq, opening, dispatch } = props;
-  const [Surface, setSurface] = useState<typeof TerminalSurface | null>(null);
+  const [useScreen, setUseScreen] = useState<UseScreen | null>(null);
+  const isLoaded = useScreen !== null;
   useEffect(() => {
-    if (Surface) return;
+    if (isLoaded) return;
     let current = true;
-    void import("../components/TerminalSurface.tsx").then(
-      (module) => { if (current) setSurface(() => module.default); },
+    void import("../terminal-screen.ts").then(
+      (module) => { if (current) setUseScreen(() => module.useTerminalScreen); },
       () => { if (current) dispatch({ type: "open_failed", requestSeq, message: "Could not load terminal" }); },
     );
     return () => { current = false; };
-  }, [Surface, dispatch, requestSeq]);
+  }, [isLoaded, dispatch, requestSeq]);
   return (
     <div className="t-terminal" data-terminal-surface="" aria-busy={opening || undefined}>
-      <TerminalScreen key={requestSeq} {...props} Surface={Surface} />
+      <TerminalScreen key={requestSeq} {...props} useScreen={useScreen} />
       {opening && <div className="t-terminal-wait"><Loader size="page" /></div>}
     </div>
   );

@@ -14,7 +14,7 @@ import { TERMINAL_STATUS_REFRESH_MS } from "../limits.ts";
 import { ConnectingTerminalInput } from "./ConnectingTerminalInput.tsx";
 import { useProjectTerminal, useTerminalShortcut } from "../use-project-terminal.ts";
 import type TerminalSurface from "./TerminalSurface.tsx";
-import type { TerminalInput } from "./TerminalSurface.tsx";
+import type { TerminalInput } from "../terminal-screen.ts";
 
 type Context = { trigger: ReactNode; pane: ReactNode };
 const Placement = createContext<Context>({ trigger: null, pane: null });

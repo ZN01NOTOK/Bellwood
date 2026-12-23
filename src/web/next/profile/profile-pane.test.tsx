@@ -83,8 +83,9 @@ const ask = async (name: string) => {
   return dialog;
 };
 const press = async (dialog: HTMLElement, name: string) => pointerClick(within(dialog).getByRole("button", { name }));
+const modelRow = () => within(row("Model")).getByRole("button");
 const pick = async (name: string) => {
-  await pointerClick(button("Change model"));
+  await pointerClick(modelRow());
   await pointerClick(await screen.findByRole("menuitemradio", { name }));
 };
 const posts = (path: RegExp) => api.callsTo("POST", path);
@@ -141,7 +142,7 @@ describe("Profile home", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Not ready yet");
     for (const name of ["New session", "Pin", "Archive"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(within(row("Folder")).queryByRole("button")).toBeNull();
-    expect(button("Change model")).toBeDisabled();
+    expect(within(row("Model")).queryByRole("button")).toBeNull();
     expect(screen.getByRole("combobox", { name: "Fallback" })).toBeDisabled();
   });
 
@@ -149,7 +150,7 @@ describe("Profile home", () => {
     const view = await open();
     view.rerender(<Column readOnly />);
     expect(row("Memory")).toHaveTextContent("4 files");
-    expect(button("Change model")).toBeDisabled();
+    expect(within(row("Model")).queryByRole("button")).toBeNull();
     expect(screen.getByRole("combobox", { name: "Fallback" })).toBeDisabled();
     for (const name of ["New session", "Pin", "Archive"]) {
       expect(button(name)).toHaveAttribute("aria-disabled", "true");
@@ -186,6 +187,27 @@ describe("Profile home", () => {
 });
 
 describe("Model", () => {
+  it.each(["Model", "Opus High"])("opens from the whole row, here on %s, and Escape returns the focus to it", async (text) => {
+    await open();
+    expect(modelRow()).toHaveAttribute("aria-expanded", "false");
+    await pointerClick(within(row("Model")).getByText(text));
+    expect(await screen.findByRole("dialog", { name: "Change model" })).toBeInTheDocument();
+    expect(modelRow()).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(modelRow()).toHaveFocus();
+    expect(api.callsTo("PUT", /persona/)).toHaveLength(0);
+  });
+
+  it("keeps an open picker and its draft when the computer goes offline", async () => {
+    const view = await open();
+    await pick("Sonnet");
+    view.rerender(<Column readOnly />);
+    expect(screen.getByRole("menuitemradio", { name: "Sonnet" })).toHaveAttribute("aria-checked", "true");
+    await pointerClick(button("Cancel"));
+    await waitFor(() => expect(within(row("Model")).queryByRole("button")).toBeNull());
+  });
+
   it("changes nothing until Save, shows what the server kept and returns the focus", async () => {
     api.putPersona = () => ({ status: 200, body: { changed: true, persona: { ...PERSONA, model: "sonnet" } } });
     await open();
@@ -198,7 +220,7 @@ describe("Model", () => {
     await pointerClick(button("Save"));
     await waitFor(() => expect(row("Model")).toHaveTextContent("Sonnet High"));
     expect(api.callsTo("PUT", /persona/)[0]!.body).toEqual({ vendor: "claude", model: "sonnet", effort: "high" });
-    await waitFor(() => expect(button("Change model")).toHaveFocus());
+    await waitFor(() => expect(modelRow()).toHaveFocus());
   });
 
   it("keeps the pick and says why when it was not saved, and saves on the next press", async () => {

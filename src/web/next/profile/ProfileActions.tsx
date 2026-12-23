@@ -20,8 +20,8 @@ export function ProfileActions({ pm, renewing, switching, readOnly, pinned, pinD
 }) {
   const client = useClient();
   const [asking, setAsking] = useState<"renew" | "archive" | null>(null);
-  const renew = useConfirmed("Couldn’t start a new session", () => client.postRenewSession(pm.id));
-  const archive = useConfirmed("Not archived", () => client.postArchivePm(pm.id));
+  const renew = useConfirmed(pm.id, "Couldn’t start a new session", () => client.postRenewSession(pm.id));
+  const archive = useConfirmed(pm.id, "Not archived", () => client.postArchivePm(pm.id));
   const subject = `${client.device ?? ""}:${pm.id}`;
   const close = () => {
     setAsking(null);

@@ -1,5 +1,6 @@
 import type { PersonaView, Project, ProjectFolder, TriggerRecord } from "../../../shared/index.ts";
-import { folderBaseName, infoPageTitle, type InfoPage } from "../../info-rows.ts";
+import { folderBaseName, infoPageTitle } from "../../info-rows.ts";
+import type { InfoPage } from "../../info-rows.ts";
 import { isSupportedMemoryFinding } from "../../memory-model.ts";
 
 export interface HomeRow {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type * as React from "react";
-import { splitModelEffort, type FallbackChoice, type PersonaView, type Pm, type Project, type ProjectFolder, type TriggerRecord } from "../../../shared/index.ts";
+import { splitModelEffort } from "../../../shared/index.ts";
+import type { FallbackChoice, PersonaView, Pm, Project, ProjectFolder, TriggerRecord } from "../../../shared/index.ts";
 import { capabilitySections, capabilityTotals, useCapabilitiesView } from "../../capabilities-model.ts";
 import { formatModelSummary } from "../../components/InfoTab.tsx";
 import { ModelPicker } from "../../components/ModelPicker.tsx";
@@ -8,9 +9,7 @@ import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { useClient } from "../../device-scope.tsx";
 import type { InfoPage } from "../../info-rows.ts";
 import { useModelCatalog, useModelCatalogs, useRefreshModelCatalogs } from "../../models.tsx";
-import { TargetIconButton } from "../../ui/button.tsx";
 import { TargetSelect } from "../../ui/select.tsx";
-import { ChevronDown } from "../../ui/target-icons.ts";
 import { useFallback, useModelSave } from "./home-model.ts";
 import { homeRows } from "./rows.ts";
 
@@ -43,6 +42,7 @@ export function ProfileHome({ pm, project, folders, triggers, persona, onPersona
   const saveModel = useModelSave(pm.id, onPersona);
   const fallback = useFallback(pm, defaultFallback);
   const [isPicking, setPicking] = useState(false);
+  const model = formatModelSummary(persona, catalog);
   const only = folders.length === 1 ? folders[0] : undefined;
   const rows = homeRows({ persona, folders, triggers, archived, project, changedCapabilities: capabilities === undefined ? null : capabilityTotals(capabilitySections(capabilities)).pinned });
 
@@ -57,24 +57,20 @@ export function ProfileHome({ pm, project, folders, triggers, persona, onPersona
   };
   return (
     <div ref={rowsRef}>
-      <TargetSettingsRow
-        label="Model"
-        value={formatModelSummary(persona, catalog)}
-        control={(
-          <ModelPicker
-            id={`${device ?? ""}:${pm.id}`}
-            open={isPicking}
-            onOpenChange={pick}
-            side="bottom"
-            trigger={<TargetIconButton quiet aria-label="Change model" disabled={locked && !isPicking}><ChevronDown /></TargetIconButton>}
-            value={{ vendor: persona.vendor, ...splitModelEffort(persona.vendor, persona.model, persona.effort, catalog) }}
-            catalogs={catalogs}
-            switchingTo={persona.switchingToVendor ?? null}
-            onSave={saveModel}
-            onManageProviders={onManageProviders}
-          />
-        )}
-      />
+      {locked && !isPicking ? <TargetSettingsRow label="Model" value={model} /> : (
+        <ModelPicker
+          id={`${device ?? ""}:${pm.id}`}
+          open={isPicking}
+          onOpenChange={pick}
+          side="bottom"
+          trigger={<TargetSettingsRow label="Model" value={model} />}
+          value={{ vendor: persona.vendor, ...splitModelEffort(persona.vendor, persona.model, persona.effort, catalog) }}
+          catalogs={catalogs}
+          switchingTo={persona.switchingToVendor ?? null}
+          onSave={saveModel}
+          onManageProviders={onManageProviders}
+        />
+      )}
       <TargetSettingsRow
         label="Fallback"
         error={fallback.error}

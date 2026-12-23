@@ -299,7 +299,10 @@ function useAskedFocus(row: RefObject<HTMLElement | null>, asks: boolean): void 
 }
 
 /** Target look: a name on the left and at most one value and one control on the right. */
-export function TargetSettingsRow({ label, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, question, columns, error }: TargetSettingsRowProps) {
+export function TargetSettingsRow({ label, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, question, columns, error, ...rest }: TargetSettingsRowProps) {
+  // As the trigger of a popover, the row gets the props of its button from Radix. A view never writes them.
+  const trigger: ComponentProps<"button"> = rest;
+  const floats = trigger["aria-haspopup"] !== undefined;
   const name = useId();
   const note = useId();
   const row = useRef<HTMLDivElement>(null);
@@ -310,11 +313,11 @@ export function TargetSettingsRow({ label, value, inlineAction, control, onOpen,
   const failed = error != null && error !== "";
   const hasValue = value !== undefined && value !== null && value !== "";
   const hasControl = inlineAction !== undefined || (control !== undefined && control !== null && control !== false);
-  const Turn = expanded === undefined ? TargetChevronRight : expanded ? TargetChevronUp : TargetChevronDown;
+  const Turn = expanded ? TargetChevronUp : floats || expanded === false ? TargetChevronDown : TargetChevronRight;
   const nameText = <span id={name} className="t-set-name" title={label}>{label}</span>;
   const valueText = hasValue && <span className="t-set-value" title={typeof value === "string" ? value : undefined}>{value}</span>;
   const loader = <span className="t-set-busy"><TargetLoader size="button" /></span>;
-  const opens = onOpen !== undefined;
+  const opens = onOpen !== undefined || floats;
   const turns = opens && !acts;
   const main = (
     <>
@@ -344,7 +347,20 @@ export function TargetSettingsRow({ label, value, inlineAction, control, onOpen,
     <div ref={row} className="t-set" data-opens={opens || undefined} data-error={failed || undefined}>
       <div className="t-set-row" role="group" aria-labelledby={name} aria-describedby={failed ? note : undefined}>
         {opens
-          ? <button type="button" className="t-set-main" aria-expanded={expanded} aria-disabled={busy || undefined} onClick={() => { if (!busy) onOpen(); }}>{main}</button>
+          ? <button
+              aria-expanded={expanded}
+              {...trigger}
+              type="button"
+              className="t-set-main"
+              aria-disabled={busy || undefined}
+              onClick={(event) => {
+                if (busy) return;
+                trigger.onClick?.(event);
+                onOpen?.();
+              }}
+            >
+              {main}
+            </button>
           : <div className="t-set-main">{main}</div>}
         {columns?.map((column) => <span key={column.headerId} role="group" aria-labelledby={`${name} ${column.headerId}`} className="t-set-column">{column.control}</span>)}
         {hasControl && (

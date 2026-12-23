@@ -1,8 +1,5 @@
-import { useMutation } from "@tanstack/react-query";
-import {
-  AVAILABILITY_LABELS, isAgentVendor, isSelectable, pickableVendorCatalogs, vendorLabel,
-  type AgentSetting, type FallbackChoice, type PersonaView, type Pm, type PmFallbackChoice, type PmId,
-} from "../../../shared/index.ts";
+import { AVAILABILITY_LABELS, isAgentVendor, isSelectable, pickableVendorCatalogs, vendorLabel } from "../../../shared/index.ts";
+import type { AgentSetting, FallbackChoice, PersonaView, Pm, PmFallbackChoice, PmId } from "../../../shared/index.ts";
 import { useReadMutation } from "../../data-view.ts";
 import { useClient } from "../../device-scope.tsx";
 import { webErrorText } from "../../format.ts";
@@ -37,10 +34,11 @@ export function useModelSave(pmId: PmId, store: (persona: PersonaView) => void) 
 export function useFallback(pm: Pm, defaultFallback: FallbackChoice) {
   const client = useClient();
   const catalogs = useModelCatalogs();
-  const { mutate, isPending, variables, error } = useMutation(
+  const { mutate, isPending, variables, error } = useReadMutation(
     {
       scope: { id: `pm-fallback:${client.device ?? ""}:${pm.id}` },
-      mutationFn: (vendor: PmFallbackChoice) => client.putPmFallback(pm.id, { vendor }),
+      reads: () => personaQueryKey(client.device, pm.id),
+      send: (vendor: PmFallbackChoice) => client.putPmFallback(pm.id, { vendor }),
     },
     useHubQueryClient(),
   );
@@ -64,8 +62,9 @@ export function useFallback(pm: Pm, defaultFallback: FallbackChoice) {
 }
 
 /** One request behind a confirmation. `onDone` belongs to the screen that asked, so it does not run once that screen is gone. */
-export function useConfirmed(what: string, send: () => Promise<unknown>) {
-  const { mutate, isPending, error, reset } = useMutation({ mutationFn: send }, useHubQueryClient());
+export function useConfirmed(pmId: PmId, what: string, send: () => Promise<unknown>) {
+  const { device } = useClient();
+  const { mutate, isPending, error, reset } = useReadMutation({ reads: () => personaQueryKey(device, pmId), send }, useHubQueryClient());
   return {
     busy: isPending,
     error: error === null ? null : failure(what, error),

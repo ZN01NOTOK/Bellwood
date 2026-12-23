@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { FallbackChoice, Pm, Project, ProjectFolder, TriggerRecord } from "../../../shared/index.ts";
-import { infoPageTitle, type InfoPage } from "../../info-rows.ts";
+import { infoPageTitle } from "../../info-rows.ts";
+import type { InfoPage } from "../../info-rows.ts";
 import { usePersona } from "../../pm-persona.ts";
 import { AreaRoot } from "../../ui/area.tsx";
 import { Empty, LoadFailed } from "../../ui/empty.tsx";

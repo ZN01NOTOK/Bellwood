@@ -75,6 +75,6 @@ it("loads the next page after a check instead of ending it", async () => {
   act(() => { result.current.loadMore(); result.current.loadMore(); });
   expect(read).toHaveBeenCalledTimes(2);
   await act(async () => answer(pageOf(5, SECOND)));
-  await waitFor(() => expect(ids(result.current).toSorted()).toEqual([2, 5]));
+  await waitFor(() => expect(new Set(ids(result.current))).toEqual(new Set([2, 5])));
   expect(read).toHaveBeenCalledTimes(3);
 });

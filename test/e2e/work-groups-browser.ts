@@ -1118,7 +1118,8 @@ async function longHistory(t: TestContext, browser: Browser, dir: string) {
   await a.and(page.locator(":focus")).waitFor();
   assert.ok(Math.abs(await offset(page, target) - before) <= 1);
   await shot(page, "row-423");
-  await panel(page).getByRole("button", { name: "Show newer" }).click();
+  // A real click scrolls to the button first, and each arrival at the top already loads a page by itself.
+  await panel(page).getByRole("button", { name: "Show newer" }).dispatchEvent("click");
   await row(page, "worker:" + order[399]).waitFor();
   await a.click();
   await panel(page).getByRole("button", { name: "View reports" }).click();

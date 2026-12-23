@@ -1,5 +1,5 @@
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
+import { useEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { WorkPage, WorkQuery } from "../shared/task-groups.ts";
 import { ApiError, createClient } from "./client.ts";
@@ -220,6 +220,37 @@ it("runs a page asked for during a check after that check", async () => {
   await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
   expect(rows(result.current.pages)).toEqual([1, 2, 30, 31]);
   expect(read.mock.calls.filter(([, query]) => query.cursor)).toEqual([]);
+});
+
+it("stops loading in the same step that shows the new page, so the reader's place is kept in that step too", async () => {
+  const client = createClient(null);
+  vi.spyOn(client, "fetchWorkPage").mockImplementation(async (_, query) => paged(query, 1));
+  const steps: [number, boolean][] = [];
+  const access = accessOf();
+  const { result } = renderHook(() => {
+    const list = useWorkPage(access, HISTORY);
+    steps.push([list.pages.length, list.loading]);
+    return list;
+  }, { wrapper: ({ children }: { children: ReactNode }) => <DeviceScope client={client} server={makeSnapshot().server}>{children}</DeviceScope> });
+  await waitFor(() => expect(result.current.canPage).toBe(true));
+  act(() => result.current.next());
+  await waitFor(() => expect(result.current.pages).toHaveLength(2));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(steps.filter(([pages]) => pages === 2).every(([, loading]) => !loading)).toBe(true);
+});
+
+it("loads on when each new page asks for the next one", async () => {
+  const client = createClient(null);
+  vi.spyOn(client, "fetchWorkPage").mockImplementation(async (_, query) => paged(query, 1));
+  const wrapper = ({ children }: { children: ReactNode }) => <DeviceScope client={client} server={makeSnapshot().server}>{children}</DeviceScope>;
+  function Filler({ list }: { list: WorkResult }) {
+    useEffect(() => { if (list.canPage && list.pages.length < 4) list.next(); }, [list]);
+    return <output>{list.pages.length}</output>;
+  }
+  const access = accessOf();
+  function Screen() { return <Filler list={useWorkPage(access, HISTORY)} />; }
+  const { container } = render(<Screen />, { wrapper });
+  await waitFor(() => expect(container.textContent).toBe("4"));
 });
 
 it("drops an answer asked for before work changed, reads once for a burst, and leaves other owners alone", async () => {

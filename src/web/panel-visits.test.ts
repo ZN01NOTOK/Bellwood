@@ -89,7 +89,7 @@ it("keeps a project's place while its computer is away, and shows none of it onc
     pms: [pm], projects: [makeProject({ conversationId: 1 })], workCapabilities: { ...WORK_CAPABILITIES, windows: true },
   }) }), connection: "open" as const };
   const navigate = vi.fn();
-  const page = ({ id, status }: { id: string; status: string }) => {
+  const usePage = ({ id, status }: { id: string; status: string }) => {
     const current = { state, key: "local", status };
     const model = {
       current, routedDevice: current, fleet: { devices: [current] }, hub: { client: localClient }, navigate,
@@ -98,7 +98,7 @@ it("keeps a project's place while its computer is away, and shows none of it onc
     const content = { active: { id: 1, pm }, workTab: "active", toggleRail: vi.fn() } as unknown as ShellContent;
     return usePanelVisits(model, content, host, null).work!;
   };
-  const { result, rerender } = renderHook(page, { initialProps: { id: "a", status: "online" } });
+  const { result, rerender } = renderHook(usePage, { initialProps: { id: "a", status: "online" } });
   rerender({ id: "a", status: "offline" });
   expect(result.current).toMatchObject({ online: false, denied: false });
   act(() => result.current.open({ view: "history" }));

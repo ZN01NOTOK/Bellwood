@@ -93,16 +93,17 @@ function usePaging({ query }: ReturnType<typeof useWorkQuery>, enabled: boolean)
   const data = query.data as WorkWindow | undefined;
   const forward = asked?.direction === "next";
   const possible = enabled && (forward ? hasNextPage : hasPreviousPage);
+  // Neither changed nor failed since it was sent means that a check took its place, so it is sent again.
+  const settled = !isFetching && asked?.from !== undefined && (asked.from !== data || isError);
   useEffect(() => {
     if (!asked || isFetching) return;
     const { direction, from } = asked;
-    // Neither changed nor failed since it was sent: a check took its place, so it is sent again.
-    if (!possible || (from && (from !== data || isError))) return setAsked(null);
+    if (!possible || settled) return setAsked((now) => (now === asked ? null : now));
     if (!from) setAsked({ direction, from: data! });
     void (forward ? fetchNextPage : fetchPreviousPage)({ cancelRefetch: false });
-  }, [asked, isFetching, isError, possible, data, forward, fetchNextPage, fetchPreviousPage]);
-  const ask = useCallback((direction: Direction) => setAsked((prev) => prev ?? { direction }), []);
-  return [asked?.direction ?? null, ask] as const;
+  }, [asked, isFetching, settled, possible, data, forward, fetchNextPage, fetchPreviousPage]);
+  const ask = useCallback((direction: Direction) => setAsked((prev) => (prev === null || settled ? { direction } : prev)), [settled]);
+  return [asked !== null && !settled, ask] as const;
 }
 
 export function useWorkPage(access: WorkAccess | null, filter: WorkQuery | null): WorkResult {
@@ -127,7 +128,7 @@ export function useWorkPage(access: WorkAccess | null, filter: WorkQuery | null)
 
   const failure = !query.isError || isFetching ? null : pages.length === 0 ? "first"
     : isFetchNextPageError ? "next" : isFetchPreviousPageError ? "previous" : "check";
-  const loading = enabled && (asked !== null || (isFetching && (pages.length === 0 || query.isFetchingNextPage || query.isFetchingPreviousPage)));
+  const loading = enabled && (asked || (isFetching && (pages.length === 0 || query.isFetchingNextPage || query.isFetchingPreviousPage)));
   const more = pages.length > 0 && query.hasNextPage;
   const newer = pages.length > 0 && query.hasPreviousPage;
   const canPage = enabled && !loading;

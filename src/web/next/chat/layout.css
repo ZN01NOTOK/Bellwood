@@ -1,6 +1,6 @@
 [data-look="new"][data-area="chat"] .nc-chat { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
 [data-look="new"][data-area="chat"] .nc-log { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
-[data-look="new"][data-area="chat"] .nc-scroll { min-height: 0; flex: 1; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; }
+[data-look="new"][data-area="chat"] .nc-scroll { position: relative; min-height: 0; flex: 1; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; }
 [data-look="new"][data-area="chat"] .nc-column { display: flex; box-sizing: border-box; width: 100%; min-height: 100%; margin: 0 auto; flex-direction: column; padding-top: 0.75rem; padding-bottom: 1.25rem; }
 [data-look="new"][data-area="chat"] .nc-main { max-width: calc(var(--t-conversation-max-width) + 3rem); padding-right: 1.5rem; padding-left: 1.5rem; }
 [data-look="new"][data-area="chat"] .nc-low { display: flex; flex-direction: column; }

@@ -1,6 +1,7 @@
 import { defaultRangeExtractor, measureElement, observeElementRect, useVirtualizer, type Range, type ReactVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { LOAD_OLDER_DISTANCE_PX } from "./limits.ts";
+import { useRootRemPx } from "./shell-layout.ts";
 import type { OlderState } from "./state.ts";
 import type { MessageId } from "../shared/index.ts";
 
@@ -14,6 +15,7 @@ type RowVirtualizer = ReactVirtualizer<HTMLDivElement, Element>;
 type FocusChange = Pick<FocusEvent, "target" | "relatedTarget">;
 
 export interface VirtualRowsOptions {
+  /** The scroller. It is positioned, since the list measures how far it is from the top of it. */
   scrollRef: RefObject<HTMLDivElement | null>;
   following: boolean;
   prepending: boolean;
@@ -98,15 +100,20 @@ export function useVirtualRows({ scrollRef, listRef, count, getItemKey, followin
     rangeExtractor,
   });
 
+  const remPx = useRootRemPx();
   const marginRef = useRef<number | null>(null);
+  const measuredRem = useRef(remPx);
   useLayoutEffect(() => {
     const margin = listRef.current?.offsetTop ?? 0;
     const el = scrollRef.current;
+    // Another text size also moves the list, but then the rows change as well and the view keeps its own place.
+    const isRescaled = measuredRem.current !== remPx;
+    measuredRem.current = remPx;
     // The virtualizer anchors prepended rows but not a change of the content above the list (the load-earlier button unmounting with the last page).
-    if (el && marginRef.current !== null && margin !== marginRef.current && !isAtBottom(el)) el.scrollTop += margin - marginRef.current;
+    if (el && !isRescaled && marginRef.current !== null && margin !== marginRef.current && !isAtBottom(el)) el.scrollTop += margin - marginRef.current;
     marginRef.current = margin;
     setScrollMargin(margin);
-  }, [scrollRef, listRef, headLayoutKey]);
+  }, [scrollRef, listRef, headLayoutKey, remPx]);
 
   const onFocus = useCallback(
     (event: FocusChange) => {

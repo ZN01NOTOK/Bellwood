@@ -50,11 +50,15 @@ export function useListRows({ count, keyOf, position, focusKey }: ListRowsOption
   const lastRowPx = useRef(rowPx);
   useLayoutEffect(() => {
     if (lastRowPx.current === rowPx) return;
-    const scale = rowPx / lastRowPx.current;
     lastRowPx.current = rowPx;
-    const top = position.top * scale;
+    // Until the rows are measured again, their places here are those of the old size.
+    const held = virtualizer.getVirtualItemForOffset(position.top);
     virtualizer.measure();
-    if (scrollRef.current) scrollRef.current.scrollTop = top;
+    const view = scrollRef.current;
+    if (!held || !view) return;
+    view.scrollTop = (held.index + (position.top - held.start) / held.size) * rowPx;
+    // The scroll event comes too late: rows that are measured before it would put back the offset from before.
+    virtualizer.scrollOffset = view.scrollTop;
   }, [virtualizer, rowPx, position]);
 
   const returnTo = useRef(focusKey);

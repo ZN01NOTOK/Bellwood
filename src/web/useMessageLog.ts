@@ -198,6 +198,8 @@ function useLineAcrossScales(logRef: RefObject<HTMLDivElement | null>, list: Ref
       for (const el of rows) virtualizer.resizeItem(Number(el.dataset.index), el.offsetHeight);
       const box = row.getBoundingClientRect();
       log.scrollTop += box.top - log.getBoundingClientRect().top + part * box.height;
+      // The scroll event comes too late: rows that are measured before it would put back the offset from before.
+      virtualizer.scrollOffset = log.scrollTop;
     });
   }, [logRef, list, virtualizer, following]);
 }

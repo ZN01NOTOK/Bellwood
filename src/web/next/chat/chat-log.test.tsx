@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Message } from "../../../shared/index.ts";
 import { sentFileUrl } from "../../../shared/index.ts";
 import type { TurnSummary } from "../../../shared/turn.ts";
@@ -12,6 +14,7 @@ import { DEFAULT_UI_SCALE, saveUiScale } from "../../ui-scale.ts";
 import { ChatLog } from "./index.tsx";
 import type { ChatLogProps, ChatSource } from "./index.tsx";
 
+const LAYOUT_CSS = readFileSync(join(import.meta.dirname, "layout.css"), "utf8");
 const VIEW_PX = 400;
 const LINE_PX = 36;
 let rowPx = 100;
@@ -279,6 +282,10 @@ describe("the line of Copy under a reply", () => {
     expect(lines()).toEqual(["answer 2"]);
     point(screen.getByText("answer 4"), 350);
     expect(lines()).toEqual(["answer 2", "answer 4"]);
+    point(log().querySelector(".nc-column")!, 380);
+    expect(lines()).toEqual(["answer 2", "answer 4"]);
+    point(log().querySelector(".nc-column")!, 250);
+    expect(lines()).toEqual(["answer 2"]);
     point(screen.getByText("question 1"), 50);
     expect(lines()).toEqual([]);
     point(screen.getByText("answer 2"), 150);
@@ -468,6 +475,54 @@ describe("the reader's place", () => {
     rowPx = 120;
     act(() => saveUiScale("xl"));
     expect(topOf(21)).toBeCloseTo(-60);
+  });
+
+  describe("under the header of its panel", () => {
+    const HEADER_PX = 56;
+    let paddingPx = 12;
+    beforeEach(() => {
+      paddingPx = 12;
+      const styles = document.head.appendChild(document.createElement("style"));
+      // Only which element is positioned matters here, and jsdom has no layout.
+      styles.textContent = LAYOUT_CSS.replaceAll('[data-look="new"][data-area="chat"] ', "");
+      onTestFinished(() => styles.remove());
+      const isPositioned = (el: Element) => getComputedStyle(el).position === "relative";
+      vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+        return this.matches(".nc-rows") ? paddingPx + (isPositioned(this.closest('[role="log"]')!) ? 0 : HEADER_PX) : 0;
+      });
+      const rectOf = vi.mocked(Element.prototype.getBoundingClientRect).getMockImplementation()!;
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const rect = rectOf.call(this);
+        return this.closest("[data-index]") ? DOMRect.fromRect({ y: rect.y + paddingPx, width: rect.width, height: rect.height }) : rect;
+      });
+    });
+    const seenTop = (id: number) => topOf(id)! + paddingPx;
+
+    it("comes back to the same line after another conversation", async () => {
+      const view = show(a);
+      await settle();
+      await read(41, 70);
+      view.show(b);
+      await settle();
+      view.show(a);
+      await settle();
+      expect(topOf(41)).toBe(70);
+    });
+
+    it("holds the same line however often the text size changes", async () => {
+      show(a);
+      await settle();
+      await read(41, -62);
+      expect(seenTop(41)).toBe(-50);
+      for (let i = 0; i < 4; i++) {
+        for (const [scale, row, padding] of [["xl", 120, 14], [DEFAULT_UI_SCALE, 100, 12]] as const) {
+          [rowPx, paddingPx] = [row, padding];
+          act(() => saveUiScale(scale));
+          await settle();
+          expect(seenTop(41)).toBeCloseTo(-row / 2);
+        }
+      }
+    });
   });
 
   it("goes to the end with the focus on the log", async () => {

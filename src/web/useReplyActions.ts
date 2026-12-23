@@ -6,7 +6,7 @@ const ACTIONS = ":scope > .t-message-actions";
 
 /**
  * Opens the line of actions under the reply that the pointer moves onto, and closes it so that nothing under the pointer moves.
- * While the pointer is on something further down, the line stays, because closing it would pull that away from under a press.
+ * While the pointer is level with the line or further down, beside the messages too, the line stays, because closing it would pull what is there away from under a press.
  * Returns whether a line is open. `heldEnd` gets the scroll height up to which a log that follows its end stays where it is.
  */
 export function useReplyActions(logRef: RefObject<HTMLElement | null>, heldEnd: RefObject<number>): boolean {
@@ -39,8 +39,7 @@ export function useReplyActions(logRef: RefObject<HTMLElement | null>, heldEnd: 
       if (!(target instanceof Element) || (x === last.x && y === last.y)) return;
       last = { x, y };
       const reply = target.closest<HTMLElement>(REPLY);
-      const isOnRow = target.closest("[data-index]") !== null;
-      const kept = open.filter((other) => other.isConnected && (other === reply || (isOnRow && y >= other.getBoundingClientRect().bottom)));
+      const kept = open.filter((other) => other.isConnected && (other === reply || y >= (other.querySelector(ACTIONS) ?? other).getBoundingClientRect().top));
       show(reply?.querySelector(ACTIONS) && !kept.includes(reply) ? [...kept, reply] : kept);
     };
     log.addEventListener("pointermove", (event) => {

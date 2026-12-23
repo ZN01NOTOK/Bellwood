@@ -20,7 +20,7 @@ import {
   type PostRouterCommandTarget,
 } from "../../shared/index.ts";
 import { ApiError, type HubClient } from "../client.ts";
-import { DeviceScope, DeviceScopeOf, FleetDeviceScopes, FleetLooks, type DeviceScopeLookup } from "../device-scope.tsx";
+import { DeviceScope, DeviceScopeOf, FleetDeviceScopes, FleetLooks, useClient, type DeviceScopeLookup } from "../device-scope.tsx";
 import type { ComposerSource, MenuItem } from "../composer-suggest.ts";
 import { submitDecision } from "../decision-actions.ts";
 import {
@@ -31,7 +31,7 @@ import {
   useDecisionDraft,
 } from "../decision-drafts.ts";
 import { LOCAL_DEVICE, isDeviceWritable, isReadOnly, type DeviceView } from "../devices.ts";
-import { errorText, type ErrorLike } from "../format.ts";
+import { errorText, webErrorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { targetUnavailable, useRouterCommands } from "../router-commands.ts";
 import { routerHostStateOf, type RouterHost } from "../router-host.ts";
@@ -43,6 +43,7 @@ import type {
   RouterTargetCandidate,
 } from "../selectors.ts";
 import { useAskDetail } from "../use-waiting.ts";
+import type { WaitingCard } from "../waiting-cards.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { uploadThenSend, type DraftSlot, type StagedFiles } from "../upload.ts";
@@ -84,14 +85,24 @@ function isForbiddenPeerError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 403 && err.code === "forbidden_peer";
 }
 
+/** Offers a decision only once everything it allows is on screen. */
+function WaitingSandboxCard({ card, online, deviceName }: { card: WaitingCard; online: boolean; deviceName: string | undefined }) {
+  const { card: whole, error } = useAskDetail(card, useClient())!;
+  if (whole.sandbox === null) return null;
+  return (
+    <SandboxApprovalCard approvalId={whole.sandbox.approvalId} text={whole.sandbox.text} disabled={!online || !whole.ready} loadError={error ? webErrorText(error) : null} deviceName={deviceName} />
+  );
+}
+
 function useFleetApprovalCards({ approvals, multiDevice }: FleetRouterView): readonly ReactNode[] {
-  return useMemo(() => approvals.map(({ card: { key, sandbox, app: card }, deviceKey, deviceName, self, online }) => {
+  return useMemo(() => approvals.map(({ card: waiting, deviceKey, deviceName, self, online }) => {
+    const { key, sandbox, app: card, ready } = waiting;
     const name = multiDevice || !self ? deviceName : undefined;
     return (
       <div key={key} data-waiting-card={key}>
         <DeviceScopeOf deviceKey={deviceKey}>
-          {sandbox && <SandboxApprovalCard approvalId={sandbox.approvalId} text={sandbox.text} disabled={!online} deviceName={name} />}
-          {card && <AppApprovalCard {...card} disabled={!online} deviceName={name} />}
+          {sandbox && <WaitingSandboxCard card={waiting} online={online} deviceName={name} />}
+          {card && <AppApprovalCard {...card} disabled={!online || !ready} deviceName={name} />}
         </DeviceScopeOf>
       </div>
     );
@@ -207,7 +218,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
     () => (expandedEntry === null || !detail?.card.decision ? expandedEntry : { ...expandedEntry, card: detail.card, decision: detail.card.decision }),
     [expandedEntry, detail],
   );
-  const detailError = useMemo(() => (detail?.error ? errorText(detail.error) : null), [detail?.error]);
+  const detailError = useMemo(() => (detail?.error ? webErrorText(detail.error) : null), [detail?.error]);
   useLayoutEffect(() => {
     if (keyboardSelection.current === expandedKey) questionHeading.current?.focus({ preventScroll: true });
     keyboardSelection.current = null;

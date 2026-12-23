@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyRouterSlice, type Message, type RouterDecisionItem, type StateSnapshot, type WaitingCardRow, type WaitingCoverage } from "../shared/index.ts";
+import { emptyRouterSlice, type Message, type PendingCard, type RouterDecisionItem, type StateSnapshot, type WaitingCardRow, type WaitingCoverage } from "../shared/index.ts";
 import {
   DeviceReadsProvider, WaitingProvider, useAllWaiting, useStepsForYou, useWaiting, useWaitingDetail,
   type AllWaiting, type DeviceCards, type StepForYou, type WaitingCard, type WaitingDetail, type WaitingKind,
@@ -168,4 +168,75 @@ it("reads the options of a listed card only when it is on screen, and lets nobod
   const text = await take(`/d/${TOKYO}/api/conversations/1/messages?before=601`);
   await act(async () => text.reply({ messages: [makeMessage({ id: 600, text: "Which plan?", meta: { needsUser: true, options: ["Small", "Large"] } })], hasMore: false }));
   await waitFor(() => expect(result.current).toMatchObject({ status: "ready", card: { ready: true, options: ["Small", "Large"] } }));
+});
+
+describe("a sandbox approval that an older computer lists by its first words", () => {
+  const WHOLE = `Worker #3 (Build). ${"It can read every file on this disk. ".repeat(5)}`;
+  const TEXT = `/d/${TOKYO}/api/conversations/1/messages?before=601`;
+  const PLAIN = `/d/${TOKYO}/api/pms/1/pending-cards`;
+  const rows: PendingCard[] = [{ askMessageId: 600, question: WHOLE.slice(0, 81), createdAt: 600, sandboxApprovalId: 11 }];
+  const request = (approvalId: number, over: Partial<Message> = {}) => ({
+    messages: [makeMessage({ id: 600, text: WHOLE, meta: { needsUser: true, sandboxApprovalRef: { approvalId, workerId: 3 } }, ...over })], hasMore: false,
+  });
+
+  async function listed() {
+    const own = await fleet();
+    const old = secretSnapshot("plan", { seq: 20 });
+    own.answer(`/d/${TOKYO}/api/state`, old);
+    act(() => own.socketOf(TOKYO).push({ type: "resync" }));
+    await waitFor(() => expect(own.viewOf(TOKYO)?.state.seq).toBe(20));
+    const { result } = renderHook(() => {
+      const { data } = useWaiting(TOKYO, 1);
+      return useWaitingDetail(data?.find(({ kind }) => kind === "sandbox") ?? null);
+    }, { wrapper: own.wrapper });
+    const list = await own.take(PLAIN);
+    await act(async () => list.reply(rows));
+    await waitFor(() => expect(result.current).toMatchObject({ status: "loading", card: { ready: false } }));
+    return { ...own, result };
+  }
+
+  it("may be decided only with the text of the message that asked for it", async () => {
+    const { result, take } = await listed();
+    const text = await take(TEXT);
+    await act(async () => text.reply(request(11)));
+    await waitFor(() => expect(result.current).toMatchObject({ status: "ready", card: { ready: true, question: WHOLE, sandbox: { approvalId: 11, text: WHOLE } } }));
+  });
+
+  it.each<[string, unknown, number]>([
+    ["asks for another approval", request(12), 200],
+    ["is already answered", request(11, { meta: { needsUser: true, answered: true, sandboxApprovalRef: { approvalId: 11, workerId: 3 } } }), 200],
+    ["is from another conversation", request(11, { conversationId: 2 }), 200],
+    ["is gone", { messages: [], hasMore: false }, 200],
+    ["may not be read", { code: "forbidden", error: "no" }, 403],
+    ["cannot be read", { code: "internal", error: "no" }, 500],
+  ])("stays closed when the message %s, and opens after a retry that finds it", async (_name, body, status) => {
+    const { result, take } = await listed();
+    const first = await take(TEXT);
+    await act(async () => first.reply(body, status));
+    await waitFor(() => expect(result.current!.status).toBe("error"));
+    expect(result.current!.card.ready).toBe(false);
+    act(() => result.current!.retry());
+    const second = await take(TEXT);
+    expect(result.current!.card.ready).toBe(false);
+    await act(async () => second.reply(request(11)));
+    await waitFor(() => expect(result.current).toMatchObject({ status: "ready", card: { ready: true, sandbox: { text: WHOLE } } }));
+  });
+
+  it("does not take a late text from before the computer was paired again", async () => {
+    const { result, take, store, socketOf, viewOf } = await listed();
+    const late = await take(TEXT);
+    act(() => store.setDevices([device(SELF), device(OSAKA)]));
+    expect(result.current).toBeNull();
+    act(() => store.setDevices([device(SELF), device(TOKYO), device(OSAKA)]));
+    await waitFor(() => expect(viewOf(TOKYO)?.state.phase).toBe("ready"));
+    await act(() => reachRemote(socketOf(TOKYO)));
+    const list = await take(PLAIN);
+    await act(async () => list.reply(rows));
+    await act(async () => late.reply(request(11)));
+    await waitFor(() => expect(result.current).not.toBeNull());
+    expect(result.current).toMatchObject({ status: "loading", card: { ready: false } });
+    const text = await take(TEXT);
+    await act(async () => text.reply(request(11)));
+    await waitFor(() => expect(result.current!.card.ready).toBe(true));
+  });
 });

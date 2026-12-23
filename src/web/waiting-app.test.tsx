@@ -2,8 +2,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  emptyRouterSlice, type AppApprovalSummary, type Message, type RouterDecisionItem, type StateSnapshot, type TaskGraph, type TaskNode, type WaitingCardRow, type WaitingCoverage,
+  emptyRouterSlice, formatSandboxApprovalCardText, type AppApprovalSummary, type Message, type RouterDecisionItem, type StateSnapshot, type TaskGraph, type TaskNode, type WaitingCardRow, type WaitingCoverage,
 } from "../shared/index.ts";
+import { SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
 import { App } from "./App.tsx";
 import { NOTIFY_ENABLED_KEY } from "./notify.ts";
 import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
@@ -208,6 +209,50 @@ describe("waiting cards on a phone", () => {
     await user.click(screen.getByRole("button", { name: "Back to conversation" }));
     act(() => ws.push(changeOf(11, "task_graph.updated", { graph: release(step({ status: "running", waitingFor: null, gateAskMessageId: null, gateQuestion: null })) })));
     expect(await screen.findByRole("button", { name: "Show work panel" })).toBeInTheDocument();
+  });
+});
+
+describe.each(["desktop", "phone"])("a sandbox approval of an older computer in Router on a %s", (shell) => {
+  beforeEach(() => {
+    if (shell === "phone") vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === MOBILE_SHELL_QUERY, media: query, addEventListener() {}, removeEventListener() {} }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("cannot be decided before its whole text is on screen, and tries again after a failure", async () => {
+    const user = userEvent.setup();
+    const whole = formatSandboxApprovalCardText(SANDBOX_APPROVAL);
+    const request = (approvalId: number) => ask(1, 500, { text: whole, meta: { needsUser: true, sandboxApprovalRef: { approvalId, workerId: 5 } } });
+    const { waitingCoverage: _newer, ...older } = snapshot();
+    const { api } = await boot(older, (fake) => {
+      fake.pendingCards = (pmId) => ({ status: 200, body: pmId === 1 ? [{ askMessageId: messageOf(1, 500), question: whole.slice(0, 81), createdAt: NOW, sandboxApprovalId: 4 }] : [] });
+      fake.older = () => ({ status: 500, body: { code: "internal", error: "no" } });
+    });
+    await waitFor(() => expect(document.title).toMatch(/^\(1\)/));
+    act(() => { window.location.hash = "#/router"; });
+    const card = () => screen.getByRole("article", { name: "Worker sandbox approval" });
+    const choices = () => ["Reject", "Approve this run"].map((name) => within(card()).getByRole<HTMLButtonElement>("button", { name }));
+    const reopen = async () => {
+      await user.click(screen.getByRole("button", { name: /^Needs You/ }));
+      await user.click(screen.getByRole("button", { name: /^Needs You/ }));
+    };
+    expect(await within(await screen.findByRole("article", { name: "Worker sandbox approval" })).findByRole("alert")).toBeInTheDocument();
+    expect(card()).not.toHaveTextContent("credentials");
+    for (const choice of choices()) {
+      expect(choice).toBeDisabled();
+      await user.click(choice);
+    }
+    api.older = () => ({ status: 200, body: { messages: [request(9)], hasMore: false } });
+    await reopen();
+    expect(await within(card()).findByRole("alert")).toHaveTextContent("Couldn’t find the full request in the chat");
+    for (const choice of choices()) expect(choice).toBeDisabled();
+    expect(api.callsTo("POST", /sandbox-approvals/)).toHaveLength(0);
+    api.older = () => ({ status: 200, body: { messages: [request(4)], hasMore: false } });
+    await reopen();
+    await waitFor(() => expect(choices().map(({ disabled }) => disabled)).toEqual([false, false]));
+    for (const part of whole.split("\n\n")) expect(within(card()).getByText(part)).toBeInTheDocument();
+    expect(within(card()).queryByRole("alert")).toBeNull();
+    await user.click(choices()[1]!);
+    expect(api.callsTo("POST", /sandbox-approvals\/4\//)).toHaveLength(1);
   });
 });
 

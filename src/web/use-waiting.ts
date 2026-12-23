@@ -12,7 +12,8 @@ import { retainedRead } from "./read-cache.ts";
 import { readDevice } from "./read-scope.ts";
 import { hubSource, useReadList, useReadView, type ReadList, type ReadSource, type ReadView } from "./read-view.ts";
 import { initialState } from "./state.ts";
-import { NO_DEVICE_WAITING, NO_PM_WAITING, askDetailOf, newestFirst, withAskDetail, type AskDetail, type StepCard, type StepForYou, type WaitingCard } from "./waiting-cards.ts";
+import { NO_DEVICE_WAITING, NO_PM_WAITING, askDetailOf, newestFirst, withAskText, type AskText, type StepCard, type StepForYou, type WaitingCard } from "./waiting-cards.ts";
+import { sandboxAskOf } from "./waiting-state.ts";
 
 type Snapshot = Pick<DevicesSnapshot, "devices" | "waiting" | "listed">;
 
@@ -99,24 +100,22 @@ export function useAllWaiting(): AllWaiting {
   }, [waiting, listed, names, cards]);
 }
 
-interface AskText {
-  readonly detail: AskDetail;
-  readonly text: string;
-}
-
 interface AskPlace {
   readonly pmId: PmId;
   readonly conversationId: ConversationId;
   readonly askMessageId: MessageId | null;
+  readonly sandbox?: WaitingCard["sandbox"];
 }
 
-function askTextQuery(client: HubClient | null, device: DeviceKey, { pmId, conversationId, askMessageId }: AskPlace, wanted: boolean) {
+function askTextQuery(client: HubClient | null, device: DeviceKey, { pmId, conversationId, askMessageId, sandbox }: AskPlace, wanted: boolean) {
+  const approvalId = sandbox?.approvalId;
   return {
-    queryKey: ["waiting-detail", device, pmId, conversationId, askMessageId] as const,
+    queryKey: ["waiting-detail", device, pmId, conversationId, askMessageId, approvalId ?? null] as const,
     queryFn: async ({ signal }: { signal: AbortSignal }): Promise<AskText> => {
       const { messages } = await client!.fetchOlderMessages(conversationId, askMessageId! + 1, signal);
       const message = messages.find(({ id }) => id === askMessageId);
       if (message === undefined) throw new Error("The question is no longer in the chat");
+      if (approvalId !== undefined && sandboxAskOf(message, { conversationId, askMessageId, approvalId })?.text == null) throw new Error("Couldn’t find the full request in the chat");
       return { detail: askDetailOf(message), text: message.text };
     },
     ...retainedRead<AskText>(),
@@ -141,7 +140,7 @@ export function useAskDetail(card: WaitingCard | null, client: HubClient | null)
   const wanted = card !== null && !card.ready;
   const place = card ?? { pmId: 0, conversationId: 0, askMessageId: null };
   const { data, error, refetch } = useQuery(askTextQuery(client, card?.device ?? "", place, wanted), qc);
-  const whole = useMemo(() => (card !== null && data !== undefined ? withAskDetail(card, data.detail) : card), [card, data]);
+  const whole = useMemo(() => (card !== null && data !== undefined ? withAskText(card, data) : card), [card, data]);
   const retry = useCallback(() => void refetch(), [refetch]);
   const failed = wanted && data === undefined ? error : null;
   return useMemo(() => (whole === null ? null : { card: whole, status: whole.ready ? "ready" : failed === null ? "loading" : "error", error: failed, retry }), [whole, failed, retry]);

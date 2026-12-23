@@ -21,7 +21,7 @@ export interface WaitingEntry {
   readonly conversationId: ConversationId;
   readonly askMessageId: MessageId | null;
   readonly text: string;
-  /** The text goes on after what is kept here. */
+  /** The text goes on after what is kept here, or may do so. */
   readonly clipped: boolean;
   readonly createdAt: number;
   readonly itemId?: number;
@@ -87,12 +87,26 @@ export function messageIn(state: HubState, { conversationId, askMessageId }: Pic
   return messages === undefined || messages.length === 0 || messages[0]!.id > askMessageId! ? undefined : messages.findLast(({ id }) => id === askMessageId);
 }
 
-/** An older computer lists an approval by its number alone. Only the message that asked for that same approval tells whose it is, whichever of the two arrives first. */
+export interface SandboxAsk {
+  readonly workerId: WorkerId;
+  /** The whole request, or null once the message says it is over. */
+  readonly text: string | null;
+}
+
+/**
+ * An older computer lists an approval by its number and first words. Only the message that asked for that same approval tells
+ * whose it is and all it allows. Other projects, messages and kinds of approval use the same numbers, so every one has to match.
+ */
+export function sandboxAskOf(message: Message | undefined, { conversationId, askMessageId, approvalId }: Pick<WaitingEntry, "conversationId" | "askMessageId" | "approvalId">): SandboxAsk | null {
+  if (message === undefined || message.id !== askMessageId || message.conversationId !== conversationId) return null;
+  const ask = askOf(message);
+  if (!ask?.sandboxApprovalRef || ask.sandboxApprovalRef.approvalId !== approvalId) return null;
+  return { workerId: ask.sandboxApprovalRef.workerId, text: ask.answered || ask.closed ? null : message.text };
+}
+
 function workerOf(state: HubState, entry: WaitingEntry): WorkerId | undefined {
   if (entry.workerId !== undefined || entry.origin !== "sandbox") return entry.workerId;
-  const message = messageIn(state, entry);
-  const asked = message && askOf(message)?.sandboxApprovalRef;
-  return asked?.approvalId === entry.approvalId ? asked?.workerId : undefined;
+  return sandboxAskOf(messageIn(state, entry), entry)?.workerId;
 }
 
 /** The oldest open sandbox approval of each Worker in a project. */
@@ -380,7 +394,8 @@ function rowEntry(row: WaitingCardRow, pmId: PmId, conversationId: ConversationI
 function plainEntry(state: HubState, row: PendingCard, pmId: PmId, conversationId: ConversationId): WaitingEntry | "gate" | "unknown" {
   const known = bucketOf(state.waiting, pmId).entries.find((entry) => entry.askMessageId === row.askMessageId);
   const base = { id: messageCardId(row.askMessageId), pmId, conversationId, askMessageId: row.askMessageId, ...clip(row.question), createdAt: row.createdAt };
-  if (row.sandboxApprovalId !== undefined) return { ...base, id: `sandbox:${row.sandboxApprovalId}`, origin: "sandbox", text: known?.text ?? row.question, clipped: false, approvalId: row.sandboxApprovalId };
+  // What is approved has to be read in full, and these first words never say whether they are all.
+  if (row.sandboxApprovalId !== undefined) return { ...base, id: `sandbox:${row.sandboxApprovalId}`, origin: "sandbox", clipped: true, approvalId: row.sandboxApprovalId };
   if (row.blockerId !== undefined) return { ...base, origin: "blocker", blockerId: row.blockerId };
   if (known !== undefined && known.origin !== "legacy") return known;
   if (state.activeTaskGraphs.some((graph) => graph.nodes.some((node) => node.gateAskMessageId === row.askMessageId))) return "gate";

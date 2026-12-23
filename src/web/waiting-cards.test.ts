@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX, emptyRouterSlice, type AppApprovalSummary, type Message, type PendingCard, type RouterDecisionItem, type SandboxApprovalSummary, type StateSnapshot,
+  PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX, WAITING_ASK_QUESTION_CHARS, emptyRouterSlice, formatSandboxApprovalCardText, type AppApprovalSummary, type Message, type PendingCard, type RouterDecisionItem, type SandboxApprovalSummary, type StateSnapshot,
   type TaskGraph, type WaitingCardRow, type WaitingCoverage,
 } from "../shared/index.ts";
 import { SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
@@ -253,6 +253,55 @@ describe("a project whose list is refused", () => {
     const state = load({ pendingSandboxApprovals: [sandbox(4)], conversations });
     expect(workersOf(state, 1)[0]!.sandboxApprovalPending).toBe(true);
     expect(workersOf(refuse(state), 1)[0]!.sandboxApprovalPending).toBe(false);
+  });
+});
+
+describe("what a sandbox approval allows", () => {
+  const WHOLE = formatSandboxApprovalCardText(sandbox(4));
+  const request = (meta: Message["meta"] = {}, over: Partial<Message> = {}) =>
+    ask(8, { sandboxApprovalRef: { approvalId: 4, workerId: 70 }, ...meta } as Message["meta"], { text: WHOLE, ...over });
+  const older = (messages: Message[], over: Partial<StateSnapshot> = {}) => load({
+    waitingCoverage: undefined, pendingSandboxApprovals: undefined,
+    conversations: [1, 2].map((id) => makeConvSnapshot([...messages, ask(9, { answered: true })].filter((own) => own.conversationId === id), { hasMore: true, conversation: { id, pmId: id, projectId: id } })), ...over,
+  } as Partial<StateSnapshot>);
+  const refuse = (state: HubState) => reducer(state, { type: "waitingFailed", pmId: 1, error: new Error("403"), ended: true });
+  const list = (state: HubState, question = WHOLE.slice(0, WAITING_ASK_QUESTION_CHARS + 1)) =>
+    reducer(state, { type: "waitingRead", pmId: 1, seq: state.seq, partial: false, rows: [{ askMessageId: 8, question, createdAt: 8, sandboxApprovalId: 4 }] });
+  const shown = (state: HubState) => pmOf(state).cards.map(({ kind, ready, sandbox: own }) => [kind, ready, own?.text === WHOLE]);
+
+  it("is known from the message that asked, also when it is loaded after an older computer's list", () => {
+    expect(shown(list(refuse(older([request()]))))).toEqual([["sandbox", true, true]]);
+    const summary = list(refuse(older([])));
+    expect(shown(summary)).toEqual([["sandbox", false, false]]);
+    const loaded = reducer(summary, { type: "olderDone", conversationId: 1, messages: [request()], hasMore: false });
+    expect(shown(loaded)).toEqual([["sandbox", true, true]]);
+    expect(waiting(loaded).cards[0]!.key).toBe(waiting(summary).cards[0]!.key);
+  });
+
+  it("is never taken from the list's own words, however short they are", () => {
+    expect(shown(list(older([]), "Allow it"))).toEqual([["sandbox", false, false]]);
+    expect(shown(list(list(older([]), "Allow it")))).toEqual([["sandbox", false, false]]);
+  });
+
+  it.each<[string, Message]>([
+    ["asks for another approval", request({ sandboxApprovalRef: { approvalId: 5, workerId: 70 } } as Message["meta"])],
+    ["asks for an app approval with the same number", request({ sandboxApprovalRef: undefined, appApprovalRef: { approvalId: 4, workerId: 70, appId: "a", appName: "A", riskLevel: "low" } } as Message["meta"])],
+    ["is another one with the same approval number", request({}, { id: 7 })],
+    ["is in another project", request({}, { conversationId: 2 })],
+    ["was answered", request({ answered: true })],
+    ["was closed", request({ closed: true })],
+  ])("is not known from a message that %s", (_name, message) => {
+    const summary = list(older([]));
+    expect(shown(reducer(summary, { type: "olderDone", conversationId: message.conversationId, messages: [message], hasMore: false }))).toEqual([["sandbox", false, false]]);
+  });
+
+  it("stays known from the record, with or without a message, when a list has only its first words", () => {
+    const named = (messageId: number | null) => load({ waitingCoverage: undefined, pendingSandboxApprovals: [sandbox(4, { messageId })] });
+    expect(shown(named(null))).toEqual([["sandbox", true, true]]);
+    expect(shown(reducer(named(null), { type: "waitingRead", pmId: 1, seq: 10, partial: false, rows: [] }))).toEqual([["sandbox", true, true]]);
+    expect(shown(list(named(8)))).toEqual([["sandbox", true, true]]);
+    expect(shown(read(load(), [{ origin: "sandbox", approvalId: 4, askMessageId: null, question: "Worker", createdAt: 4, approval: sandbox(4) }]))).toEqual([["sandbox", true, true]]);
+    expect(shown(list(refuse(named(8))))).toEqual([["sandbox", false, false]]);
   });
 });
 

@@ -745,6 +745,7 @@ button.t-group-toggle:active { background: var(--t-press); }
 /* SettingsList.tsx */
 .t-set { position: relative; color: var(--t-ink); font: var(--t-type-text); }
 .t-set + .t-set::before { content: ""; position: absolute; top: 0; right: var(--t-settings-row-pad-x); left: var(--t-settings-row-pad-x); height: 1px; background: var(--t-hairline); }
+.t-panel[data-place="side"] .t-set + .t-set { padding-top: 1px; }
 .t-set-row { display: flex; min-height: var(--t-settings-row-min-height); align-items: center; }
 .t-set[data-error] > .t-set-row { border-radius: var(--t-radius-settings-row); box-shadow: inset 0 0 0 1.5px var(--t-ink); }
 .t-set[data-error]::before { display: none; }
@@ -768,6 +769,7 @@ button.t-set-main:active:not([aria-disabled="true"]) { background: var(--t-press
 .t-set-value { min-width: 0; overflow: hidden; color: var(--t-soft); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .t-set-value > .t-loader { color: var(--t-ink); }
 .t-set-turn { display: grid; flex: none; color: var(--t-soft); }
+.t-panel[data-place="side"] .t-set-value + .t-set-turn { margin-left: -0.25rem; }
 .t-set[data-asks] > .t-set-row { padding-left: var(--t-settings-row-pad-x); }
 .t-set[data-asks] .t-set-name { padding: 0.5rem 0; overflow-wrap: anywhere; white-space: normal; text-wrap: pretty; }
 .t-set[data-asks] .t-set-end { gap: var(--t-button-gap); margin-left: 1rem; }

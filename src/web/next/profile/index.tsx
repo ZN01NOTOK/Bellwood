@@ -1,0 +1,149 @@
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import type { FallbackChoice, Pm, Project, ProjectFolder, TriggerRecord } from "../../../shared/index.ts";
+import { infoPageTitle } from "../../info-rows.ts";
+import type { InfoPage } from "../../info-rows.ts";
+import { usePersona } from "../../pm-persona.ts";
+import { AreaRoot } from "../../ui/area.tsx";
+import { Empty, LoadFailed } from "../../ui/empty.tsx";
+import { Loader } from "../../ui/loader.tsx";
+import { TargetPanel } from "../../ui/panel.tsx";
+import { ProfileActions } from "./ProfileActions.tsx";
+import { ProfileHistory } from "./ProfileHistory.tsx";
+import { ProfileHome } from "./ProfileHome.tsx";
+
+/** The page of its own that an address opens. Model and Capabilities open from the home instead. */
+function ownPageOf(page: InfoPage | null, project: Project | null): Exclude<InfoPage, "model" | "capabilities"> | null {
+  if (page === null || page === "model" || page === "capabilities") return null;
+  return project === null && (page === "roles" || page === "worktree") ? null : page;
+}
+
+/** All of the right column for one project, with its header. Give it a new key for another project or computer. */
+export function ProfilePane({ pm, project, folders, triggers, rev, renewing, page, readOnly, pinned, pinDisabled, defaultFallback, onNavigate, onClose, onTogglePin, onArchived, onBrowseFolder, onOpenCapabilities, onManageProviders }: {
+  pm: Pm;
+  project: Project | null;
+  folders: readonly ProjectFolder[];
+  triggers: readonly TriggerRecord[];
+  /** Goes up when the computer says that the profile changed. */
+  rev: number;
+  renewing: boolean;
+  /** The page in the address, or null for the home. */
+  page: InfoPage | null;
+  /** The computer is offline, so nothing can be changed. */
+  readOnly: boolean;
+  pinned: boolean;
+  pinDisabled: boolean;
+  /** What this computer uses when the project is set to Default. */
+  defaultFallback: FallbackChoice;
+  onNavigate: (page: InfoPage | null) => void;
+  onClose: () => void;
+  onTogglePin: (pinned: boolean) => void;
+  onArchived: () => void;
+  onBrowseFolder: (id: number) => void;
+  /** Opens Settings on the capabilities of this project. */
+  onOpenCapabilities: () => void;
+  onManageProviders: () => void;
+}) {
+  const { load, retry, set } = usePersona(pm.id, rev);
+  const [isRetrying, setRetrying] = useState(false);
+  const archived = pm.archivedAt != null;
+  const own = ownPageOf(page, project);
+
+  const openCapabilities = useEffectEvent(onOpenCapabilities);
+  const asksCapabilities = page === "capabilities" && !archived;
+  useEffect(() => {
+    if (asksCapabilities) openCapabilities();
+  }, [asksCapabilities]);
+
+  const rows = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const opened = useRef<{ page: InfoPage; row: number } | null>(null);
+  useLayoutEffect(() => {
+    const from = opened.current;
+    if (from === null || document.activeElement !== document.body) return;
+    if (own === from.page) body.current?.closest("section")?.querySelector("button")?.focus({ preventScroll: true });
+    else if (own === null) rows.current?.querySelectorAll('[role="group"]')[from.row]?.querySelector("button")?.focus({ preventScroll: true });
+  }, [own]);
+  const openPage = (next: InfoPage, row: number) => {
+    opened.current = { page: next, row };
+    onNavigate(next);
+  };
+
+  if (own === "history" && load.phase === "ready") {
+    return (
+      <AreaRoot area="profile">
+        <ProfileHistory
+          pm={pm}
+          persona={load.persona}
+          readOnly={readOnly}
+          bodyRef={body}
+          onPersona={set}
+          onReload={retry}
+          onBack={() => onNavigate(null)}
+          onClose={onClose}
+        />
+      </AreaRoot>
+    );
+  }
+  if (own !== null && own !== "history") {
+    return (
+      <AreaRoot area="profile">
+        <TargetPanel key={own} title={infoPageTitle(own)} mode="fill" bodyRef={body} onBack={() => onNavigate(null)} onClose={onClose}>
+          <Empty>Not ready yet</Empty>
+        </TargetPanel>
+      </AreaRoot>
+    );
+  }
+  if (load.phase !== "ready") {
+    return (
+      <AreaRoot area="profile">
+        <TargetPanel title={own === null ? pm.name : infoPageTitle(own)} mode="fill" onClose={onClose} {...(own === null ? {} : { onBack: () => onNavigate(null) })}>
+          {load.phase === "error" || isRetrying ? (
+            <LoadFailed
+              busy={load.phase === "loading"}
+              onRetry={() => {
+                setRetrying(true);
+                retry();
+              }}
+            >
+              Couldn’t load {pm.name}
+            </LoadFailed>
+          ) : <Loader size="page" />}
+        </TargetPanel>
+      </AreaRoot>
+    );
+  }
+  const { persona } = load;
+  return (
+    <AreaRoot area="profile">
+      <TargetPanel title={pm.name} bodyRef={body} onClose={onClose}>
+        <ProfileHome
+          pm={pm}
+          project={project}
+          folders={folders}
+          triggers={triggers}
+          persona={persona}
+          onPersona={set}
+          readOnly={readOnly}
+          onOpenPage={openPage}
+          onOpenCapabilities={onOpenCapabilities}
+          onBrowseFolder={onBrowseFolder}
+          onManageProviders={onManageProviders}
+          defaultFallback={defaultFallback}
+          rowsRef={rows}
+        />
+        {archived ? <div><Empty>Not ready yet</Empty></div> : (
+          <ProfileActions
+            pm={pm}
+            renewing={renewing}
+            switching={persona.switchingToVendor != null}
+            readOnly={readOnly}
+            pinned={pinned}
+            pinDisabled={pinDisabled}
+            onTogglePin={onTogglePin}
+            onArchived={onArchived}
+          />
+        )}
+      </TargetPanel>
+    </AreaRoot>
+  );
+}

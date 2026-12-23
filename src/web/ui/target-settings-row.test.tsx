@@ -6,6 +6,7 @@ import { TargetSettingsRow } from "../components/SettingsList.tsx";
 import { COPIED_RESET_MS, SETTLE_MS } from "../limits.ts";
 import { TargetButton, TargetIconButton } from "./button.tsx";
 import { TargetWindow } from "./dialog.tsx";
+import { Popover, PopoverTrigger, TargetPopoverContent } from "./popover.tsx";
 import { GroupTitle } from "./row.tsx";
 import { TargetSelect } from "./select.tsx";
 
@@ -42,6 +43,31 @@ it("points onward only when the row opens a page or unfolds, not when it acts in
   expect([arrows(/Switch account/), arrows(/Skills/), arrows(/Sign out/)]).toEqual([1, 1, 0]);
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(out).toHaveBeenCalledTimes(1);
+});
+
+it("opens a popover from the whole row, points down either way and gets the focus back", async () => {
+  const opened = vi.fn();
+  const view = (busy: boolean) => (
+    <Popover onOpenChange={opened}>
+      <PopoverTrigger asChild><TargetSettingsRow label="Model" value="Opus" busy={busy} /></PopoverTrigger>
+      <TargetPopoverContent aria-label="Change model">Models</TargetPopoverContent>
+    </Popover>
+  );
+  const { rerender } = render(<><TargetSettingsRow label="Skills" expanded={false} onOpen={() => {}} />{view(true)}</>);
+  const row = screen.getByRole("button", { name: /Model/ });
+  const down = screen.getByRole("button", { name: "Skills" }).querySelector("svg")!.innerHTML;
+  await userEvent.click(row);
+  expect(opened).not.toHaveBeenCalled();
+  rerender(<><TargetSettingsRow label="Skills" expanded={false} onOpen={() => {}} />{view(false)}</>);
+  expect(row).toHaveAttribute("aria-expanded", "false");
+  expect(row.querySelector(".t-set-turn svg")!.innerHTML).toBe(down);
+  await userEvent.click(screen.getByText("Opus"));
+  expect(screen.getByRole("dialog", { name: "Change model" })).toBeInTheDocument();
+  expect(row).toHaveAttribute("aria-expanded", "true");
+  expect(row.querySelector(".t-set-turn svg")!.innerHTML).toBe(down);
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(row).toHaveFocus();
 });
 
 it("shows a check only after a copy that worked", async () => {

@@ -483,6 +483,15 @@ describe(".github/workflows", () => {
     }
   });
 
+  it("only ever build the normal web app, so no release or installer can hold the unfinished desktop", () => {
+    const { scripts } = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
+    expect([scripts.build, scripts.prestart]).toEqual(["vite build", "vite build"]);
+    const builders = [".github/workflows", "scripts"].flatMap((dir) => readdirSync(join(REPO_ROOT, dir)).map((file) => join(dir, file)))
+      .filter((file) => /\.(?:yml|sh|ps1|ts)$/.test(file) && file !== join("scripts", "ci-workflows.test.ts"));
+    expect(builders.length).toBeGreaterThan(20);
+    expect(builders.filter((file) => readFileSync(join(REPO_ROOT, file), "utf8").includes("desktop-progress"))).toEqual([]);
+  });
+
   it("run the release version check when SECURITY.md changes", () => {
     expect(workflow("release.yml").on.pull_request?.paths).toContain("SECURITY.md");
   });

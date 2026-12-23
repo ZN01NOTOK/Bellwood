@@ -3,7 +3,7 @@ import { UI_AREAS, UI_PARTS, UI_PARTS_TO_BUILD, type UiScreen } from "../src/sha
 import { isAstNode, memberPropertyName, objectPropertyKeyName, staticStringValue, unwrapExpression, type AstNode } from "./ast-guard.ts";
 import { areaCssIssues } from "./ui-area-css.ts";
 import {
-  buildUiGraph, drawnBy, isComponent, isPartFile, NEXT_DIR, originOf, partFileOf, partKeyOf, partStatus, patternNames, resolveFrom, walkRuntime,
+  buildUiGraph, DESKTOP_ENTRY, drawnBy, isComponent, isPartFile, NEXT_DIR, originOf, partFileOf, partKeyOf, partStatus, patternNames, resolveFrom, walkRuntime,
   type Origin, type UiGraph, type UiModule,
 } from "./ui-graph.ts";
 import { namesTaken, originsOf } from "./ui-module-uses.ts";
@@ -27,9 +27,10 @@ export interface ViewIssue {
 type Area = keyof typeof UI_AREAS;
 type Report = (at: AstNode | number, rule: ViewRule, detail: string) => void;
 
-/** The one file that the app may load, and the only one that may load the areas. */
-export const DESKTOP_ENTRY = `${NEXT_DIR}index.tsx`;
 const APP = "src/web/App.tsx";
+/** Counts the finished screens before anything is drawn, from lists that hold nothing but names. */
+const START = "src/web/main.tsx";
+const isScreenList = (file: string): boolean => Object.values(UI_AREAS).some(({ dir }) => file === `${dir}/screens.ts`);
 const CLASS_HELPER = "src/web/lib/utils.ts";
 const LOGIC_PACKAGES = /^(?:react|zustand(?:\/.+)?|@tanstack\/react-(?:query|virtual)|lru-cache)$/;
 const REACT_NAMES = /^(?:use(?:[A-Z]\w*)?|memo|Fragment|Suspense|createContext|startTransition)$/;
@@ -484,7 +485,8 @@ function checkOutside(graph: UiGraph, module: UiModule, report: Report): void {
   const { file } = module;
   const isPart = isPartFile(file);
   const edge = (from: string, at: number, dynamic: boolean): void => {
-    if (from.startsWith(NEXT_DIR) && !(dynamic && file === APP && from === DESKTOP_ENTRY)) report(at, "entry", `only ${APP} loads the new desktop, on demand and through ${DESKTOP_ENTRY}`);
+    const isAllowed = dynamic ? file === APP && from === DESKTOP_ENTRY : file === START && isScreenList(from);
+    if (from.startsWith(NEXT_DIR) && !isAllowed) report(at, "entry", `only ${APP} loads the new desktop, on demand and through ${DESKTOP_ENTRY}`);
     else if (file.startsWith("src/web/") && /\.tsx?$/.test(from) && !graph.modules.has(from)) report(at, "test-code", `${from} is not production code`);
   };
   checkOutgoing(graph, module, report);

@@ -681,15 +681,25 @@ body {
   line-height: 1.6;
 }
 @media (pointer: coarse) and (max-width: 599px), (pointer: coarse) and (max-height: 599px) {
-  .type-prose {
+  :where(:root:not([data-start-shell="desktop"])) .type-prose {
     font-size: var(--text-minor);
   }
-  body {
+  :where(:root:not([data-start-shell="desktop"])) body {
     --action-primary: var(--send);
     --action-primary-hover: var(--send-hover);
     --action-primary-press: var(--send-press);
     --action-ink: var(--send-ink);
   }
+}
+/* A page that opened on a phone keeps the phone's look when a fold or a split view widens it. */
+:where([data-start-shell="mobile"]) .type-prose {
+  font-size: var(--text-minor);
+}
+:where([data-start-shell="mobile"]) body {
+  --action-primary: var(--send);
+  --action-primary-hover: var(--send-hover);
+  --action-primary-press: var(--send-press);
+  --action-ink: var(--send-ink);
 }
 
 [data-shell="desktop"] [data-bubble].bg-bubble-me {

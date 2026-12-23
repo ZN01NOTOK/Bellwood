@@ -6,6 +6,7 @@ import {
   isAgentVendor,
   type WorkerPick,
 } from "../shared/index.ts";
+import { fitsStart } from "./desktop-start.ts";
 import { ENDED_TARGET, storedOwner, type DraftOwner, type DraftOwners } from "./draft-owners.ts";
 import { byteLength } from "./format.ts";
 
@@ -208,7 +209,7 @@ export function createAutoReloader(env: AutoReloadEnv): AutoReloader {
 
   const attempt = () => {
     timer = undefined;
-    if (env.isStreaming() || dialogOpen() || uploading() || isComposing()) {
+    if (!fitsStart() || env.isStreaming() || dialogOpen() || uploading() || isComposing()) {
       timer = setTimeout(attempt, recheckMs);
       return;
     }

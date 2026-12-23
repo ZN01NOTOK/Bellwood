@@ -3,6 +3,7 @@ import { LRUCache } from "lru-cache";
 import { useContext } from "react";
 import type { AccountStatusView, PmId } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
+import { registerLeaveCheck } from "./leave-checks.ts";
 import { QUERY_GENERATIONS_MAX } from "./limits.ts";
 
 notifyManager.setScheduler(queueMicrotask);
@@ -34,6 +35,11 @@ export const queryClient: QueryClient = createHubQueryClient();
 
 export const ACCOUNT_QUERY_KEY = ["account"] as const;
 const ACCOUNT_GENERATION_ID = "account";
+
+registerLeaveCheck("sign-in", () => {
+  const account = queryClient.getQueryData<AccountStatusView>(ACCOUNT_QUERY_KEY);
+  return account?.state === "signing_in" && account.expiresAt > Date.now();
+});
 
 const resetListeners = new Set<() => void>();
 

@@ -13,6 +13,7 @@ import { dropRestoredDrafts, joinDrafts, registerDraftSource, rewriteStoredDraft
 import { accessRevoked, type HubClient } from "./client.ts";
 import { ENDED_TARGET, type DraftOwner, type DraftOwners } from "./draft-owners.ts";
 import { createStagedPreviewPool, isStagedImageFile } from "./staged-preview.ts";
+import { registerLeaveCheck } from "./leave-checks.ts";
 import { STAGED_SLOTS_MAX } from "./limits.ts";
 import { ErrorNotice, errorText, newClientId, type ErrorLike } from "./format.ts";
 
@@ -311,6 +312,7 @@ export function useStagingStore<K extends string | number>() {
     if (ended.length > 0) setRevision(n => n + 1);
   }, [owners, forget]);
   useEffect(() => () => retain(() => false), [retain]);
+  useEffect(() => registerLeaveCheck("files", () => [...slots.values()].some(slot => slot.files.length > 0)), [slots]);
 
   return useMemo(() => ({ of, retain }), [of, retain]);
 }

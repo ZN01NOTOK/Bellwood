@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentVendor } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
+import type { DeviceSettings } from "./settings-model.ts";
 
 export interface ProviderSheetTarget {
   readonly id: number;
@@ -133,3 +134,18 @@ export function useRelayDraft() {
 }
 
 export type RelayDraftApi = ReturnType<typeof useRelayDraft>;
+
+/** What Settings is editing about the computers. It ends when they are off the screen, which is null, and when the computer itself is gone. */
+export function useComputersDrafts(shown: DeviceSettings | null): { readonly rename: ComputerRenameApi; readonly relayDraft: RelayDraftApi } {
+  const rename = useComputerRename();
+  const relayDraft = useRelayDraft();
+  useEffect(() => {
+    if (shown === null) {
+      rename.finish();
+      relayDraft.reset();
+    } else if (rename.rename !== null && !shown.devices.some((device) => device.key === rename.rename?.deviceKey)) {
+      rename.finish();
+    }
+  }, [shown, rename, relayDraft]);
+  return { rename, relayDraft };
+}

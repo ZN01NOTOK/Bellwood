@@ -1,4 +1,5 @@
 import { PRELOAD_RECOVERY_KEYS_MAX } from "../shared/limits.ts";
+import { fitsStart } from "./desktop-start.ts";
 
 export const PRELOAD_RECOVERED_KEY = "agent-hub.preloadRecovered";
 
@@ -47,10 +48,13 @@ function claimReload(env: PreloadRecoveryEnv, resource: string): boolean {
 // After an upgrade an open tab still asks for old hashed chunks; one reload picks up the new index.html.
 export function installPreloadRecovery(env: PreloadRecoveryEnv = browserEnv()): () => void {
   const onPreloadError = (event: Event) => {
-    if (!claimReload(env, failedResourceOf(event))) return;
+    if (!fitsStart() || !claimReload(env, failedResourceOf(event))) return;
     event.preventDefault();
     env.reload();
   };
   env.target.addEventListener("vite:preloadError", onPreloadError);
   return () => env.target.removeEventListener("vite:preloadError", onPreloadError);
 }
+
+/** Vite hands over nothing when the recovery above is about to reload, so what waits for the module keeps waiting. */
+export const loadedOrReloading = <T>(module: T | undefined): T | Promise<never> => module ?? new Promise<never>(() => {});

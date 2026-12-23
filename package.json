@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:desktop-progress": "vite build --mode desktop-progress",
     "prestart": "vite build",
     "start": "node src/daemon/main.ts",
     "lint": "node scripts/lint.ts",

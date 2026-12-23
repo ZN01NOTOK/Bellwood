@@ -44,12 +44,19 @@ export function DiscardConfirmDialog({
   );
 }
 
+export interface DiscardQuestion {
+  readonly open: boolean;
+  readonly onKeep: () => void;
+  readonly onDiscard: () => void;
+}
+
 export function UnsavedGuardProvider({
   children,
-  look = "legacy",
+  confirm,
 }: {
   children: React.ReactNode;
-  look?: "legacy" | "new";
+  /** Asks in the look of the new desktop. */
+  confirm?: (question: DiscardQuestion) => React.ReactNode;
 }): React.ReactElement {
   const mobile = useMobileShell();
   const checkersRef = useRef(new Set<() => boolean>());
@@ -91,23 +98,26 @@ export function UnsavedGuardProvider({
     }
   }, [pendingAction]);
 
+  const question: DiscardQuestion = { open: pendingAction !== null, onKeep: keepEditing, onDiscard: confirmDiscard };
+
   return (
     <UnsavedGuardContext.Provider value={value}>
       {children}
       {/* Unmount with the desktop navigation so the destination's layout effect sees focus released. */}
-      {(pendingAction !== null || (look === "legacy" && mobile)) && (
-        <DiscardConfirmDialog
-          open={pendingAction !== null}
-          onKeep={keepEditing}
-          onDiscard={confirmDiscard}
-        />
-      )}
+      {confirm ? confirm(question) : (question.open || mobile) && <DiscardConfirmDialog open={question.open} onKeep={keepEditing} onDiscard={confirmDiscard} />}
     </UnsavedGuardContext.Provider>
   );
 }
 
 export function useUnsavedGuard(): UnsavedGuardValue {
   return useContext(UnsavedGuardContext);
+}
+
+let isAnswered = false;
+
+/** The user just answered here for the page as a whole, so the browser does not ask again while it unloads. */
+export function leaveAnswered(): void {
+  isAnswered = true;
 }
 
 export function useRegisterUnsaved(dirty: boolean): void {
@@ -120,6 +130,7 @@ export function useRegisterUnsaved(dirty: boolean): void {
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (isAnswered) return;
       event.preventDefault();
       event.returnValue = "";
     };

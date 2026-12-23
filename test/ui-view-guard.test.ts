@@ -897,6 +897,16 @@ describe("what connects old and new code", () => {
     expect(from("src/web/helper.ts", 'export const all = import.meta.glob("./next/**");')).toEqual(["helper.ts entry"]);
   });
 
+  it("lets only the start file count the finished screens, from the plain lists", () => {
+    const from = (file: string, code: string) => check({ ...entry, ...chat, [file]: code });
+    expect(from("src/web/main.tsx", 'import { screens } from "./next/chat/screens.ts"; export const n = screens.length;')).toEqual([]);
+    expect(from("src/web/App.tsx", 'import { screens } from "./next/chat/screens.ts"; export const n = screens.length;')).toEqual(["App.tsx entry"]);
+    expect(from("src/web/mobile/Page.tsx", 'export { screens } from "../next/chat/screens.ts";')).toEqual(["mobile/Page.tsx entry"]);
+    expect(from("src/web/main.tsx", 'import { Chat } from "./next/chat/index.tsx"; export const App = Chat;')).toEqual(["main.tsx entry"]);
+    expect(from("src/web/main.tsx", 'export const open = () => import("./next/index.tsx");')).toEqual(["main.tsx entry"]);
+    expect(from("src/web/main.tsx", 'export const open = () => import("./next/chat/screens.ts");')).toEqual(["main.tsx entry"]);
+  });
+
   it("lets only the entry load areas and set their scope", () => {
     expect(check({ "src/web/next/index.tsx": 'const old = () => import("../components/SettingsList.tsx"); export const x = old;' })).toEqual(["next/index.tsx loader"]);
     expect(check({ "src/web/next/index.tsx": 'export const Desktop = () => <div data-look="old">a</div>;' })).toEqual(["next/index.tsx attribute"]);

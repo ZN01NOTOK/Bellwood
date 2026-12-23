@@ -142,6 +142,7 @@ import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-str
 import { API_ERRORS, GENERIC_ERROR_TEXT, LOCAL_ERRORS, humanize, type ErrorCode, type HumanError } from "../shared/errors.ts";
 import type { TurnReplyView } from "../shared/turn-reply.ts";
 import { checkConnections } from "./connection.ts";
+import { registerLeaveCheck } from "./leave-checks.ts";
 import { holdRead, readTargetOfPath, revokeReadScope } from "./read-scope.ts";
 
 export class ApiError extends Error {
@@ -225,10 +226,21 @@ export function accessRevoked(): ApiError {
   return new ApiError(0, { code: "access_revoked", ...LOCAL_ERRORS.access_revoked, raw: "" });
 }
 
+let writes = 0;
+registerLeaveCheck("sending", () => writes > 0);
+
+function trackWrite(result: Promise<unknown>): void {
+  writes += 1;
+  const end = () => void (writes -= 1);
+  result.then(end, end);
+}
+
 async function request<T>(path: string, init?: RequestInit, timeoutMs: number | null = API_REQUEST_TIMEOUT_MS): Promise<T> {
   const device = deviceOf(path);
   if (init?.method !== undefined && device !== null) requireWritable(device);
-  return watched(path, () => send<T>(path, init, timeoutMs));
+  const result = watched(path, () => send<T>(path, init, timeoutMs));
+  if (init?.method !== undefined) trackWrite(result);
+  return result;
 }
 
 async function watched<T>(path: string, run: () => Promise<T>): Promise<T> {

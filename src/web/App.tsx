@@ -6,7 +6,7 @@ import { usePanelVisits } from "./panel-visits.ts";
 import { cn } from "./lib/utils.ts";
 import { routeHash } from "./route.ts";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Activity, Suspense, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pickableVendorCatalogs } from "../shared/index.ts";
 import { localClient, type HubClient } from "./client.ts";
 import { Sidebar } from "./components/Sidebar.tsx";
@@ -16,21 +16,25 @@ import { NewPmDialog } from "./components/NewPmDialog.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import { WorkPanelToggle } from "./components/WorkPanel.tsx";
 import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
-import { useComputerRename, useRelayDraft, type ComputerRenameApi } from "./settings-drafts.ts";
+import { useComputersDrafts, type ComputerRenameApi } from "./settings-drafts.ts";
+import { shellGateOf, type ShellGate } from "./shell-gate.ts";
 import { Surface, SurfaceOutlet, SurfaceScope } from "./shell-surfaces.tsx";
 import { settingsBodies, WorkbenchSettings } from "./WorkbenchSettings.tsx";
 import { FullPage, WorkbenchSurfaces } from "./WorkbenchSurfaces.tsx";
 import { dialogTabOf, sectionForDialogTab } from "./workbench-nav.ts";
 import { DeviceReadsProvider } from "./data-view.ts";
+import { leaveNewDesktop, saveDesktopLook, useDesktopStart } from "./desktop-start.ts";
+import { useDesktopSwitch, useUnsentCheck } from "./desktop-switch.ts";
 import { DeviceScope, FleetLooks } from "./device-scope.tsx";
 import { LOCAL_DEVICE, routeDeviceOf } from "./devices.ts";
-import { errorTitle } from "./format.ts";
+import { ErrorBoundary } from "./error-boundary.ts";
 import { HEADER_ICON, HEADER_TOOL_CLASS, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
 import { mobileBack } from "./mobile/back.ts";
 import { MobileShell } from "./mobile/MobileShell.tsx";
 import { TabBar, mobileTabOf, type MobileTab } from "./mobile/TabBar.tsx";
 import { ModelCatalogProvider, useServerModelCatalogs } from "./models.tsx";
 import { usePaneWidths } from "./pane-widths.ts";
+import { loadedOrReloading } from "./preload-recovery.ts";
 import { quotaMeterOf } from "./rail-model.ts";
 import { useResourcesAttention } from "./resources-model.ts";
 import { quotaUsage } from "./selectors.ts";
@@ -48,39 +52,29 @@ import { useUpdateReminder } from "./update-model.ts";
 import { UnsavedGuardProvider, useUnsavedGuard } from "./unsaved-guard.tsx";
 import { useAutoHideScrollbars } from "./useAutoHideScrollbars.ts";
 
-const SIGN_IN_ON_COMPUTER = "On a computer, open the sign-in link printed in the terminal at startup";
-const SIGN_IN_ON_PHONE = "On a phone, scan the code under Settings → Security & Access → Sign in on another device on a signed-in computer";
 const NO_SESSION_QUOTA: ReturnType<typeof quotaUsage> = [];
+
+let nextViews: Promise<typeof import("./next/index.tsx")> | undefined;
+// Awaited, since the build moves a then() on the import inside its own error handling, which hides a reload that is on its way.
+const importNext = async () => loadedOrReloading(await import("./next/index.tsx"));
+// Spelled out where it is used, since the build only drops the code behind it within one file.
+const loadNext = import.meta.env.MODE === "desktop-progress" ? () => (nextViews ??= importNext()) : null;
 
 function sessionQuotaOf(state: HubState): ReturnType<typeof quotaUsage> {
   return state.server.currentQuota === true ? NO_SESSION_QUOTA : quotaUsage(state);
 }
 
-function gatePage({ local, route, routedDevice, fleet }: ShellModel, mobile: boolean): React.ReactNode {
-  if (local.state.phase === "loading" || (route?.device !== undefined && routedDevice === undefined && !fleet.listed)) {
-    return <FullPage busy title="Loading…" />;
-  }
-  if (local.state.phase === "unauthorized") {
-    return (
-      <FullPage
-        testId="unauthenticated"
-        title="Not signed in"
-        lines={mobile ? [SIGN_IN_ON_PHONE, SIGN_IN_ON_COMPUTER] : [SIGN_IN_ON_COMPUTER, SIGN_IN_ON_PHONE]}
-      />
-    );
-  }
-  if (local.state.phase === "error") {
-    const error = local.state.loadError;
-    return (
-      <FullPage
-        title={error?.text ?? "Can't reach the daemon"}
-        titleTip={error ? errorTitle(error) : undefined}
-        lines={error?.hint ? [error.hint] : []}
-        action={<Button size="sm" onClick={() => void fleet.hub(LOCAL_DEVICE).reload()}>Retry</Button>}
-      />
-    );
-  }
-  return null;
+function gatePage(gate: ShellGate): React.ReactNode {
+  if (gate.kind === "loading") return <FullPage busy title="Loading…" />;
+  if (gate.kind === "signed-out") return <FullPage testId="unauthenticated" title="Not signed in" lines={gate.lines} />;
+  return (
+    <FullPage
+      title={gate.text}
+      titleTip={gate.tip}
+      lines={gate.hint ? [gate.hint] : []}
+      action={<Button size="sm" onClick={gate.retry}>Retry</Button>}
+    />
+  );
 }
 
 interface LayoutProps {
@@ -227,21 +221,8 @@ function Workbench({
 }) {
   const { route, current, state, replace, navigate } = model;
   const { guard } = useUnsavedGuard();
-  const rename = useComputerRename();
-  const relayDraft = useRelayDraft();
   const settings = model.navigation.nav.settings;
-  const computersDraftAlive =
-    c.deviceSettings !== null && settings !== null && (!mobile || settings.section === "computers");
-  useEffect(() => {
-    if (!computersDraftAlive) {
-      rename.finish();
-      relayDraft.reset();
-      return;
-    }
-    if (rename.rename !== null && !c.deviceSettings?.devices.some((device) => device.key === rename.rename?.deviceKey)) {
-      rename.finish();
-    }
-  }, [computersDraftAlive, rename, relayDraft, c.deviceSettings]);
+  const { rename, relayDraft } = useComputersDrafts(settings !== null && (!mobile || settings.section === "computers") ? c.deviceSettings : null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const keepPanelOpen = useRef(false);
   useEffect(() => {
@@ -497,6 +478,50 @@ function FirstRunProviderCheck({ client, onDone }: { client: HubClient; onDone: 
   return null;
 }
 
+function NextFailed() {
+  const { problem, switchTo } = useDesktopSwitch();
+  return (
+    <FullPage
+      title="The new desktop could not open"
+      lines={problem === null ? [] : [problem]}
+      action={<div className="flex gap-2">
+        <Button size="sm" onClick={leaveNewDesktop}>Back to current desktop</Button>
+        <Button size="sm" variant="ghost" onClick={() => switchTo("new")}>Try again</Button>
+      </div>}
+    />
+  );
+}
+
+/** Clears the choice as soon as it breaks, so a page that is loaded again by hand opens the current desktop. */
+const forgetNext = () => void saveDesktopLook("legacy");
+
+interface NewDesktopProps {
+  model: ShellModel;
+  gate: ShellGate | null;
+}
+
+function NextViews({ model, gate, load }: NewDesktopProps & { load: NonNullable<typeof loadNext> }) {
+  const { DesktopDiscard, DesktopGate, DesktopHost } = use(load());
+  return (
+    <UnsavedGuardProvider confirm={({ open, onKeep, onDiscard }) => <DesktopDiscard open={open} onKeep={onKeep} onDiscard={onDiscard} />}>
+      {gate ? <DesktopGate gate={gate} /> : model.content && <DesktopHost model={model} content={model.content} />}
+    </UnsavedGuardProvider>
+  );
+}
+
+function NewDesktop({ model, gate }: NewDesktopProps) {
+  return loadNext && (
+    <div className="shell-surface flex h-full w-full min-w-0 flex-col overflow-hidden">
+      <div aria-hidden="true" data-window-drag className="window-controls-space shrink-0" />
+      <ErrorBoundary onError={forgetNext} fallback={() => <UnsavedGuardProvider><NextFailed /></UnsavedGuardProvider>}>
+        <Suspense fallback={<FullPage busy title="Loading…" />}>
+          <NextViews model={model} gate={gate} load={loadNext} />
+        </Suspense>
+      </ErrorBoundary>
+    </div>
+  );
+}
+
 export function App() {
   useAutoHideScrollbars();
   const mobile = useMobileShell();
@@ -512,11 +537,13 @@ export function App() {
   const openManageProvidersRef = content?.openManageProviders;
   const openCurrentProviders = useCallback(() => openManageProvidersRef?.(current.key), [openManageProvidersRef, current.key]);
   const openLocalProviders = useCallback(() => openManageProvidersRef?.(LOCAL_DEVICE), [openManageProvidersRef]);
-  const gate = gatePage(model, mobile);
+  const isNew = useDesktopStart((start) => start.look === "new") && !mobile && loadNext !== null;
+  useUnsentCheck(model.fleet.devices);
+  const gate = shellGateOf(model, mobile);
   if (gate !== null) {
-    return (
+    return isNew ? <NewDesktop model={model} gate={gate} /> : (
       <div data-window-drag className="shell-surface flex h-full w-full">
-        <div role={model.local.state.phase === "loading" ? "status" : "main"} className="shell-sheet flex min-h-0 min-w-0 flex-1 flex-col">{gate}</div>
+        <div role={model.local.state.phase === "loading" ? "status" : "main"} className="shell-sheet flex min-h-0 min-w-0 flex-1 flex-col">{gatePage(gate)}</div>
       </div>
     );
   }
@@ -530,7 +557,7 @@ export function App() {
         <DeviceScope client={hub.client} server={state.server}>
           <ModelCatalogProvider>
             <div className="relative flex h-full">
-              <UnsavedGuardProvider>
+              {isNew ? <NewDesktop model={model} gate={null} /> : <UnsavedGuardProvider>
                 <Workbench
                   model={model}
                   content={content}
@@ -539,7 +566,7 @@ export function App() {
                   openLocalProviders={openLocalProviders}
                   openCurrentProviders={openCurrentProviders}
                 />
-              </UnsavedGuardProvider>
+              </UnsavedGuardProvider>}
               {content.firstRunCheck !== null && (
                 <FirstRunProviderCheck client={content.firstRunCheck.client} onDone={content.firstRunCheck.onDone} />
               )}

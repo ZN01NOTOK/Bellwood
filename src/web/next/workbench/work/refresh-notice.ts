@@ -15,13 +15,15 @@ export interface RefreshNotice {
   readonly dismiss: () => void;
 }
 
+export type RefreshSource = Pick<WorkResult, "failure" | "checking" | "restart"> & { view: { error: ReadError | null } };
+
 const NO_FAILURES: Failures = { round: 0, errors: [], dismissed: false };
 
 /**
  * Set while rows on show could not be confirmed. It stays through another try, and once dismissed it is gone until
  * another check fails. `stripRef` goes around the notice, whose focus moves to the way back when it goes away.
  */
-export function useRefreshNotice(lists: readonly WorkResult[], isShown: boolean, bodyRef: RefObject<HTMLElement | null>) {
+export function useRefreshNotice(lists: readonly RefreshSource[], isShown: boolean, bodyRef: RefObject<HTMLElement | null>) {
   const [failures, setFailures] = useState(NO_FAILURES);
   // A list says what failed only while nothing is on its way, but keeps the error itself until an answer comes.
   const errors = lists.flatMap(({ failure, view }) => (failure === "check" && view.error ? [view.error] : []));

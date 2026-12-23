@@ -1,7 +1,7 @@
 // Made-up task groups behind the same window arithmetic as the daemon, for tests and for the browser page. No account, no ledger.
 import { EMPTY_TOKEN_USAGE } from "../shared/domain.ts";
 import { TASK_GROUP_PAGE_BYTES, TASK_GROUP_PAGE_SIZE, TASK_GROUP_REPORT_CHARS } from "../shared/limits.ts";
-import type { GroupEvent, GroupMember, GroupReport, TaskGroup, WorkPage, WorkQuery } from "../shared/task-groups.ts";
+import type { GroupCandidate, GroupEvent, GroupMember, GroupReport, HistoryItem, TaskGroup, WorkPage, WorkQuery } from "../shared/task-groups.ts";
 import { ApiError } from "./client.ts";
 import type { WorkerEntry } from "./selectors.ts";
 
@@ -39,6 +39,8 @@ export class WorkWindowServer {
   revision = 1;
   active: GroupMember[] = [];
   ended: GroupMember[] = [];
+  completed: HistoryItem[] = [];
+  groups: GroupCandidate[] = [];
   events: GroupEvent[] = [];
   reports: GroupReport[] = [];
   texts = new Map<number, string>();
@@ -68,6 +70,9 @@ export class WorkWindowServer {
     const base = { pmId: 1, revision: this.revision, group: this.group };
     if (messageId) return { ...base, kind: "original", ...this.text(messageId, cursor) } as WorkPage;
     switch (window) {
+      case "recent":
+      case "completed": return { ...base, kind: "completed", ...this.cut(this.completed, (item) => item.kind === "graph" ? `graph:${item.graphId}` : `worker:${item.workerId}`, query) };
+      case "groups": return { ...base, kind: "groups", ...this.cut(this.groups, (item) => `group:${item.id}`, query) };
       case "members": return { ...base, kind: "members", section, ...this.cut(section === "active" ? this.active : this.ended, (row) => `worker:${row.workerId}`, query) } as WorkPage;
       case "activity": return { ...base, kind: "history", ...this.cut(this.events, (row) => `event:${row.eventId}`, query) } as WorkPage;
       case "reports": {

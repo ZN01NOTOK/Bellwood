@@ -1,7 +1,9 @@
+import type { HistoryItem } from "../shared/task-groups.ts";
 import { createContext, useContext } from "react";
 
 export type WorkTarget =
   | { view: "overview" }
+  | { view: "graph"; item: Extract<HistoryItem, { kind: "graph" }> }
   | { view: "history"; search?: string }
   | { view: "group" | "activity"; groupId: number }
   | { view: "reports"; groupId: number; workerId: number }

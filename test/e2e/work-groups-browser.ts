@@ -1044,7 +1044,7 @@ async function coexist(t: TestContext, browser: Browser, dir: string) {
   const f = await seed(t, dir);
   const { ids, server: { db, ledger } } = f;
   const session = ids.session!;
-  const create =(title: string) => seedGraph(db, ledger, session, {
+  const create = (title: string) => seedGraph(db, ledger, session, {
     specJson: JSON.stringify({ title, steps: [{ key: "ship", title: "Ship changes" }] }),
   }).data.graph.id;
   const graphId = create("Prior release");

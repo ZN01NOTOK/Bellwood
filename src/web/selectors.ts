@@ -67,7 +67,7 @@ import { renewingIn, sessionOf } from "../shared/reminders.ts";
 import { workerStatusOf, type WorkerTone } from "./worker-status.ts";
 import type { HubState, PendingMessage } from "./state.ts";
 import { deviceWaitingOf, type WaitingCard } from "./waiting-cards.ts";
-import { shownEntries } from "./waiting-state.ts";
+import { sandboxByWorker } from "./waiting-state.ts";
 import type { WaitingBucket } from "./waiting-state.ts";
 
 export function isWaitingForQuota(session: SessionState | null, now: number = Date.now()): boolean {
@@ -646,7 +646,7 @@ function workerConvsForPm(conversations: HubState["conversations"], pmId: PmId):
 }
 function computeWorkers(state: HubState, pmId: PmId): WorkerEntry[] {
   const { latest, endedAt: endedLines } = workerLinesOf(state, pmId);
-  const approvals = new Set(shownEntries(state.waiting.pms[pmId]).filter(card => card.origin === "sandbox").map(card => card.workerId));
+  const approvals = sandboxByWorker(state, pmId);
   return workerConvsForPm(state.conversations, pmId)
     .map(({ conversation, messages, workerId: snapshotWorkerId, workerBranch, workerKind, workerGroup, taskGroup }) => {
       const session = sessionOf(state, conversation.id);

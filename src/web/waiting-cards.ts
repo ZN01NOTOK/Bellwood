@@ -5,7 +5,7 @@ import {
 import { LOCAL_DEVICE, conversationKey, type DeviceKey } from "./devices.ts";
 import { deviceGrant } from "./read-scope.ts";
 import type { HubState } from "./state.ts";
-import { bucketOf, messageCardId, shownEntries, type WaitingApp, type WaitingBucket, type WaitingEntry, type WaitingIndex } from "./waiting-state.ts";
+import { bucketOf, messageCardId, messageIn, shownEntries, type WaitingApp, type WaitingBucket, type WaitingEntry, type WaitingIndex } from "./waiting-state.ts";
 
 export type WaitingKind = "question" | "gate" | "sandbox" | "app";
 
@@ -175,12 +175,6 @@ function made<K extends object, T>(cache: WeakMap<K, Made<T>>, source: K, deps: 
   const value = make();
   cache.set(source, { deps, value });
   return value;
-}
-
-function messageIn(state: HubState, { conversationId, askMessageId }: Pick<WaitingEntry, "conversationId" | "askMessageId">): Message | undefined {
-  const messages = askMessageId === null ? undefined : state.conversations[conversationId]?.messages;
-  // The oldest loaded message tells cheaply that an earlier one is not there.
-  return messages === undefined || messages.length === 0 || messages[0]!.id > askMessageId! ? undefined : messages.findLast(({ id }) => id === askMessageId);
 }
 
 function stepOf(state: HubState, device: DeviceKey, pm: Pm, entry: WaitingEntry): StepCard {

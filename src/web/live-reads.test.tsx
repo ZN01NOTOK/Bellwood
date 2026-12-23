@@ -10,6 +10,7 @@ import { pmStopOf } from "./pm-stop.ts";
 import type { ReadsStore } from "./read-view.ts";
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
 import { changeOf, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnapshot, makeSystemMessage, makeUserMessage, makeWorkerLine } from "./test-utils.ts";
+import { deviceWaitingOf } from "./waiting-cards.ts";
 import { workerNowOf } from "./worker-now.ts";
 
 const QUOTA = "API Error: 429 rate_limit_error: You have hit your limit";
@@ -98,6 +99,74 @@ describe("what a Worker is doing now", () => {
   });
 });
 
+describe("a sandbox request that an older computer lists by number alone", () => {
+  const asking = { state: "waiting", at: 7_000, waitingFor: "you" };
+  const request = (meta: Message["meta"] = {}, over: Partial<Message> = {}) =>
+    makeMessage({ id: 7, conversationId: 1, text: "Allow it", createdAt: 7_000, meta: { needsUser: true, sandboxApprovalRef: { approvalId: 11, workerId: 3 }, ...meta }, ...over });
+  const approval: SandboxApprovalSummary = {
+    id: 11, workerId: 3, workerTitle: "Build", pmId: 1, conversationId: 1, messageId: 7, vendor: "claude", model: null, workspace: "worktree", branch: null,
+    capabilities: [], taskSummary: "Make it", status: "pending", createdAt: 7_000,
+  };
+  const later = makeMessage({ id: 9, conversationId: 1, createdAt: 9_000 });
+  const snapshotOf = (messages: Message[], seq = 10, listed = true) => makeSnapshot({
+    seq, waitingCoverage: undefined, pms: [makePm({ id: 1 }), makePm({ id: 2 })], ...(listed && { pendingSandboxApprovals: [approval] }),
+    conversations: [
+      makeConvSnapshot(messages.filter((own) => own.conversationId === 1), { hasMore: true, conversation: { id: 1, pmId: 1 } }), makeConvSnapshot([], { workerId: 3, conversation: { kind: "worker", id: WORKER, pmId: 1 } }),
+      makeConvSnapshot(messages.filter((own) => own.conversationId === 2), { conversation: { id: 2, pmId: 2 } }), makeConvSnapshot([], { workerId: 4, conversation: { kind: "worker", id: 40, pmId: 2 } }),
+    ],
+    sessions: [makeSession({ sessionId: 9, conversationId: WORKER, pmId: 1, activity: "working" }), makeSession({ sessionId: 10, conversationId: 40, pmId: 2, activity: "working" })],
+  });
+  const load = (messages: Message[], listed = true) => reducer(initialState, { type: "loaded", snapshot: snapshotOf(messages, 10, listed) });
+  const refuse = (state: HubState) => reducer(state, { type: "waitingFailed", pmId: 1, error: new Error("403"), ended: true });
+  const list = (state: HubState) => reducer(state, {
+    type: "waitingRead", pmId: 1, seq: state.seq, partial: false, rows: [{ askMessageId: 7, question: "Allow it", sandboxApprovalId: 11, createdAt: 7_000 }],
+  });
+  const older = (state: HubState, message: Message) => reducer(state, { type: "olderDone", conversationId: message.conversationId, messages: [message], hasMore: false });
+  const seen = (state: HubState) => {
+    const { cards, complete } = deviceWaitingOf(state, "").pms.get(1)!;
+    return { approvals: cards.map(({ sandbox }) => sandbox?.approvalId), complete, now: workerNowOf(state, WORKER) };
+  };
+  const working = { state: "working", at: null };
+
+  it("shows the Worker waiting again together with its card, and neither while the list is refused", () => {
+    expect(seen(load([request(), later]))).toMatchObject({ approvals: [11], now: asking });
+    const refused = refuse(load([request(), later]));
+    expect(seen(refused)).toEqual({ approvals: [], complete: false, now: working });
+    const back = list(refused);
+    expect(seen(back)).toEqual({ approvals: [11], complete: false, now: asking });
+    expect(seen(refuse(back))).toEqual({ approvals: [], complete: false, now: working });
+    expect(seen(reducer(back, { type: "loaded", snapshot: snapshotOf([request(), later], 20) }))).toEqual({ approvals: [11], complete: true, now: asking });
+  });
+
+  it.each<[string, () => HubState]>([
+    ["after the list", () => older(list(refuse(load([later]))), request())],
+    ["between the refusal and the list", () => list(older(refuse(load([later])), request()))],
+    ["after the list of a computer whose snapshot lists no approvals", () => older(list(load([later], false)), request())],
+  ])("finds the Worker when the message is loaded %s", (_name, state) => {
+    expect(seen(state())).toMatchObject({ approvals: [11], now: asking });
+  });
+
+  it.each<[string, Message[]]>([
+    ["no message is loaded", [later]],
+    ["its message asks for another approval", [request({ sandboxApprovalRef: { approvalId: 12, workerId: 3 } }), later]],
+    ["another message has the same approval number", [request({}, { id: 6 }), later]],
+    ["an app approval has the same number", [request({ sandboxApprovalRef: undefined, appApprovalRef: { approvalId: 11, workerId: 3, workerTitle: "Build", appId: "a", appName: "A", riskLevel: "low", warning: null } }), later]],
+    ["the message is in another project", [request({}, { conversationId: 2 }), later]],
+  ])("does not guess whose it is when %s", (_name, messages) => {
+    const state = list(refuse(load(messages)));
+    expect(seen(state)).toEqual({ approvals: [11], complete: false, now: working });
+    expect(workerNowOf(state, 40)).toEqual(working);
+  });
+
+  it("ends the card with its answer or its Worker, and an old list does not bring it back", () => {
+    const back = list(refuse(load([request(), later])));
+    const answered = applyChange(back, changeOf(11, "message.updated", { message: request({ answered: true }) }));
+    const over = applyChange(back, changeOf(11, "worker.ended", { pmId: 1, workerId: 3, conversationId: WORKER, endedAt: 12_000 }));
+    expect(seen(list(answered))).toMatchObject({ approvals: [], now: working });
+    expect(seen(list(over))).toMatchObject({ approvals: [], now: { state: "ended" } });
+  });
+});
+
 function pmState(messages: Message[], turns: TurnSummary[], over: { session?: Partial<Parameters<typeof makeSession>[0]>; archivedAt?: number } = {}): HubState {
   return reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
     pms: [makePm({ id: 1, ...(over.archivedAt && { archivedAt: over.archivedAt }) })],
@@ -170,6 +239,18 @@ describe("reading them from a screen", () => {
     set({ "": { ...busy, seq: busy.seq + 1 }, remote: workerState({}) });
     expect(local.result.current).toBe(before);
     expect(renders).toBe(1);
+  });
+
+  it("shows a recovered sandbox request on its own computer only", () => {
+    const ask = makeMessage({ id: 7, conversationId: 1, createdAt: 7_000, meta: { needsUser: true, sandboxApprovalRef: { approvalId: 11, workerId: 3 } } });
+    const mine = workerState({ lines: [ask], session: { activity: "working" } });
+    const refused = reducer(mine, { type: "waitingFailed", pmId: 1, error: new Error("403"), ended: true });
+    const { wrapper, set } = fleet({ "": refused, remote: refused });
+    const { result } = renderHook(() => [useWorkerNow(null, WORKER), useWorkerNow("remote", WORKER)], { wrapper });
+    expect(result.current.map(({ state }) => state)).toEqual(["working", "working"]);
+    const rows = [{ askMessageId: 7, question: "Allow it", sandboxApprovalId: 11, createdAt: 7_000 }];
+    set({ "": reducer(refused, { type: "waitingRead", pmId: 1, seq: refused.seq, partial: false, rows }), remote: refused });
+    expect(result.current).toEqual([{ state: "waiting", at: 7_000, waitingFor: "you" }, { state: "working", at: null }]);
   });
 
   it("asks once for a Worker it does not know", () => {

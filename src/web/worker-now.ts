@@ -5,7 +5,7 @@ import { sessionOf } from "../shared/reminders.ts";
 import { useEnsureConversation, useLiveRead } from "./read-view.ts";
 import { workerEndedAtOf, workerOutcomesOf, workerPhaseOf, workersOf, type WorkerOutcome } from "./selectors.ts";
 import type { ConversationView, HubState } from "./state.ts";
-import { shownEntries } from "./waiting-state.ts";
+import { sandboxByWorker } from "./waiting-state.ts";
 import { workerWorkStatusOf } from "./work-status.ts";
 import { reportStatus } from "./worker-facts.ts";
 import { reviewSuperseded } from "./worker-status.ts";
@@ -53,8 +53,7 @@ export function workerNowOf(state: HubState | undefined, id: ConversationId): Wo
   const worker = workersOf(state, pmId).find((w) => w.conversationId === id);
   const turn = view.turns?.at(-1);
   if (worker?.sandboxApprovalPending) {
-    const card = shownEntries(state.waiting.pms[pmId]).find((entry) => entry.origin === "sandbox" && entry.workerId === worker.workerId);
-    return { state: "waiting", at: card?.createdAt ?? null, waitingFor: "you" };
+    return { state: "waiting", at: sandboxByWorker(state, pmId).get(worker.workerId!)?.createdAt ?? null, waitingFor: "you" };
   }
   // The result of an earlier turn is not a claim about this moment, so only the live activity decides here.
   const { tone: _tone, reviewFailed: _reviewFailed, ...live } = worker ?? {};

@@ -80,6 +80,31 @@ export const EMPTY_WAITING: WaitingIndex = { pms: {}, cut: { decision: false, sa
 export const bucketOf = (index: WaitingIndex, pmId: PmId): WaitingBucket => index.pms[pmId] ?? UNREAD;
 /** The entries of a project that may be shown. */
 export const shownEntries = (bucket: WaitingBucket | undefined): readonly WaitingEntry[] => (bucket === undefined || bucket.refused ? NO_ENTRIES : bucket.entries);
+
+export function messageIn(state: HubState, { conversationId, askMessageId }: Pick<WaitingEntry, "conversationId" | "askMessageId">): Message | undefined {
+  const messages = askMessageId === null ? undefined : state.conversations[conversationId]?.messages;
+  // The oldest loaded message tells cheaply that an earlier one is not there.
+  return messages === undefined || messages.length === 0 || messages[0]!.id > askMessageId! ? undefined : messages.findLast(({ id }) => id === askMessageId);
+}
+
+/** An older computer lists an approval by its number alone. Only the message that asked for that same approval tells whose it is, whichever of the two arrives first. */
+function workerOf(state: HubState, entry: WaitingEntry): WorkerId | undefined {
+  if (entry.workerId !== undefined || entry.origin !== "sandbox") return entry.workerId;
+  const message = messageIn(state, entry);
+  const asked = message && askOf(message)?.sandboxApprovalRef;
+  return asked?.approvalId === entry.approvalId ? asked?.workerId : undefined;
+}
+
+/** The oldest open sandbox approval of each Worker in a project. */
+export function sandboxByWorker(state: HubState, pmId: PmId): ReadonlyMap<WorkerId, WaitingEntry> {
+  const byWorker = new Map<WorkerId, WaitingEntry>();
+  for (const entry of shownEntries(state.waiting.pms[pmId])) {
+    const workerId = entry.origin === "sandbox" ? workerOf(state, entry) : undefined;
+    if (workerId !== undefined && !byWorker.has(workerId)) byWorker.set(workerId, entry);
+  }
+  return byWorker;
+}
+
 export const messageCardId = (id: MessageId) => `m:${id}`;
 const clip = (text: string) => {
   const kept = text.length <= WAITING_ASK_QUESTION_CHARS ? text : [...text].slice(0, WAITING_ASK_QUESTION_CHARS).join("");
@@ -242,7 +267,7 @@ export function waitingAfter(before: HubState, after: HubState, change: Change):
     }
     case "worker.ended": {
       const { pmId, workerId } = change.data;
-      const ids = bucketOf(after.waiting, pmId).entries.filter((entry) => entry.workerId === workerId).map(({ id }) => id);
+      const ids = bucketOf(after.waiting, pmId).entries.filter((entry) => workerOf(after, entry) === workerId).map(({ id }) => id);
       return changed(after, pmId, ids.length === 0 ? after.waiting : settle(after.waiting, ids));
     }
     case "project.updated": {
@@ -325,7 +350,8 @@ export function waitingFromSnapshot(state: HubState, snapshot: StateSnapshot): W
   };
   const earlier = Object.values(state.waiting.pms).flatMap((bucket) => bucket?.entries ?? []).filter((entry) => {
     const open = entry.origin === "blocker" || entry.origin === "legacy" || cut[entry.origin];
-    return open && !gone.has(entry.id) && !(entry.workerId !== undefined && ended.has(entry.workerId));
+    const workerId = workerOf(state, entry);
+    return open && !gone.has(entry.id) && !(workerId !== undefined && ended.has(workerId));
   });
   for (const { id, archivedAt } of snapshot.pms) {
     // Another snapshot does not lift a refusal. The reader asks for the list again as soon as it may, and that answer does.

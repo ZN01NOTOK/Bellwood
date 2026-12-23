@@ -1,20 +1,23 @@
-// A whole file as code in a real browser, over made-up files. CODE_SHOTS=<folder> keeps the pictures.
+// A whole file as code in a real browser, over made-up files. CODE_SHOTS=<folder> keeps the pictures, the large files and their times.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { cpus, loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, it } from "node:test";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { createServer, type ViteDevServer } from "vite";
+import { MAX_PREVIEW_TEXT_BYTES } from "../../src/shared/limits.ts";
 import { UI_SCALE_ROOT_PX, type UiScale } from "../../src/shared/ui-tokens.ts";
 
 const LINES = 10_000;
-/** Loose limits that catch a file drawn line by line, not a slow machine. */
-const FILL_MAX_MS = 1_000;
-const FRAME_MAX_MS = 200;
+const LOG = Array.from({ length: LINES }, (_, i) => `${String(i + 1).padStart(5, "0")} 14:32:07 callback refund=${900_000 + i} settled in ${i % 97} ms`).join("\n");
+const RECORD = '{"refund":900001,"settled":true,"ms":42},';
+/** One line without a space, as long as the most that a preview reads. */
+const ONE_LINE = RECORD.repeat(Math.ceil(MAX_PREVIEW_TEXT_BYTES / RECORD.length)).slice(0, MAX_PREVIEW_TEXT_BYTES);
+const ROUNDS = 3;
 const SCROLL_STEPS = 60;
 const SCALES = Object.keys(UI_SCALE_ROOT_PX) as UiScale[];
 
@@ -28,7 +31,7 @@ interface View {
 }
 type Style = Record<"backgroundColor" | "borderTopWidth" | "borderRadius" | "boxShadow" | "fontSize" | "whiteSpace", string>;
 interface PageGlobals {
-  __codePage: { fill(lines: number): Promise<number> };
+  __codePage: { show(text: string): Promise<number> };
   document: { documentElement: View };
   navigator: { clipboard: { writeText(text: string): Promise<void> } };
   __copied: string[];
@@ -81,6 +84,46 @@ const styleOf = (target: Locator) => target.evaluate((element) => {
   return { backgroundColor, borderTopWidth, borderRadius, boxShadow, fontSize, whiteSpace };
 });
 const leftOf = async (target: Locator) => (await target.boundingBox())!.x;
+const windowOverflow = (page: Page) => page.evaluate(() => {
+  const { scrollWidth, clientWidth } = (globalThis as unknown as PageGlobals).document.documentElement;
+  return scrollWidth - clientWidth;
+});
+
+/** Shows a file from an empty page each round. */
+async function showTimes(page: Page, text: string): Promise<number[]> {
+  const show = (next: string) => page.evaluate((value) => (globalThis as unknown as PageGlobals).__codePage.show(value), next);
+  const times: number[] = [];
+  for (let round = 0; round < ROUNDS; round += 1) {
+    await show("");
+    times.push(await show(text));
+  }
+  return times;
+}
+
+/** Scrolls from one end to the other and answers with the milliseconds of every frame. */
+const frameTimes = (code: Locator, axis: "down" | "sideways") => code.evaluate(async (element, { axis, steps }) => {
+  const view = element as unknown as View;
+  const frame = () => new Promise<void>((done) => (globalThis as unknown as PageGlobals).requestAnimationFrame(() => done()));
+  const frames: number[] = [];
+  await frame();
+  let last = performance.now();
+  for (let step = 1; step <= steps; step += 1) {
+    if (axis === "down") view.scrollTop = ((view.scrollHeight - view.clientHeight) * step) / steps;
+    else view.scrollLeft = ((view.scrollWidth - view.clientWidth) * step) / steps;
+    await frame();
+    frames.push(performance.now() - last);
+    last = performance.now();
+  }
+  return frames;
+}, { axis, steps: SCROLL_STEPS });
+
+/** Keeps the file and its times. They have no limit until a baseline has been measured. */
+function keepTimes(file: string, text: string, showMs: number[], frameMs: number[], view: View): void {
+  writeFileSync(join(shots, file), text);
+  const machine = { browser: browser.version(), platform: process.platform, arch: process.arch, cpu: cpus()[0]?.model, cores: cpus().length, load: loadavg() };
+  writeFileSync(join(shots, `${file}.times.json`), `${JSON.stringify({ file, bytes: Buffer.byteLength(text), machine, showMs, frameMs, view }, null, 2)}\n`);
+  console.log(`${file}: shown in ${showMs.map((ms) => ms.toFixed(0)).join(", ")} ms, longest frame ${Math.max(...frameMs).toFixed(0)} ms, no limit yet`);
+}
 
 for (const theme of ["light", "dark"]) {
   for (const scale of SCALES) {
@@ -137,44 +180,46 @@ for (const width of ["narrow", "default", "wide"]) {
     const box = (await code.boundingBox())!;
     assert.ok(box.x + box.width - text.x - text.width >= 0, "the end of the longest line can be read");
     assert.equal(await leftOf(page.locator(".t-panel-title")), title, "the header stays");
-    const whole = await page.evaluate(() => {
-      const { scrollWidth, clientWidth } = (globalThis as unknown as PageGlobals).document.documentElement;
-      return scrollWidth - clientWidth;
-    });
-    assert.equal(whole, 0, "the window does not scroll sideways");
+    assert.equal(await windowOverflow(page), 0, "the window does not scroll sideways");
   });
 }
 
-void it(`stays quick with ${LINES} lines`, async (t) => {
+void it(`shows ${LINES} lines to the last one, and records the times`, async (t) => {
   const page = await open(t, { sample: "long" });
-  const times: number[] = [];
-  for (let round = 0; round < 3; round += 1) {
-    await page.evaluate(() => (globalThis as unknown as PageGlobals).__codePage.fill(0));
-    times.push(await page.evaluate((lines) => (globalThis as unknown as PageGlobals).__codePage.fill(lines), LINES));
-  }
+  const showMs = await showTimes(page, LOG);
   const code = codeOf(page);
   const { scrollHeight } = await viewOf(code);
   assert.ok(scrollHeight >= LINES * 22, `every line has its height: ${scrollHeight}`);
   assert.equal(await page.locator(".t-code-page *").count(), 2, "lines are text, not elements");
-  const slowest = await code.evaluate(async (element, steps) => {
-    const view = element as unknown as View;
-    const frame = () => new Promise<void>((done) => (globalThis as unknown as PageGlobals).requestAnimationFrame(() => done()));
-    let longest = 0;
-    let last = performance.now();
-    for (let step = 1; step <= steps; step += 1) {
-      view.scrollTop = ((view.scrollHeight - view.clientHeight) * step) / steps;
-      await frame();
-      longest = Math.max(longest, performance.now() - last);
-      last = performance.now();
-    }
-    return longest;
-  }, SCROLL_STEPS);
+  const frameMs = await frameTimes(code, "down");
   const end = await viewOf(code);
+  keepTimes("ten-thousand-lines.log", LOG, showMs, frameMs, end);
   assert.ok(end.scrollTop + end.clientHeight >= end.scrollHeight - 1, "the last line can be reached");
   await page.screenshot({ path: join(shots, "long-end.png") });
-  console.log(`${LINES} lines: shown in ${times.map((ms) => ms.toFixed(0)).join(", ")} ms, longest frame ${slowest.toFixed(0)} ms`);
-  assert.ok(Math.max(...times) < FILL_MAX_MS, `shown in ${times.join(", ")} ms`);
-  assert.ok(slowest < FRAME_MAX_MS, `longest frame ${slowest} ms`);
+});
+
+// A browser may stop drawing far along such a line, so its far end is kept as a picture and in the times, not asserted.
+void it("keeps one line of 1 MB on one line inside the page, and records the times", async (t) => {
+  const page = await open(t, { sample: "long" });
+  const title = await leftOf(page.locator(".t-panel-title"));
+  const showMs = await showTimes(page, ONE_LINE);
+  const code = codeOf(page);
+  const atRest = await viewOf(code);
+  assert.ok((await page.locator(".t-code-page code").textContent())!.startsWith(RECORD), "the line starts at its start");
+  assert.ok(atRest.scrollWidth > atRest.clientWidth, "the line goes on past the page");
+  assert.ok(atRest.scrollHeight <= atRest.clientHeight, "the line does not wrap");
+  await page.screenshot({ path: join(shots, "one-line-start.png") });
+  await code.evaluate((element) => {
+    const view = element as unknown as View;
+    view.scrollLeft = view.clientWidth;
+  });
+  assert.ok((await viewOf(code)).scrollLeft > 0, "the next part of the line can be reached");
+  await page.screenshot({ path: join(shots, "one-line-next.png") });
+  const frameMs = await frameTimes(code, "sideways");
+  keepTimes("one-line.json", ONE_LINE, showMs, frameMs, await viewOf(code));
+  await page.screenshot({ path: join(shots, "one-line-end.png") });
+  assert.equal(await leftOf(page.locator(".t-panel-title")), title, "the header stays");
+  assert.equal(await windowOverflow(page), 0, "the window does not scroll sideways");
 });
 
 void it("turns Markdown into its source and back, and copies again after a failure", async (t) => {

@@ -4,10 +4,12 @@ import {
   AVAILABILITY_LABELS,
   bundledModelCatalog,
   checkModel,
+  checkModelEffort,
   CUSTOM_MODEL,
   effortLabel,
   effortsFor,
   isSelectable,
+  splitModelEffort,
   vendorLabel,
   type AgentSetting,
   type AgentVendor,
@@ -137,7 +139,8 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
   const signedOut = catalog !== null && !isSelectable(catalog.availability);
   const pending = switchingTo !== null;
   const locked = saving || pending;
-  const canSave = !listing && state?.savable !== false && !pending && next !== undefined && !sameSetting(next, value);
+  const problem = picked === null || catalog === null ? null : draftProblem(picked, catalog);
+  const canSave = problem === null && !listing && state?.savable !== false && !pending && next !== undefined && !sameSetting(next, value);
 
   const focusTitle = () => root.current?.querySelector<HTMLElement>(".t-float-title")?.focus();
   useEffect(() => {
@@ -178,6 +181,8 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
     }
   };
 
+  // A name you write says it under its field.
+  const notice = error ?? (edit !== undefined && !listing && picked?.modelChoice !== CUSTOM_MODEL ? problem : null);
   const lines = [
     state?.limit,
     pending ? `Switching to ${vendorLabel(switchingTo)} after this turn` : note,
@@ -190,7 +195,7 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
       {listing ? (
         <ChoiceList label="Provider" autoFocus items={providerItems(catalogs, unavailable, auto, onManageProviders !== undefined)} value={picked?.vendor ?? AUTO} onPick={pickProvider} />
       ) : (
-        picked !== null && catalog !== null && <ModelAndEffort draft={picked} catalog={catalog} locked={locked} onChange={(fields) => change({ ...edit, vendor: picked.vendor, ...fields })} onSubmit={() => void save()} />
+        picked !== null && catalog !== null && <ModelAndEffort draft={picked} catalog={catalog} problem={problem} locked={locked} onChange={(fields) => change({ ...edit, vendor: picked.vendor, ...fields })} onSubmit={() => void save()} />
       )}
       {!listing && signedOut && (
         <div className="t-model-line">
@@ -199,7 +204,7 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
         </div>
       )}
       {!listing && lines.map((line) => <div key={line} className="t-model-line"><span className="t-model-grow">{line}</span></div>)}
-      {error && <Strip place="picker">{error}</Strip>}
+      {notice && <Strip place="picker">{notice}</Strip>}
       <div className="t-model-actions">
         <TargetButton off={saving} onClick={onClose}>Cancel</TargetButton>
         <TargetButton kind="main" busy={saving} off={!canSave && !saving} onClick={() => void save()}>Save</TargetButton>
@@ -208,9 +213,11 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
   );
 }
 
-function ModelAndEffort({ draft, catalog, locked, onChange, onSubmit }: {
+function ModelAndEffort({ draft, catalog, problem, locked, onChange, onSubmit }: {
   draft: AgentDraft;
   catalog: ModelCatalog;
+  /** Why this cannot be saved. */
+  problem: string | null;
   locked: boolean;
   /** Only the field you changed. */
   onChange: (fields: EditedFields) => void;
@@ -248,7 +255,7 @@ function ModelAndEffort({ draft, catalog, locked, onChange, onSubmit }: {
             autoCorrect="off"
             spellCheck={false}
             placeholder={catalog.customModelExample ?? "Model name"}
-            error={modelNameProblem(draft)}
+            error={problem}
             onChange={(event) => onChange({ model: { modelChoice: CUSTOM_MODEL, customModel: event.target.value } })}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
@@ -353,6 +360,27 @@ function modelItems(catalog: ModelCatalog, choice: string): ChoiceItem[] {
     ...(unlisted ? [{ id: choice, name: choice }] : []),
     ...(catalog.customModelExample === null ? [] : [{ id: CUSTOM_MODEL, name: "Custom…" }]),
   ];
+}
+
+/** Why a draft cannot be saved as it is shown, or null. Save, Enter and the message all go by this. */
+function draftProblem(draft: AgentDraft, catalog: ModelCatalog): string | null {
+  return modelNameProblem(draft) ?? effortProblem(draft, catalog);
+}
+
+/** A name can carry an effort of its own, which wins over the one that is shown. */
+function effortProblem(draft: AgentDraft, catalog: ModelCatalog): string | null {
+  const { vendor } = draft;
+  const name = modelOf(draft);
+  const effort = draft.effort || null;
+  const { model, effort: sent } = splitModelEffort(vendor, name, effort, catalog);
+  if (name === null || model === null) return null;
+  // Whoever gets the setting splits it again, and a second effort in the name would win there.
+  if (splitModelEffort(vendor, model, null, catalog).effort !== null) return "Keep only one effort in the model name";
+  if (checkModelEffort(vendor, name, effort, catalog) === null) return null;
+  const label = effortLabel(sent, vendor, catalog);
+  const suffix = name.slice(model.length);
+  if (checkModelEffort(vendor, model, sent, catalog) === null) return `The name already sets ${label}. Remove ${suffix} or set Effort to ${DEFAULT_CHOICE}`;
+  return `This model has no ${label} effort. ${suffix === "" ? "Choose another effort" : `Remove ${suffix} from the name`}`;
 }
 
 function modelNameProblem(draft: AgentDraft): string | null {

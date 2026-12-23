@@ -1,8 +1,8 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentSetting, AgentVendor, ModelCatalog } from "../../shared/index.ts";
+import { bundledModelCatalog, type AgentSetting, type AgentVendor, type ModelCatalog } from "../../shared/index.ts";
 import { pointerClick, pointerType } from "../test-pointer.ts";
 import { Chip } from "../ui/chip.tsx";
 import { ModelPicker, type ModelPickerProps } from "./ModelPicker.tsx";
@@ -518,6 +518,110 @@ describe("a value that changes while the picker is open", () => {
     uses("sonnet");
     await pointerClick(button("Save"));
     expect(save.mock.calls).toEqual([[set("sonnet")], [set("sonnet")]]);
+  });
+});
+
+describe("a name that carries an effort", () => {
+  const AGY: ModelCatalog = { ...bundledModelCatalog("agy"), source: "vendor", availability: "available" };
+  const agy = (model: string, effort: string | null = null): AgentSetting => ({ vendor: "agy", model, effort });
+  const CARBON = "gemini-4-carbon";
+  const CONFLICT = "The name already sets High. Remove -high or set Effort to Default";
+  const dot = (name: string) => pointerClick(screen.getByTitle(name));
+  const field = () => screen.getByRole("textbox", { name: "Model name" });
+  const write = async (name: string) => {
+    if (screen.queryByRole("textbox") === null) await pointerClick(choice("Custom…"));
+    await userEvent.clear(field());
+    await userEvent.paste(name);
+  };
+  const start = async (props: Partial<ModelPickerProps> = {}) => {
+    const { save, view } = await opened({ catalogs: [AGY, ...CATALOGS], value: agy("gemini-4-neon"), ...props });
+    return { save, show: (more: Partial<ModelPickerProps>) => view.rerender(<Page onSave={save} catalogs={[AGY, ...CATALOGS]} value={agy("gemini-4-neon")} {...props} {...more} />) };
+  };
+  const submits = { Save: () => pointerClick(button("Save")), Enter: () => pointerType(field(), "{Enter}") };
+  const refuses = async (save: ReturnType<typeof vi.fn>, why: string) => {
+    expect(screen.getByText(why)).toBeVisible();
+    expect(field()).toHaveAccessibleDescription(why);
+    expect(button("Save")).toHaveAttribute("aria-disabled", "true");
+    for (const submit of Object.values(submits)) await submit();
+    expect(save).not.toHaveBeenCalled();
+  };
+
+  it.each([
+    { name: `${CARBON}-high`, effort: "Low", why: CONFLICT },
+    { name: `${CARBON}-xhigh`, effort: null, why: "This model has no XHigh effort. Remove -xhigh from the name" },
+    { name: `${CARBON}-high-low`, effort: null, why: "Keep only one effort in the model name" },
+  ])("is not saved as something else than is shown: $name with $effort", async ({ name, effort, why }) => {
+    const { save } = await start();
+    await write(name);
+    if (effort !== null) await dot(effort);
+    await refuses(save, why);
+  });
+
+  it.each(["Save", "Enter"] as const)("is refused when the effort came first, and can be saved with %s after either way out", async (by) => {
+    for (const { fix, saved } of [
+      { fix: () => write(CARBON), saved: agy(CARBON, "low") },
+      { fix: () => dot("Low"), saved: agy(CARBON, "high") },
+    ]) {
+      const { save } = await start();
+      await dot("Low");
+      await write(`${CARBON}-high`);
+      await refuses(save, CONFLICT);
+      await fix();
+      expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+      await submits[by]();
+      expect(save).toHaveBeenCalledExactlyOnceWith(saved);
+      cleanup();
+    }
+  });
+
+  it.each([
+    { name: `${CARBON}-high`, effort: null, saved: agy(CARBON, "high") },
+    { name: `${CARBON}-high`, effort: "High", saved: agy(CARBON, "high") },
+    { name: CARBON, effort: "Low", saved: agy(CARBON, "low") },
+    { name: `${CARBON}-test`, effort: "Low", saved: agy(`${CARBON}-test`, "low") },
+    { name: "gemini-4-neon-xhigh", effort: null, saved: agy("gemini-4-neon", "xhigh") },
+    { name: "opus-high", effort: "Medium", value: NOW, saved: { vendor: "claude", model: "opus-high", effort: "medium" } },
+  ])("is saved when nothing contradicts it: $name with $effort", async ({ name, effort, saved, value = agy("gemini-4-neon") }) => {
+    for (const submit of Object.values(submits)) {
+      const { save } = await start({ value: value as AgentSetting });
+      await write(name);
+      if (effort !== null) await dot(effort);
+      await submit();
+      expect(save).toHaveBeenCalledExactlyOnceWith(saved);
+      cleanup();
+    }
+  });
+
+  it("goes by the effort in use as well, for as long as that is what is shown", async () => {
+    const { save, show } = await start({ value: agy("gemini-4-neon", "low") });
+    await write(`${CARBON}-high`);
+    await refuses(save, CONFLICT);
+    show({ value: agy("gemini-4-neon", "high") });
+    expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+    await submits.Save();
+    expect(save).toHaveBeenCalledExactlyOnceWith(agy(CARBON, "high"));
+  });
+
+  it("goes by the models that are listed now", async () => {
+    const { save, show } = await start();
+    await write(`${CARBON}-xhigh`);
+    await refuses(save, "This model has no XHigh effort. Remove -xhigh from the name");
+    show({ catalogs: [{ ...AGY, models: AGY.models.map((model) => ({ ...model, efforts: AGY.efforts })) }] });
+    await submits.Enter();
+    expect(save).toHaveBeenCalledExactlyOnceWith(agy(CARBON, "xhigh"));
+  });
+
+  it("says over the buttons what is wrong with a model you did not write", async () => {
+    const { save } = await start({ value: agy(CARBON, "low"), catalogs: [{ ...AGY, models: AGY.models.filter((model) => model.id !== CARBON) }] });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await dot("XHigh");
+    expect(screen.getByRole("alert")).toHaveTextContent("This model has no XHigh effort. Choose another effort");
+    await submits.Save();
+    expect(save).not.toHaveBeenCalled();
+    await dot("Medium");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await submits.Save();
+    expect(save).toHaveBeenCalledExactlyOnceWith(agy(CARBON, "medium"));
   });
 });
 

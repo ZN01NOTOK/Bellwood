@@ -70,6 +70,12 @@ describe("target look", () => {
     expect(styles(".t-code-page > pre")).toMatchObject({ width: "max-content", "min-width": "100%", "white-space": "pre" });
   });
 
+  it("cuts a long title short in its button and keeps the name where a plain title has it", () => {
+    expect(styles(".t-button-text")).toMatchObject({ "min-width": "0", overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" });
+    expect(styles(".t-panel-press")).toMatchObject({ "min-width": "0", "margin-left": "calc(-1 * var(--t-row-pad-x))", padding: "0 var(--t-row-pad-x)", font: styles(".t-panel-title").font });
+    expect(styles(".t-panel-head[data-back] .t-panel-press")).toEqual({ "margin-left": "-0.25rem", "padding-left": "0.25rem" });
+  });
+
   it("keeps target.css and UI_TARGET in step, both ways", () => {
     const want = expected();
     const light = declared(head!);

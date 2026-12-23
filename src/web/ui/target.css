@@ -143,6 +143,7 @@
 /* Focus sits outside a part that stands alone and inside a row, where the next row would cover it. */
 .t-button:focus-visible,
 .t-icon-button:focus-visible,
+.t-panel-press:focus-visible,
 .t-chip:focus-visible,
 .t-switch:focus-visible {
   outline: 2px solid var(--t-ink);
@@ -158,6 +159,7 @@
 @media (pointer: coarse) {
   .t-button::after,
   .t-icon-button::after,
+  .t-panel-press::after,
   .t-switch::after {
     content: "";
     position: absolute;
@@ -733,6 +735,30 @@ button.t-group-toggle:active { background: var(--t-press); }
 .t-panel-head[data-back] { padding-left: 0.75rem; }
 .t-panel[data-place="settings"] > .t-panel-head[data-back] { padding-left: 1rem; }
 .t-panel-title { display: flex; min-width: 0; flex: 1; align-items: center; gap: var(--t-row-gap); font: var(--t-type-title); }
+/* The fill reaches past the name, so the name stays where a plain title has it. */
+.t-panel-press {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  height: var(--t-icon-button-size);
+  align-items: center;
+  gap: var(--t-row-gap);
+  margin-left: calc(-1 * var(--t-row-pad-x));
+  padding: 0 var(--t-row-pad-x);
+  border-radius: var(--t-radius-pill);
+  color: var(--t-ink);
+  font: var(--t-type-title);
+  text-align: left;
+  cursor: pointer;
+}
+.t-panel-head[data-back] .t-panel-press { margin-left: -0.25rem; padding-left: 0.25rem; }
+.t-panel-press[aria-haspopup="menu"] { flex: 1; padding-right: 0.5rem; }
+.t-panel-press[aria-haspopup="menu"] > svg:last-child { flex: none; margin-left: auto; }
+.t-panel-press:active { background: var(--t-press); }
+@media (hover: hover) {
+  .t-panel-press:hover:not(:active) { background: var(--t-hover); }
+}
+.t-panel-menu { width: 16.25rem; }
 .t-panel-body { min-width: 0; min-height: 0; flex: 1; }
 .t-panel-body[data-mode="scroll"] { padding: 0 0.5rem 0.75rem; overflow: hidden auto; overscroll-behavior: contain; }
 .t-panel-body[data-mode="virtual"] { padding: 0 0.5rem; overflow: hidden auto; overscroll-behavior: contain; }

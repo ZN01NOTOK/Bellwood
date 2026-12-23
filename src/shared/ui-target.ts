@@ -313,7 +313,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:buttons",
-    rule: "A button is a pill: blue for the main action, ink to stop or delete, a hairline for the rest, or an icon alone. A button that cannot be pressed has a hairline and lighter text. A busy button shows the loader in place of its label and keeps its width. Press the whole row to open it only when it has no independent control.",
+    rule: "A button is a pill: blue for the main action, ink to stop or delete, a hairline for the rest, or an icon alone. A button that cannot be pressed has a hairline and lighter text. A busy button shows the loader in place of its label and keeps its width. Press the whole row to open it only when it has no independent control. The name of a panel may be a button without a hairline. It keeps its place and weight, and ends in a chevron when it opens a menu.",
     never: ["A square button", "A label that changes while the button is busy"],
     retires: [],
   },

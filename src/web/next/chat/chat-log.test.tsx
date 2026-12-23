@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "../../../shared/index.ts";
+import { sentFileUrl } from "../../../shared/index.ts";
 import type { TurnSummary } from "../../../shared/turn.ts";
 import { revokeReadScope } from "../../read-scope.ts";
 import { createLiveStreamStore } from "../../stream-store.ts";
-import { makeConversation, makeMessage, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine } from "../../test-utils.ts";
+import { makeAttachment, makeConversation, makeMessage, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine } from "../../test-utils.ts";
 import { DEFAULT_UI_SCALE, saveUiScale } from "../../ui-scale.ts";
 import { ChatLog } from "./index.tsx";
 import type { ChatLogProps, ChatSource } from "./index.tsx";
@@ -107,6 +108,72 @@ async function read(id: number, top: number) {
   }
   expect(topOf(id)).toBe(top);
 }
+
+describe("conversation pictures", () => {
+  const picture = makeAttachment({ name: "map.png", mime: "image/png" });
+  const own = (rewound = false) => makeUserMessage({ id: 1, text: "Here", meta: { attachments: [picture], rewound } });
+  const open = () => fireEvent.click(screen.getByRole("button", { name: picture.name }));
+
+  it("opens only marked reply pictures, even when another Markdown image spells the same URL", async () => {
+    const url = sentFileUrl(picture);
+    const file = { ...picture, href: "/work/map.png", status: "saved", mtime: null };
+    const text = `![Plan](${file.href}) ![Other](${url}) ![External](https://example.invalid/map.png)`;
+    const reply = makeMessage({ id: 2, text, meta: { files: [file] } });
+    const onOpenFile = vi.fn();
+    const view = show(sourceOf([reply]), { onOpenFile });
+    const trigger = await screen.findByRole("button", { name: "Plan" });
+    expect(screen.queryByRole("button", { name: /Other|External/ })).toBeNull();
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: picture.name });
+    expect(dialog.querySelector("img")?.getAttribute("src")).toContain(url);
+    expect(onOpenFile).not.toHaveBeenCalled();
+    view.show(sourceOf([{ ...reply, meta: { files: [] } }]));
+    expect(dialog).not.toBeInTheDocument();
+    view.show(sourceOf([reply]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes on rewind, access removal or a device change without reopening on return", async () => {
+    const source = sourceOf([own()]);
+    const view = show(source);
+    await settle();
+    open();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    view.show(sourceOf([own(true)]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    view.show(source);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    open();
+    act(() => revokeReadScope({ kind: "conversation", device: "", pmId: 1, conversationId: 1 }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    view.show(source, { device: "peer" });
+    view.show(source);
+    await settle();
+    open();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    view.show(source, { device: "peer" });
+    view.show(source);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the viewer when its row scrolls out and returns focus to the surviving log", async () => {
+    const messages = talk(200);
+    messages[198] = { ...messages[198]!, meta: own().meta };
+    show(sourceOf(messages));
+    await settle();
+    const scroll = log();
+    const trigger = screen.getByRole("button", { name: picture.name });
+    fireEvent.click(trigger);
+    fireEvent.wheel(scroll, { deltaY: -500 });
+    scroll.scrollTop = 0;
+    fireEvent.scroll(scroll);
+    await settle();
+    expect(trigger).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(scroll).toHaveFocus());
+  });
+});
 
 describe("Copy", () => {
   const parts = [makeUserMessage({ id: 1, text: "fix  it\n/now" }), makeMessage({ id: 2, text: "Looking" }), makeToolMessage({ id: 3, text: "Bash: pnpm test", meta: { name: "Bash" } }), makeMessage({ id: 4, text: "**Fixed**\n\n- one" })];

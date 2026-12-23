@@ -81,8 +81,29 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: fine)", addEventListener() {}, removeEventListener() {} }));
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it.each(["task", "side_chat"] as const)("opens a %s picture once and delegates only the document", async (kind) => {
+  const onOpenFile = vi.fn();
+  const picture = { ...makeAttachment({ name: "plan.png", mime: "image/png" }), href: "/work/plan.png", status: "saved", mtime: null };
+  const notes = { ...picture, name: "notes.txt", href: "/work/notes.txt", mime: "text/plain", id: "1111111111111111" };
+  const message = makeMessage({ id: 3, conversationId: WORKER, text: "See files", meta: { files: [picture, notes] } });
+  const Page = kind === "task" ? WorkerChat : SideChat;
+  show(<Page target={target} onOpenFile={onOpenFile} />, stateOf({ kind, messages: [task, message] }));
+  await flush();
+  const button = (name: string) => screen.getByRole("button", { name });
+  fireEvent.click(button(notes.name));
+  expect(onOpenFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: notes.name }));
+  const opener = button(picture.name);
+  fireEvent.click(opener);
+  expect(screen.getByRole("dialog", { name: picture.name })).toBeInTheDocument();
+  expect(onOpenFile).toHaveBeenCalledTimes(1);
+  fireEvent.click(button("Close"));
+  await flush();
+  expect(opener).toHaveFocus();
 });
 
 describe("a Worker", () => {
@@ -289,6 +310,35 @@ describe("a side chat before its first message", () => {
     const [first, second] = startSideChat.mock.calls;
     expect(second![1].initialText).toBe("Second");
     expect(second![1].clientId).not.toBe(first![1].clientId);
+  });
+
+  it("previews the first side chat picture locally before and after an upload failure", async () => {
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test/first");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const { startSideChat, postUpload, press } = open();
+    postUpload.mockRejectedValueOnce(new Error("No space")).mockResolvedValueOnce(makeAttachment({ name: "first.png", mime: "image/png" }));
+    startSideChat.mockResolvedValueOnce({ conversationId: 77 });
+    const file = new File(["sample"], "first.png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText("Choose files"), { target: { files: [file] } });
+    for (const attempts of [0, 1]) {
+      press("first.png");
+      const img = screen.getByRole("dialog").querySelector("img")!;
+      expect(img).toHaveAttribute("src", "blob:test/first");
+      fireEvent.load(img);
+      expect(screen.queryByRole("group", { name: "File actions" })).toBeNull();
+      press("Close");
+      await flush();
+      expect(postUpload).toHaveBeenCalledTimes(attempts);
+      expect(startSideChat).not.toHaveBeenCalled();
+      if (!attempts) {
+        enter();
+        await flush();
+      }
+    }
+    expect(create).toHaveBeenCalledTimes(1);
+    await pressOnEdge("Try again");
+    expect(postUpload).toHaveBeenCalledTimes(2);
+    expect(startSideChat).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a file-only message through a failed upload and a trip to the reader", async () => {

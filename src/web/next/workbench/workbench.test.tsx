@@ -5,7 +5,7 @@ import { App } from "../../App.tsx";
 import { localClient } from "../../client.ts";
 import { startDesktop } from "../../desktop-start.ts";
 import { resetQueryClient } from "../../query-client.ts";
-import { changeOf, FakeApi, FakeWebSocket, TEST_BOOT_ID, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "../../test-utils.ts";
+import { changeOf, FakeApi, FakeWebSocket, TEST_BOOT_ID, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation, type Reply } from "../../test-utils.ts";
 import { useRegisterUnsaved } from "../../unsaved-guard.tsx";
 import type { DesktopViews } from "../views.tsx";
 import { screens } from "./screens.ts";
@@ -407,4 +407,73 @@ it("opens the bundled update in the browser and keeps Usage separate from Settin
   expect(await screen.findByRole("dialog", { name: "Usage" })).toBeInTheDocument();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+function publishCreatedProject() {
+  act(() => {
+    const socket = FakeWebSocket.last;
+    socket.push(changeOf(11, "pm.created", { pm: makePm({ id: 50, name: "New store" }) }));
+    socket.push(changeOf(12, "conversation.created", {
+      conversation: makeConvSnapshot([], { conversation: { id: 50, pmId: 50, title: "New store" } }).conversation,
+    }));
+  });
+}
+
+const addProject = () => within(projects()!).getByRole("button", { name: /^New project manager on / });
+const creation = () => screen.findByRole("dialog", { name: "New project manager" });
+
+it("creates on the computer that opened the form and waits for the list before showing the conversation", async () => {
+  const user = await open();
+  await user.click(addProject());
+  const form = await creation();
+  const name = within(form).getByRole("textbox", { name: "Name" });
+  expect(name).toHaveFocus();
+  await user.type(name, "New store{Enter}");
+  await waitFor(() => expect(form).not.toBeInTheDocument());
+  expect(side("New store")).toBeNull();
+  expect(screen.queryByText("Project not available yet")).toBeNull();
+  publishCreatedProject();
+  expect(await screen.findByRole("region", { name: "New store" })).toBeInTheDocument();
+  expect(location.hash).toBe("#/c/50");
+  expect(projectButton("New store")).toHaveAttribute("aria-current", "true");
+});
+
+it("lets a closed request finish without taking over a later draft or conversation", async () => {
+  let finish!: () => void;
+  const user = await open("#/c/1", true, api => {
+    api.createPm = () => new Promise<Reply>(resolve => { finish = () => resolve({ status: 201, body: { pmId: 50, conversationId: 50 } }); });
+  });
+  await user.click(addProject());
+  const first = await creation();
+  await user.type(within(first).getByRole("textbox", { name: "Name" }), "New store{Enter}");
+  await waitFor(() => expect(within(first).getByRole("textbox", { name: "Name" })).toBeDisabled());
+  await user.click(within(first).getByRole("button", { name: "Close" }));
+  await user.click(projectButton("Blog"));
+  await user.click(addProject());
+  const next = await creation();
+  const name = within(next).getByRole("textbox", { name: "Name" });
+  expect(name).toHaveValue("");
+  await user.type(name, "Another project");
+  await act(async () => finish());
+  publishCreatedProject();
+  expect(name).toHaveValue("Another project");
+  await user.keyboard("{Escape}");
+  expect(await within(projects()!).findByText("New store")).toBeInTheDocument();
+  expect(location.hash).toBe("#/c/2");
+  expect(projectButton("Blog")).toHaveAttribute("aria-current", "true");
+});
+
+it("returns from a narrow creation dialog to the persistent projects trigger", async () => {
+  const user = await open();
+  await user.click(work());
+  setWidth(700);
+  const trigger = showList();
+  await user.click(trigger);
+  await user.click(addProject());
+  const form = await creation();
+  expect(projects()).toBeNull();
+  expect(within(form).getByRole("textbox", { name: "Name" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(trigger).toHaveFocus());
+  expect(side("Work")).toBeInTheDocument();
 });

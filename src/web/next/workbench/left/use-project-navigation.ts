@@ -31,9 +31,19 @@ export function useProjectNavigation(model: ShellModel, shell: ShellContent, unc
   }, [visit, navigate]);
   const actions: ListActions = {
     pick, info,
+    create: device => {
+      // The button inside the popup will be gone when the form returns focus.
+      trigger.current?.focus({ preventScroll: true });
+      setOpen(false);
+      shell.openNewPm(device);
+    },
     router: () => visit(routerSummary.onSelect),
     settings: () => { setOpen(false); openSettingsSection("scale"); },
     account: () => { setOpen(false); openSettingsSection(accountTarget); },
   };
-  return { actions, open, setOpen, trigger, routerRef };
+  const created = (device: string, id: number) => {
+    shell.setCreating(false);
+    visit(() => shell.created(device, id));
+  };
+  return { actions, open, setOpen, trigger, routerRef, created };
 }

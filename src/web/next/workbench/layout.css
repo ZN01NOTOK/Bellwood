@@ -3,3 +3,4 @@
 [data-look="new"][data-area="workbench"] .nw-projects { width: 15.5rem; max-width: 100%; }
 [data-look="new"][data-area="workbench"] .nw-project-end { max-width: 6rem; }
 [data-look="new"][data-area="workbench"] .nw-usage { width: 21.25rem; max-width: 100%; }
+[data-look="new"][data-area="workbench"] .nw-folder-choice { width: 23rem; max-width: 100%; }

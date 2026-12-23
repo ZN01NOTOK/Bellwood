@@ -47,7 +47,7 @@ function boot(props: Partial<Parameters<typeof Switch>[0]> = {}) {
   const load = vi.fn();
   const view = render(<UnsavedGuardProvider><Switch load={load} {...props} /></UnsavedGuardProvider>);
   const press = (name: string) => userEvent.click(screen.getByRole("button", { name }));
-  return { ...view, load, press, problem: () => screen.getByRole("alert").textContent };
+  return { ...view, load, press, problem: () => screen.getByRole("alert", { hidden: true }).textContent };
 }
 
 it("writes the choice, then loads once", async () => {
@@ -157,6 +157,18 @@ describe("what is typed in a composer", () => {
       write.call(this, name, value);
     });
   };
+  /** Refuses the first `times` writes of the drafts, and lists what was written or tried. */
+  const watchWrites = (times = 0) => {
+    const writes: string[] = [];
+    const write = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name: string, value: string) {
+      writes.push(name);
+      if (name === DRAFTS_STORAGE_KEY && writes.filter((one) => one === name).length <= times) throw new DOMException("full", "QuotaExceededError");
+      write.call(this, name, value);
+    });
+    return writes;
+  };
+  const asks = () => screen.queryByRole("dialog") !== null;
   /** Leaves room for the choice, and for no draft. */
   const fill = () => {
     for (let size = 6_000_000; size > 0; size -= 256) {
@@ -195,6 +207,62 @@ describe("what is typed in a composer", () => {
       await press("Go");
       expect([load.mock.calls.length, problem(), afterLoad("1")[0] === LONG]).toEqual([1, "", true]);
     });
+  });
+
+  describe.each([["new", null], ["legacy", "new"]] as const)("with an unsaved form on the way to %s", (look, before) => {
+    beforeEach(() => { if (before !== null) sessionStorage.setItem(KEY, before); });
+
+    it("never goes on the press that was refused, and the next one asks", async () => {
+      const { load, press, problem } = boot({ look, isDirty: true });
+      type("1", LONG);
+      const writes = watchWrites(1);
+      await press("Go");
+      expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem(), asks(), writes]).toEqual([0, before, TOO_MUCH, false, [DRAFTS_STORAGE_KEY]]);
+      await press("Go");
+      expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem(), asks()]).toEqual([0, before, "", true]);
+      await press("Discard");
+      expect([load.mock.calls, afterLoad("1")[0] === LONG]).toEqual([[[true]], true]);
+    });
+
+    it("looks at the drafts again after the answer, and asks again after a refusal", async () => {
+      const { load, press, problem } = boot({ look, isDirty: true });
+      type("1", LONG);
+      await press("Go");
+      const refused = refuse(DRAFTS_STORAGE_KEY);
+      await press("Discard");
+      expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem(), drafts.of("1").get() === LONG]).toEqual([0, before, TOO_MUCH, true]);
+      refused.mockRestore();
+      await press("Go");
+      expect([load.mock.calls.length, asks()]).toEqual([0, true]);
+      await press("Keep editing");
+      expect([load.mock.calls.length, sessionStorage.getItem(KEY), asks()]).toEqual([0, before, false]);
+    });
+  });
+
+  it.each(["sending", "sign-in"] as const)("never goes past the question because %s ended during the press", async (reason) => {
+    const answers = [true];
+    const release = registerLeaveCheck(reason, () => answers.pop() ?? false);
+    const { load, press, problem } = boot({ isDirty: true });
+    await press("Go");
+    release();
+    expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem() === "", asks()]).toEqual([0, null, false, false]);
+  });
+
+  it("stores the drafts once for a press, and once more after a question", async () => {
+    const quiet = boot();
+    type("1", "Typed");
+    const writes = watchWrites();
+    await quiet.press("Go");
+    // Nothing was asked, so the browser keeps its own question.
+    expect([writes, quiet.load.mock.calls]).toEqual([[DRAFTS_STORAGE_KEY, KEY], [[false]]]);
+    quiet.unmount();
+    const asked = boot({ isDirty: true });
+    type("1", "Typed");
+    writes.length = 0;
+    await asked.press("Go");
+    expect(writes).toEqual([DRAFTS_STORAGE_KEY]);
+    await asked.press("Discard");
+    expect([writes, asked.load.mock.calls]).toEqual([[DRAFTS_STORAGE_KEY, DRAFTS_STORAGE_KEY, KEY], [[true]]]);
   });
 
   it("stays while there are more drafts than a page takes back, and goes with all of the rest", async () => {

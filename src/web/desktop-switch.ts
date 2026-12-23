@@ -17,24 +17,29 @@ function staysFor(): string | null {
   return saveEveryDraft() ? null : "This window can't keep your unsent text. Send or shorten it first.";
 }
 
-function loadAgain(): void {
-  leaveAnswered();
+function loadAgain(isAnswered: boolean): void {
+  if (isAnswered) leaveAnswered();
   window.location.reload();
 }
 
 /** Changes the desktop of this window by loading it again at the same address. `problem` says why it stayed. */
-export function useDesktopSwitch(load: () => void = loadAgain): { readonly problem: string | null; readonly switchTo: (look: DesktopLook) => void; readonly dismiss: () => void } {
+export function useDesktopSwitch(load: (isAnswered: boolean) => void = loadAgain): { readonly problem: string | null; readonly switchTo: (look: DesktopLook) => void; readonly dismiss: () => void } {
   const { register, guard } = useUnsavedGuard();
   const [problem, setProblem] = useState<string | null>(null);
   const switchTo = useCallback((look: DesktopLook) => {
-    const change = () => {
-      const stays = staysFor() ?? (saveDesktopLook(look) ? null : "This window can't save the choice, so nothing changed.");
-      setProblem(stays);
-      if (stays === null) load();
-    };
-    if (staysFor() !== null) return change();
+    // One answer for the whole press: a second look could find the way free and go past the question.
+    const stays = staysFor();
+    setProblem(stays);
+    if (stays !== null) return;
+    let isAsked = false;
     const release = register(() => holdsLeaving("unsaved"));
-    guard(change);
+    guard(() => {
+      // Only a question takes time, in which something else may have begun.
+      const reason = (isAsked ? staysFor() : null) ?? (saveDesktopLook(look) ? null : "This window can't save the choice, so nothing changed.");
+      setProblem(reason);
+      if (reason === null) load(isAsked);
+    });
+    isAsked = true;
     release();
   }, [register, guard, load]);
   const dismiss = useCallback(() => setProblem(null), []);

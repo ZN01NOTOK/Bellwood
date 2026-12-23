@@ -1,7 +1,8 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ShellContent, ShellModel } from "../../../components/WorkPanelShell.tsx";
 import { routeDeviceOf } from "../../../devices.ts";
 import { useUnsavedGuard } from "../../../unsaved-guard.tsx";
+import { takeLostFocus } from "../../../use-kept-scroll.ts";
 import type { ListActions } from "./ProjectList.tsx";
 
 export function useProjectNavigation(model: ShellModel, shell: ShellContent, uncover: () => void, floating: boolean) {
@@ -45,5 +46,17 @@ export function useProjectNavigation(model: ShellModel, shell: ShellContent, unc
     shell.setCreating(false);
     visit(() => shell.created(device, id));
   };
-  return { actions, open, setOpen, trigger, routerRef, created };
+  const { creating, setCreating } = shell;
+  const wasFormClosed = useRef(false);
+  const closeCreation = useCallback(() => {
+    wasFormClosed.current = true;
+    setCreating(false);
+  }, [setCreating]);
+  useEffect(() => {
+    if (creating || !wasFormClosed.current) return;
+    wasFormClosed.current = false;
+    // The button that opened the form is a new one if the window changed its width meanwhile.
+    takeLostFocus(trigger.current ?? routerRef.current);
+  }, [creating]);
+  return { actions, open, setOpen, trigger, routerRef, created, closeCreation };
 }

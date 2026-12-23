@@ -274,10 +274,13 @@ export function TargetPaneGroup({ id, children }: Omit<PaneGroupProps, "classNam
 }
 
 /** Target look: one column. The caller keeps its width in rem, and it never leaves [minRem, maxRem]. */
-export function TargetPane({ children, ...props }: Omit<PaneProps, "className">): React.ReactElement {
+export function TargetPane({ surface = "base", children, ...props }: Omit<PaneProps, "className"> & {
+  /** side is the color of the left column. */
+  surface?: "base" | "side";
+}): React.ReactElement {
   const pane = usePane(props);
   return (
-    <Panel id={props.id} defaultSize={pane.defaultSize} minSize={pane.minSize} maxSize={pane.maxSize} groupResizeBehavior={pane.resizeBehavior} className="t-pane" onResize={pane.onResize}>
+    <Panel id={props.id} defaultSize={pane.defaultSize} minSize={pane.minSize} maxSize={pane.maxSize} groupResizeBehavior={pane.resizeBehavior} className="t-pane" data-surface={surface} onResize={pane.onResize}>
       {children}
     </Panel>
   );

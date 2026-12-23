@@ -5,6 +5,7 @@ import { App } from "../../App.tsx";
 import { localClient } from "../../client.ts";
 import { startDesktop } from "../../desktop-start.ts";
 import { resetQueryClient } from "../../query-client.ts";
+import { pointerClick } from "../../test-pointer.ts";
 import { changeOf, FakeApi, FakeWebSocket, TEST_BOOT_ID, installFakeWebSocket, makeConvSnapshot, makeFolder, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation, type Reply } from "../../test-utils.ts";
 import { useRegisterUnsaved } from "../../unsaved-guard.tsx";
 import type { DesktopViews } from "../views.tsx";
@@ -86,6 +87,7 @@ const chat = () => screen.getByRole("region", { name: "Billing" });
 const work = () => screen.getByRole("button", { name: "Work" });
 const side = (name: string) => screen.queryByRole("region", { name });
 const projects = () => screen.queryByRole("navigation", { name: "Projects" });
+const answer = async (name: string) => pointerClick(await screen.findByRole("button", { name }));
 
 it("opens Work by itself for a Worker that has not ended, until the user closes it", async () => {
   const user = await open("#/c/1", false);
@@ -154,11 +156,11 @@ it("asks before it leaves something unsaved, and stays when the answer is no", a
   const user = await open("#/w/90");
   const close = within(await screen.findByRole("region", { name: "#9 Fix the double charge" })).getByRole("button", { name: "Close" });
   await user.click(close);
-  await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+  await answer("Keep editing");
   expect(side("#9 Fix the double charge")).toBeInTheDocument();
   expect(location.hash).toBe("#/w/90");
   await user.click(close);
-  await user.click(await screen.findByRole("button", { name: "Discard" }));
+  await answer("Discard");
   await waitFor(() => expect(side("#9 Fix the double charge")).toBeNull());
   expect(location.hash).toBe("#/c/1");
 });
@@ -260,7 +262,7 @@ it("shares one column between Terminal and Work and keeps the terminal page unde
     setWidth(width);
     expect(error).toBeInTheDocument();
   }
-  await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(within(projects()!).getByRole("button", { name: "Settings" }));
   await user.click(await screen.findByRole("button", { name: "Close Settings" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(error).toBeInTheDocument();
@@ -282,7 +284,7 @@ it("shares one column between Terminal and Work and keeps the terminal page unde
   expect(end).not.toHaveBeenCalled();
 });
 
-const projectButton = (name: string) => within(projects()!).getByRole("button", { name });
+const projectButton = (name: string | RegExp) => within(projects()!).getByRole("button", { name });
 const showList = () => screen.getByRole("button", { name: "Open projects" });
 
 const headerIcons = (region: HTMLElement) =>
@@ -322,16 +324,16 @@ it.each(["title", "menu"] as const)("opens Profile and History through the %s af
     await user.click(await screen.findByRole("menuitem", { name: "Open info" }));
   };
   await ask();
-  await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+  await answer("Keep editing");
   expect(location.hash).toBe("#/c/1");
   expect(projectButton("Billing")).toHaveAttribute("aria-current", "true");
   await ask();
-  await user.click(await screen.findByRole("button", { name: "Discard" }));
+  await answer("Discard");
   const history = await screen.findByRole("group", { name: "History" });
   const id = entry === "title" ? 1 : 2;
   expect(location.hash).toBe(`#/pm/${id}`);
   await user.click(within(history).getByRole("button"));
-  await user.click(await screen.findByRole("button", { name: "Discard" }));
+  await answer("Discard");
   await waitFor(() => expect(location.hash).toBe(`#/pm/${id}/history`));
 });
 
@@ -364,7 +366,7 @@ it("keeps the current project when a narrow selection is cancelled, and closes o
   for (const decision of ["Keep editing", "Discard"]) {
     await user.click(showList());
     await user.click(projectButton("Blog"));
-    await user.click(await screen.findByRole("button", { name: decision }));
+    await answer(decision);
     expect(location.hash).toBe(decision === "Discard" ? "#/c/2" : "#/c/1");
     expect(screen.queryByRole("dialog", { name: "Projects" })).toBeNull();
     if (decision === "Keep editing") expect(side("Work")).toBeInTheDocument();
@@ -380,7 +382,7 @@ it("reads retained conversations without an expired countdown and follows the re
   update(12, Date.now());
   expect(within(projects()!).queryByText("Blog")).toBeNull();
   await user.click(projectButton("Archived"));
-  await user.click(projectButton("Blog 7 days left"));
+  await user.click(projectButton(/^Blog ?7 days left$/));
   const blog = await screen.findByRole("region", { name: "Blog" });
   expect(await within(blog).findByText("Archived, 7 days left")).toBeInTheDocument();
   expect(within(blog).queryByRole("textbox")).toBeNull();
@@ -440,18 +442,18 @@ it("guards a side chat over a Worker and returns to that Worker with the origina
   const start = () => screen.getByRole("button", { name: "Side chat" });
   const log = within(chat()).getByRole("log");
   await user.click(start());
-  await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+  await answer("Keep editing");
   expect(side("#9 Fix the double charge")).toBeInTheDocument();
   await user.click(start());
-  await user.click(await screen.findByRole("button", { name: "Discard" }));
+  await answer("Discard");
   const draft = await screen.findByRole("region", { name: "Side chat" });
   expect(start()).toHaveAttribute("aria-pressed", "true");
   expect(within(draft).getByRole("textbox")).toBeInTheDocument();
   await user.click(within(draft).getByRole("button", { name: "Back" }));
-  await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+  await answer("Keep editing");
   expect(side("Side chat")).toBe(draft);
   await user.click(within(draft).getByRole("button", { name: "Back" }));
-  await user.click(await screen.findByRole("button", { name: "Discard" }));
+  await answer("Discard");
   expect(await screen.findByRole("region", { name: "#9 Fix the double charge" })).toBeInTheDocument();
   expect(within(chat()).getByRole("log")).toBe(log);
   expect(location.hash).toBe("#/w/90");
@@ -524,4 +526,34 @@ it("returns from a narrow creation dialog to the persistent projects trigger", a
   await user.keyboard("{Escape}");
   await waitFor(() => expect(trigger).toHaveFocus());
   expect(side("Work")).toBeInTheDocument();
+});
+
+it("moves the focus into the info that covers everything in the narrowest window, and back to the conversation", async () => {
+  const user = await open();
+  setWidth(580);
+  await user.click(showList());
+  await user.click(projectButton("More for Blog"));
+  await user.click(await screen.findByRole("menuitem", { name: "Open info" }));
+  await waitFor(() => expect(location.hash).toBe("#/pm/2"));
+  const info = (await screen.findByRole("group", { name: "History" })).closest<HTMLElement>("section, [role=region]")!;
+  await waitFor(() => expect(info).toContainElement(document.activeElement as HTMLElement));
+  await user.click(within(info).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.body).not.toHaveFocus());
+});
+
+it("gives the focus to the list when the window grew while the creation dialog was open, and the other way round", async () => {
+  const user = await open();
+  setWidth(700);
+  await user.click(work());
+  await user.click(showList());
+  await user.click(addProject());
+  await creation();
+  setWidth(1280);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(projects()).toContainElement(document.activeElement as HTMLElement));
+  await user.click(addProject());
+  await creation();
+  setWidth(700);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(showList()).toHaveFocus());
 });

@@ -81,7 +81,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
-          (list.trigger.current ?? list.routerRef.current)?.focus({ preventScroll: true });
+          (list.trigger.current ?? list.routerRef.current ?? right.current?.querySelector("button"))?.focus({ preventScroll: true });
         }}
       >
         <div className="nw-projects flex flex-col">{projects}</div>
@@ -94,7 +94,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
         <WorkContext.Provider value={column.work}>
           <TargetPaneGroup id="workbench">
             {showListColumn && (
-              <TargetPane key="list" id="list" defaultRem={dragged.list ?? columns.left} minRem={SHELL_LIST_REM.min} maxRem={SHELL_LIST_REM.max} onCommit={(rem) => commit("list", rem)}>
+              <TargetPane key="list" id="list" surface="side" defaultRem={dragged.list ?? columns.left} minRem={SHELL_LIST_REM.min} maxRem={SHELL_LIST_REM.max} onCommit={(rem) => commit("list", rem)}>
                 {projects}
               </TargetPane>
             )}
@@ -162,7 +162,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
             <NewProject key={content.creationDevice} devices={content.newPmDevices} defaultDevice={content.creationDevice}
               visible={model.navigation.nav.settings === null}
               onCreated={list.created}
-              onClose={() => content.setCreating(false)}
+              onClose={list.closeCreation}
               onProviders={device => content.openSettingsSection("providers", device)} />
           )}
         </WorkContext.Provider>

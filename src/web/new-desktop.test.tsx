@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeviceInfo, StateSnapshot } from "../shared/index.ts";
 import type { ChatHostValue } from "./chat-host.tsx";
 import type { ShellContent } from "./components/WorkPanelShell.tsx";
-import type { DesktopViews, SettingsWindowProps } from "./next/views.ts";
+import type { DesktopViews, SettingsWindowProps } from "./next/views.tsx";
 import type { FakeApi } from "./test-utils.ts";
 import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 
@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  vi.doUnmock("./next/views.ts");
+  vi.doUnmock("./next/views.tsx");
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -51,7 +51,7 @@ async function boot({ hash = "#/c/1", stored = "new", mode = "desktop-progress",
     addEventListener: (_: string, cb: () => void) => listeners.add(cb),
     removeEventListener: (_: string, cb: () => void) => listeners.delete(cb),
   }));
-  vi.doMock("./next/views.ts", () => ({ desktopViews: views }));
+  vi.doMock("./next/views.tsx", () => ({ desktopViews: views }));
   const [{ App }, { startDesktop }, utils] = await Promise.all([import("./App.tsx"), import("./desktop-start.ts"), import("./test-utils.ts")]);
   const { FakeApi, installFakeWebSocket, makeConvSnapshot, makePm, makeProject, makeSnapshot } = utils;
   const api = new FakeApi(makeSnapshot({
@@ -283,9 +283,9 @@ describe("a new desktop that breaks", () => {
 });
 
 it("connects a slot for every area with a finished screen", async () => {
-  vi.doUnmock("./next/views.ts");
+  vi.doUnmock("./next/views.tsx");
   const [{ desktopViews }, settings, profile, chat, workbench] = await Promise.all([
-    import("./next/views.ts"), import("./next/settings/screens.ts"), import("./next/profile/screens.ts"), import("./next/chat/screens.ts"), import("./next/workbench/screens.ts"),
+    import("./next/views.tsx"), import("./next/settings/screens.ts"), import("./next/profile/screens.ts"), import("./next/chat/screens.ts"), import("./next/workbench/screens.ts"),
   ]);
   expect(desktopViews.settings !== undefined).toBe(settings.screens.length > 0);
   expect(desktopViews.projectChat !== undefined || desktopViews.workbench !== undefined).toBe([chat, profile, workbench].some(({ screens }) => screens.length > 0));

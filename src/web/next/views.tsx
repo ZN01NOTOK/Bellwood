@@ -3,6 +3,7 @@ import type { ShellContent, ShellModel } from "../components/WorkPanelShell.tsx"
 import type { ComputerRenameApi, RelayDraftApi } from "../settings-drafts.ts";
 import type { SettingsDialogSection } from "../workbench-nav.ts";
 import type { ChatTarget } from "./chat-place.ts";
+import { SettingsWindow } from "./settings/index.tsx";
 
 export interface SettingsWindowProps {
   readonly open: boolean;
@@ -30,4 +31,8 @@ export interface DesktopViews {
   readonly projectChat?: (props: { readonly target: ChatTarget }) => ReactNode;
 }
 
-export const desktopViews: DesktopViews = {};
+export const desktopViews: DesktopViews = {
+  settings: ({ open, section, onSectionChange, onClose, notify, devices }) => (
+    <SettingsWindow open={open} section={section} onSectionChange={onSectionChange} onClose={onClose} notify={notify} devices={devices} />
+  ),
+};

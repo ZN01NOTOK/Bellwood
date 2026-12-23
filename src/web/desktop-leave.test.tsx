@@ -9,7 +9,7 @@ import { AccountSettings } from "./components/AccountSettings.tsx";
 import { ComputersSection } from "./components/DeviceSettings.tsx";
 import { FileDropZone } from "./components/FileDropZone.tsx";
 import { startDesktop } from "./desktop-start.ts";
-import type { DesktopViews } from "./next/views.ts";
+import type { DesktopViews } from "./next/views.tsx";
 import { resetQueryClient } from "./query-client.ts";
 import { heldFolder } from "./test-folders.ts";
 import { pointerClick } from "./test-pointer.ts";
@@ -20,7 +20,7 @@ const views = vi.hoisted(() => {
   vi.stubEnv("MODE", "desktop-progress");
   return {} as DesktopViews;
 });
-vi.mock("./next/views.ts", () => ({ desktopViews: views }));
+vi.mock("./next/views.tsx", () => ({ desktopViews: views }));
 
 const KEY = "agent-hub.desktopProgress.v1";
 const READING = "A folder is still being added. Try again when it is done.";

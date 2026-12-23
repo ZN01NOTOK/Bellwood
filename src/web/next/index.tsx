@@ -14,8 +14,8 @@ import type { DiscardQuestion } from "../unsaved-guard.tsx";
 import { dialogTabOf, sectionForDialogTab } from "../workbench-nav.ts";
 import { chatPlaceOf } from "./chat-place.ts";
 import { Frame } from "./frame.tsx";
-import { desktopViews } from "./views.ts";
-import type { DesktopViews } from "./views.ts";
+import { desktopViews } from "./views.tsx";
+import type { DesktopViews } from "./views.tsx";
 
 export function DesktopDiscard({ open, onKeep, onDiscard }: DiscardQuestion) {
   return <Confirm id="unsaved" open={open} verb="Discard" out="Keep editing" onConfirm={onDiscard} onClose={onKeep}>Discard your changes?</Confirm>;

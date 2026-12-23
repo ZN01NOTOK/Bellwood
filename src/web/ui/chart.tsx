@@ -5,6 +5,7 @@ import { CHART_MIN_HEIGHT, CHART_MIN_INLINE_FONT_PX } from "../charts/registry.t
 import { TargetButton, TargetIconButton } from "./button.tsx";
 import { Loader } from "./loader.tsx";
 import { Code, Maximize2 } from "./target-icons.ts";
+import { TruncatedText } from "./truncated-text.tsx";
 
 interface TargetChartProps {
   /** Which drawing this is: its language, its source and the theme. A new one starts with an empty place. */
@@ -37,7 +38,7 @@ export function TargetChart({ id, title, state, svg = null, fontSize, hostRef, o
   if (state === "failed") {
     return (
       <div className="t-chart" data-failed="" role="group" aria-label={title}>
-        <span className="t-chart-title">Couldn’t draw this chart</span>
+        <TruncatedText className="t-chart-title">Couldn’t draw this chart</TruncatedText>
         <TargetButton size="small" onClick={onSource}>View source</TargetButton>
       </div>
     );
@@ -45,7 +46,7 @@ export function TargetChart({ id, title, state, svg = null, fontSize, hostRef, o
   return (
     <figure className="t-chart" aria-label={title}>
       <figcaption className="t-chart-head">
-        <span className="t-chart-title" title={title}>{title}</span>
+        <TruncatedText className="t-chart-title">{title}</TruncatedText>
         <TargetIconButton quiet aria-label="View source" onClick={onSource}><Code /></TargetIconButton>
         {onZoom && state === "ready" && <TargetIconButton quiet aria-label="Zoom in" onClick={onZoom}><Maximize2 /></TargetIconButton>}
       </figcaption>

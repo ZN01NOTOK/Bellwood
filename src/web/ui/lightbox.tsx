@@ -12,6 +12,7 @@ import { LoadFailed } from "./empty.tsx";
 import { Loader } from "./loader.tsx";
 import { Download, ExternalLink, Folder, Maximize2, Minus, Plus, X } from "./target-icons.ts";
 import { Toast, ToastPlace } from "./toast.tsx";
+import { TruncatedText } from "./truncated-text.tsx";
 
 interface LightboxProps {
   file: PreviewFile;
@@ -101,7 +102,7 @@ function Picture({ file, src, onClose }: LightboxProps) {
           />
         )}
       </div>
-      <span className="t-lightbox-name" title={file.name}>{file.name}</span>
+      <TruncatedText className="t-lightbox-name">{file.name}</TruncatedText>
       <TargetIconButton ref={close} className="t-lightbox-close" size="large" aria-label="Close" title="Close (Esc)" onClick={onClose}><X /></TargetIconButton>
       {image ? (
         <div className="t-lightbox-tools">

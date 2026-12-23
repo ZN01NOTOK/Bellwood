@@ -71,7 +71,7 @@ describe("target look", () => {
   });
 
   it("cuts a long title short in its button and keeps the name where a plain title has it", () => {
-    expect(styles(".t-button-text")).toMatchObject({ "min-width": "0", overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" });
+    expect(styles(".t-cut")).toMatchObject({ "min-width": "0", overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" });
     expect(styles(".t-panel-press")).toMatchObject({ "min-width": "0", "margin-left": "calc(-1 * var(--t-row-pad-x))", padding: "0 var(--t-row-pad-x)", font: styles(".t-panel-title").font });
     expect(styles(".t-panel-head[data-back] .t-panel-press")).toEqual({ "margin-left": "-0.25rem", "padding-left": "0.25rem" });
   });

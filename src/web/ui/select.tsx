@@ -6,6 +6,7 @@ import { usePopupNavigation } from "../use-popup-navigation.ts";
 import { useAreaMark } from "./area.tsx";
 import { Check, ChevronDown, ChevronUp } from "./icons.ts";
 import { Check as TargetCheck, ChevronDown as TargetChevronDown } from "./target-icons.ts";
+import { TruncatedText } from "./truncated-text.tsx";
 
 // Radix Select treats value="" as cleared/placeholder, so map empty option values transparently.
 const EMPTY_VALUE = "__bellwood_empty_select__";
@@ -190,8 +191,8 @@ export function TargetSelect({ label, value, options, onValueChange, disabled = 
   const shown = options.find((option) => option.value === value)?.label ?? value;
   return (
     <SelectPrimitive.Root value={encodeValue(value) ?? ""} onValueChange={(next) => onValueChange(decodeValue(next))} disabled={disabled}>
-      <SelectPrimitive.Trigger aria-label={label} title={shown} className="t-select">
-        <span className="t-button-text"><SelectPrimitive.Value>{shown}</SelectPrimitive.Value></span>
+      <SelectPrimitive.Trigger aria-label={label} className="t-select">
+        <TruncatedText><SelectPrimitive.Value>{shown}</SelectPrimitive.Value></TruncatedText>
         <TargetChevronDown />
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal>
@@ -199,7 +200,7 @@ export function TargetSelect({ label, value, options, onValueChange, disabled = 
           <SelectPrimitive.Viewport>
             {options.map((option) => (
               <SelectPrimitive.Item key={option.value} value={encodeValue(option.value) ?? ""} disabled={option.disabled ?? false} className="t-menu-row">
-                <span className="t-menu-name" title={option.label}><SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText></span>
+                <TruncatedText className="t-menu-name"><SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText></TruncatedText>
                 {option.end && <span className="t-menu-end">{option.end}</span>}
                 <SelectPrimitive.ItemIndicator><TargetCheck /></SelectPrimitive.ItemIndicator>
               </SelectPrimitive.Item>

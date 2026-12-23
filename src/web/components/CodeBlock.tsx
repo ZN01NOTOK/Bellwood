@@ -3,6 +3,7 @@ import { STREAM_CODE_HIGHLIGHT_THROTTLE_MS } from "../limits.ts";
 import { TargetIconButton } from "../ui/button.tsx";
 import { Check, Copy } from "../ui/icons.ts";
 import { Check as TargetCheck, Copy as TargetCopy } from "../ui/target-icons.ts";
+import { TruncatedText } from "../ui/truncated-text.tsx";
 import { memo, Children, isValidElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type Ref } from "react";
 import { useResolvedTheme } from "../ui-theme.ts";
 import { highlightHtml } from "../highlight.ts";
@@ -144,7 +145,7 @@ export function TargetCodeBlock({ code, language = "", name, place = "card", bod
   return (
     <div className="t-code">
       <div className="t-code-head">
-        <span className="t-code-name" title={name}>{name ?? language}</span>
+        <TruncatedText className="t-code-name">{name ?? language}</TruncatedText>
         {failed && <span role="alert">Couldn’t copy</span>}
         <TargetIconButton quiet aria-label={copied ? "Copied" : "Copy"} onClick={() => copy(code)}>{copied ? <TargetCheck /> : <TargetCopy />}</TargetIconButton>
       </div>

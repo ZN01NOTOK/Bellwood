@@ -17,6 +17,7 @@ import { useMobileShell } from "../shell-layout.ts";
 import { formatBytes, readDropped, useNoticeAutoHide, type ComposerNotice, type DraftSlot, type StagedFiles } from "../upload.ts";
 import { Button } from "../ui/button.tsx";
 import { Loader as TargetLoader } from "../ui/loader.tsx";
+import { TruncatedText } from "../ui/truncated-text.tsx";
 import type { StopControl } from "../useStop.ts";
 import { ComposerCommandMirror } from "./ComposerCommandMirror.tsx";
 import { ComposerMenu, optionId } from "./ComposerMenu.tsx";
@@ -703,5 +704,5 @@ export function TargetSendButton({ mode = "send", disabled = false, busy = false
 
 /** Target look: the model and the effort in gray, which open the model picker. */
 export function TargetModelButton({ children, ...props }: Omit<ComponentProps<"button">, "type" | "className">) {
-  return <button {...props} type="button" className="t-select"><span className="t-button-text">{children}</span><TargetChevronDown /></button>;
+  return <button {...props} type="button" className="t-select"><TruncatedText>{children}</TruncatedText><TargetChevronDown /></button>;
 }

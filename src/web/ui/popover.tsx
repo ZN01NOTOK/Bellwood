@@ -4,6 +4,7 @@ import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { useAreaMark } from "./area.tsx";
 import { ChevronDown } from "./target-icons.ts";
+import { TruncatedText } from "./truncated-text.tsx";
 
 export const Popover = PopoverPrimitive.Root;
 export const PopoverTrigger = PopoverPrimitive.Trigger;
@@ -53,7 +54,7 @@ export function TargetPopoverContent({ className, sideOffset = 8, collisionPaddi
 export function TargetFloatTitle({ expanded, children, ...props }: Omit<React.ComponentProps<"button">, "type"> & { expanded: boolean }) {
   return (
     <button aria-haspopup="menu" aria-expanded={expanded} className="t-float-title" {...props} type="button">
-      <span className="t-button-text">{children}</span>
+      <TruncatedText>{children}</TruncatedText>
       <span className="t-float-turn"><ChevronDown /></span>
     </button>
   );

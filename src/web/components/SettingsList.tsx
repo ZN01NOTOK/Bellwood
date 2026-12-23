@@ -7,6 +7,7 @@ import { COPIED_RESET_MS } from "../limits.ts";
 import { Button, TargetButton, TargetIconButton } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Loader as TargetLoader } from "../ui/loader.tsx";
+import { TruncatedText } from "../ui/truncated-text.tsx";
 import { usePressGuard } from "../use-press-guard.ts";
 
 export const INFO_ROW = "info-row min-h-8 pointer-coarse:min-h-11";
@@ -314,8 +315,8 @@ export function TargetSettingsRow({ label, value, inlineAction, control, onOpen,
   const hasValue = value !== undefined && value !== null && value !== "";
   const hasControl = inlineAction !== undefined || (control !== undefined && control !== null && control !== false);
   const Turn = expanded ? TargetChevronUp : floats || expanded === false ? TargetChevronDown : TargetChevronRight;
-  const nameText = <span id={name} className="t-set-name" title={label}>{label}</span>;
-  const valueText = hasValue && <span className="t-set-value" title={typeof value === "string" ? value : undefined}>{value}</span>;
+  const nameText = <TruncatedText id={name} className="t-set-name">{label}</TruncatedText>;
+  const valueText = hasValue && <TruncatedText className="t-set-value">{value}</TruncatedText>;
   const loader = <span className="t-set-busy"><TargetLoader size="button" /></span>;
   const opens = onOpen !== undefined || floats;
   const turns = opens && !acts;

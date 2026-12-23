@@ -6,6 +6,7 @@ import type { Icon } from "./icons.ts";
 import { Loader } from "./loader.tsx";
 import { StateMark, type TargetState } from "./status-glyphs.tsx";
 import { ChevronDown, ChevronRight, ChevronUp, FileText, X } from "./target-icons.ts";
+import { TruncatedText } from "./truncated-text.tsx";
 
 export interface RowProps extends Omit<React.ComponentProps<"button">, "type" | "name" | "children"> {
   name: string;
@@ -28,7 +29,7 @@ export function Row({ name, state, icon: RowIcon, end, actions, selected = false
   const inside = (
     <>
       <span className="t-slot">{state ? <StateMark state={state} /> : RowIcon ? <RowIcon /> : null}</span>
-      <span className="t-row-name" title={name}>{name}</span>
+      <TruncatedText className="t-row-name">{name}</TruncatedText>
       {end !== undefined && end !== null && <span className="t-row-end">{end}</span>}
     </>
   );
@@ -82,7 +83,7 @@ export function GroupTitle({ name, icon: TitleIcon, end, action, columns, open, 
   const inside = (
     <>
       {TitleIcon && <span className="t-slot"><TitleIcon /></span>}
-      <span className="t-group-name" title={name}>{name}</span>
+      <TruncatedText>{name}</TruncatedText>
       {onToggle && <span className="t-group-turn"><ChevronDown /></span>}
       {!onToggle && onOpen && <span className="t-group-turn"><ChevronRight /></span>}
       {end && <span className="t-group-end">{end}</span>}
@@ -96,7 +97,7 @@ export function GroupTitle({ name, icon: TitleIcon, end, action, columns, open, 
       ) : (
         <div className="t-group-toggle">{inside}</div>
       )}
-      {columns && <span className="t-group-columns">{columns.map((column) => <span key={column.id} id={column.id} className="t-group-column" title={column.label}>{column.label}</span>)}</span>}
+      {columns && <span className="t-group-columns">{columns.map((column) => <span key={column.id} id={column.id} className="t-group-column">{column.label}</span>)}</span>}
       {action}
     </div>
   );
@@ -113,7 +114,7 @@ export function TargetFileCard({ kind = "reply", name, icon: FileIcon = FileText
   busy?: boolean;
   disabled?: boolean;
 }) {
-  const inside = <>{busy ? <Loader label="Uploading" /> : <FileIcon />}<span className="t-file-name" title={name}>{name}</span></>;
+  const inside = <>{busy ? <Loader label="Uploading" /> : <FileIcon />}<TruncatedText>{name}</TruncatedText></>;
   return (
     <span className="t-file" data-kind={kind}>
       {onOpen ? <button type="button" className="t-file-main" disabled={disabled} onClick={onOpen}>{inside}</button> : <span className="t-file-main" data-disabled={disabled || undefined}>{inside}</span>}

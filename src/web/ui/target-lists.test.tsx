@@ -60,7 +60,7 @@ it("opens a row from the mouse and the keyboard, but never while it is off", asy
 it("shows a row without onClick as text", () => {
   render(<Row name="Only shown" end="2h" />);
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
-  expect(screen.getByText("Only shown")).toHaveAttribute("title", "Only shown");
+  expect(screen.getByText("Only shown")).toBeInTheDocument();
 });
 
 it("marks finished work in History with the same check as a finished step", () => {

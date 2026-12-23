@@ -7,6 +7,7 @@ import { usePopupNavigation } from "../use-popup-navigation.ts";
 import { useAreaMark } from "./area.tsx";
 import type { Icon } from "./icons.ts";
 import { Check } from "./target-icons.ts";
+import { TruncatedText } from "./truncated-text.tsx";
 
 /** A menu on the button passed as trigger. Arrows, Home, End, letters and Escape work, and the focus goes back to the button. */
 export function Menu({ trigger, children, side = "bottom", align = "start", open, onOpenChange, className }: {
@@ -36,7 +37,7 @@ function RowParts({ icon: RowIcon, name, end, checked }: { icon?: Icon | undefin
   return (
     <>
       {RowIcon && <span className="t-slot"><RowIcon /></span>}
-      <span className="t-menu-name" title={name}>{name}</span>
+      <TruncatedText className="t-menu-name">{name}</TruncatedText>
       {end && <span className="t-menu-end">{end}</span>}
       {checked && <Check />}
     </>

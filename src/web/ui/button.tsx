@@ -3,6 +3,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { Loader } from "./loader.tsx";
+import { TruncatedText } from "./truncated-text.tsx";
 
 export const buttonVariants = cva(
   "touch-target inline-flex cursor-pointer items-center justify-center gap-2 rounded-pill whitespace-nowrap type-control transition-colors focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
@@ -71,7 +72,7 @@ export function TargetButton({ kind = "line", size = "default", busy = false, of
         else onClick?.(event);
       }}
     >
-      <span className="t-button-label"><span className="t-button-text">{children}</span></span>
+      <span className="t-button-label"><TruncatedText>{children}</TruncatedText></span>
       {busy && <span className="t-button-busy" aria-hidden="true"><Loader size="button" /></span>}
     </button>
   );

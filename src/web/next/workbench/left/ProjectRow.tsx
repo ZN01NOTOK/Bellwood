@@ -9,6 +9,7 @@ import { TargetIconButton } from "../../../ui/button.tsx";
 import { Menu, MenuItem } from "../../../ui/menu.tsx";
 import { Row } from "../../../ui/row.tsx";
 import { Info, MoreHorizontal, Pin, PinFilled } from "../../../ui/target-icons.ts";
+import { TruncatedText } from "../../../ui/truncated-text.tsx";
 import { useNow } from "../../../useNow.ts";
 
 export const ProjectRow = memo(function ProjectRow({ item, selected, floating, duplicate, waiting, register, onPick, onInfo, onPin }: {
@@ -39,7 +40,7 @@ export const ProjectRow = memo(function ProjectRow({ item, selected, floating, d
         state={state}
         selected={selected}
         rail={!floating}
-        end={end && <span className="nw-project-end truncate" title={end}>{end}</span>}
+        end={end && <span className="nw-project-end flex min-w-0"><TruncatedText>{end}</TruncatedText></span>}
         onClick={() => onPick({ device: key, id })}
         actions={pm && (
           <>

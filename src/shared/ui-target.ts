@@ -130,6 +130,7 @@ export const LEGACY_UI_PARTS = {
 export const UI_PARTS = {
   area: "src/web/ui/area.tsx",
   icon: "src/web/ui/target-icons.ts",
+  truncatedText: "src/web/ui/truncated-text.tsx",
   vendorMark: "src/web/ui/vendor-marks.tsx",
   status: "src/web/ui/status-glyphs.tsx",
   loader: "src/web/ui/loader.tsx",
@@ -185,6 +186,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
       "WorkGroupIcon", "X",
     ],
   },
+  truncatedText: { target: ["TruncatedText"] },
   vendorMark: { shared: ["VendorMark"], legacy: ["VENDOR_MARK_URLS"] },
   status: { target: ["StateMark"], legacy: ["WORK_STATUS_GLYPHS", "useStatusWordShown", "WorkStatusGlyph", "BusyIcon"] },
   loader: { target: ["Loader"] },
@@ -327,7 +329,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:rows",
-    rule: "A row starts with a slot for a state or an icon, which stays empty when there is none so that names line up. The name follows. A row may end with one muted value and one control. A small Copy or Reset icon button acting on this row’s content may precede the control. In a table with visible column headings, each column may have one control. A long name ends with an ellipsis, and buttons that show on hover never move it. Only files, code, pictures, charts and Router questions sit in a card, which has the background of the page and one hairline. The left column has no search, and a command list shows only names.",
+    rule: "A row starts with a slot for a state or an icon, which stays empty when there is none so that names line up. The name follows. A row may end with one muted value and one control. A small Copy or Reset icon button acting on this row’s content may precede the control. In a table with visible column headings, each column may have one control. A long name ends with an ellipsis and shows whole under the pointer. A name that fits shows no tooltip. Buttons that show on hover never move the name. Only files, code, pictures, charts and Router questions sit in a card, which has the background of the page and one hairline. The left column has no search, and a command list shows only names.",
     never: ["Two lines of text in one row", "A card around a list"],
     retires: [],
   },

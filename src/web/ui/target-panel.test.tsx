@@ -50,8 +50,7 @@ it("opens another place from the title with a pointer, Enter and Space, once eac
   const heading = screen.getByRole("heading", { level: 2 });
   const title = within(heading).getByRole("button", { name: new RegExp(`^Working ?${long}$`) });
   expect(title).not.toHaveAttribute("aria-haspopup");
-  expect(heading).toHaveAttribute("title", long);
-  expect(within(title).getByText(long)).toHaveClass("t-button-text");
+  expect(within(title).getByText(long)).toHaveClass("t-cut");
   await userEvent.click(title);
   await userEvent.keyboard("{Enter}");
   await userEvent.keyboard(" ");

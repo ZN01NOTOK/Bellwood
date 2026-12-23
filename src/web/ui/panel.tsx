@@ -7,6 +7,7 @@ import { ArrowLeft, X } from "./icons.ts";
 import { Menu } from "./menu.tsx";
 import { StateMark, type TargetState } from "./status-glyphs.tsx";
 import { ArrowLeft as TargetArrowLeft, ChevronDown as TargetChevronDown, X as TargetX } from "./target-icons.ts";
+import { TruncatedText } from "./truncated-text.tsx";
 
 export interface PanelHeaderProps {
   variant?: "tabs" | "detail";
@@ -318,12 +319,12 @@ export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", 
   bodyRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 } & PanelTitlePress) {
-  const name = <>{state && <StateMark state={state} />}<span className="t-button-text">{title}</span></>;
+  const name = <>{state && <StateMark state={state} />}<TruncatedText>{title}</TruncatedText></>;
   return (
     <section aria-label={title} className="t-panel" data-place={place}>
       <header className="t-panel-head" data-back={onBack ? "" : undefined}>
         {onBack && <TargetIconButton aria-label={backLabel} onClick={onBack}><TargetArrowLeft /></TargetIconButton>}
-        <h2 className="t-panel-title" title={title}>
+        <h2 className="t-panel-title">
           {titleMenu ? (
             <Menu align="end" className="t-panel-menu" trigger={<button type="button" className="t-panel-press">{name}<TargetChevronDown /></button>}>{titleMenu}</Menu>
           ) : onTitle ? (

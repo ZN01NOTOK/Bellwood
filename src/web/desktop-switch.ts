@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { saveDrafts } from "./auto-reload.ts";
+import { saveEveryDraft } from "./auto-reload.ts";
 import { saveDesktopLook, type DesktopLook } from "./desktop-start.ts";
 import type { DeviceView } from "./devices.ts";
 import { holdsLeaving, registerLeaveCheck, type LeaveReason } from "./leave-checks.ts";
@@ -11,10 +11,13 @@ const FINISH_FIRST: readonly (readonly [LeaveReason, string])[] = [
   ["files", "Send or remove the attached files first."],
 ];
 
-const unfinished = (): string | null => FINISH_FIRST.find(([reason]) => holdsLeaving(reason))?.[1] ?? null;
+function staysFor(): string | null {
+  const unfinished = FINISH_FIRST.find(([reason]) => holdsLeaving(reason));
+  if (unfinished) return unfinished[1];
+  return saveEveryDraft() ? null : "This window can't keep your unsent text. Send or shorten it first.";
+}
 
 function loadAgain(): void {
-  saveDrafts();
   leaveAnswered();
   window.location.reload();
 }
@@ -25,12 +28,11 @@ export function useDesktopSwitch(load: () => void = loadAgain): { readonly probl
   const [problem, setProblem] = useState<string | null>(null);
   const switchTo = useCallback((look: DesktopLook) => {
     const change = () => {
-      const reason = unfinished();
-      const stays = reason ?? (saveDesktopLook(look) ? null : "This window can't save the choice, so nothing changed.");
+      const stays = staysFor() ?? (saveDesktopLook(look) ? null : "This window can't save the choice, so nothing changed.");
       setProblem(stays);
       if (stays === null) load();
     };
-    if (unfinished() !== null) return change();
+    if (staysFor() !== null) return change();
     const release = register(() => holdsLeaving("unsaved"));
     guard(change);
     release();

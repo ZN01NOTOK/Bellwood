@@ -1,0 +1,400 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Message } from "../../../shared/index.ts";
+import type { TurnSummary } from "../../../shared/turn.ts";
+import { revokeReadScope } from "../../read-scope.ts";
+import { createLiveStreamStore } from "../../stream-store.ts";
+import { makeConversation, makeMessage, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine } from "../../test-utils.ts";
+import { DEFAULT_UI_SCALE, saveUiScale } from "../../ui-scale.ts";
+import { ChatLog } from "./index.tsx";
+import type { ChatLogProps, ChatSource } from "./index.tsx";
+
+const VIEW_PX = 400;
+const LINE_PX = 36;
+let rowPx = 100;
+const sizes = new Set<() => void>();
+const heightOf = (el: Element) => (el.matches(".t-message[data-open]") || el.querySelector(".t-message[data-open]") ? LINE_PX : 0) + (el.hasAttribute("data-index") ? rowPx : 0);
+const tops = new WeakMap<Element, number>();
+const isLog = (el: Element) => el.getAttribute("role") === "log";
+const listOf = (log: Element) => log.querySelector<HTMLElement>(".nc-rows")!;
+const rowTop = (row: HTMLElement) => Number.parseFloat(/translate(?:Y|3d)\((?:0(?:px)?, )?([\d.]+)px/.exec(row.style.transform)?.[1] ?? "0");
+
+/** Reports a size soon after it is asked for, as the browser does. */
+class Sizes implements ResizeObserver {
+  callback: ResizeObserverCallback;
+  reports: (() => void)[] = [];
+  constructor(callback: ResizeObserverCallback) { this.callback = callback; }
+  observe(target: Element) {
+    const report = () => this.callback([{ target, borderBoxSize: [{ blockSize: (target as HTMLElement).offsetHeight, inlineSize: 680 }] } as unknown as ResizeObserverEntry], this);
+    this.reports.push(report);
+    sizes.add(report);
+    queueMicrotask(report);
+  }
+  unobserve() {}
+  disconnect() { for (const report of this.reports) sizes.delete(report); }
+}
+const settle = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+beforeEach(() => {
+  rowPx = 100;
+  vi.stubGlobal("ResizeObserver", Sizes);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return isLog(this) ? VIEW_PX : 0; });
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return isLog(this) ? VIEW_PX : heightOf(this); });
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) { return isLog(this) ? Number.parseFloat(listOf(this).style.height || "0") : 0; });
+  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) { return Math.max(0, Math.min(tops.get(this) ?? 0, this.scrollHeight - this.clientHeight)); });
+  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, value: number) {
+    tops.set(this, Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)));
+  });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const row = this.closest<HTMLElement>("[data-index]");
+    const top = row ? rowTop(row) - row.closest('[role="log"]')!.scrollTop : 0;
+    return DOMRect.fromRect({ y: top, width: 680, height: row ? rowPx : VIEW_PX });
+  });
+  Element.prototype.scrollTo = function (this: Element, options?: ScrollToOptions | number) {
+    if (typeof options === "object" && options.top !== undefined) this.scrollTop = options.top;
+    queueMicrotask(() => act(() => void this.dispatchEvent(new Event("scroll"))));
+  } as Element["scrollTo"];
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  delete (Element.prototype as Partial<Element>).scrollTo;
+  localStorage.clear();
+  act(() => {
+    saveUiScale(DEFAULT_UI_SCALE);
+    revokeReadScope({ kind: "session" });
+  });
+});
+
+const turnOf = (input: number, outputs: number[], over: Partial<TurnSummary> = {}): TurnSummary => ({
+  id: 900 + input, sessionId: 1, conversationId: 1, cause: "input", status: "ended", outcome: "ok", stopSource: null, failureReason: null, parentTurnId: null,
+  startedAt: 1_000, endedAt: 181_000, durationMs: 180_000, firstOutputId: outputs[0] ?? null, lastOutputId: outputs.at(-1) ?? null,
+  inputs: [{ messageId: input, role: "opening", afterMessageId: null }], background: null, ...over,
+});
+
+const sourceOf = (messages: Message[], over: Partial<ChatSource> & { turns?: TurnSummary[]; hasMore?: boolean; conversation?: Parameters<typeof makeConversation>[0] } = {}): ChatSource => {
+  const { turns, hasMore = false, conversation, ...rest } = over;
+  return {
+    view: { conversation: makeConversation(conversation), messages, hasMore, ...(turns ? { turns } : {}) } as ChatSource["view"],
+    session: null, pending: [], older: undefined, snapshotRev: 1, streams: undefined, loadOlder: () => {}, ...rest,
+  };
+};
+
+function show(source: ChatSource, props: Partial<ChatLogProps> = {}) {
+  const client = new QueryClient();
+  const at = (next: ChatSource, more: Partial<ChatLogProps> = {}) => <QueryClientProvider client={client}><ChatLog device="" source={next} {...props} {...more} /></QueryClientProvider>;
+  const view = render(at(source));
+  return { ...view, show: (next: ChatSource, more?: Partial<ChatLogProps>) => view.rerender(at(next, more)) };
+}
+
+/** Questions and answers in turns, each one row high. */
+const talk = (rows: number, conversationId = 1, from = 1): Message[] =>
+  Array.from({ length: rows }, (_, i) => i + from).map((id) => (id % 2 === 1 ? makeUserMessage({ id, conversationId, text: `question ${id}` }) : makeMessage({ id, conversationId, text: `answer ${id}` })));
+
+const log = () => screen.getByRole("log", { name: "Messages" });
+const topOf = (id: number) => { const row = log().querySelector<HTMLElement>(`[data-message-id="${id}"]`)?.closest<HTMLElement>("[data-index]"); return row ? rowTop(row) - log().scrollTop : null; };
+/** Scrolls up until the message stands that far below the top. Rows on the way are only guessed until they are drawn. */
+async function read(id: number, top: number) {
+  fireEvent.wheel(log(), { deltaY: -50 });
+  for (let i = 0; i < 100 && topOf(id) !== top; i++) {
+    log().scrollTop += (topOf(id) ?? top - VIEW_PX) - top;
+    fireEvent.scroll(log());
+    await settle();
+  }
+  expect(topOf(id)).toBe(top);
+}
+
+describe("Copy", () => {
+  const parts = [makeUserMessage({ id: 1, text: "fix  it\n/now" }), makeMessage({ id: 2, text: "Looking" }), makeToolMessage({ id: 3, text: "Bash: pnpm test", meta: { name: "Bash" } }), makeMessage({ id: 4, text: "**Fixed**\n\n- one" })];
+  const copies = () => screen.queryAllByRole("button", { name: "Copy" });
+
+  it("stands once beside your message and once under a reply that is done, which it takes whole", async () => {
+    const running = turnOf(1, [2, 3, 4], { status: "running", outcome: null, endedAt: null, durationMs: null });
+    const view = show(sourceOf(parts, { turns: [running], session: makeSession({ status: "running", activity: "working", activeTurnId: running.id }) }));
+    const text = screen.getByText("Fixed");
+    expect(copies()).toHaveLength(1);
+    view.show(sourceOf(parts, { turns: [turnOf(1, [2, 3, 4])] }));
+    expect(screen.getByText("Fixed")).toBe(text);
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText");
+    const [own, reply] = copies();
+    expect(copies()).toHaveLength(2);
+    expect(reply!.closest(".t-message")).toHaveTextContent("Fixed");
+    await user.click(own!);
+    await user.click(reply!);
+    expect(write.mock.calls).toEqual([["fix  it\n/now"], ["Looking\n\n**Fixed**\n\n- one"]]);
+  });
+
+  it("says that it failed and copies on the next press", async () => {
+    show(sourceOf([parts[0]!]));
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+    const fallback = vi.fn(() => false);
+    Object.defineProperty(document, "execCommand", { configurable: true, value: fallback });
+    try {
+      const [button] = copies();
+      button!.focus();
+      await user.keyboard("{Enter}");
+      expect(fallback).toHaveBeenCalledExactlyOnceWith("copy");
+      expect(screen.getByText("Couldn’t copy")).toHaveAttribute("aria-live", "polite");
+      expect(button).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText("Couldn’t copy")).toBeNull();
+      expect(button).toHaveAccessibleName("Copied");
+    } finally {
+      delete (document as Partial<Document>).execCommand;
+    }
+  });
+
+  it("is not on a message that was taken back", () => {
+    show(sourceOf([makeUserMessage({ id: 1, text: "never mind", meta: { rewound: true } }), makeUserMessage({ id: 2, text: "not sent yet", status: "cancelled" })]));
+    expect(screen.queryByText("never mind")).toBeNull();
+    expect(screen.getByText("not sent yet").closest("[data-waiting]")).not.toBeNull();
+    expect(copies()).toHaveLength(1);
+  });
+});
+
+describe("the line of Copy under a reply", () => {
+  const point = (el: Element, clientY: number, over: PointerEventInit = {}) => fireEvent.pointerMove(el, { clientX: 9, clientY, pointerType: "mouse", ...over });
+  const lines = () => [...log().querySelectorAll("[data-open]")].map((el) => el.textContent);
+  /** Reports every size again, first of the row that changed and then of the list that grew with it, as the browser does. */
+  const resize = async () => {
+    for (let i = 0; i < 2; i++) {
+      act(() => { for (const report of [...sizes]) report(); });
+      await settle();
+    }
+  };
+
+  it("opens under the pointer and stays while the pointer is on something below, which would otherwise move away from it", async () => {
+    show(sourceOf(talk(4)));
+    await settle();
+    expect(lines()).toEqual([]);
+    point(screen.getByText("answer 2"), 150);
+    expect(lines()).toEqual(["answer 2"]);
+    point(screen.getByText("question 3"), 250);
+    expect(lines()).toEqual(["answer 2"]);
+    point(screen.getByText("answer 4"), 350);
+    expect(lines()).toEqual(["answer 2", "answer 4"]);
+    point(screen.getByText("question 1"), 50);
+    expect(lines()).toEqual([]);
+    point(screen.getByText("answer 2"), 150);
+    fireEvent.pointerLeave(log(), { pointerType: "mouse" });
+    expect(lines()).toEqual([]);
+  });
+
+  it("does not open for a page that scrolls under the pointer or while text is being selected", async () => {
+    show(sourceOf(talk(4)));
+    await settle();
+    point(screen.getByText("question 1"), 150);
+    point(screen.getByText("answer 2"), 150);
+    expect(lines()).toEqual([]);
+    point(screen.getByText("answer 2"), 160, { buttons: 1 });
+    expect(lines()).toEqual([]);
+  });
+
+  it("leaves the reply where it is at the end of the log, and still follows what comes next", async () => {
+    const view = show(sourceOf(talk(80)));
+    await settle();
+    const { scrollTop, scrollHeight } = log();
+    point(screen.getByText("answer 80"), 350);
+    await resize();
+    expect(log().scrollHeight).toBe(scrollHeight + LINE_PX);
+    expect(log().scrollTop).toBe(scrollTop);
+    view.show(sourceOf(talk(81)));
+    await resize();
+    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
+    fireEvent.pointerLeave(log(), { pointerType: "mouse" });
+    await resize();
+    expect(log().scrollHeight).toBe(scrollHeight + rowPx);
+    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
+  });
+});
+
+describe("a piece of work", () => {
+  const work = [makeUserMessage({ id: 1, text: "fix it" }), makeToolMessage({ id: 2, text: "Read: src/retry.ts", meta: { name: "Read" } }), makeToolMessage({ id: 3, text: "Bash: pnpm test", meta: { name: "Bash" } }), makeMessage({ id: 4, text: "It is fixed" })];
+
+  it("shows the reply first and opens the steps on request", async () => {
+    show(sourceOf(work, { turns: [turnOf(1, [2, 3, 4])] }));
+    expect(screen.getByText("It is fixed")).toBeInTheDocument();
+    expect(screen.queryByText("Read retry.ts")).toBeNull();
+    const line = screen.getByRole("button", { name: "Worked for 3m" });
+    await userEvent.click(line);
+    expect(line).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Read retry.ts")).toBeInTheDocument();
+    expect(screen.getByText("pnpm test")).toBeInTheDocument();
+    await userEvent.click(line);
+    expect(screen.queryByText("Read retry.ts")).toBeNull();
+  });
+
+  it("keeps the raw error out of sight until the stopped line is opened", async () => {
+    show(sourceOf(work, { turns: [turnOf(1, [2, 3, 4], { outcome: "failed", failureReason: "TypeError: boom" })] }));
+    expect(screen.queryByText("TypeError: boom")).toBeNull();
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText");
+    await user.click(screen.getByRole("button", { name: "Stopped after 3m" }));
+    expect(screen.getByText("TypeError: boom")).toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: "Copy" }).at(-1)!);
+    expect(write).toHaveBeenLastCalledWith("TypeError: boom");
+  });
+
+  it("says that a delivered message stopped only while nothing answered it", () => {
+    const failed = makeUserMessage({ id: 1, text: "go", status: "failed", failureReason: "ENOENT", meta: { deliveryConfirmed: true } });
+    const view = show(sourceOf([failed]));
+    expect(screen.getByRole("button", { name: "It stopped" })).toBeInTheDocument();
+    view.show(sourceOf([failed, makeMessage({ id: 2, text: "done after all" })], { turns: [turnOf(1, [2])] }));
+    expect(screen.queryByText("It stopped")).toBeNull();
+  });
+
+  it("lists the steps in the order of the data, with the ones that are done marked", () => {
+    const checklist = [["write", "completed"], ["test", "in_progress"], ["ship", "pending"]].map(([title, status], i) => ({ id: `c${i}`, title, activeTitle: null, status }));
+    show(sourceOf([makeUserMessage({ id: 1 }), makeMessage({ id: 2, kind: "checklist", text: "", collapsed: true, meta: { checklist } })], {
+      turns: [turnOf(1, [2], { status: "running", outcome: null, endedAt: null, durationMs: null })],
+      session: makeSession({ status: "running", activity: "working", activeTurnId: 901 }),
+    }));
+    const steps = ["write", "test", "ship"].map((name) => screen.getByText(name));
+    expect(steps[0]!.compareDocumentPosition(steps[1]!) & steps[1]!.compareDocumentPosition(steps[2]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(steps.map((step) => step.closest("[data-done]") !== null)).toEqual([true, false, false]);
+  });
+});
+
+describe("Workers", () => {
+  const line = makeWorkerLine({ id: 5, line: { title: "Split quotas", event: "report", status: "done" } });
+
+  it("are only shown where they have no place to open", () => {
+    show(sourceOf([line]));
+    expect(screen.getByText("Split quotas")).toBeInTheDocument();
+    expect(within(log()).queryByRole("button")).toBeNull();
+  });
+
+  it("open from the whole row", async () => {
+    const onOpenWorker = vi.fn();
+    show(sourceOf([line]), { onOpenWorker });
+    await userEvent.click(within(log()).getByRole("button", { name: /Split quotas/ }));
+    expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(30);
+  });
+
+  it("say where they left the plan and link their pull request", () => {
+    const text = "=== 汇报 ===\n状态: 做完了\n摘要: All done\nPR: https://github.com/acme/app/pull/42\n偏离: Kept the old flag\n=== 汇报结束 ===";
+    show(sourceOf([makeMessage({ id: 6, conversationId: 30, text })], { conversation: { id: 30, kind: "worker" } }));
+    expect(screen.getByText("All done")).toBeInTheDocument();
+    expect(screen.getByText("Changed from the plan: Kept the old flag")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Pull request #42" })).toHaveAttribute("href", "https://github.com/acme/app/pull/42");
+    expect(screen.queryByText(/=== /)).toBeNull();
+  });
+});
+
+describe("earlier messages", () => {
+  it("offer another try after a failure and ask by themselves only when there is none", async () => {
+    const loadOlder = vi.fn();
+    const view = show(sourceOf([makeSystemMessage({ id: 9 })], { hasMore: true, older: "error", loadOlder }));
+    expect(loadOlder).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(loadOlder).toHaveBeenCalledExactlyOnceWith(1);
+    view.show(sourceOf([makeSystemMessage({ id: 9 })], { hasMore: true, loadOlder }));
+    expect(loadOlder).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("do not move what is being read", async () => {
+    const later = talk(60, 1, 41);
+    const view = show(sourceOf(later, { hasMore: true }));
+    await settle();
+    await read(52, 70);
+    view.show(sourceOf([...talk(40), ...later], { hasMore: true }));
+    await settle();
+    expect(topOf(52)).toBe(70);
+  });
+});
+
+describe("the reader's place", () => {
+  const a = sourceOf(talk(80));
+  const b = sourceOf(talk(80, 2), { conversation: { id: 2 } });
+
+  it("opens at the end", async () => {
+    show(a);
+    await settle();
+    expect(screen.getByText("answer 80")).toBeInTheDocument();
+    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
+  });
+
+  it("comes back after another conversation, and the end stays the end", async () => {
+    const view = show(a);
+    await settle();
+    await read(22, 70);
+    view.show(b);
+    await settle();
+    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
+    view.show(a);
+    await settle();
+    expect(topOf(22)).toBe(70);
+    view.show(b);
+    await settle();
+    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
+  });
+
+  it("belongs to one computer", async () => {
+    const view = show(a);
+    await settle();
+    await read(22, 70);
+    view.show(b);
+    view.show(a, { device: "peer" });
+    await settle();
+    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
+    view.show(b);
+    view.show(a);
+    await settle();
+    expect(topOf(22)).toBe(70);
+  });
+
+  it("is forgotten when the conversation stops being readable", async () => {
+    const view = show(a);
+    await settle();
+    await read(22, 70);
+    view.show(b);
+    act(() => revokeReadScope({ kind: "conversation", device: "", pmId: 1, conversationId: 1 }));
+    view.show(a);
+    await settle();
+    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
+  });
+
+  it("holds the same line at another text size", async () => {
+    show(a);
+    await settle();
+    await read(21, -50);
+    rowPx = 120;
+    act(() => saveUiScale("xl"));
+    expect(topOf(21)).toBeCloseTo(-60);
+  });
+
+  it("goes to the end with the focus on the log", async () => {
+    show(a);
+    expect(log()).toHaveAttribute("tabindex", "0");
+    await read(22, 70);
+    await userEvent.click(screen.getByRole("button", { name: "Scroll to bottom" }));
+    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
+    expect(log()).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+  });
+});
+
+describe("a reply that is being written", () => {
+  it("grows as it comes and shows once when it is kept", async () => {
+    const streams = createLiveStreamStore();
+    const input = makeUserMessage({ id: 1, text: "write" });
+    const turn = turnOf(1, [], { status: "running", outcome: null, endedAt: null, durationMs: null });
+    const session = makeSession({ status: "running", activity: "working", activeTurnId: turn.id });
+    const view = show(sourceOf([input], { streams, session, turns: [turn] }));
+    const push = (delta: string, streamSeq: number) => act(() => streams.applyStreamEvent({ type: "session.stream", sessionId: 1, conversationId: 1, streamSeq, mode: streamSeq === 1 ? "reset" : "append", delta }));
+    push("First part", 1);
+    push(" and more", 2);
+    expect(await screen.findByText("First part and more")).toBeInTheDocument();
+    act(() => streams.clearConversation(1));
+    view.show(sourceOf([input, makeMessage({ id: 2, text: "First part and more" })], { streams, turns: [turnOf(1, [2])] }));
+    expect(screen.getAllByText("First part and more")).toHaveLength(1);
+  });
+});

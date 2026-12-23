@@ -1,5 +1,5 @@
 import { createCoalescedBottomScroller, observeScrollIntent, shouldDisengageStick, type ScrollIntent, type ScrollLayout } from "./stick-scroll.ts";
-import { LOAD_OLDER_DISTANCE_PX, NEAR_BOTTOM_DISTANCE_PX } from "./limits.ts";
+import { LOAD_OLDER_DISTANCE_PX, NEAR_BOTTOM_DISTANCE_PX, SCROLL_ROUNDING_PX } from "./limits.ts";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 export interface UseStickToBottomOptions {
@@ -15,6 +15,8 @@ export interface UseStickToBottomOptions {
   onNavigate?: () => void;
   startAtTop?: boolean;
   topRegionRef?: RefObject<HTMLElement | null>;
+  /** A list that follows its end stays where it is while its scroll height is at most this. */
+  heldEnd?: RefObject<number>;
 }
 
 function isViewingTopRegion(el: HTMLElement, topEl: HTMLElement | null): boolean {
@@ -26,7 +28,7 @@ function isViewingTopRegion(el: HTMLElement, topEl: HTMLElement | null): boolean
   return el.scrollTop <= 0;
 }
 
-export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false, canLoadOlder, onLoadOlder, onLoadNewer, resumeOnClamp = false, onNavigate, startAtTop = false, topRegionRef }: UseStickToBottomOptions) {
+export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false, canLoadOlder, onLoadOlder, onLoadNewer, resumeOnClamp = false, onNavigate, startAtTop = false, topRegionRef, heldEnd }: UseStickToBottomOptions) {
   const ref = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const stick = useRef(!startAtTop);
@@ -83,11 +85,12 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
     });
     stick.current = following;
     lastLayout.current = layout;
-    if (following && scrollTop !== Math.max(0, layout.scrollHeight - layout.clientHeight)) el.scrollTop = layout.scrollHeight;
+    const isHeld = layout.scrollHeight <= (heldEnd?.current ?? 0) + SCROLL_ROUNDING_PX;
+    if (following && !isHeld && scrollTop !== Math.max(0, layout.scrollHeight - layout.clientHeight)) el.scrollTop = layout.scrollHeight;
     lastTop.current = el.scrollTop;
     const suppressAway = isViewingTopRegion(el, topRegionRef?.current ?? null);
     setPosition(following ? "following" : nearBottom || suppressAway ? "near" : "away");
-  }, [topRegionRef, onLoadNewer, resumeOnClamp]);
+  }, [topRegionRef, onLoadNewer, resumeOnClamp, heldEnd]);
 
   useLayoutEffect(() => {
     const own = ownCount > prevOwnCount.current;

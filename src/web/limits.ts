@@ -6,6 +6,8 @@ export const IMAGE_LOADING_DELAY_MS = 180;
 export const IMAGE_PROBE_TIMEOUT_MS = 4500;
 export const SCROLLBAR_IDLE_HIDE_MS = 900;
 export const LOAD_OLDER_DISTANCE_PX = 40;
+// Conversations of the new desktop that reopen where they were left.
+export const CHAT_PLACES_MAX = 100;
 export const ASK_HISTORY_MAX_PAGES = 32;
 // A question, a permission or a strip takes no press that began before it had stood still this long.
 export const SETTLE_MS = 500;
@@ -128,3 +130,8 @@ export const LIGHTBOX_PAN_STEP_PX = 48;
 export const WORK_SEARCH_DELAY_MS = 200;
 export const WORK_PAGE_EDGE_PX = 160;
 export const WORK_GROUP_PREVIEW = 3;
+// One project event often brings several changes; a list on screen is read once for all of them.
+export const WORK_REREAD_DELAY_MS = 16;
+export const WORK_REREAD_MAX_WAIT_MS = 2_000;
+// Enough to look for a reader who moves on twice, each time with the page below their row.
+export const WORK_PLACE_READS_MAX = 6;

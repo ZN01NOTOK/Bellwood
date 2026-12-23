@@ -1,10 +1,12 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { CompletedCursor, CompletedWorkPage, PmId } from "../shared/index.ts";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { COMPLETED_WORK_MAX_PAGES } from "./limits.ts";
 import { completedWorkKey, useHubQueryClient } from "./query-client.ts";
+import { retainedRead } from "./read-cache.ts";
+import { useDeviceRead } from "./read-view.ts";
 import { completedDaysOf, type CompletedDay } from "./work-panel-model.ts";
 
 export interface CompletedWorkQuery {
@@ -37,6 +39,8 @@ export function completedWorkQueryKey(device: string | null, pmId: PmId | null) 
   return completedWorkKey(device ?? LOCAL_DEVICE, pmId);
 }
 
+const isEmpty = (data: { pages: readonly CompletedWorkPage[] }) => data.pages[0]?.items.length === 0;
+
 export function useCompletedWork(pmId: PmId | null, enabled: boolean): CompletedWorkQuery {
   const client = useClient();
   const qc = useHubQueryClient();
@@ -51,6 +55,8 @@ export function useCompletedWork(pmId: PmId | null, enabled: boolean): Completed
         lastPage.next !== null && allPages.length < COMPLETED_WORK_MAX_PAGES ? lastPage.next : undefined,
       maxPages: COMPLETED_WORK_MAX_PAGES,
       enabled: enabled && pmId !== null,
+      ...retainedRead({ isEmpty }),
+      refetchOnWindowFocus: true,
     },
     qc,
   );
@@ -59,12 +65,24 @@ export function useCompletedWork(pmId: PmId | null, enabled: boolean): Completed
   const days = useMemo(() => (pages.length === 0 ? EMPTY_DAYS : completedDaysOf(pages)), [pages]);
   const total = pages.length > 0 ? pages[0]!.total : null;
   const hasMore = Boolean(query.hasNextPage) && pages.length < COMPLETED_WORK_MAX_PAGES;
-  const { fetchNextPage, refetch, isFetchingNextPage, isFetchNextPageError } = query;
+  const { fetchNextPage, refetch, isFetching, isFetchingNextPage, isFetchNextPageError } = query;
+  const { status: link } = useDeviceRead(client.device);
+  const dropped = useRef(false);
+  useEffect(() => {
+    // The first connection may open after the first read, and changes in between arrive over it.
+    if (link === "connecting") return;
+    if (link === "online" && dropped.current && enabled && pmId !== null) void refetch({ cancelRefetch: false });
+    dropped.current = link !== "online";
+  }, [link, enabled, pmId, refetch]);
 
   const loadMore = useCallback(() => {
     if (pmId === null || !hasMore || isFetchingNextPage || isFetchNextPageError) return;
-    void fetchNextPage();
-  }, [pmId, hasMore, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+    if (!isFetching) return void fetchNextPage();
+    // Asking for a page would end the check that is under way, so it follows that check.
+    void refetch({ cancelRefetch: false }).then((checked) => {
+      if (checked.isSuccess) void fetchNextPage({ cancelRefetch: false });
+    });
+  }, [pmId, hasMore, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage, refetch]);
 
   const retry = useCallback(() => {
     if (pmId === null) return;

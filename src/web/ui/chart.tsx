@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type Ref } from "react";
+import { hideOwnTitle } from "../charts/own-title.ts";
 import { sanitizeSvg } from "../charts/sanitize-svg.ts";
 import { CHART_MIN_HEIGHT, CHART_MIN_INLINE_FONT_PX } from "../charts/registry.ts";
 import { TargetButton, TargetIconButton } from "./button.tsx";
@@ -29,9 +30,10 @@ export function TargetChart({ id, title, state, svg = null, fontSize, hostRef, o
     if (!host || state !== "ready") return;
     if (svg !== null && host.childElementCount === 0) host.innerHTML = sanitizeSvg(svg);
     const drawn = host.querySelector("svg");
+    if (drawn) hideOwnTitle(drawn, title);
     const width = drawn?.viewBox?.baseVal?.width ?? 0;
     if (drawn && width > 0) drawn.style.minWidth = `${Math.floor((width * CHART_MIN_INLINE_FONT_PX) / fontSize)}px`;
-  }, [id, state, svg, fontSize]);
+  }, [id, title, state, svg, fontSize]);
   if (state === "failed") {
     return (
       <div className="t-chart" data-failed="" role="group" aria-label={title}>

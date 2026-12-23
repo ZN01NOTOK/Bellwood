@@ -1,5 +1,6 @@
 // The one entrance screens read shared data through; they do not import the modules behind it.
 export { type DeviceRead, type DeviceStatus } from "./devices.ts";
+export { usePmStop, type PmStop } from "./pm-stop.ts";
 export { retainedRead } from "./read-cache.ts";
 export { ReadProject, sendForRead, useReadEnded, useReadMutation } from "./read-mutation.ts";
 export { onReadScopeRemoved, scopeCovers, type ReadScope, type ReadTarget } from "./read-scope.ts";
@@ -14,3 +15,6 @@ export {
   type ReadSource,
   type ReadView,
 } from "./read-view.ts";
+export { lastHistoryTarget } from "./useAskHistory.ts";
+export { samePair, useWorkPage, type WorkResult } from "./useWorkPage.ts";
+export { useWorkerNow, type WorkerNow } from "./worker-now.ts";

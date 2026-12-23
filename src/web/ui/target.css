@@ -867,6 +867,17 @@ button.t-quiet:not([data-bare]) > .t-quiet-main[data-marked] { margin-right: 0.3
 .t-own { width: fit-content; max-width: 78%; margin-left: auto; padding: 0.5625rem 1rem; border-radius: var(--t-radius-own-message); background: var(--t-own); color: var(--t-ink); font: var(--t-type-message); overflow-wrap: anywhere; white-space: pre-wrap; }
 .t-own[data-waiting] { background: transparent; color: var(--t-soft); box-shadow: inset 0 0 0 1px var(--t-rim); }
 
+.t-message { min-width: 0; }
+.t-message[data-from="you"] { display: flex; align-items: center; gap: 0.25rem; }
+.t-message[data-from="you"] > .t-own { flex: none; }
+.t-message-actions { display: flex; align-items: center; gap: 0.25rem; color: var(--t-ink); font: var(--t-type-text); }
+.t-message[data-from="agent"] > .t-message-actions { height: var(--t-icon-button-size); margin: 0.25rem 0 0 -0.5rem; }
+.t-message[data-from="you"] > .t-message-actions { min-width: 0; flex: 1; flex-direction: row-reverse; }
+@media (hover: hover) {
+  .t-message[data-from="you"]:not(:hover, :has(:focus-visible, [aria-live]:not(:empty))) > .t-message-actions { clip-path: inset(50%); }
+  .t-message[data-from="agent"]:not([data-open], :has(:focus-visible, [aria-live]:not(:empty))) > .t-message-actions { height: 0; margin-top: 0; clip-path: inset(50%); }
+}
+
 /* image.tsx and chart.tsx */
 .t-image { display: inline-block; width: 12.5rem; max-width: 100%; height: 8rem; border-radius: var(--t-radius-file); object-fit: cover; vertical-align: top; }
 .t-image[data-size="question"] { width: 9.375rem; height: 6rem; }
@@ -880,6 +891,7 @@ button.t-quiet:not([data-bare]) > .t-quiet-main[data-marked] { margin-right: 0.3
 .t-chart-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t-chart-body { position: relative; padding: 0.875rem 1.25rem 1.25rem; overflow-x: auto; }
 .t-chart-host svg { display: block; max-width: 100%; max-height: 30rem; margin: 0 auto; }
+.t-chart-host:has(+ .t-chart-wait) { visibility: hidden; }
 .t-chart-wait { position: absolute; inset: 0; }
 
 /* The ring of a part that sits in a list or against the edge of a box. */

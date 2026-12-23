@@ -42,12 +42,14 @@ import { ThreadCard } from "./ThreadCard.tsx";
 import { TurnProgress } from "./TurnProgress.tsx";
 import { WorkerPickTag } from "./WorkerPickTag.tsx";
 import { CopyFailure, useCopyFeedback } from "../copy-feedback.tsx";
-import { displayText, Markdown } from "./Markdown.tsx";
+import { displayText } from "../markdown-files.ts";
+import { Markdown } from "./Markdown.tsx";
 import { AppApprovalCard } from "./AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
 import { UserBlockerCard } from "./UserBlockerCard.tsx";
 import { WorkerReportText } from "./WorkerReportText.tsx";
-import { ContinueKey, RESUME_KEY, RetryMenu, switchableFailure, type ResumeContext } from "./RetryMenu.tsx";
+import { switchableFailure } from "../retry-rules.ts";
+import { ContinueKey, RESUME_KEY, RetryMenu, type ResumeContext } from "./RetryMenu.tsx";
 import type { TurnSummary } from "../../shared/turn.ts";
 import { leanReportOf } from "../worker-report-view.ts";
 
@@ -868,4 +870,4 @@ export function EmptyConversation({ identity }: { identity?: AgentIdentity }) {
   );
 }
 
-export { displayText } from "./Markdown.tsx";
+export { displayText } from "../markdown-files.ts";

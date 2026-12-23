@@ -1,7 +1,8 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { MESSAGE_PAGE_SIZE, type MessagesPage } from "../shared/index.ts";
-import { localClient } from "./client.ts";
+import { ApiError, localClient } from "./client.ts";
+import { lastHistoryTarget } from "./data-view.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { queryClient } from "./query-client.ts";
 import { manageReads } from "./read-cache.ts";
@@ -9,7 +10,11 @@ import { revokeReadScope } from "./read-scope.ts";
 import { makeConvSnapshot, makeMessage } from "./test-utils.ts";
 import { followingPage, useAskHistory } from "./useAskHistory.ts";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  queryClient.clear();
+});
 
 const range = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
 const readFrom = (ids: number[]) => async (before: number) => {
@@ -221,4 +226,62 @@ it.each([3100, 3500])("keeps both directions readable across a live list of %i m
   act(() => result.current.setFollowing(true));
   rerender({ head: end - 196, tail: end + 3, rev: 1 });
   expect(ids()).toEqual(range(end - 3196, 3200));
+});
+
+it("opens the pages kept for the same message at once, checks them, and reads another message on its own", async () => {
+  onTestFinished(manageReads(queryClient));
+  const read = readFrom(range(1, 3000));
+  const fetch = vi.spyOn(localClient, "fetchOlderMessages").mockImplementation((_id, before) => read(before));
+  const view = (id: number, end = 3000) => makeConvSnapshot(range(end - 9, 10).map((n) => makeMessage({ id: n, text: "Live" })), { hasMore: true, conversation: { id, pmId: 1 } });
+  const open = (id: number, target: number | null, end?: number) =>
+    renderHook(() => useAskHistory(view(id, end), target ? { id: target, n: 1 } : null, true, vi.fn()));
+  const first = open(1, 2500);
+  await waitFor(() => expect(first.result.current.history?.messages.some((m) => m.id === 2500)).toBe(true));
+  act(() => first.result.current.loadOlder());
+  await waitFor(() => expect(first.result.current.history?.messages).toHaveLength(200));
+  first.unmount();
+  expect(lastHistoryTarget(queryClient, null, 1, 1)).toBe(2500);
+  expect(lastHistoryTarget(queryClient, null, 2, 1)).toBeNull();
+
+  fetch.mockClear();
+  let answer!: () => void;
+  const checked = new Promise<void>((done) => { answer = done; });
+  fetch.mockImplementation(async (_id, before) => { await checked; return read(before); });
+  const again = open(1, 2500, 3005);
+  expect(again.result.current.waiting).toBe(false);
+  expect(again.result.current.history?.messages.map((m) => m.id)).toEqual(range(2350, 200));
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await act(async () => answer());
+  expect(again.result.current.history?.messages.map((m) => m.id)).toEqual(range(2350, 200));
+  expect(open(1, 1500).result.current.waiting).toBe(true);
+  expect(open(2, 2500).result.current.waiting).toBe(true);
+  expect(open(1, null).result.current.history).toBeNull();
+});
+
+it("joins a kept window to the live tail once and drops it when it may no longer be read", async () => {
+  onTestFinished(manageReads(queryClient));
+  const read = readFrom(range(1, 400));
+  const fetch = vi.spyOn(localClient, "fetchOlderMessages").mockImplementation((_id, before) => read(before));
+  const view = (end: number) => makeConvSnapshot(range(301, end - 300).map((id) => makeMessage({ id, text: "Live" })), { hasMore: true, conversation: { id: 1, pmId: 7 } });
+  const open = (end: number) =>
+    renderHook((focus: { id: number; n: number } | null) => useAskHistory(view(end), focus, true, vi.fn()), { initialProps: { id: 150, n: 1 } as { id: number; n: number } | null });
+  const first = open(400);
+  await waitFor(() => expect(first.result.current.history).not.toBeNull());
+  for (let i = 0; i < 3 && !first.result.current.history!.joined; i++) {
+    const before = first.result.current.history!.messages.length;
+    act(() => first.result.current.loadNewer());
+    await waitFor(() => expect(first.result.current.history!.messages.length).toBeGreaterThan(before));
+  }
+  const start = first.result.current.history!.messages[0]!.id;
+  first.unmount();
+  const again = open(405);
+  expect(again.result.current.history!.messages.map((m) => m.id)).toEqual(range(start, 406 - start));
+  fetch.mockRejectedValue(new ApiError(403, { code: null, text: "Refused", raw: "" }));
+  again.unmount();
+  const refused = open(405);
+  expect(refused.result.current.history).not.toBeNull();
+  refused.rerender(null);
+  await waitFor(() => expect(refused.result.current.history).toBeNull());
+  refused.unmount();
+  expect(lastHistoryTarget(queryClient, null, 1, 7)).toBeNull();
 });

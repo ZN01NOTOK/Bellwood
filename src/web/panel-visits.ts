@@ -120,28 +120,30 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
   const pmId = c.active?.pm?.id;
   const pmConversationId = c.active?.id;
   const device = current.key;
-  const online = current.status === "online" && state.connection === "open";
+  const reachable = current.status === "online" && state.connection === "open";
   const revision = state.snapshotRev + "/" + (pmId && state.workRevision?.[pmId] || 0);
   const { toggleRail } = c;
   const { backToPreviousPage } = navigation;
   const [unsupported, setUnsupported] = useState<string | null>(null);
-  const [denied, setDenied] = useState<string | null>(null);
+  const [deniedScope, setDenied] = useState<string | null>(null);
   const scope = JSON.stringify([device, pmId, state.snapshotRev]);
+  const denied = deniedScope === scope;
+  const online = reachable && !denied;
   const enabled = !mobile && state.groupsEnabled && unsupported !== scope;
   const visit = useMemo<WorkVisit>(() => {
     const item = pageId ? visits.peek(pageId) : undefined;
-    return enabled && denied !== scope && item?.device === device && item.pmId === pmId && item.work ? item.work : new WorkVisit({ view: "overview" });
-  }, [device, pmId, pageId, visits, enabled, denied, scope]);
+    return enabled && !denied && item?.device === device && item.pmId === pmId && item.work ? item.work : new WorkVisit({ view: "overview" });
+  }, [device, pmId, pageId, visits, enabled, denied]);
   useLayoutEffect(() => {
-    if (!enabled || !pageId || !pmId || !online || denied === scope) return;
+    if (!enabled || !pageId || !pmId || denied) return;
     visits.set(pageId, { ...visits.peek(pageId), device, pmId, work: visit });
-  }, [enabled, pageId, pmId, device, visit, visits, online, scope, denied]);
+  }, [enabled, pageId, pmId, device, visit, visits, denied]);
   return useMemo(() => {
     if (!enabled || !pageId || !pmId || !pmConversationId) return null;
     const parent = { view: "conversation", id: pmConversationId, ...routeDeviceOf(device) } as const;
     const reset = () => visit.reset();
     return {
-      pageId, visit, pmId, pmConversationId, revision, online: online && denied !== scope, visible: !settings,
+      pageId, visit, pmId, pmConversationId, revision, online, denied, visible: !settings,
       reset,
       reveal() {
         const id = newClientId();
@@ -155,7 +157,7 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
         else setDenied(scope);
       },
       open(target) {
-        if (!online || denied === scope) return;
+        if (denied) return;
         const id = newClientId();
         visits.set(id, { device, pmId, work: new WorkVisit(target, pageId),
           display: { open: true, tab: c.workTab, preview: null, drawer: false } });

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { ChatHost } from "../chat-host.tsx";
 import { localClient } from "../client.ts";
 import type { ShellContent, ShellModel } from "../components/WorkPanelShell.tsx";
@@ -10,6 +10,7 @@ import { nativeWindowMinSizePx, useDesktopShellFloor } from "../shell-layout.ts"
 import { Confirm } from "../ui/confirm.tsx";
 import { Empty, LoadFailed } from "../ui/empty.tsx";
 import { Loader } from "../ui/loader.tsx";
+import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import type { DiscardQuestion } from "../unsaved-guard.tsx";
 import { dialogTabOf, sectionForDialogTab } from "../workbench-nav.ts";
 import { chatPlaceOf } from "./chat-place.ts";
@@ -34,13 +35,32 @@ export function DesktopGate({ gate }: { gate: ShellGate }) {
   );
 }
 
+/** Every way out of Settings, Back in the browser included, asks first about what is typed there. */
+function useSettingsClose({ closeSettings, holdSettings }: ShellModel["navigation"], isUnsaved: boolean): () => void {
+  const { register, guard } = useUnsavedGuard();
+  const close = useCallback(() => {
+    if (!isUnsaved) return closeSettings();
+    // Only this way out asks about it, so the main window keeps its own questions.
+    const release = register(() => true);
+    guard(closeSettings);
+    release();
+  }, [isUnsaved, closeSettings, register, guard]);
+  useLayoutEffect(() => {
+    if (!isUnsaved) return;
+    holdSettings(close);
+    return () => holdSettings(null);
+  }, [isUnsaved, close, holdSettings]);
+  return close;
+}
+
 /** The one tree of the new desktop. The main window stays mounted under Settings. */
 export function DesktopHost({ model, content, views = desktopViews }: { model: ShellModel; content: ShellContent; views?: DesktopViews }) {
   const { navigation, local } = model;
   const { settings } = navigation.nav;
   const open = settings !== null;
   const managed = content.deviceSettings !== null;
-  const { rename, relayDraft } = useComputersDrafts(open ? content.deviceSettings : null);
+  const { rename, relayDraft, isUnsaved } = useComputersDrafts(open ? content.deviceSettings : null);
+  const closeSettings = useSettingsClose(navigation, isUnsaved);
   const { remPx } = useDesktopShellFloor("chat-panel");
   useNativeWindowMinSizeSync(nativeWindowMinSizePx(remPx));
 
@@ -72,7 +92,7 @@ export function DesktopHost({ model, content, views = desktopViews }: { model: S
                 open,
                 section: dialogTabOf(settings?.section, managed),
                 onSectionChange: (next) => navigation.showSettingsSection(sectionForDialogTab(next, settings?.section, managed)),
-                onClose: navigation.closeSettings,
+                onClose: closeSettings,
                 notify: content.reminders.notify,
                 devices: content.deviceSettings,
                 rename,

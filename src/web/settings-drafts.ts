@@ -137,11 +137,12 @@ export function useRelayDraft() {
 export type RelayDraftApi = ReturnType<typeof useRelayDraft>;
 
 /** What Settings is editing about the computers. It ends when they are off the screen, which is null, and when the computer itself is gone. */
-export function useComputersDrafts(shown: DeviceSettings | null): { readonly rename: ComputerRenameApi; readonly relayDraft: RelayDraftApi } {
+export function useComputersDrafts(shown: DeviceSettings | null): { readonly rename: ComputerRenameApi; readonly relayDraft: RelayDraftApi; readonly isUnsaved: boolean } {
   const rename = useComputerRename();
   const relayDraft = useRelayDraft();
   const renamed = shown?.devices.find((device) => device.key === rename.rename?.deviceKey);
-  useLeaveCheck("unsaved", (renamed !== undefined && rename.rename?.name !== renamed.info.name) || relayDraft.url.trim() !== "");
+  const isUnsaved = (renamed !== undefined && rename.rename?.name !== renamed.info.name) || relayDraft.url.trim() !== "";
+  useLeaveCheck("unsaved", isUnsaved);
   useEffect(() => {
     if (shown === null) {
       rename.finish();
@@ -150,5 +151,5 @@ export function useComputersDrafts(shown: DeviceSettings | null): { readonly ren
       rename.finish();
     }
   }, [shown, renamed, rename, relayDraft]);
-  return { rename, relayDraft };
+  return { rename, relayDraft, isUnsaved };
 }

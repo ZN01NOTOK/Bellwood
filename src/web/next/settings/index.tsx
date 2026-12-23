@@ -42,7 +42,8 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
         label="Settings"
         width="settings"
         onEscape={(event) => {
-          if (current !== "computers" || rename.rename === null) return;
+          // Elsewhere on the page Escape closes the window, which asks about the name first.
+          if (!(event.target instanceof Element && event.target.closest(".ns-line-edit"))) return;
           event.preventDefault();
           if (!event.isComposing) rename.finish();
         }}

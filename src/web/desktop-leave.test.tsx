@@ -182,6 +182,62 @@ describe.each(["legacy", "new"] as const)("computers on the %s desktop", (look) 
   });
 });
 
+describe("Settings of the new desktop", () => {
+  const { "a computer's name": name, "a relay address": relay } = computersOn("new") as { "a computer's name": Form; "a relay address": Form };
+  const ways: Record<string, (user: User) => unknown> = {
+    "the cross": (user) => press(user, "Close"),
+    "a press outside": (user) => user.click(document.querySelector(".t-scrim")!),
+    Escape: async (user) => {
+      act(() => screen.getByRole("button", { name: "Computers" }).focus());
+      await user.keyboard("{Escape}");
+    },
+    // The first page of Settings comes before the one with the computers.
+    "Back in the browser": async () => {
+      act(() => history.back());
+      await waitFor(() => expect(location.hash).toBe("#/settings"));
+      act(() => history.back());
+    },
+  };
+  const cases = [["a name", name], ["a relay address", relay]].flatMap(([what, form]) => Object.keys(ways).map((way) => [way, what, form] as [string, string, Form]));
+  const settings = () => screen.queryByRole("dialog", { name: "Settings", hidden: true });
+
+  it.each(cases)("asks when %s would give up %s", async (way, _, form) => {
+    const user = await boot("new");
+    await form.open!(user);
+    await user.clear(await field(form.field));
+    await user.type(await field(form.field), form.text);
+    await ways[way]!(user);
+    await pointerClick(await screen.findByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(location.hash).toMatch(/^#\/settings/);
+    if (way.startsWith("Back")) await press(user, "Computers");
+    expect(await field(form.field)).toHaveValue(form.text);
+    await ways[way]!(user);
+    await pointerClick(await screen.findByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(settings()).toBeNull());
+    expect(location.hash).toBe("#/c/1");
+  });
+
+  it.each(Object.keys(ways))("closes with %s when nothing was typed", async (way) => {
+    const user = await boot("new");
+    await openRename(user, "new");
+    await ways[way]!(user);
+    await waitFor(() => expect(settings()).toBeNull());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(location.hash).toBe("#/c/1");
+  });
+
+  it("cancels only the name with Escape inside its field", async () => {
+    const user = await boot("new");
+    await name.open!(user);
+    await user.type(await field(name.field), "2");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByLabelText(name.field)).toBeNull();
+    expect(settings()).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+});
+
 describe.each(["legacy", "new"] as const)("a sign-in on the %s desktop of a single computer", (look) => {
   const signingIn = (): AccountStatusView => ({ state: "signing_in", userCode: "ABCD-EFGH", verificationUri: "https://example.test/device", expiresAt: Date.now() + 60_000 });
   const reason = async () => (await screen.findByRole("alert")).textContent;

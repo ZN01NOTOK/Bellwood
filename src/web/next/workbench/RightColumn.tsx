@@ -7,6 +7,7 @@ import { ReaderPage } from "./files/ReaderPage.tsx";
 import type { PanelContent } from "./panel-content.ts";
 import { ProfilePage } from "./ProfilePage.tsx";
 import type { RightColumnState } from "./use-right-column.ts";
+import { TerminalPage } from "./terminal/TerminalPage.tsx";
 import { WorkPage } from "./work/WorkPage.tsx";
 
 function titleOf(content: PanelContent, c: ShellContent): string {
@@ -22,10 +23,11 @@ function titleOf(content: PanelContent, c: ShellContent): string {
 }
 
 /** One page of the right column. Each finished page takes over its kind and draws its own header. */
-export function RightColumn({ content, model, shell, files, onFilesLocation, onBrowseFolder, onOpenWorker, onOpenMessage, onBack, onClose }: {
+export function RightColumn({ content, model, shell, terminal, files, onFilesLocation, onBrowseFolder, onOpenWorker, onOpenMessage, onBack, onClose }: {
   content: PanelContent;
   model: ShellModel;
   shell: ShellContent;
+  terminal: RightColumnState["terminal"];
   /** The visit to the files of this project, while the address names one. */
   files: RightColumnState["files"];
   onFilesLocation: RightColumnState["remember"];
@@ -38,6 +40,9 @@ export function RightColumn({ content, model, shell, files, onFilesLocation, onB
 }) {
   if (content.kind === "profile" && shell.profile !== null) {
     return <ProfilePage model={model} shell={shell} pm={shell.profile} page={content.page} onBrowseFolder={onBrowseFolder} onClose={onClose} />;
+  }
+  if (content.kind === "terminal" && terminal) {
+    return <TerminalPage key={`${terminal.device}:${terminal.pmId}`} project={terminal} onBack={onBack} onClose={onClose} />;
   }
   if (content.kind === "work") {
     const { current, fleet } = model;

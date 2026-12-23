@@ -115,3 +115,36 @@ it("keeps a project's place while its computer is away, and shows none of it onc
   act(() => result.current.open({ view: "history" }));
   expect(navigate).not.toHaveBeenCalled();
 });
+
+it("restores a terminal by page and project until close or archive, including a PM with no folder", () => {
+  const navigate = vi.fn();
+  const usePage = ({ pageId, id, archived = false }: { pageId: string; id: number; archived?: boolean }) => {
+    const pms = [makePm({ id: 1, archivedAt: archived ? 100 : null }), makePm({ id: 2 })];
+    const state = { ...initialState, phase: "ready", pms };
+    const current = { state, key: "", status: "online" };
+    const model = {
+      current, routedDevice: current, fleet: { devices: [current] }, navigate,
+      navigation: { nav: { pageId } }, route: { view: "conversation", id },
+    } as unknown as ShellModel;
+    const content = { active: { id, pm: pms[id - 1] }, railOpen: true, workTab: "active", toggleRail: vi.fn() } as unknown as ShellContent;
+    return usePanelVisits(model, content, host, null, true).terminal;
+  };
+  const { result, rerender } = renderHook(usePage, { initialProps: { pageId: "origin", id: 1, archived: false } });
+  act(() => result.current.open());
+  const pageId = navigate.mock.lastCall![3] as string;
+  rerender({ pageId, id: 1, archived: false });
+  expect(result.current.shown).toBe(true);
+  rerender({ pageId: "origin", id: 1, archived: false });
+  expect(result.current.shown).toBe(false);
+  rerender({ pageId, id: 1, archived: false });
+  rerender({ pageId: "other", id: 2, archived: false });
+  expect(result.current.shown).toBe(false);
+  rerender({ pageId: "back", id: 1, archived: false });
+  expect(result.current.shown).toBe(true);
+  act(() => result.current.clear());
+  expect(result.current.shown).toBe(false);
+  rerender({ pageId, id: 1, archived: true });
+  expect(result.current.shown).toBe(false);
+  rerender({ pageId, id: 1, archived: false });
+  expect(result.current.shown).toBe(false);
+});

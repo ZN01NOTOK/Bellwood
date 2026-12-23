@@ -8,6 +8,7 @@ import { desktopPanePresentationOf, useDesktopShellFloor, useDesktopViewportFit 
 import { AreaRoot } from "../../ui/area.tsx";
 import { Empty } from "../../ui/empty.tsx";
 import { TargetPane, TargetPaneGroup, TargetPaneHandle } from "../../ui/resizable.tsx";
+import { useTerminalShortcut } from "../../use-project-terminal.ts";
 import { WorkContext } from "../../work-visit.ts";
 import type { ChatPlace } from "../chat-place.ts";
 import "./layout.css";
@@ -53,6 +54,10 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const closeColumn = useCallback(() => close(markClosed), [close, markClosed]);
   const showMessage = useCallback((id: number) => openMessage(id, isCovered), [openMessage, isCovered]);
   const isFilesShown = shown?.kind === "files";
+  const isTerminal = shown?.kind === "terminal";
+  const toggleTerminal = isTerminal ? closeColumn : column.openTerminal;
+  const terminal = place.kind === "chat" ? column.terminal : null;
+  useTerminalShortcut(toggleTerminal, !terminal?.online || !!model.navigation.nav.settings);
   return (
     <AreaRoot area="workbench">
       <FilePreviewHostProvider value={column.host}>
@@ -73,6 +78,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                         place={place}
                         name={content.active?.name ?? null}
                         isArchived={content.active?.pm?.archivedAt != null}
+                        terminal={terminal && { shown: isTerminal, online: terminal.online, toggle: toggleTerminal }}
                         isFilesShown={isFilesShown}
                         onToggleFiles={() => (isFilesShown ? close() : column.openFiles())}
                         isWorkShown={shown?.kind === "work"}
@@ -99,6 +105,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                         content={shown}
                         model={model}
                         shell={content}
+                        terminal={column.terminal}
                         files={column.files}
                         onFilesLocation={column.remember}
                         onBrowseFolder={column.openFiles}

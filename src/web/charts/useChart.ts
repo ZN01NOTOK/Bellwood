@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useReducer, useState, type RefObject } from "react";
 import { useResolvedTheme } from "../ui-theme.ts";
 import { chartCache, chartCacheKey, type ChartCacheEntry } from "./cache.ts";
-import { CHART_MAX_SOURCE_CHARS, CHART_VIEWPORT_MARGIN, ChartLoadError, chartRendererOf, renderChart, type ChartRendered } from "./registry.ts";
-import { chartTheme } from "./theme.ts";
+import { CHART_MAX_SOURCE_CHARS, CHART_VIEWPORT_MARGIN, ChartLoadError, chartRendererOf, renderChart, type ChartRendered, type ChartTheme } from "./registry.ts";
 
 const TOO_LONG_TEXT = `Chart source is too long (over ${CHART_MAX_SOURCE_CHARS.toLocaleString("en-US")} characters), not rendered`;
 
@@ -20,7 +19,7 @@ function useNearViewport(ref: { current: Element | null }, enabled: boolean): bo
 
 export interface ChartDrawing {
   readonly renderer: ReturnType<typeof chartRendererOf>;
-  readonly theme: ReturnType<typeof chartTheme>;
+  readonly theme: ChartTheme;
   /** Names the drawing: its language, its source and the theme. */
   readonly key: string;
   readonly entry: ChartCacheEntry | undefined;
@@ -29,12 +28,12 @@ export interface ChartDrawing {
   readonly loadFailed: boolean;
 }
 
-/** Draws one chart near the viewport into `host`, once for each source and theme. `paintedRef` learns the key that the engine drew there itself. */
-export function useChart(language: string, source: string, shell: RefObject<Element | null>, host: RefObject<HTMLElement | null>, paintedRef?: RefObject<string | null>): ChartDrawing {
+/** Draws one chart near the viewport into `host`, once for each source and theme. Keep `readTheme` itself between renders. `paintedRef` learns the key that the engine drew there itself. */
+export function useChart(language: string, source: string, readTheme: () => ChartTheme, shell: RefObject<Element | null>, host: RefObject<HTMLElement | null>, paintedRef?: RefObject<string | null>): ChartDrawing {
   const renderer = chartRendererOf(language);
   const tooLong = source.length > CHART_MAX_SOURCE_CHARS;
   const uiTheme = useResolvedTheme();
-  const theme = useMemo(chartTheme, [uiTheme]);
+  const theme = useMemo(readTheme, [readTheme, uiTheme]);
   const key = chartCacheKey(language, source, theme.version);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const [loadFailed, setLoadFailed] = useState(false);

@@ -1569,7 +1569,6 @@
   "src/web/components/SideChatTriggers.tsx#legacy-renders": 1,
   "src/web/components/Sidebar.tsx#legacy-renders": 1,
   "src/web/components/SidebarFooter.tsx#legacy-renders": 1,
-  "src/web/components/StatusShimmer.tsx#legacy-renders": 1,
   "src/web/components/StreamingReply.tsx#legacy-renders": 1,
   "src/web/components/TerminalSurface.tsx#legacy-renders": 1,
   "src/web/components/ThreadCard.tsx#legacy-renders": 1,

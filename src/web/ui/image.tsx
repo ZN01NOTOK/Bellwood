@@ -5,8 +5,8 @@ export function TargetImage({ src, alt, size = "reply", onOpen }: {
   src: string;
   /** What it shows, or its file name. */
   alt: string;
-  /** reply is in a message, question is over the answers, and thumb is a file on its way in. */
-  size?: "reply" | "question" | "thumb";
+  /** reply is the one picture of a reply, own is the one picture of your message, small is one of several, question is over the answers, and thumb is a file on its way in. */
+  size?: "reply" | "own" | "small" | "question" | "thumb";
   /** Opens it at its full size. */
   onOpen?: () => void;
 }) {

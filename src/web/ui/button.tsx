@@ -78,16 +78,18 @@ export function TargetButton({ kind = "line", size = "default", busy = false, of
   );
 }
 
-/** Target look. quiet is for the cross and other controls beside the main thing. */
-export function TargetIconButton({ size = "default", quiet = false, className, title, ...props }: Omit<React.ComponentProps<"button">, "type"> & {
+/** Target look. quiet is for the cross and other controls beside the main thing, and floating for a button that lies over text. */
+export function TargetIconButton({ size = "default", quiet = false, floating = false, className, title, ...props }: Omit<React.ComponentProps<"button">, "type"> & {
   "aria-label": string;
   size?: "default" | "tiny" | "large";
   quiet?: boolean;
+  floating?: boolean;
 }) {
   return (
     <button
       data-size={size}
       data-quiet={quiet || undefined}
+      data-floating={floating || undefined}
       title={title ?? props["aria-label"]}
       className={cn("t-icon-button", className)}
       {...props}

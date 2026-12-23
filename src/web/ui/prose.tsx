@@ -40,12 +40,12 @@ function ProseLink({ href = "", children }: React.ComponentProps<"a">) {
   return <a className="t-link" href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
 }
 
-function ProseImage({ src, alt = "", [SENT_FILE_ATTR]: index }: React.ComponentProps<"img"> & { [SENT_FILE_ATTR]?: string }) {
+function ProseImage({ src, alt = "", [SENT_FILE_ATTR]: index, "data-size": size }: React.ComponentProps<"img"> & { [SENT_FILE_ATTR]?: string; "data-size"?: "small" }) {
   const url = typeof src === "string" ? src : "";
   const sent = typeof index === "string" && /^\d+$/.test(index) ? { sentIndex: Number(index) } : {};
   const open = useContext(ProseContext).opens?.({ kind: "image", url, alt, ...sent });
   if (url === "") return <>{alt}</>;
-  return <TargetImage src={url} alt={alt} {...(open ? { onOpen: open } : {})} />;
+  return <TargetImage src={url} alt={alt} {...(size ? { size } : {})} {...(open ? { onOpen: open } : {})} />;
 }
 
 function ProseTable({ children }: React.ComponentProps<"table">) {
@@ -64,31 +64,29 @@ function ProsePre({ children }: React.ComponentProps<"pre">) {
 const PARTS = { a: ProseLink, img: ProseImage, table: ProseTable, pre: ProsePre };
 
 /** Markdown in the message text. Headings keep their level and have the size of the text. */
-export const TargetProse = memo(function TargetProse({ text, remarkPlugins, fence, opens, actions }: ProseHandlers & {
+export const TargetProse = memo(function TargetProse({ text, remarkPlugins, fence, opens }: ProseHandlers & {
   text: string;
-  /** Quiet icon buttons under the text. Their line takes space only while it shows: under the pointer in a list that uses `useReplyActions`, on focus, and always on touch. */
-  actions?: React.ReactNode;
   /** How the owner reads Markdown. Keep the list itself between renders. */
   remarkPlugins?: Options["remarkPlugins"];
 }) {
   const handlers = useMemo(() => ({ fence, opens }), [fence, opens]);
   const content = useMemo(() => <ReactMarkdown remarkPlugins={remarkPlugins} components={PARTS}>{text}</ReactMarkdown>, [text, remarkPlugins]);
-  return (
-    <div className="t-message" data-from="agent">
-      <ProseContext value={handlers}><div className="t-prose">{content}</div></ProseContext>
-      {actions && <div className="t-message-actions">{actions}</div>}
-    </div>
-  );
+  return <ProseContext value={handlers}><div className="t-prose">{content}</div></ProseContext>;
 });
+
+/** The one line right under a reply: what runs now or how long it took, then the quiet icon buttons of the reply. It always shows and keeps its height. */
+export function TargetReplyFoot({ children }: { children: React.ReactNode }) {
+  return <div className="t-message-foot">{children}</div>;
+}
 
 /** What you wrote, at the end of the line in its own gray. While it waits to be sent it has only an outline. */
 export function TargetOwnMessage({ children, waiting = false, actions, className }: {
   children: React.ReactNode;
   waiting?: boolean;
-  /** Quiet icon buttons before the message, shown as those of a reply. */
+  /** Quiet icon buttons before the message, level with its last line. */
   actions?: React.ReactNode;
   className?: string;
 }) {
   const own = <div className={cn("t-own", className)} data-waiting={waiting || undefined}>{children}</div>;
-  return actions ? <div className="t-message" data-from="you"><div className="t-message-actions">{actions}</div>{own}</div> : own;
+  return actions ? <div className="t-message"><div className="t-message-actions">{actions}</div>{own}</div> : own;
 }

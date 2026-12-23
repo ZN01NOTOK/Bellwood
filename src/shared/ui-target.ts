@@ -52,12 +52,16 @@ const DARK = {
   onAction: "#ffffff",
 } as const satisfies Record<TargetColor, string>;
 
+// PingFang SC has no weight between 400 and 500, so any value above 400 draws Chinese in 500. The value itself only sets how heavy Latin text is.
+const READING_WEIGHT = 450;
+
 export const UI_TARGET = {
+  weights: { reading: READING_WEIGHT },
   // paragraph is for windows, strips, questions and typing; message is for conversations and documents.
   typeRem: {
     text: { size: rem(15), line: rem(22), weight: 400 },
-    paragraph: { size: rem(15), line: rem(24), weight: 400 },
-    message: { size: rem(15), line: rem(26), weight: 400 },
+    paragraph: { size: rem(15), line: rem(24), weight: READING_WEIGHT },
+    message: { size: rem(15), line: rem(26), weight: READING_WEIGHT },
     filledButton: { size: rem(15), line: rem(22), weight: 500 },
     title: { size: rem(15), line: rem(22), weight: 600 },
     code: { size: rem(14), line: rem(22), weight: 400 },
@@ -134,6 +138,7 @@ export const UI_PARTS = {
   vendorMark: "src/web/ui/vendor-marks.tsx",
   status: "src/web/ui/status-glyphs.tsx",
   loader: "src/web/ui/loader.tsx",
+  shimmer: "src/web/components/StatusShimmer.tsx",
   button: "src/web/ui/button.tsx",
   switch: "src/web/ui/switch.tsx",
   field: "src/web/ui/input.tsx",
@@ -190,6 +195,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   vendorMark: { shared: ["VendorMark"], legacy: ["VENDOR_MARK_URLS"] },
   status: { target: ["StateMark"], legacy: ["WORK_STATUS_GLYPHS", "useStatusWordShown", "WorkStatusGlyph", "BusyIcon"] },
   loader: { target: ["Loader"] },
+  shimmer: { shared: ["StatusShimmer", "ShimmerOverlay"] },
   button: { target: ["TargetButton", "TargetIconButton"], legacy: ["buttonVariants", "Button"] },
   switch: { target: ["TargetSwitch"], legacy: ["Switch"] },
   field: { target: ["TargetField", "TargetInput", "TargetTextarea"], legacy: ["Input", "Textarea"] },
@@ -219,7 +225,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   question: { target: ["Question"] },
   empty: { target: ["Empty", "LoadFailed", "EndBar"] },
   fileContent: { target: ["TargetCsv", "TargetInlineFile"] },
-  prose: { target: ["TargetProse", "TargetOwnMessage"] },
+  prose: { target: ["TargetProse", "TargetReplyFoot", "TargetOwnMessage"] },
   image: { target: ["TargetImage"] },
   lightbox: { target: ["TargetLightbox"] },
   chart: { target: ["TargetChart"] },
@@ -281,13 +287,13 @@ export const TARGET_RULES = [
   },
   {
     id: "target:one-text-size",
-    rule: "Text has one size in the two fonts of FONT_STACKS. Only code and the number in a badge are smaller, and nothing is larger. The weight is 400, with 500 in a filled button and 600 for the name of a window, a panel or a popover group and for a row that needs you. Position and space show what matters, not size. Texts on one line share one size and one weight.",
+    rule: "Text has one size in the two fonts of FONT_STACKS. Only code and the number in a badge are smaller, and nothing is larger. The weight is 400 in rows and controls and slightly heavier, UI_TARGET.weights.reading, in what is read or typed, with 500 in a filled button and the current step of a checklist, and 600 for the name of a window, a panel or a popover group and for a row that needs you. Position and space show what matters, not size. Texts on one line share one size and one weight.",
     never: ["Small text", "A large heading", "Two sizes or weights on one line"],
     retires: ["ui:semantic-type-roles"],
   },
   {
     id: "target:one-kind-of-text-per-block",
-    rule: "A block holds one kind of text. Say two things in one sentence, or put the second behind a click. Gray text is only for a value at the end of a row, a placeholder, a group title and what is already over.",
+    rule: "A block holds one kind of text. Say two things in one sentence, or put the second behind a click. Gray text is only for a value at the end of a row, a placeholder, a group title, a step of a checklist that is not the current one and what is already over.",
     never: ["Gray text under or right beside a bold line", "A caption that explains a control"],
     retires: [],
   },
@@ -311,8 +317,8 @@ export const TARGET_RULES = [
   },
   {
     id: "target:few-states",
-    rule: "Three dots show a state: they move while work runs, stand in a blue row when you are needed and in a gray row when something else is. An ink exclamation mark shows an error. Keep the supplied checklist order, completed steps first and remaining steps in creation order. A completed step has an ink disc with a check and every unfinished step has an empty ring. Show pending question indicators only on the Router count, left column projects and Work questions. The left column marks only projects that are working, need you or failed. A Worker is working, waiting or failed. Only in History may a Worker that reported its work done show the same ink disc with a check. Working dots move one at a time into the empty corner. Only the marks for working and loading move, and they stand still with reduced motion.",
-    never: ["A new state", "A mark on an idle project", "A see-through dot or line", "A warning about usage"],
+    rule: "Three dots show a state: they move while work runs, stand in a blue row when you are needed and in a gray row when something else is. An ink exclamation mark shows an error. Keep the supplied checklist order, completed steps first and remaining steps in creation order. A completed step has an ink disc with a check and every unfinished step has an empty ring. The current step has ink words, a little heavier, and a slightly stronger ring, and nothing in the list moves. Only a step that the data marks as in progress is current, and only while the work runs. Show pending question indicators only on the Router count, left column projects and Work questions. The left column marks only projects that are working, need you or failed. A Worker is working, waiting or failed. Only in History may a Worker that reported its work done show the same ink disc with a check. Working dots move one at a time into the empty corner. Light passes over the words that say what runs now, such as Thinking. Only that light and the marks for working and loading move, and they stand still with reduced motion.",
+    never: ["A new state", "A mark on an idle project", "A see-through dot or line", "A warning about usage", "Light over words when nothing runs", "A guess at the current step"],
     retires: ["ui:single-source-work-status"],
   },
   {
@@ -323,8 +329,8 @@ export const TARGET_RULES = [
   },
   {
     id: "target:buttons",
-    rule: "A button is a pill: blue for the main action, ink to stop or delete, a hairline for the rest, or an icon alone. A button that cannot be pressed has a hairline and lighter text. A busy button shows the loader in place of its label and keeps its width. Press the whole row to open it only when it has no independent control. The name of a panel may be a button without a hairline. It keeps its place and weight, and ends in a chevron when it opens a menu.",
-    never: ["A square button", "A label that changes while the button is busy"],
+    rule: "A button is a pill: blue for the main action, ink to stop or delete, a hairline for the rest, or an icon alone. A button that cannot be pressed has a hairline and lighter text. A busy button shows the loader in place of its label and keeps its width. Press the whole row to open it only when it has no independent control. A line of words in a conversation that opens something, such as Thinking, Worked for or a step, gets ink text under the pointer and no fill. A button that floats over text has its own surface. The name of a panel may be a button without a hairline. It keeps its place and weight, and ends in a chevron when it opens a menu.",
+    never: ["A square button", "A label that changes while the button is busy", "A fill under a line of words", "A control that moves text when it comes or goes"],
     retires: [],
   },
   {
@@ -359,8 +365,8 @@ export const TARGET_RULES = [
   },
   {
     id: "target:replies",
-    rule: "Use message text for replies and code text for code. Preserve document structure and heading semantics at body size. Keep tables, images and charts within the message. Preserve alternative text for unavailable images. Use only sanitized chart output. Keep the report body, questions, links and files.",
-    never: ["A screen injecting HTML", "A chart that widens the conversation"],
+    rule: "Use message text for replies and code text for code. The line that says what runs now or how long the work took sits close under its reply, with the Copy of the whole reply on the same line once it is done. Copy always shows there and beside your own message. The button to the end of the conversation floats over the messages and takes no space. Preserve document structure and heading semantics at body size. Keep tables, images and charts within the message. The one picture of a reply is large. Several pictures, and every picture of your own message, are small, never larger than they are, and have a hairline. Pictures stand on lines of their own over the file cards. Preserve alternative text for unavailable images. Use only sanitized chart output. Keep the report body, questions, links and files.",
+    never: ["A screen injecting HTML", "A chart that widens the conversation", "A Copy that waits for the pointer"],
     retires: [],
   },
   {
@@ -372,7 +378,7 @@ export const TARGET_RULES = [
   {
     id: "target:empty-and-loading",
     rule: "An empty view is one small icon and a few words. The first screen and a new project show only the message box. While something loads, the loader moves and there are no words. A view that could not load says so in its center with Try again.",
-    never: ["The word Loading", "A welcome text", "A shimmer over words"],
+    never: ["The word Loading", "A welcome text"],
     retires: [],
   },
   {

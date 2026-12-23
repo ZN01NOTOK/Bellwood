@@ -69,7 +69,7 @@ it("marks finished work in History with the same check as a finished step", () =
     <Row name="#18 Reproduce the charge" state="done" end="13:26" />
     <Row name="#16 Cache in the database" state="error" end="Gave up" />
     <Row name="#15 Ended without a report" end="Yesterday" />
-    <ChecklistRow done>Reproduce the charge</ChecklistRow>
+    <ChecklistRow state="done">Reproduce the charge</ChecklistRow>
   </>);
   const [history, step] = screen.getAllByRole("img", { name: "Done" });
   expect(history!.outerHTML).toBe(step!.outerHTML);
@@ -254,9 +254,11 @@ it("opens and removes a file with two buttons side by side, and shows its upload
 });
 
 it("shows what runs now and what a checklist still needs", () => {
-  render(<><QuietLine working time="12s" onOpen={() => {}}>Running tests</QuietLine><QuietLine expanded onOpen={() => {}}>Worked for 3m</QuietLine><ChecklistRow done>Read the code</ChecklistRow><ChecklistRow>Add a test</ChecklistRow></>);
+  render(<><QuietLine working time="12s" onOpen={() => {}}>Running tests</QuietLine><QuietLine expanded onOpen={() => {}}>Worked for 3m</QuietLine><ChecklistRow state="done">Read the code</ChecklistRow><ChecklistRow state="now">Add a test</ChecklistRow><ChecklistRow>Ship it</ChecklistRow></>);
   expect(screen.getByRole("button", { name: /Running tests\s*12s/ })).not.toHaveAttribute("aria-expanded");
   expect(screen.getByRole("button", { name: "Worked for 3m" })).toHaveAttribute("aria-expanded", "true");
+  expect([...document.querySelectorAll(".status-shimmer")].map((words) => words.firstChild?.textContent)).toEqual(["Running tests"]);
   expect(screen.getByRole("img", { name: "Done" }).parentElement).toHaveTextContent("Read the code");
-  expect(screen.getByRole("img", { name: "Not done" }).parentElement).toHaveTextContent("Add a test");
+  expect(screen.getAllByRole("img", { name: "Not done" }).map((mark) => mark.parentElement!.textContent)).toEqual(["Add a test", "Ship it"]);
+  expect([...document.querySelectorAll('[aria-current="step"]')].map((row) => row.textContent)).toEqual(["Add a test"]);
 });

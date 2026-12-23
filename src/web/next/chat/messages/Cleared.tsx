@@ -6,7 +6,7 @@ import { QuietLine } from "../../../ui/row.tsx";
 import { fullReportOf } from "../../../worker-report-view.ts";
 import { ChatActsContext, createOpened } from "./chat-acts.ts";
 import type { ChatActs } from "./chat-acts.ts";
-import { StoppedLine } from "./Process.tsx";
+import { ReplyFoot, StoppedLine } from "./Process.tsx";
 import { ReplyText } from "./Reply.tsx";
 import { WorkerReport } from "./Said.tsx";
 
@@ -15,9 +15,14 @@ export function KeptOutcome({ outcome: { id, line, reportBody } }: { outcome: Wo
   const summary = line.summary?.trim() ?? "";
   if (line.event !== "report") return <StoppedLine id={`outcome:${id}`} reason={summary} />;
   const report = reportBody === null ? null : fullReportOf(reportBody);
-  if (report) return <WorkerReport report={report} copy={reportBody!} />;
   const text = reportBody === null ? summary : displayText(reportBody);
-  return text === "" ? null : <ReplyText text={text} copy={reportBody ?? summary} />;
+  if (!report && text === "") return null;
+  return (
+    <>
+      <div className="nc-parts">{report ? <WorkerReport report={report} /> : <ReplyText text={text} />}</div>
+      <div className="nc-near"><ReplyFoot copy={reportBody ?? summary} /></div>
+    </>
+  );
 }
 
 /** What is left of a Worker whose messages were cleared: its reports, and why it stopped. */

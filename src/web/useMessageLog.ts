@@ -3,7 +3,6 @@ import { userMessageDedupeKey, type MessageId } from "../shared/index.ts";
 import type { OlderState, PendingMessage } from "./state.ts";
 import type { DisplayRow } from "./system-events.ts";
 import { subscribeUiScale } from "./ui-scale.ts";
-import { useReplyActions } from "./useReplyActions.ts";
 import { useStickToBottom } from "./useStickToBottom.ts";
 import { useFocusMessage, useVirtualRows, type FocusTarget, type VirtualRows } from "./useVirtualRows.ts";
 
@@ -72,7 +71,6 @@ export function useMessageLog({ items, firstId, pending, lastKey, streaming, has
     setSeeking(null);
     onCancelJump?.();
   }, [onCancelJump]);
-  const heldEnd = useRef(0);
   const stick = useStickToBottom({
     lastKey,
     streaming,
@@ -83,11 +81,8 @@ export function useMessageLog({ items, firstId, pending, lastKey, streaming, has
     onLoadNewer,
     resumeOnClamp: !!onReturnToLive,
     startAtTop: opening >= 0,
-    heldEnd,
   });
   const { ref: logRef, contentRef, following, away, disengage, scrollToBottom, loadOlder, onScroll } = stick;
-  const isHeld = useReplyActions(logRef, heldEnd) && following;
-  const followsGrowth = following && !isHeld;
   useLayoutEffect(() => {
     onFollowingChange?.(following && !onLoadNewer && !focus && seeking === null);
   }, [onFollowingChange, following, onLoadNewer, focus, seeking]);
@@ -105,15 +100,9 @@ export function useMessageLog({ items, firstId, pending, lastKey, streaming, has
   const seekIndex = useMemo(() => (seeking === null ? -1 : rowIndexOf(items, seeking)), [items, seeking]);
   const list = useRef<HTMLDivElement>(null);
   const { virtualizer, onFocus, onBlur } = useVirtualRows({
-    scrollRef: logRef, listRef: list, count, getItemKey, following: followsGrowth, seekIndex, headLayoutKey: `${hasMore}`,
+    scrollRef: logRef, listRef: list, count, getItemKey, following, seekIndex, headLayoutKey: `${hasMore}`,
     prepending: !!onReturnToLive && older === "loading" && seeking === null, startIndex: opening, direct: true,
   });
-  useLayoutEffect(() => {
-    if (!isHeld) return;
-    // The virtualizer opened past the end and repeats that whenever the rows grow. A command that goes nowhere replaces it.
-    virtualizer.scrollBy(0);
-    virtualizer.cancelScroll();
-  }, [virtualizer, isHeld]);
   useFocusMessage({
     scrollRef: logRef, virtualizer, virtualFocus: !!onReturnToLive, focus: isGone ? null : focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder,
   });
@@ -160,7 +149,7 @@ export function useMessageLog({ items, firstId, pending, lastKey, streaming, has
       return following || !logRef.current ? null : placeIn(logRef.current);
     };
   });
-  return { logRef, contentRef, listRef, rowRef, rows: virtualizer.getVirtualItems(), followsGrowth, away: away || !!onLoadNewer, toEnd, loadOlder, place };
+  return { logRef, contentRef, listRef, rowRef, rows: virtualizer.getVirtualItems(), following, away: away || !!onLoadNewer, toEnd, loadOlder, place };
 }
 
 function useLogListeners(logRef: RefObject<HTMLDivElement | null>, list: RefObject<HTMLDivElement | null>, onScroll: () => void, onFocus: (event: FocusEvent) => void, onBlur: (event: FocusEvent) => void) {

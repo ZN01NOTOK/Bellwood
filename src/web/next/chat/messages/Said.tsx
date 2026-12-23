@@ -1,4 +1,5 @@
 import { memo, useCallback, useMemo } from "react";
+import type { ReactNode } from "react";
 import { askOf, isBlankAgentTextMessage, sanitizeAgentText } from "../../../../shared/index.ts";
 import type { Message, SentFile } from "../../../../shared/index.ts";
 import { useClient } from "../../../device-scope.tsx";
@@ -16,9 +17,8 @@ import { chatFilesOf, filesOfReply } from "./files.ts";
 import { ReplyText } from "./Reply.tsx";
 
 /** What a Worker says at the end of its work, with where it left the plan and its pull request. */
-export function WorkerReport({ report, copy, files, opens }: {
+export function WorkerReport({ report, files, opens }: {
   report: FullReport;
-  copy?: string | undefined;
   files?: SentFile[];
   opens?: (target: ProseTarget) => (() => void) | undefined;
 }) {
@@ -30,7 +30,7 @@ export function WorkerReport({ report, copy, files, opens }: {
     question && `Question: ${question}`,
     pr && `[${pullRequestName(pr)}](<${pr}>)`,
   ].filter((part) => part !== null);
-  return <>{parts.map((part, i) => <ReplyText key={i} text={part} files={files} opens={opens} copy={i === parts.length - 1 ? copy : undefined} />)}</>;
+  return <>{parts.map((part, i) => <ReplyText key={i} text={part} files={files} opens={opens} />)}</>;
 }
 
 /** What the reader chose for a question in this message, or that it was closed. Nothing while it waits. */
@@ -42,8 +42,8 @@ export function AskOutcome({ message }: { message: Message }) {
   return ask.answered && answer !== "" ? <TargetOwnMessage actions={<CopyText text={answer} />}>{answer}</TargetOwnMessage> : null;
 }
 
-/** One message of the agent. In a Worker's own conversation a report shows its parts. `copy` is the whole reply, given to its last message. */
-export const Said = memo(function Said({ message, hasReports = false, copy }: { message: Message; hasReports?: boolean; copy?: string | undefined }) {
+/** One message of the agent. In a Worker's own conversation a report shows its parts. `foot` is the line of the whole reply, given to its last message. */
+export const Said = memo(function Said({ message, hasReports = false, foot }: { message: Message; hasReports?: boolean; foot?: ReactNode }) {
   const mark = useMessageMark(message.id);
   const client = useClient();
   const files = useMemo(() => filesOfReply(message), [message]);
@@ -60,8 +60,9 @@ export const Said = memo(function Said({ message, hasReports = false, copy }: { 
   if (isBlankAgentTextMessage(message)) return null;
   return (
     <div ref={mark} className="nc-parts">
-      {report ? <WorkerReport report={report} files={files} opens={opens} copy={copy} /> : <ReplyText text={displayText(text)} files={files} opens={opens} copy={copy} />}
+      {report ? <WorkerReport report={report} files={files} opens={opens} /> : <ReplyText text={displayText(text)} files={files} opens={opens} />}
       <MessageFiles source={message.id} files={cards} />
+      {foot !== undefined && <div className="nc-near">{foot}</div>}
       <AskOutcome message={message} />
     </div>
   );

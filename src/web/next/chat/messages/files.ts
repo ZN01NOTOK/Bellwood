@@ -58,4 +58,25 @@ const remarkFileCards = (files: readonly SentFile[]) => () => (tree: MdNode) => 
   });
 };
 
-export const replyPlugins = (files: SentFile[], url: UrlOf) => [...messagePlugins(files, url), remarkFileCards(files)];
+const isPicture = (node: MdNode) => node.type === "image" && Boolean(node.url);
+const isOnlyPictures = ({ type, children = [] }: MdNode) =>
+  type === "paragraph" && children.some(isPicture) && children.every((node) => isPicture(node) || node.type === "break" || (node.type === "text" && /^\s*$/u.test(node.value ?? "")));
+
+/** Pictures with no words between them stand on one line and are small, like several pictures in a message of the reader. */
+const remarkPictureRows = () => (tree: MdNode) => {
+  const nodes: MdNode[] = [];
+  let line: MdNode | null = null;
+  for (const node of tree.children ?? []) {
+    if (line !== null && isOnlyPictures(node)) line.children = [...line.children!, ...node.children!];
+    else nodes.push((line = isOnlyPictures(node) ? { ...node } : null) ?? node);
+  }
+  for (const node of nodes) {
+    const pictures = isOnlyPictures(node) ? node.children!.filter(isPicture) : [];
+    if (pictures.length < 2) continue;
+    node.data = { hProperties: { className: "nc-pictures" } };
+    node.children = pictures.map((picture) => ({ ...picture, data: { ...picture.data, hProperties: { ...(picture.data?.["hProperties"] as object | undefined), "data-size": "small" } } }));
+  }
+  tree.children = nodes;
+};
+
+export const replyPlugins = (files: SentFile[], url: UrlOf) => [...messagePlugins(files, url), remarkFileCards(files), remarkPictureRows];

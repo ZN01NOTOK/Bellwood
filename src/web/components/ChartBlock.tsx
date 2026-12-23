@@ -2,6 +2,7 @@ import { AlertCircle, ChartNetwork, Code, Maximize2 } from "../ui/icons.ts";
 import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { CHART_MIN_HEIGHT, CHART_MIN_INLINE_FONT_PX, ChartLoadError } from "../charts/registry.ts";
+import { chartTheme } from "../charts/theme.ts";
 import { useChart } from "../charts/useChart.ts";
 import { cn } from "../lib/utils.ts";
 import { ChartZoomDialog } from "./ChartZoomDialog.tsx";
@@ -28,7 +29,7 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
   const shell = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const painted = useRef<string | null>(null);
-  const { renderer, theme, key, entry, loading, loadFailed } = useChart(language, source, shell, host, painted);
+  const { renderer, theme, key, entry, loading, loadFailed } = useChart(language, source, chartTheme, shell, host, painted);
 
   useLayoutEffect(() => {
     if (entry?.ok !== true) {

@@ -16,6 +16,7 @@ const theme: ChartTheme = {
   border: "#ececef",
   muted: "#f3f3f5",
   background: "#ffffff",
+  canvas: "transparent",
   fontFamily: "-apple-system, sans-serif",
   fontSize: 13.5,
   axisFontSize: 12,
@@ -290,7 +291,7 @@ describe("主题 vegaLiteConfig", () => {
     expect(c.axis).toMatchObject({ labelFontSize: 12, titleFontSize: 13.5, labelColor: theme.mutedForeground, titleColor: theme.foreground, gridColor: theme.border });
     expect(c.legend).toMatchObject({ labelFontSize: 12, titleFontSize: 13.5, labelColor: theme.foreground });
     expect(c.title).toMatchObject({ fontSize: 13.5, color: theme.foreground, anchor: "start" });
-    expect(c.background).toBe(theme.background);
+    expect(c.background).toBe(theme.canvas);
   });
 
   it("没写颜色的 mark（单序列）用中性的次要文字色，不占大面积的分类色；悬停提示默认开；横轴标签横着写；没有紫色", () => {

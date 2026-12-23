@@ -43,11 +43,11 @@ export function Notice({ message }: { message: Message }) {
     const { title, state, detail } = workerLineParts(line);
     const text = [cleanWorkerTitle(title), state, detail].filter(Boolean).join(" ");
     return (
-      <div ref={mark} title={text}>
+      <div ref={mark}>
         <QuietLine icon={MessageSquare} {...(onOpenWorker ? { onOpen: () => onOpenWorker(line.workerConversationId) } : {})}>{text}</QuietLine>
       </div>
     );
   }
   const { icon, text, title } = systemLineOf(message);
-  return <div ref={mark} title={title}><QuietLine {...(icon === null ? {} : { icon: ICONS[icon] })}>{text}</QuietLine></div>;
+  return <div ref={mark} title={title ?? undefined}><QuietLine {...(icon === null ? {} : { icon: ICONS[icon] })}>{text}</QuietLine></div>;
 }

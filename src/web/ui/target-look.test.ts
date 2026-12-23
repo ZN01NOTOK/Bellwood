@@ -14,9 +14,11 @@ const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.to
 const rem = (value: number) => (value === 0 ? "0" : `${value}rem`);
 
 function expected() {
-  const { typeRem, rhythmRem, radiiPx, motionMs, colors, shadows } = UI_TARGET;
+  const { weights, typeRem, rhythmRem, radiiPx, motionMs, colors, shadows } = UI_TARGET;
+  const weightOf = (weight: number) => (weight === weights.reading ? "var(--t-weight-reading)" : String(weight));
   const shared = new Map<string, string>([
-    ...Object.entries(typeRem).map(([name, type]): [string, string] => [`--t-type-${kebab(name)}`, `${type.weight} ${rem(type.size)}/${rem(type.line)} var(--font-${name === "code" ? "code" : "ui"})`]),
+    ...Object.entries(weights).map(([name, value]): [string, string] => [`--t-weight-${kebab(name)}`, String(value)]),
+    ...Object.entries(typeRem).map(([name, type]): [string, string] => [`--t-type-${kebab(name)}`, `${weightOf(type.weight)} ${rem(type.size)}/${rem(type.line)} var(--font-${name === "code" ? "code" : "ui"})`]),
     ...Object.entries(rhythmRem).flatMap(([part, sizes]) => Object.entries(sizes).map(([name, value]): [string, string] => [`--t-${kebab(part)}-${kebab(name)}`, rem(value)])),
     ...Object.entries(radiiPx).map(([name, value]): [string, string] => [`--t-radius-${kebab(name)}`, `${value}px`]),
     ...Object.entries(motionMs).map(([name, value]): [string, string] => [`--t-motion-${kebab(name)}`, `${value}ms`]),
@@ -45,12 +47,32 @@ function strayValues(css: string): string[] {
 describe("target look", () => {
   const [head, dark] = CSS.split('&[data-ui-theme="dark"] {');
   const rules = CSS.slice(CSS.indexOf("\n}\n") + 3);
-  const { blocks } = splitCssBlocksAndDeclarations(CSS);
+  const blocks = splitCssBlocksAndDeclarations(CSS).blocks.flatMap((block) => (block.header.startsWith("@media") ? [...block.blocks] : [block]));
   const styles = (selector: string) => Object.fromEntries(blocks.filter((block) => block.header === selector)
     .flatMap((block) => block.declarations.map(({ prop, value }) => [prop, value])));
 
   it("draws the neutral line beside expanded steps", () => {
     expect(styles(".t-steps")["border-left"]).toBe("1.5px solid var(--t-hairline)");
+  });
+
+  it("draws what is read heavier than controls and lighter than bold, in one weight", () => {
+    const { weights, typeRem } = UI_TARGET;
+    expect([typeRem.message.weight, typeRem.paragraph.weight]).toEqual([weights.reading, weights.reading]);
+    expect(weights.reading).toBeGreaterThan(typeRem.text.weight);
+    // Above 500 the Chinese font would take the weight of bold text.
+    expect(weights.reading).toBeLessThanOrEqual(500);
+    expect(styles(".t-prose strong").font).toBe("var(--t-type-title)");
+  });
+
+  it("only brightens a line of words under the pointer and keeps the ring for the keyboard", () => {
+    for (const state of ["button.t-quiet:hover", "button.t-quiet:active"]) expect(styles(state)).toEqual({ color: "var(--t-ink)" });
+    expect(blocks.filter(({ header }) => header.includes(".t-quiet:focus-visible")).flatMap(({ declarations }) => declarations.map(({ prop }) => prop))).toContain("outline");
+  });
+
+  it("changes nothing about the size of a message or its Copy with the pointer", () => {
+    const pointed = blocks.filter(({ header }) => /\.t-(?:message|own|quiet)[^,]*:hover/.test(header)).flatMap(({ declarations }) => declarations.map(({ prop }) => prop));
+    expect(new Set(pointed)).toEqual(new Set(["color"]));
+    expect(styles(".t-message-foot").height).toBe("var(--t-icon-button-size)");
   });
 
   it("keeps the loader of a settings row ink where its value is muted", () => {

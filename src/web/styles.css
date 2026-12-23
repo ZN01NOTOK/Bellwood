@@ -1050,7 +1050,7 @@ input[type="search"]::-webkit-search-cancel-button {
   display: block;
   width: 100%;
   height: 100%;
-  color: var(--foreground);
+  color: var(--status-shimmer-ink, var(--foreground));
   white-space: inherit;
   overflow: hidden;
   text-overflow: inherit;

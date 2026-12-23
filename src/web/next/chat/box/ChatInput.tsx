@@ -60,10 +60,10 @@ export function InputVisit({ device, source, commands, draft, staging, place = "
   const now = useNow(MINUTE_TICK_MS);
   const isQueued = useMemo(() => pending.some(({ phase }) => phase === "sending") || view.messages.some(({ sender, status }) => sender === "user" && status === "queued"), [pending, view.messages]);
   const stop = useStop(session, () => commands.stop(id), isQueued);
-  const closed = closedOf({ computer, device: read, project, isArchived: pm?.archivedAt != null, worker: kind === "worker" && worker ? { ...worker, now: workerNow } : null, now });
+  const closed = closedOf({ computer, device: read, project, archivedAt: pm?.archivedAt ?? null, worker: kind === "worker" && worker ? { ...worker, now: workerNow } : null, now });
 
   const hadFocus = useRef(autoFocus);
-  if (closed) return <ClosedInput id={`${device}:${id}`} closed={closed} pmId={pm?.id ?? null} draft={draft} staging={staging} onView={onViewReport} />;
+  if (closed) return <ClosedInput id={`${device}:${id}`} closed={closed} pmId={read.writable ? pm?.id ?? null : null} draft={draft} staging={staging} onView={onViewReport} />;
   return (
     <InputEditor
       source={source}

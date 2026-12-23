@@ -1,0 +1,39 @@
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import type { ShellContent, ShellModel } from "../../../components/WorkPanelShell.tsx";
+import { routeDeviceOf } from "../../../devices.ts";
+import { useUnsavedGuard } from "../../../unsaved-guard.tsx";
+import type { ListActions } from "./ProjectList.tsx";
+
+export function useProjectNavigation(model: ShellModel, shell: ShellContent, uncover: () => void, floating: boolean) {
+  const { guard } = useUnsavedGuard();
+  const { navigate } = model;
+  const { select, routerSummary, openSettingsSection, accountTarget } = shell;
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const routerRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (open && !floating) {
+      setOpen(false);
+      routerRef.current?.focus({ preventScroll: true });
+    }
+  }, [floating, open]);
+
+  const visit = useCallback((move: () => void) => {
+    setOpen(false);
+    guard(() => {
+      uncover();
+      move();
+    });
+  }, [guard, uncover]);
+  const pick = useCallback<ListActions["pick"]>(ref => visit(() => select(ref)), [visit, select]);
+  const info = useCallback<ListActions["info"]>((device, pmId) => {
+    visit(() => navigate({ view: "profile", pmId, ...routeDeviceOf(device) }));
+  }, [visit, navigate]);
+  const actions: ListActions = {
+    pick, info,
+    router: () => visit(routerSummary.onSelect),
+    settings: () => { setOpen(false); openSettingsSection("scale"); },
+    account: () => { setOpen(false); openSettingsSection(accountTarget); },
+  };
+  return { actions, open, setOpen, trigger, routerRef };
+}

@@ -1,6 +1,6 @@
 import { isReadOnly } from "../../../devices.ts";
 import type { DeviceRead } from "../../../devices.ts";
-import { formatAgo, formatTime } from "../../../format.ts";
+import { archiveDaysLeft, formatAgo, formatTime } from "../../../format.ts";
 import type { WorkerOutcome, WorkerPhase } from "../../../selectors.ts";
 import type { WorkerNow } from "../../../data-view.ts";
 
@@ -15,7 +15,7 @@ export interface ClosedFacts {
   readonly device: Pick<DeviceRead, "status" | "lastOnlineAt">;
   /** The project that the conversation belongs to. */
   readonly project: string;
-  readonly isArchived: boolean;
+  readonly archivedAt: number | null;
   /** Set for a Worker. A side chat is one that never waits for the project manager. */
   readonly worker: { readonly now: WorkerNow; readonly phase: WorkerPhase; readonly outcome: Pick<WorkerOutcome, "at" | "line"> | null } | null;
   readonly now: number;
@@ -33,11 +33,14 @@ function closedWorker({ now, phase, outcome }: NonNullable<ClosedFacts["worker"]
 }
 
 /** The first reason that applies. A computer that is reconnecting still takes what you type, so it is not one. */
-export function closedOf({ computer, device, project, isArchived, worker, now }: ClosedFacts): Closed | null {
+export function closedOf({ computer, device, project, archivedAt, worker, now }: ClosedFacts): Closed | null {
   if (isReadOnly(device.status)) {
     const seen = device.lastOnlineAt === null ? "" : `, last seen ${formatAgo(device.lastOnlineAt, now)}`;
     return { kind: "offline", text: `${computer} is offline${seen}` };
   }
-  if (isArchived) return { kind: "archived", text: "Archived" };
+  if (archivedAt != null) {
+    const left = archiveDaysLeft(archivedAt, now);
+    return { kind: "archived", text: left ? `Archived, ${left}` : "Archived" };
+  }
   return worker && closedWorker(worker, project, now);
 }

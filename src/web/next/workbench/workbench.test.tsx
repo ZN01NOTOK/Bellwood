@@ -1,10 +1,10 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App.tsx";
 import { startDesktop } from "../../desktop-start.ts";
 import { resetQueryClient } from "../../query-client.ts";
-import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "../../test-utils.ts";
+import { changeOf, FakeApi, FakeWebSocket, TEST_BOOT_ID, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "../../test-utils.ts";
 import { useRegisterUnsaved } from "../../unsaved-guard.tsx";
 import type { DesktopViews } from "../views.tsx";
 import { screens } from "./screens.ts";
@@ -59,9 +59,9 @@ afterEach(() => {
 });
 
 /** A Worker that has not ended opens Work by itself. */
-async function open(hash = "#/c/1", workerEnded = true) {
+async function open(hash = "#/c/1", workerEnded = true, setup?: (api: FakeApi) => void) {
   history.replaceState(null, "", `/${hash}`);
-  new FakeApi(makeSnapshot({
+  const api = new FakeApi(makeSnapshot({
     pms: [makePm({ id: 1, name: "Billing" }), makePm({ id: 2, name: "Blog" })],
     projects: [makeProject({ id: 10, name: "Billing", pmId: 1, conversationId: 1 }), makeProject({ id: 20, name: "Blog", pmId: 2, conversationId: 2 })],
     conversations: [
@@ -69,7 +69,9 @@ async function open(hash = "#/c/1", workerEnded = true) {
       makeConvSnapshot([], { conversation: { id: 2, pmId: 2, projectId: 20, title: "Blog" } }),
       makeConvSnapshot([], { workerId: 9, workerEnded, conversation: makeWorkerConversation({ id: 90, pmId: 1, projectId: 10, title: "Fix the double charge" }) }),
     ],
-  })).install();
+  }));
+  setup?.(api);
+  api.install();
   installFakeWebSocket();
   startDesktop(screens.length);
   await act(async () => render(<App />));
@@ -202,7 +204,7 @@ it("keeps both columns under Settings", async () => {
   const user = await open();
   await user.click(work());
   const [main, panel] = [chat(), side("Work")];
-  await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(within(projects()!).getByRole("button", { name: "Settings" }));
   await user.click(await screen.findByRole("button", { name: "Close Settings" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(chat()).toBe(main);
@@ -240,4 +242,132 @@ it("leaves Router and a project that is gone without a side column", async () =>
   expect(screen.queryByRole("button", { name: "Work" })).toBeNull();
   act(() => { location.hash = "#/c/404"; });
   expect(await screen.findByRole("alert")).toHaveTextContent("Project not available yet");
+});
+
+const projectButton = (name: string) => within(projects()!).getByRole("button", { name });
+const showList = () => screen.getByRole("button", { name: "Open projects" });
+
+it("changes projects and keeps a draft on its own conversation", async () => {
+  const user = await open();
+  const input = await within(chat()).findByRole("textbox");
+  await user.type(input, "For Billing");
+  await user.click(projectButton("Blog"));
+  expect(location.hash).toBe("#/c/2");
+  const blog = await screen.findByRole("region", { name: "Blog" });
+  expect(await within(blog).findByRole("textbox")).not.toHaveValue("For Billing");
+  await user.click(projectButton("Billing"));
+  expect(await within(chat()).findByRole("textbox")).toHaveValue("For Billing");
+});
+
+it.each(["title", "menu"] as const)("opens Profile and History through the %s after permission to leave", async entry => {
+  slots.edit = true;
+  const user = await open();
+  const ask = async () => {
+    if (entry === "title") return user.click(within(chat()).getByRole("button", { name: "Billing" }));
+    await user.click(projectButton("More for Blog"));
+    await user.click(await screen.findByRole("menuitem", { name: "Open info" }));
+  };
+  await ask();
+  await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+  expect(location.hash).toBe("#/c/1");
+  expect(projectButton("Billing")).toHaveAttribute("aria-current", "true");
+  await ask();
+  await user.click(await screen.findByRole("button", { name: "Discard" }));
+  const history = await screen.findByRole("group", { name: "History" });
+  const id = entry === "title" ? 1 : 2;
+  expect(location.hash).toBe(`#/pm/${id}`);
+  await user.click(within(history).getByRole("button"));
+  await user.click(await screen.findByRole("button", { name: "Discard" }));
+  await waitFor(() => expect(location.hash).toBe(`#/pm/${id}/history`));
+});
+
+it("closes the project popup by Escape, an outside press or its trigger, and retires it on widening", async () => {
+  const user = await open();
+  await user.click(work());
+  setWidth(700);
+  const trigger = showList();
+  for (const close of ["escape", "outside", "trigger"]) {
+    await user.click(trigger);
+    expect(await screen.findByRole("dialog", { name: "Projects" })).toContainElement(projects());
+    if (close === "escape") await user.keyboard("{Escape}");
+    else await user.click(close === "trigger" ? trigger : screen.getByText("Refunds are fixed"));
+    await waitFor(() => expect(projects()).toBeNull());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  }
+  await user.click(trigger);
+  setWidth(1280);
+  expect(screen.queryByRole("dialog", { name: "Projects" })).toBeNull();
+  expect(projectButton("Router")).toHaveFocus();
+  expect(trigger).not.toBeInTheDocument();
+  setWidth(700);
+  expect(projects()).toBeNull();
+});
+
+it("keeps the current project when a narrow selection is cancelled, and closes on selection", async () => {
+  slots.edit = true;
+  const user = await open("#/c/1", false);
+  setWidth(700);
+  for (const decision of ["Keep editing", "Discard"]) {
+    await user.click(showList());
+    await user.click(projectButton("Blog"));
+    await user.click(await screen.findByRole("button", { name: decision }));
+    expect(location.hash).toBe(decision === "Discard" ? "#/c/2" : "#/c/1");
+    expect(screen.queryByRole("dialog", { name: "Projects" })).toBeNull();
+    if (decision === "Keep editing") expect(side("Work")).toBeInTheDocument();
+  }
+});
+
+it("reads retained conversations without an expired countdown and follows the restored project", async () => {
+  const user = await open();
+  const update = (seq: number, archivedAt: number | null) => act(() => FakeWebSocket.last.push(changeOf(seq, "pm.updated", {
+    pm: makePm({ id: 2, name: "Blog", archivedAt }),
+  })));
+  update(11, Date.now());
+  expect(within(projects()!).queryByText("Blog")).toBeNull();
+  await user.click(projectButton("Archived"));
+  await user.click(projectButton("Blog 7 days left"));
+  const blog = await screen.findByRole("region", { name: "Blog" });
+  expect(await within(blog).findByText("Archived, 7 days left")).toBeInTheDocument();
+  expect(within(blog).queryByRole("textbox")).toBeNull();
+  expect(within(blog).queryByRole("button", { name: "Files" })).toBeNull();
+  expect(within(blog).getByRole("button", { name: "Restore" })).toBeInTheDocument();
+  update(12, 1);
+  expect(projectButton("Blog")).toBeInTheDocument();
+  expect(within(blog).getByText("Archived")).toBeInTheDocument();
+  update(13, null);
+  expect(await within(blog).findByRole("textbox")).toBeInTheDocument();
+  expect(within(projects()!).queryByText("Archived")).toBeNull();
+});
+
+it("blocks a second press on another project at the old pin position", async () => {
+  const writes: number[] = [];
+  const user = await open("#/c/1", true, api => {
+    api.putPmPin = id => {
+      writes.push(id);
+      return { status: 200, body: { pm: makePm({ id, pinnedAt: 1000 }), bootId: TEST_BOOT_ID, seq: 11 } };
+    };
+  });
+  const pin = projectButton("Pin Billing");
+  vi.spyOn(pin, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 32, 32));
+  await user.click(pin);
+  expect(writes).toEqual([1]);
+  await user.click(projectButton("Pin Blog"));
+  expect(writes).toEqual([1]);
+  fireEvent.scroll(projects()!);
+  await user.click(projectButton("Pin Blog"));
+  expect(writes).toEqual([1, 2]);
+});
+
+it("opens the bundled update in the browser and keeps Usage separate from Settings", async () => {
+  const browser = vi.spyOn(window, "open").mockReturnValue(null);
+  const releaseUrl = "https://example.org/release";
+  const user = await open("#/c/1", true, api => {
+    api.update = () => ({ status: 200, body: { status: "update_available", installKind: "bundled", latestVersion: "0.7.0", releaseUrl, installer: null } });
+  });
+  await user.click(await screen.findByRole("button", { name: "Update to v0.7.0" }));
+  expect(browser).toHaveBeenCalledWith(releaseUrl, "_blank", "noopener,noreferrer");
+  await user.click(projectButton("Usage"));
+  expect(await screen.findByRole("dialog", { name: "Usage" })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

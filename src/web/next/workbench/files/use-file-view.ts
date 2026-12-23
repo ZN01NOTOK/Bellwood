@@ -21,10 +21,10 @@ type FileBody =
   | { readonly kind: "markdown"; readonly text: string }
   | { readonly kind: "code"; readonly text: string }
   | { readonly kind: "image"; readonly src: string }
+  | { readonly kind: "inline" }
+  | { readonly kind: "csv"; readonly text: string; readonly truncated: boolean }
   /** Nothing can show it here, but a program on that computer may. */
-  | { readonly kind: "unsupported" }
-  /** Its preview comes with a later part of the new desktop. */
-  | { readonly kind: "later" };
+  | { readonly kind: "unsupported" };
 
 interface FileNotice {
   readonly id: string;
@@ -38,11 +38,13 @@ const MB = 1024 * 1024;
 
 function bodyOf(file: PreviewFile, kind: ReturnType<typeof previewKindOfFile>, read: FileText): FileBody {
   if (kind === "other") return { kind: "unsupported" };
-  if (kind !== "markdown" && kind !== "code" && kind !== "image") return { kind: "later" };
   if (read.status === "loading") return { kind: "loading" };
   if (read.status === "error") return { kind: read.gone ? "gone" : "failed" };
   if (kind === "image") return { kind: "image", src: resolveInlinePreviewUrl(file.url) };
-  return isBinaryText(read.text) ? { kind: "unsupported" } : { kind, text: read.text };
+  if (kind === "pdf" || kind === "html" || kind === "video" || kind === "audio") return { kind: "inline" };
+  if (isBinaryText(read.text)) return { kind: "unsupported" };
+  if (kind === "csv") return { kind, text: read.text, truncated: read.truncated };
+  return { kind, text: read.text };
 }
 
 function noticeOf({ busy, result, run, dismiss }: ReturnType<typeof useFileActionRun>, copying: { readonly hasFailed: boolean; readonly again: () => void; readonly dismiss: () => void }): FileNotice | null {
@@ -68,7 +70,7 @@ function useSides(reading: FileReading | undefined, body: FileBody) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLDivElement>(null);
   const isCode = body.kind === "code" || (body.kind === "markdown" && isSource);
-  useKeptScroll(isCode ? codeRef : bodyRef, isCode ? sourcePosition : kept.position, body);
+  useKeptScroll(isCode || body.kind === "csv" ? codeRef : bodyRef, isCode ? sourcePosition : kept.position, body);
   usePanelFocus(bodyRef);
   return { bodyRef, codeRef, isSource, toggleSource };
 }
@@ -91,8 +93,9 @@ function useCopying(text: string | null) {
 export function useFileView(file: PreviewFile, reading: FileReading | undefined, onAgain: () => void) {
   const client = useClient();
   const kind = previewKindOfFile(file);
-  // One byte says whether a picture can be read. The picture itself cannot tell a missing file from a lost connection.
-  const read = useFileText(file.url, kind === "markdown" || kind === "code" || kind === "image", kind === "image" ? 1 : textLimitOf(file));
+  // One byte distinguishes a missing file from a lost connection before the browser takes over.
+  const needsText = kind === "markdown" || kind === "code" || kind === "csv";
+  const read = useFileText(file.url, kind !== "other", needsText ? textLimitOf(file) : 1);
   const body = useMemo(() => bodyOf(file, kind, read), [file, kind, read]);
   useDeviceReturn(client.device, () => {
     if (body.kind === "failed") onAgain();

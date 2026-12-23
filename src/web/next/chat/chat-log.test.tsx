@@ -12,7 +12,10 @@ import { ChatLog } from "./index.tsx";
 import type { ChatLogProps, ChatSource } from "./index.tsx";
 
 const VIEW_PX = 400;
+const LINE_PX = 36;
 let rowPx = 100;
+const sizes = new Set<() => void>();
+const heightOf = (el: Element) => (el.matches(".t-message[data-open]") || el.querySelector(".t-message[data-open]") ? LINE_PX : 0) + (el.hasAttribute("data-index") ? rowPx : 0);
 const tops = new WeakMap<Element, number>();
 const isLog = (el: Element) => el.getAttribute("role") === "log";
 const listOf = (log: Element) => log.querySelector<HTMLElement>(".nc-rows")!;
@@ -21,12 +24,16 @@ const rowTop = (row: HTMLElement) => Number.parseFloat(/translate(?:Y|3d)\((?:0(
 /** Reports a size soon after it is asked for, as the browser does. */
 class Sizes implements ResizeObserver {
   callback: ResizeObserverCallback;
+  reports: (() => void)[] = [];
   constructor(callback: ResizeObserverCallback) { this.callback = callback; }
   observe(target: Element) {
-    queueMicrotask(() => this.callback([{ target, borderBoxSize: [{ blockSize: (target as HTMLElement).offsetHeight, inlineSize: 680 }] } as unknown as ResizeObserverEntry], this));
+    const report = () => this.callback([{ target, borderBoxSize: [{ blockSize: (target as HTMLElement).offsetHeight, inlineSize: 680 }] } as unknown as ResizeObserverEntry], this);
+    this.reports.push(report);
+    sizes.add(report);
+    queueMicrotask(report);
   }
   unobserve() {}
-  disconnect() {}
+  disconnect() { for (const report of this.reports) sizes.delete(report); }
 }
 const settle = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
@@ -34,9 +41,9 @@ beforeEach(() => {
   rowPx = 100;
   vi.stubGlobal("ResizeObserver", Sizes);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return isLog(this) ? VIEW_PX : 0; });
-  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return isLog(this) ? VIEW_PX : this.hasAttribute("data-index") ? rowPx : 0; });
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return isLog(this) ? VIEW_PX : heightOf(this); });
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) { return isLog(this) ? Number.parseFloat(listOf(this).style.height || "0") : 0; });
-  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) { return tops.get(this) ?? 0; });
+  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) { return Math.max(0, Math.min(tops.get(this) ?? 0, this.scrollHeight - this.clientHeight)); });
   vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, value: number) {
     tops.set(this, Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)));
   });
@@ -149,6 +156,62 @@ describe("Copy", () => {
     expect(screen.queryByText("never mind")).toBeNull();
     expect(screen.getByText("not sent yet").closest("[data-waiting]")).not.toBeNull();
     expect(copies()).toHaveLength(1);
+  });
+});
+
+describe("the line of Copy under a reply", () => {
+  const point = (el: Element, clientY: number, over: PointerEventInit = {}) => fireEvent.pointerMove(el, { clientX: 9, clientY, pointerType: "mouse", ...over });
+  const lines = () => [...log().querySelectorAll("[data-open]")].map((el) => el.textContent);
+  /** Reports every size again, first of the row that changed and then of the list that grew with it, as the browser does. */
+  const resize = async () => {
+    for (let i = 0; i < 2; i++) {
+      act(() => { for (const report of [...sizes]) report(); });
+      await settle();
+    }
+  };
+
+  it("opens under the pointer and stays while the pointer is on something below, which would otherwise move away from it", async () => {
+    show(sourceOf(talk(4)));
+    await settle();
+    expect(lines()).toEqual([]);
+    point(screen.getByText("answer 2"), 150);
+    expect(lines()).toEqual(["answer 2"]);
+    point(screen.getByText("question 3"), 250);
+    expect(lines()).toEqual(["answer 2"]);
+    point(screen.getByText("answer 4"), 350);
+    expect(lines()).toEqual(["answer 2", "answer 4"]);
+    point(screen.getByText("question 1"), 50);
+    expect(lines()).toEqual([]);
+    point(screen.getByText("answer 2"), 150);
+    fireEvent.pointerLeave(log(), { pointerType: "mouse" });
+    expect(lines()).toEqual([]);
+  });
+
+  it("does not open for a page that scrolls under the pointer or while text is being selected", async () => {
+    show(sourceOf(talk(4)));
+    await settle();
+    point(screen.getByText("question 1"), 150);
+    point(screen.getByText("answer 2"), 150);
+    expect(lines()).toEqual([]);
+    point(screen.getByText("answer 2"), 160, { buttons: 1 });
+    expect(lines()).toEqual([]);
+  });
+
+  it("leaves the reply where it is at the end of the log, and still follows what comes next", async () => {
+    const view = show(sourceOf(talk(80)));
+    await settle();
+    const { scrollTop, scrollHeight } = log();
+    point(screen.getByText("answer 80"), 350);
+    await resize();
+    expect(log().scrollHeight).toBe(scrollHeight + LINE_PX);
+    expect(log().scrollTop).toBe(scrollTop);
+    view.show(sourceOf(talk(81)));
+    await resize();
+    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
+    fireEvent.pointerLeave(log(), { pointerType: "mouse" });
+    await resize();
+    expect(log().scrollHeight).toBe(scrollHeight + rowPx);
+    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
   });
 });
 

@@ -873,7 +873,8 @@ button.t-quiet:not([data-bare]) > .t-quiet-main[data-marked] { margin-right: 0.3
 .t-message[data-from="agent"] > .t-message-actions { height: var(--t-icon-button-size); margin: 0.25rem 0 0 -0.5rem; }
 .t-message[data-from="you"] > .t-message-actions { min-width: 0; flex: 1; flex-direction: row-reverse; }
 @media (hover: hover) {
-  .t-message:not(:hover, :has(:focus-visible, [aria-live]:not(:empty))) > .t-message-actions { clip-path: inset(50%); }
+  .t-message[data-from="you"]:not(:hover, :has(:focus-visible, [aria-live]:not(:empty))) > .t-message-actions { clip-path: inset(50%); }
+  .t-message[data-from="agent"]:not([data-open], :has(:focus-visible, [aria-live]:not(:empty))) > .t-message-actions { height: 0; margin-top: 0; clip-path: inset(50%); }
 }
 
 /* image.tsx and chart.tsx */

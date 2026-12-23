@@ -47,7 +47,7 @@ afterEach(() => void vi.useRealTimers());
 it.each(["", "peer"])("follows what the Worker does now on computer '%s', and not what the message recorded", (device) => {
   const change = show(device, stateOf([running(NOW - 12 * MINUTE)], "working"));
   expect(screen.getByText("12m")).toBeInTheDocument();
-  expect(screen.queryByText("Failed")).toBeNull();
+  expect(screen.queryByRole("img", { name: "Error" })).toBeNull();
   act(() => void vi.advanceTimersByTime(MINUTE));
   expect(screen.getByText("13m")).toBeInTheDocument();
   change(stateOf([], "idle"));
@@ -55,8 +55,15 @@ it.each(["", "peer"])("follows what the Worker does now on computer '%s', and no
   expect(screen.getByText("Waiting")).toBeInTheDocument();
 });
 
-it("falls back to the recorded result while nothing is known", () => {
-  show("", null);
-  expect(screen.getByText("Failed")).toBeInTheDocument();
-  expect(screen.queryByText(formatTime(failed.createdAt))).toBeNull();
+it("ends a failed Worker with the mark of an error and the time it failed, never with a word", () => {
+  const change = show("", stateOf([{ ...running(NOW - 40 * MINUTE), status: "ended", outcome: "failed", endedAt: NOW - 30 * MINUTE, durationMs: 10 * MINUTE }], "idle"));
+  const looksFailed = (at: number) => {
+    expect(screen.getByRole("img", { name: "Error" })).toBeInTheDocument();
+    expect(screen.getByText(formatTime(at))).toBeInTheDocument();
+    expect(screen.queryByText(/failed/iu)).toBeNull();
+  };
+  looksFailed(NOW - 30 * MINUTE);
+  // Nothing is known now, so the row shows what the message recorded.
+  change(null);
+  looksFailed(failed.createdAt);
 });

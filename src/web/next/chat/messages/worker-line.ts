@@ -14,7 +14,7 @@ export interface WorkerLine {
 /** How a Worker's row looks from what the message itself recorded. */
 function recordedWorkerLine(line: WorkerMessageMeta, at: number): WorkerLine {
   const { tone } = workerStatusOf(line);
-  if (tone === "danger") return { state: "error", end: "Failed" };
+  if (tone === "danger") return { state: "error", end: formatTime(at) };
   if (tone === "flagged") return { state: "waiting", end: "Waiting" };
   return { ...(tone === "success" ? { state: "done" as const } : {}), end: formatTime(at) };
 }
@@ -29,7 +29,7 @@ export function workerLineOf(line: WorkerMessageMeta, at: number, now: WorkerNow
     case "waiting":
       return now.waitingFor === "you" ? { state: "needsYou", end: "Needs you" } : { state: "waiting", end: "Waiting" };
     case "failed":
-      return { state: "error", end: "Failed" };
+      return { state: "error", end: formatTime(now.at ?? at) };
     case "done":
       return { state: "done", end: formatTime(now.at ?? at) };
     case "ended":

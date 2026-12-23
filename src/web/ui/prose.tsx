@@ -62,7 +62,7 @@ const PARTS = { a: ProseLink, img: ProseImage, table: ProseTable, pre: ProsePre 
 /** Markdown in the message text. Headings keep their level and have the size of the text. */
 export const TargetProse = memo(function TargetProse({ text, remarkPlugins, fence, opens, actions }: ProseHandlers & {
   text: string;
-  /** Quiet icon buttons under the text. They show on hover or focus, and always on touch, and their line is kept free so that nothing moves. */
+  /** Quiet icon buttons under the text. Their line takes space only while it shows: under the pointer in a list that uses `useReplyActions`, on focus, and always on touch. */
   actions?: React.ReactNode;
   /** How the owner reads Markdown. Keep the list itself between renders. */
   remarkPlugins?: Options["remarkPlugins"];

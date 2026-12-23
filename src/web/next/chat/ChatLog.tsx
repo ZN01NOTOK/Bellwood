@@ -127,7 +127,7 @@ export function LogRows({ source, place = "main", readerRef, jump, focus, onFocu
   return (
     <div className="nc-log">
       <div ref={log.logRef} role="log" aria-label="Messages" className="nc-scroll">
-        <div ref={log.contentRef} className={`nc-column ${place === "panel" ? "nc-panel" : "nc-main"} ${isStreaming ? (log.following ? "nc-follow" : "nc-still") : ""}`}>
+        <div ref={log.contentRef} className={`nc-column ${place === "panel" ? "nc-panel" : "nc-main"} ${isStreaming ? (log.followsGrowth ? "nc-follow" : "nc-still") : ""}`}>
           {hasMore && <LogHead older={older} onRetry={log.loadOlder} />}
           <div ref={log.listRef} className="nc-rows">
             {log.rows.map(({ key, index }) => {

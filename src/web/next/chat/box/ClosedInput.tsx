@@ -57,7 +57,7 @@ export function ClosedInput({ id, closed, pmId, draft, staging, notice = null, o
   return (
     <TargetMessageBox
       notice={notice ? <EdgeStrip item={notice} /> : (
-        <Strip id={`${id}:draft`} role="status" onDismiss={dismiss}>
+        <Strip id={`${id}:draft`} news onDismiss={dismiss}>
           <span className="flex items-start gap-2">
             <span className="line-clamp-3 min-w-0 flex-1 wrap-anywhere" title={unsent}>Not sent: {unsent}</span>
             {text !== "" && <CopyText text={text} />}

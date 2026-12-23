@@ -1,4 +1,5 @@
-import { endsAccess, useStepsForYou, useWaiting, type ReadView } from "../../../data-view.ts";
+import { endsAccess, useStepsForYou, useWaiting } from "../../../data-view.ts";
+import type { ReadView } from "../../../data-view.ts";
 import { useClient } from "../../../device-scope.tsx";
 import type { RefreshSource } from "./refresh-notice.ts";
 

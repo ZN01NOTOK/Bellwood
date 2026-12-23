@@ -35,11 +35,11 @@ afterEach(() => {
 async function open(windows = true): Promise<{ user: ReturnType<typeof userEvent.setup>; server: WorkWindowServer }> {
   history.replaceState(null, "", "/#/c/1");
   const server = crowd(3, 1);
-  server.reports = [reportOf(3, REPORT)];
+  server.reports = [reportOf(3, REPORT, { pmConversationId: 1 })];
   server.events = [{ eventId: 1, groupId: 12, kind: "report", at: Date.now(), workerId: 3, otherGroupId: null, previousName: null, name: null, legacyLabel: null, messageId: REPORT, report: server.reports[0]! }];
   server.texts.set(REPORT, "Refunds are charged once.");
   const worker = (workerId: number, title: string, over: object = {}) =>
-    makeConvSnapshot([], { workerId, workerEnded: false, conversation: makeWorkerConversation({ id: conversationOf(workerId), pmId: 1, projectId: 10, title }), ...over });
+    ({ ...makeConvSnapshot([], { workerId, workerEnded: false, conversation: makeWorkerConversation({ id: conversationOf(workerId), pmId: 1, projectId: 10, title }) }), ...over });
   const api = new FakeApi(makeSnapshot({
     pms: [makePm({ id: 1, name: "Billing" })],
     projects: [makeProject({ id: 10, name: "Billing", pmId: 1, conversationId: 1 })],
@@ -80,7 +80,7 @@ it("goes from Work into a group and its pages, and Back leads through each of th
   const home = await page("Work");
   expect(within(home).queryByRole("button", { name: "Back" })).toBeNull();
   expect(within(home).getByRole("button", { name: /#26 Check the probe timeout/ })).toBeInTheDocument();
-  await user.click(within(home).getByRole("button", { name: /Payment fixes G12/ }));
+  await user.click(within(home).getByRole("button", { name: /Payment fixes ?G12/ }));
   await within(await page("Payment fixes G12")).findByRole("button", { name: /#3 Task 3/ });
   await user.click(screen.getByRole("button", { name: "Group activity" }));
   await user.click(await within(await page("Group activity G12")).findByRole("button", { name: /#3 Task 3/ }));
@@ -93,16 +93,16 @@ it("goes from Work into a group and its pages, and Back leads through each of th
 
 it("opens a Worker of a group and comes back to its row", async () => {
   const { user } = await open();
-  await user.click(within(await page("Work")).getByRole("button", { name: /Payment fixes G12/ }));
+  await user.click(within(await page("Work")).getByRole("button", { name: /Payment fixes ?G12/ }));
   await user.click(await within(await page("Payment fixes G12")).findByRole("button", { name: /#2 Task 2/ }));
-  await back(user, "Task 2");
+  await back(user, "#2 Task 2");
   const row = await within(await page("Payment fixes G12")).findByRole("button", { name: /#2 Task 2/ });
   await waitFor(() => expect(row).toHaveFocus());
 });
 
 it("starts at Work again after the column was closed", async () => {
   const { user } = await open();
-  await user.click(within(await page("Work")).getByRole("button", { name: /Payment fixes G12/ }));
+  await user.click(within(await page("Work")).getByRole("button", { name: /Payment fixes ?G12/ }));
   await user.click(within(await page("Payment fixes G12")).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("region", { name: "Payment fixes G12" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Work" }));
@@ -114,7 +114,7 @@ it("lists every Worker by itself for a computer without task groups", async () =
   const home = await page("Work");
   expect(within(home).queryByRole("button", { name: /G12/ })).toBeNull();
   await user.click(within(home).getByRole("button", { name: /#2 Task 2/ }));
-  expect(await page("Task 2")).toBeInTheDocument();
+  expect(await page("#2 Task 2")).toBeInTheDocument();
 });
 
 it("returns through a graph to Done, then reopens at Work after Close", async () => {
@@ -126,7 +126,7 @@ it("returns through a graph to Done, then reopens at Work after Close", async ()
   await user.click(within(await page("Work")).getByRole("button", { name: "Done" }));
   await user.click(await screen.findByRole("button", { name: /Webhook signing/ }));
   await user.click(within(await page("Webhook signing")).getByRole("button", { name: /#2 Check the signature/ }));
-  await back(user, "Task 2");
+  await back(user, "#2 Task 2");
   await back(user, "Webhook signing");
   await waitFor(() => expect(screen.getByRole("button", { name: /Webhook signing/ })).toHaveFocus());
   await user.click(within(await page("Done")).getByRole("button", { name: "Close" }));

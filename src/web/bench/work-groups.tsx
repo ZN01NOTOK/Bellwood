@@ -144,7 +144,7 @@ const START: WorkTarget = (() => {
 /** Stands in for the shell: a column, a history of pages, and a blank page for whatever leaves Work. */
 function Column() {
   const [places, setPlaces] = useState<readonly Place[]>([{ id: "1", visit: new WorkVisit(START, "0") }]);
-  const [drawn, draw] = useReducer((count: number) => count + 1, 0);
+  const [, draw] = useReducer((count: number) => count + 1, 0);
   redraw = draw;
   const { id, visit, title } = places.at(-1)!;
   const { revision } = server;
@@ -156,7 +156,7 @@ function Column() {
     open: (target) => go({ visit: new WorkVisit(target, id) }), back: goBack, reset: () => visit.reset(),
     revoke: () => { switches.denied = true; redraw(); },
   }, [visit, id, revision, online, denied]);
-  const workers = useMemo(() => [...server.live(), ...besides], [drawn, revision]);
+  const workers = [...server.live(), ...besides];
   const leave = (name: string) => go({ visit: null, title: name });
   if (access === null) return <TargetPanel title={title ?? ""} onBack={goBack}><Empty>Another page</Empty></TargetPanel>;
   return (

@@ -2,8 +2,10 @@ import type { TaskGraph } from "../../../../shared/index.ts";
 import type { GroupMember, WorkPage } from "../../../../shared/task-groups.ts";
 import { cleanWorkerTitle } from "../../../format.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
-import { workItemsOf, type WorkItem } from "../../../work-overview-model.ts";
-import { activeFact, endedFact, groupFact, workerName, type ActiveFact, type RowFact } from "./work-rows.ts";
+import { workItemsOf } from "../../../work-overview-model.ts";
+import type { WorkItem } from "../../../work-overview-model.ts";
+import { activeFact, endedFact, groupFact, workerName } from "./work-rows.ts";
+import type { ActiveFact, RowFact } from "./work-rows.ts";
 
 export interface MemberLine<Fact extends RowFact = RowFact> {
   readonly key: string;

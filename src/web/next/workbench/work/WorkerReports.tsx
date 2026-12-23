@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { GroupReport } from "../../../../shared/task-groups.ts";
-import { useWorkPage, type WorkResult } from "../../../data-view.ts";
+import { useWorkPage } from "../../../data-view.ts";
+import type { WorkResult } from "../../../data-view.ts";
 import { MINUTE_TICK_MS } from "../../../limits.ts";
 import { Empty } from "../../../ui/empty.tsx";
 import { TargetPanel } from "../../../ui/panel.tsx";

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { samePair, useWorkPage, type WorkResult } from "../../../data-view.ts";
+import { samePair, useWorkPage } from "../../../data-view.ts";
+import type { WorkResult } from "../../../data-view.ts";
 import { MINUTE_TICK_MS } from "../../../limits.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
 import { TargetIconButton } from "../../../ui/button.tsx";

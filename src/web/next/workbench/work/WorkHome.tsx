@@ -13,7 +13,8 @@ import type { WorkAccess } from "../../../work-visit.ts";
 import { doneKey, DoneRow } from "./DoneRows.tsx";
 import { homeLines } from "./group-order.ts";
 import { MemberRow } from "./MemberRow.tsx";
-import { useNeedsYou, type QuestionLinks } from "./needs-you.ts";
+import { useNeedsYou } from "./needs-you.ts";
+import type { QuestionLinks } from "./needs-you.ts";
 import { useRefreshNotice } from "./refresh-notice.ts";
 import { MoreFailed, WorkUnread } from "./WorkState.tsx";
 

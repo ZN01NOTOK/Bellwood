@@ -6,7 +6,7 @@ export function EdgeStrip({ item: { id, text, title, isNews = false, action, dis
   return (
     <Strip
       id={id}
-      role={isNews ? "status" : "alert"}
+      news={isNews}
       {...(action ? { action: { label: action.label, busy: action.busy ?? false, onClick: action.run } } : {})}
       {...(dismiss ? { onDismiss: dismiss } : dismiss !== null && onFold ? { onDismiss: onFold } : {})}
     >

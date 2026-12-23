@@ -26,18 +26,18 @@ type StripControls =
 type StripPlace = "edge" | "settings" | "window" | "picker";
 
 /** One sentence that says what went wrong, at most one thing to do, and a cross. */
-export function Strip({ id = "", children, action, onDismiss, place = "edge", role = "alert", large = false, className }: StripControls & {
+export function Strip({ id = "", children, action, onDismiss, place = "edge", news = false, large = false, className }: StripControls & {
   children: React.ReactNode;
   place?: StripPlace;
-  /** status is for news that is not an error. */
-  role?: "alert" | "status";
+  /** It says something that is not an error. */
+  news?: boolean;
   /** A full-height button, for a strip that stands alone. */
   large?: boolean;
   className?: string;
 }) {
   const guard = usePressGuard(JSON.stringify([id, action?.label]));
   return (
-    <div role={role} className={cn("t-strip", className)} data-place={place} data-cross={onDismiss ? "" : undefined}>
+    <div role={news ? "status" : "alert"} className={cn("t-strip", className)} data-place={place} data-cross={onDismiss ? "" : undefined}>
       <span className="t-strip-text">{children}</span>
       {action && (
         <span className="t-strip-actions">

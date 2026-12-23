@@ -37,7 +37,7 @@ export function EndBar({ id, children, action, out, stops = false }: {
       {out && action ? (
         <PermissionStrip id={id} deny={out} allow={action} stops={stops}>{children}</PermissionStrip>
       ) : (
-        <Strip id={id} role="status" large {...(action ? { action } : {})}>{children}</Strip>
+        <Strip id={id} news large {...(action ? { action } : {})}>{children}</Strip>
       )}
     </div>
   );

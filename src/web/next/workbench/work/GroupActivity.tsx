@@ -1,21 +1,19 @@
-import { memo, useMemo } from "react";
+import { useMemo } from "react";
 import type { GroupEvent, GroupReport } from "../../../../shared/task-groups.ts";
-import { useWorkPage, type WorkResult } from "../../../data-view.ts";
+import { useWorkPage } from "../../../data-view.ts";
+import type { WorkResult } from "../../../data-view.ts";
 import { MINUTE_TICK_MS } from "../../../limits.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
 import { Empty } from "../../../ui/empty.tsx";
 import { TargetPanel } from "../../../ui/panel.tsx";
-import { GroupTitle, Row } from "../../../ui/row.tsx";
-import { FileText, Pencil } from "../../../ui/target-icons.ts";
+import { GroupTitle } from "../../../ui/row.tsx";
 import { useNow } from "../../../useNow.ts";
 import { useWorkPlace } from "../../../useWorkAnchor.ts";
 import type { WorkAccess } from "../../../work-visit.ts";
 import { localMidnight } from "../../../work-panel-model.ts";
+import { EventRow } from "./EventRow.tsx";
 import { dayOf } from "./times.ts";
-import { eventFact } from "./work-rows.ts";
 import { MoreFailed, WorkUnread } from "./WorkState.tsx";
-
-const ICONS = { report: FileText, renamed: Pencil };
 
 function daysOf(pages: WorkResult["pages"]): { day: number; events: GroupEvent[] }[] {
   const days: { day: number; events: GroupEvent[] }[] = [];
@@ -27,21 +25,6 @@ function daysOf(pages: WorkResult["pages"]): { day: number; events: GroupEvent[]
   }
   return days;
 }
-
-/** One thing that happened. `title` is what the Worker is called in the sessions at hand, which may not know it. */
-export const EventRow = memo(function EventRow({ event, title, markRow, onOpenReport }: {
-  event: GroupEvent;
-  title: string | undefined;
-  markRow: (node: HTMLElement | null) => void;
-  onOpenReport: (report: GroupReport) => void;
-}) {
-  const { name, state, icon, end, report } = eventFact(event, () => title);
-  return (
-    <li ref={markRow}>
-      <Row name={name} state={state} icon={icon && ICONS[icon]} end={end} onClick={report && (() => onOpenReport(report))} />
-    </li>
-  );
-});
 
 /** What happened in a group, the newest first. */
 export function GroupActivity({ access, groupId, workers, deviceName, onBack, onClose }: {

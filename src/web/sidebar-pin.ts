@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { conversationKey } from "./devices.ts";
 import { PIN_REPEAT_MS } from "./limits.ts";
 import type { SidebarRow } from "./sidebar.ts";
@@ -101,16 +101,19 @@ export function useSidebarPin(groups: Groups, registry?: Registry) {
     if (event.pointerType !== "touch") clear();
   }
 
+  const pressed = useEffectEvent(onPointerDownCapture);
+  const clicked = useEffectEvent(onClickCapture);
+  const focused = useEffectEvent(onFocusCapture);
   useLayoutEffect(() => {
     const nav = ref.current;
     if (!registry || !nav) return;
     const controller = new window.AbortController();
     const options = { capture: true, signal: controller.signal };
-    nav.addEventListener("pointerdown", onPointerDownCapture, options);
-    nav.addEventListener("click", onClickCapture, options);
+    nav.addEventListener("pointerdown", (event) => pressed(event), options);
+    nav.addEventListener("click", (event) => clicked(event), options);
     nav.addEventListener("scroll", clear, options);
     nav.addEventListener("pointerleave", onPointerLeave, { signal: controller.signal });
-    nav.addEventListener("focusin", onFocusCapture, options);
+    nav.addEventListener("focusin", (event) => focused(event), options);
     nav.addEventListener("focusout", onBlurCapture, options);
     return () => controller.abort();
   }, [registry]);

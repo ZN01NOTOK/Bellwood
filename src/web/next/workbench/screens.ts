@@ -28,7 +28,7 @@ export const screens = [
   { file: "work/GroupMembers.tsx", name: "GroupMembers" },
   { file: "work/MemberRow.tsx", name: "MemberRow" },
   { file: "work/GroupActivity.tsx", name: "GroupActivity" },
-  { file: "work/GroupActivity.tsx", name: "EventRow" },
+  { file: "work/EventRow.tsx", name: "EventRow" },
   { file: "work/WorkerReports.tsx", name: "WorkerReports" },
   { file: "work/ReportOriginal.tsx", name: "ReportOriginal" },
   { file: "work/WorkState.tsx", name: "WorkUnread" },

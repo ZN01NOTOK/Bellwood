@@ -22,7 +22,7 @@ export const TargetCsv = memo(function TargetCsv({ name, text, truncated, bodyRe
   const [header, ...data] = rows;
   return (
     <>
-      <Strip role="status">{rowCount(total, truncated)}</Strip>
+      <Strip news>{rowCount(total, truncated)}</Strip>
       <div className="t-table t-csv" ref={bodyRef} tabIndex={0} role="group" aria-label={name}>
         {header && (
           <table aria-label={name}>

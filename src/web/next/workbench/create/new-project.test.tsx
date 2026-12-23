@@ -22,7 +22,7 @@ const catalog: ModelCatalog = {
 const created = { pmId: 50, conversationId: 51 };
 const button = (name: string) => screen.getByRole("button", { name });
 const field = (name: string) => screen.getByRole("textbox", { name });
-const choice = (name: string) => screen.findByRole("menuitemradio", { name });
+const choice = (name: string | RegExp) => screen.findByRole("menuitemradio", { name });
 
 let api: FakeApi;
 beforeEach(() => {
@@ -115,7 +115,7 @@ it("asks before switching, rechecks the destination and resets only the computer
   await fill(user);
   const ask = async () => {
     await user.click(button("Desk"));
-    expect(await choice("Away Offline")).toHaveAttribute("aria-disabled", "true");
+    expect(await choice(/^Away ?Offline$/)).toHaveAttribute("aria-disabled", "true");
     await user.click(await choice("Studio"));
     await screen.findByRole("alertdialog");
   };

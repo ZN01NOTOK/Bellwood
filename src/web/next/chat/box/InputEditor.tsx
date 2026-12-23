@@ -216,7 +216,7 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
   const attachments = files.length > 0 || pick ? (
     <>
       {pick && (
-        <div className="flex max-w-full min-w-0 items-center gap-0.5">
+        <div className="flex max-w-full min-w-0 items-center gap-1">
           <Chip disabled={busy} onClick={pickAgain}>{`Workers: ${workerPickLabels(pick, catalogs).join(" ")}`}</Chip>
           <TargetIconButton size="tiny" quiet aria-label="Remove the Worker model" disabled={busy} onClick={() => draft.setPick(null)}><X /></TargetIconButton>
         </div>

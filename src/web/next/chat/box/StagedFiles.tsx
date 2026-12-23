@@ -21,7 +21,7 @@ export function StagedItem({ item, owner, busy, onRemove }: { item: StagedFile; 
     return <li className="flex max-w-full min-w-0"><TargetFileCard kind="attachment" name={file.name} icon={icon} busy={busy} onRemove={onRemove} /></li>;
   }
   return (
-    <li className="flex max-w-full min-w-0 items-center gap-0.5">
+    <li className="flex max-w-full min-w-0 items-center gap-1">
       <TargetImage size="thumb" src={preview.url} alt={file.name} onOpen={() => setOpened(preview.url)} />
       {opened === preview.url && <TargetLightbox file={preview} src={preview.url} owner={owner} onClose={() => setOpened(null)} />}
       {busy ? <Loader /> : <TargetIconButton size="tiny" quiet aria-label={`Remove ${file.name}`} onClick={onRemove}><X /></TargetIconButton>}

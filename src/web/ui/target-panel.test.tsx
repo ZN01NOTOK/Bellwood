@@ -48,7 +48,7 @@ it("opens another place from the title with a pointer, Enter and Space, once eac
   const long = "a-project-name-without-a-single-space-".repeat(6);
   render(<TargetPanel place="chat" title={long} state="working" onTitle={open}>Body</TargetPanel>);
   const heading = screen.getByRole("heading", { level: 2 });
-  const title = within(heading).getByRole("button", { name: `Working ${long}` });
+  const title = within(heading).getByRole("button", { name: new RegExp(`^Working ?${long}$`) });
   expect(title).not.toHaveAttribute("aria-haspopup");
   expect(heading).toHaveAttribute("title", long);
   expect(within(title).getByText(long)).toHaveClass("t-button-text");

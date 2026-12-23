@@ -1,4 +1,5 @@
-import { useMemo, type ReactNode, type Ref } from "react";
+import { useMemo } from "react";
+import type { ReactNode, Ref } from "react";
 import { TargetIconButton } from "../../ui/button.tsx";
 import { Empty, LoadFailed } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";

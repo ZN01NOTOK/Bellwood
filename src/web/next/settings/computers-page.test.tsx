@@ -35,7 +35,7 @@ const STUDIO = device("studio");
 const TOKYO = device("tokyo", "offline");
 
 type Answer = Response | Error;
-const refused = () => Response.json({ error: "boom" }, { status: 500 });
+const refused = () => Response.json({ error: "not now, please" }, { status: 500 });
 /** A made-up daemon. What is in `held` waits for the test to answer it. */
 const daemon = { account: signedOut() as AccountStatusView, sent: [] as string[], replies: {} as Record<string, () => Answer | Promise<Answer>>, broken: false };
 const settle = () => act(() => new Promise<void>((resolve) => { setTimeout(resolve, 5); }));
@@ -211,7 +211,7 @@ describe("signing in", () => {
     daemon.replies["POST /api/account/login"] = refused;
     await press("Sign in with GitHub");
     await settle();
-    expect(page().getByRole("alert")).toHaveTextContent("Couldn’t sign in: boom");
+    expect(page().getByRole("alert")).toHaveTextContent("Couldn’t sign in: not now, please");
     daemon.replies["POST /api/account/login"] = () => Response.json(daemon.account = signingIn());
     await answer("Try again");
     await settle();
@@ -254,7 +254,7 @@ describe("signing in", () => {
     await goTo("General");
     await reply(refused());
     await goTo("Computers");
-    expect(page().getByRole("alert")).toHaveTextContent("Couldn’t sign in: boom");
+    expect(page().getByRole("alert")).toHaveTextContent("Couldn’t sign in: not now, please");
   });
 });
 
@@ -284,7 +284,7 @@ describe("a relay of one's own", () => {
     await press("Sign in with GitHub");
     await settle();
     expect(relay()).toHaveValue("https://nowhere.example.com");
-    expect(relay()).toHaveAccessibleDescription("Couldn’t sign in: boom");
+    expect(relay()).toHaveAccessibleDescription("Couldn’t sign in: not now, please");
     expect(page().getAllByRole("alert")).toHaveLength(1);
   });
 
@@ -346,7 +346,7 @@ describe("signing out", () => {
     await answer("Sign out");
     await settle();
     expect(row("GitHub")).toHaveTextContent("alice");
-    expect(page().getByRole("alert")).toHaveTextContent("Couldn’t sign out: boom");
+    expect(page().getByRole("alert")).toHaveTextContent("Couldn’t sign out: not now, please");
     await answer("Try again");
     await settle();
     expect(daemon.sent).toHaveLength(2);
@@ -391,7 +391,7 @@ describe("a computer that waits to join", () => {
     daemon.replies[begin] = refused;
     await press("Verify Office iMac");
     await settle();
-    expect(page().getByRole("alert")).toHaveTextContent("Couldn’t verify Office iMac: boom");
+    expect(page().getByRole("alert")).toHaveTextContent("Couldn’t verify Office iMac: not now, please");
     await answer("Try again");
     await settle();
     expect(daemon.sent).toEqual([begin, begin]);
@@ -455,7 +455,7 @@ describe("a new name", () => {
     await press("Save");
     await settle();
     expect(field()).toHaveValue("studio 2");
-    expect(field()).toHaveAccessibleDescription("Couldn’t rename studio: boom");
+    expect(field()).toHaveAccessibleDescription("Couldn’t rename studio: not now, please");
     delete daemon.replies[call];
     await press("Save");
     await settle();
@@ -527,7 +527,7 @@ describe("removing", () => {
     await goTo("General");
     await reply(refused());
     await goTo("Computers");
-    expect(page().getByRole("alert")).toHaveTextContent("Couldn’t remove tokyo: boom");
+    expect(page().getByRole("alert")).toHaveTextContent("Couldn’t remove tokyo: not now, please");
     expect(row("tokyo")).toBeInTheDocument();
     daemon.replies[call] = () => new Response(null, { status: 204 });
     await answer("Try again");

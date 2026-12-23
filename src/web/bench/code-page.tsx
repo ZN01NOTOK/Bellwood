@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { TargetCodeBlock } from "../components/CodeBlock.tsx";
@@ -57,15 +57,17 @@ const WIDTHS = { narrow: "w-72", default: "w-92", wide: "w-200" };
 
 function LongFile() {
   const [text, setText] = useState("");
-  window.__codePage = {
-    async show(next) {
-      const start = performance.now();
-      flushSync(() => setText(next));
-      await new Promise(requestAnimationFrame);
-      await new Promise(requestAnimationFrame);
-      return performance.now() - start;
-    },
-  };
+  useLayoutEffect(() => {
+    window.__codePage = {
+      async show(next) {
+        const start = performance.now();
+        flushSync(() => setText(next));
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        return performance.now() - start;
+      },
+    };
+  }, []);
   return <FilePanel name="callbacks.log" text={text} />;
 }
 

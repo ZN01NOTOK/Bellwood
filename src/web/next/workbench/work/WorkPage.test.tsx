@@ -6,7 +6,7 @@ import { createClient } from "../../../client.ts";
 import * as reads from "../../../data-view.ts";
 import { useWorkPage } from "../../../data-view.ts";
 import { DeviceScope } from "../../../device-scope.tsx";
-import { COMPLETED_WORK_MAX_PAGES, SETTLE_MS, WORK_SEARCH_DELAY_MS, WORK_WHOLE_READS_MAX } from "../../../limits.ts";
+import { COMPLETED_WORK_MAX_PAGES, SETTLE_MS, WORK_REREAD_DELAY_MS, WORK_SEARCH_DELAY_MS, WORK_WHOLE_READS_MAX } from "../../../limits.ts";
 import { queryClient } from "../../../query-client.ts";
 import { manageReads } from "../../../read-cache.ts";
 import { revokeReadScope } from "../../../read-scope.ts";
@@ -62,6 +62,8 @@ const numbersIn = (name: string) => linesIn(name).map((line) => Number(/#(\d+)/.
 const settled = () => waitFor(() => expect(queryClient.isFetching()).toBe(0));
 const reread = async () => {
   act(() => rereadWork(queryClient, "", 1));
+  // The reads begin a moment later, so that several changes at once are read once.
+  await act(() => new Promise((resolve) => setTimeout(resolve, WORK_REREAD_DELAY_MS + 5)));
   await settled();
 };
 const tryAgain = () => fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -83,7 +85,7 @@ it("never shows a part of the group: a page that fails is a failed read, and Try
   server.before = ({ section, cursor }) => {
     if (section === "active" && cursor?.split("/")[1] === "40") throw refused(503);
   };
-  render(computer(server).page(accessOf(visitAt("worker:30"))));
+  render(computer(server).page(accessOf(visitAt("worker:30")), []));
   await screen.findByText("Can’t load this group");
   expect(linesIn("Active")).toHaveLength(0);
   server.before = undefined;

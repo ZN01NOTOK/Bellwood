@@ -49,7 +49,7 @@ it("puts a question on the edge of the message box and leaves the focus in the t
 });
 
 it("keeps a toast out of the way and your own lines as you wrote them", () => {
-  render(<><ToastPlace><Toast kind="done">Saved</Toast></ToastPlace><TargetOwnMessage waiting>{"one\ntwo"}</TargetOwnMessage></>);
+  render(<><ToastPlace><Toast id="t" kind="done">Saved</Toast></ToastPlace><TargetOwnMessage waiting>{"one\ntwo"}</TargetOwnMessage></>);
   expect(screen.getByRole("status").parentElement).toHaveClass("t-toast-place");
   expect(document.querySelector("[data-waiting]")!.textContent).toBe("one\ntwo");
 });

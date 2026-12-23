@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -32,7 +32,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 function Page(props: Partial<ModelPickerProps>) {
   const [open, setOpen] = useState(false);
-  return <ModelPicker trigger={<Chip>Opus</Chip>} open={open} onOpenChange={setOpen} value={NOW} catalogs={CATALOGS} onSave={async () => {}} {...props} />;
+  return <ModelPicker id="w1" trigger={<Chip>Opus</Chip>} open={open} onOpenChange={setOpen} value={NOW} catalogs={CATALOGS} onSave={async () => {}} {...props} />;
 }
 
 async function opened(props: Partial<ModelPickerProps> = {}) {
@@ -206,6 +206,84 @@ it("stays open while it saves and keeps your choice when that fails", async () =
   expect(choice("sonnet")).toHaveAttribute("aria-checked", "true");
   await userEvent.click(button("Save"));
   expect(save).toHaveBeenCalledTimes(2);
+});
+
+describe("a picker that stays open while the page goes on to another conversation", () => {
+  /** A save that ends when the test says so. */
+  const slow = () => {
+    const ends: Record<string, { done: () => void; fail: (reason: Error) => void }> = {};
+    const calls: unknown[] = [];
+    const onSave = (id: string): ModelPickerProps["onSave"] => (value) => {
+      calls.push([id, value?.model]);
+      return new Promise<void>((done, fail) => {
+        ends[id] = { done, fail };
+      });
+    };
+    return { calls, end: (id: string, reason?: string) => act(async () => (reason ? ends[id]!.fail(new Error(reason)) : ends[id]!.done())), props: (id: string) => ({ id, onSave: onSave(id) }) };
+  };
+
+  it.each(["floating", "on a phone"])("drops the draft and shows what the next one uses, %s", async (where) => {
+    if (where === "on a phone") vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    const { save, view } = await opened();
+    await userEvent.click(choice("sonnet"));
+    view.rerender(<Page id="w2" value={{ vendor: "codex", model: "sol", effort: null }} onSave={save} />);
+    expect(choice("sol")).toHaveAttribute("aria-checked", "true");
+    expect(button("Save")).toHaveAttribute("aria-disabled", "true");
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Change model" })).toHaveFocus());
+    await userEvent.keyboard("{Enter}");
+    expect(save).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(button("Opus")).toHaveFocus());
+  });
+
+  it("keeps the draft and the focus when the same one is only rendered again", async () => {
+    const { view } = await opened();
+    await userEvent.click(choice("Custom…"));
+    await userEvent.type(screen.getByRole("textbox"), "my-");
+    const save = vi.fn<ModelPickerProps["onSave"]>(async () => {});
+    view.rerender(<Page onSave={save} />);
+    await userEvent.keyboard("model{Enter}");
+    expect(save).toHaveBeenCalledExactlyOnceWith({ vendor: "claude", model: "my-model", effort: "low" });
+  });
+
+  it("leaves a save on its way with the last one, whichever ends first", async () => {
+    const { calls, end, props } = slow();
+    const { view } = await opened(props("w1"));
+    await userEvent.click(choice("sonnet"));
+    await userEvent.click(button("Save"));
+    view.rerender(<Page {...props("w2")} />);
+    await userEvent.click(choice("sonnet"));
+    await userEvent.click(button("Save"));
+    expect(calls).toEqual([["w1", "sonnet"], ["w2", "sonnet"]]);
+    await end("w1");
+    expect(button(/Save/)).toHaveAttribute("aria-busy", "true");
+    await end("w2");
+    await waitFor(() => expect(button("Opus")).toHaveFocus());
+  });
+
+  it("does not show why the last one was not saved, and is locked again only where a save is on its way", async () => {
+    const { end, props } = slow();
+    const { view } = await opened(props("w1"));
+    await userEvent.click(choice("sonnet"));
+    await userEvent.click(button("Save"));
+    view.rerender(<Page {...props("w2")} />);
+    await userEvent.click(screen.getByTitle("High"));
+    view.rerender(<Page {...props("w1")} />);
+    expect(button(/Save/)).toHaveAttribute("aria-busy", "true");
+    view.rerender(<Page {...props("w2")} />);
+    await userEvent.click(screen.getByTitle("High"));
+    await end("w1", "Could not save the model");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", "High");
+    expect(button("Save")).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("starts on the title when it opens for another one", async () => {
+    const page = (id: string, open: boolean) => <ModelPicker id={id} open={open} trigger={<Chip>Opus</Chip>} onOpenChange={() => {}} value={NOW} catalogs={CATALOGS} onSave={async () => {}} />;
+    const { rerender } = render(page("w1", false));
+    rerender(page("w2", true));
+    await waitFor(() => expect(button("Provider: Claude Code")).toHaveFocus());
+  });
 });
 
 it("waits for the turn to end before another provider change", async () => {

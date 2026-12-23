@@ -1,9 +1,13 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentSetting } from "../../shared/index.ts";
+import { ModelPicker } from "../components/ModelPicker.tsx";
 import { TargetSettingsRow, type TargetRowQuestion } from "../components/SettingsList.tsx";
 import { MAX_PENDING_POINTERS, SETTLE_MS } from "../limits.ts";
+import { Confirm } from "./confirm.tsx";
 import { Question } from "./question.tsx";
 import { PermissionStrip, Strip } from "./strip.tsx";
+import { Toast } from "./toast.tsx";
 
 const LONG = SETTLE_MS * 2;
 const pass = (ms: number) => act(() => {
@@ -245,6 +249,16 @@ describe("a strip and a permission use the same rule", () => {
   });
 });
 
+const holds = {
+  mouse: { start: (name: string) => down(name), end: up },
+  Space: {
+    start: (name: string) => fireEvent.keyDown(button(name), { key: " " }),
+    end: (name: string) => {
+      if (fireEvent.keyUp(button(name), { key: " " })) fireEvent.click(button(name), { detail: 0 });
+    },
+  },
+};
+
 describe("a question in a settings row belongs to one operation on one subject", () => {
   const ran = vi.fn();
   const left = vi.fn();
@@ -252,15 +266,6 @@ describe("a question in a settings row belongs to one operation on one subject",
   const row = (id: string, more: Partial<TargetRowQuestion> = {}) => (
     <TargetSettingsRow label="Account" question={{ id, text: "Continue?", verb: "Sign out", onConfirm: () => ran(id), onCancel: () => left(id), ...more }} />
   );
-  const holds = {
-    mouse: { start: (name: string) => down(name), end: up },
-    Space: {
-      start: (name: string) => fireEvent.keyDown(button(name), { key: " " }),
-      end: (name: string) => {
-        if (fireEvent.keyUp(button(name), { key: " " })) fireEvent.click(button(name), { detail: 0 });
-      },
-    },
-  };
   beforeEach(() => {
     ran.mockClear();
     left.mockClear();
@@ -334,4 +339,158 @@ describe("a question in a settings row belongs to one operation on one subject",
     const question: TargetRowQuestion = { text: "Sign out?", verb: "Sign out", onConfirm: ran, onCancel: left };
     expect(question).not.toHaveProperty("id");
   });
+});
+
+interface Shown {
+  verb?: string;
+  busy?: boolean;
+  error?: string;
+}
+
+describe("a confirmation and a toast belong to one operation on one subject, without a wait of their own", () => {
+  const ran = vi.fn();
+  const left = vi.fn();
+  const toggled = vi.fn();
+  // Every render brings new callbacks, as a page does.
+  const parts = {
+    confirm: (id: string, { verb = "Sign out", busy = false, error }: Shown = {}) => (
+      <Confirm id={id} open verb={verb} busy={busy} {...(error ? { error } : {})} option={{ label: "Also delete the branch", checked: false, onChange: () => toggled(id) }} onConfirm={() => ran(id)} onClose={() => left(id)}>Continue?</Confirm>
+    ),
+    toast: (id: string, { verb = "Sign out", busy = false }: Shown = {}) => <Toast id={id} kind="error" action={{ label: verb, busy, onClick: () => ran(id) }} onDismiss={() => left(id)}>Not sent</Toast>,
+  };
+  const cases = (["confirm", "toast"] as const).flatMap((part) => (["mouse", "Space"] as const).map((hold) => ({ part, hold, out: part === "confirm" ? "Cancel" : "Dismiss" })));
+  beforeEach(() => {
+    for (const spy of [ran, left, toggled]) spy.mockClear();
+  });
+
+  it.each(cases)("does not give a $hold held on a $part to another subject or verb", ({ part, hold, out }) => {
+    const { start, end } = holds[hold];
+    const show = parts[part];
+    const { rerender } = render(show("a"));
+    for (const [id, verb] of [["b", "Sign out"], ["b", "Disconnect"], ["a", "Disconnect"]] as const) {
+      rerender(show("a"));
+      start("Sign out");
+      rerender(show(id, { verb }));
+      end(verb);
+      rerender(show("a"));
+      start(out);
+      rerender(show(id, { verb }));
+      end(out);
+      expect([ran.mock.calls, left.mock.calls]).toEqual([[], []]);
+      start(verb);
+      end(verb);
+      expect(ran).toHaveBeenCalledExactlyOnceWith(id);
+      ran.mockClear();
+    }
+  });
+
+  it.each(cases)("still takes a $hold held on a $part that is only rendered again, with the newest callback", ({ part, hold, out }) => {
+    const { start, end } = holds[hold];
+    const show = parts[part];
+    const { rerender } = render(show("a"));
+    const shown = button("Sign out");
+    start("Sign out");
+    rerender(show("a"));
+    end("Sign out");
+    start(out);
+    rerender(show("a"));
+    end(out);
+    expect([ran.mock.calls, left.mock.calls]).toEqual([[["a"]], [["a"]]]);
+    expect(button("Sign out")).toBe(shown);
+  });
+
+  it.each(["confirm", "toast"] as const)("takes no click on a %s that waited behind the change, and no repeat of a held Enter", (part) => {
+    const show = parts[part];
+    const { rerender } = render(show("a"));
+    pass(LONG);
+    rerender(show("b"));
+    const early = createEvent.pointerDown(button("Sign out"), { button: 0, pointerType: "mouse", isPrimary: true });
+    Object.defineProperty(early, "timeStamp", { value: LONG - 1 });
+    fireEvent(button("Sign out"), early);
+    up("Sign out");
+    expect(fireEvent.keyDown(button("Sign out"), { key: "Enter", repeat: true })).toBe(false);
+    expect(ran).not.toHaveBeenCalled();
+    down("Sign out");
+    up("Sign out");
+    expect(ran).toHaveBeenCalledExactlyOnceWith("b");
+  });
+
+  it.each(["confirm", "toast"] as const)("tries the same %s again only with a press that began after it failed", (part) => {
+    const show = parts[part];
+    const verb = part === "confirm" ? "Try again" : "Sign out";
+    const { rerender } = render(show("a"));
+    rerender(show("a", { busy: true }));
+    down("Sign out");
+    rerender(show("a", { error: "Not signed out" }));
+    up(verb);
+    expect(ran).not.toHaveBeenCalled();
+    down(verb);
+    up(verb);
+    expect(ran).toHaveBeenCalledExactlyOnceWith("a");
+  });
+
+  it("guards the choice that goes with a confirmation as well", () => {
+    const { rerender } = render(parts.confirm("a"));
+    const choice = () => screen.getByRole("switch");
+    fireEvent.pointerDown(choice(), { button: 0, pointerType: "mouse", isPrimary: true });
+    rerender(parts.confirm("b"));
+    fireEvent.click(choice(), { detail: 1 });
+    expect(toggled).not.toHaveBeenCalled();
+    fireEvent.pointerDown(choice(), { button: 0, pointerType: "mouse", isPrimary: true });
+    fireEvent.click(choice(), { detail: 1 });
+    expect(toggled).toHaveBeenCalledExactlyOnceWith("b");
+  });
+
+  it("starts the next confirmation on the way out, and leaves the focus alone in the same one", () => {
+    const { rerender } = render(parts.confirm("a"));
+    act(() => button("Sign out").focus());
+    rerender(parts.confirm("a", { busy: true }));
+    rerender(parts.confirm("a", { error: "Not signed out" }));
+    expect(button("Try again")).toHaveFocus();
+    rerender(parts.confirm("b"));
+    expect(button("Cancel")).toHaveFocus();
+  });
+
+  it("closes a confirmation only with an Escape or a press outside that began on it", () => {
+    const { rerender } = render(parts.confirm("a"));
+    pass(LONG);
+    const scrim = document.querySelector(".t-scrim")!;
+    fireEvent.pointerDown(scrim, { button: 0, pointerType: "mouse" });
+    pass(LONG);
+    rerender(parts.confirm("b"));
+    fireEvent.click(scrim);
+    fireEvent.keyDown(button("Cancel"), { key: "Escape", repeat: true });
+    expect(left).not.toHaveBeenCalled();
+    fireEvent.pointerDown(scrim, { button: 0, pointerType: "mouse" });
+    fireEvent.click(scrim);
+    fireEvent.keyDown(button("Cancel"), { key: "Escape" });
+    expect(left.mock.calls).toEqual([["b"], ["b"]]);
+  });
+});
+
+it("does not give a finger that is still down on the model picker to the next conversation", () => {
+  const value: AgentSetting = { vendor: "claude", model: null, effort: null };
+  const left = vi.fn();
+  const picker = (id: string) => <ModelPicker id={id} open trigger={<button type="button">Model</button>} onOpenChange={() => left(id)} value={value} catalogs={[]} onSave={async () => {}} />;
+  const { rerender } = render(picker("w1"));
+  down("Cancel", { pointerType: "touch" });
+  rerender(picker("w2"));
+  up("Cancel");
+  expect(left).not.toHaveBeenCalled();
+  down("Cancel", { pointerType: "touch" });
+  up("Cancel");
+  expect(left).toHaveBeenCalledExactlyOnceWith("w2");
+});
+
+it("cannot show a confirmation, a toast or a model picker without saying whose it is", () => {
+  const nothing = () => {};
+  const parts = [
+    // @ts-expect-error a confirmation without an id
+    <Confirm key="confirm" open verb="Sign out" onConfirm={nothing} onClose={nothing}>Continue?</Confirm>,
+    // @ts-expect-error a toast without an id
+    <Toast key="toast" kind="done">Saved</Toast>,
+    // @ts-expect-error a model picker without an id
+    <ModelPicker key="picker" open trigger={<button type="button">Model</button>} onOpenChange={nothing} value={null} catalogs={[]} onSave={async () => {}} />,
+  ];
+  for (const part of parts) expect(part.props).not.toHaveProperty("id");
 });

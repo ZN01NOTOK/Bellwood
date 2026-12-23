@@ -123,7 +123,7 @@ it.each(POPUPS)("leaves %s without a mark outside the new desktop", async (_name
 });
 
 it("marks a window and its scrim", () => {
-  render(<AreaRoot area="workbench"><Confirm open verb="Archive" onConfirm={() => {}} onClose={() => {}}>It stops 2 workers.</Confirm></AreaRoot>);
+  render(<AreaRoot area="workbench"><Confirm id="archive:shop" open verb="Archive" onConfirm={() => {}} onClose={() => {}}>It stops 2 workers.</Confirm></AreaRoot>);
   expect(screen.getByRole("alertdialog")).toHaveAttribute("data-area", "workbench");
   expect(document.querySelector(".t-scrim")).toHaveAttribute("data-look", "new");
 });

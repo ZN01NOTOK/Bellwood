@@ -15,7 +15,8 @@ const pass = (ms: number) => {
     vi.advanceTimersByTime(ms);
   });
 };
-const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const press = (name: string | RegExp) => fireEvent.click(button(name));
 
 describe("with a clock", () => {
   beforeEach(() => {
@@ -130,7 +131,7 @@ describe("with a clock", () => {
 
   it("takes away only the toast of something done, and waits while you are on it", () => {
     const left = { done: vi.fn(), error: vi.fn(), busy: vi.fn() };
-    render(<><Toast kind="done" onDismiss={left.done}>Saved</Toast><Toast kind="error" onDismiss={left.error}>Not saved</Toast><Toast kind="busy" onDismiss={left.busy}>Saving</Toast></>);
+    render(<><Toast id="t1" kind="done" onDismiss={left.done}>Saved</Toast><Toast id="t2" kind="error" onDismiss={left.error}>Not saved</Toast><Toast id="t3" kind="busy" onDismiss={left.busy}>Saving</Toast></>);
     const done = screen.getByText("Saved").closest("[role='status']")!;
     fireEvent.pointerEnter(done);
     pass(TOAST_MS * 2);
@@ -142,6 +143,23 @@ describe("with a clock", () => {
     expect(left.busy).not.toHaveBeenCalled();
     press("Dismiss");
     expect(left.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives each toast its own time, and a new render or verb no more of it", () => {
+    const left = vi.fn();
+    const toast = (id: string, undo?: string) => <Toast id={id} kind="done" {...(undo ? { action: { label: undo, onClick: () => {} } } : {})} onDismiss={() => left(id)}>Saved</Toast>;
+    const { rerender } = render(toast("t1", "Undo"));
+    pass(TOAST_MS - 1);
+    rerender(toast("t2", "Undo"));
+    pass(TOAST_MS - 1);
+    expect(left).not.toHaveBeenCalled();
+    rerender(toast("t2", "Restore"));
+    pass(1);
+    expect(left).toHaveBeenCalledExactlyOnceWith("t2");
+    act(() => button("Restore").focus());
+    rerender(toast("t3"));
+    pass(TOAST_MS);
+    expect(left).toHaveBeenLastCalledWith("t3");
   });
 
   it("runs the action of a strip and closes it with the cross, once it has stood still", () => {
@@ -163,7 +181,7 @@ function Ending({ busy = false, error = null, onConfirm }: { busy?: boolean; err
   return (
     <>
       <TargetButton onClick={() => setOpen(true)}>Open</TargetButton>
-      <Confirm open={open} verb="Archive" busy={busy} error={error} onConfirm={onConfirm} onClose={() => setOpen(false)}>It stops 2 workers.</Confirm>
+      <Confirm id="archive:shop" open={open} verb="Archive" busy={busy} error={error} onConfirm={onConfirm} onClose={() => setOpen(false)}>It stops 2 workers.</Confirm>
     </>
   );
 }

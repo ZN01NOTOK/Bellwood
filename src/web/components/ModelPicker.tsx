@@ -17,6 +17,7 @@ import { MAX_MODEL_CHARS } from "../../shared/limits.ts";
 import { DEFAULT_CHOICE, defaultModelText } from "../format.ts";
 import { isCatalogLoading } from "../models.tsx";
 import { useMobileShell } from "../shell-layout.ts";
+import { useDismissGuard, usePressScope } from "../use-press-guard.ts";
 import { TargetButton } from "../ui/button.tsx";
 import { TargetWindow } from "../ui/dialog.tsx";
 import { TargetField } from "../ui/input.tsx";
@@ -31,6 +32,8 @@ const MANAGE = "manage";
 const EFFORT_DOT_REM = { first: 5 / 16, step: 2 / 16 } as const;
 
 export interface ModelPickerProps {
+  /** Whose model this is, such as the computer and the conversation. value and onSave belong to it. A new id drops the draft, and a save on its way stays with the last one. */
+  id: string;
   /** The button that opens it. */
   trigger: React.ReactElement<React.ComponentProps<"button">>;
   open: boolean;
@@ -55,17 +58,27 @@ export interface ModelPickerProps {
 }
 
 /** The one picker for a provider, a model and an effort. Nothing changes until Save, and closing it drops the draft. */
-export function ModelPicker({ trigger, open, onOpenChange, side = "top", align = "end", ...body }: ModelPickerProps) {
+export function ModelPicker({ id, trigger, open, onOpenChange, side = "top", align = "end", ...body }: ModelPickerProps) {
   const phone = useMobileShell();
-  const [saving, setSaving] = useState(false);
+  // Whose saves are on their way. One that ends late must not unlock another.
+  const [saves, setSaves] = useState<readonly string[]>([]);
+  const saving = saves.includes(id);
+  const setSaving = (on: boolean) => setSaves((now) => (on ? [...now, id] : now.filter((one) => one !== id)));
   const close = () => onOpenChange(false);
   const back = useRef<(() => void) | null>(null);
   const setStep = useCallback((step: (() => void) | null) => {
     back.current = step;
   }, []);
-  const editor = <PickerBody {...body} onStep={setStep} saving={saving} onSaving={setSaving} onClose={close} />;
+  const float = useRef<HTMLDivElement>(null);
+  // What had the focus went away with the last draft. The window of a phone keeps the focus inside by itself.
+  useEffect(() => {
+    if (document.activeElement === document.body) float.current?.focus({ preventScroll: true });
+  }, [id]);
+  const keep = useDismissGuard(id);
+  const editor = <PickerBody key={id} {...body} onStep={setStep} saving={saving} onSaving={setSaving} onClose={close} />;
   const hold = (event: Event) => {
     if (saving) event.preventDefault();
+    else keep(event);
   };
   // Radix reads Escape before the content does, so the step back is taken here.
   const escape = (event: KeyboardEvent) => {
@@ -80,9 +93,9 @@ export function ModelPicker({ trigger, open, onOpenChange, side = "top", align =
     }}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       {phone ? (
-        <TargetWindow open={open} onClose={close} label="Change model" locked={saving} onEscape={escape}>{editor}</TargetWindow>
+        <TargetWindow open={open} onClose={close} label="Change model" locked={saving} onEscape={escape} onOutside={hold}>{editor}</TargetWindow>
       ) : (
-        <TargetPopoverContent className="t-model-float" side={side} align={align} aria-label="Change model" onEscapeKeyDown={escape} onInteractOutside={hold}>
+        <TargetPopoverContent ref={float} className="t-model-float" side={side} align={align} aria-label="Change model" onEscapeKeyDown={escape} onInteractOutside={hold}>
           {editor}
         </TargetPopoverContent>
       )}
@@ -90,7 +103,7 @@ export function ModelPicker({ trigger, open, onOpenChange, side = "top", align =
   );
 }
 
-function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, switchingTo = null, onSave, onSignIn, onManageProviders, onStep, saving, onSaving, onClose }: Omit<ModelPickerProps, "trigger" | "open" | "onOpenChange" | "side" | "align"> & {
+function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, switchingTo = null, onSave, onSignIn, onManageProviders, onStep, saving, onSaving, onClose }: Omit<ModelPickerProps, "id" | "trigger" | "open" | "onOpenChange" | "side" | "align"> & {
   /** What Escape does instead of closing the picker, or null when it closes. */
   onStep: (step: (() => void) | null) => void;
   saving: boolean;
@@ -103,6 +116,7 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
   const root = useRef<HTMLDivElement>(null);
+  const scope = usePressScope(saving ? "saving" : "");
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -163,7 +177,7 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
     pending ? `Switching to ${vendorLabel(switchingTo)} after this turn` : note,
   ].filter((line) => line !== undefined);
   return (
-    <div ref={root} className="t-model">
+    <div ref={root} className="t-model" {...scope}>
       <TargetFloatTitle expanded={listing} disabled={locked} aria-label={`Provider: ${catalog?.label ?? "Auto"}`} onClick={() => setListing(!listing)}>
         {catalog?.label ?? "Auto"}
       </TargetFloatTitle>

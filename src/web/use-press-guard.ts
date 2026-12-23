@@ -39,7 +39,7 @@ function pointerPresses() {
   };
 }
 
-export function usePressGuard(subject: string): (action: string, run: () => void, open?: boolean) => ButtonEvents {
+export function usePressGuard(subject: string, settle = SETTLE_MS): (action: string, run: () => void, open?: boolean) => ButtonEvents {
   const since = useRef(Number.POSITIVE_INFINITY);
   const pointers = useRef<ReturnType<typeof pointerPresses> | null>(null);
   const key = useRef<(Press & { key: string }) | null>(null);
@@ -49,7 +49,7 @@ export function usePressGuard(subject: string): (action: string, run: () => void
     if (key.current) key.current = { ...key.current, counts: false };
   }, [subject]);
   // The event can be older than now: a press that waited behind the change it was not meant for.
-  const settledAt = (event: React.SyntheticEvent) => Math.min(event.timeStamp, performance.now()) - since.current >= SETTLE_MS;
+  const settledAt = (event: React.SyntheticEvent) => Math.min(event.timeStamp, performance.now()) - since.current >= settle;
   return (action, run, open = true) => ({
     onPointerDown: (event) => {
       const active = pointers.current ??= pointerPresses();
@@ -82,4 +82,46 @@ export function usePressGuard(subject: string): (action: string, run: () => void
       if (open && (press ? press.counts && press.action === action : settledAt(event))) run();
     },
   });
+}
+
+type ScopeEvents = Pick<React.DOMAttributes<HTMLElement>, "onPointerDownCapture" | "onPointerUpCapture" | "onPointerCancelCapture" | "onKeyDownCapture" | "onKeyUpCapture" | "onBlurCapture" | "onClickCapture">;
+
+/** The same guard, without the wait, for every control inside one element. A new key is not enough: a finger that was down on the old control clicks the new one. */
+export function usePressScope(subject: string): ScopeEvents {
+  const guard = usePressGuard(subject, 0);
+  const counts = useRef(false);
+  const press = guard("", () => {
+    counts.current = true;
+  });
+  return {
+    onPointerDownCapture: press.onPointerDown,
+    onPointerUpCapture: press.onPointerUp,
+    onPointerCancelCapture: press.onPointerCancel,
+    onKeyDownCapture: (event) => {
+      // Text repeats while a key is down.
+      if (!(event.target instanceof HTMLInputElement)) press.onKeyDown?.(event as React.KeyboardEvent<HTMLButtonElement>);
+    },
+    onKeyUpCapture: press.onKeyUp,
+    onBlurCapture: press.onBlur,
+    onClickCapture: (event) => {
+      counts.current = false;
+      press.onClick?.(event as React.MouseEvent<HTMLButtonElement>);
+      if (counts.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+  };
+}
+
+/** Keeps a floating window open when what would close it began before this subject: a press outside that is still held, or a held Escape. */
+export function useDismissGuard(subject: string): (event: Event) => void {
+  const since = useRef(0);
+  useLayoutEffect(() => {
+    since.current = performance.now();
+  }, [subject]);
+  return (event) => {
+    // Radix closes on the release, with the event that began the press inside its own.
+    const began: Event = event instanceof CustomEvent ? event.detail.originalEvent : event;
+    if (began.timeStamp < since.current || (began instanceof KeyboardEvent && began.repeat)) event.preventDefault();
+  };
 }

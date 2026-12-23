@@ -170,7 +170,7 @@ function openerOf(active: Element | null): HTMLElement | null {
 }
 
 /** Target look: a window over a scrim, or a sheet from the bottom on the phone. While locked, nothing closes it. */
-export function TargetWindow({ open, onClose, label, alert = false, width = "confirm", side, locked = false, firstFocus, onEscape, children }: {
+export function TargetWindow({ open, onClose, label, alert = false, width = "confirm", side, locked = false, firstFocus, onEscape, onOutside, children }: {
   open: boolean;
   onClose: () => void;
   /** Its name for a screen reader. A window with a visible name renders it as well. */
@@ -185,6 +185,8 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
   firstFocus?: () => HTMLElement | null | undefined;
   /** Runs before Escape closes the window. Prevent the event to keep it open. */
   onEscape?: (event: KeyboardEvent) => void;
+  /** Runs before a press outside closes the window. Prevent the event to keep it open. */
+  onOutside?: (event: Event) => void;
   children: React.ReactNode;
 }) {
   const phone = useMobileShell();
@@ -211,6 +213,7 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
             if (event.target instanceof Element && event.target.closest("[data-asks]")) event.preventDefault();
             else onEscape?.(event);
           }}
+          onPointerDownOutside={onOutside}
           onOpenAutoFocus={(event) => {
             const first = firstFocus?.();
             if (!first) return;

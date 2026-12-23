@@ -26,7 +26,11 @@ export function useChatSource(device: string, id: ConversationId) {
 }
 
 /** The messages of one conversation, with their own scrolling and place. It fills the space that it is given. */
-export function ChatMessages({ target, place, focus, onFocusDone, onOpenWorker, onOpenFile }: Omit<ChatLogProps, "device" | "source"> & { readonly target: ChatTarget }) {
+export function ChatMessages({ target, name = "chat", place, end, focus, onFocusDone, onOpenWorker, onOpenFile }: Omit<ChatLogProps, "device" | "source"> & {
+  readonly target: ChatTarget;
+  /** What it says that it cannot load. */
+  readonly name?: "chat" | "Worker" | undefined;
+}) {
   const { device, conversationId: id } = target;
   const source = useChatSource(device, id);
   const lookup = useLiveRead(device, (state) => state?.lookups[id]);
@@ -35,7 +39,7 @@ export function ChatMessages({ target, place, focus, onFocusDone, onOpenWorker, 
   useEffect(() => {
     if (isMissing) ensure(device, id);
   }, [isMissing, ensure, device, id]);
-  if (source) return <ChatLog device={device} source={source} place={place} focus={focus} onFocusDone={onFocusDone} onOpenWorker={onOpenWorker} onOpenFile={onOpenFile} />;
-  if (lookup === "error" || lookup === "missing") return <LoadFailed onRetry={() => ensure(device, id)}>Can’t load this chat</LoadFailed>;
+  if (source) return <ChatLog device={device} source={source} place={place} end={end} focus={focus} onFocusDone={onFocusDone} onOpenWorker={onOpenWorker} onOpenFile={onOpenFile} />;
+  if (lookup === "error" || lookup === "missing") return <LoadFailed onRetry={() => ensure(device, id)}>Can’t load this {name}</LoadFailed>;
   return <Loader size="page" />;
 }

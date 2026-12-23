@@ -45,7 +45,7 @@ export const Said = memo(function Said({ message, hasReports = false, copy }: { 
   const report = hasReports && askOf(message) === null ? fullReportOf(text) : null;
   if (isBlankAgentTextMessage(message)) return null;
   return (
-    <div ref={mark} className="flex flex-col gap-5">
+    <div ref={mark} className="nc-parts">
       {report ? <WorkerReport report={report} copy={copy} /> : <ReplyText text={displayText(text)} files={files} copy={copy} />}
       <MessageFiles files={cards} />
       <AskOutcome message={message} />

@@ -13,6 +13,8 @@ import { useNow } from "../../../useNow.ts";
 import { useStop } from "../../../useStop.ts";
 import { ClosedInput } from "./ClosedInput.tsx";
 import { closedOf } from "./closed.ts";
+import { noticeOf } from "./edge.ts";
+import type { ChatNotice } from "./edge.ts";
 import { InputEditor } from "./InputEditor.tsx";
 
 /** What the message box needs to know about its conversation. */
@@ -48,11 +50,14 @@ export interface ChatInputProps {
   /** Where files may be dropped, such as the whole conversation. Without it, on the box itself. */
   readonly dropZone?: RefObject<HTMLElement | null> | undefined;
   readonly onManageProviders?: (() => void) | undefined;
-  readonly onViewReport?: (() => void) | undefined;
+  /** Something the reader did in the panel around the conversation, such as Stop, and that did not work. */
+  readonly notice?: ChatNotice | null | undefined;
+  /** Opens every report of a Worker. Without it there is no button. */
+  readonly onOpenReports?: (() => void) | undefined;
 }
 
 /** One visit to the message box of a conversation, or what stands there while nobody can write. */
-export function InputVisit({ device, source, commands, draft, staging, place = "main", autoFocus = false, dropZone, onManageProviders, onViewReport }: ChatInputProps) {
+export function InputVisit({ device, source, commands, draft, staging, place = "main", autoFocus = false, dropZone, onManageProviders, notice, onOpenReports }: ChatInputProps) {
   const { view, session, pending, pm, project, computer, worker } = source;
   const { id, kind } = view.conversation;
   const read = useDeviceRead(device);
@@ -62,16 +67,21 @@ export function InputVisit({ device, source, commands, draft, staging, place = "
   const stop = useStop(session, () => commands.stop(id), isQueued);
   const closed = closedOf({ computer, device: read, project, isArchived: pm?.archivedAt != null, worker: kind === "worker" && worker ? { ...worker, now: workerNow } : null, now });
 
+  const isPreparing = worker?.phase === "preparing";
+  const outside = notice ? noticeOf(notice) : null;
   const hadFocus = useRef(autoFocus);
-  if (closed) return <ClosedInput id={`${device}:${id}`} closed={closed} pmId={pm?.id ?? null} draft={draft} staging={staging} onView={onViewReport} />;
+  if (closed) return <ClosedInput id={`${device}:${id}`} closed={closed} pmId={pm?.id ?? null} draft={draft} staging={staging} notice={outside} onOpenReports={onOpenReports} />;
   return (
     <InputEditor
       source={source}
       commands={commands}
+      onSend={(text, files) => staging.track(commands.send(id, text, files))}
+      needsPermission={kind === "worker" && view.workerKind !== "side_chat" && workerNow.state === "waiting" && workerNow.waitingFor === "you"}
+      outside={outside}
       draft={draft}
       staging={staging}
-      stop={stop}
-      canWrite={read.writable && worker?.phase !== "preparing"}
+      stop={isPreparing ? { ...stop, busy: false } : stop}
+      canWrite={read.writable && !isPreparing}
       showModel={kind === "pm" && place === "main"}
       dropZone={dropZone}
       hadFocus={hadFocus}
@@ -81,6 +91,6 @@ export function InputVisit({ device, source, commands, draft, staging, place = "
 }
 
 /** The message box of a conversation, as wide as the place it is given. What is typed and staged lives in `draft` and `staging`, never here. */
-export function ChatInput({ device, source, commands, draft, staging, place, autoFocus, dropZone, onManageProviders, onViewReport }: ChatInputProps) {
-  return <InputVisit key={`${device}:${source.view.conversation.id}`} device={device} source={source} commands={commands} draft={draft} staging={staging} place={place} autoFocus={autoFocus} dropZone={dropZone} onManageProviders={onManageProviders} onViewReport={onViewReport} />;
+export function ChatInput({ device, source, commands, draft, staging, place, autoFocus, dropZone, onManageProviders, notice, onOpenReports }: ChatInputProps) {
+  return <InputVisit key={`${device}:${source.view.conversation.id}`} device={device} source={source} commands={commands} draft={draft} staging={staging} place={place} autoFocus={autoFocus} dropZone={dropZone} onManageProviders={onManageProviders} notice={notice} onOpenReports={onOpenReports} />;
 }

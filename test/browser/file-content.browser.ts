@@ -66,7 +66,6 @@ for (const theme of ["light", "dark"]) {
       });
       assert.equal(style.backgroundColor, theme === "light" ? "rgb(255, 255, 255)" : "rgb(31, 31, 31)");
       assert.ok(Math.abs(parseFloat(style.fontSize) - UI_SCALE_ROOT_PX[scale] * 0.9375) < 0.01);
-      assert.equal(await table.evaluate(node => (globalThis as unknown as WindowStyles).getComputedStyle(node).maskImage), "none");
       assert.ok(await table.evaluate(node => {
         const box = node as unknown as ScrollBox;
         box.scrollTop = 500;
@@ -74,6 +73,9 @@ for (const theme of ["light", "dark"]) {
         return box.scrollTop > 0 && box.scrollLeft > 0;
       }));
       assert.ok(Math.abs((await head.boundingBox())!.y - top) < 1);
+      // The rows fade at the bottom and never at the top, where the headings stay.
+      const mask = () => table.evaluate(node => (globalThis as unknown as WindowStyles).getComputedStyle(node).maskImage);
+      assert.match(await mask(), /^linear-gradient\(rgba\(0, 0, 0, 0\), rgb\(0, 0, 0\) 0(?:px|%)?, /);
       assert.ok(await page.locator("main").evaluate(node => {
         const box = node as unknown as ScrollBox;
         return box.scrollWidth <= box.clientWidth;

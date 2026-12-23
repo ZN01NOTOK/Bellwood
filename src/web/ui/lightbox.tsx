@@ -10,8 +10,10 @@ import { TargetIconButton } from "./button.tsx";
 import { TargetWindow } from "./dialog.tsx";
 import { LoadFailed } from "./empty.tsx";
 import { Loader } from "./loader.tsx";
+import { useScrollArea } from "./scroll-area.ts";
 import { Download, ExternalLink, Folder, Maximize2, Minus, Plus, X } from "./target-icons.ts";
 import { Toast, ToastPlace } from "./toast.tsx";
+import { TruncatedText } from "./truncated-text.tsx";
 
 interface LightboxProps {
   file: PreviewFile;
@@ -79,6 +81,7 @@ function Picture({ file, src, onClose }: LightboxProps) {
   const [image, setImage] = useState<Size | null>(null);
   const [failed, setFailed] = useState(false);
   const close = useRef<HTMLButtonElement>(null);
+  const scroll = useScrollArea<HTMLDivElement>();
   const zoom = useImageStage(image, onClose);
   const retry = () => {
     close.current?.focus({ preventScroll: true });
@@ -101,7 +104,7 @@ function Picture({ file, src, onClose }: LightboxProps) {
           />
         )}
       </div>
-      <span className="t-lightbox-name" title={file.name}>{file.name}</span>
+      <TruncatedText className="t-lightbox-name">{file.name}</TruncatedText>
       <TargetIconButton ref={close} className="t-lightbox-close" size="large" aria-label="Close" title="Close (Esc)" onClick={onClose}><X /></TargetIconButton>
       {image ? (
         <div className="t-lightbox-tools">
@@ -109,7 +112,7 @@ function Picture({ file, src, onClose }: LightboxProps) {
           {!file.url.startsWith("blob:") && <FileControls file={file} />}
         </div>
       ) : (
-        <div className="t-lightbox-state">
+        <div ref={scroll} className="t-lightbox-state">
           {failed ? <LoadFailed onRetry={retry}>Can’t open {file.name}</LoadFailed> : <Loader size="page" />}
         </div>
       )}

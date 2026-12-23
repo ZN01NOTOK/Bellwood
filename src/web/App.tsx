@@ -51,6 +51,7 @@ import { Pane, PaneGroup, PaneHandle } from "./ui/resizable.tsx";
 import { useUpdateReminder } from "./update-model.ts";
 import { UnsavedGuardProvider, useUnsavedGuard } from "./unsaved-guard.tsx";
 import { useAutoHideScrollbars } from "./useAutoHideScrollbars.ts";
+import { useInputKind } from "./use-input-kind.ts";
 
 const NO_SESSION_QUOTA: ReturnType<typeof quotaUsage> = [];
 
@@ -524,6 +525,7 @@ function NewDesktop({ model, gate }: NewDesktopProps) {
 
 export function App() {
   useAutoHideScrollbars();
+  useInputKind();
   const mobile = useMobileShell();
   useLayoutEffect(() => {
     if (mobile) return;

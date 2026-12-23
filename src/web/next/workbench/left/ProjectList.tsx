@@ -9,6 +9,7 @@ import { Badge } from "../../../ui/badge.tsx";
 import { TargetIconButton } from "../../../ui/button.tsx";
 import { LoadFailed } from "../../../ui/empty.tsx";
 import { GroupTitle, Row } from "../../../ui/row.tsx";
+import { useScrollArea } from "../../../ui/scroll-area.ts";
 import { Strip } from "../../../ui/strip.tsx";
 import { Archive, Bell, Monitor, Pin, Plus } from "../../../ui/target-icons.ts";
 import { Footer } from "./Footer.tsx";
@@ -33,6 +34,7 @@ export function ProjectList({ model, shell, actions, floating, routerRef }: {
 }) {
   const { groups, pinned, archived, sharedNames } = shell.pins.sidebar!;
   const { ref, register, heading } = useProjectPins(groups);
+  const scroll = useScrollArea<HTMLDivElement>(undefined, "list");
   const { cards, complete } = useAllWaiting();
   const waiting = useMemo(() => new Set(cards.map(({ device, pmId }) => `${device}/${pmId}`)), [cards]);
   const [expanded, setExpanded] = useState(() => new Map<string, boolean>());
@@ -63,7 +65,7 @@ export function ProjectList({ model, shell, actions, floating, routerRef }: {
         <Row ref={routerRef} name="Router" icon={Bell} rail={!floating} selected={router.active} onClick={actions.router}
           end={complete && router.pendingCount > 0 ? <Badge count={router.pendingCount} /> : undefined} />
       </div>
-      <div className="min-h-0 flex-auto overflow-x-hidden overflow-y-auto overscroll-y-contain px-2">
+      <div ref={scroll} className="flex-auto">
         {model.fleet.listFailed && (groups.some(group => group.snapshot)
           ? <Strip id="projects" action={{ label: "Try again", onClick: shell.refreshFleet }}>Can’t load your projects</Strip>
           : <LoadFailed onRetry={shell.refreshFleet}>Can’t load your projects</LoadFailed>)}

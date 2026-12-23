@@ -60,7 +60,7 @@ it("opens a row from the mouse and the keyboard, but never while it is off", asy
 it("shows a row without onClick as text", () => {
   render(<Row name="Only shown" end="2h" />);
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
-  expect(screen.getByText("Only shown")).toHaveAttribute("title", "Only shown");
+  expect(screen.getByText("Only shown")).toBeInTheDocument();
 });
 
 it("keeps the line of a failed read while it is read again, and takes no second press", async () => {
@@ -75,7 +75,7 @@ it("keeps the line of a failed read while it is read again, and takes no second 
   expect(screen.getByText("Couldn’t load more")).toBeInTheDocument();
 });
 
-it("marks finished work in History with the same check as a finished step", () => {
+it("marks finished work with the same check as a finished step", () => {
   const { container } = render(<>
     <GroupTitle name="History" />
     <Row name="#18 Reproduce the charge" state="done" end="13:26" />

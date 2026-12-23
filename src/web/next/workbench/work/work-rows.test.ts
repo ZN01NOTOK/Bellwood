@@ -4,7 +4,7 @@ import type { WorkerEntry } from "../../../selectors.ts";
 import { liveOf, memberOf, reportOf } from "../../../test-work-window.ts";
 import { activeLines, homeLines } from "./group-order.ts";
 import { dayAndTime, timeOrDay } from "./times.ts";
-import { activeFact, endedFact, eventFact } from "./work-rows.ts";
+import { activeFact, endedFact, eventFact, overFact } from "./work-rows.ts";
 
 const GROUP = { id: 12, name: "Payment fixes" };
 const NOW = new Date(2026, 10, 24, 15).getTime();
@@ -40,10 +40,15 @@ it("follows the live list, unless that says the Worker is over before the group 
   expect(activeFact(null, liveOf(member, GROUP, { tone: "danger" }))).toMatchObject({ state: "error", end: "Failed" });
 });
 
-it("marks as done only what a report without a commit or a verdict says is done", () => {
+it("checks a Worker that says its work is done, and none that gave up, failed or was cancelled", () => {
   const ended = (over: Partial<GroupMember>) => endedFact(memberOf(1, { status: "ended", endedAt: at(24, 14, 32), ...over }), NOW);
   expect(ended({ latestReport: report })).toEqual({ state: "done", end: "14:32" });
-  expect(ended({ latestReport: { ...report, reportedCommit: "7c1e0f4" } })).toEqual({ end: "14:32" });
+  expect(ended({ latestReport: { ...report, reportedCommit: "7c1e0f4" } })).toEqual({ state: "done", end: "14:32" });
+  expect(ended({ latestReport: { ...report, reportedVerdict: "PASS" } })).toEqual({ state: "done", end: "14:32" });
+  expect(ended({ latestReport: { ...report, reportedVerdict: "FAIL" } })).toEqual({ state: "error", end: "Review failed" });
+  expect(ended({ latestReport: { ...report, status: "problem" } })).toEqual({ end: "14:32" });
+  expect(ended({ latestReport: report, failure: "turn_failed" })).toEqual({ state: "error", end: "Turn failed" });
+  expect(overFact(report, undefined, "cancelled", "14:32")).toEqual({ end: "Cancelled" });
   expect(ended({})).toEqual({ end: "14:32" });
   expect(ended({ latestReport: { ...report, status: "gave_up" } })).toEqual({ state: "error", end: "Gave up" });
   expect(ended({ endedAt: at(23, 9, 5) })).toEqual({ end: "Yesterday" });

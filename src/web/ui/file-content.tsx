@@ -4,6 +4,7 @@ import { previewKindOfFile, resolveInlinePreviewUrl } from "../components/FileAc
 import type { PreviewFile } from "../components/FilePreview.tsx";
 import { parseCsv } from "../csv.ts";
 import { LoadFailed } from "./empty.tsx";
+import { useScrollArea } from "./scroll-area.ts";
 import { Strip } from "./strip.tsx";
 
 function rowCount(total: number, truncated: boolean) {
@@ -23,7 +24,7 @@ export const TargetCsv = memo(function TargetCsv({ name, text, truncated, bodyRe
   return (
     <>
       <Strip news>{rowCount(total, truncated)}</Strip>
-      <div className="t-table t-csv" ref={bodyRef} tabIndex={0} role="group" aria-label={name}>
+      <div className="t-table t-csv" ref={useScrollArea(bodyRef)} tabIndex={0} role="group" aria-label={name}>
         {header && (
           <table aria-label={name}>
             <thead><tr>{header.map((cell, index) => <th scope="col" key={index}>{cell}</th>)}</tr></thead>

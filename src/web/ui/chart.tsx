@@ -4,7 +4,9 @@ import { sanitizeSvg } from "../charts/sanitize-svg.ts";
 import { CHART_MIN_HEIGHT, CHART_MIN_INLINE_FONT_PX } from "../charts/registry.ts";
 import { TargetButton, TargetIconButton } from "./button.tsx";
 import { Loader } from "./loader.tsx";
+import { useScrollArea } from "./scroll-area.ts";
 import { Code, Maximize2 } from "./target-icons.ts";
+import { TruncatedText } from "./truncated-text.tsx";
 
 interface TargetChartProps {
   /** Which drawing this is: its language, its source and the theme. A new one starts with an empty place. */
@@ -24,9 +26,10 @@ interface TargetChartProps {
 
 /** A chart in a card. It never widens the message. */
 export function TargetChart({ id, title, state, svg = null, fontSize, hostRef, onSource, onZoom }: TargetChartProps) {
-  const body = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLElement>(null);
+  const scroll = useScrollArea<HTMLDivElement>();
   useLayoutEffect(() => {
-    const host = body.current?.firstElementChild;
+    const host = card.current?.querySelector(".t-chart-host");
     if (!host || state !== "ready") return;
     if (svg !== null && host.childElementCount === 0) host.innerHTML = sanitizeSvg(svg);
     const drawn = host.querySelector("svg");
@@ -37,19 +40,19 @@ export function TargetChart({ id, title, state, svg = null, fontSize, hostRef, o
   if (state === "failed") {
     return (
       <div className="t-chart" data-failed="" role="group" aria-label={title}>
-        <span className="t-chart-title">Couldn’t draw this chart</span>
+        <TruncatedText className="t-chart-title">Couldn’t draw this chart</TruncatedText>
         <TargetButton size="small" onClick={onSource}>View source</TargetButton>
       </div>
     );
   }
   return (
-    <figure className="t-chart" aria-label={title}>
+    <figure ref={card} className="t-chart" aria-label={title}>
       <figcaption className="t-chart-head">
-        <span className="t-chart-title" title={title}>{title}</span>
+        <TruncatedText className="t-chart-title">{title}</TruncatedText>
         <TargetIconButton quiet aria-label="View source" onClick={onSource}><Code /></TargetIconButton>
         {onZoom && state === "ready" && <TargetIconButton quiet aria-label="Zoom in" onClick={onZoom}><Maximize2 /></TargetIconButton>}
       </figcaption>
-      <div ref={body} className="t-chart-body" style={state === "loading" ? { minHeight: CHART_MIN_HEIGHT } : undefined}>
+      <div ref={scroll} className="t-chart-body" style={state === "loading" ? { minHeight: CHART_MIN_HEIGHT } : undefined}>
         <div key={id} ref={hostRef} className="t-chart-host" />
         {state === "loading" && <span className="t-chart-wait"><Loader size="page" /></span>}
       </div>

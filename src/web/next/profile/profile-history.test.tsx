@@ -68,7 +68,7 @@ describe("Profile history", () => {
     expect(within(screen.getByRole("group", { name: "Today" })).getAllByRole("group")).toHaveLength(1);
     expect(screen.getByRole("group", { name: "Yesterday" })).toBeInTheDocument();
     expect(rows()).toEqual(["You edited the memory00:05Undo", "Project manager set model to Opus: It is better at long work09:05"]);
-    expect(screen.getByTitle("Project manager set model to Opus: It is better at long work")).toBeInTheDocument();
+    expect(screen.getByText("Project manager set model to Opus: It is better at long work")).toBeInTheDocument();
     expect(screen.getAllByRole("button").map((item) => item.getAttribute("aria-label") ?? item.textContent)).toEqual(["Back", "Close", "You edited the memory00:05", "Undo"]);
   });
 

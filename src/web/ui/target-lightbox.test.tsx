@@ -67,7 +67,7 @@ it("keeps only the name and Close while loading, and retries the failed picture 
   const { dialog } = show();
   expect(dialog).toHaveAttribute("data-area", "workbench");
   expect(dialog).toHaveAttribute("data-width", "image");
-  expect(screen.getByTitle(file.name)).toBeInTheDocument();
+  expect(dialog.querySelector(".t-lightbox-name")).toHaveTextContent(file.name);
   expect(button("Close")).toBeInTheDocument();
   const first = dialog.querySelector("img")!;
   expect(first).toHaveAttribute("src", src);

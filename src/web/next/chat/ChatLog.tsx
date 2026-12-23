@@ -14,6 +14,7 @@ import { Empty } from "../../ui/empty.tsx";
 import { TargetLightbox } from "../../ui/lightbox.tsx";
 import { Loader } from "../../ui/loader.tsx";
 import { FailedRow } from "../../ui/row.tsx";
+import { useScrollArea } from "../../ui/scroll-area.ts";
 import { ChevronDown } from "../../ui/target-icons.ts";
 import { useAskHistory } from "../../useAskHistory.ts";
 import { useMessageLog } from "../../useMessageLog.ts";
@@ -131,10 +132,11 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
     readerRef.current = () => log.place.current();
   });
 
+  const scroll = useScrollArea(log.logRef);
   const count = rows.length + pending.length;
   return (
     <div className="nc-log">
-      <div ref={log.logRef} role="log" aria-label="Messages" className={place === "panel" ? "nc-scroll nc-low" : "nc-scroll"}>
+      <div ref={scroll} role="log" aria-label="Messages" className={place === "panel" ? "nc-scroll nc-low" : "nc-scroll"}>
         <div ref={log.contentRef} className={`nc-column ${place === "panel" ? "nc-panel" : "nc-main"} ${isStreaming ? (log.followsGrowth ? "nc-follow" : "nc-still") : ""}`}>
           {hasMore && <LogHead older={older} onRetry={log.loadOlder} />}
           <div ref={log.listRef} className="nc-rows">

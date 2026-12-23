@@ -62,12 +62,15 @@ export function groupFact(workers: readonly WorkerEntry[], status: WorkStatus | 
   return { state, end: working > 0 ? `${working} working` : end };
 }
 
-export function endedFact({ latestReport, failure, endedAt }: GroupMember, today: number): RowFact {
-  const status = reportStatus(latestReport, failure, "ended");
-  if (status === "failed") return { state: "error", end: failureOf(latestReport, failure) };
-  const end = endedAt === null ? "" : timeOrDay(endedAt, today);
-  return status === "done" ? { state: "done", end } : { end };
+/** A Worker that is over, wherever it is listed. The check is only for one that says its work is done. */
+export function overFact(report: GroupReport | null | undefined, failure: WorkerFailure | undefined, outcome: "ended" | "done" | "cancelled", time: string): RowFact {
+  if (reportStatus(report, failure, outcome) === "failed") return { state: "error", end: failureOf(report, failure) };
+  if (outcome === "cancelled") return { end: "Cancelled" };
+  return report?.status === "done" && report.reportedVerdict !== "FAIL" ? { state: "done", end: time } : { end: time };
 }
+
+export const endedFact = ({ latestReport, failure, endedAt }: Pick<GroupMember, "latestReport" | "failure" | "endedAt">, today: number): RowFact =>
+  overFact(latestReport, failure, "ended", endedAt === null ? "" : timeOrDay(endedAt, today));
 
 export function eventFact(event: GroupEvent, titleOf: (workerId: number) => string | undefined): EventFact {
   const time = clockOf(event.at);

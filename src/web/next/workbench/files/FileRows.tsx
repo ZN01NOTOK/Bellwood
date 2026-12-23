@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { Loader } from "../../../ui/loader.tsx";
 import { FailedRow, Row } from "../../../ui/row.tsx";
+import { useScrollArea } from "../../../ui/scroll-area.ts";
 import { FileText, Folder } from "../../../ui/target-icons.ts";
 import type { ScrollPosition } from "../../../use-kept-scroll.ts";
 import { useListRows } from "../../../useListRows.ts";
@@ -16,8 +17,9 @@ export function FileRows({ rows, position, selectedKey, onSelect }: {
 }) {
   const keyOf = useCallback((index: number) => rows[index]!.key, [rows]);
   const { scrollRef, listRef, rowRef, rows: drawn } = useListRows({ count: rows.length, keyOf, position, focusKey: selectedKey });
+  const scroll = useScrollArea(scrollRef, "list");
   return (
-    <div ref={scrollRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2 pb-3">
+    <div ref={scroll} className="flex-1 pb-3">
       <ul ref={listRef} aria-label="Files" className="relative">
         {drawn.map(({ index, key }) => {
           const row = rows[index]!;

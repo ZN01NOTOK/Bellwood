@@ -2,7 +2,9 @@ import { planCodeHighlightRefresh } from "../streaming-markdown.ts";
 import { STREAM_CODE_HIGHLIGHT_THROTTLE_MS } from "../limits.ts";
 import { TargetIconButton } from "../ui/button.tsx";
 import { Check, Copy } from "../ui/icons.ts";
+import { useScrollArea } from "../ui/scroll-area.ts";
 import { Check as TargetCheck, Copy as TargetCopy } from "../ui/target-icons.ts";
+import { TruncatedText } from "../ui/truncated-text.tsx";
 import { memo, Children, isValidElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type Ref } from "react";
 import { useResolvedTheme } from "../ui-theme.ts";
 import { highlightHtml } from "../highlight.ts";
@@ -139,16 +141,18 @@ export function TargetCodeBlock({ code, language = "", name, place = "card", bod
   bodyRef?: Ref<HTMLDivElement>;
 }) {
   const { copied, failed, copy } = useCopyFeedback(undefined, "fallback-restore-focus");
+  const scroll = useScrollArea<HTMLPreElement>();
+  const pageScroll = useScrollArea(bodyRef);
   // One text node and no wrapping keep a file of ten thousand lines quick to lay out.
-  if (place === "page") return <div ref={bodyRef} className="t-code-page" role="group" aria-label={name} tabIndex={0}><pre><code>{code}</code></pre></div>;
+  if (place === "page") return <div ref={pageScroll} className="t-code-page" role="group" aria-label={name} tabIndex={0}><pre><code>{code}</code></pre></div>;
   return (
     <div className="t-code">
       <div className="t-code-head">
-        <span className="t-code-name" title={name}>{name ?? language}</span>
+        <TruncatedText className="t-code-name">{name ?? language}</TruncatedText>
         {failed && <span role="alert">Couldn’t copy</span>}
         <TargetIconButton quiet aria-label={copied ? "Copied" : "Copy"} onClick={() => copy(code)}>{copied ? <TargetCheck /> : <TargetCopy />}</TargetIconButton>
       </div>
-      <pre className="t-code-body"><code>{code}</code></pre>
+      <pre ref={scroll} className="t-code-body"><code>{code}</code></pre>
     </div>
   );
 }
@@ -156,9 +160,10 @@ export function TargetCodeBlock({ code, language = "", name, place = "card", bod
 /** Target look: one command in a card of its own, with Copy. */
 export function TargetCommandLine({ command }: { command: string }) {
   const { copied, failed, copy } = useCopyFeedback(undefined, "fallback-restore-focus");
+  const scroll = useScrollArea<HTMLPreElement>();
   return (
     <div className="t-code" data-line="">
-      <pre className="t-code-body"><code>{command}</code></pre>
+      <pre ref={scroll} className="t-code-body"><code>{command}</code></pre>
       {failed && <span role="alert">Couldn’t copy</span>}
       <TargetIconButton quiet aria-label={copied ? "Copied" : "Copy"} onClick={() => copy(command)}>{copied ? <TargetCheck /> : <TargetCopy />}</TargetIconButton>
     </div>

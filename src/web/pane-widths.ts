@@ -11,6 +11,8 @@ export const PANE_WIDTHS_KEY = "agent-hub.paneWidths";
 
 export interface PaneWidthsStore {
   widths: PaneWidths;
+  /** Only what a user dragged, for a layout with defaults of its own. */
+  dragged: Readonly<Partial<PaneWidths>>;
   /** Stores the width a user drag ended at, clamped to the pane's limits; ignores non-finite input. */
   commit: (pane: PaneId, rem: number) => void;
   /** Forgets the pane's stored width so it returns to its default. */
@@ -79,9 +81,10 @@ export function readPaneWidths(storage: Pick<Storage, "getItem">): PaneWidths {
   };
 }
 
-let storedWidths: Partial<PaneWidths> = typeof localStorage === "undefined" ? {} : readStoredMap(localStorage);
+const storedWidths: Partial<PaneWidths> = typeof localStorage === "undefined" ? {} : readStoredMap(localStorage);
 
-const paneWidthsStore = create<PaneWidthsStore>((set) => ({
+const paneWidthsStore = create<PaneWidthsStore>((set, get) => ({
+  dragged: storedWidths,
   widths: {
     list: storedWidths.list ?? DEFAULT_WIDTHS.list,
     panel: storedWidths.panel ?? DEFAULT_WIDTHS.panel,
@@ -89,19 +92,15 @@ const paneWidthsStore = create<PaneWidthsStore>((set) => ({
   commit: (pane, rem) => {
     if (!Number.isFinite(rem)) return;
     const clamped = clampPaneWidth(pane, rem);
-    storedWidths = { ...storedWidths, [pane]: clamped };
-    writeStoredMap(storedWidths);
-    set((state) => (state.widths[pane] === clamped ? state : { widths: { ...state.widths, [pane]: clamped } }));
+    const dragged = { ...get().dragged, [pane]: clamped };
+    writeStoredMap(dragged);
+    set(({ widths }) => ({ dragged, widths: widths[pane] === clamped ? widths : { ...widths, [pane]: clamped } }));
   },
   reset: (pane) => {
-    if (pane in storedWidths) {
-      const next = { ...storedWidths };
-      delete next[pane];
-      storedWidths = next;
-    }
-    writeStoredMap(storedWidths);
+    const { [pane]: _removed, ...dragged } = get().dragged;
+    writeStoredMap(dragged);
     const fallback = LIMITS[pane].default;
-    set((state) => (state.widths[pane] === fallback ? state : { widths: { ...state.widths, [pane]: fallback } }));
+    set(({ widths }) => ({ dragged, widths: widths[pane] === fallback ? widths : { ...widths, [pane]: fallback } }));
   },
 }));
 

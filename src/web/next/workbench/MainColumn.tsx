@@ -1,0 +1,31 @@
+import type { Ref } from "react";
+import { TargetIconButton } from "../../ui/button.tsx";
+import { Empty, LoadFailed } from "../../ui/empty.tsx";
+import { Loader } from "../../ui/loader.tsx";
+import { TargetPanel } from "../../ui/panel.tsx";
+import { PanelRight } from "../../ui/target-icons.ts";
+import type { ChatPlace } from "../chat-place.ts";
+
+/** The conversation that the address names, under the name of its project. */
+export function MainColumn({ place, name, isWorkShown, onToggleWork, workButton }: {
+  place: ChatPlace;
+  /** Null on Router, which has a header of its own. */
+  name: string | null;
+  isWorkShown: boolean;
+  onToggleWork: () => void;
+  workButton: Ref<HTMLButtonElement>;
+}) {
+  if (place.kind === "loading") return <Loader size="page" />;
+  if (place.kind === "failed") return <LoadFailed>{place.text}</LoadFailed>;
+  if (place.kind === "none" || name === null) return <Empty>Not ready yet</Empty>;
+  return (
+    <TargetPanel
+      place="chat"
+      mode="fill"
+      title={name}
+      actions={<TargetIconButton ref={workButton} aria-label="Work" aria-pressed={isWorkShown} onClick={onToggleWork}><PanelRight /></TargetIconButton>}
+    >
+      <Empty>Not ready yet</Empty>
+    </TargetPanel>
+  );
+}

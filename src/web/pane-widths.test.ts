@@ -98,4 +98,16 @@ describe("usePaneWidths", () => {
     act(() => result.current.reset("panel"));
     expect(result.current.widths).toBe(first);
   });
+
+  it("tells what a user dragged apart from the defaults, also when both are the same width", async () => {
+    const { usePaneWidths } = await import("./pane-widths.ts");
+    const { result } = renderHook(() => usePaneWidths((s) => s));
+    expect(result.current.dragged).toEqual({});
+
+    act(() => result.current.commit("list", 16.25));
+    expect(result.current.dragged).toEqual({ list: 16.25 });
+
+    act(() => result.current.reset("list"));
+    expect(result.current.dragged).toEqual({});
+  });
 });

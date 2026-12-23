@@ -1,0 +1,2 @@
+/* The conversation keeps its narrowest width under the right column, so its rows are not measured at zero. */
+[data-look="new"][data-area="workbench"] .nw-covered { min-width: 20rem; }

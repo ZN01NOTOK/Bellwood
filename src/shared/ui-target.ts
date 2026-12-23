@@ -155,6 +155,7 @@ export const UI_PARTS = {
   prose: "src/web/ui/prose.tsx",
   image: "src/web/ui/image.tsx",
   chart: "src/web/ui/chart.tsx",
+  terminal: "src/web/ui/terminal.tsx",
   settingsRow: "src/web/components/SettingsList.tsx",
   messageBox: "src/web/components/Composer.tsx",
   codeBlock: "src/web/components/CodeBlock.tsx",
@@ -214,6 +215,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   prose: { target: ["TargetProse", "TargetOwnMessage"] },
   image: { target: ["TargetImage"] },
   chart: { target: ["TargetChart"] },
+  terminal: { target: ["TargetTerminal"] },
   settingsRow: {
     target: ["TargetSettingsRow"],
     legacy: ["INFO_ROW", "SETTINGS_CLOSE", "SettingsPageHeader", "SettingsGroup", "CollapsibleGroup", "SettingsRow", "InfoAction", "ReadonlyValue", "RowError"],

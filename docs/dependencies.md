@@ -30,7 +30,7 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 
 ### Web workbench (`src/web`)
 
-- `@xterm/xterm` and `@xterm/addon-fit`: On-demand terminal emulation and cell sizing in the conversation pane.
+- `@xterm/xterm` and `@xterm/addon-fit`: On-demand terminal emulation and cell sizing (`components/TerminalSurface.tsx`, loaded by the conversation pane and `ui/terminal.tsx`).
 - `react` and `react-dom`: UI runtime. `vite` and `@vitejs/plugin-react`: bundler (`vite.config.ts`).
 - `zustand`: Client state (`components/Composer.tsx`, `device-hub.ts`, `devices-store.ts`).
 - `@tanstack/react-query`: On-demand fetching and caching (`App.tsx`, `query-client.ts`, `read-cache.ts`, `components/MemoryEditor.tsx`, `settings-model.ts`).

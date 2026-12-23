@@ -38,7 +38,7 @@ const standIns: DesktopViews = {
       {devices && <ComputersSection {...devices} rename={rename} account={<AccountSettings draft={relayDraft} />} />}
     </div>
   ),
-  projectChat: () => <Chat />,
+  workbench: () => <Chat />,
 };
 function Chat() {
   const { add, files } = useChatHost().staging.of("1");

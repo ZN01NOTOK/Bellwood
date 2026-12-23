@@ -152,7 +152,7 @@ describe("the new desktop", () => {
   });
 
   it("covers an unfinished Settings address and closes back to the page below", async () => {
-    const { user } = await boot({ hash: "#/settings/providers", views: { projectChat: () => <p>Chat</p> } });
+    const { user } = await boot({ hash: "#/settings/providers", views: { workbench: () => <p>Chat</p> } });
     const settings = await screen.findByRole("region", { name: "Settings" });
     expect(settings).toHaveTextContent("Not ready yet");
     await user.click(within(settings).getByRole("button", { name: "Close" }));
@@ -208,7 +208,7 @@ describe("the new desktop", () => {
   });
 
   it("keeps the focused field when a keyboard makes a tablet as low as a phone", async () => {
-    const { resize, user, shell } = await boot({ views: { projectChat: () => <textarea aria-label="Draft" /> } });
+    const { resize, user, shell } = await boot({ views: { workbench: () => <textarea aria-label="Draft" /> } });
     const draft = await screen.findByRole("textbox", { name: "Draft" });
     await user.type(draft, "Half a sentence");
     for (const [width, height] of [[1280, 420], [599, 800], [480, 800], [1280, 800]] as const) {
@@ -221,28 +221,32 @@ describe("the new desktop", () => {
 });
 
 describe("the project of the address", () => {
-  const projectChat: DesktopViews["projectChat"] = ({ target }) => <p>{`Chat ${target.device || "here"} ${target.conversationId}`}</p>;
+  const workbench: DesktopViews["workbench"] = ({ place }) => (
+    <p role={place.kind === "failed" ? "alert" : undefined}>
+      {place.kind === "chat" ? `Chat ${place.target.device || "here"} ${place.target.conversationId}` : place.kind === "failed" ? place.text : `Place ${place.kind}`}
+    </p>
+  );
 
   it.each(["#/c/1", "#/pm/1", "#/pm/1/persona", "#/pm/1/files"])("is found from %s", async (hash) => {
-    await boot({ hash, views: { projectChat } });
+    await boot({ hash, views: { workbench } });
     expect(await screen.findByText("Chat here 1")).toBeInTheDocument();
   });
 
   it("belongs to its computer, though another one has the same number", async () => {
-    await boot({ hash: `#/d/${REMOTE.id}/c/1`, remote: true, views: { projectChat } });
+    await boot({ hash: `#/d/${REMOTE.id}/c/1`, remote: true, views: { workbench } });
     expect(await screen.findByText(`Chat ${REMOTE.id} 1`)).toBeInTheDocument();
     expect(screen.queryByText("Chat here 1")).toBeNull();
   });
 
   it.each(["#/c/404", "#/pm/404"])("is never replaced by another one for %s", async (hash) => {
-    await boot({ hash, views: { projectChat } });
+    await boot({ hash, views: { workbench } });
     expect(await screen.findByRole("alert")).toHaveTextContent("Project not available yet");
     expect(screen.queryByText(/^Chat/)).toBeNull();
   });
 
   it.each(["#/router", "#/pm/404/files"])("is absent on Router, where %s ends up", async (hash) => {
-    await boot({ hash, views: { projectChat } });
-    expect(await screen.findByText("Not ready yet")).toBeInTheDocument();
+    await boot({ hash, views: { workbench } });
+    expect(await screen.findByText("Place none")).toBeInTheDocument();
     expect(location.hash).toBe("#/router");
     expect(screen.queryByText(/^Chat/)).toBeNull();
   });
@@ -260,7 +264,7 @@ describe("before there is a workbench", () => {
 });
 
 describe("a new desktop that breaks", () => {
-  const broken: DesktopViews = { projectChat: () => { throw new Error("broken view"); } };
+  const broken: DesktopViews = { workbench: () => { throw new Error("broken view"); } };
   beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
 
   it("forgets the choice at once and goes back in this window without storage", async () => {
@@ -289,5 +293,5 @@ it("connects a slot for every area with a finished screen", async () => {
     import("./next/views.tsx"), import("./next/settings/screens.ts"), import("./next/profile/screens.ts"), import("./next/chat/screens.ts"), import("./next/workbench/screens.ts"),
   ]);
   expect(desktopViews.settings !== undefined).toBe(settings.screens.length > 0);
-  expect(desktopViews.projectChat !== undefined || desktopViews.workbench !== undefined).toBe([chat, profile, workbench].some(({ screens }) => screens.length > 0));
+  expect(desktopViews.workbench !== undefined).toBe([chat, profile, workbench].some(({ screens }) => screens.length > 0));
 });

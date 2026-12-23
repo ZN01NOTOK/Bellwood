@@ -2,9 +2,9 @@ import type { ReactNode } from "react";
 import type { ShellContent, ShellModel } from "../components/WorkPanelShell.tsx";
 import type { ComputerRenameApi, RelayDraftApi } from "../settings-drafts.ts";
 import type { SettingsDialogSection } from "../workbench-nav.ts";
-import type { ChatTarget } from "./chat-place.ts";
-import { ProjectChat } from "./chat/index.tsx";
+import type { ChatPlace } from "./chat-place.ts";
 import { SettingsWindow } from "./settings/index.tsx";
+import { Workbench } from "./workbench/index.tsx";
 
 export interface SettingsWindowProps {
   readonly open: boolean;
@@ -24,17 +24,22 @@ export interface SettingsWindowProps {
   readonly clientForDevice: ShellContent["clientForDevice"];
 }
 
+export interface WorkbenchProps {
+  readonly model: ShellModel;
+  readonly content: ShellContent;
+  /** The project conversation that the address names. */
+  readonly place: ChatPlace;
+}
+
 /** The finished screens. What is missing shows Not ready yet, and the outgoing desktop never fills in. */
 export interface DesktopViews {
   readonly settings?: (props: SettingsWindowProps) => ReactNode;
-  readonly workbench?: (props: { readonly model: ShellModel; readonly content: ShellContent }) => ReactNode;
-  /** Stands in for the workbench until it is finished, with the project that the address names. */
-  readonly projectChat?: (props: { readonly target: ChatTarget }) => ReactNode;
+  readonly workbench?: (props: WorkbenchProps) => ReactNode;
 }
 
 export const desktopViews: DesktopViews = {
   settings: ({ open, section, onSectionChange, onClose, notify, devices }) => (
     <SettingsWindow open={open} section={section} onSectionChange={onSectionChange} onClose={onClose} notify={notify} devices={devices} />
   ),
-  projectChat: ({ target }) => <ProjectChat target={target} />,
+  workbench: ({ model, content, place }) => <Workbench model={model} content={content} place={place} />,
 };

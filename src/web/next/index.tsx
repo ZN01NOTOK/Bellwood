@@ -34,13 +34,6 @@ export function DesktopGate({ gate }: { gate: ShellGate }) {
   );
 }
 
-function ProjectPlace({ model, content, views }: { model: ShellModel; content: ShellContent; views: DesktopViews }) {
-  const place = chatPlaceOf(model, content);
-  if (!views.projectChat || place.kind === "none") return <Empty>Not ready yet</Empty>;
-  if (place.kind === "loading") return <Loader size="page" />;
-  return place.kind === "failed" ? <LoadFailed>{place.text}</LoadFailed> : views.projectChat({ target: place.target });
-}
-
 /** The one tree of the new desktop. The main window stays mounted under Settings. */
 export function DesktopHost({ model, content, views = desktopViews }: { model: ShellModel; content: ShellContent; views?: DesktopViews }) {
   const { navigation, local } = model;
@@ -53,7 +46,7 @@ export function DesktopHost({ model, content, views = desktopViews }: { model: S
 
   const { openSettings } = content;
   // Only where the window starts: closing Settings later must leave it closed.
-  const startsInSettings = useRef(views.settings !== undefined && !views.workbench && !views.projectChat && !open);
+  const startsInSettings = useRef(views.settings !== undefined && !views.workbench && !open);
   useEffect(() => {
     if (!startsInSettings.current) return;
     startsInSettings.current = false;
@@ -65,7 +58,7 @@ export function DesktopHost({ model, content, views = desktopViews }: { model: S
     <ChatHost content={content} streams={model.hub.streams} hub={model.hub} computer={model.current.info.name}>
       <Frame onSettings={views.settings && openSettings}>
         <main hidden={isUnfinished} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {views.workbench ? views.workbench({ model, content }) : <ProjectPlace model={model} content={content} views={views} />}
+          {views.workbench ? views.workbench({ model, content, place: chatPlaceOf(model, content) }) : <Empty>Not ready yet</Empty>}
         </main>
         {isUnfinished && (
           <section aria-label="Settings" className="min-h-0 flex-1">

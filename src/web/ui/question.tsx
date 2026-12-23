@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ANSWERED_NOTICE_MS } from "../limits.ts";
-import { usePressGuard } from "../use-press-guard.ts";
+import { useDismissGuard, usePressGuard } from "../use-press-guard.ts";
 import { TargetIconButton } from "./button.tsx";
 import { Loader } from "./loader.tsx";
 import { Strip } from "./strip.tsx";
@@ -39,7 +39,11 @@ export function Question(props: QuestionProps) {
   const failed = error != null && error !== "";
   const still = sending !== null || answeredElsewhere;
   // The answers come back under the pointer that closed the error, so that is a new subject as well.
-  const guard = usePressGuard(JSON.stringify([id, text, answers, failed]));
+  const subject = JSON.stringify([id, text, answers, failed]);
+  const guard = usePressGuard(subject);
+  // Where a page button goes can change while the question stays, and that must not hold up its answers.
+  const page = usePressGuard(JSON.stringify([subject, pages?.at, pages?.of]));
+  const keep = useDismissGuard(subject);
   useEffect(() => {
     if (!takeFocus) return;
     const opener = document.activeElement;
@@ -74,19 +78,20 @@ export function Question(props: QuestionProps) {
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !onFold) return;
         event.stopPropagation();
-        onFold();
+        keep(event.nativeEvent);
+        if (!event.nativeEvent.defaultPrevented) onFold();
       }}
     >
       <div className="t-question-head">
         <p className="t-question-text" role={answeredElsewhere ? "status" : undefined}>{answeredElsewhere ? "Already answered" : text}</p>
         {pages && pages.of > 1 && (
           <span className="t-question-pages">
-            <TargetIconButton quiet aria-label="Previous question" disabled={pages.at <= 1} onClick={() => pages.onGo(pages.at - 1)}><ChevronLeft /></TargetIconButton>
+            <TargetIconButton quiet aria-label="Previous question" disabled={pages.at <= 1} {...page("previous", () => pages.onGo(pages.at - 1))}><ChevronLeft /></TargetIconButton>
             {`${pages.at} / ${pages.of}`}
-            <TargetIconButton quiet aria-label="Next question" disabled={pages.at >= pages.of} onClick={() => pages.onGo(pages.at + 1)}><ChevronRight /></TargetIconButton>
+            <TargetIconButton quiet aria-label="Next question" disabled={pages.at >= pages.of} {...page("next", () => pages.onGo(pages.at + 1))}><ChevronRight /></TargetIconButton>
           </span>
         )}
-        {onFold && <TargetIconButton quiet aria-label="Not now" onClick={onFold}><X /></TargetIconButton>}
+        {onFold && <TargetIconButton quiet aria-label="Not now" {...guard("fold", onFold)}><X /></TargetIconButton>}
       </div>
       <div className="t-answers">
         {answers.map((answer, i) => (

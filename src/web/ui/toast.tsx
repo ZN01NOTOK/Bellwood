@@ -28,25 +28,34 @@ export function Toast(props: ToastProps) {
 
 function Notice({ id, kind, children, action, onDismiss }: ToastProps) {
   const guard = usePressGuard(JSON.stringify([id, action?.label]), 0);
-  const [held, setHeld] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const [over, setOver] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const held = over || focused;
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
+  const acts = action !== undefined;
+  const cross = kind === "error" && onDismiss !== undefined;
+  // A button that goes away with the focus sends no blur.
+  useEffect(() => {
+    if (focused && !root.current?.contains(document.activeElement)) setFocused(false);
+  }, [focused, acts, cross]);
   useEffect(() => {
     if (kind !== "done" || held) return;
     const timer = setTimeout(() => dismiss.current?.(), TOAST_MS);
     return () => clearTimeout(timer);
   }, [kind, held]);
-  const cross = kind === "error" && onDismiss !== undefined;
   return (
     <div
+      ref={root}
       role={kind === "error" ? "alert" : "status"}
       className="t-toast"
       data-ends={action || cross ? "" : undefined}
       // React sends no enter to a notice that replaces another one under a resting mouse.
-      onPointerOver={() => setHeld(true)}
-      onPointerLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
-      onBlur={() => setHeld(false)}
+      onPointerOver={() => setOver(true)}
+      onPointerLeave={() => setOver(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
     >
       <div className="t-toast-body">
         <span className="t-toast-text">

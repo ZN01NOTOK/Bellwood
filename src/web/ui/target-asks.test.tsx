@@ -74,7 +74,11 @@ describe("with a clock", () => {
     const answer = vi.fn();
     render(ask({ onFold: fold, onAnswer: answer }));
     press("Not now");
+    expect(fold).not.toHaveBeenCalled();
     fireEvent.keyDown(screen.getByRole("group", { name: "Question" }), { key: "Escape" });
+    expect(fold).toHaveBeenCalledTimes(1);
+    pass(SETTLE_MS);
+    press("Not now");
     expect(fold).toHaveBeenCalledTimes(2);
     expect(answer).not.toHaveBeenCalled();
   });
@@ -109,6 +113,9 @@ describe("with a clock", () => {
     const go = vi.fn();
     render(ask({ pages: { at: 1, of: 3, onGo: go } }));
     expect(screen.getByRole("button", { name: "Previous question" })).toBeDisabled();
+    press("Next question");
+    expect(go).not.toHaveBeenCalled();
+    pass(SETTLE_MS);
     press("Next question");
     expect(go).toHaveBeenCalledExactlyOnceWith(2);
   });
@@ -161,6 +168,49 @@ describe("with a clock", () => {
     rerender(toast("t3"));
     pass(TOAST_MS);
     expect(left).toHaveBeenLastCalledWith("t3");
+  });
+
+  describe("a toast you are on in two ways", () => {
+    const left = vi.fn();
+    const toast = (id = "t1", undo = true) => <Toast id={id} kind="done" {...(undo ? { action: { label: "Undo", onClick: () => {} } } : {})} onDismiss={() => left(id)}>Saved</Toast>;
+    const box = () => screen.getByRole("status");
+    const ways = {
+      pointer: { come: () => fireEvent.pointerOver(box()), go: () => fireEvent.pointerLeave(box()) },
+      focus: { come: () => act(() => button("Undo").focus()), go: () => act(() => button("Undo").blur()) },
+    };
+    beforeEach(() => left.mockClear());
+
+    it.each([["pointer", "focus"], ["focus", "pointer"]] as const)("waits until the %s and then the %s are gone, and gives its full time again", (first, last) => {
+      render(toast());
+      pass(TOAST_MS - 1);
+      ways[last].come();
+      ways[first].come();
+      ways[first].go();
+      pass(TOAST_MS * 2);
+      expect(left).not.toHaveBeenCalled();
+      ways[last].go();
+      pass(TOAST_MS - 1);
+      expect(left).not.toHaveBeenCalled();
+      pass(1);
+      expect(left).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for neither when another one takes its place", () => {
+      const { rerender } = render(toast());
+      ways.pointer.come();
+      ways.focus.come();
+      rerender(toast("t2"));
+      pass(TOAST_MS);
+      expect(left).toHaveBeenCalledExactlyOnceWith("t2");
+    });
+
+    it("does not wait for a focus that went away with its button", () => {
+      const { rerender } = render(toast());
+      ways.focus.come();
+      rerender(toast("t1", false));
+      pass(TOAST_MS);
+      expect(left).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("runs the action of a strip and closes it with the cross, once it has stood still", () => {

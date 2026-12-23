@@ -26,6 +26,7 @@ import { ChoiceList, MenuLine, type ChoiceItem } from "../ui/menu.tsx";
 import { Popover, PopoverTrigger, TargetFloatTitle, TargetPopoverContent } from "../ui/popover.tsx";
 import { Strip } from "../ui/strip.tsx";
 import { draftOf, modelOf, settingOf, withModel, type AgentDraft } from "./AgentRows.tsx";
+import { applyEdit, editOf, openEdit, type ModelEdit } from "./model-edit.ts";
 
 const AUTO = "auto";
 const MANAGE = "manage";
@@ -111,7 +112,12 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
   onClose: () => void;
 }) {
   const catalogOf = (vendor: AgentVendor) => catalogs.find((entry) => entry.vendor === vendor) ?? bundledModelCatalog(vendor);
-  const [picked, setPicked] = useState<AgentDraft | null>(() => (value === null ? null : draftOf(value, catalogOf(value.vendor))));
+  const inUse = value === null ? null : draftOf(value, catalogOf(value.vendor));
+  const [kept, setEdit] = useState<ModelEdit | undefined>(undefined);
+  // An edit that is in use by now is over, so the next value shows again.
+  const edit = openEdit(kept, inUse);
+  if (edit !== kept) setEdit(edit);
+  const picked = applyEdit(edit, inUse, catalogOf);
   const [listing, setListing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
@@ -144,7 +150,7 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
   }, [onStep, listing]);
 
   const change = (draft: AgentDraft | null) => {
-    setPicked(draft);
+    setEdit(editOf(draft, inUse));
     setError(null);
   };
   const pickProvider = (id: string) => {

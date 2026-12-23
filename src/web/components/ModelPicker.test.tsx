@@ -287,6 +287,156 @@ describe("a picker that stays open while the page goes on to another conversatio
   });
 });
 
+describe("a value that changes while the picker is open", () => {
+  const set = (model: string | null, effort: string | null = "low", vendor: AgentVendor = "claude"): AgentSetting => ({ vendor, model, effort });
+  const LISTED = [
+    catalog("claude", "Claude Code", ["opus", "sonnet", "haiku"], { customModelExample: "opus-next" }),
+    catalog("codex", "Codex", ["sol", "astra"]),
+  ];
+  const start = async (props: Partial<ModelPickerProps> = {}) => {
+    const { save, view } = await opened({ catalogs: LISTED, ...props });
+    return { save, show: (value: AgentSetting | null, more: Partial<ModelPickerProps> = {}) => view.rerender(<Page onSave={save} catalogs={LISTED} {...props} value={value} {...more} />) };
+  };
+  const uses = (name: string) => expect(choice(name)).toHaveAttribute("aria-checked", "true");
+  const cannotSave = async (save: ReturnType<typeof vi.fn>, times = 0) => {
+    expect(button("Save")).toHaveAttribute("aria-disabled", "true");
+    await pointerClick(button("Save"));
+    expect(save).toHaveBeenCalledTimes(times);
+  };
+
+  it("is shown when you changed nothing, and leaves nothing to save", async () => {
+    const { save, show } = await start();
+    show(set("sonnet", "high"));
+    uses("sonnet");
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", "High");
+    await cannotSave(save);
+    show(set("sol", null, "codex"));
+    uses("sol");
+    await cannotSave(save);
+  });
+
+  it.each(["the save ends first", "the value arrives first"])("does not offer the old model after you went away during a save and came back, when %s", async (first) => {
+    let done = () => {};
+    const save = vi.fn<ModelPickerProps["onSave"]>(() => new Promise<void>((resolve) => {
+      done = resolve;
+    }));
+    const { show } = await start({ onSave: save });
+    await pointerClick(choice("sonnet"));
+    await pointerClick(button("Save"));
+    show(set("sol", "low", "codex"), { id: "w2" });
+    show(NOW);
+    const steps = [() => act(async () => done()), async () => show(set("sonnet"))];
+    for (const step of first === "the save ends first" ? steps : steps.reverse()) await step();
+    uses("sonnet");
+    await cannotSave(save, 1);
+  });
+
+  it("does not replace what you chose", async () => {
+    const { save, show } = await start();
+    await pointerClick(choice("sonnet"));
+    show(set("haiku"));
+    uses("sonnet");
+    await pointerClick(button("Save"));
+    expect(save).toHaveBeenCalledExactlyOnceWith(set("sonnet"));
+  });
+
+  it("does not replace a name you are writing, not even an empty one or one that is in use", async () => {
+    const { save, show } = await start();
+    await pointerClick(choice("Custom…"));
+    const field = screen.getByRole("textbox", { name: "Model name" });
+    show(set("haiku"));
+    expect(field).toBeInTheDocument();
+    await cannotSave(save);
+    await pointerType(field, "sonnet");
+    show(set("sonnet"));
+    expect(field).toHaveValue("sonnet");
+    await cannotSave(save);
+    await pointerType(field, "-next{Enter}");
+    expect(save).toHaveBeenCalledExactlyOnceWith(set("sonnet-next"));
+  });
+
+  it("does not replace Auto, and Auto in use follows as well", async () => {
+    const { save, show } = await start({ auto: true });
+    await pointerClick(button("Provider: Claude Code"));
+    await pointerClick(choice("Auto"));
+    show(set("sonnet"));
+    expect(button("Provider: Auto")).toBeInTheDocument();
+    show(null);
+    await cannotSave(save);
+    show(set("haiku"));
+    uses("haiku");
+    await cannotSave(save);
+  });
+
+  it("is shown after you went back to what was in use", async () => {
+    const { save, show } = await start();
+    await pointerClick(choice("sonnet"));
+    await pointerClick(choice("opus"));
+    show(set("haiku"));
+    uses("haiku");
+    await cannotSave(save);
+  });
+
+  it("is shown once it has been what you chose, whatever comes next", async () => {
+    const { save, show } = await start();
+    await pointerClick(choice("sonnet"));
+    show(set("sonnet"));
+    await cannotSave(save);
+    show(set("haiku"));
+    uses("haiku");
+    await cannotSave(save);
+  });
+
+  it("saves only the part you changed over the newest value", async () => {
+    const { save, show } = await start();
+    await pointerClick(screen.getByTitle("High"));
+    show(set("sonnet"));
+    uses("sonnet");
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", "High");
+    await pointerClick(button("Save"));
+    expect(save).toHaveBeenLastCalledWith(set("sonnet", "high"));
+    await pointerClick(button("Opus"));
+    await pointerClick(choice("haiku"));
+    show(set("sonnet", "medium"));
+    await pointerClick(button("Save"));
+    expect(save).toHaveBeenLastCalledWith(set("haiku", "medium"));
+  });
+
+  it("does not use an effort that the new model or provider does not have", async () => {
+    const catalogs = LISTED.map((entry) => ({ ...entry, models: entry.models.map((model) => (model.id === "sonnet" ? { ...model, efforts: ["low", "medium"] } : model)) }));
+    const { save, show } = await start({ catalogs });
+    await pointerClick(screen.getByTitle("High"));
+    show(set("sonnet"));
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", "Low");
+    await cannotSave(save);
+    show(NOW);
+    await pointerClick(screen.getByTitle("Medium"));
+    show(set("sol", "low", "codex"));
+    uses("sol");
+    await cannotSave(save);
+    show(NOW);
+    await cannotSave(save);
+  });
+
+  it("keeps your choice when the models are read again, and when the save fails after a change", async () => {
+    let fail = (_reason: Error) => {};
+    const save = vi.fn<ModelPickerProps["onSave"]>(() => new Promise((_, reject) => {
+      fail = reject;
+    }));
+    const { show } = await start({ onSave: save });
+    await pointerClick(choice("sonnet"));
+    show(NOW, { catalogs: LISTED.map((entry) => ({ ...entry, models: [...entry.models] })) });
+    uses("sonnet");
+    await pointerClick(button("Save"));
+    show(set("haiku"));
+    await act(async () => fail(new Error("Could not save the model")));
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not save the model");
+    uses("sonnet");
+    await pointerClick(button("Save"));
+    expect(save.mock.calls).toEqual([[set("sonnet")], [set("sonnet")]]);
+  });
+});
+
 it("waits for the turn to end before another provider change", async () => {
   const { save } = await opened({ switchingTo: "codex" });
   expect(screen.getByText("Switching to Codex after this turn")).toBeInTheDocument();

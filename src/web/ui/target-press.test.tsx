@@ -260,6 +260,110 @@ const holds = {
   },
 };
 
+describe("folding a question and going to another one follow the same rule as its answers", () => {
+  const did = vi.fn();
+  const ask = (id = "a", at = 2, of = 4) => (
+    <Question id={id} text="Which one?" answers={["OK"]} onAnswer={() => did(id, "answer")} onFold={() => did(id, "fold")} pages={{ at, of, onGo: (to) => did(id, to) }} />
+  );
+  const buttons = [{ name: "Not now", does: "fold" }, { name: "Previous question", does: 1 }, { name: "Next question", does: 3 }];
+  const cases = buttons.flatMap((one) => (["mouse", "Space"] as const).map((hold) => ({ ...one, hold })));
+  beforeEach(() => did.mockClear());
+
+  it.each(cases)("does not give a $hold held on $name to the next question", ({ name, does, hold }) => {
+    const { start, end } = holds[hold];
+    const { rerender } = render(ask());
+    pass(LONG);
+    start(name);
+    rerender(ask("b"));
+    pass(LONG);
+    end(name);
+    expect(did).not.toHaveBeenCalled();
+    start(name);
+    end(name);
+    expect(did).toHaveBeenCalledExactlyOnceWith("b", does);
+  });
+
+  it.each(cases)("takes no $hold that began in the first half second on $name, and keeps the time through a render", ({ name, does, hold }) => {
+    const { start, end } = holds[hold];
+    const { rerender } = render(ask());
+    pass(SETTLE_MS - 1);
+    start(name);
+    pass(LONG);
+    end(name);
+    expect(did).not.toHaveBeenCalled();
+    rerender(ask("b"));
+    pass(SETTLE_MS - 1);
+    rerender(ask("b"));
+    pass(1);
+    start(name);
+    rerender(ask("b"));
+    end(name);
+    expect(did).toHaveBeenCalledExactlyOnceWith("b", does);
+  });
+
+  it.each([
+    { what: "the question moved in the list", at: 3, of: 4, next: 4 },
+    { what: "the list has another length", at: 2, of: 5, next: 3 },
+  ])("drops a held page press when $what, and keeps the held answer", ({ at, of, next }) => {
+    const { rerender } = render(ask());
+    pass(LONG);
+    down("Next question", { pointerId: 1 });
+    down(/OK/, { pointerId: 2 });
+    rerender(ask("a", at, of));
+    click("Next question", mouse);
+    expect(did).not.toHaveBeenCalled();
+    click(/OK/, pen);
+    expect(did).toHaveBeenCalledExactlyOnceWith("a", "answer");
+    down("Next question");
+    up("Next question");
+    expect(did).toHaveBeenCalledTimes(1);
+    pass(SETTLE_MS);
+    down("Next question");
+    up("Next question");
+    expect(did).toHaveBeenLastCalledWith("a", next);
+  });
+
+  it("does not use a press that began while there was nowhere to go", () => {
+    const { rerender } = render(ask("a", 1, 2));
+    pass(LONG);
+    down("Previous question");
+    rerender(ask("a", 2, 2));
+    pass(LONG);
+    up("Previous question");
+    expect(did).not.toHaveBeenCalled();
+    expect(button("Next question")).toBeDisabled();
+  });
+
+  it("goes one question for a held Enter", () => {
+    const { rerender } = render(ask());
+    pass(LONG);
+    fireEvent.keyDown(button("Next question"), { key: "Enter" });
+    fireEvent.click(button("Next question"), { detail: 0 });
+    rerender(ask("b", 3));
+    pass(LONG);
+    expect(fireEvent.keyDown(button("Next question"), { key: "Enter", repeat: true })).toBe(false);
+    expect(did.mock.calls).toEqual([["a", 3]]);
+  });
+
+  it("folds at once on Escape, but not the next question while the key is still down or was pressed before it came", () => {
+    const outside = vi.fn();
+    const inside = (id: string) => <div onKeyDown={outside}>{ask(id)}</div>;
+    const { rerender } = render(inside("a"));
+    fireEvent.keyDown(button("Not now"), { key: "Escape" });
+    expect(did).toHaveBeenCalledExactlyOnceWith("a", "fold");
+    pass(LONG);
+    rerender(inside("b"));
+    fireEvent.keyDown(button("Not now"), { key: "Escape", repeat: true });
+    const early = createEvent.keyDown(button("Not now"), { key: "Escape" });
+    Object.defineProperty(early, "timeStamp", { value: LONG - 1 });
+    fireEvent(button("Not now"), early);
+    expect(did).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(button("Not now"), { key: "Escape" });
+    expect(did).toHaveBeenLastCalledWith("b", "fold");
+    expect(outside).not.toHaveBeenCalled();
+  });
+});
+
 describe("a question in a settings row belongs to one operation on one subject", () => {
   const ran = vi.fn();
   const left = vi.fn();

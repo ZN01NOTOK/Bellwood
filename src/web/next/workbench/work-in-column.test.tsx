@@ -1,0 +1,118 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { WORK_CAPABILITIES, type WorkQuery } from "../../../shared/task-groups.ts";
+import { App } from "../../App.tsx";
+import { ApiError } from "../../client.ts";
+import { startDesktop } from "../../desktop-start.ts";
+import { resetQueryClient } from "../../query-client.ts";
+import { crowd, conversationOf, reportOf, type WorkWindowServer } from "../../test-work-window.ts";
+import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "../../test-utils.ts";
+import { screens } from "./screens.ts";
+
+vi.hoisted(() => vi.stubEnv("MODE", "desktop-progress"));
+
+const REPORT = 5;
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.setItem("agent-hub.desktopProgress.v1", "new");
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => 1280 });
+});
+afterEach(() => {
+  cleanup();
+  resetQueryClient();
+  sessionStorage.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  delete document.documentElement.dataset.startShell;
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
+});
+
+/** One group of three Workers, answered from the made-up window server, and one Worker outside of it. */
+async function open(windows = true): Promise<{ user: ReturnType<typeof userEvent.setup>; server: WorkWindowServer }> {
+  history.replaceState(null, "", "/#/c/1");
+  const server = crowd(3, 1);
+  server.reports = [reportOf(3, REPORT)];
+  server.events = [{ eventId: 1, groupId: 12, kind: "report", at: Date.now(), workerId: 3, otherGroupId: null, previousName: null, name: null, legacyLabel: null, messageId: REPORT, report: server.reports[0]! }];
+  server.texts.set(REPORT, "Refunds are charged once.");
+  const worker = (workerId: number, title: string, over: object = {}) =>
+    makeConvSnapshot([], { workerId, workerEnded: false, conversation: makeWorkerConversation({ id: conversationOf(workerId), pmId: 1, projectId: 10, title }), ...over });
+  const api = new FakeApi(makeSnapshot({
+    pms: [makePm({ id: 1, name: "Billing" })],
+    projects: [makeProject({ id: 10, name: "Billing", pmId: 1, conversationId: 1 })],
+    workCapabilities: { ...WORK_CAPABILITIES, windows },
+    conversations: [
+      makeConvSnapshot([makeMessage({ id: REPORT, text: "Refunds are fixed" })], { conversation: { id: 1, pmId: 1, projectId: 10, title: "Billing" } }),
+      ...server.active.map(({ workerId, title }) => worker(workerId, title, { taskGroup: server.group })),
+      worker(26, "Check the probe timeout"),
+    ],
+  }));
+  api.install();
+  const { fetch } = globalThis;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.origin);
+    if (!url.pathname.endsWith("/task-groups")) return fetch(input, init);
+    const { groupId, workerId, messageId, limit, ...rest } = Object.fromEntries(url.searchParams);
+    const numbers = Object.fromEntries(Object.entries({ groupId, workerId, messageId, limit }).flatMap(([key, value]) => (value === undefined ? [] : [[key, Number(value)]])));
+    try {
+      return Response.json(await server.answer({ ...rest, ...numbers } as WorkQuery));
+    } catch (error) {
+      return Response.json({ error: "Refused" }, { status: error instanceof ApiError ? error.status : 500 });
+    }
+  });
+  installFakeWebSocket();
+  startDesktop(screens.length);
+  await act(async () => render(<App />));
+  await waitFor(() => expect(FakeWebSocket.instances).not.toHaveLength(0));
+  act(() => FakeWebSocket.last.open());
+  await screen.findAllByRole("region", { name: "Billing" });
+  return { user: userEvent.setup(), server };
+}
+
+const page = (name: string) => screen.findByRole("region", { name });
+const back = async (user: ReturnType<typeof userEvent.setup>, name: string) => user.click(within(await page(name)).getByRole("button", { name: "Back" }));
+
+it("goes from Work into a group and its pages, and Back leads through each of them to Work", async () => {
+  const { user } = await open();
+  const home = await page("Work");
+  expect(within(home).queryByRole("button", { name: "Back" })).toBeNull();
+  expect(within(home).getByRole("button", { name: /#26 Check the probe timeout/ })).toBeInTheDocument();
+  await user.click(within(home).getByRole("button", { name: /Payment fixes G12/ }));
+  await within(await page("Payment fixes G12")).findByRole("button", { name: /#3 Task 3/ });
+  await user.click(screen.getByRole("button", { name: "Group activity" }));
+  await user.click(await within(await page("Group activity G12")).findByRole("button", { name: /#3 Task 3/ }));
+  expect(await within(await page("Report G12")).findByText("Refunds are charged once.")).toBeInTheDocument();
+  await back(user, "Report G12");
+  await back(user, "Group activity G12");
+  await back(user, "Payment fixes G12");
+  expect(within(await page("Work")).queryByRole("button", { name: "Back" })).toBeNull();
+});
+
+it("opens a Worker of a group and comes back to its row", async () => {
+  const { user } = await open();
+  await user.click(within(await page("Work")).getByRole("button", { name: /Payment fixes G12/ }));
+  await user.click(await within(await page("Payment fixes G12")).findByRole("button", { name: /#2 Task 2/ }));
+  await back(user, "Task 2");
+  const row = await within(await page("Payment fixes G12")).findByRole("button", { name: /#2 Task 2/ });
+  await waitFor(() => expect(row).toHaveFocus());
+});
+
+it("starts at Work again after the column was closed", async () => {
+  const { user } = await open();
+  await user.click(within(await page("Work")).getByRole("button", { name: /Payment fixes G12/ }));
+  await user.click(within(await page("Payment fixes G12")).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("region", { name: "Payment fixes G12" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Work" }));
+  expect(await page("Work")).toBeInTheDocument();
+});
+
+it("lists every Worker by itself for a computer without task groups", async () => {
+  const { user } = await open(false);
+  const home = await page("Work");
+  expect(within(home).queryByRole("button", { name: /G12/ })).toBeNull();
+  await user.click(within(home).getByRole("button", { name: /#2 Task 2/ }));
+  expect(await page("Task 2")).toBeInTheDocument();
+});

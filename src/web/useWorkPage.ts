@@ -9,7 +9,7 @@ import { COMPLETED_WORK_MAX_PAGES } from "./limits.ts";
 import { useHubQueryClient } from "./query-client.ts";
 import { endsAccess, retainedRead } from "./read-cache.ts";
 import { useReadView, type ReadView } from "./read-view.ts";
-import { isAnswerTo, misses, storeWork, workFilterOf, workReader, type PageStart, type WorkWindow } from "./work-read.ts";
+import { isAnswerTo, misses, readWhole, storeWork, workFilterOf, workReader, type PageStart, type ReadWorkPage, type WorkWindow } from "./work-read.ts";
 import { refuseWork } from "./work-refresh.ts";
 import type { WorkAccess } from "./work-visit.ts";
 
@@ -47,7 +47,7 @@ const NO_PAGES: readonly WorkPage[] = [];
 const NOOP = () => {};
 const isEmpty = (data: InfiniteData<WorkPage>) => data.pages[0]?.items.length === 0;
 
-function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null) {
+function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null, whole: boolean) {
   const qc = useHubQueryClient();
   const client = useClient();
   const device = client.device ?? LOCAL_DEVICE;
@@ -55,11 +55,15 @@ function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null) {
   const wanted = useMemo<WorkQuery | null>(() => (hash === null ? null : JSON.parse(hash)), [hash]);
   // A report's text is read again on every visit, so only its own page can find what it read.
   const opened = useMemo(newClientId, [client, access?.pageId]);
-  const reader = useMemo<Reader | null>(() => access && wanted && workReader(wanted, access, async (at, signal) => {
-    const page = await client.fetchWorkPage(access.pmId, { ...wanted, ...at }, signal);
-    if (!isAnswerTo(page, wanted, access)) throw new Error("Unexpected work page");
-    return page;
-  }), [access, wanted, client]);
+  const reader = useMemo<Reader | null>(() => {
+    if (!access || !wanted) return null;
+    const read: ReadWorkPage = async (at, signal) => {
+      const page = await client.fetchWorkPage(access.pmId, { ...wanted, ...at }, signal);
+      if (!isAnswerTo(page, wanted, access)) throw new Error("Unexpected work page");
+      return page;
+    };
+    return workReader(wanted, access, whole ? readWhole(read) : read);
+  }, [access, wanted, client, whole]);
   const queryKey = ["work", device, access?.pmId ?? null, wanted, ...(wanted?.messageId ? [opened] : [])];
   const query = useInfiniteQuery({
     queryKey,
@@ -109,8 +113,9 @@ function usePaging({ query }: ReturnType<typeof useWorkQuery>, enabled: boolean)
   return [asked !== null && !settled, ask] as const;
 }
 
-export function useWorkPage(access: WorkAccess | null, filter: WorkQuery | null): WorkResult {
-  const work = useWorkQuery(access, filter);
+/** `whole` reads every page in one go, for a list that is sorted here and so may not miss a row. It never pages by itself. */
+export function useWorkPage(access: WorkAccess | null, filter: WorkQuery | null, { whole = false }: { whole?: boolean } = {}): WorkResult {
+  const work = useWorkQuery(access, filter, whole);
   const { query, wanted, device } = work;
   const enabled = !!access?.online && !!wanted;
   const { isFetching, refetch, isFetchNextPageError, isFetchPreviousPageError } = query;

@@ -1,7 +1,15 @@
-import { useLayoutEffect, useRef } from "react";
+import { useCallback, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { WORK_PAGE_EDGE_PX } from "./limits.ts";
 import type { WorkResult } from "./useWorkPage.ts";
 import type { WorkAccess, WorkAnchor } from "./work-visit.ts";
+
+/** How a presentation reads a place off its rows and gives one the focus. */
+interface Ways {
+  readonly remember: (body: HTMLElement, target?: HTMLElement) => WorkAnchor | undefined;
+  readonly focus: (body: HTMLElement, row: Element | null | undefined, control: string) => void;
+  /** Without buttons for it, the top of a list shows what is new there and asks for newer rows by itself. */
+  readonly opensUp: boolean;
+}
 
 function rowsIn(body: HTMLElement, live = false) {
   // A finished Worker can already have a different button with the same key in Recent.
@@ -30,6 +38,29 @@ function focusRow(body: HTMLElement, row: Element | null | undefined, control: s
   (button ?? body.closest(".work-panel")?.querySelector("h2"))?.focus({ preventScroll: true });
 }
 
+const MARKED: Ways = { remember, focus: focusRow, opensUp: false };
+
+const buttonsIn = (row: Element | null | undefined) => Array.from(row?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? []);
+
+/** The way back is the first button of a panel, for when no row can take the focus. */
+const focusPanel = (body: HTMLElement) => body.closest("section")?.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+
+const REGISTERED: Ways = {
+  opensUp: true,
+  remember(body, target) {
+    const button = target?.closest("button");
+    const at = button ? buttonsIn(button.closest("[data-work-row]")).indexOf(button) : -1;
+    const place = remember(body, at < 0 ? undefined : button!);
+    return place && at > 0 ? { ...place, control: String(at) } : place;
+  },
+  focus(body, row, control) {
+    const buttons = buttonsIn(row);
+    const button = buttons[Number(control)] ?? buttons[0];
+    if (button) button.focus({ preventScroll: true });
+    else focusPanel(body);
+  },
+};
+
 function liveFocus(target: HTMLElement) {
   const item = target.closest("li.work-item");
   if (!item || !target.closest("[data-work-row]")) return;
@@ -38,30 +69,38 @@ function liveFocus(target: HTMLElement) {
     group, group?.nextElementSibling, group?.previousElementSibling] };
 }
 
-export function useWorkAnchor(access: WorkAccess | null, ready: boolean, list?: WorkResult) {
-  const ref = useRef<HTMLDivElement>(null);
+/** What a view knows about its rows that the list it pages does not. */
+export interface WorkRows {
+  /** The key of the row where the list starts, when other rows stand above it. */
+  readonly start?: string | undefined;
+  /** Changes when rows on show change places without a new answer. */
+  readonly order?: string | undefined;
+}
+const NO_ROWS: WorkRows = {};
+
+/** True when more rows of the list belong right where the reader is looking. */
+function seesStart(body: HTMLElement, start: string | undefined): boolean {
+  const row = start === undefined ? undefined : rowsIn(body).find(el => el.dataset.workRow === start);
+  if (!row) return body.scrollTop < WORK_PAGE_EDGE_PX;
+  const top = row.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  return top > -WORK_PAGE_EDGE_PX && top < body.clientHeight + WORK_PAGE_EDGE_PX;
+}
+
+function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | null, ready: boolean, list: WorkResult | undefined, ways: Ways, { start: first, order }: WorkRows = NO_ROWS) {
   const pending = useRef<"restore" | WorkAnchor | undefined>("restore");
   const placed = useRef<WorkAccess["visit"]>(undefined);
-  const focused = useRef<ReturnType<typeof liveFocus>>(undefined);
   const visit = access?.visit;
-  const version = list?.version ?? access?.revision;
+  const version = [list?.version ?? access?.revision, order].join();
   useLayoutEffect(() => {
     // Only Back should replay a live group's clicked control.
     if (!visit?.anchor?.control || !liveGroup(visit.anchor)) pending.current = "restore";
   }, [version, visit]);
-  useLayoutEffect(() => {
-    const previous = focused.current;
-    if (!previous) return;
-    focused.current = undefined;
-    const body = ref.current;
-    if (!body?.isConnected || !access?.visible) return;
-    if (previous.target === document.activeElement) {
-      focused.current = liveFocus(previous.target);
-    } else if (!previous.target.isConnected && document.activeElement === document.body) {
-      const neighbor = previous.neighbors.find(row => row && body.contains(row) && row.querySelector("button:enabled"));
-      focusRow(body, neighbor, previous.target.dataset.control ?? "title");
-    }
-  });
+  function load(next: boolean) {
+    if (!list?.canPage || !ref.current || list.failed || !(next ? list.more : list.newer)) return;
+    pending.current = ways.remember(ref.current);
+    if (next) list.next();
+    else list.previous();
+  }
   useLayoutEffect(() => {
     const body = ref.current;
     const request = pending.current;
@@ -77,7 +116,9 @@ export function useWorkAnchor(access: WorkAccess | null, ready: boolean, list?: 
     if (ready) placed.current = visit;
     const rows = anchor ? rowsIn(body, live) : [];
     const row = anchor && [anchor.key, anchor.next, anchor.prev].map(key => rows.find(el => el.dataset.workRow === key)).find(Boolean);
-    const target = row ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top - anchor.offset : 0;
+    const start = row ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
+    const atTop = !row || (anchor!.atTop && !list?.newer && start + row.offsetHeight <= body.clientHeight);
+    const target = atTop ? 0 : start - anchor!.offset;
     if (row) body.scrollTop = target;
     const range = body.scrollHeight - body.clientHeight;
     // Too few rows below to put the reader's row back where it was, so the next page comes first.
@@ -86,37 +127,170 @@ export function useWorkAnchor(access: WorkAccess | null, ready: boolean, list?: 
       list.next();
       return;
     }
-    if (!anchor) return;
-    if (focus && anchor.control && mayFocus) focusRow(body, row, anchor.control);
-    if (live && !anchor.control && row?.dataset.workRow !== anchor.key) visit.remember(remember(body));
+    if (anchor) {
+      if (focus && anchor.control && mayFocus) ways.focus(body, row, anchor.control);
+      if (live && !anchor.control && row?.dataset.workRow !== anchor.key) visit.remember(ways.remember(body));
+    }
+    // The very top cannot be scrolled up, so nothing else would ask for the rows above it.
+    if (ways.opensUp && ready && body.clientHeight > 0 && seesStart(body, first)) load(false);
   });
-  const cancel = () => {
-    pending.current = undefined;
-    placed.current = visit;
+  return {
+    cancel() {
+      pending.current = undefined;
+      placed.current = visit;
+    },
+    clicked(body: HTMLElement, target: HTMLElement) {
+      const place = ways.remember(body, target);
+      visit?.remember(place && ways.opensUp && body.scrollTop <= 0 ? { ...place, atTop: true } : place);
+    },
+    scrolled(body: HTMLElement) {
+      if (!visit || pending.current === "restore") return;
+      visit.remember(ways.opensUp && body.scrollTop <= 0 && !list?.newer ? undefined : ways.remember(body));
+      if (body.scrollHeight - body.scrollTop - body.clientHeight < WORK_PAGE_EDGE_PX) load(true);
+      else if (seesStart(body, first)) load(false);
+    },
   };
-  function load(next: boolean) {
-    if (!list?.canPage || !ref.current || list.failed || !(next ? list.more : list.newer)) return;
-    pending.current = remember(ref.current);
-    if (next) list.next();
-    else list.previous();
-  }
+}
+
+export function useWorkAnchor(access: WorkAccess | null, ready: boolean, list?: WorkResult) {
+  const ref = useRef<HTMLDivElement>(null);
+  const focused = useRef<ReturnType<typeof liveFocus>>(undefined);
+  useLayoutEffect(() => {
+    const previous = focused.current;
+    if (!previous) return;
+    focused.current = undefined;
+    const body = ref.current;
+    if (!body?.isConnected || !access?.visible) return;
+    if (previous.target === document.activeElement) {
+      focused.current = liveFocus(previous.target);
+    } else if (!previous.target.isConnected && document.activeElement === document.body) {
+      const neighbor = previous.neighbors.find(row => row && body.contains(row) && row.querySelector("button:enabled"));
+      focusRow(body, neighbor, previous.target.dataset.control ?? "title");
+    }
+  });
+  const { cancel, clicked, scrolled } = useAnchor(ref, access, ready, list, MARKED);
   return {
     ref, onWheel: cancel, onKeyDown: cancel, onPointerDown: cancel,
     onFocusCapture(e: React.FocusEvent<HTMLDivElement>) {
-      if (visit?.target.view === "overview" && access?.visible) focused.current = liveFocus(e.target);
+      if (access?.visit.target.view === "overview" && access.visible) focused.current = liveFocus(e.target);
     },
     onBlurCapture(e: React.FocusEvent<HTMLDivElement>) {
       if (focused.current?.target === e.target) focused.current = undefined;
     },
     onClickCapture(e: React.MouseEvent<HTMLDivElement>) {
-      visit?.remember(remember(e.currentTarget, e.target as HTMLElement));
+      clicked(e.currentTarget, e.target as HTMLElement);
     },
     onScroll(e: React.UIEvent<HTMLDivElement>) {
-      if (!visit || pending.current === "restore") return;
-      const body = e.currentTarget;
-      visit.remember(remember(body));
-      if (body.scrollHeight - body.scrollTop - body.clientHeight < WORK_PAGE_EDGE_PX) load(true);
-      else if (body.scrollTop < WORK_PAGE_EDGE_PX) load(false);
+      scrolled(e.currentTarget);
     },
   };
+}
+
+interface HeldFocus {
+  readonly target: HTMLElement;
+  readonly place: WorkAnchor;
+}
+
+/** Keeps the focus on the same Worker when its row moves, also to another list, and on a neighbour when the row goes away. */
+function useFocusFollows(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | null) {
+  const held = useRef<HeldFocus>(undefined);
+  const hold = (body: HTMLElement, target: HTMLElement) => {
+    if (!target.closest("[data-work-row]")) {
+      // Try again goes away once it worked, and the row above it is the closest thing left.
+      const above = rowsIn(body).findLast(el => el.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
+      held.current = { target, place: { key: above?.dataset.workRow ?? "", control: "title", offset: 0 } };
+      return;
+    }
+    const place = REGISTERED.remember(body, target);
+    held.current = place?.control ? { target, place } : undefined;
+  };
+  useLayoutEffect(() => {
+    const was = held.current;
+    const body = ref.current;
+    if (!was || !body) return;
+    held.current = undefined;
+    if (access?.visible === false) return;
+    if (document.activeElement === was.target) return hold(body, was.target);
+    if (document.activeElement !== document.body) return;
+    const rows = rowsIn(body);
+    const row = [was.place.key, was.place.next, was.place.prev].map(key => rows.find(el => el.dataset.workRow === key)).find(el => buttonsIn(el).length > 0);
+    REGISTERED.focus(body, row, was.place.control);
+  });
+  const release = (target: EventTarget | null) => {
+    // A row that moves in the page loses the focus too. That happens inside one step, and only a reader who left is still away after it.
+    queueMicrotask(() => {
+      if (held.current?.target === target && document.activeElement !== target && held.current.target.isConnected) held.current = undefined;
+    });
+  };
+  return { hold, release };
+}
+
+/** 32-bit FNV-1a, so that a place in a report holds none of its text. */
+function hashOf(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return (hash >>> 0).toString(36);
+}
+
+/** Marks each block of a text that occurs once, so that a reader keeps their line when parts come and go around it. */
+function markBlocks(text: HTMLElement | null) {
+  const blocks = Array.from(text?.firstElementChild?.children ?? []) as HTMLElement[];
+  const keys = blocks.map((block) => (block.textContent ? "text:" + block.textContent.length + ":" + hashOf(block.textContent) : ""));
+  const seen = new Map<string, number>();
+  for (const key of keys) seen.set(key, (seen.get(key) ?? 0) + 1);
+  blocks.forEach((block, i) => {
+    const key = keys[i]!;
+    if (key !== "" && seen.get(key) === 1) block.dataset.workRow = key;
+    else delete block.dataset.workRow;
+  });
+}
+
+/**
+ * The same place for a view that writes no attributes and no listeners of its own: `bodyRef` goes to the panel, which has
+ * to stay mounted as long as the caller, `rowRef(key)` to every row, and `textRef` around a text.
+ */
+export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: WorkResult, rows: WorkRows = NO_ROWS) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
+  const [marks] = useState(() => new Map<string, (node: HTMLElement | null) => void>());
+  useLayoutEffect(() => markBlocks(textRef.current));
+  const { hold, release } = useFocusFollows(bodyRef, access);
+  const { cancel, clicked, scrolled } = useAnchor(bodyRef, access, ready, list, REGISTERED, rows);
+  const visit = access?.visit;
+  const visible = access?.visible;
+  useLayoutEffect(() => {
+    // Opening a page takes away the row that was pressed, and the focus with it.
+    if (bodyRef.current && visit?.from && !visit.anchor && !visit.focusAction && visible && document.activeElement === document.body) focusPanel(bodyRef.current);
+  }, [visit, visible]);
+
+  const onScroll = useEffectEvent(() => scrolled(bodyRef.current!));
+  const onCancel = useEffectEvent(() => cancel());
+  const onClick = useEffectEvent((event: Event) => clicked(bodyRef.current!, event.target as HTMLElement));
+  const onFocus = useEffectEvent((event: Event) => hold(bodyRef.current!, event.target as HTMLElement));
+  const onBlur = useEffectEvent((event: Event) => release(event.target));
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const stop = new AbortController();
+    const { signal } = stop;
+    body.addEventListener("scroll", () => onScroll(), { passive: true, signal });
+    for (const type of ["wheel", "keydown", "pointerdown"]) body.addEventListener(type, () => onCancel(), { passive: true, signal });
+    // Before the row acts on the press, since acting may already leave this page.
+    body.addEventListener("click", (event) => onClick(event), { capture: true, signal });
+    body.addEventListener("focusin", (event) => onFocus(event), { signal });
+    body.addEventListener("focusout", (event) => onBlur(event), { signal });
+    return () => stop.abort();
+  }, []);
+
+  const rowRef = useCallback((key: string) => {
+    const known = marks.get(key);
+    if (known) return known;
+    const mark = (node: HTMLElement | null) => {
+      if (node) node.dataset.workRow = key;
+      else if (marks.get(key) === mark) marks.delete(key);
+    };
+    marks.set(key, mark);
+    return mark;
+  }, [marks]);
+  return { bodyRef, rowRef, textRef };
 }

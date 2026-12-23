@@ -43,7 +43,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const { remPx } = useDesktopShellFloor("chat-panel");
   const fit = useDesktopViewportFit(remPx);
   const column = useRightColumn(model, content);
-  const { content: shown, close } = column;
+  const { content: shown, close, openMessage } = column;
   const isOpen = shown !== null;
   const { showListColumn, showChatColumn } = desktopPanePresentationOf(fit, isOpen);
   const isCovered = !showChatColumn;
@@ -51,6 +51,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const panelRem = isCovered ? 0 : SHELL_PANEL_REM.min;
   const { main, right, workButton, markClosed } = useColumnFocus(isCovered, !isOpen);
   const closeColumn = useCallback(() => close(markClosed), [close, markClosed]);
+  const showMessage = useCallback((id: number) => openMessage(id, isCovered), [openMessage, isCovered]);
   return (
     <AreaRoot area="workbench">
       <FilePreviewHostProvider value={column.host}>
@@ -72,6 +73,8 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                         name={content.active?.name ?? null}
                         isArchived={content.active?.pm?.archivedAt != null}
                         isWorkShown={shown?.kind === "work"}
+                        focus={content.focus}
+                        onFocusDone={content.clearFocus}
                         onToggleWork={column.toggleWork}
                         workButton={workButton}
                       />
@@ -89,7 +92,16 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                     onCommit={(rem) => commit("panel", rem)}
                   >
                     <div ref={right} className="flex min-h-0 min-w-0 flex-1 flex-col">
-                      <RightColumn content={shown} model={model} shell={content} onBrowseFolder={column.openFiles} onBack={column.canGoBack ? column.back : undefined} onClose={closeColumn} />
+                      <RightColumn
+                        content={shown}
+                        model={model}
+                        shell={content}
+                        onBrowseFolder={column.openFiles}
+                        onOpenWorker={column.openWorker}
+                        onOpenMessage={showMessage}
+                        onBack={column.canGoBack ? column.back : undefined}
+                        onClose={closeColumn}
+                      />
                     </div>
                   </TargetPane>
                 )}

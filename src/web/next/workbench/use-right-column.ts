@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import type { ConversationId } from "../../../shared/index.ts";
+import type { ConversationId, MessageId } from "../../../shared/index.ts";
 import type { ShellContent, ShellModel } from "../../components/WorkPanelShell.tsx";
 import { routeDeviceOf } from "../../devices.ts";
 import { useWorkPanelPreview } from "../../file-preview-host.tsx";
@@ -21,7 +21,7 @@ function availableOf(found: PanelContent | null, { state }: ShellModel, c: Shell
 /** What the right column shows and every way to change it. Whatever leaves a page asks first when something there is not saved. */
 export function useRightColumn(model: ShellModel, c: ShellContent) {
   const { route, current, navigation, navigate } = model;
-  const { activeId, railOpen, toggleRail, openWorkerConversation } = c;
+  const { activeId, railOpen, toggleRail, openWorkerConversation, openAsk } = c;
   const { guard } = useUnsavedGuard();
   const under = panelContentOf({ route, railOpen });
   const opened = useWorkPanelPreview(`${navigation.nav.pageId}/${route ? routeHash(route) : ""}/${current.key}/${activeId}`, under && "Back");
@@ -46,15 +46,16 @@ export function useRightColumn(model: ShellModel, c: ShellContent) {
     toConversation();
   }), [guard, uncover, toggleRail, toConversation]);
 
+  const isWork = content?.kind === "work";
   /** Closes the whole column and keeps it closed. Router has only the reader to close. */
   const close = useCallback((onClosed?: () => void) => guard(() => {
     uncover();
+    if (isWork) work?.reset();
     if (activeId !== null) toggleRail(false);
     toConversation();
     onClosed?.();
-  }), [guard, uncover, activeId, toggleRail, toConversation]);
+  }), [guard, uncover, isWork, work, activeId, toggleRail, toConversation]);
 
-  const isWork = content?.kind === "work";
   const toggleWork = useCallback(() => {
     if (!isWork) return showWork();
     guard(() => {
@@ -69,9 +70,10 @@ export function useRightColumn(model: ShellModel, c: ShellContent) {
     if (activePreview) closeReader();
     else guard(() => {
       if (draft) discard();
+      else if (isWork) work?.back();
       else if (!backToPreviousPage()) showWork();
     });
-  }, [activePreview, closeReader, guard, draft, discard, backToPreviousPage, showWork]);
+  }, [activePreview, closeReader, guard, draft, discard, isWork, work, backToPreviousPage, showWork]);
 
   const pmId = c.active?.pm?.archivedAt == null ? c.active?.pm?.id : undefined;
   const openFiles = useCallback((folderId?: number) => {
@@ -87,9 +89,18 @@ export function useRightColumn(model: ShellModel, c: ShellContent) {
     openWorkerConversation(id);
   }), [guard, uncover, toggleRail, openWorkerConversation]);
 
-  const canGoBack = content?.kind === "worker" || content?.kind === "side-chat-draft" ||
+  /** Shows a message in the conversation. A column that covers it closes, and Back in the browser returns to the page that was open. */
+  const openMessage = useCallback((id: MessageId, isCovered: boolean) => guard(() => {
+    if (isCovered) {
+      work?.reveal?.();
+      toggleRail(false);
+    }
+    openAsk(id);
+  }), [guard, work, toggleRail, openAsk]);
+
+  const canGoBack = (isWork && work !== null && work.visit.target.view !== "overview") || content?.kind === "worker" || content?.kind === "side-chat-draft" ||
     (content?.kind === "reader" && (under !== null || draft !== null || (host !== opened && opened.activePreview !== null)));
-  return { content, host, work, files, remember, sideChat, canGoBack, back, close, toggleWork, openFiles, openWorker };
+  return { content, host, work, files, remember, sideChat, canGoBack, back, close, toggleWork, openFiles, openWorker, openMessage };
 }
 
 export type RightColumnState = ReturnType<typeof useRightColumn>;

@@ -1,0 +1,41 @@
+import type { WorkerEntry } from "../../../selectors.ts";
+import { Empty } from "../../../ui/empty.tsx";
+import { TargetPanel } from "../../../ui/panel.tsx";
+import { useWorkAccess } from "../../../work-visit.ts";
+import { GroupActivity } from "./GroupActivity.tsx";
+import { GroupMembers } from "./GroupMembers.tsx";
+import { ReportOriginal } from "./ReportOriginal.tsx";
+import { WorkerReports } from "./WorkerReports.tsx";
+import { WorkHome } from "./WorkHome.tsx";
+
+/** The right column while it shows Work. Which page of it is up to the visit, and every visit starts its page anew. */
+export function WorkPage({ workers, deviceName, onBack, onClose, onOpenWorker, onOpenMessage }: {
+  /** Every Worker of the project at hand, finished or not. */
+  workers: readonly WorkerEntry[];
+  deviceName: string;
+  /** Needed on every page behind the first one, which never shows it. */
+  onBack: (() => void) | undefined;
+  onClose: () => void;
+  onOpenWorker: (conversationId: number) => void;
+  /** Shows a message in the conversation and marks it. */
+  onOpenMessage: (messageId: number) => void;
+}) {
+  const access = useWorkAccess();
+  if (access === null) return <WorkHome access={null} workers={workers} onClose={onClose} onOpenWorker={onOpenWorker} />;
+  if (access.denied) return <TargetPanel title="Work" onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
+  const { pageId, visit: { target } } = access;
+  switch (target.view) {
+    case "overview":
+      return <WorkHome key={pageId} access={access} workers={workers} onClose={onClose} onOpenWorker={onOpenWorker} />;
+    case "history":
+      return <TargetPanel title="Done" onBack={onBack} onClose={onClose}><Empty>Not ready yet</Empty></TargetPanel>;
+    case "group":
+      return <GroupMembers key={pageId} access={access} workers={workers} deviceName={deviceName} onBack={onBack} onClose={onClose} groupId={target.groupId} onOpenWorker={onOpenWorker} />;
+    case "activity":
+      return <GroupActivity key={pageId} access={access} workers={workers} deviceName={deviceName} onBack={onBack} onClose={onClose} groupId={target.groupId} />;
+    case "reports":
+      return <WorkerReports key={pageId} access={access} deviceName={deviceName} onBack={onBack} onClose={onClose} groupId={target.groupId} workerId={target.workerId} />;
+    case "original":
+      return <ReportOriginal key={pageId} access={access} workers={workers} deviceName={deviceName} onBack={onBack} onClose={onClose} groupId={target.groupId} messageId={target.messageId} workerId={target.workerId} onOpenWorker={onOpenWorker} onOpenMessage={onOpenMessage} />;
+  }
+}

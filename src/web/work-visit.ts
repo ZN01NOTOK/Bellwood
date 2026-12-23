@@ -14,6 +14,8 @@ export interface WorkAnchor {
   offset: number;
   next?: string;
   prev?: string;
+  /** The row was pressed while the list stood at its very top, so rows that came above it since may show. */
+  atTop?: boolean;
 }
 export class WorkVisit {
   target: WorkTarget;

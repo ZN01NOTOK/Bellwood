@@ -3,18 +3,23 @@ import { TargetIconButton } from "../../ui/button.tsx";
 import { Empty, LoadFailed } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
-import { Folder, PanelRight, Terminal } from "../../ui/target-icons.ts";
+import { Folder, MessageSquare, PanelRight, Terminal } from "../../ui/target-icons.ts";
 import type { ChatPlace } from "../chat-place.ts";
 import { ProjectChat } from "../chat/index.tsx";
+import type { SideChats } from "./worker/side-chats.ts";
+import { useChatFile } from "./worker/use-chat-file.ts";
 
 /** The conversation that the address names, under the name of its project. */
-export function MainColumn({ place, name, projects, onTitle, isArchived, terminal, isFilesShown, onToggleFiles, isWorkShown, focus, onFocusDone, onToggleWork, workButton }: {
+export function MainColumn({ place, name, projects, onTitle, pmId, sideChats, onOpenWorker, terminal, hasFiles, isFilesShown, onToggleFiles, isWorkShown, focus, onFocusDone, onToggleWork, workButton }: {
   projects: ReactNode;
   onTitle: (() => void) | undefined;
   place: ChatPlace;
   /** Null on Router, which has a header of its own. */
   name: string | null;
-  isArchived: boolean;
+  pmId: number | null;
+  sideChats: SideChats;
+  onOpenWorker: (id: number) => void;
+  hasFiles: boolean;
   terminal: { shown: boolean; online: boolean; toggle: () => void } | null;
   isFilesShown: boolean;
   onToggleFiles: () => void;
@@ -26,6 +31,7 @@ export function MainColumn({ place, name, projects, onTitle, isArchived, termina
   workButton: Ref<HTMLButtonElement>;
 }) {
   const asked = useMemo(() => focus && { messageId: focus.id, n: focus.n }, [focus]);
+  const openFile = useChatFile(pmId, place.kind === "chat" ? place.target.conversationId : null);
   if (place.kind !== "chat" || name === null) {
     const body = place.kind === "loading" ? <Loader size="page" /> : place.kind === "failed" ? <LoadFailed>{place.text}</LoadFailed> : <Empty>Not ready yet</Empty>;
     return projects ? <TargetPanel place="chat" mode="fill" title={place.kind === "none" ? "Router" : "Projects"} actions={projects}>{body}</TargetPanel> : body;
@@ -39,13 +45,18 @@ export function MainColumn({ place, name, projects, onTitle, isArchived, termina
       actions={
         <>
           {projects}
+          {sideChats.available && (
+            <TargetIconButton aria-label="Side chat" aria-pressed={sideChats.isShown} disabled={sideChats.isOff} onClick={sideChats.toggle}>
+              <MessageSquare />
+            </TargetIconButton>
+          )}
           {terminal && <TargetIconButton aria-label="Terminal" aria-pressed={terminal.shown} disabled={!terminal.online} onClick={terminal.toggle}><Terminal /></TargetIconButton>}
-          {!isArchived && <TargetIconButton aria-label="Files" aria-pressed={isFilesShown} onClick={onToggleFiles}><Folder /></TargetIconButton>}
+          {hasFiles && <TargetIconButton aria-label="Files" aria-pressed={isFilesShown} onClick={onToggleFiles}><Folder /></TargetIconButton>}
           <TargetIconButton ref={workButton} aria-label="Work" aria-pressed={isWorkShown} onClick={onToggleWork}><PanelRight /></TargetIconButton>
         </>
       }
     >
-      <ProjectChat target={place.target} focus={asked} onFocusDone={onFocusDone} />
+      <ProjectChat target={place.target} focus={asked} onFocusDone={onFocusDone} onOpenWorker={onOpenWorker} onOpenFile={openFile} />
     </TargetPanel>
   );
 }

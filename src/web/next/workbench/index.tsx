@@ -20,6 +20,7 @@ import { useProjectNavigation } from "./left/use-project-navigation.ts";
 import { MainColumn } from "./MainColumn.tsx";
 import { RightColumn } from "./RightColumn.tsx";
 import { useRightColumn } from "./use-right-column.ts";
+import { useSideChats } from "./worker/side-chats.ts";
 
 const { columns } = UI_TARGET.rhythmRem;
 
@@ -49,6 +50,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const { remPx } = useDesktopShellFloor("chat-panel");
   const fit = useDesktopViewportFit(remPx);
   const column = useRightColumn(model, content);
+  const sideChats = useSideChats(model, content, column);
   const { content: shown, close, openMessage } = column;
   const isOpen = shown !== null;
   const { showListColumn, showChatColumn } = desktopPanePresentationOf(fit, isOpen);
@@ -103,10 +105,13 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                     <div ref={main} className={isCovered ? "nw-covered flex min-h-0 flex-1 flex-col" : "relative flex min-h-0 min-w-0 flex-1 flex-col"}>
                       <MainColumn
                         place={place}
+                        pmId={pm?.id ?? null}
+                        sideChats={sideChats}
+                        onOpenWorker={column.openWorker}
                         projects={toggle}
                         onTitle={pm ? () => list.actions.info(model.current.key, pm.id) : undefined}
                         name={content.active?.name ?? null}
-                        isArchived={content.active?.pm?.archivedAt != null}
+                        hasFiles={!!pm && pm.archivedAt == null && !!content.active?.folders.some(folder => folder.removedAt == null)}
                         terminal={terminal && { shown: isTerminal, online: terminal.online, toggle: toggleTerminal }}
                         isFilesShown={isFilesShown}
                         onToggleFiles={() => (isFilesShown ? close() : column.openFiles())}
@@ -133,6 +138,8 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                     <div ref={right} className="flex min-h-0 min-w-0 flex-1 flex-col">
                       <RightColumn
                         content={shown}
+                        sideChats={sideChats}
+                        start={column.sideChat.start}
                         model={model}
                         shell={content}
                         terminal={column.terminal}

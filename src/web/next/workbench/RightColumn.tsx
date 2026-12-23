@@ -2,6 +2,7 @@ import type { ShellContent, ShellModel } from "../../components/WorkPanelShell.t
 import { projectDeviceLabel } from "../../devices.ts";
 import { Empty } from "../../ui/empty.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
+import { NewSideChat, SideChat, WorkerChat } from "../chat/index.tsx";
 import { FilesPage } from "./files/FilesPage.tsx";
 import { ReaderPage } from "./files/ReaderPage.tsx";
 import type { PanelContent } from "./panel-content.ts";
@@ -9,22 +10,15 @@ import { ProfilePage } from "./ProfilePage.tsx";
 import type { RightColumnState } from "./use-right-column.ts";
 import { TerminalPage } from "./terminal/TerminalPage.tsx";
 import { WorkPage } from "./work/WorkPage.tsx";
-
-function titleOf(content: PanelContent, c: ShellContent): string {
-  switch (content.kind) {
-    case "reader": return content.preview.file.name;
-    case "side-chat-draft": return "New side chat";
-    case "files": return "Files";
-    case "worker": return c.workerView?.conversation.title ?? c.workerLine?.title ?? "Worker";
-    case "profile": return c.profile?.name ?? "Profile";
-    case "terminal": return "Terminal";
-    case "work": return "Work";
-  }
-}
+import type { SideChats } from "./worker/side-chats.ts";
+import { useChatFile } from "./worker/use-chat-file.ts";
+import { WorkerPage } from "./worker/WorkerPage.tsx";
 
 /** One page of the right column. Each finished page takes over its kind and draws its own header. */
-export function RightColumn({ content, model, shell, terminal, files, onFilesLocation, onBrowseFolder, onOpenWorker, onOpenMessage, onBack, onClose }: {
+export function RightColumn({ content, model, shell, sideChats, start, terminal, files, onFilesLocation, onBrowseFolder, onOpenWorker, onOpenMessage, onBack, onClose }: {
   content: PanelContent;
+  sideChats: SideChats;
+  start: RightColumnState["sideChat"]["start"];
   model: ShellModel;
   shell: ShellContent;
   terminal: RightColumnState["terminal"];
@@ -38,6 +32,28 @@ export function RightColumn({ content, model, shell, terminal, files, onFilesLoc
   onBack: (() => void) | undefined;
   onClose: () => void;
 }) {
+  const openFile = useChatFile(shell.workerView?.conversation.pmId ?? null, content.kind === "worker" ? content.conversationId : null);
+  if (content.kind === "worker" || content.kind === "side-chat-draft") {
+    return (
+      <WorkerPage
+        key={model.current.key}
+        content={content}
+        model={model}
+        shell={shell}
+        sideChats={sideChats}
+        onOpenWorker={onOpenWorker}
+        onBack={onBack}
+        onClose={onClose}
+        chat={(source, notice) => {
+          if (source.kind === "draft") return start && <NewSideChat start={start} />;
+          if (source.kind === "side-chat") {
+            return <SideChat target={source.target} notice={notice} onOpenWorker={onOpenWorker} onOpenFile={openFile} />;
+          }
+          return <WorkerChat target={source.target} notice={notice} onOpenReports={source.onOpenReports} onOpenWorker={onOpenWorker} onOpenFile={openFile} />;
+        }}
+      />
+    );
+  }
   if (content.kind === "profile" && shell.profile !== null) {
     return <ProfilePage model={model} shell={shell} pm={shell.profile} page={content.page} onBrowseFolder={onBrowseFolder} onClose={onClose} />;
   }
@@ -65,7 +81,7 @@ export function RightColumn({ content, model, shell, terminal, files, onFilesLoc
     return <FilesPage key={files.key} deviceKey={model.current.key} files={files} onLocationChange={onFilesLocation} onBack={onBack} onClose={onClose} />;
   }
   return (
-    <TargetPanel title={titleOf(content, shell)} mode="fill" onBack={onBack} onClose={onClose}>
+    <TargetPanel title={content.kind === "terminal" ? "Terminal" : content.kind === "files" ? "Files" : "Profile"} mode="fill" onBack={onBack} onClose={onClose}>
       <Empty>Not ready yet</Empty>
     </TargetPanel>
   );

@@ -5,7 +5,7 @@ import { App } from "../../App.tsx";
 import { localClient } from "../../client.ts";
 import { startDesktop } from "../../desktop-start.ts";
 import { resetQueryClient } from "../../query-client.ts";
-import { changeOf, FakeApi, FakeWebSocket, TEST_BOOT_ID, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "../../test-utils.ts";
+import { changeOf, FakeApi, FakeWebSocket, TEST_BOOT_ID, installFakeWebSocket, makeConvSnapshot, makeFolder, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "../../test-utils.ts";
 import { useRegisterUnsaved } from "../../unsaved-guard.tsx";
 import type { DesktopViews } from "../views.tsx";
 import { screens } from "./screens.ts";
@@ -109,7 +109,8 @@ it("opens and closes Work from its icon", async () => {
 
 it("opens the files of the project from their icon, without a way back, and closes them again", async () => {
   const user = await open();
-  const files = screen.getByRole("button", { name: "Files" });
+  act(() => FakeWebSocket.last.push(changeOf(11, "folders.updated", { projectId: 10, folders: [makeFolder({ projectId: 10 })] })));
+  const files = await screen.findByRole("button", { name: "Files" });
   expect(files).toHaveAttribute("aria-pressed", "false");
   await user.click(files);
   const page = await screen.findByRole("region", { name: "Files" });
@@ -123,7 +124,7 @@ it("opens the files of the project from their icon, without a way back, and clos
 });
 
 it.each([
-  ["#/w/90", "Fix the double charge"],
+  ["#/w/90", "#9 Fix the double charge"],
   ["#/pm/1/files", "Files"],
 ])("goes back to Work from %s instead of closing", async (hash, name) => {
   const user = await open(hash);
@@ -136,13 +137,13 @@ it.each([
 
 it("goes back to Work from a Worker that was opened by its address", async () => {
   const user = await open("#/w/90");
-  await user.click(within(await screen.findByRole("region", { name: "Fix the double charge" })).getByRole("button", { name: "Back" }));
+  await user.click(within(await screen.findByRole("region", { name: "#9 Fix the double charge" })).getByRole("button", { name: "Back" }));
   expect(side("Work")).toBeInTheDocument();
 });
 
 it("closes the whole column with the cross and returns the focus to the Work icon", async () => {
   const user = await open("#/w/90");
-  await user.click(within(await screen.findByRole("region", { name: "Fix the double charge" })).getByRole("button", { name: "Close" }));
+  await user.click(within(await screen.findByRole("region", { name: "#9 Fix the double charge" })).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
   expect(location.hash).toBe("#/c/1");
   expect(work()).toHaveFocus();
@@ -151,14 +152,14 @@ it("closes the whole column with the cross and returns the focus to the Work ico
 it("asks before it leaves something unsaved, and stays when the answer is no", async () => {
   slots.edit = true;
   const user = await open("#/w/90");
-  const close = within(await screen.findByRole("region", { name: "Fix the double charge" })).getByRole("button", { name: "Close" });
+  const close = within(await screen.findByRole("region", { name: "#9 Fix the double charge" })).getByRole("button", { name: "Close" });
   await user.click(close);
   await user.click(await screen.findByRole("button", { name: "Keep editing" }));
-  expect(side("Fix the double charge")).toBeInTheDocument();
+  expect(side("#9 Fix the double charge")).toBeInTheDocument();
   expect(location.hash).toBe("#/w/90");
   await user.click(close);
   await user.click(await screen.findByRole("button", { name: "Discard" }));
-  await waitFor(() => expect(side("Fix the double charge")).toBeNull());
+  await waitFor(() => expect(side("#9 Fix the double charge")).toBeNull());
   expect(location.hash).toBe("#/c/1");
 });
 
@@ -284,6 +285,22 @@ it("shares one column between Terminal and Work and keeps the terminal page unde
 const projectButton = (name: string) => within(projects()!).getByRole("button", { name });
 const showList = () => screen.getByRole("button", { name: "Open projects" });
 
+const headerIcons = (region: HTMLElement) =>
+  within(region.querySelector("header")!).getAllByRole("button").map(button => button.getAttribute("aria-label")).filter(Boolean);
+
+it("keeps the header order and only shows Files while an active folder exists", async () => {
+  const user = await open();
+  expect(headerIcons(chat())).toEqual(["Side chat", "Terminal", "Work"]);
+  const folder = makeFolder({ projectId: 10 });
+  act(() => FakeWebSocket.last.push(changeOf(11, "folders.updated", { projectId: 10, folders: [folder] })));
+  expect(headerIcons(chat())).toEqual(["Side chat", "Terminal", "Files", "Work"]);
+  await user.click(work());
+  setWidth(700);
+  expect(headerIcons(chat())).toEqual(["Open projects", "Side chat", "Terminal", "Files", "Work"]);
+  act(() => FakeWebSocket.last.push(changeOf(12, "folders.updated", { projectId: 10, folders: [{ ...folder, removedAt: 1001 }] })));
+  expect(headerIcons(chat())).toEqual(["Open projects", "Side chat", "Terminal", "Work"]);
+});
+
 it("changes projects and keeps a draft on its own conversation", async () => {
   const user = await open();
   const input = await within(chat()).findByRole("textbox");
@@ -356,10 +373,11 @@ it("keeps the current project when a narrow selection is cancelled, and closes o
 
 it("reads retained conversations without an expired countdown and follows the restored project", async () => {
   const user = await open();
+  act(() => FakeWebSocket.last.push(changeOf(11, "folders.updated", { projectId: 20, folders: [makeFolder({ projectId: 20 })] })));
   const update = (seq: number, archivedAt: number | null) => act(() => FakeWebSocket.last.push(changeOf(seq, "pm.updated", {
     pm: makePm({ id: 2, name: "Blog", archivedAt }),
   })));
-  update(11, Date.now());
+  update(12, Date.now());
   expect(within(projects()!).queryByText("Blog")).toBeNull();
   await user.click(projectButton("Archived"));
   await user.click(projectButton("Blog 7 days left"));
@@ -367,12 +385,19 @@ it("reads retained conversations without an expired countdown and follows the re
   expect(await within(blog).findByText("Archived, 7 days left")).toBeInTheDocument();
   expect(within(blog).queryByRole("textbox")).toBeNull();
   expect(within(blog).queryByRole("button", { name: "Files" })).toBeNull();
+  expect(headerIcons(blog)).toEqual(["Work"]);
   expect(within(blog).getByRole("button", { name: "Restore" })).toBeInTheDocument();
-  update(12, 1);
+  await user.click(work());
+  setWidth(700);
+  expect(headerIcons(blog)).toEqual(["Open projects", "Work"]);
+  setWidth(1280);
+  await user.click(work());
+  update(13, 1);
   expect(projectButton("Blog")).toBeInTheDocument();
   expect(within(blog).getByText("Archived")).toBeInTheDocument();
-  update(13, null);
+  update(14, null);
   expect(await within(blog).findByRole("textbox")).toBeInTheDocument();
+  expect(headerIcons(blog)).toEqual(["Side chat", "Terminal", "Files", "Work"]);
   expect(within(projects()!).queryByText("Archived")).toBeNull();
 });
 
@@ -407,4 +432,27 @@ it("opens the bundled update in the browser and keeps Usage separate from Settin
   expect(await screen.findByRole("dialog", { name: "Usage" })).toBeInTheDocument();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("guards a side chat over a Worker and returns to that Worker with the original project log", async () => {
+  slots.edit = true;
+  const user = await open("#/w/90");
+  const start = () => screen.getByRole("button", { name: "Side chat" });
+  const log = within(chat()).getByRole("log");
+  await user.click(start());
+  await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+  expect(side("#9 Fix the double charge")).toBeInTheDocument();
+  await user.click(start());
+  await user.click(await screen.findByRole("button", { name: "Discard" }));
+  const draft = await screen.findByRole("region", { name: "Side chat" });
+  expect(start()).toHaveAttribute("aria-pressed", "true");
+  expect(within(draft).getByRole("textbox")).toBeInTheDocument();
+  await user.click(within(draft).getByRole("button", { name: "Back" }));
+  await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+  expect(side("Side chat")).toBe(draft);
+  await user.click(within(draft).getByRole("button", { name: "Back" }));
+  await user.click(await screen.findByRole("button", { name: "Discard" }));
+  expect(await screen.findByRole("region", { name: "#9 Fix the double charge" })).toBeInTheDocument();
+  expect(within(chat()).getByRole("log")).toBe(log);
+  expect(location.hash).toBe("#/w/90");
 });

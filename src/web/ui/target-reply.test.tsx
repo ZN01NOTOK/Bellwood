@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { createRef } from "react";
 import remarkGfm from "remark-gfm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { remarkChartBlocks } from "../charts/remark-chart-blocks.ts";
@@ -113,6 +114,34 @@ it("copies code as it is, and says so when it could not", async () => {
   await user.click(screen.getByRole("button", { name: "Copy" }));
   expect(write).toHaveBeenCalledExactlyOnceWith("a\n  b");
   expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+});
+
+it("fills a page with a whole file, and leaves its name and Copy to the header", () => {
+  const code = Array.from({ length: 10_000 }, (_, i) => `\t${i + 1}  <b>&amp;</b>`).join("\n");
+  const body = createRef<HTMLDivElement>();
+  render(<TargetCodeBlock place="page" code={code} name="callbacks.log" language="log" bodyRef={body} />);
+  const page = screen.getByRole("group", { name: "callbacks.log" });
+  expect(body.current).toBe(page);
+  expect(page).toHaveAttribute("tabindex", "0");
+  expect(page.querySelector("code")!.childNodes).toHaveLength(1);
+  expect(page.querySelector("code")!.textContent).toBe(code);
+  expect(screen.queryByText("callbacks.log")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  expect(document.querySelector(".t-code")).toBeNull();
+});
+
+it("follows Markdown to its source and back, and keeps the card in a message", () => {
+  const text = "# Plan\n\n```ts\nconst a = 1;\n```\n";
+  const view = (source: boolean) => source ? <TargetCodeBlock place="page" code={text} name="plan.md" /> : <TargetProse text={text} />;
+  const { rerender } = render(view(false));
+  expect(document.querySelector(".t-prose .t-code .t-code-body")).toHaveTextContent("const a = 1;");
+  expect(document.querySelector(".t-code-page")).toBeNull();
+  rerender(view(true));
+  expect(document.querySelector(".t-code-page code")!.textContent).toBe(text);
+  expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  rerender(view(false));
+  expect(screen.getByRole("heading", { name: "Plan" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
 });
 
 it.each(["code", "command"])("keeps keyboard focus for a retry when copying %s fails", async (kind) => {

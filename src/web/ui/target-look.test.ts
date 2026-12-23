@@ -58,6 +58,13 @@ describe("target look", () => {
     expect(styles(".t-code[data-line] > .t-code-body")).toMatchObject({ "white-space": "pre" });
   });
 
+  it("gives a page of code no card and scrolls its long lines with the page", () => {
+    const page = styles(".t-code-page");
+    expect(page).toMatchObject({ flex: "1", "min-height": "0", overflow: "auto", font: "var(--t-type-code)" });
+    expect(Object.keys(page).filter((prop) => /^(?:border|box-shadow|background)/.test(prop))).toEqual([]);
+    expect(styles(".t-code-page > pre")).toMatchObject({ width: "max-content", "min-width": "100%", "white-space": "pre" });
+  });
+
   it("keeps target.css and UI_TARGET in step, both ways", () => {
     const want = expected();
     const light = declared(head!);

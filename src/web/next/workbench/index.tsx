@@ -52,6 +52,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const { main, right, workButton, markClosed } = useColumnFocus(isCovered, !isOpen);
   const closeColumn = useCallback(() => close(markClosed), [close, markClosed]);
   const showMessage = useCallback((id: number) => openMessage(id, isCovered), [openMessage, isCovered]);
+  const isFilesShown = shown?.kind === "files";
   return (
     <AreaRoot area="workbench">
       <FilePreviewHostProvider value={column.host}>
@@ -72,6 +73,8 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                         place={place}
                         name={content.active?.name ?? null}
                         isArchived={content.active?.pm?.archivedAt != null}
+                        isFilesShown={isFilesShown}
+                        onToggleFiles={() => (isFilesShown ? close() : column.openFiles())}
                         isWorkShown={shown?.kind === "work"}
                         focus={content.focus}
                         onFocusDone={content.clearFocus}
@@ -96,6 +99,8 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                         content={shown}
                         model={model}
                         shell={content}
+                        files={column.files}
+                        onFilesLocation={column.remember}
                         onBrowseFolder={column.openFiles}
                         onOpenWorker={column.openWorker}
                         onOpenMessage={showMessage}

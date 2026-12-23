@@ -113,6 +113,10 @@ export const STAGED_SLOTS_MAX = 64;
 export const PROJECT_FILES_SEARCH_DEBOUNCE_MS = 180;
 export const PROJECT_FILES_VISITS_MAX = 64;
 export const PROJECT_FILES_STALE_MS = 10_000;
+// Folders one visit to the file tree keeps open. Opening one more closes the oldest.
+export const PROJECT_FILES_EXPANDED_MAX = 200;
+// Folders read at once, well below what a computer answers at a time, so a large tree never runs into its limit.
+export const PROJECT_FILES_READS_MAX = 6;
 export const PROVIDERS_SPLIT_MIN_REM = 48;
 export const PROVIDER_AUTH_FLOW_TRACK_MAX = 64;
 export const MEMORY_AUDIT_CACHE_MAX = 32;

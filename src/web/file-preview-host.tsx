@@ -6,6 +6,7 @@ import { useClient, useContentOwner } from "./device-scope.tsx";
 import { cardTarget, holdRead, onReadScopeRemoved, readDevice } from "./read-scope.ts";
 import { useServerInfo } from "./server-info.tsx";
 import type { PreviewFile } from "./components/FilePreview.tsx";
+import type { FileReading } from "./use-kept-scroll.ts";
 
 interface OpenedFile {
   file: PreviewFile;
@@ -17,6 +18,8 @@ export interface WorkPanelPreview extends OpenedFile {
   origin: "conversation";
   scope?: { client: ReturnType<typeof useClient>; server: ReturnType<typeof useServerInfo> };
   returnLabel: string | null;
+  /** Where the reader is in it. It comes back together with the preview. */
+  reading?: FileReading;
 }
 
 export interface FilePreviewHostApi {
@@ -71,7 +74,7 @@ export function useConversationFilePreview() {
   return {
     openFile(file: PreviewFile) {
       const held = holdRead(cardTarget(readDevice(client.device), owner));
-      if (openPreview && previewKindOfFile(file) !== "image") openPreview({ origin: "conversation", file, held, returnLabel: null, scope: { client, server } });
+      if (openPreview && previewKindOfFile(file) !== "image") openPreview({ origin: "conversation", file, held, returnLabel: null, scope: { client, server }, reading: { position: { top: 0, left: 0 } } });
       else setOpened({ file, held });
     },
     dialog: opened && <OpenedDialog file={opened.file} held={opened.held} onClose={close} />,

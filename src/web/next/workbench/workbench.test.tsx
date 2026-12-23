@@ -104,6 +104,21 @@ it("opens and closes Work from its icon", async () => {
   expect(side("Work")).toBeNull();
 });
 
+it("opens the files of the project from their icon, without a way back, and closes them again", async () => {
+  const user = await open();
+  const files = screen.getByRole("button", { name: "Files" });
+  expect(files).toHaveAttribute("aria-pressed", "false");
+  await user.click(files);
+  const page = await screen.findByRole("region", { name: "Files" });
+  expect(location.hash).toBe("#/pm/1/files");
+  expect(files).toHaveAttribute("aria-pressed", "true");
+  expect(page).not.toHaveTextContent("Not ready yet");
+  expect(within(page).queryByRole("button", { name: "Back" })).toBeNull();
+  await user.click(files);
+  expect(side("Files")).toBeNull();
+  expect(location.hash).toBe("#/c/1");
+});
+
 it.each([
   ["#/w/90", "Fix the double charge"],
   ["#/pm/1/files", "Files"],

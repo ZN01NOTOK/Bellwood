@@ -3,16 +3,18 @@ import { TargetIconButton } from "../../ui/button.tsx";
 import { Empty, LoadFailed } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
-import { PanelRight } from "../../ui/target-icons.ts";
+import { Folder, PanelRight } from "../../ui/target-icons.ts";
 import type { ChatPlace } from "../chat-place.ts";
 import { ProjectChat } from "../chat/index.tsx";
 
 /** The conversation that the address names, under the name of its project. */
-export function MainColumn({ place, name, isArchived, isWorkShown, onToggleWork, workButton }: {
+export function MainColumn({ place, name, isArchived, isFilesShown, onToggleFiles, isWorkShown, onToggleWork, workButton }: {
   place: ChatPlace;
   /** Null on Router, which has a header of its own. */
   name: string | null;
   isArchived: boolean;
+  isFilesShown: boolean;
+  onToggleFiles: () => void;
   isWorkShown: boolean;
   onToggleWork: () => void;
   workButton: Ref<HTMLButtonElement>;
@@ -25,7 +27,12 @@ export function MainColumn({ place, name, isArchived, isWorkShown, onToggleWork,
       place="chat"
       mode="fill"
       title={name}
-      actions={<TargetIconButton ref={workButton} aria-label="Work" aria-pressed={isWorkShown} onClick={onToggleWork}><PanelRight /></TargetIconButton>}
+      actions={
+        <>
+          {!isArchived && <TargetIconButton aria-label="Files" aria-pressed={isFilesShown} onClick={onToggleFiles}><Folder /></TargetIconButton>}
+          <TargetIconButton ref={workButton} aria-label="Work" aria-pressed={isWorkShown} onClick={onToggleWork}><PanelRight /></TargetIconButton>
+        </>
+      }
     >
       {isArchived ? <Empty>Not ready yet</Empty> : <ProjectChat target={place.target} />}
     </TargetPanel>

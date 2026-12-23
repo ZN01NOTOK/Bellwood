@@ -51,6 +51,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const panelRem = isCovered ? 0 : SHELL_PANEL_REM.min;
   const { main, right, workButton, markClosed } = useColumnFocus(isCovered, !isOpen);
   const closeColumn = useCallback(() => close(markClosed), [close, markClosed]);
+  const isFilesShown = shown?.kind === "files";
   return (
     <AreaRoot area="workbench">
       <FilePreviewHostProvider value={column.host}>
@@ -71,6 +72,8 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                         place={place}
                         name={content.active?.name ?? null}
                         isArchived={content.active?.pm?.archivedAt != null}
+                        isFilesShown={isFilesShown}
+                        onToggleFiles={() => (isFilesShown ? close() : column.openFiles())}
                         isWorkShown={shown?.kind === "work"}
                         onToggleWork={column.toggleWork}
                         workButton={workButton}
@@ -89,7 +92,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                     onCommit={(rem) => commit("panel", rem)}
                   >
                     <div ref={right} className="flex min-h-0 min-w-0 flex-1 flex-col">
-                      <RightColumn content={shown} model={model} shell={content} onBrowseFolder={column.openFiles} onBack={column.canGoBack ? column.back : undefined} onClose={closeColumn} />
+                      <RightColumn content={shown} model={model} shell={content} files={column.files} onFilesLocation={column.remember} onBrowseFolder={column.openFiles} onBack={column.canGoBack ? column.back : undefined} onClose={closeColumn} />
                     </div>
                   </TargetPane>
                 )}

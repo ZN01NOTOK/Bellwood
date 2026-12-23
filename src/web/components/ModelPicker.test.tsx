@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentSetting, AgentVendor, ModelCatalog } from "../../shared/index.ts";
+import { pointerClick, pointerType } from "../test-pointer.ts";
 import { Chip } from "../ui/chip.tsx";
 import { ModelPicker, type ModelPickerProps } from "./ModelPicker.tsx";
 
@@ -38,7 +39,7 @@ function Page(props: Partial<ModelPickerProps>) {
 async function opened(props: Partial<ModelPickerProps> = {}) {
   const save = vi.fn<ModelPickerProps["onSave"]>(async () => {});
   const view = render(<Page onSave={save} {...props} />);
-  await userEvent.click(screen.getByRole("button", { name: "Opus" }));
+  await pointerClick(screen.getByRole("button", { name: "Opus" }));
   return { save, view };
 }
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -47,14 +48,14 @@ const choice = (name: string | RegExp) => screen.getByRole("menuitemradio", { na
 it("changes nothing until Save, and Cancel drops the draft", async () => {
   const { save } = await opened();
   expect(button("Save")).toHaveAttribute("aria-disabled", "true");
-  await userEvent.click(choice("sonnet"));
+  await pointerClick(choice("sonnet"));
   expect(save).not.toHaveBeenCalled();
-  await userEvent.click(button("Cancel"));
+  await pointerClick(button("Cancel"));
   expect(button("Opus")).toHaveFocus();
-  await userEvent.click(button("Opus"));
+  await pointerClick(button("Opus"));
   expect(choice("opus")).toHaveAttribute("aria-checked", "true");
-  await userEvent.click(choice("sonnet"));
-  await userEvent.click(button("Save"));
+  await pointerClick(choice("sonnet"));
+  await pointerClick(button("Save"));
   expect(save).toHaveBeenCalledExactlyOnceWith({ vendor: "claude", model: "sonnet", effort: "low" });
   await waitFor(() => expect(button("Opus")).toHaveFocus());
 });
@@ -87,15 +88,15 @@ it("changes provider, model and effort with the keyboard only", async () => {
 
 it("goes back to the default effort", async () => {
   const { save } = await opened();
-  await userEvent.click(screen.getByTitle("Low"));
+  await pointerClick(screen.getByTitle("Low"));
   expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "0");
-  await userEvent.click(button("Save"));
+  await pointerClick(button("Save"));
   expect(save).toHaveBeenCalledWith({ ...NOW, effort: null });
 });
 
 it("checks a name you write before it can be saved", async () => {
   const { save } = await opened();
-  await userEvent.click(choice("Custom…"));
+  await pointerClick(choice("Custom…"));
   const field = screen.getByRole("textbox", { name: "Model name" });
   await waitFor(() => expect(field).toHaveFocus());
   await userEvent.keyboard("my model{Enter}");
@@ -103,26 +104,26 @@ it("checks a name you write before it can be saved", async () => {
   expect(button("Save")).toHaveAttribute("aria-disabled", "true");
   expect(save).not.toHaveBeenCalled();
   await userEvent.clear(field);
-  await userEvent.type(field, "my-model{Enter}");
+  await pointerType(field, "my-model{Enter}");
   expect(save).toHaveBeenCalledExactlyOnceWith({ vendor: "claude", model: "my-model", effort: "low" });
 });
 
 it("offers to sign in and cannot save a provider that is signed out", async () => {
   const signIn = vi.fn();
   const { save } = await opened({ onSignIn: signIn });
-  await userEvent.click(button("Provider: Claude Code"));
-  await userEvent.click(choice(/Kimi Code/));
-  await userEvent.click(button("Save"));
+  await pointerClick(button("Provider: Claude Code"));
+  await pointerClick(choice(/Kimi Code/));
+  await pointerClick(button("Save"));
   expect(save).not.toHaveBeenCalled();
-  await userEvent.click(button("Sign in"));
+  await pointerClick(button("Sign in"));
   expect(signIn).toHaveBeenCalledExactlyOnceWith("kimi");
 });
 
 it("does not offer a provider that is out of quota, and says until when", async () => {
   await opened({ unavailable: { codex: "Until 15:05" } });
-  await userEvent.click(button("Provider: Claude Code"));
+  await pointerClick(button("Provider: Claude Code"));
   expect(choice(/Codex/)).toHaveTextContent("Until 15:05");
-  await userEvent.click(choice(/Codex/));
+  await pointerClick(choice(/Codex/));
   expect(choice("Claude Code")).toBeInTheDocument();
 });
 
@@ -130,14 +131,14 @@ describe("a provider that becomes unavailable while the picker is open", () => {
   const LIMIT = { claude: "Until 15:05" };
   const submit = {
     "the button": async () => {
-      await userEvent.click(choice("sonnet"));
-      return () => userEvent.click(button("Save"));
+      await pointerClick(choice("sonnet"));
+      return () => pointerClick(button("Save"));
     },
     Enter: async () => {
-      await userEvent.click(choice("Custom…"));
+      await pointerClick(choice("Custom…"));
       const field = screen.getByRole("textbox", { name: "Model name" });
-      await userEvent.type(field, "sonnet");
-      return () => userEvent.type(field, "{Enter}");
+      await pointerType(field, "sonnet");
+      return () => pointerType(field, "{Enter}");
     },
   };
 
@@ -165,17 +166,17 @@ describe("a provider that becomes unavailable while the picker is open", () => {
   it("still lets you save another provider or Auto", async () => {
     const { save, view } = await opened({ auto: true, unavailable: LIMIT });
     expect(choice("opus")).toHaveAttribute("aria-checked", "true");
-    await userEvent.click(button("Provider: Claude Code"));
+    await pointerClick(button("Provider: Claude Code"));
     expect(screen.getAllByText("Until 15:05")).toHaveLength(1);
-    await userEvent.click(choice("Codex"));
+    await pointerClick(choice("Codex"));
     expect(screen.queryByText("Until 15:05")).not.toBeInTheDocument();
-    await userEvent.click(button("Save"));
+    await pointerClick(button("Save"));
     expect(save).toHaveBeenLastCalledWith({ vendor: "codex", model: null, effort: null });
     view.unmount();
     const auto = await opened({ auto: true, unavailable: LIMIT });
-    await userEvent.click(button("Provider: Claude Code"));
-    await userEvent.click(choice("Auto"));
-    await userEvent.click(button("Save"));
+    await pointerClick(button("Provider: Claude Code"));
+    await pointerClick(choice("Auto"));
+    await pointerClick(button("Save"));
     expect(auto.save).toHaveBeenCalledExactlyOnceWith(null);
   });
 
@@ -183,7 +184,7 @@ describe("a provider that becomes unavailable while the picker is open", () => {
     const signIn = vi.fn();
     await opened({ onSignIn: signIn, value: { vendor: "kimi", model: null, effort: null }, unavailable: { kimi: "Until 15:05" } });
     expect(screen.getByText("Until 15:05")).toBeVisible();
-    await userEvent.click(button("Sign in"));
+    await pointerClick(button("Sign in"));
     expect(signIn).toHaveBeenCalledExactlyOnceWith("kimi");
   });
 });
@@ -194,17 +195,17 @@ it("stays open while it saves and keeps your choice when that fails", async () =
     fail = reject;
   }));
   await opened({ onSave: save });
-  await userEvent.click(choice("sonnet"));
-  await userEvent.click(button("Save"));
-  await userEvent.click(button(/Save/));
-  await userEvent.click(choice("opus"));
+  await pointerClick(choice("sonnet"));
+  await pointerClick(button("Save"));
+  await pointerClick(button(/Save/));
+  await pointerClick(choice("opus"));
   await userEvent.keyboard("{Escape}");
   expect(save).toHaveBeenCalledTimes(1);
   expect(choice("sonnet")).toHaveAttribute("aria-checked", "true");
   fail(new Error("Could not save the model"));
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the model");
   expect(choice("sonnet")).toHaveAttribute("aria-checked", "true");
-  await userEvent.click(button("Save"));
+  await pointerClick(button("Save"));
   expect(save).toHaveBeenCalledTimes(2);
 });
 
@@ -225,7 +226,7 @@ describe("a picker that stays open while the page goes on to another conversatio
   it.each(["floating", "on a phone"])("drops the draft and shows what the next one uses, %s", async (where) => {
     if (where === "on a phone") vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     const { save, view } = await opened();
-    await userEvent.click(choice("sonnet"));
+    await pointerClick(choice("sonnet"));
     view.rerender(<Page id="w2" value={{ vendor: "codex", model: "sol", effort: null }} onSave={save} />);
     expect(choice("sol")).toHaveAttribute("aria-checked", "true");
     expect(button("Save")).toHaveAttribute("aria-disabled", "true");
@@ -238,8 +239,8 @@ describe("a picker that stays open while the page goes on to another conversatio
 
   it("keeps the draft and the focus when the same one is only rendered again", async () => {
     const { view } = await opened();
-    await userEvent.click(choice("Custom…"));
-    await userEvent.type(screen.getByRole("textbox"), "my-");
+    await pointerClick(choice("Custom…"));
+    await pointerType(screen.getByRole("textbox"), "my-");
     const save = vi.fn<ModelPickerProps["onSave"]>(async () => {});
     view.rerender(<Page onSave={save} />);
     await userEvent.keyboard("model{Enter}");
@@ -249,11 +250,11 @@ describe("a picker that stays open while the page goes on to another conversatio
   it("leaves a save on its way with the last one, whichever ends first", async () => {
     const { calls, end, props } = slow();
     const { view } = await opened(props("w1"));
-    await userEvent.click(choice("sonnet"));
-    await userEvent.click(button("Save"));
+    await pointerClick(choice("sonnet"));
+    await pointerClick(button("Save"));
     view.rerender(<Page {...props("w2")} />);
-    await userEvent.click(choice("sonnet"));
-    await userEvent.click(button("Save"));
+    await pointerClick(choice("sonnet"));
+    await pointerClick(button("Save"));
     expect(calls).toEqual([["w1", "sonnet"], ["w2", "sonnet"]]);
     await end("w1");
     expect(button(/Save/)).toHaveAttribute("aria-busy", "true");
@@ -264,14 +265,14 @@ describe("a picker that stays open while the page goes on to another conversatio
   it("does not show why the last one was not saved, and is locked again only where a save is on its way", async () => {
     const { end, props } = slow();
     const { view } = await opened(props("w1"));
-    await userEvent.click(choice("sonnet"));
-    await userEvent.click(button("Save"));
+    await pointerClick(choice("sonnet"));
+    await pointerClick(button("Save"));
     view.rerender(<Page {...props("w2")} />);
-    await userEvent.click(screen.getByTitle("High"));
+    await pointerClick(screen.getByTitle("High"));
     view.rerender(<Page {...props("w1")} />);
     expect(button(/Save/)).toHaveAttribute("aria-busy", "true");
     view.rerender(<Page {...props("w2")} />);
-    await userEvent.click(screen.getByTitle("High"));
+    await pointerClick(screen.getByTitle("High"));
     await end("w1", "Could not save the model");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", "High");
@@ -289,22 +290,22 @@ describe("a picker that stays open while the page goes on to another conversatio
 it("waits for the turn to end before another provider change", async () => {
   const { save } = await opened({ switchingTo: "codex" });
   expect(screen.getByText("Switching to Codex after this turn")).toBeInTheDocument();
-  await userEvent.click(choice("sonnet"));
+  await pointerClick(choice("sonnet"));
   expect(choice("opus")).toHaveAttribute("aria-checked", "true");
-  await userEvent.click(button("Save"));
+  await pointerClick(button("Save"));
   expect(save).not.toHaveBeenCalled();
 });
 
 it("saves Auto as null, only where it is offered", async () => {
   const { save, view } = await opened({ auto: true });
-  await userEvent.click(button("Provider: Claude Code"));
-  await userEvent.click(choice("Auto"));
+  await pointerClick(button("Provider: Claude Code"));
+  await pointerClick(choice("Auto"));
   expect(screen.queryByRole("slider")).not.toBeInTheDocument();
-  await userEvent.click(button("Save"));
+  await pointerClick(button("Save"));
   expect(save).toHaveBeenCalledExactlyOnceWith(null);
   view.unmount();
   await opened();
-  await userEvent.click(button("Provider: Claude Code"));
+  await pointerClick(button("Provider: Claude Code"));
   expect(screen.queryByRole("menuitemradio", { name: "Auto" })).not.toBeInTheDocument();
 });
 
@@ -312,11 +313,11 @@ it("is a window on a phone and still gives the focus back", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   const { save } = await opened();
   expect(screen.getByRole("dialog", { name: "Change model" })).toHaveClass("t-window");
-  await userEvent.click(button("Provider: Claude Code"));
+  await pointerClick(button("Provider: Claude Code"));
   await userEvent.keyboard("{Escape}");
   expect(button("Provider: Claude Code")).toHaveFocus();
-  await userEvent.click(choice("sonnet"));
-  await userEvent.click(button("Save"));
+  await pointerClick(choice("sonnet"));
+  await pointerClick(button("Save"));
   expect(save).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(button("Opus")).toHaveFocus());
 });

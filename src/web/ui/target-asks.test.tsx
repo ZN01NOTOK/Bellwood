@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ANSWERED_NOTICE_MS, SETTLE_MS, TOAST_MS } from "../limits.ts";
+import { pointerClick } from "../test-pointer.ts";
 import { TargetButton } from "./button.tsx";
 import { Confirm } from "./confirm.tsx";
 import { FormDialog, FormLine } from "./form-dialog.tsx";
@@ -206,18 +207,18 @@ it("starts a confirmation on the way out and gives the focus back", async () => 
 it("stays while it is busy, then says what failed", async () => {
   const confirm = vi.fn();
   const { rerender } = render(<Ending onConfirm={confirm} />);
-  await userEvent.click(screen.getByRole("button", { name: "Open" }));
+  await pointerClick(screen.getByRole("button", { name: "Open" }));
   rerender(<Ending busy onConfirm={confirm} />);
   await userEvent.keyboard("{Escape}");
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  await userEvent.click(screen.getByRole("button", { name: /Archive/ }));
+  await pointerClick(screen.getByRole("button", { name: "Cancel" }));
+  await pointerClick(screen.getByRole("button", { name: /Archive/ }));
   expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   expect(confirm).not.toHaveBeenCalled();
   rerender(<Ending error="It was not archived" onConfirm={confirm} />);
   expect(screen.getByRole("alert")).toHaveTextContent("It was not archived");
-  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await pointerClick(screen.getByRole("button", { name: "Try again" }));
   expect(confirm).toHaveBeenCalledTimes(1);
-  await userEvent.click(screen.getByRole("button", { name: "Close" }));
+  await pointerClick(screen.getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 });
 

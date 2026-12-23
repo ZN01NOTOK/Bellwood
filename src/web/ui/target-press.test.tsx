@@ -35,7 +35,8 @@ it.each([
   { name: "Dismiss", view: (run: () => void) => <Strip id="s" onDismiss={run}>Failed</Strip> },
   { name: "Retry", view: (run: () => void) => <Strip id="s" action={{ label: "Retry", onClick: run }}>Failed</Strip> },
   { name: "Sign out", view: (run: () => void) => <TargetSettingsRow label="Account" question={{ id: "sign-out:a", text: "Sign out?", verb: "Sign out", onConfirm: run, onCancel: vi.fn() }} /> },
-])("does not let an early mouse click spend a later pen or Space press on $name", ({ name, view }) => {
+].flatMap((part) => [0, 1].map((pointerId) => ({ ...part, pointerId }))))("does not let an early mouse click spend a later pen or Space press on $name, with the mouse as pointer $pointerId", ({ name, view, pointerId }) => {
+  const mouse = { pointerId, pointerType: "mouse" };
   const run = vi.fn();
   const { unmount } = render(view(run));
   down(name, mouse);

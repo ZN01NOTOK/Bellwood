@@ -28,23 +28,6 @@ Element.prototype.setPointerCapture ??= () => {};
 Element.prototype.releasePointerCapture ??= () => {};
 Element.prototype.scrollIntoView ??= () => {};
 
-// user-event numbers its pointers but gives every click pointer 0. A browser gives it the pointer that was pressed, which the press guard compares.
-const view = document.defaultView as Window & typeof globalThis;
-let pressed = 0;
-view.PointerEvent = class extends view.PointerEvent {
-  constructor(type: string, init?: PointerEventInit) {
-    super(type, init);
-    // user-event defines the number again, and only a configurable one can be corrected afterwards.
-    if (type === "click") Object.defineProperty(this, "pointerId", { configurable: true, value: init?.pointerId ?? 0 });
-  }
-};
-document.addEventListener("pointerdown", (event) => {
-  pressed = event.pointerId;
-}, true);
-document.addEventListener("click", (event) => {
-  if (event.detail > 0 && "pointerId" in event && event.pointerId === 0) Object.defineProperty(event, "pointerId", { value: pressed });
-}, true);
-
 // react-resizable-panels listens on document pointerdown in capture phase and hit-tests rects at (0,0).
 // In un-laid-out jsdom every rect is 0x0 at (0,0), so keep un-laid-out groups/separators off-screen unless explicitly mocked.
 const nativeGetBoundingClientRect = Element.prototype.getBoundingClientRect;

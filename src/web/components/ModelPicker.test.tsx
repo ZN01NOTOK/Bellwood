@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentSetting, AgentVendor, ModelCatalog } from "../../shared/index.ts";
 import { Chip } from "../ui/chip.tsx";
 import { ModelPicker, type ModelPickerProps } from "./ModelPicker.tsx";
@@ -124,6 +124,68 @@ it("does not offer a provider that is out of quota, and says until when", async 
   expect(choice(/Codex/)).toHaveTextContent("Until 15:05");
   await userEvent.click(choice(/Codex/));
   expect(choice("Claude Code")).toBeInTheDocument();
+});
+
+describe("a provider that becomes unavailable while the picker is open", () => {
+  const LIMIT = { claude: "Until 15:05" };
+  const submit = {
+    "the button": async () => {
+      await userEvent.click(choice("sonnet"));
+      return () => userEvent.click(button("Save"));
+    },
+    Enter: async () => {
+      await userEvent.click(choice("Custom…"));
+      const field = screen.getByRole("textbox", { name: "Model name" });
+      await userEvent.type(field, "sonnet");
+      return () => userEvent.type(field, "{Enter}");
+    },
+  };
+
+  it.each([
+    { by: "the button", when: "before" },
+    { by: "the button", when: "after" },
+    { by: "Enter", when: "before" },
+    { by: "Enter", when: "after" },
+  ] as const)("cannot be saved with $by when that happens $when you choose, says why, and can be once it is over", async ({ by, when }) => {
+    const { save, view } = await opened();
+    const limit = (unavailable: ModelPickerProps["unavailable"]) => view.rerender(<Page onSave={save} {...(unavailable && { unavailable })} />);
+    if (when === "before") limit(LIMIT);
+    const press = await submit[by]();
+    if (when === "after") limit(LIMIT);
+    expect(screen.getByText("Until 15:05")).toBeVisible();
+    expect(button("Save")).toHaveAttribute("aria-disabled", "true");
+    await press();
+    expect(save).not.toHaveBeenCalled();
+    limit(undefined);
+    expect(screen.queryByText("Until 15:05")).not.toBeInTheDocument();
+    await press();
+    expect(save).toHaveBeenCalledExactlyOnceWith({ vendor: "claude", model: "sonnet", effort: "low" });
+  });
+
+  it("still lets you save another provider or Auto", async () => {
+    const { save, view } = await opened({ auto: true, unavailable: LIMIT });
+    expect(choice("opus")).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(button("Provider: Claude Code"));
+    expect(screen.getAllByText("Until 15:05")).toHaveLength(1);
+    await userEvent.click(choice("Codex"));
+    expect(screen.queryByText("Until 15:05")).not.toBeInTheDocument();
+    await userEvent.click(button("Save"));
+    expect(save).toHaveBeenLastCalledWith({ vendor: "codex", model: null, effort: null });
+    view.unmount();
+    const auto = await opened({ auto: true, unavailable: LIMIT });
+    await userEvent.click(button("Provider: Claude Code"));
+    await userEvent.click(choice("Auto"));
+    await userEvent.click(button("Save"));
+    expect(auto.save).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it("keeps the way to sign in", async () => {
+    const signIn = vi.fn();
+    await opened({ onSignIn: signIn, value: { vendor: "kimi", model: null, effort: null }, unavailable: { kimi: "Until 15:05" } });
+    expect(screen.getByText("Until 15:05")).toBeVisible();
+    await userEvent.click(button("Sign in"));
+    expect(signIn).toHaveBeenCalledExactlyOnceWith("kimi");
+  });
 });
 
 it("stays open while it saves and keeps your choice when that fails", async () => {

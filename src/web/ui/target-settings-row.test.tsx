@@ -97,7 +97,7 @@ function SignOut({ onOut, onClose }: { onOut: () => void; onClose: () => void })
   const [asks, setAsks] = useState(false);
   return (
     <TargetWindow open label="Settings" width="settings" onClose={onClose}>
-      <TargetSettingsRow label="Sign out" acts onOpen={() => setAsks(true)} question={asks ? { text: "Sign out of Codex?", verb: "Sign out", onConfirm: onOut, onCancel: () => setAsks(false) } : null} />
+      <TargetSettingsRow label="Sign out" acts onOpen={() => setAsks(true)} question={asks ? { id: "sign-out:codex", text: "Sign out of Codex?", verb: "Sign out", onConfirm: onOut, onCancel: () => setAsks(false) } : null} />
     </TargetWindow>
   );
 }
@@ -122,7 +122,7 @@ it("asks in the place of the row, starts on Cancel, and Escape goes back to the 
 it("runs the verb once the question has stood still", () => {
   vi.useFakeTimers({ toFake: ["performance"] });
   const out = vi.fn();
-  render(<TargetSettingsRow label="Sign out" question={{ text: "Sign out of Codex?", verb: "Sign out", onConfirm: out, onCancel: () => {} }} />);
+  render(<TargetSettingsRow label="Sign out" question={{ id: "sign-out:codex", text: "Sign out of Codex?", verb: "Sign out", onConfirm: out, onCancel: () => {} }} />);
   vi.advanceTimersByTime(SETTLE_MS);
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(out).toHaveBeenCalledTimes(1);

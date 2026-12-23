@@ -217,6 +217,8 @@ export function RowError({ error, children }: { error?: ErrorLike; children?: Re
 }
 
 export interface TargetRowQuestion {
+  /** Which operation on which subject, such as sign-out and the account id: two accounts can share every word. A new id, text or verb starts its own half second without presses. */
+  id: string;
   text: string;
   /** The exact verb, such as Sign out. */
   verb: string;
@@ -304,7 +306,7 @@ export function TargetSettingsRow({ label, value, inlineAction, control, onOpen,
   const [done, showDone] = useDoneMark();
   const asks = question != null;
   useAskedFocus(row, asks);
-  const guard = usePressGuard(JSON.stringify([label, question?.text ?? null]));
+  const guard = usePressGuard(JSON.stringify([question?.id, question?.text, question?.verb]));
   const failed = error != null && error !== "";
   const hasValue = value !== undefined && value !== null && value !== "";
   const hasControl = inlineAction !== undefined || (control !== undefined && control !== null && control !== false);

@@ -113,10 +113,11 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
   const catalog = picked === null ? null : catalogOf(picked.vendor);
   const result = picked === null ? null : settingOf(picked, catalog);
   const next = result === null ? null : result.ok ? result.setting : undefined;
+  const state = catalog === null ? null : providerState(catalog, unavailable);
   const signedOut = catalog !== null && !isSelectable(catalog.availability);
   const pending = switchingTo !== null;
   const locked = saving || pending;
-  const canSave = !listing && !signedOut && !pending && next !== undefined && !sameSetting(next, value);
+  const canSave = !listing && state?.savable !== false && !pending && next !== undefined && !sameSetting(next, value);
 
   const focusTitle = () => root.current?.querySelector<HTMLElement>(".t-float-title")?.focus();
   useEffect(() => {
@@ -158,6 +159,7 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
   };
 
   const lines = [
+    state?.limit,
     pending ? `Switching to ${vendorLabel(switchingTo)} after this turn` : note,
   ].filter((line) => line !== undefined);
   return (
@@ -298,11 +300,22 @@ function sameSetting(a: AgentSetting | null, b: AgentSetting | null): boolean {
   return a === b || (a !== null && b !== null && a.vendor === b.vendor && a.model === b.model && a.effort === b.effort);
 }
 
+/** What a provider allows right now. The list and Save share it, because it can change while the picker is open. */
+function providerState(catalog: ModelCatalog, unavailable: Partial<Record<AgentVendor, string>>): { limit: string | undefined; pickable: boolean; savable: boolean } {
+  const limit = unavailable[catalog.vendor];
+  return {
+    limit,
+    // Picking a provider that is signed out is how you get to Sign in.
+    pickable: limit === undefined && catalog.availability !== "not_installed",
+    savable: limit === undefined && isSelectable(catalog.availability),
+  };
+}
+
 function providerItems(catalogs: readonly ModelCatalog[], unavailable: Partial<Record<AgentVendor, string>>, auto: boolean, manage: boolean): ChoiceItem[] {
   const providers = catalogs.map((catalog): ChoiceItem => {
-    const reason = unavailable[catalog.vendor];
-    const end = reason ?? AVAILABILITY_LABELS[catalog.availability];
-    return { id: catalog.vendor, name: catalog.label, ...(end == null ? {} : { end }), disabled: reason !== undefined || catalog.availability === "not_installed" };
+    const { limit, pickable } = providerState(catalog, unavailable);
+    const end = limit ?? AVAILABILITY_LABELS[catalog.availability];
+    return { id: catalog.vendor, name: catalog.label, ...(end == null ? {} : { end }), disabled: !pickable };
   });
   return [
     ...(auto ? [{ id: AUTO, name: "Auto" }] : []),

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TargetSettingsRow } from "../components/SettingsList.tsx";
+import { TargetSettingsRow, type TargetRowQuestion } from "../components/SettingsList.tsx";
 import { MAX_PENDING_POINTERS, SETTLE_MS } from "../limits.ts";
 import { Question } from "./question.tsx";
 import { PermissionStrip, Strip } from "./strip.tsx";
@@ -30,7 +30,7 @@ it.each([
   { name: "Allow", view: (run: () => void) => <PermissionStrip id="p" allow={{ label: "Allow", onClick: run }}>Run?</PermissionStrip> },
   { name: "Dismiss", view: (run: () => void) => <Strip id="s" onDismiss={run}>Failed</Strip> },
   { name: "Retry", view: (run: () => void) => <Strip id="s" action={{ label: "Retry", onClick: run }}>Failed</Strip> },
-  { name: "Sign out", view: (run: () => void) => <TargetSettingsRow label="Account" question={{ text: "Sign out?", verb: "Sign out", onConfirm: run, onCancel: vi.fn() }} /> },
+  { name: "Sign out", view: (run: () => void) => <TargetSettingsRow label="Account" question={{ id: "sign-out:a", text: "Sign out?", verb: "Sign out", onConfirm: run, onCancel: vi.fn() }} /> },
 ])("does not let an early mouse click spend a later pen or Space press on $name", ({ name, view }) => {
   const run = vi.fn();
   const { unmount } = render(view(run));
@@ -242,5 +242,96 @@ describe("a strip and a permission use the same rule", () => {
     down("Allow");
     up("Allow");
     expect([allow.mock.calls.length, deny.mock.calls.length]).toEqual([1, 1]);
+  });
+});
+
+describe("a question in a settings row belongs to one operation on one subject", () => {
+  const ran = vi.fn();
+  const left = vi.fn();
+  // Every render brings new callbacks, as a page does.
+  const row = (id: string, more: Partial<TargetRowQuestion> = {}) => (
+    <TargetSettingsRow label="Account" question={{ id, text: "Continue?", verb: "Sign out", onConfirm: () => ran(id), onCancel: () => left(id), ...more }} />
+  );
+  const holds = {
+    mouse: { start: (name: string) => down(name), end: up },
+    Space: {
+      start: (name: string) => fireEvent.keyDown(button(name), { key: " " }),
+      end: (name: string) => {
+        if (fireEvent.keyUp(button(name), { key: " " })) fireEvent.click(button(name), { detail: 0 });
+      },
+    },
+  };
+  beforeEach(() => {
+    ran.mockClear();
+    left.mockClear();
+  });
+
+  it.each([
+    { hold: "mouse", what: "another account with the same words", id: "sign-out:b", verb: "Sign out" },
+    { hold: "mouse", what: "another verb for the same account", id: "sign-out:a", verb: "Disconnect" },
+    { hold: "Space", what: "another account with the same words", id: "sign-out:b", verb: "Sign out" },
+    { hold: "Space", what: "another verb for the same account", id: "sign-out:a", verb: "Disconnect" },
+  ] as const)("does not give a held $hold to $what", ({ hold, id, verb }) => {
+    const { start, end } = holds[hold];
+    const { rerender } = render(row("sign-out:a"));
+    pass(LONG);
+    start("Sign out");
+    rerender(row(id, { verb }));
+    pass(LONG);
+    end(verb);
+    expect(ran).not.toHaveBeenCalled();
+    start(verb);
+    end(verb);
+    expect(ran).toHaveBeenCalledExactlyOnceWith(id);
+    start("Cancel");
+    rerender(row("sign-out:c"));
+    pass(LONG);
+    end("Cancel");
+    expect(left).not.toHaveBeenCalled();
+  });
+
+  it.each(["mouse", "Space"] as const)("keeps a held %s and the time already waited when the page only renders again", (hold) => {
+    const { start, end } = holds[hold];
+    const { rerender } = render(row("sign-out:a"));
+    pass(SETTLE_MS - 1);
+    rerender(row("sign-out:a"));
+    pass(1);
+    start("Sign out");
+    rerender(row("sign-out:a"));
+    end("Sign out");
+    expect(ran).toHaveBeenCalledExactlyOnceWith("sign-out:a");
+  });
+
+  it("asks again after Cancel with a new half second, and takes no repeat of a held Enter", () => {
+    const { rerender } = render(row("sign-out:a"));
+    pass(LONG);
+    down("Sign out");
+    rerender(<TargetSettingsRow label="Account" />);
+    rerender(row("sign-out:a"));
+    up("Sign out");
+    pass(LONG);
+    expect(fireEvent.keyDown(button("Sign out"), { key: "Enter", repeat: true })).toBe(false);
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it("tries the same operation again only with a press that began after it failed", () => {
+    const { rerender } = render(row("sign-out:a"));
+    pass(LONG);
+    down("Sign out");
+    up("Sign out");
+    rerender(row("sign-out:a", { busy: true }));
+    down("Sign out");
+    rerender(row("sign-out:a", { busy: false }));
+    up("Sign out");
+    expect(ran).toHaveBeenCalledTimes(1);
+    down("Sign out");
+    up("Sign out");
+    expect(ran).toHaveBeenCalledTimes(2);
+  });
+
+  it("cannot be asked without saying which one it is", () => {
+    // @ts-expect-error a question without an id
+    const question: TargetRowQuestion = { text: "Sign out?", verb: "Sign out", onConfirm: ran, onCancel: left };
+    expect(question).not.toHaveProperty("id");
   });
 });

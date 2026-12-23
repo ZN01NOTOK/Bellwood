@@ -269,6 +269,38 @@ export function validateAgentsRuleScopes(input: {
   return problems;
 }
 
+const PRE_PUSH_RULE_FILES = [
+  "AGENTS.md",
+  "CONTRIBUTING.md",
+  "docs/review-and-merge.md",
+  ".github/pull_request_template.md",
+  ".agents/skills/verify/SKILL.md",
+] as const;
+
+/** Splits Markdown into sentences, keeping a code block with the sentence that introduces it. */
+function ruleSentences(markdown: string): string[] {
+  return markdown
+    .replace(/\n+```\w*\n([\s\S]*?)\n```/gu, (_block, code: string) => ` ${code.replaceAll("\n", " ")}`)
+    .split(/\n|(?<=[.!?])\s+(?=[A-Z`])/u);
+}
+
+function validatePrePushRule(path: string, markdown: string): string[] {
+  const problems: string[] = [];
+  const sentences = ruleSentences(markdown);
+  const fallback = /\bWithout confirmed full CI on a PR to `main`/u;
+  if (!sentences.some((sentence) => /\bWith confirmed full CI on a PR to `main`.*\bpush(?:ed)? after the targeted checks/u.test(sentence))) {
+    problems.push(`${path} must let a PR to main with confirmed full CI push after the targeted checks.`);
+  }
+  if (!sentences.some((sentence) => fallback.test(sentence) && /pnpm lint\b.*pnpm typecheck\b.*pnpm test:related\b/u.test(sentence))) {
+    problems.push(`${path} must keep all three local checks without confirmed full CI on a PR to main.`);
+  }
+  for (const sentence of sentences) {
+    const requiresGate = /pnpm (?:lint|typecheck)\b|\brun `?pnpm test:related\b|^- \[ \] `pnpm test:related\b/iu.test(sentence);
+    if (requiresGate && !fallback.test(sentence)) problems.push(`${path} requires a local check outside the fallback: ${sentence.trim()}`);
+  }
+  return problems;
+}
+
 describe("docs/ living manual and hygiene guards", () => {
   const allDocsFiles = listFilesUnder(DOCS_DIR);
   const markdownFiles = allDocsFiles.filter((file) => file.endsWith(".md"));
@@ -502,5 +534,33 @@ describe("AGENTS.md rule scope guards", () => {
       "AGENTS.md must forbid naming third-party reference products in committed docs/, PR descriptions, commit messages, UI copy, and code comments.",
       "docs/review-and-merge.md must not narrow PR description sync to Worker branches.",
     ]);
+  });
+});
+
+describe("pre-push check rule", () => {
+  const texts = PRE_PUSH_RULE_FILES.map((path) => [path, readFileSync(join(REPO_ROOT, path), "utf8")] as const);
+
+  it.each(texts)("%s covers both routes", (path, text) => {
+    expect(validatePrePushRule(path, text)).toEqual([]);
+  });
+
+  it.each([
+    "Run these three commands. All three must pass.\n\n```sh\npnpm lint\npnpm typecheck\npnpm test:related\n```",
+    "- [ ] `pnpm lint`",
+    "- [ ] `pnpm typecheck`",
+    "- [ ] `pnpm test:related`",
+    "- Run `pnpm lint`, `pnpm typecheck`, and `pnpm test:related` locally before pushing.",
+    "Immediately before the final push, run `pnpm lint`, `pnpm typecheck` and `pnpm test:related` with the scope above once.",
+    "For a PR to `main` with confirmed full CI, run `pnpm test:related --worker-start=<recorded-sha> --full-ci-base=main`.",
+  ])("rejects the old unconditional gate next to the current rule: %s", (rule) => {
+    for (const [path, text] of texts) {
+      expect(validatePrePushRule(path, `${text}\n\n${rule}\n`), path).toEqual([expect.stringContaining("outside the fallback")]);
+    }
+  });
+
+  it.each(texts)("%s fails when either route is dropped", (path, text) => {
+    const withoutRoute = (route: RegExp): string => ruleSentences(text).filter((sentence) => !route.test(sentence)).join("\n");
+    expect(validatePrePushRule(path, withoutRoute(/\bWith confirmed full CI/u))).toEqual([expect.stringContaining("push after the targeted checks")]);
+    expect(validatePrePushRule(path, withoutRoute(/\bWithout confirmed full CI/u))).toEqual([expect.stringContaining("keep all three local checks")]);
   });
 });

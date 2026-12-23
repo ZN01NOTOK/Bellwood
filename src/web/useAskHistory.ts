@@ -112,7 +112,7 @@ function jumpTo(target: number | null, rev: string): Reading {
 export function useAskHistory(view: ConversationView, focus: Focus | null, enabled: boolean, onFocusDone: () => void, snapshotRev = 0) {
   const client = useClient();
   const qc = useHubQueryClient();
-  const id = view.conversation.id;
+  const { id, pmId } = view.conversation;
   const head = view.messages[0]?.id;
   const rev = `${snapshotRev}:${view.outsideRev ?? 0}`;
   const [reading, setReading] = useState(() => jumpTo(null, rev));
@@ -127,7 +127,7 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
   const current = useMemo(() => target === reading.target && !evicted ? reading : jumpTo(target, rev), [reading, target, rev, evicted]);
   const { request } = current;
   const query = useQuery({
-    queryKey: ["ask-history", client.device, id, target, current.rev, request],
+    queryKey: ["ask-history", client.device, id, pmId, target, current.rev, request],
     enabled: !!request,
     retry: request?.kind === "refresh" ? 1 : false,
     gcTime: 0,

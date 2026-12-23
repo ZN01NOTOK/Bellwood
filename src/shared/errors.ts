@@ -39,6 +39,7 @@ export const API_ERRORS = {
 export const LOCAL_ERRORS = {
   network: { text: "连不上守护进程", hint: "看守护进程有没有在跑" },
   timeout: { text: "请求超时", hint: "网络可能断了，稍后再试" },
+  access_revoked: { text: "等回复时访问权限变了，不确定有没有生效", hint: "重新打开看一下结果" },
   port_in_use: { text: "端口被占了", hint: "可能已经开了一个；或设 AGENT_HUB_PORT 换端口" },
   bad_port: { text: "AGENT_HUB_PORT 不是端口号", hint: "改成 0–65535 的整数" },
   ledger_locked: { text: "账本数据库正被别的程序打开着", hint: "关掉打开 hub.sqlite 的程序（比如 sqlite3 或数据库查看器）再启动" },

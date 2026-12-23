@@ -28,6 +28,7 @@ export interface RouterCommandVariables {
   attachments: Attachment[];
   attachmentIds: string[];
   target?: PostRouterCommandTarget;
+  targetStays?: () => boolean;
   routerOnly?: true;
   createdAt: number;
 }
@@ -65,6 +66,8 @@ export interface SendRouterCommandInput {
   text: string;
   attachments?: Attachment[];
   target?: PostRouterCommandTarget;
+  /** From `holdRead` when the target was used. Its numbers are used again, so once this turns false nothing is sent to them. */
+  targetStays?: () => boolean;
   /** Router itself plans the text, so a leading `@name` is not a direct-forward shortcut. */
   routerOnly?: boolean;
 }
@@ -87,6 +90,8 @@ const defaultClientLookup = (): HubClient => localClient;
 function namedDevices(selfId: string | undefined, target: PostRouterCommandTarget | undefined, unfinished: readonly { deviceId: string }[] = []): DeviceId[] {
   return [target?.deviceId, ...unfinished.map((op) => op.deviceId)].filter((id): id is DeviceId => id !== undefined && id !== selfId && isDeviceId(id));
 }
+
+export const targetUnavailable = () => new Error("The selected project isn't available right now. Wait for it or pick another one.");
 
 const hostKeyOf = (vars: { hostKey?: DeviceKey } | undefined): DeviceKey => vars?.hostKey ?? LOCAL_DEVICE;
 
@@ -338,14 +343,16 @@ export function useRouterCommands(
     {
       mutationKey: ROUTER_COMMAND_MUTATION_KEY,
       gcTime: Infinity,
-      mutationFn: (vars) =>
-        clientForDeviceRef.current(vars.hostKey ?? LOCAL_DEVICE).postRouterCommand({
+      mutationFn: async (vars) => {
+        if (vars.targetStays?.() === false) throw targetUnavailable();
+        return clientForDeviceRef.current(vars.hostKey ?? LOCAL_DEVICE).postRouterCommand({
           clientId: vars.clientId,
           text: vars.text,
           ...(vars.attachmentIds.length > 0 ? { attachmentIds: vars.attachmentIds } : {}),
           ...(vars.target !== undefined ? { target: vars.target } : {}),
           ...(vars.routerOnly === true ? { routerOnly: true } : {}),
-        }, namedDevices(selfId, vars.target)),
+        }, namedDevices(selfId, vars.target));
+      },
     },
     qc,
   );
@@ -375,7 +382,7 @@ export function useRouterCommands(
   }, [rawMutations.length, liveTurns, qc, hostKey]);
 
   const send = useCallback(
-    ({ text, attachments = NO_ATTACHMENTS, target, routerOnly = false }: SendRouterCommandInput) => {
+    ({ text, attachments = NO_ATTACHMENTS, target, targetStays, routerOnly = false }: SendRouterCommandInput) => {
       const clientId = newClientId();
       mutate({
         hostKey,
@@ -384,6 +391,7 @@ export function useRouterCommands(
         attachments,
         attachmentIds: attachments.map((a) => a.id),
         ...(target !== undefined ? { target } : {}),
+        ...(targetStays !== undefined ? { targetStays } : {}),
         ...(routerOnly ? { routerOnly: true } : {}),
         createdAt: Date.now(),
       });

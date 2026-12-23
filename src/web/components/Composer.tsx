@@ -199,11 +199,13 @@ function ComposerStatus({ notice, hasFiles, onDismiss }: { notice: ComposerNotic
   );
 }
 
-function ComposerAttachButton({ disabled, onFiles }: { disabled: boolean; onFiles: (files: File[]) => void }) {
+function ComposerAttachButton({ disabled, owner, onFiles }: { disabled: boolean; owner: string; onFiles: (files: File[]) => void }) {
   const picker = useRef<HTMLInputElement>(null);
   return (
     <>
+      {/* A file dialog answers the input it was opened from, so the next owner needs one of its own. */}
       <input
+        key={owner}
         ref={picker}
         type="file"
         multiple
@@ -619,7 +621,7 @@ export const Composer = memo(function Composer({
               submit();
             }}
           />
-          {(!uploading || mobile) && <ComposerAttachButton disabled={busy || disabled} onFiles={staging.add} />}
+          {(!uploading || mobile) && <ComposerAttachButton disabled={busy || disabled} owner={staging.owner} onFiles={staging.add} />}
           {uploading && (
             <span role="status" className={cn("flex items-center text-minor text-muted-foreground", mobile ? STATUS_CLASS : "composer-upload col-start-1 row-start-2 pl-3")}>
               <StatusShimmer text="Uploading…" />

@@ -3,7 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClient, fetchFileBytes } from "./client.ts";
 import { conversationSource } from "./composer-suggest.ts";
-import { DevicesStore } from "./device-hub.ts";
+import { DevicesStore } from "./devices-store.ts";
 import { DEVICE_VERIFY_SPACING_MS } from "./limits.ts";
 import { queryClient } from "./query-client.ts";
 import { useRouterCommands } from "./router-commands.ts";

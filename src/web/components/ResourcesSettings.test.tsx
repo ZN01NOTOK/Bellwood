@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { DeviceInfo, HeldResourceItem, ResourceCleanupResponse, ResourceDecisionResponse, ResourcesSnapshot } from "../../shared/index.ts";
 import { LOCAL_DEVICE } from "../devices.ts";
 import type { SettingsComputer } from "../settings-device-target.ts";
 import { queryClient } from "../query-client.ts";
+import { manageReads } from "../read-cache.ts";
+import { revokeReadScope } from "../read-scope.ts";
 import { RESOURCES_QUERY_KEY } from "../resources-model.ts";
 import { FakeApi, makeSnapshot } from "../test-utils.ts";
 import { ResourcesSettings } from "./ResourcesSettings.tsx";
@@ -294,6 +296,30 @@ describe("ResourcesSettings", () => {
     expect(within(second).getByRole("switch")).not.toBeChecked();
     await user.click(within(second).getByRole("button", { name: "Cancel" }));
     expect(decisions).toEqual([{ kind: "worktree", targetKey: "42", action: "discard", deleteBranch: true }]);
+  });
+
+  it("closes the Delete confirmation when its project is removed, and keeps it through a failed refresh", async () => {
+    const user = userEvent.setup();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    onTestFinished(manageReads(qc));
+    const api = new FakeApi(makeSnapshot({}));
+    let held = [HELD_WORKTREE];
+    let status = 200;
+    api.resources = () => (status === 200 ? { status, body: makeResources(held) } : { status, body: { error: "busy" } });
+    api.install();
+    render(<QueryClientProvider client={qc}><ResourcesSettings active /></QueryClientProvider>);
+    await user.click(await screen.findByRole("button", { name: /^Delete/u }));
+    expect((await screen.findByRole("dialog")).textContent).toContain("Fix auth flow");
+
+    status = 503;
+    await act(() => qc.refetchQueries({ queryKey: RESOURCES_QUERY_KEY(LOCAL_DEVICE) }));
+    expect(screen.getByRole("dialog").textContent).toContain("Fix auth flow");
+
+    status = 200;
+    held = [];
+    act(() => revokeReadScope({ kind: "project", device: LOCAL_DEVICE, pmId: 1, projectIds: [1], conversationIds: [] }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.body.textContent).not.toContain("Fix auth flow");
   });
 
   it("closes a remote computer's Delete confirmation when that computer goes offline", async () => {

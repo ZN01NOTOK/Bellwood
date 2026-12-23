@@ -37,6 +37,7 @@ import { invalidateProjectFiles } from "./useProjectFiles.ts";
 
 function makeRealStaging(overrides: Partial<StagedFiles> = {}): StagedFiles {
   return {
+    owner: "o",
     files: [],
     busy: false,
     notice: null,
@@ -149,7 +150,7 @@ describe("Unified right-hand pure-white preview, project files, and composer thu
       url: "/api/uploads/0000000000000001/diagram.png",
       target: { kind: "upload", id: "0000000000000001" },
     };
-    const preview: WorkPanelPreview = { origin: "conversation", file, returnLabel: "Back to Worker" };
+    const preview: WorkPanelPreview = { origin: "conversation", file, held: () => true, returnLabel: "Back to Worker" };
     expect(workPanelOf({ route: { view: "router" }, open: false, tab: "active", preview })).toEqual({
       kind: "preview",
       preview,

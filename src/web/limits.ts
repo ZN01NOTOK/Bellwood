@@ -12,7 +12,16 @@ export const NEAR_BOTTOM_DISTANCE_PX = 80;
 export const SCROLL_ROUNDING_PX = 1;
 export const LAYOUT_CACHE_PER_ARRAY_MAX = 64;
 export const DECISION_DRAFTS_MAX = 200;
+// A month of Workers per computer. Beyond it the oldest conversation left out of a snapshot counts as gone.
+export const UNLISTED_CONVERSATIONS_MAX = 300;
+// Ended projects and conversations told apart per computer. A request older than all of them counts as ended.
+export const READ_REMOVALS_MAX = 1_000;
 export const QUERY_GENERATIONS_MAX = 512;
+// Reads kept after their screen closes: enough to revisit a morning's projects without holding a month of pages.
+export const OFFSCREEN_READS_MAX = 64;
+export const OFFSCREEN_READS_MAX_BYTES = 16 * 1024 * 1024;
+export const OFFSCREEN_READ_TTL_MS = 30 * 60_000;
+export const EMPTY_READ_RETRY_MS = 3_000;
 
 export const COMPOSER_MAX_HEIGHT_PX = 180;
 export const COMPOSER_SINGLE_ROW_SLACK_PX = 4;

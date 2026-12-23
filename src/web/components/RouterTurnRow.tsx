@@ -2,7 +2,7 @@ import { memo, type ReactNode } from "react";
 import { sanitizeAgentText, type ConversationId, type RouterCommandRecord } from "../../shared/index.ts";
 import { defaultLookOf } from "../../shared/slimes.ts";
 import { ApiError, type HubClient } from "../client.ts";
-import { DeviceScopeOf } from "../device-scope.tsx";
+import { ContentOwner, DeviceScopeOf } from "../device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "../devices.ts";
 import { errorLine, errorText, errorTitle, formatTime, type ErrorLike } from "../format.ts";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
@@ -122,9 +122,9 @@ export const RouterTurnRow = memo(function RouterTurnRow({
                 {entry.inputText}
               </div>
             )}
-            <DeviceScopeOf deviceKey={hostKey}>
+            <DeviceScopeOf deviceKey={hostKey}><ContentOwner pmId={null}>
               <AttachmentList attachments={entry.attachments} />
-            </DeviceScopeOf>
+            </ContentOwner></DeviceScopeOf>
           </SentBody>
         </article>
 

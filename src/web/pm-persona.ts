@@ -1,4 +1,4 @@
-import { useMutation, useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CUSTOM_MODEL,
@@ -12,6 +12,7 @@ import {
   type PersonaView,
 } from "../shared/index.ts";
 import { ApiError } from "./client.ts";
+import { sendForRead, useReadMutation } from "./data-view.ts";
 import { useClient } from "./device-scope.tsx";
 import { ACTOR_LABELS, DEFAULT_CHOICE, errorText, formatTime, type ErrorInfo, type ErrorLike } from "./format.ts";
 import { useModelCatalog } from "./models.tsx";
@@ -116,6 +117,7 @@ function sameSetting(a: AgentSetting, b: AgentSetting): boolean {
 
 export function useAgentEditor(pmId: number, persona: PersonaView, onUpdate: (p: PersonaView) => void, aliveRef: AliveRef) {
   const client = useClient();
+  const qc = useHubQueryClient();
   const savedCatalog = useModelCatalog(persona.vendor);
   const saved: AgentSetting = { vendor: persona.vendor, ...splitModelEffort(persona.vendor, persona.model, persona.effort, savedCatalog) };
   const [trackedPmId, setTrackedPmId] = useState(persona.pmId);
@@ -170,9 +172,10 @@ export function useAgentEditor(pmId: number, persona: PersonaView, onUpdate: (p:
     const mine = ++agentSeq.current;
     const { vendor, model, effort } = agentResult.setting;
     try {
-      const res = await client.putPersona(pmId, { vendor, model, effort });
+      await sendForRead(qc, { queryKey: personaQueryKey(client.device, pmId) }, () => client.putPersona(pmId, { vendor, model, effort }), (res) => {
+        if (aliveRef.current && mine === agentSeq.current) onUpdate(res.persona);
+      });
       if (!aliveRef.current || mine !== agentSeq.current) return false;
-      onUpdate(res.persona);
       setEditedAgent(null);
       setAgentError(null);
       return true;
@@ -208,25 +211,30 @@ export function usePersonaText({
   const qc = useHubQueryClient();
   const [syncSeq, setSyncSeq] = useState(0);
 
-  const textMutation = useMutation(
+  const reads = () => personaQueryKey(client.device, pmId);
+  const store = () => (next: PersonaView) => {
+    if (aliveRef.current) onUpdate(next);
+  };
+  const textMutation = useReadMutation(
     {
-      mutationFn: async (text: string) => (await client.putPersona(pmId, { text })).persona,
-      onSuccess: (next) => {
-        if (!aliveRef.current) return;
-        setSyncSeq((n) => n + 1);
-        onUpdate(next);
+      reads,
+      store,
+      send: async (text: string) => (await client.putPersona(pmId, { text })).persona,
+      onSuccess: () => {
+        if (aliveRef.current) setSyncSeq((n) => n + 1);
       },
     },
     qc,
   );
-  const revertMutation = useMutation(
+  const revertMutation = useReadMutation(
     {
-      mutationFn: async (changeId: number) => (await client.postRevertPersonaChange(changeId)).persona,
-      onSuccess: (next) => {
+      reads,
+      store,
+      send: async (changeId: number) => (await client.postRevertPersonaChange(changeId)).persona,
+      onSuccess: () => {
         if (!aliveRef.current) return;
         onReverted();
         setSyncSeq((n) => n + 1);
-        onUpdate(next);
       },
     },
     qc,

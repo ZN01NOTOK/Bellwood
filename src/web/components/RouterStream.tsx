@@ -39,7 +39,7 @@ import { Button } from "../ui/button.tsx";
 import { childRows, useMessageEnter, type EnterItem } from "../useMessageEnter.ts";
 import { useStickToBottom } from "../useStickToBottom.ts";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
-import { DeviceScopeOf, useFleetLookOf } from "../device-scope.tsx";
+import { ContentOwner, DeviceScopeOf, useFleetLookOf } from "../device-scope.tsx";
 import { CardBody, INLINE_LINK_CLASS } from "./Deliverables.tsx";
 import { AgentHead } from "./Messages.tsx";
 import { RouterTurnRow } from "./RouterTurnRow.tsx";
@@ -172,7 +172,7 @@ const BriefingRow = memo(function BriefingRow({
           />
         )}
         <div className="flex flex-col gap-1.5">
-          <DeviceScopeOf deviceKey={entry.deviceKey}>
+          <DeviceScopeOf deviceKey={entry.deviceKey}><ContentOwner pmId={entry.pmId} conversationId={entry.report.conversationId}>
             <CardBody
               text={entry.report.summary}
               deliverables={entry.report.deliverables}
@@ -188,7 +188,7 @@ const BriefingRow = memo(function BriefingRow({
               }
               textClassName="leading-relaxed"
             />
-          </DeviceScopeOf>
+          </ContentOwner></DeviceScopeOf>
           <div className="text-xs text-muted-foreground tabular-nums">{formatTime(entry.report.createdAt)}</div>
         </div>
       </div>

@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { STAGED_IMAGE_PREVIEW_CACHE_MAX, STAGED_SLOTS_MAX } from "./limits.ts";
-import { useStagingStore } from "./upload.ts";
+import { useStagingStore, type StagedFiles } from "./upload.ts";
 
 describe("draft attachment ownership", () => {
   it("recreates evicted image URLs on return and revokes only the removed duplicate", () => {
@@ -43,5 +43,60 @@ describe("draft attachment ownership", () => {
     act(() => { result.current.retain(id => id !== 0); });
     await act(async () => { reject(new Error("stale upload")); await upload.catch(() => {}); });
     expect(slot(0).notice).toBeNull();
+  });
+});
+
+describe("files still on their way to a draft", () => {
+  const image = (name: string) => new File(["image"], name, { type: "image/png" });
+  const names = (staged: StagedFiles) => staged.files.map(({ file }) => file.name);
+  /** One draft on screen, as it was before anything was added to it. */
+  function shown() {
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test/1");
+    const { result, unmount } = renderHook(() => {
+      const store = useStagingStore<string>();
+      return { store, draft: store.of("shown") };
+    });
+    return { result, unmount, create, before: result.current.draft };
+  }
+  /** Pushes everything that is bounded past its bound. */
+  const fillUp = ({ store }: ReturnType<typeof shown>["result"]["current"]) => act(() => {
+    for (let i = 0; i <= STAGED_SLOTS_MAX; i++) store.of(String(i)).add([new File(["x"], "other.txt")]);
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it.each([["empty", false], ["evicted", true]])("arrive although its slot is %s", (_how, filled) => {
+    const { result, before } = shown();
+    if (filled) act(() => before.add([image("first.png")]));
+    fillUp(result.current);
+    expect(names(result.current.draft)).toEqual([]);
+    act(() => before.add([image("late.png")]));
+    act(() => result.current.draft.add([image("later.png")]));
+    expect(names(result.current.draft)).toEqual(["late.png", "later.png"]);
+    expect(result.current.draft.owner).toBe(before.owner);
+  });
+
+  it.each([["empty", false], ["evicted", true]])("are not taken in once it ended, although its slot was %s", async (_how, filled) => {
+    const { result, before, create } = shown();
+    if (filled) act(() => before.add([image("first.png")]));
+    fillUp(result.current);
+    create.mockClear();
+    act(() => result.current.store.retain((key) => key !== "shown"));
+    const next = result.current.draft;
+    expect(next.owner).not.toBe(before.owner);
+    await act(async () => {
+      before.add([image("late.png")], ["a folder was skipped"]);
+      before.track(Promise.reject(new Error("late")));
+    });
+    expect(result.current.draft).toBe(next);
+    expect([names(next), next.busy, next.notice, create.mock.calls]).toEqual([[], false, null, []]);
+    act(() => next.add([image("new.png")]));
+    expect(names(result.current.draft)).toEqual(["new.png"]);
+  });
+
+  it("leave no image behind when they come after the page is gone", () => {
+    const { unmount, before, create } = shown();
+    unmount();
+    before.add([image("late.png")]);
+    expect(create).not.toHaveBeenCalled();
   });
 });

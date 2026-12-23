@@ -142,6 +142,7 @@ import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-str
 import { API_ERRORS, GENERIC_ERROR_TEXT, LOCAL_ERRORS, humanize, type ErrorCode, type HumanError } from "../shared/errors.ts";
 import type { TurnReplyView } from "../shared/turn-reply.ts";
 import { checkConnections } from "./connection.ts";
+import { holdRead, readTargetOfPath, revokeReadScope } from "./read-scope.ts";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -159,12 +160,6 @@ export class ApiError extends Error {
 }
 
 const TOO_LARGE_MESSAGE = "Too large to send (max 1 MB)";
-
-const unauthorizedListeners = new Set<() => void>();
-export function onUnauthorized(listener: () => void): () => void {
-  unauthorizedListeners.add(listener);
-  return () => unauthorizedListeners.delete(listener);
-}
 
 /** What this page knows about one remote computer. Requests ask before writing to it and report when it may be lost. */
 export interface DeviceLink {
@@ -207,7 +202,7 @@ function transportError(err: unknown): ApiError {
   return new ApiError(0, { code: "timeout", ...LOCAL_ERRORS.timeout, raw: err.message });
 }
 
-async function failure(res: Response): Promise<ApiError> {
+async function failure(res: Response, path: string, held: () => boolean): Promise<ApiError> {
   const text = await res.text().catch(() => "");
   let body: unknown = text;
   try {
@@ -216,9 +211,18 @@ async function failure(res: Response): Promise<ApiError> {
   }
   let human = humanize(body, res.status);
   if (res.status === 413 && human.code === null && human.text.startsWith(GENERIC_ERROR_TEXT)) human = { ...human, code: "too_large", text: TOO_LARGE_MESSAGE };
+  if (!held()) return accessRevoked();
   const err = new ApiError(res.status, human);
-  if (res.status === 401 && err.code !== "peer_unauthorized") for (const listener of unauthorizedListeners) listener();
+  if (res.status === 401) {
+    const { device } = readTargetOfPath(path);
+    if (err.code !== "peer_unauthorized") revokeReadScope({ kind: "session" });
+    else if (device) revokeReadScope({ kind: "device", device, refusal: err });
+  }
   return err;
+}
+
+export function accessRevoked(): ApiError {
+  return new ApiError(0, { code: "access_revoked", ...LOCAL_ERRORS.access_revoked, raw: "" });
 }
 
 async function request<T>(path: string, init?: RequestInit, timeoutMs: number | null = API_REQUEST_TIMEOUT_MS): Promise<T> {
@@ -240,6 +244,7 @@ async function watched<T>(path: string, run: () => Promise<T>): Promise<T> {
 async function send<T>(path: string, init: RequestInit | undefined, timeoutMs: number | null): Promise<T> {
   const timeout = timeoutMs === null ? undefined : AbortSignal.timeout(timeoutMs);
   const signal = init?.signal && timeout ? AbortSignal.any([init.signal, timeout]) : timeout ?? init?.signal;
+  const held = holdRead(readTargetOfPath(path));
   let res: Response;
   let text: string;
   try {
@@ -247,12 +252,14 @@ async function send<T>(path: string, init: RequestInit | undefined, timeoutMs: n
   } catch (err) {
     throw transportError(err);
   }
-  if (!res.ok) throw await failure(res);
+  if (!res.ok) throw await failure(res, path, held);
   try {
     text = await res.text();
   } catch (err) {
     throw transportError(err);
   }
+  // Rejecting here covers every reader and writer, including ones that ignore abort or write the cache directly.
+  if (!held()) throw accessRevoked();
   return (text === "" ? undefined : JSON.parse(text)) as T;
 }
 
@@ -367,7 +374,9 @@ export function createClient(device: DeviceId | null) {
       request<CompletedWorkPage>(at(API_PATHS.completedWork(pmId, cursor)), signal ? { signal } : undefined),
     fetchTurnReply: (messageId: MessageId) => request<TurnReplyView>(at(API_PATHS.messageTurnReply(messageId))),
     postMessage: (conversationId: ConversationId, body: PostMessageRequest) => postJson<PostMessageResponse>(at(API_PATHS.messages(conversationId)), body),
-    postUpload: async (file: Blob, name: string): Promise<Attachment> => {
+    /** The address names only the computer, so `held` says whether whoever the file is for is still there. */
+    postUpload: async (file: Blob, name: string, held: () => boolean): Promise<Attachment> => {
+      if (!held()) throw accessRevoked();
       try {
         return await request<Attachment>(
           `${at(API_PATHS.uploads)}?name=${encodeURIComponent(name)}`,
@@ -570,6 +579,7 @@ export const readJson = <T>(url: string, signal: AbortSignal): Promise<T> => req
 export const fetchFileBytes = (url: string, maxBytes: number | null, signal?: AbortSignal) => watched(url, () => readFileBytes(url, maxBytes, signal));
 
 async function readFileBytes(url: string, maxBytes: number | null, signal?: AbortSignal) {
+  const held = holdRead(readTargetOfPath(url));
   let res: Response;
   try {
     res = await fetch(url, { credentials: "same-origin", signal, ...(maxBytes === null ? {} : { headers: { range: `bytes=0-${maxBytes - 1}` } }) });
@@ -580,7 +590,7 @@ async function readFileBytes(url: string, maxBytes: number | null, signal?: Abor
   if (maxBytes !== null && res.status === 416 && contentRange === "bytes */0") {
     return { bytes: new ArrayBuffer(0), truncated: false };
   }
-  if (!res.ok) throw await failure(res);
+  if (!res.ok) throw await failure(res, url, held);
   const limit = maxBytes ?? MAX_PREVIEW_TEXT_BYTES;
   const reader = res.body?.getReader();
   if (!reader) return { bytes: new ArrayBuffer(0), truncated: false };
@@ -604,6 +614,7 @@ async function readFileBytes(url: string, maxBytes: number | null, signal?: Abor
   } finally {
     reader.releaseLock();
   }
+  if (!held()) throw accessRevoked();
   const result = new Uint8Array(length);
   let offset = 0;
   for (const chunk of chunks) {

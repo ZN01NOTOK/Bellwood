@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeviceInfo } from "../shared/index.ts";
 import { App } from "./App.tsx";
-import { DevicesStore } from "./device-hub.ts";
+import { DevicesStore } from "./devices-store.ts";
 import { FakeApi, installFakeWebSocket, makeSnapshot } from "./test-utils.ts";
 
 const mac: DeviceInfo = { id: "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d", name: "Mac", platform: "darwin", self: true, online: true, link: "local", fingerprint: null };

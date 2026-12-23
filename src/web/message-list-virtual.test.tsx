@@ -107,7 +107,7 @@ describe("MessageList virtual rows", () => {
     const history = conversation(50);
     const sent = makeUserMessage({ id: 51, text: "Stream the code" });
     const view = render(list(history, null, {
-      pending: [{ conversationId: sent.conversationId, clientId: "c51", text: sent.text, attachments: [], createdAt: sent.createdAt, phase: "sending" }],
+      pending: [{ conversationId: sent.conversationId, pmId: 1, clientId: "c51", text: sent.text, attachments: [], createdAt: sent.createdAt, phase: "sending" }],
     }));
     const measured = screen.getByText(sent.text).closest("[data-index]");
     expect(measured).toBeInTheDocument();

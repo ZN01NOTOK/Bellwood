@@ -1,6 +1,9 @@
 import { hasSideChatInitialInput, MAX_OPEN_SIDE_CHATS_PER_PM } from "../shared/index.ts";
-import type { ConversationId, PmId, StartSideChatRequest, StartSideChatResponse } from "../shared/index.ts";
+import type { ConversationId, PmId, StartSideChatResponse } from "../shared/index.ts";
+import type { HubClient } from "./client.ts";
+import { holdRead, type ReadTarget } from "./read-scope.ts";
 import type { SideChatDraftView } from "./side-panel.ts";
+import { uploadThenSend } from "./upload.ts";
 
 export interface SideChatDraftScope {
   readonly deviceKey: string;
@@ -14,12 +17,16 @@ export interface SubmitSideChatDraftInput {
   readonly files: readonly File[];
   readonly clientId: string;
   readonly openSideChatCount: number;
-  readonly upload: (files: readonly File[]) => Promise<readonly { id: string }[]>;
-  readonly startSideChat: (pmId: PmId, input: StartSideChatRequest) => Promise<StartSideChatResponse>;
+  readonly client: Pick<HubClient, "postUpload" | "startSideChat">;
 }
 
 export function sideChatDraftKey(deviceKey: string, pmId: PmId): string {
   return `side-chat:${deviceKey}:${pmId}`;
+}
+
+/** Whose side chat it is. The draft, its files and what is being sent end with it. */
+export function sideChatOwner({ deviceKey, pmId, pmConversationId }: SideChatDraftScope): ReadTarget {
+  return { device: deviceKey, pmId, conversationId: pmConversationId };
 }
 
 export function activeSideChatDraftFor(draft: SideChatDraftView | null, scope: SideChatDraftScope | null): SideChatDraftView | null {
@@ -28,11 +35,10 @@ export function activeSideChatDraftFor(draft: SideChatDraftView | null, scope: S
 }
 
 export async function submitSideChatDraft(input: SubmitSideChatDraftInput): Promise<StartSideChatResponse> {
-  const { draft, text, files, clientId } = input;
+  const { draft, text, files, clientId, client } = input;
   if (!hasSideChatInitialInput(text, files.length)) throw new Error("Enter a message or attach a file");
   if (input.openSideChatCount >= MAX_OPEN_SIDE_CHATS_PER_PM) throw new Error("End an open side chat first");
-  const attachments = await input.upload(files);
-  return input.startSideChat(draft.pmId, {
+  return uploadThenSend(files, { client, held: holdRead(sideChatOwner(draft)) }, attachments => client.startSideChat(draft.pmId, {
     clientId, initialText: text.trim(), attachmentIds: attachments.map(file => file.id),
-  });
+  }));
 }

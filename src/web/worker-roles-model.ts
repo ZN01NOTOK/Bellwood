@@ -102,6 +102,8 @@ export const workerRolesGenId = (device: string | null, projectId: ProjectId) =>
 export const workerRoleDetailQueryKey = (device: string | null, projectId: ProjectId, roleId: WorkerRoleId) =>
   ["worker-role", device ?? "", projectId, roleId] as const;
 
+export const roleKeyOf = (role: RoleTarget) => workerRoleDetailQueryKey(role.device, role.projectId, role.roleId);
+
 export const workerRoleDetailGenId = (device: string | null, projectId: ProjectId, roleId: WorkerRoleId) =>
   `worker-role:${device ?? ""}:${projectId}:${roleId}`;
 

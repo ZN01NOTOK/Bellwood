@@ -1114,7 +1114,7 @@ describe("ActiveTab", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
-        <GateDecisionCard graphId={16} node={node} client={localClient} />
+        <GateDecisionCard graphId={16} pmId={1} node={node} client={localClient} />
       </QueryClientProvider>,
     );
     const optA = screen.getByRole("button", { name: /Ship now/ });

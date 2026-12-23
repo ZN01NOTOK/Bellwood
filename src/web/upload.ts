@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createStore, type StoreApi } from "zustand";
 import {
   ATTACHMENTS_TOO_MANY_MESSAGE,
@@ -9,8 +9,9 @@ import {
   type Attachment,
   type WorkerPick,
 } from "../shared/index.ts";
-import { registerDraftSource, takeRestoredDraft, trackUpload } from "./auto-reload.ts";
-import { localClient, type HubClient } from "./client.ts";
+import { dropRestoredDrafts, joinDrafts, registerDraftSource, rewriteStoredDrafts, takeRestoredDraft, trackUpload, type OwnedDraft } from "./auto-reload.ts";
+import { accessRevoked, type HubClient } from "./client.ts";
+import { ENDED_TARGET, type DraftOwner, type DraftOwners } from "./draft-owners.ts";
 import { createStagedPreviewPool, isStagedImageFile } from "./staged-preview.ts";
 import { STAGED_SLOTS_MAX } from "./limits.ts";
 import { ErrorNotice, errorText, newClientId, type ErrorLike } from "./format.ts";
@@ -141,7 +142,19 @@ function uploadFailure(name: string, err: unknown): ErrorNotice {
   return new ErrorNotice({ ...reason, text: `"${name}" failed to upload: ${reason.text}` });
 }
 
-export async function uploadFiles(files: File[], client: HubClient = localClient): Promise<Attachment[]> {
+export interface UploadOwner {
+  readonly client: Pick<HubClient, "postUpload">;
+  /** From `holdRead` when Send was pressed. */
+  readonly held: () => boolean;
+  /** What to report once `held` is false. */
+  readonly ended?: () => Error;
+}
+
+/**
+ * Uploads a few files at a time, then hands them to `send` in their order. The owner is asked again before each of these
+ * steps, so nothing starts for one that ended. Requests already out may finish.
+ */
+export async function uploadThenSend<T>(files: readonly File[], { client, held, ended = accessRevoked }: UploadOwner, send: (attachments: Attachment[]) => T | Promise<T>): Promise<T> {
   const results: Attachment[] = new Array(files.length);
   let next = 0;
   let failure: Error | null = null;
@@ -150,15 +163,16 @@ export async function uploadFiles(files: File[], client: HubClient = localClient
       const index = next++;
       const file = files[index]!;
       try {
-        results[index] = await client.postUpload(file, file.name);
+        results[index] = await client.postUpload(file, file.name, held);
       } catch (err) {
         failure ??= uploadFailure(file.name, err);
       }
     }
   };
   await Promise.all(Array.from({ length: Math.min(UPLOAD_CLIENT_CONCURRENCY, files.length) }, worker));
+  if (!held()) throw ended();
   if (failure !== null) throw failure;
-  return results;
+  return send(results);
 }
 
 export interface ComposerNotice {
@@ -167,6 +181,8 @@ export interface ComposerNotice {
 }
 
 export interface StagedFiles {
+  /** A new one once what was staged here ended. From then on nothing done through this object reaches the next owner. */
+  owner: string;
   files: StagedFile[];
   busy: boolean;
   notice: ComposerNotice | null;
@@ -189,6 +205,8 @@ const EMPTY_SLOT: Slot = { files: [], busy: false, notice: null };
 export function useStagingStore<K extends string | number>() {
   const [, setRevision] = useState(0);
   const slots = useRef(new Map<K, Slot>()).current;
+  // Outlives an empty or evicted slot, so files still being read or chosen know whose they are. Only `retain` ends one, which leaves at most one per conversation still known.
+  const owners = useRef(new Map<K, string>()).current;
   const cache = useRef(new Map<K, { slot: Slot; staged: StagedFiles }>()).current;
   const [pool] = useState(() => createStagedPreviewPool({ onEvict(fileKey) {
     for (const [key, slot] of slots) {
@@ -198,7 +216,6 @@ export function useStagingStore<K extends string | number>() {
       }
     }
   } }));
-  useEffect(() => () => { pool.clear(); }, [pool]);
 
   const forget = useCallback((key: K) => {
     for (const item of slots.get(key)?.files ?? []) pool.release(item.key);
@@ -225,9 +242,13 @@ export function useStagingStore<K extends string | number>() {
       const slot = slots.get(key) ?? EMPTY_SLOT;
       const cached = cache.get(key);
       if (cached && cached.slot === slot) return cached.staged;
+      const owner = owners.get(key) ?? newClientId();
+      owners.set(key, owner);
+      const change = (apply: (slot: Slot) => Slot) => { if (owners.get(key) === owner) update(key, apply); };
       const staged: StagedFiles = {
+        owner,
         files: slot.files,
-        ensurePreviews: () => update(key, current => {
+        ensurePreviews: () => change(current => {
           let changed = false;
           const files = current.files.map(item => {
             if (!isStagedImageFile(item.file) || pool.has(item.key)) return item;
@@ -243,7 +264,7 @@ export function useStagingStore<K extends string | number>() {
         add: (incoming, skipped = []) => {
           const current = slots.get(key) ?? EMPTY_SLOT;
           if (current.busy || (incoming.length === 0 && skipped.length === 0)) return;
-          update(key, (s) => {
+          change((s) => {
             const next = stageFiles(s.files, incoming, skipped);
             return { ...s, files: next.files.map(item => item.previewUrl !== undefined ? item : { ...item, previewUrl: pool.acquire(item.key, item.file) }), notice: next.notice === null ? null : { message: next.notice, kind: "skipped" } };
           });
@@ -251,24 +272,24 @@ export function useStagingStore<K extends string | number>() {
         remove: (fileKey) => {
           const current = slots.get(key) ?? EMPTY_SLOT;
           if (current.busy) return;
-          update(key, (s) => ({ ...s, files: s.files.filter((f) => f.key !== fileKey), notice: null }));
+          change((s) => ({ ...s, files: s.files.filter((f) => f.key !== fileKey), notice: null }));
         },
-        removeSent: sent => update(key, s => s.files.some(f => sent.includes(f.file))
+        removeSent: sent => change(s => s.files.some(f => sent.includes(f.file))
           ? { ...s, files: s.files.filter(f => !sent.includes(f.file)) } : s),
         dismissNotice: () => {
           if ((slots.get(key) ?? EMPTY_SLOT).notice === null) return;
-          update(key, (s) => ({ ...s, notice: null }));
+          change((s) => ({ ...s, notice: null }));
         },
         track: (result) => {
-          update(key, (s) => (s.notice === null ? s : { ...s, notice: null }));
+          change((s) => (s.notice === null ? s : { ...s, notice: null }));
           if (result === undefined) return;
           trackUpload(result);
-          update(key, s => ({ ...s, busy: true, upload: result }));
+          change(s => ({ ...s, busy: true, upload: result }));
           void result.then(
-            () => update(key, s => s.upload === result ? { ...s, busy: false, upload: undefined } : s),
+            () => change(s => s.upload === result ? { ...s, busy: false, upload: undefined } : s),
             (err: unknown) => {
               const message = err instanceof ErrorNotice ? err.info : err instanceof Error ? err.message : "Upload failed";
-              update(key, s => s.upload === result ? { ...s, busy: false, upload: undefined, notice: { message, kind: "failed" } } : s);
+              change(s => s.upload === result ? { ...s, busy: false, upload: undefined, notice: { message, kind: "failed" } } : s);
             },
           );
         },
@@ -277,13 +298,19 @@ export function useStagingStore<K extends string | number>() {
       if (cache.size > STAGED_SLOTS_MAX) cache.delete(cache.keys().next().value!);
       return staged;
     },
-    [slots, cache, update, pool],
+    [slots, owners, cache, update, pool],
   );
 
   const retain = useCallback((keep: (key: K) => boolean) => {
-    for (const key of slots.keys()) if (!keep(key)) forget(key);
-    for (const key of cache.keys()) if (!keep(key)) cache.delete(key);
-  }, [slots, cache, forget]);
+    const ended = [...owners.keys()].filter(key => !keep(key));
+    for (const key of ended) {
+      owners.delete(key);
+      forget(key);
+    }
+    // An open composer still holds the ended one, which takes nothing in any more.
+    if (ended.length > 0) setRevision(n => n + 1);
+  }, [owners, forget]);
+  useEffect(() => () => retain(() => false), [retain]);
 
   return useMemo(() => ({ of, retain }), [of, retain]);
 }
@@ -307,17 +334,28 @@ export interface DraftSlot {
   getPick: () => WorkerPick | null;
   setPick: (pick: WorkerPick | null) => void;
   clearPickIfMatch: (sent: WorkerPick | null) => void;
-  /** Key of the project Router's draft is addressed to, picked with @. */
+  /** Key of the project Router's draft is addressed to, picked with @, or `ENDED_TARGET`. */
   target: StoreApi<string | null>;
   getTarget: () => string | null;
   setTarget: (key: string | null) => void;
   clearTargetIfMatch: (sent: string | null) => void;
+  /** Whom a target kept across a reload was picked for, until it is known to lead there still. Null: it can be used. */
+  heldTarget: StoreApi<DraftOwner | null>;
   focusRev: StoreApi<number>;
   restore: (text: string, workerPick: WorkerPick | null) => void;
 }
 
-export function useDraftStore<K extends string | number>(persist = true) {
-  const slotsRef = useRef(new Map<K, { slot: DraftSlot; gc: () => void }>());
+interface DraftEntry {
+  slot: DraftSlot;
+  gc: () => void;
+  /** Takes in an earlier draft, above what was typed meanwhile. */
+  claim: (earlier: OwnedDraft) => void;
+}
+
+export function useDraftStore<K extends string | number>(persist = true, owners?: DraftOwners) {
+  const slotsRef = useRef(new Map<K, DraftEntry>());
+  const ownersRef = useRef(owners);
+  ownersRef.current = owners;
 
   const of = useCallback((key: K): DraftSlot => {
     const existing = slotsRef.current.get(key);
@@ -325,10 +363,11 @@ export function useDraftStore<K extends string | number>(persist = true) {
     for (const [k, prev] of slotsRef.current) {
       if (k !== key) prev.gc();
     }
-    const restored = persist ? takeRestoredDraft(String(key)) : null;
+    const restored = persist ? takeRestoredDraft(String(key), ownersRef.current) : null;
     const store = createStore<string>(() => restored?.text ?? "");
     const pick = createStore<WorkerPick | null>(() => restored?.pick ?? null);
     const target = createStore<string | null>(() => restored?.target ?? null);
+    const heldTarget = createStore<DraftOwner | null>(() => restored?.targetOwner ?? null);
     const focusRev = createStore<number>(() => 0);
     let subs = 0;
     const gc = () => {
@@ -350,6 +389,7 @@ export function useDraftStore<K extends string | number>(persist = true) {
     store.subscribe = trackSub(store.subscribe);
     pick.subscribe = trackSub(pick.subscribe);
     target.subscribe = trackSub(target.subscribe);
+    heldTarget.subscribe = trackSub(heldTarget.subscribe);
     focusRev.subscribe = trackSub(focusRev.subscribe);
     const keepIf = (held: boolean) => {
       if (held) slotsRef.current.set(key, entry);
@@ -363,9 +403,16 @@ export function useDraftStore<K extends string | number>(persist = true) {
       if (pick.getState() !== next) pick.setState(next, true);
       keepIf(next !== null);
     };
-    const setTarget = (next: string | null) => {
+    const setTarget = (next: string | null, heldFor: DraftOwner | null = null) => {
+      if (heldTarget.getState() !== heldFor) heldTarget.setState(heldFor, true);
       if (target.getState() !== next) target.setState(next, true);
       keepIf(next !== null);
+    };
+    const claim = (earlier: OwnedDraft) => {
+      const joined = joinDrafts(earlier, { text: store.getState(), pick: pick.getState(), target: target.getState() });
+      set(joined.text);
+      setPick(joined.pick);
+      if (target.getState() === null) setTarget(joined.target, joined.targetOwner);
     };
     const slot: DraftSlot = {
       store,
@@ -383,38 +430,61 @@ export function useDraftStore<K extends string | number>(persist = true) {
       },
       target,
       getTarget: () => target.getState(),
-      setTarget,
+      setTarget: (next) => setTarget(next),
       clearTargetIfMatch: (sent) => {
         if (sent !== null && target.getState() === sent) setTarget(null);
       },
+      heldTarget,
       focusRev,
       restore: (text, workerPick) => {
-        if (text !== "") {
-          const current = store.getState();
-          set(current.trim() === "" || current === text ? text : `${text}\n${current}`);
-        }
-        if (workerPick !== null && pick.getState() === null) setPick(workerPick);
+        claim({ text, pick: workerPick, target: null });
         focusRev.setState(focusRev.getState() + 1, true);
       },
     };
-    const entry = { slot, gc };
+    const entry: DraftEntry = { slot, gc, claim };
     slotsRef.current.set(key, entry);
     return slot;
   }, [persist]);
 
-  useEffect(
+  useLayoutEffect(
     () => persist ?
       registerDraftSource(() =>
-        [...slotsRef.current].map(
-          ([key, { slot }]) => [String(key), { text: slot.get(), pick: slot.getPick(), target: slot.getTarget() }] as const,
-        ),
+        [...slotsRef.current].map(([key, { slot }]) => {
+          const target = slot.getTarget();
+          const ownerOf = (of: string) => ownersRef.current?.of(of);
+          return [String(key), { text: slot.get(), pick: slot.getPick(), target, owner: ownerOf(String(key)), targetOwner: slot.heldTarget.getState() ?? (target === null ? undefined : ownerOf(target)) }] as const;
+        }),
       ) : undefined,
     [persist],
   );
 
-  const retain = useCallback((keep: (key: K) => boolean) => {
-    for (const key of slotsRef.current.keys()) {
-      if (!keep(key)) slotsRef.current.delete(key);
+  // Before the browser paints, so nothing that turns out to have ended is seen.
+  useLayoutEffect(() => {
+    if (!persist || owners === undefined) return;
+    let dropped = dropRestoredDrafts(owners.check);
+    for (const [key, { slot, claim }] of [...slotsRef.current]) {
+      const waited = takeRestoredDraft(String(key), owners);
+      if (waited !== null) claim(waited);
+      const target = slot.getTarget();
+      const heldFor = slot.heldTarget.getState();
+      if (target === null || heldFor === null) continue;
+      const stays = owners.check(target, heldFor);
+      if (stays !== undefined) slot.setTarget(stays ? target : ENDED_TARGET);
+      dropped ||= stays === false;
+    }
+    if (dropped) rewriteStoredDrafts();
+  }, [owners, persist]);
+
+  const retain = useCallback((keep: (key: K) => boolean, keepTarget: (key: string, heldFor: DraftOwner | null) => boolean = () => true) => {
+    for (const [key, { slot }] of [...slotsRef.current]) {
+      const target = slot.getTarget();
+      if (target !== null && !keepTarget(target, slot.heldTarget.getState())) slot.setTarget(ENDED_TARGET);
+      if (keep(key)) continue;
+      // An open composer still holds this slot, so emptying it is what clears the screen.
+      slot.set("");
+      slot.setPick(null);
+      slot.setTarget(null);
+      slotsRef.current.delete(key);
     }
   }, []);
 

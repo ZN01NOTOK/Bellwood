@@ -62,6 +62,14 @@ export function isDeviceWritable(status: DeviceStatus | undefined, state: WriteS
   return status === "online" && takesWrites(state);
 }
 
+/** What a screen may show and do with one computer. `writable` is isDeviceWritable. */
+export interface DeviceRead {
+  readonly status: DeviceStatus;
+  /** While online this stays at the moment it came online, so live updates do not re-render its readers. */
+  readonly lastOnlineAt: number | null;
+  readonly writable: boolean;
+}
+
 export function isReadOnly(status: DeviceStatus): boolean {
   return status === "offline" || status === "unreachable";
 }
@@ -106,6 +114,11 @@ export function sameDeviceInfo(a: DeviceInfo, b: DeviceInfo): boolean {
     a.link === b.link &&
     a.fingerprint === b.fingerprint
   );
+}
+
+/** A computer reinstalled under the same id is another one. No fingerprint says nothing either way. */
+export function sameFingerprint(a: string | null | undefined, b: string | null | undefined): boolean {
+  return a == null || b == null || a === b;
 }
 
 export interface OfflineNotice {

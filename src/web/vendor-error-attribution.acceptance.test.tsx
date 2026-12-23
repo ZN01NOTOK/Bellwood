@@ -48,6 +48,7 @@ function emptyDraftSlot(): DraftSlot {
   const store = createStore<string>(() => "");
   const pick = createStore<WorkerPick | null>(() => null);
   const target = createStore<string | null>(() => null);
+  const heldTarget = createStore(() => null);
   const focusRev = createStore<number>(() => 0);
   return {
     store,
@@ -63,6 +64,7 @@ function emptyDraftSlot(): DraftSlot {
     getTarget: () => target.getState(),
     setTarget: (key) => target.setState(key),
     clearTargetIfMatch: () => {},
+    heldTarget,
     focusRev,
     restore: () => {},
   };
@@ -70,6 +72,7 @@ function emptyDraftSlot(): DraftSlot {
 
 function emptyStagedFiles(): StagedFiles {
   return {
+    owner: "o",
     files: [],
     busy: false,
     notice: null,

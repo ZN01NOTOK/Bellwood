@@ -104,3 +104,18 @@ it("shares one selected computer across tabs inside SettingsDeviceTargetProvider
   expect(result.current.capabilities.deviceKey).toBe("");
   expect(result.current.resources.deviceKey).toBe("");
 });
+
+it("holds a picked computer through going offline, and returns to this computer only when it is removed", () => {
+  let devices: readonly DeviceView[] = [mac, view(TOKYO, "Tokyo", "online")];
+  const { result, rerender } = renderHook(() => useSettingsDeviceTarget(devices, TOKYO, { hold: true }));
+  for (const status of ["reconnecting", "offline", "unreachable"] as const) {
+    devices = [mac, view(TOKYO, "Tokyo", status)];
+    rerender();
+    expect(result.current.deviceKey).toBe(TOKYO);
+    expect(result.current.client.device).toBe(TOKYO);
+  }
+  devices = [mac];
+  rerender();
+  expect(result.current.deviceKey).toBe("");
+  expect(result.current.client).toBe(localClient);
+});

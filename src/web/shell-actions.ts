@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { Pm, PmId } from "../shared/index.ts";
+import { dropRestoredDrafts, rewriteStoredDrafts } from "./auto-reload.ts";
 import type { NewPmDevice } from "./components/NewPmDialog.tsx";
 import type { HubClient } from "./client.ts";
 import { LOCAL_DEVICE, conversationKey, projectDeviceLabel, type DeviceKey, type DeviceView } from "./devices.ts";
+import { draftTargetOf, type DraftOwner, type DraftOwners } from "./draft-owners.ts";
 import type { ConversationRef } from "./notify.ts";
 import type { RailComputerInput } from "./rail-model.ts";
+import { cardTarget, onReadScopeRemoved, scopeCovers } from "./read-scope.ts";
 import type { SettingsComputer } from "./settings-device-target.ts";
 import type { DeviceSettings } from "./settings-model.ts";
 import type { useDraftStore } from "./upload.ts";
@@ -37,11 +40,30 @@ export function usePruneStaleDrafts(
   pendingCreated: ConversationRef | null,
   drafts: ReturnType<typeof useDraftStore<string>>,
   routerDraftKey: string,
+  owners: DraftOwners,
   staging?: Pick<typeof drafts, "retain">,
 ): void {
   const prevRef = useRef<RetainDeps | null>(null);
+  const ownersRef = useRef(owners);
+  ownersRef.current = owners;
+  useEffect(
+    () =>
+      onReadScopeRemoved((scope) => {
+        const keep = (key: string) => !scopeCovers(scope, draftTargetOf(key));
+        // Stored by an earlier page, so this one may never have seen the conversation. The draft names its project itself.
+        const keepStored = (key: string, { pmId = ownersRef.current.of(key).pmId }: DraftOwner) => {
+          const { device, conversationId } = draftTargetOf(key);
+          return !scopeCovers(scope, conversationId === undefined ? { device } : cardTarget(device, { pmId, conversationId }));
+        };
+        drafts.retain(keep, (target, heldFor) => heldFor === null ? keep(target) : keepStored(target, heldFor));
+        staging?.retain(keep);
+        dropRestoredDrafts(keepStored);
+        rewriteStoredDrafts();
+      }),
+    [drafts, staging],
+  );
   useEffect(() => {
-    const convs = devices.map((d) => (d.state.phase === "ready" ? d.state.conversations : d.state.phase));
+    const convs = devices.flatMap<unknown>((d) => (d.state.phase === "ready" ? [d.state.conversations, d.state.unlisted] : d.state.phase));
     const prev = prevRef.current;
     if (
       prev !== null &&
@@ -58,7 +80,7 @@ export function usePruneStaleDrafts(
     let keepLocalAll = false;
     for (const d of devices) {
       if (d.state.phase === "ready") {
-        for (const id of Object.keys(d.state.conversations)) valid.add(conversationKey(d.key, Number(id)));
+        for (const known of [d.state.conversations, d.state.unlisted ?? {}]) for (const id of Object.keys(known)) valid.add(conversationKey(d.key, Number(id)));
       } else if (d.key === LOCAL_DEVICE) {
         keepLocalAll = true;
       } else {

@@ -1,9 +1,10 @@
-import { useMutation } from "@tanstack/react-query";
 import { memo, useRef, useState } from "react";
-import type { TaskGraphId, TaskNode, WorkerId } from "../../shared/index.ts";
+import type { PmId, TaskGraphId, TaskNode, WorkerId } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
-import { clearDecisionDraft, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
+import { ContentOwner } from "../device-scope.tsx";
+import { cardAnswerKey, clearDecisionDraft, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
 import { errorLine, errorText, errorTitle, type ErrorLike } from "../format.ts";
+import { useReadMutation } from "../data-view.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import type { WorkerEntry } from "../selectors.ts";
 import { CardBody, CardNoteForm } from "./Deliverables.tsx";
@@ -27,10 +28,12 @@ export function resolveBoundWorker(
 
 export const GateDecisionCard = memo(function GateDecisionCard({
   graphId,
+  pmId,
   node,
   client,
 }: {
   graphId: TaskGraphId;
+  pmId: PmId;
   node: TaskNode;
   client: HubClient;
 }) {
@@ -42,9 +45,10 @@ export const GateDecisionCard = memo(function GateDecisionCard({
   const clientIdRef = useRef<string | null>(null);
   const inFlightRef = useRef(false);
 
-  const decideMutation = useMutation(
+  const decideMutation = useReadMutation(
     {
-      mutationFn: async (vars: { choice: string | null; note: string | null }) => {
+      reads: () => cardAnswerKey(client.device, { pmId }),
+      send: async (vars: { choice: string | null; note: string | null }) => {
         clientIdRef.current ??= makeClientId();
         return client.postTaskGraphDecide(graphId, node.key, {
           clientId: clientIdRef.current,
@@ -84,13 +88,15 @@ export const GateDecisionCard = memo(function GateDecisionCard({
       className="overflow-hidden rounded-shell bg-chat-wait px-5 pt-4 pb-2 [contain:layout_style]"
     >
       {showQuestion && <p className="type-panel-title mb-1 wrap-anywhere text-foreground">{node.gateQuestion}</p>}
-      <CardBody
-        text={node.gateSummaryMd ?? ""}
-        titleText={node.gateQuestion ?? ""}
-        deliverables={node.artifact?.deliverables}
-        className="mb-3"
-        textClassName="type-prose text-foreground"
-      />
+      <ContentOwner pmId={pmId}>
+        <CardBody
+          text={node.gateSummaryMd ?? ""}
+          titleText={node.gateQuestion ?? ""}
+          deliverables={node.artifact?.deliverables}
+          className="mb-3"
+          textClassName="type-prose text-foreground"
+        />
+      </ContentOwner>
       {hasOptions && (
         <div className={OPTION_LIST}>
           {node.gateOptions.map((opt, idx) => {
@@ -119,7 +125,7 @@ export const GateDecisionCard = memo(function GateDecisionCard({
         key={draftKey}
         variant="row"
         value={draft}
-        onChange={(next) => setDecisionDraft(draftKey, next)}
+        onChange={(next) => setDecisionDraft(draftKey, next, { pmId })}
         disabled={decideMutation.isPending}
         pending={decideMutation.isPending}
         onSubmitNote={(raw) => submit(null, raw)}

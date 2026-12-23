@@ -1,6 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { vendorLabel, type PersonaView, type Pm, type WorkerPick } from "../../shared/index.ts";
-import { useAgentEditor, useAliveRef, usePersona } from "../pm-persona.ts";
+import { useReadEnded } from "../data-view.ts";
+import { useClient } from "../device-scope.tsx";
+import { personaQueryKey, useAgentEditor, useAliveRef, usePersona } from "../pm-persona.ts";
+import { useHubQueryClient } from "../query-client.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronDown } from "../ui/icons.ts";
 import { BusyIcon } from "../ui/status-glyphs.tsx";
@@ -87,6 +90,9 @@ export const PmModelSwitcher = memo(function PmModelSwitcher({
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<{ pmId: Pm["id"]; rev: number; persona: PersonaView } | null>(null);
   const { load, set } = usePersona(pm.id, rev, open);
+  const client = useClient();
+  const personaKey = useMemo(() => personaQueryKey(client.device, pm.id), [client.device, pm.id]);
+  useReadEnded(useHubQueryClient(), personaKey, () => setSavedAt(null));
   const cachedPersona = load.phase === "ready" ? load.persona : null;
   const freshSaved = savedAt !== null && savedAt.pmId === pm.id && savedAt.rev === rev ? savedAt.persona : null;
   const switchingToVendor = cachedPersona?.switchingToVendor ?? freshSaved?.switchingToVendor ?? null;

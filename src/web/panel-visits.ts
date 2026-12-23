@@ -9,6 +9,7 @@ import { routeDeviceOf } from "./devices.ts";
 import type { FilePreviewHostApi, WorkPanelPreview } from "./file-preview-host.tsx";
 import { newClientId } from "./format.ts";
 import { PROJECT_FILES_VISITS_MAX } from "./limits.ts";
+import { onReadScopeRemoved, scopeCovers } from "./read-scope.ts";
 
 interface PanelVisit {
   work?: WorkVisit;
@@ -98,10 +99,16 @@ export function usePanelVisits(model: ShellModel, c: ShellContent, host: FilePre
       if (!entry || (folder != null && !entry.folders.some(f => f.id === folder && f.removedAt === null))) visits.delete(id);
     }
   }, [visits, fleet.devices]);
+  useEffect(() => onReadScopeRemoved((scope) => {
+    for (const [id, { device, pmId, display }] of visits) {
+      if (scopeCovers(scope, { device, pmId })) visits.delete(id);
+      else if (display?.preview?.held() === false) display.preview = null;
+    }
+  }), [visits]);
   const initial = saved?.device === device && saved.pmId === pmId ? saved.files : undefined;
   const folders = useMemo(() => owner?.folders.filter(f => f.removedAt == null) ?? [], [owner?.folders]);
   const files = owner && key && pmId !== null
-    ? { key: device + "/" + pmId + "/" + key, pmId, initial, folders } : null;
+    ? { key: [device, pmId, owner.pm?.createdAt, key].join("/"), pmId, initial, folders } : null;
   const work = useWorkVisits(visits, model, c, mobile !== null);
   return { open, files, remember, work };
 }

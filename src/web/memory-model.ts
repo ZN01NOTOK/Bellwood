@@ -631,13 +631,15 @@ function advanceMemoryGeneration(state: QueryGeneration): void {
   state.latest = next;
 }
 
+/** One saved file cannot stand for a list that is not cached, so there is nothing to update then. */
 export function upsertMemoryTreeItem(
   prev: MemoryTreeResponse | undefined,
   file: MemoryFileDetail,
   totalBytes: number,
-): MemoryTreeResponse {
+): MemoryTreeResponse | undefined {
+  if (prev === undefined) return undefined;
   const byPath = new Map<string, MemoryTreeItem>();
-  for (const item of prev?.items ?? []) byPath.set(item.path, item);
+  for (const item of prev.items) byPath.set(item.path, item);
   const segments = file.path.split("/");
   for (let i = 0; i < segments.length - 1; i++) {
     const dirPath = segments.slice(0, i + 1).join("/");
@@ -650,8 +652,8 @@ export function upsertMemoryTreeItem(
   return {
     items,
     totalBytes,
-    ...(prev?.sharedRoleRefCounts !== undefined ? { sharedRoleRefCounts: prev.sharedRoleRefCounts } : {}),
-    ...(prev?.sharedFiles !== undefined ? { sharedFiles: prev.sharedFiles } : {}),
+    ...(prev.sharedRoleRefCounts !== undefined ? { sharedRoleRefCounts: prev.sharedRoleRefCounts } : {}),
+    ...(prev.sharedFiles !== undefined ? { sharedFiles: prev.sharedFiles } : {}),
   };
 }
 

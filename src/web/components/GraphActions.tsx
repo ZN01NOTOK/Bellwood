@@ -134,7 +134,7 @@ export function StepUserActionCard({ graph, node }: { graph: TaskGraph; node: Ta
       ) : node.userBlocker != null && isTaskNodeUserBlocked(node) ? (
         <UserBlockerCard blockerId={node.userBlocker.id} text={userBlockerCardText(node.userBlocker)} showStatus={false} />
       ) : (
-        <GateDecisionCard key={node.gateAskMessageId ?? node.key} graphId={graph.id} node={node} client={client} />
+        <GateDecisionCard key={node.gateAskMessageId ?? node.key} graphId={graph.id} pmId={graph.pmId} node={node} client={client} />
       )}
     </div>
   );

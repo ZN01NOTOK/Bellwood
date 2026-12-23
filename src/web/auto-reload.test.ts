@@ -13,7 +13,8 @@ import {
   type DraftValue,
 } from "./auto-reload.ts";
 import type { HubClient } from "./client.ts";
-import { DeviceHub, DevicesStore } from "./device-hub.ts";
+import { DeviceHub } from "./device-hub.ts";
+import { DevicesStore } from "./devices-store.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-stream.ts";
 import { FakeWebSocket, OTHER_BOOT_ID, TEST_BOOT_ID, installFakeWebSocket, makeSession, makeSnapshot } from "./test-utils.ts";
@@ -62,6 +63,7 @@ describe("草稿存进 sessionStorage、刷新后认领回来", () => {
       JSON.stringify({ drafts: [{ key: "local:9", text: "没打开过的对话", pick: null, savedAt: Date.now() }, { key: "local:3", text: "旧", pick: null, savedAt: Date.now() }] }),
     );
     resetAutoReloadForTests();
+    expect(takeRestoredDraft("local:3")?.text).toBe("旧");
     source({ "local:3": { text: "", pick: null, target: null } });
     saveDrafts();
     expect(stored()?.drafts.map((d) => d.key)).toEqual(["local:9"]);

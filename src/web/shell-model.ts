@@ -11,12 +11,14 @@ import {
   type WorkerId,
 } from "../shared/index.ts";
 import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.tsx";
-import { useDevices } from "./device-hub.ts";
+import { useDevices } from "./devices-store.ts";
+import { draftOwners } from "./draft-owners.ts";
 import { useDesktopPins } from "./desktop-pins.ts";
 import type { DeviceStoreLookup } from "./forward-reply.ts";
 import { LOCAL_DEVICE, conversationKey, deviceKeyOf, deviceNotices, isDeviceWritable, isReadOnly, routeDeviceOf, type DeviceKey } from "./devices.ts";
 import { useHubQueryClient } from "./query-client.ts";
 import { railComputersOf } from "./rail-model.ts";
+import { accountIdOf } from "./read-cache.ts";
 import { routerHostStateOf, useRouterHost } from "./router-host.ts";
 import {
   activeGraphsOf,
@@ -34,6 +36,7 @@ import {
 import { usePendingCards } from "./usePendingCards.ts";
 import { totalRunningWorkers } from "../shared/reminders.ts";
 import { useDeviceReminders, type ConversationRef } from "./notify.ts";
+import { useAccount } from "./settings-model.ts";
 import { useDraftStore, useStagingStore } from "./upload.ts";
 import { mobileBack } from "./mobile/back.ts";
 import type { InfoPage, SettingsSection } from "./route.ts";
@@ -166,7 +169,10 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const remote = current.key !== LOCAL_DEVICE;
   const resetTimes = useMemo(() => quotaResetTimes(state), [state.sessions]);
   useRerenderAt(resetTimes);
-  const drafts = useDraftStore<string>();
+  const { status: account } = useAccount({ enabled: fleet.managed && fleet.devices.length > 1 });
+  const accountId = account === null ? undefined : accountIdOf(account);
+  const owners = useMemo(() => draftOwners(fleet.devices, fleet.listed, accountId), [fleet.devices, fleet.listed, accountId]);
+  const drafts = useDraftStore<string>(true, owners);
   const staging = useStagingStore<string>();
   const [projectSearch, setProjectSearch] = useState("");
   const [creationDevice, setCreationDevice] = useState<DeviceKey>(LOCAL_DEVICE);
@@ -290,7 +296,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   useEffect(() => {
     if (pendingCreated !== null && !awaitingCreated) setPendingCreated(null);
   }, [pendingCreated, awaitingCreated]);
-  usePruneStaleDrafts(fleet.devices, fleet.listed, pendingCreated, drafts, ROUTER_DRAFT_KEY, staging);
+  usePruneStaleDrafts(fleet.devices, fleet.listed, pendingCreated, drafts, ROUTER_DRAFT_KEY, owners, staging);
   const missingWorker = state.phase === "ready" && workerView === undefined ? openWorker : null;
   const missingMobileConversation = mobile && route?.view === "conversation" && routeOnCurrentDevice &&
     state.phase === "ready" && !awaitingCreated && state.conversations[route.id] === undefined ? route.id : null;

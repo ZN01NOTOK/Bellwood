@@ -79,7 +79,7 @@ describe("网页流式文字渲染与无重影衔接", () => {
       phase: "ready",
       conversations: { 1: makeConvSnapshot([makeUserMessage({ id: 1, conversationId: 1, status: "processing" })], { conversation: { id: 1 } }) },
       sessions: [makeSession({ sessionId: 10, conversationId: 1, activity: "working", streamingText: "旧回复草稿" })],
-      pending: [{ clientId: "pending-1", conversationId: 1, text: "待发问题", attachments: [], phase: "sending", createdAt: 1 }],
+      pending: [{ clientId: "pending-1", conversationId: 1, pmId: 1, text: "待发问题", attachments: [], phase: "sending", createdAt: 1 }],
     };
     expect(reducer(state, { type: "messageRewind", conversationId: 1, messageId: 1 }).sessions[0]?.streamingText).toBeUndefined();
     expect(reducer(state, { type: "pendingRewind", clientId: "pending-1" }).sessions[0]?.streamingText).toBeUndefined();

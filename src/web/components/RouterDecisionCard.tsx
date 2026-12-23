@@ -1,13 +1,13 @@
 import { memo, useMemo, type Ref } from "react";
 import { ChevronRight } from "../ui/icons.ts";
 import { cn } from "../lib/utils.ts";
-import type { ConversationId } from "../../shared/index.ts";
+import type { ConversationId, PendingDecision } from "../../shared/index.ts";
 import { cleanOptionLabel, recommendedIndexOf } from "../decision-actions.ts";
 import { getDecisionDraft, routerDecisionDraftKey, useDecisionDraft } from "../decision-drafts.ts";
 import { formatTime, type ErrorLike } from "../format.ts";
 import { routerDecisionText } from "../router-decision-text.ts";
 import type { FleetDecisionEntry } from "../selectors.ts";
-import { DeviceScopeOf } from "../device-scope.tsx";
+import { ContentOwner, DeviceScopeOf } from "../device-scope.tsx";
 import { useClippedTitle } from "../use-clipped-title.ts";
 import { CardBody, CardNoteForm } from "./Deliverables.tsx";
 import { OPTION_LIST, OptionRow } from "./OptionRow.tsx";
@@ -21,7 +21,7 @@ export interface RouterDecisionCardProps {
   busy: boolean;
   error: ErrorLike | null;
   onNoteFocus: (decisionKey: string) => void;
-  onNoteChange: (decisionKey: string, draftKey: string, value: string) => void;
+  onNoteChange: (decision: PendingDecision, draftKey: string, value: string) => void;
   onSubmit: (entry: FleetDecisionEntry, optionIndex: number | null, note: string) => void;
   onOpenConversation: (deviceKey: string, conversationId: ConversationId) => void;
 }
@@ -82,7 +82,7 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
         {title}
       </h3>
       {detail && <p className="mt-2 whitespace-pre-wrap type-prose text-foreground [overflow-wrap:anywhere]">{detail}</p>}
-      <DeviceScopeOf deviceKey={entry.deviceKey}>
+      <DeviceScopeOf deviceKey={entry.deviceKey}><ContentOwner pmId={decision.pmId} conversationId={decision.conversationId}>
         <CardBody
           key={decision.key}
           text={decision.context}
@@ -98,7 +98,7 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
           className="mt-2"
           textClassName={desktop ? "type-prose text-foreground" : "leading-relaxed text-foreground"}
         />
-      </DeviceScopeOf>
+      </ContentOwner></DeviceScopeOf>
 
       {decision.options.length > 0 && (
         <div className={OPTION_LIST} role="group" aria-label="Options">
@@ -131,7 +131,7 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
         variant="row"
         value={note}
         onFocus={() => onNoteFocus(decision.key)}
-        onChange={(next) => onNoteChange(decision.key, draftKey, next)}
+        onChange={(next) => onNoteChange(decision, draftKey, next)}
         disabled={disabled}
         pending={busy}
         onSubmitNote={(raw) => onSubmit(entry, null, raw)}

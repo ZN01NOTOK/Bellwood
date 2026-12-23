@@ -21,6 +21,7 @@ import { Surface, SurfaceOutlet, SurfaceScope } from "./shell-surfaces.tsx";
 import { settingsBodies, WorkbenchSettings } from "./WorkbenchSettings.tsx";
 import { FullPage, WorkbenchSurfaces } from "./WorkbenchSurfaces.tsx";
 import { dialogTabOf, sectionForDialogTab } from "./workbench-nav.ts";
+import { DeviceReadsProvider } from "./data-view.ts";
 import { DeviceScope, FleetLooks } from "./device-scope.tsx";
 import { LOCAL_DEVICE, routeDeviceOf } from "./devices.ts";
 import { errorTitle } from "./format.ts";
@@ -525,25 +526,27 @@ export function App() {
 
   return (
     <QueryClientProvider client={qc}>
-      <DeviceScope client={hub.client} server={state.server}>
-        <ModelCatalogProvider>
-          <div className="relative flex h-full">
-            <UnsavedGuardProvider>
-              <Workbench
-                model={model}
-                content={content}
-                mobile={mobile}
-                quota={quota}
-                openLocalProviders={openLocalProviders}
-                openCurrentProviders={openCurrentProviders}
-              />
-            </UnsavedGuardProvider>
-            {content.firstRunCheck !== null && (
-              <FirstRunProviderCheck client={content.firstRunCheck.client} onDone={content.firstRunCheck.onDone} />
-            )}
-          </div>
-        </ModelCatalogProvider>
-      </DeviceScope>
+      <DeviceReadsProvider value={model.fleet.reads}>
+        <DeviceScope client={hub.client} server={state.server}>
+          <ModelCatalogProvider>
+            <div className="relative flex h-full">
+              <UnsavedGuardProvider>
+                <Workbench
+                  model={model}
+                  content={content}
+                  mobile={mobile}
+                  quota={quota}
+                  openLocalProviders={openLocalProviders}
+                  openCurrentProviders={openCurrentProviders}
+                />
+              </UnsavedGuardProvider>
+              {content.firstRunCheck !== null && (
+                <FirstRunProviderCheck client={content.firstRunCheck.client} onDone={content.firstRunCheck.onDone} />
+              )}
+            </div>
+          </ModelCatalogProvider>
+        </DeviceScope>
+      </DeviceReadsProvider>
     </QueryClientProvider>
   );
 }

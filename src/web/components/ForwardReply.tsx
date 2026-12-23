@@ -3,7 +3,7 @@ import { memo } from "react";
 import type { ConversationId } from "../../shared/domain.ts";
 import { describeFailure } from "../../shared/errors.ts";
 import type { HubClient } from "../client.ts";
-import { DeviceScopeOf, useFleetLookOf } from "../device-scope.tsx";
+import { ContentOwner, DeviceScopeOf, useFleetLookOf } from "../device-scope.tsx";
 import { useForwardReply } from "../forward-reply.ts";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
 import { formatTime } from "../format.ts";
@@ -36,7 +36,7 @@ export const ForwardReply = memo(function ForwardReply({
         </div>
       )}
       {state.kind === "replied" && (
-        <DeviceScopeOf deviceKey={dest.deviceKey}>
+        <DeviceScopeOf deviceKey={dest.deviceKey}><ContentOwner pmId={dest.pmId} conversationId={dest.conversationId}>
           <div className="flex min-w-0 flex-col gap-2.5">
             <AgentText message={state.reply} highlighted={false} />
             <div className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
@@ -44,7 +44,7 @@ export const ForwardReply = memo(function ForwardReply({
               <span>{formatTime(state.reply.createdAt)}</span>
             </div>
           </div>
-        </DeviceScopeOf>
+        </ContentOwner></DeviceScopeOf>
       )}
       {state.kind === "ended" &&
         (failure !== null ? (

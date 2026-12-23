@@ -1,5 +1,5 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { memo, useEffect, useMemo, useState } from "react";
 import type * as React from "react";
 import {
@@ -11,6 +11,7 @@ import {
   type MemoryOwner,
 } from "../../shared/index.ts";
 import { ApiError } from "../client.ts";
+import { useReadEnded, useReadMutation } from "../data-view.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorText } from "../format.ts";
 import { cn } from "../lib/utils.ts";
@@ -80,11 +81,14 @@ function EditMemoryFileRow({
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
 
-  const save = useMutation(
+  useReadEnded(qc, detailKey, () => setDraft(null));
+
+  const save = useReadMutation(
     {
-      mutationFn: (nextContent: string) => client.putMemoryFile(owner, path, { content: nextContent }),
-      onSuccess: (res) => {
-        commitMemoryFileWrite(qc, client.device, owner, res.file, res.totalBytes);
+      reads: () => detailKey,
+      send: (nextContent: string) => client.putMemoryFile(owner, path, { content: nextContent }),
+      store: () => (res) => commitMemoryFileWrite(qc, client.device, owner, res.file, res.totalBytes),
+      onSuccess: () => {
         setDraft(null);
         onDirtyChange(false);
         onSaved(path);
@@ -189,11 +193,12 @@ function FileTreeItemRow({
   const client = useClient();
   const qc = useHubQueryClient();
 
-  const remove = useMutation(
+  const remove = useReadMutation(
     {
-      mutationFn: () => client.deleteMemoryFile(owner, row.path),
+      reads: () => memoryFileQueryKey(client.device, owner, row.path),
+      send: () => client.deleteMemoryFile(owner, row.path),
+      store: () => () => commitMemoryFileDelete(qc, client.device, owner, row.path),
       onSuccess: () => {
-        commitMemoryFileDelete(qc, client.device, owner, row.path);
         onDeleted(row.path);
         onChanged?.();
       },
@@ -419,11 +424,12 @@ export function NewMemoryFileForm({
   const contentProblem = bytes > MEMORY_FILE_MAX_BYTES ? "File can be at most 64 KB" : null;
   const canSave = path !== "" && pathError === null && contentProblem === null;
 
-  const create = useMutation(
+  const create = useReadMutation(
     {
-      mutationFn: () => client.putMemoryFile(owner, path, { content, createOnly: true }),
+      reads: () => memoryFileQueryKey(client.device, owner, path),
+      send: () => client.putMemoryFile(owner, path, { content, createOnly: true }),
+      store: () => (res) => commitMemoryFileWrite(qc, client.device, owner, res.file, res.totalBytes),
       onSuccess: (res) => {
-        commitMemoryFileWrite(qc, client.device, owner, res.file, res.totalBytes);
         onDirtyChange(false);
         onSaved(res.file.path);
         onChanged?.();

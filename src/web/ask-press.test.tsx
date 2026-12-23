@@ -13,7 +13,7 @@ function setup(mobile = true) {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: mobile && query.includes("coarse") }));
   const answer = vi.fn(async () => {});
   const card = { question: "Which copies?", options: ["Keep both copies", "Delete one", "Delete both copies"], answered: false };
-  render(<AskCard card={card} messageId={1} files={[]} deliverables={[]} onAnswerAsk={answer} />);
+  render(<AskCard card={card} messageId={1} conversationId={1} files={[]} deliverables={[]} onAnswerAsk={answer} />);
   const keep = screen.getByRole("button", { name: /Keep both/ });
   const second = screen.getByRole("button", { name: /Delete one/ });
   const remove = screen.getByRole("button", { name: /Delete both/ });

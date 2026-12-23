@@ -204,6 +204,7 @@ describe("Worker report rows", () => {
 });
 
 const staging = (over: Partial<StagedFiles> = {}): StagedFiles => ({
+  owner: "o",
   files: [],
   busy: false,
   notice: null,

@@ -147,6 +147,7 @@ const WEB_ERROR_TEXT: Readonly<Record<ErrorCode, string>> = {
   shutting_down: "Daemon is shutting down. Try again after it restarts",
   network: "Can't reach the daemon. Check that it's running",
   timeout: "Request timed out. Check your connection and try again",
+  access_revoked: "Access changed before the reply arrived. Open it again to check whether this went through",
   port_in_use: "Port is already in use",
   bad_port: "Invalid port number",
   ledger_locked: "Database is locked by another process",
@@ -157,6 +158,7 @@ const WEB_ERROR_TEXT: Readonly<Record<ErrorCode, string>> = {
 const TRANSPORT_OR_DEVICE_CODES = new Set<ErrorCode>([
   "network",
   "timeout",
+  "access_revoked",
   "device_not_found",
   "device_offline",
   "unauthorized",

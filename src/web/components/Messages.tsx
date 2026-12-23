@@ -42,7 +42,8 @@ import { ThreadCard } from "./ThreadCard.tsx";
 import { TurnProgress } from "./TurnProgress.tsx";
 import { WorkerPickTag } from "./WorkerPickTag.tsx";
 import { CopyFailure, useCopyFeedback } from "../copy-feedback.tsx";
-import { displayText, Markdown } from "./Markdown.tsx";
+import { displayText } from "../markdown-files.ts";
+import { Markdown } from "./Markdown.tsx";
 import { AppApprovalCard } from "./AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
 import { UserBlockerCard } from "./UserBlockerCard.tsx";
@@ -869,4 +870,4 @@ export function EmptyConversation({ identity }: { identity?: AgentIdentity }) {
   );
 }
 
-export { displayText } from "./Markdown.tsx";
+export { displayText } from "../markdown-files.ts";

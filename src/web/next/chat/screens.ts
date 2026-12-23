@@ -1,3 +1,27 @@
 import type { UiScreen } from "../../../shared/ui-target.ts";
 
-export const screens = [] as const satisfies readonly UiScreen[];
+export const screens = [
+  { file: "ChatLog.tsx", name: "ChatLog" },
+  { file: "ChatLog.tsx", name: "ChatVisit" },
+  { file: "ChatLog.tsx", name: "LogRows" },
+  { file: "messages/LogRow.tsx", name: "LogRow" },
+  { file: "ChatLog.tsx", name: "LogHead" },
+  { file: "messages/Files.tsx", name: "MessageFiles" },
+  { file: "messages/Notices.tsx", name: "Notice" },
+  { file: "messages/Notices.tsx", name: "WorkerRow" },
+  { file: "messages/Own.tsx", name: "OutgoingMessage" },
+  { file: "messages/Own.tsx", name: "OwnMessage" },
+  { file: "messages/Process.tsx", name: "EndedStep" },
+  { file: "messages/Process.tsx", name: "EndedWork" },
+  { file: "messages/Process.tsx", name: "RawFailure" },
+  { file: "messages/Process.tsx", name: "RunningNow" },
+  { file: "messages/Process.tsx", name: "TurnWork" },
+  { file: "messages/Reply.tsx", name: "GrowingReply" },
+  { file: "messages/Reply.tsx", name: "GrowingText" },
+  { file: "messages/Reply.tsx", name: "ReplyChart" },
+  { file: "messages/Reply.tsx", name: "ReplyText" },
+  { file: "messages/Said.tsx", name: "AskOutcome" },
+  { file: "messages/Said.tsx", name: "Said" },
+  { file: "messages/Said.tsx", name: "WorkerReport" },
+  { file: "messages/Turn.tsx", name: "Turn" },
+] as const satisfies readonly UiScreen[];

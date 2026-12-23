@@ -22,6 +22,7 @@ const NON_STATUS_NAME_USES = [
   { file: "src/web/components/AppApprovalCard.tsx", name: "Clock", reason: "approval countdown text" },
   { file: "src/web/components/DesktopWork.tsx", name: "Clock", reason: "group activity header button" },
   { file: "src/web/components/Messages.tsx", name: "Clock", reason: "trigger event timeline clock" },
+  { file: "src/web/next/chat/messages/Notices.tsx", name: "Clock", reason: "trigger event line" },
 ] as const;
 
 function walk(dir: string): string[] {

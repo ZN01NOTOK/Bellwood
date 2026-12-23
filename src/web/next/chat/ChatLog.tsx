@@ -1,0 +1,195 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { RefObject } from "react";
+import { attachmentsOf, isHandoverTraffic, isRewoundMessage, isSilentTriggerMessage } from "../../../shared/index.ts";
+import type { ConversationId, Message, MessageId, SessionState } from "../../../shared/index.ts";
+import type { TurnSummary } from "../../../shared/turn.ts";
+import type { DeviceKey } from "../../devices.ts";
+import { groupMessages, liveTurnKeyOf, visibleMessages } from "../../selectors.ts";
+import type { ConversationView, OlderState, PendingMessage } from "../../state.ts";
+import type { LiveStreamStore } from "../../stream-store.ts";
+import { groupMessageRows, isWorkerCard } from "../../system-events.ts";
+import type { DisplayRow } from "../../system-events.ts";
+import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
+import { Empty } from "../../ui/empty.tsx";
+import { Loader } from "../../ui/loader.tsx";
+import { ChevronDown } from "../../ui/target-icons.ts";
+import { useAskHistory } from "../../useAskHistory.ts";
+import { useMessageLog } from "../../useMessageLog.ts";
+import type { LogPlace } from "../../useMessageLog.ts";
+import type { FocusTarget } from "../../useVirtualRows.ts";
+import { chatPlaceOf, visitChat } from "./chat-places.ts";
+import { ChatActsContext, createOpened } from "./messages/chat-acts.ts";
+import type { ChatActs } from "./messages/chat-acts.ts";
+import { LogRow } from "./messages/LogRow.tsx";
+import { OutgoingMessage } from "./messages/Own.tsx";
+import { useRunningLine } from "./messages/running-line.ts";
+import { Turn } from "./messages/Turn.tsx";
+import type { LiveTurn } from "./messages/Turn.tsx";
+
+/** Everything that one conversation shows. */
+export interface ChatSource {
+  readonly view: ConversationView;
+  readonly session: SessionState | null;
+  readonly pending: readonly PendingMessage[];
+  readonly older: OlderState | undefined;
+  readonly snapshotRev: number;
+  readonly streams: LiveStreamStore | undefined;
+  readonly loadOlder: (id: ConversationId) => void;
+}
+
+export interface ChatLogProps extends Pick<ChatActs, "onOpenWorker" | "onOpenFile"> {
+  readonly device: DeviceKey;
+  readonly source: ChatSource;
+  /** The side panel is narrower than the main column. */
+  readonly place?: "main" | "panel" | undefined;
+  readonly focus?: { readonly messageId: MessageId; readonly n: number } | null | undefined;
+  readonly onFocusDone?: (() => void) | undefined;
+}
+
+/** Reads where the reader is now. The rows put it there, since only they know. */
+type PlaceReader = RefObject<() => LogPlace | null>;
+
+const NO_PENDING: readonly PendingMessage[] = [];
+const EMPTY_TURN = { key: "next", work: [], checklists: [], parts: [], startedAt: 0, endedAt: 0, turnId: null, durationMs: null };
+const RETURN_VISIT = -1;
+
+const addsRow = (m: Message): boolean => !isHandoverTraffic(m) && !isSilentTriggerMessage(m) && !(isRewoundMessage(m) && attachmentsOf(m).length === 0);
+const isCard = (row: DisplayRow | undefined): boolean => row?.kind === "message" && isWorkerCard(row.message);
+
+/** Rows of Workers stand together, and everything else keeps the gap of a conversation. */
+const gapAfter = (rows: readonly DisplayRow[], index: number, count: number): "none" | "near" | "full" => {
+  const cards = [rows[index], rows[index + 1]].filter(isCard).length;
+  return index === count - 1 || cards === 2 ? "none" : cards === 1 ? "near" : "full";
+};
+
+const unansweredIn = (turns: readonly TurnSummary[] | undefined, message: Message): boolean =>
+  !turns?.some((turn) => turn.firstOutputId !== null && turn.inputs.some((input) => input.messageId === message.id));
+
+/** What stands over the first message while there are earlier ones. It keeps its height, so that nothing under it moves. */
+export function LogHead({ older, onRetry }: { older: OlderState | undefined; onRetry: () => void }) {
+  return (
+    <div className="nc-head">
+      {older === "loading" && <Loader />}
+      {older === "error" && <><span>Couldn’t load earlier messages</span><TargetButton size="small" onClick={onRetry}>Try again</TargetButton></>}
+    </div>
+  );
+}
+
+/** The messages of one conversation, or of the older part of it that a jump opened. */
+export function LogRows({ source, place = "main", readerRef, jump, focus, onFocusDone }: Pick<ChatLogProps, "source" | "place"> & {
+  readerRef: PlaceReader;
+  jump: ReturnType<typeof useAskHistory>;
+  focus: FocusTarget | null;
+  onFocusDone: () => void;
+}) {
+  const { view, session, streams, loadOlder } = source;
+  const { id, kind } = view.conversation;
+  const { messages: loaded, turns, hasMore } = jump.history ?? view;
+  const isDetached = jump.history?.joined === false;
+  const pending = isDetached ? NO_PENDING : source.pending;
+  const older = jump.history ? jump.older : source.older;
+  const messages = useMemo(() => visibleMessages(loaded), [loaded]);
+  const grouped = groupMessages(messages, turns);
+  const rows = groupMessageRows(grouped.items);
+
+  const nowLine = useRunningLine(session);
+  const line = isDetached ? null : nowLine;
+  const legacy = isDetached ? null : session?.streamingText || null;
+  const stream = useMemo(() => streams && { id, store: streams }, [streams, id]);
+  const live = useMemo<LiveTurn>(() => ({ line, stream, legacy }), [line, stream, legacy]);
+  const isBusy = line !== null || legacy !== null;
+  const activeTurnId = isDetached ? null : session?.activeTurnId;
+  const liveKey = activeTurnId === undefined && (!isBusy || pending.length > 0) ? null : liveTurnKeyOf(grouped, activeTurnId);
+
+  const isStreaming = isBusy && stream !== undefined;
+  const loadEarlier = useCallback(() => loadOlder(id), [loadOlder, id]);
+  const log = useMessageLog({
+    items: rows,
+    firstId: messages[0]?.id,
+    pending,
+    lastKey: `${messages.findLast(addsRow)?.id ?? 0}:${pending.length}:${isBusy}`,
+    streaming: isStreaming,
+    hasMore,
+    older,
+    onLoadOlder: jump.history ? jump.loadOlder : loadEarlier,
+    onLoadNewer: isDetached ? jump.loadNewer : undefined,
+    onFollowingChange: jump.history ? jump.setFollowing : undefined,
+    onReturnToLive: jump.history ? jump.reset : undefined,
+    onCancelJump: jump.waiting ? jump.reset : undefined,
+    focus,
+    onFocusDone,
+  });
+  useLayoutEffect(() => {
+    readerRef.current = () => log.place.current();
+  });
+
+  const count = rows.length + pending.length;
+  return (
+    <div className="nc-log">
+      <div ref={log.logRef} role="log" aria-label="Messages" className="nc-scroll">
+        <div ref={log.contentRef} className={`nc-column ${place === "panel" ? "nc-panel" : "nc-main"} ${isStreaming ? (log.following ? "nc-follow" : "nc-still") : ""}`}>
+          {hasMore && <LogHead older={older} onRetry={log.loadOlder} />}
+          <div ref={log.listRef} className="nc-rows">
+            {log.rows.map(({ key, index }) => {
+              const row = rows[index];
+              const gap = gapAfter(rows, index, count);
+              return (
+                <div key={key} ref={log.rowRef(index)} className={gap === "full" ? "nc-row nc-row-gap" : gap === "near" ? "nc-row nc-row-near" : "nc-row"}>
+                  {row === undefined ? <OutgoingMessage pending={pending[index - rows.length]!} /> : (
+                    <LogRow
+                      row={row}
+                      summary={row.kind === "turn" ? turns?.find((turn) => turn.id === row.turnId) : undefined}
+                      live={row.kind === "turn" && row.key === liveKey ? live : null}
+                      hasReports={kind === "worker"}
+                      isUnanswered={row.kind === "message" && row.message.status === "failed" && unansweredIn(turns, row.message)}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {count === 0 && !isBusy && !hasMore && <Empty>No messages yet</Empty>}
+          {isBusy && liveKey === null && <div className={count === 0 ? "nc-next" : "nc-next pt-5"}><Turn turn={EMPTY_TURN} summary={undefined} live={live} hasReports={false} /></div>}
+          <div className="nc-end" />
+        </div>
+      </div>
+      {log.away && <div className="nc-latest"><TargetIconButton aria-label="Scroll to bottom" onClick={log.toEnd}><ChevronDown /></TargetIconButton></div>}
+    </div>
+  );
+}
+
+/** One visit to a conversation. It starts where the reader left it, and notes the place at its end while the rows are still on the page. */
+export function ChatVisit({ device, source, place = "main", focus: asked = null, onFocusDone: onAskedDone, onOpenWorker, onOpenFile }: ChatLogProps) {
+  const { conversation } = source.view;
+  const [owner] = useState(() => ({ device, pmId: conversation.pmId, conversationId: conversation.id }));
+  const [kept] = useState(() => chatPlaceOf(owner));
+  const readerRef = useRef<() => LogPlace | null>(() => kept);
+  const readPlace = useCallback(() => readerRef.current(), []);
+  useLayoutEffect(() => {
+    const leave = visitChat(owner);
+    return () => leave(readPlace());
+  }, [owner, readPlace]);
+
+  const [start, setStart] = useState(() => (asked || !kept ? null : { id: kept.id, n: RETURN_VISIT }));
+  const wanted = useMemo(() => (asked ? { id: asked.messageId, n: asked.n } : start), [asked, start]);
+  const onFocusDone = useCallback(() => {
+    setStart(null);
+    onAskedDone?.();
+  }, [onAskedDone]);
+  const jump = useAskHistory(source.view, wanted, conversation.kind === "pm", onFocusDone, source.snapshotRev);
+  const target = jump.focus;
+  const focus = useMemo<FocusTarget | null>(() => target && { id: target.id, n: target.n, ...(target.n === RETURN_VISIT && kept ? { top: kept.top } : {}) }, [target, kept]);
+
+  const [opened] = useState(createOpened);
+  const acts = useMemo<ChatActs>(() => ({ device, opened, onOpenWorker, onOpenFile }), [device, opened, onOpenWorker, onOpenFile]);
+  return (
+    <ChatActsContext.Provider value={acts}>
+      <LogRows key={jump.anchor} source={source} place={place} readerRef={readerRef} jump={jump} focus={focus} onFocusDone={onFocusDone} />
+    </ChatActsContext.Provider>
+  );
+}
+
+/** The messages of a conversation. It keeps where the reader was until the window closes. */
+export function ChatLog({ device, source, place, focus, onFocusDone, onOpenWorker, onOpenFile }: ChatLogProps) {
+  return <ChatVisit key={`${device}:${source.view.conversation.id}`} device={device} source={source} place={place} focus={focus} onFocusDone={onFocusDone} onOpenWorker={onOpenWorker} onOpenFile={onOpenFile} />;
+}

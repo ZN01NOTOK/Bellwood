@@ -1,0 +1,40 @@
+import type { WorkerMessageMeta } from "../../../../shared/index.ts";
+import type { WorkerNow } from "../../../data-view.ts";
+import { formatTime } from "../../../format.ts";
+import { MINUTE_TICK_MS } from "../../../limits.ts";
+import { formatDuration } from "../../../step-labels.ts";
+import type { TargetState } from "../../../ui/status-glyphs.tsx";
+import { workerStatusOf } from "../../../worker-status.ts";
+
+export interface WorkerLine {
+  readonly state?: TargetState;
+  readonly end: string;
+}
+
+/** How a Worker's row looks from what the message itself recorded. */
+function recordedWorkerLine(line: WorkerMessageMeta, at: number): WorkerLine {
+  const { tone } = workerStatusOf(line);
+  if (tone === "danger") return { state: "error", end: "Failed" };
+  if (tone === "flagged") return { state: "waiting", end: "Waiting" };
+  return { ...(tone === "success" ? { state: "done" as const } : {}), end: formatTime(at) };
+}
+
+const elapsed = (ms: number): string => formatDuration(ms < MINUTE_TICK_MS ? ms : Math.floor(ms / MINUTE_TICK_MS) * MINUTE_TICK_MS);
+
+/** What the Worker does now, and not what it did when the message came. The recorded result stands in while nothing is known. */
+export function workerLineOf(line: WorkerMessageMeta, at: number, now: WorkerNow, clock: number): WorkerLine {
+  switch (now.state) {
+    case "working":
+      return { state: "working", end: now.at === null ? "" : elapsed(clock - now.at) };
+    case "waiting":
+      return now.waitingFor === "you" ? { state: "needsYou", end: "Needs you" } : { state: "waiting", end: "Waiting" };
+    case "failed":
+      return { state: "error", end: "Failed" };
+    case "done":
+      return { state: "done", end: formatTime(now.at ?? at) };
+    case "ended":
+      return { end: formatTime(now.at ?? at) };
+    default:
+      return recordedWorkerLine(line, at);
+  }
+}

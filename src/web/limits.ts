@@ -6,6 +6,8 @@ export const IMAGE_LOADING_DELAY_MS = 180;
 export const IMAGE_PROBE_TIMEOUT_MS = 4500;
 export const SCROLLBAR_IDLE_HIDE_MS = 900;
 export const LOAD_OLDER_DISTANCE_PX = 40;
+// Conversations of the new desktop that reopen where they were left.
+export const CHAT_PLACES_MAX = 100;
 export const ASK_HISTORY_MAX_PAGES = 32;
 // A question, a permission or a strip takes no press that began before it had stood still this long.
 export const SETTLE_MS = 500;

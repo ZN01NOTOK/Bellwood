@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { WORK_CAPABILITIES, type WorkQuery } from "../../../shared/task-groups.ts";
 import { App } from "../../App.tsx";
 import { ApiError } from "../../client.ts";
@@ -14,6 +14,8 @@ vi.hoisted(() => vi.stubEnv("MODE", "desktop-progress"));
 
 const REPORT = 5;
 
+// The app loads the new desktop on demand, and the first time can take longer than a query waits.
+beforeAll(async () => { await import("../index.tsx"); });
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.setItem("agent-hub.desktopProgress.v1", "new");

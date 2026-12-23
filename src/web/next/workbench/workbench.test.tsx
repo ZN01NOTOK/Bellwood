@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App.tsx";
 import { localClient } from "../../client.ts";
 import { startDesktop } from "../../desktop-start.ts";
@@ -30,6 +30,8 @@ function Edit() {
 }
 
 let setWidth: (px: number) => void;
+// The app loads the new desktop on demand, and the first time can take longer than a query waits.
+beforeAll(async () => { await import("../index.tsx"); });
 beforeEach(() => {
   slots.edit = false;
   localStorage.clear();

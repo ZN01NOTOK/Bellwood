@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { TargetCodeBlock } from "../../../components/CodeBlock.tsx";
 import type { PreviewFile } from "../../../components/FilePreview.tsx";
 import { TargetIconButton } from "../../../ui/button.tsx";
 import { Empty, LoadFailed } from "../../../ui/empty.tsx";
 import { TargetCsv, TargetInlineFile } from "../../../ui/file-content.tsx";
 import { TargetImage } from "../../../ui/image.tsx";
+import { TargetLightbox } from "../../../ui/lightbox.tsx";
 import { Loader } from "../../../ui/loader.tsx";
 import { Menu, MenuItem } from "../../../ui/menu.tsx";
 import { TargetPanel } from "../../../ui/panel.tsx";
@@ -25,6 +27,7 @@ export function FileView({ file, reading, onAgain, onBack, backLabel, onClose }:
 }) {
   const { bodyRef, codeRef, body, isSource, toggleSource, plugins, actions, isOpening, notice, cut, copied, copy } = useFileView(file, reading, onAgain);
   const { download, reveal, open } = actions;
+  const [expanded, setExpanded] = useState(false);
   const isCode = body.kind === "code" || (body.kind === "markdown" && isSource);
   return (
     <TargetPanel
@@ -66,7 +69,12 @@ export function FileView({ file, reading, onAgain, onBack, backLabel, onClose }:
       {body.kind === "inline" && <TargetInlineFile file={file} onRetry={onAgain} />}
       {isCode && <TargetCodeBlock place="page" code={body.text} name={file.name} bodyRef={codeRef} />}
       {body.kind === "markdown" && !isSource && <div className="px-3"><TargetProse text={body.text} remarkPlugins={plugins} /></div>}
-      {body.kind === "image" && <div className="px-3"><TargetImage src={body.src} alt={file.name} /></div>}
+      {body.kind === "image" && (
+        <div className="px-3">
+          <TargetImage src={body.src} alt={file.name} onOpen={() => setExpanded(true)} />
+          {expanded && <TargetLightbox file={file} src={body.src} onClose={() => setExpanded(false)} />}
+        </div>
+      )}
     </TargetPanel>
   );
 }

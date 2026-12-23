@@ -1,13 +1,11 @@
 import type { Message } from "../../../../shared/index.ts";
-import { useCopyFeedback } from "../../../copy-feedback.tsx";
 import { SECOND_TICK_MS } from "../../../limits.ts";
 import { formatDuration, workedFor } from "../../../step-labels.ts";
 import type { ChecklistStepView, TurnProgressView } from "../../../turn-progress.ts";
-import { TargetIconButton } from "../../../ui/button.tsx";
 import { ChecklistRow, QuietLine, StepLines } from "../../../ui/row.tsx";
-import { Check, Copy } from "../../../ui/target-icons.ts";
 import { useNow } from "../../../useNow.ts";
 import { useOpened } from "./chat-acts.ts";
+import { CopyText } from "./CopyText.tsx";
 import { runningTextAt, runningTimeAt } from "./running-line.ts";
 import type { RunningLine } from "./running-line.ts";
 import { stepLineOf } from "./steps.ts";
@@ -45,12 +43,10 @@ export function EndedStep({ id, step }: { id: string; step: ChecklistStepView })
 
 /** The error as the agent's program wrote it, for a report or a search. */
 export function RawFailure({ text }: { text: string }) {
-  const { copied, failed, copy } = useCopyFeedback(undefined, "fallback-restore-focus");
   return (
     <div className="flex items-center gap-1">
       <div className="nc-raw min-w-0"><StepLines steps={[{ text, code: true }]} /></div>
-      <TargetIconButton quiet aria-label={copied ? "Copied" : "Copy"} onClick={() => copy(text)}>{copied ? <Check /> : <Copy />}</TargetIconButton>
-      {failed && <span aria-live="polite">Couldn’t copy</span>}
+      <CopyText text={text} />
     </div>
   );
 }

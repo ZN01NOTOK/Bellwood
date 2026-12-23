@@ -101,6 +101,57 @@ async function read(id: number, top: number) {
   expect(topOf(id)).toBe(top);
 }
 
+describe("Copy", () => {
+  const parts = [makeUserMessage({ id: 1, text: "fix  it\n/now" }), makeMessage({ id: 2, text: "Looking" }), makeToolMessage({ id: 3, text: "Bash: pnpm test", meta: { name: "Bash" } }), makeMessage({ id: 4, text: "**Fixed**\n\n- one" })];
+  const copies = () => screen.queryAllByRole("button", { name: "Copy" });
+
+  it("stands once beside your message and once under a reply that is done, which it takes whole", async () => {
+    const running = turnOf(1, [2, 3, 4], { status: "running", outcome: null, endedAt: null, durationMs: null });
+    const view = show(sourceOf(parts, { turns: [running], session: makeSession({ status: "running", activity: "working", activeTurnId: running.id }) }));
+    const text = screen.getByText("Fixed");
+    expect(copies()).toHaveLength(1);
+    view.show(sourceOf(parts, { turns: [turnOf(1, [2, 3, 4])] }));
+    expect(screen.getByText("Fixed")).toBe(text);
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText");
+    const [own, reply] = copies();
+    expect(copies()).toHaveLength(2);
+    expect(reply!.closest(".t-message")).toHaveTextContent("Fixed");
+    await user.click(own!);
+    await user.click(reply!);
+    expect(write.mock.calls).toEqual([["fix  it\n/now"], ["Looking\n\n**Fixed**\n\n- one"]]);
+  });
+
+  it("says that it failed and copies on the next press", async () => {
+    show(sourceOf([parts[0]!]));
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+    const fallback = vi.fn(() => false);
+    Object.defineProperty(document, "execCommand", { configurable: true, value: fallback });
+    try {
+      const [button] = copies();
+      button!.focus();
+      await user.keyboard("{Enter}");
+      expect(fallback).toHaveBeenCalledExactlyOnceWith("copy");
+      expect(screen.getByText("Couldn’t copy")).toHaveAttribute("aria-live", "polite");
+      expect(button).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText("Couldn’t copy")).toBeNull();
+      expect(button).toHaveAccessibleName("Copied");
+    } finally {
+      delete (document as Partial<Document>).execCommand;
+    }
+  });
+
+  it("is not on a message that was taken back", () => {
+    show(sourceOf([makeUserMessage({ id: 1, text: "never mind", meta: { rewound: true } }), makeUserMessage({ id: 2, text: "not sent yet", status: "cancelled" })]));
+    expect(screen.queryByText("never mind")).toBeNull();
+    expect(screen.getByText("not sent yet").closest("[data-waiting]")).not.toBeNull();
+    expect(copies()).toHaveLength(1);
+  });
+});
+
 describe("a piece of work", () => {
   const work = [makeUserMessage({ id: 1, text: "fix it" }), makeToolMessage({ id: 2, text: "Read: src/retry.ts", meta: { name: "Read" } }), makeToolMessage({ id: 3, text: "Bash: pnpm test", meta: { name: "Bash" } }), makeMessage({ id: 4, text: "It is fixed" })];
 
@@ -120,9 +171,12 @@ describe("a piece of work", () => {
   it("keeps the raw error out of sight until the stopped line is opened", async () => {
     show(sourceOf(work, { turns: [turnOf(1, [2, 3, 4], { outcome: "failed", failureReason: "TypeError: boom" })] }));
     expect(screen.queryByText("TypeError: boom")).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Stopped after 3m" }));
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText");
+    await user.click(screen.getByRole("button", { name: "Stopped after 3m" }));
     expect(screen.getByText("TypeError: boom")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: "Copy" }).at(-1)!);
+    expect(write).toHaveBeenLastCalledWith("TypeError: boom");
   });
 
   it("says that a delivered message stopped only while nothing answered it", () => {

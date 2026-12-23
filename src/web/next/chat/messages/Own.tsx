@@ -7,6 +7,7 @@ import { TargetOwnMessage } from "../../../ui/prose.tsx";
 import { QuietLine } from "../../../ui/row.tsx";
 import { useMessageMark } from "../../../useMessageLog.ts";
 import { useOpened } from "./chat-acts.ts";
+import { CopyText } from "./CopyText.tsx";
 import { MessageFiles } from "./Files.tsx";
 import { attachedFiles } from "./files.ts";
 import { RawFailure } from "./Process.tsx";
@@ -26,7 +27,7 @@ export function OwnMessage({ message, isUnanswered = false }: { message: Message
       <div className="flex flex-col gap-2">
         <MessageFiles files={files} end disabled={isTakenBack} />
         {!isTakenBack && (message.text !== "" || files.length === 0) && (
-          <TargetOwnMessage waiting={message.status === "cancelled" || (isFailed && !hasArrived)}>{message.text}</TargetOwnMessage>
+          <TargetOwnMessage waiting={message.status === "cancelled" || (isFailed && !hasArrived)} actions={message.text === "" ? undefined : <CopyText text={message.text} />}>{message.text}</TargetOwnMessage>
         )}
       </div>
       {reason !== null && <QuietLine {...(reason === "" ? {} : { onOpen: toggle, expanded: isOpen })}>It stopped</QuietLine>}

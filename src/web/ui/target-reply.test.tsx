@@ -95,6 +95,22 @@ describe("a chart", () => {
     expect(document.querySelector(".t-chart-host rect")).not.toBeNull();
   });
 
+  it("shows its title once: the one that the engine drew goes, and a node of that name stays", () => {
+    const box = vi.fn(() => new DOMRect(0, 60, 100, 100));
+    Object.defineProperty(SVGElement.prototype, "getBBox", { configurable: true, value: box });
+    const drawn = '<svg viewBox="0 0 200 200"><g><g class="node"><text class="label">Requests</text></g></g><text class="flowchartTitleText">Req<tspan>uests</tspan></text></svg>';
+    const shown = () => [...document.querySelectorAll(".t-chart-host text")].filter((text) => text.getAttribute("display") !== "none").map((text) => text.getAttribute("class"));
+    try {
+      const { rerender } = render(chart({ svg: drawn }));
+      expect(screen.getByText("Requests", { selector: ".t-chart-title" })).toBeInTheDocument();
+      expect(shown()).toEqual(["label"]);
+      rerender(chart({ id: "b", title: "Something else", svg: drawn }));
+      expect(shown()).toEqual(["label", "flowchartTitleText"]);
+    } finally {
+      delete (SVGElement.prototype as { getBBox?: unknown }).getBBox;
+    }
+  });
+
   it("says in one sentence that it could not draw, with a way to the source", async () => {
     const source = vi.fn();
     render(chart({ state: "failed", onSource: source, onZoom: () => {} }));

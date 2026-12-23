@@ -10,6 +10,7 @@ import type { ProseFence } from "../../../ui/prose.tsx";
 import { useLiveStream, useStreamedBlocks } from "../../../useStreamedBlocks.ts";
 import type { StreamSource } from "../../../useStreamedBlocks.ts";
 import { chartTitleOf } from "./chart-title.ts";
+import { CopyText } from "./CopyText.tsx";
 import { replyPlugins } from "./files.ts";
 
 const NO_FILES: SentFile[] = [];
@@ -36,15 +37,15 @@ export function ReplyChart({ language, source }: { language: string; source: str
   );
 }
 
-/** Text that the agent wrote, with its charts. */
-export function ReplyText({ text, files = NO_FILES }: { text: string; files?: SentFile[] }) {
+/** Text that the agent wrote, with its charts. `copy` is what its Copy takes, where it has one. */
+export function ReplyText({ text, files = NO_FILES, copy }: { text: string; files?: SentFile[]; copy?: string | undefined }) {
   const client = useClient();
   const plugins = useMemo(() => replyPlugins(files, client.url), [files, client]);
   const fence = useCallback(
     ({ language, code, closed }: ProseFence) => (closed && isChartLanguage(language) ? <ReplyChart language={language} source={code} /> : null),
     [],
   );
-  return <TargetProse text={text} remarkPlugins={plugins} fence={fence} />;
+  return <TargetProse text={text} remarkPlugins={plugins} fence={fence} actions={copy === undefined ? undefined : <CopyText text={copy} />} />;
 }
 
 /** The text of a running reply as it arrives. Paragraphs that are done never draw again. */

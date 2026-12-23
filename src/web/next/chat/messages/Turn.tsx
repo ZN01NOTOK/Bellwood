@@ -1,5 +1,6 @@
 import { memo } from "react";
-import type { Message } from "../../../../shared/index.ts";
+import { isBlankAgentTextMessage, sanitizeAgentText } from "../../../../shared/index.ts";
+import type { Message, MessageId } from "../../../../shared/index.ts";
 import type { TurnSummary } from "../../../../shared/turn.ts";
 import { workedForMsOf } from "../../../selectors.ts";
 import type { TurnItem } from "../../../selectors.ts";
@@ -45,6 +46,12 @@ function partsTogether(parts: readonly Message[]): Message[][] {
   return groups;
 }
 
+/** What the agent said in one piece of work, and the last message of it, which has the Copy. */
+function replyOf(parts: readonly Message[]): { readonly lastId: MessageId; readonly text: string } | null {
+  const said = parts.filter((part) => part.sender === "agent" && !isBlankAgentTextMessage(part) && part.text.trim() !== "");
+  return said.length === 0 ? null : { lastId: said.at(-1)!.id, text: said.map(({ text }) => sanitizeAgentText(text)).join("\n\n") };
+}
+
 /** One piece of work: what the agent said, what came in meanwhile, and how the work went. */
 export const Turn = memo(function Turn({ turn, summary, live, hasReports }: TurnProps) {
   const workedForMs = workedForMsOf(turn);
@@ -57,12 +64,13 @@ export const Turn = memo(function Turn({ turn, summary, live, hasReports }: Turn
     workedForMs,
     showDuration: isTracked,
   });
+  const reply = isRunning ? null : replyOf(turn.parts);
   return (
     <div className="flex flex-col gap-5">
       {partsTogether(turn.parts).map((group) => (
         <div key={group[0]!.id} className={isWorkerCard(group[0]!) ? "nc-workers" : "contents"}>
           {group.map((message) =>
-            message.sender === "agent" || message.sender === "pm" ? <Said key={message.id} message={message} hasReports={hasReports} />
+            message.sender === "agent" || message.sender === "pm" ? <Said key={message.id} message={message} hasReports={hasReports} copy={message.id === reply?.lastId ? reply.text : undefined} />
             : message.sender === "user" ? <OwnMessage key={message.id} message={message} />
             : <Notice key={message.id} message={message} />,
           )}

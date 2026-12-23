@@ -60,17 +60,31 @@ function ProsePre({ children }: React.ComponentProps<"pre">) {
 const PARTS = { a: ProseLink, img: ProseImage, table: ProseTable, pre: ProsePre };
 
 /** Markdown in the message text. Headings keep their level and have the size of the text. */
-export const TargetProse = memo(function TargetProse({ text, remarkPlugins, fence, opens }: ProseHandlers & {
+export const TargetProse = memo(function TargetProse({ text, remarkPlugins, fence, opens, actions }: ProseHandlers & {
   text: string;
+  /** Quiet icon buttons under the text. They show on hover or focus, and always on touch, and their line is kept free so that nothing moves. */
+  actions?: React.ReactNode;
   /** How the owner reads Markdown. Keep the list itself between renders. */
   remarkPlugins?: Options["remarkPlugins"];
 }) {
   const handlers = useMemo(() => ({ fence, opens }), [fence, opens]);
   const content = useMemo(() => <ReactMarkdown remarkPlugins={remarkPlugins} components={PARTS}>{text}</ReactMarkdown>, [text, remarkPlugins]);
-  return <ProseContext value={handlers}><div className="t-prose">{content}</div></ProseContext>;
+  return (
+    <div className="t-message" data-from="agent">
+      <ProseContext value={handlers}><div className="t-prose">{content}</div></ProseContext>
+      {actions && <div className="t-message-actions">{actions}</div>}
+    </div>
+  );
 });
 
 /** What you wrote, at the end of the line in its own gray. While it waits to be sent it has only an outline. */
-export function TargetOwnMessage({ children, waiting = false, className }: { children: React.ReactNode; waiting?: boolean; className?: string }) {
-  return <div className={cn("t-own", className)} data-waiting={waiting || undefined}>{children}</div>;
+export function TargetOwnMessage({ children, waiting = false, actions, className }: {
+  children: React.ReactNode;
+  waiting?: boolean;
+  /** Quiet icon buttons before the message, shown as those of a reply. */
+  actions?: React.ReactNode;
+  className?: string;
+}) {
+  const own = <div className={cn("t-own", className)} data-waiting={waiting || undefined}>{children}</div>;
+  return actions ? <div className="t-message" data-from="you"><div className="t-message-actions">{actions}</div>{own}</div> : own;
 }

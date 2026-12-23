@@ -57,7 +57,10 @@ export interface WorkAccess {
   pmId: number;
   pmConversationId: number;
   revision: string;
+  /** The computer can be asked now. Rows read earlier stay readable without it. */
   online: boolean;
+  /** The server refused this project's work, so nothing of it may be shown. */
+  denied: boolean;
   reveal?: () => void;
   visible: boolean;
   open: (target: WorkTarget) => void;

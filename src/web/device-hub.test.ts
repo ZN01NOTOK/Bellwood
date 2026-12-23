@@ -196,6 +196,31 @@ describe("DeviceHub change stream recovery", () => {
     }
   });
 
+  it("checks a project's lists of work when its work changes, and every list of the computer after a new snapshot", async () => {
+    installFakeWebSocket();
+    const qc = new QueryClient();
+    const keys = [[LOCAL_DEVICE, 1, { window: "recent" }], [LOCAL_DEVICE, 1, { window: "completed" }], [LOCAL_DEVICE, 2, { window: "recent" }], [REMOTE, 1, { window: "recent" }]].map((key) => ["work", ...key]);
+    for (const key of keys) qc.setQueryData(key, []);
+    const stale = () => keys.map((key) => qc.getQueryState(key)?.isInvalidated);
+    const worker = makeConvSnapshot([], { workerId: 77, conversation: makeWorkerConversation({ id: 30, pmId: 1 }) });
+    const snapshot = (seq: number) => makeSnapshot({ seq, pms: [makePm({ id: 1 }), makePm({ id: 2 })], conversations: [makeConvSnapshot([]), worker] });
+    const { hub, requests } = await readyHub(null, snapshot(10), qc);
+    try {
+      const socket = socketsFor(null).at(-1)!;
+      socket.open();
+      expect(stale()).toEqual([false, false, false, false]);
+      socket.push(changeOf(11, "worker.ended", { conversationId: 30, workerId: 77, pmId: 1, endedAt: 50_000 }));
+      expect(stale()).toEqual([true, true, false, false]);
+      socket.push({ type: "resync" });
+      await vi.waitFor(() => expect(requests).toHaveLength(2));
+      requests[1]!.resolve(snapshot(12));
+      await vi.waitFor(() => expect(stale()).toEqual([true, true, true, false]));
+    } finally {
+      hub.dispose();
+      qc.clear();
+    }
+  });
+
   it("marks side chat workerEnded, clears stream, and invalidates completed history immediately on worker.ended without redundant invalidation when session.status ends later", async () => {
     installFakeWebSocket();
     const qc = new QueryClient();

@@ -47,7 +47,8 @@ import { AppApprovalCard } from "./AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
 import { UserBlockerCard } from "./UserBlockerCard.tsx";
 import { WorkerReportText } from "./WorkerReportText.tsx";
-import { ContinueKey, RESUME_KEY, RetryMenu, switchableFailure, type ResumeContext } from "./RetryMenu.tsx";
+import { switchableFailure } from "../retry-rules.ts";
+import { ContinueKey, RESUME_KEY, RetryMenu, type ResumeContext } from "./RetryMenu.tsx";
 import type { TurnSummary } from "../../shared/turn.ts";
 import { leanReportOf } from "../worker-report-view.ts";
 

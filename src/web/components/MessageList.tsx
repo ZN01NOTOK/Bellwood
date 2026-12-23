@@ -10,7 +10,7 @@ import { Button } from "../ui/button.tsx";
 import { useMessageEnter, type EnterItem } from "../useMessageEnter.ts";
 import { useStickToBottom } from "../useStickToBottom.ts";
 import { useFocusMessage, useVirtualRows } from "../useVirtualRows.ts";
-import { continuableTurn } from "./RetryMenu.tsx";
+import { continuableTurn } from "../retry-rules.ts";
 import { EmptyConversation, EventGroupView, MessageBubble, PendingBubble, TurnView, revertedChangeIds, type AgentIdentity, type MessageActions } from "./Messages.tsx";
 
 const EMPTY_TURN = { work: [], checklists: [], parts: [], startedAt: 0, endedAt: 0 };

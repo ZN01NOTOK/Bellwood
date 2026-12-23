@@ -1,3 +1,4 @@
 import "./layout.css";
 
+export { ChatInput, type ChatInputProps, type InputCommands, type InputSource } from "./box/ChatInput.tsx";
 export { ChatLog, type ChatLogProps, type ChatSource } from "./ChatLog.tsx";

@@ -143,19 +143,22 @@ function intervalError(minutes: number): string | null {
 }
 
 const DEFAULT_TIME = "09:00";
+const DEFAULT_EVERY = "1";
+const DEFAULT_UNIT: Unit = "hours";
 
 function NewTriggerForm({ pmId, onClose }: { pmId: number; onClose: () => void }) {
   const client = useClient();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"daily" | "interval">("daily");
   const [time, setTime] = useState(DEFAULT_TIME);
-  const [every, setEvery] = useState("1");
-  const [unit, setUnit] = useState<Unit>("hours");
+  const [every, setEvery] = useState(DEFAULT_EVERY);
+  const [unit, setUnit] = useState<Unit>(DEFAULT_UNIT);
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorLike | null>(null);
 
-  useLeaveCheck("unsaved", name !== "" || body !== "" || kind !== "daily" || time !== DEFAULT_TIME);
+  // Both schedules count, since the one that is not shown keeps what was typed.
+  useLeaveCheck("unsaved", name !== "" || body !== "" || kind !== "daily" || time !== DEFAULT_TIME || every !== DEFAULT_EVERY || unit !== DEFAULT_UNIT);
 
   const nameProblem = nameError(name, TRIGGER_NAME_MAX_CHARS) ?? (/[【】]/.test(name) ? "Name can't contain 【 or 】" : null);
   const minutes = /^[0-9]+$/.test(every.trim()) ? Number(every.trim()) * (unit === "hours" ? 60 : 1) : NaN;

@@ -86,6 +86,8 @@ export const WAKE_COALESCE_MS = 1_000;
 // Writes stay paused until the next check, so hints merge into one check without a long wait.
 export const DEVICE_VERIFY_SPACING_MS = 3_000;
 
+// The daemon waits this long for GitHub, well after this page gave up on the answer.
+export const SIGN_IN_UNANSWERED_MS = 5 * 60_000;
 export const FEISHU_SETUP_POLL_MS = 3_000;
 export const ROUTER_HOST_FAILOVER_GRACE_MS = 3_000;
 export const CHANNELS_GROUPS_AUTO_COLLAPSE_COUNT = 6;

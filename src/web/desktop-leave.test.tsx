@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DeviceInfo } from "../shared/index.ts";
+import type { AccountStatusView, DeviceInfo } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import { resetAutoReloadForTests } from "./auto-reload.ts";
 import { useChatHost } from "./chat-host.tsx";
@@ -65,7 +65,7 @@ afterEach(() => {
   delete document.documentElement.dataset.startShell;
 });
 
-async function boot(look: Look, hash = "#/c/1") {
+async function boot(look: Look, hash = "#/c/1", prepare?: (api: FakeApi) => void) {
   if (look === "new") sessionStorage.setItem(KEY, "new");
   Object.assign(views, standIns);
   history.replaceState(null, "", `/${hash}`);
@@ -77,6 +77,7 @@ async function boot(look: Look, hash = "#/c/1") {
       { ...makeConvSnapshot([], { workerId: 88, conversation: makeWorkerConversation({ id: 101, pmId: 1, projectId: 10, title: "Layout" }) }), workerKind: "side_chat" },
     ],
   }));
+  prepare?.(api);
   api.install();
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
     String(input).endsWith("/api/devices") ? Promise.resolve(Response.json({ devices: [MAC] })) : api.fetch(input, init));
@@ -174,6 +175,44 @@ describe.each(["legacy", "new"] as const)("computers on the %s desktop", (look) 
   });
 });
 
+describe.each(["legacy", "new"] as const)("a sign-in on the %s desktop of a single computer", (look) => {
+  const signingIn = (): AccountStatusView => ({ state: "signing_in", userCode: "ABCD-EFGH", verificationUri: "https://example.test/device", expiresAt: Date.now() + 60_000 });
+  const reason = async () => (await screen.findByRole("alert")).textContent;
+
+  it.each(["answer", "event"])("stays until it has ended, though its page closed before it began, with the %s first", async (first) => {
+    let account: AccountStatusView = { state: "signed_out", lastError: null };
+    let answer!: () => void;
+    const user = await boot(look, undefined, (api) => {
+      api.account = () => ({ status: 200, body: account });
+      api.accountLogin = () => new Promise((resolve) => { answer = () => resolve({ status: 200, body: account }); });
+    });
+    const tell = (next: AccountStatusView) => act(async () => { account = next; FakeWebSocket.last.push({ type: "account.updated" }); });
+    await openComputers(user);
+    await press(user, "Sign in with GitHub");
+    if (look === "new") await press(user, "Close");
+    await go(user, look);
+    expect(await reason()).toContain("Something is still being sent.");
+    if (first === "event") await tell(signingIn());
+    else account = signingIn();
+    await act(async () => answer());
+    if (first === "answer") await tell(account);
+    await go(user, look);
+    await waitFor(async () => expect(await reason()).toContain("Finish or cancel the sign-in first."));
+    expect(stored()).toBe(same(look));
+    await tell({ state: "signed_out", lastError: null });
+    await go(user, look);
+    await waitFor(() => expect(stored()).toBe(other(look)));
+  });
+});
+
+const chooseIn = async (user: User, label: string, option: string) => {
+  await user.click(await screen.findByRole("combobox", { name: label }));
+  await user.click(await screen.findByRole("option", { name: option }));
+};
+const openInterval = async (user: User) => {
+  await press(user, "New");
+  await chooseIn(user, "Repeat", "Every");
+};
 const underPreview = (user: User) => press(user, /plan\.txt/);
 const NEW_FILE: Form = { hash: "#/pm/1/memory", field: "File path", text: "notes/plan.md", open: (user) => press(user, "New") };
 const forms: Record<string, Form> = {
@@ -188,6 +227,30 @@ const forms: Record<string, Form> = {
   "a side chat title": { hash: "#/w/101", field: "Side chat title", text: "Grid", open: async (user) => { await press(user, "More worker actions"); await press(user, "Rename"); } },
   "a summary for the project manager": { hash: "#/w/101", field: "Summary", text: "Use the grid", open: (user) => press(user, "Send to PM") },
 };
+describe("the schedule of a new trigger that is not shown", () => {
+  const daily = (user: User) => chooseIn(user, "Repeat", "Daily at");
+  const change = {
+    "an interval": { hash: "#/pm/1/triggers", field: "Interval", text: "37", open: openInterval, then: daily },
+    "a unit": { hash: "#/pm/1/triggers", field: "Interval", text: "1", open: openInterval, then: async (user) => { await chooseIn(user, "Unit", "minutes"); await daily(user); } },
+    "a time": { hash: "#/pm/1/triggers", field: "Time", text: "10:30", open: (user) => press(user, "New"), then: (user) => chooseIn(user, "Repeat", "Every") },
+  } satisfies Record<string, Form>;
+  it.each(Object.entries(change))("asks before it gives up %s", (_, form) => expectQuestion("legacy", form));
+
+  it("does not ask once everything is back to what it was", async () => {
+    const user = await boot("legacy", "#/pm/1/triggers");
+    await openInterval(user);
+    await user.clear(await field("Interval"));
+    await user.type(await field("Interval"), "37");
+    await chooseIn(user, "Unit", "minutes");
+    await user.clear(await field("Interval"));
+    await user.type(await field("Interval"), "1");
+    await chooseIn(user, "Unit", "hours");
+    await daily(user);
+    await go(user, "legacy");
+    expect(stored()).toBe("new");
+  });
+});
+
 describe("the work panel of the current desktop", () => {
   it.each(Object.entries(forms))("asks before it gives up %s", (_, form) => expectQuestion("legacy", form));
   it.each([["the memory", forms["the memory"]!], ["a new memory file", NEW_FILE], ["a new trigger", forms["a new trigger"]!]])("asks about %s also while a file covers it", (_, form) =>

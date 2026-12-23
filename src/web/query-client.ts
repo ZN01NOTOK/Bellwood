@@ -34,11 +34,13 @@ function createHubQueryClient(): QueryClient {
 export const queryClient: QueryClient = createHubQueryClient();
 
 export const ACCOUNT_QUERY_KEY = ["account"] as const;
+/** The request for a sign-in. It stays here when the page that asked is closed. */
+export const SIGN_IN_MUTATION_KEY = ["account", "sign-in"] as const;
 const ACCOUNT_GENERATION_ID = "account";
 
 registerLeaveCheck("sign-in", () => {
   const account = queryClient.getQueryData<AccountStatusView>(ACCOUNT_QUERY_KEY);
-  return account?.state === "signing_in" && account.expiresAt > Date.now();
+  return (account?.state === "signing_in" && account.expiresAt > Date.now()) || queryClient.isMutating({ mutationKey: SIGN_IN_MUTATION_KEY }) > 0;
 });
 
 const resetListeners = new Set<() => void>();
@@ -132,8 +134,11 @@ export function claimAccountTicket(qc: QueryClient): number {
   return claimQueryTicket(qc, ACCOUNT_GENERATION_ID);
 }
 
-export function commitAccountStatus(qc: QueryClient, ticket: number, next: AccountStatusView): void {
-  if (commitQueryTicket(qc, ACCOUNT_GENERATION_ID, ticket)) qc.setQueryData<AccountStatusView>(ACCOUNT_QUERY_KEY, next);
+/** False when something newer overtook the answer, which is then not kept. */
+export function commitAccountStatus(qc: QueryClient, ticket: number, next: AccountStatusView): boolean {
+  if (!commitQueryTicket(qc, ACCOUNT_GENERATION_ID, ticket)) return false;
+  qc.setQueryData<AccountStatusView>(ACCOUNT_QUERY_KEY, next);
+  return true;
 }
 
 export function invalidateAccount(qc: QueryClient): Promise<void> {

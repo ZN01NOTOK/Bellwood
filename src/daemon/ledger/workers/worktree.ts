@@ -4,6 +4,7 @@ import type { SetupOutcome, WorkspaceCheckoutNote, WorktreeSyncTask, WorktreeTas
 import { DEFAULT_WORKER_MAX_TIME_MS, GIT_REASON_MAX_CHARS } from "../../../shared/limits.ts";
 import type { ReviewCheckout } from "../../../shared/review.ts";
 import { commitReviewIn, reviewRequestOf } from "./review-start.ts";
+import { independentVerifyTask, settleReviewIn } from "./review-results.ts";
 import { parseReviewTarget, reviewTakeoverWorkspaceNote, reviewVerifyErrorProblem, reviewWorkspaceLines, type ReviewSnapshot, type ReviewTarget, type ReviewVerifyResult } from "../../../shared/review.ts";
 import { independentReviewBrief, setupNote, workspaceCheckoutNote, workspaceSyncFailedNote } from "../../prompt.ts";
 import type { Pending } from "../context.ts";
@@ -267,15 +268,18 @@ export const recordReviewSnapshot = (w: WorkersCtx, workerId: WorkerId, snapshot
     );
   });
 
-export function getReviewVerifyTask(w: WorkersCtx, workerId: WorkerId): { repo: string; branch: string; snapshot: ReviewSnapshot } | null {
+export function getReviewVerifyTask(w: WorkersCtx, workerId: WorkerId, params?: ReviewVerifyParams) {
   const worker = workerRow(w, workerId);
-  const review = worker === null || worker.status === "ended" ? null : parseReviewTarget(worker.review_json);
-  if (review === null || review.independent || review.snapshot === null) return null;
-  return { repo: mainFolderOf(w, requireWorkerProjectId(worker!)), branch: review.branch, snapshot: review.snapshot };
+  if (!worker) return null;
+  const review = parseReviewTarget(worker.review_json);
+  if (review?.independent) return independentVerifyTask(w, worker, params);
+  if (worker.status === "ended" || !review?.snapshot) return null;
+  return { repo: mainFolderOf(w, requireWorkerProjectId(worker)), branch: review.branch, snapshot: review.snapshot };
 }
 
 function reviewVerifiedIn(w: WorkersCtx, p: Pending, params: ReviewVerifyParams, result: ReviewVerifyResult): void {
   const worker = workerRow(w, params.workerId);
+  if (worker && parseReviewTarget(worker.review_json)?.independent) return settleReviewIn(w, p, worker, params, result.check);
   if (worker === null || worker.status === "ended") return;
   const supersedingReportOrInput = w.db.get(
     `SELECT 1 FROM messages WHERE worker_id = ? AND id > ?

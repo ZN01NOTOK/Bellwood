@@ -1,17 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { GIT_PROBE_TIMEOUT_MS, GIT_TIMEOUT_MS } from "../../shared/limits.ts";
-import type { ReviewVersion } from "../../shared/review.ts";
+import type { ReviewCheck, ReviewVersion } from "../../shared/review.ts";
 import { reviewRequest, reviewTarget, type ReviewPr } from "../../shared/worker-protection.ts";
 import { branchRemote, isValidBranchName } from "./branch-tip.ts";
 import { gitCommonDir, resolveCommit, runGitBackground } from "./git.ts";
 import { probeReviewPr, reviewPrNumber } from "./pr.ts";
 
 type ReviewRequest = ReturnType<typeof reviewRequest.parse>;
-type ReviewCheck =
-  | { state: "matched"; snapshot: ReviewVersion }
-  | { state: "invalid"; reason: "request" | "branch" | "commit" | "remote" | "pr" | "checkout"; observedSha?: string | null }
-  | { state: "unavailable"; reason: "git" | "remote" | "pr" | "checkout" };
 
 const probe = { timeoutMs: GIT_PROBE_TIMEOUT_MS };
 
@@ -167,6 +163,7 @@ export async function verifyReviewTarget(repo: string, worktree: string, before:
     if (symbolic.code !== 1) return { state: "unavailable", reason: "checkout" };
     if (await gitCommonDir(repo, options) !== await gitCommonDir(worktree, options)) return { state: "invalid", reason: "checkout" };
     const head = await resolveCommit(worktree, "HEAD", options);
+    if (head === null) return { state: "unavailable", reason: "checkout" };
     if (head !== before.sha) return { state: "invalid", reason: "checkout", observedSha: head };
     return check;
   } catch (error) {

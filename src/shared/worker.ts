@@ -105,7 +105,7 @@ function lastBlock(text: string): { start: number; end: number; content: string 
   return null;
 }
 
-export function parseWorkerReport(text: string): ParsedWorkerReport {
+export function parseWorkerReport(text: string, strictReview = false): ParsedWorkerReport {
   const normalized = text.replaceAll("\r\n", "\n");
   const block = lastBlock(normalized);
   const unformatted = (): ParsedWorkerReport => ({ kind: "unformatted", summary: firstLineSummary(normalized) });
@@ -158,6 +158,7 @@ export function parseWorkerReport(text: string): ParsedWorkerReport {
         }
         const rawKey = match[2]!;
         current = (rawKey.toUpperCase() === "PR" ? "PR" : rawKey) as FieldKey;
+        if (strictReview && current !== "文件" && values[current] !== undefined) return unformatted();
         values[current] = match[3]!;
       }
     } else if (current !== null) {
@@ -207,8 +208,8 @@ export function parseWorkerReport(text: string): ParsedWorkerReport {
       deviation,
       files: isReportFieldNone(filesRaw) ? "" : filesRaw,
       questions: isReportFieldNone(questionsRaw) ? "" : questionsRaw,
-      verdict: parseReviewVerdict(field("结论")),
-      verifiedCommit: parseReviewCommit(field("验证提交")),
+      verdict: strictReview && !/^(PASS|FAIL)$/.test(field("结论")) ? null : parseReviewVerdict(field("结论")),
+      verifiedCommit: strictReview ? field("验证提交").toLowerCase() || null : parseReviewCommit(field("验证提交")),
       legacyCommit,
     },
   };
@@ -231,12 +232,16 @@ const GRAPH_WAIT_ENVELOPE_TAIL = /\n\n(?:回答或打回|换人)：[^\n]+。$/u;
 
 /** PM-only nudge appended to an off-graph Worker's done report; stripped wherever the report body is shown. */
 export function offGraphDoneTail(workerId: WorkerId): string {
+  return `【系统】Worker #${workerId} 这轮做完了：不再需要就 ${HUB_COMMAND} worker end ${workerId} 收工；要另派人审指定版本，用 ${HUB_COMMAND} worker start 加 --review-branch 和 --expect-commit；后面还要接合并等有依赖的步骤，用任务图接上（${HUB_COMMAND} graph create，或 ${HUB_COMMAND} worker start --node 补进已有图）。`;
+}
+
+function legacyDoneTail(workerId: WorkerId): string {
   return `【系统】Worker #${workerId} 这轮做完了：不再需要就 ${HUB_COMMAND} worker end ${workerId} 收工；后面还要接审查、合并等有依赖的步骤，用任务图接上（${HUB_COMMAND} graph create，或 ${HUB_COMMAND} worker start --node 补进已有图）。`;
 }
 
 function stripOffGraphDoneTail(workerId: WorkerId, body: string): { body: string; tail: string | null } {
-  const tail = offGraphDoneTail(workerId);
-  return body.endsWith(`\n\n${tail}`) ? { body: body.slice(0, -(tail.length + 2)), tail } : { body, tail: null };
+  const tail = [offGraphDoneTail(workerId), legacyDoneTail(workerId)].find(t => body.endsWith(`\n\n${t}`));
+  return tail ? { body: body.slice(0, -(tail.length + 2)), tail } : { body, tail: null };
 }
 
 export function unwrapWorkerReportText(worker: { id: WorkerId; title: string }, text: string): string {

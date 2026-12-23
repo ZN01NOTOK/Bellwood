@@ -902,9 +902,10 @@ describe("hub cli", () => {
   });
 
   describe("hub worker start 用法", () => {
-    it("说明需要隔离检出与防篡改核对的独立审查可使用任务图审查步骤", async () => {
+    it("explains how to pin an independent review and recheck its scope", async () => {
       const r = await hub(["help", "--all"]);
-      expect(r.stdout).toContain('需要隔离检出与防篡改核对的独立审查，可在任务图中使用审查步骤（"review": true）');
+      expect(r.stdout).toContain("--review-branch <分支> --expect-commit <完整提交号>");
+      expect(r.stdout).toContain("--review-remote <远端> [--review-pr <地址>]");
     });
   });
 

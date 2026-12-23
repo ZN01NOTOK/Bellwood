@@ -7,17 +7,33 @@ import type { AddWorktreeOptions } from "./git.ts";
 
 type Run = (cwd: string, args: string[], signal?: AbortSignal) => Promise<string>;
 
+const OTHER_TYPE = "OTHER_TYPE";
+const GONE = new Set<unknown>(["ENOENT", "ENOTDIR", OTHER_TYPE]);
+
 function identity(path: string, directory: boolean) {
   const stat = lstatSync(path, { bigint: true });
-  if (!stat.ino || !(directory ? stat.isDirectory() : stat.isFile())) throw new Error("无法确认审查目录归属");
+  if (!(directory ? stat.isDirectory() : stat.isFile())) throw Object.assign(new Error("无法确认审查目录归属"), { code: OTHER_TYPE });
+  if (!stat.ino) throw new Error("无法确认审查目录归属");
   return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
 }
 
+const readIdentity = (path: string) =>
+  JSON.stringify([realpathSync.native(path), identity(path, true), identity(join(path, ".git"), false)]);
+
 export function reviewCheckoutIdentity(path: string): string | null {
   try {
-    return JSON.stringify([realpathSync.native(path), identity(path, true), identity(join(path, ".git"), false)]);
+    return readIdentity(path);
   } catch {
     return null;
+  }
+}
+
+/** `unknown` means the file system would not answer, which is neither a match nor proof of a replacement. */
+export function compareReviewCheckout(path: string, expected: string): "same" | "changed" | "unknown" {
+  try {
+    return readIdentity(path) === expected ? "same" : "changed";
+  } catch (error) {
+    return GONE.has((error as NodeJS.ErrnoException).code) ? "changed" : "unknown";
   }
 }
 

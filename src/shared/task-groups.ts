@@ -11,7 +11,7 @@ export interface WorkCapabilities {
   workerQueue?: boolean;
 }
 export const WORK_CAPABILITIES = {
-  version: 1, groups: true, taskGraphs: "full", review: false, takeover: false, resourceClaims: false, workerQueue: true,
+  version: 1, groups: true, taskGraphs: "full", review: true, takeover: false, resourceClaims: false, workerQueue: true,
 } as const satisfies WorkCapabilities;
 export interface TaskGroup { id: number; name: string }
 export interface GroupCandidate extends TaskGroup {
@@ -51,6 +51,7 @@ export interface GroupReceipt {
   requestId?: string;
 }
 export type GroupReportMeta = {
+  reviewFact?: import("./review.ts").ReviewFact;
   taskGroupAtReport?: TaskGroup | null;
   turnMessageId?: number | null;
   sourceMessageId?: number | null;

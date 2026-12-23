@@ -7,7 +7,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { diffReviewSnapshot, type AgentSessionRow, type ReviewSnapshot } from "../../shared/index.ts";
+import { buildReadonlyPolicy, diffReviewSnapshot, type AgentSessionRow, type ReviewSnapshot } from "../../shared/index.ts";
+import { piReadonlySandboxInput } from "../../vendors/pi/readonly.ts";
+import { osSandboxAvailable, wrapInReadonlyOsSandbox } from "../driver/write-scope.ts";
 import { createReviewObserver } from "../handlers.ts";
 import { createLaunchPreparer } from "../launch.ts";
 import { reviewCheckoutIdentity } from "./review-checkout.ts";
@@ -127,6 +129,36 @@ describe("审查目录与禁推（真 git）", () => {
     expect(await remoteBranchHead(repo, IMPL)).toEqual({ name: "origin", sha: snapshot.sha });
     expect(await remoteBranchHead(repo, "review-fix")).toEqual({ name: "origin", sha: null });
     expect(diffReviewSnapshot(IMPL, snapshot, await observe(repo, IMPL, snapshot))).toEqual([]);
+  });
+
+  it.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("kernel sandbox blocks checkout writes, commits, ref updates and hook-bypassing pushes", async () => {
+    const env = { ...gitEnv, ...await reviewLaunchEnv(true) };
+    const homeDir = join(root, "home");
+    const tmpDir = join(root, "ro-tmp");
+    mkdirSync(homeDir);
+    mkdirSync(tmpDir);
+    const script = [
+      `test "$(git rev-parse HEAD)" = ${snapshot.sha} && echo READ`,
+      `echo ok > ${JSON.stringify(join(tmpDir, "ok"))} && echo TMP`,
+      "echo changed > fix.txt && echo FILE",
+      "git commit -q --allow-empty -m reviewer && echo COMMIT",
+      `new=$(git commit-tree -p HEAD -m reviewer 'HEAD^{tree}') && git update-ref refs/heads/${IMPL} "$new" && echo REF`,
+      `git push -q --no-verify origin HEAD:refs/heads/reviewer && echo PUSH`,
+    ].map(line => `(${line}) 2>/dev/null`).join("; ") + "; true";
+    const run = (command: string, args: string[]) => {
+      const result = spawnSync(command, args, { cwd: reviewDir, encoding: "utf8", env });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim().split("\n");
+    };
+    const policy = buildReadonlyPolicy({ homeDir, stateDir: join(root, "data", "state"), protectedRoots: [join(root, "data")] });
+    const wrapped = wrapInReadonlyOsSandbox({ command: "/bin/sh", args: ["-c", script] }, piReadonlySandboxInput({ homeDir, tmpDir, policy }), "linux");
+    expect(wrapped.osSandboxed).toBe(true);
+    expect(run(wrapped.command, wrapped.args)).toEqual(["READ", "TMP"]);
+    expect(git(reviewDir, "status", "--porcelain")).toBe("");
+    expect(git(repo, "rev-parse", IMPL)).toBe(snapshot.sha);
+    expect(await remoteBranchHead(repo, "reviewer")).toEqual({ name: "origin", sha: null });
+    // The same script outside the sandbox proves every probe can succeed.
+    expect(run("/bin/sh", ["-c", script])).toEqual(["READ", "TMP", "FILE", "COMMIT", "REF", "PUSH"]);
   });
 
   it("绕过钩子推上去、update-ref 改本地分支：收尾核对都报变了", async () => {

@@ -7,6 +7,20 @@ import { ThreadCard } from "./ThreadCard.tsx";
 const ts = Date.UTC(2026, 10, 23, 4, 15, 0);
 
 describe("ThreadCard", () => {
+  it("only labels a verified review with its verdict and commit, without marking the Worker complete", () => {
+    const line = { workerId: 1, workerConversationId: 2, title: "Audit", readonly: true, event: "report", status: "done",
+      summary: "Report", reportedVerdict: "PASS" } as const;
+    const fact = { sha: "a".repeat(40), checkedAt: ts, reason: null };
+    const card = (verification: "verified" | "pending" | "invalid" | "unavailable" | "superseded") =>
+      <ThreadCard line={{ ...line, reviewFact: { ...fact, verification } }} open={false} onOpen={vi.fn()} />;
+    const { container, rerender } = render(card("verified"));
+    expect(screen.getByText("PASS at aaaaaaaaaaaa")).toBeVisible();
+    for (const state of ["pending", "invalid", "unavailable", "superseded"] as const) {
+      rerender(card(state));
+      expect(screen.queryByText(/PASS/)).toBeNull();
+      expect(container.querySelector('[data-tone="success"]')).toBeNull();
+    }
+  });
   it("names an unconfirmed report with the visible label, cleaned title and first summary line", () => {
     const { container } = render(
       <ThreadCard

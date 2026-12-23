@@ -309,7 +309,7 @@ export type SystemMessageMeta =
   | { event: "turn.continued"; sessionId: SessionId; turnId: TurnId }
   | { event: typeof CHECKLIST_REMINDER_EVENT; sessionId: SessionId; uuid: string; toolUseId: string };
 
-export const PM_WAKEUP_SOURCES = ["task_graph", "router", "app_approval", "worker_queue"] as const;
+export const PM_WAKEUP_SOURCES = ["task_graph", "router", "app_approval", "worker_queue", "worker_review"] as const;
 export type PmWakeupSource = (typeof PM_WAKEUP_SOURCES)[number];
 
 export interface GateRef {

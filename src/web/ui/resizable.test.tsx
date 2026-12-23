@@ -385,4 +385,21 @@ describe("target panes", () => {
     fireEvent.doubleClick(handle);
     expect(reset).toHaveBeenCalledTimes(1);
   });
+
+  it("draw the list on the side surface and the others on the base", () => {
+    mockHorizontalLayout(1400, 0);
+    const styles = document.head.appendChild(document.createElement("style"));
+    const lines = readFileSync("src/web/ui/target.css", "utf8").split("\n").filter((line) => /\.t-pane \{/.test(line)).join("\n");
+    // jsdom leaves out a background that is a variable.
+    styles.textContent = lines.replaceAll("var(--t-side)", "rgb(1, 1, 1)").replaceAll("var(--t-base)", "rgb(2, 2, 2)");
+    render(
+      <TargetPaneGroup id="target">
+        <TargetPane id="list" surface="side" minRem={13} maxRem={20}>list</TargetPane>
+        <TargetPane id="chat" minRem={30}>chat</TargetPane>
+      </TargetPaneGroup>,
+    );
+    const surfaceOf = (text: string) => getComputedStyle(screen.getByText(text).closest(".t-pane")!).backgroundColor;
+    expect([surfaceOf("list"), surfaceOf("chat")]).toEqual(["rgb(1, 1, 1)", "rgb(2, 2, 2)"]);
+    styles.remove();
+  });
 });

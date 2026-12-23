@@ -27,4 +27,10 @@ export const screens = [
   { file: "messages/Said.tsx", name: "Said" },
   { file: "messages/Said.tsx", name: "WorkerReport" },
   { file: "messages/Turn.tsx", name: "Turn" },
+  { file: "box/ChatInput.tsx", name: "ChatInput" },
+  { file: "box/ChatInput.tsx", name: "InputVisit" },
+  { file: "box/ClosedInput.tsx", name: "ClosedInput" },
+  { file: "box/InputEditor.tsx", name: "InputEditor" },
+  { file: "box/ModelChoice.tsx", name: "ModelChoice" },
+  { file: "box/StagedFiles.tsx", name: "StagedItem" },
 ] as const satisfies readonly UiScreen[];

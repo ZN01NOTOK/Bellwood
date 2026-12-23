@@ -1,0 +1,95 @@
+import { errorLine, errorTitle } from "../../../format.ts";
+import type { PendingMessage } from "../../../state.ts";
+import type { StopControl } from "../../../useStop.ts";
+import type { StagedFiles } from "../../../upload.ts";
+
+/** One sentence that may stand on the top edge of the message box. */
+export interface EdgeItem {
+  readonly id: string;
+  readonly text: string;
+  /** The raw reason, shown while the pointer rests on the sentence. */
+  readonly title?: string | undefined;
+  /** Something the reader just did did not work, so it may take the place of what is there. */
+  readonly isOwn: boolean;
+  readonly isNews?: boolean;
+  readonly action?: { readonly label: string; readonly run: () => void; readonly busy?: boolean };
+  /** What the cross does. Null leaves the cross out, and by default it only folds the sentence. */
+  readonly dismiss?: (() => void) | null;
+}
+
+export interface EdgeState {
+  readonly shown: string | null;
+  readonly known: readonly string[];
+  readonly folded: readonly string[];
+}
+
+export const EMPTY_EDGE: EdgeState = { shown: null, known: [], folded: [] };
+
+const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id, i) => id === b[i]);
+
+/** Keeps what is shown until it is over, unless something else that the reader just did fails. Items are in the order in which a free place takes them. */
+export function nextEdge(state: EdgeState, items: readonly EdgeItem[]): EdgeState {
+  const known = items.map((item) => item.id);
+  const folded = state.folded.filter((id) => known.includes(id));
+  const open = items.filter((item) => !folded.includes(item.id));
+  const failed = open.find((item) => item.isOwn && !state.known.includes(item.id));
+  const shown = (failed ?? open.find((item) => item.id === state.shown) ?? open[0])?.id ?? null;
+  return shown === state.shown && same(known, state.known) && same(folded, state.folded) ? state : { shown, known, folded };
+}
+
+export const foldEdge = (state: EdgeState, id: string): EdgeState => ({ ...state, shown: null, folded: [...state.folded, id] });
+
+export interface EdgeFacts {
+  readonly computer: string;
+  readonly staging: Pick<StagedFiles, "files" | "notice" | "dismissNotice">;
+  readonly pending: readonly PendingMessage[];
+  /** Messages sent again from here, whose result is not known yet. */
+  readonly retrying: ReadonlySet<string>;
+  /** A stored message that never reached the agent. */
+  readonly undelivered: { readonly key: string; readonly reason: string | null; readonly retry: () => void; readonly busy: boolean } | null;
+  readonly stop: Pick<StopControl, "failed" | "onStop">;
+  readonly isTooLong: boolean;
+  /** Questions and permissions that wait for an answer. */
+  readonly waiting: number;
+  readonly onSendAgain: (pending: PendingMessage) => void;
+  readonly onChooseAgain: (pending: PendingMessage) => void;
+  readonly onUploadAgain: () => void;
+}
+
+/** What went wrong with the files or the command that Send was pressed for, or why some files were not taken. */
+function noticeItem({ staging, onUploadAgain }: EdgeFacts): EdgeItem | null {
+  const { notice, files, dismissNotice: dismiss } = staging;
+  if (notice === null) return null;
+  const line = errorLine(notice.message);
+  const base = { id: `notice:${line}`, title: errorTitle(notice.message), isOwn: true, dismiss };
+  if (notice.kind === "skipped") return { ...base, text: line, isNews: true };
+  if (files.length === 0) return { ...base, text: `Not sent. ${line}` };
+  const failed = files.find(({ file }) => line.startsWith(`"${file.name}" `))?.file.name ?? (files.length === 1 ? files[0]!.file.name : "the files");
+  return { ...base, title: base.title ?? line, text: `Couldn’t upload ${failed}`, action: { label: "Try again", run: onUploadAgain } };
+}
+
+function unsentItem(pending: PendingMessage, { computer, retrying, onSendAgain, onChooseAgain }: EdgeFacts): EdgeItem | null {
+  const id = `unsent:${pending.clientId}`;
+  const isRetrying = pending.phase === "sending" && retrying.has(pending.clientId);
+  if (pending.phase !== "failed" && !isRetrying) return null;
+  if (pending.failure === "attachments_missing") {
+    const name = pending.attachments.length === 1 ? pending.attachments[0]!.name : "a file";
+    return { id, text: `Not sent, ${name} was moved or deleted`, isOwn: true, action: { label: "Choose again", run: () => onChooseAgain(pending) } };
+  }
+  if (pending.failure === "rejected") return { id, text: pending.reason ? `Not sent. ${errorLine(pending.reason)}` : "Not sent", title: pending.reason && errorTitle(pending.reason), isOwn: true };
+  return { id, text: `Not sent, ${computer} didn’t answer`, isOwn: true, action: { label: "Try again", run: () => onSendAgain(pending), busy: isRetrying } };
+}
+
+/** Everything that wants the top edge now, first the latest thing that the reader did. */
+export function edgeItems(facts: EdgeFacts): EdgeItem[] {
+  const { pending, undelivered, stop, isTooLong, waiting } = facts;
+  const items: (EdgeItem | null)[] = [
+    isTooLong ? { id: "long", text: "This message is too long", isOwn: true, dismiss: null } : null,
+    noticeItem(facts),
+    ...pending.toReversed().map((item) => unsentItem(item, facts)),
+    undelivered && { id: `undelivered:${undelivered.key}`, text: "Not sent", title: undelivered.reason ?? undefined, isOwn: true, action: { label: "Try again", run: undelivered.retry, busy: undelivered.busy } },
+    stop.failed ? { id: "stop", text: "Couldn’t stop it", isOwn: true, action: { label: "Try again", run: stop.onStop } } : null,
+    waiting > 0 ? { id: "waiting", text: `${waiting === 1 ? "1 question is" : `${waiting} questions are`} waiting. Not ready yet`, isOwn: false, isNews: true, dismiss: null } : null,
+  ];
+  return items.filter((item) => item !== null);
+}

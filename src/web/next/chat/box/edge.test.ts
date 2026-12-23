@@ -1,0 +1,72 @@
+import { describe, expect, it, vi } from "vitest";
+import type { PendingMessage } from "../../../state.ts";
+import { makeAttachment } from "../../../test-utils.ts";
+import { edgeItems, EMPTY_EDGE, foldEdge, nextEdge } from "./edge.ts";
+import type { EdgeFacts, EdgeItem } from "./edge.ts";
+
+const unsent = (over: Partial<PendingMessage> = {}): PendingMessage => ({ clientId: "c1", conversationId: 1, pmId: 1, text: "Ship it", attachments: [], phase: "failed", createdAt: 1, ...over });
+
+const factsOf = (over: Partial<EdgeFacts> = {}): EdgeFacts => ({
+  computer: "Tokyo", staging: { files: [], notice: null, dismissNotice: vi.fn() }, pending: [], retrying: new Set(), undelivered: null,
+  stop: { failed: false, onStop: vi.fn() }, isTooLong: false, waiting: 0, onSendAgain: vi.fn(), onChooseAgain: vi.fn(), onUploadAgain: vi.fn(), ...over,
+});
+const linesOf = (over: Partial<EdgeFacts>) => edgeItems(factsOf(over)).map(({ text, action }) => (action ? `${text} [${action.label}]` : text));
+const file = (name: string) => ({ key: name, file: new File(["x"], name) });
+const staged = (names: string[], message: string, kind: "failed" | "skipped" = "failed") => ({ files: names.map(file), notice: { kind, message }, dismissNotice: vi.fn() });
+
+describe("what the edge can say", () => {
+  it.each<[string, Partial<EdgeFacts>, string[]]>([
+    ["nothing", {}, []],
+    ["a message over the limit", { isTooLong: true }, ["This message is too long"]],
+    ["an upload that failed, by its name", { staging: staged(["a.txt", "b.txt"], '"b.txt" failed to upload: no space') }, ["Couldn’t upload b.txt [Try again]"]],
+    ["an upload that failed without a name", { staging: staged(["a.txt", "b.txt"], "No answer") }, ["Couldn’t upload the files [Try again]"]],
+    ["a command that was refused", { staging: staged([], "No such command") }, ["Not sent. No such command"]],
+    ["a file that was not taken", { staging: staged(["a.txt"], '"b.txt" is empty, skipped', "skipped") }, ['"b.txt" is empty, skipped']],
+    ["a computer that did not answer", { pending: [unsent()] }, ["Not sent, Tokyo didn’t answer [Try again]"]],
+    ["a file that is gone", { pending: [unsent({ failure: "attachments_missing", attachments: [makeAttachment({ name: "a.txt" })] })] }, ["Not sent, a.txt was moved or deleted [Choose again]"]],
+    ["a refused message", { pending: [unsent({ failure: "rejected", reason: { text: "Too many files", raw: "400" } })] }, ["Not sent. Too many files"]],
+    ["a message that is on its way", { pending: [unsent({ phase: "sending" })] }, []],
+    ["one question", { waiting: 1 }, ["1 question is waiting. Not ready yet"]],
+    ["more questions", { waiting: 3 }, ["3 questions are waiting. Not ready yet"]],
+  ])("%s", (_, facts, lines) => expect(linesOf(facts)).toEqual(lines));
+
+  it("keeps a message that is sent again, with its button at work", () => {
+    const [item] = edgeItems(factsOf({ pending: [unsent({ phase: "sending" })], retrying: new Set(["c1"]) }));
+    expect(item).toMatchObject({ id: "unsent:c1", action: { label: "Try again", busy: true } });
+  });
+
+  it("puts the latest message first, and questions last", () => {
+    const ids = edgeItems(factsOf({ pending: [unsent(), unsent({ clientId: "c2" })], stop: { failed: true, onStop: vi.fn() }, waiting: 1 })).map(({ id }) => id);
+    expect(ids).toEqual(["unsent:c2", "unsent:c1", "stop", "waiting"]);
+  });
+});
+
+describe("which one is shown", () => {
+  const item = (id: string, isOwn = true): EdgeItem => ({ id, text: id, isOwn });
+  const shownAfter = (...steps: EdgeItem[][]) => steps.reduce(nextEdge, EMPTY_EDGE).shown;
+
+  it("keeps the one that is there until it is over", () => {
+    expect(shownAfter([item("waiting", false)], [item("news", false), item("waiting", false)])).toBe("waiting");
+    expect(shownAfter([item("a"), item("b")], [item("b")])).toBe("b");
+    expect(shownAfter([item("a")], [])).toBeNull();
+  });
+
+  it("gives the place to something that you just did and that failed", () => {
+    expect(shownAfter([item("waiting", false)], [item("stop"), item("waiting", false)])).toBe("stop");
+    expect(shownAfter([item("a")], [item("b"), item("a")])).toBe("b");
+  });
+
+  it("does not show a folded one again until it happens again", () => {
+    const items = [item("a"), item("b")];
+    const folded = nextEdge(foldEdge(nextEdge(EMPTY_EDGE, items), "a"), items);
+    expect(folded.shown).toBe("b");
+    expect(nextEdge(folded, [item("a")]).shown).toBeNull();
+    expect(nextEdge(nextEdge(folded, []), [item("a")]).shown).toBe("a");
+  });
+
+  it("settles, so that a render can ask for it", () => {
+    const items = [item("a"), item("waiting", false)];
+    const settled = nextEdge(EMPTY_EDGE, items);
+    expect(nextEdge(settled, items)).toBe(settled);
+  });
+});

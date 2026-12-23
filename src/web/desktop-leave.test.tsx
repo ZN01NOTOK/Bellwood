@@ -5,10 +5,9 @@ import type { AccountStatusView, DeviceInfo } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import { resetAutoReloadForTests } from "./auto-reload.ts";
 import { useChatHost } from "./chat-host.tsx";
-import { AccountSettings } from "./components/AccountSettings.tsx";
-import { ComputersSection } from "./components/DeviceSettings.tsx";
 import { FileDropZone } from "./components/FileDropZone.tsx";
 import { startDesktop } from "./desktop-start.ts";
+import { SettingsWindow } from "./next/settings/index.tsx";
 import type { DesktopViews } from "./next/views.tsx";
 import { resetQueryClient } from "./query-client.ts";
 import { heldFolder } from "./test-folders.ts";
@@ -30,13 +29,10 @@ const MAC: DeviceInfo = { id: "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d", name: "Off
 type User = ReturnType<typeof userEvent.setup>;
 type Look = "legacy" | "new";
 
-/** What the new desktop shows here: the parts of today's desktop, given what its own screens are given. */
-const standIns: DesktopViews = {
-  settings: ({ open, onClose, devices, rename, relayDraft }) => open && (
-    <div role="dialog" aria-label="Settings">
-      <button onClick={onClose}>Close</button>
-      {devices && <ComputersSection {...devices} rename={rename} account={<AccountSettings draft={relayDraft} />} />}
-    </div>
+/** What the new desktop shows here: its own Settings, and the parts of today's desktop for the chat. */
+const shown: DesktopViews = {
+  settings: (props) => (
+    <SettingsWindow {...props} />
   ),
   workbench: () => <Chat />,
 };
@@ -67,7 +63,7 @@ afterEach(() => {
 
 async function boot(look: Look, hash = "#/c/1", prepare?: (api: FakeApi) => void) {
   if (look === "new") sessionStorage.setItem(KEY, "new");
-  Object.assign(views, standIns);
+  Object.assign(views, shown);
   history.replaceState(null, "", `/${hash}`);
   const api = new FakeApi(makeSnapshot({
     pms: [makePm({ id: 1, name: "小林" })],
@@ -97,7 +93,8 @@ const stored = () => sessionStorage.getItem(KEY);
 
 /** Presses the one way to the other desktop, from wherever it is. */
 async function go(user: User, look: Look) {
-  if (look === "new") return press(user, "Back to current desktop");
+  // Settings covers the way back and takes the pointer from it, but what is typed there must hold it all the same.
+  if (look === "new") return void fireEvent.click(await screen.findByRole("button", { name: "Back to current desktop", hidden: true }));
   if (!screen.queryByRole("dialog", { name: "Settings" })) await press(user, "Settings");
   await user.click(await screen.findByRole("tab", { name: "General" }));
   await user.click(await screen.findByRole("switch", { name: "New desktop" }));
@@ -132,42 +129,52 @@ async function expectQuestion(look: Look, { hash, field: name, text, open, then 
   expect(stored()).toBe(other(look));
 }
 
-const openComputers = async (user: User) => {
+const WORDS = {
+  legacy: { name: "Device name", ownRelay: "Relay…", defaultRelay: "Default relay" },
+  new: { name: "Computer name", ownRelay: "Use my own relay", defaultRelay: "Use default" },
+} as const;
+const openComputers = async (user: User, look: Look) => {
   await press(user, "Settings");
+  if (look === "new") return press(user, "Computers");
   const tab = screen.queryByRole("tab", { name: "Computers" });
   if (tab) await user.click(tab);
 };
-const openRename = async (user: User) => {
-  await openComputers(user);
-  await press(user, "Rename Office Mac");
+const openRename = async (user: User, look: Look) => {
+  await openComputers(user, look);
+  if (look === "legacy") return press(user, "Rename Office Mac");
+  await press(user, "More for Office Mac");
+  await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
 };
-const openRelay = async (user: User) => {
-  await openComputers(user);
-  await press(user, "Relay…");
+const openRelay = async (user: User, look: Look) => {
+  await openComputers(user, look);
+  await press(user, WORDS[look].ownRelay);
 };
-const computers: Record<string, Form> = {
-  "a computer's name": { field: "Device name", text: "Studio Mac", open: openRename },
-  "a relay address": { field: "Relay URL", text: "https://relay.example.com", open: openRelay },
-  "a relay address put away under Default relay": { field: "Relay URL", text: "https://relay.example.com", open: openRelay, then: (user) => press(user, "Default relay") },
+const computersOn = (look: Look): Record<string, Form> => {
+  const relay: Form = { field: "Relay URL", text: "https://relay.example.com", open: (user) => openRelay(user, look) };
+  return {
+    "a computer's name": { field: WORDS[look].name, text: "Studio Mac", open: (user) => openRename(user, look) },
+    "a relay address": relay,
+    "a relay address put away for the default one": { ...relay, then: (user) => press(user, WORDS[look].defaultRelay) },
+  };
 };
 
 describe.each(["legacy", "new"] as const)("computers on the %s desktop", (look) => {
-  it.each(Object.entries(computers))("asks before it gives up %s", (_, form) => expectQuestion(look, form));
+  it.each(Object.entries(computersOn(look)))("asks before it gives up %s", (_, form) => expectQuestion(look, form));
 
   it("does not ask about a name that is the same, or an empty address", async () => {
     const user = await boot(look);
-    await openRename(user);
-    await press(user, "Relay…");
+    await openRename(user, look);
+    await press(user, WORDS[look].ownRelay);
     await go(user, look);
     expect(stored()).toBe(other(look));
   });
 
   it("does not ask once the name and the address were cancelled", async () => {
     const user = await boot(look);
-    await openRename(user);
-    await user.type(await field("Device name"), "2");
+    await openRename(user, look);
+    await user.type(await field(WORDS[look].name), "2");
     await press(user, "Cancel");
-    await press(user, "Relay…");
+    await press(user, WORDS[look].ownRelay);
     await user.type(await field("Relay URL"), "https://relay.example.com");
     await user.clear(await field("Relay URL"));
     await go(user, look);
@@ -187,7 +194,7 @@ describe.each(["legacy", "new"] as const)("a sign-in on the %s desktop of a sing
       api.accountLogin = () => new Promise((resolve) => { answer = () => resolve({ status: 200, body: account }); });
     });
     const tell = (next: AccountStatusView) => act(async () => { account = next; FakeWebSocket.last.push({ type: "account.updated" }); });
-    await openComputers(user);
+    await openComputers(user, look);
     await press(user, "Sign in with GitHub");
     if (look === "new") await press(user, "Close");
     await go(user, look);

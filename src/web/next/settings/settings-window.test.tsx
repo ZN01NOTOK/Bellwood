@@ -7,6 +7,7 @@ import { ANSWERED_NOTICE_MS, SETTLE_MS } from "../../limits.ts";
 import type { NotifySettings } from "../../notify.ts";
 import { ACCOUNT_QUERY_KEY, queryClient } from "../../query-client.ts";
 import { RESOURCES_QUERY_KEY } from "../../resources-model.ts";
+import { useComputersDrafts } from "../../settings-drafts.ts";
 import { pointerClick } from "../../test-pointer.ts";
 import { FakeApi, makeSnapshot } from "../../test-utils.ts";
 import { UI_SCALE_KEY } from "../../ui-scale.ts";
@@ -51,6 +52,7 @@ afterEach(() => {
 /** The window over a page that scrolls, on the real address and history. */
 function Workbench({ notify = granted, managed = true }: { notify?: NotifySettings; managed?: boolean }) {
   const { nav, openSettings, showSettingsSection, closeSettings } = useWorkbenchNav();
+  const { rename, relayDraft } = useComputersDrafts(managed && nav.settings !== null ? DEVICES : null);
   const [text, setText] = useState("");
   return (
     <>
@@ -65,6 +67,8 @@ function Workbench({ notify = granted, managed = true }: { notify?: NotifySettin
         onClose={closeSettings}
         notify={notify}
         devices={managed ? DEVICES : null}
+        rename={rename}
+        relayDraft={relayDraft}
       />
     </>
   );
@@ -125,6 +129,10 @@ describe("Settings window", () => {
       await userEvent.keyboard("{Enter}");
       expect(within(nav()).getByRole("button", { name })).toHaveAttribute("aria-current", "true");
       const body = page(name);
+      if (name === "Computers") {
+        expect(within(body).queryByText("Not ready yet")).toBeNull();
+        continue;
+      }
       expect(within(body).getByRole("status")).toHaveTextContent("Not ready yet");
       expect(within(body).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Close"]);
     }

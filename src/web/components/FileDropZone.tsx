@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { cn } from "../lib/utils.ts";
-import { readDropped } from "../upload.ts";
+import { readDropped, type IncomingFiles } from "../upload.ts";
 
 const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
 
@@ -9,7 +9,7 @@ export function FileDropZone({
   className,
   children,
   ...props
-}: { onFiles: (files: File[], skipped: string[]) => void } & Omit<React.ComponentProps<"section">, "onDrop" | "onDragEnter" | "onDragOver" | "onDragLeave">) {
+}: { onFiles: (incoming: IncomingFiles) => void } & Omit<React.ComponentProps<"section">, "onDrop" | "onDragEnter" | "onDragOver" | "onDragLeave">) {
   const [depth, setDepth] = useState(0);
   const dragging = depth > 0;
   return (

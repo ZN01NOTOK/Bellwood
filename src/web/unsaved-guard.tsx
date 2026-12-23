@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
+import { useLeaveCheck } from "./leave-checks.ts";
 import { useMobileShell } from "./shell-layout.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogContent, DialogFooter } from "./ui/dialog.tsx";
@@ -124,6 +125,7 @@ export function useRegisterUnsaved(dirty: boolean): void {
   const { register } = useUnsavedGuard();
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  useLeaveCheck("unsaved", dirty);
 
   useEffect(() => register(() => dirtyRef.current), [register]);
 

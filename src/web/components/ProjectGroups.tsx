@@ -3,6 +3,7 @@ import { MAX_SETUP_COMMAND_BYTES, utf8Bytes, type Project, type ProjectId } from
 import { useReadMutation } from "../data-view.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorText } from "../format.ts";
+import { useLeaveCheck } from "../leave-checks.ts";
 import { cn } from "../lib/utils.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import { Button } from "../ui/button.tsx";
@@ -46,6 +47,7 @@ function useSetupCommandEditor(project: Project) {
   if (draft !== null && draft === (saved ?? "") && !mutation.isPending) setDraft(null);
   const problem = setupCommandProblem(text);
   const dirty = draft !== null && draft !== (saved ?? "");
+  useLeaveCheck("unsaved", dirty);
   const resetError = () => {
     if (mutation.isError) mutation.reset();
   };

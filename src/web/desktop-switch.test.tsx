@@ -11,12 +11,13 @@ import type { DeviceView } from "./devices.ts";
 import { registerLeaveCheck } from "./leave-checks.ts";
 import { ACCOUNT_QUERY_KEY, queryClient } from "./query-client.ts";
 import { leaveAnswered, UnsavedGuardProvider, useRegisterUnsaved } from "./unsaved-guard.tsx";
-import { useDraftStore, useStagingStore } from "./upload.ts";
+import { useDraftStore, useStagingStore, type IncomingFiles } from "./upload.ts";
 
 const KEY = "agent-hub.desktopProgress.v1";
 const NO_DEVICES: DeviceView[] = [];
 
 let drafts!: ReturnType<typeof useDraftStore<string>>;
+let staging!: ReturnType<typeof useStagingStore<string>>;
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -29,7 +30,7 @@ afterEach(() => {
 
 function Switch({ load, look = "new", isDirty = false, devices = NO_DEVICES }: { load: () => void; look?: DesktopLook; isDirty?: boolean; devices?: DeviceView[] }) {
   const { problem, switchTo } = useDesktopSwitch(load);
-  const staging = useStagingStore<string>();
+  staging = useStagingStore<string>();
   drafts = useDraftStore<string>();
   useRegisterUnsaved(isDirty);
   useUnsentCheck(devices);
@@ -101,6 +102,58 @@ it("waits for staged files, which no load brings back", async () => {
   await press("Detach");
   await press("Go");
   expect(load).toHaveBeenCalledTimes(1);
+});
+
+describe.each([["new", null], ["legacy", "new"]] as const)("a folder that is still read, on the way to %s", (look, before) => {
+  const READING = "A folder is still being added. Try again when it is done.";
+  type Read = Awaited<Exclude<IncomingFiles, File[]>>;
+  const hand = (key: string) => {
+    let settle!: { done: (files: File[]) => Promise<void>; fail: () => Promise<void> };
+    const read = new Promise<Read>((resolve, reject) => {
+      settle = { done: (files) => act(async () => resolve({ files, skipped: [] })), fail: () => act(async () => reject(new Error("gone"))) };
+    });
+    act(() => staging.of(key).add(read));
+    return settle;
+  };
+  beforeEach(() => { if (before !== null) sessionStorage.setItem(KEY, before); });
+
+  it("waits for the last one, and goes when none held anything", async () => {
+    const { load, press, problem } = boot({ look });
+    const [first, second] = [hand("a"), hand("b")];
+    await first.done([]);
+    await press("Go");
+    expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem()]).toEqual([0, before, READING]);
+    await second.fail();
+    await press("Go");
+    expect([load.mock.calls.length, problem()]).toEqual([1, ""]);
+  });
+
+  it("goes once the conversation it was for ended, which takes nothing in later", async () => {
+    const { load, press, problem } = boot({ look });
+    const ended = hand("a");
+    const kept = hand("b");
+    act(() => staging.retain((key) => key === "b"));
+    await press("Go");
+    expect(problem()).toBe(READING);
+    await kept.done([]);
+    await press("Go");
+    expect(load).toHaveBeenCalledTimes(1);
+    await ended.done([new File(["x"], "late.txt")]);
+    expect(staging.of("a").files).toEqual([]);
+    await press("Go");
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("stays after Discard when it was handed over while the question was open", async () => {
+    const { load, press, problem } = boot({ look, isDirty: true });
+    await press("Go");
+    const late = hand("a");
+    await press("Discard");
+    expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem()]).toEqual([0, before, READING]);
+    await late.done([new File(["x"], "late.txt")]);
+    await press("Go");
+    expect([load.mock.calls.length, problem()]).toEqual([0, "Send or remove the attached files first."]);
+  });
 });
 
 const failed = [{ state: { pending: [{ phase: "failed" }] } }] as unknown as DeviceView[];

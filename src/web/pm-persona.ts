@@ -15,6 +15,7 @@ import { ApiError } from "./client.ts";
 import { sendForRead, useReadMutation } from "./data-view.ts";
 import { useClient } from "./device-scope.tsx";
 import { ACTOR_LABELS, DEFAULT_CHOICE, errorText, formatTime, type ErrorInfo, type ErrorLike } from "./format.ts";
+import { useLeaveCheck } from "./leave-checks.ts";
 import { useModelCatalog } from "./models.tsx";
 import { draftOf, settingOf, type AgentDraft, type AgentRowKey } from "./components/AgentRows.tsx";
 import { guardedQueryFn, queryGenerationOf, useHubQueryClient, type QueryGeneration } from "./query-client.ts";
@@ -122,6 +123,7 @@ export function useAgentEditor(pmId: number, persona: PersonaView, onUpdate: (p:
   const saved: AgentSetting = { vendor: persona.vendor, ...splitModelEffort(persona.vendor, persona.model, persona.effort, savedCatalog) };
   const [trackedPmId, setTrackedPmId] = useState(persona.pmId);
   const [editedAgent, setEditedAgent] = useState<AgentDraft | null>(null);
+  useLeaveCheck("unsaved", editedAgent !== null);
   const draftCatalog = useModelCatalog(editedAgent?.vendor ?? persona.vendor);
   const [agentError, setAgentError] = useState<ErrorInfo | null>(null);
   const [agentSaving, setAgentSaving] = useState(false);

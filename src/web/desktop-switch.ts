@@ -8,6 +8,7 @@ import { leaveAnswered, useUnsavedGuard } from "./unsaved-guard.tsx";
 const FINISH_FIRST: readonly (readonly [LeaveReason, string])[] = [
   ["sending", "Something is still being sent. Try again when it is done."],
   ["sign-in", "Finish or cancel the sign-in first."],
+  ["reading", "A folder is still being added. Try again when it is done."],
   ["files", "Send or remove the attached files first."],
 ];
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
 import { useWorkPanelPreview, type FilePreviewHostApi } from "./file-preview-host.tsx";
 import { errorText, newClientId } from "./format.ts";
-import { registerLeaveCheck } from "./leave-checks.ts";
+import { useLeaveCheck } from "./leave-checks.ts";
 import { holdRead, onReadScopeRemoved, scopeCovers, type ReadScope, type ReadTarget } from "./read-scope.ts";
 import { activeSideChatDraftFor, sideChatDraftKey, sideChatOwner, submitSideChatDraft } from "./side-chat-draft.ts";
 import { openSideChatsOfPm } from "./side-chat-selectors.ts";
@@ -117,7 +117,7 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   useEffect(() => {
     draftFiles.retain(key => draft !== null && key === targetKey);
   }, [draftFiles, draft, targetKey]);
-  useEffect(() => draft === null ? undefined : registerLeaveCheck("unsaved", () => true), [draft]);
+  useLeaveCheck("unsaved", draft !== null);
   // Settings keeps the underlying draft but invalidates navigation from earlier requests.
   const location = useMemo(() => ({ scope, page, draft, reader, backToPreview, settings }), [scope, page, draft, reader, backToPreview, settings]);
   const latest = useRef(location);

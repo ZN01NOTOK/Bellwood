@@ -66,16 +66,16 @@ type DroppedItem = { file: File } | { folder: FileSystemDirectoryEntry };
 // Tests and older browsers may expose files without items.
 export type DroppedData = Pick<DataTransfer, "files"> & { items?: DataTransferItemList };
 
-export function readDropped(data: DroppedData, deliver: (files: File[], skipped: string[]) => void): void {
+interface FolderFiles {
+  readonly files: File[];
+  readonly skipped: string[];
+}
+export type IncomingFiles = File[] | Promise<FolderFiles>;
+
+/** A folder takes time to read, so it is delivered at once as a promise: the receiver has to know that it is on its way. */
+export function readDropped(data: DroppedData, deliver: (incoming: IncomingFiles) => void): void {
   const items = droppedItems(data);
-  if (items.every((item): item is { file: File } => "file" in item)) {
-    deliver(
-      items.map((item) => item.file),
-      [],
-    );
-    return;
-  }
-  void readItems(items).then(({ files, skipped }) => deliver(files, skipped));
+  deliver(items.every((item): item is { file: File } => "file" in item) ? items.map((item) => item.file) : readItems(items));
 }
 
 function droppedItems(data: DroppedData): DroppedItem[] {
@@ -89,7 +89,7 @@ function droppedItems(data: DroppedData): DroppedItem[] {
   return fromItems.length > 0 ? fromItems : Array.from(data.files, (file) => ({ file }));
 }
 
-async function readItems(items: DroppedItem[]): Promise<{ files: File[]; skipped: string[] }> {
+async function readItems(items: DroppedItem[]): Promise<FolderFiles> {
   const left = { files: MAX_ATTACHMENTS_PER_MESSAGE + 1, entries: MAX_DROPPED_FOLDER_ENTRIES };
   const files: File[] = [];
   const skipped: string[] = [];
@@ -187,7 +187,7 @@ export interface StagedFiles {
   files: StagedFile[];
   busy: boolean;
   notice: ComposerNotice | null;
-  add: (incoming: File[], skipped?: string[]) => void;
+  add: (incoming: IncomingFiles) => void;
   remove: (key: string) => void;
   removeSent: (sent: File[]) => void;
   dismissNotice: () => void;
@@ -208,6 +208,8 @@ export function useStagingStore<K extends string | number>() {
   const slots = useRef(new Map<K, Slot>()).current;
   // Outlives an empty or evicted slot, so files still being read or chosen know whose they are. Only `retain` ends one, which leaves at most one per conversation still known.
   const owners = useRef(new Map<K, string>()).current;
+  // The folders the browser still reads, with the conversation each was given to. Once one is off the list, its files are dropped.
+  const reads = useRef(new Map<Promise<FolderFiles>, K>()).current;
   const cache = useRef(new Map<K, { slot: Slot; staged: StagedFiles }>()).current;
   const [pool] = useState(() => createStagedPreviewPool({ onEvict(fileKey) {
     for (const [key, slot] of slots) {
@@ -246,6 +248,14 @@ export function useStagingStore<K extends string | number>() {
       const owner = owners.get(key) ?? newClientId();
       owners.set(key, owner);
       const change = (apply: (slot: Slot) => Slot) => { if (owners.get(key) === owner) update(key, apply); };
+      const stage = ({ files, skipped }: FolderFiles) => {
+        const current = slots.get(key) ?? EMPTY_SLOT;
+        if (current.busy || (files.length === 0 && skipped.length === 0)) return;
+        change((s) => {
+          const next = stageFiles(s.files, files, skipped);
+          return { ...s, files: next.files.map(item => item.previewUrl !== undefined ? item : { ...item, previewUrl: pool.acquire(item.key, item.file) }), notice: next.notice === null ? null : { message: next.notice, kind: "skipped" } };
+        });
+      };
       const staged: StagedFiles = {
         owner,
         files: slot.files,
@@ -262,13 +272,12 @@ export function useStagingStore<K extends string | number>() {
         }),
         busy: slot.busy,
         notice: slot.notice,
-        add: (incoming, skipped = []) => {
-          const current = slots.get(key) ?? EMPTY_SLOT;
-          if (current.busy || (incoming.length === 0 && skipped.length === 0)) return;
-          change((s) => {
-            const next = stageFiles(s.files, incoming, skipped);
-            return { ...s, files: next.files.map(item => item.previewUrl !== undefined ? item : { ...item, previewUrl: pool.acquire(item.key, item.file) }), notice: next.notice === null ? null : { message: next.notice, kind: "skipped" } };
-          });
+        add: (incoming) => {
+          if (Array.isArray(incoming)) return stage({ files: incoming, skipped: [] });
+          if (owners.get(key) !== owner) return;
+          reads.set(incoming, key);
+          const end = (read?: FolderFiles) => { if (reads.delete(incoming) && read) stage(read); };
+          void incoming.then(end, () => end());
         },
         remove: (fileKey) => {
           const current = slots.get(key) ?? EMPTY_SLOT;
@@ -299,7 +308,7 @@ export function useStagingStore<K extends string | number>() {
       if (cache.size > STAGED_SLOTS_MAX) cache.delete(cache.keys().next().value!);
       return staged;
     },
-    [slots, owners, cache, update, pool],
+    [slots, owners, reads, cache, update, pool],
   );
 
   const retain = useCallback((keep: (key: K) => boolean) => {
@@ -308,10 +317,12 @@ export function useStagingStore<K extends string | number>() {
       owners.delete(key);
       forget(key);
     }
+    for (const [read, key] of reads) if (!owners.has(key)) reads.delete(read);
     // An open composer still holds the ended one, which takes nothing in any more.
     if (ended.length > 0) setRevision(n => n + 1);
-  }, [owners, forget]);
+  }, [owners, reads, forget]);
   useEffect(() => () => retain(() => false), [retain]);
+  useEffect(() => registerLeaveCheck("reading", () => reads.size > 0), [reads]);
   useEffect(() => registerLeaveCheck("files", () => [...slots.values()].some(slot => slot.files.length > 0)), [slots]);
 
   return useMemo(() => ({ of, retain }), [of, retain]);

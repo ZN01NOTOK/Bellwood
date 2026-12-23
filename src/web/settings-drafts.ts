@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentVendor } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
+import { useLeaveCheck } from "./leave-checks.ts";
 import type { DeviceSettings } from "./settings-model.ts";
 
 export interface ProviderSheetTarget {
@@ -139,13 +140,15 @@ export type RelayDraftApi = ReturnType<typeof useRelayDraft>;
 export function useComputersDrafts(shown: DeviceSettings | null): { readonly rename: ComputerRenameApi; readonly relayDraft: RelayDraftApi } {
   const rename = useComputerRename();
   const relayDraft = useRelayDraft();
+  const renamed = shown?.devices.find((device) => device.key === rename.rename?.deviceKey);
+  useLeaveCheck("unsaved", (renamed !== undefined && rename.rename?.name !== renamed.info.name) || relayDraft.url.trim() !== "");
   useEffect(() => {
     if (shown === null) {
       rename.finish();
       relayDraft.reset();
-    } else if (rename.rename !== null && !shown.devices.some((device) => device.key === rename.rename?.deviceKey)) {
+    } else if (rename.rename !== null && renamed === undefined) {
       rename.finish();
     }
-  }, [shown, rename, relayDraft]);
+  }, [shown, renamed, rename, relayDraft]);
   return { rename, relayDraft };
 }

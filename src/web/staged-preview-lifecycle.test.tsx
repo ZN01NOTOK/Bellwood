@@ -84,7 +84,8 @@ describe("files still on their way to a draft", () => {
     const next = result.current.draft;
     expect(next.owner).not.toBe(before.owner);
     await act(async () => {
-      before.add([image("late.png")], ["a folder was skipped"]);
+      before.add([image("late.png")]);
+      before.add(Promise.resolve({ files: [image("later.png")], skipped: ["a folder was skipped"] }));
       before.track(Promise.reject(new Error("late")));
     });
     expect(result.current.draft).toBe(next);

@@ -118,13 +118,14 @@ it("does not hold after a refusal, and reads nothing more", async () => {
   expect([isHeld(), daemon.reads]).toEqual([false, 1]);
 });
 
-it("still notices one that begins after its answer was lost", async () => {
+it.each(["before", "after"])("still notices one that began %s its answer was lost", async (when) => {
   const { page, ask, answer, tell } = await openWindow();
   await ask();
   page.unmount();
+  if (when === "before") await tell(signingIn());
   await answer(new TypeError("Failed to fetch"));
-  expect(isHeld()).toBe(false);
-  await tell(signingIn());
+  expect(isHeld()).toBe(when === "before");
+  if (when === "after") await tell(signingIn());
   expect(isHeld()).toBe(true);
   await tell(signedOut());
   expect(isHeld()).toBe(false);

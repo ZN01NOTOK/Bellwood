@@ -1,7 +1,7 @@
 // M4：判断“等你”、上次看的时间、弹通知。用假时钟、假的 Notification；网页的前台状态用 setForeground 模拟。
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PRODUCT_NAME, type Change, type MessageStatus, type SessionActivity, type StateSnapshot } from "../shared/index.ts";
+import { PRODUCT_NAME, emptyRouterSlice, type Change, type MessageStatus, type RouterDecisionItem, type SessionActivity, type StateSnapshot } from "../shared/index.ts";
 import { LAST_SEEN_KEY, NOTIFY_ENABLED_KEY, WAITING_SETTLE_MS, useWaitingReminders } from "./notify.ts";
 import { waitingConversations } from "./selectors.ts";
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
@@ -83,6 +83,37 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   Reflect.deleteProperty(document, "visibilityState");
+});
+
+describe("waiting cards", () => {
+  const card = (id: number, over: Partial<RouterDecisionItem> = {}): RouterDecisionItem => ({
+    id, kind: "decision", status: "pending", pmId: 1, projectId: null, conversationId: 1, question: `Question ${id}`, context: "", options: [], askMessageId: null, resolution: null, createdAt: T0 + id, updatedAt: T0 + id, ...over,
+  });
+  const listing = (at: number, ...items: RouterDecisionItem[]) => ({ ...snapshot(), seq: at, router: { ...emptyRouterSlice(), items } });
+
+  it("rings once per new card, never for those found on opening, and again only for the one asked while disconnected", () => {
+    let state = load(listing(10, card(1)));
+    const s = setup(state);
+    expect(FakeNotification.instances).toHaveLength(0);
+    expect(document.title).toBe(`(1) ${PRODUCT_NAME}`);
+    s.update((state = apply(state, { type: "router.item.created", data: { item: card(2) } })));
+    s.update((state = apply(state, { type: "router.item.updated", data: { item: card(2, { context: "More" }) } })));
+    expect(FakeNotification.instances).toHaveLength(1);
+    expect(document.title).toBe(`(2) ${PRODUCT_NAME}`);
+    s.update((state = reducer(state, { type: "loaded", snapshot: listing(++seq, card(1), card(2), card(3)) })));
+    s.update((state = reducer(state, { type: "loaded", snapshot: listing(++seq, card(1), card(2), card(3)) })));
+    expect(FakeNotification.instances).toHaveLength(2);
+    expect(document.title).toBe(`(3) ${PRODUCT_NAME}`);
+  });
+
+  it("does not ring for older cards that a list adds to a cut snapshot", () => {
+    let state = load({ ...listing(10, card(9)), waitingCoverage: { version: 1, decisionsTruncated: true, sandboxTruncated: false, appTruncated: false, serverNow: T0 } });
+    const s = setup(state);
+    const rows = [1, 9].map((id) => ({ origin: "decision" as const, itemId: id, askMessageId: null, question: `Question ${id}`, createdAt: T0 + id, item: card(id) }));
+    s.update((state = reducer(state, { type: "waitingRead", pmId: 1, rows, seq: 10, partial: false, serverNow: T0 })));
+    expect(document.title).toBe(`(2) ${PRODUCT_NAME}`);
+    expect(FakeNotification.instances).toHaveLength(0);
+  });
 });
 
 describe("waitingConversations（瞬时判断）", () => {

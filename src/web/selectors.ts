@@ -6,15 +6,12 @@ import { takenInputOf } from "../shared/taken-input.ts";
 import type { TurnId, TurnInputSummary, TurnSummary } from "../shared/turn.ts";
 export { listConversations, previewText, type ConversationEntry } from "./conversation-list.ts";
 export {
-  allPendingAsks,
-  askingConversations,
   pendingAsks,
   runningWorkerCount,
   sessionOf,
   visibleSessionOf,
   waitingConversations,
   type LastSeen,
-  type RouterReminderSummary,
 } from "../shared/reminders.ts";
 export {
   activeGraphsOf,
@@ -41,7 +38,6 @@ import {
   isAgentVendor,
   vendorSpec,
   isQuotaExhausted,
-  pendingDecisionsOf as devicePendingDecisionsOf,
   systemEventOf,
   unwrapWorkerReportText,
   workerEventOf,
@@ -67,14 +63,11 @@ import {
   type WorkerMessageMeta,
 } from "../shared/index.ts";
 import { defaultLookOf, resolvePmLook, type SlimeLook } from "../shared/slimes.ts";
-import {
-  renewingIn,
-  routerReminderSummary,
-  sessionOf,
-  type RouterReminderSummary,
-} from "../shared/reminders.ts";
+import { renewingIn, sessionOf } from "../shared/reminders.ts";
 import { workerStatusOf, type WorkerTone } from "./worker-status.ts";
 import type { HubState, PendingMessage } from "./state.ts";
+import { deviceWaitingOf, type WaitingCard } from "./waiting-cards.ts";
+import type { WaitingBucket } from "./waiting-state.ts";
 
 export function isWaitingForQuota(session: SessionState | null, now: number = Date.now()): boolean {
   return isQuotaExhausted(session?.rateLimit, now);
@@ -541,7 +534,8 @@ export interface WorkerEntry {
   usage: TokenUsage;
   tone: WorkerTone;
 }
-interface CachedPmWorkers extends Pick<HubState, "pendingSandboxCards" | "groupsEnabled"> {
+interface CachedPmWorkers extends Pick<HubState, "groupsEnabled"> {
+  bucket: WaitingBucket | undefined;
   conversations: HubState["conversations"];
   sessionsByWorker: (SessionState | null)[];
   entries: WorkerEntry[];
@@ -602,11 +596,12 @@ export function workersOf(state: HubState, pmId: PmId): WorkerEntry[] {
     const workerConvs = workerConvsForPm(state.conversations, pmId);
     const sessionsByWorker = workerConvs.map((v) => sessionOf(state, v.conversation.id));
     const prev = lastWorkersByPm.get(pmId);
-    const { conversations, pendingSandboxCards, groupsEnabled } = state;
+    const { conversations, groupsEnabled } = state;
+    const bucket = state.waiting.pms[pmId];
     if (
       prev !== undefined &&
       prev.conversations === conversations &&
-      prev.pendingSandboxCards === pendingSandboxCards &&
+      prev.bucket === bucket &&
       prev.groupsEnabled === groupsEnabled &&
       prev.sessionsByWorker.length === sessionsByWorker.length &&
       sessionsByWorker.every((s, i) => sameWorkerSessionFields(s, prev.sessionsByWorker[i]!))
@@ -623,7 +618,7 @@ export function workersOf(state: HubState, pmId: PmId): WorkerEntry[] {
       else unchanged = false;
     });
     entries = unchanged ? prev!.entries : computed;
-    lastWorkersByPm.set(pmId, { conversations, pendingSandboxCards, groupsEnabled, sessionsByWorker, entries });
+    lastWorkersByPm.set(pmId, { conversations, bucket, groupsEnabled, sessionsByWorker, entries });
     byPm.set(pmId, entries);
   }
   return entries;
@@ -650,7 +645,7 @@ function workerConvsForPm(conversations: HubState["conversations"], pmId: PmId):
 }
 function computeWorkers(state: HubState, pmId: PmId): WorkerEntry[] {
   const { latest, endedAt: endedLines } = workerLinesOf(state, pmId);
-  const approvals = new Set(state.pendingSandboxCards?.map(card => card.workerId));
+  const approvals = new Set(state.waiting.pms[pmId]?.entries.filter(card => card.origin === "sandbox").map(card => card.workerId));
   return workerConvsForPm(state.conversations, pmId)
     .map(({ conversation, messages, workerId: snapshotWorkerId, workerBranch, workerKind, workerGroup, taskGroup }) => {
       const session = sessionOf(state, conversation.id);
@@ -992,22 +987,6 @@ export function liveTurnKeyOf(grouped: GroupedMessages, activeTurnId: TurnId | n
   return item?.kind === "turn" ? item.key : null;
 }
 
-export interface DeviceRouterView {
-  decisions: PendingDecision[];
-}
-
-const deviceRouterViewCache = new WeakMap<readonly PendingDecision[], DeviceRouterView>();
-
-export function deviceRouterView(state: HubState, deviceId = "local"): DeviceRouterView {
-  const decisions = devicePendingDecisionsOf(state, deviceId);
-  let cached = deviceRouterViewCache.get(decisions);
-  if (!cached) {
-    cached = { decisions };
-    deviceRouterViewCache.set(decisions, cached);
-  }
-  return cached;
-}
-
 export interface FleetRouterDeviceInput {
   id: string;
   key?: string;
@@ -1017,13 +996,17 @@ export interface FleetRouterDeviceInput {
   state: HubState;
 }
 
-export interface FleetDecisionEntry {
-  decision: PendingDecision;
+export interface FleetCardEntry {
+  card: WaitingCard;
   deviceKey: string;
   deviceId: string;
   deviceName: string;
   self: boolean;
   online: boolean;
+}
+
+export interface FleetDecisionEntry extends FleetCardEntry {
+  decision: PendingDecision;
   look: SlimeLook;
 }
 
@@ -1045,13 +1028,15 @@ export interface RouterTargetCandidate {
 
 export interface FleetRouterView {
   decisions: FleetDecisionEntry[];
+  /** Sandbox and app approvals, by computer. */
+  approvals: FleetCardEntry[];
+  /** Cards of every kind that wait on some computer. */
+  pendingCount: number;
   targets: RouterTargetCandidate[];
-  summary: RouterReminderSummary;
   multiDevice: boolean;
   lookOf: (deviceKey: string, pmId: PmId) => SlimeLook;
 }
 
-const EMPTY_DEVICE_ROUTER_VIEW: DeviceRouterView = { decisions: [] };
 const pmConversationSigCache = new WeakMap<HubState["conversations"], string>();
 
 function pmConversationSignature(conversations: HubState["conversations"]): string {
@@ -1068,71 +1053,42 @@ function pmConversationSignature(conversations: HubState["conversations"]): stri
   return sig;
 }
 
-interface FleetDeviceFingerprint {
-  id: string;
+interface FleetDeviceFingerprint extends Omit<FleetRouterDeviceInput, "state" | "key"> {
   key: string;
-  name: string;
-  self: boolean;
-  online: boolean;
   phase: HubState["phase"];
-  decisions: readonly PendingDecision[];
-  items: HubState["router"]["items"];
-  pendingAppCards: HubState["pendingAppCards"];
-  pendingSandboxCards: HubState["pendingSandboxCards"];
+  cards: readonly WaitingCard[];
   pms: readonly Pm[];
   projects: readonly Project[];
   pmConvSig: string;
 }
 
+const FINGERPRINT = ["id", "key", "name", "self", "online", "phase", "cards", "pms", "projects", "pmConvSig"] as const satisfies readonly (keyof FleetDeviceFingerprint)[];
+const NO_CARDS: readonly WaitingCard[] = [];
+
+const sameEntries = (a: readonly FleetCardEntry[], b: readonly FleetCardEntry[]) =>
+  a.length === b.length && a.every((entry, i) => entry.card === b[i]!.card && entry.deviceName === b[i]!.deviceName && entry.online === b[i]!.online);
+
 let lastFleetMemo: { deps: FleetDeviceFingerprint[]; value: FleetRouterView } | null = null;
 
 export function fleetRouterView(devices: readonly FleetRouterDeviceInput[]): FleetRouterView {
-  const deps: FleetDeviceFingerprint[] = devices.map((d) => {
-    const logicalId = d.self ? "local" : d.id;
-    const view = d.state.phase === "ready" ? deviceRouterView(d.state, logicalId) : EMPTY_DEVICE_ROUTER_VIEW;
-    return {
-      id: d.id,
-      key: d.key ?? (d.self ? "" : d.id),
-      name: d.name,
-      self: d.self,
-      online: d.online,
-      phase: d.state.phase,
-      decisions: view.decisions,
-      items: d.state.router.items,
-      pendingAppCards: d.state.pendingAppCards,
-      pendingSandboxCards: d.state.pendingSandboxCards,
-      pms: d.state.pms,
-      projects: d.state.projects,
-      pmConvSig: pmConversationSignature(d.state.conversations),
-    };
-  });
+  const deps: FleetDeviceFingerprint[] = devices.map(({ id, name, self, online, state, key = self ? "" : id }) => ({
+    id,
+    key,
+    name,
+    self,
+    online,
+    phase: state.phase,
+    cards: state.phase === "ready" ? deviceWaitingOf(state, key).cards : NO_CARDS,
+    pms: state.pms,
+    projects: state.projects,
+    pmConvSig: pmConversationSignature(state.conversations),
+  }));
 
-  if (
-    lastFleetMemo !== null &&
-    lastFleetMemo.deps.length === deps.length &&
-    deps.every((cur, idx) => {
-      const prev = lastFleetMemo!.deps[idx]!;
-      return (
-        prev.id === cur.id &&
-        prev.key === cur.key &&
-        prev.name === cur.name &&
-        prev.self === cur.self &&
-        prev.online === cur.online &&
-        prev.phase === cur.phase &&
-        prev.decisions === cur.decisions &&
-        prev.items === cur.items &&
-        prev.pendingAppCards === cur.pendingAppCards &&
-        prev.pendingSandboxCards === cur.pendingSandboxCards &&
-        prev.pms === cur.pms &&
-        prev.projects === cur.projects &&
-        prev.pmConvSig === cur.pmConvSig
-      );
-    })
-  ) {
-    return lastFleetMemo.value;
-  }
+  const memo = lastFleetMemo;
+  if (memo !== null && memo.deps.length === deps.length && deps.every((cur, i) => FINGERPRINT.every((part) => memo.deps[i]![part] === cur[part]))) return memo.value;
 
   const decisions: FleetDecisionEntry[] = [];
+  const approvals: FleetCardEntry[] = [];
   const targets: RouterTargetCandidate[] = [];
 
   for (let i = 0; i < devices.length; i++) {
@@ -1142,16 +1098,10 @@ export function fleetRouterView(devices: readonly FleetRouterDeviceInput[]): Fle
 
     const pmById = new Map<PmId, Pm>();
     for (const pm of d.state.pms) pmById.set(pm.id, pm);
-    for (const dec of fp.decisions) {
-      decisions.push({
-        decision: dec,
-        deviceKey: fp.key,
-        deviceId: d.self ? "local" : d.id,
-        deviceName: d.name,
-        self: d.self,
-        online: d.online,
-        look: lookOfPm(pmById.get(dec.pmId), dec.pmId),
-      });
+    const owner = { deviceKey: fp.key, deviceId: d.self ? "local" : d.id, deviceName: d.name, self: d.self, online: d.online };
+    for (const kind of ["sandbox", "app"] as const) for (const card of fp.cards) if (card.kind === kind) approvals.push({ ...owner, card });
+    for (const card of fp.cards) {
+      if (card.decision !== null) decisions.push({ ...owner, card, decision: card.decision, look: lookOfPm(pmById.get(card.pmId), card.pmId) });
     }
 
     for (const { conversation } of Object.values(d.state.conversations)) {
@@ -1179,20 +1129,15 @@ export function fleetRouterView(devices: readonly FleetRouterDeviceInput[]): Fle
 
   decisions.sort((a, b) => b.decision.createdAt - a.decision.createdAt || a.decision.key.localeCompare(b.decision.key));
 
-  const summary = routerReminderSummary(
-    devices
-      .filter((d) => d.state.phase === "ready")
-      .map((d) => ({ deviceId: d.self ? "local" : d.id, state: d.state })),
-  );
-
   const looks = new Map<string, SlimeLook>();
   for (let i = 0; i < devices.length; i++) {
     for (const pm of devices[i]!.state.pms) looks.set(`${deps[i]!.key}:${pm.id}`, resolvePmLook(pm));
   }
   const value: FleetRouterView = {
     decisions,
+    approvals: memo !== null && sameEntries(memo.value.approvals, approvals) ? memo.value.approvals : approvals,
+    pendingCount: decisions.length + approvals.length,
     targets,
-    summary,
     multiDevice: devices.length > 1,
     lookOf: (deviceKey, pmId) => looks.get(`${deviceKey}:${pmId}`) ?? defaultLookOf(pmId),
   };

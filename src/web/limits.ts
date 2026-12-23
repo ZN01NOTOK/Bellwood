@@ -119,3 +119,15 @@ export const LIGHTBOX_PAN_STEP_PX = 48;
 export const WORK_SEARCH_DELAY_MS = 200;
 export const WORK_PAGE_EDGE_PX = 160;
 export const WORK_GROUP_PREVIEW = 3;
+
+// Waiting cards kept as short entries: far above a month of real questions, low enough for a small phone.
+export const WAITING_ENTRIES_PER_DEVICE_MAX = 2_048;
+export const WAITING_ENTRIES_MAX = 8_192;
+export const WAITING_ENTRIES_MAX_BYTES = 8 * 1024 * 1024;
+export const WAITING_READS = { perDevice: 2, total: 4 } as const;
+// A list that changed while it was read is read again after this pause, so a burst costs one more read.
+export const WAITING_REREAD_MS = 300;
+export const WAITING_RETRY = { firstMs: 3_000, maxMs: 60_000 } as const;
+// Smaller differences are the time an answer spent on the way, not a wrong clock.
+export const WAITING_CLOCK_SLACK_MS = 2_000;
+export const NOTIFIED_CARDS_MAX = 4_096;

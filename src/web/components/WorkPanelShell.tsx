@@ -270,6 +270,8 @@ export function PmWorkPanel({
     }
     focusAsk(id);
   }, [layout, onCloseMobile, toggleRail, focusAsk, work]);
+  const { onSelect: selectRouter } = c.routerSummary;
+  const openRouter = useCallback(() => guard(selectRouter), [guard, selectRouter]);
   const openWorker = useCallback(
     (id: number) => guard(() => {
       if (!mobile) toggleRail(true);
@@ -290,12 +292,13 @@ export function PmWorkPanel({
         routeKey={routeKey}
         graphs={c.railGraphs}
         workers={c.railWorkers}
-        pendingCards={c.railPendingCards}
+        waiting={c.railWaiting}
         readOnly={readOnly}
         onClose={closePanel}
         onOpenWorker={openWorker}
         {...(onOpenGraphWorker !== undefined ? { onOpenGraphWorker } : {})}
         onOpenAsk={openAsk}
+        onOpenRouter={openRouter}
         onNeedWorkers={c.ensureWorkers}
       />
     );

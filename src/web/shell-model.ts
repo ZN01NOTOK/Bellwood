@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  isTaskNodeAwaitingUserAction,
-  type AgentVendor,
-  type ConversationId,
-  type DesktopWindowMinSizeRequest,
-  type Message,
-  type MessageId,
-  type PersonaChangeId,
-  type PmId,
-  type WorkerId,
+import type {
+  AgentVendor,
+  ConversationId,
+  DesktopWindowMinSizeRequest,
+  Message,
+  MessageId,
+  PersonaChangeId,
+  PmId,
+  WorkerId,
 } from "../shared/index.ts";
 import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.tsx";
 import { useDevices } from "./devices-store.ts";
@@ -33,7 +32,8 @@ import {
   type ConversationEntry,
   type WorkerEntry,
 } from "./selectors.ts";
-import { usePendingCards } from "./usePendingCards.ts";
+import { NO_PM_WAITING } from "./waiting-cards.ts";
+import type { WorkWaiting } from "./work-overview-model.ts";
 import { totalRunningWorkers } from "../shared/reminders.ts";
 import { useDeviceReminders, type ConversationRef } from "./notify.ts";
 import { useAccount } from "./settings-model.ts";
@@ -252,7 +252,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     () => fleet.devices.reduce((sum, d) => (d.state.phase !== "ready" ? sum : sum + totalRunningWorkers(d.state)), 0),
     [fleet.devices],
   );
-  const askingCount = reminders.asking.size;
+  const askingCount = reminders.cardCount;
   const waitingCount = reminders.waiting.size;
   useEffect(() => {
     window.webkit?.messageHandlers?.hubStatus?.postMessage({ runningWorkers, askingCount, waitingCount });
@@ -378,17 +378,20 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const workerLine = useMemo(() => (openWorker === null ? null : workerLineOf(state, openWorker)), [state.conversations, openWorker]);
   const railPm = active?.pm?.id ?? null;
   const railWorkers = useMemo(() => railPm === null ? EMPTY_WORKERS : workersOf(state, railPm),
-    [state.conversations, state.sessions, state.pendingSandboxCards, state.groupsEnabled, railPm]);
+    [state.conversations, state.sessions, state.waiting, state.groupsEnabled, railPm]);
   const ensureWorkers = useCallback((ids: WorkerId[]) => hub.ensureWorkers(ids), [hub]);
   const railAsks = useMemo(() => (mobile && active ? pendingAsks(state, active.id) : EMPTY_ASKS), [mobile, state.conversations, state.pms, state.pending, active?.id]);
-  const railPendingCards = usePendingCards(hub.client, state,
-    !mobile && current.status === "online" && active?.pm?.archivedAt == null ? railPm : null);
+  const railOpenPm = active?.pm?.archivedAt == null ? railPm : null;
+  useEffect(() => (railOpenPm === null ? undefined : hub.waiting.watch(railOpenPm)), [hub, railOpenPm]);
+  const pmWaiting = (railOpenPm === null ? undefined : fleet.waiting.get(current.key)?.pms.get(railOpenPm)) ?? NO_PM_WAITING;
+  const railWaiting = useMemo<WorkWaiting>(() => ({
+    cards: pmWaiting.cards,
+    steps: pmWaiting.steps,
+    loading: railOpenPm !== null && current.status === "online" && !pmWaiting.stepsRead && pmWaiting.error === null,
+    retry: railOpenPm === null || pmWaiting.error === null ? null : () => hub.waiting.retry(railOpenPm),
+  }), [pmWaiting, railOpenPm, current.status, hub]);
   const railProjectId = active?.project?.id ?? null;
   const railGraphs = useMemo(() => activeGraphsOf(state, railProjectId), [state.activeTaskGraphs, railProjectId]);
-  const railGraphNeedsYou = useMemo(
-    () => railGraphs.some((g) => g.nodes.some(isTaskNodeAwaitingUserAction)),
-    [railGraphs],
-  );
   const { offline: rawOffline, link: rawLink } = deviceNotices(current);
   const offline = useMemo(
     () => (rawOffline === null ? null : { name: rawOffline.name, lastOnlineAt: rawOffline.lastOnlineAt }),
@@ -414,7 +417,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   );
   const profileEntry = profile ? entries.find((e) => e.pm?.id === profile.id) : undefined;
   const railNeedsYou = railGraphs.length > 0 || railWorkers.some((w) => !w.ended && w.workerKind !== "side_chat");
-  const railAttention = (mobile ? railAsks.length : railPendingCards.cards.length) > 0 || railGraphNeedsYou;
+  const railAttention = railWaiting.cards.length + railWaiting.steps.length > 0;
   const peekKey = railPm === null ? null : conversationKey(current.key, railPm);
   const railPeeking = railPeek !== null && railPeek === peekKey;
   const railOpen = active !== null && !railClosed && (railNeedsYou || railPeeking);
@@ -462,11 +465,11 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const routerSummary = useMemo(
     () => ({
       active: routerActive,
-      pendingCount: routerView.summary.pendingCount,
+      pendingCount: routerView.pendingCount,
       working: routerWorking,
       onSelect: selectRouter,
     }),
-    [routerActive, routerView.summary.pendingCount, routerWorking, selectRouter],
+    [routerActive, routerView.pendingCount, routerWorking, selectRouter],
   );
   const fleetHub = fleet.hub;
   const clientForDevice = useCallback((deviceKey: string) => fleetHub(deviceKey).client, [fleetHub]);
@@ -493,7 +496,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const railInputs = useStableRailInputs(fleet.devices);
   const settingsComputers = useStableSettingsComputers(fleet.devices);
   const computerPms = useStableComputerPms(fleet.devices);
-  const railComputers = useMemo(() => railComputersOf(railInputs, reminders.asking), [railInputs, reminders.asking]);
+  const railComputers = useMemo(() => railComputersOf(railInputs, reminders.cardCounts), [railInputs, reminders.cardCounts]);
   const currentClient = useCallback((key: DeviceKey) => {
     const target = fleetHub(key);
     return target.key === key && target.state.phase !== "unauthorized" && devicesRef.current.some(d => d.key === key) ? target.client : null;
@@ -563,7 +566,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       profilePage,
       quotaFetchable,
       railAsks,
-      railPendingCards,
+      railWaiting,
       railAttention,
       railComputers,
       railGraphs,

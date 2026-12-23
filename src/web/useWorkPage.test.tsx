@@ -66,14 +66,14 @@ it("refreshes approval facts outside the loaded conversation window without inva
   const waiting = applyChange(state, changeOf(state.seq + 1, "message.updated", { message: ask }));
   expect(waiting.conversations).toBe(state.conversations);
   expect(waiting.sessions).toBe(state.sessions);
-  expect(waiting.pendingSandboxCards).toMatchObject([{ workerId: 4 }]);
+  expect(waiting.waiting.pms[1]?.entries).toMatchObject([{ origin: "sandbox", workerId: 4 }]);
   const rows = workersOf(waiting, 1);
   expect(rows[0]).toBe(before[0]);
   expect(activityFact(before[1]!).status).toBe("waiting_pm");
   expect(activityFact(rows[1]!).status).toBe("waiting");
-  expect(workersOf({ ...waiting, pendingSandboxCards: [...waiting.pendingSandboxCards!] }, 1)).toBe(rows);
+  expect(workersOf({ ...waiting, waiting: { ...waiting.waiting, pms: { ...waiting.waiting.pms } } }, 1)).toBe(rows);
   const closed = applyChange(waiting, changeOf(waiting.seq + 1, "message.updated", { message: { ...ask, meta: { ...ask.meta, closed: true } } }));
-  expect(closed.pendingSandboxCards).toEqual([]);
+  expect(closed.waiting.pms[1]?.entries).toEqual([]);
   expect(closed.conversations).toBe(state.conversations);
   expect(closed.sessions).toBe(state.sessions);
   expect(workersOf(closed, 1)).toEqual(before);

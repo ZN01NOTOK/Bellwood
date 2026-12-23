@@ -132,6 +132,7 @@ import {
   type VendorSyncApplyRequest,
   type VendorSyncApplyResponse,
   type VendorSyncPreviewResponse,
+  type WaitingCardsPage,
   type WorkerRoleId,
   type WorkerRoleMutationResponse,
   type WorkerRoleResponse,
@@ -368,6 +369,7 @@ export function createClient(device: DeviceId | null) {
     fetchConversationsLookup: (query: { ids?: readonly ConversationId[]; workerIds?: readonly WorkerId[] }) =>
       request<ConversationsLookup>(at(API_PATHS.conversationsLookup(query))),
     fetchPendingCards: (pmId: PmId, signal: AbortSignal) => request<PendingCard[]>(at(API_PATHS.pendingCards(pmId)), { signal }),
+    fetchWaitingCards: (pmId: PmId, cursor: string | null, signal: AbortSignal) => request<WaitingCardsPage>(at(API_PATHS.waitingCards(pmId, cursor)), { signal }),
     fetchWorkPage: (pmId: PmId, query: import("../shared/task-groups.ts").WorkQuery, signal: AbortSignal) =>
       request<import("../shared/task-groups.ts").WorkPage>(at(API_PATHS.taskGroups(pmId, query)), { signal }),
     fetchCompletedWork: (pmId: PmId, cursor: CompletedCursor | null, signal?: AbortSignal) =>

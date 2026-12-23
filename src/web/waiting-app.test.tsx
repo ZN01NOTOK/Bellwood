@@ -1,0 +1,172 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  emptyRouterSlice, type AppApprovalSummary, type Message, type RouterDecisionItem, type StateSnapshot, type TaskGraph, type WaitingCardRow, type WaitingCoverage,
+} from "../shared/index.ts";
+import { App } from "./App.tsx";
+import {
+  FakeApi, FakeWebSocket, changeOf, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSession, makeSnapshot, makeUserMessage, messageChange,
+} from "./test-utils.ts";
+
+const NOW = Date.now();
+const LISTED: WaitingCoverage = { version: 1, decisionsTruncated: false, sandboxTruncated: false, appTruncated: false, serverNow: NOW };
+const CUT: WaitingCoverage = { ...LISTED, decisionsTruncated: true };
+const messageOf = (pmId: number, n: number) => pmId * 1_000 + n;
+
+const item = (pmId: number, n: number, over: Partial<RouterDecisionItem> = {}): RouterDecisionItem => ({
+  id: messageOf(pmId, n), kind: "decision", status: "pending", pmId, projectId: pmId, conversationId: pmId, question: `Question ${pmId}.${n}`, context: "",
+  options: ["Yes", "No"], askMessageId: messageOf(pmId, n), resolution: null, createdAt: messageOf(pmId, n), updatedAt: messageOf(pmId, n), ...over,
+});
+const ask = (pmId: number, n: number, over: Partial<Message> = {}): Message => makeMessage({
+  id: messageOf(pmId, n), conversationId: pmId, text: `Question ${pmId}.${n}`, createdAt: messageOf(pmId, n), meta: { needsUser: true, options: ["Yes", "No"] }, ...over,
+});
+const row = (pmId: number, n: number): WaitingCardRow => ({
+  origin: "decision", itemId: messageOf(pmId, n), askMessageId: messageOf(pmId, n), question: `Question ${pmId}.${n}`, createdAt: messageOf(pmId, n),
+});
+const app: AppApprovalSummary = {
+  id: 7, workerId: 70, workerTitle: "Check the totals", pmId: 1, conversationId: 1, messageId: null, vendor: "codex", appId: "com.example.calculator", appName: "Calculator",
+  riskLevel: "low", warning: null, status: "pending", createdAt: NOW, expiresAt: NOW + 600_000, decisions: ["deny"],
+};
+const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+
+function snapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
+  return makeSnapshot({
+    pms: [makePm({ id: 1, name: "Billing" }), makePm({ id: 2, name: "Search" })],
+    projects: [1, 2].map((id) => makeProject({ id, pmId: id, conversationId: id, name: id === 1 ? "Billing" : "Search" })),
+    conversations: [1, 2].map((id) => makeConvSnapshot([makeUserMessage({ id, conversationId: id, createdAt: 1_000 })], { hasMore: true, conversation: { id, pmId: id, projectId: id } })),
+    sessions: [1, 2].map((id) => makeSession({ sessionId: id, conversationId: id, pmId: id })),
+    waitingCoverage: LISTED,
+    ...over,
+  });
+}
+const router = (...items: RouterDecisionItem[]) => ({ ...emptyRouterSlice(), items });
+
+async function boot(snap: StateSnapshot, setup: (api: FakeApi) => void = () => {}) {
+  window.history.replaceState(null, "", "/#/c/1");
+  const api = new FakeApi(snap);
+  setup(api);
+  api.install();
+  installFakeWebSocket();
+  render(<App />);
+  await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+  act(() => FakeWebSocket.last.open());
+  return { api, ws: FakeWebSocket.last };
+}
+const badge = () => screen.queryByTestId("rail-router-badge")?.textContent ?? null;
+const dot = () => screen.queryByTestId("work-panel-attention") !== null;
+const project = (name: string) => within(screen.getByRole("region", { name: "Project managers" })).getAllByRole("button", { name: new RegExp(name) })[0]!;
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("one set of waiting cards on every screen", () => {
+  it("counts all 52 cards of two projects although the snapshot lists only the newest 50", async () => {
+    // Billing's two oldest questions are cut from the snapshot, and none of its questions is among its recent messages.
+    const cards = { 1: range(26).map((n) => row(1, n)), 2: range(26).map((n) => row(2, n)) } as Record<number, WaitingCardRow[]>;
+    const listed = [...range(26).map((n) => item(2, n)), ...range(26).slice(2).map((n) => item(1, n))];
+    const { api } = await boot(snapshot({ router: router(...listed), waitingCoverage: CUT }), (fake) => {
+      fake.waitingCards = (pmId, cursor) => {
+        const from = Number(cursor ?? 0);
+        return { status: 200, body: { cards: cards[pmId]!.slice(from, from + 20), next: from + 20 < 26 ? String(from + 20) : null, seq: 10, serverNow: NOW } };
+      };
+      fake.pendingCards = (pmId) => ({ status: 200, body: cards[pmId] });
+    });
+    await waitFor(() => expect(badge()).toBe("52"));
+    expect(document.title).toMatch(/^\(52\)/);
+    expect(api.callsTo("GET", /pending-cards$/)).toHaveLength(4);
+  });
+
+  it("counts an app approval that has no message", async () => {
+    await boot(snapshot({ pendingAppApprovals: [app] }), (fake) => { fake.waitingCards = () => ({ status: 200, body: { cards: [
+      { origin: "app", approvalId: 7, askMessageId: null, question: "Let Computer Use control Calculator", createdAt: NOW, expiresAt: app.expiresAt, approval: app },
+    ], next: null, seq: 10, serverNow: NOW } }); });
+    await waitFor(() => expect(badge()).toBe("1"));
+    expect(document.title).toMatch(/^\(1\)/);
+    expect(dot()).toBe(true);
+  });
+
+  it("opens a card without a message in Router, where an approval that cannot be granted offers only Deny", async () => {
+    const user = userEvent.setup();
+    await boot(snapshot({ pendingAppApprovals: [app] }), (fake) => { fake.waitingCards = () => ({ status: 200, body: { cards: [
+      { origin: "app", approvalId: 7, askMessageId: null, question: "Let Computer Use control Calculator", createdAt: NOW, expiresAt: app.expiresAt, approval: app },
+    ], next: null, seq: 10, serverNow: NOW } }); });
+    await user.click(await screen.findByRole("button", { name: /^Show work panel/ }));
+    const needs = await screen.findByRole("region", { name: "Needs you" });
+    await user.click(within(needs).getByRole("button"));
+    expect(window.location.hash).toMatch(/^#\/router/);
+    expect(await screen.findByRole("button", { name: /^Deny/ })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^Allow/ })).toBeNull();
+  });
+
+  it("counts two cards of one project as two", async () => {
+    await boot(snapshot({
+      router: router(item(1, 1), item(1, 2)),
+      conversations: [1, 2].map((id) => makeConvSnapshot(id === 1 ? [ask(1, 1), ask(1, 2)] : [], { conversation: { id, pmId: id, projectId: id } })),
+    }), (fake) => { fake.waitingCards = () => ({ status: 200, body: { cards: [row(1, 1), row(1, 2)], next: null, seq: 10, serverNow: NOW } }); });
+    await waitFor(() => expect(badge()).toBe("2"));
+    expect(document.title).toMatch(/^\(2\)/);
+  });
+
+  it("does not take a waiting graph step without a card for a question", async () => {
+    const graph: TaskGraph = {
+      id: 5, projectId: 1, pmId: 1, conversationId: 1, title: "Release", status: "active", originMsgId: null, edges: [], createdAt: 1, updatedAt: 1, completedAt: null, readySince: null,
+      nodes: [{
+        key: "gate", title: "Confirm", status: "waiting", waitingFor: "user", skipped: false, sortOrder: 0, activeWorkerId: null, workerIds: [], artifact: null, decision: null,
+        gateQuestion: null, gateOptions: [], gateSummaryMd: null, gateRecommended: null, gateAskMessageId: null, createdAt: 1, updatedAt: 1,
+      }],
+    };
+    await boot(snapshot({ activeTaskGraphs: [graph] }));
+    await screen.findByTestId("work-panel-attention").catch(() => null);
+    expect(badge()).toBeNull();
+  });
+});
+
+describe("the Work dot", () => {
+  const asked = snapshot({ router: router(item(1, 1)) });
+  /** The computer answers a list request only when the test lets it. */
+  const slow = (fake: FakeApi) => {
+    const waiting: (() => void)[] = [];
+    const reply = (body: unknown) => new Promise<{ status: number; body: unknown }>((resolve) => waiting.push(() => resolve({ status: 200, body })));
+    fake.waitingCards = (pmId) => reply({ cards: pmId === 1 ? [row(1, 1)] : [], next: null, seq: 10, serverNow: NOW });
+    fake.pendingCards = (pmId) => reply(pmId === 1 ? [row(1, 1)] : []);
+    return async () => act(async () => { for (const answer of waiting.splice(0)) answer(); });
+  };
+
+  it("is there at once on every return to the project, however slow the computer answers", async () => {
+    const user = userEvent.setup();
+    let answer = async () => {};
+    await boot(asked, (fake) => { answer = slow(fake); });
+    await answer();
+    await waitFor(() => expect(dot()).toBe(true));
+    for (let i = 0; i < 3; i++) {
+      await user.click(project("Search"));
+      expect(dot()).toBe(false);
+      await user.click(project("Billing"));
+      expect(dot()).toBe(true);
+    }
+  });
+
+  it("stays through a lost connection", async () => {
+    const { ws } = await boot(asked, (fake) => { fake.waitingCards = () => ({ status: 200, body: { cards: [row(1, 1)], next: null, seq: 10, serverNow: NOW } }); fake.pendingCards = () => ({ status: 200, body: [row(1, 1)] }); });
+    await waitFor(() => expect(dot()).toBe(true));
+    act(() => ws.drop());
+    expect(dot()).toBe(true);
+    expect(badge()).toBe("1");
+  });
+
+  it("goes only with the last answered card, and an ordinary message changes nothing", async () => {
+    const { ws } = await boot(snapshot({ router: router(item(1, 1), item(1, 2)) }), (fake) => {
+      fake.waitingCards = () => ({ status: 200, body: { cards: [row(1, 1), row(1, 2)], next: null, seq: 10, serverNow: NOW } });
+      fake.pendingCards = () => ({ status: 200, body: [row(1, 1), row(1, 2)] });
+    });
+    await waitFor(() => expect([badge(), dot()]).toEqual(["2", true]));
+    act(() => ws.push(messageChange(11, "message.created", makeUserMessage({ id: 9_000, conversationId: 1, text: "Go on" }))));
+    expect([badge(), dot()]).toEqual(["2", true]);
+    act(() => ws.push(changeOf(12, "router.item.updated", { item: item(1, 1, { status: "resolved" }) })));
+    await waitFor(() => expect([badge(), dot()]).toEqual(["1", true]));
+  });
+});

@@ -42,6 +42,7 @@ import type {
   FleetRouterView,
   RouterTargetCandidate,
 } from "../selectors.ts";
+import { useAskDetail } from "../use-waiting.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { uploadThenSend, type DraftSlot, type StagedFiles } from "../upload.ts";
@@ -61,7 +62,6 @@ const ROUTER_TRAY_VISIBLE_ROWS = 3;
 const CHIP_REMOVE_CLASS =
   "touch-target flex size-6 shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus";
 
-const NO_APPROVAL_CARDS: readonly ReactNode[] = [];
 const DEFAULT_ROUTER_SETTINGS = defaultRouterSettings();
 const routerHostChanged = () => new Error("Router host changed while uploading files. Send again to retry.");
 
@@ -84,39 +84,16 @@ function isForbiddenPeerError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 403 && err.code === "forbidden_peer";
 }
 
-function useFleetApprovalCards(devices: readonly DeviceView[], multiDevice: boolean): readonly ReactNode[] {
-  const inputs = devices.flatMap((device) => {
-    const sandbox = device.state.pendingSandboxCards;
-    const apps = device.state.pendingAppCards;
-    return !sandbox?.length && !apps?.length ? [] : [{
-      key: device.key,
-      sandbox,
-      apps,
-      disabled: isReadOnly(device.status),
-      name: multiDevice || device.key !== LOCAL_DEVICE ? device.info.name : undefined,
-    }];
-  });
-  const cache = useRef<{ inputs: typeof inputs; cards: readonly ReactNode[] } | null>(null);
-  const prev = cache.current;
-  if (prev !== null && inputs.length === prev.inputs.length && inputs.every((input, i) => {
-    const old = prev.inputs[i];
-    return old?.key === input.key && old.sandbox === input.sandbox && old.apps === input.apps && old.disabled === input.disabled && old.name === input.name;
-  })) return prev.cards;
-
-  const cards = inputs.length === 0 ? NO_APPROVAL_CARDS : inputs.flatMap(({ key, sandbox, apps, disabled, name }) => [
-    ...(sandbox ?? []).map((card) => (
-      <DeviceScopeOf key={`${key}:sandbox:${card.id}`} deviceKey={key}>
-        <SandboxApprovalCard approvalId={card.id} text={card.text} disabled={disabled} deviceName={name} />
+function useFleetApprovalCards({ approvals, multiDevice }: FleetRouterView): readonly ReactNode[] {
+  return useMemo(() => approvals.map(({ card: { key, sandbox, app: card }, deviceKey, deviceName, self, online }) => {
+    const name = multiDevice || !self ? deviceName : undefined;
+    return (
+      <DeviceScopeOf key={key} deviceKey={deviceKey}>
+        {sandbox && <SandboxApprovalCard approvalId={sandbox.approvalId} text={sandbox.text} disabled={!online} deviceName={name} />}
+        {card && <AppApprovalCard {...card} disabled={!online} deviceName={name} />}
       </DeviceScopeOf>
-    )),
-    ...(apps ?? []).map((card) => (
-      <DeviceScopeOf key={`${key}:app:${card.approvalId}`} deviceKey={key}>
-        <AppApprovalCard {...card} disabled={disabled} deviceName={name} />
-      </DeviceScopeOf>
-    )),
-  ]);
-  cache.current = { inputs, cards };
-  return cards;
+    );
+  }), [approvals, multiDevice]);
 }
 
 interface ClosedRouterDraft {
@@ -179,9 +156,11 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
   onDismissClosedDraft,
   onSubmit,
   onOpenConversation,
+  clientForDevice,
   selectedKey,
   onSelectKey,
 }: {
+  clientForDevice: (deviceKey: string) => HubClient;
   decisions: readonly FleetDecisionEntry[];
   sandboxCards: readonly ReactNode[];
   closedDraft: ClosedRouterDraft | null;
@@ -215,6 +194,12 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
       : ((selectedKey !== null ? decisions.find((d) => d.decision.key === selectedKey) : undefined) ?? decisions[0] ?? null);
 
   const expandedKey = expandedEntry?.decision.key;
+  const detail = useAskDetail(expandedEntry?.card ?? null, expandedEntry === null ? null : clientForDevice(expandedEntry.deviceKey));
+  const wholeEntry = useMemo(
+    () => (expandedEntry === null || !detail?.card.decision ? expandedEntry : { ...expandedEntry, card: detail.card, decision: detail.card.decision }),
+    [expandedEntry, detail],
+  );
+  const detailError = useMemo(() => (detail?.error ? errorText(detail.error) : null), [detail?.error]);
   useLayoutEffect(() => {
     if (keyboardSelection.current === expandedKey) questionHeading.current?.focus({ preventScroll: true });
     keyboardSelection.current = null;
@@ -254,15 +239,15 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
                 onDismiss={onDismissClosedDraft}
                 onOpenConversation={onOpenConversation}
               />
-            ) : expandedEntry !== null ? (
+            ) : wholeEntry !== null ? (
               <RouterDecisionCard
-                key={expandedEntry.decision.key}
-                entry={expandedEntry}
+                key={wholeEntry.decision.key}
+                entry={wholeEntry}
                 desktop={desktop}
                 questionRef={questionHeading}
                 multiDevice={multiDevice}
                 busy={false}
-                error={decisionErrors[expandedEntry.decision.key] ?? null}
+                error={decisionErrors[wholeEntry.decision.key] ?? detailError}
                 onNoteFocus={onNoteFocus}
                 onNoteChange={onNoteChange}
                 onSubmit={onSubmit}
@@ -570,7 +555,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
     handleDecisionSubmit,
   } = useRouterDecisions(view.decisions, clientForDevice);
 
-  const sandboxCards = useFleetApprovalCards(devices, view.multiDevice);
+  const sandboxCards = useFleetApprovalCards(view);
 
   const selectedTargetKey = useStore(draft.target);
   const targetHeld = useStore(draft.heldTarget) !== null;
@@ -714,6 +699,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
           onDismissClosedDraft={handleDismissClosedDraft}
           onSubmit={handleDecisionSubmit}
           onOpenConversation={onOpenConversation}
+          clientForDevice={clientForDevice}
           selectedKey={selectedDecisionKey}
           onSelectKey={handleSelectKey}
         />
@@ -733,6 +719,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
       handleDismissClosedDraft,
       handleDecisionSubmit,
       onOpenConversation,
+      clientForDevice,
       selectedDecisionKey,
       handleSelectKey,
     ],

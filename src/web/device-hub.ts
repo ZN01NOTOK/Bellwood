@@ -46,6 +46,7 @@ import { conversationPmOf, conversationScopeOf, projectScopeOf, scopesCleanedUp,
 import { LossHints, holdFrame, requireCursor, waitForRecoveryRetry, type RecoveryStart, type StreamRecovery } from "./stream-recovery.ts";
 import { uploadThenSend } from "./upload.ts";
 import { initialState, oldestMessageId, referencesUnknownConversation, reducer, type HubState, type PendingMessage } from "./state.ts";
+import { WaitingBudget, WaitingReader } from "./waiting-reader.ts";
 
 type UnsentMessage = Omit<PendingMessage, "phase">;
 
@@ -95,6 +96,8 @@ export class DeviceHub {
 
   readonly key: DeviceKey;
   readonly client: HubClient;
+  /** Reads what the snapshot and the events leave open about waiting cards. */
+  readonly waiting: WaitingReader;
   private readonly onChange: () => void;
   private readonly onResync: (() => void) | undefined;
   private readonly onBoot: ((bootId: string) => void) | undefined;
@@ -109,9 +112,12 @@ export class DeviceHub {
     onResync?: () => void,
     onBoot?: (bootId: string) => void,
     onAccountUpdated?: () => void,
+    waitingBudget = new WaitingBudget(),
   ) {
     this.key = key;
     this.client = client;
+    const current = () => this.state;
+    this.waiting = new WaitingReader({ key, client, get state() { return current(); }, apply: (action) => this.dispatch(action) }, waitingBudget);
     this.onChange = onChange;
     this.onResync = onResync;
     this.onBoot = key === LOCAL_DEVICE ? onBoot : undefined;
@@ -147,12 +153,13 @@ export class DeviceHub {
       if (!this.state.conversations[id] || this.state.conversations[id]?.conversation.purgedAt !== undefined) this.rewindBarriers.delete(id);
     }
     this.trackLink();
-    if (action.type === "change") {
-      this.scheduleChangeNotify();
-      return;
+    if (action.type === "change") this.scheduleChangeNotify();
+    else {
+      this.flushPendingNotify();
+      this.onChange();
     }
-    this.flushPendingNotify();
-    this.onChange();
+    const { state } = this;
+    if ((["waiting", "pendingCardsRev", "pms", "snapshotRev", "phase", "connection", "recovering"] as const).some((part) => state[part] !== before[part])) this.waiting.poke();
   }
 
   private scheduleFrameReset(): void {
@@ -186,6 +193,7 @@ export class DeviceHub {
     // A suspended page's timers did not run, so the time since the drop has to be read again.
     const lost = this.link.disconnectedAt !== null && !isDocumentHidden();
     if ((hadPending || lost) && (this.alive || this.cursor !== null)) this.onChange();
+    if (!isDocumentHidden()) this.waiting.poke();
   };
 
   private scheduleChangeNotify(): void {
@@ -251,6 +259,7 @@ export class DeviceHub {
     });
     this.offLink?.();
     this.offLink = this.remote ? registerDeviceLink(this.key, { writable: () => takesWrites(this.state), suspect: this.suspect }) : null;
+    this.waiting.start();
     void this.load();
   }
 
@@ -278,6 +287,7 @@ export class DeviceHub {
 
   dispose(): void {
     this.alive = false;
+    this.waiting.stop();
     this.offLink?.();
     this.offLink = null;
     this.offReadScope?.();

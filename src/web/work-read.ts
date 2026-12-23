@@ -2,6 +2,7 @@ import { replaceEqualDeep, type InfiniteData, type Query, type QueryClient, type
 import type { WorkPage, WorkQuery } from "../shared/task-groups.ts";
 import { ApiError } from "./client.ts";
 import { newClientId } from "./format.ts";
+import { WORK_PLACE_READS_MAX } from "./limits.ts";
 import type { WorkAccess, WorkAnchor } from "./work-visit.ts";
 
 /** Where a page starts: an address the server gave, the rows it is read around, or null for the top. */
@@ -59,6 +60,7 @@ const ANCHOR_ROWS: Partial<Record<NonNullable<WorkQuery["window"]>, RegExp>> = {
 };
 
 const keysOf = (anchor: WorkAnchor) => [anchor.key, anchor.next, anchor.prev].filter((key) => key !== undefined);
+const aroundOf = (anchor: WorkAnchor) => keysOf(anchor).join(",");
 
 /** How closely these pages hold the reader's place: 0 for its own row, more for a neighbour, Infinity for neither. */
 function distance(anchor: WorkAnchor, pages: readonly WorkPage[]): number {
@@ -75,11 +77,25 @@ export function misses(filter: WorkQuery, anchor: WorkAnchor | undefined, pages:
 
 const revisionOf = (pages: readonly WorkPage[] | undefined) => pages?.[0]?.revision;
 
-function siblingOf(qc: QueryClient, queryKey: QueryKey): WorkWindow | undefined {
+/** The other half of a group's members. Both halves are shown together and share one reader's place. */
+function otherHalf(qc: QueryClient, queryKey: QueryKey) {
   const filter = queryKey[3] as WorkQuery;
-  if (filter.window !== "members") return;
-  const section = filter.section === "active" ? "history" : "active";
-  return qc.getQueryData<WorkWindow>([...queryKey.slice(0, 3), { ...filter, section }]);
+  const key = [...queryKey.slice(0, 3), { ...filter, section: filter.section === "active" ? "history" : "active" }];
+  return {
+    window: () => (filter.window === "members" ? qc.getQueryData<WorkWindow>(key) : undefined),
+    isReading: () => qc.isFetching({ queryKey: key, exact: true }) > 0,
+    readAgain: () => qc.refetchQueries({ queryKey: key, exact: true }, { throwOnError: true }),
+  };
+}
+type OtherHalf = ReturnType<typeof otherHalf>;
+
+/** Every row a list may have on show: its own pages, and those kept for the other half of a group. */
+const shownBy = (window: WorkWindow | undefined) => [...(window?.pages ?? []), ...(window?.paired ?? [])];
+
+/** True when reading around this place cannot bring its row: the pages are the whole list, or were read around it already. */
+function isFinal({ pages, pageParams: [start] }: Pages, anchor: WorkAnchor): boolean {
+  if (pages[0]?.previous == null && pages.at(-1)?.next == null) return true;
+  return typeof start === "object" && start?.around === aroundOf(anchor);
 }
 
 function pairedWith(sibling: WorkWindow | undefined, before: WorkWindow | undefined, next: Pages): readonly WorkPage[] | undefined {
@@ -92,7 +108,7 @@ function pairedWith(sibling: WorkWindow | undefined, before: WorkWindow | undefi
 /** Runs in the step that stores the pages, so the other half cannot move on between the choice of a pair and its use. */
 export function storeWork(qc: QueryClient, queryKey: QueryKey, before: WorkWindow | undefined, next: WorkWindow): WorkWindow {
   const { paired: _replaced, ...own } = next;
-  const paired = pairedWith(siblingOf(qc, queryKey), before, next);
+  const paired = pairedWith(otherHalf(qc, queryKey).window(), before, next);
   const kept: WorkWindow = replaceEqualDeep(before, own);
   return paired ? { ...kept, paired } : kept;
 }
@@ -107,13 +123,10 @@ export function workReader(filter: WorkQuery, access: WorkAccess, read: ReadWork
   };
 
   /** The page around the reader's place, or the top. Without a page address it cannot expire. */
-  async function fresh(signal: AbortSignal, again = true): Promise<Pages> {
+  async function fresh(signal: AbortSignal): Promise<Pages> {
     const anchor = place();
-    const start = anchor ? { around: keysOf(anchor).join(",") } : null;
-    const pages = [await pageAt(start, signal)];
-    // Rows on show stay scrollable meanwhile, so the reader may have left this page before it arrived.
-    const moved = place()?.key !== anchor?.key && misses(filter, place(), pages);
-    return moved && again ? fresh(signal, false) : { pages, pageParams: [start] };
+    const start = anchor ? { around: aroundOf(anchor) } : null;
+    return { pages: [await pageAt(start, signal)], pageParams: [start] };
   }
 
   /** A report's text is never kept, so returning to it asks for each part that was open again. */
@@ -139,47 +152,81 @@ export function workReader(filter: WorkQuery, access: WorkAccess, read: ReadWork
     }
   }
 
+  /** Null when a page address stopped working, or the list changed between two pages. */
+  async function unexpired(read: Promise<Pages>): Promise<Pages | null> {
+    try {
+      const next = await read;
+      return filter.window && next.pages.some((page) => page.revision !== revisionOf(next.pages)) ? null : next;
+    } catch (error) {
+      if (error instanceof WindowExpired) return null;
+      throw error;
+    }
+  }
+
   /** Whether the kept pages would leave the reader somewhere else: another part of the list, or not at its top. */
   function elsewhere(kept: WorkWindow, sibling: WorkWindow | undefined): boolean {
+    if (!filter.window) return false;
     if (visit.anchor === undefined) return kept.pageParams[0] !== null;
-    return misses(filter, visit.anchor, [...kept.pages, ...(sibling?.pages ?? [])]);
+    return misses(filter, visit.anchor, [...kept.pages, ...shownBy(sibling)]);
   }
 
-  /** True when new rows pushed the reader's row out of a window that did hold it, while the list goes on beyond. */
-  function pushedOut(kept: WorkWindow, next: Pages, sibling: WorkWindow | undefined): boolean {
+  /** The half to read around the reader's place, when these pages hold it less closely than the rows on show and it may still be found. */
+  function losing(next: Pages, kept: WorkWindow, other: OtherHalf): "own" | "other" | null {
     const anchor = place();
-    const whole = next.pages[0]?.previous == null && next.pages.at(-1)?.next == null;
-    if (!anchor || whole) return false;
-    const others = sibling?.pages ?? [];
-    return distance(anchor, [...next.pages, ...others]) > distance(anchor, [...kept.pages, ...others]);
+    if (!anchor) return null;
+    const sibling = other.window();
+    const own = distance(anchor, shownBy(kept));
+    const before = Math.min(own, distance(anchor, shownBy(sibling)));
+    if (distance(anchor, [...next.pages, ...(sibling?.pages ?? [])]) <= before) return null;
+    if (own === before) return isFinal(next, anchor) ? null : "own";
+    // A half that is being read looks at the place itself, and two halves must never wait for each other.
+    return isFinal(sibling!, anchor) || other.isReading() ? null : "other";
   }
 
-  async function load(kept: WorkWindow, paging: boolean, sibling: () => WorkWindow | undefined, signal: AbortSignal, run: () => Promise<Pages>): Promise<Pages> {
-    if (!paging && filter.window && elsewhere(kept, sibling())) return fresh(signal);
-    const next = await run();
-    if (filter.window && next.pages.some((page) => page.revision !== revisionOf(next.pages))) throw new WindowExpired();
-    if (paging || !pushedOut(kept, next, sibling())) return next;
-    const { pages, pageParams } = await fresh(signal);
-    const at = pages[0]!.next;
-    // One page around a row ends too soon below it to fill a tall panel, and the reader would see their row move.
-    return at === null || misses(filter, place(), pages) ? { pages, pageParams } : { pages: [...pages, await pageAt(at, signal)], pageParams: [...pageParams, at] };
+  async function extend({ pages, pageParams }: Pages, at: string, signal: AbortSignal): Promise<Pages> {
+    return { pages: [...pages, await pageAt(at, signal)], pageParams: [...pageParams, at] };
+  }
+
+  /** The address below the reader's row when it is in the last page, where too little follows to fill a tall panel at the same height. */
+  function below({ pages }: Pages): string | null {
+    const anchor = place();
+    const found = anchor ? distance(anchor, pages) : Infinity;
+    return found < Infinity && distance(anchor!, pages.slice(-1)) === found ? pages.at(-1)!.next : null;
+  }
+
+  /**
+   * Rows on show stay scrollable while their replacement is read. So the reader's place is looked up again after every
+   * answer, and pages replace those rows only in the step that finds it in them.
+   */
+  async function settle(found: Pages | null, kept: WorkWindow, other: OtherHalf, signal: AbortSignal): Promise<Pages> {
+    let next = found;
+    for (let reads = 0; ; reads++) {
+      const lost = next && losing(next, kept, other);
+      const more = next && !lost && reads > 0 ? below(next) : null;
+      const last = reads === WORK_PLACE_READS_MAX;
+      if (next && !lost && (more === null || last)) return next;
+      if (last) throw new Error("The reader moved on faster than their place could be read");
+      if (lost === "other") {
+        await other.readAgain();
+        if (signal.aborted) throw signal.reason;
+      } else if (next && more !== null) next = await unexpired(extend(next, more, signal));
+      else next = await fresh(signal);
+    }
   }
 
   async function persister(run: (context: never) => Promise<Pages>, { client, signal }: { client: QueryClient; signal: AbortSignal }, query: Query): Promise<WorkWindow> {
     const kept = query.state.data as WorkWindow | undefined;
     const direction = (query.state.fetchMeta as { fetchMore?: { direction?: string } } | null)?.fetchMore?.direction;
-    let paging = kept !== undefined && direction !== undefined;
-    let next: Pages;
-    try {
-      if (kept) next = await load(kept, paging, () => siblingOf(client, query.queryKey), signal, () => run(undefined as never));
-      else next = await (filter.messageId && visit.original ? reopen(visit.original, signal) : fresh(signal));
-    } catch (error) {
-      if (!(error instanceof WindowExpired)) throw error;
-      paging = false;
-      next = await fresh(signal);
+    const paging = kept !== undefined && direction !== undefined;
+    if (!kept) {
+      const next = (filter.messageId && visit.original && await unexpired(reopen(visit.original, signal))) || await fresh(signal);
+      return { ...next, checkedAt: Date.now(), version: newClientId() };
     }
-    if (paging) return { ...kept!, ...next };
-    const same = kept !== undefined && replaceEqualDeep(kept.pages, next.pages) === kept.pages;
+    const other = otherHalf(client, query.queryKey);
+    const found = paging || !elsewhere(kept, other.window()) ? await unexpired(run(undefined as never)) : null;
+    const next = await settle(found, kept, other, signal);
+    if (paging && next === found) return { ...kept, ...next };
+    const same = replaceEqualDeep(kept.pages, next.pages) === kept.pages;
     return { ...next, checkedAt: Date.now(), version: same ? kept.version : newClientId() };
   }
 

@@ -122,3 +122,5 @@ export const WORK_GROUP_PREVIEW = 3;
 // One project event often brings several changes; a list on screen is read once for all of them.
 export const WORK_REREAD_DELAY_MS = 16;
 export const WORK_REREAD_MAX_WAIT_MS = 2_000;
+// Enough to look for a reader who moves on twice, each time with the page below their row.
+export const WORK_PLACE_READS_MAX = 6;

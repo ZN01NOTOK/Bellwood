@@ -30,6 +30,10 @@ export interface FilesLocation {
   relPath: string;
   query: string;
   opened: Reading | null;
+  /** The folders open in the tree of the new desktop, from the one opened first. */
+  expanded?: readonly string[];
+  /** How far that tree is scrolled. The tree keeps it up to date in place. */
+  treePosition?: Reading["position"];
 }
 
 interface ProjectFilesPanelProps {

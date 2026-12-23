@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { WorkerMessageMeta } from "../../../../shared/index.ts";
+import { PM_ARCHIVE_RETENTION_MS, type WorkerMessageMeta } from "../../../../shared/index.ts";
 import type { WorkerNow } from "../../../data-view.ts";
 import { formatTime } from "../../../format.ts";
 import { makeWorkerLine } from "../../../test-utils.ts";
@@ -10,7 +10,7 @@ const NOW = new Date(2027, 0, 15, 15, 0).getTime();
 const AT = NOW - 28 * 60_000;
 const TIME = formatTime(AT, new Date(NOW));
 
-const closed = (over: Partial<ClosedFacts> = {}) => closedOf({ computer: "Tokyo", device: { status: "online", lastOnlineAt: AT }, project: "Billing", isArchived: false, worker: null, now: NOW, ...over });
+const closed = (over: Partial<ClosedFacts> = {}) => closedOf({ computer: "Tokyo", device: { status: "online", lastOnlineAt: AT }, project: "Billing", archivedAt: null, worker: null, now: NOW, ...over });
 const outcomeOf = (event: WorkerMessageMeta["event"]) => ({ at: AT, line: makeWorkerLine({ id: 5, line: { event } }).meta as unknown as WorkerMessageMeta });
 const ended = (state: WorkerNow["state"], event?: WorkerMessageMeta["event"], at: number | null = AT) => closed({ worker: { now: { state, at }, phase: "ended", outcome: event ? outcomeOf(event) : null } });
 
@@ -20,11 +20,17 @@ describe("a project", () => {
   });
 
   it("says since when its computer is gone, before anything else", () => {
-    expect(closed({ device: { status: "offline", lastOnlineAt: AT }, isArchived: true })).toEqual({ kind: "offline", text: "Tokyo is offline, last seen 28m ago" });
+    expect(closed({ device: { status: "offline", lastOnlineAt: AT }, archivedAt: AT })).toEqual({ kind: "offline", text: "Tokyo is offline, last seen 28m ago" });
     expect(closed({ device: { status: "unreachable", lastOnlineAt: null } })).toEqual({ kind: "offline", text: "Tokyo is offline" });
   });
 
-  it("is closed while it is archived", () => expect(closed({ isArchived: true })).toEqual({ kind: "archived", text: "Archived" }));
+  it("keeps retained projects closed without promising deletion or counting past zero", () => {
+    const archivedAt = NOW - PM_ARCHIVE_RETENTION_MS;
+    expect(closed({ archivedAt: AT })?.text).toBe("Archived, 7 days left");
+    expect(closed({ archivedAt: archivedAt + 1 })?.text).toBe("Archived, 1 day left");
+    expect(closed({ archivedAt })).toEqual({ kind: "archived", text: "Archived" });
+    expect(closed({ archivedAt: archivedAt - 1 })?.text).toBe("Archived");
+  });
 });
 
 describe("a Worker", () => {

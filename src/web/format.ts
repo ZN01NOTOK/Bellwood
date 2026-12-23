@@ -252,3 +252,8 @@ export function formatArchiveRemaining(archivedAt: number, now: number): string 
   const days = Math.max(1, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)));
   return `Deletes in ${days}d`;
 }
+
+export function archiveDaysLeft(archivedAt: number, now: number): string | undefined {
+  const days = Math.ceil((archivedAt + PM_ARCHIVE_RETENTION_MS - now) / (24 * 60 * 60 * 1000));
+  return days > 0 ? `${days} ${days === 1 ? "day" : "days"} left` : undefined;
+}

@@ -6,12 +6,17 @@ import { SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../../limit
 import { usePaneWidths } from "../../pane-widths.ts";
 import { desktopPanePresentationOf, useDesktopShellFloor, useDesktopViewportFit } from "../../shell-layout.ts";
 import { AreaRoot } from "../../ui/area.tsx";
-import { Empty } from "../../ui/empty.tsx";
+import { TargetIconButton } from "../../ui/button.tsx";
+import { Popover, PopoverTrigger, TargetPopoverContent } from "../../ui/popover.tsx";
+import { PanelLeftOpen } from "../../ui/target-icons.ts";
 import { TargetPane, TargetPaneGroup, TargetPaneHandle } from "../../ui/resizable.tsx";
 import { useTerminalShortcut } from "../../use-project-terminal.ts";
 import { WorkContext } from "../../work-visit.ts";
 import type { ChatPlace } from "../chat-place.ts";
 import "./layout.css";
+import { ProjectList } from "./left/ProjectList.tsx";
+import { ProjectNotice } from "./left/ProjectNotice.tsx";
+import { useProjectNavigation } from "./left/use-project-navigation.ts";
 import { MainColumn } from "./MainColumn.tsx";
 import { RightColumn } from "./RightColumn.tsx";
 import { useRightColumn } from "./use-right-column.ts";
@@ -58,6 +63,28 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const toggleTerminal = isTerminal ? closeColumn : column.openTerminal;
   const terminal = place.kind === "chat" ? column.terminal : null;
   useTerminalShortcut(toggleTerminal, !terminal?.online || !!model.navigation.nav.settings);
+  const floating = !showListColumn && showChatColumn;
+  const list = useProjectNavigation(model, content, column.uncover, floating);
+  const pm = content.active?.pm;
+  const projects = <ProjectList model={model} shell={content} actions={list.actions} floating={floating} routerRef={list.routerRef} />;
+  const toggle = floating && (
+    <Popover open={list.open} onOpenChange={list.setOpen}>
+      <PopoverTrigger asChild>
+        <TargetIconButton ref={list.trigger} aria-label="Open projects"><PanelLeftOpen /></TargetIconButton>
+      </PopoverTrigger>
+      <TargetPopoverContent
+        align="start"
+        aria-label="Projects"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
+          (list.trigger.current ?? list.routerRef.current)?.focus({ preventScroll: true });
+        }}
+      >
+        <div className="nw-projects flex flex-col">{projects}</div>
+      </TargetPopoverContent>
+    </Popover>
+  );
   return (
     <AreaRoot area="workbench">
       <FilePreviewHostProvider value={column.host}>
@@ -65,7 +92,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
           <TargetPaneGroup id="workbench">
             {showListColumn && (
               <TargetPane key="list" id="list" defaultRem={dragged.list ?? columns.left} minRem={SHELL_LIST_REM.min} maxRem={SHELL_LIST_REM.max} onCommit={(rem) => commit("list", rem)}>
-                <nav aria-label="Projects" className="flex min-h-0 min-w-0 flex-1 flex-col"><Empty>Not ready yet</Empty></nav>
+                {projects}
               </TargetPane>
             )}
             {showListColumn && <TargetPaneHandle key="list-handle" label="Resize project list" line={false} onReset={() => reset("list")} />}
@@ -73,9 +100,11 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
               <TargetPaneGroup id="project-columns">
                 <TargetPane key="chat" id="chat" minRem={chatRem} maxRem={isCovered ? 0 : undefined}>
                   <div inert={isCovered} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-                    <div ref={main} className={isCovered ? "nw-covered flex min-h-0 flex-1 flex-col" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
+                    <div ref={main} className={isCovered ? "nw-covered flex min-h-0 flex-1 flex-col" : "relative flex min-h-0 min-w-0 flex-1 flex-col"}>
                       <MainColumn
                         place={place}
+                        projects={toggle}
+                        onTitle={pm ? () => list.actions.info(model.current.key, pm.id) : undefined}
                         name={content.active?.name ?? null}
                         isArchived={content.active?.pm?.archivedAt != null}
                         terminal={terminal && { shown: isTerminal, online: terminal.online, toggle: toggleTerminal }}
@@ -87,6 +116,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                         onToggleWork={column.toggleWork}
                         workButton={workButton}
                       />
+                      {!list.open && !isCovered && <ProjectNotice shell={content} />}
                     </div>
                   </div>
                 </TargetPane>

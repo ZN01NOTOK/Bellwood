@@ -116,7 +116,7 @@ export function useRightColumn(model: ShellModel, c: ShellContent) {
 
   const canGoBack = content?.kind === "terminal" || (isWork && work !== null && work.visit.target.view !== "overview") || content?.kind === "worker" || content?.kind === "side-chat-draft" ||
     (content?.kind === "reader" && (shown || under !== null || draft !== null || (host !== opened && opened.activePreview !== null)));
-  return { content, host, work, terminal, openTerminal, files, remember, sideChat, canGoBack, back, close, toggleWork, openFiles, openWorker, openMessage };
+  return { content, host, work, terminal, openTerminal, files, remember, sideChat, canGoBack, back, close, uncover, toggleWork, openFiles, openWorker, openMessage };
 }
 
 export type RightColumnState = ReturnType<typeof useRightColumn>;

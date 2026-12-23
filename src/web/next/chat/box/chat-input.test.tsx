@@ -372,6 +372,16 @@ describe("when nobody can write", () => {
     expect(box()).toHaveValue("Half a sentence");
   });
 
+  it("keeps an archive closed and waits for permission to write before offering restore", () => {
+    const { device } = show(sourceOf({ pm: makePm({ archivedAt: 5 }) }), {}, RECONNECTING);
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+    device(ONLINE);
+    expect(button("Restore")).toBeInTheDocument();
+    device(OFFLINE);
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+  });
+
   it("restores an archived project, and says when that failed", async () => {
     let status = 500;
     api.unarchivePm = () => (status === 200 ? { status, body: { pm: makePm() } } : { status, body: { error: "no" } });

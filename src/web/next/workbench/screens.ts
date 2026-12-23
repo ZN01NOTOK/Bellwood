@@ -2,6 +2,10 @@ import type { UiScreen } from "../../../shared/ui-target.ts";
 
 export const screens = [
   { file: "index.tsx", name: "Workbench" },
+  { file: "left/ProjectList.tsx", name: "ProjectList" },
+  { file: "left/ProjectRow.tsx", name: "ProjectRow" },
+  { file: "left/ProjectNotice.tsx", name: "ProjectNotice" },
+  { file: "left/Footer.tsx", name: "Footer" },
   { file: "MainColumn.tsx", name: "MainColumn" },
   { file: "RightColumn.tsx", name: "RightColumn" },
   { file: "terminal/TerminalPage.tsx", name: "TerminalPage" },

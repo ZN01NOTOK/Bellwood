@@ -23,7 +23,6 @@ const CODE = [
 ].join("\n");
 const TEXT = ["Refund rules", "", "A failed answer is kept for 60 seconds. After that the next payment asks the gateway again, so a short network problem no longer blocks every retry for ten minutes.", "", "Ask in #payments before you change the limit.", ""].join("\n");
 const MARKDOWN = ["# Refund rules", "", "A failed answer is kept for **60 seconds**.", "", "## Why", "", "- A short network problem blocked every retry", "- The gateway sends a late callback again", "", "```ts", "const KEEP_MS = 60_000;", "```", ""].join("\n");
-const logOf = (lines: number) => Array.from({ length: lines }, (_, i) => `${String(i + 1).padStart(5, "0")} 14:32:07 callback refund=${900_000 + i} settled in ${i % 97} ms`).join("\n");
 
 /** One file as the file view shows it. The header has the name, Source for Markdown, and Copy. */
 function FilePanel({ name, text, markdown = false }: { name: string; text: string; markdown?: boolean }) {
@@ -59,8 +58,7 @@ const WIDTHS = { narrow: "w-72", default: "w-92", wide: "w-200" };
 function LongFile() {
   const [text, setText] = useState("");
   window.__codePage = {
-    async fill(lines) {
-      const next = logOf(lines);
+    async show(next) {
       const start = performance.now();
       flushSync(() => setText(next));
       await new Promise(requestAnimationFrame);
@@ -82,8 +80,8 @@ function Samples() {
 
 declare global {
   interface Window {
-    /** Shows that many lines and answers with the milliseconds until they are on screen. */
-    __codePage?: { fill(lines: number): Promise<number> };
+    /** Shows a file and answers with the milliseconds until it is on screen. */
+    __codePage?: { show(text: string): Promise<number> };
   }
 }
 

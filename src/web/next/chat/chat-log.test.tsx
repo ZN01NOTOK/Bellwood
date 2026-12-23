@@ -114,6 +114,38 @@ describe("conversation pictures", () => {
   const own = (rewound = false) => makeUserMessage({ id: 1, text: "Here", meta: { attachments: [picture], rewound } });
   const open = () => fireEvent.click(screen.getByRole("button", { name: picture.name }));
 
+  it("leaves a message jump consumed and delegates only the ordinary attachment", async () => {
+    const notes = makeAttachment({ id: "2222222222222222", name: "notes.txt", mime: "text/plain" });
+    const message = makeUserMessage({ id: 1, text: "Look", meta: { attachments: [picture, notes] } });
+    const onOpenFile = vi.fn();
+    const onFocusDone = vi.fn();
+    const source = sourceOf([message]);
+    const view = show(source, { onOpenFile, onFocusDone, focus: { messageId: 1, n: 4 } });
+    await settle();
+    expect(onFocusDone).toHaveBeenCalledTimes(1);
+    view.show(source, { focus: null });
+    fireEvent.click(screen.getByRole("button", { name: notes.name }));
+    expect(onOpenFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: notes.id }));
+    const trigger = screen.getByRole("button", { name: picture.name });
+    open();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(onOpenFile).toHaveBeenCalledTimes(1);
+    expect(onFocusDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a pending attachment that the server reports missing", async () => {
+    const pending = { clientId: "a", conversationId: 1, pmId: 1, createdAt: 1, text: "", attachments: [picture], phase: "sending" as const };
+    const view = show(sourceOf([], { pending: [pending] }));
+    await settle();
+    open();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    view.show(sourceOf([], { pending: [{ ...pending, phase: "failed", failure: "attachments_missing" }] }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: picture.name })).toBeNull();
+  });
+
   it("opens only marked reply pictures, even when another Markdown image spells the same URL", async () => {
     const url = sentFileUrl(picture);
     const file = { ...picture, href: "/work/map.png", status: "saved", mtime: null };

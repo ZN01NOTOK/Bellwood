@@ -114,7 +114,7 @@ describe("Profile home", () => {
     expect(calls.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["Triggers", "Memory", "Worker roles", "Environment", "Worktree setup", "History"])("says that %s is not ready, and Back returns the focus to its row", async (name) => {
+  it.each(["Triggers", "Memory", "Worker roles", "Environment", "Worktree setup"])("says that %s is not ready, and Back returns the focus to its row", async (name) => {
     await open();
     within(row(name)).getByRole("button").focus();
     await userEvent.keyboard("{Enter}");

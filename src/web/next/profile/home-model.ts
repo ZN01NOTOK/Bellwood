@@ -7,7 +7,7 @@ import { useModelCatalogs } from "../../models.tsx";
 import { personaQueryKey } from "../../pm-persona.ts";
 import { useHubQueryClient } from "../../query-client.ts";
 
-const failure = (what: string, error: unknown): string => `${what}: ${webErrorText(error).text}`;
+export const failure = (what: string, error: unknown): string => `${what}: ${webErrorText(error).text}`;
 
 /** Saves what the picker holds. A failure rejects with the sentence that the picker shows. */
 export function useModelSave(pmId: PmId, store: (persona: PersonaView) => void) {

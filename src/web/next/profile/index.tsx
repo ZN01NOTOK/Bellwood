@@ -8,6 +8,7 @@ import { Empty, LoadFailed } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { ProfileActions } from "./ProfileActions.tsx";
+import { ProfileHistory } from "./ProfileHistory.tsx";
 import { ProfileHome } from "./ProfileHome.tsx";
 
 /** The page of its own that an address opens. Model and Capabilities open from the home instead. */
@@ -67,7 +68,23 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
     onNavigate(next);
   };
 
-  if (own !== null) {
+  if (own === "history" && load.phase === "ready") {
+    return (
+      <AreaRoot area="profile">
+        <ProfileHistory
+          pm={pm}
+          persona={load.persona}
+          readOnly={readOnly}
+          bodyRef={body}
+          onPersona={set}
+          onReload={retry}
+          onBack={() => onNavigate(null)}
+          onClose={onClose}
+        />
+      </AreaRoot>
+    );
+  }
+  if (own !== null && own !== "history") {
     return (
       <AreaRoot area="profile">
         <TargetPanel key={own} title={infoPageTitle(own)} mode="fill" bodyRef={body} onBack={() => onNavigate(null)} onClose={onClose}>
@@ -79,7 +96,7 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
   if (load.phase !== "ready") {
     return (
       <AreaRoot area="profile">
-        <TargetPanel title={pm.name} mode="fill" onClose={onClose}>
+        <TargetPanel title={own === null ? pm.name : infoPageTitle(own)} mode="fill" onClose={onClose} {...(own === null ? {} : { onBack: () => onNavigate(null) })}>
           {load.phase === "error" || isRetrying ? (
             <LoadFailed
               busy={load.phase === "loading"}

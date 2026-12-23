@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { API_PATHS, type TerminalClientFrame, type TerminalServerFrame } from "../../shared/index.ts";
-import { FONT_STACKS } from "../../shared/ui-tokens.ts";
+import { FONT_STACKS, type ResolvedTheme } from "../../shared/ui-tokens.ts";
 import { useClient } from "../device-scope.tsx";
 import { TERMINAL_XTERM_SCROLLBACK_LINES } from "../limits.ts";
 import type { TerminalInputBuffer } from "../terminal-input.ts";
@@ -16,8 +16,28 @@ export interface TerminalInput {
   clear(): void;
 }
 
-export default function TerminalSurface({ id, buffer, requestSeq, onInputReady, dispatch }: {
+export interface TerminalLook {
+  readonly themeOf: (theme: ResolvedTheme) => ITheme;
+  readonly sizeRem: number;
+  /** The height of a row. Without it the font decides. */
+  readonly lineRem?: number;
+}
+
+const CURRENT_LOOK: TerminalLook = { themeOf: terminalThemeOf, sizeRem: 0.8 };
+
+// xterm multiplies the glyph height, a whole number of device pixels, and rounds the row down.
+function setRowHeight(terminal: Terminal, host: HTMLElement, px: number): boolean {
+  terminal.options.lineHeight = 1;
+  const glyph = Number.parseFloat(host.querySelector<HTMLElement>(".xterm-rows > div")?.style.height ?? "");
+  if (!(glyph > 0)) return false;
+  terminal.options.lineHeight = Math.max(1, (px + 0.5 / window.devicePixelRatio) / glyph);
+  return true;
+}
+
+export default function TerminalSurface({ id, buffer, requestSeq, onInputReady, dispatch, look = CURRENT_LOOK }: {
   id: string | null; buffer: TerminalInputBuffer; requestSeq: number; onInputReady: (handle: TerminalInput | null) => void; dispatch: (event: TerminalUiEvent) => void;
+  /** Keep the same object while the terminal is shown. A new one draws it again without its output. */
+  look?: TerminalLook;
 }) {
   const element = useRef<HTMLDivElement>(null);
   const client = useClient();
@@ -26,19 +46,23 @@ export default function TerminalSurface({ id, buffer, requestSeq, onInputReady, 
     const host = element.current;
     if (!host) return;
     const terminal = new Terminal({
-      theme: terminalThemeOf(useResolvedTheme.getState()), minimumContrastRatio: 4.5, scrollback: TERMINAL_XTERM_SCROLLBACK_LINES,
-      fontFamily: FONT_STACKS.code, fontSize: Math.round(readRootRemPx() * 0.8),
+      theme: look.themeOf(useResolvedTheme.getState()), minimumContrastRatio: 4.5, scrollback: TERMINAL_XTERM_SCROLLBACK_LINES,
+      fontFamily: FONT_STACKS.code, fontSize: Math.round(readRootRemPx() * look.sizeRem),
       cursorBlink: true, allowProposedApi: false,
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(host);
-    const unsubscribe = useResolvedTheme.subscribe((theme) => { terminal.options.theme = terminalThemeOf(theme); });
+    const unsubscribe = useResolvedTheme.subscribe((theme) => { terminal.options.theme = look.themeOf(theme); });
     terminal.attachCustomKeyEventHandler((event) => !isTerminalToggleShortcut(event));
     onInputReady({ focus: () => terminal.focus(), clear: () => { terminal.clear(); terminal.focus(); } });
     terminal.onData((data) => buffer.send(data));
+    let sizedFor = "";
     const measure = () => {
-      terminal.options.fontSize = Math.round(readRootRemPx() * 0.8);
+      const rem = readRootRemPx();
+      terminal.options.fontSize = Math.round(rem * look.sizeRem);
+      const size = `${rem} ${window.devicePixelRatio}`;
+      if (look.lineRem !== undefined && size !== sizedFor && setRowHeight(terminal, host, rem * look.lineRem)) sizedFor = size;
       fit.fit();
     };
     const observer = new ResizeObserver(measure);
@@ -51,7 +75,7 @@ export default function TerminalSurface({ id, buffer, requestSeq, onInputReady, 
       onInputReady(null);
       terminal.dispose();
     };
-  }, [buffer, onInputReady]);
+  }, [buffer, look, onInputReady]);
 
   useLayoutEffect(() => {
     if (!id || !view.current) return;

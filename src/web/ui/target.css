@@ -926,6 +926,10 @@ button.t-quiet:not([data-bare]) > .t-quiet-main[data-marked] { margin-right: 0.3
 .t-chart-host:has(+ .t-chart-wait) { visibility: hidden; }
 .t-chart-wait { position: absolute; inset: 0; }
 
+/* terminal.tsx: the scroll bar stands in the end margin. The margins are in rem, so a new interface scale resizes the terminal inside. */
+.t-terminal { position: relative; display: grid; min-width: 0; min-height: 0; flex: 1; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 0 0.5rem 0.75rem 1.25rem; background: var(--t-base); color: var(--t-ink); }
+.t-terminal-wait { position: absolute; inset: 0; pointer-events: none; }
+
 /* The ring of a part that sits in a list or against the edge of a box. */
 .t-select:focus-visible,
 .t-set-main:focus-visible,

@@ -116,9 +116,9 @@ export class WaitingReader {
   }
 
   private needs(state: HubState, pmId: PmId): boolean {
-    const { read, uncertain, error } = bucketOf(state.waiting, pmId);
+    const { read, uncertain, error, refused } = bucketOf(state.waiting, pmId);
     const { decision, sandbox, app } = state.waiting.cut;
-    if (uncertain || error !== undefined) return true;
+    if (uncertain || refused || error !== undefined) return true;
     if (read === null) return this.watched.has(pmId) || decision || sandbox || app;
     return this.watched.has(pmId) && (state.pendingCardsRev[pmId] ?? 0) > read;
   }

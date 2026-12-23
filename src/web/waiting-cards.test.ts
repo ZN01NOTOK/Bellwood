@@ -4,6 +4,7 @@ import {
   type TaskGraph, type WaitingCardRow, type WaitingCoverage,
 } from "../shared/index.ts";
 import { SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
+import { workersOf } from "./selectors.ts";
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
 import { changeOf, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, messageChange } from "./test-utils.ts";
 import { deviceWaitingOf } from "./waiting-cards.ts";
@@ -27,6 +28,13 @@ const app = (id: number, over: Partial<AppApprovalSummary> = {}): AppApprovalSum
   riskLevel: "low", warning: null, status: "pending", createdAt: id, expiresAt: NOW + 600_000, decisions: ["deny"], ...over,
 });
 const router = (...items: RouterDecisionItem[]) => ({ ...emptyRouterSlice(), items });
+const gateGraph = (gateAskMessageId: number | null, pmId = 1): TaskGraph => ({
+  id: pmId + 4, projectId: pmId, pmId, conversationId: pmId, title: "Release", status: "active", originMsgId: null, edges: [], createdAt: 1, updatedAt: 1, completedAt: null, readySince: null,
+  nodes: [{
+    key: "ship", title: "Ship", status: "waiting", waitingFor: "user", skipped: false, sortOrder: 0, activeWorkerId: null, workerIds: [], artifact: null, decision: null,
+    gateQuestion: "Ship it?", gateOptions: ["Yes"], gateSummaryMd: null, gateRecommended: null, gateAskMessageId, createdAt: 1, updatedAt: 1,
+  }],
+});
 
 function snapshotOf(over: Partial<StateSnapshot> = {}): StateSnapshot {
   return makeSnapshot({
@@ -68,18 +76,10 @@ describe("one entry per card", () => {
   });
 
   it("counts a graph step and its chat question once, and a step that asked nothing not at all", () => {
-    const node = {
-      key: "ship", title: "Ship", status: "waiting", waitingFor: "user", skipped: false, sortOrder: 0, activeWorkerId: null, workerIds: [], artifact: null, decision: null,
-      gateQuestion: "Ship it?", gateOptions: ["Yes"], gateSummaryMd: null, gateRecommended: null, gateAskMessageId: 5, createdAt: 1, updatedAt: 1,
-    } as const;
-    const graph = (gateAskMessageId: number | null): TaskGraph => ({
-      id: 5, projectId: 1, pmId: 1, conversationId: 1, title: "Release", status: "active", originMsgId: null, edges: [], createdAt: 1, updatedAt: 1, completedAt: null, readySince: null,
-      nodes: [{ ...node, workerIds: [], gateOptions: ["Yes"], gateAskMessageId }],
-    });
     const conversations = [makeConvSnapshot([ask(5, { gateRef: { graphId: 5, nodeKey: "ship" } } as Message["meta"])], { conversation: { id: 1, pmId: 1, projectId: 1 } })];
-    const asked = read(load({ activeTaskGraphs: [graph(5)], conversations }), [{ origin: "gate", askMessageId: 5, question: "Ship it?", createdAt: 5, gate: { graphId: 5, nodeKey: "ship" } }]);
+    const asked = read(load({ activeTaskGraphs: [gateGraph(5)], conversations }), [{ origin: "gate", askMessageId: 5, question: "Ship it?", createdAt: 5, gate: { graphId: 5, nodeKey: "ship" } }]);
     expect(waiting(asked).cards).toMatchObject([{ kind: "gate", question: "Ship it?", createdAt: 5 }]);
-    expect(waiting(load({ activeTaskGraphs: [graph(null)] })).cards).toEqual([]);
+    expect(waiting(load({ activeTaskGraphs: [gateGraph(null)] })).cards).toEqual([]);
     const settled = applyChange(asked, messageChange(11, "message.updated", ask(5, { gateRef: { graphId: 5, nodeKey: "ship" }, answered: true } as Message["meta"])));
     expect(waiting(settled).cards).toEqual([]);
   });
@@ -162,14 +162,18 @@ describe("a list that is not everything", () => {
 
   it("keeps the last cards through a failed read, and an empty list only counts once it was read", () => {
     const failed = reducer(load({ router: router(item(5)) }), { type: "waitingFailed", pmId: 1, error: new Error("offline"), ended: false });
-    expect([pmOf(failed).cards.length, pmOf(failed).error]).toEqual([1, expect.any(Error)]);
+    expect([pmOf(failed).cards.length, pmOf(failed).error, pmOf(failed).complete, waiting(failed).complete]).toEqual([1, expect.any(Error), false, false]);
+    const retried = reducer(failed, { type: "waitingRetry", pmId: 1 });
+    expect([pmOf(retried).cards.length, pmOf(retried).error, pmOf(retried).complete]).toEqual([1, null, false]);
     const empty = read(failed, []);
     expect(pmOf(empty)).toMatchObject({ cards: [], complete: true, stepsRead: true, error: null });
     expect(pmOf(empty, 2).stepsRead).toBe(false);
   });
 
-  it("drops the cards when access ended", () => {
-    expect(waiting(reducer(load({ router: router(item(5)) }), { type: "waitingFailed", pmId: 1, error: new Error("gone"), ended: true })).cards).toEqual([]);
+  it("does not call a list that was empty complete after a read of it failed", () => {
+    const failed = reducer(read(load(), []), { type: "waitingFailed", pmId: 1, error: new Error("offline"), ended: false });
+    expect([pmOf(failed).complete, pmOf(failed, 2).complete, waiting(failed).complete]).toEqual([false, true, false]);
+    expect(waiting(read(failed, [])).complete).toBe(true);
   });
 
   it("takes any full list of an older computer for one that goes on", () => {
@@ -179,6 +183,65 @@ describe("a list that is not everything", () => {
     expect(waiting(older(many)).complete).toBe(false);
     const state = reducer(older(many), { type: "waitingRead", pmId: 1, rows: [], seq: 10, partial: false });
     expect([waiting(state).cards.length, pmOf(state).complete]).toEqual([many.length, false]);
+  });
+});
+
+describe("a project whose list is refused", () => {
+  const refuse = (state: HubState, pmId = 1) => reducer(state, { type: "waitingFailed", pmId, error: new Error("gone"), ended: true });
+  const everything = (over: Partial<StateSnapshot> = {}) => ({
+    router: router(item(6)), pendingSandboxApprovals: [sandbox(4)], pendingAppApprovals: [app(4)], activeTaskGraphs: [gateGraph(5), gateGraph(2_005, 2)], ...over,
+  });
+  const nothing = { cards: [], steps: [], complete: false, stepsRead: false };
+
+  it("shows nothing of it from any source, and leaves the other project alone", () => {
+    const state = refuse(load(everything()));
+    expect(pmOf(state)).toMatchObject(nothing);
+    expect(waiting(state).cards).toMatchObject([{ pmId: 2, kind: "gate" }]);
+    expect(pmOf(state, 2).complete).toBe(true);
+  });
+
+  it.each<[string, (state: HubState) => HubState]>([
+    ["a new question", (state) => applyChange(state, changeOf(11, "router.item.created", { item: item(7) }))],
+    ["a chat message", (state) => applyChange(state, messageChange(11, "message.created", ask(7)))],
+    ["another graph step", (state) => applyChange(state, changeOf(11, "task_graph.updated", { graph: { ...gateGraph(8), updatedAt: 2 } }))],
+    ["a snapshot", (state) => load({ seq: 20, ...everything() }, state)],
+    ["asking again", (state) => reducer(state, { type: "waitingRetry", pmId: 1 })],
+    ["another failure", (state) => reducer(state, { type: "waitingFailed", pmId: 1, error: new Error("offline"), ended: false })],
+  ])("stays hidden through %s until its list is read", (_name, news) => {
+    const state = news(refuse(load(everything())));
+    expect(pmOf(state)).toMatchObject(nothing);
+    expect(waiting(state).complete).toBe(false);
+    const back = read(state, [row(6), { origin: "gate", askMessageId: 5, question: "Ship it?", createdAt: 5, gate: { graphId: 5, nodeKey: "ship" } }]);
+    expect(pmOf(back)).toMatchObject({ complete: true, error: null });
+    expect(pmOf(back).cards.map(({ kind }) => kind).toSorted()).toEqual(["gate", "question"]);
+  });
+
+  it("does not take the cards that come back for new ones, except one asked in the meantime", () => {
+    const state = applyChange(refuse(load({ router: router(item(6)) })), changeOf(11, "router.item.created", { item: item(7) }));
+    expect(pmOf(read(state, [row(6), row(7)])).cards.map(({ arrived }) => arrived)).toEqual([false, true]);
+    const reloaded = load({ seq: 20, router: router(item(6)) }, refuse(load({ router: router(item(6)) })));
+    expect(pmOf(read(reloaded, [row(6)])).cards.map(({ arrived }) => arrived)).toEqual([false]);
+  });
+
+  it("does not let the plain list of an older computer stand for the cards without a message it leaves out", () => {
+    const older = { waitingCoverage: undefined, pendingSandboxApprovals: [sandbox(4)] };
+    const plain = (state: HubState) => reducer(state, { type: "waitingRead", pmId: 1, rows: [], seq: state.seq, partial: false });
+    const back = plain(refuse(load(older)));
+    expect([pmOf(back).cards.length, pmOf(back).complete]).toEqual([0, false]);
+    const reloaded = plain(load({ seq: 20, ...older }, refuse(load(older))));
+    expect([pmOf(reloaded).cards.length, pmOf(reloaded).complete]).toEqual([1, true]);
+  });
+
+  it("does not hold a later project with the same number to it", () => {
+    const later = load({ seq: 20, router: router(item(9)), pms: [makePm({ id: 1, createdAt: 77 }), makePm({ id: 2 })] }, refuse(load(everything())));
+    expect(pmOf(later)).toMatchObject({ cards: [{ question: "Question 9" }], complete: true });
+  });
+
+  it("stops marking its Worker as waiting for the user", () => {
+    const conversations = [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 1 } }), makeConvSnapshot([], { workerId: 70, conversation: { id: 90, kind: "worker", pmId: 1, projectId: 1 } })];
+    const state = load({ pendingSandboxApprovals: [sandbox(4)], conversations });
+    expect(workersOf(state, 1)[0]!.sandboxApprovalPending).toBe(true);
+    expect(workersOf(refuse(state), 1)[0]!.sandboxApprovalPending).toBe(false);
   });
 });
 

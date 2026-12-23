@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { emptyRouterSlice, type AppApprovalSummary, type PendingCard, type StateSnapshot, type WaitingCardRow, type WaitingCardsPage, type WaitingCoverage } from "../shared/index.ts";
+import { emptyRouterSlice, type AppApprovalSummary, type PendingCard, type RouterDecisionItem, type StateSnapshot, type WaitingCardRow, type WaitingCardsPage, type WaitingCoverage } from "../shared/index.ts";
 import { ApiError } from "./client.ts";
 import { WAITING_CLOCK_SLACK_MS, WAITING_REREAD_MS, WAITING_RETRY } from "./limits.ts";
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
@@ -11,6 +11,9 @@ import type { WaitingAction } from "./waiting-state.ts";
 const LISTED: WaitingCoverage = { version: 1, decisionsTruncated: false, sandboxTruncated: false, appTruncated: false, serverNow: 0 };
 const row = (id: number): WaitingCardRow => ({ origin: "decision", itemId: id, askMessageId: id, question: `Question ${id}`, createdAt: id });
 const page = (cards: WaitingCardRow[], next: string | null = null, seq = 10): WaitingCardsPage => ({ cards, next, seq, serverNow: Date.now() });
+const asked: RouterDecisionItem = {
+  id: 1, kind: "decision", status: "pending", pmId: 1, projectId: 1, conversationId: 1, question: "Question 1", context: "", options: [], askMessageId: 1, resolution: null, createdAt: 1, updatedAt: 1,
+};
 const refused = (status: number) => new ApiError(status, { code: null, text: "refused", raw: "" });
 
 interface Call { pmId: number; cursor: string | null; signal: AbortSignal; resolve: (body: never) => void; reject: (error: unknown) => void }
@@ -184,6 +187,30 @@ it.each([401, 403, 404])("drops the cards of a project that may no longer be rea
   own.change(11, 1);
   await fail(own.calls[2], refused(status));
   expect([own.ids(1), own.ids(2)]).toEqual([[], [2]]);
+});
+
+it("asks a refusing computer again, and shows the project only once the list is read", async () => {
+  const own = computer("a", { cut: true, over: { router: { ...emptyRouterSlice(), items: [asked] } } });
+  expect(own.ids()).toEqual([1]);
+  await fail(own.calls[0], refused(403));
+  own.reload(20);
+  await vi.advanceTimersByTimeAsync(0);
+  await fail(own.calls[1], refused(500));
+  expect([own.ids(), own.complete(), own.calls.length]).toEqual([[], false, 2]);
+  await vi.advanceTimersByTimeAsync(WAITING_RETRY.firstMs);
+  await answer(own.calls[2], page([row(1)], null, 20));
+  expect([own.ids(), own.complete()]).toEqual([[1], true]);
+});
+
+it("reads a failed project again when asked to, although it is not on screen", async () => {
+  const own = computer("a");
+  const release = own.reader.watch(1);
+  await fail(own.calls[0], refused(500));
+  release();
+  own.reader.retry(1);
+  expect([own.calls.length, own.complete()]).toEqual([2, false]);
+  await answer(own.calls[1], page([]));
+  expect([own.ids(), own.complete()]).toEqual([[], true]);
 });
 
 it("replaces a read that a new snapshot overtook, even when the old one never ends", async () => {

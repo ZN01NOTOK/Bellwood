@@ -5,7 +5,7 @@ import {
 import { LOCAL_DEVICE, conversationKey, type DeviceKey } from "./devices.ts";
 import { deviceGrant } from "./read-scope.ts";
 import type { HubState } from "./state.ts";
-import { bucketOf, messageCardId, type WaitingApp, type WaitingBucket, type WaitingEntry, type WaitingIndex } from "./waiting-state.ts";
+import { bucketOf, messageCardId, shownEntries, type WaitingApp, type WaitingBucket, type WaitingEntry, type WaitingIndex } from "./waiting-state.ts";
 
 export type WaitingKind = "question" | "gate" | "sandbox" | "app";
 
@@ -221,8 +221,10 @@ function gatesOf(state: HubState, device: DeviceKey): ReadonlyMap<PmId, readonly
   return byPm;
 }
 
-function pmWaitingOf(state: HubState, device: DeviceKey, pm: Pm, bucket: WaitingBucket, gates: readonly PendingDecision[], prev: PmWaiting | undefined): PmWaiting {
+function pmWaitingOf(state: HubState, device: DeviceKey, pm: Pm, bucket: WaitingBucket, asking: readonly PendingDecision[], prev: PmWaiting | undefined): PmWaiting {
   const { cut, full } = state.waiting;
+  // Graphs and events go on naming the cards of a project that may no longer be read.
+  const gates = bucket.refused ? NONE : asking;
   const asked = new Set(gates.map(({ askMessageId }) => askMessageId));
   const cards: WaitingCard[] = gates.map((gate) => {
     const key = keyOf(device, pm, messageCardId(gate.askMessageId!));
@@ -233,14 +235,14 @@ function pmWaitingOf(state: HubState, device: DeviceKey, pm: Pm, bucket: Waiting
     }));
   });
   const steps: StepCard[] = [];
-  for (const entry of bucket.entries) {
+  for (const entry of shownEntries(bucket)) {
     if (entry.origin === "blocker") steps.push(stepOf(state, device, pm, entry));
     else if (entry.origin !== "legacy" && !asked.has(entry.askMessageId) && messageIn(state, entry)?.meta?.gateRef === undefined) cards.push(cardOf(state, device, pm, entry));
   }
   const listed = bucket.read !== null ? !bucket.partial : !(cut.decision || cut.sandbox || cut.app);
   const next: PmWaiting = {
     cards: cards.length === 0 ? NO_CARDS : kept(prev?.cards, cards.sort(oldestFirst)), steps: steps.length === 0 ? NO_STEPS : kept(prev?.steps, steps),
-    complete: listed && !bucket.uncertain && !full, stepsRead: bucket.read !== null, error: bucket.error ?? null,
+    complete: listed && !bucket.uncertain && !bucket.refused && bucket.error === undefined && !full, stepsRead: bucket.read !== null, error: bucket.error ?? null,
   };
   const same = prev !== undefined && prev.cards === next.cards && prev.steps === next.steps && prev.complete === next.complete && prev.stepsRead === next.stepsRead && prev.error === next.error;
   return same ? prev : next;

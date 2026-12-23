@@ -14,11 +14,11 @@ import { PanelBody, PanelHeader, PanelSection, PanelSectionHeader, PanelState } 
 import { useCompletedWork, type CompletedWorkQuery } from "../useCompletedWork.ts";
 import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { completedKeyOf } from "../work-panel-model.ts";
-import { decisionsOf, recentEntriesOf, workItemsOf, type DecisionItem, type WorkItem, type WorkWaiting } from "../work-overview-model.ts";
+import { decisionsOf, recentEntriesOf, workItemsOf, type WorkItem, type WorkWaiting } from "../work-overview-model.ts";
 import { CompletedGroupRow, CompletedItemRow, CompletedTab } from "./CompletedTab.tsx";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { useGraphStepActivation } from "./GraphCard.tsx";
-import { DecisionRow, GraphRow, GroupRow, WorkerRow } from "./WorkOverviewRows.tsx";
+import { GraphRow, GroupRow, NeedsYouSection, WorkerRow } from "./WorkOverviewRows.tsx";
 import { useSkipStep, WorkPanel } from "./WorkPanel.tsx";
 
 export interface WorkOverviewProps {
@@ -33,7 +33,7 @@ export interface WorkOverviewProps {
   onOpenWorker: (id: ConversationId) => void;
   onOpenGraphWorker?: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
-  onOpenRouter: () => void;
+  onOpenRouter: (card: string) => void;
   onNeedWorkers: NeedWorkersFn;
 }
 
@@ -146,11 +146,6 @@ export const OverviewBody = memo(function OverviewBody({
   const openWorkerById = useCallback((workerId: WorkerId) => void requestWorker(workerId), [requestWorker]);
   const { openCard, activateStep, openAsk } = useGraphStepActivation({ waiting, workerByKey, onOpenAsk, requestWorker, cancelPending });
 
-  const activateDecision = useCallback(({ messageId }: DecisionItem) => {
-    if (messageId !== null) openAsk(messageId);
-    else onOpenRouter();
-  }, [openAsk, onOpenRouter]);
-
   const anchor = useWorkAnchor(useWorkAccess(), ready ?? true);
   const hasHistory = !completed || completed.days.length > 0;
   if (decisions.length === 0 && items.length === 0 && recent.length === 0 && !hasHistory && !waiting.retry) {
@@ -167,14 +162,7 @@ export const OverviewBody = memo(function OverviewBody({
           <Button type="button" variant="ghost" size="sm" onClick={waiting.retry}>Retry</Button>
         </div>
       )}
-      {decisions.length > 0 && (
-        <PanelSection density="lg" aria-label="Needs you">
-          <PanelSectionHeader label="Needs you" count={waiting.cards.length || undefined} />
-          <ul className="work-item-list">
-            {decisions.map((item) => <DecisionRow key={item.key} item={item} onActivate={activateDecision} />)}
-          </ul>
-        </PanelSection>
-      )}
+      <NeedsYouSection items={decisions} count={waiting.cards.length} onOpenAsk={openAsk} onOpenRouter={onOpenRouter} />
       {items.length > 0 && (
         <PanelSection density="lg" aria-label="In progress">
           <PanelSectionHeader label="In progress" count={items.length} />

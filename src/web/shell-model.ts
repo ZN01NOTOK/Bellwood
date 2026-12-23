@@ -139,6 +139,17 @@ function reuseEntryList(prev: ConversationEntry[], next: ConversationEntry[]): C
 
 const EMPTY_NEW_PM_DEVICES: never[] = [];
 
+/** Opens Router at one card, for a card that has no place in a chat. */
+function useRouterCard(selectRouter: () => void) {
+  const [key, setKey] = useState<string | null>(null);
+  const open = useCallback((card: string) => {
+    setKey(card);
+    selectRouter();
+  }, [selectRouter]);
+  const shown = useCallback(() => setKey(null), []);
+  return useMemo(() => ({ key, open, shown }), [key, open, shown]);
+}
+
 export function useShellModel({ mobile }: { mobile: boolean }) {
   const qc = useHubQueryClient();
   const fleet = useDevices();
@@ -247,7 +258,10 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const selectComputer = useCallback((key: DeviceKey) => setPickedDevice(key), []);
   const activeId = active?.id ?? null;
   const reminderDevices = useMemo(() => fleet.devices.map((d) => ({ key: d.key, name: d.info.name, state: d.state })), [fleet.devices]);
-  const reminders = useDeviceReminders(reminderDevices, activeId === null ? null : { device: current.key, id: activeId }, select);
+  const routerCard = useRouterCard(selectRouter);
+  const { open: openRouterCard } = routerCard;
+  const openReminder = useCallback((ref: ConversationRef, card: string | null) => (card === null ? select(ref) : openRouterCard(card)), [select, openRouterCard]);
+  const reminders = useDeviceReminders(reminderDevices, activeId === null ? null : { device: current.key, id: activeId }, openReminder);
   const runningWorkers = useMemo(
     () => fleet.devices.reduce((sum, d) => (d.state.phase !== "ready" ? sum : sum + totalRunningWorkers(d.state)), 0),
     [fleet.devices],
@@ -577,6 +591,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       refreshFleet,
       reminders,
       routerActive,
+      routerCard,
       routerHost,
       routerSummary,
       routerView,

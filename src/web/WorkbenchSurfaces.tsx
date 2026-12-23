@@ -274,6 +274,8 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
             autoFocus={c.autoFocusComposer}
             notices={routerNotices}
             view={c.routerView}
+            showCard={c.routerCard.key}
+            onCardShown={c.routerCard.shown}
             devices={fleet.devices}
             routerHost={c.routerHost}
             selfId={fleet.selfId}

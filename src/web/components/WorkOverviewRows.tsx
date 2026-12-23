@@ -1,13 +1,13 @@
 import { useWorkAccess } from "../work-visit.ts";
 import { activityFact, groupSummary } from "../worker-facts.ts";
-import { memo, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import type * as React from "react";
-import type { ConversationId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
+import type { ConversationId, MessageId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { cleanWorkerTitle } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import type { WorkerEntry } from "../selectors.ts";
 import { ChevronDown, ChevronRight } from "../ui/icons.ts";
-import { PanelRow } from "../ui/panel.tsx";
+import { PanelRow, PanelSection, PanelSectionHeader } from "../ui/panel.tsx";
 import type { DecisionItem, GraphWorkItem, GroupWorkItem } from "../work-overview-model.ts";
 import { WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { GraphMenu } from "./GraphActions.tsx";
@@ -31,7 +31,7 @@ function StatusLead({ status, worker }: { status: WorkStatus | null; worker?: Wo
   );
 }
 
-export const DecisionRow = memo(function DecisionRow({ item, onActivate }: { item: DecisionItem; onActivate: (item: DecisionItem) => void }) {
+const DecisionRow = memo(function DecisionRow({ item, onActivate }: { item: DecisionItem; onActivate: (item: DecisionItem) => void }) {
   return (
     <li className="work-item" data-decision-key={item.key}>
       <PanelRow
@@ -48,6 +48,28 @@ export const DecisionRow = memo(function DecisionRow({ item, onActivate }: { ite
     </li>
   );
 });
+
+/** What waits for the user, each row leading to where it can be answered: its message in the chat, or its card in Router. */
+export function NeedsYouSection({ items, count, onOpenAsk, onOpenRouter }: {
+  items: readonly DecisionItem[];
+  count: number;
+  onOpenAsk: (id: MessageId) => void;
+  onOpenRouter: (card: string) => void;
+}) {
+  const activate = useCallback(({ key, messageId }: DecisionItem) => {
+    if (messageId !== null) onOpenAsk(messageId);
+    else onOpenRouter(key);
+  }, [onOpenAsk, onOpenRouter]);
+  if (items.length === 0) return null;
+  return (
+    <PanelSection density="lg" aria-label="Needs you">
+      <PanelSectionHeader label="Needs you" count={count || undefined} />
+      <ul className="work-item-list">
+        {items.map((item) => <DecisionRow key={item.key} item={item} onActivate={activate} />)}
+      </ul>
+    </PanelSection>
+  );
+}
 
 export const WorkerRow = memo(function WorkerRow({
   worker,

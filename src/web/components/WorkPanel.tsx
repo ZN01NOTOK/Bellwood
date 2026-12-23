@@ -11,6 +11,7 @@ import { PanelHeader } from "../ui/panel.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs.tsx";
 import { useCompletedWork } from "../useCompletedWork.ts";
 import type { NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
+import type { WorkWaiting } from "../work-overview-model.ts";
 import { activeWorkOf, type WorkPanelTab } from "../work-panel-model.ts";
 import { errorText } from "../format.ts";
 import { useClient } from "../device-scope.tsx";
@@ -195,6 +196,7 @@ export function WorkPanelTabsSheet({
   graphs,
   workers,
   asks,
+  waiting,
   onSelectTab,
   onClose,
   onBack,
@@ -202,6 +204,7 @@ export function WorkPanelTabsSheet({
   onOpenWorker,
   onOpenGraphWorker,
   onOpenAsk,
+  onOpenRouter,
   onNeedWorkers,
   readOnly,
   info,
@@ -213,6 +216,7 @@ export function WorkPanelTabsSheet({
   graphs: readonly TaskGraph[];
   workers: readonly WorkerEntry[];
   asks?: readonly Message[];
+  waiting?: WorkWaiting;
   onSelectTab: (tab: WorkPanelTab) => void;
   onClose: () => void;
   onBack?: () => void;
@@ -220,6 +224,7 @@ export function WorkPanelTabsSheet({
   onOpenWorker: (id: ConversationId) => void;
   onOpenGraphWorker?: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
+  onOpenRouter?: (card: string) => void;
   onNeedWorkers: NeedWorkersFn;
   readOnly?: boolean;
   info?: { label: string; body: React.ReactNode; detailHeader?: React.ReactNode } | undefined;
@@ -274,6 +279,8 @@ export function WorkPanelTabsSheet({
           work={activeWork}
           workers={workers}
           {...(asks !== undefined ? { asks } : {})}
+          waiting={waiting}
+          onOpenRouter={onOpenRouter}
           {...(routeKey !== undefined ? { routeKey } : {})}
           onOpenWorker={onOpenWorker}
           onOpenGraphWorker={openGraphWorker}

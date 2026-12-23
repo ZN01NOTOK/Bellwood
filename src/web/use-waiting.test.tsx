@@ -80,11 +80,18 @@ describe("useWaiting", () => {
 
   it("keeps the last cards through a failure and a lost connection, without calling them complete after the failure", async () => {
     const { wrapper, take, socketOf } = await fleet();
-    const { result } = renderHook(() => useWaiting(TOKYO, 1), { wrapper });
+    const { result } = renderHook(() => ({ ...useWaiting(TOKYO, 1), all: useAllWaiting() }), { wrapper });
     const list = await take(listOf(TOKYO));
     await act(async () => list.reply({ code: "internal", error: "no" }, 500));
     await waitFor(() => expect(result.current.error).not.toBeNull());
     expect(texts(result.current.data)).toEqual(["Tokyo?"]);
+    expect([result.current.complete, result.current.all.complete, result.current.all.cards.length]).toEqual([false, false, 3]);
+    expect(result.current.all.devices.map(({ device: key, complete }) => [key, complete])).toContainEqual([OSAKA, true]);
+    act(() => result.current.retry!());
+    const again = await take(listOf(TOKYO));
+    expect([result.current.error, result.current.complete]).toEqual([null, false]);
+    await act(async () => again.reply(page([row(5, "Tokyo?")])));
+    await waitFor(() => expect([result.current.complete, result.current.all.complete]).toEqual([true, true]));
     act(() => socketOf(TOKYO).drop());
     expect(texts(result.current.data)).toEqual(["Tokyo?"]);
   });

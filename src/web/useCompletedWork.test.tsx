@@ -22,12 +22,12 @@ const pageOf = (id: number, next: CompletedWorkPage["next"] = null): CompletedWo
 });
 const SECOND = { finishedAt: 1, id: 1 } as unknown as NonNullable<CompletedWorkPage["next"]>;
 
-function phone() {
+function phone(status: DeviceStatus = "online") {
   const client = createClient(null);
   const read = vi.spyOn(client, "fetchCompletedWork").mockImplementation(async (_, cursor) => (cursor ? pageOf(2) : pageOf(1, SECOND)));
   const reads = createStore(() => new Map<string, DeviceRead>());
   const online = (status: DeviceStatus) => reads.setState(new Map([["", { status, lastOnlineAt: 1, writable: true }]]), true);
-  online("online");
+  online(status);
   const wrapper = ({ children }: { children: ReactNode }) => (
     <DeviceReadsProvider value={reads}><DeviceScope client={client} server={makeSnapshot().server}>{children}</DeviceScope></DeviceReadsProvider>
   );
@@ -62,6 +62,30 @@ it("keeps rows while its computer is away and checks them once when it is back",
   act(() => online("online"));
   await waitFor(() => expect(result.current.error).not.toBeNull());
   expect(ids(result.current)).toEqual([1]);
+});
+
+it("reads once while the first connection is still opening, and checks after a drop that follows", async () => {
+  const { read, online, open } = phone("connecting");
+  const { result } = open();
+  await waitFor(() => expect(ids(result.current)).toEqual([1]));
+  act(() => online("online"));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+  expect(read).toHaveBeenCalledTimes(1);
+  act(() => online("reconnecting"));
+  act(() => online("online"));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+});
+
+it("checks once when a computer that dropped before its first connection opened answers", async () => {
+  const { read, online, open } = phone("connecting");
+  const { result } = open();
+  await waitFor(() => expect(ids(result.current)).toEqual([1]));
+  act(() => online("reconnecting"));
+  act(() => online("connecting"));
+  act(() => online("online"));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it("loads the next page after a check instead of ending it", async () => {

@@ -66,12 +66,14 @@ export function useCompletedWork(pmId: PmId | null, enabled: boolean): Completed
   const total = pages.length > 0 ? pages[0]!.total : null;
   const hasMore = Boolean(query.hasNextPage) && pages.length < COMPLETED_WORK_MAX_PAGES;
   const { fetchNextPage, refetch, isFetching, isFetchingNextPage, isFetchNextPageError } = query;
-  const online = useDeviceRead(client.device).status === "online";
-  const wasOnline = useRef(online);
+  const { status: link } = useDeviceRead(client.device);
+  const dropped = useRef(false);
   useEffect(() => {
-    if (online && !wasOnline.current && enabled && pmId !== null) void refetch({ cancelRefetch: false });
-    wasOnline.current = online;
-  }, [online, enabled, pmId, refetch]);
+    // The first connection may open after the first read, and changes in between arrive over it.
+    if (link === "connecting") return;
+    if (link === "online" && dropped.current && enabled && pmId !== null) void refetch({ cancelRefetch: false });
+    dropped.current = link !== "online";
+  }, [link, enabled, pmId, refetch]);
 
   const loadMore = useCallback(() => {
     if (pmId === null || !hasMore || isFetchingNextPage || isFetchNextPageError) return;

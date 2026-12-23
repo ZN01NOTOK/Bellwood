@@ -63,6 +63,19 @@ it("shows a row without onClick as text", () => {
   expect(screen.getByText("Only shown")).toHaveAttribute("title", "Only shown");
 });
 
+it("marks finished work in History with the same check as a finished step", () => {
+  const { container } = render(<>
+    <GroupTitle name="History" />
+    <Row name="#18 Reproduce the charge" state="done" end="13:26" />
+    <Row name="#16 Cache in the database" state="error" end="Gave up" />
+    <Row name="#15 Ended without a report" end="Yesterday" />
+    <ChecklistRow done>Reproduce the charge</ChecklistRow>
+  </>);
+  const [history, step] = screen.getAllByRole("img", { name: "Done" });
+  expect(history!.outerHTML).toBe(step!.outerHTML);
+  expect([...container.querySelectorAll("[data-mark]")].map((mark) => mark.getAttribute("data-mark"))).toEqual(["done", "error", "done"]);
+});
+
 it("folds a group and says whether it is open", async () => {
   function Group() {
     const [open, setOpen] = useState(true);

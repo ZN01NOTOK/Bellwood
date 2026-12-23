@@ -72,6 +72,7 @@ function emptyDraftSlot(): DraftSlot {
 
 function emptyStagedFiles(): StagedFiles {
   return {
+    owner: "o",
     files: [],
     busy: false,
     notice: null,

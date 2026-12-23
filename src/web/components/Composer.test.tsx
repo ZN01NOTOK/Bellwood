@@ -25,6 +25,7 @@ import { Composer } from "./Composer.tsx";
 import * as messagesModule from "./Messages.tsx";
 
 const staging = (over: Partial<StagedFiles> = {}): StagedFiles => ({
+  owner: "o",
   files: [],
   busy: false,
   notice: null,

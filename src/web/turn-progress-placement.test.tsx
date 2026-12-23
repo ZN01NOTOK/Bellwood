@@ -123,6 +123,7 @@ function makeDraftSlot(): DraftSlot {
 
 function makeStagedFiles(): StagedFiles {
   return {
+    owner: "o",
     files: [],
     busy: false,
     notice: null,

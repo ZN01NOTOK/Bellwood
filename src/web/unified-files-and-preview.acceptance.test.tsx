@@ -37,6 +37,7 @@ import { invalidateProjectFiles } from "./useProjectFiles.ts";
 
 function makeRealStaging(overrides: Partial<StagedFiles> = {}): StagedFiles {
   return {
+    owner: "o",
     files: [],
     busy: false,
     notice: null,

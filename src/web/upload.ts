@@ -181,6 +181,8 @@ export interface ComposerNotice {
 }
 
 export interface StagedFiles {
+  /** A new one once what was staged here ended. From then on nothing done through this object reaches the next owner. */
+  owner: string;
   files: StagedFile[];
   busy: boolean;
   notice: ComposerNotice | null;
@@ -203,6 +205,8 @@ const EMPTY_SLOT: Slot = { files: [], busy: false, notice: null };
 export function useStagingStore<K extends string | number>() {
   const [, setRevision] = useState(0);
   const slots = useRef(new Map<K, Slot>()).current;
+  // Outlives an empty or evicted slot, so files still being read or chosen know whose they are. Only `retain` ends one, which leaves at most one per conversation still known.
+  const owners = useRef(new Map<K, string>()).current;
   const cache = useRef(new Map<K, { slot: Slot; staged: StagedFiles }>()).current;
   const [pool] = useState(() => createStagedPreviewPool({ onEvict(fileKey) {
     for (const [key, slot] of slots) {
@@ -212,7 +216,6 @@ export function useStagingStore<K extends string | number>() {
       }
     }
   } }));
-  useEffect(() => () => { pool.clear(); }, [pool]);
 
   const forget = useCallback((key: K) => {
     for (const item of slots.get(key)?.files ?? []) pool.release(item.key);
@@ -239,9 +242,13 @@ export function useStagingStore<K extends string | number>() {
       const slot = slots.get(key) ?? EMPTY_SLOT;
       const cached = cache.get(key);
       if (cached && cached.slot === slot) return cached.staged;
+      const owner = owners.get(key) ?? newClientId();
+      owners.set(key, owner);
+      const change = (apply: (slot: Slot) => Slot) => { if (owners.get(key) === owner) update(key, apply); };
       const staged: StagedFiles = {
+        owner,
         files: slot.files,
-        ensurePreviews: () => update(key, current => {
+        ensurePreviews: () => change(current => {
           let changed = false;
           const files = current.files.map(item => {
             if (!isStagedImageFile(item.file) || pool.has(item.key)) return item;
@@ -257,7 +264,7 @@ export function useStagingStore<K extends string | number>() {
         add: (incoming, skipped = []) => {
           const current = slots.get(key) ?? EMPTY_SLOT;
           if (current.busy || (incoming.length === 0 && skipped.length === 0)) return;
-          update(key, (s) => {
+          change((s) => {
             const next = stageFiles(s.files, incoming, skipped);
             return { ...s, files: next.files.map(item => item.previewUrl !== undefined ? item : { ...item, previewUrl: pool.acquire(item.key, item.file) }), notice: next.notice === null ? null : { message: next.notice, kind: "skipped" } };
           });
@@ -265,24 +272,24 @@ export function useStagingStore<K extends string | number>() {
         remove: (fileKey) => {
           const current = slots.get(key) ?? EMPTY_SLOT;
           if (current.busy) return;
-          update(key, (s) => ({ ...s, files: s.files.filter((f) => f.key !== fileKey), notice: null }));
+          change((s) => ({ ...s, files: s.files.filter((f) => f.key !== fileKey), notice: null }));
         },
-        removeSent: sent => update(key, s => s.files.some(f => sent.includes(f.file))
+        removeSent: sent => change(s => s.files.some(f => sent.includes(f.file))
           ? { ...s, files: s.files.filter(f => !sent.includes(f.file)) } : s),
         dismissNotice: () => {
           if ((slots.get(key) ?? EMPTY_SLOT).notice === null) return;
-          update(key, (s) => ({ ...s, notice: null }));
+          change((s) => ({ ...s, notice: null }));
         },
         track: (result) => {
-          update(key, (s) => (s.notice === null ? s : { ...s, notice: null }));
+          change((s) => (s.notice === null ? s : { ...s, notice: null }));
           if (result === undefined) return;
           trackUpload(result);
-          update(key, s => ({ ...s, busy: true, upload: result }));
+          change(s => ({ ...s, busy: true, upload: result }));
           void result.then(
-            () => update(key, s => s.upload === result ? { ...s, busy: false, upload: undefined } : s),
+            () => change(s => s.upload === result ? { ...s, busy: false, upload: undefined } : s),
             (err: unknown) => {
               const message = err instanceof ErrorNotice ? err.info : err instanceof Error ? err.message : "Upload failed";
-              update(key, s => s.upload === result ? { ...s, busy: false, upload: undefined, notice: { message, kind: "failed" } } : s);
+              change(s => s.upload === result ? { ...s, busy: false, upload: undefined, notice: { message, kind: "failed" } } : s);
             },
           );
         },
@@ -291,13 +298,19 @@ export function useStagingStore<K extends string | number>() {
       if (cache.size > STAGED_SLOTS_MAX) cache.delete(cache.keys().next().value!);
       return staged;
     },
-    [slots, cache, update, pool],
+    [slots, owners, cache, update, pool],
   );
 
   const retain = useCallback((keep: (key: K) => boolean) => {
-    for (const key of slots.keys()) if (!keep(key)) forget(key);
-    for (const key of cache.keys()) if (!keep(key)) cache.delete(key);
-  }, [slots, cache, forget]);
+    const ended = [...owners.keys()].filter(key => !keep(key));
+    for (const key of ended) {
+      owners.delete(key);
+      forget(key);
+    }
+    // An open composer still holds the ended one, which takes nothing in any more.
+    if (ended.length > 0) setRevision(n => n + 1);
+  }, [owners, forget]);
+  useEffect(() => () => retain(() => false), [retain]);
 
   return useMemo(() => ({ of, retain }), [of, retain]);
 }

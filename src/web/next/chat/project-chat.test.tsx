@@ -1,18 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { Profiler } from "react";
+import { Profiler, useMemo } from "react";
+import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 import { createStore } from "zustand";
 import { ChatHost } from "../../chat-host.tsx";
 import type { ShellContent } from "../../components/WorkPanelShell.tsx";
 import { DeviceReadsProvider } from "../../data-view.ts";
-import type { DeviceView } from "../../devices.ts";
+import type { DeviceKey, DeviceRead, DeviceView } from "../../devices.ts";
 import type { ReadsStore } from "../../read-view.ts";
 import { applyChange, initialState, reducer } from "../../state.ts";
 import type { HubState } from "../../state.ts";
 import { createLiveStreamStore } from "../../stream-store.ts";
 import { changeOf, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnapshot } from "../../test-utils.ts";
+import { useDraftStore, useStagingStore } from "../../upload.ts";
 import { ProjectChat } from "./index.tsx";
 
 const WORKER = 30;
@@ -25,15 +27,23 @@ const loaded = (text: string): HubState => reducer(initialState, { type: "loaded
 function show(states: Record<string, HubState>, device = "") {
   const live = createStore(() => ({ devices: Object.entries(states).map(([key, state]) => ({ key, state }) as DeviceView) }));
   const ensureConversation = vi.fn();
-  const reads: ReadsStore = { ...createStore(() => new Map()), live: { ...live, ensureConversation } };
-  const content = { handleLoadOlder: vi.fn() } as unknown as ShellContent;
+  const online: DeviceRead = { status: "online", lastOnlineAt: 0, writable: true };
+  const reads: ReadsStore = { ...createStore<ReadonlyMap<DeviceKey, DeviceRead>>(() => new Map(Object.keys(states).map((key) => [key, online]))), live: { ...live, ensureConversation } };
+  const commands = { handleLoadOlder: vi.fn(), send: vi.fn(), openManageProviders: vi.fn(), actions: { retry: {}, onRetryMessage: vi.fn() } };
+  const hub = { stop: vi.fn(), rewind: vi.fn(() => null), retrySend: vi.fn() };
   const streams = createLiveStreamStore();
+  function Shell({ children }: { children: ReactNode }) {
+    const drafts = useDraftStore<string>(false);
+    const staging = useStagingStore<string>();
+    const content = useMemo(() => ({ ...commands, drafts, staging }) as unknown as ShellContent, [drafts, staging]);
+    return <ChatHost content={content} streams={streams} hub={hub} computer="Tokyo">{children}</ChatHost>;
+  }
   const client = new QueryClient();
   const drawn = vi.fn();
   const at = (key: string) => (
-    <QueryClientProvider client={client}><DeviceReadsProvider value={reads}><ChatHost content={content} streams={streams}>
+    <QueryClientProvider client={client}><DeviceReadsProvider value={reads}><Shell>
       <Profiler id="chat" onRender={drawn}><ProjectChat target={{ device: key, conversationId: 1 }} /></Profiler>
-    </ChatHost></DeviceReadsProvider></QueryClientProvider>
+    </Shell></DeviceReadsProvider></QueryClientProvider>
   );
   const view = render(at(device));
   return { drawn, ensureConversation, on: (key: string) => view.rerender(at(key)), set: (key: string, state: HubState) => act(() => live.setState(({ devices }) => ({ devices: devices.map((d) => (d.key === key ? { ...d, state } : d)) }))) };
@@ -45,7 +55,7 @@ it("reads the conversation of the computer it is given", () => {
   chat.on("peer");
   expect(screen.getByText("from the peer")).toBeInTheDocument();
   expect(screen.queryByText("from here")).toBeNull();
-  expect(screen.getByText("Not ready yet")).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
 });
 
 it("is not drawn again by the work of others, but is by its own", () => {
@@ -73,4 +83,14 @@ it("asks for a conversation that is not here, and again after a failure", async 
   expect(chat.ensureConversation).toHaveBeenCalledTimes(2);
   chat.set("", loaded("here now"));
   expect(screen.getByText("here now")).toBeInTheDocument();
+});
+
+it("keeps what you wrote for two computers with the same number apart", () => {
+  const chat = show({ "": loaded("from here"), peer: loaded("from the peer") });
+  const box = () => screen.getByRole("textbox", { name: "Message" });
+  fireEvent.change(box(), { target: { value: "For here" } });
+  chat.on("peer");
+  expect(box()).toHaveValue("");
+  chat.on("");
+  expect(box()).toHaveValue("For here");
 });

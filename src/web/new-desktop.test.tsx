@@ -196,7 +196,8 @@ describe("the new desktop", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     await user.type(draft, "Half a sentence");
     const first = hosts.at(-1)!;
-    expect(first).toEqual({ drafts: content.drafts, staging: content.staging, send: content.send, actions: content.actions, loadOlder: content.handleLoadOlder, streams: expect.anything() });
+    expect(first).toEqual({ drafts: content.drafts, staging: content.staging, send: content.send, actions: content.actions, loadOlder: content.handleLoadOlder, streams: expect.anything(),
+      openManageProviders: content.openManageProviders, stop: expect.any(Function), rewind: expect.any(Function), retrySend: expect.any(Function), computer: expect.any(String) });
     await user.click(screen.getByRole("button", { name: "Settings" }));
     await screen.findByRole("dialog", { name: "Settings" });
     await user.click(screen.getByRole("button", { name: "Close" }));

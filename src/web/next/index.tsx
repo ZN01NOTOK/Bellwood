@@ -62,7 +62,7 @@ export function DesktopHost({ model, content, views = desktopViews }: { model: S
 
   const isUnfinished = open && !views.settings;
   return (
-    <ChatHost content={content} streams={model.hub.streams}>
+    <ChatHost content={content} streams={model.hub.streams} hub={model.hub} computer={model.current.info.name}>
       <Frame onSettings={views.settings && openSettings}>
         <main hidden={isUnfinished} className="flex min-h-0 min-w-0 flex-1 flex-col">
           {views.workbench ? views.workbench({ model, content }) : <ProjectPlace model={model} content={content} views={views} />}

@@ -14,7 +14,7 @@ import type { ChatLogProps } from "./ChatLog.tsx";
 const NO_PENDING: readonly PendingMessage[] = [];
 
 /** Reads one conversation and nothing else, so that work elsewhere never draws it again. */
-function useChatSource(device: string, id: ConversationId) {
+export function useChatSource(device: string, id: ConversationId) {
   const { loadOlder, streams } = useChatHost();
   const view = useLiveRead(device, (state) => state?.conversations[id]);
   const running = useLiveRead(device, (state) => (state ? sessionOf(state, id) : null));

@@ -643,7 +643,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     executor.register("session.send", createSessionSendHandler(deps));
     executor.register("session.end", createSessionEndHandler(deps));
     const observeReview = createReviewObserver({ resolveCommit, remoteBranchHead, probePr });
-    executor.register("review.verify", createReviewVerifyHandler({ ledger, observeReview }));
+    executor.register("review.verify", createReviewVerifyHandler({ ledger, observeReview, shutdownSignal: closingController.signal }));
     executor.register("worktree.sync", createWorktreeSyncHandler({ workerExit, ledger, syncWorktree: syncWorktreeBranch }));
     executor.register("worktree.create", createWorktreeCreateHandler({
         workerExit, shutdownSignal: closingController.signal, ledger, resolveTip: resolveBranchTip, probePr, addWorktree, setup,

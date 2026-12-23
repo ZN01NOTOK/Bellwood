@@ -1,10 +1,12 @@
 import type { GroupMember, GroupReport, WorkerFailure } from "../shared/task-groups.ts";
 import type { WorkerEntry } from "./selectors.ts";
+import { reviewLabel, reviewSuperseded } from "./worker-status.ts";
 import { WORK_STATUS_META, workerWorkStatusOf, type WorkStatus } from "./work-status.ts";
 
 export function reportLabel(report?: GroupReport | null, failure?: WorkerFailure) {
   if (failure === "turn_failed") return "Turn failed";
   if (failure === "worktree_failed") return "Worktree setup failed";
+  if (report?.reviewFact) return reviewLabel(report)!;
   if (report?.reportedVerdict === "FAIL") return "Reported review failure";
   if (report?.status === "gave_up") return "Gave up";
   if (report?.status === "problem") return "Flagged for PM";
@@ -12,11 +14,12 @@ export function reportLabel(report?: GroupReport | null, failure?: WorkerFailure
   return report ? "Reported" : "Worker ended";
 }
 
-export function reportStatus(report?: Pick<GroupReport, "status" | "reportedVerdict" | "reportedCommit"> | null, failure?: WorkerFailure, completion?: "ended" | "done" | "cancelled"): WorkStatus | null {
+export function reportStatus(report?: Pick<GroupReport, "status" | "reportedVerdict" | "reportedCommit" | "reviewFact"> | null, failure?: WorkerFailure, completion?: "ended" | "done" | "cancelled"): WorkStatus | null {
+  if (!failure && reviewSuperseded(report?.reviewFact)) return null;
   if (failure || report?.reportedVerdict === "FAIL" || report?.status === "gave_up") return "failed";
   if (report?.status === "problem") return "flagged";
   if (completion === "cancelled") return "cancelled";
-  return completion && report?.status === "done" && !report.reportedVerdict && !report.reportedCommit ? "done" : null;
+  return completion && report?.status === "done" && !report.reviewFact && !report.reportedVerdict && !report.reportedCommit ? "done" : null;
 }
 
 type WorkerFact = { label: string; status: WorkStatus | null; activityUnknown?: boolean };

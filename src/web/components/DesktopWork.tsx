@@ -218,7 +218,7 @@ function Original({ props, list, anchor }: { props: DesktopProps; list: WorkResu
       <p className="type-row">#{report.workerId} {reportLabel(report)}</p>
       <p className="type-meta flex flex-wrap gap-3 tabular-nums text-muted-foreground"><span>M{report.messageId}</span><time>{new Date(report.createdAt).toLocaleString()}</time></p>
       <p className="type-row flex flex-wrap gap-3">{report.beforeJoin && <span>Before joining G{target.groupId}</span>}<span>{sourceLabel(report)}</span></p>
-      {report.reportedCommit && <p className="type-row">Reported commit (unverified) {report.reportedCommit}</p>}
+      {report.reportedCommit && <p className="type-row">{report.reviewFact?.verification === "verified" ? "Verified commit" : "Reported commit (unverified)"} {report.reportedCommit}</p>}
       {report.workerConversationId && <Button data-control="worker" variant="ghost" className="self-start" onClick={() => props.onOpenWorker(report.workerConversationId!)}>Open Worker</Button>}
       <Button data-control="message" variant="ghost" className="self-start" onClick={() => props.onOpenAsk(report.messageId)}>View original message</Button>
       <WorkPaging list={list} before />

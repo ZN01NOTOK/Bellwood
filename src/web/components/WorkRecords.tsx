@@ -57,7 +57,7 @@ export function RecordRow({ title, sub, action, icon, status, live, statusInTitl
 function outcomeLabel(status: WorkStatus | null, report?: GroupReport | null, failure?: WorkerFailure) {
   if (status === "done") return "Reported done";
   if (status === "cancelled") return "Cancelled";
-  if (!status && report?.reportedCommit && !report.reportedVerdict) return "Commit not verified";
+  if (!status && !report?.reviewFact && report?.reportedCommit && !report.reportedVerdict) return "Commit not verified";
   return reportLabel(report, failure);
 }
 

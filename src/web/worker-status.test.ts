@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { reportLabel, reportStatus } from "./worker-facts.ts";
 import { workerStatusOf } from "./worker-status.ts";
 
 const line = (over: Partial<Parameters<typeof workerStatusOf>[0]>): Parameters<typeof workerStatusOf>[0] => ({
@@ -29,6 +30,17 @@ describe("workerStatusOf", () => {
     expect(workerStatusOf(line({ status: "problem", waitReason: "review_failed" }))).toEqual({ tone: "danger", label: "Review failed" });
     expect(workerStatusOf(line({ status: "problem", waitReason: "failed" }))).toEqual({ tone: "danger", label: "Failed" });
     expect(workerStatusOf(line({ status: "problem", waitReason: "flagged", reviewVerdict: "FAIL" }))).toEqual({ tone: "flagged", label: "Flagged" });
+  });
+
+  it.each(["PASS", "FAIL"] as const)("shows a verified %s that something later replaced as superseded, in the card and the work list", (reportedVerdict) => {
+    const reviewFact = { sha: "a".repeat(40), verification: "verified", reason: null, checkedAt: 1 } as const;
+    const report = { status: "done", reportedVerdict, reviewFact } as const;
+    const superseded = { ...report, reviewFact: { ...reviewFact, replaced: true } } as const;
+    expect(workerStatusOf(line(report))).toEqual({ tone: reportedVerdict === "FAIL" ? "danger" : "neutral", label: `${reportedVerdict} at aaaaaaaaaaaa` });
+    expect(reportStatus(report as never)).toBe(reportedVerdict === "FAIL" ? "failed" : null);
+    expect(workerStatusOf(line(superseded))).toEqual({ tone: "neutral", label: "Review superseded" });
+    expect(reportLabel(superseded as never)).toBe("Review superseded");
+    expect(reportStatus(superseded as never)).toBeNull();
   });
 
   it("没按格式、没有状态（老数据）是中性灰，没有说法", () => {

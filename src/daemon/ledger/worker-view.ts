@@ -6,7 +6,8 @@ import type { HubArgs, HubResult, WorkerPrProbeResult } from "../../shared/hub.t
 import type { HubCallContext } from "../../shared/ledger.ts";
 import { WORKER_LOG_DEFAULT_STEPS, WORKER_RETENTION_DAYS, WORKER_RETENTION_MAX_ENDED, WORKER_STALL_HINT_MS } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
-import { parseReviewTarget } from "../../shared/review.ts";
+import { parseReviewTarget, reviewFactText } from "../../shared/review.ts";
+import { reviewEvidence } from "./workers/review-results.ts";
 import { reviewStart } from "./workers/review-start.ts";
 import { unwrapWorkerReportText } from "../../shared/worker.ts";
 import { formatDurationShort } from "../../shared/schedule.ts";
@@ -57,7 +58,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
   const { db, now } = ctx;
   const { ownWorker, workerSession, notStarted, liveOf, turns, tools, activityOf, turnMaxTimeOf, isWorktreeCleaned } = deps;
 
-  const reportText = (worker: WorkerDbRow, n: number | "latest"): string => {
+  const reportText = (worker: WorkerDbRow, n: number | "latest") => {
     if (n !== "latest" && (!Number.isSafeInteger(n) || n < 1)) throw fail("invalid", "--report 的 N 要写正整数（第几轮汇报，和 search 里的“汇报 #N”一致）");
     const where = "FROM messages WHERE worker_id=? AND kind='worker' AND json_valid(meta) AND json_extract(meta,'$.event')='report'";
     const row = db.get<{ id: number; text: string }>(
@@ -69,7 +70,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     }
     const summary = db.get<{ summary: string | null }>("SELECT json_extract(meta, '$.directChatSummary') AS summary FROM messages WHERE id = ?", row.id)?.summary;
     const body = unwrapWorkerReportText(worker, row.text);
-    return summary == null ? body : `${summary}\n\n${body}`;
+    return { id: row.id, text: summary == null ? body : `${summary}\n\n${body}` };
   };
 
   const doingOf = ({ worker, live, current, lastEnded, open }: {
@@ -142,11 +143,18 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const group = showGroups ? currentGroup(db, worker.id) : undefined;
     if (group) baseRecord.taskGroup = group;
     const workerRecord = roleName === undefined ? baseRecord : { ...baseRecord, roleName };
-    const review = workerRecord.review?.independent ? reviewStart(db, worker.id) : undefined;
-    const data = { worker: workerRecord, ...(review ? { review } : {}) };
     if (args.task === true && args.report !== undefined) throw fail("invalid", "--task 和 --report 只能用一个");
+    const report = args.report === undefined ? null : reportText(worker, args.report);
+    const result = workerRecord.review?.independent ? reviewEvidence(db, worker.id, report?.id) : undefined;
+    const observed = context.currentReview;
+    const review = workerRecord.review?.independent ? {
+      ...reviewStart(db, worker.id), result, current: observed,
+      currentVerdict: observed?.state === "matched" && result?.verification === "verified" && !result.replaced && result.sha === observed.snapshot.sha
+        ? result.reportedVerdict : null,
+    } : undefined;
+    const data = { worker: workerRecord, ...(review ? { review } : {}) };
     if (args.task === true) return { text: worker.task, data };
-    if (args.report !== undefined) return { text: reportText(worker, args.report), data };
+    if (report) return { text: report.text, data };
     const session = workerSession(worker);
     const live = liveOf(session.id);
     const purged = purgedNote(worker);
@@ -228,6 +236,10 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
       const scope = preflight.remote ? `远端 ${preflight.remote.name}` : "本地";
       lines.push(`审查目标：${scope} ${preflight.branch} ${preflight.sha}${preflight.pr ? " " + preflight.pr.url : ""}`);
       lines.push(snapshot ? `已检出：${snapshot.sha}（${new Date(snapshot.observedAt).toISOString()}）` : failure ?? "尚未确认检出");
+      if (review.result) lines.push(reviewFactText(review.result, review.result.reportedVerdict));
+      if (review.current?.state === "matched" && !review.result?.replaced) lines.push(`当前目标仍匹配，核对时间 ${new Date(review.current.snapshot.observedAt).toISOString()}`);
+      if (review.current?.state === "invalid") lines.push(`目标已变化，旧结论不适用。当前提交：${review.current.observedSha ?? "未知"}`);
+      if (review.current?.state === "unavailable") lines.push("无法核对当前目标，历史结论不能用于当前版本。");
     }
     if (context.pr !== undefined && context.pr !== null) lines.push(prLine(context.pr));
     else if (context.prError) lines.push(`PR 查不了（${context.prError}）`);

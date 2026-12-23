@@ -38,6 +38,7 @@ function workerState({ lines = [], session = { activity: "idle" }, own = [], tur
 
 const task = (id: number, status: Message["status"] = "replied") => makeMessage({ id, conversationId: WORKER, sender: "pm", status, createdAt: id * 1_000 });
 const report = (id: number, line: Line = {}) => lineOf(id, { event: "report", status: "done", ...line });
+const checked = { sha: "a".repeat(40), verification: "verified", reason: null, checkedAt: 5_000 } as const;
 const ended = (id: number) => lineOf(id, { event: "ended", status: null });
 
 describe("what a Worker is doing now", () => {
@@ -56,6 +57,11 @@ describe("what a Worker is doing now", () => {
     ["unverified PASS", { lines: [report(5, { reportedVerdict: "PASS" }), ended(6)] }, { state: "ended", at: 6_000 }],
     ["unverified commit", { lines: [report(5, { reportedCommit: "a".repeat(40) }), ended(6)] }, { state: "ended", at: 6_000 }],
     ["review FAIL", { lines: [report(5, { reportedVerdict: "FAIL" }), ended(6)] }, { state: "failed", at: 5_000 }],
+    ["verified FAIL", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: checked }), ended(6)] }, { state: "failed", at: 5_000 }],
+    ["verified review", { lines: [report(5, { reviewFact: checked }), ended(6)] }, { state: "ended", at: 6_000 }],
+    ["replaced FAIL, ended", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, replaced: true } }), ended(6)] }, { state: "ended", at: 6_000 }],
+    ["replaced FAIL, open", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, replaced: true } })], turns: [turnOf({ id: 1, outcome: "ok" })] }, { state: "waiting", waitingFor: "pm", at: 20_000 }],
+    ["superseded FAIL, open", { lines: [report(5, { reportedVerdict: "FAIL", reviewFact: { ...checked, verification: "superseded" } })] }, { state: "waiting", waitingFor: "pm", at: null }],
   ] satisfies [string, Parameters<typeof workerState>[0], WorkerNow][])("%s", (_name, input, expected) => {
     expect(workerNowOf(workerState(input), WORKER)).toEqual(expected);
   });

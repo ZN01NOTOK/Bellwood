@@ -47,6 +47,9 @@ it("uses this endpoint's PM capabilities without downgrading a combined request 
     expect(paths.splice(0)).toEqual([hubPath("worker.start")]);
     const args = [...start, "--takeover", "3", "--workspace-revision", "1", "--slot", "lab"];
     const old = { version: 1, groups: true, taskGraphs: "full" };
+    response = JSON.stringify({ ok: true, data: { role: "pm", workCapabilities: old } });
+    expect(await call([...start, "--review-branch", "main", "--expect-commit", "a".repeat(40)])).toContain("review");
+    expect(paths.splice(0)).toEqual([hubPath("status")]);
     const all = { ...old, takeover: true, resourceClaims: true };
     for (const [capabilities, expected] of [
       [undefined, "takeover、resourceClaims"], [old, "takeover、resourceClaims"],
@@ -95,14 +98,14 @@ it("keeps the CLI on the target's status route for reserved operations", async (
       expect(reply.kind === "response" && JSON.parse(reply.body)).toMatchObject({ ok: false, code: "invalid" });
     }
     for (const args of [[...start, "--slot", "lab", "--new-group", "Work"], [...start, "--takeover", id, "--workspace-revision", "1"],
-      [...start, "--review-branch", "main", "--expect-commit", "a".repeat(40), "--review-local"], ["end", id, "--keep-worktree"], ["show", id, "--workspace"]]) {
+      ["end", id, "--keep-worktree"], ["show", id, "--workspace"]]) {
       expect(await run(args, HUB_EXIT.rejected)).toContain("不支持");
     }
     for (const flags of [["--slot", "bad slot"], ["--slot", "a", "--slot", "b"], ["--takeover", id], ["--review-branch", "main"], ["--slots", "lab"]]) {
       await run([...start, ...flags], HUB_EXIT.usage);
     }
     expect(commands()).toEqual([{ command: "worker.start" }]);
-    expect(f.db.all("SELECT id FROM hub_calls WHERE command='status'")).toHaveLength(5);
+    expect(f.db.all("SELECT id FROM hub_calls WHERE command='status'")).toHaveLength(4);
     expect(f.db.all("SELECT id FROM workers WHERE status!='ended'")).toEqual([{ id: Number(id) }]);
   } finally {
     await api.close();

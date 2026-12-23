@@ -7,6 +7,7 @@ import { workerEndedAtOf, workerOutcomesOf, workerPhaseOf, workersOf, type Worke
 import type { ConversationView, HubState } from "./state.ts";
 import { workerWorkStatusOf } from "./work-status.ts";
 import { reportStatus } from "./worker-facts.ts";
+import { reviewSuperseded } from "./worker-status.ts";
 
 export interface WorkerNow {
   readonly state: "working" | "waiting" | "failed" | "done" | "ended" | "unknown";
@@ -27,8 +28,8 @@ function laterWork({ messages, turns }: ConversationView, outcome: WorkerOutcome
 
 function judged({ line, at }: WorkerOutcome, ended: boolean) {
   const failure = line.event === "turn_failed" || line.event === "worktree_failed" ? line.event : undefined;
-  const { status, reportedVerdict, reportedCommit } = line;
-  return { status: reportStatus({ status, reportedVerdict, reportedCommit }, failure, ended ? "ended" : undefined), at };
+  const { status, reportedVerdict, reportedCommit, reviewFact } = line;
+  return { status: reportStatus({ status, reportedVerdict, reportedCommit, reviewFact }, failure, ended ? "ended" : undefined), at };
 }
 
 function endedNow(state: HubState, view: ConversationView, outcome: WorkerOutcome | null): WorkerNow {
@@ -45,7 +46,7 @@ export function workerNowOf(state: HubState | undefined, id: ConversationId): Wo
   if (!state || view?.conversation.kind !== "worker" || pmId == null) return UNKNOWN;
   const latest = workerOutcomesOf(state, id).at(-1) ?? null;
   const resumedAt = latest && laterWork(view, latest);
-  const outcome = resumedAt === null ? latest : null;
+  const outcome = resumedAt === null && !reviewSuperseded(latest?.line.reviewFact) ? latest : null;
   if (workerPhaseOf(state, id) === "ended") return endedNow(state, view, outcome);
 
   const worker = workersOf(state, pmId).find((w) => w.conversationId === id);

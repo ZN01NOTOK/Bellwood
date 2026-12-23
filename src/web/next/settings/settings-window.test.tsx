@@ -207,8 +207,8 @@ describe("General", () => {
 
   it.each([
     ["denied", "Blocked by the browser"],
-    ["unsupported", "Not supported by this browser"],
-    ["install", "Add to Home Screen first"],
+    ["unsupported", "This browser doesn't support notifications"],
+    ["install", "In Safari, tap Add to Home Screen, then open the app from its icon"],
   ] as const)("says why notifications are %s in place of the switch", async (permission, text) => {
     await openWindow({ notify: { ...granted, permission, enabled: false } });
     expect(within(row("Notify me when it’s my turn")).getByText(text)).toBeInTheDocument();
@@ -217,23 +217,102 @@ describe("General", () => {
 });
 
 describe("Version", () => {
-  it("shows the version, moves while it checks, says Up to date for a moment and keeps the focus", async () => {
-    let answer = (_: UpdateStatus) => {};
-    api.updateCheck = () => new Promise((resolve) => { answer = (body) => resolve({ status: 200, body }); });
+  type Answer = { status: number; body: unknown };
+  const version = () => within(row("Version"));
+  const checks = () => api.callsTo("POST", /^\/api\/update\/check$/);
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  /** The window with a check that has been sent and waits for its answer. */
+  async function checkFromKeyboard() {
+    let resolve = (_: Answer) => {};
+    api.updateCheck = () => new Promise<Answer>((done) => { resolve = done; }) as ReturnType<NonNullable<FakeApi["updateCheck"]>>;
     await openWindow();
-    expect(await within(row("Version")).findByText("0.6.0")).toBeInTheDocument();
+    await version().findByText("0.6.0");
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    await user.click(refresh());
-    await user.click(refresh());
-    expect(within(row("Version")).getByRole("img", { name: "Loading" })).toBeInTheDocument();
-    expect(within(row("Version")).queryByText("0.6.0")).toBeNull();
-    await act(async () => answer(upToDate));
-    expect(await within(row("Version")).findByText("Up to date")).toBeInTheDocument();
-    expect(api.callsTo("POST", /^\/api\/update\/check$/)).toHaveLength(1);
+    act(() => refresh().focus());
+    await user.keyboard("{Enter}");
+    const answer = async (reply: Answer) => {
+      await act(async () => resolve(reply));
+      await pass(0);
+    };
+    return { user, answer };
+  }
+
+  it("shows a loader alone, then Up to date alone, and gives the focus back with the button", async () => {
+    const { user, answer } = await checkFromKeyboard();
+    expect(version().getByRole("img", { name: "Loading" })).toBeInTheDocument();
+    expect(version().queryByText("0.6.0")).toBeNull();
+    expect(version().queryByRole("button")).toBeNull();
+    expect(settings()).toHaveFocus();
+    await user.keyboard("{Enter} ");
+    await answer({ status: 200, body: upToDate });
+    expect(row("Version")).toHaveTextContent(/^VersionUp to date$/);
+    expect(version().queryByRole("button")).toBeNull();
+    expect(settings()).toHaveFocus();
+    await pass(ANSWERED_NOTICE_MS);
+    expect(version().getByText("0.6.0")).toBeInTheDocument();
     expect(refresh()).toHaveFocus();
-    act(() => { vi.advanceTimersByTime(ANSWERED_NOTICE_MS); });
-    expect(within(row("Version")).getByText("0.6.0")).toBeInTheDocument();
+    expect(checks()).toHaveLength(1);
+  });
+
+  it.each([
+    ["Up to date", { status: 200, body: upToDate }],
+    ["an update", { status: 200, body: newer }],
+    ["a failure", { status: 500, body: { error: "boom" } }],
+  ])("leaves the focus where it went while the check that ends with %s was running", async (_, reply) => {
+    const { user, answer } = await checkFromKeyboard();
+    await user.tab();
+    const went = document.activeElement;
+    expect(went).not.toBe(settings());
+    expect(settings()).toContainElement(went as HTMLElement);
+    await answer(reply);
+    await pass(ANSWERED_NOTICE_MS);
+    expect(version().getByRole("button")).toBeInTheDocument();
+    expect(went).toHaveFocus();
+  });
+
+  it("goes on with a check while another page is open, and tells there is a failure on the way back", async () => {
+    const { user, answer } = await checkFromKeyboard();
+    const go = (name: string) => user.click(within(nav()).getByRole("button", { name }));
+    await go("Channels");
+    await go("General");
+    expect(version().getByRole("img", { name: "Loading" })).toBeInTheDocument();
+    expect(version().queryByRole("button")).toBeNull();
+    await go("Channels");
+    await answer({ status: 500, body: { error: "boom" } });
+    expect(within(nav()).getByRole("button", { name: "Channels" })).toHaveFocus();
+    await go("General");
+    expect(within(settings()).getByRole("alert")).toHaveTextContent("Couldn’t check for updates");
+    expect(within(nav()).getByRole("button", { name: "General" })).toHaveFocus();
+    expect(checks()).toHaveLength(1);
+  });
+
+  it("keeps the open update and its checksum when a later check cannot reach the releases", async () => {
+    api.update = () => ({ status: 200, body: newer });
+    await openWindow();
+    await userEvent.click(await version().findByRole("button", { name: "Update to 0.7.0" }));
+    const checksum = within(settings()).getByRole("button", { name: "SHA-256" });
+    act(() => checksum.focus());
+    act(() => { queryClient.setQueryData(UPDATE_QUERY_KEY, unavailable); });
+    expect(await within(settings()).findByRole("alert")).toHaveTextContent("Couldn’t check for updates");
+    expect(checksum).toBeInTheDocument();
+    expect(checksum).toHaveFocus();
+    act(() => { queryClient.setQueryData(UPDATE_QUERY_KEY, upToDate); });
+    await waitFor(() => expect(checksum).not.toBeInTheDocument());
+    expect(refresh()).toHaveFocus();
+  });
+
+  it("moves the focus to the version when an open offer leaves with the row that had it", async () => {
+    api.update = () => ({ status: 200, body: newer });
+    await openWindow();
+    await userEvent.click(await version().findByRole("button", { name: "Update to 0.7.0" }));
+    act(() => within(settings()).getByRole("button", { name: "SHA-256" }).focus());
+    act(() => { queryClient.setQueryData(UPDATE_QUERY_KEY, { ...newer, platformTarget: "other", installer: null }); });
+    expect(await version().findByRole("button", { name: "Update to 0.7.0" })).toHaveFocus();
+    act(() => within(settings()).getByRole("button", { name: "Release notes" }).focus());
+    act(() => { queryClient.setQueryData(UPDATE_QUERY_KEY, upToDate); });
+    await waitFor(() => expect(refresh()).toHaveFocus());
   });
 
   it("offers the update on the button that was pressed, and unfolds the download, its checksum and the notes", async () => {
@@ -292,7 +371,8 @@ describe("Version", () => {
     await pointerClick(within(settings()).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(within(settings()).queryByRole("alert")).toBeNull());
     expect(answers).toBe(3);
-    expect(refresh()).toHaveFocus();
+    expect(row("Version")).toHaveTextContent(/^VersionUp to date$/);
+    await waitFor(() => expect(refresh()).toHaveFocus(), { timeout: ANSWERED_NOTICE_MS + 1_000 });
   });
 
   it("keeps a dismissed failure away until the next check, and drops it when a later answer works", async () => {

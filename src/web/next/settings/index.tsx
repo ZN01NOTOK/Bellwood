@@ -9,6 +9,7 @@ import type { SettingsDialogSection } from "../../workbench-nav.ts";
 import { GeneralPage } from "./GeneralPage.tsx";
 import { SECTION_LABELS, sectionsOf } from "./sections.ts";
 import { SettingsNav } from "./SettingsNav.tsx";
+import { useVersionCheck } from "./version-check.ts";
 
 /** Settings over the main window, which stays mounted and keeps its place. */
 export function SettingsWindow({ open, section, onSectionChange, onClose, notify, devices }: {
@@ -21,6 +22,8 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
   devices: DeviceSettings | null;
 }) {
   const nav = useRef<HTMLDivElement>(null);
+  // Kept here so that a check goes on, and tells how it ended, while another page is open.
+  const versionCheck = useVersionCheck();
   const managed = devices !== null;
   const current = section !== undefined && sectionsOf(managed).includes(section) ? section : "general";
   return (
@@ -34,7 +37,7 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
         side={<div ref={nav}><SettingsNav section={current} managed={managed} onSectionChange={onSectionChange} /></div>}
       >
         {current === "general" ? (
-          <GeneralPage notify={notify} onClose={onClose} />
+          <GeneralPage notify={notify} versionCheck={versionCheck} onClose={onClose} />
         ) : (
           <TargetPanel key={current} place="settings" mode="fill" title={SECTION_LABELS[current]} onClose={onClose}>
             <Empty>Not ready yet</Empty>

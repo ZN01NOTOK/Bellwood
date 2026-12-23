@@ -26,6 +26,12 @@ export function useVersionCheck(): VersionCheck {
   const [dismissed, setDismissed] = useState<number | null>(null);
   const [settled, setSettled] = useState<number | null>(null);
 
+  // An answer that could not reach the releases says nothing about the update found before it, so its checksum stays.
+  const answered = downloadOfferOf(status);
+  const isUnanswered = status?.status === "unavailable";
+  const [found, setFound] = useState(answered);
+  if (!isUnanswered && found !== answered) setFound(answered);
+
   const upToDate = isSuccess && checked.status === "up_to_date" && settled !== submittedAt;
   useEffect(() => {
     if (!upToDate) return;
@@ -42,7 +48,7 @@ export function useVersionCheck(): VersionCheck {
   return {
     version: status?.currentVersion,
     fromSource,
-    offer: downloadOfferOf(status),
+    offer: isUnanswered ? found : answered,
     checking,
     upToDate,
     failure: isShown ? { id: `update-check-${submittedAt}`, retrying: checking } : null,
@@ -55,12 +61,19 @@ export function useVersionCheck(): VersionCheck {
   };
 }
 
-/** Moves the focus to `target` when the control that had it left the page. */
+/**
+ * Moves the focus to `target` when the control that had it left the page. Without a target the window holds the focus
+ * until there is one again. A focus that went elsewhere meanwhile stays where it is.
+ */
 export function useKeptFocus(target: RefObject<HTMLElement | null>, shown: string): void {
   const last = useRef(shown);
+  const waits = useRef(false);
   useLayoutEffect(() => {
     if (last.current === shown) return;
     last.current = shown;
-    if (document.activeElement === document.body) target.current?.focus({ preventScroll: true });
+    const active = document.activeElement;
+    const isLost = active === document.body || (waits.current && active?.getAttribute("role") === "dialog");
+    waits.current = isLost && target.current === null;
+    if (isLost) target.current?.focus({ preventScroll: true });
   }, [target, shown]);
 }

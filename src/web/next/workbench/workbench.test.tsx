@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App.tsx";
+import { localClient } from "../../client.ts";
 import { startDesktop } from "../../desktop-start.ts";
 import { resetQueryClient } from "../../query-client.ts";
 import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "../../test-utils.ts";
@@ -240,4 +241,40 @@ it("leaves Router and a project that is gone without a side column", async () =>
   expect(screen.queryByRole("button", { name: "Work" })).toBeNull();
   act(() => { location.hash = "#/c/404"; });
   expect(await screen.findByRole("alert")).toHaveTextContent("Project not available yet");
+});
+
+it("shares one column between Terminal and Work and keeps the terminal page under Settings", async () => {
+  const user = await open();
+  const list = vi.spyOn(localClient, "listTerminals").mockRejectedValue({ code: "network" });
+  const end = vi.spyOn(localClient, "endTerminal").mockResolvedValue(undefined);
+  const terminal = screen.getByRole("button", { name: "Terminal" });
+  await user.click(work());
+  await user.click(terminal);
+  const error = await screen.findByText("Couldn’t open a terminal");
+  expect(terminal).toHaveAttribute("aria-pressed", "true");
+  expect(side("Work")).toBeNull();
+  for (const width of [700, 580, 1280]) {
+    setWidth(width);
+    expect(error).toBeInTheDocument();
+  }
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  await user.click(await screen.findByRole("button", { name: "Close Settings" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(error).toBeInTheDocument();
+  expect(list).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  await waitFor(() => expect(side("Work")).toBeInTheDocument());
+  await user.keyboard("{Control>}`{/Control}");
+  await screen.findByText("Couldn’t open a terminal");
+  await user.click(work());
+  expect(side("Work")).toBeInTheDocument();
+  await user.click(terminal);
+  await screen.findByText("Couldn’t open a terminal");
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  expect(work()).toHaveFocus();
+  expect(side("Work")).toBeNull();
+  await user.click(work());
+  expect(side("Work")).toBeInTheDocument();
+  expect(list).toHaveBeenCalledTimes(3);
+  expect(end).not.toHaveBeenCalled();
 });

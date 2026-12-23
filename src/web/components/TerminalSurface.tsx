@@ -6,7 +6,7 @@ import { API_PATHS, type TerminalClientFrame, type TerminalServerFrame } from ".
 import { FONT_STACKS, type ResolvedTheme } from "../../shared/ui-tokens.ts";
 import { useClient } from "../device-scope.tsx";
 import { TERMINAL_XTERM_SCROLLBACK_LINES } from "../limits.ts";
-import type { TerminalInputBuffer } from "../terminal-input.ts";
+import { TERMINAL_MISSING, TERMINAL_TAKEN_OVER, type TerminalInputBuffer } from "../terminal-input.ts";
 import { readRootRemPx } from "../shell-layout.ts";
 import { isTerminalToggleShortcut, terminalThemeOf, type TerminalUiEvent } from "../terminal-model.ts";
 import { useResolvedTheme } from "../ui-theme.ts";
@@ -119,10 +119,12 @@ export default function TerminalSurface({ id, buffer, requestSeq, onInputReady, 
         ws.close();
       }
     };
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       if (disposed) return;
       buffer.close();
-      if (!exited) dispatch({ type: "disconnected", terminalId: id, message: "Terminal disconnected" });
+      const reason = look === CURRENT_LOOK ? undefined : event?.reason;
+      const message = reason === TERMINAL_TAKEN_OVER || reason === TERMINAL_MISSING ? reason : "Terminal disconnected";
+      if (!exited) dispatch({ type: "disconnected", terminalId: id, message });
     };
     return () => {
       disposed = true;
@@ -131,7 +133,7 @@ export default function TerminalSurface({ id, buffer, requestSeq, onInputReady, 
       ws.onmessage = null;
       ws.close();
     };
-  }, [buffer, client, dispatch, id, requestSeq]);
+  }, [buffer, client, dispatch, id, look, requestSeq]);
   return <div ref={element} className="h-full min-w-0" onPasteCapture={(event) => {
     if (buffer.queuePaste(event.clipboardData.getData("text/plain"))) {
       event.preventDefault();

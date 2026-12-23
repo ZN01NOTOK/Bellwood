@@ -13,6 +13,7 @@ import { onReadScopeRemoved, scopeCovers } from "./read-scope.ts";
 
 interface PanelVisit {
   work?: WorkVisit;
+  terminal?: boolean;
   device: string;
   pmId: number;
   files?: FilesLocation;
@@ -69,7 +70,7 @@ function filesOwner(device: ShellModel["routedDevice"], pmId: number | null) {
     entry.pm?.id === pmId && entry.pm.archivedAt == null && entry.project !== null);
 }
 
-export function usePanelVisits(model: ShellModel, c: ShellContent, host: FilePreviewHostApi, mobile: MobilePanel) {
+export function usePanelVisits(model: ShellModel, c: ShellContent, host: FilePreviewHostApi, mobile: MobilePanel, withTerminal = false) {
   const { route, current, routedDevice, navigation, fleet, navigate } = model;
   const [visits] = useState(() => new LRUCache<string, PanelVisit>({ max: PROJECT_FILES_VISITS_MAX }));
   usePanelDisplay(visits, model, c, host, mobile);
@@ -94,7 +95,10 @@ export function usePanelVisits(model: ShellModel, c: ShellContent, host: FilePre
   }, [visits, device, key, pmId]);
   useEffect(() => {
     for (const [id, item] of visits) {
-      const entry = filesOwner(fleet.devices.find(d => d.key === item.device), item.pmId);
+      const computer = fleet.devices.find(d => d.key === item.device);
+      if (item.terminal !== undefined && !item.files && computer && (computer.state.phase !== "ready" ||
+        computer.state.pms.some(pm => pm.id === item.pmId && pm.archivedAt == null))) continue;
+      const entry = filesOwner(computer, item.pmId);
       const folder = item.files?.folderId;
       if (!entry || (folder != null && !entry.folders.some(f => f.id === folder && f.removedAt === null))) visits.delete(id);
     }
@@ -110,7 +114,39 @@ export function usePanelVisits(model: ShellModel, c: ShellContent, host: FilePre
   const files = owner && key && pmId !== null
     ? { key: [device, pmId, owner.pm?.createdAt, key].join("/"), pmId, initial, folders } : null;
   const work = useWorkVisits(visits, model, c, mobile !== null);
-  return { open, files, remember, work };
+  const terminal = useTerminalVisit(visits, model, c, withTerminal);
+  return { open, files, remember, work, terminal };
+}
+
+function useTerminalVisit(visits: LRUCache<string, PanelVisit>, model: ShellModel, c: ShellContent, enabled: boolean) {
+  const { navigation, navigate, current, route } = model;
+  const { pageId } = navigation.nav;
+  const device = current.key;
+  const pmId = c.active?.pm?.archivedAt == null ? c.active?.pm?.id : undefined;
+  const conversationId = c.active?.id;
+  const { workTab, toggleRail } = c;
+  const [, redraw] = useState(0);
+  const here = pageId && visits.peek(pageId);
+  const eligible = enabled && route?.view === "conversation" && route.id === conversationId && pmId !== undefined;
+  const shown = eligible &&
+    (here ? here.device === device && here.pmId === pmId && here.terminal === true
+      : Array.from(visits.values()).find((item) => item.device === device && item.pmId === pmId)?.terminal === true);
+  useLayoutEffect(() => {
+    if (eligible && pageId && pmId !== undefined) visits.set(pageId, { ...visits.peek(pageId), device, pmId, terminal: shown });
+  }, [eligible, shown, pageId, pmId, device, visits]);
+  const open = useCallback(() => {
+    if (pmId === undefined || conversationId === undefined) return;
+    const id = newClientId();
+    visits.set(id, { device, pmId, terminal: true, display: { open: true, tab: workTab, preview: null, drawer: false } });
+    toggleRail(true);
+    navigate({ view: "conversation", id: conversationId, ...routeDeviceOf(device) }, false, undefined, id);
+  }, [pmId, conversationId, visits, device, workTab, toggleRail, navigate]);
+  const clear = useCallback(() => {
+    if (!shown || !pageId || pmId === undefined) return;
+    visits.set(pageId, { ...visits.peek(pageId), device, pmId, terminal: false });
+    redraw((n) => n + 1);
+  }, [shown, pageId, pmId, device, visits]);
+  return { shown, open, clear };
 }
 
 function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, c: ShellContent, mobile: boolean): WorkAccess | null {

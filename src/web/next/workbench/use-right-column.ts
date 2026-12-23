@@ -1,12 +1,13 @@
 import { useCallback } from "react";
 import type { ConversationId, MessageId } from "../../../shared/index.ts";
 import type { ShellContent, ShellModel } from "../../components/WorkPanelShell.tsx";
-import { routeDeviceOf } from "../../devices.ts";
+import { isDeviceWritable, routeDeviceOf } from "../../devices.ts";
 import { useWorkPanelPreview } from "../../file-preview-host.tsx";
 import { usePanelVisits } from "../../panel-visits.ts";
 import { routeHash } from "../../route.ts";
 import { useUnsavedGuard } from "../../unsaved-guard.tsx";
 import { useSideChatNavigation } from "../../use-side-chat.ts";
+import { useTerminalHistory } from "./terminal/terminal-history.ts";
 import { panelContentOf } from "./panel-content.ts";
 import type { PanelContent } from "./panel-content.ts";
 
@@ -28,8 +29,8 @@ export function useRightColumn(model: ShellModel, c: ShellContent) {
   const sideChat = useSideChatNavigation(model, c, railOpen, opened);
   const { draft, draftPreview, discard } = sideChat;
   const host = draft || draftPreview.activePreview ? draftPreview : opened;
-  const { open, files, remember, work } = usePanelVisits(model, c, opened, null);
-  const content = availableOf(panelContentOf({ route, railOpen, preview: host.activePreview, draft }), model, c, files !== null);
+  const { open, files, remember, work, terminal: { shown, open: showTerminal, clear: clearTerminal } } = usePanelVisits(model, c, opened, null, true);
+  const content = availableOf(panelContentOf({ route, railOpen, terminal: shown, preview: host.activePreview, draft }), model, c, files !== null);
 
   const { closePreview } = opened;
   const uncover = useCallback(() => {
@@ -42,19 +43,21 @@ export function useRightColumn(model: ShellModel, c: ShellContent) {
   }, [activeId, route, current.key, navigate]);
   const showWork = useCallback(() => guard(() => {
     uncover();
+    clearTerminal();
     toggleRail(true);
     toConversation();
-  }), [guard, uncover, toggleRail, toConversation]);
+  }), [guard, uncover, clearTerminal, toggleRail, toConversation]);
 
   const isWork = content?.kind === "work";
   /** Closes the whole column and keeps it closed. Router has only the reader to close. */
   const close = useCallback((onClosed?: () => void) => guard(() => {
     uncover();
+    clearTerminal();
     if (isWork) work?.reset();
     if (activeId !== null) toggleRail(false);
     toConversation();
     onClosed?.();
-  }), [guard, uncover, isWork, work, activeId, toggleRail, toConversation]);
+  }), [guard, uncover, clearTerminal, isWork, work, activeId, toggleRail, toConversation]);
 
   const toggleWork = useCallback(() => {
     if (!isWork) return showWork();
@@ -76,6 +79,19 @@ export function useRightColumn(model: ShellModel, c: ShellContent) {
   }, [activePreview, closeReader, guard, draft, discard, isWork, work, backToPreviousPage, showWork]);
 
   const pmId = c.active?.pm?.archivedAt == null ? c.active?.pm?.id : undefined;
+  const history = useTerminalHistory(model.fleet.devices);
+  const online = isDeviceWritable(current.status, current.state);
+  const terminal = pmId === undefined || !c.active || c.unresolvedProject || c.routerActive ||
+    (route?.device !== undefined && model.routedDevice?.key !== current.key) ? null : {
+    device: current.key, pmId, online, history, folders: c.active.folders.filter((folder) => folder.removedAt == null),
+  };
+  const openTerminal = () => {
+    if (!terminal?.online) return;
+    guard(() => {
+      uncover();
+      showTerminal();
+    });
+  };
   const openFiles = useCallback((folderId?: number) => {
     if (pmId === undefined) return;
     guard(() => {
@@ -98,9 +114,9 @@ export function useRightColumn(model: ShellModel, c: ShellContent) {
     openAsk(id);
   }), [guard, work, toggleRail, openAsk]);
 
-  const canGoBack = (isWork && work !== null && work.visit.target.view !== "overview") || content?.kind === "worker" || content?.kind === "side-chat-draft" ||
-    (content?.kind === "reader" && (under !== null || draft !== null || (host !== opened && opened.activePreview !== null)));
-  return { content, host, work, files, remember, sideChat, canGoBack, back, close, toggleWork, openFiles, openWorker, openMessage };
+  const canGoBack = content?.kind === "terminal" || (isWork && work !== null && work.visit.target.view !== "overview") || content?.kind === "worker" || content?.kind === "side-chat-draft" ||
+    (content?.kind === "reader" && (shown || under !== null || draft !== null || (host !== opened && opened.activePreview !== null)));
+  return { content, host, work, terminal, openTerminal, files, remember, sideChat, canGoBack, back, close, toggleWork, openFiles, openWorker, openMessage };
 }
 
 export type RightColumnState = ReturnType<typeof useRightColumn>;

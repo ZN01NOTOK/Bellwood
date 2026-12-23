@@ -4,6 +4,7 @@ export const screens = [
   { file: "index.tsx", name: "Workbench" },
   { file: "MainColumn.tsx", name: "MainColumn" },
   { file: "RightColumn.tsx", name: "RightColumn" },
+  { file: "terminal/TerminalPage.tsx", name: "TerminalPage" },
   { file: "ProfilePage.tsx", name: "ProfilePage" },
   { file: "work/WorkPage.tsx", name: "WorkPage" },
   { file: "work/WorkHome.tsx", name: "WorkHome" },

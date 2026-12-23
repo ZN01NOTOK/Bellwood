@@ -1356,7 +1356,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
     const manual = readFileSync(join(REPO_ROOT, "docs/ui-standard.md"), "utf8");
     expect(manual).toContain(migration);
     expect(readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8")).toContain(migration);
-    for (const id of ["target:rows", "target:settings-rows", "target:buttons", "target:questions", "target:replies"]) {
+    for (const id of ["target:few-states", "target:rows", "target:settings-rows", "target:buttons", "target:questions", "target:replies"]) {
       expect(manual).toContain(`\`${id}\``);
       expect(TARGET_RULES.some((r) => r.id === id)).toBe(true);
     }

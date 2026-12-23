@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { validateSideChatReturnSummary, type ConversationId } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorText, newClientId } from "../format.ts";
+import { useLeaveCheck } from "../leave-checks.ts";
 import { Button } from "../ui/button.tsx";
 import { Textarea } from "../ui/input.tsx";
 import { Switch } from "../ui/switch.tsx";
@@ -39,6 +40,7 @@ export function SideChatReturnPanel({ pmName, initialSummary, drafting, draftErr
   const [invalid, setInvalid] = useState(false);
   const [clientId] = useState(newClientId);
   const summary = edit ?? initialSummary ?? "";
+  useLeaveCheck("unsaved", edit !== null && edit !== (initialSummary ?? ""));
   async function submit() {
     const checked = validateSideChatReturnSummary(summary);
     if (!checked.ok) { setInvalid(true); setError(checked.error); return; }

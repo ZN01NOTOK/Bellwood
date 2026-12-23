@@ -32,6 +32,16 @@ Bellwood's macOS desktop shell (`apps/macos/`) is a native Swift application (`A
 - Packaged runtimes have no `.git` next to `package.json` (`bundled`) and show the sidebar `Update` reminder and download button in **Settings -> General**; source checkouts only display status. `AGENT_HUB_UPDATE_RELEASE_URL` (loopback HTTP only) and `AGENT_HUB_UPDATE_INSTALL_KIND` support offline tests.
 - `src/web/preload-recovery.ts` converts a `vite:preloadError` after an upgrade into a single page reload per build and chunk pair in `sessionStorage`.
 
+### Progress build of the new desktop
+
+`pnpm build:desktop-progress` writes a web app to `dist/web` that can open the finished screens of the new desktop. It is for a source checkout on the owner's own computer and is never released: every workflow and installer runs `pnpm build`, which leaves the entry out, and `pnpm verify` fails when a normal build holds it.
+
+1. Update the checkout to merged `main` and run `pnpm build:desktop-progress`.
+2. Restart the daemon with `hub self-reload`, or start it with `node src/daemon/main.ts`. `pnpm start`, `pnpm build`, `hub self-reload --build`, and `scripts/build-mac-app.sh --build-web` build the normal app over it, so run step 1 again after any of them.
+3. Reload the window. **Settings -> General** shows **New desktop** once a `screens.ts` under `src/web/next/` lists a finished screen. The choice lasts for that window only, and **Back to current desktop** ends it.
+
+A page decides between the phone and the desktop shell once, when it loads with the new desktop chosen. A keyboard, a split view, or a fold does not change it until the next load, and an automatic reload waits while it would open the other shell.
+
 ## Windows packaging
 
 Bellwood runs natively on Windows x64 (`Windows 10 1809+`, with `Windows 11 24H2+` recommended for outer MXC read-only containers) without WSL 2 or administrator privileges (`apps/windows/` and `src/daemon/platform/win32/`). See [Worker write and read scope](write-scope.md#windows-fusa-win-helper-fusa-runexe) for NTFS ACL, restricted-token, and MXC sandbox details.

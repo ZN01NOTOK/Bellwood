@@ -285,9 +285,12 @@ describe("对话列的宽度（docs/ui-standard.md 第 8 条，照 t3code）", (
   it("uses body size for reading and keeps the smaller explicit prose role on phones", () => {
     expect(value(body("body"), "font-size")).toBe("var(--text-body)");
     expect(value(body("@utility type-prose"), "font-size")).toBe("var(--text-body)");
-    const phone = css.match(/@media ([^{]+)\{\s*\.type-prose\s*\{\s*font-size:\s*([^;]+);/);
+    const phone = css.match(/@media ([^{]+)\{\s*:where\(:root:not\(\[data-start-shell="desktop"\]\)\) (\.type-prose\s*\{[^}]*\}\s*):where\(:root:not\(\[data-start-shell="desktop"\]\)\) (body\s*\{[^}]*\})\s*\}/);
     expect(phone?.[1]?.trim()).toBe(MOBILE_SHELL_QUERY);
-    expect(phone?.[2]).toBe("var(--text-minor)");
+    expect(phone?.[2]).toContain("font-size: var(--text-minor);");
+    const fixed = css.match(/:where\(\[data-start-shell="mobile"\]\) (\.type-prose\s*\{[^}]*\}\s*):where\(\[data-start-shell="mobile"\]\) (body\s*\{[^}]*\})/);
+    const plain = (text?: string) => text?.replace(/\s+/g, " ").trim();
+    expect([plain(fixed?.[1]), plain(fixed?.[2])]).toEqual([plain(phone?.[2]), plain(phone?.[3])]);
     expect(css).not.toMatch(/\.chat-text\s*\{[^}]*--text-body/);
     expect(css).not.toMatch(/\[data-router-quick\]\s*\{[^}]*--text-body/);
   });

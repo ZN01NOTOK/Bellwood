@@ -44,11 +44,11 @@ import { sendForRead, useReadEnded, useReadMutation } from "./data-view.ts";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceKey, type DeviceView } from "./devices.ts";
 import { errorText, nameError, webErrorText, type ErrorLike } from "./format.ts";
-import { SECOND_TICK_MS } from "./limits.ts";
+import { SECOND_TICK_MS, SIGN_IN_UNANSWERED_MS } from "./limits.ts";
 import { modelsQueryKey } from "./models.tsx";
 import type { NotifySettings } from "./notify.ts";
 import { invalidateDeviceCapabilities } from "./capabilities-model.ts";
-import { ACCOUNT_QUERY_KEY, accountQueryFn, advanceQueryGeneration, advanceQueryGenerationsWithPrefix, claimAccountTicket, commitAccountStatus, useHubQueryClient } from "./query-client.ts";
+import { ACCOUNT_QUERY_KEY, SIGN_IN_MUTATION_KEY, accountQueryFn, advanceQueryGeneration, advanceQueryGenerationsWithPrefix, claimAccountTicket, commitAccountStatus, useHubQueryClient } from "./query-client.ts";
 import {
   claimProviderAuthFlowAutoOpen,
   cleanupAuthFlow,
@@ -217,46 +217,64 @@ export function useDeviceRemove(device: Pick<DeviceView, "info">, onChanged?: ()
   return { busy, error, remove, clearError };
 }
 
+const accountQuery = (qc: QueryClient) => ({ queryKey: ACCOUNT_QUERY_KEY, queryFn: accountQueryFn(qc, fetchAccount), staleTime: Infinity });
+
+/** Only the ticket decides whether an answer is kept: the page that asked may be closed by then. */
+async function writeAccount(qc: QueryClient, send: () => Promise<AccountStatusView>): Promise<boolean> {
+  const ticket = claimAccountTicket(qc);
+  return commitAccountStatus(qc, ticket, await send());
+}
+
+/** A sign-in goes on in the daemon without its page, so the window reads every change of the account until it has ended. One that got no answer may still begin. */
+function isSignInOpen(qc: QueryClient, account: AccountStatusView | undefined): boolean {
+  if (account?.state === "signing_in") return true;
+  const requests = qc.getMutationCache().findAll({ mutationKey: SIGN_IN_MUTATION_KEY });
+  return requests.some(({ state: { status, error } }) => status === "pending" || (error instanceof ApiError && error.status === 0));
+}
+
 export function useAccount({ enabled = true }: { enabled?: boolean } = {}) {
   const qc = useHubQueryClient();
-  const query = useQuery({ queryKey: ACCOUNT_QUERY_KEY, queryFn: accountQueryFn(qc, fetchAccount), staleTime: Infinity, enabled }, qc);
+  const query = useQuery({ ...accountQuery(qc), enabled: ({ state }) => enabled || isSignInOpen(qc, state.data) }, qc);
   const [error, setError] = useState<ErrorLike | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
+  const signIn = useMutation({
+    mutationKey: SIGN_IN_MUTATION_KEY,
+    gcTime: SIGN_IN_UNANSWERED_MS,
+    mutationFn: async (relayUrl: string | undefined) => {
+      const isNewest = await writeAccount(qc, () => postAccountLogin(relayUrl ? { relayUrl } : {}));
+      // The daemon reports a change before it answers whoever asked for it, so the sign-in is known only once that is read.
+      if (!isNewest) await qc.fetchQuery(accountQuery(qc));
+    },
+  }, qc);
   const run = useCallback(
-    async (key: string, action: () => Promise<AccountStatusView | void>): Promise<boolean> => {
+    async (key: string, action: () => Promise<unknown>): Promise<boolean> => {
       if (busy !== null) return false;
-      const ticket = claimAccountTicket(qc);
       setBusy(key);
       setError(null);
       try {
-        const next = await action();
-        if (mountedRef.current && next !== undefined) commitAccountStatus(qc, ticket, next);
+        await action();
         return true;
       } catch (err) {
-        if (mountedRef.current) setError(webErrorText(err));
+        setError(webErrorText(err));
         return false;
       } finally {
-        if (mountedRef.current) setBusy(null);
+        setBusy(null);
       }
     },
-    [busy, qc],
+    [busy],
   );
+  const write = (key: string, send: () => Promise<AccountStatusView>) => run(key, () => writeAccount(qc, send));
   return {
     status: query.data ?? null,
     loadError: query.error ? webErrorText(query.error) : null,
     error,
     busy,
-    signIn: (relayUrl?: string) => run("login", () => postAccountLogin(relayUrl ? { relayUrl } : {})),
-    cancelSignIn: () => run("cancel", cancelAccountLogin),
-    signOut: () => run("logout", postAccountLogout),
-    beginApproval: (requestId: string) => run(`begin:${requestId}`, () => postApprovalBegin(requestId)),
-    answerApproval: (requestId: string, match: boolean) => run(`answer:${match ? "match" : "reject"}:${requestId}`, () => postApprovalAnswer(requestId, match)),
-    setPriority: (priority: DeviceId[], targetId?: DeviceId) => run(targetId ? `priority:${targetId}` : "priority", () => putCenterPriority(priority)),
+    signIn: (relayUrl?: string) => run("login", () => signIn.mutateAsync(relayUrl)),
+    cancelSignIn: () => write("cancel", cancelAccountLogin),
+    signOut: () => write("logout", postAccountLogout),
+    beginApproval: (requestId: string) => write(`begin:${requestId}`, () => postApprovalBegin(requestId)),
+    answerApproval: (requestId: string, match: boolean) => write(`answer:${match ? "match" : "reject"}:${requestId}`, () => postApprovalAnswer(requestId, match)),
+    setPriority: (priority: DeviceId[], targetId?: DeviceId) => write(targetId ? `priority:${targetId}` : "priority", () => putCenterPriority(priority)),
   };
 }
 

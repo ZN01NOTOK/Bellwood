@@ -5,6 +5,8 @@ import { LEGACY_UI_PARTS, UI_PART_EXPORTS, UI_PARTS, UI_PARTS_TO_BUILD } from ".
 import { AST_EXPRESSION_WRAPPERS, isAstNode, memberPropertyName, staticStringValue, unwrapExpression, type AstNode } from "./ast-guard.ts";
 
 export const NEXT_DIR = "src/web/next/";
+/** The one file that the app may load, and the only one that may load the areas. */
+export const DESKTOP_ENTRY = `${NEXT_DIR}index.tsx`;
 export const REACT_FACTORIES: ReadonlySet<string> = new Set(["createElement", "cloneElement", "createFactory", "lazy", "jsx", "jsxs", "jsxDEV"]);
 
 const UI_PACKAGE = /^(?:@radix-ui\/|vaul$|lucide-react$|react-markdown$|react-resizable-panels$|react\/jsx-)/;

@@ -14,6 +14,7 @@ import { ApiError } from "../client.ts";
 import { useReadEnded, useReadMutation } from "../data-view.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorText } from "../format.ts";
+import { useLeaveCheck } from "../leave-checks.ts";
 import { cn } from "../lib/utils.ts";
 import {
   commitMemoryFileDelete,
@@ -72,6 +73,7 @@ function EditMemoryFileRow({
   const [draft, setDraft] = useState<string | null>(null);
   const content = draft ?? data?.content ?? "";
   const dirty = !readOnly && data !== undefined && content !== data.content;
+  useLeaveCheck("unsaved", dirty);
   const bytes = utf8Bytes(content);
   const contentProblem = bytes > MEMORY_FILE_MAX_BYTES ? "File can be at most 64 KB" : null;
   const nearLimit = contentProblem === null && bytes >= SOFT_FILE_BYTES;
@@ -403,6 +405,7 @@ export function NewMemoryFileForm({
   const [path, setPath] = useState("");
   const [content, setContent] = useState("");
   const dirty = path !== "" || content !== "";
+  useLeaveCheck("unsaved", dirty);
 
   useEffect(() => {
     onDirtyChange(dirty);

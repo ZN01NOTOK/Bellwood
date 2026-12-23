@@ -6,6 +6,7 @@ import {
   isAgentVendor,
   type WorkerPick,
 } from "../shared/index.ts";
+import { fitsStart } from "./desktop-start.ts";
 import { ENDED_TARGET, storedOwner, type DraftOwner, type DraftOwners } from "./draft-owners.ts";
 import { byteLength } from "./format.ts";
 
@@ -68,34 +69,50 @@ function validPick(raw: unknown): WorkerPick | null | undefined {
 const NO_DRAFT: DraftValue = { text: "", pick: null, target: null };
 const isEmptyDraft = ({ text, pick, target }: DraftValue) => text === "" && pick === null && target === null;
 
-function loadRestored(now: number): StoredDraft[] {
+/** A draft the way a page takes it back, or null when it would not. */
+function readDraft(raw: unknown, now: number): StoredDraft | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const item = raw as Record<string, unknown>;
+  const { key, text, savedAt } = item;
+  const pick = validPick(item.pick);
+  const target = item.target ?? null;
+  if (typeof key !== "string" || typeof text !== "string" || typeof savedAt !== "number" || pick === undefined) return null;
+  if (target !== null && typeof target !== "string") return null;
+  if (now - savedAt > AUTO_RELOAD_DRAFT_TTL_MS || isEmptyDraft({ text, pick, target })) return null;
+  return { key, text, pick, target, savedAt, owner: storedOwner(item.owner), targetOwner: storedOwner(item.targetOwner) };
+}
+
+function readDrafts(store: Storage, now: number): StoredDraft[] {
   const drafts: StoredDraft[] = [];
+  const raw = store.getItem(DRAFTS_STORAGE_KEY);
+  if (raw === null) return drafts;
+  const parsed = JSON.parse(raw) as { drafts?: unknown };
+  let bytes = 0;
+  for (const item of Array.isArray(parsed.drafts) ? parsed.drafts.slice(0, AUTO_RELOAD_MAX_DRAFTS) : []) {
+    const draft = readDraft(item, now);
+    if (draft === null) continue;
+    const size = byteLength(JSON.stringify(draft));
+    if (bytes + size > AUTO_RELOAD_MAX_DRAFT_BYTES) continue;
+    bytes += size;
+    drafts.push(draft);
+  }
+  return drafts;
+}
+
+function loadRestored(now: number): StoredDraft[] {
   const store = storage();
-  if (store === null) return drafts;
+  if (store === null) return [];
+  let drafts: StoredDraft[];
   try {
-    const raw = store.getItem(DRAFTS_STORAGE_KEY);
-    if (raw === null) return drafts;
-    const parsed = JSON.parse(raw) as { drafts?: unknown };
-    const list = Array.isArray(parsed.drafts) ? parsed.drafts.slice(0, AUTO_RELOAD_MAX_DRAFTS) : [];
-    let bytes = 0;
-    for (const item of list as Record<string, unknown>[]) {
-      if (typeof item !== "object" || item === null) continue;
-      const { key, text, savedAt } = item;
-      const pick = validPick(item.pick);
-      const target = item.target ?? null;
-      if (typeof key !== "string" || typeof text !== "string" || typeof savedAt !== "number" || pick === undefined) continue;
-      if (target !== null && typeof target !== "string") continue;
-      if (now - savedAt > AUTO_RELOAD_DRAFT_TTL_MS || isEmptyDraft({ text, pick, target })) continue;
-      const draft: StoredDraft = { key, text, pick, target, savedAt, owner: storedOwner(item.owner), targetOwner: storedOwner(item.targetOwner) };
-      const size = byteLength(JSON.stringify(draft));
-      if (bytes + size > AUTO_RELOAD_MAX_DRAFT_BYTES) continue;
-      bytes += size;
-      drafts.push(draft);
-    }
-    writeDrafts(store, drafts);
+    drafts = readDrafts(store, now);
   } catch {
     store.removeItem(DRAFTS_STORAGE_KEY);
     return [];
+  }
+  try {
+    writeDrafts(store, drafts);
+  } catch {
+    // Written back a little longer than it was stored, it may not fit. The stored copy still holds all of these.
   }
   return drafts;
 }
@@ -152,18 +169,22 @@ export function registerDraftSource(source: DraftSource): () => void {
   return () => sources.delete(source);
 }
 
-export function saveDrafts(now = Date.now()): void {
-  const store = storage();
-  if (store === null) return;
+function currentDrafts(now: number): StoredDraft[] {
   const waiting = restoredDrafts(now).filter(({ savedAt }) => now - savedAt <= AUTO_RELOAD_DRAFT_TTL_MS);
   const typed = new Map<string, StoredDraft>();
   for (const source of sources) {
     for (const [key, value] of source()) if (!isEmptyDraft(value)) typed.set(key, { key, ...value, savedAt: now });
   }
+  // Apart from what waits: as one draft, both would go by the owner and the age of only one of them.
+  return [...typed.values(), ...waiting].sort((a, b) => b.savedAt - a.savedAt);
+}
+
+export function saveDrafts(now = Date.now()): void {
+  const store = storage();
+  if (store === null) return;
   const kept: StoredDraft[] = [];
   let bytes = 0;
-  // Apart from what waits: as one draft, both would go by the owner and the age of only one of them.
-  for (const draft of [...typed.values(), ...waiting].sort((a, b) => b.savedAt - a.savedAt)) {
+  for (const draft of currentDrafts(now)) {
     if (kept.length >= AUTO_RELOAD_MAX_DRAFTS) break;
     const size = byteLength(JSON.stringify(draft));
     if (bytes + size > AUTO_RELOAD_MAX_DRAFT_BYTES) continue;
@@ -173,6 +194,20 @@ export function saveDrafts(now = Date.now()): void {
   try {
     writeDrafts(store, kept);
   } catch {
+  }
+}
+
+/** Saves the drafts and reads them the way the next page will. False when any would be missing there, or an older one would stand in. */
+export function saveEveryDraft(now = Date.now()): boolean {
+  saveDrafts(now);
+  const expected = currentDrafts(now).map((draft) => JSON.stringify(readDraft(draft, now)));
+  const store = storage();
+  if (store === null) return expected.length === 0;
+  try {
+    const found = readDrafts(store, now).map((draft) => JSON.stringify(draft));
+    return found.length === expected.length && expected.every((draft) => found.includes(draft));
+  } catch {
+    return false;
   }
 }
 
@@ -208,7 +243,7 @@ export function createAutoReloader(env: AutoReloadEnv): AutoReloader {
 
   const attempt = () => {
     timer = undefined;
-    if (env.isStreaming() || dialogOpen() || uploading() || isComposing()) {
+    if (!fitsStart() || env.isStreaming() || dialogOpen() || uploading() || isComposing()) {
       timer = setTimeout(attempt, recheckMs);
       return;
     }

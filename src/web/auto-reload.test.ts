@@ -92,6 +92,20 @@ describe("草稿存进 sessionStorage、刷新后认领回来", () => {
     expect(window.sessionStorage.getItem(DRAFTS_STORAGE_KEY)).toBeNull();
   });
 
+  it("hands every stored draft back when the page has no room to store them again", () => {
+    source({ a: { text: "Kept", pick: null, target: null }, b: { text: "Also kept", pick: null, target: null } });
+    saveDrafts();
+    const raw = window.sessionStorage.getItem(DRAFTS_STORAGE_KEY)!;
+    resetAutoReloadForTests();
+    const write = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (value.length > raw.length) throw new DOMException("full", "QuotaExceededError");
+      write.call(this, key, value);
+    });
+    expect([takeRestoredDraft("a")?.text, takeRestoredDraft("b")?.text]).toEqual(["Kept", "Also kept"]);
+    expect(stored()?.drafts.map((d) => d.key)).toEqual(["a", "b"]);
+  });
+
   it("未认领草稿在页面长期开着后过期，不再恢复", () => {
     vi.useFakeTimers();
     source({ a: { text: "a", pick: null, target: null }, b: { text: "b", pick: null, target: null } });

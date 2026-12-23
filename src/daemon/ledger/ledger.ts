@@ -78,6 +78,7 @@ import { createLedgerWorkerRoles } from "./worker-roles.ts";
 import { assertWorkerOpenForUser, createLedgerWorkers, notStarted } from "./workers.ts";
 import { installWorkerKindGuards } from "./workers/kind.ts";
 import type { EndedWorktreeCandidate } from "./workers.ts";
+import type { listGraphWorktrees } from "./graph-worktrees.ts";
 
 export interface SqliteLedger extends Ledger {
   readonly appApprovals: ReturnType<typeof createLedgerWorkers>["appApprovals"];
@@ -85,11 +86,12 @@ export interface SqliteLedger extends Ledger {
   unarchivePm(pmId: PmId): Pm;
   purgeExpiredArchivedPms(nowMs?: number): PmId[];
   purgeExpiredWorkerConversations(nowMs?: number, maxRows?: number): WorkerPurgeBatch;
-  purgeExpiredRouterAndGraphRecords(nowMs?: number, maxRows?: number): { rows: number; more: boolean };
+  purgeExpiredRouterRecords(nowMs?: number, maxRows?: number): { rows: number; more: boolean };
   purgeGrowingTables(nowMs?: number, maxRows?: number): TableRetentionBatch;
   trimEndedWorkerSteps(sessionId: SessionId): number;
   readonly branchOwners: ReturnType<typeof createLedgerWorkers>["cleanup"]["branchOwners"];
   listEndedWorktreeWorkers(): EndedWorktreeCandidate[];
+  listGraphWorktrees(): ReturnType<typeof listGraphWorktrees>;
   isReviewWorktreeSession(sessionId: SessionId): boolean;
   isWorkerCleanable(workerId: WorkerId): boolean;
   getRouterSettings: LedgerRouter["getSettings"];
@@ -192,7 +194,7 @@ function buildLedgerFiles(options: LedgerOptions, userHome: string, dataHome: st
     launchDir: options.launchDir,
     setupLogsDir: options.setupLogsDir,
     userHome,
-    resolveFolder: options.resolveFolder ?? createResolveFolder({ dataHome, userHome }),
+    resolveFolder: options.resolveFolder ?? createResolveFolder({ dataHome, userHome, worktreeRoots: options.extraWorktreeRoots }),
     writeFile: options.writeFileAtomic ?? defaultWriteFileAtomic,
   };
 }
@@ -776,9 +778,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     purgeExpiredWorkerConversations: workerRetention.purgeBatch,
     purgeGrowingTables: (nowMs = ctx.now(), maxRows = WORKER_PURGE_BATCH_ROWS) => tableRetention.purgeAllBatch(nowMs, maxRows),
     trimEndedWorkerSteps: tableRetention.trimEndedWorkerSteps,
-    purgeExpiredRouterAndGraphRecords(nowMs = ctx.now(), maxRows = WORKER_PURGE_BATCH_ROWS) {
-      let rows = router.purgeExpiredBatch(nowMs, maxRows);
-      if (rows < maxRows) rows += taskGraphs.purgeExpiredBatch(nowMs, maxRows - rows);
+    purgeExpiredRouterRecords(nowMs = ctx.now(), maxRows = WORKER_PURGE_BATCH_ROWS) {
+      const rows = router.purgeExpiredBatch(nowMs, maxRows);
       return { rows, more: rows >= maxRows };
     },
 
@@ -840,10 +841,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     isSystemMessageCurrent: (id) => isSystemMessageCurrent(db, id, ctx.now(), workers.isWorkerInFlight, workers.backgroundWaits.isReminderCurrent),
     retireStaleSystemMessage: messages.retireStaleSystemMessage,
     graphPrTargets: (sessionId, graphId) => taskGraphs.graphPrTargets(getAgentSession(db, sessionId), graphId),
-    graphNeedsCapabilityInventory: (sessionId, command, body) =>
-      taskGraphs.graphNeedsCapabilityInventory(getAgentSession(db, sessionId), command, body),
-    graphAutoDispatchVendors: (sessionId, command, body) =>
-      taskGraphs.graphAutoDispatchVendors(getAgentSession(db, sessionId), command, body),
+    graphNeedsCapabilityInventory: (sessionId, graphId) => taskGraphs.graphNeedsCapabilityInventory(getAgentSession(db, sessionId), graphId),
+    graphAutoDispatchVendors: (sessionId, graphId) => taskGraphs.graphAutoDispatchVendors(getAgentSession(db, sessionId), graphId),
     graphDeliveryProbeTarget: taskGraphs.graphDeliveryProbeTarget, enrichDeliveryNoteMessage: taskGraphs.enrichDeliveryNoteMessage,
     workerHandoffNavTarget: taskGraphs.workerHandoffNavTarget, enrichWorkerHandoffNav: taskGraphs.enrichWorkerHandoffNav,
 

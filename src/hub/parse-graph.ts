@@ -1,17 +1,12 @@
 import { TASK_GRAPH_STATUSES, validateAskOptions } from "../shared/domain.ts";
+import { GRAPH_AUTHORING_RETIRED } from "../shared/hub.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { UsageError, type Parsed, type GroupArgs, allowOnly, expectOptionalPositional, expectPositionals, idOf, requireStdin } from "./args.ts";
 
 const hub = HUB_COMMAND;
 
-export function parseGraphAuthorCommand({ group, action, rest, values }: GroupArgs): Parsed | undefined {
-  if (group === "graph" && action === "create") {
-    allowOnly(values, ["title", "stdin"], "graph create");
-    expectPositionals(rest, 0, "graph create");
-    const body: Record<string, unknown> = {};
-    if (values.title !== undefined) body.title = values.title;
-    return { command: "graph.create", body, textSource: requireStdin(values, "graph create"), textField: "specJson" };
-  }
+export function parseGraphReadCommand({ group, action, rest, values }: GroupArgs): Parsed | undefined {
+  if (group === "graph" && (action === "create" || action === "patch")) throw new UsageError(GRAPH_AUTHORING_RETIRED);
   if (group === "graph" && action === "show") {
     allowOnly(values, [], "graph show");
     expectOptionalPositional(rest, "graph show");
@@ -85,13 +80,6 @@ export function parseGraphAuthorCommand({ group, action, rest, values }: GroupAr
 }
 
 export function parseGraphStepCommand({ group, action, rest, values }: GroupArgs): Parsed | undefined {
-  if (group === "graph" && action === "patch") {
-    allowOnly(values, ["stdin"], "graph patch");
-    expectOptionalPositional(rest, "graph patch");
-    const body: Record<string, unknown> = {};
-    if (rest[0] !== undefined) body.graphId = idOf(rest[0], "graph patch", "任务图");
-    return { command: "graph.patch", body, textSource: requireStdin(values, "graph patch"), textField: "specJson" };
-  }
   if (group === "graph" && action === "done") {
     allowOnly(values, ["graph", "pr", "commit", "branch", "summary", "stdin"], "graph done");
     expectPositionals(rest, 1, "graph done");

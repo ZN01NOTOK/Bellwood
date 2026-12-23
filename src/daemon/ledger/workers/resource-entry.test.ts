@@ -15,13 +15,12 @@ import { createLocalTargetPort } from "../../router/target-port.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HubArgs } from "../../../shared/hub.ts";
 import type { ActionRow } from "../../../shared/actions.ts";
-import * as protection from "../../../shared/worker-protection.ts";
 import { listActions } from "../../actions/queue.ts";
 import { createMultiVendorDriver } from "../../driver/multi-driver.ts";
 import { createSessionEndHandler, createSessionSendHandler, createWorktreeCreateHandler, type HandlerDeps, type WorktreeHandlerDeps } from "../../handlers.ts";
 import { openTestDb } from "../../store/test-helpers.ts";
 import { createWorkerExit } from "../../worker-exit.ts";
-import { workerOpsFixture } from "../test-helpers.ts";
+import { claimingSlot, workerOpsFixture } from "../test-helpers.ts";
 import * as exits from "./exit-evidence.ts";
 import * as readiness from "./resource-readiness.ts";
 import { tryReleaseIn } from "./resources.ts";
@@ -50,7 +49,6 @@ beforeEach(() => {
   const ledger = vi.spyOn(workers, "createWorkersCtx");
   f = workerOpsFixture({ workerExit: exit, workerPlatform: "darwin" }, db);
   w = ledger.mock.results[0]!.value;
-  vi.spyOn(protection, "missingProtections").mockImplementation(keys => keys.filter(k => k !== "resourceClaims"));
   vi.spyOn(readiness, "historyCovered").mockReturnValue(true);
 });
 afterEach(async () => {
@@ -60,12 +58,10 @@ afterEach(async () => {
   await f.close();
 });
 
-function start(requestId = "first", extra: Partial<HubArgs<"worker.start">> = {}, session = f.pm.sessionId) {
-  const args = { title: "Test", task: "Run", slot: "lab", requestId, ...extra };
-  const dispatchScope = f.ledger.inspectDispatch!(session, args);
-  const { id } = f.ledger.hubCall(session, "worker.start", args, {
-    dispatchScope, workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false }, capabilityInventory: COMPUTER_USE_INVENTORY,
-  }).data.worker;
+function start(title = "first", extra: Partial<HubArgs<"worker.start">> = {}, session = f.pm.sessionId) {
+  const { id } = claimingSlot(exit, "lab", () => f.ledger.hubCall(session, "worker.start", { title, task: "Run", ...extra }, {
+    workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false }, capabilityInventory: COMPUTER_USE_INVENTORY,
+  })).data.worker;
   return exit.current(id)!;
 }
 
@@ -988,11 +984,10 @@ it("keeps names local, rejects unauthorized sends and leaves ordinary work unbou
   const runtime = createWorkerExit(db, () => { throw new Error("Unexpected launch"); });
   const peer = workerOpsFixture({ workerExit: runtime }, db);
   try {
-    const args = { title: "Peer", task: "Inspect", slot: "lab", requestId: "first" };
-    const result = peer.ledger.hubCall(peer.pm.sessionId, "worker.start", args, {
-      dispatchScope: peer.ledger.inspectDispatch!(peer.pm.sessionId, args),
+    const args = { title: "Peer", task: "Inspect" };
+    const result = claimingSlot(runtime, "lab", () => peer.ledger.hubCall(peer.pm.sessionId, "worker.start", args, {
       workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false },
-    });
+    }));
     const remote = runtime.current(result.data.worker.id)!;
     expect(remote.executionId).not.toBe(e.executionId);
     expect(runtime.allowed(remote.sessionId, undefined, remote.executionId)).toBe(true);

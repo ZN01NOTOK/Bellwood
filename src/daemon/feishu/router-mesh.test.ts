@@ -15,6 +15,7 @@ import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { createModelCatalogs, type ModelCatalogs } from "../driver/model-catalog.ts";
 import { createResolveFolder } from "../ledger/files.ts";
 import { createLedger, type SqliteLedger } from "../ledger/index.ts";
+import { seedGraph } from "../ledger/task-graph-fixture.ts";
 import type { CenterLease } from "../mesh/lease.ts";
 import { openDatabase } from "../store/db.ts";
 import { createSessionStore, type Db } from "../store/index.ts";
@@ -239,7 +240,7 @@ async function askWithFile(node: Node, pm: { sessionId: SessionId }, text: strin
 const routerUuidCount = (fake: FakeFeishu, uuid: string) => fake.callsOf("message.create").filter((c) => c.uuid === uuid).length;
 
 async function raiseMacGate(devices: Devices, pm: { sessionId: SessionId }) {
-  const graph = devices.mac.ledger.hubCall(pm.sessionId, "graph.create", {
+  const graph = seedGraph(devices.mac.db, devices.mac.ledger, pm.sessionId, {
     specJson: JSON.stringify({ title: "检查点图", steps: [{ key: "design", title: "写方案", brief: "出方案", vendor: "codex", confirm: true }] }),
   }).data.graph;
   finishWorkerTurn(devices.mac, graph.nodes[0]!.activeWorkerId!);
@@ -266,7 +267,7 @@ describe("双机组网下的总助单聊", () => {
     mac.ledger.hubCall(hub.sessionId, "router.report", { summary: "Mac 登录页做完了" } as never);
     const askId = mac.ledger.hubCall(hub.sessionId, "ask", { text: "Mac 发版吗？", options: ["发", "不发"] }).data.messageId;
     const gateAskId = await raiseMacGate(devices, hub);
-    mac.ledger.hubCall(site.sessionId, "graph.create", { specJson: JSON.stringify({ title: "阻塞图", steps: [{ key: "s1", title: "第一步", brief: "做", vendor: "claude" }] }) });
+    seedGraph(mac.db, mac.ledger, site.sessionId, { specJson: JSON.stringify({ title: "阻塞图", steps: [{ key: "s1", title: "第一步", brief: "做", vendor: "claude" }] }) });
     await devices.settle();
     const blockerAskId = mac.db.get<{ message_id: MessageId }>("SELECT message_id FROM user_blocker_cards")!.message_id;
 

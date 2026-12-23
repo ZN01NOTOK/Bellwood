@@ -86,7 +86,7 @@ describe("禁推环境变量", () => {
 });
 
 describe("极简通用审查协议", () => {
-  it("审查清单和任务图手册里只保留极简通用约束：只查不修、PASS/FAIL、增量复审、不硬逼重跑全量", () => {
+  it("审查清单和任务图收尾手册里只保留极简通用约束：只查不修、PASS/FAIL、增量复审、不硬逼重跑全量", () => {
     for (const text of [REVIEW_CHECKLIST, taskGraphSkillBody()]) {
       expect(text).not.toMatch(/直接修|推上去|接手实现的分支/);
     }
@@ -95,7 +95,7 @@ describe("极简通用审查协议", () => {
     expect(REVIEW_CHECKLIST).toContain("验证提交");
     expect(REVIEW_CHECKLIST).toContain("复审");
     expect(REVIEW_CHECKLIST).toContain("不硬要求已有云端 CI 的项目在本机重跑全量测试");
-    expect(taskGraphSkillBody()).toContain("审查只查不修");
+    expect(taskGraphSkillBody()).toContain("只查不修");
     expect(taskGraphSkillBody()).toContain("结论只有 PASS 和 FAIL");
   });
 

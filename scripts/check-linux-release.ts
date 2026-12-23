@@ -16,6 +16,7 @@ import { createMultiVendorDriver } from "../src/daemon/driver/multi-driver.ts";
 import { FAKE_CLAUDE } from "../src/daemon/driver/test-helpers.ts";
 import { addWorktree, resolveBranchTip } from "../src/daemon/git/index.ts";
 import { createSessionEndHandler, createSessionSendHandler, createSessionStartHandler, createWorktreeCreateHandler } from "../src/daemon/handlers.ts";
+import { insertSeedGraph } from "../src/daemon/ledger/task-graph-fixture.ts";
 import { workerOpsFixture } from "../src/daemon/ledger/test-helpers.ts";
 import { observeLinux } from "../src/daemon/platform/linux/observer.ts";
 import { createSetupRunner } from "../src/daemon/setup/setup.ts";
@@ -75,24 +76,39 @@ function init(cwd: string) {
   writeFileSync(join(cwd, ".git/hooks/post-checkout"), "#!/bin/sh\n" + record + hook.command + "\n", { mode: 0o700 });
 }
 
-const graph = (title: string) => ({ specJson: JSON.stringify({ title, steps: [
-  { key: "use", title, brief: "Use lab", vendor: "claude", slot: "lab", deps: [] },
-] }) });
+type Call = (command: "graph.skip" | "worker.start" | "worker.end", args: object) => Promise<number>;
 
-async function detached(db: Db, call: (command: "graph.create" | "worker.start" | "worker.end", args: object) => Promise<number>,
-  writers: ReturnType<typeof writer>[]) {
+/** A graph an earlier version left behind. Skipping `begin` starts or queues `use`, which needs the lab slot. */
+function oldGraph(db: Db, title: string): number {
+  const session = db.get<{ id: number }>("SELECT MAX(id) id FROM agent_sessions WHERE role='pm'")!.id;
+  return insertSeedGraph(db, session, { title, steps: [
+    { key: "begin", title: "Begin" }, { key: "use", title, brief: "Use lab", vendor: "claude", slot: "lab" },
+  ] });
+}
+
+const begin = (db: Db, call: Call, title: string) => call("graph.skip", { graphId: oldGraph(db, title), nodeKey: "begin" });
+
+/** The title cannot wait in the slot's queue, so a busy slot refuses this start instead of queueing it. */
+async function refuseRival(db: Db, call: Call) {
+  const graphId = oldGraph(db, "Rival");
+  db.run("UPDATE task_graph_steps SET status='done' WHERE graph_id=? AND node_key='begin'", graphId);
+  db.run("UPDATE task_graph_steps SET status='waiting',waiting_for='pm' WHERE graph_id=? AND node_key='use'", graphId);
+  assert.equal(await call("worker.start", { node: "use", graphId, title: "Rival" }), 409);
+}
+
+async function detached(db: Db, call: Call, writers: ReturnType<typeof writer>[]) {
   const { row, wait } = evidence(db);
   const e = await wait("draining", writers.length);
   assert.equal(await call("worker.end", { workerId: e.worker }), 200);
   await waitUntil("end settled", () => db.get("SELECT 1 FROM actions WHERE type='session.end' AND status='done'"));
-  assert.deepEqual(db.get("SELECT active_worker_id FROM task_graph_steps")?.active_worker_id, null);
-  assert.equal(await call("graph.create", graph("Second")), 200);
+  assert.equal(db.get("SELECT active_worker_id FROM task_graph_steps WHERE node_key='use'")!.active_worker_id, null);
+  assert.equal(await begin(db, call, "Second"), 200);
   const copy = makeEnv({ root, isolateUserHome: true });
   mkdirSync(join(copy.home, "state"), { recursive: true });
   db.run("VACUUM INTO ?", join(copy.home, "state/hub.sqlite"));
   for (const [i, actor] of writers.entries()) {
     await wait("draining", writers.length - i);
-    assert.equal(await call("worker.start", request("rival")), 409);
+    await refuseRival(db, call);
     assert.equal(await call("worker.start", { node: "use", graphId: db.get("SELECT MIN(id) id FROM task_graphs")!.id }), 409);
     await actor.write();
     assert.equal(db.get("SELECT count(*) n FROM workers")!.n, 1);
@@ -104,13 +120,12 @@ async function detached(db: Db, call: (command: "graph.create" | "worker.start" 
   assert.equal(row().phase, "sealed");
   assert.equal(row().held, null);
   assert.equal(db.get("SELECT count(*) n FROM workers")!.n, 2);
-  assert.equal(await call("worker.start", request("rival")), 409);
+  await refuseRival(db, call);
   log({ detached: e.exec, attempts: readFileSync(attempts, "utf8"), successor: db.get("SELECT * FROM worker_resource_holds") });
   await successor!.release();
   await restart(copy, e);
 }
 
-const request = (title: string) => ({ title, task: "Use lab", vendor: "claude", slot: "lab", requestId: title });
 function evidence(db: Db) {
   const row = () => db.get<{ worker: number; sid: number; exec: string; phase: string; pending: number; held: string | null }>(
     `SELECT x.worker_id worker,x.session_id sid,x.execution_id exec,x.phase,registered-settled pending,h.execution_id held
@@ -157,7 +172,8 @@ async function restart(env: ReturnType<typeof makeEnv>, saved: ReturnType<Return
         }
         assert.equal(env.procsOf(saved.sid).length, 0);
         const exit = createWorkerExit(db);
-        assert.deepEqual(exit.read(exit.current(saved.worker)), { state: "unknown", reason: "interrupted" });
+        // Recovery blocks a Worker still attached to its step; in graph mode that Worker has already ended.
+        assert.deepEqual(exit.read(exit.current(saved.worker)), { state: "unknown", reason: graphMode ? "interrupted" : "lost" });
         await exit.close();
         log({ boot, replay: 0, pm: pm.pmId, ...saved });
       } finally {
@@ -224,18 +240,18 @@ async function local() {
   executor.register("session.send", action => action.params.executionId ? createSessionSendHandler(deps)(action) : { kind: "done" });
   ledger.onActionEnqueued(() => executor.wake());
   const { wait, row } = evidence(db);
-  const first = graphMode ? await api("graph.create", graph("First")) : await api("worker.start", request("first"));
-  assert.equal(first.statusCode, 200, first.body);
+  const call: Call = async (command, args) => (await api(command, args)).statusCode;
+  assert.equal(await begin(db, call, "First"), 200);
   executor.start();
   const challenge = async () => {
-    assert.equal((await api("worker.start", request("rival"))).statusCode, 409);
+    await refuseRival(db, call);
     assert.equal(db.get<{ n: number }>("SELECT COUNT(*) n FROM workers")!.n, 1);
   };
   try {
     await model.write();
     if (graphMode) {
       writeFileSync(ready, "ready");
-      await detached(db, async (cmd, args) => (await api(cmd, args)).statusCode, [hook, prep, model]);
+      await detached(db, call, [hook, prep, model]);
       return;
     }
     const current = row();
@@ -328,31 +344,25 @@ async function host() {
     await waitForStatus(client, await client.post(pm.conversationId, "Begin"), "replied");
     const pid = await firstPidOfConversation(env, client, pm.conversationId);
     const vars = env.envs().find(item => item.pid === pid)!.env;
-    const start = async (title: string) => {
-      const res = await post(parseHubEndpoint(vars[ENV_HUB_SOCK]!)!, hubPath("worker.start"), vars[ENV_HUB_TOKEN]!, JSON.stringify(request(title)), 15_000);
+    const call: Call = async (cmd, args) => {
+      const res = await post(parseHubEndpoint(vars[ENV_HUB_SOCK]!)!, hubPath(cmd), vars[ENV_HUB_TOKEN]!, JSON.stringify(args), 15_000);
       assert(res.kind === "response");
       return res.status;
     };
     const setup = await env.runHub(pid, ["project", "setup", "--stdin"], { stdin: prep.command + "; exit 17" });
     assert.equal(setup.code, 0);
+    assert.equal(await begin(db, call, "First"), 200);
     if (graphMode) {
-      const call = async (cmd: "graph.create" | "worker.start" | "worker.end", args: object) => {
-        const res = await post(parseHubEndpoint(vars[ENV_HUB_SOCK]!)!, hubPath(cmd), vars[ENV_HUB_TOKEN]!, JSON.stringify(args), 15_000);
-        assert(res.kind === "response");
-        return res.status;
-      };
-      assert.equal(await call("graph.create", graph("First")), 200);
       await detached(db, call, [hook, prep]);
       return;
     }
-    assert.equal(await start("first"), 200);
     const e = await wait("draining", 2);
     const cwd = db.get<{ cwd: string }>("SELECT cwd FROM agent_sessions WHERE id=?", e.sid)!.cwd;
     const uses = () => readFileSync(join(cwd, "uses"), "utf8");
     assert.equal(uses(), "use\n");
     await hook.write();
     await prep.write();
-    assert.equal(await start("second"), 409);
+    await refuseRival(db, call);
     await hook.release();
     await wait("draining", 1);
     await prep.write();

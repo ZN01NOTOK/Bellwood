@@ -52,7 +52,7 @@ export function taskGraphManualNote(launchDir: string | undefined, sessionId: nu
     launchDir === undefined
       ? `运行 \`${HUB_COMMAND} help graph\``
       : `\`${taskGraphSkillFile(sessionLaunchDir(launchDir, sessionId))}\`（也可以 \`${HUB_COMMAND} help graph\`）`;
-  return `任务图手册（${TASK_GRAPH_MANUAL_SUMMARY}）：${where}`;
+  return `任务图收尾手册（${TASK_GRAPH_MANUAL_SUMMARY}）：${where}`;
 }
 
 export function removeProductSkills(sessionDir: string): void {

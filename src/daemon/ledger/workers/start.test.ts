@@ -16,6 +16,7 @@ import { createSessionStore, getAgentSession, type Db } from "../../store/index.
 import { openTestDb } from "../../store/test-helpers.ts";
 import { createResolveFolder } from "../files.ts";
 import { createLedger, type LedgerOptions, type SqliteLedger } from "../index.ts";
+import { editSeedGraph, seedGraph } from "../task-graph-fixture.ts";
 
 let db: Db;
 let root: string;
@@ -114,9 +115,9 @@ function markWorktreeReady(w: WorkerRecord, baseCommit = "base-commit-1"): strin
   return w.worktreePath!;
 }
 
-describe("worker start --node takeover after graph.patch", () => {
+describe("worker start --node takeover of a changed step", () => {
   it("uses patched step title, brief, goal, review flag, and step count for a step with a brief", () => {
-    const graph = hub("graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "旧图标题",
         goal: "旧图目标",
@@ -127,7 +128,7 @@ describe("worker start --node takeover after graph.patch", () => {
     const w1Id = graph.nodes[0]!.activeWorkerId!;
     hub("worker.end", { workerId: w1Id });
 
-    hub("graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
         title: "新图标题",
@@ -161,7 +162,7 @@ describe("worker start --node takeover after graph.patch", () => {
   });
 
   it("preserves explicit --title and --stdin overrides on brief-step takeover and resets to step title on subsequent takeover", () => {
-    const graph = hub("graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "覆盖语义",
         steps: [{ key: "impl", title: "旧实现标题", brief: "旧实现说明" }],
@@ -171,7 +172,7 @@ describe("worker start --node takeover after graph.patch", () => {
     const w1Id = graph.nodes[0]!.activeWorkerId!;
     hub("worker.end", { workerId: w1Id });
 
-    hub("graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
         updateSteps: [{ key: "impl", title: "新实现标题", brief: "新实现说明" }],
@@ -198,7 +199,7 @@ describe("worker start --node takeover after graph.patch", () => {
     expect(first2.match(/额外补充：先看边界/g)).toHaveLength(1);
 
     hub("worker.end", { workerId: w2.id });
-    hub("graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
         updateSteps: [{ key: "impl", brief: "第三版实现说明" }],
@@ -212,8 +213,8 @@ describe("worker start --node takeover after graph.patch", () => {
     expect(w3.task).not.toContain("旧实现说明");
   });
 
-  it("keeps predecessor title and task on a no-brief manual step, then switches once graph.patch adds a brief", () => {
-    const graph = hub("graph.create", {
+  it("keeps predecessor title and task on a no-brief manual step, then switches once the step has a brief", () => {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "手动步骤演进",
         steps: [{ key: "manual", title: "手动节点" }],
@@ -234,7 +235,7 @@ describe("worker start --node takeover after graph.patch", () => {
     expect(w2.task).toBe("手动任务正文");
 
     hub("worker.end", { workerId: w2.id });
-    hub("graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
         updateSteps: [{ key: "manual", title: "补全说明后的标题", brief: "补全后的步骤说明" }],
@@ -249,7 +250,7 @@ describe("worker start --node takeover after graph.patch", () => {
   });
 
   it("applies patched model and effort even when step.vendor is null, and respects explicit vendor switch", () => {
-    const graph = hub("graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "模型配置接手",
         steps: [
@@ -262,7 +263,7 @@ describe("worker start --node takeover after graph.patch", () => {
     const w1Id = graph.nodes[0]!.activeWorkerId!;
     hub("worker.end", { workerId: w1Id });
 
-    hub("graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
         updateSteps: [{ key: "s1", model: "claude-opus-5-5", effort: "high" }],
@@ -273,7 +274,7 @@ describe("worker start --node takeover after graph.patch", () => {
     expect(sessionOf(w2.id)).toMatchObject({ vendor: "claude", model: "claude-opus-5-5", effort: "high" });
 
     hub("worker.end", { workerId: w2.id });
-    hub("graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
         updateSteps: [{ key: "s1", vendor: "codex", model: "gpt-5.3-codex", effort: "medium" }],
@@ -299,14 +300,14 @@ describe("worker start --node takeover after graph.patch", () => {
   });
 
   it("applies patched readonly, caps, maxTime, slot, and noOuterSandbox approval card title/task on takeover", () => {
-    const holderGraph = hub("graph.create", {
+    const holderGraph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "占名额图",
         steps: [{ key: "hold", title: "占位", brief: "占位", slot: "gpu" }],
       }),
     }).data.graph;
 
-    const graph = hub("graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "全字段接手",
         steps: [{ key: "work", title: "旧标题", brief: "旧说明" }],
@@ -316,7 +317,7 @@ describe("worker start --node takeover after graph.patch", () => {
     const w1Id = graph.nodes[0]!.activeWorkerId!;
     hub("worker.end", { workerId: w1Id });
 
-    hub("graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
         updateSteps: [{
@@ -343,7 +344,7 @@ describe("worker start --node takeover after graph.patch", () => {
     expect(timeoutRow?.max_time_ms).toBe(20 * 60_000);
 
     hub("worker.end", { workerId: w2.id });
-    hub("graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
         updateSteps: [{
@@ -378,8 +379,8 @@ describe("worker start --node takeover after graph.patch", () => {
     expect(cursorStart.text).not.toContain("它不带外接能力");
   });
 
-  it("stops inheriting an upstream worktree when graph.patch switches the step to base: main, while still reusing the step's own worktree", () => {
-    const graph = hub("graph.create", {
+  it("stops inheriting an upstream worktree when the step switches to base: main, while still reusing the step's own worktree", () => {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "切换 base main",
         steps: [
@@ -402,7 +403,7 @@ describe("worker start --node takeover after graph.patch", () => {
     hub("worker.end", { workerId: s2w1.id });
     db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE worker_id = ?", s2w1.id);
 
-    hub("graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
         updateSteps: [{ key: "s2", base: "main" }],
@@ -423,7 +424,7 @@ describe("worker start --node takeover after graph.patch", () => {
   });
 
   it("handles review-to-normal conversion, goal patch with attached predecessor, and clearing brief to null", () => {
-    const graph = hub("graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "状态切换",
         goal: "初版目标",
@@ -434,7 +435,7 @@ describe("worker start --node takeover after graph.patch", () => {
     const w1Id = graph.nodes[0]!.activeWorkerId!;
     hub("worker.end", { workerId: w1Id });
 
-    hub("graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
         updateSteps: [{ key: "rev", title: "改为实现", brief: "实现说明", review: false, base: null }],
@@ -448,7 +449,7 @@ describe("worker start --node takeover after graph.patch", () => {
     expect(w2.task).toContain("实现说明");
     expect(w2.task).not.toContain(REVIEW_CHECKLIST);
 
-    hub("graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({ goal: "挂着前任时更新的目标" }),
     });
@@ -457,7 +458,7 @@ describe("worker start --node takeover after graph.patch", () => {
     expect(w3.task).not.toContain("初版目标");
 
     hub("worker.end", { workerId: w3.id });
-    hub("graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({ updateSteps: [{ key: "rev", brief: null }] }),
     });
@@ -682,8 +683,7 @@ describe("end-to-end Worker dispatch & launch.ts Section 3 boundaries", () => {
   });
 
   it("keeps Task Graph auto-dispatched review readonly steps and step takeover free of duplicate environment notes while launch.ts renders accurate Section 3", async () => {
-    const graph = hub(
-      "graph.create",
+    const graph = seedGraph(db, ledger, lin.sessionId,
       {
         specJson: JSON.stringify({
           title: "图派发边界",

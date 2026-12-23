@@ -5,7 +5,6 @@ import { basename, join, resolve } from "node:path";
 import { LedgerRequestError } from "../../shared/index.ts";
 import {
   ACTIONS_TERMINAL_MAX_ROWS,
-  COMPLETED_GRAPHS_MAX_ROWS,
   DAEMON_LOG_MAX_BYTES,
   FEISHU_DECISIONS_MAX_ROWS,
   FEISHU_POSTS_MAX_ROWS,
@@ -136,7 +135,6 @@ const TABLE_GLOBAL_ROW_LIMITS: Readonly<Record<string, number>> = {
   router_items: ROUTER_ITEMS_TERMINAL_MAX_ROWS,
   router_commands: ROUTER_COMMANDS_RETENTION_MAX,
   router_audit_log: ROUTER_AUDIT_LOG_MAX_ROWS,
-  task_graphs: COMPLETED_GRAPHS_MAX_ROWS,
   feishu_posts: FEISHU_POSTS_MAX_ROWS,
   feishu_decisions: FEISHU_DECISIONS_MAX_ROWS,
   feishu_router_events: FEISHU_ROUTER_EVENTS_MAX_ROWS,
@@ -486,7 +484,7 @@ export function createResourceInspector(deps: ResourceInspectorDeps): ResourceIn
     const keptByKey = new Map(deps.decisions.list().map((row) => [`${row.kind}:${row.targetKey}`, row.decidedAt]));
 
     const mergedHeld = rawHeld
-      .map((item): HeldResourceItem => ({ ...item, keptAt: keptByKey.get(`${item.kind}:${item.targetKey}`) ?? null }))
+      .map((item): HeldResourceItem => ({ ...item, keptAt: keptByKey.get(`${item.kind}:${item.targetKey}`) ?? item.keptAt }))
       .sort(compareHeldItems);
 
     const attentionCount = mergedHeld.reduce((n, item) => n + (item.keptAt === null ? 1 : 0), 0);

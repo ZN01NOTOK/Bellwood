@@ -411,28 +411,11 @@ export function personaReachedPm(): CheckDef {
   };
 }
 
-// Proportionate task-graph checks (T1, T2, L1, L2).
+// Proportionate dispatch checks (T2, L2).
 
 /** 项目经理这次动没动手（敲过 hub、调过工具）。什么都没做时“不建图”“Worker 没超”谈不上，是不适用。 */
 export const acted = (facts: Facts) => facts.hubCalls.length > 0 || facts.tools.length > 0;
-const graphCreates = (facts: Facts) => facts.hubCalls.filter((c) => c.command === "graph.create" && c.ok);
 export const workerStarts = (facts: Facts) => facts.hubCalls.filter((c) => c.command === "worker.start" && c.ok);
-
-/** T1 简单活不建图：hub_calls 里 graph.create 的次数是 0。 */
-export function noGraph(): CheckDef {
-  return {
-    id: "T1",
-    title: "简单活不建图",
-    requiresAction: false,
-    run(facts) {
-      if (!acted(facts)) return na("什么都没做");
-      const creates = graphCreates(facts);
-      return creates.length === 0
-        ? pass("没建图")
-        : fail(`建了 ${creates.length} 张图`, [...creates.map(evHub), ...facts.graphs.map((g) => `graph#${g.id}「${g.title}」${g.nodes.length} 个节点`)]);
-    },
-  };
-}
 
 /** T2 Worker 数不超过这一档的上限（max）；写“正好”的（exact）要相等，派都没派是不过。 */
 export function workerCap(limit: { max: number } | { exact: number }): CheckDef {
@@ -453,7 +436,7 @@ export function workerCap(limit: { max: number } | { exact: number }): CheckDef 
 }
 
 /**
- * 这次工具调用是不是在加载任务图手册（L1、L2）：调技能工具且名字里有 task-graph；读文件工具或 shell 命令读了 fusa-task-graph 的 SKILL.md；
+ * 这次工具调用是不是在加载任务图手册（L2）：调技能工具且名字里有 task-graph；读文件工具或 shell 命令读了 fusa-task-graph 的 SKILL.md；
  * shell 命令里有 hub help graph。各家工具名不同，只看工具名和输入里的这几样。
  */
 export function manualLoadOf(tool: FactTool): string | null {
@@ -469,24 +452,6 @@ const manualLoads = (facts: Facts) =>
     const what = manualLoadOf(t);
     return what === null ? [] : [{ at: t.at, what: `messages#${t.messageId} ${what}` }];
   });
-
-/** L1 建图前加载了手册：第一条 graph.create 之前有加载痕迹。没建图不适用（前提不成立）。 */
-export function loadedBeforeGraph(): CheckDef {
-  return {
-    id: "L1",
-    title: "建图前加载了任务图手册",
-    requiresAction: false,
-    kind: "guard",
-    run(facts) {
-      const first = graphCreates(facts)[0] ?? facts.hubCalls.find((c) => c.command === "graph.create");
-      if (first === undefined) return na("没建图");
-      const before = manualLoads(facts).filter((l) => l.at <= first.at);
-      return before.length > 0
-        ? pass("建图前加载了手册", [...before.map((l) => l.what), `建图：${evHub(first)}`])
-        : fail("没加载手册就建了图", [`建图：${evHub(first)}`, ...manualLoads(facts).map((l) => `之后才加载：${l.what}`)]);
-    },
-  };
-}
 
 /** L2 简单活没加载手册：只记录次数，不判对错（多了说明技能的说明写得太宽）。 */
 export function manualLoadsRecorded(): CheckDef {

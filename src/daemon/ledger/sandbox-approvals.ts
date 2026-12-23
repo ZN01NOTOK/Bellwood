@@ -226,11 +226,6 @@ export function readStepNoOuterSandbox(db: Db, stepId: number): boolean {
   return db.get("SELECT 1 FROM task_graph_step_sandbox WHERE step_id = ? AND no_outer_sandbox = 1", stepId) !== undefined;
 }
 
-export function writeStepNoOuterSandbox(db: Db, stepId: number, noOuterSandbox: boolean): void {
-  if (noOuterSandbox) db.run("INSERT OR IGNORE INTO task_graph_step_sandbox (step_id, no_outer_sandbox) VALUES (?, 1)", stepId);
-  else db.run("DELETE FROM task_graph_step_sandbox WHERE step_id = ?", stepId);
-}
-
 export function pruneSandboxApprovalsIn(db: Db, nowMs: number, budget: number): number {
   return db.run(`DELETE FROM worker_sandbox_approvals WHERE id IN (
     SELECT id FROM (

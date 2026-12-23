@@ -410,7 +410,7 @@ export function formatStepWaitingPmMessage(input: {
   actions.push(`换人：${HUB_COMMAND} worker start --node ${step.key}`);
   actions.push(`放行：${HUB_COMMAND} graph done ${step.key}`);
   if (input.checkpoint === true) actions.push(`需用户拍板：${HUB_COMMAND} ask --node ${step.key} --graph ${graph.id} --stdin`);
-  actions.push(`改图：${HUB_COMMAND} graph patch`);
+  actions.push(`不做这步：${HUB_COMMAND} graph skip ${step.key}`);
   return `${header}\n\n${detailBody.trim()}\n\n${actions.join("；")}。`;
 }
 

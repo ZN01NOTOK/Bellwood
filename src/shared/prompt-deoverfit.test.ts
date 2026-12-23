@@ -17,9 +17,8 @@ import { HUB_USAGE } from "../hub/usage.ts";
 import { systemEventOf } from "./domain.ts";
 import {
   HUB_COMMANDS,
+  isRetiredHubCommand,
   STDIN_SHELL_NOTE,
-  TASK_GRAPH_CREATE_JSON_HINT,
-  TASK_GRAPH_PATCH_JSON_HINT,
 } from "./hub.ts";
 import { launchFingerprint } from "./launch.ts";
 import {
@@ -60,8 +59,6 @@ function collectShippedSurfaces(cwd: string): ShippedPromptSurface[] {
     { name: "bellwood-orchestration skill", text: orchestrationSkillMarkdown() },
     { name: "task graph skill", text: taskGraphSkillMarkdown() },
     { name: "task graph manual note", text: taskGraphManualNote(undefined, 1) },
-    { name: "task graph create json hint", text: TASK_GRAPH_CREATE_JSON_HINT },
-    { name: "task graph patch json hint", text: TASK_GRAPH_PATCH_JSON_HINT },
     { name: "review checklist", text: REVIEW_CHECKLIST },
     { name: "hub usage", text: HUB_USAGE },
     { name: "worker report format", text: WORKER_REPORT_FORMAT },
@@ -108,12 +105,8 @@ describe("new behavior: shipped prompt de-overfitting (expected to fail before i
     }
   });
 
-  it("S2: Task Graph skill, JSON hints, and hub help stay workflow-neutral without defaulting to cross-vendor review", () => {
-    expect(TASK_GRAPH_CREATE_JSON_HINT).not.toContain('"review":true');
-    expect(TASK_GRAPH_CREATE_JSON_HINT).not.toMatch(/"vendor"\s*:/u);
-    expect(TASK_GRAPH_PATCH_JSON_HINT).not.toContain('"review"');
+  it("S2: Task Graph skill and hub help stay workflow-neutral without defaulting to cross-vendor review", () => {
     expect(TASK_GRAPH_SKILL_DESCRIPTION).not.toContain("加独立审查步骤");
-    expect(taskGraphManualNote(undefined, 1)).not.toContain("建图、改图、换人、审查的做法");
 
     const body = taskGraphSkillBody();
     for (const phrase of [
@@ -123,36 +116,7 @@ describe("new behavior: shipped prompt de-overfitting (expected to fail before i
     ]) {
       expect(body, `taskGraphSkillBody should not contain "${phrase}"`).not.toContain(phrase);
     }
-    expect(body).toContain('"review": true');
     expect(HUB_USAGE).not.toContain("不要派普通 Worker 审");
-    expect(HUB_USAGE).not.toContain("建图、改图、换人、审查的做法");
-  });
-
-  it("S3a: runtime Task Graph create and patch receipts omit same-vendor review warnings", () => {
-    const fx = createPmFrictionFixture();
-    try {
-      const created = fx.createGraph({
-        title: "neutral workflow test",
-        goal: "Ship a small change and check receipts.",
-        steps: [
-          { key: "impl", title: "implement", brief: "Implement the requested change." },
-          { key: "review", title: "optional review", brief: "Check the change.", review: true },
-        ],
-      });
-      expect(created.text).not.toContain("同一家模型");
-      expect(created.text).not.toContain("提醒：审查步骤");
-
-      const patched = fx.patchGraph(
-        {
-          addSteps: [{ key: "verify", title: "second check", brief: "Double-check.", review: true, base: "feature/x", deps: [] }],
-        },
-        created.data.graph.id,
-      );
-      expect(patched.text).not.toContain("同一家模型");
-      expect(patched.text).not.toContain("提醒：审查步骤");
-    } finally {
-      fx.close();
-    }
   });
 
   it("S3b: completed Task Graph delivery wakeups omit unrequested review nudges", async () => {
@@ -408,7 +372,7 @@ describe("regression: unchanged platform guarantees (must pass before and after 
   it("R4: cross-platform stdin shell note and hub CLI command registry stay consistent", () => {
     expect(STDIN_SHELL_NOTE).toContain("bash、zsh");
     expect(STDIN_SHELL_NOTE).toContain("PowerShell");
-    for (const command of HUB_COMMANDS) {
+    for (const command of HUB_COMMANDS.filter((c) => !isRetiredHubCommand(c))) {
       expect(HUB_USAGE, command).toContain(`hub ${command.replace(".", " ")}`);
     }
   });

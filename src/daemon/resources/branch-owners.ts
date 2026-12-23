@@ -40,11 +40,11 @@ export async function branchGroups(ledger: BranchCleanupLedger, lock: RepoLock, 
       members,
       refs: () => projects.filter(mayShare).flatMap(p => {
         const rows = ledger.listManagedBranchWorkers(p.projectId);
-        return p.inactive || !members.includes(p) ? rows.filter(protectsBranch) : rows;
+        return p.inactive || !members.includes(p) ? rows.filter(ref => protectsBranch(ref) || ref.graphHistory) : rows;
       }),
-      canDelete(branch: string) {
+      canDelete(branch: string, automatic = false) {
         // Ownership can change during Git checks. Reuse only confirmed identities at unchanged paths.
-        return !ledger.listManagedBranchWorkers({ branch }).some(ref => protectsBranch(ref) && mayShare(ref));
+        return !ledger.listManagedBranchWorkers({ branch }).some(ref => (protectsBranch(ref) || (automatic && ref.graphHistory)) && mayShare(ref));
       },
     };
   });

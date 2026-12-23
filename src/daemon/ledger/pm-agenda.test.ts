@@ -137,7 +137,7 @@ describe("S1 and S2: the per-graph list and the delivery row", () => {
     expect(shown).toContain("[等你验收交付] 交付：图里画的步骤都做完了");
     const note = f.pmSystemMessages().find(isGraphReadyNotice)!;
     expect(note.text).toContain("图里画的步骤都做完了，等你验收交付");
-    expect(note.text).toContain("hub graph patch");
+    expect(note.text).toContain("hub worker start");
     expect(note.text).toContain("hub trigger add");
   });
 

@@ -619,14 +619,14 @@ PR: https://example.org/pull/1
 });
 
 describe("offGraphDoneTail", () => {
-  it("is one line naming worker end, both independent review inputs and the graph commands", () => {
+  it("is one line naming worker end, both independent review inputs and the task group flags", () => {
     const tail = offGraphDoneTail(9);
     expect(tail).toContain("hub worker end 9");
     expect(tail).toContain("hub worker start");
     expect(tail).toContain("--review-branch");
     expect(tail).toContain("--expect-commit");
-    expect(tail).toContain("hub graph create");
-    expect(tail).toContain("hub worker start --node");
+    expect(tail).toContain("--new-group");
+    expect(tail).toContain("--group-id");
     expect(tail).not.toContain("\n");
   });
 

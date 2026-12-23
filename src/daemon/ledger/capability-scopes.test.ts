@@ -12,6 +12,7 @@ import { migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 function git(cwd: string, ...args: string[]): void {
   execFileSync("git", args, {
@@ -160,8 +161,8 @@ describe("统一能力底座：总助能力、Worker 三档、项目准备命令
     }
   });
 
-  it("任务图步骤带 caps：自动开工的 Worker 照步骤挂；patch 能改能用 null 恢复默认；坏配置建图时就拦下", () => {
-    const created = ledger.hubCall(lin.sessionId, "graph.create", {
+  it("任务图步骤带 caps：自动开工的 Worker 照步骤挂", () => {
+    const created = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "能力图",
         steps: [
@@ -173,26 +174,8 @@ describe("统一能力底座：总助能力、Worker 三档、项目准备命令
     const graphId = created.data.graph.id;
     const impl = created.data.graph.nodes.find((n) => n.key === "impl")!;
     expect(workerCapsOf(impl.activeWorkerId!)).toEqual({ mode: "custom", allow: ["skill:frontend-rules"] });
-
-    const stepCaps = (key: string) =>
-      db.get<{ capabilities_json: string }>(
-        "SELECT c.capabilities_json FROM task_graph_step_capabilities c JOIN task_graph_steps s ON s.id = c.step_id WHERE s.graph_id = ? AND s.node_key = ?",
-        graphId,
-        key,
-      )?.capabilities_json ?? null;
-    expect(stepCaps("check")).toBe(JSON.stringify({ mode: "none" }));
-    ledger.hubCall(lin.sessionId, "graph.patch", { graphId, specJson: JSON.stringify({ updateSteps: [{ key: "check", caps: null }] }) });
-    expect(stepCaps("check")).toBeNull();
-    ledger.hubCall(lin.sessionId, "graph.patch", {
-      graphId,
-      specJson: JSON.stringify({ updateSteps: [{ key: "check", caps: "custom", allow: ["mcp:codegraph"] }] }),
-    });
-    expect(stepCaps("check")).toBe(JSON.stringify({ mode: "custom", allow: ["mcp:codegraph"] }));
-
-    expect(() =>
-      ledger.hubCall(lin.sessionId, "graph.create", {
-        specJson: JSON.stringify({ title: "坏图", steps: [{ key: "a", title: "a", brief: "b", caps: "custom" }] }),
-      }),
-    ).toThrowError(/外接能力配置不对/);
+    ledger.hubCall(lin.sessionId, "worker.end", { workerId: impl.activeWorkerId! });
+    const { nodes } = ledger.hubCall(lin.sessionId, "graph.done", { graphId, nodeKey: "impl" }).data.graph;
+    expect(workerCapsOf(nodes.find((n) => n.key === "check")!.activeWorkerId!)).toEqual({ mode: "none" });
   });
 });

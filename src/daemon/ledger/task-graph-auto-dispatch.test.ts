@@ -31,6 +31,7 @@ import { createSessionStore, migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 import { buildStepFirstMessage, refreshHandoffBranch, upstreamReportFilePath } from "./task-graph-handoff.ts";
 import { createObservedQuotaStore, type ObservedQuotaStore } from "../quota/observed-quota.ts";
 
@@ -239,7 +240,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     ledger.hubCall(lin.sessionId, "project.setup", { command: "echo setup-ok" });
     enqueued.length = 0;
 
-    const createRes = ledger.hubCall(lin.sessionId, "graph.create", {
+    const createRes = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "修复时间流翻页乱序",
         goal: "修复总助时间流翻页游标乱序，补回归测试。",
@@ -450,7 +451,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
 
   it("三路与四路并行探索再汇总（a, b, c -> sum）：多路交棒拼装、12,000 字总上限均分截断并落盘 launch/<sessionId>/upstream/<stepKey>.md，沙箱可读且随启动目录清理", async () => {
     // 1) 三路并行 a, b, c -> sum：每路写 5,000 字（超单路 4,000 上限，三路共 15,000 超 12,000 总上限）
-    const g3 = ledger.hubCall(lin.sessionId, "graph.create", {
+    const g3 = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "三路探索汇总",
         goal: "对比三种索引结构并给出汇总方案。",
@@ -542,7 +543,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     expect(existsSync(join(sessionLaunchDir(launchDir, sumSess.id), "upstream"))).toBe(false);
 
     // 2) 四路并行 d1..d4 -> merge：每路 3,600 字（单路未超 HANDOFF_NOTE_MAX_CHARS=4000，但 4 路合计 14,400 超 12,000 -> 每路均分 3,000 字截断落盘）
-    const g4 = ledger.hubCall(lin.sessionId, "graph.create", {
+    const g4 = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "四路均分截断",
         steps: [
@@ -581,7 +582,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
 
   it("偏离踩刹车与放行补充、做完了留问题抄送 PM、自动拉起厂商不可用回退 waiting:pm 与换人写回模型", async () => {
     availabilityByVendor.cursor = "signed_out";
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "迁移与审查",
         goal: "平滑迁移配置表。",
@@ -692,21 +693,9 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     expect(firstWorkerMessageOf(replaced.id).text).toContain("校验脚本在 verify.sql");
   });
 
-  it("分叉指定 base 为上游分支、base: main 从主干新开、跳过中间步骤追溯上游交棒与目录、取消整张图自动停在跑 Worker、校验与 patch 守卫", async () => {
-    // 1) 建图与改图参数立即校验：非法厂商 / 模型 / maxTime 当场报错
-    expect(() =>
-      ledger.hubCall(lin.sessionId, "graph.create", {
-        specJson: JSON.stringify({ title: "坏厂商", steps: [{ key: "s1", title: "步", brief: "做", vendor: "bogus" }] }),
-      }),
-    ).toThrow();
-    expect(() =>
-      ledger.hubCall(lin.sessionId, "graph.create", {
-        specJson: JSON.stringify({ title: "坏时长", steps: [{ key: "s1", title: "步", brief: "做", maxTime: "abc" }] }),
-      }),
-    ).toThrow(/maxTime/);
-
+  it("分叉指定 base 为上游分支、base: main 从主干新开、跳过中间步骤追溯上游交棒与目录、取消整张图自动停在跑 Worker", async () => {
     // 2) 分叉与 base: "main"：root -> [fork1, fork2, fresh(base: "main")]
-    const forkGraph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const forkGraph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "分叉实验",
         steps: [
@@ -750,20 +739,6 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     expect(existsSync(join(fork2Path, "from-root.txt"))).toBe(true);
     expect(existsSync(join(freshPath, "from-root.txt"))).toBe(false);
 
-    // updateSteps 禁止修改 running 或 done 的步骤
-    expect(() =>
-      ledger.hubCall(lin.sessionId, "graph.patch", {
-        graphId: forkGraph.id,
-        specJson: JSON.stringify({ updateSteps: [{ key: "root", title: "改已完成" }] }),
-      }),
-    ).toThrow(/不允许通过 patch 修改/);
-    expect(() =>
-      ledger.hubCall(lin.sessionId, "graph.patch", {
-        graphId: forkGraph.id,
-        specJson: JSON.stringify({ updateSteps: [{ key: "fork1", brief: "改正在跑的" }] }),
-      }),
-    ).toThrow(/不允许通过 patch 修改/);
-
     // 3) 网页取消整张图自动停掉所有在跑的 Worker（fork1, fork2, fresh）
     for (const wid of [wFork1, wFork2, wFresh]) {
       createSessionStore(db).update(workerSessionOf(wid).id, { status: "running", pid: 50_000 + wid });
@@ -777,7 +752,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     }
 
     // 4) 跳过中间步骤追溯最近未跳过上游交棒并延续单线目录：s1 -> s2 (手动跳过) -> s3
-    const skipChain = ledger.hubCall(lin.sessionId, "graph.create", {
+    const skipChain = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "跳过穿透链",
         steps: [
@@ -803,9 +778,9 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     expect(s3First).toContain("s1 关键交棒线索在 mod.ts");
   });
 
-  it("下游已接手步骤禁止回退重开抢占同线 worktree、removeEdges 禁改在跑/已完节点，且 graph.done 收工停在确认中的 Worker", async () => {
+  it("下游已接手步骤禁止回退重开抢占同线 worktree，且 graph.done 收工停在确认中的 Worker", async () => {
     // 1) 单线 s1 -> s2：s1 完成后 s2 已自动开工并接手同一 worktree，此时禁止对 s1 调 worker.start --node 抢目录
-    const g = ledger.hubCall(lin.sessionId, "graph.create", {
+    const g = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "防越权回退双写",
         goal: "确保同线 worktree 严格串行传递不双写。",
@@ -824,12 +799,6 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     expect(() =>
       ledger.hubCall(lin.sessionId, "worker.start", { graphId: g.id, node: "s1", task: "试图强行重开 s1" }),
     ).toThrow(/下游步骤「s2」正在执行/);
-    expect(() =>
-      ledger.hubCall(lin.sessionId, "graph.patch", {
-        graphId: g.id,
-        specJson: JSON.stringify({ removeEdges: [{ from: "s1", to: "s2" }] }),
-      }),
-    ).toThrow(/不能移除其前置依赖/);
 
     const w2 = afterS1.nodes[1]!.activeWorkerId!;
     runWorkerReportTurn(
@@ -846,7 +815,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     ledger.hubCall(lin.sessionId, "graph.finish", { graphId: g.id, summary: "Delivered" });
     expect(ledger.isWorkerCleanable(w1)).toBe(true);
 
-    const gFork = ledger.hubCall(lin.sessionId, "graph.create", {
+    const gFork = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "防 send 倒挂重开",
         steps: [
@@ -939,7 +908,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
   it("preparing 阶段取消整张图绝不死灰复燃，且手动审查步骤换人接力完整保留 goal、审查清单与审查目录说明", async () => {
     ledger.hubCall(lin.sessionId, "project.setup", { command: "echo slow-setup" });
     // 1) 自动拉起的 Worker 正在跑 setup（preparing）时取消整张图：setup 随后回调 onWorktreeCreated 绝不补发首轮启动
-    const gCancel = ledger.hubCall(lin.sessionId, "graph.create", {
+    const gCancel = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "准备中取消",
         steps: [{ key: "s1", title: "建目录中", brief: "测试取消" }],
@@ -971,7 +940,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     // 2) 图含 goal + 手动步骤（无预设 brief）标 review: true：
     //    s1 建成 worktree 完成后，s2 手动派 --no-worktree 直接拒绝；派出的第一个审查 Worker 没做完，再换人接力时：
     //    接手的新 Worker 新开 detached 在实现分支上的审查目录，首条接手消息完整包含 goal、第 2/2 步、REVIEW_CHECKLIST、上游交棒与审查目录说明，无重复拼接！
-    const gManual = ledger.hubCall(lin.sessionId, "graph.create", {
+    const gManual = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "手动审查换人",
         goal: "整张图共享目标：零回归合并。",
@@ -1016,7 +985,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
 
   it("同图相邻步骤 User Msg 1 的 L2 共享前缀字节一致（审查步共享 Goal + REVIEW_CHECKLIST），动态尾区（setupNote / workspaceCheckoutNote / snapshotDir）落末尾", async () => {
     const sharedGoal = "整张图统一目标：保留共享前缀以最大化跨步缓存命中。";
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "前缀重排验证",
         goal: sharedGoal,
@@ -1100,7 +1069,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
       at: now,
     });
 
-    const created = ledger.hubCall(lin.sessionId, "graph.create", {
+    const created = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "限额容灾自动交棒",
         steps: [
@@ -1166,7 +1135,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     ledger.hubCall(lin.sessionId, "graph.cancel", { graphId });
     enqueued.length = 0;
     const workersBeforePi = db.get<{ n: number }>("SELECT count(*) AS n FROM workers")!.n;
-    const piGraphRes = ledger.hubCall(lin.sessionId, "graph.create", {
+    const piGraphRes = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "分桶鉴权隔离",
         nodes: [

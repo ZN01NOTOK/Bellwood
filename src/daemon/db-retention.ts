@@ -7,7 +7,7 @@ import type { Db } from "./store/index.ts";
 
 export interface RetentionDeps {
   ledger: Pick<SqliteLedger, "purgeExpiredWorkerConversations"> &
-    Partial<Pick<SqliteLedger, "purgeExpiredRouterAndGraphRecords" | "purgeGrowingTables">>;
+    Partial<Pick<SqliteLedger, "purgeExpiredRouterRecords" | "purgeGrowingTables">>;
   db: Db;
   feishuPosts?: Pick<FeishuStore, "prunePosts">;
   feishuOfflineInbox?: Pick<FeishuOfflineInbox, "expire">;
@@ -46,10 +46,10 @@ export async function runRetentionRound(deps: RetentionDeps): Promise<RetentionR
       if (!batch.more) break;
       await yieldToLoop();
     }
-    if (ledger.purgeExpiredRouterAndGraphRecords !== undefined) {
+    if (ledger.purgeExpiredRouterRecords !== undefined) {
       while (round.rows < WORKER_PURGE_ROUND_MAX_ROWS && !stopped()) {
         const started = performance.now();
-        const batch = ledger.purgeExpiredRouterAndGraphRecords(
+        const batch = ledger.purgeExpiredRouterRecords(
           now(),
           Math.min(WORKER_PURGE_BATCH_ROWS, WORKER_PURGE_ROUND_MAX_ROWS - round.rows),
         );

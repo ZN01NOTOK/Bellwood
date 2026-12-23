@@ -32,6 +32,7 @@ import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger } from "./index.ts";
 import type { LedgerOptions, SqliteLedger } from "./index.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 let db: Db;
 let root: string;
@@ -107,7 +108,7 @@ const report = (status: string, summary: string, body = "改了一些") =>
   `${body}\n\n${REPORT_START}\n状态: ${status}\n摘要: ${summary}\n提交: 无\n测试: 跑了一半\n问题: 无\n${REPORT_END}`;
 
 function createGraph() {
-  return hub("graph.create", {
+  return seedGraph(db, ledger, lin.sessionId, {
     title: "修三家压缩",
     specJson: JSON.stringify({ nodes: [{ key: "s1", title: "实测与实现" }, { key: "s2", title: "审查", deps: ["s1"] }] }),
   }).data.graph;
@@ -451,7 +452,7 @@ describe("清理保护：同一个目录后任还在用、或所属任务图还 
   });
 
   it("图还 active 的长图：步骤做完且没有下游会接手这个目录时照常清；步骤没做完、或下游（隔着审查步骤也算）还会接手时挡住", () => {
-    hub("graph.create", {
+    seedGraph(db, ledger, lin.sessionId, {
       title: "长图",
       specJson: JSON.stringify({
         nodes: [

@@ -15,6 +15,7 @@ import { createSessionStore, migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 function reportText(files: string, summary = "做好了"): string {
   return [
@@ -106,7 +107,7 @@ describe("交付物", () => {
   };
 
   const createGraph = (steps: object[]): TaskGraph =>
-    ledger.hubCall(lin.sessionId, "graph.create", {
+    seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "交付物", goal: "方案和验收证据做成能点开的文件", steps: steps.map((s) => ({ brief: "照目标做", ...s })) }),
     }).data.graph;
 

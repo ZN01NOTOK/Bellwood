@@ -6,6 +6,7 @@ import { createSessionStore } from "../store/index.ts";
 import { join } from "node:path";
 import { TURN_RECOVERY_MAX_ATTEMPTS } from "../../shared/limits.ts";
 import { AGENT_VENDORS } from "../../shared/vendors.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 import { SHUTDOWN_INTERRUPTED_REASON } from "./turns.ts";
 import { createLedger } from "./ledger.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
@@ -14,7 +15,7 @@ let f: ReturnType<typeof workerOpsFixture>;
 beforeEach(() => { f = workerOpsFixture(); });
 afterEach(async () => { await f.close(); });
 
-const graph = () => f.hub("graph.create", { specJson: '{"title":"Example","nodes":[{"key":"a","title":"A"}]}' }).data.graph.id;
+const graph = () => seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: '{"title":"Example","nodes":[{"key":"a","title":"A"}]}' }).data.graph.id;
 const task = (graphId: number) => ({ node: "a", graphId, task: "Inspect" });
 const failures = (workerId: number) => f.db.all<{ id: number; text: string; status: string }>(
   "SELECT id, text, status FROM messages WHERE worker_id = ? AND json_extract(meta, '$.event') = 'turn_failed'", workerId,

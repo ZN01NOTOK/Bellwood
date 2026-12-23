@@ -6,7 +6,8 @@ import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
-import { openStore } from "../../src/daemon/store/index.ts";
+import { seedGraph } from "../../src/daemon/ledger/task-graph-fixture.ts";
+import { openStore, type Db } from "../../src/daemon/store/index.ts";
 import { createLedger, type SqliteLedger } from "../../src/daemon/ledger/index.ts";
 import { DEFAULT_PM_NAME } from "../../src/daemon/prompt.ts";
 import { resolveStartupPaths } from "../../src/daemon/startup-paths.ts";
@@ -106,7 +107,7 @@ function seedHome(rawHome: string, projectsDir: string, scenario: SeedOptions["s
       availability: (vendor) => SEED_AVAILABILITY[vendor] ?? "not_installed",
     },
   });
-  const story = new Story(ledger, projectsDir, paths.uploadsDir, paths.sentFilesDir, () => clock, (minutes) => (clock += minutes * 60_000));
+  const story = new Story(db, ledger, projectsDir, paths.uploadsDir, paths.sentFilesDir, () => clock, (minutes) => (clock += minutes * 60_000));
   try {
     (typeof scenario === "function" ? scenario : SCENARIOS[scenario])(story);
     story.settle();
@@ -129,6 +130,7 @@ interface PmHandle {
 class Story {
   readonly ids: Record<string, number> = {};
   #uuid = 0;
+  readonly db: Db;
   readonly ledger: SqliteLedger;
   readonly projectsDir: string;
   readonly at: () => number;
@@ -136,7 +138,8 @@ class Story {
   readonly uploadsDir: string;
   readonly sentFilesDir: string;
 
-  constructor(ledger: SqliteLedger, projectsDir: string, uploadsDir: string, sentFilesDir: string, at: () => number, jump: (minutes: number) => void) {
+  constructor(db: Db, ledger: SqliteLedger, projectsDir: string, uploadsDir: string, sentFilesDir: string, at: () => number, jump: (minutes: number) => void) {
+    this.db = db;
     this.ledger = ledger;
     this.uploadsDir = uploadsDir;
     this.sentFilesDir = sentFilesDir;
@@ -387,7 +390,7 @@ function standard(s: Story): void {
   // 小周：任务图第一步指定了没登录的 Antigravity，系统挂了一张要你动手的提醒卡
   const zhou = pms.zhou!;
   s.turn(zhou, "把备份脚本的校验交给 Antigravity 跑一遍", ["好，建了一张图，校验那一步用 Antigravity。"]);
-  s.ledger.hubCall(zhou.sessionId, "graph.create", {
+  seedGraph(s.db, s.ledger, zhou.sessionId, {
     specJson: JSON.stringify({ title: "备份校验", steps: [{ key: "verify", title: "校验昨晚的备份", brief: "跑 scripts/verify-backup.sh，贴结果", vendor: "agy" }] }),
   });
 
@@ -445,7 +448,7 @@ function standard(s: Story): void {
       { name: "Bash", input: { command: "hub graph create --stdin" } },
     ],
   );
-  const graph = s.ledger.hubCall(lin.sessionId, "graph.create", {
+  const graph = seedGraph(s.db, s.ledger, lin.sessionId, {
     specJson: JSON.stringify({
       title: "换会话阈值按厂商配置",
       goal: "阈值按厂商配置，并修好只读 Worker 偶发超时",
@@ -505,7 +508,7 @@ function stress(s: Story): void {
   s.turn(md, "画一下流程和每周访问量", [CHART_SAMPLE]);
 
   const lin = { pmId: s.ids["pm.lin"]!, conversationId: s.ids["c.lin"]!, sessionId: s.sessionOf(s.ids["c.lin"]!) };
-  const big = s.ledger.hubCall(lin.sessionId, "graph.create", {
+  const big = seedGraph(s.db, s.ledger, lin.sessionId, {
     specJson: JSON.stringify({
       title: "一张十几步、多层并行的大图，用来测试任务流图全览在横向放不下时怎么滚动",
       steps: [
@@ -522,12 +525,12 @@ function stress(s: Story): void {
   s.ledger.hubCall(lin.sessionId, "graph.done", { graphId: big.data.graph.id, nodeKey: "a", summary: "需求齐了" });
   const qing = { pmId: s.ids["pm.qing"]!, conversationId: s.ids["c.qing"]!, sessionId: s.sessionOf(s.ids["c.qing"]!) };
   // Historical graph and finished Workers under 阿青 so Completed tab has mixed items.
-  const done = s.ledger.hubCall(qing.sessionId, "graph.create", { specJson: JSON.stringify({ title: "上周的发布", steps: [{ key: "ship", title: "发布 1.4" }] }) });
+  const done = seedGraph(s.db, s.ledger, qing.sessionId, { specJson: JSON.stringify({ title: "上周的发布", steps: [{ key: "ship", title: "发布 1.4" }] }) });
   s.ids["graph.done"] = done.data.graph.id;
   s.ledger.hubCall(qing.sessionId, "graph.done", { graphId: done.data.graph.id, nodeKey: "ship", summary: "发布完成" });
   s.ledger.hubCall(qing.sessionId, "graph.finish", { graphId: done.data.graph.id, summary: "1.4 发布完成", unmergedOk: true });
   // Every step done but not delivered yet, so Active shows the Delivery row waiting on the PM.
-  const ready = s.ledger.hubCall(qing.sessionId, "graph.create", { specJson: JSON.stringify({ title: "周报模板", steps: [{ key: "draft", title: "起草周报模板" }] }) });
+  const ready = seedGraph(s.db, s.ledger, qing.sessionId, { specJson: JSON.stringify({ title: "周报模板", steps: [{ key: "draft", title: "起草周报模板" }] }) });
   s.ledger.hubCall(qing.sessionId, "graph.done", { graphId: ready.data.graph.id, nodeKey: "draft", summary: "模板写好了" });
   for (let i = 1; i <= 13; i++) {
     const w = s.worker(qing, undefined, `抓取任务 ${i}：一个比较长的 Worker 标题，用来看右栏会不会换行`, `处理第 ${i} 批站点。`, `第 ${i} 批做完了。`);

@@ -1,5 +1,5 @@
 // Invariant: worktree inspection never mutates git state, and explicit discard re-verifies ownership under managed roots before deleting.
-import { statSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
 import { LedgerRequestError } from "../../shared/index.ts";
 import type { WorkerId } from "../../shared/domain.ts";
 import type { HeldWorktreeReason, HeldWorktreeResource } from "../../shared/resources.ts";
@@ -20,11 +20,13 @@ import { roundSnapshots } from "../git/merge-verdict-cache.ts";
 import type { EndedWorktreeCandidate } from "../ledger/index.ts";
 import type { BranchCleanupLedger } from "./branch-cleanup.ts";
 import { branchGroupFor } from "./branch-owners.ts";
+import { graphWorktreeCheck, isWorktreeOfRepo, type GraphWorktree } from "./graph-worktrees.ts";
 import { measureDirectoryUsage } from "./inspector.ts";
 
 export interface WorktreeHoldDeps {
   readonly branchOwners: BranchCleanupLedger;
   readonly listEndedWorktreeWorkers: () => EndedWorktreeCandidate[];
+  readonly listGraphWorktrees: () => readonly GraphWorktree[];
   readonly isWorkerCleanable: (workerId: WorkerId) => boolean;
   readonly isManagedPath: (worktreePath: string) => boolean;
   readonly moveToTrash: (candidate: EndedWorktreeCandidate, linked: boolean) => Promise<void>;
@@ -36,16 +38,32 @@ export interface WorktreeHoldDeps {
   readonly mergeVerdicts: MergeVerdictCache;
 }
 
-async function classifyHeldCandidate(
-  candidate: Extract<EndedWorktreeCandidate, { review: false }>,
+type HeldDetail = { reason: HeldWorktreeReason; dirtyCount: number; samplePaths: string[] };
+
+async function classifyGraphCandidate(
+  candidate: EndedWorktreeCandidate,
   deps: WorktreeHoldDeps,
   snapshotFor: ReturnType<typeof roundSnapshots>,
-): Promise<{ reason: HeldWorktreeReason; dirtyCount: number; samplePaths: string[] } | null> {
+): Promise<HeldDetail> {
+  if (!deps.isManagedPath(candidate.worktreePath) || !(await isWorktreeOfRepo(candidate.worktreePath, candidate.repoFolder, deps.git))) {
+    return { reason: "unverified_path", dirtyCount: 0, samplePaths: [] };
+  }
+  const detail = await classifyHeldCandidate(candidate, deps, snapshotFor);
+  if (detail === null) return { reason: "graph_history", dirtyCount: 0, samplePaths: [] };
+  // Review directories were never the user's to save, so their contents alone need no decision.
+  return candidate.review ? { ...detail, reason: "graph_history" } : detail;
+}
+
+async function classifyHeldCandidate(
+  candidate: EndedWorktreeCandidate,
+  deps: WorktreeHoldDeps,
+  snapshotFor: ReturnType<typeof roundSnapshots>,
+): Promise<HeldDetail | null> {
   const expired = deps.now() - candidate.endedAt >= deps.retentionMs;
   if (inspectWorktreeLink(candidate.worktreePath) === "orphan") {
     let tip: string | null = null;
     try {
-      tip = await resolveCommit(candidate.repoFolder, `refs/heads/${candidate.branch}`, deps.git);
+      if (!candidate.review) tip = await resolveCommit(candidate.repoFolder, `refs/heads/${candidate.branch}`, deps.git);
     } catch {
       deps.git.signal?.throwIfAborted();
       return { reason: "probe_failed", dirtyCount: 0, samplePaths: [] };
@@ -81,7 +99,7 @@ async function classifyHeldCandidate(
       samplePaths: probe.samplePaths,
     };
   }
-  if (expired) {
+  if (expired && !candidate.review) {
     try {
       const snapshot = await snapshotFor(candidate.repoFolder);
       const merged = (await deps.mergeVerdicts.resolveBranchVerdict(snapshot, candidate.branch, candidate.baseCommit, deps.git)).merged ||
@@ -98,17 +116,28 @@ async function classifyHeldCandidate(
 export async function inspectHeldWorktreesFor(deps: WorktreeHoldDeps): Promise<HeldWorktreeResource[]> {
   deps.git.signal?.throwIfAborted();
   const snapshotFor = roundSnapshots(deps.mergeVerdicts, deps.git);
-  const candidates = deps
-    .listEndedWorktreeWorkers()
-    .filter((c): c is Extract<EndedWorktreeCandidate, { review: false }> => !c.review && deps.isManagedPath(c.worktreePath) && deps.isWorkerCleanable(c.workerId));
+  const usedByGraph = graphWorktreeCheck(deps.listGraphWorktrees);
   const held: HeldWorktreeResource[] = [];
-  for (const candidate of candidates) {
-    const detail = await deps.repoLock.run(candidate.repoFolder, () => classifyHeldCandidate(candidate, deps, snapshotFor), deps.git.signal);
+  // Kept directories pile up, so they share one scan budget; the ones past it show no size.
+  let keptScanMs = RESOURCES_DIR_SCAN_TIMEOUT_MS;
+  for (const candidate of deps.listEndedWorktreeWorkers()) {
+    if (lstatSync(candidate.worktreePath, { throwIfNoEntry: false }) === undefined) continue;
+    const graph = usedByGraph(candidate.worktreePath);
+    if (!graph && (candidate.review || !deps.isManagedPath(candidate.worktreePath))) continue;
+    if (!deps.isWorkerCleanable(candidate.workerId)) continue;
+    const classify = graph ? classifyGraphCandidate : classifyHeldCandidate;
+    const detail = await deps.repoLock.run(candidate.repoFolder, () => classify(candidate, deps, snapshotFor), deps.git.signal);
     if (detail === null) continue;
-    const disk = await measureDirectoryUsage(candidate.worktreePath, {
-      maxEntries: RESOURCES_DIR_SCAN_MAX_ENTRIES,
-      timeoutMs: RESOURCES_DIR_SCAN_TIMEOUT_MS,
-    });
+    const kept = detail.reason === "graph_history" || detail.reason === "unverified_path";
+    let disk: { bytes: number } | null = null;
+    if (detail.reason !== "unverified_path" && (!kept || keptScanMs > 0)) {
+      const startedAt = performance.now();
+      disk = await measureDirectoryUsage(candidate.worktreePath, {
+        maxEntries: RESOURCES_DIR_SCAN_MAX_ENTRIES,
+        timeoutMs: kept ? keptScanMs : RESOURCES_DIR_SCAN_TIMEOUT_MS,
+      });
+      if (kept) keptScanMs -= performance.now() - startedAt;
+    }
     held.push({
       kind: "worktree",
       targetKey: String(candidate.workerId),
@@ -116,10 +145,10 @@ export async function inspectHeldWorktreesFor(deps: WorktreeHoldDeps): Promise<H
       label: candidate.title ? `#${candidate.workerId} ${candidate.title}` : `Worker #${candidate.workerId}`,
       projectId: candidate.projectId,
       projectName: candidate.projectName ?? null,
-      bytes: disk.bytes,
+      bytes: disk?.bytes ?? null,
       detectedAt: candidate.endedAt,
       samplePaths: detail.samplePaths,
-      keptAt: null,
+      keptAt: kept ? candidate.endedAt : null,
       workerId: candidate.workerId,
       branch: candidate.branch,
       worktreePath: candidate.worktreePath,
@@ -152,6 +181,9 @@ export async function discardWorktreeFor(
   await deps.repoLock.run(candidate.repoFolder, async () => {
     if (!deps.isWorkerCleanable(workerId) || !deps.isManagedPath(candidate.worktreePath)) {
       throw new LedgerRequestError("conflict", `Worktree for Worker #${workerId} changed during discard`);
+    }
+    if (graphWorktreeCheck(deps.listGraphWorktrees)(candidate.worktreePath) && !(await isWorktreeOfRepo(candidate.worktreePath, candidate.repoFolder, deps.git))) {
+      throw new LedgerRequestError("conflict", `${candidate.worktreePath} is no longer the worktree recorded for Worker #${workerId}. Check it yourself`);
     }
     await deps.moveToTrash(candidate, inspectWorktreeLink(candidate.worktreePath) !== "orphan");
   }, deps.git.signal);

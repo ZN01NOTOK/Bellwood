@@ -13,6 +13,7 @@ import type { Db } from "../store/index.ts";
 import { DEFAULT_MIGRATIONS_DIR, migrate, userVersion } from "../store/migrate.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type LedgerOptions, type SqliteLedger } from "./index.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 let root: string;
 let db: Db;
@@ -97,7 +98,7 @@ function downgradeToOldSchema(oldStatusByKey: Record<string, string>) {
 
 describe("迁移 0025 前在跑的旧图：升级后接着走完", () => {
   it("完了、跳过、在干、ready、带问题的 gate 都按第 3.4 节换好；在干的收工后下游轮到，旧问题先交项目经理、项目经理升级后用户点了往下走，手动步骤派人，一直到 hub graph finish", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "编排简化实现",
         nodes: [
@@ -196,7 +197,7 @@ describe("迁移 0025 前在跑的旧图：升级后接着走完", () => {
   });
 
   it("过渡期真实拓扑重放（任务图 #6：多路历史 done 合流 + s4-review 在干 -> s5 -> s6）：升级 0025 后全链路无断裂走完", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "编排简化实现（方案 PR 290，按 6 步）",
         nodes: [

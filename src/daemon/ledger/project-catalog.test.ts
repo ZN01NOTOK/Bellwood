@@ -22,6 +22,7 @@ import { createResolveFolder } from "./files.ts";
 import { createLedger, type LedgerOptions, type SqliteLedger } from "./index.ts";
 import { createLedgerProjectCatalog } from "./project-catalog.ts";
 import type { LedgerProjects } from "./projects.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 let root: string;
 let db: Db;
@@ -124,7 +125,7 @@ function restart() {
 
 /** 建一张一步的任务图、跳过那一步、结束它（hub graph finish 记 forced）。 */
 function finishGraph(pm: Pm, title = "导出") {
-  const graph = ledger.hubCall(pm.sessionId, "graph.create", { specJson: JSON.stringify({ title, nodes: [{ key: "a", title: "实现" }] }) }).data.graph;
+  const graph = seedGraph(db, ledger, pm.sessionId, { specJson: JSON.stringify({ title, nodes: [{ key: "a", title: "实现" }] }) }).data.graph;
   ledger.hubCall(pm.sessionId, "graph.skip", { graphId: graph.id, nodeKey: "a" });
   ledger.hubCall(pm.sessionId, "graph.finish", { graphId: graph.id, summary: "结束" });
 }

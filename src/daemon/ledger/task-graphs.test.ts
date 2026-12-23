@@ -28,7 +28,6 @@ import {
   MAX_ACTIVE_GRAPHS_PER_PROJECT,
   PM_ARCHIVE_RETENTION_MS,
 } from "../../shared/limits.ts";
-import { TASK_GRAPH_CREATE_JSON_HINT, TASK_GRAPH_PATCH_JSON_HINT } from "../../shared/hub.ts";
 import { REPORT_END, REPORT_START, offGraphDoneTail } from "../../shared/worker.ts";
 import { openDatabase } from "../store/db.ts";
 import type { Db } from "../store/index.ts";
@@ -36,6 +35,7 @@ import { migrate } from "../store/migrate.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type LedgerOptions, type SqliteLedger } from "./index.ts";
 import { taskGraphManualNote } from "../task-graph-skill.ts";
+import { editSeedGraph, seedGraph } from "./task-graph-fixture.ts";
 
 /** 步骤的状态写成一个短串好比较：等人带上等谁（waiting:pm / waiting:user），跳过的写 skipped。 */
 function stateOf(graph: { nodes: ReadonlyArray<{ key: string; status: string; waitingFor: string | null; skipped: boolean }> }, key: string): string {
@@ -149,21 +149,8 @@ function deliveryMessagesOf(graphId: number) {
 }
 
 describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", () => {
-  it("hub graph create 校验 Kahn O(V+E) 无环并推导初始状态（轮到的手动步骤等项目经理，其余没轮到）；环路报出具体环路径", () => {
-    expect(() =>
-      ledger.hubCall(lin.sessionId, "graph.create", {
-        specJson: JSON.stringify({
-          title: "有环图",
-          nodes: [
-            { key: "a", title: "节点 A", deps: ["c"] },
-            { key: "b", title: "节点 B", deps: ["a"] },
-            { key: "c", title: "节点 C", deps: ["b"] },
-          ],
-        }),
-      }),
-    ).toThrow(/a.*b.*c|b.*c.*a|c.*a.*b/);
-
-    const created = ledger.hubCall(lin.sessionId, "graph.create", {
+  it("推导初始状态（轮到的手动步骤等项目经理，其余没轮到）", () => {
+    const created = seedGraph(db, ledger, lin.sessionId, {
       title: "实现 CSV 导出",
       specJson: JSON.stringify({
         nodes: [
@@ -186,56 +173,11 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     // 节点类型只剩一种：返回的节点没有 kind；建图的回执写明轮到了谁、怎么派（项目经理自己的命令，不另外叫醒）
     expect(created.nodes.every((n) => !("kind" in n))).toBe(true);
     expect(ledger.snapshot().activeTaskGraphs).toHaveLength(1);
-    expect(changes.some((c) => c.type === "task_graph.created")).toBe(true);
-  });
-
-  it("提示词与 hub --help 里的 graph create / patch 一行 JSON 示例照抄就能跑通（字段名与真实校验一致）", () => {
-    const created = ledger.hubCall(lin.sessionId, "graph.create", { specJson: TASK_GRAPH_CREATE_JSON_HINT }).data.graph;
-    expect(created.goal).toBe("…");
-    expect(created.nodes.map((n) => [n.key, stateOf(created, n.key), n.review])).toEqual([
-      ["step1", "running", false],
-      ["step2", "pending", false],
-    ]);
-    // 先补上示例里要删和要跳过的未开工步骤，再原样套用 patch 示例
-    ledger.hubCall(lin.sessionId, "graph.patch", {
-      graphId: created.id,
-      specJson: JSON.stringify({
-        addSteps: [
-          { key: "old", title: "旧步骤", deps: ["step2"] },
-          { key: "optional", title: "可选步骤", deps: ["step2"] },
-        ],
-      }),
-    });
-    const patched = ledger.hubCall(lin.sessionId, "graph.patch", { graphId: created.id, specJson: TASK_GRAPH_PATCH_JSON_HINT }).data.graph;
-    expect(patched.nodes.map((n) => n.key).toSorted()).toEqual(["optional", "step1", "step2", "step3"]);
-    // 示例里的 skipSteps：跳过还没开工的步骤
-    expect(stateOf(patched, "optional")).toBe("skipped");
-    expect(patched.edges).toContainEqual({ fromKey: "step1", toKey: "step2" });
-    expect(patched.edges).toContainEqual({ fromKey: "step2", toKey: "step3" });
-  });
-
-  it("单项目允许最多 20 张活跃图（不卡 5 张低阈值），第 21 张报 conflict", () => {
-    for (let i = 1; i <= MAX_ACTIVE_GRAPHS_PER_PROJECT; i++) {
-      ledger.hubCall(lin.sessionId, "graph.create", {
-        specJson: JSON.stringify({
-          title: `并行特性 #${i}`,
-          nodes: [{ key: "n1", title: "任务 1" }],
-        }),
-      });
-    }
-    expect(ledger.snapshot().activeTaskGraphs).toHaveLength(20);
-    expect(() =>
-      ledger.hubCall(lin.sessionId, "graph.create", {
-        specJson: JSON.stringify({
-          title: "第 21 张图",
-          nodes: [{ key: "n1", title: "任务 1" }],
-        }),
-      }),
-    ).toThrow(/20/);
+    expect(changes.some((c) => c.type === "task_graph.updated")).toBe(true);
   });
 
   it("Worker --node 绑定、worker end 仅停机变等人、汇报做完了自动收工并解锁下游", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "重构鉴权",
         nodes: [
@@ -309,11 +251,11 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("hub graph done 拒绝有 Worker 在干的节点：提示先收工；收工后（节点完了或等你处理）可以放行、补记 PR", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "导出", nodes: [{ key: "impl", title: "实现" }, { key: "qa", title: "验收", deps: ["impl"] }] }),
     }).data.graph;
     // 没人在干、等项目经理的节点可以直接放行（比如项目经理自己做完的）
-    const other = ledger.hubCall(lin.sessionId, "graph.create", {
+    const other = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "小事", nodes: [{ key: "solo", title: "自己做" }, { key: "after", title: "之后", deps: ["solo"] }] }),
     }).data.graph;
     expect(ledger.hubCall(lin.sessionId, "graph.done", { graphId: other.id, nodeKey: "solo" }).text).toContain("轮到了：after [等你处理]");
@@ -352,7 +294,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("hub worker end 只作停机：绑在未完成步骤上的变为等你处理（绝不再标 done），没绑图的不提", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "导出", nodes: [{ key: "impl", title: "实现" }, { key: "qa", title: "验收", deps: ["impl"] }] }),
     }).data.graph;
     const start = (title: string, node?: string) =>
@@ -380,7 +322,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("hub graph show 和换新会话的交接摘要带上每个节点的结果：经手的 Worker、分支、提交、PR、摘要、定案；长摘要截断", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "导出",
         nodes: [
@@ -435,7 +377,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     const ids: number[] = [];
     for (let i = 0; i < MAX_ACTIVE_GRAPHS_PER_PROJECT; i++) {
       now += 10;
-      const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+      const graph = seedGraph(db, ledger, lin.sessionId, {
         specJson: JSON.stringify({ title: `图 ${i}`, nodes: [{ key: "a", title: "先处理" }, { key: "b", title: "继续", deps: ["a"] }] }),
       }).data.graph;
       ids.push(graph.id);
@@ -452,7 +394,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
 
   it("keeps the handover list stable with 32 parallel steps and large result artifacts per graph", () => {
     for (let g = 0; g < MAX_ACTIVE_GRAPHS_PER_PROJECT; g++) {
-      const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+      const graph = seedGraph(db, ledger, lin.sessionId, {
         specJson: JSON.stringify({ title: "😀".repeat(120), nodes: Array.from({ length: MAX_GRAPH_NODES }, (_, i) => ({
           key: `n${i}`, title: "😀".repeat(80), deps: [],
         })) }),
@@ -472,14 +414,14 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
 
   it("adds a step overflow hint only after the per-graph line limit", () => {
     const nodes = Array.from({ length: PM_AGENDA_STEP_LINES_MAX }, (_, i) => ({ key: `n${i}`, title: "步骤", deps: [] }));
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "边界", nodes }),
     }).data.graph;
     const atLimit = liveAgendaSection();
     expect(atLimit.match(/^  - n/gmu)).toHaveLength(PM_AGENDA_STEP_LINES_MAX);
     expect(atLimit).not.toContain("另有");
     const next = db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE conversation_id = ? ORDER BY generation DESC LIMIT 1", lin.conversationId)!;
-    ledger.hubCall(next.id, "graph.patch", { graphId: graph.id, specJson: JSON.stringify({ addSteps: [{ key: "extra", title: "额外步骤", deps: [] }] }) });
+    editSeedGraph(db, ledger, next.id, { graphId: graph.id, specJson: JSON.stringify({ addSteps: [{ key: "extra", title: "额外步骤", deps: [] }] }) });
     const overLimit = liveAgendaSection();
     expect(overLimit.match(/^  - n/gmu)).toHaveLength(PM_AGENDA_STEP_LINES_MAX);
     expect(overLimit).toContain("另有 1 个步骤");
@@ -487,7 +429,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("结果中的 Markdown 截断后仍是普通文本，不产生残缺链接或代码围栏", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "显示", nodes: [{ key: "a", title: "结果" }, { key: "b", title: "继续" }] }),
     }).data.graph;
     ledger.hubCall(lin.sessionId, "graph.done", {
@@ -500,7 +442,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("graph step reports never carry the off-graph done tail, including a done report after the graph went inactive", () => {
-    ledger.hubCall(lin.sessionId, "graph.create", {
+    seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "Tail", nodes: [{ key: "a", title: "A" }, { key: "b", title: "B" }, { key: "c", title: "C" }] }),
     });
     const graphId = db.get<{ id: number }>("SELECT id FROM task_graphs ORDER BY id DESC LIMIT 1")!.id;
@@ -519,7 +461,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("取消图后 Worker 收工不改写节点，也不冒认已跳过的节点", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "终态", nodes: [{ key: "a", title: "实现" }, { key: "b", title: "跳过" }] }),
     }).data.graph;
     ledger.hubCall(lin.sessionId, "graph.skip", { graphId: graph.id, nodeKey: "b" });
@@ -535,7 +477,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("最后一个 Worker 收工后图处于待交付、finish 后图变 completed，两者均可给 done 节点补记产物，但取消图不能补记", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "完成", nodes: [{ key: "only", title: "实现" }] }),
     }).data.graph;
     const w = ledger.hubCall(lin.sessionId, "worker.start", {
@@ -566,7 +508,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
       commit: "feedbeef",
     });
 
-    const cancelled = ledger.hubCall(lin.sessionId, "graph.create", {
+    const cancelled = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "取消", nodes: [{ key: "other", title: "取消" }] }),
     }).data.graph;
     ledger.hubCall(lin.sessionId, "graph.cancel", { graphId: cancelled.id });
@@ -574,7 +516,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("归档满七天清理 PM、项目与对话时，Router 与图关联记录全部安全清除", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "待清理", nodes: [
         { key: "a", title: "实现" }, { key: "g", title: "拍板" },
       ] }),
@@ -595,7 +537,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("上一轮做完后被打回，新一轮未汇报就收工不能复用旧完成报告", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "接续修复", nodes: [
         { key: "a", title: "实现" }, { key: "b", title: "验收", deps: ["a"] },
       ] }),
@@ -612,7 +554,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("已拍板的步骤在图取消后重放旧 clientId 必须拒绝且不发消息", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "旧卡", nodes: [
         { key: "g", title: "拍板" }, { key: "a", title: "实现", deps: ["g"] },
       ] }),
@@ -626,7 +568,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("门禁同源流转与防闲聊误冲：插队闲聊绝不冲掉 gate，POST decide 单事务解锁下游、标 AskMeta.answered、唤醒 PM 且幂等", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "权限升级",
         nodes: [
@@ -741,8 +683,8 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     expect(changes).toEqual([]);
   });
 
-  it("patch 保护运行态与已完成节点、skip 只跳单个节点并解锁下游（不连带跳过下游）、finish 后归入历史分页", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+  it("skip 只跳单个节点并解锁下游（不连带跳过下游）、finish 后归入历史分页", () => {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "多路构建",
         nodes: [
@@ -755,14 +697,6 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     }).data.graph;
 
     ledger.hubCall(lin.sessionId, "graph.done", { nodeKey: "base", commit: "111aaaa" });
-
-    // 已 done 的节点禁止通过 patch 删除
-    expect(() =>
-      ledger.hubCall(lin.sessionId, "graph.patch", {
-        graphId: graph.id,
-        specJson: JSON.stringify({ removeNodes: ["base"] }),
-      }),
-    ).toThrow();
 
     // 用户在网页上跳过 opt-branch：只跳过它自己（跳过也算完了），不连带跳过 opt-leaf；opt-leaf 与 join-release 轮到了等项目经理，
     // 不是项目经理自己的命令，叫醒项目经理（第 3.2 节第 3、12 行）
@@ -807,7 +741,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("第 2 步验收场景：最后节点完成后保持待交付、自动发交付单（防重复轰炸）、支持补挂审查节点与打回重派、有 OPEN PR 时直接结束并注明（--unmerged-ok 兼容保留）", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "鉴权改造",
         nodes: [
@@ -876,10 +810,10 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     });
     expect(deliveryMessagesOf(graph.id)).toHaveLength(1);
 
-    // 3) 待交付期间允许 hub graph patch 补挂异构审查节点！旧排队交付单自动标 stopped，审查完成后发新交付单
-    const patched = ledger.hubCall(lin.sessionId, "graph.patch", {
+    // 3) 旧图在待交付期间补挂过审查步骤：旧排队交付单自动标 stopped，审查完成后发新交付单
+    const patched = editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
-      specJson: JSON.stringify({ addNodes: [{ key: "review", title: "异构审查", deps: ["impl"] }] }),
+      specJson: JSON.stringify({ addSteps: [{ key: "review", title: "异构审查", deps: ["impl"] }] }),
     }).data.graph;
     expect(isTaskGraphReadyToFinish(patched)).toBe(false);
     expect(stateOf(patched, "review")).toBe("waiting:pm");
@@ -960,7 +894,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     expect(ledger.listRouterItems(undefined, 10, "report").items[0]?.id).toBe(finishRes.data.reportItem.id);
 
     // 7) 另建一张有 OPEN PR 的图，验证 --unmerged-ok 作为兼容 no-op 参数照常结束
-    const g2 = ledger.hubCall(lin.sessionId, "graph.create", {
+    const g2 = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "对比实验", nodes: [{ key: "exp", title: "跑基准" }] }),
     }).data.graph;
     ledger.hubCall(lin.sessionId, "graph.done", { graphId: g2.id, nodeKey: "exp", branch: "hub/2-exp", summary: "基准数据已收集，不合入主干" });
@@ -975,7 +909,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("打回重做：已 done 节点换新 Worker 重跑收工后，节点产物与新交付单用新一轮汇报的提交号，不沿用上一轮的", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "重做提交号", nodes: [{ key: "impl", title: "实现" }] }),
     }).data.graph;
     const w1 = ledger.hubCall(lin.sessionId, "worker.start", { title: "实现", task: "做", node: "impl", noWorktree: true }).data.worker;
@@ -996,7 +930,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("hub graph done --pr 手工补记的 PR（节点上没有分支）也进 finish 的 PR 探测：开着时不拦截，在回执中注明", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "手工补记 PR", nodes: [{ key: "doc", title: "改文档" }] }),
     }).data.graph;
     const prUrl = "https://github.com/org/repo/pull/301";
@@ -1018,7 +952,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("交付单在事务外探测期间被收起（图被打回、finish 或 cancel）：探测结果不再改写已收起的消息", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "探测竞态", nodes: [{ key: "only", title: "实现" }] }),
     }).data.graph;
     ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "only", summary: "做完" });
@@ -1039,7 +973,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("PM 会话自动/手动换代（handover）时，sessionPreamble 实时注入未完结的任务图状态，且 hub status 包含活跃任务图摘要", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "跨代长任务",
         nodes: [
@@ -1082,7 +1016,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("Worker 未按格式输出汇报块（unformatted）时步骤转 waiting:pm：支持 PM 直接 graph done 放行，也支持 worker send 打回继续", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "汇报未格式化兜底",
         nodes: [
@@ -1166,7 +1100,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("preserves the step card when a dependency is added or the step is skipped", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "动态改卡与改边",
         nodes: [{ key: "approve", title: "确认方案" }],
@@ -1183,10 +1117,10 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     expect(firstMsgId).toBeTypeOf("number");
     expect(askOf(ledger.getMessage(firstMsgId)!)).toMatchObject({ needsUser: true });
 
-    const withPrep = ledger.hubCall(lin.sessionId, "graph.patch", {
+    const withPrep = editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
-        addNodes: [{ key: "prep", title: "压测对比" }],
+        addSteps: [{ key: "prep", title: "压测对比" }],
         addEdges: [{ from: "prep", to: "approve" }],
       }),
     }).data.graph;
@@ -1200,12 +1134,9 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     expect(stateOf(rearmed, "approve")).toBe("waiting:user");
     expect(rearmed.nodes.find((n) => n.key === "approve")?.gateAskMessageId).toBe(firstMsgId);
 
-    const allSettledPatch = ledger.hubCall(lin.sessionId, "graph.patch", {
-      graphId: graph.id,
-      specJson: JSON.stringify({ skipNodes: ["approve"] }),
-    });
-    expect(allSettledPatch.text).toContain("图里画的步骤都做完了，验收交付后用 hub graph finish 结束任务图");
-    expect(isTaskGraphReadyToFinish(allSettledPatch.data.graph)).toBe(true);
+    const allSettled = ledger.hubCall(lin.sessionId, "graph.skip", { graphId: graph.id, nodeKey: "approve" });
+    expect(allSettled.text).toContain("图里画的步骤都做完了，验收交付后用 hub graph finish 结束任务图");
+    expect(isTaskGraphReadyToFinish(allSettled.data.graph)).toBe(true);
     expect(askOf(ledger.getMessage(firstMsgId)!)?.answered).toBeUndefined();
     ledger.hubCall(lin.sessionId, "ask.close", { messageId: firstMsgId });
     expect(askOf(ledger.getMessage(firstMsgId)!)).toMatchObject({ answered: true, closed: true });
@@ -1213,7 +1144,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 
   it("can close or replace a step card explicitly and answer a card after its step is removed", () => {
-    const { graph } = ledger.hubCall(lin.sessionId, "graph.create", {
+    const { graph } = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "Export", nodes: [{ key: "approve", title: "Approve" }, { key: "keep", title: "Keep" }] }),
     }).data;
     const ask = (text: string) => ledger.hubCall(lin.sessionId, "ask", { node: "approve", graphId: graph.id, text }).data.messageId;
@@ -1227,7 +1158,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     expect(askOf(ledger.getMessage(next)!)?.closed).toBe(true);
     expect(stateOf(ledger.hubCall(lin.sessionId, "graph.show", { graphId: graph.id }).data.graph, "approve")).toBe("waiting:pm");
     const detached = ask("Ship this month?");
-    ledger.hubCall(lin.sessionId, "graph.patch", { graphId: graph.id, specJson: JSON.stringify({ removeNodes: ["approve"] }) });
+    editSeedGraph(db, ledger, lin.sessionId, { graphId: graph.id, specJson: JSON.stringify({ removeSteps: ["approve"] }) });
     expect(askOf(ledger.getMessage(detached)!)?.answered).toBeUndefined();
     const answered = ledger.decideTaskNode(graph.id, "approve", { clientId: "detached", askMessageId: detached, note: "Yes" });
     expect(answered.graph.nodes.map((node) => node.key)).toEqual(["keep"]);
@@ -1235,37 +1166,14 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
   });
 });
 
-describe("防漏读任务图手册（docs/orchestration-skill-design.md 第 7 节）：只提醒、不拦", () => {
-  it("hub graph create、patch 的回执带这个会话启动目录里的手册路径，出错的报错也带；没加载手册照样建得了图", () => {
-    ledger.close();
-    const launchDir = join(root, ".agent-hub", "state", "launch");
-    ledger = createLedger(db, options({ launchDir }));
-    const note = taskGraphManualNote(launchDir, lin.sessionId);
-    expect(note).toContain(join(launchDir, String(lin.sessionId), "skills", "fusa-task-graph", "SKILL.md"));
-    const created = ledger.hubCall(lin.sessionId, "graph.create", { specJson: JSON.stringify({ title: "导出", nodes: [{ key: "a", title: "实现" }, { key: "b", title: "审查", deps: ["a"] }] }) });
-    expect(created.text.endsWith(`\n\n${note}`)).toBe(true);
-    expect(created.text.split(note)).toHaveLength(2);
-    const patched = ledger.hubCall(lin.sessionId, "graph.patch", { graphId: created.data.graph.id, specJson: JSON.stringify({ addNodes: [{ key: "c", title: "发布", deps: ["b"] }] }) });
-    expect(patched.text.endsWith(`\n\n${note}`)).toBe(true);
-    let message = "";
-    try {
-      ledger.hubCall(lin.sessionId, "graph.create", { specJson: JSON.stringify({ title: "环", nodes: [{ key: "x", title: "x", deps: ["y"] }, { key: "y", title: "y", deps: ["x"] }] }) });
-    } catch (error) {
-      message = (error as Error).message;
-    }
-    expect(message).toContain("环");
-    expect(message.endsWith(`\n${note}`)).toBe(true);
-    // 别的 graph 命令不带（只在建图、改图的当下提醒）
-    expect(ledger.hubCall(lin.sessionId, "graph.show", { graphId: created.data.graph.id }).text).not.toContain(note);
-  });
-
+describe("防漏读任务图收尾手册：只提醒、不拦", () => {
   it("hub status：手里有活跃的图才带手册路径（换了会话、压缩丢了前文之后靠它找回来）", () => {
     ledger.close();
     const launchDir = join(root, ".agent-hub", "state", "launch");
     ledger = createLedger(db, options({ launchDir }));
     const note = taskGraphManualNote(launchDir, lin.sessionId);
-    expect(ledger.hubCall(lin.sessionId, "status", {}).text).not.toContain("任务图手册");
-    ledger.hubCall(lin.sessionId, "graph.create", { specJson: JSON.stringify({ title: "导出", nodes: [{ key: "a", title: "实现" }, { key: "b", title: "审查", deps: ["a"] }] }) });
+    expect(ledger.hubCall(lin.sessionId, "status", {}).text).not.toContain("任务图收尾手册");
+    seedGraph(db, ledger, lin.sessionId, { specJson: JSON.stringify({ title: "导出", nodes: [{ key: "a", title: "实现" }, { key: "b", title: "审查", deps: ["a"] }] }) });
     const status = ledger.hubCall(lin.sessionId, "status", {}).text;
     expect(status).toContain("任务图（1 张，要你动手的排前面）：");
     expect(status.endsWith(`\n${note}`)).toBe(true);
@@ -1300,7 +1208,7 @@ describe("TaskNode.waitReason lifecycle", () => {
   }
 
   it("distinguishes flagged, failed, stopped, and normal waiting_pm and clears waitReason on resume or skip", () => {
-    const { graph } = ledger.hubCall(lin.sessionId, "graph.create", {
+    const { graph } = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "Wait reason coverage",
         nodes: [
@@ -1360,7 +1268,7 @@ describe("TaskNode.waitReason lifecycle", () => {
   });
 
   it("marks forced background-interrupted turns as failed even when the draft report said problem", () => {
-    const { graph } = ledger.hubCall(lin.sessionId, "graph.create", {
+    const { graph } = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "Forced stop test", nodes: [{ key: "impl", title: "Run build" }] }),
     }).data;
     const w = ledger.hubCall(lin.sessionId, "worker.start", { title: "Build worker", task: "Run build", node: "impl", noWorktree: true }).data.worker;

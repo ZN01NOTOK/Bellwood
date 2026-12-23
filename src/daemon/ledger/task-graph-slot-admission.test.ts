@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CONFIRM_REJECT_OPTION, type TaskGraphId, type TaskNode, type WorkerId } from "../../shared/domain.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
 import { createPmFrictionFixture, reportBlock, type PmFrictionFixture, type PmHandle } from "./pm-friction-fixture.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 import { HOLDS_SLOT_SQL, installSlotAdmission, SLOT_ADMIT_TRIGGER, slotHolderOf } from "./task-graphs/slots.ts";
 import { createSessionStore, migrate } from "../store/index.ts";
 
@@ -18,7 +19,7 @@ describe("step slots: every way a step starts or its Worker resumes passes one a
 
   const slotted = (title: string, extra: object = {}, pm: PmHandle = f.lin) => {
     const spec = { title, steps: [{ key: "review-real", title: "真实环境审查", brief: "真实环境跑一遍", slot: "real-env", deps: [], ...extra }] };
-    return f.ledger.hubCall(pm.sessionId, "graph.create", { specJson: JSON.stringify(spec) }).data.graph;
+    return seedGraph(f.db, f.ledger, pm.sessionId, { specJson: JSON.stringify(spec) }).data.graph;
   };
   const step = (graphId: TaskGraphId, key = "review-real", pm: PmHandle = f.lin): TaskNode =>
     f.ledger.hubCall(pm.sessionId, "graph.show", { graphId }).data.graph.nodes.find((n) => n.key === key)!;
@@ -286,7 +287,7 @@ describe("step slots: every way a step starts or its Worker resumes passes one a
     const stop = f.ledger.onChange((change) => {
       if (change.type === "task_graph.updated" && change.data.graph.id === third.id) pushed.push(change.data.graph.nodes[0]!);
     });
-    f.patchGraph({ skipSteps: ["review-real"] }, second.id);
+    f.ledger.hubCall(f.lin.sessionId, "graph.skip", { graphId: second.id, nodeKey: "review-real" });
     stop();
     expect(slotHolderOf(f.db, "real-env")).toMatchObject({ graphId: first.id });
     expect(pushed.at(-1)?.slotQueue).toMatchObject({ position: 1, holder: { graphId: first.id } });

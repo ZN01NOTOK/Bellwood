@@ -17,6 +17,7 @@ import { resolveHubPaths } from "../shared/paths.ts";
 import { startAgentApi, type RunningAgentApi } from "../daemon/agent-api/server.ts";
 import { createSessionTokens } from "../daemon/agent-api/tokens.ts";
 import { createLedger, type SqliteLedger } from "../daemon/ledger/index.ts";
+import { seedGraph } from "../daemon/ledger/task-graph-fixture.ts";
 import type { Db } from "../daemon/store/index.ts";
 import { openTestDb } from "../daemon/store/test-helpers.ts";
 import { runHub, type HubIo } from "./cli.ts";
@@ -340,24 +341,20 @@ describe("hub role, --role, task graph step role, and permissions", () => {
     expect(roleShow.stdout).toContain("做完了");
   });
 
-  it("supports task graph step role on create, patch, auto-dispatch, and fails cleanly when role is archived before dispatch", async () => {
+  it("supports a task graph step role on auto-dispatch and fails cleanly when role is archived before dispatch", async () => {
     ledger.setWorkerRole({ kind: "user" }, projectAId, "审查", { summary: "独立审查", text: VALID_ROLE_MEMORY, reason: "init" });
     ledger.setWorkerRole({ kind: "user" }, projectAId, "实现", { summary: "写代码", text: "- [rule] 写测试。\n", reason: "init" });
 
-    const created = await callHub(
-      pmASessionId,
-      ["graph", "create", "--title", "带角色的图", "--stdin"],
-      JSON.stringify({
-        goal: "完成实现并审查",
-        steps: [
-          { key: "impl", title: "实现功能", brief: "实现核心逻辑", role: "实现" },
-          { key: "rev", title: "审查功能", brief: "按规范审查", role: "审查" },
-        ],
-      }),
-    );
-    expect(created.code, created.stderr).toBe(HUB_EXIT.ok);
-    expect(created.stdout).toContain("角色 实现");
-    expect(created.stdout).toContain("角色 审查");
+    const { text } = seedGraph(db, ledger, pmASessionId, { specJson: JSON.stringify({
+      title: "带角色的图",
+      goal: "完成实现并审查",
+      steps: [
+        { key: "impl", title: "实现功能", brief: "实现核心逻辑", role: "实现" },
+        { key: "rev", title: "审查功能", brief: "按规范审查", role: "审查" },
+      ],
+    }) });
+    expect(text).toContain("角色 实现");
+    expect(text).toContain("角色 审查");
 
     // Auto-dispatched step 1 pinned role_id & role_revision.
     const implWorker = db.get<{ id: number; role_id: number | null; role_revision: number | null }>(
@@ -368,31 +365,6 @@ describe("hub role, --role, task graph step role, and permissions", () => {
     const implRole = ledger.getWorkerRole(projectAId, "实现");
     expect(implWorker.role_id).toBe(implRole.id);
     expect(implWorker.role_revision).toBe(1);
-
-    // Patch can update step 2 role and set/clear it cleanly.
-    const patchClear = await callHub(
-      pmASessionId,
-      ["graph", "patch", "--stdin"],
-      JSON.stringify({ updateSteps: [{ key: "rev", role: null }] }),
-    );
-    expect(patchClear.code, patchClear.stderr).toBe(HUB_EXIT.ok);
-    expect(
-      db.get<{ role: string | null }>(
-        "SELECT sr.role FROM task_graph_steps s LEFT JOIN task_graph_step_roles sr ON sr.step_id = s.id WHERE s.node_key = 'rev'",
-      )?.role,
-    ).toBeNull();
-
-    const patchRestore = await callHub(
-      pmASessionId,
-      ["graph", "patch", "--stdin"],
-      JSON.stringify({ updateSteps: [{ key: "rev", role: "审查" }] }),
-    );
-    expect(patchRestore.code, patchRestore.stderr).toBe(HUB_EXIT.ok);
-    expect(
-      db.get<{ role: string | null }>(
-        "SELECT sr.role FROM task_graph_steps s LEFT JOIN task_graph_step_roles sr ON sr.step_id = s.id WHERE s.node_key = 'rev'",
-      )?.role,
-    ).toBe("审查");
 
     // Archive role 审查 before step 2 becomes ready -> completing step 1 causes step 2 dispatch to fail cleanly to waiting_pm.
     await callHub(pmASessionId, ["role", "remove", "审查", "--reason", "归档测试"]);
@@ -494,24 +466,11 @@ describe("hub role, --role, task graph step role, and permissions", () => {
     expect(aBare1.code, aBare1.stderr).toBe(HUB_EXIT.ok);
     expect(aBare1.stdout).toContain("本次未挂角色；可用：实现、审查");
 
-    // Same session same day: graph.create dispatching a bare step is also suppressed because daily quota is shared.
-    const aGraphSameDay = await callHub(
-      pmASessionId,
-      ["graph", "create", "--stdin"],
-      JSON.stringify({ title: "同日图", steps: [{ key: "s1", title: "步1", brief: "无角色步骤" }] }),
-    );
-    expect(aGraphSameDay.code, aGraphSameDay.stderr).toBe(HUB_EXIT.ok);
-    expect(aGraphSameDay.stdout).not.toContain("本次未挂角色");
-
-    // Advance to next local day -> graph.create bare dispatch reminds again once.
+    // Advance to next local day -> a bare dispatch reminds again once.
     nowMs += 24 * 60 * 60 * 1000;
-    const aGraphNextDay = await callHub(
-      pmASessionId,
-      ["graph", "create", "--stdin"],
-      JSON.stringify({ title: "次日图", steps: [{ key: "s1", title: "步1", brief: "无角色步骤" }] }),
-    );
-    expect(aGraphNextDay.code, aGraphNextDay.stderr).toBe(HUB_EXIT.ok);
-    expect(aGraphNextDay.stdout).toContain("本次未挂角色；可用：实现、审查");
+    const aBareNextDay = await callHub(pmASessionId, ["worker", "start", "--title", "次日裸1", "--no-worktree", "--stdin"], "未挂角色 2");
+    expect(aBareNextDay.code, aBareNextDay.stderr).toBe(HUB_EXIT.ok);
+    expect(aBareNextDay.stdout).toContain("本次未挂角色；可用：实现、审查");
 
     // Same session next day 2nd bare dispatch: suppressed again.
     const aBareNextDay2 = await callHub(pmASessionId, ["worker", "start", "--title", "次日裸2", "--no-worktree", "--stdin"], "未挂角色 2");

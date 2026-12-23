@@ -13,6 +13,7 @@ import { createSessionStore, migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { editSeedGraph, seedGraph } from "./task-graph-fixture.ts";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
@@ -71,8 +72,8 @@ export interface PmFrictionFixture {
   enqueued: AnyActionRow[];
   clock: { now: number };
   createPm: (name: string) => PmHandle;
-  createGraph: (spec: object) => HubResult<"graph.create">;
-  patchGraph: (spec: object, graphId?: TaskGraphId) => HubResult<"graph.patch">;
+  createGraph: (spec: object) => HubResult<"graph.skip">;
+  patchGraph: (spec: object, graphId?: TaskGraphId) => HubResult<"graph.skip">;
   showGraph: (graphId?: TaskGraphId) => TaskGraph;
   startWorktree: (workerId: WorkerId) => Promise<void>;
   workerSessionOf: (workerId: WorkerId) => { id: SessionId; conversation_id: ConversationId };
@@ -186,9 +187,9 @@ export function createPmFrictionFixture(options: { osSandboxed?: boolean; readon
     enqueued,
     clock,
     createPm,
-    createGraph: (spec) => ledger.hubCall(lin.sessionId, "graph.create", { specJson: JSON.stringify(spec) }),
-    patchGraph: (spec, graphId) =>
-      ledger.hubCall(lin.sessionId, "graph.patch", { ...(graphId === undefined ? {} : { graphId }), specJson: JSON.stringify(spec) }),
+    createGraph: (spec) => seedGraph(db, ledger, lin.sessionId, { specJson: JSON.stringify(spec) }),
+    patchGraph: (spec, graphId = ledger.hubCall(lin.sessionId, "graph.show", {}).data.graph.id) =>
+      editSeedGraph(db, ledger, lin.sessionId, { graphId, specJson: JSON.stringify(spec) }),
     showGraph: (graphId) => ledger.hubCall(lin.sessionId, "graph.show", graphId === undefined ? {} : { graphId }).data.graph,
     startWorktree,
     workerSessionOf,

@@ -1,4 +1,4 @@
-// Invariant: every hub CLI command (HUB_COMMANDS, self-reload, and dispatch) has one metadata entry in HUB_CLI_REGISTRY,
+// Invariant: every usable hub CLI command (HUB_COMMANDS except RETIRED_HUB_COMMANDS, self-reload, and dispatch) has one metadata entry in HUB_CLI_REGISTRY,
 // and progressive help, scoped usage, and CLI diagnostic suggestions derive from this registry only.
 
 import type { AgentRole } from "../shared/domain.ts";
@@ -13,8 +13,6 @@ import {
   POWERSHELL_UTF8_PIPE,
   SEARCH_SCOPES,
   STDIN_SHELL_NOTE,
-  TASK_GRAPH_CREATE_JSON_HINT,
-  TASK_GRAPH_PATCH_JSON_HINT,
   type HubCommand,
 } from "../shared/hub.ts";
 import { hubLimitMaximum, hubLimitsHelpLine } from "../shared/hub-limits.ts";
@@ -591,19 +589,6 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     maxPositionals: 0,
   }),
   cmdEntry({
-    id: "graph.create",
-    category: "graph",
-    group: "graph",
-    action: "create",
-    cli: "graph create",
-    summary: "从 JSON 创建任务图",
-    usage: `  ${hub} graph create [--title <标题>] --stdin                  从标准输入 JSON 创建任务流图（steps 不写 deps 默认串接，带 brief 自动开工；confirm: true 完成后等项目经理审）
-                                                          JSON：${TASK_GRAPH_CREATE_JSON_HINT}`,
-    allowedFlags: ["title", "stdin"],
-    minPositionals: 0,
-    maxPositionals: 0,
-  }),
-  cmdEntry({
     id: "graph.show",
     category: "graph",
     group: "graph",
@@ -628,22 +613,6 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     allowedFlags: ["all", "status"],
     minPositionals: 0,
     maxPositionals: 0,
-  }),
-  cmdEntry({
-    id: "graph.patch",
-    category: "graph",
-    group: "graph",
-    action: "patch",
-    cli: "graph patch",
-    summary: "从 JSON 增删改步骤或放行步骤",
-    usage: `  ${hub} graph patch [<图编号>] --stdin                       从标准输入 JSON 改图。updateSteps 只改配置，waiting 步骤不会自动开工，pending 步骤等前置完成后推进。
-                                                          等项目经理处理的步骤用 ${hub} worker start --node <步骤> 启动。
-                                                          addSteps 新增、doneSteps 放行或 skipSteps 跳过上游后解锁的步骤，就绪且有 brief 时自动推进。
-                                                          JSON：${TASK_GRAPH_PATCH_JSON_HINT}`,
-    allowedFlags: ["stdin"],
-    minPositionals: 0,
-    maxPositionals: 1,
-    positionalHint: "[<图编号>]",
   }),
   cmdEntry({
     id: "graph.done",
@@ -740,7 +709,7 @@ const CATEGORY_ORDER: readonly { key: Exclude<HubCommandCategory, "dispatch">; l
   { key: "ask", label: "提问卡" },
   { key: "trigger", label: "触发器" },
   { key: "router", label: "总助汇报" },
-  { key: "graph", label: "任务图（完整手册：hub help graph）" },
+  { key: "graph", label: "已有任务图的收尾（完整手册：hub help graph）" },
 ];
 
 const ALL_GROUPS: readonly string[] = [...new Set(HUB_CLI_REGISTRY.map((e) => e.group))];
@@ -894,7 +863,7 @@ export function renderFullHelp(): string {
   return `用法：
 ${standardEntries.map(renderEntryUsage).join("\n")}
 ${reloadEntry.usage}
-  ${hub} help graph                                        打印任务图手册：${TASK_GRAPH_MANUAL_SUMMARY}和全部 graph 命令
+  ${hub} help graph                                        打印任务图收尾手册：${TASK_GRAPH_MANUAL_SUMMARY}和全部 graph 命令
 
 长文本用 --stdin 从标准输入原样读，标准输入最多 ${hubLimitMaximum("stdin")}。下面的例子照抄时保持顶格，结束标记前不能有空格。
 bash、zsh 用 heredoc（引号不能省），例如：

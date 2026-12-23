@@ -1,3 +1,4 @@
+import { seedGraph } from "../../src/daemon/ledger/task-graph-fixture.ts";
 import { registerGroupTests } from "./work-groups-browser.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -221,7 +222,7 @@ async function checkFocus(page: Page, foreignUpdate: Promise<void>) {
     assert.equal(await page.locator("[data-decision-key]").count(), 31);
     assert.ok(await node.evaluate(el => el.matches(":focus:enabled") && !el.hasAttribute("data-blurred")));
   };
-  const graph = (session: number, title: string) => daemon.ledger.hubCall(session, "graph.create", {
+  const graph = (session: number, title: string) => seedGraph(daemon.db, daemon.ledger, session, {
     specJson: JSON.stringify({ title, steps: [{ key: "inspect", title: "Inspect", brief: "Inspect" }] }),
   });
   let release!: () => void;
@@ -631,7 +632,7 @@ for (const width of [1440, 960]) void it("draft over history at " + width, async
     s.ledger.startSideChat({ pmId: history.pmId, clientId: "history", title: "Release discussion", initialText: "Review" });
     for (let i = 0; i < 32; i++) {
       const specJson = JSON.stringify({ title: "Release " + i, steps: [{ key: "ship", title: "Ship" }] });
-      const graphId = s.ledger.hubCall(history.sessionId, "graph.create", { specJson }).data.graph.id;
+      const graphId = seedGraph(s.db, s.ledger, history.sessionId, { specJson }).data.graph.id;
       s.ledger.hubCall(history.sessionId, "graph.done", { graphId, nodeKey: "ship", summary: "Released" });
       s.ledger.hubCall(history.sessionId, "graph.finish", { graphId, summary: "Released", unmergedOk: true });
     }

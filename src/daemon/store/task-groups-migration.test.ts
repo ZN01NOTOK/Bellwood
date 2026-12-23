@@ -1,6 +1,5 @@
 import { createLedger } from "../ledger/ledger.ts";
 import { createHash } from "node:crypto";
-import { COMPLETED_GRAPH_RETENTION_MS } from "../../shared/limits.ts";
 import { appendFileSync, mkdirSync, cpSync, mkdtempSync, readdirSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -131,10 +130,8 @@ it.each(["before", "after"])("rejects graph Workers when retention runs %s upgra
         VALUES(8,1,1,2,'claude','[]','Task',1000,'rejected',1,1);`);
     const open = () => createLedger(db, { dataHome: root, pmHomeRoot: join(root, "pms"), osSandboxed: () => true });
     if (timing === "after") migrate(db);
-    const old = open();
-    try {
-      expect(old.purgeExpiredRouterAndGraphRecords(1 + COMPLETED_GRAPH_RETENTION_MS).rows).toBe(1);
-    } finally { old.close(); }
+    // Earlier versions deleted ended graphs after a retention period.
+    db.run("DELETE FROM task_graphs WHERE id=1");
     expect(db.all("SELECT * FROM task_graph_steps WHERE graph_id=1")).toEqual([]);
     const messages = db.all("SELECT * FROM messages ORDER BY id");
     migrate(db);

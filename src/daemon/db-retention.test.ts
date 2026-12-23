@@ -4,8 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  COMPLETED_GRAPHS_MAX_ROWS,
-  COMPLETED_GRAPH_RETENTION_MS,
   ROUTER_AUDIT_LOG_MAX_ROWS,
   ROUTER_AUDIT_LOG_RETENTION_MS,
   ROUTER_COMMANDS_RETENTION_MAX,
@@ -113,17 +111,17 @@ describe("startWorkerRetention", () => {
   });
 });
 
-describe("Router 与已完成任务图的到期清理", () => {
-  it("按保留期分批清理已决 router_items、超限 router_commands / router_audit_log 与满 90 天已完成 task_graphs，保留活跃项", async () => {
+describe("Router 的到期清理，任务图历史随项目保留", () => {
+  it("按保留期分批清理已决 router_items、超限 router_commands / router_audit_log；第 91 天已完成的任务图和步骤仍可查", async () => {
     const root = mkdtempSync(join(tmpdir(), "agent-hub-retention-rg-"));
     const realDb = openTestDb();
     const realLedger = createLedger(realDb, { pmHomeRoot: join(root, "pm-home"), dataHome: root });
     try {
-      const { pm, conversation } = realLedger.createPm({ name: "小林", persona: "" });
+      const { pm, conversation, sessionId } = realLedger.createPm({ name: "小林", persona: "" });
       const nowMs = 200 * 24 * 60 * 60 * 1000;
       const oldRouterAt = nowMs - ROUTER_ITEM_RETENTION_MS - 1_000;
       const freshRouterAt = nowMs - 1_000;
-      const oldGraphAt = nowMs - COMPLETED_GRAPH_RETENTION_MS - 1_000;
+      const oldGraphAt = nowMs - 91 * 24 * 60 * 60 * 1000;
 
       const projectId = Number(
         realDb.run(
@@ -178,7 +176,7 @@ describe("Router 与已完成任务图的到期清理", () => {
       }
       realDb.exec("COMMIT");
 
-      // 满 90 天已完结任务图（应级联删除节点与边） vs 活跃图（保留）
+      // 结束 91 天的任务图和一直没动的活跃图都要留着
       const oldGid = Number(
         realDb.run(
           `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at, completed_at)
@@ -197,17 +195,17 @@ describe("Router 与已完成任务图的到期清理", () => {
         oldGraphAt,
         oldGraphAt,
       );
-      const activeGid = Number(
-        realDb.run(
-          `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at)
-           VALUES (?, ?, ?, '活跃老图', 'active', ?, ?)`,
-          projectId,
-          pm.id,
-          conversation.id,
-          oldGraphAt,
-          oldGraphAt,
-        ).lastInsertRowid,
+      realDb.run(
+        `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at)
+         VALUES (?, ?, ?, '活跃老图', 'active', ?, ?)`,
+        projectId,
+        pm.id,
+        conversation.id,
+        oldGraphAt,
+        oldGraphAt,
       );
+      const graphRows = () => ["task_graphs", "task_graph_steps", "task_graph_step_states"].map((table) => realDb.all(`SELECT * FROM ${table}`));
+      const graphsBefore = graphRows();
 
       await runRetentionRound({ ledger: realLedger, db: realDb, log: () => {}, now: () => nowMs, yieldToLoop: async () => {} });
 
@@ -215,8 +213,8 @@ describe("Router 与已完成任务图的到期清理", () => {
       expect(remainingItems.map((r) => r.status)).toEqual(["pending", "archived"]);
       expect(realDb.get<{ n: number }>("SELECT count(*) AS n FROM router_commands")!.n).toBe(ROUTER_COMMANDS_RETENTION_MAX);
       expect(realDb.get<{ n: number }>("SELECT count(*) AS n FROM router_audit_log")!.n).toBe(ROUTER_AUDIT_LOG_MAX_ROWS);
-      expect(realDb.all<{ id: number }>("SELECT id FROM task_graphs")).toEqual([{ id: activeGid }]);
-      expect(realDb.get<{ n: number }>("SELECT count(*) AS n FROM task_graph_steps WHERE graph_id = ?", oldGid)!.n).toBe(0);
+      expect(graphRows()).toEqual(graphsBefore);
+      expect(realLedger.hubCall(sessionId, "graph.show", { graphId: oldGid }).data.graph).toMatchObject({ title: "老图", status: "completed", nodes: [{ key: "a", status: "done" }] });
     } finally {
       realLedger.close();
       realDb.close();
@@ -224,7 +222,7 @@ describe("Router 与已完成任务图的到期清理", () => {
     }
   });
 
-  it("enforces row caps on completed task_graphs and terminal router_items plus TTL on router_commands and router_audit_log", async () => {
+  it("keeps the 301st ended graph while capping terminal router_items and expiring router_commands and router_audit_log", async () => {
     const root = mkdtempSync(join(tmpdir(), "agent-hub-retention-caps-"));
     const realDb = openTestDb();
     const realLedger = createLedger(realDb, { pmHomeRoot: join(root, "pm-home"), dataHome: root });
@@ -241,10 +239,10 @@ describe("Router 与已完成任务图的到期清理", () => {
       );
 
       realDb.transaction(() => {
-        for (let i = 0; i < COMPLETED_GRAPHS_MAX_ROWS + 5; i++) {
+        for (let i = 0; i < 301; i++) {
           realDb.run(
             `INSERT INTO task_graphs (project_id, pm_id, conversation_id, title, status, created_at, updated_at, completed_at)
-             VALUES (?, ?, ?, ?, 'completed', ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ${i % 2 === 0 ? "'completed'" : "'cancelled'"}, ?, ?, ?)`,
             projectId,
             pm.id,
             conversation.id,
@@ -288,7 +286,7 @@ describe("Router 与已完成任务图的到期清理", () => {
 
       await runRetentionRound({ ledger: realLedger, db: realDb, log: () => {}, now: () => nowMs, yieldToLoop: async () => {} });
 
-      expect(realDb.get<{ n: number }>("SELECT count(*) AS n FROM task_graphs WHERE status != 'active'")!.n).toBe(COMPLETED_GRAPHS_MAX_ROWS);
+      expect(realDb.get<{ n: number }>("SELECT count(*) AS n FROM task_graphs WHERE status != 'active'")!.n).toBe(301);
       expect(realDb.get<{ n: number }>("SELECT count(*) AS n FROM router_items WHERE status != 'pending'")!.n).toBe(ROUTER_ITEMS_TERMINAL_MAX_ROWS);
       expect(realDb.all<{ client_id: string }>("SELECT client_id FROM router_commands")).toEqual([{ client_id: "fresh-cmd" }]);
       expect(realDb.all<{ action: string }>("SELECT action FROM router_audit_log")).toEqual([{ action: "fresh" }]);

@@ -4,6 +4,7 @@ import { it, type TestContext } from "node:test";
 import type { Browser, Locator, Page } from "playwright";
 import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
+import { seedGraph } from "../../src/daemon/ledger/task-graph-fixture.ts";
 import { WORKER_RETENTION_MS } from "../../src/shared/limits.ts";
 import type { StateSnapshot } from "../../src/shared/api.ts";
 import { workerReportHeader } from "../../src/shared/worker.ts";
@@ -228,7 +229,7 @@ async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark
     const worker = s.worker(pm, undefined, title, "Check the browser", issue);
     s.ids.live = worker.id;
     s.ids.conversation = worker.workerConversationId;
-    s.ledger.hubCall(pm.sessionId, "graph.create", { specJson: JSON.stringify({
+    seedGraph(s.db, s.ledger, pm.sessionId, { specJson: JSON.stringify({
       title: "Backend leak", steps: [{ key: "review", title: "Review the backend leak fix" }],
     }) });
   } });
@@ -514,7 +515,7 @@ async function phoneStatuses(t: TestContext, browser: Browser, dir: string) {
     s.ids.failed = failed.id;
     s.ids.cancelled = cancelled.id;
     const steps = ["failed", "cancelled", "user", "pm"].map(key => ({ key, title: "Step " + key }));
-    s.ledger.hubCall(pm.sessionId, "graph.create", { specJson: JSON.stringify({ title: "Phone statuses", steps }) });
+    seedGraph(s.db, s.ledger, pm.sessionId, { specJson: JSON.stringify({ title: "Phone statuses", steps }) });
   } });
   const server = await startSideChatServer(home);
   t.after(() => server.stop());
@@ -1041,9 +1042,9 @@ async function inject(t: TestContext, browser: Browser, dir: string) {
 
 async function coexist(t: TestContext, browser: Browser, dir: string) {
   const f = await seed(t, dir);
-  const { ids, server: { ledger } } = f;
+  const { ids, server: { db, ledger } } = f;
   const session = ids.session!;
-  const create = (title: string) => ledger.hubCall(session, "graph.create", {
+  const create =(title: string) => seedGraph(db, ledger, session, {
     specJson: JSON.stringify({ title, steps: [{ key: "ship", title: "Ship changes" }] }),
   }).data.graph.id;
   const graphId = create("Prior release");

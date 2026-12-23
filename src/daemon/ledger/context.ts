@@ -276,8 +276,8 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
   };
 }
 
-export function assertHubLimit(id: HubLimitId, value: string | readonly unknown[], target?: string): void {
-  const violation = checkHubLimit(id, value, target);
+export function assertHubLimit(id: HubLimitId, value: string | readonly unknown[]): void {
+  const violation = checkHubLimit(id, value);
   if (violation !== null) throw fail("invalid", formatHubLimitViolations([violation]));
 }
 

@@ -33,6 +33,7 @@ import type { FeishuContext } from "../feishu/context.ts";
 import { createLaunchPreparer } from "../launch.ts";
 import { createResolveFolder } from "../ledger/files.ts";
 import { createLedger } from "../ledger/ledger.ts";
+import { seedGraph } from "../ledger/task-graph-fixture.ts";
 import { createRouterDispatcher } from "../router/dispatcher.ts";
 import { createRouterSandboxGuard, prepareRouterSandboxLaunch } from "../router/sandbox.ts";
 import { createRouterTurnPurposes, createRouterTurnRunner } from "../router/single-turn.ts";
@@ -343,9 +344,7 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
       readonlyKernelSandboxed: () => false,
       gitRepo: true,
     });
-    const created = ledger.hubCall(
-      pmSessionId,
-      "graph.create",
+    const created = seedGraph(db, ledger, pmSessionId,
       {
         title: "Win32 fallback detached audit graph",
         specJson: JSON.stringify({
@@ -393,34 +392,25 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
 
     fusaReady = false;
     for (const vendor of ["pi", "codex"] as const) {
-      expect(() =>
-        ledger.hubCall(pmSessionId, "graph.create", {
-          title: `Readonly audit graph (${vendor})`,
-          specJson: JSON.stringify({
-            goal: "Run a read-only audit step without any OS sandbox",
-            steps: [
-              {
-                key: "audit",
-                title: "Audit repo",
-                brief: "Inspect repository files without editing",
-                vendor,
-                readonly: true,
-              },
-            ],
-          }),
+      const refused = seedGraph(db, ledger, pmSessionId, {
+        title: `Readonly audit graph (${vendor})`,
+        specJson: JSON.stringify({
+          steps: [{ key: "audit", title: "Audit repo", brief: "Inspect repository files without editing", vendor, readonly: true }],
         }),
-      ).toThrow(/OS 沙箱起不来/u);
+      });
+      expect(refused.text).toMatch(/OS 沙箱起不来/u);
+      expect(refused.data.graph.nodes[0]).toMatchObject({ status: "waiting", waitingFor: "pm", activeWorkerId: null, workerIds: [] });
     }
   });
 
   it("S5: queued readonly step created while fusa-run.exe is available fails closed if OS sandbox disappears before auto-dispatch, and starts once it returns", () => {
     let fusaReady = true;
-    const { ledger, pmSessionId } = createWin32LedgerFixture({
+    const { db, ledger, pmSessionId } = createWin32LedgerFixture({
       osSandboxed: () => fusaReady,
       readonlyKernelSandboxed: () => false,
     });
 
-    const created = ledger.hubCall(pmSessionId, "graph.create", {
+    const created = seedGraph(db, ledger, pmSessionId, {
       title: "Dynamic OS sandbox switch graph",
       specJson: JSON.stringify({
         goal: "Queue a readonly step behind an active step and toggle fusa-run.exe before dispatch",
@@ -485,7 +475,7 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
     let mxcReady = true;
     const readonlyKernelSandboxed = vi.fn(() => mxcReady);
     const { db, ledger, pmSessionId } = createWin32LedgerFixture({ readonlyKernelSandboxed });
-    const { graph } = ledger.hubCall(pmSessionId, "graph.create", {
+    const { graph } = seedGraph(db, ledger, pmSessionId, {
       title: "MXC recovery graph",
       specJson: JSON.stringify({
         goal: "Run a readonly audit after preparing its inputs",

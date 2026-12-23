@@ -8,7 +8,11 @@ export type HeldWorktreeReason =
   | "untracked_files"
   | "git_op_in_progress"
   | "unmerged_branch"
-  | "probe_failed";
+  | "probe_failed"
+  /** Automatic cleanup skips everything a task graph used; the user can still delete it. */
+  | "graph_history"
+  /** Something else may sit at the recorded path, so it cannot be deleted from here. */
+  | "unverified_path";
 
 export type HeldResourceReason =
   | HeldWorktreeReason
@@ -43,7 +47,7 @@ export interface HeldWorktreeResource extends HeldResourceBase {
 
 export interface HeldBranchResource extends HeldResourceBase {
   readonly kind: "git_branch";
-  readonly reason: "unmerged_ended_branch";
+  readonly reason: "unmerged_ended_branch" | "graph_history";
   readonly workerId: WorkerId | null;
   readonly repoFolder: string;
   readonly branch: string;

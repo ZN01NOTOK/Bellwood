@@ -1,6 +1,6 @@
 // 审查只查不修的端到端（docs/review-verify-only-design.md 第 3.1 节）：真守护进程 + 假 claude 当项目经理 + 临时 git 仓库和本地 bare 远端。
 // 项目经理的命令用它拿到的令牌经 run/bin/hub 发（env.runHub，就像它自己敲的）。三条以前会退成普通 Worker 的路：
-// 补建的单步审查图、用 --no-worktree 派审查步骤、上一步在主文件夹里干的审查步骤。
+// 单独一步的审查图、用 --no-worktree 派审查步骤、上一步在主文件夹里干的审查步骤。
 // 不靠 Worker 进程：推送用守护进程写进审查 Worker 启动目录的 pre-push 钩子、照 review.ts 的环境变量跑 git，在 Worker 沙箱里也能跑。
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -8,8 +8,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { REVIEW_HOOKS_DIR, reviewPushGuardEnv } from "../../src/shared/index.ts";
 import { sessionLaunchDir } from "../../src/shared/paths.ts";
+import type { SeedStep } from "../../src/daemon/ledger/task-graph-fixture.ts";
 import { openDatabase } from "../../src/daemon/store/index.ts";
 import { Client, firstPidOfConversation, makeEnv, waitForStatus, waitUntil, type E2eEnv } from "./harness.ts";
+import { storeOldGraph } from "./old-graph.ts";
 
 let env: E2eEnv;
 afterEach(async () => {
@@ -44,7 +46,7 @@ function query<T>(sql: string, ...params: Array<string | number>): T[] {
 }
 
 type StepRow = { node_key: string; status: string; waiting_for: string | null; active_worker_id: number | null; worker_ids_json: string };
-const steps = () => query<StepRow>("SELECT node_key, status, waiting_for, active_worker_id, worker_ids_json FROM task_graph_steps ORDER BY sort_order");
+const steps = () => query<StepRow>("SELECT node_key, status, waiting_for, active_worker_id, worker_ids_json FROM task_graph_steps WHERE node_key <> 'begin' ORDER BY sort_order");
 type WorkerRow = { id: number; status: string; workspace: string; branch: string | null; worktree_path: string | null; base_commit: string | null; review_json: string | null };
 const workerRow = (id: number) => query<WorkerRow>("SELECT id, status, workspace, branch, worktree_path, base_commit, review_json FROM workers WHERE id = ?", id)[0];
 const workerCount = () => query<{ n: number }>("SELECT count(*) AS n FROM workers")[0]!.n;
@@ -61,13 +63,16 @@ async function bootPm(dir: string) {
     const r = await env.runHub(pmPid, args, stdin === undefined ? {} : { stdin });
     return { code: r.code, out: `${r.stdout}${r.stderr}`.trim() };
   };
-  return { hub };
+  // 旧图：前面放一个空步骤，用现有命令跳过它，后面的步骤就按正常调度往下走
+  const runOldGraph = async (title: string, stepsSpec: SeedStep[]) => {
+    storeOldGraph(env, conversationId, { title, steps: [{ key: "begin", title: "开始" }, ...stepsSpec] });
+    expect((await hub(["graph", "skip", "begin"])).code).toBe(0);
+  };
+  return { hub, runOldGraph };
 }
 
-const graphSpec = (title: string, stepsSpec: unknown[]) => JSON.stringify({ title, steps: stepsSpec });
-
 describe("审查只查不修：端到端", { timeout: 60_000 }, () => {
-  it("补建的单步审查图：不写被审分支建图被拒；写了 base，审查目录 detached 在被审分支上，推送被守护进程写的钩子拒绝", async () => {
+  it("写了 base 的审查步骤：审查目录 detached 在被审分支上，推送被守护进程写的钩子拒绝", async () => {
     env = makeEnv();
     const { dir, origin } = repoWithOrigin();
     git(dir, "checkout", "-qb", "hub/target-pr");
@@ -77,15 +82,10 @@ describe("审查只查不修：端到端", { timeout: 60_000 }, () => {
     git(dir, "push", "-q", "origin", "hub/target-pr");
     git(dir, "checkout", "-q", "main");
     const targetSha = git(origin, "rev-parse", "refs/heads/hub/target-pr");
-    const { hub } = await bootPm(dir);
+    const { runOldGraph } = await bootPm(dir);
     const reviewStep = { key: "review", title: "独立审查", brief: "审查 hub/target-pr", review: true };
 
-    const noTarget = await hub(["graph", "create", "--stdin"], graphSpec("补建独立审查", [reviewStep]));
-    expect(noTarget.code).toBe(1);
-    expect(noTarget.out).toContain("定不下被审分支");
-    expect(workerCount()).toBe(0);
-    const created = await hub(["graph", "create", "--stdin"], graphSpec("补建独立审查", [{ ...reviewStep, base: "hub/target-pr" }]));
-    expect(created.code).toBe(0);
+    await runOldGraph("独立审查", [{ ...reviewStep, base: "hub/target-pr" }]);
 
     const w = await waitUntil("审查目录建好、记下被审提交", () => {
       const row = workerRow(1);
@@ -115,8 +115,8 @@ describe("审查只查不修：端到端", { timeout: 60_000 }, () => {
   it("单线 impl -> review：项目经理用 --no-worktree 派审查步骤被拒，原审查 Worker 不动", async () => {
     env = makeEnv();
     const { dir } = repoWithOrigin();
-    const { hub } = await bootPm(dir);
-    expect((await hub(["graph", "create", "--stdin"], graphSpec("实现加审查", [{ key: "impl", title: "实现" }, { key: "review", title: "独立审查", brief: "看边界", review: true }]))).code).toBe(0);
+    const { hub, runOldGraph } = await bootPm(dir);
+    await runOldGraph("实现加审查", [{ key: "impl", title: "实现" }, { key: "review", title: "独立审查", brief: "看边界", review: true }]);
     expect((await hub(["worker", "start", "--node", "impl", "--stdin"], "加 calc.js")).code).toBe(0);
     await waitUntil("实现的 worktree 建好", () => workerRow(1)?.base_commit ?? undefined, 30_000);
     expect((await hub(["worker", "end", "1"])).code).toBe(0);
@@ -135,8 +135,8 @@ describe("审查只查不修：端到端", { timeout: 60_000 }, () => {
   it("上一步在主文件夹里干的：审查步骤不开工，停在等项目经理处理并写明找不到被审分支", async () => {
     env = makeEnv();
     const { dir } = repoWithOrigin();
-    const { hub } = await bootPm(dir);
-    expect((await hub(["graph", "create", "--stdin"], graphSpec("主文件夹实现", [{ key: "impl", title: "实现" }, { key: "review", title: "独立审查", brief: "看边界", review: true }]))).code).toBe(0);
+    const { hub, runOldGraph } = await bootPm(dir);
+    await runOldGraph("主文件夹实现", [{ key: "impl", title: "实现" }, { key: "review", title: "独立审查", brief: "看边界", review: true }]);
     expect((await hub(["worker", "start", "--node", "impl", "--no-worktree", "--stdin"], "加 calc.js")).code).toBe(0);
     expect((await hub(["worker", "end", "1"])).code).toBe(0);
     const done = await hub(["graph", "done", "impl"]);

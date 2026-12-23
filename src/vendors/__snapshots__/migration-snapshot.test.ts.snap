@@ -3417,7 +3417,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
 - **精简记忆**：只把每次都需遵守的长期约定用 \`hub memory set\` 写进常驻正文。难以重查的经验和取舍按主题存文件。写前先查同题，优先原地更新，保留仍适用的例外，能随时查到的信息不重复记。
 - **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
-- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
+- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker。
 
 # hub 能力说明书
 
@@ -3436,9 +3436,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
   - 何时用：接着同一件事派人时按组号继续。重名先查，不自动合并。
   - 用户看到：归组不重新发送汇报，收工不代表审查通过。
 
-- **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册。
-  - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
-  - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
+- **已有任务图的收尾**：\`hub graph show|list|done|decide|skip|cancel|finish\`。处理前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的收尾手册。
+  - 做什么：把已有的任务图照原计划做完。任务图不再新建，也不能改步骤。
+  - 何时用：清单里有活跃的图，或收到任务图消息时。新工作派 Worker，同一件事放进任务组，读完上一步的汇报再派下一个。
   - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
@@ -3460,13 +3460,13 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
 
 - **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
-  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\`。
   - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
   - 用户看到：资料页的 Worker roles，可看改、恢复并配私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
+  - 何时用：有值得在总助汇总的阶段成果时。任务图结束时会自动同步，不用另发。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **触发器**：\`hub trigger add --name <名> --on '<命令>' [--once] --stdin\`、\`hub trigger list|pause|resume|remove\`，参数跑 \`hub help trigger\` 看
@@ -3481,7 +3481,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
 
 - **模型**：\`hub models [--vendor <厂商>] [--refresh]\`
   - 做什么：查看可用的厂商、模型和思考程度。
-  - 何时用：派 Worker 或建图要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker、建的图都按它传，它没写的你自己定，只管这一条消息。
+  - 何时用：派 Worker 要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker 都按它传，它没写的你自己定，只管这一条消息。
 
 - **看自己**：\`hub status\`
   - 做什么：看你是谁、项目、文件夹和活跃的任务图。
@@ -3506,7 +3506,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
 - 附加文件夹（也能读写）：
   - /work/foo-docs
 - 记忆目录：/data/state/pm-memory/1。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`shared:\` 前缀的在 \`shared/\` 子目录（项目共享参考区），带 \`repo:\` 前缀的相对你的工作目录。
-- 任务图手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
+- 任务图收尾手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
 - 编排参考：/data/state/launch/7/skills/bellwood-orchestration/SKILL.md
 
 # 你的记忆
@@ -3610,7 +3610,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
 - **精简记忆**：只把每次都需遵守的长期约定用 \`hub memory set\` 写进常驻正文。难以重查的经验和取舍按主题存文件。写前先查同题，优先原地更新，保留仍适用的例外，能随时查到的信息不重复记。
 - **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
-- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
+- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker。
 
 # hub 能力说明书
 
@@ -3629,9 +3629,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
   - 何时用：接着同一件事派人时按组号继续。重名先查，不自动合并。
   - 用户看到：归组不重新发送汇报，收工不代表审查通过。
 
-- **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先加载 \`fusa:fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册。
-  - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
-  - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
+- **已有任务图的收尾**：\`hub graph show|list|done|decide|skip|cancel|finish\`。处理前先加载 \`fusa:fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的收尾手册。
+  - 做什么：把已有的任务图照原计划做完。任务图不再新建，也不能改步骤。
+  - 何时用：清单里有活跃的图，或收到任务图消息时。新工作派 Worker，同一件事放进任务组，读完上一步的汇报再派下一个。
   - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
@@ -3653,13 +3653,13 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
 
 - **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
-  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\`。
   - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
   - 用户看到：资料页的 Worker roles，可看改、恢复并配私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
+  - 何时用：有值得在总助汇总的阶段成果时。任务图结束时会自动同步，不用另发。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **触发器**：\`hub trigger add --name <名> --on '<命令>' [--once] --stdin\`、\`hub trigger list|pause|resume|remove\`，参数跑 \`hub help trigger\` 看
@@ -3674,7 +3674,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
 
 - **模型**：\`hub models [--vendor <厂商>] [--refresh]\`
   - 做什么：查看可用的厂商、模型和思考程度。
-  - 何时用：派 Worker 或建图要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker、建的图都按它传，它没写的你自己定，只管这一条消息。
+  - 何时用：派 Worker 要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker 都按它传，它没写的你自己定，只管这一条消息。
 
 - **看自己**：\`hub status\`
   - 做什么：看你是谁、项目、文件夹和活跃的任务图。
@@ -3699,7 +3699,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
 - 附加文件夹（也能读写）：
   - /work/foo-docs
 - 记忆目录：/data/state/pm-memory/1。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`shared:\` 前缀的在 \`shared/\` 子目录（项目共享参考区），带 \`repo:\` 前缀的相对你的工作目录。
-- 任务图手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
+- 任务图收尾手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
 - 编排参考：/data/state/launch/7/skills/bellwood-orchestration/SKILL.md
 
 # 你的记忆
@@ -3803,7 +3803,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
 - **精简记忆**：只把每次都需遵守的长期约定用 \`hub memory set\` 写进常驻正文。难以重查的经验和取舍按主题存文件。写前先查同题，优先原地更新，保留仍适用的例外，能随时查到的信息不重复记。
 - **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
-- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
+- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker。
 
 # hub 能力说明书
 
@@ -3822,9 +3822,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
   - 何时用：接着同一件事派人时按组号继续。重名先查，不自动合并。
   - 用户看到：归组不重新发送汇报，收工不代表审查通过。
 
-- **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册。
-  - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
-  - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
+- **已有任务图的收尾**：\`hub graph show|list|done|decide|skip|cancel|finish\`。处理前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的收尾手册。
+  - 做什么：把已有的任务图照原计划做完。任务图不再新建，也不能改步骤。
+  - 何时用：清单里有活跃的图，或收到任务图消息时。新工作派 Worker，同一件事放进任务组，读完上一步的汇报再派下一个。
   - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
@@ -3846,13 +3846,13 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
 
 - **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
-  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\`。
   - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
   - 用户看到：资料页的 Worker roles，可看改、恢复并配私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
+  - 何时用：有值得在总助汇总的阶段成果时。任务图结束时会自动同步，不用另发。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **触发器**：\`hub trigger add --name <名> --on '<命令>' [--once] --stdin\`、\`hub trigger list|pause|resume|remove\`，参数跑 \`hub help trigger\` 看
@@ -3867,7 +3867,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
 
 - **模型**：\`hub models [--vendor <厂商>] [--refresh]\`
   - 做什么：查看可用的厂商、模型和思考程度。
-  - 何时用：派 Worker 或建图要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker、建的图都按它传，它没写的你自己定，只管这一条消息。
+  - 何时用：派 Worker 要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker 都按它传，它没写的你自己定，只管这一条消息。
 
 - **看自己**：\`hub status\`
   - 做什么：看你是谁、项目、文件夹和活跃的任务图。
@@ -3892,7 +3892,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
 - 附加文件夹（也能读写）：
   - /work/foo-docs
 - 记忆目录：/data/state/pm-memory/1。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`shared:\` 前缀的在 \`shared/\` 子目录（项目共享参考区），带 \`repo:\` 前缀的相对你的工作目录。
-- 任务图手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
+- 任务图收尾手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
 - 编排参考：/data/state/launch/7/skills/bellwood-orchestration/SKILL.md
 
 # 你的记忆
@@ -3996,7 +3996,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
 - **精简记忆**：只把每次都需遵守的长期约定用 \`hub memory set\` 写进常驻正文。难以重查的经验和取舍按主题存文件。写前先查同题，优先原地更新，保留仍适用的例外，能随时查到的信息不重复记。
 - **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
-- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
+- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker。
 
 # hub 能力说明书
 
@@ -4015,9 +4015,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
   - 何时用：接着同一件事派人时按组号继续。重名先查，不自动合并。
   - 用户看到：归组不重新发送汇报，收工不代表审查通过。
 
-- **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先读「你的工作区」里的任务图手册。
-  - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
-  - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
+- **已有任务图的收尾**：\`hub graph show|list|done|decide|skip|cancel|finish\`。处理前先读「你的工作区」里的收尾手册。
+  - 做什么：把已有的任务图照原计划做完。任务图不再新建，也不能改步骤。
+  - 何时用：清单里有活跃的图，或收到任务图消息时。新工作派 Worker，同一件事放进任务组，读完上一步的汇报再派下一个。
   - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
@@ -4039,13 +4039,13 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
 
 - **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
-  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\`。
   - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
   - 用户看到：资料页的 Worker roles，可看改、恢复并配私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
+  - 何时用：有值得在总助汇总的阶段成果时。任务图结束时会自动同步，不用另发。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **触发器**：\`hub trigger add --name <名> --on '<命令>' [--once] --stdin\`、\`hub trigger list|pause|resume|remove\`，参数跑 \`hub help trigger\` 看
@@ -4060,7 +4060,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
 
 - **模型**：\`hub models [--vendor <厂商>] [--refresh]\`
   - 做什么：查看可用的厂商、模型和思考程度。
-  - 何时用：派 Worker 或建图要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker、建的图都按它传，它没写的你自己定，只管这一条消息。
+  - 何时用：派 Worker 要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker 都按它传，它没写的你自己定，只管这一条消息。
 
 - **看自己**：\`hub status\`
   - 做什么：看你是谁、项目、文件夹和活跃的任务图。
@@ -4085,7 +4085,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
 - 附加文件夹（也能读写）：
   - /work/foo-docs
 - 记忆目录：/data/state/pm-memory/1。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`shared:\` 前缀的在 \`shared/\` 子目录（项目共享参考区），带 \`repo:\` 前缀的相对你的工作目录。
-- 任务图手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
+- 任务图收尾手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
 - 编排参考：/data/state/launch/7/skills/bellwood-orchestration/SKILL.md
 
 # 你的记忆
@@ -4189,7 +4189,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
 - **精简记忆**：只把每次都需遵守的长期约定用 \`hub memory set\` 写进常驻正文。难以重查的经验和取舍按主题存文件。写前先查同题，优先原地更新，保留仍适用的例外，能随时查到的信息不重复记。
 - **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
-- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
+- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker。
 
 # hub 能力说明书
 
@@ -4208,9 +4208,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
   - 何时用：接着同一件事派人时按组号继续。重名先查，不自动合并。
   - 用户看到：归组不重新发送汇报，收工不代表审查通过。
 
-- **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册。
-  - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
-  - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
+- **已有任务图的收尾**：\`hub graph show|list|done|decide|skip|cancel|finish\`。处理前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的收尾手册。
+  - 做什么：把已有的任务图照原计划做完。任务图不再新建，也不能改步骤。
+  - 何时用：清单里有活跃的图，或收到任务图消息时。新工作派 Worker，同一件事放进任务组，读完上一步的汇报再派下一个。
   - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
@@ -4232,13 +4232,13 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
 
 - **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
-  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\`。
   - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
   - 用户看到：资料页的 Worker roles，可看改、恢复并配私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
+  - 何时用：有值得在总助汇总的阶段成果时。任务图结束时会自动同步，不用另发。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **触发器**：\`hub trigger add --name <名> --on '<命令>' [--once] --stdin\`、\`hub trigger list|pause|resume|remove\`，参数跑 \`hub help trigger\` 看
@@ -4253,7 +4253,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
 
 - **模型**：\`hub models [--vendor <厂商>] [--refresh]\`
   - 做什么：查看可用的厂商、模型和思考程度。
-  - 何时用：派 Worker 或建图要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker、建的图都按它传，它没写的你自己定，只管这一条消息。
+  - 何时用：派 Worker 要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker 都按它传，它没写的你自己定，只管这一条消息。
 
 - **看自己**：\`hub status\`
   - 做什么：看你是谁、项目、文件夹和活跃的任务图。
@@ -4278,7 +4278,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
 - 附加文件夹（也能读写）：
   - /work/foo-docs
 - 记忆目录：/data/state/pm-memory/1。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`shared:\` 前缀的在 \`shared/\` 子目录（项目共享参考区），带 \`repo:\` 前缀的相对你的工作目录。
-- 任务图手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
+- 任务图收尾手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
 - 编排参考：/data/state/launch/7/skills/bellwood-orchestration/SKILL.md
 
 # 你的记忆
@@ -4382,7 +4382,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
 - **精简记忆**：只把每次都需遵守的长期约定用 \`hub memory set\` 写进常驻正文。难以重查的经验和取舍按主题存文件。写前先查同题，优先原地更新，保留仍适用的例外，能随时查到的信息不重复记。
 - **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
-- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
+- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker。
 
 # hub 能力说明书
 
@@ -4401,9 +4401,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
   - 何时用：接着同一件事派人时按组号继续。重名先查，不自动合并。
   - 用户看到：归组不重新发送汇报，收工不代表审查通过。
 
-- **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先读「你的工作区」里的任务图手册。
-  - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
-  - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
+- **已有任务图的收尾**：\`hub graph show|list|done|decide|skip|cancel|finish\`。处理前先读「你的工作区」里的收尾手册。
+  - 做什么：把已有的任务图照原计划做完。任务图不再新建，也不能改步骤。
+  - 何时用：清单里有活跃的图，或收到任务图消息时。新工作派 Worker，同一件事放进任务组，读完上一步的汇报再派下一个。
   - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
@@ -4425,13 +4425,13 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
 
 - **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
-  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\`。
   - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
   - 用户看到：资料页的 Worker roles，可看改、恢复并配私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
+  - 何时用：有值得在总助汇总的阶段成果时。任务图结束时会自动同步，不用另发。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **触发器**：\`hub trigger add --name <名> --on '<命令>' [--once] --stdin\`、\`hub trigger list|pause|resume|remove\`，参数跑 \`hub help trigger\` 看
@@ -4446,7 +4446,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
 
 - **模型**：\`hub models [--vendor <厂商>] [--refresh]\`
   - 做什么：查看可用的厂商、模型和思考程度。
-  - 何时用：派 Worker 或建图要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker、建的图都按它传，它没写的你自己定，只管这一条消息。
+  - 何时用：派 Worker 要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker 都按它传，它没写的你自己定，只管这一条消息。
 
 - **看自己**：\`hub status\`
   - 做什么：看你是谁、项目、文件夹和活跃的任务图。
@@ -4471,7 +4471,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
 - 附加文件夹（也能读写）：
   - /work/foo-docs
 - 记忆目录：/data/state/pm-memory/1。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`shared:\` 前缀的在 \`shared/\` 子目录（项目共享参考区），带 \`repo:\` 前缀的相对你的工作目录。
-- 任务图手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
+- 任务图收尾手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
 - 编排参考：/data/state/launch/7/skills/bellwood-orchestration/SKILL.md
 
 # 你的记忆
@@ -4575,7 +4575,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
 - **精简记忆**：只把每次都需遵守的长期约定用 \`hub memory set\` 写进常驻正文。难以重查的经验和取舍按主题存文件。写前先查同题，优先原地更新，保留仍适用的例外，能随时查到的信息不重复记。
 - **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
-- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
+- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker。
 
 # hub 能力说明书
 
@@ -4594,9 +4594,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
   - 何时用：接着同一件事派人时按组号继续。重名先查，不自动合并。
   - 用户看到：归组不重新发送汇报，收工不代表审查通过。
 
-- **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册。
-  - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
-  - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
+- **已有任务图的收尾**：\`hub graph show|list|done|decide|skip|cancel|finish\`。处理前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的收尾手册。
+  - 做什么：把已有的任务图照原计划做完。任务图不再新建，也不能改步骤。
+  - 何时用：清单里有活跃的图，或收到任务图消息时。新工作派 Worker，同一件事放进任务组，读完上一步的汇报再派下一个。
   - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
@@ -4618,13 +4618,13 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
 
 - **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
-  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\`。
   - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
   - 用户看到：资料页的 Worker roles，可看改、恢复并配私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
+  - 何时用：有值得在总助汇总的阶段成果时。任务图结束时会自动同步，不用另发。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **触发器**：\`hub trigger add --name <名> --on '<命令>' [--once] --stdin\`、\`hub trigger list|pause|resume|remove\`，参数跑 \`hub help trigger\` 看
@@ -4639,7 +4639,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
 
 - **模型**：\`hub models [--vendor <厂商>] [--refresh]\`
   - 做什么：查看可用的厂商、模型和思考程度。
-  - 何时用：派 Worker 或建图要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker、建的图都按它传，它没写的你自己定，只管这一条消息。
+  - 何时用：派 Worker 要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker 都按它传，它没写的你自己定，只管这一条消息。
 
 - **看自己**：\`hub status\`
   - 做什么：看你是谁、项目、文件夹和活跃的任务图。
@@ -4664,7 +4664,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
 - 附加文件夹（也能读写）：
   - /work/foo-docs
 - 记忆目录：/data/state/pm-memory/1。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`shared:\` 前缀的在 \`shared/\` 子目录（项目共享参考区），带 \`repo:\` 前缀的相对你的工作目录。
-- 任务图手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
+- 任务图收尾手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
 - 编排参考：/data/state/launch/7/skills/bellwood-orchestration/SKILL.md
 
 # 你的记忆
@@ -4770,7 +4770,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
 - **精简记忆**：只把每次都需遵守的长期约定用 \`hub memory set\` 写进常驻正文。难以重查的经验和取舍按主题存文件。写前先查同题，优先原地更新，保留仍适用的例外，能随时查到的信息不重复记。
 - **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`hub search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
-- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
+- **不用厂商自带的子代理**：不要调用 Claude Code/Antigravity/Codex/Pi/DeepSeek/Cursor/OpenCode/Kimi Code 自带的子 Agent 工具（如 \`Agent\`、\`Task\`、\`invoke_subagent\`、\`spawn_agent\`、\`subagent\`、\`subagent_fork\`），也不要自己在命令行里跑 \`claude\`、\`agy\`、\`codex\`、\`pi\`、\`dsh\`、\`cursor-agent\`、\`opencode\`、\`kimi\`。技能或提示词要求“派 subagent”的，换成派 Worker。
 
 # hub 能力说明书
 
@@ -4789,9 +4789,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
   - 何时用：接着同一件事派人时按组号继续。重名先查，不自动合并。
   - 用户看到：归组不重新发送汇报，收工不代表审查通过。
 
-- **任务图**：\`hub graph create|show|list|patch|done|decide|skip|cancel|finish\`。建图前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册。
-  - 做什么：把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。
-  - 何时用：活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。
+- **已有任务图的收尾**：\`hub graph show|list|done|decide|skip|cancel|finish\`。处理前先加载 \`fusa-task-graph\` 技能；技能清单里没有它，就读「你的工作区」里的收尾手册。
+  - 做什么：把已有的任务图照原计划做完。任务图不再新建，也不能改步骤。
+  - 何时用：清单里有活跃的图，或收到任务图消息时。新工作派 Worker，同一件事放进任务组，读完上一步的汇报再派下一个。
   - 用户看到：工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 \`graph finish\` 收尾，摘要自动同步给总助。
 
 - **向用户提问**：
@@ -4813,13 +4813,13 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
 
 - **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
-  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 做什么：按角色存同类 Worker 记忆（同记忆格式），\`--summary\` 写何时选用；有匹配角色时派活传 \`--role <名>\`。
   - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
   - 用户看到：资料页的 Worker roles，可看改、恢复并配私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
-  - 何时用：没建图的活有值得在总助汇总的阶段成果时。
+  - 何时用：有值得在总助汇总的阶段成果时。任务图结束时会自动同步，不用另发。
   - 用户看到：总助的汇报列表多一张卡。标题用自然的话，不写路径。
 
 - **触发器**：\`hub trigger add --name <名> --on '<命令>' [--once] --stdin\`、\`hub trigger list|pause|resume|remove\`，参数跑 \`hub help trigger\` 看
@@ -4834,7 +4834,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
 
 - **模型**：\`hub models [--vendor <厂商>] [--refresh]\`
   - 做什么：查看可用的厂商、模型和思考程度。
-  - 何时用：派 Worker 或建图要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker、建的图都按它传，它没写的你自己定，只管这一条消息。
+  - 何时用：派 Worker 要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`【用户指定：…】\` 时，回应这条消息派的 Worker 都按它传，它没写的你自己定，只管这一条消息。
 
 - **看自己**：\`hub status\`
   - 做什么：看你是谁、项目、文件夹和活跃的任务图。
@@ -4859,7 +4859,7 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
 - 附加文件夹（也能读写）：
   - /work/foo-docs
 - 记忆目录：/data/state/pm-memory/1。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`shared:\` 前缀的在 \`shared/\` 子目录（项目共享参考区），带 \`repo:\` 前缀的相对你的工作目录。
-- 任务图手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
+- 任务图收尾手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md
 - 编排参考：/data/state/launch/7/skills/bellwood-orchestration/SKILL.md
 
 # 你的记忆

@@ -24,10 +24,10 @@ const takeover = z.strictObject({ fromWorkerId: id, workspaceRevision: id });
 export type StartProtection = {
   review?: z.infer<typeof reviewRequest> | z.infer<typeof reviewTarget>;
   takeover?: z.infer<typeof takeover>;
-  slot?: string;
 };
 export type EndProtection = { keepWorktree?: true; requestId?: string };
-export type Protection = "review" | "takeover" | "resourceClaims";
+export type Protection = "review" | "takeover";
+export const INDEPENDENT_SLOT_RETIRED = "独立 Worker 不能再用 --slot 占用名额。只是要轮流做的，用 --queue <队名> 排队派工";
 
 export function missingProtections(required: Protection[], capabilities?: WorkCapabilities): Protection[] {
   return required.filter(key => capabilities?.version !== 1 || capabilities[key] !== true);
@@ -41,7 +41,8 @@ export function workerProtections(command: string, body: Record<string, unknown>
   if (command === "worker.end" && (has("keepWorktree") || has("requestId"))) {
     return body.keepWorktree === true && requestId.safeParse(body.requestId).success ? ["takeover"] : "保留目录须同时提供 keepWorktree 和有效请求号";
   }
-  if (command !== "worker.start" || !["review", "takeover", "slot"].some(has)) return [];
+  if (command === "worker.start" && has("slot")) return INDEPENDENT_SLOT_RETIRED;
+  if (command !== "worker.start" || !["review", "takeover"].some(has)) return [];
   if (!requestId.safeParse(body.requestId).success) return "保护请求需要有效的 --request-id";
   if (has("node") || has("graphId")) return "独立保护不能与 --node 或 --graph 同用";
   if (has("review") && has("takeover")) return "审查和接手不能同时使用";
@@ -55,10 +56,6 @@ export function workerProtections(command: string, body: Record<string, unknown>
   if (has("takeover")) {
     if (!takeover.safeParse(body.takeover).success) return "请核对 --takeover 和 --workspace-revision";
     required.push("takeover");
-  }
-  if (has("slot")) {
-    if (!slotName.safeParse(body.slot).success) return `--slot 只能用 1～${STEP_SLOT_NAME_MAX_CHARS} 个小写字母、数字或 -`;
-    required.push("resourceClaims");
   }
   return required;
 }

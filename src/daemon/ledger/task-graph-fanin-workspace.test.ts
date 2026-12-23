@@ -16,6 +16,7 @@ import { openTestDb } from "../store/test-helpers.ts";
 import { createWorktreeCleanup } from "../worktree-cleanup.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { editSeedGraph, seedGraph } from "./task-graph-fixture.ts";
 
 const gitEnv = {
   ...process.env,
@@ -198,7 +199,7 @@ describe("Task Graph multi-review fan-in workspace inheritance (end-to-end)", ()
   const graphNow = (graphId: number) => ledger.hubCall(lin.sessionId, "graph.show", { graphId }).data.graph;
 
   const createGraph = (steps: unknown[]) =>
-    ledger.hubCall(lin.sessionId, "graph.create", { specJson: JSON.stringify({ title: "Fan-in", goal: "Keep workspace continuity", steps }) }).data.graph;
+    seedGraph(db, ledger, lin.sessionId, { specJson: JSON.stringify({ title: "Fan-in", goal: "Keep workspace continuity", steps }) }).data.graph;
 
   const pushFromElsewhere = (branch: string, content: string): string => {
     const other = join(root, `other-${++now}`);
@@ -486,8 +487,8 @@ describe("Task Graph multi-review fan-in workspace inheritance (end-to-end)", ()
       expect(enqueued.some((a) => a.type === "session.send" && a.params.sessionId === sessionOf(wFix1).id)).toBe(true);
     });
 
-    it("S7/S10/S13: handles graph.patch, graph.skip, branch-sync rename, missing disk worktree degradation, manual takeover, and archive/unarchive", async () => {
-      // 1) Patch fix1 after parallel reviews, skip rev2, rename impl branch in git, and verify manual worker.start takeover inherits impl.
+    it("S7/S10/S13: handles graph.done, graph.skip, branch-sync rename, missing disk worktree degradation, manual takeover, and archive/unarchive", async () => {
+      // 1) Settle rev1, skip rev2, rename impl branch in git, and verify manual worker.start takeover inherits impl.
       const graph = createGraph([
         { key: "impl", title: "Impl", brief: "Impl", deps: [] },
         { key: "rev1", title: "R1", brief: "R1", review: true, deps: ["impl"] },
@@ -521,14 +522,14 @@ describe("Task Graph multi-review fan-in workspace inheritance (end-to-end)", ()
       ledger.hubCall(lin.sessionId, "worker.end", { workerId: wRev1 });
 
       // Patch adds fix1 (manual, no brief) and settles rev1 + skips rev2.
-      ledger.hubCall(lin.sessionId, "graph.patch", {
+      editSeedGraph(db, ledger, lin.sessionId, {
         graphId: graph.id,
         specJson: JSON.stringify({
           addSteps: [{ key: "fix1", title: "Manual Fix", deps: ["rev1", "rev2"] }],
-          doneSteps: ["rev1"],
-          skipSteps: ["rev2"],
         }),
       });
+      ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: "rev1" });
+      ledger.hubCall(lin.sessionId, "graph.skip", { graphId: graph.id, nodeKey: "rev2" });
       expect(stateOf(graphNow(graph.id).nodes.find((n) => n.key === "fix1")!)).toBe("waiting:pm");
 
       // Delete impl worktree on disk before fix1 starts: must degrade cleanly to fork from feature/renamed-fanin (not main).
@@ -593,7 +594,7 @@ describe("Task Graph multi-review fan-in workspace inheritance (end-to-end)", ()
       expect(ledger.isWorkerCleanable(wImpl)).toBe(true);
     });
 
-    it("S7: patching a waiting fan-in fix1 to base=main immediately releases impl cleanup hold and dispatches a fresh worktree off main", async () => {
+    it("S7: a waiting fan-in fix1 whose base becomes main immediately releases impl cleanup hold and dispatches a fresh worktree off main", async () => {
       const mainSha = git(repoDir, "rev-parse", "main");
       const graph = createGraph([
         { key: "impl", title: "Impl", brief: "Implement change", deps: [] },
@@ -624,15 +625,15 @@ describe("Task Graph multi-review fan-in workspace inheritance (end-to-end)", ()
       expect(ledger.isWorkerCleanable(wImpl)).toBe(false);
       await expect(cleanup.discardWorktree(wImpl)).rejects.toThrow(/not eligible/);
 
-      // Patching fix1 to base: "main" while it waits immediately releases impl's cleanup hold before fix1 starts.
-      ledger.hubCall(lin.sessionId, "graph.patch", {
+      // Setting fix1 to base: "main" while it waits immediately releases impl's cleanup hold before fix1 starts.
+      editSeedGraph(db, ledger, lin.sessionId, {
         graphId: graph.id,
         specJson: JSON.stringify({ updateSteps: [{ key: "fix1", base: "main" }] }),
       });
       expect(ledger.isWorkerCleanable(wImpl)).toBe(true);
 
       enqueued.length = 0;
-      ledger.hubCall(lin.sessionId, "graph.patch", {
+      editSeedGraph(db, ledger, lin.sessionId, {
         graphId: graph.id,
         specJson: JSON.stringify({ updateSteps: [{ key: "fix1", brief: "Start fresh off main" }] }),
       });
@@ -845,7 +846,7 @@ describe("Task Graph multi-review fan-in workspace inheritance (end-to-end)", ()
       git(impl.worktree_path, "push", "--quiet", "origin", impl.branch!);
       const implSha = git(impl.worktree_path, "rev-parse", "HEAD");
       // Point explicit review's base directly at impl.branch, and create a diverged remote commit on impl.branch.
-      ledger.hubCall(lin.sessionId, "graph.patch", {
+      editSeedGraph(db, ledger, lin.sessionId, {
         graphId: gReverse.id,
         specJson: JSON.stringify({ updateSteps: [{ key: "revExplicit", base: impl.branch! }] }),
       });

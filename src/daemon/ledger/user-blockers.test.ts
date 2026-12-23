@@ -21,6 +21,7 @@ import { migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
@@ -162,11 +163,11 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
 
   it("自动开工时厂商没登录：步骤等用户、挂一张写明设备和登录命令的卡；两张图同一家只挂一张；重查还不行留卡，能用就接着派且不重复派", async () => {
     setVendor("agy", "signed_out");
-    const first = ledger.hubCall(lin.sessionId, "graph.create", {
+    const first = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "验收一", steps: [{ key: "verify", title: "验收", brief: "跑一遍", vendor: "agy" }] }),
     });
     expect(first.text).toContain("已挂卡等用户");
-    const second = ledger.hubCall(lin.sessionId, "graph.create", {
+    const second = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "验收二", steps: [{ key: "verify", title: "验收", brief: "再跑一遍", vendor: "agy" }] }),
     }).data.graph;
 
@@ -215,14 +216,14 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
 
     // 之后同一家又没登录：挂一张新卡
     setVendor("agy", "signed_out");
-    ledger.hubCall(lin.sessionId, "graph.create", {
+    seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "验收三", steps: [{ key: "verify", title: "验收", brief: "第三次", vendor: "agy" }] }),
     });
     expect(blockerCards()).toHaveLength(2);
   });
 
   it("推进到下一步时厂商没装：下一步等用户、卡上写没装", async () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "两步",
         steps: [
@@ -246,7 +247,7 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
 
   it("被没登录卡住的步骤不能再挂拍板卡：挂的时候就拒绝，说清这步在等用户处理登录；步骤、卡、消息都不变；解开后能挂", async () => {
     setVendor("agy", "signed_out");
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "两个验收",
         steps: [
@@ -278,7 +279,7 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
   });
 
   it("Worker 起来时报认证失败：步骤等用户、挂卡、项目经理被告知不用重派；能用后原消息重新排队、步骤回到在干", async () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "单步", steps: [{ key: "impl", title: "实现", brief: "写代码", vendor: "codex" }] }),
     }).data.graph;
     const wid = showGraph(graph.id).nodes[0]!.activeWorkerId!;
@@ -314,7 +315,7 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
   });
   /** 单步图的 codex Worker 建好目录后第一条消息因为没登录发不出去（执行器重试用完）：返回步骤所在图、Worker 和那条消息。 */
   const blockOneCodexWorker = async () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "单步", steps: [{ key: "impl", title: "实现", brief: "写代码", vendor: "codex" }] }),
     }).data.graph;
     const wid = showGraph(graph.id).nodes[0]!.activeWorkerId!;
@@ -348,7 +349,7 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
   });
 
   it.each(["failed", "queued"])("a released step whose slot another step now holds goes to the PM without resuming its %s input", async (status) => {
-    const slotted = (title: string, vendor?: string) => ledger.hubCall(lin.sessionId, "graph.create", {
+    const slotted = (title: string, vendor?: string) => seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title, steps: [{ key: "impl", title: "实现", brief: "写代码", slot: "real-env", ...(vendor === undefined ? {} : { vendor }) }] }),
     }).data.graph;
     const blocked = slotted("被卡住的", "codex");
@@ -404,7 +405,7 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
     });
 
     const agyGraph = (sessionId: SessionId, title: string) =>
-      ledger.hubCall(sessionId, "graph.create", {
+      seedGraph(db, ledger, sessionId, {
         specJson: JSON.stringify({ title, steps: [{ key: "verify", title: "验收", brief: "跑一遍", vendor: "agy" }] }),
       }).data.graph.id;
 

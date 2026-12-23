@@ -9,6 +9,7 @@ import { composerBaseOf } from "../../vendors/index.ts";
 import { fail } from "../context.ts";
 import type { Pending } from "../context.ts";
 import { recordWorkerEnded } from "../completed-work.ts";
+import { listGraphWorktrees } from "../graph-worktrees.ts";
 import { toWorkerRecord } from "../rows.ts";
 import type { WorkerDbRow } from "../rows.ts";
 import { idle } from "../sessions.ts";
@@ -206,10 +207,12 @@ export function endIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArgs
   const cleanup =
     neverStarted
       ? " 它还在排队、从没开工：没建目录或分支，也没调用模型，已取消。"
+      : listGraphWorktrees(w.db, [ended.id]).length > 0
+      ? ` 它有任务图记录：目录 ${ended.worktree_path}${ended.branch === null ? "" : ` 和分支 ${ended.branch}`} 会一直保留，后台不自动清理，不再需要时由用户在设置的 Resources 里删除。`
       : ended.workspace === "worktree" && (ended.review_json !== null || ended.branch === null)
       ? ` ${worktreeLabel(ended)}会自动删掉。`
       : ended.workspace === "worktree"
-        ? ` worktree ${ended.worktree_path} 和分支 ${ended.branch} 还在：PR 合并后或收工满 ${WORKTREE_RETENTION_DAYS} 天且没有未提交改动时会自动清理 worktree，已合并的分支会在之后自动清理（还有 Worker 接着用这个目录、或它经手的任务图还没结束时不清）。`
+        ? ` worktree ${ended.worktree_path} 和分支 ${ended.branch} 还在：PR 合并后或收工满 ${WORKTREE_RETENTION_DAYS} 天且没有未提交改动时会自动清理 worktree，已合并的分支会在之后自动清理（还有 Worker 接着用这个目录时不清）。`
         : "";
   const interruptNote = interrupted ? "已打断正在跑的那一轮。" : "";
   const queueNote = queueNext === null ? "" : queueNext.error === null

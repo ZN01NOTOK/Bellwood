@@ -16,7 +16,6 @@ import { taskGraphManualNote } from "./daemon/task-graph-skill.ts";
 import { handoverRequestText } from "./daemon/ledger/handover-text.ts";
 import { card, noProjectContext, projectContext, systemPromptOf, workerContext } from "./daemon/test-helpers.ts";
 import { HUB_USAGE } from "./hub/usage.ts";
-import { TASK_GRAPH_CREATE_JSON_HINT, TASK_GRAPH_PATCH_JSON_HINT } from "./shared/index.ts";
 import {
   auditShippedPromptSurfaces,
   describeWorkflowOverfitViolation,
@@ -255,8 +254,6 @@ function renderedTexts(): Array<{ name: string; text: string }> {
     { name: "bellwood-orchestration skill", text: orchestrationSkillMarkdown() },
     { name: "task graph skill", text: taskGraphSkillMarkdown() },
     { name: "task graph manual note", text: taskGraphManualNote(undefined, 1) },
-    { name: "task graph create json hint", text: TASK_GRAPH_CREATE_JSON_HINT },
-    { name: "task graph patch json hint", text: TASK_GRAPH_PATCH_JSON_HINT },
     { name: "review checklist", text: REVIEW_CHECKLIST },
     { name: "hub usage", text: HUB_USAGE },
     { name: "worker report format", text: WORKER_REPORT_FORMAT },

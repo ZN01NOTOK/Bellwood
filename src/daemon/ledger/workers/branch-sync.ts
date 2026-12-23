@@ -134,7 +134,7 @@ export function syncWorktreeCommitIn(
 
 const BRANCH_COMMANDS = new Set<HubCommand>([
   "status", "worker.show", "worker.list", "worker.start", "graph.show", "graph.list",
-  "graph.patch", "graph.done", "graph.decide", "graph.skip", "graph.finish",
+  "graph.done", "graph.decide", "graph.skip", "graph.finish",
 ]);
 
 export function createLedgerBranchSync(

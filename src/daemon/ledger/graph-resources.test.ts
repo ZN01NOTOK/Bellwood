@@ -4,12 +4,13 @@ import { join } from "node:path";
 import { probeWorkspace } from "../git/git.ts";
 import { DEFAULT_MIGRATIONS_DIR, loadMigrations, openStore } from "../store/index.ts";
 import { openTestDb, writeMigrationManifest } from "../store/test-helpers.ts";
+import { editSeedGraph, seedGraph } from "./task-graph-fixture.ts";
 import { prepareResources } from "./task-graphs/resource-recovery.ts";
 import { createLedger } from "./ledger.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WORK_CAPABILITIES } from "../../shared/task-groups.ts";
 import { createWorkerExit } from "../worker-exit.ts";
-import { workerOpsFixture } from "./test-helpers.ts";
+import { claimingSlot, workerOpsFixture } from "./test-helpers.ts";
 import { freeSlotsWithWaiters, slotConflictOf, slotHolderOf, slotWaitersOf } from "./task-graphs/slots.ts";
 import * as workers from "./workers/ctx.ts";
 import * as exits from "./workers/exit-evidence.ts";
@@ -40,13 +41,11 @@ afterEach(async () => {
 
 function graph(title: string, extra: object = {}) {
   const spec = { title, steps: [{ key: "use", title: "Use", brief: "Go", deps: [], slot: "lab", ...extra }] };
-  return f.ledger.hubCall(f.pm.sessionId, "graph.create", { specJson: JSON.stringify(spec) }, { workspace }).data.graph;
+  return seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: JSON.stringify(spec) }, { workspace }).data.graph;
 }
 
-function start(requestId = "first", slot = "lab") {
-  const job = { title: "Test", task: "Run", slot, requestId };
-  const dispatchScope = f.ledger.inspectDispatch!(f.pm.sessionId, job);
-  return f.ledger.hubCall(f.pm.sessionId, "worker.start", job, { dispatchScope, workspace }).data.worker;
+function start(slot = "lab") {
+  return claimingSlot(exit, slot, () => f.ledger.hubCall(f.pm.sessionId, "worker.start", { title: "Test", task: "Run" }, { workspace })).data.worker;
 }
 
 function queueRows(db = f.db) {
@@ -60,7 +59,7 @@ function freeQueue() {
   writeFileSync(join(f.folder, ".git", "HEAD"), "a".repeat(40) + "\n");
   const owner = graph("Manual", { brief: undefined });
   const second = graph("Second", { brief: undefined });
-  f.hub("graph.patch", { graphId: second.id, specJson: JSON.stringify({ updateSteps: [{ key: "use", brief: "Later" }] }) });
+  editSeedGraph(f.db, f.ledger, f.pm.sessionId, { graphId: second.id, specJson: JSON.stringify({ updateSteps: [{ key: "use", brief: "Later" }] }) });
   f.db.run("UPDATE task_graph_steps SET status='running',waiting_for=NULL WHERE graph_id=?", owner.id);
   const first = graph("First");
   f.advance(100);
@@ -121,7 +120,7 @@ it.each(["disabled", "stopping"])("keeps queue positions on recompute and manual
   const original = queueRows();
   if (mode === "disabled") Object.assign(WORK_CAPABILITIES, { resourceClaims: false });
   else exit.stopLaunching();
-  const patch = (spec: object) => f.ledger.hubCall(f.pm.sessionId, "graph.patch", { graphId: first, specJson: JSON.stringify(spec) }, { workspace });
+  const patch = (spec: object) => editSeedGraph(f.db, f.ledger, f.pm.sessionId, { graphId: first, specJson: JSON.stringify(spec) }, { workspace });
   const manual = (graphId: number) => f.ledger.hubCall(f.pm.sessionId, "worker.start", { graphId, node: "use" }, { workspace });
   expect(patch({ title: "Edited" }).text).toContain("资源监护");
   expect(() => manual(first)).toThrow(/资源监护/);
@@ -152,7 +151,7 @@ it.each(["disabled", "stopping"])("keeps queue positions on recompute and manual
 it("keeps a real dispatch rejection actionable after the queue resumes", () => {
   const [first, second] = freeQueue();
   Object.assign(WORK_CAPABILITIES, { resourceClaims: false });
-  f.hub("graph.patch", { graphId: first, specJson: JSON.stringify({ updateSteps: [{ key: "use", readonly: true }] }) });
+  editSeedGraph(f.db, f.ledger, f.pm.sessionId, { graphId: first, specJson: JSON.stringify({ updateSteps: [{ key: "use", readonly: true }] }) });
   expect(queueRows()).toHaveLength(2);
   Object.assign(WORK_CAPABILITIES, { resourceClaims: true });
   w.write(() => {});
@@ -172,7 +171,6 @@ it("allows verified release after disabling new claims but refuses fresh claims 
   const second = graph("Last");
   const original = queueRows();
   Object.assign(WORK_CAPABILITIES, { resourceClaims: false });
-  expect(() => start("new", "other")).toThrow(/resourceClaims/);
   const drain = evidence.drain(e)!;
   expect(w.write(() => tryReleaseIn(f.db, evidence, "lab", drain, () => false))).toBe(false);
   expect(slotHolderOf(f.db, "lab")).toEqual({ busy: true });
@@ -181,7 +179,7 @@ it("allows verified release after disabling new claims but refuses fresh claims 
   expect(() => f.hub("worker.send", { workerId: owner.id, text: "More" })).toThrow();
   expect(queueRows()).toEqual(original);
   Object.assign(WORK_CAPABILITIES, { resourceClaims: true });
-  expect(() => start("cut")).toThrow(/正忙/);
+  expect(() => start()).toThrow(/正忙/);
   w.write(() => {});
   expect(slotHolderOf(f.db, "lab")).toMatchObject({ graphId: first.id });
   expect(slotWaitersOf(f.db, "lab").map(row => row.graph_id)).toEqual([second.id]);
@@ -228,14 +226,13 @@ it("queues graphs behind an independent owner and lets only the first waiter thr
   const running = (id: number) => f.db.run("UPDATE task_graph_steps SET status='running' WHERE graph_id=?", id);
   expect(() => running(a.id)).toThrow(/slot_held/);
   expect(() => f.db.run("UPDATE task_graph_steps SET status='running', active_worker_id=? WHERE graph_id=?", owner.id, a.id)).toThrow(/slot_held/);
-  expect(start("other", "second").id).toBeGreaterThan(owner.id);
+  expect(start("second").id).toBeGreaterThan(owner.id);
   expect(f.db.transaction(() => tryReleaseIn(f.db, evidence, "lab", evidence.drain(e)!, () => true))).toBe(true);
   expect(freeSlotsWithWaiters(f.db)).toEqual(["lab"]);
   expect(() => running(b.id)).toThrow(/slot_held/);
-  expect(() => start("cut")).toThrow(/正忙/);
+  expect(() => start()).toThrow(/正忙/);
   expect(f.hub("graph.show", { graphId: a.id }).data.graph.nodes[0]!.status).toBe("running");
   expect(f.hub("graph.show", { graphId: b.id }).data.graph.nodes[0]!.slotQueue).toMatchObject({ position: 1, holder: { graphId: a.id } });
-  expect(f.db.all("SELECT * FROM task_group_requests WHERE request_id='cut'")).toEqual([]);
 });
 
 it("reports unchecked local edits on fresh manual graph checkouts with and without a slot", async () => {
@@ -273,7 +270,7 @@ it("binds a manual step without sandbox approval and refuses a replacement or a 
     .toEqual(f.db.get("SELECT id step_id FROM task_graph_steps WHERE graph_id=?", a.id));
   expect(exit.allowed(e.sessionId, undefined, e.executionId)).toBe(true);
   expect(manual).toThrow(/不能换人/);
-  const other = start("other", "other");
+  const other = start("other");
   expect(() => f.db.run("UPDATE task_graph_steps SET active_worker_id=?", other.id)).toThrow(/slot_held/);
   expect(() => f.db.run("UPDATE worker_resource_steps SET step_id=step_id+1")).toThrow(/fixed_resource/);
   expect(f.db.get("SELECT status FROM workers WHERE id=?", worker.id)).toEqual({ status: "open" });
@@ -343,7 +340,7 @@ it.each(["active", "detached", "purged"])("upgrades a legacy %s owner before rep
   const paths = { stateDir: f.root, dbFile: join(f.root, "old.sqlite") };
   const old = workerOpsFixture({}, openStore(paths, { migrationsDir: dir }).db);
   const spec = { title: "Old", steps: [{ key: "use", title: "Use", brief: "Go", slot: "lab", deps: [] }] };
-  const issue = () => old.ledger.hubCall(old.pm.sessionId, "graph.create", { specJson: JSON.stringify(spec) }, { workspace }).data.graph;
+  const issue = () => seedGraph(old.db, old.ledger, old.pm.sessionId, { specJson: JSON.stringify(spec) }, { workspace }).data.graph;
   const owner = issue();
   const id = owner.nodes[0]!.activeWorkerId!;
   const sid = old.sessionOf(id);

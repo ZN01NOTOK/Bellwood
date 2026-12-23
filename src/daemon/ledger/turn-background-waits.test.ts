@@ -3,6 +3,7 @@ import { workerMessageDedupeKey, type WorkerId } from "../../shared/domain.ts";
 import type { AgentVendor } from "../../shared/vendors.ts";
 import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { canDeliverSystemMessage } from "../handlers.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
@@ -141,7 +142,7 @@ describe("a self-waking vendor whose model replied while background commands run
   });
 
   it.each(["PM follow-up", "user direct chat"])("keeps the draft held while a %s turn runs past the wake grace", (source) => {
-    const graphId = f.hub("graph.create", { specJson: '{"title":"Example","nodes":[{"key":"a","title":"A"}]}' }).data.graph.id;
+    const graphId = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: '{"title":"Example","nodes":[{"key":"a","title":"A"}]}' }).data.graph.id;
     const workerId = workerWithBackground("claude", report("做完了", "CI passed"), graphId);
     const sessionId = f.sessionOf(workerId);
     const conversationId = f.ledger.snapshot().sessions.find((s) => s.sessionId === sessionId)?.conversationId;

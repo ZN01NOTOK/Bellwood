@@ -16,6 +16,7 @@ import { createSessionStore, migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 const gitEnv = {
   ...process.env,
@@ -144,7 +145,7 @@ describe("review and fix steps start from the delivered commit", () => {
 
   const graphNow = (graphId: number) => ledger.hubCall(lin.sessionId, "graph.show", { graphId }).data.graph;
   const createGraph = (steps: unknown[]) =>
-    ledger.hubCall(lin.sessionId, "graph.create", { specJson: JSON.stringify({ title: "PR 7", goal: "修好 PR 7", steps }) }).data.graph;
+    seedGraph(db, ledger, lin.sessionId, { specJson: JSON.stringify({ title: "PR 7", goal: "修好 PR 7", steps }) }).data.graph;
   const workerRow = (id: WorkerId) =>
     db.get<{ branch: string | null; worktree_path: string; base_commit: string | null; review_json: string | null; status: string }>(
       "SELECT branch, worktree_path, base_commit, review_json, status FROM workers WHERE id = ?",
@@ -450,7 +451,7 @@ describe("an inherited worktree starts only after worktree.sync", () => {
 
   /** impl delivers a commit, then the fix step inherits its worktree and waits on worktree.sync. */
   const inheritedFix = async (): Promise<{ wImpl: WorkerId; wFix: WorkerId; implDir: string }> => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "PR 8", goal: "修好 PR 8", steps: [{ key: "impl", title: "实现", brief: "实现" }, { key: "fix", title: "修复", brief: "修" }] }),
     }).data.graph;
     const wImpl = graph.nodes[0]!.activeWorkerId!;
@@ -508,7 +509,7 @@ describe("an inherited worktree starts only after worktree.sync", () => {
   });
 
   it("the checkout note is prepended once even when worktree.create runs again after a restart", () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "PR 9", goal: "修好 PR 9", steps: [{ key: "impl", title: "实现", brief: "实现" }] }),
     }).data.graph;
     const w = graph.nodes[0]!.activeWorkerId!;

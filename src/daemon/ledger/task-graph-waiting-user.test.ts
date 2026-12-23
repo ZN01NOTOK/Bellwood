@@ -33,6 +33,7 @@ import { createSessionStore, migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { editSeedGraph, seedGraph } from "./task-graph-fixture.ts";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
@@ -239,7 +240,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
     );
 
   it.each(["send", "problem report", "confirmation report"])("keeps the step card pending after a Worker %s", async (event) => {
-    const { graph } = ledger.hubCall(lin.sessionId, "graph.create", {
+    const { graph } = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "Export", steps: [{
           key: "export", title: "Export", brief: "Add export", confirm: event === "confirmation report",
@@ -277,7 +278,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
   });
 
   it("hub ask --node 三处可见、闲聊不误关卡片、用户点选定案直送活跃 Worker（全程不叫醒 PM），且定案记入 graph show 与交付单", async () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "导出接口改造",
         goal: "实现高性能 CSV 导出接口并通过独立审查。",
@@ -465,7 +466,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
   }
 
   it("keeps the PM's full checkpoint background when a Worker report is available", async () => {
-    const { graph } = ledger.hubCall(lin.sessionId, "graph.create", {
+    const { graph } = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "Checkpoint",
         steps: [{ key: "design", title: "Design", brief: "Write the plan", confirm: true }],
@@ -484,7 +485,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
   });
 
   it("confirm: true 检查点由 PM 升级给用户；打回原 Worker，改完再通过则收工并带意见交棒下游", async () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "先看方案再实现",
         goal: "先产出架构方案给用户过目确认，通过后再实现。",
@@ -496,7 +497,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
     }).data.graph;
 
     // patch 也支持 addSteps / updateSteps 修改 confirm
-    const patched = ledger.hubCall(lin.sessionId, "graph.patch", {
+    const patched = editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
         addSteps: [{ key: "preview", title: "界面预览", brief: "出预览图", confirm: true, deps: ["impl"] }],
@@ -676,7 +677,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
   });
 
   it("confirm 步骤中途报“有问题”挂普通 hub ask --node 卡时，点选后恢复原 Worker 继续干，不误当检查点收工；PM 口头 hub graph decide 同样支持直送 Worker", async () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "检查点中途提问",
         goal: "输出设计稿并由用户检查点验收。",
@@ -720,7 +721,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
   });
 
   it("非 confirm 步骤“做完了但留了话”（第 3.2 节第 4 行 & 第 5.1 节）：自动收工推进下游照走并抄送唤醒 PM，PM 把卡挂在在跑下游步骤上后答案直送下游 Worker", async () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "实现留问题给下游审查拍板",
         goal: "修复提示词丢失并完成跨厂商审查。",
@@ -788,7 +789,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
   });
 
   it("检查点自定义文本 Send 语义与非法 choice 防护：choice=null 附意见按打回发给原 Worker（绝不误当通过），非法 choice 直接报错拦截", async () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "检查点自定义文本边界",
         goal: "核查 confirm 检查点直接发自由文本意见时按打回处理、绝不误放行下游。",
@@ -845,7 +846,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
   });
 
   it("Worker 报错/收工后挂 hub ask --node：用户拍板后记录定案、转 waiting:pm 并叫醒 PM 接手换人（绝不误标 done 静默卡死或跳步），换人时自动带上该定案", async () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "报错收工后挂拍板卡",
         goal: "验证已收工步骤挂卡回答后准确叫醒 PM 接手，绝不误把未完步骤标成 done。",
@@ -905,7 +906,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
   });
 
   it("Worker 正在跑某一轮中途时用户回答 hub ask --node：上一轮汇报完绝不误杀 Worker 或吞掉排队中的定案消息，续跑第二轮后正常收官", async () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "运行中途投递定案防吞没",
         goal: "确保 Worker 忙时收到的拍板定案不会被本轮结束收工冲掉。",
@@ -979,7 +980,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
   });
 
   it.each(["done", "skipped"] as const)("settles a checkpoint after the step is marked %s", async (status) => {
-    const { graph } = ledger.hubCall(lin.sessionId, "graph.create", {
+    const { graph } = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "Checkpoint", steps: [{ key: "impl", title: "Implement", brief: "Build it", confirm: true }] }),
     }).data;
     const workerId = graph.nodes[0]!.activeWorkerId!;
@@ -1022,7 +1023,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
   });
 
   it("asks a new gate question before dispatching again on a step with a previous decision and Worker", async () => {
-    const { graph } = ledger.hubCall(lin.sessionId, "graph.create", {
+    const { graph } = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "Deploy", steps: [{ key: "impl", title: "Implement", brief: "Build it" }] }),
     }).data;
     const workerId = graph.nodes[0]!.activeWorkerId!;
@@ -1048,7 +1049,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
   });
 
   it("keeps checkpoint cards open across restart, Worker end, skip, and graph cancellation", async () => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "检查点异常与重启清理",
         goal: "验证检查点等用户期间 recoverAfterRestart / worker.end / skip / cancel 一致收敛。",

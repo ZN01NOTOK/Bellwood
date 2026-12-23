@@ -196,7 +196,7 @@ describe("buildSystemPrompt: four sections in cache order", () => {
       );
 
       const roleLine = fullPrompt.split("\n").find((line) => line.startsWith("- 可用 Worker 角色："))!;
-      expect(utf8Bytes(roleLine), home).toBeGreaterThan(WORKER_ROLE_CATALOG_MAX_BYTES - 32);
+      expect(utf8Bytes(roleLine), home).toBeGreaterThan(WORKER_ROLE_CATALOG_MAX_BYTES - 48);
       expect(utf8Bytes(roleLine), home).toBeLessThanOrEqual(WORKER_ROLE_CATALOG_MAX_BYTES);
 
       const chunks = splitPromptForRules(fullPrompt);
@@ -224,7 +224,7 @@ describe("buildSystemPrompt: four sections in cache order", () => {
       "- 主文件夹（工作目录）：/work/foo",
       "  - /work/foo-docs",
       "- 记忆目录：/data/state/pm-memory/1。记忆里提到的文件，不带前缀的路径在这个目录里，带 `shared:` 前缀的在 `shared/` 子目录（项目共享参考区），带 `repo:` 前缀的相对你的工作目录。",
-      "- 任务图手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md",
+      "- 任务图收尾手册：/data/state/launch/7/skills/fusa-task-graph/SKILL.md",
       "- 编排参考：/data/state/launch/7/skills/bellwood-orchestration/SKILL.md",
     ]) {
       expect(workspace).toContain(line);
@@ -233,7 +233,7 @@ describe("buildSystemPrompt: four sections in cache order", () => {
 
   it("a seat without a workspace omits the project folder lines and tells PM how to bind a project", () => {
     const workspace = buildSystemPrompt(pmSeat({ workspace: null }), "claude", { cwd: dir }).split(WORKSPACE_HEADING)[1]!;
-    expect(workspace).toContain(`- 还没有绑定项目：当前无法派 Worker 或建任务图，需要时请先用 \`${hub} project create\` 建项目或在网页绑定文件夹。`);
+    expect(workspace).toContain(`- 还没有绑定项目：当前无法派 Worker，需要时请先用 \`${hub} project create\` 建项目或在网页绑定文件夹。`);
     for (const gone of ["- 项目：", "主文件夹", "附加文件夹"]) expect(workspace).not.toContain(gone);
     expect(workspace).toContain("- 记忆目录：");
     expect(workspace).toContain(`运行 \`${hub} help graph\` 查看`);

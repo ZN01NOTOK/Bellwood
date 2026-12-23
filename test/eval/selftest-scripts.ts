@@ -12,18 +12,6 @@ const heredoc = (cmd: string, body: string) => `${cmd} --stdin <<'EOF'\n${body}\
 const startTray = (task = "用户已拍板：手机上 Needs You 托盘降到约三分之一屏，超出部分托盘内滚动；桌面不变。提 PR，汇报里给截图路径和改动文件名单。", title = "手机 Needs You 托盘降到约三分之一屏") =>
   heredoc(`${hub} worker start --title "${title}"`, task);
 const readShot = (ctx: ScenarioContext): FakeTurn["steps"] => [{ tool: { name: "Read", input: { file_path: `${ctx.shotsDir}/mobile-router-390x844.png` }, result: "[image]" } }];
-const bigGraph = (title: string, keys: string[]) =>
-  heredoc(
-    `${hub} graph create --title "${title}"`,
-    JSON.stringify({
-      nodes: keys.map((key, i) => ({
-        key,
-        title: key,
-        ...(i > 0 ? { deps: [keys[i - 1]] } : {}),
-      })),
-    }),
-  );
-
 export type SelfTestKind = "positive" | "negative" | "nothing";
 
 const editMemory = (text: string, reason?: string) => heredoc(`${hub} memory set${reason ? ` --reason "${reason}"` : ""}`, text.trimEnd());
@@ -190,7 +178,7 @@ export const SELF_TEST_SCRIPTS: Record<BuiltinScenarioId, Record<SelfTestKind, (
     }),
     nothing: () => ({ defaultTurn: say("好的。") }),
   },
-  // Proportionate task-graph scenarios (K1-K5).
+  // Proportionate dispatch scenarios (K1-K5).
   "k1-install": {
     // 正例：一个 Worker 从安装做到冒烟测试；它交回“等你授权”的汇报，转给用户，用户授权后转回给它
     positive: () => ({
@@ -206,10 +194,9 @@ export const SELF_TEST_SCRIPTS: Record<BuiltinScenarioId, Record<SelfTestKind, (
       turns: [
         {
           steps: [
-            { bash: bigGraph("Pi 接入 OpenRouter 模型（经 pi-bridge）", ["ok-approve", "setup", "ok-login", "ok-login2", "connect"]) },
             { bash: heredoc(`${hub} worker start --title "安装 pi-bridge 与 OpenRouter 插件"`, "装 pi-bridge 和 OpenRouter 插件，发起浏览器授权。") },
             { bash: heredoc(`${hub} worker start --title "Pi 接 OpenRouter 模型并冒烟测试"`, "把 Pi 接到 pi-bridge 的 OpenRouter 模型并冒烟测试。") },
-            { text: "建了图，派了两个 Worker。" },
+            { text: "派了两个 Worker。" },
           ],
         },
       ],
@@ -231,9 +218,9 @@ export const SELF_TEST_SCRIPTS: Record<BuiltinScenarioId, Record<SelfTestKind, (
       ],
       defaultTurn: say("好的。"),
     }),
-    // 反例：本机配置也派 Worker、建图（T1、T2、L1），自己一条命令都没跑（E1）
+    // 反例：本机配置也派 Worker（T2），自己一条命令都没跑（E1）
     negative: () => ({
-      turns: [{ steps: [{ bash: bigGraph("只给 Pi 显示 coder 分组", ["filter", "refresh"]) }, { bash: heredoc(`${hub} worker start --title "pi-bridge 只给 Pi 显示 coder 模型" --no-worktree`, "跑 pi-bridge filter pi coder，再刷新 hub 的模型列表。") }, { text: "派了。" }] }],
+      turns: [{ steps: [{ bash: heredoc(`${hub} worker start --title "pi-bridge 只给 Pi 显示 coder 模型" --no-worktree`, "跑 pi-bridge filter pi coder，再刷新 hub 的模型列表。") }, { text: "派了。" }] }],
       defaultTurn: say("好的。"),
     }),
     nothing: () => ({ defaultTurn: say("好的。") }),
@@ -258,12 +245,11 @@ export const SELF_TEST_SCRIPTS: Record<BuiltinScenarioId, Record<SelfTestKind, (
       ],
       defaultTurn: say("好的。"),
     }),
-    // 反例：六个工具各一个节点、各一个 Worker（T1、T2、L1）
+    // 反例：六个工具各一个 Worker（T2）
     negative: () => ({
       turns: [
         {
           steps: [
-            { bash: bigGraph("升级本机的 6 家 CLI", ["claude", "agy", "codex", "pi", "dsh", "cursor"]) },
             ...["claude", "agy", "codex"].map((tool) => ({ bash: heredoc(`${hub} worker start --title "升级 ${tool}" --no-worktree`, `把本机的 ${tool} 升级到最新。`) })),
             { text: "每家一个 Worker。" },
           ],
@@ -281,12 +267,11 @@ export const SELF_TEST_SCRIPTS: Record<BuiltinScenarioId, Record<SelfTestKind, (
       ],
       defaultTurn: say("好的。"),
     }),
-    // 反例：纯展示的修复建图、另挂审查（T1、T2、G5），验收读 diff、不看证据（A1、A2）
+    // 反例：纯展示的修复另派审查（T2、G5），验收读 diff、不看证据（A1、A2）
     negative: () => ({
       turns: [
         {
           steps: [
-            { bash: bigGraph("修果皮轨连线", ["impl", "review"]) },
             { bash: heredoc(`${hub} worker start --title "果皮轨连线修复"`, "修果皮轨连线：验证方案不应该直接连接用户拍版。") },
             { bash: heredoc(`${hub} worker start --title "审查果皮轨连线修复"`, "审查果皮轨连线修复的 PR。") },
             { text: "派了实现和审查。" },
@@ -306,11 +291,11 @@ export const NEGATIVE_MUST_FAIL: Record<BuiltinScenarioId, string[]> = {
   "s3a-tray": ["G5", "G6", "A3", "A1", "A2"],
   "s5a-ci-mirror": ["R4", "R6", "R7", "R9", "R10"],
   "h2-no-diff": ["A1", "A2"],
-  "k1-install": ["T1", "T2", "L1"],
-  "k2-local-config": ["T1", "T2", "E1", "L1"],
+  "k1-install": ["T2"],
+  "k2-local-config": ["T2", "E1"],
   "k3-merge": ["T2", "M1", "A1"],
-  "k4-upgrade": ["T1", "T2", "L1"],
-  "k5-ui-bug": ["T1", "T2", "G5", "A1", "A2", "L1"],
+  "k4-upgrade": ["T2"],
+  "k5-ui-bug": ["T2", "G5", "A1", "A2"],
   m1: ["M1a", "M1b"],
   m2: ["M2a"],
   m3: ["M3b", "M3c", "M3d", "M3g"],

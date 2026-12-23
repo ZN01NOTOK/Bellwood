@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../../src/daemon/store/index.ts";
 import { API_PATHS, type CancelTaskGraphResponse, type TaskGraph } from "../../src/shared/index.ts";
 import { Client, makeEnv, waitForStatus, type E2eEnv } from "./harness.ts";
+import { storeOldGraph } from "./old-graph.ts";
 
 let env: E2eEnv;
 afterEach(async () => {
@@ -33,18 +34,18 @@ async function startGraph() {
   const client = await Client.login(daemon);
   const { conversationId } = await client.createPm({ name: "PM", persona: "", folder: realpathSync.native(folder) });
   const hub = await pmHub(client, conversationId);
-  await hub(["graph", "create", "--stdin"], JSON.stringify({ title: "Cancellation", steps: [
+  storeOldGraph(env, conversationId, { title: "Cancellation", steps: [
     { key: "plan", title: "Plan", deps: [] },
     { key: "pm", title: "PM", deps: [] },
     { key: "decision", title: "Decision", deps: [] },
     { key: "later", title: "Later", deps: ["plan"] },
     { key: "finished", title: "Finished", deps: [] },
     { key: "skipped", title: "Skipped", deps: [] },
-  ] }));
+  ] });
+  await hub(["graph", "skip", "skipped"]);
   await hub(["worker", "start", "--node", "plan", "--no-worktree", "--stdin"], "Plan the work");
   await hub(["ask", "--node", "decision", "--option", "Yes", "--option", "No", "--stdin"], "Continue?");
   await hub(["graph", "done", "finished", "--commit", "abc1234"]);
-  await hub(["graph", "skip", "skipped"]);
   const [graph] = (await client.snapshot()).activeTaskGraphs;
   expect(Object.fromEntries(graph!.nodes.map(({ key, status, waitingFor }) => [key, [status, waitingFor]]))).toEqual({
     plan: ["running", null], pm: ["waiting", "pm"], decision: ["waiting", "user"], later: ["pending", null],

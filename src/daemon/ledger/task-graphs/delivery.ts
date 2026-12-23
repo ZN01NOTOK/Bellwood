@@ -167,7 +167,7 @@ function formatDeliveryNote(db: Db, graph: TaskGraph, extra?: DeliveryExtra): st
   const footer = [
     "",
     "",
-    `图里画的步骤都已完成；如需按用户要求或项目约定补步骤，可用 ${HUB_COMMAND} graph patch。`,
+    `图里画的步骤都已完成；还有后续工作的，用 ${HUB_COMMAND} worker start 另派 Worker。`,
     `要等外部条件（比如检查通过）再动手，用 ${HUB_COMMAND} trigger add --once 让后台等着，结果出来叫醒你（用法见 ${HUB_COMMAND} help trigger）。`,
     `验收看上面的证据，按项目约定交付后用 ${HUB_COMMAND} graph finish 结束这张图。`,
   ].join("\n");

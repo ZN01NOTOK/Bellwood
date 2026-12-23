@@ -6,7 +6,6 @@ import {
   MAX_GATE_SUMMARY_CHARS,
   MAX_NODE_ARTIFACT_SUMMARY_CHARS,
   MAX_REASON_CHARS,
-  MAX_STEP_BRIEF_CHARS,
   MAX_WORKER_TITLE_CHARS,
   ROUTER_PENDING_DECISIONS_PER_PM_MAX,
   ROUTER_QUESTION_MAX_CHARS,
@@ -15,6 +14,7 @@ import {
 } from "../../shared/limits.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger } from "./index.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
 type Fixture = ReturnType<typeof workerOpsFixture>;
@@ -37,7 +37,7 @@ const askMessages = (fx: Fixture) =>
   fx.db.all<{ id: number; text: string }>("SELECT id, text FROM messages WHERE sender = 'agent' AND json_extract(meta, '$.needsUser') = 1 ORDER BY id");
 
 function stepGraph(fx: Fixture, keys: readonly string[]) {
-  return fx.hub("graph.create", {
+  return seedGraph(fx.db, fx.ledger, fx.pm.sessionId, {
     title: "上限",
     specJson: JSON.stringify({ steps: keys.map((key) => ({ key, title: `步骤 ${key}` })) }),
   }).data.graph;
@@ -116,20 +116,6 @@ describe("every hub limit rejects with the shared message", () => {
     expect(() => f.hub("graph.finish", { graphId: graph.id, summary: "交".repeat(ROUTER_REPORT_SUMMARY_MAX_CHARS + 1) })).toThrow(
       `交付摘要有 ${ROUTER_REPORT_SUMMARY_MAX_CHARS + 1} 字，上限 ${ROUTER_REPORT_SUMMARY_MAX_CHARS} 字；细节写进各步骤的汇报或文件`,
     );
-  });
-
-  it("rejects step fields in graph create and graph patch with the step key", () => {
-    f = workerOpsFixture();
-    const brief = "简".repeat(MAX_STEP_BRIEF_CHARS + 1);
-    expect(() =>
-      f.hub("graph.create", { specJson: JSON.stringify({ title: "上限", steps: [{ key: "impl", title: "实现", brief }] }) }),
-    ).toThrow(`步骤「impl」的 brief有 ${MAX_STEP_BRIEF_CHARS + 1} 字，上限 ${MAX_STEP_BRIEF_CHARS} 字；长材料存成文件，brief 里写路径`);
-
-    const graph = stepGraph(f, ["a", "b"]);
-    expect(() => f.hub("graph.patch", { graphId: graph.id, specJson: JSON.stringify({ updateSteps: [{ key: "b", brief }] }) })).toThrow(
-      `步骤「b」的 brief有 ${MAX_STEP_BRIEF_CHARS + 1} 字，上限 ${MAX_STEP_BRIEF_CHARS} 字`,
-    );
-    expect(f.db.get<{ brief: string | null }>("SELECT brief FROM task_graph_steps WHERE graph_id = ? AND node_key = 'b'", graph.id)!.brief ?? "").toBe("");
   });
 
   it("rejects an over-limit graph done summary and graph skip reason", () => {

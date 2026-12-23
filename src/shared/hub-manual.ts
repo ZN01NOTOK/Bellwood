@@ -24,9 +24,9 @@ export interface HubCapability {
 function graphUsage(vendor: AgentVendor): string {
   const spec = vendorSpec(vendor);
   const read = spec.capabilities.skills === "native"
-    ? `建图前先加载 \`${spec.prompt.skillNamePrefix ?? ""}${TASK_GRAPH_SKILL_NAME}\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册`
-    : "建图前先读「你的工作区」里的任务图手册";
-  return `\`${HUB} graph create|show|list|patch|done|decide|skip|cancel|finish\`。${read}。`;
+    ? `处理前先加载 \`${spec.prompt.skillNamePrefix ?? ""}${TASK_GRAPH_SKILL_NAME}\` 技能；技能清单里没有它，就读「你的工作区」里的收尾手册`
+    : "处理前先读「你的工作区」里的收尾手册";
+  return `\`${HUB} graph show|list|done|decide|skip|cancel|finish\`。${read}。`;
 }
 
 export const HUB_MANUAL: readonly HubCapability[] = [
@@ -52,12 +52,12 @@ export const HUB_MANUAL: readonly HubCapability[] = [
   },
   {
     id: "graph",
-    title: "任务图",
-    commands: ["graph.create", "graph.show", "graph.list", "graph.patch", "graph.done", "graph.decide", "graph.skip", "graph.cancel", "graph.finish"],
+    title: "已有任务图的收尾",
+    commands: ["graph.show", "graph.list", "graph.done", "graph.decide", "graph.skip", "graph.cancel", "graph.finish"],
     seats: ["pm"],
     usage: graphUsage,
-    what: "把一件事拆成有依赖的几步，每步一个 Worker。好处：就绪即开工，顺利做完自动收工、交棒拉起下一步，不叫醒你。",
-    when: "活分前后几段（如接审查、合并）或要中途确认时都值得建；要审查就加审查步骤，自带隔离检出和防篡改核对。",
+    what: "把已有的任务图照原计划做完。任务图不再新建，也不能改步骤。",
+    when: "清单里有活跃的图，或收到任务图消息时。新工作派 Worker，同一件事放进任务组，读完上一步的汇报再派下一个。",
     visible: "工作台显示每步进度；报偏离、有问题、出错或全图完成时才找你，完成后用 `graph finish` 收尾，摘要自动同步给总助。",
   },
   {
@@ -99,7 +99,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     commands: ["role.list", "role.show", "role.set", "role.remove"],
     seats: ["pm"],
     usage: () => `\`${HUB} role list|show|set|remove\`，参数见 \`${HUB} help role\``,
-    what: "按角色存同类 Worker 记忆（同记忆格式），`--summary` 写何时选用；有匹配角色时派活传 `--role <名>` 或步骤写 `role`。",
+    what: "按角色存同类 Worker 记忆（同记忆格式），`--summary` 写何时选用；有匹配角色时派活传 `--role <名>`。",
     when: "同类 Worker 反复守同一套规矩时；改前先 `show`。",
     visible: "资料页的 Worker roles，可看改、恢复并配私有环境变量。",
   },
@@ -110,7 +110,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     seats: ["pm"],
     usage: () => `\`${HUB} router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\``,
     what: "给总助发一张汇报卡。",
-    when: "没建图的活有值得在总助汇总的阶段成果时。",
+    when: "有值得在总助汇总的阶段成果时。任务图结束时会自动同步，不用另发。",
     visible: "总助的汇报列表多一张卡。标题用自然的话，不写路径。",
   },
   {
@@ -140,7 +140,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     seats: ["pm", "side_chat"],
     usage: () => `\`${HUB} models [--vendor <厂商>] [--refresh]\``,
     what: "查看可用的厂商、模型和思考程度。",
-    when: `派 Worker 或建图要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`${WORKER_PICK_NOTE_START}…】\` 时，回应这条消息派的 Worker、建的图都按它传，它没写的你自己定，只管这一条消息。`,
+    when: `派 Worker 要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`${WORKER_PICK_NOTE_START}…】\` 时，回应这条消息派的 Worker 都按它传，它没写的你自己定，只管这一条消息。`,
   },
   {
     id: "progress",

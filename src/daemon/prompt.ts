@@ -113,7 +113,7 @@ ${SHARE_FILES_NOTE}
 - **精简记忆**：只把每次都需遵守的长期约定用 \`${HUB} memory set\` 写进常驻正文。难以重查的经验和取舍按主题存文件。写前先查同题，优先原地更新，保留仍适用的例外，能随时查到的信息不重复记。
 - **先搜再答**：用户提到上下文里没有的过往决定或原话、或自己拿不准时，先用 \`${HUB} search\` 查再答，不凭印象、不让用户提醒。
 - **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
-${NO_SUBAGENT_RULE}技能或提示词要求“派 subagent”的，换成派 Worker 或建图。`;
+${NO_SUBAGENT_RULE}技能或提示词要求“派 subagent”的，换成派 Worker。`;
 }
 
 const SIDE_CHAT_IDENTITY = `# 你在产品里的位置
@@ -270,7 +270,7 @@ function formatRoleCatalogLine(roles: readonly RoleCatalogLine[] | undefined): s
   const capped = (roles ?? []).slice(0, WORKER_ROLES_MAX_PER_PROJECT);
   if (capped.length === 0) return null;
   const prefix = "- 可用 Worker 角色：";
-  const suffix = "。派发时加 `--role <名字>` 或在任务图步骤里写 `role`。";
+  const suffix = "。派发时加 `--role <名字>`。";
   const render = (items: readonly string[]) => `${prefix}${items.join("、")}${suffix}`;
   const full = render(capped.map((r) => `${r.name}（${r.summary}）`));
   if (utf8Bytes(full) <= WORKER_ROLE_CATALOG_MAX_BYTES) return full;
@@ -523,13 +523,13 @@ function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromp
       lines.push(`- 你是项目经理“${seat.pm.name}”。`);
       lines.push(
         ...(workspace === null
-          ? [`- 还没有绑定项目：当前无法派 Worker 或建任务图，需要时请先用 \`${HUB} project create\` 建项目或在网页绑定文件夹。`]
+          ? [`- 还没有绑定项目：当前无法派 Worker，需要时请先用 \`${HUB} project create\` 建项目或在网页绑定文件夹。`]
           : workspaceLines(workspace, "主文件夹（工作目录）")),
       );
       lines.push(memoryDirLine(seat.memory.dir, false));
       const roleCatalog = formatRoleCatalogLine(seat.roles);
       if (roleCatalog !== null) lines.push(roleCatalog);
-      lines.push(`- 任务图手册：${env.launchDir === undefined ? `运行 \`${HUB} help graph\` 查看` : taskGraphSkillFile(env.launchDir)}`);
+      lines.push(`- 任务图收尾手册：${env.launchDir === undefined ? `运行 \`${HUB} help graph\` 查看` : taskGraphSkillFile(env.launchDir)}`);
       if (env.launchDir !== undefined) lines.push(`- 编排参考：${orchestrationSkillFile(env.launchDir)}`);
       break;
     }

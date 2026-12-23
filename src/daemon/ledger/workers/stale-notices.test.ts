@@ -7,6 +7,7 @@ import { listActions } from "../../actions/index.ts";
 import { makeHarness } from "../../driver/test-helpers.ts";
 import { canDeliverSystemMessage, createSessionSendHandler } from "../../handlers.ts";
 import { createSessionStore } from "../../store/index.ts";
+import { seedGraph } from "../task-graph-fixture.ts";
 import { workerOpsFixture } from "../test-helpers.ts";
 
 function latch() {
@@ -30,7 +31,7 @@ describe("PM notices from superseded Workers", () => {
   );
 
   function startGraph() {
-    const { id: graphId } = f.hub("graph.create", { specJson: '{"title":"Retry","nodes":[{"key":"fix","title":"Fix"}]}' }).data.graph;
+    const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: '{"title":"Retry","nodes":[{"key":"fix","title":"Fix"}]}' }).data.graph;
     const start = () => f.hub("worker.start", { node: "fix", graphId, task: "Fix the problem", noWorktree: true, maxTimeMs: MIN_WORKER_MAX_TIME_MS }).data.worker;
     const node = () => f.hub("graph.show", { graphId }).data.graph.nodes[0];
     return { graphId, start, node };
@@ -199,7 +200,7 @@ describe("PM notices from superseded Workers", () => {
   });
 
   it("allows a current worktree launch failure and cancels it when PM replaces that Worker", async () => {
-    const { id: graphId } = f.hub("graph.create", { specJson: '{"title":"Worktree failure","nodes":[{"key":"fix","title":"Fix"}]}' }).data.graph;
+    const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: '{"title":"Worktree failure","nodes":[{"key":"fix","title":"Fix"}]}' }).data.graph;
     const worker = f.ledger.hubCall(f.pm.sessionId, "worker.start", {
       graphId, node: "fix", task: "Fix app",
     }, { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } }).data.worker;

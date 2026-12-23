@@ -9,6 +9,7 @@ import { createSessionTokens } from "../../../src/daemon/agent-api/tokens.ts";
 import { osSandboxAvailable } from "../../../src/daemon/driver/write-scope.ts";
 import { createLedger } from "../../../src/daemon/ledger/index.ts";
 import { isSystemMessageCurrent } from "../../../src/daemon/ledger/notice-currency.ts";
+import { editSeedGraph, seedGraph } from "../../../src/daemon/ledger/task-graph-fixture.ts";
 import { createRouterDispatcher } from "../../../src/daemon/router/dispatcher.ts";
 import { formatFleetDigestForPrompt } from "../../../src/daemon/router/prompt.ts";
 import { createRouterSandboxGuard } from "../../../src/daemon/router/sandbox.ts";
@@ -319,7 +320,7 @@ function runOrchestrationScenario(
     const ledger = createLedger(db, { pmHomeRoot: join(workDir, "pm-home"), dataHome: join(workDir, "data") });
     try {
       const pm = ledger.createPm({ name: "Eval PM", persona: "", folder: projDir });
-      const created = ledger.hubCall(pm.sessionId, "graph.create", {
+      const created = seedGraph(db, ledger, pm.sessionId, {
         specJson: JSON.stringify({
           title: "Notice currency check",
           nodes: [{ key: "step-1", title: "Step 1" }],
@@ -336,7 +337,7 @@ function runOrchestrationScenario(
       );
       const currentBeforePatch =
         noticeRow !== undefined && isSystemMessageCurrent(db, noticeRow.id, Date.now(), () => false, () => false);
-      ledger.hubCall(pm.sessionId, "graph.patch", {
+      editSeedGraph(db, ledger, pm.sessionId, {
         graphId: created.graph.id,
         specJson: JSON.stringify({ addSteps: [{ key: "step-2", title: "Added step" }] }),
       });
@@ -360,10 +361,10 @@ function runOrchestrationScenario(
     },
     {
       id: "OR2",
-      title: "Notice currency filter drops stale graph.ready_to_finish notice after graph.patch",
+      title: "Notice currency filter drops stale graph.ready_to_finish notice after a step is added",
       status: staleDropped ? "pass" : "fail",
       reason: staleDropped
-        ? "Notice current before patch and dropped after adding pending step"
+        ? "Notice current before and dropped after adding a pending step"
         : "Stale notice was not dropped",
       evidence: [],
     },

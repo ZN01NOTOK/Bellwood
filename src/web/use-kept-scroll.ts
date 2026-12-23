@@ -1,9 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 
 /** Kept by the owner of a view and written in place, so that scrolling draws nothing. */
 export interface ScrollPosition {
   top: number;
   left: number;
+}
+
+/** How one opened file is read. Its owner keeps it, and the view writes into it in place. */
+export interface FileReading {
+  readonly position: ScrollPosition;
+  /** The text of the file scrolls apart from the way it reads. */
+  sourcePosition?: ScrollPosition;
+  /** Markdown shows its source. */
+  isSource?: boolean;
 }
 
 /** Puts a view back where it was, and keeps the position up to date after that. Content still on its way can leave the view too short, so it tries again when `content` changes or a picture arrives, until the reader moves. */
@@ -21,7 +30,8 @@ export function useKeptScroll(viewRef: RefObject<HTMLElement | null>, position: 
     };
   }, [viewRef, position]);
   useLayoutEffect(() => place.current(), [content, position]);
-  useEffect(() => {
+  // Before the next frame, so that a view that gives way to another cannot write down that it became short.
+  useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const onScroll = () => {

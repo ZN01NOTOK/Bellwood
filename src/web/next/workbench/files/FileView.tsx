@@ -1,3 +1,4 @@
+import { TargetCodeBlock } from "../../../components/CodeBlock.tsx";
 import type { PreviewFile } from "../../../components/FilePreview.tsx";
 import { TargetIconButton } from "../../../ui/button.tsx";
 import { Empty, LoadFailed } from "../../../ui/empty.tsx";
@@ -7,34 +8,37 @@ import { Menu, MenuItem } from "../../../ui/menu.tsx";
 import { TargetPanel } from "../../../ui/panel.tsx";
 import { TargetProse } from "../../../ui/prose.tsx";
 import { Strip } from "../../../ui/strip.tsx";
-import { Check, Copy, FileText, MoreHorizontal } from "../../../ui/target-icons.ts";
+import { Check, Code, Copy, FileText, MoreHorizontal } from "../../../ui/target-icons.ts";
 import { Toast, ToastPlace } from "../../../ui/toast.tsx";
-import type { ScrollPosition } from "../../../use-kept-scroll.ts";
+import type { FileReading } from "../../../use-kept-scroll.ts";
 import { useFileView } from "./use-file-view.ts";
 
 /** One file under its name. Give it a new key to read the file again. */
-export function FileView({ file, position, onAgain, onBack, backLabel, onClose }: {
+export function FileView({ file, reading, onAgain, onBack, backLabel, onClose }: {
   file: PreviewFile;
-  position?: ScrollPosition | undefined;
+  reading?: FileReading | undefined;
   onAgain: () => void;
   onBack?: (() => void) | undefined;
   backLabel?: string | undefined;
   onClose: () => void;
 }) {
-  const { bodyRef, body, plugins, actions, isOpening, notice, cut, copied, copy } = useFileView(file, position, onAgain);
+  const { bodyRef, codeRef, body, isSource, toggleSource, plugins, actions, isOpening, notice, cut, copied, copy } = useFileView(file, reading, onAgain);
   const { download, reveal, open } = actions;
+  const isCode = body.kind === "code" || (body.kind === "markdown" && isSource);
   return (
     <TargetPanel
       title={file.name}
+      mode={isCode ? "fill" : "scroll"}
       bodyRef={bodyRef}
       onBack={onBack}
       backLabel={backLabel}
       onClose={onClose}
       actions={
         <>
-          {body.kind === "markdown" && <TargetIconButton aria-label={copied ? "Copied" : "Copy"} onClick={() => copy(body.text)}>{copied ? <Check /> : <Copy />}</TargetIconButton>}
+          {body.kind === "markdown" && <TargetIconButton aria-label="Source" aria-pressed={isSource} onClick={toggleSource}><Code /></TargetIconButton>}
+          {(body.kind === "markdown" || body.kind === "code") && <TargetIconButton aria-label={copied ? "Copied" : "Copy"} onClick={copy}>{copied ? <Check /> : <Copy />}</TargetIconButton>}
           {(download || reveal || open) && (
-            <Menu align="end" trigger={<TargetIconButton aria-label="File actions"><MoreHorizontal /></TargetIconButton>}>
+            <Menu align="end" trigger={<TargetIconButton aria-label="More"><MoreHorizontal /></TargetIconButton>}>
               {download && <MenuItem name="Download" onSelect={download} />}
               {reveal && <MenuItem name="Show in Finder" onSelect={reveal} />}
               {open && <MenuItem name="Open with default app" onSelect={open} />}
@@ -58,7 +62,8 @@ export function FileView({ file, position, onAgain, onBack, backLabel, onClose }
       {body.kind === "failed" && <LoadFailed onRetry={onAgain}>Can’t open {file.name}</LoadFailed>}
       {body.kind === "unsupported" && <Empty icon={FileText} action={open ? { label: "Open", onClick: open, busy: isOpening } : undefined}>Can’t preview this file</Empty>}
       {body.kind === "later" && <Empty icon={FileText}>Not ready yet</Empty>}
-      {body.kind === "markdown" && <div className="px-3"><TargetProse text={body.text} remarkPlugins={plugins} /></div>}
+      {isCode && <TargetCodeBlock place="page" code={body.text} name={file.name} bodyRef={codeRef} />}
+      {body.kind === "markdown" && !isSource && <div className="px-3"><TargetProse text={body.text} remarkPlugins={plugins} /></div>}
       {body.kind === "image" && <div className="px-3"><TargetImage src={body.src} alt={file.name} /></div>}
     </TargetPanel>
   );

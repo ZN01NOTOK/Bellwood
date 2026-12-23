@@ -23,7 +23,7 @@ export function FilesPage({ deviceKey, files, onLocationChange, onBack, onClose 
 }) {
   const field = useRef<HTMLInputElement>(null);
   const { query, setQuery, select, closeFile, selectedKey, position, listKey, body, canSearch, file } = useFilesPage(deviceKey, files, onLocationChange);
-  if (file) return <OpenFile file={file.preview} position={file.position} onBack={closeFile} backLabel="Back to files" onClose={onClose} />;
+  if (file) return <OpenFile file={file.preview} reading={file.reading} onBack={closeFile} backLabel="Back to files" onClose={onClose} />;
   const clear = () => {
     setQuery("");
     field.current?.focus();

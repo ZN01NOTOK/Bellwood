@@ -13,6 +13,7 @@ import { PanelBody, PanelState } from "../ui/panel.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { invalidateProjectFiles, useProjectDir, useProjectFileSearch } from "../useProjectFiles.ts";
 import { formatBytes } from "../upload.ts";
+import type { FileReading } from "../use-kept-scroll.ts";
 import { previewKindOfFile } from "./FileActions.tsx";
 import type { PreviewFile } from "./FilePreview.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
@@ -20,9 +21,8 @@ import { SearchField } from "./SearchField.tsx";
 import { WorkPanel, WorkPanelDetailHeader } from "./WorkPanel.tsx";
 import { WorkPanelReader } from "./WorkPanelFilePreview.tsx";
 
-interface Reading {
+interface Reading extends FileReading {
   entry: ProjectFileEntry;
-  position: { top: number; left: number };
 }
 
 export interface FilesLocation {

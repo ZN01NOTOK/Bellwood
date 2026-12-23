@@ -20,7 +20,8 @@ const VIEW_PX = 400;
 const rowPx = () => UI_TARGET.rhythmRem.row.height * readRootRemPx();
 const tops = new WeakMap<Element, number>();
 const rowsIn = (el: Element) => el.querySelector<HTMLElement>(":scope > ul");
-const isScroller = (el: Element) => rowsIn(el) !== null || el.classList.contains("t-panel-body");
+const isPage = (el: Element) => el.classList.contains("t-panel-body") || el.classList.contains("t-code-page");
+const isScroller = (el: Element) => rowsIn(el) !== null || isPage(el);
 
 /** Reports a size soon after it is asked for, as the browser does. */
 class Sizes implements ResizeObserver {
@@ -95,7 +96,7 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) { return Number.parseFloat(rowsIn(this)?.style.height || "0"); });
   vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) { return tops.get(this) ?? 0; });
   vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, value: number) {
-    tops.set(this, this.classList.contains("t-panel-body") ? value : Math.max(0, Math.min(value, this.scrollHeight - VIEW_PX)));
+    tops.set(this, isPage(this) ? value : Math.max(0, Math.min(value, this.scrollHeight - VIEW_PX)));
   });
   Element.prototype.scrollTo = function (this: Element, options?: ScrollToOptions | number) {
     if (typeof options === "object" && options.top !== undefined) this.scrollTop = options.top;
@@ -358,8 +359,95 @@ describe("a file from the tree", () => {
     write.mockRejectedValueOnce(new Error("denied"));
     Object.defineProperty(document, "execCommand", { configurable: true, value: () => false });
     await user.click(screen.getByRole("button", { name: "Copied" }));
-    expect(await screen.findByText("Couldn’t copy")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t copy");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText("Couldn’t copy")).toBeNull());
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(write).toHaveBeenLastCalledWith("**Alpha**");
     Reflect.deleteProperty(document, "execCommand");
+  });
+});
+
+describe("the text of a file", () => {
+  const TEXT = "const a = 1;\n\n# not a heading\n";
+  const body = () => document.querySelector<HTMLElement>(".t-panel-body")!;
+  const page = () => document.querySelector<HTMLElement>(".t-code-page")!;
+  const scroll = (el: HTMLElement, top: number) => {
+    fireEvent.wheel(el);
+    el.scrollTop = top;
+    fireEvent.scroll(el);
+  };
+
+  it.each(["main.ts", "notes.txt"])("shows %s as it is written, without the switch of Markdown", async (name) => {
+    disk = { [`7:${name}`]: TEXT };
+    show();
+    await see([name]);
+    await press(name);
+    expect((await screen.findByRole("group", { name })).textContent).toBe(TEXT);
+    expect(body()).toHaveAttribute("data-mode", "fill");
+    expect(screen.queryByRole("button", { name: "Source" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
+  });
+
+  it("switches Markdown to its source and back, each at its own place", async () => {
+    show();
+    await see(TOP);
+    await press("README.md");
+    await screen.findByText("Read me");
+    scroll(body(), 120);
+    await press("Source");
+    expect(screen.getByRole("button", { name: "Source" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Source" })).toHaveFocus();
+    expect(page().textContent).toBe("# Read me");
+    expect(page().scrollTop).toBe(0);
+    scroll(page(), 300);
+    body().scrollTop = 0;
+    fireEvent.scroll(body());
+    await press("Source");
+    expect(screen.getByText("Read me")).toBeInTheDocument();
+    expect(body().scrollTop).toBe(120);
+    await press("Source");
+    expect(page().scrollTop).toBe(300);
+  });
+
+  it("comes back to the source with both places", async () => {
+    const first = show();
+    await see(TOP);
+    await press("README.md");
+    await screen.findByText("Read me");
+    scroll(body(), 120);
+    await press("Source");
+    scroll(page(), 300);
+    const kept = first.location();
+    first.unmount();
+    show({ initial: kept });
+    await screen.findByRole("group", { name: "README.md" });
+    expect(page().scrollTop).toBe(300);
+    await press("Source");
+    expect(body().scrollTop).toBe(120);
+  });
+
+  it("starts at the top, and as it reads, for a file that is opened anew", async () => {
+    show();
+    await see(TOP);
+    await press("README.md");
+    await screen.findByText("Read me");
+    await press("Source");
+    scroll(page(), 300);
+    await press("Back to files");
+    await press("README.md");
+    expect(await screen.findByText("Read me")).toBeInTheDocument();
+    await press("Source");
+    expect(page().scrollTop).toBe(0);
+  });
+
+  it("does not show a file as text when it is not", async () => {
+    disk = { "7:main.ts": "a\0b" };
+    show();
+    await see(["main.ts"]);
+    await press("main.ts");
+    expect(await screen.findByText("Can’t preview this file")).toBeInTheDocument();
+    expect(page()).toBeNull();
   });
 });
 
@@ -429,6 +517,22 @@ describe("a file from a conversation", () => {
     open(preview({ size: MAX_PREVIEW_TEXT_BYTES + 1 }));
     await screen.findByText("Start");
     expect(screen.getByText("Only the first 1 MB is shown")).toBeInTheDocument();
+    await press("Source");
+    expect(screen.getByText("Only the first 1 MB is shown")).toBeInTheDocument();
+  });
+
+  it("comes back to its source and place together with the preview", async () => {
+    const value = { ...preview(), reading: { position: { top: 0, left: 0 } } };
+    const first = open(value);
+    await screen.findByText("Read me");
+    await press("Source");
+    const code = screen.getByRole("group", { name: "README.md" });
+    fireEvent.wheel(code);
+    code.scrollTop = 80;
+    fireEvent.scroll(code);
+    first.unmount();
+    open({ ...value, returnLabel: "Back" });
+    expect((await screen.findByRole("group", { name: "README.md" })).scrollTop).toBe(80);
   });
 
   it("offers a program for what it cannot show, says when that did not work, and tries again", async () => {
@@ -455,14 +559,14 @@ describe("a file from a conversation", () => {
 
   describe("its menu", () => {
     const rows = async () => {
-      await press("File actions");
+      await press("More");
       const found = within(await screen.findByRole("menu")).getAllByRole("menuitem").map((row) => row.textContent);
       await userEvent.keyboard("{Escape}");
       await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
       return found;
     };
     const pick = async (name: string) => {
-      await press("File actions");
+      await press("More");
       await userEvent.click(await screen.findByRole("menuitem", { name }));
     };
 
@@ -478,7 +582,7 @@ describe("a file from a conversation", () => {
       await pick("Show in Finder");
       await pick("Open with default app");
       expect(run.mock.calls.map(([, action]) => action)).toEqual(["reveal", "open"]);
-      expect(screen.getByRole("button", { name: "File actions" })).toHaveFocus();
+      expect(screen.getByRole("button", { name: "More" })).toHaveFocus();
     });
 
     it("leaves out what would run when opened, what this computer cannot do and what has no original", async () => {
@@ -500,13 +604,13 @@ describe("a file from a conversation", () => {
       act(() => reads.setState(link("online", false), true));
       expect(await rows()).toEqual(["Download"]);
       act(() => reads.setState(link("offline"), true));
-      expect(screen.queryByRole("button", { name: "File actions" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "More" })).toBeNull();
       view.unmount();
       act(() => reads.setState(link("online"), true));
       delete disk["7:README.md"];
       open(preview());
       await screen.findByText("This file was moved or deleted");
-      expect(screen.queryByRole("button", { name: "File actions" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "More" })).toBeNull();
     });
   });
 });

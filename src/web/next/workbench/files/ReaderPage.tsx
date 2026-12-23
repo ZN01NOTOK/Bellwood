@@ -8,7 +8,7 @@ export function ReaderPage({ preview, onBack, onClose }: {
   onBack?: (() => void) | undefined;
   onClose: () => void;
 }) {
-  const { file, scope } = preview;
-  const page = <OpenFile file={file} onBack={onBack} onClose={onClose} />;
+  const { file, scope, reading } = preview;
+  const page = <OpenFile file={file} reading={reading} onBack={onBack} onClose={onClose} />;
   return scope ? <DeviceScope client={scope.client} server={scope.server}>{page}</DeviceScope> : page;
 }

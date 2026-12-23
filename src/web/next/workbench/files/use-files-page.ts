@@ -96,6 +96,6 @@ export function useFilesPage(deviceKey: DeviceKey, files: FilesVisit, onLocation
     listKey: term,
     body: found ?? tree,
     canSearch: query !== "" || tree.kind === "rows" || tree.kind === "loading",
-    file: shown && { preview: projectFilePreviewOf(pmId, shown.folderId, shown.at.entry, client.url), position: shown.at.position },
+    file: shown && { preview: projectFilePreviewOf(pmId, shown.folderId, shown.at.entry, client.url), reading: shown.at },
   };
 }

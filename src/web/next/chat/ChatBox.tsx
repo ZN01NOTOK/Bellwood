@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useChatHost } from "../../chat-host.tsx";
-import { useLiveRead } from "../../data-view.ts";
+import { useLiveRead, useWaiting } from "../../data-view.ts";
 import { conversationKey } from "../../devices.ts";
 import { workerOutcomesOf, workerPhaseOf } from "../../selectors.ts";
 import type { ChatTarget } from "../chat-place.ts";
@@ -19,6 +19,9 @@ export function ChatBox({ target, place = "main", autoFocus = false, dropZone, o
   const personaRev = useLiveRead(device, (state) => (pmId === null ? 0 : state?.personaRev[pmId] ?? 0));
   const phase = useLiveRead(device, (state) => (state ? workerPhaseOf(state, id) : "open"));
   const outcome = useLiveRead(device, (state) => (state && workerOutcomesOf(state, id).at(-1)) ?? null);
+  const cards = useWaiting(device, pmId);
+  // A list that may be longer gives no number to show.
+  const waiting = cards.complete ? cards.data?.filter((card) => card.conversationId === id).length : undefined;
   const commands = useMemo(() => ({ send, actions, stop, rewind, retrySend }), [send, actions, stop, rewind, retrySend]);
   if (!source) return null;
   const { view, session, pending } = source;
@@ -27,7 +30,7 @@ export function ChatBox({ target, place = "main", autoFocus = false, dropZone, o
   return (
     <ChatInput
       device={device}
-      source={{ view, session, pending, pm, personaRev, project: name ?? pm?.name ?? view.conversation.title, computer, worker }}
+      source={{ view, session, pending, pm, personaRev, project: name ?? pm?.name ?? view.conversation.title, computer, worker, waiting }}
       commands={commands}
       draft={drafts.of(key)}
       staging={staging.of(key)}

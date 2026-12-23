@@ -453,6 +453,8 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
     linear-gradient(to right, transparent, black calc(var(--more-left, 0) * var(--t-scroll-fade)), black calc(100% - var(--more-right, 0) * var(--t-scroll-fade)), transparent);
   mask-composite: intersect;
 }
+/* The wheel over code or a chart still moves what it stands in. */
+[data-scrolls] [data-scrolls] { overscroll-behavior: auto; }
 /* The bar stands in the space at the end, so rows keep the edge of what is above them. */
 [data-scrolls="list"] { overflow-x: hidden; padding-right: max(0px, calc(0.5rem - var(--bar, 0px))); padding-left: 0.5rem; }
 
@@ -997,7 +999,8 @@ iframe.t-inline-file[sandbox] { color-scheme: light; background: Canvas; }
 .t-image { display: inline-block; width: 12.5rem; max-width: 100%; height: 8rem; border-radius: var(--t-radius-file); object-fit: cover; vertical-align: top; }
 .t-image:is([data-size="question"], [data-size="own"]) { width: 9.375rem; height: 6rem; }
 .t-image[data-size="small"] { width: 4.5rem; height: 4.5rem; border-radius: var(--t-radius-attachment); }
-.t-image:is([data-size="own"], [data-size="small"]) { border: 1px solid var(--t-rim); background: var(--t-own); object-fit: scale-down; }
+.t-image:is([data-size="reply"], [data-size="own"], [data-size="small"]) { border: 1px solid var(--t-rim); }
+.t-image:is([data-size="own"], [data-size="small"]) { background: var(--t-own); object-fit: scale-down; }
 .t-image[data-size="thumb"] { width: 2.25rem; height: 2.25rem; border-radius: var(--t-radius-attachment); }
 .t-image-open { display: inline-block; width: fit-content; max-width: 100%; border-radius: var(--t-radius-file); cursor: zoom-in; vertical-align: top; }
 .t-image-open:is([data-size="small"], [data-size="thumb"]) { border-radius: var(--t-radius-attachment); }

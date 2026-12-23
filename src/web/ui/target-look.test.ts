@@ -55,6 +55,11 @@ describe("target look", () => {
     expect(styles(".t-steps")["border-left"]).toBe("1.5px solid var(--t-hairline)");
   });
 
+  it("hands the wheel on from code and charts to the conversation around them", () => {
+    expect(styles("[data-scrolls]")["overscroll-behavior"]).toBe("contain");
+    expect(styles("[data-scrolls] [data-scrolls]")["overscroll-behavior"]).toBe("auto");
+  });
+
   it("draws what is read heavier than controls and lighter than bold, in one weight", () => {
     const { weights, typeRem } = UI_TARGET;
     expect([typeRem.message.weight, typeRem.paragraph.weight]).toEqual([weights.reading, weights.reading]);

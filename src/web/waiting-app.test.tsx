@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  emptyRouterSlice, type AppApprovalSummary, type Message, type RouterDecisionItem, type StateSnapshot, type TaskGraph, type WaitingCardRow, type WaitingCoverage,
+  emptyRouterSlice, type AppApprovalSummary, type Message, type RouterDecisionItem, type StateSnapshot, type TaskGraph, type TaskNode, type WaitingCardRow, type WaitingCoverage,
 } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import { NOTIFY_ENABLED_KEY } from "./notify.ts";
@@ -166,52 +166,48 @@ describe("one set of waiting cards on every screen", () => {
   });
 });
 
-describe("Work on a phone", () => {
-  const phone = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === MOBILE_SHELL_QUERY, media: query, addEventListener() {}, removeEventListener() {} }));
-  const openWork = async (user: ReturnType<typeof userEvent.setup>) => user.click(await screen.findByRole("button", { name: "Show work panel (needs you)" }));
+describe("waiting cards on a phone", () => {
+  const openWork = async (user: ReturnType<typeof userEvent.setup>, name = "Show work panel") => user.click(await screen.findByRole("button", { name }));
+  const step = (over: Partial<TaskNode>): TaskNode => ({
+    key: "ship", title: "Ship", status: "waiting", waitingFor: "user", skipped: false, sortOrder: 0, activeWorkerId: null, workerIds: [], artifact: null, decision: null,
+    gateQuestion: "Ship it?", gateOptions: ["Yes"], gateSummaryMd: null, gateRecommended: null, gateAskMessageId: messageOf(1, 5), createdAt: 1, updatedAt: 1, ...over,
+  });
+  const release = (node: TaskNode): TaskGraph => ({
+    id: 5, projectId: 1, pmId: 1, conversationId: 1, title: "Release", status: "active", originMsgId: null, edges: [], createdAt: 1, updatedAt: 1, completedAt: null, readySince: null, nodes: [node],
+  });
+  beforeEach(() => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === MOBILE_SHELL_QUERY, media: query, addEventListener() {}, removeEventListener() {} })));
   afterEach(() => vi.unstubAllGlobals());
 
-  it("lists what lights the dot although it is in no recent message, and leads to the question or to Router", async () => {
+  it("leads from the Router tab to what no step of Work asks, and does not send the user to an empty Work", async () => {
     const user = userEvent.setup();
-    phone();
-    await boot(snapshot({ router: router(item(1, 1)), pendingAppApprovals: [app] }), (fake) => {
+    await boot(snapshot({ router: router(item(1, 1), item(1, 2)), pendingAppApprovals: [app] }), (fake) => {
       fake.waitingCards = () => ({ status: 200, body: { cards: [
-        row(1, 1), { origin: "app", approvalId: 7, askMessageId: null, question: "Let Computer Use control Calculator", createdAt: NOW, expiresAt: app.expiresAt, approval: app },
+        row(1, 1), row(1, 2), { origin: "app", approvalId: 7, askMessageId: null, question: "Let Computer Use control Calculator", createdAt: NOW, expiresAt: app.expiresAt, approval: app },
       ], next: null, seq: 10, serverNow: NOW } });
     });
     await openWork(user);
-    const needs = await screen.findByRole("region", { name: "Needs you" });
-    expect(within(needs).getAllByRole("button")).toHaveLength(2);
-    expect(screen.queryByText("Nothing running")).toBeNull();
-    await user.click(within(needs).getByRole("button", { name: /^Question 1\.1/ }));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull());
-    expect(window.location.hash).toBe("#/c/1");
-    await openWork(user);
-    await user.click(within(await screen.findByRole("region", { name: "Needs you" })).getByRole("button", { name: /Calculator/ }));
-    expect(window.location.hash).toBe("#/router");
-    expect(await screen.findByRole("button", { name: /^Deny/ })).toBeEnabled();
+    expect(await screen.findByText("Nothing running")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Back to conversation" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(await screen.findByRole("button", { name: "Router (3 waiting)" }));
+    expect(await screen.findByRole("article", { name: "Question 1.2" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Question 1\.1/ }));
+    expect(await screen.findByRole("article", { name: "Question 1.1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Deny/ })).toBeEnabled();
   });
 
-  it("leaves the task list as it was, and does not repeat a question that a step of it leads to", async () => {
+  it("lights Work for a step that asks, which can be answered there, and only as long as it asks", async () => {
     const user = userEvent.setup();
-    phone();
-    const step = {
-      key: "ship", title: "Ship", status: "waiting" as const, waitingFor: "user" as const, skipped: false, sortOrder: 0, activeWorkerId: null, workerIds: [], artifact: null, decision: null,
-      gateQuestion: "Ship it?", gateOptions: ["Yes"], gateSummaryMd: null, gateRecommended: null, gateAskMessageId: 1_005, createdAt: 1, updatedAt: 1,
-    };
-    const graph: TaskGraph = {
-      id: 5, projectId: 1, pmId: 1, conversationId: 1, title: "Release", status: "active", originMsgId: null, edges: [], createdAt: 1, updatedAt: 1, completedAt: null, readySince: null, nodes: [step],
-    };
-    const { ws } = await boot(snapshot({ activeTaskGraphs: [graph] }));
-    await openWork(user);
-    expect(await screen.findByRole("region", { name: "Task graphs" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
-    act(() => ws.push(changeOf(11, "router.item.created", { item: item(1, 1) })));
-    const needs = await screen.findByRole("region", { name: "Needs you" });
-    expect(within(needs).getAllByRole("button")).toHaveLength(1);
-    expect(screen.getByRole("region", { name: "Task graphs" })).toBeInTheDocument();
-    act(() => ws.push(changeOf(12, "router.item.updated", { item: item(1, 1, { status: "resolved" }) })));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull());
+    const { ws } = await boot(snapshot({ activeTaskGraphs: [release(step({}))], router: router(item(1, 1)) }), (fake) => {
+      fake.waitingCards = () => ({ status: 200, body: { cards: [row(1, 1)], next: null, seq: 10, serverNow: NOW } });
+    });
+    await openWork(user, "Show work panel (needs you)");
+    await user.click((await screen.findAllByRole("button", { name: /^Ship/ })).at(-1)!);
+    expect(await screen.findByTestId("peel-gate-card")).toHaveTextContent("Ship it?");
+    await user.click(screen.getByRole("button", { name: "Back to conversation" }));
+    act(() => ws.push(changeOf(11, "task_graph.updated", { graph: release(step({ status: "running", waitingFor: null, gateAskMessageId: null, gateQuestion: null })) })));
+    expect(await screen.findByRole("button", { name: "Show work panel" })).toBeInTheDocument();
   });
 });
 

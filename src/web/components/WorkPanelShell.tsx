@@ -340,8 +340,6 @@ export function PmWorkPanel({
       graphs={c.railGraphs}
       workers={c.railWorkers}
       asks={c.railAsks}
-      waiting={c.railWaiting}
-      onOpenRouter={openRouter}
       onSelectTab={selectTab}
       onClose={closePanel}
       {...(mobile ? { onBack: closePanel, backLabel: "Back to conversation" } : {})}

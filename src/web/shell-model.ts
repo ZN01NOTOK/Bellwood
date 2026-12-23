@@ -33,7 +33,7 @@ import {
   type WorkerEntry,
 } from "./selectors.ts";
 import { NO_PM_WAITING } from "./waiting-cards.ts";
-import type { WorkWaiting } from "./work-overview-model.ts";
+import { graphsAsk, type WorkWaiting } from "./work-overview-model.ts";
 import { totalRunningWorkers } from "../shared/reminders.ts";
 import { useDeviceReminders, type ConversationRef } from "./notify.ts";
 import { useAccount } from "./settings-model.ts";
@@ -431,7 +431,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   );
   const profileEntry = profile ? entries.find((e) => e.pm?.id === profile.id) : undefined;
   const railNeedsYou = railGraphs.length > 0 || railWorkers.some((w) => !w.ended && w.workerKind !== "side_chat");
-  const railAttention = railWaiting.cards.length + railWaiting.steps.length > 0;
+  const railAttention = mobile ? graphsAsk(railWaiting, railGraphs) : railWaiting.cards.length + railWaiting.steps.length > 0;
   const peekKey = railPm === null ? null : conversationKey(current.key, railPm);
   const railPeeking = railPeek !== null && railPeek === peekKey;
   const railOpen = active !== null && !railClosed && (railNeedsYou || railPeeking);

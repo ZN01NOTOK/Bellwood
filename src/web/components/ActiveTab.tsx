@@ -10,26 +10,19 @@ import { Button } from "../ui/button.tsx";
 import { ChevronRight, X } from "../ui/icons.ts";
 import { PanelBody, PanelRow, PanelSection, PanelSectionHeader, PanelState } from "../ui/panel.tsx";
 import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
-import { decisionsOf, type WorkWaiting } from "../work-overview-model.ts";
 import type { ActiveWork } from "../work-panel-model.ts";
 import { workerWorkStatusOf, WORK_STATUS_LABEL, WORK_STATUS_META } from "../work-status.ts";
 import { useStatusWordShown } from "../ui/status-glyphs.tsx";
 import { GraphCard, useGraphStepActivation } from "./GraphCard.tsx";
-import { NeedsYouSection } from "./WorkOverviewRows.tsx";
 import { glyphlessStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
-
-const NOTHING_WAITING: WorkWaiting = { cards: [], steps: [], loading: false, retry: null };
-const nowhere = () => {};
 
 export interface ActiveTabProps {
   work: ActiveWork;
   workers: readonly WorkerEntry[];
   asks?: readonly Message[];
-  waiting?: WorkWaiting | undefined;
   onOpenWorker: (id: ConversationId) => void;
   onOpenGraphWorker?: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
-  onOpenRouter?: ((card: string) => void) | undefined;
   onNeedWorkers?: NeedWorkersFn;
   routeKey?: string;
   onCloseSideChat?: (id: ConversationId) => void | Promise<void>;
@@ -109,11 +102,9 @@ export const ActiveTab = memo(function ActiveTab({
   work,
   workers,
   asks,
-  waiting = NOTHING_WAITING,
   onOpenWorker,
   onOpenGraphWorker,
   onOpenAsk,
-  onOpenRouter = nowhere,
   onNeedWorkers,
   routeKey,
   onCloseSideChat,
@@ -147,19 +138,14 @@ export const ActiveTab = memo(function ActiveTab({
     [requestWorker],
   );
 
-  const { openCard, activateStep: handleActivateStep, openAsk } = useGraphStepActivation({ asks, workerByKey, onOpenAsk, requestWorker, cancelPending });
+  const { openCard, activateStep: handleActivateStep } = useGraphStepActivation({ asks, workerByKey, onOpenAsk, requestWorker, cancelPending });
 
-  // A step of a graph below already leads to its own question.
-  const asked = useMemo(() => decisionsOf(waiting, work.graphs).filter(({ context }) => context === null), [waiting, work.graphs]);
-  const askedCards = useMemo(() => asked.filter(({ key }) => waiting.cards.some((card) => card.key === key)).length, [asked, waiting.cards]);
-
-  if (work.graphs.length === 0 && work.workers.length === 0 && asked.length === 0) {
+  if (work.graphs.length === 0 && work.workers.length === 0) {
     return <PanelState variant="empty" message="Nothing running" />;
   }
 
   return (
     <PanelBody mode="scroll">
-      <NeedsYouSection items={asked} count={askedCards} onOpenAsk={openAsk} onOpenRouter={onOpenRouter} />
       <WorkerListSection
         label="Side chats"
         entries={sideChats}

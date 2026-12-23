@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_TOKEN_USAGE, type CompletedWorkItem, type TaskGraph, type TaskNode } from "../shared/index.ts";
 import type { WorkerEntry } from "./selectors.ts";
-import { completedEntriesOf, decisionsOf, recentEntriesOf, workItemsOf } from "./work-overview-model.ts";
+import { completedEntriesOf, decisionsOf, graphsAsk, recentEntriesOf, workItemsOf } from "./work-overview-model.ts";
 import type { CompletedDay } from "./work-panel-model.ts";
 import { makeWaitingCard } from "./test-utils.ts";
 import type { StepCard, WaitingCard } from "./waiting-cards.ts";
@@ -113,6 +113,20 @@ describe("decisionsOf", () => {
     const graph = makeGraph(2, ["first", "second"].map(key => makeNode({ key, status: "waiting", waitingFor: "user", userBlocker })), { title: "Release" });
     const waiting = { cards: [ask(11, "Sandbox", 1, { sandbox: { approvalId: 5, text: "Sandbox" } })], steps: [signIn(12, 5, "Sign in", 2)] };
     expect(decisionsOf(waiting, [graph]).map(item => [item.messageId, item.context])).toEqual([[11, null], [12, "Release"]]);
+  });
+
+  it("finds the steps that lead to something waiting, and nothing that only Router shows", () => {
+    const waits = { status: "waiting", waitingFor: "user" } as const;
+    const gate = makeGraph(1, [makeNode({ key: "gate", ...waits, gateAskMessageId: 21 })]);
+    const unasked = makeGraph(2, [makeNode({ key: "unasked", ...waits })]);
+    const sandbox = makeGraph(3, [makeNode({ key: "sandbox", ...waits, sandboxApproval: { id: 5, text: "Review" } })]);
+    const login = makeGraph(4, [makeNode({ key: "login", ...waits, userBlocker: { id: 5, kind: "vendor_signed_out", vendor: "codex", device: "Local", recheckedAs: null } })]);
+    const alone = { cards: [ask(22, "Add logs?", 1), ask(null, "Let Computer Use control Calculator", 2)], steps: [] };
+    expect(graphsAsk(alone, [gate, unasked, sandbox, login])).toBe(false);
+    expect(graphsAsk({ cards: [ask(21, "Ship it?", 1)], steps: [] }, [gate])).toBe(true);
+    expect(graphsAsk({ cards: [ask(null, "Sandbox", 1, { sandbox: { approvalId: 5, text: "Sandbox" } })], steps: [] }, [sandbox])).toBe(true);
+    expect(graphsAsk({ cards: [], steps: [signIn(12, 5, "Sign in", 1)] }, [login])).toBe(true);
+    expect(graphsAsk({ cards: [ask(21, "Ship it?", 1)], steps: [] }, [{ ...gate, status: "cancelled" }])).toBe(false);
   });
 
   it("falls back to a neutral title when the ask has no text", () => {

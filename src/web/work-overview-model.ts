@@ -92,11 +92,20 @@ function firstLine(text: string): string {
 
 type WaitingRows = Pick<WorkWaiting, "cards" | "steps">;
 
-export function pendingMessageOf({ cards, steps }: WaitingRows, node: TaskNode): MessageId | null {
+function waitingRowOf({ cards, steps }: WaitingRows, node: TaskNode): WaitingCard | StepCard | undefined {
   const { sandboxApproval, userBlocker, gateAskMessageId } = node;
-  const row = sandboxApproval ? cards.find(card => card.sandbox?.approvalId === sandboxApproval.id)
-    : userBlocker ? steps.find(step => step.blockerId === userBlocker.id) : cards.find(card => card.askMessageId === gateAskMessageId);
-  return row?.askMessageId ?? null;
+  if (sandboxApproval) return cards.find(card => card.sandbox?.approvalId === sandboxApproval.id);
+  if (userBlocker) return steps.find(step => step.blockerId === userBlocker.id);
+  return gateAskMessageId === null ? undefined : cards.find(card => card.askMessageId === gateAskMessageId);
+}
+
+export function pendingMessageOf(waiting: WaitingRows, node: TaskNode): MessageId | null {
+  return waitingRowOf(waiting, node)?.askMessageId ?? null;
+}
+
+/** Whether a graph step leads to something that waits. The phone lists no other question in Work, only in Router. */
+export function graphsAsk(waiting: WaitingRows, graphs: readonly TaskGraph[]): boolean {
+  return graphs.some(graph => graph.nodes.some(node => showStepUserCard(node, graph.status) && waitingRowOf(waiting, node) !== undefined));
 }
 
 export function decisionsOf(waiting: WaitingRows, graphs: readonly TaskGraph[]): readonly DecisionItem[] {

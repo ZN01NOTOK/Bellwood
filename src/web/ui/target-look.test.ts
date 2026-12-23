@@ -53,6 +53,11 @@ describe("target look", () => {
     expect(styles(".t-steps")["border-left"]).toBe("1.5px solid var(--t-hairline)");
   });
 
+  it("keeps the loader of a settings row ink where its value is muted", () => {
+    expect(styles(".t-set-value").color).toBe("var(--t-soft)");
+    expect(styles(".t-set-value > .t-loader").color).toBe("var(--t-ink)");
+  });
+
   it("wraps code at spaces, scrolls unbreakable runs and keeps commands on one line", () => {
     expect(styles(".t-code-body")).toMatchObject({ "white-space": "pre-wrap", "overflow-x": "auto" });
     expect(styles(".t-code[data-line] > .t-code-body")).toMatchObject({ "white-space": "pre" });

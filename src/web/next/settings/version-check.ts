@@ -26,7 +26,7 @@ export function useVersionCheck(): VersionCheck {
   const [dismissed, setDismissed] = useState<number | null>(null);
   const [settled, setSettled] = useState<number | null>(null);
 
-  // An answer that could not reach the releases says nothing about the update found before it, so its checksum stays.
+  // An answer that could not reach the releases says nothing about the update found before it.
   const answered = downloadOfferOf(status);
   const isUnanswered = status?.status === "unavailable";
   const [found, setFound] = useState(answered);

@@ -3,8 +3,9 @@ import type { UiTheme } from "../../../shared/ui-tokens.ts";
 import { UI_THEME_LABELS, UI_THEMES } from "../../../shared/ui-tokens.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import type { NotifySettings } from "../../notify.ts";
-import { NOTIFY_BLOCKED, useUiScaleSetting } from "../../settings-model.ts";
+import { isNotifyBlocked, useUiScaleSetting } from "../../settings-model.ts";
 import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
+import { Empty } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { TargetSelect } from "../../ui/select.tsx";
@@ -13,14 +14,11 @@ import { TargetSwitch } from "../../ui/switch.tsx";
 import { RefreshCw } from "../../ui/target-icons.ts";
 import type { UiScale } from "../../ui-scale.ts";
 import { saveUiTheme, useUiTheme } from "../../ui-theme.ts";
-import { INSTALLER_PLATFORM_LABELS } from "../../update-model.ts";
 import type { VersionCheck } from "./version-check.ts";
 import { useKeptFocus } from "./version-check.ts";
 
 const THEMES = UI_THEMES.map((value) => ({ value, label: UI_THEME_LABELS[value] }));
 const NOTIFY = "Notify me when it’s my turn";
-
-const openOutside = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
 
 export function GeneralPage({ notify, versionCheck, onClose }: { notify: NotifySettings; versionCheck: VersionCheck; onClose: () => void }) {
   const { scale, options, setScale } = useUiScaleSetting();
@@ -29,11 +27,10 @@ export function GeneralPage({ notify, versionCheck, onClose }: { notify: NotifyS
   const [isOfferOpen, setOfferOpen] = useState(false);
   const versionControl = useRef<HTMLButtonElement>(null);
   const versionAct = offer ? "update" : fromSource || checking || upToDate ? null : "check";
-  useKeptFocus(versionControl, `${failure !== null} ${versionAct} ${offer?.installer != null}`);
+  useKeptFocus(versionControl, `${failure !== null} ${versionAct}`);
 
-  const blocked = notify.permission === "denied" ? "Blocked by the browser" : NOTIFY_BLOCKED[notify.permission];
+  const blocked = notify.permission === "denied" ? "Blocked by the browser" : isNotifyBlocked(notify) ? "Not ready yet" : undefined;
   const news = upToDate ? "Up to date" : offer && !checking ? `Version ${offer.latestVersion} is available` : "";
-  const platform = offer && offer.platformTarget !== "other" ? INSTALLER_PLATFORM_LABELS[offer.platformTarget] : undefined;
   return (
     <TargetPanel
       place="settings"
@@ -68,14 +65,8 @@ export function GeneralPage({ notify, versionCheck, onClose }: { notify: NotifyS
             <TargetIconButton ref={versionControl} quiet aria-label="Check for updates" onClick={check}><RefreshCw /></TargetIconButton>
           ) : null}
         />
-        {offer && isOfferOpen && (
-          <>
-            {offer.installer && <TargetSettingsRow acts label="Download" value={platform} onOpen={() => openOutside(offer.installer!.downloadUrl)} />}
-            {offer.installer && <TargetSettingsRow acts label="SHA-256" onOpen={() => openOutside(offer.installer!.sha256Url)} />}
-            <TargetSettingsRow acts label="Release notes" onOpen={() => openOutside(offer.releaseUrl)} />
-          </>
-        )}
       </div>
+      {offer && isOfferOpen && <div><Empty>Not ready yet</Empty></div>}
       <span className="sr-only" aria-live="polite">{news}</span>
     </TargetPanel>
   );

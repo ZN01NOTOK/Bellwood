@@ -207,9 +207,9 @@ describe("General", () => {
 
   it.each([
     ["denied", "Blocked by the browser"],
-    ["unsupported", "This browser doesn't support notifications"],
-    ["install", "In Safari, tap Add to Home Screen, then open the app from its icon"],
-  ] as const)("says why notifications are %s in place of the switch", async (permission, text) => {
+    ["unsupported", "Not ready yet"],
+    ["install", "Not ready yet"],
+  ] as const)("offers no switch while notifications are %s", async (permission, text) => {
     await openWindow({ notify: { ...granted, permission, enabled: false } });
     expect(within(row("Notify me when it’s my turn")).getByText(text)).toBeInTheDocument();
     expect(within(settings()).queryByRole("switch")).toBeNull();
@@ -272,6 +272,17 @@ describe("Version", () => {
     expect(went).toHaveFocus();
   });
 
+  it("goes back from a running check to the control before it, round the window, and stays there", async () => {
+    const { user, answer } = await checkFromKeyboard();
+    const back = async () => { await user.tab({ shift: true }); return document.activeElement; };
+    expect(await back()).toBe(within(settings()).getByRole("switch"));
+    expect(await back()).toBe(within(settings()).getByRole("combobox", { name: "Theme" }));
+    await answer({ status: 200, body: upToDate });
+    await pass(ANSWERED_NOTICE_MS);
+    expect(refresh()).toBeInTheDocument();
+    expect(within(settings()).getByRole("combobox", { name: "Theme" })).toHaveFocus();
+  });
+
   it("goes on with a check while another page is open, and tells there is a failure on the way back", async () => {
     const { user, answer } = await checkFromKeyboard();
     const go = (name: string) => user.click(within(nav()).getByRole("button", { name }));
@@ -288,60 +299,33 @@ describe("Version", () => {
     expect(checks()).toHaveLength(1);
   });
 
-  it("keeps the open update and its checksum when a later check cannot reach the releases", async () => {
+  it("keeps a known update when a later check cannot reach the releases, and gives the focus on when it is gone", async () => {
     api.update = () => ({ status: 200, body: newer });
     await openWindow();
-    await userEvent.click(await version().findByRole("button", { name: "Update to 0.7.0" }));
-    const checksum = within(settings()).getByRole("button", { name: "SHA-256" });
-    act(() => checksum.focus());
+    const update = await version().findByRole("button", { name: "Update to 0.7.0" });
+    act(() => update.focus());
     act(() => { queryClient.setQueryData(UPDATE_QUERY_KEY, unavailable); });
     expect(await within(settings()).findByRole("alert")).toHaveTextContent("Couldn’t check for updates");
-    expect(checksum).toBeInTheDocument();
-    expect(checksum).toHaveFocus();
-    act(() => { queryClient.setQueryData(UPDATE_QUERY_KEY, upToDate); });
-    await waitFor(() => expect(checksum).not.toBeInTheDocument());
-    expect(refresh()).toHaveFocus();
-  });
-
-  it("moves the focus to the version when an open offer leaves with the row that had it", async () => {
-    api.update = () => ({ status: 200, body: newer });
-    await openWindow();
-    await userEvent.click(await version().findByRole("button", { name: "Update to 0.7.0" }));
-    act(() => within(settings()).getByRole("button", { name: "SHA-256" }).focus());
-    act(() => { queryClient.setQueryData(UPDATE_QUERY_KEY, { ...newer, platformTarget: "other", installer: null }); });
-    expect(await version().findByRole("button", { name: "Update to 0.7.0" })).toHaveFocus();
-    act(() => within(settings()).getByRole("button", { name: "Release notes" }).focus());
+    expect(update).toHaveFocus();
     act(() => { queryClient.setQueryData(UPDATE_QUERY_KEY, upToDate); });
     await waitFor(() => expect(refresh()).toHaveFocus());
   });
 
-  it("offers the update on the button that was pressed, and unfolds the download, its checksum and the notes", async () => {
+  it("offers the update on the button that was pressed, and opens no download while its rows have no original", async () => {
     api.updateCheck = () => ({ status: 200, body: newer });
-    const openTab = vi.spyOn(window, "open").mockReturnValue(null);
     await openWindow();
     await within(row("Version")).findByText("0.6.0");
     await userEvent.click(refresh());
     const update = await within(row("Version")).findByRole("button", { name: "Update to 0.7.0" });
     expect(update).toHaveFocus();
     expect(update).toHaveAttribute("aria-expanded", "false");
-    expect(within(settings()).queryByRole("button", { name: "SHA-256" })).toBeNull();
+    const before = within(settings()).getAllByRole("button").length;
     await userEvent.keyboard("{Enter}");
     expect(update).toHaveAttribute("aria-expanded", "true");
-    expect(within(row("Download")).getByText("macOS")).toBeInTheDocument();
-    for (const [name, url] of [[/Download/, FILE], ["SHA-256", `${FILE}.sha256`], ["Release notes", newer.releaseUrl]] as const) {
-      await userEvent.click(within(settings()).getByRole("button", { name }));
-      expect(openTab).toHaveBeenLastCalledWith(url, "_blank", "noopener,noreferrer");
-    }
+    expect(within(page("General")).getByRole("status")).toHaveTextContent("Not ready yet");
+    expect(within(settings()).getAllByRole("button")).toHaveLength(before);
     await userEvent.click(update);
-    expect(within(settings()).queryByRole("button", { name: "Release notes" })).toBeNull();
-  });
-
-  it("offers only the notes when the release has no installer for this computer", async () => {
-    api.update = () => ({ status: 200, body: { ...newer, platformTarget: "other", installer: null } });
-    await openWindow();
-    await userEvent.click(await within(row("Version")).findByRole("button", { name: "Update to 0.7.0" }));
-    expect(within(settings()).getByRole("button", { name: "Release notes" })).toBeInTheDocument();
-    expect(within(settings()).queryByRole("button", { name: /Download|SHA-256/ })).toBeNull();
+    expect(within(page("General")).queryByRole("status")).toBeNull();
   });
 
   it("offers no update when it runs from source", async () => {

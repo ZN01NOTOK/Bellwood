@@ -169,6 +169,17 @@ function openerOf(active: Element | null): HTMLElement | null {
   return target instanceof HTMLElement && target !== document.body ? target : null;
 }
 
+/** Going back from the window itself would leave it, and the focus trap would return there. Goes to its last control instead. */
+function goToLastControl(event: React.KeyboardEvent<HTMLElement>) {
+  if (event.key !== "Tab" || !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.target !== event.currentTarget) return;
+  const last = [...event.currentTarget.querySelectorAll<HTMLElement>("*")].findLast((element) => {
+    if (element.tabIndex < 0) return false;
+    element.focus();
+    return document.activeElement === element;
+  });
+  if (last) event.preventDefault();
+}
+
 /** Target look: a window over a scrim, or a sheet from the bottom on the phone. While locked, nothing closes it. */
 export function TargetWindow({ open, onClose, label, alert = false, width = "confirm", side, locked = false, firstFocus, onEscape, onOutside, children }: {
   open: boolean;
@@ -208,6 +219,7 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
           className="t-window"
           data-width={width}
           data-phone={phone || undefined}
+          onKeyDown={goToLastControl}
           onEscapeKeyDown={(event) => {
             // A row that asks something takes Escape for its own way out.
             if (event.target instanceof Element && event.target.closest("[data-asks]")) event.preventDefault();

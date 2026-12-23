@@ -766,6 +766,7 @@ button.t-set-main:active:not([aria-disabled="true"]) { background: var(--t-press
 .t-set-end > .t-select:last-child,
 .t-set-column > .t-select { max-width: calc(100% + 0.5rem); }
 .t-set-value { min-width: 0; overflow: hidden; color: var(--t-soft); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.t-set-value > .t-loader { color: var(--t-ink); }
 .t-set-turn { display: grid; flex: none; color: var(--t-soft); }
 .t-set[data-asks] > .t-set-row { padding-left: var(--t-settings-row-pad-x); }
 .t-set[data-asks] .t-set-name { padding: 0.5rem 0; overflow-wrap: anywhere; white-space: normal; text-wrap: pretty; }

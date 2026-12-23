@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
@@ -139,6 +139,37 @@ it.each(POPUPS)("closes %s with the first Escape and the window under it with th
   expect(trigger()).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+it("goes back from a window that has the focus itself to its last control, and lets a popup in it keep its own keys", async () => {
+  render(
+    <TargetWindow open label="Settings" onClose={() => {}}>
+      <TargetButton>First</TargetButton>
+      <Popups />
+      <TargetButton>Last</TargetButton>
+      <button type="button" disabled>Off</button>
+      <button type="button" tabIndex={-1}>Not a stop</button>
+    </TargetWindow>,
+  );
+  const shown = screen.getByRole("dialog", { name: "Settings" });
+  act(() => shown.focus());
+  await userEvent.tab({ shift: true });
+  expect(screen.getByRole("button", { name: "Last" })).toHaveFocus();
+  await userEvent.tab({ shift: true });
+  expect(screen.getByRole("button", { name: "Usage" })).toHaveFocus();
+  act(() => shown.focus());
+  await userEvent.tab();
+  expect(screen.getByRole("button", { name: "First" })).toHaveFocus();
+  await userEvent.click(screen.getByRole("button", { name: "Usage" }));
+  act(() => screen.getByRole("dialog", { name: "Usage" }).focus());
+  await userEvent.tab({ shift: true });
+  expect(screen.getByRole("button", { name: "Last" })).not.toHaveFocus();
+});
+
+it("keeps the focus in a window that has nothing to go to", async () => {
+  render(<TargetWindow open label="Busy" locked onClose={() => {}}>Saving</TargetWindow>);
+  await userEvent.tab({ shift: true });
+  expect(screen.getByRole("dialog", { name: "Busy" })).toHaveFocus();
 });
 
 it("chooses the empty value, shows its label, and keeps one that is gone from the list", async () => {

@@ -58,6 +58,11 @@ async function boot(snap: StateSnapshot, setup: (api: FakeApi) => void = () => {
 }
 const badge = () => screen.queryByTestId("rail-router-badge")?.textContent ?? null;
 const dot = () => screen.queryByTestId("work-panel-attention") !== null;
+/** A desktop may have it open from the start. */
+const showWork = async (user: ReturnType<typeof userEvent.setup>) => {
+  const closed = screen.queryByRole("button", { name: /^Show work panel/ });
+  if (closed) await user.click(closed);
+};
 const project = (name: string) => within(screen.getByRole("region", { name: "Project managers" })).getAllByRole("button", { name: new RegExp(name) })[0]!;
 
 beforeEach(() => {
@@ -210,6 +215,23 @@ describe("waiting cards on a phone", () => {
     act(() => ws.push(changeOf(11, "task_graph.updated", { graph: release(step({ status: "running", waitingFor: null, gateAskMessageId: null, gateQuestion: null })) })));
     expect(await screen.findByRole("button", { name: "Show work panel" })).toBeInTheDocument();
   });
+
+  it("stops offering the approval of a step once its chat message says it is over, before the graph does", async () => {
+    const user = userEvent.setup();
+    const allow = (id: number, title: string) => ({ ...release(step({ title, gateQuestion: null, gateOptions: [], gateAskMessageId: null, sandboxApproval: { id, text: `Allow ${id}` } })), id, title });
+    const { ws } = await boot(snapshot({ activeTaskGraphs: [allow(4, "Build"), allow(6, "Check")] }));
+    await user.click(await screen.findByRole("button", { name: /^Show work panel/ }));
+    const press = async (name: string) => user.click((await screen.findAllByRole("button", { name: new RegExp(`^${name}`) })).at(-1)!);
+    const offered = () => screen.queryAllByRole("button", { name: "Approve this run" }).length;
+    await press("Build");
+    expect([offered(), screen.queryByText("Allow 4") !== null]).toEqual([1, true]);
+    act(() => ws.push(messageChange(11, "message.updated", ask(1, 500, { meta: { needsUser: true, answered: true, sandboxApprovalRef: { approvalId: 4, workerId: 5 } } }))));
+    await waitFor(() => expect(offered()).toBe(0));
+    await press("Build");
+    expect(offered()).toBe(0);
+    await press("Check");
+    expect([offered(), screen.queryByText("Allow 6") !== null]).toEqual([1, true]);
+  });
 });
 
 describe.each(["desktop", "phone"])("a sandbox approval of an older computer in Router on a %s", (shell) => {
@@ -253,6 +275,45 @@ describe.each(["desktop", "phone"])("a sandbox approval of an older computer in 
     expect(within(card()).queryByRole("alert")).toBeNull();
     await user.click(choices()[1]!);
     expect(api.callsTo("POST", /sandbox-approvals\/4\//)).toHaveLength(1);
+  });
+
+  it.each(["answered", "closed", "open"].flatMap((end) => [["Router", "the chat"], ["the chat", "Router"]].map((order) => [end, ...order] as [string, string, string])))("is listed only while it is open, when the chat says %s and is read after %s", async (end, _before, last) => {
+    const user = userEvent.setup();
+    const whole = formatSandboxApprovalCardText(SANDBOX_APPROVAL);
+    const request = (meta: object) => ask(1, 500, { text: whole, meta: { needsUser: true, sandboxApprovalRef: { approvalId: 4, workerId: 5 }, ...meta } });
+    const { waitingCoverage: _newer, ...older } = snapshot({
+      router: router(item(1, 400)), conversations: [
+        makeConvSnapshot([makeUserMessage({ id: 1_900, conversationId: 1 })], { hasMore: true, conversation: { id: 1, pmId: 1, projectId: 1 } }), makeConvSnapshot([], { conversation: { id: 2, pmId: 2, projectId: 2 } }),
+        makeConvSnapshot([], { workerId: 5, conversation: { id: 50, kind: "worker", pmId: 1, projectId: 1, title: "Totals" } }),
+      ],
+      sessions: [makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }), makeSession({ sessionId: 5, conversationId: 50, pmId: 1, activity: "working" })],
+    });
+    const { api } = await boot(older, (fake) => {
+      fake.pendingCards = (pmId) => ({ status: 200, body: pmId === 1 ? [{ askMessageId: messageOf(1, 500), question: whole.slice(0, 81), createdAt: NOW, sandboxApprovalId: 4 }, { askMessageId: messageOf(1, 400), question: "Question 1.400", createdAt: 1_400 }] : [] });
+      fake.older = () => ({ status: 200, body: { messages: [request({})], hasMore: false } });
+    });
+    await waitFor(() => expect(document.title).toMatch(/^\(2\)/));
+    const go = (hash: string) => act(() => { window.location.hash = hash; });
+    const approve = () => screen.queryByRole("button", { name: "Approve this run" });
+    if (last === "the chat") {
+      go("#/router");
+      await waitFor(() => expect(approve()).toBeEnabled());
+      go("#/c/1");
+    }
+    const open = end === "open";
+    const meta = open ? {} : { answered: true, ...(end === "closed" && { closed: true }) };
+    api.older = () => ({ status: 200, body: { messages: [request(meta)], hasMore: false } });
+    await user.click(await screen.findByRole("button", { name: "Load earlier messages" }));
+    expect(await screen.findByRole("article", { name: "Worker sandbox approval" })).toHaveTextContent("credentials");
+    await waitFor(() => expect(document.title).toMatch(open ? /^\(2\)/ : /^\(1\)/));
+    await showWork(user);
+    await waitFor(() => expect(document.querySelector('[data-work-row^="worker:"] .work-item-row, [data-worker-status-source="row"] button')).toHaveAccessibleName(open ? /^Totals, waiting on you$/ : /^Totals, (?!waiting on you)/));
+    go("#/router");
+    expect(await screen.findByRole("article", { name: "Question 1.400" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("article", { name: "Worker sandbox approval" })).toHaveLength(open ? 1 : 0);
+    expect(screen.getByRole("button", { name: /^Needs You/ })).toHaveTextContent(open ? "2" : "1");
+    if (open) await user.click(approve()!);
+    expect(api.callsTo("POST", /sandbox-approvals/)).toHaveLength(open ? 1 : 0);
   });
 });
 

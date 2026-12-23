@@ -33,6 +33,7 @@ import {
   type WorkerEntry,
 } from "./selectors.ts";
 import { NO_PM_WAITING } from "./waiting-cards.ts";
+import { withoutEndedApprovals } from "./waiting-state.ts";
 import { graphsAsk, type WorkWaiting } from "./work-overview-model.ts";
 import { totalRunningWorkers } from "../shared/reminders.ts";
 import { useDeviceReminders, type ConversationRef } from "./notify.ts";
@@ -405,7 +406,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     retry: railOpenPm === null || pmWaiting.error === null ? null : () => hub.waiting.retry(railOpenPm),
   }), [pmWaiting, railOpenPm, current.status, hub]);
   const railProjectId = active?.project?.id ?? null;
-  const railGraphs = useMemo(() => activeGraphsOf(state, railProjectId), [state.activeTaskGraphs, railProjectId]);
+  const railGraphs = useMemo(() => withoutEndedApprovals(activeGraphsOf(state, railProjectId), state.waiting), [state.activeTaskGraphs, state.waiting.settled, railProjectId]);
   const { offline: rawOffline, link: rawLink } = deviceNotices(current);
   const offline = useMemo(
     () => (rawOffline === null ? null : { name: rawOffline.name, lastOnlineAt: rawOffline.lastOnlineAt }),

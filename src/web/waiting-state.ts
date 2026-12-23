@@ -60,7 +60,7 @@ export interface WaitingIndex {
   readonly pages: boolean;
   /** How far that computer's clock is ahead of this one. */
   readonly skew: number;
-  /** Cards that ended since the snapshot. Nothing read or replayed later brings them back. */
+  /** Cards that ended, for as long as the computer runs. Nothing read or replayed later brings them back. */
   readonly settled: readonly string[];
   readonly full: boolean;
 }
@@ -69,7 +69,9 @@ export type WaitingAction =
   | { type: "waitingRead"; pmId: PmId; rows: readonly WaitingCardRow[] | readonly PendingCard[]; seq: number; partial: boolean; serverNow?: number }
   | { type: "waitingFailed"; pmId: PmId; error: unknown; ended: boolean }
   | { type: "waitingRetry"; pmId: PmId }
-  | { type: "waitingExpired"; now: number };
+  | { type: "waitingExpired"; now: number }
+  /** Messages that some screen read for itself. */
+  | { type: "messagesRead"; messages: readonly Message[] };
 
 type WaitingState = Pick<HubState, "waiting" | "pendingCardsRev">;
 
@@ -157,8 +159,25 @@ const countOf = (index: WaitingIndex) => Object.values(index.pms).reduce((sum, b
 
 const asArrived = (entry: WaitingEntry): WaitingEntry => ({ ...entry, arrived: true });
 
+const endKey = ({ id, conversationId, askMessageId }: Pick<WaitingEntry, "id" | "conversationId" | "askMessageId">) => `${id}@${conversationId}:${askMessageId}`;
+
+/**
+ * What messages end that say they are over, whichever way they arrived. As in `sandboxAskOf`, an approval goes only with the
+ * message that asked for it, or while its record names no message.
+ */
+function endedBy(messages: readonly Message[]): string[] {
+  return messages.flatMap((message) => {
+    const ask = askOf(message);
+    if (!ask?.answered && !ask?.closed) return [];
+    const [id, card] = [askId(message, ask), messageCardId(message.id)];
+    return id === card ? [card] : [card, ...[message.id, null].map((askMessageId) => endKey({ id, conversationId: message.conversationId, askMessageId }))];
+  });
+}
+
+const hasEnded = (ended: readonly string[], entry: Parameters<typeof endKey>[0]) => ended.includes(entry.id) || ended.includes(endKey(entry));
+
 function put(index: WaitingIndex, entry: WaitingEntry, arrived = false): WaitingIndex {
-  if (index.settled.includes(entry.id)) return index;
+  if (hasEnded(index.settled, entry)) return index;
   const bucket = bucketOf(index, entry.pmId);
   const at = bucket.entries.findIndex(({ id }) => id === entry.id);
   const next = merged(bucket.entries[at], at < 0 && arrived ? asArrived(entry) : entry);
@@ -178,7 +197,7 @@ function without(index: WaitingIndex, drop: (entry: WaitingEntry) => boolean): W
 
 function settle(index: WaitingIndex, ids: readonly string[]): WaitingIndex {
   const fresh = ids.filter((id) => !index.settled.includes(id));
-  const left = without(index, ({ id }) => ids.includes(id));
+  const left = without(index, (entry) => hasEnded(ids, entry));
   return fresh.length === 0 ? left : { ...left, settled: [...left.settled, ...fresh].slice(-MAX_PENDING_CARDS_PER_PM) };
 }
 
@@ -243,7 +262,7 @@ function afterMessage(before: HubState, after: HubState, { type, data: { message
   const ask = askOf(message);
   if (ask === null) return after;
   const pmId = ownerOf(before, message, ask);
-  if (ask.answered || ask.closed) return changed(after, pmId, settle(after.waiting, [askId(message, ask), messageCardId(message.id)]));
+  if (ask.answered || ask.closed) return changed(after, pmId, settle(after.waiting, endedBy([message])));
   const ofWorker = before.conversations[message.conversationId]?.conversation.kind === "worker";
   if (pmId === null || !takesQuestions(after, pmId) || ask.gateRef || ofWorker) return changed(after, pmId, after.waiting);
   const known = bucketOf(after.waiting, pmId).entries.find(({ id }) => id === askId(message, ask))?.origin;
@@ -305,6 +324,24 @@ export function waitingAfter(before: HubState, after: HubState, change: Change):
   }
 }
 
+/** A page of the chat can be the first to say that a card is over, before any event or list does. */
+export function waitingAfterMessages(state: HubState, messages: readonly Message[]): HubState {
+  const waiting = settle(state.waiting, endedBy(messages));
+  return waiting === state.waiting ? state : { ...state, waiting };
+}
+
+/** Takes an approval that has ended from its step, as the next graph update will. A question stays: its step is decided in the graph's own record. */
+export function withoutEndedApprovals(graphs: TaskGraph[], { settled }: WaitingIndex): TaskGraph[] {
+  const next = graphs.map((graph) => {
+    const nodes = graph.nodes.map((node) => {
+      const { sandboxApproval, ...rest } = node;
+      return sandboxApproval != null && hasEnded(settled, { id: `sandbox:${sandboxApproval.id}`, conversationId: graph.conversationId, askMessageId: null }) ? rest : node;
+    });
+    return nodes.every((node, i) => node === graph.nodes[i]) ? graph : { ...graph, nodes };
+  });
+  return next.every((graph, i) => graph === graphs[i]) ? graphs : next;
+}
+
 /** For a project that is gone for good. */
 export function waitingWithoutPm(index: WaitingIndex, pmId: PmId): WaitingIndex {
   if (index.pms[pmId] === undefined) return index;
@@ -345,27 +382,27 @@ export function waitingFromSnapshot(state: HubState, snapshot: StateSnapshot): W
     ...(snapshot.pendingAppApprovals ?? []).map(appEntry),
   ];
   const named = new Set(listed.map(({ id }) => id));
-  const gone = new Set<string>();
   const ended = new Set<WorkerId>();
   for (const { conversation, messages, workerId, workerEnded } of snapshot.conversations) {
     if (workerEnded && workerId !== undefined) ended.add(workerId);
     for (const message of messages) {
       const ask = askOf(message);
       if (ask === null) continue;
-      const id = askId(message, ask);
-      if (ask.answered || ask.closed) gone.add(id);
-      else if (!named.has(id) && !ask.gateRef && !listedApproval(ask, snapshot) && conversation.kind !== "worker" && conversation.pmId !== null) {
+      if (!ask.answered && !ask.closed && !named.has(askId(message, ask)) && !ask.gateRef && !listedApproval(ask, snapshot) && conversation.kind !== "worker" && conversation.pmId !== null) {
         listed.push(messageEntry(message, ask, conversation.pmId, "legacy"));
       }
     }
   }
   let index: WaitingIndex = {
     ...EMPTY_WAITING, cut, pages: coverage?.version === 1, skew: coverage ? skewFrom(coverage.serverNow, state.waiting.skew) : 0,
+    // A chat page can be newer than a snapshot that was asked for before it, and does not say so.
+    ...(snapshot.bootId !== undefined && snapshot.bootId === state.bootId && { settled: state.waiting.settled }),
   };
+  index = settle(index, endedBy(snapshot.conversations.flatMap(({ messages }) => messages)));
   const earlier = Object.values(state.waiting.pms).flatMap((bucket) => bucket?.entries ?? []).filter((entry) => {
     const open = entry.origin === "blocker" || entry.origin === "legacy" || cut[entry.origin];
     const workerId = workerOf(state, entry);
-    return open && !gone.has(entry.id) && !(workerId !== undefined && ended.has(workerId));
+    return open && !(workerId !== undefined && ended.has(workerId));
   });
   for (const { id, archivedAt } of snapshot.pms) {
     // Another snapshot does not lift a refusal. The reader asks for the list again as soon as it may, and that answer does.
@@ -415,7 +452,7 @@ function afterRead(state: HubState, action: Extract<WaitingAction, { type: "wait
   for (const row of rows) {
     const entry = state.waiting.pages ? rowEntry(row as WaitingCardRow, pmId, conversationId) : plainEntry(state, row as PendingCard, pmId, conversationId);
     if (entry === "unknown") partial = true;
-    if (entry === null || typeof entry === "string" || state.waiting.settled.includes(entry.id)) continue;
+    if (entry === null || typeof entry === "string" || hasEnded(state.waiting.settled, entry)) continue;
     const known = old.entries.find(({ id }) => id === entry.id);
     // Where everything was named before, a card nobody named is one that was just asked.
     const named = !old.partial && !old.refused && entry.origin !== "legacy" && (old.read !== null || (entry.origin !== "blocker" && !state.waiting.cut[entry.origin]));
@@ -444,6 +481,7 @@ export const expiredIn = (index: WaitingIndex, now: number): PmId[] =>
 
 export function waitingReducer(state: HubState, action: WaitingAction): HubState {
   if (action.type === "waitingRead") return afterRead(state, action);
+  if (action.type === "messagesRead") return waitingAfterMessages(state, action.messages);
   if (action.type === "waitingExpired") {
     const pmIds = expiredIn(state.waiting, action.now);
     // Not settled: when only this computer's clock was wrong, the list brings the card back.

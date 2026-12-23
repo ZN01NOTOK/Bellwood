@@ -216,9 +216,6 @@ function gatesOf(state: HubState, device: DeviceKey): ReadonlyMap<PmId, readonly
   if (activeTaskGraphs.length === 0) return byPm;
   for (const gate of pendingDecisionsOf({ pms, projects, conversations, activeTaskGraphs }, device === LOCAL_DEVICE ? "local" : device)) {
     if (gate.askMessageId === null || waiting.settled.includes(messageCardId(gate.askMessageId))) continue;
-    const ask = messageIn(state, gate);
-    const meta = ask && askOf(ask);
-    if (meta && (meta.answered || meta.closed)) continue;
     const list = byPm.get(gate.pmId);
     if (list) list.push(gate);
     else byPm.set(gate.pmId, [gate]);

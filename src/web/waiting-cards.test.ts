@@ -7,7 +7,7 @@ import { SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
 import { WAITING_ENTRIES_PER_DEVICE_MAX } from "./limits.ts";
 import { workersOf } from "./selectors.ts";
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
-import { changeOf, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, messageChange } from "./test-utils.ts";
+import { OTHER_BOOT_ID, changeOf, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, messageChange } from "./test-utils.ts";
 import { deviceWaitingOf } from "./waiting-cards.ts";
 import type { WaitingAction } from "./waiting-state.ts";
 
@@ -288,8 +288,6 @@ describe("what a sandbox approval allows", () => {
     ["asks for an app approval with the same number", request({ sandboxApprovalRef: undefined, appApprovalRef: { approvalId: 4, workerId: 70, appId: "a", appName: "A", riskLevel: "low" } } as Message["meta"])],
     ["is another one with the same approval number", request({}, { id: 7 })],
     ["is in another project", request({}, { conversationId: 2 })],
-    ["was answered", request({ answered: true })],
-    ["was closed", request({ closed: true })],
   ])("is not known from a message that %s", (_name, message) => {
     const summary = list(older([]));
     expect(shown(reducer(summary, { type: "olderDone", conversationId: message.conversationId, messages: [message], hasMore: false }))).toEqual([["sandbox", false, false]]);
@@ -302,6 +300,112 @@ describe("what a sandbox approval allows", () => {
     expect(shown(list(named(8)))).toEqual([["sandbox", true, true]]);
     expect(shown(read(load(), [{ origin: "sandbox", approvalId: 4, askMessageId: null, question: "Worker", createdAt: 4, approval: sandbox(4) }]))).toEqual([["sandbox", true, true]]);
     expect(shown(list(refuse(named(8))))).toEqual([["sandbox", false, false]]);
+  });
+});
+
+describe("a card whose chat message says that it is over", () => {
+  type News = (state: HubState, message: Message) => HubState;
+  const WHOLE = formatSandboxApprovalCardText(sandbox(4));
+  const allows = (id: number, meta: object = {}, over: Partial<Message> = {}) =>
+    ask(id, { options: undefined, sandboxApprovalRef: { approvalId: 4, workerId: 70 }, ...meta } as Message["meta"], { text: WHOLE, ...over });
+  const worker = (id: number, pmId: number) => makeConvSnapshot([], { workerId: id, conversation: { id: id + 20, kind: "worker", pmId, projectId: pmId } });
+  const recent = (id: number, messages: Message[] = []) => makeConvSnapshot([...messages, ask(900 + id, { answered: true }, { conversationId: id })], { hasMore: true, conversation: { id, pmId: id, projectId: id } });
+  const older: Partial<StateSnapshot> = { waitingCoverage: undefined, pendingSandboxApprovals: undefined, conversations: [recent(1), recent(2), worker(70, 1), worker(71, 2)] } as Partial<StateSnapshot>;
+  const PLAIN: PendingCard[] = [
+    { askMessageId: 8, question: WHOLE.slice(0, WAITING_ASK_QUESTION_CHARS + 1), createdAt: 8, sandboxApprovalId: 4 }, { askMessageId: 5, question: "Question 5", createdAt: 5 },
+  ];
+  const plain = (state: HubState, rows = PLAIN) => reducer(state, { type: "waitingRead", pmId: 1, rows, seq: state.seq, partial: false });
+  /** An older computer: the request is known by its first words, beside a question that stays open. */
+  const listed = (over: Partial<StateSnapshot> = {}) => plain(load({ ...older, router: router(item(5)), ...over }));
+  const page: News = (state, message) => reducer(state, { type: "olderDone", conversationId: message.conversationId, messages: [ask(3, { answered: true }), message], hasMore: false });
+  const elsewhere: News = (state, message) => reducer(state, { type: "messagesRead", messages: [message] });
+  const news: [string, News][] = [
+    ["earlier history", page],
+    ["a page read for something else", elsewhere],
+    ["an event", (state, message) => applyChange(state, messageChange(state.seq + 1, "message.updated", message))],
+    ["a conversation looked up", (state, message) => {
+      const { 1: _unknown, ...conversations } = state.conversations;
+      return reducer({ ...state, conversations }, { type: "lookupDone", ids: [1], lookup: { conversations: [recent(1, [message])], sessions: [] } });
+    }],
+    ["a snapshot", (state, message) => plain(load({ seq: 20, ...older, router: router(item(5)), conversations: [recent(1, [message]), recent(2), worker(70, 1), worker(71, 2)] }, state))],
+  ];
+  const over = [["answered", { answered: true }], ["closed", { answered: true, closed: true }]] as const;
+  const kinds = (state: HubState) => pmOf(state).cards.map(({ kind, askMessageId }) => `${kind} ${askMessageId}`).toSorted();
+  const asksUser = (state: HubState) => workersOf(state, 1).map(({ sandboxApprovalPending }) => sandboxApprovalPending);
+
+  it.each(news.flatMap(([name, tell]) => over.map(([end, meta]) => [name, end, tell, meta] as const)))("goes from every list when %s brings it %s, and only that card goes", (_name, _end, tell, meta) => {
+    const open = tell(listed(), allows(8));
+    // Only a loaded message names the Worker.
+    expect([kinds(open), asksUser(open)]).toEqual([["question 5", "sandbox 8"], [tell !== elsewhere]]);
+    for (const before of [open, listed()]) {
+      const state = tell(before, allows(8, meta));
+      expect([kinds(state), asksUser(state), waiting(state).cards.length]).toEqual([["question 5"], [false], 1]);
+    }
+  });
+
+  it.each(news)("is not brought back after %s by a late list, event, page or snapshot", (_name, tell) => {
+    const ended = tell(listed(), allows(8, { answered: true }));
+    const late: Record<string, HubState> = {
+      list: plain(ended),
+      "refusal and list": plain(reducer(ended, { type: "waitingFailed", pmId: 1, error: new Error("403"), ended: true })),
+      "archiving and list": plain(archive(archive(ended, 21), 22, null)),
+      event: applyChange(ended, messageChange(21, "message.updated", allows(8))),
+      page: page(ended, allows(8)),
+      snapshot: plain(load({ seq: 22, ...older, router: router(item(5)) }, ended)),
+      "snapshot that lists it": load({ seq: 22, router: router(item(5)), pendingSandboxApprovals: [sandbox(4, { messageId: 8 })] }, ended),
+    };
+    for (const [name, state] of Object.entries(late)) expect([name, kinds(state), asksUser(state).includes(true)]).toEqual([name, ["question 5"], false]);
+  });
+
+  it("is taken from the computer again once that has started anew", () => {
+    const ended = page(listed(), allows(8, { answered: true }));
+    const restarted = load({ seq: 5, bootId: OTHER_BOOT_ID, router: router(item(5)), pendingSandboxApprovals: [sandbox(4, { messageId: 8 })] }, ended);
+    expect(kinds(restarted)).toEqual(["question 5", "sandbox 8"]);
+  });
+
+  it.each<[string, Message]>([
+    ["asked for another approval", allows(8, { answered: true, sandboxApprovalRef: { approvalId: 5, workerId: 70 } })],
+    ["asked for an app approval with the same number", allows(8, { answered: true, sandboxApprovalRef: undefined, appApprovalRef: { approvalId: 4, workerId: 70, appId: "a", appName: "A", riskLevel: "low" } })],
+    ["is another one with the same approval number", allows(7, { answered: true })],
+    ["is a question with the number of the approval", ask(4, { answered: true })],
+    ["is in another project", allows(8, { answered: true }, { conversationId: 2 })],
+    ["is in another project and has another number", allows(7, { answered: true }, { conversationId: 2 })],
+  ])("stays when the message that is over %s, whether the list comes before or after it", (_name, message) => {
+    for (const tell of [page, elsewhere]) {
+      for (const state of [tell(listed(), message), plain(tell(load({ ...older, router: router(item(5)) }), message))]) expect(kinds(state)).toEqual(["question 5", "sandbox 8"]);
+    }
+  });
+
+  it("leaves a whole record alone that has no message, and one with the same number of another kind", () => {
+    const records = { router: router(item(5)), pendingSandboxApprovals: [sandbox(4, { messageId: 8 }), sandbox(6)], pendingAppApprovals: [app(4)] };
+    const state = page(load({ ...records, conversations: older.conversations! }), allows(8, { answered: true }));
+    expect(waiting(state).cards.map(({ kind, ready, sandbox: own }) => [kind, ready, own?.approvalId]).toSorted((a, b) => String(a).localeCompare(String(b)))).toEqual([["app", true, undefined], ["question", true, undefined], ["sandbox", true, 6]]);
+  });
+
+  it("ends an approval whose record does not name its message yet, also when the record arrives later", () => {
+    const records = { router: router(item(5)), pendingSandboxApprovals: [sandbox(4), sandbox(6)], conversations: older.conversations! };
+    const ended = page(load(records), allows(8, { answered: true }));
+    for (const state of [ended, load({ seq: 22, ...records }, ended)]) expect([waiting(state).cards.length, waiting(state).cards.flatMap(({ sandbox: own }) => own?.approvalId ?? [])]).toEqual([2, [6]]);
+  });
+
+  it.each([["earlier history", page], ["a page read for something else", elsewhere]] as const)("ends questions, graph steps, app approvals and Done steps from %s as well", (_name, tell) => {
+    const start = read(load({ router: router(item(6), item(7)), activeTaskGraphs: [gateGraph(5)], pendingAppApprovals: [app(4, { messageId: 9 })], conversations: older.conversations! }), [
+      row(6), row(7), { origin: "gate", askMessageId: 5, question: "Ship it?", createdAt: 5, gate: { graphId: 5, nodeKey: "ship" } },
+      { origin: "app", approvalId: 4, askMessageId: 9, question: "Allow it", createdAt: 9, expiresAt: NOW + 600_000, approval: app(4, { messageId: 9 }) },
+      { origin: "blocker", blockerId: 3, askMessageId: 10, question: "Sign in", createdAt: 10 },
+    ]);
+    expect([kinds(start), pmOf(start).steps.length]).toEqual([["app 9", "gate 5", "question 6", "question 7"], 1]);
+    const ended = [
+      ask(6, { answered: true }), ask(5, { answered: true, gateRef: { graphId: 5, nodeKey: "ship" } } as Message["meta"]),
+      ask(9, { closed: true, appApprovalRef: { approvalId: 4, workerId: 70, appId: "a", appName: "A", riskLevel: "low" } } as Message["meta"]), ask(10, { answered: true, blockerRef: { blockerId: 3 } } as Message["meta"]),
+    ].reduce(tell, start);
+    expect([kinds(ended), pmOf(ended).steps.length]).toEqual([["question 7"], 0]);
+  });
+
+  it("changes nothing when what was read ends no card", () => {
+    const state = page(listed(), allows(8));
+    expect(elsewhere(state, allows(8))).toBe(state);
+    expect(waiting(elsewhere(state, makeMessage({ id: 2 })))).toBe(waiting(state));
   });
 });
 

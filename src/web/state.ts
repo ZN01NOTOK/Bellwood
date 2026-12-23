@@ -45,7 +45,7 @@ import {
 import type { ErrorInfo } from "./format.ts";
 import { normalizeTaskGraph, normalizeTaskGraphs } from "./task-graph-compat.ts";
 import type { ConnectionStatus } from "./connection.ts";
-import { EMPTY_WAITING, waitingAfter, waitingFromSnapshot, waitingReducer, type WaitingAction, type WaitingIndex } from "./waiting-state.ts";
+import { EMPTY_WAITING, waitingAfter, waitingAfterMessages, waitingFromSnapshot, waitingReducer, type WaitingAction, type WaitingIndex } from "./waiting-state.ts";
 import { updateWorkerGroups, withWorkerGroup, workerGroupField, type WithWorkerGroup } from "./worker-group.ts";
 
 export interface PendingMessage {
@@ -802,6 +802,7 @@ export function reducer(state: HubState, action: HubAction): HubState {
     case "waitingFailed":
     case "waitingRetry":
     case "waitingExpired":
+    case "messagesRead":
       return waitingReducer(state, action);
     case "olderStart":
       return {
@@ -816,7 +817,7 @@ export function reducer(state: HubState, action: HubAction): HubState {
       if (!view || view.conversation.purgedAt !== undefined) return state;
       const known = new Set(view.messages.map((m) => m.id));
       const earlier = action.messages.filter((m) => !known.has(m.id));
-      return {
+      return waitingAfterMessages({
         ...state,
         conversations: {
           ...state.conversations,
@@ -829,7 +830,7 @@ export function reducer(state: HubState, action: HubAction): HubState {
         },
         older: { ...state.older, [action.conversationId]: undefined },
         olderLoaded: { ...state.olderLoaded, [action.conversationId]: true },
-      };
+      }, action.messages);
     }
     case "lookupStart":
       return { ...state, lookups: withLookups(state.lookups, action.ids, "loading") };
@@ -840,7 +841,8 @@ export function reducer(state: HubState, action: HubAction): HubState {
       const merged = mergeLoaded(known, action.lookup);
       const found = action.ids.filter((id) => merged.conversations[id] !== undefined);
       const missing = action.ids.filter((id) => merged.conversations[id] === undefined);
-      return { ...known, ...merged, lookups: withLookups(withLookups(state.lookups, found, undefined), missing, "missing") };
+      const next = { ...known, ...merged, lookups: withLookups(withLookups(state.lookups, found, undefined), missing, "missing") };
+      return waitingAfterMessages(next, action.lookup.conversations.flatMap(({ messages }) => messages));
     }
     case "pendingAdd":
       return {

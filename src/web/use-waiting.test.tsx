@@ -8,7 +8,7 @@ import {
   type AllWaiting, type DeviceCards, type StepForYou, type WaitingCard, type WaitingDetail, type WaitingKind,
 } from "./data-view.ts";
 import { OSAKA, SELF, TOKYO, device, rig, secretSnapshot } from "./test-reads.ts";
-import { changeOf, makeMessage, messageChange, reachRemote } from "./test-utils.ts";
+import { changeOf, makeConvSnapshot, makeMessage, messageChange, reachRemote } from "./test-utils.ts";
 
 const LISTED: WaitingCoverage = { version: 1, decisionsTruncated: false, sandboxTruncated: false, appTruncated: false, serverNow: Date.now() };
 const item = (id: number, question: string, over: Partial<RouterDecisionItem> = {}): RouterDecisionItem => ({
@@ -173,6 +173,7 @@ it("reads the options of a listed card only when it is on screen, and lets nobod
 describe("a sandbox approval that an older computer lists by its first words", () => {
   const WHOLE = `Worker #3 (Build). ${"It can read every file on this disk. ".repeat(5)}`;
   const TEXT = `/d/${TOKYO}/api/conversations/1/messages?before=601`;
+  const OLDER = `/d/${TOKYO}/api/conversations/1/messages?before=800`;
   const PLAIN = `/d/${TOKYO}/api/pms/1/pending-cards`;
   const rows: PendingCard[] = [{ askMessageId: 600, question: WHOLE.slice(0, 81), createdAt: 600, sandboxApprovalId: 11 }];
   const request = (approvalId: number, over: Partial<Message> = {}) => ({
@@ -181,7 +182,7 @@ describe("a sandbox approval that an older computer lists by its first words", (
 
   async function listed() {
     const own = await fleet();
-    const old = secretSnapshot("plan", { seq: 20 });
+    const old = secretSnapshot("plan", { seq: 20, conversations: [makeConvSnapshot([makeMessage({ id: 800, text: "plan" })], { hasMore: true, conversation: { id: 1, pmId: 1 } })] });
     own.answer(`/d/${TOKYO}/api/state`, old);
     act(() => own.socketOf(TOKYO).push({ type: "resync" }));
     await waitFor(() => expect(own.viewOf(TOKYO)?.state.seq).toBe(20));
@@ -204,7 +205,6 @@ describe("a sandbox approval that an older computer lists by its first words", (
 
   it.each<[string, unknown, number]>([
     ["asks for another approval", request(12), 200],
-    ["is already answered", request(11, { meta: { needsUser: true, answered: true, sandboxApprovalRef: { approvalId: 11, workerId: 3 } } }), 200],
     ["is from another conversation", request(11, { conversationId: 2 }), 200],
     ["is gone", { messages: [], hasMore: false }, 200],
     ["may not be read", { code: "forbidden", error: "no" }, 403],
@@ -220,6 +220,66 @@ describe("a sandbox approval that an older computer lists by its first words", (
     expect(result.current!.card.ready).toBe(false);
     await act(async () => second.reply(request(11)));
     await waitFor(() => expect(result.current).toMatchObject({ status: "ready", card: { ready: true, sandbox: { text: WHOLE } } }));
+  });
+
+  const over = (approvalId = 11, over: Partial<Message> = {}) => request(approvalId, { meta: { needsUser: true, answered: true, closed: true, sandboxApprovalRef: { approvalId, workerId: 3 } }, ...over });
+  const cards = (own: Awaited<ReturnType<typeof listed>>, id = TOKYO) => own.store.getSnapshot().waiting.get(id)!.cards.map(({ kind, askMessageId }) => `${kind} ${askMessageId}`);
+
+  /** The three ways a screen reads this chat: its earlier history, the text of the card, and the surroundings of one message. */
+  const readers: Record<string, (own: Awaited<ReturnType<typeof listed>>) => Promise<unknown>> = {
+    "earlier history": async (own) => {
+      own.hold(OLDER);
+      const loading = own.store.hub(TOKYO).loadOlder(1);
+      const page = await own.take(OLDER);
+      await act(async () => page.reply(over()));
+      await loading;
+    },
+    "the text read again": async (own) => {
+      act(() => own.result.current!.retry());
+      const page = await own.take(TEXT);
+      await act(async () => page.reply(over()));
+    },
+    "the messages around another one": async (own) => {
+      const { client } = own.store.hub(TOKYO);
+      const reading = client.fetchOlderMessages(1, 700);
+      const page = await own.take(`/d/${TOKYO}/api/conversations/1/messages?before=700`);
+      await act(async () => page.reply(over()));
+      await reading;
+    },
+  };
+
+  it.each(Object.entries(readers).flatMap(([name, read]) => [[name, "before", read], [name, "after", read]] as const))("is gone for good once %s says it is over, %s its text was read", async (_name, order, read) => {
+    const own = await listed();
+    if (order === "after") {
+      const text = await own.take(TEXT);
+      await act(async () => text.reply(request(11)));
+      await waitFor(() => expect(own.result.current!.card.ready).toBe(true));
+    }
+    expect(cards(own)).toEqual(["sandbox 600"]);
+    await read(own);
+    await waitFor(() => expect(own.result.current).toBeNull());
+    expect(cards(own)).toEqual([]);
+    // The list and the text that were already on their way still tell what was true before.
+    act(() => own.store.hub(TOKYO).waiting.retry(1));
+    const list = await own.take(PLAIN);
+    await act(async () => list.reply(rows));
+    if (order === "before" && _name !== "the text read again") await act(async () => (await own.take(TEXT)).reply(request(11)));
+    await waitFor(() => expect(own.viewOf(TOKYO)!.state.waiting.pms[1]!.uncertain).toBe(false));
+    expect([own.result.current, cards(own)]).toEqual([null, []]);
+  });
+
+  it.each<[string, ReturnType<typeof over>, string]>([
+    ["that asked for another approval", over(12), TOKYO], ["with another number", over(11, { id: 599 }), TOKYO], ["of another project", over(11, { conversationId: 2 }), TOKYO], ["with the same numbers on another computer", over(), OSAKA],
+  ])("stays when the message that is over is one %s", async (_name, body, id) => {
+    const own = await listed();
+    const text = await own.take(TEXT);
+    await act(async () => text.reply(request(11)));
+    await waitFor(() => expect(own.result.current!.card.ready).toBe(true));
+    const reading = own.store.hub(id).client.fetchOlderMessages(1, 700);
+    const page = await own.take(`/d/${id}/api/conversations/1/messages?before=700`);
+    await act(async () => page.reply(body));
+    await reading;
+    expect([cards(own), own.result.current!.card.ready]).toEqual([["sandbox 600"], true]);
   });
 
   it("does not take a late text from before the computer was paired again", async () => {

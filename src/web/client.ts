@@ -50,6 +50,7 @@ import {
   type PmPinResponse,
   type FileAction,
   type FileActionResponse,
+  type Message,
   type MessageId,
   type ConversationsLookup,
   type CompletedCursor,
@@ -158,6 +159,15 @@ export class ApiError extends Error {
     this.hint = human.hint;
     this.raw = human.raw;
   }
+}
+
+const messageReaders = new Map<DeviceId | null, (messages: readonly Message[]) => void>();
+/** Several screens read pages of a chat for themselves. What follows that computer hears what a page says before its reader does. */
+export function onMessagesRead(device: DeviceId | null, listener: (messages: readonly Message[]) => void): () => void {
+  messageReaders.set(device, listener);
+  return () => {
+    if (messageReaders.get(device) === listener) messageReaders.delete(device);
+  };
 }
 
 const TOO_LARGE_MESSAGE = "Too large to send (max 1 MB)";
@@ -364,8 +374,11 @@ export function createClient(device: DeviceId | null) {
       request<ProjectFileSearchResponse>(at(API_PATHS.pmFilesSearch(pmId, folderId, query)), { signal }),
     fetchState: (signal?: AbortSignal) => request<StateSnapshot>(at(API_PATHS.state), signal ? { signal } : undefined, SLOW_API_REQUEST_TIMEOUT_MS),
     postDismissHealth: (body: DismissHealthRequest) => postJson<void>(at(API_PATHS.dismissHealth), body),
-    fetchOlderMessages: (conversationId: ConversationId, before: MessageId, signal?: AbortSignal) =>
-      request<MessagesPage>(`${at(API_PATHS.messages(conversationId))}?before=${before}`, signal ? { signal } : undefined),
+    fetchOlderMessages: async (conversationId: ConversationId, before: MessageId, signal?: AbortSignal): Promise<MessagesPage> => {
+      const page = await request<MessagesPage>(`${at(API_PATHS.messages(conversationId))}?before=${before}`, signal ? { signal } : undefined);
+      messageReaders.get(device)?.(page.messages);
+      return page;
+    },
     fetchConversationsLookup: (query: { ids?: readonly ConversationId[]; workerIds?: readonly WorkerId[] }) =>
       request<ConversationsLookup>(at(API_PATHS.conversationsLookup(query))),
     fetchPendingCards: (pmId: PmId, signal: AbortSignal) => request<PendingCard[]>(at(API_PATHS.pendingCards(pmId)), { signal }),

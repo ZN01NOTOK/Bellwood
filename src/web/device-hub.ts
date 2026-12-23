@@ -20,6 +20,7 @@ import {
   type HealthEntry,
   type AgentVendor,
   type MessageId,
+  type MessagesPage,
   type PostMessageRequest,
   type PmId,
   type StateSnapshot,
@@ -34,7 +35,7 @@ import {
 } from "../shared/index.ts";
 import type { ChangeCursor } from "../shared/change-stream.ts";
 import { byteLength } from "./format.ts";
-import { ApiError, registerDeviceLink, type HubClient } from "./client.ts";
+import { ApiError, onMessagesRead, registerDeviceLink, type HubClient } from "./client.ts";
 import { openChangeStream, planSnapshotRecovery, reconnectDelay, type ChangeStream, type ChangeStreamConnection, type RecoveryFrame } from "./connection.ts";
 import { LOCAL_DEVICE, OFFLINE_AFTER_MS, takesWrites, type DeviceKey, type LinkHistory } from "./devices.ts";
 import { ErrorNotice, errorText, newClientId } from "./format.ts";
@@ -93,6 +94,7 @@ export class DeviceHub {
   /** Whether this computer's proxy reports reaching a remote device. Read from the local snapshot, never from the remote one. */
   proxyConfirms: () => boolean = () => false;
   private offLink: (() => void) | null = null;
+  private offMessages: (() => void) | null = null;
   private offVisibility: (() => void) | null = null;
 
   readonly key: DeviceKey;
@@ -260,6 +262,8 @@ export class DeviceHub {
     });
     this.offLink?.();
     this.offLink = this.remote ? registerDeviceLink(this.key, { writable: () => takesWrites(this.state), suspect: this.suspect }) : null;
+    this.offMessages?.();
+    this.offMessages = onMessagesRead(this.client.device, (messages) => this.dispatch({ type: "messagesRead", messages }));
     this.waiting.start();
     void this.load();
   }
@@ -291,6 +295,8 @@ export class DeviceHub {
     this.waiting.stop();
     this.offLink?.();
     this.offLink = null;
+    this.offMessages?.();
+    this.offMessages = null;
     this.offReadScope?.();
     this.offReadScope = null;
     this.offVisibility?.();
@@ -829,8 +835,15 @@ export class DeviceHub {
     const held = this.hold({ conversationId, pmId: view.conversation.pmId });
     this.olderInFlight.add(conversationId);
     this.dispatch({ type: "olderStart", conversationId });
+    const outside = () => this.state.conversations[conversationId]?.outsideRev;
     try {
-      const page = await this.client.fetchOlderMessages(conversationId, before);
+      let page: MessagesPage;
+      let rev: number | undefined;
+      // A message outside the loaded ones that changed on the way may be on this page as it was before.
+      do {
+        rev = outside();
+        page = await this.client.fetchOlderMessages(conversationId, before);
+      } while (held() && outside() !== rev);
       if (held()) this.dispatch({ type: "olderDone", conversationId, messages: page.messages, hasMore: page.hasMore, turns: page.turns });
     } catch {
       if (held()) this.dispatch({ type: "olderFailed", conversationId });

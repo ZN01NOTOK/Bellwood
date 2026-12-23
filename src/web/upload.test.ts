@@ -61,7 +61,7 @@ describe("读拖进来、粘进来的文件和文件夹", () => {
   const read = async (data: DroppedData) => {
     const deliver = vi.fn<(incoming: IncomingFiles) => void>();
     readDropped(data, deliver);
-    // 文件夹也立刻交出去：谁收下，读的这段时间就算在谁头上。
+    // A folder is handed over at once too, so its reading counts for whoever took it.
     expect(deliver).toHaveBeenCalledTimes(1);
     const incoming = await deliver.mock.calls[0]![0];
     const { files, skipped } = Array.isArray(incoming) ? { files: incoming, skipped: [] } : incoming;

@@ -181,14 +181,14 @@ function goToLastControl(event: React.KeyboardEvent<HTMLElement>) {
 }
 
 /** Target look: a window over a scrim, or a sheet from the bottom on the phone. While locked, nothing closes it. */
-export function TargetWindow({ open, onClose, label, alert = false, width = "confirm", side, locked = false, firstFocus, onEscape, onOutside, children }: {
+export function TargetWindow({ open, onClose, label, alert = false, width = "confirm", side, locked = false, firstFocus, onEscape, onOutside, onKeyDown, children }: {
   open: boolean;
   onClose: () => void;
   /** Its name for a screen reader. A window with a visible name renders it as well. */
   label: string;
   alert?: boolean;
   /** settings has a fixed height as well, and its content scrolls inside. */
-  width?: "confirm" | "form" | "settings";
+  width?: "confirm" | "form" | "settings" | "image";
   /** The column of categories at the start of the Settings window. */
   side?: React.ReactNode;
   locked?: boolean;
@@ -198,6 +198,7 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
   onEscape?: (event: KeyboardEvent) => void;
   /** Runs before a press outside closes the window. Prevent the event to keep it open. */
   onOutside?: (event: Event) => void;
+  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   children: React.ReactNode;
 }) {
   const phone = useMobileShell();
@@ -219,7 +220,10 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
           className="t-window"
           data-width={width}
           data-phone={phone || undefined}
-          onKeyDown={goToLastControl}
+          onKeyDown={(event) => {
+            goToLastControl(event);
+            if (!event.defaultPrevented) onKeyDown?.(event);
+          }}
           onEscapeKeyDown={(event) => {
             // A row that asks something takes Escape for its own way out.
             if (event.target instanceof Element && event.target.closest("[data-asks]")) event.preventDefault();

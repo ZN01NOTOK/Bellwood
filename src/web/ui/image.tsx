@@ -13,5 +13,12 @@ export function TargetImage({ src, alt, size = "reply", onOpen }: {
   const [failed, setFailed] = useState<string | null>(null);
   if (failed === src) return <span className="t-image-failed" role="img" aria-label={`Can’t open ${alt}`}>{`Can’t open ${alt}`}</span>;
   const picture = <img src={src} alt={alt} loading="lazy" decoding="async" className="t-image" data-size={size} onError={() => setFailed(src)} />;
-  return onOpen ? <button type="button" title={alt} className="t-image-open" data-size={size} onClick={onOpen}>{picture}</button> : picture;
+  if (!onOpen) return picture;
+  return (
+    <button type="button" title={alt} className="t-image-open" data-size={size} onClick={(event) => {
+      // Pointer activation does not focus buttons in every browser.
+      event.currentTarget.focus({ preventScroll: true });
+      onOpen();
+    }}>{picture}</button>
+  );
 }

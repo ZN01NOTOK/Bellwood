@@ -5,6 +5,7 @@ const rem = (px: number): number => px / 16;
 
 // hairline sits between rows, rim outlines controls and cards, and edge marks a field in use, a switch that is off and an open step.
 const LIGHT = {
+  lightbox: "#0c0c0c",
   ink: "#171717",
   soft: "#696969",
   disabled: "#8c8c8c",
@@ -29,6 +30,7 @@ const LIGHT = {
 export type TargetColor = keyof typeof LIGHT;
 
 const DARK = {
+  lightbox: "#0c0c0c",
   ink: "#ededed",
   soft: "#a8a8a8",
   disabled: "#848484",
@@ -154,6 +156,7 @@ export const UI_PARTS = {
   empty: "src/web/ui/empty.tsx",
   prose: "src/web/ui/prose.tsx",
   image: "src/web/ui/image.tsx",
+  lightbox: "src/web/ui/lightbox.tsx",
   chart: "src/web/ui/chart.tsx",
   terminal: "src/web/ui/terminal.tsx",
   settingsRow: "src/web/components/SettingsList.tsx",
@@ -214,6 +217,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   empty: { target: ["Empty", "LoadFailed", "EndBar"] },
   prose: { target: ["TargetProse", "TargetOwnMessage"] },
   image: { target: ["TargetImage"] },
+  lightbox: { target: ["TargetLightbox"] },
   chart: { target: ["TargetChart"] },
   terminal: { target: ["TargetTerminal"] },
   settingsRow: {

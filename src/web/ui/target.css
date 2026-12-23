@@ -89,6 +89,7 @@
   --t-ease-working: cubic-bezier(0.5, 0, 0.2, 1);
   --t-ease-loading: cubic-bezier(0.6, 0, 0.3, 1);
 
+  --t-lightbox: #0c0c0c;
   --t-ink: #171717;
   --t-soft: #696969;
   --t-disabled: #8c8c8c;
@@ -113,7 +114,9 @@
   --t-shadow-floating: 0 0 0 1px rgb(0 0 0 / 0.05), 0 16px 48px rgb(0 0 0 / 0.16);
   --t-shadow-scrim: rgb(0 0 0 / 0.28);
 
+  & .t-window[data-width="image"],
   &[data-ui-theme="dark"] {
+    --t-lightbox: #0c0c0c;
     --t-ink: #ededed;
     --t-soft: #a8a8a8;
     --t-disabled: #848484;
@@ -637,6 +640,29 @@ button.t-group-toggle:active { background: var(--t-press); }
 @media (prefers-reduced-motion: no-preference) {
   .t-window[data-state="open"] { animation: t-window-rise var(--t-motion-turn) ease-out; }
 }
+.t-window[data-width="image"] {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  border-radius: 0;
+  background: var(--t-lightbox);
+  box-shadow: none;
+  animation: none;
+}
+.t-lightbox-stage { position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; }
+.t-lightbox-stage[data-pannable] { cursor: grab; }
+.t-lightbox-stage[data-dragging] { cursor: grabbing; }
+.t-lightbox-image { position: absolute; top: 50%; left: 50%; max-width: none; max-height: none; border-radius: var(--t-radius-file); }
+.t-lightbox-name { position: absolute; top: 1rem; left: 1.25rem; max-width: calc(100% - 5rem); padding-block: 0.4375rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.t-lightbox-close { position: absolute; top: 1rem; right: 0.75rem; }
+.t-lightbox-state { position: absolute; inset: 3.25rem 0; pointer-events: none; overflow: auto; }
+.t-lightbox-state button { pointer-events: auto; }
+.t-lightbox-notice { position: fixed; top: 3.25rem; left: 0; right: 0; }
+.t-lightbox-tools { position: absolute; bottom: 1.25rem; left: 0; right: 0; display: flex; justify-content: center; flex-wrap: wrap; gap: 0.5rem; pointer-events: none; }
+.t-lightbox-group { display: inline-flex; align-items: center; height: 3rem; padding: 0 0.5rem; gap: 0.125rem; border-radius: var(--t-radius-pill); background: var(--t-hairline); pointer-events: auto; }
+.t-lightbox-group .t-lightbox-percent { width: auto; min-width: 3.25rem; font-variant-numeric: tabular-nums; }
 .t-confirm { display: flex; flex-direction: column; gap: var(--t-confirm-gap); padding: var(--t-confirm-pad); }
 .t-confirm-text { overflow-wrap: anywhere; font: var(--t-type-paragraph); text-wrap: pretty; }
 .t-confirm-extra { display: flex; min-height: 2.25rem; align-items: center; gap: 0.75rem; margin: -0.5rem 0; }

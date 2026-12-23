@@ -12,6 +12,10 @@ import { useDraftStore, useStagingStore, type DraftSlot, type StagedFiles } from
 
 export type SideChatSend = (text: string, files: File[], id: string) => Promise<void>;
 
+interface SendFailure {
+  readonly cause: unknown;
+}
+
 export interface SideChatStart {
   readonly draft: SideChatDraftView;
   readonly text: DraftSlot;
@@ -19,6 +23,8 @@ export interface SideChatStart {
   readonly submit: (text: string, files: File[]) => Promise<boolean>;
   readonly busy: boolean;
   readonly error: string;
+  /** What the last send failed with, for a screen that words it itself. */
+  readonly failure: SendFailure | null;
 }
 
 const NO_TARGET: ReadTarget = { device: null };
@@ -30,7 +36,7 @@ interface Attempt {
   /** False once its project ended. The next one can have the same number and so keep this screen, but none of this. */
   readonly held: () => boolean;
   readonly visit: SideChatDraftView | null;
-  readonly error?: string;
+  readonly failure?: SendFailure;
 }
 
 export function useSideChatSend(send: SideChatSend | undefined, { device, pmId, conversationId }: ReadTarget, visit: SideChatDraftView | null = null) {
@@ -45,7 +51,7 @@ export function useSideChatSend(send: SideChatSend | undefined, { device, pmId, 
   }, [visit]);
   const submit = useCallback(async (text: string, files: File[]) => {
     const previous = latest.current?.held() && latest.current.visit === visit ? latest.current : null;
-    if (!send || (previous && previous.error === undefined)) return false;
+    if (!send || (previous && previous.failure === undefined)) return false;
     const id = previous?.text === text && files.length === previous.files.length && files.every((file, i) => file === previous.files[i])
       ? previous.id : newClientId();
     const own: Attempt = { text, files, id, held: holdRead({ device, pmId, conversationId }), visit };
@@ -61,12 +67,13 @@ export function useSideChatSend(send: SideChatSend | undefined, { device, pmId, 
       settle(null);
       return true;
     } catch (cause) {
-      settle(own.held() ? { ...own, error: errorText(cause).text } : null);
+      settle(own.held() ? { ...own, failure: { cause } } : null);
       return false;
     }
   }, [send, device, pmId, conversationId, visit]);
   const current = shown?.held() && shown.visit === visit ? shown : null;
-  return { submit, busy: current !== null && current.error === undefined, error: current?.error ?? "" };
+  const failure = current?.failure ?? null;
+  return { submit, busy: current !== null && failure === null, error: failure === null ? "" : errorText(failure.cause).text, failure };
 }
 
 export function useMobileDraftMove(send: SideChatSend | undefined, owner: ReadTarget, draft: DraftSlot, staging: StagedFiles) {

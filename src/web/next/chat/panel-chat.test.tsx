@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
+import { ApiError } from "../../client.ts";
 import { MAX_MESSAGE_BYTES } from "../../../shared/index.ts";
 import type { Message } from "../../../shared/index.ts";
 import { ChatHost } from "../../chat-host.tsx";
@@ -263,6 +264,19 @@ describe("a side chat before its first message", () => {
     const [first, second] = startSideChat.mock.calls;
     expect(startSideChat).toHaveBeenCalledTimes(2);
     expect(second![1].clientId).toBe(first![1].clientId);
+  });
+
+  it.each([
+    ["the computer fails", () => new ApiError(500, { text: "服务出错了", code: "internal", raw: "internal" })],
+    ["the connection is cut", () => new ApiError(0, { text: "网络连接失败", code: "network", raw: "" })],
+  ])("says why in English when %s", async (_, failure) => {
+    const { startSideChat } = open();
+    startSideChat.mockRejectedValueOnce(failure());
+    type("Why twice?");
+    enter();
+    await flush();
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Not sent/);
+    expect(screen.getByRole("alert").textContent).not.toMatch(/\p{Script=Han}/u);
   });
 
   it("leaves nothing of a discarded one to the next", async () => {

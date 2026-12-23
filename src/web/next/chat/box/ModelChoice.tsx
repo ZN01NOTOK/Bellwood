@@ -5,7 +5,7 @@ import { TargetModelButton } from "../../../components/Composer.tsx";
 import { ModelPicker } from "../../../components/ModelPicker.tsx";
 import { sendForRead, useReadEnded } from "../../../data-view.ts";
 import { useClient } from "../../../device-scope.tsx";
-import { errorLine, errorText } from "../../../format.ts";
+import { webErrorText } from "../../../format.ts";
 import { useModelCatalogs } from "../../../models.tsx";
 import { personaQueryKey, usePersona } from "../../../pm-persona.ts";
 import { useHubQueryClient } from "../../../query-client.ts";
@@ -51,7 +51,7 @@ export const ModelChoice = memo(function ModelChoice({ pm, rev, busy, disabled, 
         setSaved({ rev, choice: ofPersona(persona) });
       });
     } catch (reason) {
-      throw new Error(errorLine(errorText(reason)), { cause: reason });
+      throw new Error(webErrorText(reason).text, { cause: reason });
     }
   };
   return (

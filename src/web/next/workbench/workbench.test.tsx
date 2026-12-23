@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App.tsx";
 import { startDesktop } from "../../desktop-start.ts";
 import { resetQueryClient } from "../../query-client.ts";
-import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "../../test-utils.ts";
+import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "../../test-utils.ts";
 import { useRegisterUnsaved } from "../../unsaved-guard.tsx";
 import type { DesktopViews } from "../views.tsx";
 import { screens } from "./screens.ts";
@@ -65,7 +65,7 @@ async function open(hash = "#/c/1", workerEnded = true) {
     pms: [makePm({ id: 1, name: "Billing" }), makePm({ id: 2, name: "Blog" })],
     projects: [makeProject({ id: 10, name: "Billing", pmId: 1, conversationId: 1 }), makeProject({ id: 20, name: "Blog", pmId: 2, conversationId: 2 })],
     conversations: [
-      makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "Billing" } }),
+      makeConvSnapshot([makeMessage({ id: 5, text: "Refunds are fixed" })], { conversation: { id: 1, pmId: 1, projectId: 10, title: "Billing" } }),
       makeConvSnapshot([], { conversation: { id: 2, pmId: 2, projectId: 20, title: "Blog" } }),
       makeConvSnapshot([], { workerId: 9, workerEnded, conversation: makeWorkerConversation({ id: 90, pmId: 1, projectId: 10, title: "Fix the double charge" }) }),
     ],
@@ -192,6 +192,17 @@ it("keeps both columns under Settings", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(chat()).toBe(main);
   expect(side("Work")).toBe(panel);
+});
+
+it("keeps the messages mounted while the width changes and the column opens", async () => {
+  const user = await open();
+  const log = within(chat()).getByRole("log");
+  expect(await within(chat()).findByText("Refunds are fixed")).toBeInTheDocument();
+  await user.click(work());
+  for (const width of [700, 580, 1280]) {
+    setWidth(width);
+    expect(within(chat()).getByRole("log")).toBe(log);
+  }
 });
 
 it("leaves Router and a project that is gone without a side column", async () => {

@@ -70,6 +70,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                       <MainColumn
                         place={place}
                         name={content.active?.name ?? null}
+                        isArchived={content.active?.pm?.archivedAt != null}
                         isWorkShown={shown?.kind === "work"}
                         onToggleWork={column.toggleWork}
                         workButton={workButton}

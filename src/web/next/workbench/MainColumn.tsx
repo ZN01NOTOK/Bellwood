@@ -5,12 +5,14 @@ import { Loader } from "../../ui/loader.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { PanelRight } from "../../ui/target-icons.ts";
 import type { ChatPlace } from "../chat-place.ts";
+import { ProjectChat } from "../chat/index.tsx";
 
 /** The conversation that the address names, under the name of its project. */
-export function MainColumn({ place, name, isWorkShown, onToggleWork, workButton }: {
+export function MainColumn({ place, name, isArchived, isWorkShown, onToggleWork, workButton }: {
   place: ChatPlace;
   /** Null on Router, which has a header of its own. */
   name: string | null;
+  isArchived: boolean;
   isWorkShown: boolean;
   onToggleWork: () => void;
   workButton: Ref<HTMLButtonElement>;
@@ -25,7 +27,7 @@ export function MainColumn({ place, name, isWorkShown, onToggleWork, workButton 
       title={name}
       actions={<TargetIconButton ref={workButton} aria-label="Work" aria-pressed={isWorkShown} onClick={onToggleWork}><PanelRight /></TargetIconButton>}
     >
-      <Empty>Not ready yet</Empty>
+      {isArchived ? <Empty>Not ready yet</Empty> : <ProjectChat target={place.target} />}
     </TargetPanel>
   );
 }

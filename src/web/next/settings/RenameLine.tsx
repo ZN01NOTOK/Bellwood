@@ -4,6 +4,7 @@ import type { DeviceView } from "../../devices.ts";
 import { errorLine } from "../../format.ts";
 import type { ComputerRenameApi } from "../../settings-drafts.ts";
 import { useDeviceRename } from "../../settings-model.ts";
+import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { TargetButton } from "../../ui/button.tsx";
 import { TargetField } from "../../ui/input.tsx";
 
@@ -32,25 +33,31 @@ export function RenameLine({ device, rename, off, fieldRef, onChanged }: {
     void save().then((result) => { if (result === "unchanged") rename.finish(); });
   };
   return (
-    <div role="group" aria-label={device.info.name} className="ns-line ns-line-edit">
-      <div className="ns-line-name">
-        <TargetField
-          ref={fieldRef}
-          aria-label="Computer name"
-          placeholder="Name"
-          value={name}
-          readOnly={busy}
-          error={problem ?? (error === null ? null : `Couldn’t rename ${device.info.name}: ${errorLine(error)}`)}
-          onChange={(event) => setName(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) submit();
-          }}
-        />
-      </div>
-      <div className="ns-line-end">
-        <TargetButton off={busy} onClick={rename.finish}>Cancel</TargetButton>
-        <TargetButton kind="main" busy={busy} off={off || clean === null} onClick={submit}>Save</TargetButton>
-      </div>
-    </div>
+    <TargetSettingsRow
+      label={device.info.name}
+      swap={{
+        field: (
+          <TargetField
+            ref={fieldRef}
+            aria-label="Computer name"
+            placeholder="Name"
+            value={name}
+            readOnly={busy}
+            error={problem ?? (error === null ? null : `Couldn’t rename ${device.info.name}: ${errorLine(error)}`)}
+            onChange={(event) => setName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) submit();
+            }}
+          />
+        ),
+        buttons: (
+          <>
+            <TargetButton off={busy} onClick={rename.finish}>Cancel</TargetButton>
+            <TargetButton kind="main" busy={busy} off={off || clean === null} onClick={submit}>Save</TargetButton>
+          </>
+        ),
+        onEscape: rename.finish,
+      }}
+    />
   );
 }

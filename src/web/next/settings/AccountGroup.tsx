@@ -4,7 +4,6 @@ import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import type { RelayDraftApi } from "../../settings-drafts.ts";
 import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
 import { TargetField } from "../../ui/input.tsx";
-import { Loader } from "../../ui/loader.tsx";
 import { Menu, MenuItem } from "../../ui/menu.tsx";
 import { GroupTitle } from "../../ui/row.tsx";
 import { MoreHorizontal, X } from "../../ui/target-icons.ts";
@@ -34,47 +33,50 @@ export function AccountGroup({ status, computers, relayDraft }: { status: Accoun
             control={<TargetButton ref={relayDraft.open ? undefined : keep} aria-label="Sign in with GitHub" kind="main" busy={busy === "login"} off={locked} onClick={signIn}>Sign in</TargetButton>}
           />
           {relayDraft.open ? (
-            <div className="ns-line">
-              <span className="ns-line-text">Relay</span>
-              <div className="ns-line-relay">
-                <TargetField
-                  ref={keep}
-                  aria-label="Relay URL"
-                  type="url"
-                  inputMode="url"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  placeholder="https://relay.example.com"
-                  value={relayDraft.url}
-                  readOnly={busy !== null}
-                  error={relayError}
-                  onChange={(event) => relayDraft.setUrl(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.nativeEvent.isComposing) signIn();
-                  }}
-                />
-              </div>
-              <div className="ns-line-end">
-                <TargetIconButton quiet aria-label="Use default" disabled={busy !== null} onClick={closeRelay}><X /></TargetIconButton>
-              </div>
-            </div>
+            <TargetSettingsRow
+              label="Relay"
+              swap={{
+                keepsLabel: true,
+                field: (
+                  <TargetField
+                    ref={keep}
+                    aria-label="Relay URL"
+                    type="url"
+                    inputMode="url"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    placeholder="https://relay.example.com"
+                    value={relayDraft.url}
+                    readOnly={busy !== null}
+                    error={relayError}
+                    onChange={(event) => relayDraft.setUrl(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !event.nativeEvent.isComposing) signIn();
+                    }}
+                  />
+                ),
+                buttons: <TargetIconButton quiet aria-label="Use default" disabled={busy !== null} onClick={closeRelay}><X /></TargetIconButton>,
+              }}
+            />
           ) : (
             <TargetSettingsRow label="Use my own relay" onOpen={() => relayDraft.setOpen(true)} />
           )}
         </>
       )}
       {status.state === "signing_in" && (
-        <div role="group" aria-label={`Enter ${status.userCode} on GitHub`} className="ns-line">
-          <div className="ns-line-text">
-            <Loader size="button" />
-            <span className="min-w-0 wrap-anywhere">{`Enter ${status.userCode} on GitHub`}</span>
-          </div>
-          <div className="ns-line-end">
-            <AnswerButton about={status.userCode} name="Cancel" busy={busy === "cancel"} off={locked} onAnswer={() => act({ kind: "cancel" })} />
-            <AnswerButton about={status.userCode} name="Open page" kind="main" buttonRef={keep} onAnswer={() => void window.open(status.verificationUri, "_blank", "noopener")} />
-          </div>
-        </div>
+        <TargetSettingsRow
+          label={`Enter ${status.userCode} on GitHub`}
+          swap={{
+            busy: true,
+            buttons: (
+              <>
+                <AnswerButton about={status.userCode} name="Cancel" busy={busy === "cancel"} off={locked} onAnswer={() => act({ kind: "cancel" })} />
+                <AnswerButton about={status.userCode} name="Open page" kind="main" buttonRef={keep} onAnswer={() => void window.open(status.verificationUri, "_blank", "noopener")} />
+              </>
+            ),
+          }}
+        />
       )}
       {(status.state === "signed_in" || isAwaiting) && (
         <TargetSettingsRow

@@ -9,10 +9,11 @@ import type { ConversationView, OlderState, PendingMessage } from "../../state.t
 import type { LiveStreamStore } from "../../stream-store.ts";
 import { groupMessageRows, isWorkerCard } from "../../system-events.ts";
 import type { DisplayRow } from "../../system-events.ts";
-import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
+import { TargetIconButton } from "../../ui/button.tsx";
 import { Empty } from "../../ui/empty.tsx";
 import { TargetLightbox } from "../../ui/lightbox.tsx";
 import { Loader } from "../../ui/loader.tsx";
+import { FailedRow } from "../../ui/row.tsx";
 import { ChevronDown } from "../../ui/target-icons.ts";
 import { useAskHistory } from "../../useAskHistory.ts";
 import { useMessageLog } from "../../useMessageLog.ts";
@@ -71,10 +72,12 @@ const unansweredIn = (turns: readonly TurnSummary[] | undefined, message: Messag
 
 /** What stands over the first message while there are earlier ones. It keeps its height, so that nothing under it moves. */
 export function LogHead({ older, onRetry }: { older: OlderState | undefined; onRetry: () => void }) {
+  const [hasFailed, setHasFailed] = useState(older === "error");
+  if (older !== "loading" && hasFailed !== (older === "error")) setHasFailed(older === "error");
   return (
     <div className="nc-head">
-      {older === "loading" && <Loader />}
-      {older === "error" && <><span>Couldn’t load earlier messages</span><TargetButton size="small" onClick={onRetry}>Try again</TargetButton></>}
+      {older === "error" || (older === "loading" && hasFailed) ? <FailedRow flush name="Couldn’t load earlier messages" busy={older === "loading"} onRetry={onRetry} />
+      : older === "loading" && <Loader />}
     </div>
   );
 }

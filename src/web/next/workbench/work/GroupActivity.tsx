@@ -46,7 +46,7 @@ export function GroupActivity({ access, groupId, workers, deviceName, onBack, on
     <TargetPanel title={`Group activity G${groupId}`} bodyRef={bodyRef} onBack={onBack} onClose={onClose}>
       {!list.first && <WorkUnread online={access.online} deviceName={deviceName} failed={list.failed ? "Can’t load this group" : null} onRetry={list.retry} />}
       {list.first && days.length === 0 && <Empty>No activity</Empty>}
-      {list.failure === "previous" && <MoreFailed onRetry={list.retry} />}
+      <MoreFailed list={list} side="previous" />
       {days.map(({ day, events }, at) => (
         <section key={day} aria-label={dayOf(day, today)}>
           <GroupTitle flush={at === 0} name={dayOf(day, today)} />
@@ -57,7 +57,7 @@ export function GroupActivity({ access, groupId, workers, deviceName, onBack, on
           </ul>
         </section>
       ))}
-      {list.failure === "next" && <MoreFailed onRetry={list.retry} />}
+      <MoreFailed list={list} side="next" />
     </TargetPanel>
   );
 }

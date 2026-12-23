@@ -6,6 +6,7 @@ import { TargetSettingsRow } from "../components/SettingsList.tsx";
 import { COPIED_RESET_MS, SETTLE_MS } from "../limits.ts";
 import { TargetButton, TargetIconButton } from "./button.tsx";
 import { TargetWindow } from "./dialog.tsx";
+import { TargetField } from "./input.tsx";
 import { Popover, PopoverTrigger, TargetPopoverContent } from "./popover.tsx";
 import { GroupTitle } from "./row.tsx";
 import { TargetSelect } from "./select.tsx";
@@ -109,6 +110,33 @@ it("says what is wrong under the row and ties it to the row", () => {
   render(<TargetSettingsRow label="Workspace" error="Couldn’t save the folder" />);
   expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t save the folder");
   expect(screen.getByRole("group", { name: "Workspace" })).toHaveAccessibleDescription("Couldn’t save the folder");
+});
+
+it("stays a row between its neighbors while a field or a sentence takes its place", async () => {
+  const leave = vi.fn();
+  const answered = vi.fn();
+  const { container } = render(
+    <TargetWindow open onClose={leave} label="Settings">
+      <TargetSettingsRow label="Studio Mac" swap={{ field: <TargetField aria-label="Computer name" error="Couldn’t rename Studio Mac" />, buttons: <TargetButton>Save</TargetButton>, onEscape: answered }} />
+      <TargetSettingsRow label="Relay" swap={{ field: <TargetField aria-label="Relay URL" />, keepsLabel: true, buttons: <TargetButton>Default</TargetButton> }} />
+      <TargetSettingsRow label="Is Tokyo showing 123 456?" swap={{ busy: true, buttons: <TargetButton>No</TargetButton> }} />
+      <TargetSettingsRow label="Tokyo" />
+    </TargetWindow>,
+  );
+  expect(container.ownerDocument.querySelectorAll(".t-set + .t-set")).toHaveLength(3);
+  const renamed = screen.getByRole("group", { name: "Studio Mac" });
+  expect(renamed).not.toHaveTextContent(/^Studio Mac/);
+  expect(screen.getByRole("group", { name: "Relay" })).toHaveTextContent("Relay");
+  expect(within(screen.getByRole("group", { name: /Is Tokyo/ })).getByRole("img", { name: "Loading" })).toBeInTheDocument();
+  const field = screen.getByRole("textbox", { name: "Computer name" });
+  field.focus();
+  fireEvent.keyDown(field, { key: "Escape", isComposing: true });
+  expect(answered).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Escape}");
+  expect([answered.mock.calls.length, leave.mock.calls.length]).toEqual([1, 0]);
+  screen.getByRole("textbox", { name: "Relay URL" }).focus();
+  await userEvent.keyboard("{Escape}");
+  expect([answered.mock.calls.length, leave.mock.calls.length]).toEqual([1, 1]);
 });
 
 it("does not open twice while it is busy, and waits with the loader before the name", async () => {

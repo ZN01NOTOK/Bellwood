@@ -395,6 +395,10 @@ button.t-row-main:active:not([aria-disabled="true"]) { background: var(--t-press
   .t-row .t-row-actions { grid-column: 4; margin-left: 0; }
 }
 
+.t-failed { display: flex; min-width: 0; flex: 1; align-items: center; }
+.t-failed[data-flush] { margin-left: calc(-1rem - var(--t-row-pad-x) - var(--t-row-gap)); }
+.t-failed-name { min-width: 0; }
+
 .t-group {
   display: flex;
   height: var(--t-group-title-height);
@@ -824,9 +828,15 @@ button.t-set-main:active:not([aria-disabled="true"]) { background: var(--t-press
 .t-set-value > .t-loader { color: var(--t-ink); }
 .t-set-turn { display: grid; flex: none; color: var(--t-soft); }
 .t-panel[data-place="side"] .t-set-value + .t-set-turn { margin-left: -0.25rem; }
-.t-set[data-asks] > .t-set-row { padding-left: var(--t-settings-row-pad-x); }
-.t-set[data-asks] .t-set-name { padding: 0.5rem 0; overflow-wrap: anywhere; white-space: normal; text-wrap: pretty; }
-.t-set[data-asks] .t-set-end { gap: var(--t-button-gap); margin-left: 1rem; }
+.t-set[data-swapped] > .t-set-row { padding-left: var(--t-settings-row-pad-x); }
+.t-set[data-swapped] .t-set-name { padding: 0.5rem 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; white-space: normal; text-wrap: pretty; }
+.t-set[data-swapped] .t-set-end { gap: var(--t-button-gap); margin-left: 1rem; }
+/* The label and the buttons stay beside the field when a note opens under it. */
+.t-set[data-swapped="field"] > .t-set-row { align-items: flex-start; padding: calc((var(--t-settings-row-min-height) - var(--t-field-height)) / 2) 0; }
+.t-set[data-swapped="field"] .t-set-name { padding: 0.4375rem 0 0 var(--t-settings-row-pad-x); }
+.t-set[data-swapped="field"] .t-set-end { min-height: var(--t-field-height); margin-left: var(--t-button-gap); }
+.t-set-field { min-width: 0; flex: 1; }
+.t-set-name + .t-set-field { flex: 0 1 18.75rem; }
 .t-group-columns { display: flex; flex: none; margin-right: var(--t-row-pad-x); }
 .t-group-column,
 .t-set-column { display: flex; width: 8.25rem; flex: none; justify-content: flex-end; white-space: nowrap; }

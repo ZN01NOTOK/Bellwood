@@ -93,11 +93,11 @@ export function WorkHome({ access, workers, deviceName, onClose, onOpenWorker, n
           <div ref={rowRef("history")}>
             <GroupTitle flush={!waiting.length && !lines.length} name="Done" onOpen={() => access.open({ view: "history" })} />
           </div>
-          {recent.first && !done.length && <Empty>Nothing finished yet</Empty>}
+          {recent.first && !done.length && <Row name="Nothing finished yet" />}
           <ul>
             {done.map((item) => <DoneRow key={doneKey(item)} item={item} today={today} markRow={rowRef(doneKey(item))} open={access.open} onOpenWorker={onOpenWorker} />)}
           </ul>
-          {recent.failure === "next" && <MoreFailed onRetry={recent.retry} />}
+          <MoreFailed list={recent} side="next" />
         </section>
       )}
       {unread && <WorkUnread online={online} deviceName={deviceName} failed={recent.failed ? "Can’t load work" : null} onRetry={access ? recent.retry : undefined} />}

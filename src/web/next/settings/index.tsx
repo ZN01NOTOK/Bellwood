@@ -1,4 +1,3 @@
-import "./layout.css";
 import { useRef } from "react";
 import type { NotifySettings } from "../../notify.ts";
 import type { ComputerRenameApi, RelayDraftApi } from "../../settings-drafts.ts";
@@ -41,12 +40,6 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
         onClose={onClose}
         label="Settings"
         width="settings"
-        onEscape={(event) => {
-          // Elsewhere on the page Escape closes the window, which asks about the name first.
-          if (!(event.target instanceof Element && event.target.closest(".ns-line-edit"))) return;
-          event.preventDefault();
-          if (!event.isComposing) rename.finish();
-        }}
         firstFocus={() => nav.current?.querySelector<HTMLElement>("[aria-current]")}
         side={<div ref={nav}><SettingsNav section={current} managed={managed} onSectionChange={onSectionChange} /></div>}
       >

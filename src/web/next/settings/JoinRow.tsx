@@ -2,7 +2,6 @@ import { useRef } from "react";
 import type { MeshApprovalView } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { TargetButton } from "../../ui/button.tsx";
-import { Loader } from "../../ui/loader.tsx";
 import { AnswerButton } from "./AnswerButton.tsx";
 import type { Computers } from "./computers-model.ts";
 import { useKeptFocus } from "./version-check.ts";
@@ -39,15 +38,17 @@ export function JoinRow({ approval, joining = false, main = false, computers }: 
   const no = `answer:reject:${requestId}`;
   const yes = `answer:match:${requestId}`;
   return (
-    <div role="group" aria-label={text} className="ns-line">
-      <div className="ns-line-text">
-        {localConfirmed && <Loader size="button" />}
-        <span className="min-w-0 wrap-anywhere tabular-nums">{text}</span>
-      </div>
-      <div className="ns-line-end">
-        <AnswerButton about={about} name={localConfirmed ? "Cancel" : "No"} buttonRef={keep} busy={busy === no} off={isOff(no)} onAnswer={() => act({ kind: "reject", approval })} />
-        {!localConfirmed && <AnswerButton about={about} name="Yes" kind={main ? "main" : "line"} busy={busy === yes} off={isOff(yes)} onAnswer={() => act({ kind: "match", approval })} />}
-      </div>
-    </div>
+    <TargetSettingsRow
+      label={text}
+      swap={{
+        busy: localConfirmed,
+        buttons: (
+          <>
+            <AnswerButton about={about} name={localConfirmed ? "Cancel" : "No"} buttonRef={keep} busy={busy === no} off={isOff(no)} onAnswer={() => act({ kind: "reject", approval })} />
+            {!localConfirmed && <AnswerButton about={about} name="Yes" kind={main ? "main" : "line"} busy={busy === yes} off={isOff(yes)} onAnswer={() => act({ kind: "match", approval })} />}
+          </>
+        ),
+      }}
+    />
   );
 }

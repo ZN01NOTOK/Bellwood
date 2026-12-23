@@ -1,7 +1,6 @@
 import { useCallback } from "react";
-import { TargetButton } from "../../../ui/button.tsx";
 import { Loader } from "../../../ui/loader.tsx";
-import { Row } from "../../../ui/row.tsx";
+import { FailedRow, Row } from "../../../ui/row.tsx";
 import { FileText, Folder } from "../../../ui/target-icons.ts";
 import type { ScrollPosition } from "../../../use-kept-scroll.ts";
 import { useListRows } from "../../../useListRows.ts";
@@ -27,12 +26,7 @@ export function FileRows({ rows, position, selectedKey, onSelect }: {
               {Array.from({ length: row.depth * 2 }, (_, i) => <span key={i} className={i % 2 === 0 ? "basis-4" : "basis-2.5"} />)}
               <div className="min-w-1/2 flex-1">
                 {row.kind === "note" ? <Row name={row.name} />
-                : row.kind === "failed" ? (
-                  <div className="flex items-center">
-                    <div className="min-w-0"><Row name={row.name} /></div>
-                    <div className="flex-none"><TargetButton size="small" busy={row.isBusy} onClick={() => onSelect(row)}>Try again</TargetButton></div>
-                  </div>
-                )
+                : row.kind === "failed" ? <FailedRow name={row.name} busy={row.isBusy} onRetry={() => onSelect(row)} />
                 : row.kind === "folder" ? <Row name={row.name} icon={Folder} aria-expanded={row.isOpen} end={row.isReading ? <Loader /> : null} onClick={() => onSelect(row)} />
                 : <Row name={row.name} icon={FileText} selected={row.key === selectedKey} onClick={() => onSelect(row)} />}
               </div>

@@ -102,14 +102,14 @@ export function DonePage({ access, deviceName, onOpenWorker, onBack, onClose }: 
       {matches.length > 0 && (
         <section aria-label="Groups">
           <GroupTitle flush name="Groups" />
-          {groups.failure === "previous" ? <MoreFailed onRetry={groups.retry} /> : groups.newer && <TargetButton size="small" off={!groups.canPage} onClick={groups.previous}>Show newer groups</TargetButton>}
+          <MoreFailed list={groups} side="previous">{groups.newer && <TargetButton size="small" off={!groups.canPage} onClick={groups.previous}>Show newer groups</TargetButton>}</MoreFailed>
           <ul>
             {matches.map((group) => <GroupMatch key={group.id} group={group} markRow={rowRef(`group:${group.id}`)} open={access.open} />)}
           </ul>
-          {groups.failure === "next" ? <MoreFailed onRetry={groups.retry} /> : groups.more && <TargetButton size="small" off={!groups.canPage} onClick={groups.next}>Show more groups</TargetButton>}
+          <MoreFailed list={groups} side="next">{groups.more && <TargetButton size="small" off={!groups.canPage} onClick={groups.next}>Show more groups</TargetButton>}</MoreFailed>
         </section>
       )}
-      {list.failure === "previous" && <MoreFailed onRetry={list.retry} />}
+      <MoreFailed list={list} side="previous" />
       {workers.length > 0 && (
         <section aria-label="Workers">
           <GroupTitle flush={!matches.length} name="Workers" />
@@ -126,7 +126,7 @@ export function DonePage({ access, deviceName, onOpenWorker, onBack, onClose }: 
           </ul>
         </section>
       ))}
-      {list.failure === "next" && <MoreFailed onRetry={list.retry} />}
+      <MoreFailed list={list} side="next" />
     </TargetPanel>
   );
 }

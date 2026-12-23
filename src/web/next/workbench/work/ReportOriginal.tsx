@@ -78,9 +78,9 @@ export function ReportOriginal({ access, groupId, messageId, workerId, workers, 
           <TargetSettingsRow label="Original message" value={`M${messageId}`} onOpen={() => onOpenMessage(messageId)} />
         </div>
       )}
-      {report && list.failure === "previous" && <MoreFailed onRetry={list.retry} />}
+      {report && <MoreFailed list={list} side="previous" />}
       {report && <div ref={textRef} className="px-3 pt-3"><TargetProse text={text} remarkPlugins={REPORT_PLUGINS} /></div>}
-      {report && list.failure === "next" && <MoreFailed onRetry={list.retry} />}
+      {report && <MoreFailed list={list} side="next" />}
     </TargetPanel>
   );
 }

@@ -12,7 +12,7 @@
 [data-look="new"][data-area="chat"] .nc-follow > .nc-rows { overflow-anchor: none; }
 [data-look="new"][data-area="chat"] .nc-follow > .nc-next { overflow-anchor: none; }
 [data-look="new"][data-area="chat"] .nc-follow > .nc-head { overflow-anchor: none; }
-[data-look="new"][data-area="chat"] .nc-head { display: flex; box-sizing: border-box; min-height: calc(var(--t-small-button-height) + 1.25rem); flex: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5rem; padding-bottom: 1.25rem; }
+[data-look="new"][data-area="chat"] .nc-head { display: flex; box-sizing: border-box; min-height: calc(var(--t-row-height) + 1.25rem); flex: none; align-items: center; justify-content: center; padding-bottom: 1.25rem; }
 [data-look="new"][data-area="chat"] .nc-row { position: absolute; top: 0; left: 0; width: 100%; }
 [data-look="new"][data-area="chat"] .nc-row-gap { padding-bottom: var(--t-conversation-gap); }
 [data-look="new"][data-area="chat"] .nc-row-near { padding-bottom: 0.875rem; }

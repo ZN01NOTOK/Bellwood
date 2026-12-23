@@ -57,7 +57,7 @@ export function WorkerReports({ access, groupId, workerId, deviceName, onBack, o
         ? <Empty>This Worker left the group</Empty>
         : <WorkUnread online={access.online} deviceName={deviceName} failed={list.failed ? "Can’t load these reports" : null} onRetry={list.retry} />)}
       {list.first && sections.length === 0 && <Empty>No reports</Empty>}
-      {list.failure === "previous" && <MoreFailed onRetry={list.retry} />}
+      <MoreFailed list={list} side="previous" />
       {sections.map(({ name, from, reports }, at) => (
         <section key={from ?? ""} aria-label={from ? `${name}, ${from}` : name}>
           <GroupTitle flush={at === 0} name={name} end={from} />
@@ -76,7 +76,7 @@ export function WorkerReports({ access, groupId, workerId, deviceName, onBack, o
           </ul>
         </section>
       ))}
-      {list.failure === "next" && <MoreFailed onRetry={list.retry} />}
+      <MoreFailed list={list} side="next" />
     </TargetPanel>
   );
 }

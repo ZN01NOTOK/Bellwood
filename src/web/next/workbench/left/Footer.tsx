@@ -43,22 +43,25 @@ export function Footer({ model, shell, actions }: { model: ShellModel; shell: Sh
               ) : <TargetIconButton aria-label="Usage"><Hourglass /></TargetIconButton>}
             </PopoverTrigger>
             <TargetPopoverContent aria-label="Usage" side="top">
-              <div className="nw-usage flex flex-col gap-3 px-6 py-4">
-                {blocks.map(block => (
-                  <section key={block.id} aria-label={block.name}>
-                    <h3>{block.name}</h3>
-                    {block.group && <GroupTitle flush name={block.group} />}
-                    {block.windows.map(win => (
-                      <div key={win.key} title={win.short} className="flex justify-between gap-2 py-2 tabular-nums">
-                        <span>{win.resetsAt === null ? win.short : `Until ${formatQuotaReset(win.resetsAt)}`}</span>
-                        <span>{win.percent}%</span>
-                      </div>
-                    ))}
-                  </section>
-                ))}
-                {loading && <Loader />}
-                {statuses.map(status => status.phase === "failed" && <p key={status.name}>Couldn’t update {status.name}</p>)}
-                {!loading && !blocks.length && !statuses.length && <p>No usage available</p>}
+              <div className="nw-usage p-2">
+                {blocks.map((block, i) => {
+                  const name = block.group ? `${block.name} ${block.group}` : block.name;
+                  return (
+                    <section key={block.id} aria-label={name}>
+                      <GroupTitle flush={i === 0} name={name} />
+                      <ul>
+                        {block.windows.map(win => (
+                          <li key={win.key} title={win.short}>
+                            <Row name={win.resetsAt === null ? win.short : `Until ${formatQuotaReset(win.resetsAt)}`} end={`${win.percent}%`} />
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  );
+                })}
+                {loading && <div className="px-3 py-2"><Loader /></div>}
+                {statuses.map(status => status.phase === "failed" && <Row key={status.name} name={`Couldn’t update ${status.name}`} />)}
+                {!loading && !blocks.length && !statuses.length && <Row icon={Hourglass} name="No usage available" />}
               </div>
             </TargetPopoverContent>
           </Popover>

@@ -1,6 +1,0 @@
-[data-look="new"][data-area="settings"] .ns-line { display: flex; box-sizing: border-box; min-height: var(--t-settings-row-min-height); align-items: flex-start; gap: var(--t-button-gap); padding: 0.625rem var(--t-settings-row-pad-x); }
-[data-look="new"][data-area="settings"] .ns-line-edit { padding-left: 0; }
-[data-look="new"][data-area="settings"] .ns-line-text { display: flex; min-width: 0; min-height: var(--t-button-height); flex: 1; align-items: center; gap: 0.625rem; }
-[data-look="new"][data-area="settings"] .ns-line-name { min-width: 0; flex: 1; }
-[data-look="new"][data-area="settings"] .ns-line-relay { width: 18.75rem; min-width: 0; flex: 0 1 auto; }
-[data-look="new"][data-area="settings"] .ns-line-end { display: flex; min-height: var(--t-button-height); flex: none; align-items: center; gap: var(--t-button-gap); }

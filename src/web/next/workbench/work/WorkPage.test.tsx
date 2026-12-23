@@ -399,8 +399,13 @@ it("keeps the rows when the next page does not come, and reads it on Try again",
   fireEvent.scroll(document.querySelector("section > div")!);
   await screen.findByText("Couldn’t load more");
   expect(linesIn("Today")).toHaveLength(20);
-  server.before = undefined;
+  let answer = () => {};
+  server.before = () => new Promise<void>((done) => { answer = done; });
   tryAgain();
+  await waitFor(() => expect(server.asked("activity")).toHaveLength(3));
+  expect(screen.getByRole("button", { name: /Try again/ })).toHaveAttribute("aria-busy", "true");
+  expect(screen.getByText("Couldn’t load more")).toBeInTheDocument();
+  await act(async () => answer());
   await waitFor(() => expect(linesIn("Today")).toHaveLength(30));
   expect(screen.queryByText("Couldn’t load more")).toBeNull();
 });

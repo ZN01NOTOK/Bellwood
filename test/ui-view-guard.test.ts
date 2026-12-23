@@ -6,7 +6,7 @@ import { checkUiViews, formatViewIssue, VIEW_RULES } from "./ui-view-guard.ts";
 const owners: typeof UI_PART_EXPORTS = {
   ...UI_PART_EXPORTS,
   button: { target: ["TargetButton", "TargetIconButton"], legacy: ["Button"] },
-  field: { target: ["TargetInput"], legacy: ["Input"], pending: ["TargetTextarea"] },
+  field: { target: ["TargetField", "TargetInput"], legacy: ["Input"], pending: ["TargetTextarea"] },
   select: { target: ["TargetSelect"], legacy: ["Select"] },
   popover: { target: ["TargetPopoverContent"], shared: ["Popover", "PopoverTrigger"] },
   settingsRow: { target: ["TargetSettingsRow"], legacy: ["SettingsRow"] },
@@ -24,7 +24,7 @@ const PARTS: Record<string, string> = {
     export const Button = (props) => <button className="rounded" {...props} />;
     export const TargetButton = (props) => <button className="t-button" {...props} />;
     export const TargetIconButton = (props) => <button className="t-icon-button" {...props} />;`,
-  "src/web/ui/input.tsx": "export const Input = () => <input />; export const TargetInput = () => <input />; export const TargetTextarea = () => <textarea />;",
+  "src/web/ui/input.tsx": "export const Input = () => <input />; export const TargetField = () => <input />; export const TargetInput = () => <input />; export const TargetTextarea = () => <textarea />;",
   "src/web/ui/select.tsx": "export const Select = () => <select />; export const TargetSelect = () => <select />;",
   "src/web/ui/popover.tsx": `
     import * as Primitive from "@radix-ui/react-popover";
@@ -293,7 +293,7 @@ describe("the end of a settings row", () => {
     import { GroupTitle, Row } from "../../ui/row.tsx";
     import { TargetSwitch } from "../../ui/switch.tsx";
     import { Chip } from "../../ui/chip.tsx";
-    import { TargetInput } from "../../ui/input.tsx";
+    import { TargetField, TargetInput } from "../../ui/input.tsx";
     import { ModelPicker } from "../../components/ModelPicker.tsx";
     import { Plus } from "../../ui/target-icons.ts";
     ${before}
@@ -312,6 +312,8 @@ describe("the end of a settings row", () => {
     ["a row that opens, with a value and a control", `onOpen={copy} value={name} control={${select}}`],
     ["progress before Cancel", 'value={busy ? <Loader /> : "Signed out"} control={busy ? <TargetIconButton aria-label="Cancel"><Plus /></TargetIconButton> : <TargetButton>Install</TargetButton>}'],
     ["an icon in the name", "label={<><Plus /> Name</>}"],
+    ["a field in place of the row", 'swap={{ field: <TargetField aria-label="Name" />, buttons: <><TargetButton>Cancel</TargetButton><TargetButton>Save</TargetButton></> }}'],
+    ["a sentence to answer in place of the row", "swap={{ busy, buttons: <TargetButton>Cancel</TargetButton> }}"],
   ])("allows %s", (_name, props) => {
     expect(row(props)).toEqual([]);
   });
@@ -335,6 +337,8 @@ describe("the end of a settings row", () => {
     ["children as a prop", `children={${select}}`],
     ["a control in the name", `label={<>Name{${select}}</>}`],
     ["a control in the error", `error={${select}}`],
+    ["anything but a field in place of the row", `swap={{ field: <div>{name}</div>, buttons: ${select} }}`],
+    ["a swap from props", "swap={end}"],
   ])("stops %s", (_name, props, before = "") => {
     expect(row(props, before)).toContain("settings-row");
   });

@@ -227,6 +227,18 @@ export interface TargetRowQuestion {
   busy?: boolean;
 }
 
+export interface TargetRowSwap {
+  /** Where its text is typed. The field takes the place of the label too, unless keepsLabel. */
+  field?: ReactNode;
+  keepsLabel?: boolean;
+  /** One or two buttons that end it, such as Cancel and Save. */
+  buttons: ReactNode;
+  /** It waits for somebody else, such as the other computer. */
+  busy?: boolean;
+  /** Escape in the row ends it instead of closing the window. */
+  onEscape?: () => void;
+}
+
 export interface TargetRowColumn {
   /** The id of the visible heading over this column. */
   headerId: string;
@@ -255,6 +267,20 @@ type TargetSettingsRowProps = TargetRowName & (
       /** Takes the place of the row while it waits for an answer. */
       question?: TargetRowQuestion | null;
       columns?: undefined;
+      swap?: undefined;
+    }
+  | {
+      /** The whole row is a field or a sentence to answer for now. The label is that sentence, or names the field. */
+      swap: TargetRowSwap;
+      columns?: undefined;
+      value?: undefined;
+      inlineAction?: undefined;
+      control?: undefined;
+      onOpen?: undefined;
+      acts?: undefined;
+      expanded?: undefined;
+      busy?: undefined;
+      question?: undefined;
     }
   | {
       /** One control under each heading of a table, in the order of the headings. */
@@ -267,6 +293,7 @@ type TargetSettingsRowProps = TargetRowName & (
       expanded?: undefined;
       busy?: undefined;
       question?: undefined;
+      swap?: undefined;
     }
 );
 
@@ -299,7 +326,7 @@ function useAskedFocus(row: RefObject<HTMLElement | null>, asks: boolean): void 
 }
 
 /** Target look: a name on the left and at most one value and one control on the right. */
-export function TargetSettingsRow({ label, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, question, columns, error, ...rest }: TargetSettingsRowProps) {
+export function TargetSettingsRow({ label, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, question, swap, columns, error, ...rest }: TargetSettingsRowProps) {
   // As the trigger of a popover, the row gets the props of its button from Radix. A view never writes them.
   const trigger: ComponentProps<"button"> = rest;
   const floats = trigger["aria-haspopup"] !== undefined;
@@ -310,6 +337,15 @@ export function TargetSettingsRow({ label, value, inlineAction, control, onOpen,
   const asks = question != null;
   useAskedFocus(row, asks);
   const guard = usePressGuard(JSON.stringify([question?.id, question?.text, question?.verb]));
+  const instead: TargetRowSwap | undefined = question ? {
+    onEscape: () => { if (!question.busy) question.onCancel(); },
+    buttons: (
+      <>
+        <TargetButton data-out="" off={question.busy ?? false} {...guard("cancel", question.onCancel, question.busy !== true)}>Cancel</TargetButton>
+        <TargetButton kind="stop" busy={question.busy ?? false} {...guard("confirm", question.onConfirm, question.busy !== true)}>{question.verb}</TargetButton>
+      </>
+    ),
+  } : swap;
   const failed = error != null && error !== "";
   const hasValue = value !== undefined && value !== null && value !== "";
   const hasControl = inlineAction !== undefined || (control !== undefined && control !== null && control !== false);
@@ -326,19 +362,20 @@ export function TargetSettingsRow({ label, value, inlineAction, control, onOpen,
       {(opens || !hasControl) && (hasValue || turns) && <span className="t-set-end">{busy && hasValue && loader}{valueText}{turns && <span className="t-set-turn"><Turn /></span>}</span>}
     </>
   );
-  if (asks) {
+  if (instead) {
+    const { field, keepsLabel = false, buttons, busy: waits = false, onEscape } = instead;
+    const text = question?.text ?? label;
     return (
-      <div ref={row} role="group" aria-label={question.text} className="t-set" data-asks="" onKeyDown={(event) => {
-        if (event.key !== "Escape" || question.busy) return;
+      <div ref={row} role="group" aria-label={text} className="t-set" data-swapped={field ? "field" : "text"} data-asks={onEscape && ""} onKeyDown={(event) => {
+        if (event.key !== "Escape" || !onEscape || event.nativeEvent.isComposing) return;
         event.stopPropagation();
-        question.onCancel();
+        onEscape();
       }}>
         <div className="t-set-row">
-          <span className="t-set-name">{question.text}</span>
-          <span className="t-set-end">
-            <TargetButton data-out="" off={question.busy ?? false} {...guard("cancel", question.onCancel, question.busy !== true)}>Cancel</TargetButton>
-            <TargetButton kind="stop" busy={question.busy ?? false} {...guard("confirm", question.onConfirm, question.busy !== true)}>{question.verb}</TargetButton>
-          </span>
+          {waits && loader}
+          {(!field || keepsLabel) && <span className="t-set-name">{text}</span>}
+          {field && <div className="t-set-field">{field}</div>}
+          <span className="t-set-end">{buttons}</span>
         </div>
       </div>
     );

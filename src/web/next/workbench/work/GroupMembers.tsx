@@ -110,13 +110,13 @@ export function GroupMembers({ access, groupId, workers, deviceName, onBack, onC
       {shown && ended.length > 0 && (
         <section aria-label="History">
           <GroupTitle flush={working.length === 0} name="History" end={shown.history.first?.total?.toString()} />
-          {shown.history.failure === "previous" && <MoreFailed onRetry={shown.history.retry} />}
+          <MoreFailed list={shown.history} side="previous" />
           <ul>
             {ended.map(({ key, name, conversationId, fact }) => (
               <MemberRow key={key} name={name} state={fact.state} end={fact.end} conversationId={conversationId} markRow={rowRef(key)} onOpenWorker={onOpenWorker} />
             ))}
           </ul>
-          {shown.history.failure === "next" && <MoreFailed onRetry={shown.history.retry} />}
+          <MoreFailed list={shown.history} side="next" />
         </section>
       )}
     </TargetPanel>

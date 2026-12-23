@@ -1,7 +1,7 @@
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
-import { TargetIconButton } from "./button.tsx";
+import { TargetButton, TargetIconButton } from "./button.tsx";
 import type { Icon } from "./icons.ts";
 import { Loader } from "./loader.tsx";
 import { StateMark, type TargetState } from "./status-glyphs.tsx";
@@ -58,6 +58,23 @@ export function Row({ name, state, icon: RowIcon, end, actions, selected = false
         </button>
       )}
       {actions && <div className="t-row-actions">{actions}</div>}
+    </div>
+  );
+}
+
+/** One line of a list that could not load. Its text lines up with the names of the rows around it, and the button follows the text. */
+export function FailedRow({ name, onRetry, busy = false, flush = false }: {
+  name: string;
+  onRetry: () => void;
+  /** It is being read again. The line stays until that has ended. */
+  busy?: boolean;
+  /** The text starts at the edge, where no rows stand around it. */
+  flush?: boolean;
+}) {
+  return (
+    <div className="t-failed" data-flush={flush || undefined}>
+      <div className="t-failed-name"><Row name={name} /></div>
+      <TargetButton size="small" busy={busy} onClick={onRetry}>Try again</TargetButton>
     </div>
   );
 }

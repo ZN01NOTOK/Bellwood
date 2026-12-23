@@ -1,6 +1,9 @@
-import { TargetButton } from "../../../ui/button.tsx";
+import { useState } from "react";
+import type { ReactNode } from "react";
+import type { WorkResult } from "../../../data-view.ts";
 import { LoadFailed } from "../../../ui/empty.tsx";
 import { Loader } from "../../../ui/loader.tsx";
+import { FailedRow } from "../../../ui/row.tsx";
 
 /** In place of rows that were never read. A computer that is away cannot be asked again, so only its name is left. */
 export function WorkUnread({ online, deviceName, failed, onRetry }: {
@@ -15,12 +18,17 @@ export function WorkUnread({ online, deviceName, failed, onRetry }: {
   return failed === null ? <Loader size="page" /> : <LoadFailed onRetry={onRetry}>{failed}</LoadFailed>;
 }
 
-/** At the end of the rows where one more page did not come. The rows that are there stay. */
-export function MoreFailed({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div className="flex items-center justify-center gap-2 py-2">
-      <p>Couldn’t load more</p>
-      <TargetButton size="small" onClick={onRetry}>Try again</TargetButton>
-    </div>
-  );
+/** At the end of the rows where one more page did not come. It stays through another try, and so do the rows that are there. */
+export function MoreFailed({ list, side, children }: {
+  list: Pick<WorkResult, "failure" | "loading" | "retry">;
+  side: "next" | "previous";
+  /** What stands here while nothing has failed. */
+  children?: ReactNode;
+}) {
+  const { failure, loading, retry } = list;
+  const [hasFailed, setHasFailed] = useState(failure === side);
+  // A list says what failed only while nothing is on its way.
+  const isFailed = failure === side || (hasFailed && failure === null && loading);
+  if (hasFailed !== isFailed) setHasFailed(isFailed);
+  return isFailed ? <FailedRow name="Couldn’t load more" busy={loading} onRetry={retry} /> : children;
 }

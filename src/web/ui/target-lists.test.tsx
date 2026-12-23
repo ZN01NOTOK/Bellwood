@@ -10,7 +10,7 @@ import { TargetCollapsible } from "./collapsible.tsx";
 import { Empty, EndBar, LoadFailed } from "./empty.tsx";
 import { Loader } from "./loader.tsx";
 import { ChoiceList, CommandList, commandListProps, Menu, MenuChoice, MenuItem, moveCommand } from "./menu.tsx";
-import { ChecklistRow, GroupTitle, QuietLine, Row, TargetFileCard } from "./row.tsx";
+import { ChecklistRow, FailedRow, GroupTitle, QuietLine, Row, TargetFileCard } from "./row.tsx";
 import { TargetSwitch } from "./switch.tsx";
 import { Folder, Plus } from "./target-icons.ts";
 
@@ -61,6 +61,18 @@ it("shows a row without onClick as text", () => {
   render(<Row name="Only shown" end="2h" />);
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
   expect(screen.getByText("Only shown")).toHaveAttribute("title", "Only shown");
+});
+
+it("keeps the line of a failed read while it is read again, and takes no second press", async () => {
+  const again = vi.fn();
+  const { rerender } = render(<FailedRow name="Couldn’t load more" onRetry={again} />);
+  const button = screen.getByRole("button", { name: "Try again" });
+  await userEvent.click(button);
+  rerender(<FailedRow name="Couldn’t load more" busy onRetry={again} />);
+  await userEvent.click(button);
+  expect(again).toHaveBeenCalledTimes(1);
+  expect(button).toHaveFocus();
+  expect(screen.getByText("Couldn’t load more")).toBeInTheDocument();
 });
 
 it("marks finished work in History with the same check as a finished step", () => {

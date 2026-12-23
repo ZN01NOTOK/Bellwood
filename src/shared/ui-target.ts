@@ -198,7 +198,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   chip: { target: ["Chip"] },
   badge: { target: ["Badge"] },
   tabs: { pending: ["TargetTabs"], legacy: ["Tabs", "TabsList", "TabsContent", "TabsTrigger"] },
-  row: { target: ["Row", "GroupTitle", "TargetFileCard", "QuietLine", "StepLines", "ChecklistRow"] },
+  row: { target: ["Row", "FailedRow", "GroupTitle", "TargetFileCard", "QuietLine", "StepLines", "ChecklistRow"] },
   collapsible: { target: ["TargetCollapsible"], shared: ["Collapsible", "CollapsibleTrigger", "CollapsibleContent"] },
   resizable: {
     target: ["TargetPaneGroup", "TargetPane", "TargetPaneHandle"],
@@ -254,6 +254,7 @@ export const TARGET_ERROR_PLACES = [
   { about: "A small action elsewhere", place: "A toast under the header" },
   { about: "A conversation you cannot write in", place: "In place of the message box" },
   { about: "A view that could not load", place: "In the center of the view, with Try again" },
+  { about: "A part of a list that could not load", place: "On a line of the list, with Try again right after the text" },
 ] as const;
 
 export interface TargetRule {
@@ -333,7 +334,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:settings-rows",
-    rule: "A Settings or Profile row has its name on the left and may end with one muted value and one control. Copy and Reset act only on the row’s content. An installation can show a loader and progress before Cancel. Show CLI config sync status as a muted value beside the control. In Channels, each headed column has one control instead of the ordinary row ending. If the row opens a page, the name and any independent controls are separate actions. Without a separate control, the whole row opens the page. Computers shows This computer locally, Offline for a disconnected computer and no value for an online peer, followed by the menu. A question about a row takes the place of that row.",
+    rule: "A Settings or Profile row has its name on the left and may end with one muted value and one control. Copy and Reset act only on the row’s content. An installation can show a loader and progress before Cancel. Show CLI config sync status as a muted value beside the control. In Channels, each headed column has one control instead of the ordinary row ending. If the row opens a page, the name and any independent controls are separate actions. Without a separate control, the whole row opens the page. Computers shows This computer locally, Offline for a disconnected computer and no value for an online peer, followed by the menu. A question about a row, a field for its text and a code to compare take the place of the whole row, with one or two buttons at the end. The lines around it stay.",
     never: ["An explanation under a row", "A box around a group", "Pending counts in Computers", "Two menus without column headings", "A button inside a button"],
     retires: [],
   },
@@ -369,7 +370,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:empty-and-loading",
-    rule: "An empty view is one small icon and a few words. The first screen and a new project show only the message box. While something loads, the loader moves and there are no words. A view that could not load says so in its center with Try again.",
+    rule: "An empty view is one small icon and a few words. The first screen and a new project show only the message box. While something loads, the loader moves and there are no words. A view that could not load says so in its center with Try again. A folder or one more page that could not load says so on a line of its list, which stays while it is read again. A group with nothing in it says so on a line of its own.",
     never: ["The word Loading", "A welcome text", "A shimmer over words"],
     retires: [],
   },

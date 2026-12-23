@@ -401,6 +401,9 @@ describe("earlier messages", () => {
     expect(loadOlder).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(loadOlder).toHaveBeenCalledExactlyOnceWith(1);
+    view.show(sourceOf([makeSystemMessage({ id: 9 })], { hasMore: true, older: "loading", loadOlder }));
+    expect(screen.getByText("Couldn’t load earlier messages")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Try again/ })).toHaveAttribute("aria-busy", "true");
     view.show(sourceOf([makeSystemMessage({ id: 9 })], { hasMore: true, loadOlder }));
     expect(loadOlder).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();

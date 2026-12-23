@@ -22,7 +22,7 @@ export function OwnMessage({ message, isUnanswered = false }: { message: Message
   return (
     <div ref={mark} className="nc-parts">
       <div className="flex flex-col gap-2">
-        <MessageFiles files={files} end disabled={isTakenBack} />
+        <MessageFiles source={message.id} files={files} end disabled={isTakenBack} />
         {!isTakenBack && (message.text !== "" || files.length === 0) && (
           <TargetOwnMessage waiting={message.status === "cancelled" || (isFailed && !hasArrived)} actions={message.text === "" ? undefined : <CopyText text={message.text} />}>{message.text}</TargetOwnMessage>
         )}
@@ -35,10 +35,12 @@ export function OwnMessage({ message, isUnanswered = false }: { message: Message
 /** What the reader wrote and this window still holds. */
 export function OutgoingMessage({ pending }: { pending: PendingMessage }) {
   const client = useClient();
-  const files = useMemo(() => attachedFiles(pending.attachments, client.url), [pending.attachments, client]);
+  const files = useMemo(() => attachedFiles(pending.attachments, client.url).map((file) =>
+    pending.failure === "attachments_missing" && file.isImage ? { ...file, url: null } : file,
+  ), [pending.attachments, pending.failure, client]);
   return (
     <div className="flex flex-col gap-2">
-      <MessageFiles files={files} end />
+      <MessageFiles source={pending.clientId} files={files} end />
       {(pending.text !== "" || files.length === 0) && <TargetOwnMessage waiting>{pending.text}</TargetOwnMessage>}
     </div>
   );

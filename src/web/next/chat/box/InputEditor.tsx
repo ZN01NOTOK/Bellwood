@@ -45,7 +45,7 @@ const rowsOf = (kind: MenuKind, items: readonly MenuItem[]): CommandItem[] =>
 
 export function InputEditor({ source, commands, onSend, sendError, needsPermission = false, outside = null, draft, staging, stop, canWrite, showModel, dropZone, hadFocus, onManageProviders }: {
   /** Without a view the conversation begins with the first message. */
-  source: Omit<InputSource, "view" | "session" | "worker"> & { readonly view: InputSource["view"] | null };
+  source: Omit<InputSource, "view" | "session" | "worker"> & { readonly view: InputSource["view"] | null; readonly draftPmId?: number };
   /** For messages that are already there, so a new conversation has none. */
   commands: InputCommands | null;
   onSend: (text: string, files: File[]) => void;
@@ -221,7 +221,19 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
           <TargetIconButton size="tiny" quiet aria-label="Remove the Worker model" disabled={busy} onClick={() => draft.setPick(null)}><X /></TargetIconButton>
         </div>
       )}
-      {files.length > 0 && <ul aria-label="Files to send" className="contents">{files.map((item) => <StagedItem key={item.key} item={item} busy={busy} onRemove={() => staging.remove(item.key)} />)}</ul>}
+      {files.length > 0 && (
+        <ul aria-label="Files to send" className="contents">
+          {files.map((item) => (
+            <StagedItem
+              key={item.key}
+              item={item}
+              owner={{ pmId: view ? view.conversation.pmId : source.draftPmId, conversationId: view?.conversation.id }}
+              busy={busy}
+              onRemove={() => staging.remove(item.key)}
+            />
+          ))}
+        </ul>
+      )}
     </>
   ) : undefined;
   return (

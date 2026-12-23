@@ -33,7 +33,7 @@ const viewOf = (messages: InputSource["view"]["messages"], conversation = makeCo
 const unsent = (over: Partial<PendingMessage> = {}): PendingMessage => ({ clientId: "c1", conversationId: 1, pmId: 1, text: "Ship it", attachments: [], phase: "failed", createdAt: 1, ...over });
 const working = makeSession({ status: "running", activity: "working", activeTurnId: 7 });
 
-type Props = Partial<Pick<ChatInputProps, "place" | "autoFocus" | "dropZone" | "onViewReport" | "onManageProviders">>;
+type Props = Partial<Pick<ChatInputProps, "place" | "autoFocus" | "dropZone" | "notice" | "onOpenReports" | "onManageProviders">>;
 
 /** The box with the real drafts and staged files around it, as the shell keeps them. */
 function show(source: InputSource = sourceOf(), props: Props = {}, first: DeviceRead = ONLINE) {

@@ -9,7 +9,7 @@ import type { ChatInputProps } from "./box/ChatInput.tsx";
 import { useChatSource } from "./ChatMessages.tsx";
 
 /** The message box of one conversation, with the drafts, files and commands of the shell. Its computer must be the one that is open. */
-export function ChatBox({ target, place = "main", autoFocus = false, dropZone, onViewReport }: Pick<ChatInputProps, "place" | "autoFocus" | "dropZone" | "onViewReport"> & { readonly target: ChatTarget }) {
+export function ChatBox({ target, place = "main", autoFocus = false, dropZone, notice, onOpenReports }: Pick<ChatInputProps, "place" | "autoFocus" | "dropZone" | "notice" | "onOpenReports"> & { readonly target: ChatTarget }) {
   const { device, conversationId: id } = target;
   const { drafts, staging, send, actions, stop, rewind, retrySend, openManageProviders, computer } = useChatHost();
   const source = useChatSource(device, id);
@@ -21,7 +21,7 @@ export function ChatBox({ target, place = "main", autoFocus = false, dropZone, o
   const outcome = useLiveRead(device, (state) => (state && workerOutcomesOf(state, id).at(-1)) ?? null);
   const cards = useWaiting(device, pmId);
   // A list that may be longer gives no number to show.
-  const waiting = cards.complete ? cards.data?.filter((card) => card.conversationId === id).length : undefined;
+  const waiting = place === "main" && cards.complete ? cards.data?.filter((card) => card.conversationId === id).length : undefined;
   const commands = useMemo(() => ({ send, actions, stop, rewind, retrySend }), [send, actions, stop, rewind, retrySend]);
   if (!source) return null;
   const { view, session, pending } = source;
@@ -38,7 +38,8 @@ export function ChatBox({ target, place = "main", autoFocus = false, dropZone, o
       autoFocus={autoFocus}
       dropZone={dropZone}
       onManageProviders={() => openManageProviders(device)}
-      onViewReport={onViewReport}
+      notice={notice}
+      onOpenReports={onOpenReports}
     />
   );
 }

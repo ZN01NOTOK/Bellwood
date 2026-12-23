@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { attachmentsOf, isHandoverTraffic, isRewoundMessage, isSilentTriggerMessage } from "../../../shared/index.ts";
 import type { ConversationId, Message, MessageId, SessionState } from "../../../shared/index.ts";
 import type { TurnSummary } from "../../../shared/turn.ts";
@@ -42,6 +42,8 @@ export interface ChatLogProps extends Pick<ChatActs, "onOpenWorker" | "onOpenFil
   readonly source: ChatSource;
   /** The side panel is narrower than the main column. */
   readonly place?: "main" | "panel" | undefined;
+  /** What stands after the last message. */
+  readonly end?: ReactNode;
   readonly focus?: { readonly messageId: MessageId; readonly n: number } | null | undefined;
   readonly onFocusDone?: (() => void) | undefined;
 }
@@ -76,7 +78,7 @@ export function LogHead({ older, onRetry }: { older: OlderState | undefined; onR
 }
 
 /** The messages of one conversation, or of the older part of it that a jump opened. */
-export function LogRows({ source, place = "main", readerRef, jump, focus, onFocusDone }: Pick<ChatLogProps, "source" | "place"> & {
+export function LogRows({ source, place = "main", end = null, readerRef, jump, focus, onFocusDone }: Pick<ChatLogProps, "source" | "place" | "end"> & {
   readerRef: PlaceReader;
   jump: ReturnType<typeof useAskHistory>;
   focus: FocusTarget | null;
@@ -87,6 +89,7 @@ export function LogRows({ source, place = "main", readerRef, jump, focus, onFocu
   const { messages: loaded, turns, hasMore } = jump.history ?? view;
   const isDetached = jump.history?.joined === false;
   const pending = isDetached ? NO_PENDING : source.pending;
+  const after = isDetached ? null : end;
   const older = jump.history ? jump.older : source.older;
   const messages = useMemo(() => visibleMessages(loaded), [loaded]);
   const grouped = groupMessages(messages, turns);
@@ -107,7 +110,7 @@ export function LogRows({ source, place = "main", readerRef, jump, focus, onFocu
     items: rows,
     firstId: messages[0]?.id,
     pending,
-    lastKey: `${messages.findLast(addsRow)?.id ?? 0}:${pending.length}:${isBusy}`,
+    lastKey: `${messages.findLast(addsRow)?.id ?? 0}:${pending.length}:${isBusy}:${after !== null}`,
     streaming: isStreaming,
     hasMore,
     older,
@@ -126,7 +129,7 @@ export function LogRows({ source, place = "main", readerRef, jump, focus, onFocu
   const count = rows.length + pending.length;
   return (
     <div className="nc-log">
-      <div ref={log.logRef} role="log" aria-label="Messages" className="nc-scroll">
+      <div ref={log.logRef} role="log" aria-label="Messages" className={place === "panel" ? "nc-scroll nc-low" : "nc-scroll"}>
         <div ref={log.contentRef} className={`nc-column ${place === "panel" ? "nc-panel" : "nc-main"} ${isStreaming ? (log.followsGrowth ? "nc-follow" : "nc-still") : ""}`}>
           {hasMore && <LogHead older={older} onRetry={log.loadOlder} />}
           <div ref={log.listRef} className="nc-rows">
@@ -148,8 +151,9 @@ export function LogRows({ source, place = "main", readerRef, jump, focus, onFocu
               );
             })}
           </div>
-          {count === 0 && !isBusy && !hasMore && <Empty>No messages yet</Empty>}
-          {isBusy && liveKey === null && <div className={count === 0 ? "nc-next" : "nc-next pt-5"}><Turn turn={EMPTY_TURN} summary={undefined} live={live} hasReports={false} /></div>}
+          {place === "main" && count === 0 && !isBusy && !hasMore && <Empty>No messages yet</Empty>}
+          {isBusy && liveKey === null && <div className={count === 0 ? "nc-next" : "nc-next nc-after"}><Turn turn={EMPTY_TURN} summary={undefined} live={live} hasReports={false} /></div>}
+          {after !== null && <div className={count === 0 ? "nc-next" : "nc-next nc-after"}>{after}</div>}
           <div className="nc-end" />
         </div>
       </div>
@@ -159,7 +163,7 @@ export function LogRows({ source, place = "main", readerRef, jump, focus, onFocu
 }
 
 /** One visit to a conversation. It starts where the reader left it, and notes the place at its end while the rows are still on the page. */
-export function ChatVisit({ device, source, place = "main", focus: asked = null, onFocusDone: onAskedDone, onOpenWorker, onOpenFile }: ChatLogProps) {
+export function ChatVisit({ device, source, place = "main", end, focus: asked = null, onFocusDone: onAskedDone, onOpenWorker, onOpenFile }: ChatLogProps) {
   const { conversation } = source.view;
   const [owner] = useState(() => ({ device, pmId: conversation.pmId, conversationId: conversation.id }));
   const [kept] = useState(() => chatPlaceOf(owner));
@@ -184,12 +188,12 @@ export function ChatVisit({ device, source, place = "main", focus: asked = null,
   const acts = useMemo<ChatActs>(() => ({ device, opened, onOpenWorker, onOpenFile }), [device, opened, onOpenWorker, onOpenFile]);
   return (
     <ChatActsContext.Provider value={acts}>
-      <LogRows key={jump.anchor} source={source} place={place} readerRef={readerRef} jump={jump} focus={focus} onFocusDone={onFocusDone} />
+      <LogRows key={jump.anchor} source={source} place={place} end={end} readerRef={readerRef} jump={jump} focus={focus} onFocusDone={onFocusDone} />
     </ChatActsContext.Provider>
   );
 }
 
 /** The messages of a conversation. It keeps where the reader was until the window closes. */
-export function ChatLog({ device, source, place, focus, onFocusDone, onOpenWorker, onOpenFile }: ChatLogProps) {
-  return <ChatVisit key={`${device}:${source.view.conversation.id}`} device={device} source={source} place={place} focus={focus} onFocusDone={onFocusDone} onOpenWorker={onOpenWorker} onOpenFile={onOpenFile} />;
+export function ChatLog({ device, source, place, end, focus, onFocusDone, onOpenWorker, onOpenFile }: ChatLogProps) {
+  return <ChatVisit key={`${device}:${source.view.conversation.id}`} device={device} source={source} place={place} end={end} focus={focus} onFocusDone={onFocusDone} onOpenWorker={onOpenWorker} onOpenFile={onOpenFile} />;
 }

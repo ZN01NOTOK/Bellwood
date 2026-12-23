@@ -17,6 +17,18 @@ export interface EdgeItem {
   readonly dismiss?: (() => void) | null;
 }
 
+/** A sentence from the panel around the conversation, about something that the reader did there. */
+export interface ChatNotice {
+  /** A new failure needs a new one. */
+  readonly id: string;
+  readonly text: string;
+  readonly title?: string | undefined;
+  readonly action?: EdgeItem["action"];
+  readonly onDismiss: () => void;
+}
+
+export const noticeOf = ({ id, text, title, action, onDismiss }: ChatNotice): EdgeItem => ({ id: `outside:${id}`, text, title, isOwn: true, dismiss: onDismiss, ...(action ? { action } : {}) });
+
 export interface EdgeState {
   readonly shown: string | null;
   readonly known: readonly string[];
@@ -51,6 +63,9 @@ export interface EdgeFacts {
   readonly isTooLong: boolean;
   /** Questions and permissions that wait for an answer. */
   readonly waiting: number;
+  /** This Worker asked for a permission. */
+  readonly needsPermission: boolean;
+  readonly outside: EdgeItem | null;
   readonly onSendAgain: (pending: PendingMessage) => void;
   readonly onChooseAgain: (pending: PendingMessage) => void;
   readonly onUploadAgain: () => void;
@@ -82,13 +97,15 @@ function unsentItem(pending: PendingMessage, { computer, retrying, onSendAgain, 
 
 /** Everything that wants the top edge now, first the latest thing that the reader did. */
 export function edgeItems(facts: EdgeFacts): EdgeItem[] {
-  const { pending, undelivered, stop, isTooLong, waiting } = facts;
+  const { pending, undelivered, stop, isTooLong, waiting, needsPermission, outside } = facts;
   const items: (EdgeItem | null)[] = [
     isTooLong ? { id: "long", text: "This message is too long", isOwn: true, dismiss: null } : null,
     noticeItem(facts),
+    outside,
     ...pending.toReversed().map((item) => unsentItem(item, facts)),
     undelivered && { id: `undelivered:${undelivered.key}`, text: "Not sent", title: undelivered.reason ?? undefined, isOwn: true, action: { label: "Try again", run: undelivered.retry, busy: undelivered.busy } },
     stop.failed ? { id: "stop", text: "Couldn’t stop it", isOwn: true, action: { label: "Try again", run: stop.onStop } } : null,
+    needsPermission ? { id: "permission", text: "A permission is waiting. Not ready yet", isOwn: false, isNews: true, dismiss: null } : null,
     waiting > 0 ? { id: "waiting", text: `${waiting === 1 ? "1 question is" : `${waiting} questions are`} waiting. Not ready yet`, isOwn: false, isNews: true, dismiss: null } : null,
   ];
   return items.filter((item) => item !== null);

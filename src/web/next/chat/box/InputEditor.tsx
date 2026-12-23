@@ -16,7 +16,6 @@ import { EndBar } from "../../../ui/empty.tsx";
 import { TargetTextarea } from "../../../ui/input.tsx";
 import { CommandList, commandListProps } from "../../../ui/menu.tsx";
 import type { CommandItem } from "../../../ui/menu.tsx";
-import { Strip } from "../../../ui/strip.tsx";
 import { FileText, Folder, Plus, X } from "../../../ui/target-icons.ts";
 import { readDropped } from "../../../upload.ts";
 import type { DraftSlot, StagedFiles } from "../../../upload.ts";
@@ -25,7 +24,8 @@ import { useFileDrop } from "../../../useFileDrop.ts";
 import type { StopControl } from "../../../useStop.ts";
 import { workerPickLabels } from "../../../worker-pick.ts";
 import { edgeItems, EMPTY_EDGE, foldEdge, nextEdge } from "./edge.ts";
-import type { EdgeFacts } from "./edge.ts";
+import type { EdgeFacts, EdgeItem } from "./edge.ts";
+import { EdgeStrip } from "./EdgeStrip.tsx";
 import type { InputCommands, InputSource } from "./ChatInput.tsx";
 import { ModelChoice } from "./ModelChoice.tsx";
 import { StagedItem } from "./StagedFiles.tsx";
@@ -43,9 +43,15 @@ const rowsOf = (kind: MenuKind, items: readonly MenuItem[]): CommandItem[] =>
     return [{ id: String(index), name, ...(kind === "file" ? { icon: item.id.endsWith("/") ? Folder : FileText } : {}) }];
   });
 
-export function InputEditor({ source, commands, draft, staging, stop, canWrite, showModel, dropZone, hadFocus, onManageProviders }: {
-  source: InputSource;
-  commands: InputCommands;
+export function InputEditor({ source, commands, onSend, sendError, needsPermission = false, outside = null, draft, staging, stop, canWrite, showModel, dropZone, hadFocus, onManageProviders }: {
+  /** Without a view the conversation begins with the first message. */
+  source: Omit<InputSource, "view" | "session" | "worker"> & { readonly view: InputSource["view"] | null };
+  /** For messages that are already there, so a new conversation has none. */
+  commands: InputCommands | null;
+  onSend: (text: string, files: File[]) => void;
+  sendError?: string;
+  needsPermission?: boolean;
+  outside?: EdgeItem | null;
   draft: DraftSlot;
   staging: StagedFiles;
   stop: StopControl;
@@ -58,7 +64,7 @@ export function InputEditor({ source, commands, draft, staging, stop, canWrite, 
   onManageProviders?: (() => void) | undefined;
 }) {
   const { view, pending, pm, personaRev, project, computer, waiting = 0 } = source;
-  const { id, kind } = view.conversation;
+  const id = view?.conversation.id ?? null;
   const value = useStore(draft.store);
   const pick = useStore(draft.pick);
   const focusRev = useStore(draft.focusRev);
@@ -77,7 +83,7 @@ export function InputEditor({ source, commands, draft, staging, stop, canWrite, 
   const hasContent = value.trim() !== "" || files.length > 0;
   const canSend = canWrite && hasContent && !isTooLong && !busy;
   const submit = () => {
-    if (canSend) staging.track(commands.send(id, value.trim(), files.map(({ file }) => file)));
+    if (canSend) onSend(value.trim(), files.map(({ file }) => file));
   };
 
   const write = (text: string, at: number) => {
@@ -85,8 +91,8 @@ export function InputEditor({ source, commands, draft, staging, stop, canWrite, 
     setCursor(at);
     draft.set(text);
   };
-  const isPm = kind === "pm";
-  const suggestions = useMemo(() => conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined), [id, client, isPm]);
+  const isPm = view?.conversation.kind === "pm";
+  const suggestions = useMemo(() => (id === null ? undefined : conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined)), [id, client, isPm]);
   const suggest = useComposerSuggest({
     source: suggestions,
     value,
@@ -153,7 +159,7 @@ export function InputEditor({ source, commands, draft, staging, stop, canWrite, 
       stop.onStop();
       return true;
     }
-    const taken = commands.rewind(id, stop.stopping, draft.get());
+    const taken = id === null || !commands ? null : commands.rewind(id, stop.stopping, draft.get());
     if (taken) draft.restore(taken.text, taken.workerPick);
     return taken !== null;
   });
@@ -169,13 +175,17 @@ export function InputEditor({ source, commands, draft, staging, stop, canWrite, 
 
   const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
   const [edge, setEdge] = useState(EMPTY_EDGE);
-  const last = view.messages.findLast((message) => message.sender === "user");
+  const last = view?.messages.findLast((message) => message.sender === "user");
   const isUndelivered = last?.status === "failed" && last.meta?.["deliveryConfirmed"] !== true;
   const facts: EdgeFacts = {
-    computer, staging, pending, retrying, stop, isTooLong, waiting,
-    undelivered: isUndelivered ? { key: String(last.id), reason: last.failureReason, retry: () => commands.actions.onRetryMessage(last.id), busy: commands.actions.retry[last.id] === "retrying" } : null,
+    computer, staging, pending, retrying, stop, isTooLong, waiting, needsPermission,
+    outside: sendError && hasContent ? {
+      id: `first:${staging.owner}`, text: `Not sent. ${sendError}`, isOwn: true,
+      ...(canSend ? { action: { label: "Try again", run: submit } } : {}),
+    } : outside,
+    undelivered: isUndelivered && commands ? { key: String(last.id), reason: last.failureReason, retry: () => commands.actions.onRetryMessage(last.id), busy: commands.actions.retry[last.id] === "retrying" } : null,
     onSendAgain: ({ clientId }) => {
-      if (!canWrite) return;
+      if (!canWrite || !commands) return;
       setRetrying((now) => new Set([...now].filter((one) => pending.some((item) => item.clientId === one)).concat(clientId)));
       commands.retrySend(clientId);
     },
@@ -202,7 +212,7 @@ export function InputEditor({ source, commands, draft, staging, stop, canWrite, 
     if (!event.repeat) submit();
   };
   const isNew = isPm && view.messages.length === 0 && !view.hasMore && pending.length === 0;
-  const placeholder = isPm ? (isNew ? `What should ${project} work on first?` : `Message ${project}`) : view.workerKind === "side_chat" ? "Ask on the side" : "Message";
+  const placeholder = isPm ? (isNew ? `What should ${project} work on first?` : `Message ${project}`) : !view || view.workerKind === "side_chat" ? "Ask on the side" : "Message";
   const attachments = files.length > 0 || pick ? (
     <>
       {pick && (
@@ -222,16 +232,7 @@ export function InputEditor({ source, commands, draft, staging, stop, canWrite, 
         </div>
       )}
       <TargetMessageBox
-        notice={shown && (
-          <Strip
-            id={shown.id}
-            role={shown.isNews ? "status" : "alert"}
-            {...(shown.action ? { action: { label: shown.action.label, busy: shown.action.busy ?? false, onClick: shown.action.run } } : {})}
-            {...(shown.dismiss === null ? {} : { onDismiss: shown.dismiss ?? (() => setEdge((now) => foldEdge(now, shown.id))) })}
-          >
-            <span title={shown.title}>{shown.text}</span>
-          </Strip>
-        )}
+        notice={shown && <EdgeStrip item={shown} onFold={() => setEdge((now) => foldEdge(now, shown.id))} />}
         attachments={attachments}
         editor={
           <TargetTextarea

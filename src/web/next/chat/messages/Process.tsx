@@ -51,6 +51,17 @@ export function RawFailure({ text }: { text: string }) {
   );
 }
 
+/** Work that stopped before it left anything else to show. The line opens the reason, where there is one. */
+export function StoppedLine({ id, reason }: { id: string; reason: string }) {
+  const [isOpen, toggle] = useOpened(id);
+  return (
+    <>
+      <QuietLine {...(reason === "" ? {} : { onOpen: toggle, expanded: isOpen })}>It stopped</QuietLine>
+      {reason !== "" && isOpen && <RawFailure text={reason} />}
+    </>
+  );
+}
+
 /** How long a piece of work took, and what was done in it. */
 export function EndedWork({ id, view, isStopped, failure }: {
   id: string;

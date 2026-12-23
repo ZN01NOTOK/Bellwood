@@ -66,7 +66,7 @@ export const Turn = memo(function Turn({ turn, summary, live, hasReports }: Turn
   });
   const reply = isRunning ? null : replyOf(turn.parts);
   return (
-    <div className="flex flex-col gap-5">
+    <div className="nc-parts">
       {partsTogether(turn.parts).map((group) => (
         <div key={group[0]!.id} className={isWorkerCard(group[0]!) ? "nc-workers" : "contents"}>
           {group.map((message) =>

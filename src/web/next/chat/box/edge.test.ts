@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PendingMessage } from "../../../state.ts";
 import { makeAttachment } from "../../../test-utils.ts";
-import { edgeItems, EMPTY_EDGE, foldEdge, nextEdge } from "./edge.ts";
+import { edgeItems, EMPTY_EDGE, foldEdge, nextEdge, noticeOf } from "./edge.ts";
 import type { EdgeFacts, EdgeItem } from "./edge.ts";
 
 const unsent = (over: Partial<PendingMessage> = {}): PendingMessage => ({ clientId: "c1", conversationId: 1, pmId: 1, text: "Ship it", attachments: [], phase: "failed", createdAt: 1, ...over });
 
 const factsOf = (over: Partial<EdgeFacts> = {}): EdgeFacts => ({
   computer: "Tokyo", staging: { files: [], notice: null, dismissNotice: vi.fn() }, pending: [], retrying: new Set(), undelivered: null,
-  stop: { failed: false, onStop: vi.fn() }, isTooLong: false, waiting: 0, onSendAgain: vi.fn(), onChooseAgain: vi.fn(), onUploadAgain: vi.fn(), ...over,
+  stop: { failed: false, onStop: vi.fn() }, isTooLong: false, waiting: 0, needsPermission: false, outside: null, onSendAgain: vi.fn(), onChooseAgain: vi.fn(), onUploadAgain: vi.fn(), ...over,
 });
 const linesOf = (over: Partial<EdgeFacts>) => edgeItems(factsOf(over)).map(({ text, action }) => (action ? `${text} [${action.label}]` : text));
 const file = (name: string) => ({ key: name, file: new File(["x"], name) });
@@ -26,6 +26,8 @@ describe("what the edge can say", () => {
     ["a file that is gone", { pending: [unsent({ failure: "attachments_missing", attachments: [makeAttachment({ name: "a.txt" })] })] }, ["Not sent, a.txt was moved or deleted [Choose again]"]],
     ["a refused message", { pending: [unsent({ failure: "rejected", reason: { text: "Too many files", raw: "400" } })] }, ["Not sent. Too many files"]],
     ["a message that is on its way", { pending: [unsent({ phase: "sending" })] }, []],
+    ["a permission that a Worker waits for", { needsPermission: true }, ["A permission is waiting. Not ready yet"]],
+    ["what failed around the conversation", { outside: noticeOf({ id: "stop", text: "Couldn’t stop it", action: { label: "Try again", run: vi.fn() }, onDismiss: vi.fn() }) }, ["Couldn’t stop it [Try again]"]],
     ["one question", { waiting: 1 }, ["1 question is waiting. Not ready yet"]],
     ["more questions", { waiting: 3 }, ["3 questions are waiting. Not ready yet"]],
   ])("%s", (_, facts, lines) => expect(linesOf(facts)).toEqual(lines));

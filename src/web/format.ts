@@ -254,6 +254,7 @@ export function formatArchiveRemaining(archivedAt: number, now: number): string 
 }
 
 export function archiveDaysLeft(archivedAt: number, now: number): string | undefined {
-  const days = Math.ceil((archivedAt + PM_ARCHIVE_RETENTION_MS - now) / (24 * 60 * 60 * 1000));
+  // A screen keeps its time for up to a minute, so it can be earlier than an archive that just happened.
+  const days = Math.ceil((archivedAt + PM_ARCHIVE_RETENTION_MS - Math.max(now, archivedAt)) / (24 * 60 * 60 * 1000));
   return days > 0 ? `${days} ${days === 1 ? "day" : "days"} left` : undefined;
 }

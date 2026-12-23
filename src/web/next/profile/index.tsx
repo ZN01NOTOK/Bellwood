@@ -7,6 +7,7 @@ import { AreaRoot } from "../../ui/area.tsx";
 import { Empty, LoadFailed } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
+import { useArchive } from "./home-model.ts";
 import { ProfileActions } from "./ProfileActions.tsx";
 import { ProfileHistory } from "./ProfileHistory.tsx";
 import { ProfileHome } from "./ProfileHome.tsx";
@@ -46,6 +47,7 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
   const { load, retry, set } = usePersona(pm.id, rev);
   const [isRetrying, setRetrying] = useState(false);
   const archived = pm.archivedAt != null;
+  const archive = useArchive(pm, onArchived);
   const own = ownPageOf(page, project);
 
   const openCapabilities = useEffectEvent(onOpenCapabilities);
@@ -139,6 +141,7 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
             readOnly={readOnly}
             pinned={pinned}
             pinDisabled={pinDisabled}
+            archive={archive}
             onTogglePin={onTogglePin}
             onArchived={onArchived}
           />

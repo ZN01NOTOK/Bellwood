@@ -364,6 +364,31 @@ describe("New session, Pin and Archive", () => {
     await waitFor(() => expect(onArchived).toHaveBeenCalledTimes(1));
   });
 
+  it.each(["the ledger", "the answer"])("tells the column once that it was archived when %s comes first", async (first) => {
+    const onArchived = vi.fn();
+    let answer!: () => void;
+    api.archivePm = () => new Promise((resolve) => {
+      answer = () => resolve({ status: 200, body: { pm: makePm({ archivedAt: 1_000 }) } });
+    });
+    const view = await open({ onArchived });
+    await press(await ask("Archive"), "Archive");
+    await waitFor(() => expect(posts(new RegExp(API_PATHS.archivePm(1)))).toHaveLength(1));
+    const listed = () => view.rerender(<Column onArchived={onArchived} pm={makePm({ name: NAME, archivedAt: 1_000 })} />);
+    if (first === "the ledger") listed();
+    else await act(async () => answer());
+    expect(onArchived).toHaveBeenCalledTimes(1);
+    if (first === "the ledger") await act(async () => answer());
+    else listed();
+    expect(onArchived).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays on a project that was archived elsewhere", async () => {
+    const onArchived = vi.fn();
+    const view = await open({ onArchived });
+    view.rerender(<Column onArchived={onArchived} pm={makePm({ name: NAME, archivedAt: 1_000 })} />);
+    expect(onArchived).not.toHaveBeenCalled();
+  });
+
   it("keeps the question open when it could not archive", async () => {
     api.archivePm = () => FAILED;
     const onArchived = vi.fn();

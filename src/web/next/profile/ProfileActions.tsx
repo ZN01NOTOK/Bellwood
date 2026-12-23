@@ -5,8 +5,9 @@ import { useClient } from "../../device-scope.tsx";
 import { TargetButton } from "../../ui/button.tsx";
 import { Confirm } from "../../ui/confirm.tsx";
 import { useConfirmed } from "./home-model.ts";
+import type { useArchive } from "./home-model.ts";
 
-export function ProfileActions({ pm, renewing, switching, readOnly, pinned, pinDisabled, onTogglePin, onArchived }: {
+export function ProfileActions({ pm, renewing, switching, readOnly, pinned, pinDisabled, archive, onTogglePin, onArchived }: {
   pm: Pm;
   /** A handoff to a new session is on its way. */
   renewing: boolean;
@@ -15,13 +16,14 @@ export function ProfileActions({ pm, renewing, switching, readOnly, pinned, pinD
   readOnly: boolean;
   pinned: boolean;
   pinDisabled: boolean;
+  /** Held by the pane, since these buttons go away as soon as the project is archived. */
+  archive: ReturnType<typeof useArchive>;
   onTogglePin: (pinned: boolean) => void;
   onArchived: () => void;
 }) {
   const client = useClient();
   const [asking, setAsking] = useState<"renew" | "archive" | null>(null);
   const renew = useConfirmed(pm.id, "Couldn’t start a new session", () => client.postRenewSession(pm.id));
-  const archive = useConfirmed(pm.id, "Not archived", () => client.postArchivePm(pm.id));
   const subject = `${client.device ?? ""}:${pm.id}`;
   const close = () => {
     setAsking(null);

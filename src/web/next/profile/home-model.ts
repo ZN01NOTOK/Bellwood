@@ -1,3 +1,4 @@
+import { useEffect, useEffectEvent } from "react";
 import { AVAILABILITY_LABELS, isAgentVendor, isSelectable, pickableVendorCatalogs, vendorLabel } from "../../../shared/index.ts";
 import type { AgentSetting, FallbackChoice, PersonaView, Pm, PmFallbackChoice, PmId } from "../../../shared/index.ts";
 import { useReadMutation } from "../../data-view.ts";
@@ -71,4 +72,19 @@ export function useConfirmed(pmId: PmId, what: string, send: () => Promise<unkno
     run: (onDone: () => void) => mutate(undefined, { onSuccess: onDone }),
     reset,
   };
+}
+
+/** Archives a project. The ledger can say that it is archived before the request is answered, and either one ends it. */
+export function useArchive(pm: Pm, onArchived: () => void) {
+  const client = useClient();
+  const archive = useConfirmed(pm.id, "Not archived", () => client.postArchivePm(pm.id));
+  const isDone = archive.busy && pm.archivedAt != null;
+  const finish = useEffectEvent(() => {
+    archive.reset();
+    onArchived();
+  });
+  useEffect(() => {
+    if (isDone) finish();
+  }, [isDone]);
+  return archive;
 }

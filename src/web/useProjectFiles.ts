@@ -117,7 +117,8 @@ export function useProjectLayers({ deviceKey, pmId, places }: { deviceKey: Devic
     combine: layersOf,
   }, qc);
   const refresh = useCallback(() => {
-    void qc.refetchQueries({ queryKey: ["project-files", deviceKey, pmId], type: "active" }, { cancelRefetch: false });
+    // An answer that is still on its way may have left before the change that the reader comes back for.
+    void qc.refetchQueries({ queryKey: ["project-files", deviceKey, pmId], type: "active" });
   }, [qc, deviceKey, pmId]);
   const retry = useCallback(({ folderId, relPath }: ProjectLayerPlace) => {
     void qc.refetchQueries({ queryKey: dirKeyOf(deviceKey, pmId, folderId, relPath), exact: true }, { cancelRefetch: false });

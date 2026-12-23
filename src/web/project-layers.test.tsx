@@ -81,9 +81,23 @@ describe("the open folders of a file tree", () => {
     const view = open(at(""));
     await waitFor(() => expect(names(view)).toEqual([["a.md"]]));
     read.mockResolvedValue(pageOf("", "b.md"));
-    act(() => void back());
+    act(() => { back(); });
     await waitFor(() => expect(names(view)).toEqual([["b.md"]]));
     expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads again when the reader comes back during a read, and keeps the newer answer", async () => {
+    const view = open(at(""));
+    await waitFor(() => expect(names(view)).toEqual([["a.md"]]));
+    let answerOld!: () => void;
+    read.mockImplementationOnce((_pm, _folder, relPath) => new Promise((resolve) => { answerOld = () => resolve(pageOf(relPath, "old.md")); }));
+    act(() => view.result.current.refresh());
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    read.mockResolvedValue(pageOf("", "new.md"));
+    act(() => view.result.current.refresh());
+    await waitFor(() => expect(names(view)).toEqual([["new.md"]]));
+    await act(async () => answerOld());
+    expect(names(view)).toEqual([["new.md"]]);
   });
 
   it("keeps what it had when a check fails, and says so when there was nothing", async () => {

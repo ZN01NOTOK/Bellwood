@@ -1,0 +1,76 @@
+import { createContext, isValidElement, memo, useContext, useMemo } from "react";
+import type * as React from "react";
+import ReactMarkdown, { type Options } from "react-markdown";
+import { CHART_CLOSED_ATTR } from "../charts/remark-chart-blocks.ts";
+import { codeSource, languageOf, TargetCodeBlock } from "../components/CodeBlock.tsx";
+import { cn } from "../lib/utils.ts";
+import { TargetImage } from "./image.tsx";
+
+export interface ProseFence {
+  language: string;
+  code: string;
+  /** False while the reply is still writing it. */
+  closed: boolean;
+}
+
+export interface ProseTarget {
+  kind: "link" | "image";
+  url: string;
+  /** The alternative text of a picture. */
+  alt: string;
+}
+
+interface ProseHandlers {
+  /** Draws a fenced block its own way, such as a chart. Null leaves it a code block. */
+  fence?: ((block: ProseFence) => React.ReactNode) | undefined;
+  /** Opens a link or a picture inside the app. Without an answer a link opens in a new tab. */
+  opens?: ((target: ProseTarget) => (() => void) | undefined) | undefined;
+}
+
+const ProseContext = createContext<ProseHandlers>({});
+
+function ProseLink({ href = "", children }: React.ComponentProps<"a">) {
+  const open = useContext(ProseContext).opens?.({ kind: "link", url: href, alt: "" });
+  if (open) return <button type="button" className="t-link" onClick={open}>{children}</button>;
+  // A file that is gone and an address that is not safe both arrive empty, and only their words are left.
+  if (href === "") return <>{children}</>;
+  return <a className="t-link" href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+}
+
+function ProseImage({ src, alt = "" }: React.ComponentProps<"img">) {
+  const url = typeof src === "string" ? src : "";
+  const open = useContext(ProseContext).opens?.({ kind: "image", url, alt });
+  if (url === "") return <>{alt}</>;
+  return <TargetImage src={url} alt={alt} {...(open ? { onOpen: open } : {})} />;
+}
+
+function ProseTable({ children }: React.ComponentProps<"table">) {
+  return <div className="t-table"><table>{children}</table></div>;
+}
+
+function ProsePre({ children }: React.ComponentProps<"pre">) {
+  const { fence } = useContext(ProseContext);
+  const props = isValidElement<{ className?: string; children?: React.ReactNode; [CHART_CLOSED_ATTR]?: string }>(children) ? children.props : {};
+  const language = languageOf(props.className);
+  const code = codeSource(props.children);
+  return fence?.({ language, code, closed: props[CHART_CLOSED_ATTR] === "true" }) ?? <TargetCodeBlock code={code} language={language} />;
+}
+
+// These stay the same objects, so that a reply that grows keeps its pictures and charts.
+const PARTS = { a: ProseLink, img: ProseImage, table: ProseTable, pre: ProsePre };
+
+/** Markdown in the message text. Headings keep their level and have the size of the text. */
+export const TargetProse = memo(function TargetProse({ text, remarkPlugins, fence, opens }: ProseHandlers & {
+  text: string;
+  /** How the owner reads Markdown. Keep the list itself between renders. */
+  remarkPlugins?: Options["remarkPlugins"];
+}) {
+  const handlers = useMemo(() => ({ fence, opens }), [fence, opens]);
+  const content = useMemo(() => <ReactMarkdown remarkPlugins={remarkPlugins} components={PARTS}>{text}</ReactMarkdown>, [text, remarkPlugins]);
+  return <ProseContext value={handlers}><div className="t-prose">{content}</div></ProseContext>;
+});
+
+/** What you wrote, at the end of the line in its own gray. While it waits to be sent it has only an outline. */
+export function TargetOwnMessage({ children, waiting = false, className }: { children: React.ReactNode; waiting?: boolean; className?: string }) {
+  return <div className={cn("t-own", className)} data-waiting={waiting || undefined}>{children}</div>;
+}

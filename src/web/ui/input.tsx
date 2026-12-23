@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 
@@ -15,4 +16,33 @@ const BARE_FIELD =
 export function Textarea({ className, variant = "field", ...props }: React.ComponentProps<"textarea"> & { variant?: "field" | "bare" }) {
   const base = variant === "bare" ? BARE_FIELD : cn(FIELD, "min-h-24 resize-y rounded-panel py-2 leading-relaxed");
   return <textarea data-slot="textarea" className={cn(base, className)} {...props} />;
+}
+
+/** Target look: a pill on its own line. An error is an ink line around it and one sentence below. */
+export function TargetField({ icon, end, error, className, ...props }: React.ComponentProps<"input"> & {
+  icon?: React.ReactNode;
+  end?: React.ReactNode;
+  error?: string | null;
+}) {
+  const note = useId();
+  const failed = error != null && error !== "";
+  return (
+    <div>
+      <label className="t-field" data-error={failed || undefined}>
+        {icon}
+        <TargetInput aria-invalid={failed || undefined} aria-describedby={failed ? note : undefined} className={className} {...props} />
+        {end}
+      </label>
+      {failed && <p id={note} role="alert" className="t-field-note">{error}</p>}
+    </div>
+  );
+}
+
+/** Target look: only the text, for a line that already has its label. */
+export function TargetInput({ className, ...props }: React.ComponentProps<"input">) {
+  return <input autoComplete="off" className={cn("t-input", className)} {...props} />;
+}
+
+export function TargetTextarea({ className, ...props }: React.ComponentProps<"textarea">) {
+  return <textarea className={cn("t-input", className)} {...props} />;
 }

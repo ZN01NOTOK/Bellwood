@@ -1,4 +1,4 @@
-import { parseSync } from "oxc-parser";
+import { parseSync, type Node } from "oxc-parser";
 import {
   AST_EXPRESSION_WRAPPERS,
   isAstNode,
@@ -545,6 +545,7 @@ export function checkButtonIconInvariant(buttonSource: string, allWebFiles: read
 }
 
 const PART_ELEMENTS = ["button", "input", "select", "textarea", "dialog", "svg"] as const;
+type Program = ReturnType<typeof parseSync>["program"];
 type OwnPart = (typeof PART_ELEMENTS)[number] | "alert";
 
 // A null name is a spread or a computed key, which can set any prop.
@@ -574,9 +575,9 @@ function isHiddenFileInput(props: readonly WrittenProp[]): boolean {
   return staticStringValue(fixed.get("type")) === "file" && (hidden === true || unwrapExpression(hidden)?.value === true);
 }
 
-// Shared parts draw for every screen, but only select.tsx may render a native select.
-function mayDraw(file: string, part: OwnPart): boolean {
-  return part === "select" ? file === "src/web/ui/select.tsx" : file.startsWith("src/web/ui/");
+// Parts draw for every screen, but only select.tsx may render a native select.
+function mayDraw(file: string, part: OwnPart, inTarget: boolean): boolean {
+  return part === "select" ? file === "src/web/ui/select.tsx" : inTarget || file.startsWith("src/web/ui/");
 }
 
 function ownElements(names: readonly unknown[], props: readonly WrittenProp[]): OwnPart[] {
@@ -604,14 +605,16 @@ function ownPartsOf(node: AstNode): OwnPart[] {
 /**
  * Counts what a file renders itself instead of taking the shared part, for a baseline that only goes down.
  * An alert is any "alert" string, however it reaches the role. A control or drawing is a tag written in JSX or in `createElement`.
+ * `targetsOf` finds the code that may draw, the registered target exports of a file.
  * Not a full lock: it misses a tag held in a variable, a renamed `createElement` or `jsx()`, tags in an HTML string,
  * and another element that acts as a control (`role="button"`, `contentEditable`).
  */
-export function findTsxOwnParts(file: string, source: string): HigGuardHit[] {
+export function findTsxOwnParts(file: string, source: string, targetsOf: (program: Program) => readonly Node[] = () => []): HigGuardHit[] {
   const normalized = file.replaceAll("\\", "/");
   const { program, errors } = parseSync(file, source);
   if (errors.length > 0) throw new Error(`${file} parse failed: ${errors[0]!.message}`);
   const hits: HigGuardHit[] = [];
+  const targets = targetsOf(program);
 
   const visit = (raw: unknown): void => {
     if (Array.isArray(raw)) {
@@ -620,8 +623,9 @@ export function findTsxOwnParts(file: string, source: string): HigGuardHit[] {
     }
     if (!isAstNode(raw)) return;
     const parts = ownPartsOf(raw);
+    const inTarget = targets.some((target) => target.start <= raw.start && raw.end <= target.end);
     for (const part of parts) {
-      if (mayDraw(normalized, part)) continue;
+      if (mayDraw(normalized, part, inTarget)) continue;
       hits.push({
         file: normalized,
         check: `tsx-own-${part}`,

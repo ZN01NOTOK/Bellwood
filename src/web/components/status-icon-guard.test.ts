@@ -7,6 +7,7 @@ const REPO = resolve(".");
 const WEB_DIR = resolve("src/web");
 const GLYPH_SOURCE = "src/web/ui/status-glyphs.tsx";
 const ICON_LIBRARY = "src/web/ui/icons.ts";
+const ICON_FILES = [ICON_LIBRARY, "src/web/ui/target-icons.ts"];
 const STATUS_ICON_NAMES = ["Loader2", "LoaderCircle", "CircleCheck", "Clock", "Clock3", "Circle", "MessageCircleMore"] as const;
 const STATUS_SURFACES = [
   "src/web/components/WorkStatusIcon.tsx",
@@ -61,7 +62,7 @@ describe("status icon single source", () => {
   it("never imports or uses lucide status names outside the glyph source and allowlisted non-status uses", () => {
     const violations: string[] = [];
     for (const file of sources) {
-      if (file === GLYPH_SOURCE || file === ICON_LIBRARY) continue;
+      if (file === GLYPH_SOURCE || ICON_FILES.includes(file)) continue;
       for (const name of STATUS_ICON_NAMES) {
         if (new RegExp(`\\b${name}\\b`).test(codes.get(file)!) && !nameUseAllowed(file, name)) violations.push(`${file}: ${name}`);
       }

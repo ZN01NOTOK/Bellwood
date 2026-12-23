@@ -1,9 +1,11 @@
 import { StatusShimmer } from "../components/StatusShimmer.tsx";
-import { forwardRef } from "react";
+import { forwardRef, type ReactNode, type Ref } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
-import { Button } from "./button.tsx";
+import { Button, TargetIconButton } from "./button.tsx";
 import { ArrowLeft, X } from "./icons.ts";
+import { StateMark, type TargetState } from "./status-glyphs.tsx";
+import { ArrowLeft as TargetArrowLeft, X as TargetX } from "./target-icons.ts";
 
 export interface PanelHeaderProps {
   variant?: "tabs" | "detail";
@@ -276,5 +278,43 @@ export function PanelState({
     >
       {message}
     </div>
+  );
+}
+
+/** Target look: a column or a page with its name at the top. The body scrolls, unless the caller fills it. */
+export function TargetPanel({ title, state, place = "side", mode = "scroll", onBack, backLabel = "Back", onClose, closeLabel = "Close", actions, strip, foot, bodyRef, children }: {
+  title: string;
+  /** The state of the Worker that the panel is about. */
+  state?: TargetState;
+  /** side is a column beside the conversation, chat is the conversation, and settings is a page of the Settings window. */
+  place?: "side" | "chat" | "settings";
+  /** scroll has padding of its own, virtual scrolls a list that measures itself, and fill neither scrolls nor pads. */
+  mode?: "scroll" | "virtual" | "fill";
+  onBack?: () => void;
+  backLabel?: string;
+  onClose?: () => void;
+  closeLabel?: string;
+  /** Icon buttons before the cross. */
+  actions?: ReactNode;
+  /** The error or the news of this panel, right under its header. */
+  strip?: ReactNode;
+  /** What stays at the bottom, such as a message box. */
+  foot?: ReactNode;
+  /** The element that scrolls. */
+  bodyRef?: Ref<HTMLDivElement>;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={title} className="t-panel" data-place={place}>
+      <header className="t-panel-head" data-back={onBack ? "" : undefined}>
+        {onBack && <TargetIconButton aria-label={backLabel} onClick={onBack}><TargetArrowLeft /></TargetIconButton>}
+        <h2 className="t-panel-title" title={title}>{state && <StateMark state={state} />}<span className="t-button-text">{title}</span></h2>
+        {actions}
+        {onClose && <TargetIconButton quiet aria-label={closeLabel} onClick={onClose}><TargetX /></TargetIconButton>}
+      </header>
+      {strip}
+      <div ref={bodyRef} className="t-panel-body" data-mode={mode}>{children}</div>
+      {foot && <div className="t-panel-foot">{foot}</div>}
+    </section>
   );
 }

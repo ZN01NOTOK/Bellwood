@@ -12,7 +12,7 @@ const owners: typeof UI_PART_EXPORTS = {
   settingsRow: { target: ["TargetSettingsRow"], legacy: ["SettingsRow"] },
   icon: { target: ["Plus"] },
   loader: { target: ["Loader"] },
-  row: { target: ["Row"] },
+  row: { target: ["Row", "GroupTitle"] },
   switch: { target: ["TargetSwitch"], legacy: ["Switch"] },
   chip: { target: ["Chip"] },
   modelPicker: { target: ["ModelPicker"] },
@@ -33,7 +33,7 @@ const PARTS: Record<string, string> = {
   "src/web/ui/target-icons.ts": 'import { createElement } from "react"; export const Plus = () => createElement("svg");',
   "src/web/ui/icons.ts": 'export { Plus } from "lucide-react";',
   "src/web/ui/loader.tsx": "export const Loader = () => <svg />;",
-  "src/web/ui/row.tsx": "export const Row = () => <div />;",
+  "src/web/ui/row.tsx": "export const Row = () => <div />; export const GroupTitle = () => <div />;",
   "src/web/ui/switch.tsx": "export const Switch = () => <button />; export const TargetSwitch = () => <button />;",
   "src/web/ui/chip.tsx": "export const Chip = () => <button />;",
   "src/web/components/ModelPicker.tsx": "export const ModelPicker = () => <div />;",
@@ -290,7 +290,7 @@ describe("the end of a settings row", () => {
     import { Loader } from "../../ui/loader.tsx";
     import { Popover, PopoverTrigger, TargetPopoverContent } from "../../ui/popover.tsx";
     import { Menu, MenuItem, commandListProps } from "../../ui/menu.tsx";
-    import { Row } from "../../ui/row.tsx";
+    import { GroupTitle, Row } from "../../ui/row.tsx";
     import { TargetSwitch } from "../../ui/switch.tsx";
     import { Chip } from "../../ui/chip.tsx";
     import { TargetInput } from "../../ui/input.tsx";
@@ -473,6 +473,29 @@ describe("the end of a settings row", () => {
     ["columns that go away", `{...(busy ? { ${columns("who").replace("columns={", "columns: ").slice(0, -1)} } : {})}`, heads],
   ])("stops columns with %s", (_name, props, around) => {
     expect(row(props, "", around)).toEqual(["settings-row"]);
+  });
+
+  const groupTitle = (...items: string[]) => `<GroupTitle name="Groups" columns={[${items.join(", ")}]} />`;
+  const headed = (id: string, label = `"${id}"`) => `{ id: "${id}", label: ${label} }`;
+
+  it("sees the headings that a group title draws over its rows", () => {
+    expect(row(columns("who", "what"), "", groupTitle(headed("who"), headed("what")))).toEqual([]);
+    expect(row(columns("who"), "", `<header>${groupTitle(headed("who", "name"))}</header>`)).toEqual([]);
+  });
+
+  it.each([
+    ["one heading missing", columns("who", "what"), groupTitle(headed("who"))],
+    ["another order", columns("what", "who"), groupTitle(headed("who"), headed("what"))],
+    ["an empty heading", columns("who"), groupTitle(headed("who", '""'))],
+    ["a heading that is empty in one state", columns("who"), groupTitle(headed("who", 'busy ? "Who" : ""'))],
+    ["a heading in one state", columns("who"), groupTitle(`busy && ${headed("who")}`)],
+    ["a title in one state", columns("who"), `{busy && ${groupTitle(headed("who"))}}`],
+    ["a hidden title", columns("who"), `<div hidden>${groupTitle(headed("who"))}</div>`],
+    ["headings that cannot be read", columns("who"), '<GroupTitle name="Groups" columns={rows} />'],
+    ["a heading without a label", columns("who"), groupTitle('{ id: "who", text: "Who" }')],
+    ["the same list on another part", columns("who"), groupTitle(headed("who")).replace("GroupTitle", "Row")],
+  ])("stops columns under a group title with %s", (_name, props, around) => {
+    expect(row(props, "", around)).toContain("settings-row");
   });
 
   const who = '<span id="who">Who</span>';

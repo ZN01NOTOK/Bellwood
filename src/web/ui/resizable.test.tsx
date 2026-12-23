@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { computePaneLayout, Pane, PaneGroup, PaneHandle } from "./resizable.tsx";
+import { computePaneLayout, Pane, PaneGroup, PaneHandle, TargetPane, TargetPaneGroup, TargetPaneHandle } from "./resizable.tsx";
 
 function mockHorizontalLayout(groupWidth = 1400, sepWidth = 2, rootPx = 16) {
   document.documentElement.style.fontSize = `${rootPx}px`;
@@ -354,5 +354,35 @@ describe("computePaneLayout", () => {
     expect(computePaneLayout([], 1000, 17.5)).toBeNull();
     expect(computePaneLayout([{ id: "list" }], 0, 17.5)).toBeNull();
     expect(computePaneLayout([{ id: "list" }], 1000, 0)).toBeNull();
+  });
+});
+
+describe("target panes", () => {
+  afterEach(() => {
+    document.documentElement.style.fontSize = "";
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("follow the same width rules: one commit for a keyboard resize, inside the limits, and the caller's reset on double-click", () => {
+    mockHorizontalLayout(1400, 0);
+    const commit = vi.fn();
+    const reset = vi.fn();
+    render(
+      <TargetPaneGroup id="target">
+        <TargetPane id="chat" minRem={30}>chat</TargetPane>
+        <TargetPaneHandle label="Resize panel" onReset={reset} />
+        <TargetPane id="panel" defaultRem={23} minRem={20} maxRem={24} onCommit={commit}>panel</TargetPane>
+      </TargetPaneGroup>,
+    );
+    const handle = screen.getByRole("separator", { name: "Resize panel" });
+    fireEvent.focus(handle);
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(commit).toHaveBeenCalledTimes(1);
+    const rem = commit.mock.calls[0]![0] as number;
+    expect(rem).toBeGreaterThan(23);
+    expect(rem).toBeLessThanOrEqual(24);
+    fireEvent.doubleClick(handle);
+    expect(reset).toHaveBeenCalledTimes(1);
   });
 });

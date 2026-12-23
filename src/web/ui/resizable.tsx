@@ -99,8 +99,9 @@ export function computePaneLayout(panes: readonly PaneSpec[], availablePx: numbe
   }));
 }
 
-export function PaneGroup({ id, className, children }: PaneGroupProps): React.ReactElement {
-  const groupElRef = useRef<HTMLDivElement>(null);
+/** Keeps the layout of one group inside the limits of its panes and tells each pane its new width when a drag ends. */
+function usePaneGroup() {
+  const elementRef = useRef<HTMLDivElement>(null);
   const groupRef = useGroupRef();
   const listenersRef = useRef(new Map<string, CommitListener>());
   const specsRef = useRef(new Map<string, PaneSpec>());
@@ -125,7 +126,7 @@ export function PaneGroup({ id, className, children }: PaneGroupProps): React.Re
 
   const reconcile = useCallback((layout: Layout) => {
     const group = groupRef.current;
-    const availablePx = measureAvailableAxisPx(groupElRef.current);
+    const availablePx = measureAvailableAxisPx(elementRef.current);
     if (!group || !(availablePx > 0)) return;
     const paneIds = Object.keys(layout);
     const panes = paneIds.flatMap((paneId) => specsRef.current.get(paneId) ?? []);
@@ -146,7 +147,7 @@ export function PaneGroup({ id, className, children }: PaneGroupProps): React.Re
 
   useLayoutEffect(syncGeometry);
   useLayoutEffect(() => {
-    const element = groupElRef.current;
+    const element = elementRef.current;
     if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(syncGeometry);
     observer.observe(element);
@@ -155,11 +156,11 @@ export function PaneGroup({ id, className, children }: PaneGroupProps): React.Re
 
   const context = useMemo(() => ({ registerCommit, registerSpec }), [registerCommit, registerSpec]);
 
-  const handleLayoutChanged = useCallback((layout: Layout, meta: LayoutChangedMeta) => {
+  const onLayoutChanged = useCallback((layout: Layout, meta: LayoutChangedMeta) => {
     const prev = settledLayoutRef.current;
     settledLayoutRef.current = layout;
     if (!meta.isUserInteraction) return;
-    const availablePx = measureAvailableAxisPx(groupElRef.current);
+    const availablePx = measureAvailableAxisPx(elementRef.current);
     for (const [paneId, listener] of listenersRef.current) {
       const nextPct = layout[paneId];
       if (nextPct === undefined) continue;
@@ -169,25 +170,11 @@ export function PaneGroup({ id, className, children }: PaneGroupProps): React.Re
     }
   }, []);
 
-  return (
-    <PaneGroupContext.Provider value={context}>
-      <Group
-        id={id}
-        elementRef={groupElRef}
-        groupRef={groupRef}
-        orientation="horizontal"
-        className={cn("min-h-0 min-w-0 flex-1", className)}
-        onLayoutChange={reconcile}
-        onLayoutChanged={handleLayoutChanged}
-      >
-        {children}
-      </Group>
-    </PaneGroupContext.Provider>
-  );
+  return { context, elementRef, groupRef, onLayoutChange: reconcile, onLayoutChanged };
 }
 
-/** Postcondition: renders a resizable pane that never leaves [minRem, maxRem]. */
-export function Pane({ id, defaultRem, minRem, maxRem, onCommit, className, children }: PaneProps): React.ReactElement {
+/** Registers one pane with its group and turns its rem limits into what the library takes. */
+function usePane({ id, defaultRem, minRem, maxRem, onCommit }: Omit<PaneProps, "className" | "children">) {
   const ctx = useContext(PaneGroupContext);
   const latestPxRef = useRef<number>(0);
 
@@ -211,17 +198,48 @@ export function Pane({ id, defaultRem, minRem, maxRem, onCommit, className, chil
     });
   }, [ctx, id, maxRem, minRem, onCommit]);
 
+  return {
+    defaultSize: defaultRem !== undefined ? `${defaultRem}rem` : undefined,
+    minSize: minRem !== undefined ? `${minRem}rem` : undefined,
+    maxSize: maxRem !== undefined ? `${maxRem}rem` : undefined,
+    resizeBehavior: maxRem !== undefined ? "preserve-pixel-size" as const : "preserve-relative-size" as const,
+    onResize: (size: { inPixels: number }) => {
+      latestPxRef.current = size.inPixels;
+    },
+  };
+}
+
+export function PaneGroup({ id, className, children }: PaneGroupProps): React.ReactElement {
+  const group = usePaneGroup();
+  return (
+    <PaneGroupContext.Provider value={group.context}>
+      <Group
+        id={id}
+        elementRef={group.elementRef}
+        groupRef={group.groupRef}
+        orientation="horizontal"
+        className={cn("min-h-0 min-w-0 flex-1", className)}
+        onLayoutChange={group.onLayoutChange}
+        onLayoutChanged={group.onLayoutChanged}
+      >
+        {children}
+      </Group>
+    </PaneGroupContext.Provider>
+  );
+}
+
+/** Postcondition: renders a resizable pane that never leaves [minRem, maxRem]. */
+export function Pane({ className, children, ...props }: PaneProps): React.ReactElement {
+  const pane = usePane(props);
   return (
     <Panel
-      id={id}
-      defaultSize={defaultRem !== undefined ? `${defaultRem}rem` : undefined}
-      minSize={minRem !== undefined ? `${minRem}rem` : undefined}
-      maxSize={maxRem !== undefined ? `${maxRem}rem` : undefined}
-      groupResizeBehavior={maxRem !== undefined ? "preserve-pixel-size" : "preserve-relative-size"}
+      id={props.id}
+      defaultSize={pane.defaultSize}
+      minSize={pane.minSize}
+      maxSize={pane.maxSize}
+      groupResizeBehavior={pane.resizeBehavior}
       className={cn("flex min-h-0 min-w-0 flex-col", className)}
-      onResize={(size) => {
-        latestPxRef.current = size.inPixels;
-      }}
+      onResize={pane.onResize}
     >
       {children}
     </Panel>
@@ -237,6 +255,50 @@ export function PaneHandle({ seam, label, onReset }: PaneHandleProps): React.Rea
       className="pane-handle cursor-col-resize"
       onDoubleClick={(e) => {
         e.preventDefault();
+        onReset();
+      }}
+    />
+  );
+}
+
+/** Target look: columns side by side, with the same width rules as the outgoing desktop. */
+export function TargetPaneGroup({ id, children }: Omit<PaneGroupProps, "className">): React.ReactElement {
+  const group = usePaneGroup();
+  return (
+    <PaneGroupContext.Provider value={group.context}>
+      <Group id={id} elementRef={group.elementRef} groupRef={group.groupRef} orientation="horizontal" className="t-panes" onLayoutChange={group.onLayoutChange} onLayoutChanged={group.onLayoutChanged}>
+        {children}
+      </Group>
+    </PaneGroupContext.Provider>
+  );
+}
+
+/** Target look: one column. The caller keeps its width in rem, and it never leaves [minRem, maxRem]. */
+export function TargetPane({ children, ...props }: Omit<PaneProps, "className">): React.ReactElement {
+  const pane = usePane(props);
+  return (
+    <Panel id={props.id} defaultSize={pane.defaultSize} minSize={pane.minSize} maxSize={pane.maxSize} groupResizeBehavior={pane.resizeBehavior} className="t-pane" onResize={pane.onResize}>
+      {children}
+    </Panel>
+  );
+}
+
+/** Target look: the hairline between two columns. Drag it, move it with the arrow keys, or double-click it for the default width. */
+export function TargetPaneHandle({ label, line = true, onReset }: {
+  /** Names the column that it resizes. */
+  label: string;
+  /** Without a line where the color of the columns already parts them, as beside the left column. */
+  line?: boolean;
+  onReset: () => void;
+}): React.ReactElement {
+  return (
+    <Separator
+      aria-label={label}
+      data-line={line || undefined}
+      disableDoubleClick
+      className="t-pane-handle"
+      onDoubleClick={(event) => {
+        event.preventDefault();
         onReset();
       }}
     />

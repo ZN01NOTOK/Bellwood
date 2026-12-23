@@ -150,7 +150,7 @@ export function originOf(graph: UiGraph, { from, name }: Binding, seen = new Set
 }
 
 const PART_FILES = new Map<string, PartKey>(
-  [UI_PARTS, UI_PARTS_TO_BUILD].flatMap((parts) => Object.entries(parts).map(([key, file]): [string, PartKey] => [file, key as PartKey])),
+  [UI_PARTS, UI_PARTS_TO_BUILD].flatMap((parts) => Object.entries<string>(parts).map(([key, file]): [string, PartKey] => [file, key as PartKey])),
 );
 const LEGACY_FILES: ReadonlySet<string> = new Set(Object.values(LEGACY_UI_PARTS));
 

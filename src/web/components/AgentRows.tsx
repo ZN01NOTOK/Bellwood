@@ -53,12 +53,12 @@ export function settingOf(draft: AgentDraft, catalog?: ModelCatalog | null): { o
   return { ok: true, setting: { vendor: draft.vendor, ...splitModelEffort(draft.vendor, model, draft.effort === "" ? null : draft.effort, catalog) } };
 }
 
-function modelOf(draft: AgentDraft): string | null {
+export function modelOf(draft: AgentDraft): string | null {
   if (draft.modelChoice === CUSTOM_MODEL) return draft.customModel.trim() || null;
   return draft.modelChoice === "" ? null : draft.modelChoice;
 }
 
-function withModel(draft: AgentDraft, modelChoice: string, catalog: ModelCatalog): AgentDraft {
+export function withModel(draft: AgentDraft, modelChoice: string, catalog: ModelCatalog): AgentDraft {
   const next = { ...draft, modelChoice, customModel: modelChoice === CUSTOM_MODEL ? draft.customModel : "" };
   if (next.effort !== "" && !effortsFor(catalog, modelOf(next)).includes(next.effort)) next.effort = "";
   return next;

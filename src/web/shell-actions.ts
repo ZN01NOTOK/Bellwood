@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { Pm, PmId } from "../shared/index.ts";
 import { dropRestoredDrafts, rewriteStoredDrafts } from "./auto-reload.ts";
-import type { NewPmDevice } from "./components/NewPmDialog.tsx";
+import type { NewPmDevice } from "./new-pm-draft.ts";
 import type { HubClient } from "./client.ts";
 import { LOCAL_DEVICE, conversationKey, projectDeviceLabel, type DeviceKey, type DeviceView } from "./devices.ts";
 import { draftTargetOf, type DraftOwner, type DraftOwners } from "./draft-owners.ts";

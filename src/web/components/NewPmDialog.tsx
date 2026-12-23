@@ -1,50 +1,25 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import { TriangleAlert } from "../ui/icons.ts";
 import { BusyIcon } from "../ui/status-glyphs.tsx";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import {
-  MAX_PERSONA_BYTES,
-  isSelectable,
-  normalizeName,
-  utf8Bytes,
-  type ConversationId,
-  type ServerInfo,
-} from "../../shared/index.ts";
-import type { HubClient } from "../client.ts";
-import { DeviceScope, useClient } from "../device-scope.tsx";
-import type { DeviceKey, DeviceStatus } from "../devices.ts";
-import { errorText, nameError, errorLine, errorTitle, type ErrorLike } from "../format.ts";
+import { useEffect, useRef, type ReactNode } from "react";
+import type { ConversationId } from "../../shared/index.ts";
+import { DeviceScope } from "../device-scope.tsx";
+import type { DeviceKey } from "../devices.ts";
+import { errorLine, errorTitle, type ErrorLike } from "../format.ts";
+import { canCreateOn, useNewPmDevice, useNewPmDraft, type NewPmDevice } from "../new-pm-draft.ts";
 import { cn } from "../lib/utils.ts";
-import { useModelCatalog, useModelCatalogs } from "../models.tsx";
-import { useServerInfo } from "../server-info.tsx";
 import { useMobileShell } from "../shell-layout.ts";
 import { DiscardConfirmDialog } from "../unsaved-guard.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogForm } from "../ui/dialog.tsx";
 import { Input, Textarea } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
-import { AgentRows, draftOf, settingOf, type AgentDraft } from "./AgentRows.tsx";
 import { CollapsibleGroup, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
-import { newPmDefaultVendor, newPmProviderNotice } from "./new-pm-provider.ts";
+import { AgentRows } from "./AgentRows.tsx";
 
-export interface NewPmDevice {
-  key: DeviceKey;
-  name: string;
-  status: DeviceStatus;
-  client: HubClient;
-  canWrite?: () => boolean;
-  canReceiveCreated?: () => boolean;
-  server: ServerInfo;
-}
+export type { NewPmDevice } from "../new-pm-draft.ts";
 
-interface Submission {
-  name: string;
-  folder: string;
-  persona: string;
-  created: boolean;
-}
-
-function discardMessage(submitted: Submission | null, error: ErrorLike | null): string {
+function discardMessage(submitted: ReturnType<typeof useNewPmDraft>["submitted"], error: ErrorLike | null): string {
   if (submitted?.created) return "Project created. Switching discards only your unsent edits.";
   if (submitted) return "Switching discards edits but won’t cancel creation.";
   if (error) return "Creation failed. Switching devices discards your draft.";
@@ -66,91 +41,14 @@ function NewPmForm({
   onCreated: (conversationId: ConversationId) => void;
   onManageProviders?: () => void;
 }) {
-  const client = useClient();
-  const allCatalogs = useModelCatalogs();
-  const [name, setName] = useState("");
-  const [folder, setFolder] = useState("");
-  const [pickedAgent, setAgent] = useState<AgentDraft | null>(null);
-  const defaultVendor = newPmDefaultVendor(allCatalogs);
-  const defaultAgent = useMemo(() => draftOf({ vendor: defaultVendor, model: null, effort: null }), [defaultVendor]);
-  const agent = pickedAgent ?? defaultAgent;
-  const [persona, setPersona] = useState("");
-  const [submitted, setSubmitted] = useState<Submission | null>(null);
-  const locked = submitted !== null;
-  const dirty = submitted
-    ? name !== submitted.name || folder !== submitted.folder || persona !== submitted.persona
-    : name !== "" || folder !== "" || persona !== "" || agent.vendor !== defaultVendor ||
-      agent.modelChoice !== defaultAgent.modelChoice || agent.customModel !== "" || agent.effort !== "";
-  const [desktopDraft, setDesktopDraft] = useState(!mobile);
-  if (!mobile && !desktopDraft) setDesktopDraft(true);
-  const protectEdits = desktopDraft && dirty;
-  const keepOpen = switchConfirmation !== null || (locked && protectEdits);
-  const successAction = useRef<"keep" | "navigate" | null>(null);
-  useLayoutEffect(() => {
-    successAction.current = keepOpen ? "keep" : "navigate";
-    return () => { successAction.current = null; };
-  }, [keepOpen]);
-  const [error, setError] = useState<ErrorLike | null>(null);
-  const [picking, setPicking] = useState(false);
-  const [pickError, setPickError] = useState<ErrorLike | null>(null);
-  const canPick = useServerInfo().folderPicker;
-
-  const cleanName = normalizeName(name);
-  const nameProblem = nameError(name);
-  const personaTooLong = utf8Bytes(persona) > MAX_PERSONA_BYTES;
-  const agentCatalog = useModelCatalog(agent.vendor);
-  const agentResult = settingOf(agent, agentCatalog);
-  const vendorUsable = isSelectable(agentCatalog.availability);
-  const writable = canWrite();
-  const canSubmit = writable && cleanName !== null && !personaTooLong && agentResult.ok && vendorUsable && !locked;
-  const providerNotice = newPmProviderNotice(agentCatalog, allCatalogs);
-
-  const pickFolder = async () => {
-    if (!canWrite()) return;
-    setPicking(true);
-    setPickError(null);
-    try {
-      const startDir = folder.trim();
-      const { path } = await client.postPickFolder(startDir ? { startDir } : {});
-      if (path !== null) setFolder(path);
-    } catch (err) {
-      setPickError(errorText(err));
-    } finally {
-      setPicking(false);
-    }
-  };
-
-  const submit = async (e: React.SubmitEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (cleanName === null || !canSubmit || !agentResult.ok || !canWrite()) return;
-    const draft = { name, folder, persona };
-    setSubmitted({ ...draft, created: false });
-    setError(null);
-    try {
-      const { vendor, model, effort } = agentResult.setting;
-      const mainFolder = folder.trim();
-      const res = await client.postCreatePm({
-        name: cleanName,
-        vendor,
-        ...(model !== null ? { defaultModel: model } : {}),
-        ...(effort !== null ? { effort } : {}),
-        persona,
-        ...(mainFolder ? { folder: mainFolder } : {}),
-      });
-      if (successAction.current === "keep") {
-        setSubmitted({ ...draft, created: true });
-      } else if (successAction.current === "navigate") {
-        onCreated(res.conversationId);
-        setSubmitted(null);
-      }
-    } catch (err) {
-      setError(errorText(err));
-      setSubmitted(null);
-    }
-  };
+  const {
+    name, setName, folder, setFolder, persona, setPersona, agent, setAgent,
+    dirty, protectEdits, submitted, locked, nameProblem, personaTooLong, providerNotice, writable, canSubmit,
+    pickFolder, picking, pickError, canPick, submit, error,
+  } = useNewPmDraft({ mobile, switching: switchConfirmation !== null, canWrite, onCreated });
 
   return (
-    <DialogForm className={mobile ? "gap-0" : "settings-ui"} onSubmit={(e) => void submit(e)}>
+    <DialogForm className={mobile ? "gap-0" : "settings-ui"} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <DialogBody className={mobile ? "mx-0 my-0 px-4 py-4" : "mb-0 scroll-py-1 pb-1"}>
         <div className="info-list grid grid-cols-1">
           <div className={mobile ? "flex items-center gap-3 pb-3" : "pb-2"}>
@@ -311,15 +209,13 @@ function DevicePicker({
   onCreated: (device: DeviceKey, conversationId: ConversationId) => void;
   onManageProviders?: (device: DeviceKey) => void;
 }) {
-  const [key, setKey] = useState(defaultDevice);
-  const [pendingDevice, setPendingDevice] = useState<DeviceKey | null>(null);
+  const { device, setKey, pendingDevice, setPendingDevice, confirmSwitch } = useNewPmDevice(devices, defaultDevice);
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (pendingDevice === null) return;
     const source = trigger.current;
     return () => source?.focus();
   }, [pendingDevice]);
-  const device = devices.find((d) => d.key === key);
   if (!device) return <p role="status">Computer unavailable</p>;
   const renderDeviceRow = (confirmSwitch: boolean) =>
     devices.length > 1 ? (
@@ -351,13 +247,9 @@ function DevicePicker({
         renderDeviceRow={renderDeviceRow}
         switchConfirmation={pendingDevice === null ? null : {
           onKeep: () => setPendingDevice(null),
-          onDiscard: () => {
-            setPendingDevice(null);
-            const target = devices.find((d) => d.key === pendingDevice);
-            if (target?.status === "online" && target.canWrite?.() !== false) setKey(target.key);
-          },
+          onDiscard: confirmSwitch,
         }}
-        canWrite={() => device.status === "online" && device.canWrite?.() !== false}
+        canWrite={() => canCreateOn(device)}
         onCreated={(conversationId) => { if (device.canReceiveCreated?.() !== false) onCreated(device.key, conversationId); }}
         {...(onManageProviders !== undefined ? { onManageProviders: () => onManageProviders(device.key) } : {})}
       />

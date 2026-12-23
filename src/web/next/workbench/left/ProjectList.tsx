@@ -6,15 +6,17 @@ import { conversationKey, isReadOnly } from "../../../devices.ts";
 import type { SidebarRow } from "../../../sidebar.ts";
 import { useProjectPins } from "../../../sidebar-pin.ts";
 import { Badge } from "../../../ui/badge.tsx";
+import { TargetIconButton } from "../../../ui/button.tsx";
 import { LoadFailed } from "../../../ui/empty.tsx";
 import { GroupTitle, Row } from "../../../ui/row.tsx";
 import { Strip } from "../../../ui/strip.tsx";
-import { Archive, Bell, Monitor, Pin } from "../../../ui/target-icons.ts";
+import { Archive, Bell, Monitor, Pin, Plus } from "../../../ui/target-icons.ts";
 import { Footer } from "./Footer.tsx";
 import { ProjectNotice } from "./ProjectNotice.tsx";
 import { ProjectRow } from "./ProjectRow.tsx";
 
 export interface ListActions {
+  create: (device: string) => void;
   pick: ShellContent["select"];
   info: (device: string, pmId: number) => void;
   router: () => void;
@@ -74,6 +76,9 @@ export function ProjectList({ model, shell, actions, floating, routerRef }: {
             <section key={group.key} aria-label={group.name}>
               <div ref={heading(group.key)}>
                 <GroupTitle name={group.name} icon={Monitor} end={status} open={open}
+                  action={group.writable && (
+                    <TargetIconButton aria-label={`New project manager on ${group.name}`} onClick={() => actions.create(group.key)}><Plus /></TargetIconButton>
+                  )}
                   onToggle={group.active.length ? () => setExpanded(prev => new Map(prev).set(group.key, !open)) : undefined} />
               </div>
               {open && <ul>{group.active.map(row)}</ul>}

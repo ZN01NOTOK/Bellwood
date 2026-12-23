@@ -14,6 +14,7 @@ import { useTerminalShortcut } from "../../use-project-terminal.ts";
 import { WorkContext } from "../../work-visit.ts";
 import type { ChatPlace } from "../chat-place.ts";
 import "./layout.css";
+import { NewProject } from "./create/NewProject.tsx";
 import { ProjectList } from "./left/ProjectList.tsx";
 import { ProjectNotice } from "./left/ProjectNotice.tsx";
 import { useProjectNavigation } from "./left/use-project-navigation.ts";
@@ -157,6 +158,13 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
               </TargetPaneGroup>
             </TargetPane>
           </TargetPaneGroup>
+          {content.creating && (
+            <NewProject key={content.creationDevice} devices={content.newPmDevices} defaultDevice={content.creationDevice}
+              visible={model.navigation.nav.settings === null}
+              onCreated={list.created}
+              onClose={() => content.setCreating(false)}
+              onProviders={device => content.openSettingsSection("providers", device)} />
+          )}
         </WorkContext.Provider>
       </FilePreviewHostProvider>
     </AreaRoot>

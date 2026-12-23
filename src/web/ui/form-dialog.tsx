@@ -4,11 +4,11 @@ import { useMobileShell } from "../shell-layout.ts";
 import { TargetButton, TargetIconButton } from "./button.tsx";
 import { TargetWindow } from "./dialog.tsx";
 import { TargetInput, TargetTextarea } from "./input.tsx";
-import { Strip } from "./strip.tsx";
+import { Strip, type StripAction } from "./strip.tsx";
 import { X } from "./target-icons.ts";
 
 /** A window that creates something: its name, one line for each field, a row of chips and the verb. Enter in a line creates it. */
-export function FormDialog({ open, title, children, chips, verb = "Create", ready, busy = false, error, onSubmit, onClose }: {
+export function FormDialog({ open, title, children, chips, verb = "Create", ready, busy = false, closeWhileBusy = false, error, errorAction, onSubmit, onClose }: {
   open: boolean;
   title: string;
   /** FormLine for each field. */
@@ -18,11 +18,15 @@ export function FormDialog({ open, title, children, chips, verb = "Create", read
   /** Everything that is needed is filled in. */
   ready: boolean;
   busy?: boolean;
+  /** Closing leaves the request running without navigating when it finishes. */
+  closeWhileBusy?: boolean;
   error?: string | null;
+  errorAction?: StripAction;
   onSubmit: () => void;
   onClose: () => void;
 }) {
   const phone = useMobileShell();
+  const locked = busy && !closeWhileBusy;
   const lines = useRef<HTMLFieldSetElement>(null);
   const submit = () => {
     if (ready && !busy) onSubmit();
@@ -37,12 +41,12 @@ export function FormDialog({ open, title, children, chips, verb = "Create", read
     submit();
   };
   return (
-    <TargetWindow open={open} onClose={onClose} label={title} width="form" locked={busy} firstFocus={() => lines.current?.querySelector("input, textarea")}>
+    <TargetWindow open={open} onClose={onClose} label={title} width="form" locked={locked} firstFocus={() => lines.current?.querySelector("input, textarea")}>
       <header className="t-form-head">
         <h2 className="t-form-title" aria-hidden="true" title={title}>{title}</h2>
-        <TargetIconButton quiet aria-label="Close" disabled={busy} onClick={onClose}><X /></TargetIconButton>
+        <TargetIconButton quiet aria-label="Close" disabled={locked} onClick={onClose}><X /></TargetIconButton>
       </header>
-      {error && <Strip place="window">{error}</Strip>}
+      {error && <Strip id={error} action={errorAction} place="window">{error}</Strip>}
       <fieldset ref={lines} className="t-form" disabled={busy} data-busy={busy || undefined} onKeyDown={onKeyDown}>{children}</fieldset>
       <div className="t-form-foot">
         <fieldset className="t-form-chips" disabled={busy}>{chips}</fieldset>

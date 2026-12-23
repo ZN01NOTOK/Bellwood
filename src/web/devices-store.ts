@@ -43,6 +43,12 @@ export class DevicesStore {
     subscribe: (listener) => this.store.subscribe((next, prev) => {
       if (next.reads !== prev.reads) listener(next.reads, prev.reads);
     }),
+    live: {
+      getState: () => this.store.getState(),
+      getInitialState: () => this.store.getInitialState(),
+      subscribe: (listener) => this.store.subscribe(listener),
+      ensureConversation: (device, id) => this.hubs.get(device)?.ensureConversation(id),
+    },
   };
   readonly waiting: WaitingSource = {
     getState: () => this.store.getState(),

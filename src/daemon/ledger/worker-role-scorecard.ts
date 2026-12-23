@@ -5,7 +5,7 @@ import {
   ROLE_SCORECARD_SCAN_MAX_WORKERS,
   ROLE_SCORECARD_SHORT_WINDOW_MS,
 } from "../../shared/limits.ts";
-import type { ReviewVerdict } from "../../shared/review.ts";
+import type { ReviewFact, ReviewVerdict } from "../../shared/review.ts";
 import type { WorkerRoleId } from "../../shared/memory.ts";
 import { parseWorkerReport } from "../../shared/worker.ts";
 import type {
@@ -198,6 +198,8 @@ function collectMessageFacts(
         if (status === "problem" || status === "gave_up" || status === "unformatted") {
           facts.hadProblem = true;
         }
+        const fact = meta?.reviewFact as ReviewFact | undefined;
+        if (fact && fact.verification !== "verified") continue;
         const parsed = parseWorkerReport(row.text);
         if (parsed.kind === "ok" && parsed.report.verdict !== null) {
           facts.reviewVerdicts.push({ verdict: parsed.report.verdict, createdAt: row.created_at });

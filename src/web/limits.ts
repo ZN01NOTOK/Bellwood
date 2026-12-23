@@ -7,7 +7,14 @@ export const IMAGE_PROBE_TIMEOUT_MS = 4500;
 export const SCROLLBAR_IDLE_HIDE_MS = 900;
 export const LOAD_OLDER_DISTANCE_PX = 40;
 export const ASK_HISTORY_MAX_PAGES = 32;
-export const MOBILE_ASK_SETTLE_MS = 500;
+// A question, a permission or a strip takes no press that began before it had stood still this long.
+export const SETTLE_MS = 500;
+export const MAX_PENDING_POINTERS = 8;
+export const POPUP_SEARCH_MS = 1_000;
+export const POPUP_SEARCH_MAX_CHARS = 128;
+// How long a question that was answered elsewhere keeps saying so.
+export const ANSWERED_NOTICE_MS = 2_000;
+export const TOAST_MS = 4_000;
 export const NEAR_BOTTOM_DISTANCE_PX = 80;
 export const SCROLL_ROUNDING_PX = 1;
 export const LAYOUT_CACHE_PER_ARRAY_MAX = 64;
@@ -119,6 +126,11 @@ export const LIGHTBOX_PAN_STEP_PX = 48;
 export const WORK_SEARCH_DELAY_MS = 200;
 export const WORK_PAGE_EDGE_PX = 160;
 export const WORK_GROUP_PREVIEW = 3;
+// One project event often brings several changes; a list on screen is read once for all of them.
+export const WORK_REREAD_DELAY_MS = 16;
+export const WORK_REREAD_MAX_WAIT_MS = 2_000;
+// Enough to look for a reader who moves on twice, each time with the page below their row.
+export const WORK_PLACE_READS_MAX = 6;
 
 // Waiting cards kept as short entries: far above a month of real questions, low enough for a small phone.
 export const WAITING_ENTRIES_PER_DEVICE_MAX = 2_048;

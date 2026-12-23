@@ -411,7 +411,8 @@ function applyMessageChange(
   };
 }
 
-function workChangePm(state: HubState, change: Change) {
+/** The project whose lists of work this change may alter. */
+export function workChangePm(state: HubState, change: Change) {
   switch (change.type) {
     case "project.updated": return change.data.taskGroupsChanged && change.data.project.pmId;
     case "worker.ended": return change.data.pmId;

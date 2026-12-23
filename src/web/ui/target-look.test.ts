@@ -1,0 +1,94 @@
+import { render } from "@testing-library/react";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { describe, expect, it } from "vitest";
+import { splitCssBlocksAndDeclarations } from "../../../test/css-guard.ts";
+import { UI_PART_EXPORTS, UI_TARGET } from "../../shared/ui-target.ts";
+import * as icons from "./target-icons.ts";
+
+const CSS = readFileSync("src/web/ui/target.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+/** The digest of the shapes in the approved icon files. A change here needs a new original. */
+const APPROVED_ICONS = "8f2dc20c53c5ac553f306f151b0f15a54a1bc2178a550b4e80c91f8da9f75997";
+const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+const rem = (value: number) => (value === 0 ? "0" : `${value}rem`);
+
+function expected() {
+  const { typeRem, rhythmRem, radiiPx, motionMs, colors, shadows } = UI_TARGET;
+  const shared = new Map<string, string>([
+    ...Object.entries(typeRem).map(([name, type]): [string, string] => [`--t-type-${kebab(name)}`, `${type.weight} ${rem(type.size)}/${rem(type.line)} var(--font-${name === "code" ? "code" : "ui"})`]),
+    ...Object.entries(rhythmRem).flatMap(([part, sizes]) => Object.entries(sizes).map(([name, value]): [string, string] => [`--t-${kebab(part)}-${kebab(name)}`, rem(value)])),
+    ...Object.entries(radiiPx).map(([name, value]): [string, string] => [`--t-radius-${kebab(name)}`, `${value}px`]),
+    ...Object.entries(motionMs).map(([name, value]): [string, string] => [`--t-motion-${kebab(name)}`, `${value}ms`]),
+  ]);
+  const themed = (theme: "light" | "dark") => new Map<string, string>([
+    ...Object.entries(colors[theme]).map(([name, value]): [string, string] => [`--t-${kebab(name)}`, value]),
+    ...Object.entries(shadows[theme]).map(([name, value]): [string, string] => [`--t-shadow-${kebab(name)}`, value]),
+  ]);
+  return { light: new Map([...shared, ...themed("light")]), dark: themed("dark") };
+}
+
+function declared(css: string): Map<string, string> {
+  return new Map([...css.matchAll(/(--t-[\w-]+):\s*([^;]+);/g)].map((match) => [match[1]!, match[2]!.trim()]));
+}
+
+/** What a rule writes by hand although UI_TARGET has a name for it. */
+function strayValues(css: string): string[] {
+  return [
+    ...(css.match(/#[0-9a-f]{3,8}\b/gi) ?? []),
+    ...(css.match(/\b(?:rgb|hsl|oklch)a?\(/gi) ?? []),
+    ...(css.match(/(?:^|[\s;{])(?:font-size|font-weight|line-height|opacity):(?!\s*max\(16px)[^;]+/g) ?? []),
+    ...(css.match(/border-radius:\s*(?!0;|var\(--t-radius-)[^;]+/g) ?? []).filter((value) => /\d/.test(value.replaceAll(/var\([^)]*\)|\b0\b/g, ""))),
+  ].map((value) => value.trim());
+}
+
+describe("target look", () => {
+  const [head, dark] = CSS.split('&[data-ui-theme="dark"] {');
+  const rules = CSS.slice(CSS.indexOf("\n}\n") + 3);
+  const { blocks } = splitCssBlocksAndDeclarations(CSS);
+  const styles = (selector: string) => Object.fromEntries(blocks.filter((block) => block.header === selector)
+    .flatMap((block) => block.declarations.map(({ prop, value }) => [prop, value])));
+
+  it("draws the neutral line beside expanded steps", () => {
+    expect(styles(".t-steps")["border-left"]).toBe("1.5px solid var(--t-hairline)");
+  });
+
+  it("wraps code at spaces, scrolls unbreakable runs and keeps commands on one line", () => {
+    expect(styles(".t-code-body")).toMatchObject({ "white-space": "pre-wrap", "overflow-x": "auto" });
+    expect(styles(".t-code[data-line] > .t-code-body")).toMatchObject({ "white-space": "pre" });
+  });
+
+  it("keeps target.css and UI_TARGET in step, both ways", () => {
+    const want = expected();
+    const light = declared(head!);
+    light.delete("--t-ease-working");
+    light.delete("--t-ease-loading");
+    expect(Object.fromEntries(light)).toEqual(Object.fromEntries(want.light));
+    expect(Object.fromEntries(declared(dark!.slice(0, dark!.indexOf("}"))))).toEqual(Object.fromEntries(want.dark));
+  });
+
+  it("writes no color, text size, weight or corner outside the variables", () => {
+    expect(strayValues(".a { color: #fff; font-size: 13px; border-radius: 6px; background: rgb(0 0 0); opacity: 0.5; }")).toHaveLength(5);
+    expect(strayValues(rules)).toEqual([]);
+  });
+
+  it("uses only variables that exist", () => {
+    const known = new Set(declared(CSS).keys());
+    expect([...rules.matchAll(/var\((--t-[\w-]+)/g)].map((match) => match[1]!).filter((name) => !known.has(name))).toEqual([]);
+  });
+
+  it("draws every icon with the approved paths, under its registered name", async () => {
+    expect(Object.keys(icons).sort()).toEqual([...UI_PART_EXPORTS.icon.target!].sort());
+    const shapes = (svg: Element) => [...svg.children].map((shape) => [shape.tagName, ...["d", "cx", "cy", "r", "x", "y", "width", "height", "rx", "fill"].map((name) => {
+      const value = shape.getAttribute(name);
+      return name === "d" || value === null ? value : Number.isNaN(Number(value)) ? value : Number(value);
+    })]);
+    const drawn = Object.entries(icons).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, TargetIcon]) => {
+      const svg = render(createElement(TargetIcon, { strokeWidth: 2 })).container.querySelector("svg")!;
+      expect(svg.getAttribute("stroke-width"), name).toBe("1.5");
+      expect(svg, name).toHaveAttribute("aria-hidden", "true");
+      return [name, shapes(svg)];
+    });
+    expect(createHash("sha256").update(JSON.stringify(drawn)).digest("hex")).toBe(APPROVED_ICONS);
+  });
+});

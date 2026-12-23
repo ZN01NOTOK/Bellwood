@@ -136,7 +136,7 @@ it("qualifies partial legacy history counts and keeps the phone group unchanged"
 });
 
 function access(pmId: number, online = true): WorkAccess {
-  return { pageId: "same", pmId, pmConversationId: 3, online, revision: "1", visible: true,
+  return { pageId: "same", pmId, pmConversationId: 3, online, denied: false, revision: "1", visible: true,
     visit: new WorkVisit({ view: "history" }), open: vi.fn(), back: vi.fn(), reset: vi.fn(), revoke: vi.fn() };
 }
 
@@ -189,7 +189,7 @@ const response = (name: string, pmId = 1, id = 12): WorkPage => ({
   kind: "groups", pmId, revision: 1, items: [{ id, name }], next: null,
 });
 
-it("discards a late read after changing devices, dropping offline and switching projects with identical group numbers", async () => {
+it("discards a late read after changing devices, stays readable offline and switches projects with identical group numbers", async () => {
   const remote = createClient("0f0e0d0c-0b0a-4908-8706-050403020100");
   const local = createClient(null);
   let release!: (page: WorkPage) => void;
@@ -203,10 +203,12 @@ it("discards a late read after changing devices, dropping offline and switching 
   await act(async () => release(response("Local")));
   expect(screen.queryByText("Local")).toBeNull();
   rerender(view(remote, access(1, false)));
-  expect(screen.queryByText("Remote")).toBeNull();
+  expect(screen.queryByText("Remote")).not.toBeNull();
+  act(() => screen.getByText("Next").click());
   expect(read).toHaveBeenCalledTimes(1);
   rerender(view(remote, access(2)));
   await screen.findByText("Other PM");
+  expect(screen.queryByText("Remote")).toBeNull();
   expect(read.mock.calls.map(c => c[0])).toEqual([1, 2]);
 });
 

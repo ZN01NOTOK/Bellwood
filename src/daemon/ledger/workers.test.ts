@@ -701,7 +701,7 @@ describe("汇报回到项目经理", () => {
     });
     expect(line).toMatchObject({ sender: "system", status: "queued", sessionId: lin.sessionId, workerId: worker.id });
     expect(line.text).toBe(`【Worker #1（修 X）的汇报】\n\n${text}\n\n${offGraphDoneTail(worker.id)}`);
-    expect(line.text.endsWith(`hub worker end ${worker.id} 收工；后面还要接审查、合并等有依赖的步骤，用任务图接上（hub graph create，或 hub worker start --node 补进已有图）。`)).toBe(true);
+    expect(line.text).toContain("--review-branch 和 --expect-commit");
     expect(unwrapWorkerReportText({ id: worker.id, title: "修 X" }, line.text)).toBe(text);
     expect(enqueued.map((a) => [a.type, a.params])).toEqual([["session.send", { sessionId: lin.sessionId, messageId: line.id, source: "system" }]]);
     expect(taskMessage(worker).status).toBe("replied");

@@ -1,6 +1,7 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { serverInfoFor } from "../shared/index.ts";
+import { WORK_CAPABILITIES } from "../shared/task-groups.ts";
 import { localClient } from "./client.ts";
 import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
 import type { WorkPanelPreview } from "./file-preview-host.tsx";
@@ -80,4 +81,37 @@ it.each([[cleanedUp(5), false], [cleanedUp(6), true]] as const)("brings back a f
   revokeReadScope(ended);
   rerender({ id: "read", current });
   expect(host.openPreview.mock.calls).toEqual(back ? [[preview]] : []);
+});
+
+it("keeps a project's place while its computer is away, and shows none of it once refused", () => {
+  const pm = makePm();
+  const state = { ...reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
+    pms: [pm], projects: [makeProject({ conversationId: 1 })], workCapabilities: { ...WORK_CAPABILITIES, windows: true },
+  }) }), connection: "open" as const };
+  const navigate = vi.fn();
+  const usePage = ({ id, status }: { id: string; status: string }) => {
+    const current = { state, key: "local", status };
+    const model = {
+      current, routedDevice: current, fleet: { devices: [current] }, hub: { client: localClient }, navigate,
+      navigation: { nav: { pageId: id }, backToPreviousPage: () => false }, route: { view: "conversation", id: 1 },
+    } as unknown as ShellModel;
+    const content = { active: { id: 1, pm }, workTab: "active", toggleRail: vi.fn() } as unknown as ShellContent;
+    return usePanelVisits(model, content, host, null).work!;
+  };
+  const { result, rerender } = renderHook(usePage, { initialProps: { id: "a", status: "online" } });
+  rerender({ id: "a", status: "offline" });
+  expect(result.current).toMatchObject({ online: false, denied: false });
+  act(() => result.current.open({ view: "history" }));
+  const opened = navigate.mock.lastCall![3] as string;
+  rerender({ id: opened, status: "offline" });
+  expect(result.current.visit.target).toEqual({ view: "history" });
+  rerender({ id: opened, status: "online" });
+  expect(result.current).toMatchObject({ online: true, denied: false });
+  expect(result.current.visit.target).toEqual({ view: "history" });
+  act(() => result.current.revoke(403));
+  expect(result.current).toMatchObject({ online: false, denied: true });
+  expect(result.current.visit.target).toEqual({ view: "overview" });
+  navigate.mockClear();
+  act(() => result.current.open({ view: "history" }));
+  expect(navigate).not.toHaveBeenCalled();
 });

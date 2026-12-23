@@ -1,9 +1,13 @@
 import { ArrowLeft, ChevronDown } from "../ui/icons.ts";
-import { useId, useState, type ComponentProps, type ReactNode } from "react";
+import { Check as TargetCheck, ChevronDown as TargetChevronDown, ChevronRight as TargetChevronRight, ChevronUp as TargetChevronUp, Copy as TargetCopy, RefreshCw as TargetReset } from "../ui/target-icons.ts";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { errorLine, errorTitle, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
-import { Button } from "../ui/button.tsx";
+import { COPIED_RESET_MS } from "../limits.ts";
+import { Button, TargetButton, TargetIconButton } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
+import { Loader as TargetLoader } from "../ui/loader.tsx";
+import { usePressGuard } from "../use-press-guard.ts";
 
 export const INFO_ROW = "info-row min-h-8 pointer-coarse:min-h-11";
 
@@ -209,5 +213,153 @@ export function RowError({ error, children }: { error?: ErrorLike; children?: Re
     <p role="alert" title={error === undefined ? undefined : errorTitle(error)} className="type-meta-wrap mt-1 mb-1 text-danger [overflow-wrap:anywhere]">
       {error === undefined ? children : errorLine(error)}
     </p>
+  );
+}
+
+export interface TargetRowQuestion {
+  /** Which operation on which subject, such as sign-out and the account id: two accounts can share every word. A new id, text or verb starts its own half second without presses. */
+  id: string;
+  text: string;
+  /** The exact verb, such as Sign out. */
+  verb: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+  busy?: boolean;
+}
+
+export interface TargetRowColumn {
+  /** The id of the visible heading over this column. */
+  headerId: string;
+  control: ReactNode;
+}
+
+interface TargetRowName {
+  label: string;
+  error?: string | null;
+}
+
+type TargetSettingsRowProps = TargetRowName & (
+  | {
+      /** One muted text, or a Loader while something installs. */
+      value?: ReactNode;
+      /** Copies or resets what this row holds. Return true, or a promise of it, to show a check once it is done. */
+      inlineAction?: { kind: "copy" | "reset"; label: string; onClick: () => unknown };
+      control?: ReactNode;
+      /** Opens the page of this row. The whole row does it unless the row has another control. */
+      onOpen?: () => void;
+      /** The row does or asks something right here instead of opening a page, such as Sign out or Archive, so it has no arrow. */
+      acts?: boolean;
+      /** The row unfolds what is under it instead of opening a page. */
+      expanded?: boolean;
+      busy?: boolean;
+      /** Takes the place of the row while it waits for an answer. */
+      question?: TargetRowQuestion | null;
+      columns?: undefined;
+    }
+  | {
+      /** One control under each heading of a table, in the order of the headings. */
+      columns: readonly TargetRowColumn[];
+      value?: undefined;
+      inlineAction?: undefined;
+      control?: undefined;
+      onOpen?: undefined;
+      acts?: undefined;
+      expanded?: undefined;
+      busy?: undefined;
+      question?: undefined;
+    }
+);
+
+/** Shows a check for a moment after a press that worked. Only the latest press counts. */
+function useDoneMark(): [boolean, (result: unknown) => void] {
+  const [doneAt, setDoneAt] = useState<number | null>(null);
+  const latest = useRef(0);
+  useEffect(() => {
+    if (doneAt === null) return;
+    const timer = setTimeout(() => setDoneAt(null), COPIED_RESET_MS);
+    return () => clearTimeout(timer);
+  }, [doneAt]);
+  const show = async (result: unknown) => {
+    const press = ++latest.current;
+    setDoneAt(null);
+    if (await result === true && press === latest.current) setDoneAt(press);
+  };
+  return [doneAt !== null, (result) => void show(result)];
+}
+
+/** Puts the focus on the way out of a question, and back into the row when the question took it along. */
+function useAskedFocus(row: RefObject<HTMLElement | null>, asks: boolean): void {
+  const asked = useRef(asks);
+  useLayoutEffect(() => {
+    if (asked.current === asks) return;
+    asked.current = asks;
+    if (!asks && document.activeElement !== document.body) return;
+    row.current?.querySelector<HTMLElement>(asks ? "[data-out]" : "button")?.focus({ preventScroll: true });
+  }, [asks, row]);
+}
+
+/** Target look: a name on the left and at most one value and one control on the right. */
+export function TargetSettingsRow({ label, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, question, columns, error }: TargetSettingsRowProps) {
+  const name = useId();
+  const note = useId();
+  const row = useRef<HTMLDivElement>(null);
+  const [done, showDone] = useDoneMark();
+  const asks = question != null;
+  useAskedFocus(row, asks);
+  const guard = usePressGuard(JSON.stringify([question?.id, question?.text, question?.verb]));
+  const failed = error != null && error !== "";
+  const hasValue = value !== undefined && value !== null && value !== "";
+  const hasControl = inlineAction !== undefined || (control !== undefined && control !== null && control !== false);
+  const Turn = expanded === undefined ? TargetChevronRight : expanded ? TargetChevronUp : TargetChevronDown;
+  const nameText = <span id={name} className="t-set-name" title={label}>{label}</span>;
+  const valueText = hasValue && <span className="t-set-value" title={typeof value === "string" ? value : undefined}>{value}</span>;
+  const loader = <span className="t-set-busy"><TargetLoader size="button" /></span>;
+  const opens = onOpen !== undefined;
+  const turns = opens && !acts;
+  const main = (
+    <>
+      {busy && !hasValue && loader}
+      {nameText}
+      {(opens || !hasControl) && (hasValue || turns) && <span className="t-set-end">{busy && hasValue && loader}{valueText}{turns && <span className="t-set-turn"><Turn /></span>}</span>}
+    </>
+  );
+  if (asks) {
+    return (
+      <div ref={row} role="group" aria-label={question.text} className="t-set" data-asks="" onKeyDown={(event) => {
+        if (event.key !== "Escape" || question.busy) return;
+        event.stopPropagation();
+        question.onCancel();
+      }}>
+        <div className="t-set-row">
+          <span className="t-set-name">{question.text}</span>
+          <span className="t-set-end">
+            <TargetButton data-out="" off={question.busy ?? false} {...guard("cancel", question.onCancel, question.busy !== true)}>Cancel</TargetButton>
+            <TargetButton kind="stop" busy={question.busy ?? false} {...guard("confirm", question.onConfirm, question.busy !== true)}>{question.verb}</TargetButton>
+          </span>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div ref={row} className="t-set" data-opens={opens || undefined} data-error={failed || undefined}>
+      <div className="t-set-row" role="group" aria-labelledby={name} aria-describedby={failed ? note : undefined}>
+        {opens
+          ? <button type="button" className="t-set-main" aria-expanded={expanded} aria-disabled={busy || undefined} onClick={() => { if (!busy) onOpen(); }}>{main}</button>
+          : <div className="t-set-main">{main}</div>}
+        {columns?.map((column) => <span key={column.headerId} role="group" aria-labelledby={`${name} ${column.headerId}`} className="t-set-column">{column.control}</span>)}
+        {hasControl && (
+          <span className="t-set-end">
+            {!opens && <>{busy && hasValue && loader}{valueText}</>}
+            {inlineAction && (
+              <TargetIconButton quiet aria-label={done ? "Done" : inlineAction.label} onClick={() => showDone(inlineAction.onClick())}>
+                {done ? <TargetCheck /> : inlineAction.kind === "copy" ? <TargetCopy /> : <TargetReset />}
+              </TargetIconButton>
+            )}
+            {control}
+          </span>
+        )}
+      </div>
+      {failed && <p id={note} role="alert" className="t-field-note">{error}</p>}
+    </div>
   );
 }

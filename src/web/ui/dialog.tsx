@@ -4,6 +4,7 @@ import type * as React from "react";
 import { useCallback, useRef } from "react";
 import { useMobileShell } from "../shell-layout.ts";
 import { cn } from "../lib/utils.ts";
+import { useAreaMark } from "./area.tsx";
 import { Button } from "./button.tsx";
 
 export const Dialog = DialogPrimitive.Root;
@@ -159,4 +160,75 @@ export function DialogForm({ className, ...props }: React.ComponentProps<"form">
 
 export function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
   return <div data-slot="dialog-footer" className={cn("flex shrink-0 items-center justify-end gap-2", className)} {...props} />;
+}
+
+/** The control that opened a window. A menu is gone by the time the window closes, so its row stands for the button of the menu. */
+function openerOf(active: Element | null): HTMLElement | null {
+  const trigger = active?.closest("[role='menu']")?.getAttribute("aria-labelledby");
+  const target = trigger ? document.getElementById(trigger) : active;
+  return target instanceof HTMLElement && target !== document.body ? target : null;
+}
+
+/** Target look: a window over a scrim, or a sheet from the bottom on the phone. While locked, nothing closes it. */
+export function TargetWindow({ open, onClose, label, alert = false, width = "confirm", side, locked = false, firstFocus, onEscape, onOutside, children }: {
+  open: boolean;
+  onClose: () => void;
+  /** Its name for a screen reader. A window with a visible name renders it as well. */
+  label: string;
+  alert?: boolean;
+  /** settings has a fixed height as well, and its content scrolls inside. */
+  width?: "confirm" | "form" | "settings";
+  /** The column of categories at the start of the Settings window. */
+  side?: React.ReactNode;
+  locked?: boolean;
+  /** What takes the focus first. Without it the first control does. */
+  firstFocus?: () => HTMLElement | null | undefined;
+  /** Runs before Escape closes the window. Prevent the event to keep it open. */
+  onEscape?: (event: KeyboardEvent) => void;
+  /** Runs before a press outside closes the window. Prevent the event to keep it open. */
+  onOutside?: (event: Event) => void;
+  children: React.ReactNode;
+}) {
+  const phone = useMobileShell();
+  const mark = useAreaMark();
+  const opener = useRef<HTMLElement | null>(null);
+  const rememberOpener = useCallback((overlay: HTMLDivElement | null) => {
+    if (overlay) opener.current = openerOf(document.activeElement);
+  }, []);
+  return (
+    <DialogPrimitive.Root open={open} onOpenChange={(next) => {
+      if (!next && !locked) onClose();
+    }}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay {...mark} ref={rememberOpener} className="t-scrim" />
+        <DialogPrimitive.Content
+          {...mark}
+          role={alert ? "alertdialog" : "dialog"}
+          aria-describedby={undefined}
+          className="t-window"
+          data-width={width}
+          data-phone={phone || undefined}
+          onEscapeKeyDown={(event) => {
+            // A row that asks something takes Escape for its own way out.
+            if (event.target instanceof Element && event.target.closest("[data-asks]")) event.preventDefault();
+            else onEscape?.(event);
+          }}
+          onPointerDownOutside={onOutside}
+          onOpenAutoFocus={(event) => {
+            const first = firstFocus?.();
+            if (!first) return;
+            event.preventDefault();
+            first.focus({ preventScroll: true });
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+          }}
+        >
+          <DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>
+          {side === undefined ? children : <><div className="t-window-side">{side}</div><div className="t-window-main">{children}</div></>}
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
+  );
 }

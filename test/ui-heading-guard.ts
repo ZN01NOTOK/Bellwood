@@ -1,4 +1,4 @@
-import { memberPropertyName, unwrapExpression, type AstNode } from "./ast-guard.ts";
+import { memberPropertyName, objectPropertyKeyName, unwrapExpression, type AstNode } from "./ast-guard.ts";
 import { originOf, type UiGraph, type UiModule } from "./ui-graph.ts";
 import { indexOf } from "./ui-module-uses.ts";
 import { drawsNothing, finalValues, functionOf, isEmpty, isFunction, resultsOf, statesOf, stringsOf, textsOf, type Path, type StaticScope } from "./ui-static-value.ts";
@@ -9,6 +9,8 @@ export interface HeadingContext {
   readonly module: UiModule;
   /** True for a tag that only shows something: a layout tag, an icon or a mark. */
   readonly isPassive: (tag: AstNode) => boolean;
+  /** True for the part that draws the headings of a table from its `columns`. */
+  readonly isTitle: (tag: AstNode) => boolean;
   /** Classes that the layout.css of the area takes off the screen. */
   readonly hiddenClasses: ReadonlySet<string>;
 }
@@ -47,6 +49,19 @@ export function mayHide({ scope, hiddenClasses }: HeadingContext, opening: AstNo
   );
 }
 
+/** Only headings that are written out count, each with a fixed id and a text in every state. */
+function titleHeadings({ scope }: HeadingContext, wanted: readonly string[], opening: AstNode): Seen {
+  const heading = (item: unknown): Seen => {
+    const node = unwrapExpression(item);
+    const props = node?.type === "ObjectExpression" ? (node.properties as AstNode[]) : [];
+    const get = (name: string): unknown => props.find((prop) => objectPropertyKeyName(prop) === name)?.value;
+    const ids = props.length === 2 && get("label") !== undefined ? stringsOf(scope, get("id")) : null;
+    if (ids?.length !== 1 || textsOf(scope, get("label")).some((text) => text?.trim() === "")) return NOTHING;
+    return { ids: wanted.filter((id) => id === ids[0]).slice(0, 1), text: true };
+  };
+  return eachState((finalValues(scope, opening, "columns") ?? []).map((list) => (list?.type === "ArrayExpression" ? together((list.elements as unknown[]).map(heading)) : NOTHING)));
+}
+
 /** Reads code from the outside in, state by state. `slot` is what a component of this file got as its children. */
 function look(context: HeadingContext, wanted: readonly string[], value: unknown, slot: Seen = UNKNOWN, path: Path = []): Seen {
   if (!unwrapExpression(value)) return NOTHING;
@@ -74,6 +89,7 @@ function lookAt(context: HeadingContext, wanted: readonly string[], node: AstNod
       const children = together((node.children as unknown[]).map((child) => next(child)));
       const component = localComponent(context, opening.name as AstNode);
       if (component) return eachState(resultsOf(component).map((result) => next(result, children)));
+      if (context.isTitle(opening.name as AstNode)) return titleHeadings(context, wanted, opening);
       if (!context.isPassive(opening.name as AstNode)) return NOTHING;
       const names = (finalValues(scope, opening, "id") ?? []).flatMap((id) => (id && stringsOf(scope, id)) ?? [""]);
       const own = sameIds((names.length > 0 ? names : [""]).map((id) => wanted.filter((item) => item === id).slice(0, 1)));

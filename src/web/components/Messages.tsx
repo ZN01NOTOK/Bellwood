@@ -47,7 +47,8 @@ import { AppApprovalCard } from "./AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
 import { UserBlockerCard } from "./UserBlockerCard.tsx";
 import { WorkerReportText } from "./WorkerReportText.tsx";
-import { ContinueKey, RESUME_KEY, RetryMenu, switchableFailure, type ResumeContext } from "./RetryMenu.tsx";
+import { switchableFailure } from "../retry-rules.ts";
+import { ContinueKey, RESUME_KEY, RetryMenu, type ResumeContext } from "./RetryMenu.tsx";
 import type { TurnSummary } from "../../shared/turn.ts";
 import { leanReportOf } from "../worker-report-view.ts";
 
@@ -470,6 +471,7 @@ function TriggerFire({ text, name }: { text: string; name: string }) {
 
 function wakeupTag({ source, subject, ref }: Extract<SystemMessageMeta, { event: "pm.wakeup" }>): string {
   if (source === "router") return "Router";
+  if (source === "worker_review") return "Review";
   // Notices written before watches became triggers stay in the chat history.
   if (ref.startsWith("watch-settled:")) return "Watch";
   if (subject?.kind === "pm.agenda" && subject.trigger === "overdue") return "Reminder";

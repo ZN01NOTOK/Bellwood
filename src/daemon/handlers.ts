@@ -31,8 +31,8 @@ import {
 } from "../shared/index.ts";
 import type { AddWorktreeOptions, AddWorktreeResult, BranchTip, DiffFileStat, GitOptions, ResolveBranchTip, WorktreeSyncResult } from "./git/index.ts";
 import type { SqliteLedger } from "./ledger/index.ts";
-import { assertReviewWorkspace, openReviewCheckout } from "./git/review-checkout.ts";
 import { GitError } from "./git/git.ts";
+import { assertReviewWorkspace, checkReviewCheckout, openReviewCheckout } from "./git/review-checkout.ts";
 import { activeQuotaObservation, type ActiveQuotaReader } from "./quota/vendor-health.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
 import type { SideChatMemoryStore } from "./side-chat-memory.ts";
@@ -602,14 +602,28 @@ export function createWorktreeSyncHandler(deps: WorktreeSyncHandlerDeps): Action
 }
 
 export interface ReviewVerifyHandlerDeps {
+  shutdownSignal?: AbortSignal;
   ledger: Pick<Ledger, "getReviewVerifyTask" | "onReviewVerified">;
   observeReview: ObserveReview;
 }
 
 export function createReviewVerifyHandler(deps: ReviewVerifyHandlerDeps): ActionHandler<"review.verify"> {
   return async (action) => {
-    const task = deps.ledger.getReviewVerifyTask(action.params.workerId);
+    const task = deps.ledger.getReviewVerifyTask(action.params.workerId, action.params);
     if (task === null) return { kind: "done" };
+    if (task.independent) {
+      if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
+      let check;
+      try {
+        check = await checkReviewCheckout(task.repo, task.independent, deps.shutdownSignal);
+      } catch (error) {
+        if (deps.shutdownSignal?.aborted && error === deps.shutdownSignal.reason) return SHUTTING_DOWN_RESULT;
+        throw error;
+      }
+      if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
+      deps.ledger.onReviewVerified(action.params, { problems: [], check });
+      return { kind: "done" };
+    }
     const now = await deps.observeReview(task.repo, task.branch, task.snapshot);
     deps.ledger.onReviewVerified(action.params, { problems: diffReviewSnapshot(task.branch, task.snapshot, now) });
     return { kind: "done" };

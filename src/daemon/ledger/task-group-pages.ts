@@ -5,6 +5,7 @@ import type { WorkerMessageMeta } from "../../shared/domain.ts";
 import { groupQuerySchema } from "../../shared/task-group-input.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
+import { currentReviewFact } from "./review-currency.ts";
 import { groupRevision, requireGroup } from "./task-groups.ts";
 import { workerRow } from "./workers/ctx.ts";
 import { queueWaiting } from "./workers/queue-state.ts";
@@ -82,7 +83,7 @@ function search(db: Db, page: Window, name?: string): GroupPage {
 export interface ReportRow { id: number; worker_id: number; conversation_id: number; created_at: number; meta: string }
 export const reportColumns = "id,worker_id,conversation_id,created_at,meta";
 
-export function reference(row: ReportRow, prior?: number | null): GroupReport {
+export function reference(db: Db, row: ReportRow, prior?: number | null): GroupReport {
   const m = JSON.parse(row.meta) as WorkerMessageMeta;
   const group = m.taskGroupAtReport;
   return {
@@ -90,6 +91,7 @@ export function reference(row: ReportRow, prior?: number | null): GroupReport {
     source: group ? { kind: "group", group } : { kind: group === null ? "ungrouped" : "unknown" },
     status: m.status ?? null, summary: m.summary?.slice(0, WORKER_LINE_SUMMARY_CHARS) ?? null,
     reportedCommit: m.reportedCommit ?? null, reportedVerdict: m.reportedVerdict ?? null,
+    ...(m.reviewFact ? { reviewFact: currentReviewFact(db, m.reviewFact, row.id) } : {}),
     sourceMessageId: m.sourceMessageId, turnMessageId: m.turnMessageId,
     ...(prior !== undefined ? { beforeJoin: row.id <= (prior ?? 0) } : {}),
   };
@@ -111,7 +113,7 @@ function original(db: Db, group: TaskGroup, messageId: number, page: Window): Gr
   const chars = [...row.body];
   return { kind: "original", group, pmId, revision,
     ...(start > 1 ? { previous: page.next(Math.max(1, start - TASK_GROUP_REPORT_CHARS)) } : {}),
-    items: [{ ...reference(row, origin.joined ? origin.prior : undefined),
+    items: [{ ...reference(db, row, origin.joined ? origin.prior : undefined),
       workerConversationId: origin.conversationId, text: chars.slice(0, TASK_GROUP_REPORT_CHARS).join("") }],
     next: chars.length > TASK_GROUP_REPORT_CHARS ? page.next(start + TASK_GROUP_REPORT_CHARS) : null };
 }
@@ -124,7 +126,7 @@ export function reports(db: Db, group: TaskGroup, workerId: number, page: Window
   if (!joined || joined.id > revision) throw fail("conflict", "该成员归属已变，请刷新任务组");
   const rows = db.all<ReportRow>(`SELECT ${reportColumns} FROM messages WHERE worker_id=? AND conversation_id=? AND ${REPORT}
     AND id<? ORDER BY id DESC LIMIT ?`, workerId, joined.conv, before, limit + 1);
-  return { kind: "reports", group, workerId, pmId, revision, items: rows.slice(0, limit).map(r => reference(r, joined.prior)),
+  return { kind: "reports", group, workerId, pmId, revision, items: rows.slice(0, limit).map(r => reference(db, r, joined.prior)),
     next: rows.length > limit ? page.next(rows[limit - 1]!.id) : null };
 }
 
@@ -138,7 +140,7 @@ export function history(db: Db, group: TaskGroup, page: Window): GroupPage {
     if (event.kind !== "report") continue;
     const row = db.get<ReportRow>(`SELECT ${reportColumns} FROM messages WHERE id=? AND worker_id=? AND ${REPORT}
       AND conversation_id=(SELECT pm_conversation_id FROM workers WHERE id=? AND pm_id=?)`, event.messageId, event.workerId, event.workerId, pmId);
-    event.report = row ? reference(row) : null;
+    event.report = row ? reference(db, row) : null;
   }
   return { kind: "history", group, pmId, revision, items, next: rows.length > limit ? page.next(items.at(-1)!.eventId) : null };
 }
@@ -165,7 +167,7 @@ export function member(w: WorkersCtx, row: MemberKey, groupId: number, revision:
     ...(queued ? { queued: true as const } : {}),
     sandboxApprovalPending: worker.status === "open" && w.sandboxApprovals.isPendingForWorker(workerId),
     purgedAt: w.db.get<{ purged_at: number }>("SELECT purged_at FROM conversation_purges WHERE conversation_id=?", worker.worker_conversation_id)?.purged_at ?? null,
-    latestReport: latest ? reference(latest, prior) : null,
+    latestReport: latest ? reference(w.db, latest, prior) : null,
   };
 }
 

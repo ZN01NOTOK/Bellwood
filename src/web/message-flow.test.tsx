@@ -648,6 +648,17 @@ describe("system inputs and progress across turns", () => {
     expect(screen.getByText("Details")).toBeVisible();
   });
 
+  it("labels the wake-up for a replaced review as a review, not as a task graph", () => {
+    const notice = makeSystemMessage({
+      id: 1, status: "replied", text: "【Worker #3（Audit）的审查结论已不适用】\n请重新派一次审查",
+      meta: { event: "pm.wakeup", source: "worker_review", ref: "9" },
+    });
+    list([notice, makeMessage({ id: 2, text: "Started" })]);
+    const trigger = screen.getByRole("button", { name: "Worker #3（Audit）的审查结论已不适用" });
+    expect(trigger).toHaveTextContent("Review");
+    expect(trigger).not.toHaveTextContent("Task graph");
+  });
+
   it("S5: a settled watch notice from before the upgrade is labelled as a watch, not as a task graph", () => {
     const notice = makeSystemMessage({
       id: 1, status: "replied", text: "【在盯的 #1 满足了】\n明早再看",

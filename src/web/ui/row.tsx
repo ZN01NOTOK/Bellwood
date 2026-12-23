@@ -1,0 +1,163 @@
+import type * as React from "react";
+import { cn } from "../lib/utils.ts";
+import { useMobileShell } from "../shell-layout.ts";
+import { TargetIconButton } from "./button.tsx";
+import type { Icon } from "./icons.ts";
+import { Loader } from "./loader.tsx";
+import { StateMark, type TargetState } from "./status-glyphs.tsx";
+import { ChevronDown, ChevronRight, ChevronUp, FileText, X } from "./target-icons.ts";
+
+export interface RowProps extends Omit<React.ComponentProps<"button">, "type" | "name" | "children"> {
+  name: string;
+  state?: TargetState;
+  icon?: Icon;
+  /** At most one thing: a value, a badge or an icon. */
+  end?: React.ReactNode;
+  /** Icon buttons that show on hover or focus, and always on touch. They take the place of end. */
+  actions?: React.ReactNode;
+  selected?: boolean;
+  /** The left column, where a selected row is lifted from the gray. */
+  rail?: boolean;
+  /** Already over: gray text. */
+  over?: boolean;
+}
+
+/** One line of any list. Without onClick it is only shown. */
+export function Row({ name, state, icon: RowIcon, end, actions, selected = false, rail = false, over = false, disabled = false, className, onClick, ...props }: RowProps) {
+  const phone = useMobileShell();
+  const inside = (
+    <>
+      <span className="t-slot">{state ? <StateMark state={state} /> : RowIcon ? <RowIcon /> : null}</span>
+      <span className="t-row-name" title={name}>{name}</span>
+      {end !== undefined && end !== null && <span className="t-row-end">{end}</span>}
+    </>
+  );
+  return (
+    <div
+      className={cn("t-row", className)}
+      data-phone={phone || undefined}
+      data-selected={selected || undefined}
+      data-rail={rail || undefined}
+      data-over={over || undefined}
+      data-needs-you={state === "needsYou" || undefined}
+    >
+      {onClick === undefined ? (
+        <div className="t-row-main">{inside}</div>
+      ) : (
+        <button
+          className="t-row-main"
+          aria-current={selected || undefined}
+          {...props}
+          type="button"
+          aria-disabled={disabled || undefined}
+          onClick={(event) => {
+            if (!disabled) onClick(event);
+          }}
+        >
+          {inside}
+        </button>
+      )}
+      {actions && <div className="t-row-actions">{actions}</div>}
+    </div>
+  );
+}
+
+/** The gray line over a group. It folds the group, opens a page with all of it, or only names it. */
+export function GroupTitle({ name, icon: TitleIcon, end, action, columns, open, onToggle, onOpen, controls, flush = false }: {
+  name: string;
+  icon?: Icon;
+  end?: string;
+  action?: React.ReactNode;
+  /** The headings of a table under this title, over the columns of its settings rows. */
+  columns?: readonly { id: string; label: string }[];
+  open?: boolean;
+  onToggle?: () => void;
+  onOpen?: () => void;
+  /** The id of what it folds. */
+  controls?: string;
+  /** No space above, for the first group in a view. */
+  flush?: boolean;
+}) {
+  const phone = useMobileShell();
+  const inside = (
+    <>
+      {TitleIcon && <span className="t-slot"><TitleIcon /></span>}
+      <span className="t-group-name" title={name}>{name}</span>
+      {onToggle && <span className="t-group-turn"><ChevronDown /></span>}
+      {!onToggle && onOpen && <span className="t-group-turn"><ChevronRight /></span>}
+      {end && <span className="t-group-end">{end}</span>}
+    </>
+  );
+  const press = onToggle ?? onOpen;
+  return (
+    <div className="t-group" data-flush={flush || undefined} data-phone={phone || undefined}>
+      {press ? (
+        <button type="button" className="t-group-toggle" aria-expanded={onToggle ? open === true : undefined} aria-controls={controls} onClick={press}>{inside}</button>
+      ) : (
+        <div className="t-group-toggle">{inside}</div>
+      )}
+      {columns && <span className="t-group-columns">{columns.map((column) => <span key={column.id} id={column.id} className="t-group-column" title={column.label}>{column.label}</span>)}</span>}
+      {action}
+    </div>
+  );
+}
+
+/** A file as one button. reply is in a message, and attachment is on its way into one and can be removed. */
+export function TargetFileCard({ kind = "reply", name, icon: FileIcon = FileText, onOpen, onRemove, busy = false, disabled = false }: {
+  kind?: "reply" | "attachment";
+  name: string;
+  icon?: Icon;
+  onOpen?: () => void;
+  onRemove?: () => void;
+  /** The loader stands in for the icon while the file uploads. */
+  busy?: boolean;
+  disabled?: boolean;
+}) {
+  const inside = <>{busy ? <Loader label="Uploading" /> : <FileIcon />}<span className="t-file-name" title={name}>{name}</span></>;
+  return (
+    <span className="t-file" data-kind={kind}>
+      {onOpen ? <button type="button" className="t-file-main" disabled={disabled} onClick={onOpen}>{inside}</button> : <span className="t-file-main" data-disabled={disabled || undefined}>{inside}</span>}
+      {onRemove && <TargetIconButton size="tiny" quiet aria-label={`Remove ${name}`} disabled={disabled} onClick={onRemove}><X /></TargetIconButton>}
+    </span>
+  );
+}
+
+/** One gray line in a conversation: what runs now with its time, how long a piece of work took, or a small piece of news. */
+export function QuietLine({ children, working = false, icon: LineIcon, time, onOpen, expanded }: {
+  children: React.ReactNode;
+  working?: boolean;
+  icon?: Icon;
+  time?: string;
+  onOpen?: () => void;
+  /** The line folds the steps under it. Leave it out when it opens a panel. */
+  expanded?: boolean;
+}) {
+  const inside = (
+    <span className="t-quiet-main" data-marked={working || LineIcon ? "" : undefined}>
+      {working ? <StateMark state="working" /> : LineIcon && <LineIcon />}
+      <span className="t-quiet-text">{children}</span>
+      {time && <span className="t-quiet-time">{time}</span>}
+    </span>
+  );
+  if (!onOpen) return <div className="t-quiet">{inside}</div>;
+  return (
+    <button type="button" className="t-quiet" data-bare={working && expanded !== true ? "" : undefined} aria-expanded={expanded} onClick={onOpen}>
+      {inside}
+      {expanded === true ? <ChevronUp /> : !working && <ChevronRight />}
+    </button>
+  );
+}
+
+/** What a piece of work did, one gray line for each step, under the line that opened them. */
+export function StepLines({ steps }: { steps: readonly { text: string; code?: boolean }[] }) {
+  return (
+    <ul className="t-steps">
+      {steps.map((step, i) => <li key={`${i}-${step.text}`} className="t-step" data-code={step.code || undefined}>{step.text}</li>)}
+    </ul>
+  );
+}
+
+/** One step of a checklist. The owner keeps the order that it was given. */
+export function ChecklistRow({ children, done = false }: { children: React.ReactNode; done?: boolean }) {
+  return <div className="t-check-row" data-done={done || undefined}><StateMark state={done ? "done" : "notDone"} /><span>{children}</span></div>;
+}

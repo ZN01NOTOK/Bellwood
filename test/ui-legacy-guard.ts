@@ -41,7 +41,8 @@ function followImports(roots: Set<string>, edges: Map<string, Set<string>>) {
 
 type Program = ReturnType<typeof parseSync>["program"];
 
-function targetImplementations(file: string, program: Program, owners: typeof UI_PART_EXPORTS): Node[] {
+/** The code of the target exports of a part file. Everything else in a file that also has old exports still counts as old. */
+export function targetImplementations(file: string, program: Program, owners: typeof UI_PART_EXPORTS): Node[] {
   const key = (Object.keys(UI_PARTS) as (keyof typeof UI_PARTS)[]).find((part) => UI_PARTS[part] === file);
   const active = key && owners[key].target;
   if (!active?.length) return [];

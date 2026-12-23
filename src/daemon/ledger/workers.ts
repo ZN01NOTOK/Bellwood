@@ -25,7 +25,7 @@ import {
   sendIn,
   stopWorkersIn,
 } from "./workers/lifecycle.ts";
-import { launchContextFor, list, status, workerPrTarget, workerStartFolder, workerTranscriptTarget } from "./workers/queries.ts";
+import { launchContextFor, list, reviewForShow, status, workerPrTarget, workerStartFolder, workerTranscriptTarget } from "./workers/queries.ts";
 import { noticeUnresentShutdownTurnsIn } from "./workers/restart-recovery.ts";
 import { startIn } from "./workers/start.ts";
 import { recordReviewCheckout, reviewWorkspaceFor } from "./workers/review-start.ts";
@@ -148,6 +148,7 @@ export function createLedgerWorkers(
     actionFailedIn: bind(actionFailedIn),
     workerStartFolder: bind(workerStartFolder),
     workerPrTarget: bind(workerPrTarget),
+    reviewForShow: bind(reviewForShow),
     workerTranscriptTarget: bind(workerTranscriptTarget),
     ownWorker: bind(ownWorker),
     workerSession: bind(workerSession),

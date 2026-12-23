@@ -18,11 +18,14 @@ const files = (extra: Record<string, string> = {}) =>
     ...extra,
   }));
 
+// The registry as it stood when the target buttons were only reserved.
+const OWNERS: typeof UI_PART_EXPORTS = { ...UI_PART_EXPORTS, button: { legacy: ["Button", "buttonVariants"], pending: ["TargetButton", "TargetIconButton"] } };
+
 const snapshot = (extra: Record<string, string> = {}, changes: Partial<DebtSnapshot> = {}): DebtSnapshot => ({
   root: JSON.stringify(extra),
   files: files(extra),
   read: (root) => files(JSON.parse(root) as Record<string, string>),
-  owners: UI_PART_EXPORTS,
+  owners: OWNERS,
   parts: UI_PARTS,
   toBuild: UI_PARTS_TO_BUILD,
   legacyParts: LEGACY_UI_PARTS,
@@ -92,9 +95,10 @@ describe("what may change in the part registry", () => {
   it("lets a pending part arrive in its reserved file, beside its old sibling or in a new file", () => {
     const beside = snapshot({ [UI_PARTS.button]: `${BUTTON}\n${target}` }, { owners: button({ legacy: ["Button", "buttonVariants"], target: ["TargetButton"], pending: ["TargetIconButton"] }) });
     expect(compareDebt(base, beside)).toEqual([]);
-    const { loader, ...toBuild } = UI_PARTS_TO_BUILD;
-    const arrived = snapshot({ [loader]: 'export const Loader = () => <svg style={{}} />;' }, { parts: { ...UI_PARTS, loader }, toBuild, owners: { ...UI_PART_EXPORTS, loader: { target: ["Loader"] } } });
-    expect(compareDebt(base, { ...arrived, scan: () => [] })).toEqual([]);
+    const { loader, ...parts } = UI_PARTS;
+    const empty = snapshot({}, { parts, toBuild: { ...UI_PARTS_TO_BUILD, loader }, owners: { ...OWNERS, loader: { pending: ["Loader"] } } });
+    const arrived = snapshot({ [loader]: 'export const Loader = () => <svg style={{}} />;' });
+    expect(compareDebt(empty, { ...arrived, scan: () => [] })).toEqual([]);
   });
 
   it.each<[string, (typeof UI_PART_EXPORTS)["button"], string, string]>([

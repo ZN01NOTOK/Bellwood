@@ -45,7 +45,8 @@ import { withReadTimes } from "./read-times.ts";
 import { conversationPmOf, conversationScopeOf, projectScopeOf, scopesCleanedUp, scopesEndedBy } from "./state-removal.ts";
 import { LossHints, holdFrame, requireCursor, waitForRecoveryRetry, type RecoveryStart, type StreamRecovery } from "./stream-recovery.ts";
 import { uploadThenSend } from "./upload.ts";
-import { initialState, oldestMessageId, referencesUnknownConversation, reducer, type HubState, type PendingMessage } from "./state.ts";
+import { rereadWork } from "./work-refresh.ts";
+import { initialState, oldestMessageId, referencesUnknownConversation, reducer, workChangePm, type HubState, type PendingMessage } from "./state.ts";
 import { WaitingBudget, WaitingReader } from "./waiting-reader.ts";
 
 type UnsentMessage = Omit<PendingMessage, "phase">;
@@ -338,7 +339,9 @@ export class DeviceHub {
     }
     if (change.type === "session.status") this.streams.applyLegacySessionStatus(change.data.session);
     if (change.type === "worker.ended") this.streams.clearConversation(change.data.conversationId);
+    const workPm = workChangePm(this.state, change);
     revokeReadScopes(ended, () => this.dispatch({ type: "change", change }));
+    if (workPm) rereadWork(this.qc, this.key, workPm);
     if (change.type === "folders.updated") {
       const projectId = change.data.projectId;
       const project = this.state.projects.find(p => p.id === projectId);
@@ -396,6 +399,7 @@ export class DeviceHub {
       const queryKey = ["completed-work", this.key];
       void this.qc.cancelQueries({ queryKey });
       void this.qc.invalidateQueries({ queryKey });
+      rereadWork(this.qc, this.key);
       this.invalidateCachedRouterCapabilities();
     }
     this.onBoot?.(cursor.bootId);

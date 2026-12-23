@@ -23,12 +23,15 @@ import {
   findTsxOwnParts,
 } from "../../test/ui-hig-guard.ts";
 import { readUiFiles } from "../../test/ui-graph.ts";
+import { targetImplementations } from "../../test/ui-legacy-guard.ts";
 import { checkUiViews, formatViewIssue } from "../../test/ui-view-guard.ts";
+import { UI_PART_EXPORTS } from "../shared/ui-target.ts";
 import { ALLOWED_TAILWIND_RADII, FORBIDDEN_SCARLET_HEXES } from "../shared/ui-tokens.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
 import { buttonVariants } from "./ui/button.tsx";
 
 const WEB_DIR = resolve("src/web");
+const ownPartsOutsideTargets = (file: string, source: string) => findTsxOwnParts(file, source, (program) => targetImplementations(file, program, UI_PART_EXPORTS));
 // Common CSS/UI terms (`cursor`, `pi`) would false-positive unquoted, so they are guarded when quoted.
 const UI_COLLISION_WORDS = new Set(["pi", "cursor"]);
 const EXTRA_VENDOR_BRAND_WORDS = ["gemini"] as const;
@@ -746,8 +749,14 @@ function findAccentSideBarsInCss(file: string, rawCss: string): string[] {
 
   const checkDecls = (header: string, ancestors: readonly string[], decls: readonly { prop: string; value: string; offset: number }[]): void => {
     const allowlisted = header !== "" && isAllowlistedSideBarBlock(header, ancestors);
+    const steps = file.replaceAll("\\", "/") === "ui/target.css" && ancestors.length === 0 && header === ".t-steps";
     for (const decl of decls) {
       if (allowlisted && BLOCKQUOTE_ALLOWED_PROPS.has(decl.prop)) continue;
+      if (steps && decl.prop === "border-left" && decl.value === "1.5px solid var(--t-hairline)") continue;
+      if (steps && (decl.prop.startsWith("border") || decl.prop === "--t-hairline")) {
+        hits.push(`${file}:${lineNumberAt(css, decl.offset)}: ${header} ${decl.prop}: ${decl.value}`);
+        continue;
+      }
       for (const detail of checkCssSideBarDeclaration(decl.prop, decl.value)) {
         hits.push(`${file}:${lineNumberAt(css, decl.offset)}: ${header ? `${header} ` : ""}${detail}`);
       }
@@ -1553,6 +1562,23 @@ describe("web-guard：src/web 代码守卫", () => {
     expect(hits).toEqual([]);
   });
 
+  it("permits only the approved neutral step line in the target stylesheet", () => {
+    const line = ".t-steps { border-left: 1.5px solid var(--t-hairline); }";
+    const scan = (css: string) => findAccentSideBars("ui/target.css", css, true);
+    expect(scan(line)).toEqual([]);
+    expect(findAccentSideBars("styles.css", line, true)).toHaveLength(1);
+    for (const css of [
+      line.replace("hairline", "action"),
+      line.replace("1.5px", "2px"),
+      line.replace("left", "right"),
+      line.replace(".t-steps", ".t-row"),
+      line.replace(".t-steps", ".t-steps, .t-row"),
+      `.t-row { ${line} }`,
+      line.replace("}", "border-left-color: var(--t-action); }"),
+      line.replace("}", "box-shadow: inset 3px 0 var(--t-action); }"),
+    ]) expect(scan(css), css).toHaveLength(1);
+  });
+
   it("bans accent side bars: no card, row, or list marks status with a colored left or right bar (thick side border or inset side shadow)", () => {
     const hits: string[] = [];
     for (const file of files) hits.push(...findAccentSideBars(relative(WEB_DIR, file), readFileSync(file, "utf8"), false));
@@ -1661,7 +1687,7 @@ describe("web-guard：src/web 代码守卫", () => {
 
   it("takes controls, drawings and alerts from src/web/ui: what a screen still draws for itself only goes down", () => {
     const hits = files.flatMap((file) =>
-      findTsxOwnParts(`src/web/${relative(WEB_DIR, file).replaceAll("\\", "/")}`, readFileSync(file, "utf8")),
+      ownPartsOutsideTargets(`src/web/${relative(WEB_DIR, file).replaceAll("\\", "/")}`, readFileSync(file, "utf8")),
     );
     expect(evaluateTightBaseline(hits, OWN_PART_BASELINE)).toEqual([]);
 
@@ -1686,6 +1712,18 @@ describe("web-guard：src/web 代码守卫", () => {
     expect(findTsxOwnParts("src/web/ui/select.tsx", own)).toEqual([]);
     const shared = `export const Shared = () => <form role="status"><Button /><Input /><input type="file" hidden /></form>;`;
     expect(findTsxOwnParts("src/web/Shared.tsx", shared)).toEqual([]);
+  });
+
+  it("lets only a registered target export draw for itself in a file that also has old exports", () => {
+    const scan = (code: string, file = "src/web/components/SettingsList.tsx") => ownPartsOutsideTargets(file, code).map((hit) => hit.detail);
+    const draws = '() { return <p role="alert"><button type="button" /></p>; }';
+    expect(scan(`export function TargetSettingsRow${draws}`)).toEqual([]);
+    expect(scan(`export const TargetSettingsRow = () => <button type="button" />;`)).toEqual([]);
+    for (const code of [`export function SettingsRow${draws}`, `function Helper${draws}`, `function TargetSettingsRow${draws}`, `export function TargetSelect${draws}`]) {
+      expect(scan(code), code).toEqual(['"alert"', "<button>"]);
+    }
+    expect(scan(`export function TargetSettingsRow${draws}`, "src/web/components/InfoTab.tsx")).toEqual(['"alert"', "<button>"]);
+    expect(scan("export function TargetSettingsRow() { return <select />; }")).toEqual(["<select>"]);
   });
 
   it("counts each kind of own part apart, so one kind never pays for another", () => {

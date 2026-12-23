@@ -1217,13 +1217,14 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(LEGACY_UI_PARTS.icon).toBe("src/web/ui/icons.ts");
     expect(LEGACY_UI_PARTS.taskGraph).toBe("src/web/components/GraphCanvas.tsx");
     expect({ ...UI_PARTS, ...UI_PARTS_TO_BUILD }).not.toHaveProperty("taskGraph");
-    expect(UI_PARTS_TO_BUILD.icon).toBe("src/web/ui/target-icons.ts");
-    expect(UI_PART_EXPORTS.icon.pending).toHaveLength(65);
-    expect(UI_PART_EXPORTS.icon.pending).toEqual(expect.arrayContaining(["Maximize2", "Trash2"]));
+    expect(UI_PARTS.icon).toBe("src/web/ui/target-icons.ts");
+    expect(UI_PART_EXPORTS.icon.target).toHaveLength(65);
+    expect(UI_PART_EXPORTS.icon.target).toEqual(expect.arrayContaining(["Maximize2", "Trash2"]));
     expect(UI_PART_EXPORTS.button.legacy).toContain("Button");
     const available = Object.values(UI_PART_EXPORTS).flatMap(({ target = [], shared = [], pending = [] }) => [...target, ...shared, ...pending]);
     expect(available).toEqual(expect.arrayContaining(Object.values(UI_ROW_CONTROLS).flat()));
-    for (const part of ["prose", "image", "chart"] as const) expect(UI_PARTS_TO_BUILD[part]).toBe(`src/web/ui/${part}.tsx`);
+    const waiting = Object.values(UI_PART_EXPORTS).flatMap(({ pending = [] }) => pending);
+    expect(waiting.sort()).toEqual(["TargetDrawer", "TargetTabs"]);
   });
 
   it("matches legacy appearance and escape routes by file, reachability, kind and snippet", () => {

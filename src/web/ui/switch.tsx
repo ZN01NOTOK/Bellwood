@@ -38,3 +38,27 @@ export function Switch({
     </button>
   );
 }
+
+/** Target look. A busy switch shows the choice at once and takes no second click. */
+export function TargetSwitch({ checked, onCheckedChange, busy = false, className, ...props }: Omit<React.ComponentProps<"button">, "onClick" | "role" | "type"> & {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  busy?: boolean;
+}) {
+  return (
+    <button
+      aria-busy={busy || undefined}
+      aria-disabled={busy || undefined}
+      className={cn("t-switch", className)}
+      {...props}
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => {
+        if (!busy) onCheckedChange(!checked);
+      }}
+    >
+      <span aria-hidden="true" className="t-switch-thumb" />
+    </button>
+  );
+}

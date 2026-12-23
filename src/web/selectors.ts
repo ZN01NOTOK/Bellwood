@@ -701,6 +701,12 @@ export function workerOutcomesOf(state: HubState, workerConversationId: Conversa
   return workerLinesOf(state, pmId).outcomes.get(workerConversationId) ?? NO_WORKER_OUTCOMES;
 }
 
+export function workerEndedAtOf(state: HubState, workerConversationId: ConversationId): number | null {
+  const pmId = state.conversations[workerConversationId]?.conversation.pmId;
+  if (pmId == null) return null;
+  return workerLinesOf(state, pmId).endedAt.get(workerConversationId) ?? null;
+}
+
 const NO_PENDING: PendingMessage[] = [];
 const pendingByConversationCache = new WeakMap<readonly PendingMessage[], Map<ConversationId, PendingMessage[]>>();
 

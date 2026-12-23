@@ -381,7 +381,7 @@ function checkElement(view: View, element: AstNode): void {
       const shown = resolveTag(view, name);
       return shown?.kind === "layout" || shown?.kind === "provider" || (shown?.kind === "part" && PASSIVE_PARTS.has(shown.part!));
     };
-    const issue = settingsRowIssue({ graph, scope: view.scope, module: view.module, hiddenClasses: (view.area && view.screens.get(view.area)?.hidden) ?? new Set(), partOf, isPassive }, element, props);
+    const issue = settingsRowIssue({ graph, scope: view.scope, module: view.module, hiddenClasses: (view.area && view.screens.get(view.area)?.hidden) ?? new Set(), partOf, isPassive, isTitle: (name) => partOf(name)?.name === "GroupTitle" }, element, props);
     if (issue) report(opening, "settings-row", issue);
   }
 }

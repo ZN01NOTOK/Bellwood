@@ -81,7 +81,7 @@ function failure(db: Db, pm: number, worker: number) {
 function latest(db: Db, pm: number, worker: number) {
   const row = db.get<ReportRow>(`SELECT ${reportColumns} FROM messages WHERE worker_id=? AND ${REPORT}
     AND conversation_id=(SELECT pm_conversation_id FROM workers WHERE id=? AND pm_id=?) ORDER BY id DESC LIMIT 1`, worker, worker, pm);
-  return row ? reference(row) : null;
+  return row ? reference(db, row) : null;
 }
 
 type Row = FeedRow & Parameters<typeof member>[1] & { name: string; matchedName: string | null; workerGroup: string | null };

@@ -75,7 +75,7 @@ async function open(hash = "#/c/1", workerEnded = true) {
   await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).not.toHaveLength(0));
   act(() => FakeWebSocket.last.open());
-  await screen.findByRole("region", { name: "Billing" });
+  await screen.findAllByRole("region", { name: "Billing" });
   return userEvent.setup();
 }
 
@@ -203,6 +203,19 @@ it("keeps the messages mounted while the width changes and the column opens", as
     setWidth(width);
     expect(within(chat()).getByRole("log")).toBe(log);
   }
+});
+
+it("shows the Profile of the project, goes into History and back, and closes to the conversation", async () => {
+  const user = await open("#/pm/1");
+  const column = () => screen.getAllByRole("region", { name: "Billing" }).at(-1)!;
+  await user.click(within(await screen.findByRole("group", { name: "History" })).getByRole("button"));
+  expect(location.hash).toBe("#/pm/1/history");
+  await user.click(within(await screen.findByRole("region", { name: "History" })).getByRole("button", { name: "Back" }));
+  expect(location.hash).toBe("#/pm/1");
+  await screen.findByRole("group", { name: "History" });
+  await user.click(within(column()).getByRole("button", { name: "Close" }));
+  expect(location.hash).toBe("#/c/1");
+  expect(work()).toHaveFocus();
 });
 
 it("leaves Router and a project that is gone without a side column", async () => {

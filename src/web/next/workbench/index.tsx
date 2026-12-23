@@ -89,7 +89,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                     onCommit={(rem) => commit("panel", rem)}
                   >
                     <div ref={right} className="flex min-h-0 min-w-0 flex-1 flex-col">
-                      <RightColumn content={shown} shell={content} onBack={column.canGoBack ? column.back : undefined} onClose={closeColumn} />
+                      <RightColumn content={shown} model={model} shell={content} onBrowseFolder={column.openFiles} onBack={column.canGoBack ? column.back : undefined} onClose={closeColumn} />
                     </div>
                   </TargetPane>
                 )}

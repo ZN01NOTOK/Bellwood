@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useRef, useState, type ReactElement } from "react";
 import type { SandboxApprovalDecision, SandboxApprovalId } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
-import { errorLine, errorText, newClientId } from "../format.ts";
+import { errorLine, errorText, newClientId, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import { Button } from "../ui/button.tsx";
@@ -14,12 +14,14 @@ export interface SandboxApprovalCardProps {
   chosenOption?: string;
   closed?: boolean;
   disabled?: boolean;
+  /** Why the whole request could not be read. */
+  loadError?: ErrorLike | null;
   deviceName?: string;
   className?: string;
 }
 
 export function SandboxApprovalCard({
-  approvalId, text, answered = false, chosenOption, closed = false, disabled = false, deviceName, className,
+  approvalId, text, answered = false, chosenOption, closed = false, disabled = false, loadError = null, deviceName, className,
 }: SandboxApprovalCardProps): ReactElement {
   const client = useClient();
   const qc = useHubQueryClient();
@@ -36,6 +38,7 @@ export function SandboxApprovalCard({
     inFlight.current = true;
     decision.mutate(value);
   };
+  const error = decision.isError ? errorText(decision.error) : loadError;
   const settled = closed || answered || sent !== null;
   const status = closed ? "Closed" : chosenOption ?? (sent === "approve" ? "Approved" : sent === "reject" ? "Rejected" : null);
   return (
@@ -55,7 +58,7 @@ export function SandboxApprovalCard({
           <Button size="sm" disabled={disabled || decision.isPending} onClick={() => submit("approve")}>Approve this run</Button>
         </div>
       )}
-      {decision.isError && !settled && <p role="alert" className="type-meta mt-2 text-danger">{errorLine(errorText(decision.error))}</p>}
+      {error !== null && !settled && <p role="alert" className="type-meta mt-2 text-danger">{errorLine(error)}</p>}
     </article>
   );
 }

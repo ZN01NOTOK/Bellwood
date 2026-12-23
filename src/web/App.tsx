@@ -22,7 +22,7 @@ import { Surface, SurfaceOutlet, SurfaceScope } from "./shell-surfaces.tsx";
 import { settingsBodies, WorkbenchSettings } from "./WorkbenchSettings.tsx";
 import { FullPage, WorkbenchSurfaces } from "./WorkbenchSurfaces.tsx";
 import { dialogTabOf, sectionForDialogTab } from "./workbench-nav.ts";
-import { DeviceReadsProvider } from "./data-view.ts";
+import { DeviceReadsProvider, WaitingProvider } from "./data-view.ts";
 import { DeviceScope, FleetLooks } from "./device-scope.tsx";
 import { LOCAL_DEVICE, routeDeviceOf } from "./devices.ts";
 import { leaveNewDesktop, saveDesktopLook, useDesktopStart } from "./desktop-start.ts";
@@ -553,7 +553,7 @@ export function App() {
 
   return (
     <QueryClientProvider client={qc}>
-      <DeviceReadsProvider value={model.fleet.reads}>
+      <DeviceReadsProvider value={model.fleet.reads}><WaitingProvider value={model.fleet.waitingSource}>
         <DeviceScope client={hub.client} server={state.server}>
           <ModelCatalogProvider>
             <div className="relative flex h-full">
@@ -573,7 +573,7 @@ export function App() {
             </div>
           </ModelCatalogProvider>
         </DeviceScope>
-      </DeviceReadsProvider>
+      </WaitingProvider></DeviceReadsProvider>
     </QueryClientProvider>
   );
 }

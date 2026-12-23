@@ -18,6 +18,7 @@ import {
   isQuietMessage,
   parseMemoryOwnerKey,
   serverInfoFor,
+  splitCardTitle,
   WS_UPSTREAM_OPEN_TEXT,
   vendorLabel,
   vendorSupportsCapabilityIsolation,
@@ -85,6 +86,7 @@ import type {
   ResourcesSnapshot,
   ResolveRouterItemRequest,
   RetryRouterCommandRequest,
+  RouterDecisionItem,
   RouterItemsPage,
   SessionState,
   StateSnapshot,
@@ -96,6 +98,7 @@ import type {
   StartLoginRequest,
   VendorSyncApplyRequest,
   VendorSyncPreviewResponse,
+  WaitingCardsPage,
   WorkerMessageMeta,
   WorkerRoleDetail,
   WorkerRoleId,
@@ -103,6 +106,7 @@ import type {
   WorkerRolesListResponse,
   WsServerMessage,
 } from "../shared/index.ts";
+import type { WaitingCard } from "./waiting-cards.ts";
 
 // ---- 数据构造 ----
 
@@ -362,6 +366,27 @@ export function makeConvSnapshot(
 export const TEST_BOOT_ID = "00000000-0000-4000-8000-000000000001";
 export const OTHER_BOOT_ID = "00000000-0000-4000-8000-000000000002";
 
+export function makeWaitingCard(over: Partial<WaitingCard> = {}): WaitingCard {
+  return {
+    key: "card", kind: "question", device: "", pmId: 1, conversationId: 1, askMessageId: 1, question: "Ship it?", createdAt: 1_000, expiresAt: null, options: [], recommended: null,
+    context: null, files: [], deliverables: [], decision: null, sandbox: null, app: null, ready: true, arrived: false, ...over,
+  };
+}
+
+/** The Router items a ledger keeps for the open questions in these chats. */
+function questionsIn(conversations: readonly ConversationSnapshot[]): RouterDecisionItem[] {
+  return conversations.flatMap(({ conversation, messages }) => messages.flatMap((message): RouterDecisionItem[] => {
+    const ask = askOf(message);
+    if (ask === null || ask.answered || ask.closed || ask.gateRef || ask.blockerRef || ask.sandboxApprovalRef || ask.appApprovalRef) return [];
+    if (conversation.kind !== "pm" || conversation.pmId === null) return [];
+    const { title, body } = splitCardTitle(message.text);
+    return [{
+      id: 100_000 + message.id, kind: "decision", status: "pending", pmId: conversation.pmId, projectId: conversation.projectId, conversationId: conversation.id,
+      question: title, context: body, options: ask.options ?? [], askMessageId: message.id, resolution: null, createdAt: message.createdAt, updatedAt: message.createdAt,
+    }];
+  }));
+}
+
 export function makeSnapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
   return {
     seq: 10,
@@ -374,7 +399,7 @@ export function makeSnapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
     health: [],
     schedules: [],
     triggers: [],
-    router: emptyRouterSlice(),
+    router: { ...emptyRouterSlice(), items: questionsIn(over.conversations ?? []) },
     activeTaskGraphs: [],
     server: { ...serverInfoFor("darwin"), confirmsUpstream: true },
     ...over,
@@ -459,6 +484,11 @@ function jsonResponse(reply: Reply): Response {
 export class FakeApi {
   calls: RecordedCall[] = [];
   state: () => Reply | Promise<Reply>;
+  /** GET /api/pms/:id/pending-cards?view=waiting. Empty unless the test stores cards. */
+  waitingCards: (pmId: number, cursor: string | null) => Reply | Promise<Reply> = () => ({
+    status: 200,
+    body: { cards: [], next: null, seq: 0, serverNow: Date.now() } satisfies WaitingCardsPage,
+  });
   startSideChat: (pmId: number, body: StartSideChatRequest) => Reply | Promise<Reply> = () => ({ status: 201, body: { conversationId: 99 } });
   postMessage: (conversationId: number, body: PostMessageRequest) => Reply | Promise<Reply> = () => ({
     status: 200,
@@ -1181,7 +1211,10 @@ export class FakeApi {
     const sideChat = /^\/api\/pms\/(\d+)\/side-chats$/.exec(url.pathname);
     if (method === "POST" && sideChat) return jsonResponse(await this.startSideChat(Number(sideChat[1]), body));
     const cards = /^\/api\/pms\/(\d+)\/pending-cards$/.exec(url.pathname);
-    if (method === "GET" && cards) return jsonResponse(await this.pendingCards(Number(cards[1])));
+    if (method === "GET" && cards) {
+      const { view, cursor = null } = Object.fromEntries(url.searchParams);
+      return jsonResponse(await (view === "waiting" ? this.waitingCards(Number(cards[1]), cursor) : this.pendingCards(Number(cards[1]))));
+    }
     const completed = /^\/api\/pms\/(\d+)\/completed$/.exec(url.pathname);
     if (method === "GET" && completed) {
       return jsonResponse(await this.completedWork(Number(completed[1]), url.searchParams));

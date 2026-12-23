@@ -10,7 +10,7 @@ import { ChevronDown, ChevronRight } from "../ui/icons.ts";
 import { PanelRow } from "../ui/panel.tsx";
 import type { DecisionItem, GraphWorkItem, GroupWorkItem } from "../work-overview-model.ts";
 import { WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
-import { GraphMenu, StepUserActionCard } from "./GraphActions.tsx";
+import { GraphMenu } from "./GraphActions.tsx";
 import { GraphBody, type OpenStepCard } from "./GraphCard.tsx";
 import { glyphlessStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
@@ -31,20 +31,7 @@ function StatusLead({ status, worker }: { status: WorkStatus | null; worker?: Wo
   );
 }
 
-export const DecisionRow = memo(function DecisionRow({
-  item,
-  graph,
-  open,
-  onActivate,
-}: {
-  item: DecisionItem;
-  /** The graph of an inline-answered step; undefined for chat cards. */
-  graph: TaskGraph | undefined;
-  open: boolean;
-  onActivate: (item: DecisionItem) => void;
-}) {
-  const node = item.target.kind === "step" ? graph?.nodes.find((n) => n.key === (item.target as { nodeKey: TaskNodeKey }).nodeKey) : undefined;
-  const inline = item.target.kind === "step";
+export const DecisionRow = memo(function DecisionRow({ item, onActivate }: { item: DecisionItem; onActivate: (item: DecisionItem) => void }) {
   return (
     <li className="work-item" data-decision-key={item.key}>
       <PanelRow
@@ -52,20 +39,12 @@ export const DecisionRow = memo(function DecisionRow({
         bleed="none"
         className="work-item-row"
         aria-label={`${item.title}, waiting on you`}
-        {...(inline ? { "aria-expanded": open } : {})}
         onClick={() => onActivate(item)}
       >
         <StatusLead status="waiting" />
         <RowText title={item.title} sub={item.context} />
-        {inline
-          ? <ChevronDown className={cn("work-row-chevron size-4 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-180")} aria-hidden="true" />
-          : <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />}
+        <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
       </PanelRow>
-      {open && graph !== undefined && node !== undefined && (
-        <div className="work-item-detail">
-          <StepUserActionCard graph={graph} node={node} />
-        </div>
-      )}
     </li>
   );
 });

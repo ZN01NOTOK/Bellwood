@@ -18,8 +18,8 @@ import { SandboxApprovalCard } from "./components/SandboxApprovalCard.tsx";
 import { DeviceScope } from "./device-scope.tsx";
 import { useDeviceReminders } from "./notify.ts";
 import { workerOutcomesOf } from "./selectors.ts";
-import { initialState, type HubState } from "./state.ts";
-import { makeConversation, makeMessage, makePm, makeWorkerConversation, makeWorkerLine } from "./test-utils.ts";
+import { applyChange, initialState, type HubState } from "./state.ts";
+import { makeConversation, makeMessage, makePm, makeWorkerConversation, makeWorkerLine, messageChange } from "./test-utils.ts";
 import { graphDeliveryOf, graphSlotQueueOf, slotQueueTextOf } from "./work-status.ts";
 
 const MIDDLE_DOT = "\u00b7";
@@ -229,28 +229,17 @@ describe("new behavior: Web UI renders zero U+00B7 separators (expected to fail 
     }
     vi.stubGlobal("Notification", FakeNotification);
 
-    const state = freshState();
     const pm = makePm({ id: 1 as PmId, name: "阿青" });
-    state.pms = [pm];
-    state.conversations[1] = {
-      conversation: makeConversation({ id: 1 as ConversationId, pmId: pm.id, title: "阿青" }),
-      messages: [
-        makeMessage({
-          id: 10,
-          conversationId: 1 as ConversationId,
-          sender: "agent",
-          text: "要发版吗？",
-          meta: { needsUser: true, options: ["是", "否"], answered: false },
-          status: "delivered",
-          createdAt: 100,
-          updatedAt: 100,
-        }),
-      ],
-      hasMore: false,
+    const idleState: HubState = {
+      ...freshState(),
+      pms: [pm],
+      conversations: { 1: { conversation: makeConversation({ id: 1 as ConversationId, pmId: pm.id, title: "阿青" }), messages: [], hasMore: false } },
     };
+    const state = applyChange(idleState, messageChange(1, "message.created", makeMessage({
+      id: 10, text: "要发版吗？", meta: { needsUser: true, options: ["是", "否"] }, status: "delivered", createdAt: 100, updatedAt: 100,
+    })));
 
     const otherState = freshState();
-    const idleState = freshState();
     function Harness({ ready }: { ready: boolean }) {
       useDeviceReminders(
         [

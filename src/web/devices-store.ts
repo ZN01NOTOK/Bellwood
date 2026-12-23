@@ -12,6 +12,9 @@ import { manageReads } from "./read-cache.ts";
 import { bindSelfDevice, onReadScopeRemoved, revokeReadScopes } from "./read-scope.ts";
 import type { ReadsStore } from "./read-view.ts";
 import { parseRoute } from "./route.ts";
+import type { WaitingSource } from "./use-waiting.ts";
+import { deviceWaitingOf, type DeviceWaiting } from "./waiting-cards.ts";
+import { WaitingBudget } from "./waiting-reader.ts";
 
 export interface DevicesSnapshot {
   devices: readonly DeviceView[];
@@ -21,6 +24,8 @@ export interface DevicesSnapshot {
   listFailed: boolean;
   /** What each listed computer allows right now, always of the same moment as `devices`. */
   reads: ReadonlyMap<DeviceKey, DeviceRead>;
+  /** Waiting cards of each listed computer, also of the same moment, so two screens cannot show different numbers. */
+  waiting: ReadonlyMap<DeviceKey, DeviceWaiting>;
 }
 
 export class DevicesStore {
@@ -28,6 +33,8 @@ export class DevicesStore {
   private infos: readonly DeviceInfo[] | null = null;
   private prevDevices: readonly DeviceView[] = [];
   private prevReads: ReadonlyMap<DeviceKey, DeviceRead> = new Map();
+  private prevWaiting: ReadonlyMap<DeviceKey, DeviceWaiting> = new Map();
+  private readonly waitingBudget = new WaitingBudget();
   private managed = false;
   readonly store: StoreApi<DevicesSnapshot>;
   readonly reads: ReadsStore = {
@@ -42,6 +49,12 @@ export class DevicesStore {
       subscribe: (listener) => this.store.subscribe(listener),
       ensureConversation: (device, id) => this.hubs.get(device)?.ensureConversation(id),
     },
+  };
+  readonly waiting: WaitingSource = {
+    getState: () => this.store.getState(),
+    getInitialState: () => this.store.getInitialState(),
+    subscribe: (listener) => this.store.subscribe(listener),
+    hub: (key) => this.hubs.get(key) ?? null,
   };
   private running = false;
   private listTimer: ReturnType<typeof setTimeout> | undefined;
@@ -74,6 +87,7 @@ export class DevicesStore {
         refreshIfRunning,
         (bootId) => this.autoReload.observeBoot(bootId),
         refreshIfRunning,
+        this.waitingBudget,
       ),
     );
     if (routed !== undefined && routed !== LOCAL_DEVICE) this.addRemote(routed);
@@ -86,7 +100,7 @@ export class DevicesStore {
   }
 
   private addRemote(key: DeviceKey): DeviceHub {
-    const hub = this.add(new DeviceHub(key, this.clientFor(key), this.changed, this.qc));
+    const hub = this.add(new DeviceHub(key, this.clientFor(key), this.changed, this.qc, undefined, undefined, undefined, this.waitingBudget));
     hub.proxyConfirms = () => this.hub(LOCAL_DEVICE).state.server.confirmsUpstream === true;
     return hub;
   }
@@ -112,6 +126,12 @@ export class DevicesStore {
     }
     if (next.size !== before.size || [...next].some(([key, read]) => before.get(key) !== read)) this.prevReads = next;
     return this.prevReads;
+  }
+
+  private waitingOf(devices: readonly DeviceView[]): ReadonlyMap<DeviceKey, DeviceWaiting> {
+    const next = new Map(devices.map(({ key, state }) => [key, deviceWaitingOf(state, key)]));
+    if (next.size !== this.prevWaiting.size || [...next].some(([key, waiting]) => this.prevWaiting.get(key) !== waiting)) this.prevWaiting = next;
+    return this.prevWaiting;
   }
 
   subscribe = (listener: (state: DevicesSnapshot, prevState: DevicesSnapshot) => void): (() => void) => this.store.subscribe(listener);
@@ -152,6 +172,7 @@ export class DevicesStore {
       listed: this.infos !== null,
       listFailed: this.infos === null && this.listAttempt > 0,
       reads: this.readsOf(devices),
+      waiting: this.waitingOf(devices),
     };
   }
 
@@ -265,5 +286,5 @@ export function useDevices() {
   const snapshot = useStore(store.store);
   // Stable reference so downstream useCallback consumers keep their memo.
   const hub = useCallback((key: DeviceKey) => store.hub(key), [store]);
-  return { ...snapshot, hub, refresh: store.refresh, reads: store.reads };
+  return { ...snapshot, hub, refresh: store.refresh, reads: store.reads, waitingSource: store.waiting };
 }

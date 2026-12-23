@@ -4,9 +4,10 @@ import { defaultLookOf } from "../shared/slimes.ts";
 import { RouterDecisionCard, RouterDecisionPreview } from "./components/RouterDecisionCard.tsx";
 import { routerDecisionText } from "./router-decision-text.ts";
 import type { FleetDecisionEntry } from "./selectors.ts";
+import { makeWaitingCard } from "./test-utils.ts";
 
 const entry: FleetDecisionEntry = {
-  deviceId: "local", deviceKey: "local", deviceName: "Local", self: true, online: true, look: defaultLookOf(1),
+  card: makeWaitingCard(), deviceId: "local", deviceKey: "local", deviceName: "Local", self: true, online: true, look: defaultLookOf(1),
   decision: {
     key: "gate:local:5:export", deviceId: "local", pmId: 1, pmName: "Lee", projectId: 2, projectName: "Reports",
     conversationId: 3, question: "Export daily? The hourly report is incomplete.", context: "See the audit.",

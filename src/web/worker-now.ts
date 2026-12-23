@@ -1,10 +1,11 @@
 import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { askOf, type ConversationId } from "../shared/index.ts";
+import type { ConversationId } from "../shared/index.ts";
 import { sessionOf } from "../shared/reminders.ts";
 import { useEnsureConversation, useLiveRead } from "./read-view.ts";
 import { workerEndedAtOf, workerOutcomesOf, workerPhaseOf, workersOf, type WorkerOutcome } from "./selectors.ts";
 import type { ConversationView, HubState } from "./state.ts";
+import { sandboxByWorker } from "./waiting-state.ts";
 import { workerWorkStatusOf } from "./work-status.ts";
 import { reportStatus } from "./worker-facts.ts";
 import { reviewSuperseded } from "./worker-status.ts";
@@ -52,9 +53,7 @@ export function workerNowOf(state: HubState | undefined, id: ConversationId): Wo
   const worker = workersOf(state, pmId).find((w) => w.conversationId === id);
   const turn = view.turns?.at(-1);
   if (worker?.sandboxApprovalPending) {
-    const card = state.pendingSandboxCards?.find((c) => c.workerId === worker.workerId);
-    const asked = card && state.conversations[card.conversationId]?.messages.find((m) => askOf(m)?.sandboxApprovalRef?.approvalId === card.id);
-    return { state: "waiting", at: asked?.createdAt ?? null, waitingFor: "you" };
+    return { state: "waiting", at: sandboxByWorker(state, pmId).get(worker.workerId!)?.createdAt ?? null, waitingFor: "you" };
   }
   // The result of an earlier turn is not a claim about this moment, so only the live activity decides here.
   const { tone: _tone, reviewFailed: _reviewFailed, ...live } = worker ?? {};

@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactElement } from "react";
-import { APP_APPROVAL_SETTLED_LABELS, type AppApprovalDecision, type AppApprovalId, type AppApprovalRiskLevel, type AppApprovalStatus } from "../../shared/index.ts";
+import { APP_APPROVAL_DECISIONS, APP_APPROVAL_SETTLED_LABELS, type AppApprovalDecision, type AppApprovalId, type AppApprovalRiskLevel, type AppApprovalStatus } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorLine, errorText, newClientId } from "../format.ts";
 import { SECOND_TICK_MS } from "../limits.ts";
@@ -21,6 +21,8 @@ export interface AppApprovalCardViewProps {
   disabled?: boolean;
   error?: string | null;
   deviceName?: string;
+  /** What the computer accepts. A grant that would leave no receipt can only be denied. */
+  decisions?: readonly AppApprovalDecision[];
   onDecide?: (decision: AppApprovalDecision) => void;
   className?: string;
 }
@@ -33,7 +35,7 @@ function formatRemaining(ms: number): string {
 }
 
 export function AppApprovalCardView({
-  workerId, workerTitle, appId, appName, riskLevel, warning, status, remainingMs, busy = false, disabled = false, error = null, deviceName, onDecide, className,
+  workerId, workerTitle, appId, appName, riskLevel, warning, status, remainingMs, busy = false, disabled = false, error = null, deviceName, decisions = APP_APPROVAL_DECISIONS, onDecide, className,
 }: AppApprovalCardViewProps): ReactElement {
   const pending = status === "pending";
   return (
@@ -61,7 +63,7 @@ export function AppApprovalCardView({
             </span>
           )}
           <Button size="sm" variant="outline" disabled={busy || disabled} onClick={() => onDecide?.("deny")}>Deny</Button>
-          <Button size="sm" disabled={busy || disabled} onClick={() => onDecide?.("allow")}>Allow for this run</Button>
+          {decisions.includes("allow") && <Button size="sm" disabled={busy || disabled} onClick={() => onDecide?.("allow")}>Allow for this run</Button>}
         </div>
       ) : (
         <p className="mt-2 text-minor font-medium" role="status">{APP_APPROVAL_SETTLED_LABELS[status]}</p>
@@ -81,6 +83,7 @@ export interface AppApprovalCardProps {
   workerTitle?: string;
   warning?: string | null;
   expiresAt?: number;
+  decisions?: readonly AppApprovalDecision[];
   disabled?: boolean;
   deviceName?: string;
   answered?: boolean;
@@ -95,7 +98,7 @@ export interface AppApprovalCardProps {
  * label from the message once the ledger settles the card.
  */
 export function AppApprovalCard(props: AppApprovalCardProps): ReactElement {
-  const { approvalId, workerId, workerTitle = "", appId, appName, riskLevel, warning = null, expiresAt, disabled, deviceName, className } = props;
+  const { approvalId, workerId, workerTitle = "", appId, appName, riskLevel, warning = null, expiresAt, decisions, disabled, deviceName, className } = props;
   const client = useClient();
   const request = useRef<{ id: string; busy: boolean } | null>(null);
   const [decision, setDecision] = useState<AppApprovalStatus>("pending");
@@ -127,7 +130,7 @@ export function AppApprovalCard(props: AppApprovalCardProps): ReactElement {
     }
   };
 
-  return <AppApprovalCardView {...{
+  return <AppApprovalCardView decisions={decisions} {...{
     workerId, workerTitle, appId, appName, riskLevel, warning, status, busy, disabled, error, deviceName, className,
     remainingMs: remaining, onDecide: (choice: AppApprovalDecision) => { void submit(choice); },
   }} />;

@@ -417,7 +417,7 @@ describe("最左栏嫩芽铃入口与项目列表去重", () => {
           gateOptions: ["灰度", "全量"],
           gateSummaryMd: "指标平稳",
           gateRecommended: "灰度",
-          gateAskMessageId: null,
+          gateAskMessageId: 91,
           decision: null,
           artifact: null,
           createdAt: 30_000,

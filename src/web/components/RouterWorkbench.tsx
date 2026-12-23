@@ -20,7 +20,7 @@ import {
   type PostRouterCommandTarget,
 } from "../../shared/index.ts";
 import { ApiError, type HubClient } from "../client.ts";
-import { DeviceScope, DeviceScopeOf, FleetDeviceScopes, FleetLooks, type DeviceScopeLookup } from "../device-scope.tsx";
+import { DeviceScope, DeviceScopeOf, FleetDeviceScopes, FleetLooks, useClient, type DeviceScopeLookup } from "../device-scope.tsx";
 import type { ComposerSource, MenuItem } from "../composer-suggest.ts";
 import { submitDecision } from "../decision-actions.ts";
 import {
@@ -31,7 +31,7 @@ import {
   useDecisionDraft,
 } from "../decision-drafts.ts";
 import { LOCAL_DEVICE, isDeviceWritable, isReadOnly, type DeviceView } from "../devices.ts";
-import { errorText, type ErrorLike } from "../format.ts";
+import { errorText, webErrorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { targetUnavailable, useRouterCommands } from "../router-commands.ts";
 import { routerHostStateOf, type RouterHost } from "../router-host.ts";
@@ -42,6 +42,8 @@ import type {
   FleetRouterView,
   RouterTargetCandidate,
 } from "../selectors.ts";
+import { useAskDetail } from "../use-waiting.ts";
+import type { WaitingCard } from "../waiting-cards.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { uploadThenSend, type DraftSlot, type StagedFiles } from "../upload.ts";
@@ -61,7 +63,6 @@ const ROUTER_TRAY_VISIBLE_ROWS = 3;
 const CHIP_REMOVE_CLASS =
   "touch-target flex size-6 shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus";
 
-const NO_APPROVAL_CARDS: readonly ReactNode[] = [];
 const DEFAULT_ROUTER_SETTINGS = defaultRouterSettings();
 const routerHostChanged = () => new Error("Router host changed while uploading files. Send again to retry.");
 
@@ -84,39 +85,28 @@ function isForbiddenPeerError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 403 && err.code === "forbidden_peer";
 }
 
-function useFleetApprovalCards(devices: readonly DeviceView[], multiDevice: boolean): readonly ReactNode[] {
-  const inputs = devices.flatMap((device) => {
-    const sandbox = device.state.pendingSandboxCards;
-    const apps = device.state.pendingAppCards;
-    return !sandbox?.length && !apps?.length ? [] : [{
-      key: device.key,
-      sandbox,
-      apps,
-      disabled: isReadOnly(device.status),
-      name: multiDevice || device.key !== LOCAL_DEVICE ? device.info.name : undefined,
-    }];
-  });
-  const cache = useRef<{ inputs: typeof inputs; cards: readonly ReactNode[] } | null>(null);
-  const prev = cache.current;
-  if (prev !== null && inputs.length === prev.inputs.length && inputs.every((input, i) => {
-    const old = prev.inputs[i];
-    return old?.key === input.key && old.sandbox === input.sandbox && old.apps === input.apps && old.disabled === input.disabled && old.name === input.name;
-  })) return prev.cards;
+/** Offers a decision only once everything it allows is on screen. */
+function WaitingSandboxCard({ card, online, deviceName }: { card: WaitingCard; online: boolean; deviceName: string | undefined }) {
+  const { card: whole, error } = useAskDetail(card, useClient())!;
+  if (whole.sandbox === null) return null;
+  return (
+    <SandboxApprovalCard approvalId={whole.sandbox.approvalId} text={whole.sandbox.text} disabled={!online || !whole.ready} loadError={error ? webErrorText(error) : null} deviceName={deviceName} />
+  );
+}
 
-  const cards = inputs.length === 0 ? NO_APPROVAL_CARDS : inputs.flatMap(({ key, sandbox, apps, disabled, name }) => [
-    ...(sandbox ?? []).map((card) => (
-      <DeviceScopeOf key={`${key}:sandbox:${card.id}`} deviceKey={key}>
-        <SandboxApprovalCard approvalId={card.id} text={card.text} disabled={disabled} deviceName={name} />
-      </DeviceScopeOf>
-    )),
-    ...(apps ?? []).map((card) => (
-      <DeviceScopeOf key={`${key}:app:${card.approvalId}`} deviceKey={key}>
-        <AppApprovalCard {...card} disabled={disabled} deviceName={name} />
-      </DeviceScopeOf>
-    )),
-  ]);
-  cache.current = { inputs, cards };
-  return cards;
+function useFleetApprovalCards({ approvals, multiDevice }: FleetRouterView): readonly ReactNode[] {
+  return useMemo(() => approvals.map(({ card: waiting, deviceKey, deviceName, self, online }) => {
+    const { key, sandbox, app: card, ready } = waiting;
+    const name = multiDevice || !self ? deviceName : undefined;
+    return (
+      <div key={key} data-waiting-card={key}>
+        <DeviceScopeOf deviceKey={deviceKey}>
+          {sandbox && <WaitingSandboxCard card={waiting} online={online} deviceName={name} />}
+          {card && <AppApprovalCard {...card} disabled={!online || !ready} deviceName={name} />}
+        </DeviceScopeOf>
+      </div>
+    );
+  }), [approvals, multiDevice]);
 }
 
 interface ClosedRouterDraft {
@@ -179,9 +169,14 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
   onDismissClosedDraft,
   onSubmit,
   onOpenConversation,
+  clientForDevice,
   selectedKey,
   onSelectKey,
+  showCard,
+  onShowDecision,
+  onCardShown,
 }: {
+  clientForDevice: (deviceKey: string) => HubClient;
   decisions: readonly FleetDecisionEntry[];
   sandboxCards: readonly ReactNode[];
   closedDraft: ClosedRouterDraft | null;
@@ -194,6 +189,9 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
   onOpenConversation: (deviceKey: string, conversationId: ConversationId) => void;
   selectedKey: string | null;
   onSelectKey: (key: string) => void;
+  showCard: string | null;
+  onShowDecision: (key: string) => void;
+  onCardShown: (() => void) | undefined;
 }) {
   const desktop = !useMobileShell();
   const [collapsed, setCollapsed] = useState(false);
@@ -215,10 +213,29 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
       : ((selectedKey !== null ? decisions.find((d) => d.decision.key === selectedKey) : undefined) ?? decisions[0] ?? null);
 
   const expandedKey = expandedEntry?.decision.key;
+  const detail = useAskDetail(expandedEntry?.card ?? null, expandedEntry === null ? null : clientForDevice(expandedEntry.deviceKey));
+  const wholeEntry = useMemo(
+    () => (expandedEntry === null || !detail?.card.decision ? expandedEntry : { ...expandedEntry, card: detail.card, decision: detail.card.decision }),
+    [expandedEntry, detail],
+  );
+  const detailError = useMemo(() => (detail?.error ? webErrorText(detail.error) : null), [detail?.error]);
   useLayoutEffect(() => {
     if (keyboardSelection.current === expandedKey) questionHeading.current?.focus({ preventScroll: true });
     keyboardSelection.current = null;
   }, [expandedKey]);
+
+  const tray = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (showCard === null) return;
+    const wanted = decisions.find(({ card }) => card.key === showCard)?.decision.key;
+    // Each step renders the next, so the card is on the page before it is scrolled to.
+    if (collapsed) setCollapsed(false);
+    else if (wanted !== undefined && wanted !== expandedKey) onShowDecision(wanted);
+    else {
+      [...(tray.current?.querySelectorAll("[data-waiting-card]") ?? [])].find((card) => card.getAttribute("data-waiting-card") === showCard)?.scrollIntoView({ block: "nearest" });
+      onCardShown?.();
+    }
+  }, [showCard, decisions, collapsed, expandedKey, onShowDecision, onCardShown]);
 
   if (!hasContent) return null;
 
@@ -230,7 +247,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
 
   return (
     <Collapsible asChild open={!collapsed} onOpenChange={(open) => setCollapsed(!open)}>
-      <section aria-label="Needs You" className="chat-column w-full shrink-0 pb-1">
+      <section ref={tray} aria-label="Needs You" className="chat-column w-full shrink-0 pb-1">
         <div className="border-b border-border pt-2.5">
           <CollapsibleTrigger
             type="button"
@@ -254,20 +271,21 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
                 onDismiss={onDismissClosedDraft}
                 onOpenConversation={onOpenConversation}
               />
-            ) : expandedEntry !== null ? (
-              <RouterDecisionCard
-                key={expandedEntry.decision.key}
-                entry={expandedEntry}
-                desktop={desktop}
-                questionRef={questionHeading}
-                multiDevice={multiDevice}
-                busy={false}
-                error={decisionErrors[expandedEntry.decision.key] ?? null}
-                onNoteFocus={onNoteFocus}
-                onNoteChange={onNoteChange}
-                onSubmit={onSubmit}
-                onOpenConversation={onOpenConversation}
-              />
+            ) : wholeEntry !== null ? (
+              <div key={wholeEntry.decision.key} data-waiting-card={wholeEntry.card.key}>
+                <RouterDecisionCard
+                  entry={wholeEntry}
+                  desktop={desktop}
+                  questionRef={questionHeading}
+                  multiDevice={multiDevice}
+                  busy={false}
+                  error={decisionErrors[wholeEntry.decision.key] ?? detailError}
+                  onNoteFocus={onNoteFocus}
+                  onNoteChange={onNoteChange}
+                  onSubmit={onSubmit}
+                  onOpenConversation={onOpenConversation}
+                />
+              </div>
             ) : null}
 
             {shownRows.length > 0 && (
@@ -430,13 +448,17 @@ function useRouterDecisions(
     [setSelectedDecisionKey],
   );
 
+  const handleShowDecision = useCallback((key: string) => {
+    setClosedDraft(null);
+    setSelectedDecisionKey(key);
+  }, []);
+
   const handleSelectKey = useCallback(
     (key: string) => {
-      setClosedDraft(null);
-      setSelectedDecisionKey(key);
+      handleShowDecision(key);
       setScrollResetToken((n) => n + 1);
     },
-    [],
+    [handleShowDecision],
   );
 
   const handleDismissClosedDraft = useCallback(() => {
@@ -492,6 +514,7 @@ function useRouterDecisions(
     scrollResetToken,
     handleNoteFocus,
     handleNoteChange,
+    handleShowDecision,
     handleSelectKey,
     handleDismissClosedDraft,
     handleDecisionSubmit,
@@ -503,6 +526,8 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   autoFocus,
   notices,
   view,
+  showCard = null,
+  onCardShown,
   devices,
   routerHost,
   selfId,
@@ -519,6 +544,9 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   autoFocus: boolean;
   notices?: ReactNode;
   view: FleetRouterView;
+  /** Key of a card to bring on screen once. */
+  showCard?: string | null;
+  onCardShown?: () => void;
   devices: readonly DeviceView[];
   routerHost?: RouterHost;
   selfId: string | null;
@@ -565,12 +593,13 @@ export const RouterWorkbench = memo(function RouterWorkbench({
     scrollResetToken,
     handleNoteFocus,
     handleNoteChange,
+    handleShowDecision,
     handleSelectKey,
     handleDismissClosedDraft,
     handleDecisionSubmit,
   } = useRouterDecisions(view.decisions, clientForDevice);
 
-  const sandboxCards = useFleetApprovalCards(devices, view.multiDevice);
+  const sandboxCards = useFleetApprovalCards(view);
 
   const selectedTargetKey = useStore(draft.target);
   const targetHeld = useStore(draft.heldTarget) !== null;
@@ -714,8 +743,12 @@ export const RouterWorkbench = memo(function RouterWorkbench({
           onDismissClosedDraft={handleDismissClosedDraft}
           onSubmit={handleDecisionSubmit}
           onOpenConversation={onOpenConversation}
+          clientForDevice={clientForDevice}
           selectedKey={selectedDecisionKey}
           onSelectKey={handleSelectKey}
+          showCard={showCard}
+          onShowDecision={handleShowDecision}
+          onCardShown={onCardShown}
         />
       </>
     ),
@@ -733,8 +766,12 @@ export const RouterWorkbench = memo(function RouterWorkbench({
       handleDismissClosedDraft,
       handleDecisionSubmit,
       onOpenConversation,
+      clientForDevice,
       selectedDecisionKey,
       handleSelectKey,
+      showCard,
+      handleShowDecision,
+      onCardShown,
     ],
   );
 

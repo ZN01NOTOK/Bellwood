@@ -1,0 +1,309 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { emptyRouterSlice, type AppApprovalSummary, type PendingCard, type RouterDecisionItem, type StateSnapshot, type WaitingCardRow, type WaitingCardsPage, type WaitingCoverage } from "../shared/index.ts";
+import { ApiError } from "./client.ts";
+import { WAITING_CLOCK_SLACK_MS, WAITING_REREAD_MS, WAITING_RETRY } from "./limits.ts";
+import { applyChange, initialState, reducer, type HubState } from "./state.ts";
+import { changeOf, makeConvSnapshot, makePm, makeProject, makeSnapshot, makeUserMessage, messageChange } from "./test-utils.ts";
+import { deviceWaitingOf } from "./waiting-cards.ts";
+import { WaitingBudget, WaitingReader } from "./waiting-reader.ts";
+import type { WaitingAction } from "./waiting-state.ts";
+
+const LISTED: WaitingCoverage = { version: 1, decisionsTruncated: false, sandboxTruncated: false, appTruncated: false, serverNow: 0 };
+const row = (id: number): WaitingCardRow => ({ origin: "decision", itemId: id, askMessageId: id, question: `Question ${id}`, createdAt: id });
+const page = (cards: WaitingCardRow[], next: string | null = null, seq = 10): WaitingCardsPage => ({ cards, next, seq, serverNow: Date.now() });
+const asked: RouterDecisionItem = {
+  id: 1, kind: "decision", status: "pending", pmId: 1, projectId: 1, conversationId: 1, question: "Question 1", context: "", options: [], askMessageId: 1, resolution: null, createdAt: 1, updatedAt: 1,
+};
+const refused = (status: number) => new ApiError(status, { code: null, text: "refused", raw: "" });
+
+interface Call { pmId: number; cursor: string | null; signal: AbortSignal; resolve: (body: never) => void; reject: (error: unknown) => void }
+
+/** One computer whose lists stay open until the test answers them. */
+function computer(key: string, { pms = 1, cut = false, old = false, budget = new WaitingBudget(), over = {} as Partial<StateSnapshot> } = {}) {
+  const ids = Array.from({ length: pms }, (_, i) => i + 1);
+  const snapshot = (seq: number) => makeSnapshot({
+    seq, pms: ids.map((id) => makePm({ id })), projects: ids.map((id) => makeProject({ id, pmId: id, conversationId: id })), router: emptyRouterSlice(),
+    conversations: ids.map((id) => makeConvSnapshot([], { conversation: { id, pmId: id, projectId: id } })),
+    ...(!old && { waitingCoverage: { ...LISTED, decisionsTruncated: cut, serverNow: Date.now() } }), ...over,
+  });
+  const calls: Call[] = [];
+  const plain: Call[] = [];
+  const open = (into: Call[], pmId: number, cursor: string | null, signal: AbortSignal) => new Promise<never>((resolve, reject) => into.push({ pmId, cursor, signal, resolve, reject }));
+  let state: HubState = { ...reducer(initialState, { type: "loaded", snapshot: snapshot(10) }), connection: "open" };
+  const set = (next: HubState) => {
+    state = next;
+    reader.poke();
+  };
+  const reader: WaitingReader = new WaitingReader({
+    key, get state() { return state; }, apply: (action: WaitingAction) => set(reducer(state, action)),
+    client: { fetchWaitingCards: (pmId, cursor, signal) => open(calls, pmId, cursor, signal), fetchPendingCards: (pmId, signal) => open(plain, pmId, null, signal) },
+  }, budget);
+  reader.start();
+  return {
+    calls, plain, reader, set, get state() { return state; },
+    change: (seq: number, pmId: number) => set(applyChange(state, changeOf(seq, "project.updated", { project: makeProject({ id: pmId, pmId }), waitingCardsChanged: { pmId } }))),
+    reload: (seq: number) => set({ ...reducer(state, { type: "loaded", snapshot: snapshot(seq) }), connection: "open" }),
+    ids: (pmId = 1) => deviceWaitingOf(state, key).pms.get(pmId)!.cards.map(({ askMessageId, app }) => askMessageId ?? app?.approvalId),
+    complete: () => deviceWaitingOf(state, key).complete,
+  };
+}
+const answer = async (call: Call | undefined, body: WaitingCardsPage | PendingCard[]) => {
+  call!.resolve(body as never);
+  await vi.advanceTimersByTimeAsync(0);
+};
+const fail = async (call: Call | undefined, error: unknown) => {
+  call!.reject(error);
+  await vi.advanceTimersByTimeAsync(0);
+};
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+it("reads nothing for a computer that named every card, until a project is on screen", () => {
+  const own = computer("a", { pms: 3 });
+  expect(own.calls).toHaveLength(0);
+  own.reader.watch(2);
+  expect(own.calls.map(({ pmId }) => pmId)).toEqual([2]);
+});
+
+it("shows no page before the last one, and reads all pages of a cut list", async () => {
+  const own = computer("a", { cut: true });
+  await answer(own.calls[0], page([row(1), row(2)], "next"));
+  expect(own.ids()).toEqual([]);
+  expect(own.calls[1]!.cursor).toBe("next");
+  await answer(own.calls[1], page([row(3)]));
+  expect([own.ids(), own.complete()]).toEqual([[1, 2, 3], true]);
+  expect(own.calls).toHaveLength(2);
+});
+
+it("throws away pages that a change overtook, and reads once more after a pause", async () => {
+  const own = computer("a", { cut: true });
+  await answer(own.calls[0], page([row(1)], "next"));
+  for (const seq of [11, 12, 13]) own.change(seq, 1);
+  await answer(own.calls[1], page([row(2)]));
+  expect([own.ids(), own.calls.length]).toEqual([[], 2]);
+  await vi.advanceTimersByTimeAsync(WAITING_REREAD_MS);
+  expect(own.calls).toHaveLength(3);
+  expect(own.calls[2]!.cursor).toBeNull();
+  await answer(own.calls[2], page([row(2)], null, 13));
+  expect([own.ids(), own.complete(), own.calls.length]).toEqual([[2], true, 3]);
+});
+
+it("is neither restarted nor asked again by messages, graph progress or other projects", async () => {
+  const own = computer("a", { pms: 2 });
+  own.reader.watch(1);
+  const graph = {
+    id: 5, projectId: 1, pmId: 1, conversationId: 1, title: "Release", status: "active" as const, originMsgId: null, nodes: [], edges: [], createdAt: 1, updatedAt: 1, completedAt: null, readySince: null,
+  };
+  for (let seq = 11; seq < 40; seq += 3) {
+    own.set(applyChange(own.state, messageChange(seq, "message.created", makeUserMessage({ id: seq, conversationId: 1 }))));
+    own.set(applyChange(own.state, changeOf(seq + 1, "task_graph.updated", { graph: { ...graph, updatedAt: seq } })));
+    own.set(applyChange(own.state, changeOf(seq + 2, "project.updated", { project: makeProject({ id: 2, pmId: 2, name: `Name ${seq}` }) })));
+  }
+  await answer(own.calls[0], page([row(1)]));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect([own.ids(), own.calls.length]).toEqual([[1], 1]);
+});
+
+it("does not read again when projects are opened and left", async () => {
+  const own = computer("a", { pms: 2 });
+  for (let i = 0; i < 5; i++) {
+    for (const pmId of [1, 2]) {
+      const release = own.reader.watch(pmId);
+      if (i === 0) await answer(own.calls.at(-1), page([row(pmId)]));
+      release();
+      release();
+    }
+  }
+  expect(own.calls).toHaveLength(2);
+});
+
+it("reads two projects per computer and four in all, and every one in the end", async () => {
+  const budget = new WaitingBudget();
+  const all = ["a", "b", "c"].map((key) => computer(key, { pms: 5, cut: true, budget }));
+  const open = () => all.flatMap(({ calls }) => calls).filter((call) => !done.has(call));
+  const done = new Set<Call>();
+  expect(all.map(({ calls }) => calls.length)).toEqual([2, 2, 0]);
+  let third = 0;
+  for (let i = 0; i < 15; i++) {
+    expect(open().length).toBeLessThanOrEqual(4);
+    const call = open()[0];
+    done.add(call!);
+    await answer(call, page([]));
+    if (all[2]!.calls.length > 0 && third === 0) third = i + 1;
+  }
+  expect(third).toBe(1);
+  expect(all.map(({ calls, complete }) => [calls.length, complete()])).toEqual([[5, true], [5, true], [5, true]]);
+});
+
+it("puts the project on screen first", async () => {
+  const own = computer("a", { pms: 6, cut: true });
+  own.reader.watch(6);
+  await answer(own.calls[0], page([]));
+  expect(own.calls[2]!.pmId).toBe(6);
+});
+
+it("starts over once when the cursor is refused, and then waits like after any failure", async () => {
+  const own = computer("a", { cut: true });
+  await answer(own.calls[0], page([row(1)], "next"));
+  await fail(own.calls[1], refused(400));
+  expect(own.calls[2]!.cursor).toBeNull();
+  await answer(own.calls[2], page([row(1)], "next"));
+  await fail(own.calls[3], refused(400));
+  await vi.advanceTimersByTimeAsync(WAITING_RETRY.firstMs - 1);
+  expect(own.calls).toHaveLength(4);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(own.calls).toHaveLength(5);
+});
+
+it("keeps what was read of a list that is too long, without calling it complete", async () => {
+  const own = computer("a", { cut: true });
+  await answer(own.calls[0], page([row(1), row(2)], "next"));
+  await fail(own.calls[1], refused(409));
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect([own.ids(), own.complete(), own.calls.length]).toEqual([[1, 2], false, 2]);
+});
+
+it("waits longer after every failure, keeps the last cards, and reads at once when asked to", async () => {
+  const own = computer("a");
+  own.reader.watch(1);
+  await answer(own.calls[0], page([row(1)]));
+  own.change(11, 1);
+  await fail(own.calls[1], new Error("offline"));
+  expect(own.ids()).toEqual([1]);
+  await vi.advanceTimersByTimeAsync(WAITING_RETRY.firstMs);
+  await fail(own.calls[2], new Error("offline"));
+  await vi.advanceTimersByTimeAsync(WAITING_RETRY.firstMs);
+  expect(own.calls).toHaveLength(3);
+  own.reader.retry(1);
+  await answer(own.calls[3], page([], null, 11));
+  expect([own.ids(), own.complete()]).toEqual([[], true]);
+});
+
+it.each([401, 403, 404])("drops the cards of a project that may no longer be read (%i), and leaves the others", async (status) => {
+  const own = computer("a", { pms: 2, cut: true });
+  await answer(own.calls[1], page([row(2)]));
+  await answer(own.calls[0], page([row(1)]));
+  own.change(11, 1);
+  await fail(own.calls[2], refused(status));
+  expect([own.ids(1), own.ids(2)]).toEqual([[], [2]]);
+});
+
+it("asks a refusing computer again, and shows the project only once the list is read", async () => {
+  const own = computer("a", { cut: true, over: { router: { ...emptyRouterSlice(), items: [asked] } } });
+  expect(own.ids()).toEqual([1]);
+  await fail(own.calls[0], refused(403));
+  own.reload(20);
+  await vi.advanceTimersByTimeAsync(0);
+  await fail(own.calls[1], refused(500));
+  expect([own.ids(), own.complete(), own.calls.length]).toEqual([[], false, 2]);
+  await vi.advanceTimersByTimeAsync(WAITING_RETRY.firstMs);
+  await answer(own.calls[2], page([row(1)], null, 20));
+  expect([own.ids(), own.complete()]).toEqual([[1], true]);
+});
+
+const archive = (own: ReturnType<typeof computer>, seq: number, archivedAt: number | null) => own.set(applyChange(own.state, changeOf(seq, "pm.updated", { pm: makePm({ id: 1, archivedAt }) })));
+
+it("goes on hiding a refused project that is archived and restored, until its list is read", async () => {
+  const own = computer("a", { pms: 2, cut: true, over: { router: { ...emptyRouterSlice(), items: [asked] } } });
+  await answer(own.calls[1], page([row(2)]));
+  await fail(own.calls[0], refused(403));
+  archive(own, 11, 1);
+  await vi.advanceTimersByTimeAsync(WAITING_RETRY.maxMs);
+  expect(own.calls).toHaveLength(2);
+  archive(own, 12, null);
+  own.set(applyChange(own.state, changeOf(13, "router.item.updated", { item: asked })));
+  await fail(own.calls[2], refused(500));
+  expect([own.ids(), own.ids(2), own.complete()]).toEqual([[], [2], false]);
+  await vi.advanceTimersByTimeAsync(WAITING_RETRY.maxMs);
+  await answer(own.calls[3], page([row(1)], null, 13));
+  expect([own.ids(), own.complete(), own.calls.length]).toEqual([[1], true, 4]);
+});
+
+it.each([[403, []], [404, [1]]] as const)("takes a list that ended with %i after the project was archived for a refusal only when it is one", async (status, shown) => {
+  const own = computer("a", { cut: true });
+  archive(own, 11, 1);
+  await fail(own.calls[0], refused(status));
+  archive(own, 12, null);
+  own.set(applyChange(own.state, changeOf(13, "router.item.created", { item: asked })));
+  expect(own.ids()).toEqual(shown);
+});
+
+it("never calls an older computer's list whole after it was refused, however often it is read", async () => {
+  const own = computer("a", { old: true });
+  own.reader.watch(1);
+  await fail(own.plain[0], refused(403));
+  await vi.advanceTimersByTimeAsync(WAITING_RETRY.firstMs);
+  for (const [i, seq] of [[1, 11], [2, 12], [3, 13]] as const) {
+    await answer(own.plain[i], []);
+    expect([own.plain.length, own.complete()]).toEqual([i + 1, false]);
+    own.change(seq, 1);
+  }
+  own.reload(20);
+  await vi.advanceTimersByTimeAsync(0);
+  await answer(own.plain.at(-1), []);
+  expect(own.complete()).toBe(true);
+});
+
+it("reads a failed project again when asked to, although it is not on screen", async () => {
+  const own = computer("a");
+  const release = own.reader.watch(1);
+  await fail(own.calls[0], refused(500));
+  release();
+  own.reader.retry(1);
+  expect([own.calls.length, own.complete()]).toEqual([2, false]);
+  await answer(own.calls[1], page([]));
+  expect([own.ids(), own.complete()]).toEqual([[], true]);
+});
+
+it("replaces a read that a new snapshot overtook, even when the old one never ends", async () => {
+  const own = computer("a", { cut: true });
+  own.reload(20);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(own.calls[0]!.signal.aborted).toBe(true);
+  await answer(own.calls[1], page([row(2)], null, 20));
+  await answer(own.calls[0], page([row(1)], null, 10));
+  expect([own.ids(), own.calls.length]).toEqual([[2], 2]);
+});
+
+it("reads nothing while the connection is down and goes on once it is back", async () => {
+  const own = computer("a", { cut: true });
+  own.set({ ...own.state, connection: "reconnecting" });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect([own.calls.length, own.calls[0]!.signal.aborted]).toEqual([1, true]);
+  own.set({ ...own.state, connection: "open" });
+  await answer(own.calls[1], page([row(1)]));
+  expect(own.ids()).toEqual([1]);
+});
+
+it("asks an older computer only for its plain list, and does not call a full one complete", async () => {
+  const own = computer("a", { old: true });
+  own.reader.watch(1);
+  await answer(own.plain[0], []);
+  expect([own.calls.length, own.complete()]).toEqual([0, true]);
+});
+
+it("lets an approval run out on time and checks once, although the other clock is slightly behind", async () => {
+  const start = Date.now();
+  const approval: AppApprovalSummary = {
+    id: 7, workerId: 70, workerTitle: "Check", pmId: 1, conversationId: 1, messageId: null, vendor: "codex", appId: "calculator", appName: "Calculator", riskLevel: "low", warning: null,
+    status: "pending", createdAt: start, expiresAt: start + 10_000, decisions: ["deny"],
+  };
+  const own = computer("a", { over: { pendingAppApprovals: [approval] } });
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(own.ids()).toEqual([7]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect([own.ids(), own.complete(), own.calls.length]).toEqual([[], false, 0]);
+  await vi.advanceTimersByTimeAsync(WAITING_CLOCK_SLACK_MS);
+  await answer(own.calls[0], page([]));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect([own.complete(), own.calls.length]).toEqual([true, 1]);
+});
+
+it("ends reads and timers with the computer", async () => {
+  const own = computer("a", { cut: true });
+  own.reader.stop();
+  await answer(own.calls[0], page([row(1)]));
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect([own.ids(), own.calls.length, vi.getTimerCount()]).toEqual([[], 1, 0]);
+});

@@ -383,6 +383,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
       openManageProviders: vi.fn(),
       openSettingsSection: vi.fn(),
       routerSummary: { onSelect: vi.fn() },
+      routerCard: { key: null, open: vi.fn(), shown: vi.fn() },
     } as unknown as ShellContent;
 
     render(

@@ -1,0 +1,41 @@
+import { useEffect, useMemo } from "react";
+import type { ConversationId } from "../../../shared/index.ts";
+import { sessionOf, visibleSessionOf } from "../../../shared/reminders.ts";
+import { useChatHost } from "../../chat-host.tsx";
+import { useEnsureConversation, useLiveRead } from "../../data-view.ts";
+import { pendingOf } from "../../selectors.ts";
+import type { PendingMessage } from "../../state.ts";
+import { LoadFailed } from "../../ui/empty.tsx";
+import { Loader } from "../../ui/loader.tsx";
+import type { ChatTarget } from "../chat-place.ts";
+import { ChatLog } from "./ChatLog.tsx";
+import type { ChatLogProps } from "./ChatLog.tsx";
+
+const NO_PENDING: readonly PendingMessage[] = [];
+
+/** Reads one conversation and nothing else, so that work elsewhere never draws it again. */
+function useChatSource(device: string, id: ConversationId) {
+  const { loadOlder, streams } = useChatHost();
+  const view = useLiveRead(device, (state) => state?.conversations[id]);
+  const running = useLiveRead(device, (state) => (state ? sessionOf(state, id) : null));
+  const pending = useLiveRead(device, (state) => (state ? pendingOf(state, id) : NO_PENDING));
+  const older = useLiveRead(device, (state) => state?.older[id]);
+  const snapshotRev = useLiveRead(device, (state) => state?.snapshotRev ?? 0);
+  const session = useMemo(() => running && view ? visibleSessionOf({ sessions: [running], conversations: { [id]: view }, pending }, id) : null, [running, view, pending, id]);
+  return useMemo(() => view && { view, session, pending, older, snapshotRev, streams, loadOlder }, [view, session, pending, older, snapshotRev, streams, loadOlder]);
+}
+
+/** The messages of one conversation, with their own scrolling and place. It fills the space that it is given. */
+export function ChatMessages({ target, place, focus, onFocusDone, onOpenWorker, onOpenFile }: Omit<ChatLogProps, "device" | "source"> & { readonly target: ChatTarget }) {
+  const { device, conversationId: id } = target;
+  const source = useChatSource(device, id);
+  const lookup = useLiveRead(device, (state) => state?.lookups[id]);
+  const ensure = useEnsureConversation();
+  const isMissing = source === undefined;
+  useEffect(() => {
+    if (isMissing) ensure(device, id);
+  }, [isMissing, ensure, device, id]);
+  if (source) return <ChatLog device={device} source={source} place={place} focus={focus} onFocusDone={onFocusDone} onOpenWorker={onOpenWorker} onOpenFile={onOpenFile} />;
+  if (lookup === "error" || lookup === "missing") return <LoadFailed onRetry={() => ensure(device, id)}>Can’t load this chat</LoadFailed>;
+  return <Loader size="page" />;
+}

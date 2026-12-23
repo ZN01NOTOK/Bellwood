@@ -180,7 +180,7 @@ describe("the new desktop", () => {
     expect(await screen.findByRole("dialog", { name: "Settings" })).toBeInTheDocument();
   });
 
-  it("keeps the main window, its draft and the five chat values under Settings", async () => {
+  it("keeps the main window, its draft and the chat values under Settings", async () => {
     const hosts: ChatHostValue[] = [];
     let content!: ShellContent;
     const { useChatHost } = await import("./chat-host.tsx");
@@ -196,7 +196,7 @@ describe("the new desktop", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     await user.type(draft, "Half a sentence");
     const first = hosts.at(-1)!;
-    expect(first).toEqual({ drafts: content.drafts, staging: content.staging, send: content.send, actions: content.actions, loadOlder: content.handleLoadOlder });
+    expect(first).toEqual({ drafts: content.drafts, staging: content.staging, send: content.send, actions: content.actions, loadOlder: content.handleLoadOlder, streams: expect.anything() });
     await user.click(screen.getByRole("button", { name: "Settings" }));
     await screen.findByRole("dialog", { name: "Settings" });
     await user.click(screen.getByRole("button", { name: "Close" }));

@@ -6,6 +6,8 @@ export const screens = [
   { file: "ChatLog.tsx", name: "LogRows" },
   { file: "messages/LogRow.tsx", name: "LogRow" },
   { file: "ChatLog.tsx", name: "LogHead" },
+  { file: "ChatMessages.tsx", name: "ChatMessages" },
+  { file: "ProjectChat.tsx", name: "ProjectChat" },
   { file: "messages/CopyText.tsx", name: "CopyText" },
   { file: "messages/Files.tsx", name: "MessageFiles" },
   { file: "messages/Notices.tsx", name: "Notice" },

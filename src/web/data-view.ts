@@ -8,6 +8,8 @@ export {
   DeviceReadsProvider,
   hubSource,
   useDeviceRead,
+  useEnsureConversation,
+  useLiveRead,
   useReadList,
   useReadView,
   type ReadError,

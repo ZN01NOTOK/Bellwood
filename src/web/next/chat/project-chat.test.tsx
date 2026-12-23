@@ -1,0 +1,76 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { Profiler } from "react";
+import { expect, it, vi } from "vitest";
+import { createStore } from "zustand";
+import { ChatHost } from "../../chat-host.tsx";
+import type { ShellContent } from "../../components/WorkPanelShell.tsx";
+import { DeviceReadsProvider } from "../../data-view.ts";
+import type { DeviceView } from "../../devices.ts";
+import type { ReadsStore } from "../../read-view.ts";
+import { applyChange, initialState, reducer } from "../../state.ts";
+import type { HubState } from "../../state.ts";
+import { createLiveStreamStore } from "../../stream-store.ts";
+import { changeOf, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnapshot } from "../../test-utils.ts";
+import { ProjectChat } from "./index.tsx";
+
+const WORKER = 30;
+const loaded = (text: string): HubState => reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
+  pms: [makePm({ id: 1 })],
+  conversations: [makeConvSnapshot([makeMessage({ id: 2, text })], { conversation: { id: 1, pmId: 1 } }), makeConvSnapshot([], { workerId: 3, conversation: { kind: "worker", id: WORKER, pmId: 1 } })],
+  sessions: [makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }), makeSession({ sessionId: 9, conversationId: WORKER, pmId: 1, status: "running", activity: "working" })],
+}) });
+
+function show(states: Record<string, HubState>, device = "") {
+  const live = createStore(() => ({ devices: Object.entries(states).map(([key, state]) => ({ key, state }) as DeviceView) }));
+  const ensureConversation = vi.fn();
+  const reads: ReadsStore = { ...createStore(() => new Map()), live: { ...live, ensureConversation } };
+  const content = { handleLoadOlder: vi.fn() } as unknown as ShellContent;
+  const streams = createLiveStreamStore();
+  const client = new QueryClient();
+  const drawn = vi.fn();
+  const at = (key: string) => (
+    <QueryClientProvider client={client}><DeviceReadsProvider value={reads}><ChatHost content={content} streams={streams}>
+      <Profiler id="chat" onRender={drawn}><ProjectChat target={{ device: key, conversationId: 1 }} /></Profiler>
+    </ChatHost></DeviceReadsProvider></QueryClientProvider>
+  );
+  const view = render(at(device));
+  return { drawn, ensureConversation, on: (key: string) => view.rerender(at(key)), set: (key: string, state: HubState) => act(() => live.setState(({ devices }) => ({ devices: devices.map((d) => (d.key === key ? { ...d, state } : d)) }))) };
+}
+
+it("reads the conversation of the computer it is given", () => {
+  const chat = show({ "": loaded("from here"), peer: loaded("from the peer") });
+  expect(screen.getByText("from here")).toBeInTheDocument();
+  chat.on("peer");
+  expect(screen.getByText("from the peer")).toBeInTheDocument();
+  expect(screen.queryByText("from here")).toBeNull();
+  expect(screen.getByText("Not ready yet")).toBeInTheDocument();
+});
+
+it("is not drawn again by the work of others, but is by its own", () => {
+  const start = loaded("hello");
+  const chat = show({ "": start });
+  chat.drawn.mockClear();
+  let state = start;
+  for (let id = 40; id < 50; id++) {
+    state = applyChange(state, changeOf(state.seq + 1, "message.created", { message: makeMessage({ id, conversationId: WORKER, sessionId: 9, text: "working" }) }));
+    chat.set("", state);
+  }
+  expect(state.conversations[WORKER]!.messages).toHaveLength(10);
+  expect(chat.drawn).not.toHaveBeenCalled();
+  chat.set("", applyChange(state, changeOf(state.seq + 1, "message.created", { message: makeMessage({ id: 60, text: "news" }) })));
+  expect(chat.drawn).toHaveBeenCalled();
+  expect(screen.getByText("news")).toBeInTheDocument();
+});
+
+it("asks for a conversation that is not here, and again after a failure", async () => {
+  const gone = { ...loaded("x"), conversations: {} } as HubState;
+  const chat = show({ "": gone });
+  expect(chat.ensureConversation).toHaveBeenCalledExactlyOnceWith("", 1);
+  chat.set("", { ...gone, lookups: { 1: "error" } } as unknown as HubState);
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(chat.ensureConversation).toHaveBeenCalledTimes(2);
+  chat.set("", loaded("here now"));
+  expect(screen.getByText("here now")).toBeInTheDocument();
+});

@@ -7,8 +7,8 @@ export interface SystemLineText {
   /** Null for errors and plain notices, which have no icon. */
   readonly icon: Exclude<EventIconName, "error" | "info"> | "bell" | null;
   readonly text: string;
-  /** The whole message, for a pointer that rests on the line. */
-  readonly title: string;
+  /** The whole message, where the line says less than that. */
+  readonly title: string | null;
 }
 
 /** The words of a line that something other than the reader or the agent put into the conversation. */
@@ -20,12 +20,12 @@ export function systemLineOf(message: Message): SystemLineText {
     const headline = match?.[2]?.trim() ?? "";
     // Runs stored before triggers existed keep their whole title, with the planned time, inside the brackets.
     const text = match === null ? event.name : headline === "" ? match[1]! : `${event.name} ${headline}`;
-    return { icon: "clock", text, title: text };
+    return { icon: "clock", text, title: null };
   }
   if (event?.event === "pm.wakeup") {
     const text = /^【([^】]*)】/u.exec(notice)?.[1] ?? notice;
-    return { icon: "bell", text, title: text };
+    return { icon: "bell", text, title: null };
   }
   const { icon, text, rawTitle } = describeSystemEvent(message);
-  return { icon: icon === "error" || icon === "info" ? null : icon, text, title: rawTitle ?? text };
+  return { icon: icon === "error" || icon === "info" ? null : icon, text, title: rawTitle === undefined || rawTitle === text ? null : rawTitle };
 }

@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { StatusShimmer } from "../components/StatusShimmer.tsx";
 import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { TargetButton, TargetIconButton } from "./button.tsx";
@@ -144,7 +145,8 @@ export function TargetFileCard({ kind = "reply", name, icon: FileIcon = FileText
 
 /** One gray line in a conversation: what runs now with its time, how long a piece of work took, or a small piece of news. */
 export function QuietLine({ children, working = false, icon: LineIcon, time, onOpen, expanded }: {
-  children: React.ReactNode;
+  children: string;
+  /** Work runs now, so light passes over the words. */
   working?: boolean;
   icon?: Icon;
   time?: string;
@@ -154,8 +156,8 @@ export function QuietLine({ children, working = false, icon: LineIcon, time, onO
 }) {
   const inside = (
     <span className="t-quiet-main" data-marked={working || LineIcon ? "" : undefined}>
-      {working ? <StateMark state="working" /> : LineIcon && <LineIcon />}
-      <span className="t-quiet-text">{children}</span>
+      {(working || LineIcon) && <span className="t-slot">{working ? <StateMark state="working" /> : LineIcon && <LineIcon />}</span>}
+      {working ? <StatusShimmer text={children} className="t-quiet-text" /> : <TruncatedText className="t-quiet-text">{children}</TruncatedText>}
       {time && <span className="t-quiet-time">{time}</span>}
     </span>
   );
@@ -178,6 +180,10 @@ export function StepLines({ steps }: { steps: readonly { text: string; code?: bo
 }
 
 /** One step of a checklist. The owner keeps the order that it was given. */
-export function ChecklistRow({ children, done = false }: { children: React.ReactNode; done?: boolean }) {
-  return <div className="t-check-row" data-done={done || undefined}><StateMark state={done ? "done" : "notDone"} /><span>{children}</span></div>;
+export function ChecklistRow({ children, state }: {
+  children: React.ReactNode;
+  /** now is the step that the data marks while the work runs. Leave it out for a step that has not started. */
+  state?: "done" | "now" | undefined;
+}) {
+  return <div className="t-check-row" aria-current={state === "now" ? "step" : undefined}><StateMark state={state === "done" ? "done" : "notDone"} /><span>{children}</span></div>;
 }

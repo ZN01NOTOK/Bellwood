@@ -24,6 +24,7 @@ export const screens = [
   { file: "messages/Process.tsx", name: "EndedStep" },
   { file: "messages/Process.tsx", name: "EndedWork" },
   { file: "messages/Process.tsx", name: "RawFailure" },
+  { file: "messages/Process.tsx", name: "ReplyFoot" },
   { file: "messages/Process.tsx", name: "RunningNow" },
   { file: "messages/Process.tsx", name: "StoppedLine" },
   { file: "messages/Process.tsx", name: "TurnWork" },

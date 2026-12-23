@@ -16,10 +16,9 @@ import type { ChatLogProps, ChatSource } from "./index.tsx";
 
 const LAYOUT_CSS = readFileSync(join(import.meta.dirname, "layout.css"), "utf8");
 const VIEW_PX = 400;
-const LINE_PX = 36;
 let rowPx = 100;
 const sizes = new Set<() => void>();
-const heightOf = (el: Element) => (el.matches(".t-message[data-open]") || el.querySelector(".t-message[data-open]") ? LINE_PX : 0) + (el.hasAttribute("data-index") ? rowPx : 0);
+const heightOf = (el: Element) => (el.hasAttribute("data-index") ? rowPx : 0);
 const tops = new WeakMap<Element, number>();
 const isLog = (el: Element) => el.getAttribute("role") === "log";
 const listOf = (log: Element) => log.querySelector<HTMLElement>(".nc-rows")!;
@@ -138,6 +137,28 @@ describe("conversation pictures", () => {
     expect(onFocusDone).toHaveBeenCalledTimes(1);
   });
 
+  const sizes = () => [...log().querySelectorAll("img")].map((image) => image.getAttribute("data-size"));
+  const several = ["a", "b", "c"].map((name, i) => makeAttachment({ id: String(i).repeat(16), name: `${name}.png`, mime: "image/png" }));
+
+  it("shows several pictures small, whoever sends them, and keeps the one picture of a reply large", async () => {
+    const view = show(sourceOf([makeUserMessage({ id: 1, text: "", meta: { attachments: several } })]));
+    await settle();
+    expect(sizes()).toEqual(["small", "small", "small"]);
+    view.show(sourceOf([own()]));
+    expect(sizes()).toEqual(["own"]);
+    const sent = several.map((file) => ({ ...file, href: `/work/${file.name}`, status: "saved", mtime: null }));
+    const reply = (text: string, files = sent) => makeMessage({ id: 2, text, meta: { files } });
+    view.show(sourceOf([reply("Here", sent.slice(0, 1))]));
+    expect(sizes()).toEqual(["reply"]);
+    view.show(sourceOf([reply("Here")]));
+    expect(sizes()).toEqual(["small", "small", "small"]);
+    const [a, b, c] = sent.map((file) => `![${file.name}](${file.href})`);
+    view.show(sourceOf([reply(`${a}\n${b}\n\n${c}`)]));
+    expect(sizes()).toEqual(["small", "small", "small"]);
+    view.show(sourceOf([reply(`Before\n\n${a}\n\nAfter\n\n${b}\n\nThe end\n\n${c}`)]));
+    expect(sizes()).toEqual(["reply", "reply", "reply"]);
+  });
+
   it("drops a pending attachment that the server reports missing", async () => {
     const pending = { clientId: "a", conversationId: 1, pmId: 1, createdAt: 1, text: "", attachments: [picture], phase: "sending" as const };
     const view = show(sourceOf([], { pending: [pending] }));
@@ -225,7 +246,8 @@ describe("Copy", () => {
     const write = vi.spyOn(navigator.clipboard, "writeText");
     const [own, reply] = copies();
     expect(copies()).toHaveLength(2);
-    expect(reply!.closest(".t-message")).toHaveTextContent("Fixed");
+    expect(reply!.parentElement!.firstElementChild).toBe(screen.getByRole("button", { name: "Worked for 3m" }));
+    expect(reply!.closest("[data-message-id]")).toHaveTextContent("Fixed");
     await user.click(own!);
     await user.click(reply!);
     expect(write.mock.calls).toEqual([["fix  it\n/now"], ["Looking\n\n**Fixed**\n\n- one"]]);
@@ -253,71 +275,29 @@ describe("Copy", () => {
     }
   });
 
+  it("stands under a reply whose time is not known, and on the line of one that stopped", async () => {
+    const view = show(sourceOf([parts[0]!, parts[1]!]));
+    expect(copies()).toHaveLength(2);
+    expect(copies()[1]!.parentElement!.firstElementChild).toBe(copies()[1]);
+    view.show(sourceOf(parts, { turns: [turnOf(1, [2, 3, 4], { outcome: "interrupted" })] }));
+    expect(copies()[1]!.parentElement!.firstElementChild).toHaveTextContent("Stopped after 3m");
+    view.show(sourceOf([parts[0]!, parts[2]!], { turns: [turnOf(1, [3], { outcome: "interrupted" })] }));
+    expect(screen.getByRole("button", { name: "Stopped after 3m" })).toBeInTheDocument();
+    expect(copies()).toHaveLength(1);
+  });
+
+  it("stays between a reply and the answer that you chose for its question", () => {
+    const ask = makeMessage({ id: 2, text: "Merge it?", meta: { needsUser: true, options: ["Yes", "No"], answered: true, chosenOption: "Yes" } });
+    show(sourceOf([parts[0]!, ask], { turns: [turnOf(1, [2])] }));
+    const [answer] = screen.getAllByText("Yes");
+    expect(screen.getByText("Worked for 3m").compareDocumentPosition(answer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("is not on a message that was taken back", () => {
     show(sourceOf([makeUserMessage({ id: 1, text: "never mind", meta: { rewound: true } }), makeUserMessage({ id: 2, text: "not sent yet", status: "cancelled" })]));
     expect(screen.queryByText("never mind")).toBeNull();
     expect(screen.getByText("not sent yet").closest("[data-waiting]")).not.toBeNull();
     expect(copies()).toHaveLength(1);
-  });
-});
-
-describe("the line of Copy under a reply", () => {
-  const point = (el: Element, clientY: number, over: PointerEventInit = {}) => fireEvent.pointerMove(el, { clientX: 9, clientY, pointerType: "mouse", ...over });
-  const lines = () => [...log().querySelectorAll("[data-open]")].map((el) => el.textContent);
-  /** Reports every size again, first of the row that changed and then of the list that grew with it, as the browser does. */
-  const resize = async () => {
-    for (let i = 0; i < 2; i++) {
-      act(() => { for (const report of [...sizes]) report(); });
-      await settle();
-    }
-  };
-
-  it("opens under the pointer and stays while the pointer is on something below, which would otherwise move away from it", async () => {
-    show(sourceOf(talk(4)));
-    await settle();
-    expect(lines()).toEqual([]);
-    point(screen.getByText("answer 2"), 150);
-    expect(lines()).toEqual(["answer 2"]);
-    point(screen.getByText("question 3"), 250);
-    expect(lines()).toEqual(["answer 2"]);
-    point(screen.getByText("answer 4"), 350);
-    expect(lines()).toEqual(["answer 2", "answer 4"]);
-    point(log().querySelector(".nc-column")!, 380);
-    expect(lines()).toEqual(["answer 2", "answer 4"]);
-    point(log().querySelector(".nc-column")!, 250);
-    expect(lines()).toEqual(["answer 2"]);
-    point(screen.getByText("question 1"), 50);
-    expect(lines()).toEqual([]);
-    point(screen.getByText("answer 2"), 150);
-    fireEvent.pointerLeave(log(), { pointerType: "mouse" });
-    expect(lines()).toEqual([]);
-  });
-
-  it("does not open for a page that scrolls under the pointer or while text is being selected", async () => {
-    show(sourceOf(talk(4)));
-    await settle();
-    point(screen.getByText("question 1"), 150);
-    point(screen.getByText("answer 2"), 150);
-    expect(lines()).toEqual([]);
-    point(screen.getByText("answer 2"), 160, { buttons: 1 });
-    expect(lines()).toEqual([]);
-  });
-
-  it("leaves the reply where it is at the end of the log, and still follows what comes next", async () => {
-    const view = show(sourceOf(talk(80)));
-    await settle();
-    const { scrollTop, scrollHeight } = log();
-    point(screen.getByText("answer 80"), 350);
-    await resize();
-    expect(log().scrollHeight).toBe(scrollHeight + LINE_PX);
-    expect(log().scrollTop).toBe(scrollTop);
-    view.show(sourceOf(talk(81)));
-    await resize();
-    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
-    fireEvent.pointerLeave(log(), { pointerType: "mouse" });
-    await resize();
-    expect(log().scrollHeight).toBe(scrollHeight + rowPx);
-    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
   });
 });
 
@@ -356,15 +336,32 @@ describe("a piece of work", () => {
     expect(screen.queryByText("It stopped")).toBeNull();
   });
 
-  it("lists the steps in the order of the data, with the ones that are done marked", () => {
-    const checklist = [["write", "completed"], ["test", "in_progress"], ["ship", "pending"]].map(([title, status], i) => ({ id: `c${i}`, title, activeTitle: null, status }));
-    show(sourceOf([makeUserMessage({ id: 1 }), makeMessage({ id: 2, kind: "checklist", text: "", collapsed: true, meta: { checklist } })], {
-      turns: [turnOf(1, [2], { status: "running", outcome: null, endedAt: null, durationMs: null })],
-      session: makeSession({ status: "running", activity: "working", activeTurnId: 901 }),
-    }));
+  const checklistOf = (...statuses: string[]) => ["write", "test", "ship"].map((title, i) => ({ id: `c${i}`, title, activeTitle: null, status: statuses[i] }));
+  const withSteps = (checklist: ReturnType<typeof checklistOf>, turn: Parameters<typeof turnOf>[2], session?: ReturnType<typeof makeSession>) =>
+    sourceOf([makeUserMessage({ id: 1 }), makeMessage({ id: 2, kind: "checklist", text: "", collapsed: true, meta: { checklist } })], { turns: [turnOf(1, [2], turn)], ...(session ? { session } : {}) });
+  const runningTurn = { status: "running", outcome: null, endedAt: null, durationMs: null } as const;
+  const marks = () => ["write", "test", "ship"].map((name) => screen.getByText(name).closest(".t-check-row")!.querySelector("[data-mark]")!.getAttribute("data-mark"));
+  const current = () => [...document.querySelectorAll('[aria-current="step"]')].map((row) => row.textContent);
+
+  it("lists the steps in the order of the data and marks what is done and what is done now", () => {
+    show(withSteps(checklistOf("completed", "in_progress", "pending"), runningTurn, makeSession({ status: "running", activity: "working", activeTurnId: 901 })));
     const steps = ["write", "test", "ship"].map((name) => screen.getByText(name));
     expect(steps[0]!.compareDocumentPosition(steps[1]!) & steps[1]!.compareDocumentPosition(steps[2]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(steps.map((step) => step.closest("[data-done]") !== null)).toEqual([true, false, false]);
+    expect(marks()).toEqual(["done", "notDone", "notDone"]);
+    expect(current()).toEqual(["test"]);
+  });
+
+  it("guesses no current step while the data names none", () => {
+    show(withSteps(checklistOf("completed", "pending", "pending"), runningTurn, makeSession({ status: "running", activity: "working", activeTurnId: 901 })));
+    expect(marks()).toEqual(["done", "notDone", "notDone"]);
+    expect(current()).toEqual([]);
+  });
+
+  it.each([["ok", "Worked for 3m"], ["interrupted", "Stopped after 3m"], ["failed", "Stopped after 3m"]] as const)("leaves no current step after work that ended as %s", async (outcome, line) => {
+    show(withSteps(checklistOf("completed", "in_progress", "pending"), { outcome }));
+    await userEvent.click(screen.getByRole("button", { name: line }));
+    expect(marks()).toEqual(["done", "notDone", "notDone"]);
+    expect(current()).toEqual([]);
   });
 });
 

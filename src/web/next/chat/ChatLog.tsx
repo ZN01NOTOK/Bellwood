@@ -137,7 +137,7 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
   return (
     <div className="nc-log">
       <div ref={scroll} role="log" aria-label="Messages" className={place === "panel" ? "nc-scroll nc-low" : "nc-scroll"}>
-        <div ref={log.contentRef} className={`nc-column ${place === "panel" ? "nc-panel" : "nc-main"} ${isStreaming ? (log.followsGrowth ? "nc-follow" : "nc-still") : ""}`}>
+        <div ref={log.contentRef} className={`nc-column ${place === "panel" ? "nc-panel" : "nc-main"} ${isStreaming ? (log.following ? "nc-follow" : "nc-still") : ""}`}>
           {hasMore && <LogHead older={older} onRetry={log.loadOlder} />}
           <div ref={log.listRef} className="nc-rows">
             {log.rows.map(({ key, index }) => {
@@ -164,7 +164,7 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
           <div className="nc-end" />
         </div>
       </div>
-      {log.away && <div className="nc-latest"><TargetIconButton aria-label="Scroll to bottom" onClick={log.toEnd}><ChevronDown /></TargetIconButton></div>}
+      {log.away && <div className="nc-latest"><TargetIconButton floating aria-label="Scroll to bottom" onClick={log.toEnd}><ChevronDown /></TargetIconButton></div>}
     </div>
   );
 }

@@ -1,25 +1,28 @@
 import { useCallback, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { SentFile } from "../../../../shared/index.ts";
 import { isChartLanguage } from "../../../charts/registry.ts";
+import { chartTheme } from "../../../charts/theme.ts";
 import { useChart } from "../../../charts/useChart.ts";
 import { TargetCodeBlock } from "../../../components/CodeBlock.tsx";
 import { useClient } from "../../../device-scope.tsx";
+import { displayText } from "../../../markdown-files.ts";
 import { TargetChart } from "../../../ui/chart.tsx";
 import { TargetProse } from "../../../ui/prose.tsx";
 import type { ProseFence, ProseTarget } from "../../../ui/prose.tsx";
 import { useLiveStream, useStreamedBlocks } from "../../../useStreamedBlocks.ts";
 import type { StreamSource } from "../../../useStreamedBlocks.ts";
 import { chartTitleOf } from "./chart-title.ts";
-import { CopyText } from "./CopyText.tsx";
 import { replyPlugins } from "./files.ts";
 
 const NO_FILES: SentFile[] = [];
+const cardTheme = () => chartTheme("--t-base");
 
 /** One chart of a reply. Its source opens under it. */
 export function ReplyChart({ language, source }: { language: string; source: string }) {
   const [isSourceShown, setSourceShown] = useState(false);
   const host = useRef<HTMLDivElement>(null);
-  const { theme, key, entry, loadFailed } = useChart(language, source, host, host);
+  const { theme, key, entry, loadFailed } = useChart(language, source, cardTheme, host, host);
   const isFailed = loadFailed || entry?.ok === false;
   return (
     <div className="flex flex-col gap-2">
@@ -37,11 +40,10 @@ export function ReplyChart({ language, source }: { language: string; source: str
   );
 }
 
-/** Text that the agent wrote, with its charts. `copy` is what its Copy takes, where it has one. */
-export function ReplyText({ text, files = NO_FILES, copy, opens }: {
+/** Text that the agent wrote, with its charts. */
+export function ReplyText({ text, files = NO_FILES, opens }: {
   text: string;
   files?: SentFile[] | undefined;
-  copy?: string | undefined;
   opens?: ((target: ProseTarget) => (() => void) | undefined) | undefined;
 }) {
   const client = useClient();
@@ -50,7 +52,7 @@ export function ReplyText({ text, files = NO_FILES, copy, opens }: {
     ({ language, code, closed }: ProseFence) => (closed && isChartLanguage(language) ? <ReplyChart language={language} source={code} /> : null),
     [],
   );
-  return <TargetProse text={text} remarkPlugins={plugins} opens={opens} fence={fence} actions={copy === undefined ? undefined : <CopyText text={copy} />} />;
+  return <TargetProse text={text} remarkPlugins={plugins} opens={opens} fence={fence} />;
 }
 
 /** The text of a running reply as it arrives. Paragraphs that are done never draw again. */
@@ -66,9 +68,23 @@ export function GrowingText({ text }: { text: string }) {
   );
 }
 
-/** The reply that is being written. An older computer sends its text whole with the state of the session. */
-export function GrowingReply({ source, legacy }: { source: StreamSource; legacy: string | null }) {
+/** The reply that is being written, then what its work shows. An older computer sends the text whole with the state of the session. */
+export function GrowingReply({ source, legacy, work, isClose, isAfterText }: {
+  source: StreamSource;
+  legacy: string | null;
+  work: ReactNode;
+  /** Whether `work` comes close under text. A checklist in between keeps the full gap. */
+  isClose: boolean;
+  /** Whether text that is already kept stands right above. */
+  isAfterText: boolean;
+}) {
   const entry = useLiveStream(source);
-  if (entry.streamSeq === 0) return legacy === null ? null : <GrowingText text={legacy} />;
-  return entry.active ? <GrowingText key={entry.sessionId} text={entry.text} /> : null;
+  const text = entry.streamSeq === 0 ? legacy : entry.active ? entry.text : null;
+  const isUnderText = isAfterText || (text !== null && displayText(text).trim() !== "");
+  return (
+    <>
+      {text !== null && <GrowingText key={entry.sessionId} text={text} />}
+      {work !== null && <div className={isClose && isUnderText ? "nc-near" : "contents"}>{work}</div>}
+    </>
+  );
 }

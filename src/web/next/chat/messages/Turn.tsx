@@ -46,7 +46,7 @@ function partsTogether(parts: readonly Message[]): Message[][] {
   return groups;
 }
 
-/** What the agent said in one piece of work, and the last message of it, which has the Copy. */
+/** What the agent said in one piece of work, and the last message of it, which has the line under the reply. */
 function replyOf(parts: readonly Message[]): { readonly lastId: MessageId; readonly text: string } | null {
   const said = parts.filter((part) => part.sender === "agent" && !isBlankAgentTextMessage(part) && part.text.trim() !== "");
   return said.length === 0 ? null : { lastId: said.at(-1)!.id, text: said.map(({ text }) => sanitizeAgentText(text)).join("\n\n") };
@@ -65,19 +65,24 @@ export const Turn = memo(function Turn({ turn, summary, live, hasReports }: Turn
     showDuration: isTracked,
   });
   const reply = isRunning ? null : replyOf(turn.parts);
+  const line = live?.line ?? null;
+  const steps = view.kind === "running" ? view.steps : null;
+  const hasWork = view.kind === "running" ? steps !== null || line !== null : view.kind !== "hidden" || reply !== null;
+  const work = hasWork ? <TurnWork id={turn.key} view={view} line={line} isStopped={summary?.outcome === "interrupted" || summary?.outcome === "failed"} failure={summary?.failureReason ?? null} copy={reply?.text} /> : null;
   return (
     <div className="nc-parts">
       {partsTogether(turn.parts).map((group) => (
         <div key={group[0]!.id} className={isWorkerCard(group[0]!) ? "nc-workers" : "contents"}>
           {group.map((message) =>
-            message.sender === "agent" || message.sender === "pm" ? <Said key={message.id} message={message} hasReports={hasReports} copy={message.id === reply?.lastId ? reply.text : undefined} />
+            message.sender === "agent" || message.sender === "pm" ? <Said key={message.id} message={message} hasReports={hasReports} foot={message.id === reply?.lastId ? work : undefined} />
             : message.sender === "user" ? <OwnMessage key={message.id} message={message} />
             : <Notice key={message.id} message={message} />,
           )}
         </div>
       ))}
-      {live?.stream && <GrowingReply source={live.stream} legacy={live.legacy} />}
-      <TurnWork id={turn.key} view={view} line={live?.line ?? null} isStopped={summary?.outcome === "interrupted" || summary?.outcome === "failed"} failure={summary?.failureReason ?? null} />
+      {live?.stream ? (
+        <GrowingReply source={live.stream} legacy={live.legacy} work={reply === null ? work : null} isClose={steps === null} isAfterText={turn.parts.at(-1)?.sender === "agent"} />
+      ) : reply === null && work}
     </div>
   );
 }, isSameTurn);

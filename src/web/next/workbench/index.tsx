@@ -13,6 +13,7 @@ import { TargetPane, TargetPaneGroup, TargetPaneHandle } from "../../ui/resizabl
 import { useTerminalShortcut } from "../../use-project-terminal.ts";
 import { WorkContext } from "../../work-visit.ts";
 import type { ChatPlace } from "../chat-place.ts";
+import { RouterPage } from "../chat/index.tsx";
 import "./layout.css";
 import { NewProject } from "./create/NewProject.tsx";
 import { ProjectList } from "./left/ProjectList.tsx";
@@ -20,6 +21,7 @@ import { ProjectNotice } from "./left/ProjectNotice.tsx";
 import { useProjectNavigation } from "./left/use-project-navigation.ts";
 import { MainColumn } from "./MainColumn.tsx";
 import { RightColumn } from "./RightColumn.tsx";
+import { RouterCapabilities } from "./RouterCapabilities.tsx";
 import { useRightColumn } from "./use-right-column.ts";
 import { useSideChats } from "./worker/side-chats.ts";
 
@@ -106,6 +108,8 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                     <div ref={main} className={isCovered ? "nw-covered flex min-h-0 flex-1 flex-col" : "relative flex min-h-0 min-w-0 flex-1 flex-col"}>
                       <MainColumn
                         place={place}
+                        router={<RouterPage content={content} devices={model.fleet.devices} selfId={model.fleet.selfId} />}
+                        routerActions={<RouterCapabilities key={content.routerHost.key} host={content.routerHost} client={content.clientForDevice(content.routerHost.key)} onOpenSettings={() => content.openSettingsSection("capabilities", content.routerHost.key, "router")} />}
                         pmId={pm?.id ?? null}
                         sideChats={sideChats}
                         onOpenWorker={column.openWorker}

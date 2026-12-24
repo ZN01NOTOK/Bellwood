@@ -1,10 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent, RefObject } from "react";
+import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { useStore } from "zustand";
 import { HUB_COMPOSER_COMMANDS, MAX_MESSAGE_BYTES } from "../../../../shared/index.ts";
 import { TargetMessageBox, TargetSendButton } from "../../../components/Composer.tsx";
 import { conversationSource, useComposerSuggest } from "../../../composer-suggest.ts";
-import type { MenuItem, MenuKind } from "../../../composer-suggest.ts";
+import type { ComposerSource, MenuItem, MenuKind } from "../../../composer-suggest.ts";
 import { WORKER_COMMAND } from "../../../composer-trigger.ts";
 import { useClient } from "../../../device-scope.tsx";
 import { byteLength } from "../../../format.ts";
@@ -39,15 +39,27 @@ const returned = new WeakSet<PendingMessage>();
 const rowsOf = (kind: MenuKind, items: readonly MenuItem[]): CommandItem[] =>
   items.flatMap((item, index) => {
     if (item.disabled) return [];
-    const name = kind === "file" && item.detail !== "" ? `${item.detail}/${item.label}` : item.label;
+    const isTwin = kind === "target" && item.detail !== "" && items.some((other) => other !== item && other.label === item.label);
+    const name = kind === "file" && item.detail !== "" ? `${item.detail}/${item.label}` : isTwin ? `${item.label} (${item.detail})` : item.label;
     return [{ id: String(index), name, ...(kind === "file" ? { icon: item.id.endsWith("/") ? Folder : FileText } : {}) }];
   });
 
-export function InputEditor({ source, commands, onSend, sendError, needsPermission = false, outside = null, draft, staging, stop, canWrite, showModel, dropZone, hadFocus, onManageProviders }: {
+/** What Router's box has instead of a conversation. */
+export interface RouterInput {
+  readonly suggestions: ComposerSource;
+  /** The project that the message goes straight to, or null when Router picks. */
+  readonly target: string | null;
+  readonly onTarget: (key: string | null) => void;
+  readonly onSendAgain: (clientId: string) => void;
+  readonly model: ReactNode;
+}
+
+export function InputEditor({ source, commands, router, onSend, sendError, needsPermission = false, outside = null, draft, staging, stop, canWrite, showModel, dropZone, hadFocus, onManageProviders }: {
   /** Without a view the conversation begins with the first message. */
   source: Omit<InputSource, "view" | "session" | "worker"> & { readonly view: InputSource["view"] | null; readonly draftPmId?: number };
   /** For messages that are already there, so a new conversation has none. */
   commands: InputCommands | null;
+  router?: RouterInput;
   onSend: (text: string, files: File[]) => void;
   sendError?: string;
   needsPermission?: boolean;
@@ -92,9 +104,9 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
     draft.set(text);
   };
   const isPm = view?.conversation.kind === "pm";
-  const suggestions = useMemo(() => (id === null ? undefined : conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined)), [id, client, isPm]);
+  const ofConversation = useMemo(() => (id === null ? undefined : conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined)), [id, client, isPm]);
   const suggest = useComposerSuggest({
-    source: suggestions,
+    source: router?.suggestions ?? ofConversation,
     value,
     cursor,
     enabled: !busy,
@@ -104,6 +116,10 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
       write(rest, Math.min(caretBeforePick.current ?? 0, rest.length));
       caretBeforePick.current = null;
     },
+    onSelectTarget: router && ((key, text, at) => {
+      router.onTarget(key);
+      write(text, at);
+    }),
     onManageProviders,
   });
   const listId = useId();
@@ -120,6 +136,12 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
     const rest = !isOpen ? value : end < 0 ? "" : value.slice(end + 1);
     if (!isOpen) caretBeforePick.current = field.current?.selectionStart ?? value.length;
     write(rest === "" ? head : `${head}\n${rest}`, head.length);
+    suggest.reopen();
+    field.current?.focus({ preventScroll: true });
+  };
+
+  const targetAgain = () => {
+    write(value === "" ? "@" : `@ ${value}`, 1);
     suggest.reopen();
     field.current?.focus({ preventScroll: true });
   };
@@ -185,9 +207,10 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
     } : outside,
     undelivered: isUndelivered && commands ? { key: String(last.id), reason: last.failureReason, retry: () => commands.actions.onRetryMessage(last.id), busy: commands.actions.retry[last.id] === "retrying" } : null,
     onSendAgain: ({ clientId }) => {
-      if (!canWrite || !commands) return;
+      const again = router?.onSendAgain ?? commands?.retrySend;
+      if (!canWrite || !again) return;
       setRetrying((now) => new Set([...now].filter((one) => pending.some((item) => item.clientId === one)).concat(clientId)));
-      commands.retrySend(clientId);
+      again(clientId);
     },
     onChooseAgain: (item) => {
       if (!returned.has(item)) draft.restore(item.text, item.workerPick ?? null);
@@ -212,9 +235,16 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
     if (!event.repeat) submit();
   };
   const isNew = isPm && view.messages.length === 0 && !view.hasMore && pending.length === 0;
-  const placeholder = isPm ? (isNew ? `What should ${project} work on first?` : `Message ${project}`) : !view || view.workerKind === "side_chat" ? "Ask on the side" : "Message";
-  const attachments = files.length > 0 || pick ? (
+  const placeholder = router ? "Tell Router" : isPm ? (isNew ? `What should ${project} work on first?` : `Message ${project}`) : !view || view.workerKind === "side_chat" ? "Ask on the side" : "Message";
+  const target = router?.target ?? null;
+  const attachments = files.length > 0 || pick || target !== null ? (
     <>
+      {target !== null && (
+        <div className="flex max-w-full min-w-0 items-center gap-1">
+          <Chip disabled={busy} onClick={targetAgain}>{`To ${target}`}</Chip>
+          <TargetIconButton size="tiny" quiet aria-label="Let Router pick the project" disabled={busy} onClick={() => router?.onTarget(null)}><X /></TargetIconButton>
+        </div>
+      )}
       {pick && (
         <div className="flex max-w-full min-w-0 items-center gap-1">
           <Chip disabled={busy} onClick={pickAgain}>{`Workers: ${workerPickLabels(pick, catalogs).join(" ")}`}</Chip>
@@ -281,6 +311,7 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
         actions={
           <>
             <TargetIconButton size="large" aria-label="Add files" disabled={busy} onClick={() => picker.current?.click()}><Plus /></TargetIconButton>
+            {router?.model}
             {showModel && pm && <ModelChoice pm={pm} rev={personaRev} busy={stop.busy} disabled={!canWrite} onManageProviders={onManageProviders} />}
             <TargetSendButton
               mode={showsStop ? "stop" : "send"}

@@ -10,6 +10,7 @@ export const screens = [
   { file: "left/ProjectNotice.tsx", name: "ProjectNotice" },
   { file: "left/Footer.tsx", name: "Footer" },
   { file: "MainColumn.tsx", name: "MainColumn" },
+  { file: "RouterCapabilities.tsx", name: "RouterCapabilities" },
   { file: "RightColumn.tsx", name: "RightColumn" },
   { file: "terminal/TerminalPage.tsx", name: "TerminalPage" },
   { file: "ProfilePage.tsx", name: "ProfilePage" },

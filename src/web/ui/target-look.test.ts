@@ -9,7 +9,7 @@ import * as icons from "./target-icons.ts";
 
 const CSS = readFileSync("src/web/ui/target.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 /** The digest of the shapes in the approved icon files. A change here needs a new original. */
-const APPROVED_ICONS = "8f2dc20c53c5ac553f306f151b0f15a54a1bc2178a550b4e80c91f8da9f75997";
+const APPROVED_ICONS = "9b3e979a0862885fa371efff4a53db7f7ba3cd7351520d34bf34dd44f3da4c70";
 const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 const rem = (value: number) => (value === 0 ? "0" : `${value}rem`);
 

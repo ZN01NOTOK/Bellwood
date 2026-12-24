@@ -104,7 +104,7 @@ export const UI_TARGET = {
     messageBox: { padTop: rem(16), padStart: rem(20), padEnd: rem(12), gap: rem(10) },
     conversation: { maxWidth: rem(680), gap: rem(20) },
     menu: { pad: rem(6), rowHeight: rem(28), rowPadX: rem(10), rowGap: rem(8) },
-    meter: { bar: rem(6), height: rem(32), gap: rem(16), label: rem(92), value: rem(44) },
+    meter: { bar: rem(4), height: rem(24), gap: rem(12), label: rem(72), value: rem(36) },
     scroll: { fade: rem(14) },
     confirm: { width: rem(400), pad: rem(24), gap: rem(24) },
     form: { width: rem(560), padX: rem(24), rowHeight: rem(48), label: rem(88) },
@@ -298,13 +298,13 @@ export const TARGET_RULES = [
   },
   {
     id: "target:text-by-role",
-    rule: "Text takes its size and weight from what it is, in the two fonts of FONT_STACKS. UI_TARGET.typeRem has one entry for each role. title is the name of a panel or a window and the strongest text there is. name is a name in a list, the left column, Settings or Profile, a group title and the label of a button. nameStrong is a row that needs you and the heading of a small window. text is what stands beside names: a value with a chevron, the rows of a menu, a field, a strip, an empty view and a line that opens nothing. note is a value at the end of a row and is only one step smaller than the name. smallTitle is a group title in the left column. message is a conversation, a question, a confirmation and the message box, messageNow is the current step of a checklist, and messageStrong is a heading or bold words in a reply. code and badge are for code and a count. A menu is never larger than the list that it opens over.",
+    rule: "Text takes its size and weight from what it is, in the two fonts of FONT_STACKS. UI_TARGET.typeRem has one entry for each role. title is the name of a panel or a window and the strongest text there is. name is a name in a list, the left column, Settings or Profile, a group title and the label of a button. nameStrong is a row that needs you and the heading of a small window. text is what stands beside names: a value with a chevron, the rows of a menu, a field, a strip, an empty view and a line that opens nothing. note is a value at the end of a row and what stands on both sides of a usage bar, and is only one step smaller than the name. smallTitle is a group title in the left column. message is a conversation, a question, a confirmation and the message box, messageNow is the current step of a checklist, and messageStrong is a heading or bold words in a reply. code and badge are for code and a count. A menu is never larger than the list that it opens over.",
     never: ["One weight for names and what explains them", "A large name over small gray text", "A weight between 400, 500 and 600", "A size or a weight for one screen"],
     retires: ["ui:semantic-type-roles"],
   },
   {
     id: "target:one-kind-of-text-per-block",
-    rule: "A block holds one kind of text. Say two things in one sentence, or put the second behind a click. Gray text is only for a value at the end of a row, a placeholder, a group title in the left column and in Settings, a step of a checklist that is not the current one and what is already over.",
+    rule: "A block holds one kind of text. Say two things in one sentence, or put the second behind a click. Gray text is only for a value at the end of a row, the time and the percentage beside a usage bar, a placeholder, a group title in the left column and in Settings, a step of a checklist that is not the current one and what is already over.",
     never: ["Gray text under or right beside a bold line", "A caption that explains a control"],
     retires: [],
   },
@@ -322,7 +322,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:one-icon-set",
-    rule: "Icons are one set, drawn on a 16px grid with a 1.5px line at every size, round caps and round joins, in one color. One meaning has one icon on every screen. An icon names a thing or an action. Errors and notices have no icon, except the frame of target:pictures.",
+    rule: "Icons are one set, drawn on a 16px grid with a 1.5px line at every size, round caps and round joins, in one color. They look equally large side by side, so a round or six-sided shape fills as much of the grid as a tall one. One meaning has one icon on every screen. An icon names a thing or an action. Errors and notices have no icon, except the frame of target:pictures.",
     never: ["An icon that changes color with a state", "A pattern or a decoration"],
     retires: [],
   },

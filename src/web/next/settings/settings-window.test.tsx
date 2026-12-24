@@ -215,8 +215,8 @@ describe("General", () => {
 
   it.each([
     ["denied", "Blocked by the browser"],
-    ["unsupported", "Not ready yet"],
-    ["install", "Not ready yet"],
+    ["unsupported", "This browser doesn't support notifications"],
+    ["install", "In Safari, tap Add to Home Screen, then open the app from its icon"],
   ] as const)("offers no switch while notifications are %s", async (permission, text) => {
     await openWindow({ notify: { ...granted, permission, enabled: false } });
     expect(within(row("Notify me when it’s my turn")).getByText(text)).toBeInTheDocument();
@@ -319,7 +319,7 @@ describe("Version", () => {
     await waitFor(() => expect(refresh()).toHaveFocus());
   });
 
-  it("offers the update on the button that was pressed, and opens no download while its rows have no original", async () => {
+  it("offers the update on the button that was pressed, and opens the installer, checksum and release in the browser", async () => {
     api.updateCheck = () => ({ status: 200, body: newer });
     await openWindow();
     await within(row("Version")).findByText("0.6.0");
@@ -327,13 +327,15 @@ describe("Version", () => {
     const update = await within(row("Version")).findByRole("button", { name: "Update to 0.7.0" });
     expect(update).toHaveFocus();
     expect(update).toHaveAttribute("aria-expanded", "false");
-    const before = within(settings()).getAllByRole("button").length;
+    const visit = vi.spyOn(window, "open").mockReturnValue(null);
     await userEvent.keyboard("{Enter}");
     expect(update).toHaveAttribute("aria-expanded", "true");
-    expect(within(page("General")).getByRole("status")).toHaveTextContent("Not ready yet");
-    expect(within(settings()).getAllByRole("button")).toHaveLength(before);
+    for (const [label, url] of [["Download", FILE], ["SHA-256", FILE + ".sha256"], ["Release notes", newer.releaseUrl]] as const) {
+      await userEvent.click(within(row(label)).getByRole("button"));
+      expect(visit).toHaveBeenLastCalledWith(url, "_blank", "noopener,noreferrer");
+    }
     await userEvent.click(update);
-    expect(within(page("General")).queryByRole("status")).toBeNull();
+    expect(within(page("General")).queryByText("Download")).toBeNull();
   });
 
   it("offers no update when it runs from source", async () => {

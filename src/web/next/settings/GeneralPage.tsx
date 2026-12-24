@@ -3,9 +3,8 @@ import type { UiTheme } from "../../../shared/ui-tokens.ts";
 import { UI_THEME_LABELS, UI_THEMES } from "../../../shared/ui-tokens.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import type { NotifySettings } from "../../notify.ts";
-import { isNotifyBlocked, useUiScaleSetting } from "../../settings-model.ts";
+import { NOTIFY_BLOCKED, useUiScaleSetting } from "../../settings-model.ts";
 import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
-import { Empty } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { TargetSelect } from "../../ui/select.tsx";
@@ -14,6 +13,7 @@ import { TargetSwitch } from "../../ui/switch.tsx";
 import { RefreshCw } from "../../ui/target-icons.ts";
 import type { UiScale } from "../../ui-scale.ts";
 import { saveUiTheme, useUiTheme } from "../../ui-theme.ts";
+import { dismissUpdate, useDismissedUpdate } from "../../update-model.ts";
 import type { VersionCheck } from "./version-check.ts";
 import { useKeptFocus } from "./version-check.ts";
 
@@ -24,12 +24,14 @@ export function GeneralPage({ notify, versionCheck, onClose }: { notify: NotifyS
   const { scale, options, setScale } = useUiScaleSetting();
   const theme = useUiTheme();
   const { version, fromSource, offer, checking, upToDate, failure, check, dismiss } = versionCheck;
+  const dismissed = useDismissedUpdate();
   const [isOfferOpen, setOfferOpen] = useState(false);
+  const visit = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
   const versionControl = useRef<HTMLButtonElement>(null);
   const versionAct = offer ? "update" : fromSource || checking || upToDate ? null : "check";
   useKeptFocus(versionControl, `${failure !== null} ${versionAct}`);
 
-  const blocked = notify.permission === "denied" ? "Blocked by the browser" : isNotifyBlocked(notify) ? "Not ready yet" : undefined;
+  const blocked = notify.permission === "denied" ? "Blocked by the browser" : NOTIFY_BLOCKED[notify.permission];
   const news = upToDate ? "Up to date" : offer && !checking ? `Version ${offer.latestVersion} is available` : "";
   return (
     <TargetPanel
@@ -66,7 +68,18 @@ export function GeneralPage({ notify, versionCheck, onClose }: { notify: NotifyS
           ) : null}
         />
       </div>
-      {offer && isOfferOpen && <div><Empty>Not ready yet</Empty></div>}
+      {offer && isOfferOpen && (
+        <div>
+          {offer.installer && (
+            <>
+              <TargetSettingsRow label="Download" value={offer.installer.fileName} onOpen={() => visit(offer.installer!.downloadUrl)} />
+              <TargetSettingsRow label="SHA-256" onOpen={() => visit(offer.installer!.sha256Url)} />
+            </>
+          )}
+          <TargetSettingsRow label="Release notes" onOpen={() => visit(offer.releaseUrl)} />
+          {dismissed !== offer.latestVersion && <TargetSettingsRow label="Skip this version" acts onOpen={() => dismissUpdate(offer.latestVersion)} />}
+        </div>
+      )}
       <span className="sr-only" aria-live="polite">{news}</span>
     </TargetPanel>
   );

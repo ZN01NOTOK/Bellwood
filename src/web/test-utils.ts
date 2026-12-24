@@ -96,6 +96,7 @@ import type {
   AnswerApprovalRequest,
   SetCenterPriorityRequest,
   StartLoginRequest,
+  VendorSyncChoice,
   VendorSyncApplyRequest,
   VendorSyncPreviewResponse,
   WaitingCardsPage,
@@ -859,6 +860,7 @@ export class FakeApi {
     status: 200,
     body: { scannedAt: Date.now(), mcpServers: [], skills: [], nonSyncable: [], truncated: false } satisfies VendorSyncPreviewResponse,
   });
+  vendorSyncChoice: (body: VendorSyncChoice, device: string | null) => Reply | Promise<Reply> = body => ({ status: 200, body });
   /** POST /api/vendor-sync/apply（支持 /d/<device>/api/vendor-sync/apply，本机 device 为 null）。 */
   vendorSyncApply: (body: VendorSyncApplyRequest, device: string | null) => Reply | Promise<Reply> = (body) => ({
     status: 200,
@@ -1250,6 +1252,7 @@ export class FakeApi {
       const device = vendorSyncScoped[1] === undefined ? null : decodeURIComponent(vendorSyncScoped[1]);
       const subPath = vendorSyncScoped[2];
       if (method === "GET" && subPath === API_PATHS.vendorSyncPreview) return jsonResponse(await this.vendorSyncPreview(device));
+      if (method === "PUT" && subPath === API_PATHS.vendorSyncChoice) return jsonResponse(await this.vendorSyncChoice(body, device));
       if (method === "POST" && subPath === API_PATHS.vendorSyncApply) return jsonResponse(await this.vendorSyncApply(body, device));
     }
     const providerScoped = /^(?:\/d\/([^/]+))?(\/api\/providers(?:\/.*)?)$/.exec(url.pathname);

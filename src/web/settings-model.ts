@@ -17,9 +17,6 @@ import {
   type ProviderSubmitAuthRequest,
   type ProvidersStatusResponse,
   type VendorAvailability,
-  type VendorSyncApplyRequest,
-  type VendorSyncApplyResponse,
-  type VendorSyncPreviewResponse,
 } from "../shared/index.ts";
 import {
   ApiError,
@@ -40,15 +37,13 @@ import {
   type HubClient,
 } from "./client.ts";
 import { useCopyFeedback } from "./copy-feedback.tsx";
-import { sendForRead, useReadEnded, useReadMutation } from "./data-view.ts";
-import { useClient } from "./device-scope.tsx";
+import { sendForRead } from "./data-view.ts";
 import { LOCAL_DEVICE, type DeviceKey, type DeviceView } from "./devices.ts";
 import { errorText, nameError, webErrorText, type ErrorLike } from "./format.ts";
 import { SECOND_TICK_MS, SIGN_IN_UNANSWERED_MS } from "./limits.ts";
 import { modelsQueryKey } from "./models.tsx";
 import type { NotifySettings } from "./notify.ts";
-import { invalidateDeviceCapabilities } from "./capabilities-model.ts";
-import { ACCOUNT_QUERY_KEY, SIGN_IN_MUTATION_KEY, accountQueryFn, advanceQueryGeneration, advanceQueryGenerationsWithPrefix, claimAccountTicket, commitAccountStatus, useHubQueryClient } from "./query-client.ts";
+import { ACCOUNT_QUERY_KEY, SIGN_IN_MUTATION_KEY, accountQueryFn, advanceQueryGeneration, claimAccountTicket, commitAccountStatus, useHubQueryClient } from "./query-client.ts";
 import {
   claimProviderAuthFlowAutoOpen,
   cleanupAuthFlow,
@@ -502,200 +497,7 @@ export function useCachedBrowserSessionsSummary(): BrowserSessionsSummary {
   }, [data]);
 }
 
-import { hasVendorSyncChanges } from "./vendor-sync-view.ts";
-export { visibleMcpVendorBadges } from "./vendor-sync-view.ts";
-
-export function formatVendorSyncSummary(result: VendorSyncApplyResponse): string {
-  const parts: string[] = [];
-  if (result.syncedMcpCount > 0) parts.push(`${result.syncedMcpCount} MCP synced`);
-  if (result.removedMcpCount > 0) parts.push(`${result.removedMcpCount} MCP removed`);
-  if (result.linkedSkillCount > 0) parts.push(`${result.linkedSkillCount} skills linked`);
-  if (result.unlinkedSkillCount > 0) parts.push(`${result.unlinkedSkillCount} skills unlinked`);
-  if (result.preservedPrivateSkillCount > 0) parts.push(`${result.preservedPrivateSkillCount} private skills kept`);
-  if (parts.length === 0) return "All providers are already up to date";
-  return parts.join(", ");
-}
-
-const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
-
-function toggledSet(prev: ReadonlySet<string>, key: string, nextChecked: boolean): ReadonlySet<string> {
-  const next = new Set(prev);
-  if (nextChecked) next.add(key);
-  else next.delete(key);
-  return next;
-}
-
-export type VendorSyncEntry = "providers" | "vendor-sync" | "capabilities";
-type VendorSyncScope = { readonly device: DeviceKey; readonly entry: VendorSyncEntry };
-
-interface VendorSyncSession extends VendorSyncScope {
-  readonly preview: VendorSyncPreviewResponse;
-  readonly checkedMcp: ReadonlySet<string>;
-  readonly checkedSkills: ReadonlySet<string>;
-}
-
-const sameScope = (a: VendorSyncScope | null | undefined, device: DeviceKey, entry: VendorSyncEntry) =>
-  a !== null && a !== undefined && a.device === device && a.entry === entry;
-
-interface VendorSyncView {
-  readonly device: DeviceKey;
-  readonly session: VendorSyncSession | null;
-  readonly summary: string | null;
-}
-type VendorSyncApplyVars = VendorSyncScope & { readonly client: HubClient; readonly session: VendorSyncSession | null };
-
-const VENDOR_SYNC_MUTATION_KEY = (step: "scan" | "apply", device: DeviceKey) => ["vendor-sync", step, device] as const;
-
-function buildApplyRequest(session: VendorSyncSession): VendorSyncApplyRequest {
-  const { preview, checkedMcp, checkedSkills } = session;
-  const selectedMcpKeys: string[] = [];
-  const removeMcpKeys: string[] = [];
-  const confirmedHostBoundMcpKeys: string[] = [];
-  for (const item of preview.mcpServers) {
-    if (checkedMcp.has(item.key)) {
-      selectedMcpKeys.push(item.key);
-      if (item.hostBound) confirmedHostBoundMcpKeys.push(item.key);
-    } else if (!item.hostBound) {
-      removeMcpKeys.push(item.key);
-    }
-  }
-  const selectedSkillKeys: string[] = [];
-  const removeSkillKeys: string[] = [];
-  for (const item of preview.skills) {
-    if (checkedSkills.has(item.key)) {
-      selectedSkillKeys.push(item.key);
-    } else {
-      removeSkillKeys.push(item.key);
-    }
-  }
-  return {
-    selectedMcpKeys,
-    removeMcpKeys,
-    selectedSkillKeys,
-    removeSkillKeys,
-    ...(preview.hostBoundConfirmSupported ? { confirmedHostBoundMcpKeys } : {}),
-  };
-}
-
-export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSyncEntry = "providers") {
-  const qc = useHubQueryClient();
-  const contextClient = useClient();
-  const client = explicitClient ?? contextClient;
-  const targetDevice = client.device ?? LOCAL_DEVICE;
-  const [view, setView] = useState<VendorSyncView>({ device: targetDevice, session: null, summary: null });
-  if (view.device !== targetDevice) setView({ device: targetDevice, session: null, summary: null });
-  const session = view.device === targetDevice ? view.session : null;
-  const current = sameScope(session, targetDevice, entry) ? session : null;
-  const preview = current?.preview ?? null;
-  const checkedMcp = current?.checkedMcp ?? EMPTY_STRING_SET;
-  const checkedSkills = current?.checkedSkills ?? EMPTY_STRING_SET;
-  const lastSummary = view.device === targetDevice ? view.summary : null;
-
-  const previewKey = useMemo(() => VENDOR_SYNC_MUTATION_KEY("scan", targetDevice), [targetDevice]);
-  useReadEnded(qc, previewKey, () => setView({ device: targetDevice, session: null, summary: null }));
-  const applyMutation = useReadMutation(
-    {
-      mutationKey: VENDOR_SYNC_MUTATION_KEY("apply", targetDevice),
-      reads: () => previewKey,
-      onMutate: (vars: VendorSyncApplyVars) => {
-        if (vars.session) advanceQueryGenerationsWithPrefix(qc, `capabilities:${vars.device}:`);
-      },
-      send: async (vars: VendorSyncApplyVars) => {
-        if (!vars.session) throw new Error("No preview loaded");
-        return vars.client.postVendorSyncApply(buildApplyRequest(vars.session));
-      },
-      onSuccess: (result, { session: applied }) => {
-        if (!applied) return;
-        invalidateDeviceCapabilities(qc, applied.device);
-        setView((prev) => (prev.device === applied.device && prev.session?.preview === applied.preview ? { device: prev.device, session: null, summary: formatVendorSyncSummary(result) } : prev));
-      },
-    },
-    qc,
-  );
-
-  const scanMutation = useReadMutation(
-    {
-      mutationKey: previewKey,
-      reads: () => previewKey,
-      rereads: true,
-      send: (vars: VendorSyncScope & { readonly client: HubClient; readonly gen: number }) => vars.client.fetchVendorSyncPreview(),
-    },
-    qc,
-  );
-  const scanGenRef = useRef(0);
-  const { mutate: mutateScan, reset: resetScan } = scanMutation;
-  const { mutate: mutateApply, reset: resetApply } = applyMutation;
-
-  const previewVendorSync = useCallback(() => {
-    const scope: VendorSyncScope = { device: targetDevice, entry };
-    const gen = ++scanGenRef.current;
-    mutateScan({ ...scope, client, gen }, {
-      onSuccess: (data) => {
-        if (scanGenRef.current !== gen) return;
-        resetApply();
-        const next: VendorSyncSession = {
-          ...scope,
-          preview: data,
-          checkedMcp: new Set(data.mcpServers.filter((item) => !item.hostBound).map((item) => item.key)),
-          checkedSkills: new Set(data.skills.map((item) => item.key)),
-        };
-        setView((prev) => (prev.device === scope.device ? { ...prev, session: next } : prev));
-      },
-    });
-  }, [client, entry, mutateScan, resetApply, targetDevice]);
-
-  const applyVendorSync = useCallback(() => {
-    mutateApply({ client, device: targetDevice, entry, session: current });
-  }, [client, current, entry, mutateApply, targetDevice]);
-
-  const toggleMcp = useCallback(
-    (key: string, nextChecked: boolean) =>
-      setView((prev) => (sameScope(prev.session, targetDevice, entry) && prev.session ? { ...prev, session: { ...prev.session, checkedMcp: toggledSet(prev.session.checkedMcp, key, nextChecked) } } : prev)),
-    [entry, targetDevice],
-  );
-  const toggleSkill = useCallback(
-    (key: string, nextChecked: boolean) =>
-      setView((prev) => (sameScope(prev.session, targetDevice, entry) && prev.session ? { ...prev, session: { ...prev.session, checkedSkills: toggledSet(prev.session.checkedSkills, key, nextChecked) } } : prev)),
-    [entry, targetDevice],
-  );
-
-  const scanMatches = sameScope(scanMutation.variables, targetDevice, entry) && scanMutation.variables?.gen === scanGenRef.current;
-  const applyMatches = sameScope(applyMutation.variables, targetDevice, entry);
-  const applying = applyMutation.isPending && applyMatches;
-  const closePreview = useCallback(() => {
-    if (applying) return;
-    scanGenRef.current += 1;
-    resetScan();
-    setView((prev) => (sameScope(prev.session, targetDevice, entry) ? { ...prev, session: null } : prev));
-  }, [applying, entry, resetScan, targetDevice]);
-
-  const scanError: ErrorLike | null = scanMatches && scanMutation.error ? webErrorText(scanMutation.error) : null;
-  const applyError: ErrorLike | null = applyMatches && applyMutation.error ? webErrorText(applyMutation.error) : null;
-  const hasSyncableItems = preview !== null && (preview.mcpServers.length > 0 || preview.skills.length > 0);
-  const hasPendingChanges = hasVendorSyncChanges(preview, checkedMcp, checkedSkills);
-  const isEmptyPreview = preview !== null && preview.mcpServers.length === 0 && preview.skills.length === 0 && preview.nonSyncable.length === 0;
-
-  return {
-    preview,
-    checkedMcp,
-    checkedSkills,
-    lastSummary,
-    scanning: scanMutation.isPending && scanMatches,
-    applying,
-    scanError,
-    applyError,
-    hasSyncableItems,
-    hasPendingChanges,
-    isEmptyPreview,
-    previewVendorSync,
-    applyVendorSync,
-    toggleMcp,
-    toggleSkill,
-    closePreview,
-  };
-}
-
-export type VendorSyncModel = ReturnType<typeof useVendorSyncSetting>;
+export { formatVendorSyncSummary, useVendorSyncSetting, visibleMcpVendorBadges, type VendorSyncEntry, type VendorSyncModel } from "./vendor-sync-model.ts";
 
 export { PROVIDERS_QUERY_KEY };
 

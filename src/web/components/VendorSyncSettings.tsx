@@ -1,17 +1,15 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import { ChevronRight } from "../ui/icons.ts";
 import { BusyIcon } from "../ui/status-glyphs.tsx";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/utils.ts";
 import { DRAWER_BUTTON } from "../mobile/settings/SettingsDrawer.tsx";
 import type { VendorSyncModel } from "../settings-model.ts";
 import {
-  formatVendorSyncRemovalConfirm,
   mcpSyncConclusion,
   mcpSyncDisplayBadges,
   skillSyncConclusion,
   skillSyncDisplayBadges,
-  vendorSyncRemovalSummary,
   type VendorSyncConclusion,
   type VendorSyncDisplayBadge,
 } from "../vendor-sync-view.ts";
@@ -114,7 +112,7 @@ export function VendorSyncRescanAction({ vendor, noDrag = false }: { vendor: Ven
   return (
     <InfoAction
       data-no-drag={noDrag ? "" : undefined}
-      disabled={scanning || applying}
+      disabled={scanning || applying || vendor.saving}
       onClick={previewVendorSync}
     >
       {scanning ? <StatusShimmer text="Scanning…" /> : "Rescan"}
@@ -141,6 +139,7 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
   if (preview === null) return null;
   return (
     <>
+      {vendor.choiceError && <RowError error={vendor.choiceError} />}
       {scanError !== null && (
         <div className="pt-1">
           <RowError error={scanError} />
@@ -168,7 +167,7 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
                 label={item.name}
                 conclusion={mcpSyncConclusion(item, isChecked)}
                 checked={isChecked}
-                disabled={applying}
+                disabled={applying || vendor.saving || vendor.scanning}
                 expanded={expandedKeys.has(rowKey)}
                 onToggleExpand={() => toggleExpanded(rowKey)}
                 onCheckedChange={(on) => toggleMcp(item.key, on)}
@@ -211,7 +210,7 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
                 label={item.name}
                 conclusion={skillSyncConclusion(item, isChecked)}
                 checked={isChecked}
-                disabled={applying}
+                disabled={applying || vendor.saving || vendor.scanning}
                 expanded={expandedKeys.has(rowKey)}
                 onToggleExpand={() => toggleExpanded(rowKey)}
                 onCheckedChange={(on) => toggleSkill(item.key, on)}
@@ -256,113 +255,24 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
   );
 }
 
-export function useVendorSyncConfirm(
-  vendor: VendorSyncModel,
-  onRegisterEscape?: (handler: (() => boolean) | null) => void,
-) {
-  const [confirmState, setConfirmState] = useState<{
-    preview: VendorSyncModel["preview"];
-    checkedMcp: VendorSyncModel["checkedMcp"];
-    checkedSkills: VendorSyncModel["checkedSkills"];
-  } | null>(null);
-  const removals = vendorSyncRemovalSummary(vendor.preview, vendor.checkedMcp, vendor.checkedSkills);
-  const confirming =
-    removals.total > 0 &&
-    confirmState !== null &&
-    confirmState.preview === vendor.preview &&
-    confirmState.checkedMcp === vendor.checkedMcp &&
-    confirmState.checkedSkills === vendor.checkedSkills;
-
-  useEffect(() => {
-    if (!onRegisterEscape) return;
-    onRegisterEscape(() => {
-      if (!confirming) return false;
-      setConfirmState(null);
-      return true;
-    });
-    return () => onRegisterEscape(null);
-  }, [confirming, onRegisterEscape]);
-
-  const requestSync = () => {
-    if (!vendor.hasPendingChanges) return;
-    if (removals.total > 0) {
-      setConfirmState({
-        preview: vendor.preview,
-        checkedMcp: vendor.checkedMcp,
-        checkedSkills: vendor.checkedSkills,
-      });
-      return;
-    }
-    vendor.applyVendorSync();
-  };
-
-  const confirmSync = () => {
-    vendor.applyVendorSync();
-  };
-
-  const cancelConfirm = () => {
-    setConfirmState(null);
-  };
-
-  return { removals, confirming, requestSync, confirmSync, cancelConfirm };
-}
-
-export function VendorSyncConfirmActions({
-  applying,
-  mobile,
-  onCancel,
-  onConfirm,
-}: {
-  applying: boolean;
-  mobile: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const size = mobile ? "default" : "sm";
-  const buttonClass = mobile ? "h-11" : undefined;
-  return (
-    <div className="ml-auto flex items-center gap-2">
-      <Button type="button" variant="ghost" size={size} className={buttonClass} disabled={applying} onClick={onCancel}>
-        Cancel
-      </Button>
-      <Button type="button" variant="destructive" size={size} className={buttonClass} disabled={applying} onClick={onConfirm}>
-        {applying && <BusyIcon aria-hidden="true" />}
-        Remove & sync
-      </Button>
-    </div>
-  );
-}
-
 export function VendorSyncDetailFooter({
   vendor,
   mobile,
   drawer = false,
-  onRegisterEscape,
 }: {
   vendor: VendorSyncModel;
   mobile: boolean;
   drawer?: boolean;
-  onRegisterEscape?: (handler: (() => boolean) | null) => void;
 }) {
   const { applying, applyError, hasPendingChanges } = vendor;
-  const { removals, confirming, requestSync, confirmSync, cancelConfirm } = useVendorSyncConfirm(vendor, onRegisterEscape);
   if (mobile) {
     return (
       <div className="grid shrink-0 grid-cols-1 gap-2 border-t border-border px-4 pt-3 pb-[calc(var(--bottom-inset)+0.75rem)]">
         {applyError !== null && <RowError error={applyError} />}
-        {confirming ? (
-          <div className="grid grid-cols-1 gap-2">
-            <p className="text-center text-minor text-foreground">{formatVendorSyncRemovalConfirm(removals)}</p>
-            <div className="flex items-center justify-end gap-2">
-              <VendorSyncConfirmActions applying={applying} mobile onCancel={cancelConfirm} onConfirm={confirmSync} />
-            </div>
-          </div>
-        ) : (
-          <Button type="button" className={DRAWER_BUTTON} disabled={applying || !hasPendingChanges} onClick={requestSync}>
-            {applying && <BusyIcon aria-hidden="true" />}
-            Sync
-          </Button>
-        )}
+        <Button type="button" className={DRAWER_BUTTON} disabled={applying || vendor.saving || vendor.scanning || !hasPendingChanges} onClick={vendor.applyVendorSync}>
+          {applying && <BusyIcon aria-hidden="true" />}
+          Sync
+        </Button>
       </div>
     );
   }
@@ -373,19 +283,12 @@ export function VendorSyncDetailFooter({
           <RowError error={applyError} />
         </div>
       )}
-      {confirming ? (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-minor text-foreground">{formatVendorSyncRemovalConfirm(removals)}</span>
-          <VendorSyncConfirmActions applying={applying} mobile={false} onCancel={cancelConfirm} onConfirm={confirmSync} />
-        </div>
-      ) : (
-        <div className="flex items-center justify-end gap-2">
-          <Button type="button" size="sm" disabled={applying || !hasPendingChanges} onClick={requestSync}>
-            {applying && <BusyIcon aria-hidden="true" />}
-            Sync
-          </Button>
-        </div>
-      )}
+      <div className="flex items-center justify-end gap-2">
+        <Button type="button" size="sm" disabled={applying || vendor.saving || vendor.scanning || !hasPendingChanges} onClick={vendor.applyVendorSync}>
+          {applying && <BusyIcon aria-hidden="true" />}
+          Sync
+        </Button>
+      </div>
     </div>
   );
 }
@@ -400,10 +303,6 @@ export function VendorSyncDrawer({
   onClose: () => void;
 }) {
   const mobile = useMobileShell();
-  const confirmEscapeRef = useRef<(() => boolean) | null>(null);
-  const registerEscape = useCallback((handler: (() => boolean) | null) => {
-    confirmEscapeRef.current = handler;
-  }, []);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen || vendor.applying) return;
@@ -418,7 +317,7 @@ export function VendorSyncDrawer({
         headerActions={<VendorSyncRescanAction vendor={vendor} />}
         className={cn("settings-ui vendor-sync-drawer top-0 right-0 bottom-0 left-auto max-h-none w-[min(32rem,calc(100%-4rem))] max-w-none translate-x-0 translate-y-0 gap-0 bg-settings-sheet p-0", !mobile && "settings-subsurface")}
         onEscapeKeyDown={(event) => {
-          if (vendor.applying || confirmEscapeRef.current?.()) event.preventDefault();
+          if (vendor.applying) event.preventDefault();
         }}
         onPointerDownOutside={(event) => {
           if (vendor.applying) event.preventDefault();
@@ -440,7 +339,7 @@ export function VendorSyncDrawer({
           )}
         </div>
         {vendor.preview !== null && (
-          <VendorSyncDetailFooter vendor={vendor} mobile={false} drawer onRegisterEscape={registerEscape} />
+          <VendorSyncDetailFooter vendor={vendor} mobile={false} drawer />
         )}
       </DialogContent>
     </Dialog>

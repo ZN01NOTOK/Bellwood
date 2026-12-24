@@ -259,7 +259,7 @@ export function ProvidersDetailPane({
         </div>
       </div>
       {activeDetail.kind === "vendor-sync" && (
-        <VendorSyncDetailFooter vendor={vendor} mobile={mobile} onRegisterEscape={onRegisterEscape} />
+        <VendorSyncDetailFooter vendor={vendor} mobile={mobile} />
       )}
     </section>
   );

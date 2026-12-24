@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import type { AgentVendor, CapabilityScope } from "../../../shared/index.ts";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { vendorLabel, vendorSupportsAnyCapabilityIsolation } from "../../../shared/index.ts";
 import { capabilitySections, filterCapabilitySections, useCapabilitiesView, useCapabilityEditor } from "../../capabilities-model.ts";
 import type { HubClient } from "../../client.ts";
@@ -15,11 +15,20 @@ import { TargetPanel } from "../../ui/panel.tsx";
 import { GroupTitle } from "../../ui/row.tsx";
 import { Strip } from "../../ui/strip.tsx";
 import { RefreshCw, Search } from "../../ui/target-icons.ts";
+import { useVendorSyncSetting } from "../../vendor-sync-model.ts";
+import { SyncPage } from "./SyncPage.tsx";
 import { CapabilityRows } from "./CapabilityRows.tsx";
 
-export function CapabilityPanel({ scope, client, lead, writable, computer, children, onClose }: {
+export function CapabilityPanel({ scope, client, lead, writable, computer, children, onClose, back }: {
+  back: RefObject<(() => void) | null> | undefined;
   scope: CapabilityScope; client: HubClient; lead: AgentVendor | null; writable: boolean; computer: string; children: ReactNode; onClose: () => void;
 }) {
+  const vendor = useVendorSyncSetting(client, "capabilities");
+  const [sync, setSync] = useState(false);
+  const { preview, scanning, scanError, previewVendorSync, changes } = vendor;
+  useEffect(() => {
+    if (writable && scope.kind !== "router" && !preview && !scanning && !scanError) previewVendorSync();
+  }, [writable, scope.kind, preview, scanning, scanError, previewVendorSync]);
   const [search, setSearch] = useState("");
   const query = useCapabilitiesView(scope, writable, client);
   const read = useReadView({ device: client.device, pmId: scope.kind === "pm" ? scope.pmId : null }, query);
@@ -31,6 +40,7 @@ export function CapabilityPanel({ scope, client, lead, writable, computer, child
   const sections = filterCapabilitySections(all, search);
   const layer = view?.inheritance?.layer;
   const changed = layer ? Object.keys(layer.overrides).length + Object.keys(layer.base).length : 0;
+  if (sync) return <SyncPage vendor={vendor} writable={writable} back={back} onBack={() => setSync(false)} onClose={onClose} />;
   return (
     <TargetPanel place="settings" title="Capabilities" onClose={onClose}
       actions={editor.refreshing ? <Loader size="button" /> : <TargetIconButton quiet aria-label="Refresh" disabled={!writable} onClick={() => void editor.refresh()}><RefreshCw /></TargetIconButton>}
@@ -38,6 +48,7 @@ export function CapabilityPanel({ scope, client, lead, writable, computer, child
     >
       <div>
         {children}
+        {scope.kind !== "router" && <TargetSettingsRow label="CLI config sync" value={changes ? changes + (changes === 1 ? " change" : " changes") : undefined} onOpen={() => setSync(true)} />}
         {changed > 0 && <TargetSettingsRow label={changed + " changed here"} control={<TargetButton off={!writable} onClick={editor.reset}>Reset</TargetButton>} />}
       </div>
       {!view ? issue ? <LoadFailed {...(writable ? { onRetry: () => void editor.refresh() } : {})}>{issue}</LoadFailed> : <Loader size="page" /> : (

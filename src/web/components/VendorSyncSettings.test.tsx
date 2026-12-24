@@ -68,7 +68,7 @@ function TestSettingsDialog() {
   return <SettingsDialogFixture open onOpenChange={() => {}} notify={notify} section={section} onSectionChange={setSection} />;
 }
 
-describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描预览、取消勾选移除、执行同步与缓存失效）", () => {
+describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描预览、取消勾选跳过、执行同步与缓存失效）", () => {
   let api: FakeApi;
 
   beforeEach(() => {
@@ -77,7 +77,7 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     api.install();
   });
 
-  it("Providers 底部已移除重名 Capabilities 区块；Capabilities 顶部点 CLI config sync 打开二级抽屉，展示双行结论、展开技术细节、取消勾选后确认同步并失效 capabilities 缓存", async () => {
+  it("Providers 底部已移除重名 Capabilities 区块；Capabilities 顶部点 CLI config sync 打开二级抽屉，展示双行结论、展开技术细节、跳过未选项并失效 capabilities 缓存", async () => {
     const user = userEvent.setup();
     render(<TestSettingsDialog />);
     await user.click(screen.getByRole("tab", { name: "Providers" }));
@@ -133,22 +133,16 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     await user.click(linearSwitch);
     expect(linearSwitch).toHaveAttribute("aria-checked", "false");
     expect(within(drawer).getByRole("button", { name: /linear_sse/ })).toHaveAttribute("aria-expanded", "false");
-    const removalLine = within(drawer).getByText("Remove from Cursor");
-    expect(removalLine).toBeVisible();
-    expect(removalLine).toHaveClass("text-danger");
+    expect(within(drawer).getByText("Not synced")).toBeVisible();
     expect(within(drawer).queryByText("Will be removed on sync")).toBeNull();
 
     await user.click(within(drawer).getByRole("button", { name: "Sync" }));
-    const confirmBtn = within(drawer).getByRole("button", { name: "Remove & sync" });
-    expect(confirmBtn).toHaveClass("btn-destructive");
-    expect(confirmBtn.className.split(/\s+/)).not.toContain("bg-danger");
-    await user.click(confirmBtn);
 
     const applyCalls = api.callsTo("POST", /\/api\/vendor-sync\/apply$/);
     expect(applyCalls).toHaveLength(1);
     expect(applyCalls[0]!.body).toEqual({
       selectedMcpKeys: ["context7"],
-      removeMcpKeys: ["linear_sse"],
+      removeMcpKeys: [],
       selectedSkillKeys: ["global:code-review"],
       removeSkillKeys: [],
     });
@@ -239,7 +233,7 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     expect(within(drawer).getByText("Add")).toBeVisible();
   });
 
-  it("P1-2: toggling off updates conclusion and expanded breakdown to Remove/skip, requires inline Remove & sync confirmation, omits redundant Cancel, and avoids break-all", async () => {
+  it("skips both kinds without suggesting removal or hiding existing providers", async () => {
     const user = userEvent.setup();
     api.vendorSyncPreview = () => ({
       status: 200,
@@ -271,39 +265,23 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     const mcpGroup = await within(drawer).findByRole("region", { name: "MCP servers" });
     const ctxRow = within(mcpGroup).getByRole("switch", { name: "context7" }).closest("[data-slot='settings-row']") as HTMLElement;
     await user.click(within(ctxRow).getByRole("switch", { name: "context7" }));
-    expect(within(ctxRow).getByText("Remove from Claude Code")).toHaveClass("text-danger");
+    expect(within(ctxRow).getByText("Not synced")).toBeVisible();
     await user.click(within(ctxRow).getByRole("button", { name: /context7/ }));
-    expect(within(ctxRow).getByText("Remove")).toBeVisible();
-    expect(within(ctxRow).queryByText("Synced")).toBeNull();
+    expect(within(ctxRow).getByText("Synced")).toBeVisible();
     expect(within(ctxRow).queryByText("Add")).toBeNull();
 
     const skillGroup = within(drawer).getByRole("region", { name: "Skills" });
     const skillRow = within(skillGroup).getByRole("switch", { name: "code-review" }).closest("[data-slot='settings-row']") as HTMLElement;
     await user.click(within(skillRow).getByRole("switch", { name: "code-review" }));
-    expect(within(skillRow).getByText("Remove from Claude Code")).toHaveClass("text-danger");
+    expect(within(skillRow).getByText("Not synced")).toBeVisible();
     await user.click(within(skillRow).getByRole("button", { name: /code-review/ }));
-    expect(within(skillRow).getByText("Remove")).toBeVisible();
-    expect(within(skillRow).queryByText("Linked")).toBeNull();
+    expect(within(skillRow).getByText("Linked")).toBeVisible();
     expect(within(skillRow).queryByText("Link")).toBeNull();
     expect(within(skillRow).getByText("Native")).toBeVisible();
     expect(within(skillRow).getByText("Private preserved")).toBeVisible();
 
     await user.click(within(drawer).getByRole("button", { name: "Sync" }));
-    expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/)).toHaveLength(0);
-    const confirmBtn = within(drawer).getByRole("button", { name: "Remove & sync" });
-    const cancelBtn = within(drawer).getByRole("button", { name: "Cancel" });
-    expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(cancelBtn.className.split(/\s+/)).not.toContain("btn-raised");
-    expect(confirmBtn).toHaveClass("btn-destructive");
-
-    // Escape cancels inline confirmation first without closing the drawer.
-    await user.keyboard("{Escape}");
-    expect(within(drawer).queryByRole("button", { name: "Remove & sync" })).toBeNull();
-    expect(screen.getByRole("dialog", { name: "CLI config sync" })).toBeVisible();
-    expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/)).toHaveLength(0);
-
-    await user.click(within(drawer).getByRole("button", { name: "Sync" }));
-    await user.click(within(drawer).getByRole("button", { name: "Remove & sync" }));
+    expect(api.callsTo("POST", /vendor-sync/)[0]?.body).toMatchObject({ removeMcpKeys: [], removeSkillKeys: [] });
     expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/)).toHaveLength(1);
   });
 
@@ -372,7 +350,7 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
 
     const datadogSwitch = within(drawer).getByRole("switch", { name: "enterprise-observability-datadog" });
     await user.click(datadogSwitch);
-    expect(syncBtn).toBeEnabled();
+    expect(syncBtn).toBeDisabled();
     await user.click(datadogSwitch);
     expect(syncBtn).toBeDisabled();
 

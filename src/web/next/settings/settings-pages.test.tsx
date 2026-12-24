@@ -74,7 +74,7 @@ it("closes review on disconnect and starts with branch deletion off on each visi
   await screen.findByText("Workspace");
   await click(/^Workspace/);
   const option = "Also delete branch feature";
-  await act(() => new Promise(resolve => setTimeout(resolve, SETTLE_MS)));
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, SETTLE_MS)));
   await pointerClick(toggle(option));
   expect(toggle(option)).toBeChecked();
   act(() => reads.setState(device(false), true));
@@ -83,7 +83,7 @@ it("closes review on disconnect and starts with branch deletion off on each visi
   act(() => reads.setState(device(true), true));
   await click(/^Workspace/);
   expect(toggle(option)).not.toBeChecked();
-  await act(() => new Promise(resolve => setTimeout(resolve, SETTLE_MS)));
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, SETTLE_MS)));
   await pointerClick(screen.getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(api.callsTo("POST", /decision/)[0]?.body).toEqual({ kind: "worktree", targetKey: "42", action: "discard" }));
 });
@@ -103,4 +103,86 @@ it("withdraws expired QR codes and cancels sign out all on blur", async () => {
   await userEvent.tab();
   expect(screen.queryByText("Sign out all?")).toBeNull();
   expect(api.callsTo("POST", /logout-all/)).toHaveLength(0);
+});
+
+const syncItems = {
+  mcpServers: ["alpha", "beta"].map(name => ({
+    key: name, name, transport: "http", maskedTarget: "https://example.test", maskedAuth: [],
+    vendors: [{ vendor: "claude", label: "Claude Code", status: "present" }, { vendor: "codex", label: "Codex", status: "will_add" }],
+  })),
+  skills: [{ key: "example", name: "Example", sourcePath: "/original", vendors: [{ vendor: "claude", label: "Claude Code", status: "symlink" }] }],
+  nonSyncable: [],
+};
+
+async function openSync() {
+  const reads = createStore(() => device(true));
+  render(<DeviceReadsProvider value={reads}><CapabilitiesPage context={context} onClose={noop} /></DeviceReadsProvider>);
+  await click(/^CLI config sync/);
+  await screen.findByText("alpha");
+}
+
+it("restores skipped items, retries a rejected preference and syncs only enabled items", async () => {
+  api.vendorSyncPreview = () => ({ status: 200, body: { ...syncItems, choices: [{ kind: "mcp", key: "alpha", choice: "skip" }] } });
+  api.vendorSyncChoice = () => ({ status: 500, body: { error: "write failed" } });
+  await openSync();
+  expect(toggle("alpha")).not.toBeChecked();
+  await userEvent.click(toggle("Example"));
+  await screen.findByRole("alert");
+  expect(toggle("Example")).toBeChecked();
+  api.vendorSyncChoice = body => ({ status: 200, body });
+  await userEvent.click(toggle("Example"));
+  await waitFor(() => expect(toggle("Example")).not.toBeChecked());
+  expect(api.callsTo("PUT", /vendor-sync/).at(-1)?.body).toEqual({ kind: "skill", key: "example", choice: "skip" });
+  await click("Sync");
+  await waitFor(() => expect(api.callsTo("POST", /vendor-sync/)[0]?.body).toEqual({
+    selectedMcpKeys: ["beta"], selectedSkillKeys: [], removeMcpKeys: [], removeSkillKeys: [],
+  }));
+});
+
+it.each([["alpha", "Remove from all providers", "Remove"], ["Example", "Unlink", "Unlink"]])("removes only %s after explicit confirmation", async (name, action, verb) => {
+  api.vendorSyncPreview = () => ({ status: 200, body: syncItems });
+  await openSync();
+  await click(new RegExp("^" + name));
+  await click(action);
+  expect(api.callsTo("POST", /vendor-sync/)).toHaveLength(0);
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, SETTLE_MS)));
+  await pointerClick(screen.getByRole("button", { name: verb }));
+  await waitFor(() => expect(api.callsTo("POST", /vendor-sync/)[0]?.body).toEqual({
+    selectedMcpKeys: [], selectedSkillKeys: [], removeMcpKeys: name === "alpha" ? ["alpha"] : [], removeSkillKeys: name === "Example" ? ["example"] : [],
+  }));
+});
+
+it("confirms this browser and sign out all separately and allows retry after refusal", async () => {
+  api.deleteBrowserSession = api.logoutAll = () => ({ status: 500, body: { error: "sign-out failed" } });
+  render(<SecurityPage onClose={noop} />);
+  await screen.findByText("This browser");
+  await click(/^More for/);
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+  await screen.findByText("Sign out of this browser?");
+  expect(api.callsTo("DELETE", /sessions/)).toHaveLength(0);
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, SETTLE_MS)));
+  await pointerClick(screen.getByRole("button", { name: "Sign out" }));
+  await screen.findByRole("alert");
+  expect(api.callsTo("DELETE", /sessions\/s1/)).toHaveLength(1);
+  await click("Sign out all");
+  await click("Sign out all?");
+  await waitFor(() => expect(api.callsTo("POST", /logout-all/)).toHaveLength(1));
+  expect(await screen.findByText("Sign out all")).toBeVisible();
+});
+
+it("keeps a failed sync preview on older servers and retries without the skipped item", async () => {
+  api.vendorSyncPreview = () => ({ status: 200, body: syncItems });
+  const apply = api.vendorSyncApply;
+  api.vendorSyncApply = () => ({ status: 500, body: { error: "provider is running" } });
+  await openSync();
+  await userEvent.click(toggle("alpha"));
+  expect(api.callsTo("PUT", /vendor-sync/)).toHaveLength(0);
+  await click("Sync");
+  await screen.findByRole("alert");
+  expect(toggle("alpha")).not.toBeChecked();
+  api.vendorSyncApply = apply;
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, SETTLE_MS)));
+  await pointerClick(screen.getByRole("button", { name: "Try again" }));
+  const expected = { selectedMcpKeys: ["beta"], selectedSkillKeys: ["example"], removeMcpKeys: [], removeSkillKeys: [] };
+  await waitFor(() => expect(api.callsTo("POST", /vendor-sync/).map(call => call.body)).toEqual([expected, expected]));
 });

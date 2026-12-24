@@ -20,7 +20,7 @@ import { useVersionCheck } from "./version-check.ts";
 
 /** Settings over the main window, which stays mounted and keeps its place. */
 export function SettingsWindow({ open, section, onSectionChange, onClose, notify, devices, rename, relayDraft, context = {} }: {
-  context?: SettingsWindowProps;
+  context?: Partial<SettingsWindowProps>;
   open: boolean;
   section: SettingsDialogSection | undefined;
   onSectionChange: (section: SettingsDialogSection) => void;
@@ -33,6 +33,7 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
   relayDraft: RelayDraftApi;
 }) {
   const nav = useRef<HTMLDivElement>(null);
+  const syncBack = useRef<(() => void) | null>(null);
   // Kept here so that a check goes on, and tells how it ended, while another page is open.
   const versionCheck = useVersionCheck();
   const managed = devices !== null;
@@ -44,6 +45,7 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
         open={open}
         onClose={onClose}
         label="Settings"
+        onEscape={event => { if (current === "capabilities" && syncBack.current) { event.preventDefault(); syncBack.current(); } }}
         width="settings"
         firstFocus={() => nav.current?.querySelector<HTMLElement>("[aria-current]")}
         side={<div ref={nav}><SettingsNav section={current} managed={managed} onSectionChange={onSectionChange} /></div>}
@@ -51,7 +53,7 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
         {current === "general" ? (
           <GeneralPage notify={notify} versionCheck={versionCheck} onClose={onClose} />
         ) : current === "capabilities" ? (
-          <CapabilitiesPage context={context} onClose={onClose} />
+          <CapabilitiesPage back={syncBack} context={context} onClose={onClose} />
         ) : current === "resources" ? (
           <ResourcesPage context={context} onClose={onClose} />
         ) : current === "security" ? (

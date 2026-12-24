@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { useState } from "react";
 import type { CapabilityScope } from "../../../shared/index.ts";
 import { capabilityProjectOptions, capabilityScopeKey } from "../../capabilities-model.ts";
@@ -12,7 +13,7 @@ import { ComputerSelect } from "./ComputerSelect.tsx";
 
 const scopes = [{ value: "default", label: "Project defaults" }, { value: "router", label: "Router" }, { value: "pm", label: "Project" }];
 
-export function CapabilitiesPage({ context, onClose }: { context: Partial<SettingsWindowProps>; onClose: () => void }) {
+export function CapabilitiesPage({ context, onClose, back }: { back?: RefObject<(() => void) | null>; context: Partial<SettingsWindowProps>; onClose: () => void }) {
   const target = useSettingsDeviceTarget(context.computers, context.device, { hold: true });
   const [choice, choose] = useState(context.capabilityScope ?? "default");
   const [picked, pick] = useState("");
@@ -26,7 +27,7 @@ export function CapabilitiesPage({ context, onClose }: { context: Partial<Settin
   const client = router ? settingsClientOf(key) : target.client;
   const ready = writable && (!router || !host || (host.ready && !host.resolving));
   return (
-    <CapabilityPanel key={key + ":" + capabilityScopeKey(scope)} scope={scope} client={client} writable={ready} onClose={onClose}
+    <CapabilityPanel back={back} key={key + ":" + capabilityScopeKey(scope)} scope={scope} client={client} writable={ready} onClose={onClose}
       lead={router ? host?.vendor ?? null : scope.kind === "pm" ? project?.vendor ?? null : null}
       computer={router ? host?.name ?? "Router" : target.device?.info.name ?? "this computer"}
     >

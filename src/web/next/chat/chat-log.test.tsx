@@ -623,6 +623,20 @@ describe("a reply that is being written", () => {
     }
   });
 
+  it("starts a short conversation at the top in the right column too", () => {
+    const styles = document.head.appendChild(document.createElement("style"));
+    styles.textContent = LAYOUT_CSS;
+    onTestFinished(() => styles.remove());
+    const topOfColumn = (place: "main" | "panel") => {
+      const view = render(<div data-look="new" data-area="chat"><QueryClientProvider client={new QueryClient()}><ChatLog device="" place={place} source={sourceOf(talk(1))} /></QueryClientProvider></div>);
+      const { marginTop, minHeight } = getComputedStyle(log().firstElementChild!);
+      const { display } = getComputedStyle(log());
+      view.unmount();
+      return { marginTop, minHeight, display };
+    };
+    expect(topOfColumn("panel")).toEqual(topOfColumn("main"));
+  });
+
   it("shows a message at once that a recovery brings", () => {
     const streams = createLiveStreamStore();
     const input = makeUserMessage({ id: 1, text: "write" });

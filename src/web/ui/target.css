@@ -45,6 +45,7 @@
   --t-switch-height: 1.625rem;
   --t-header-height: 3.5rem;
   --t-header-pad-end: 0.75rem;
+  --t-header-under: 0.75rem;
   --t-strip-min-height: 3.5rem;
   --t-strip-pad-start: 1.25rem;
   --t-strip-pad-end: 0.75rem;
@@ -68,7 +69,7 @@
   --t-meter-gap: 1rem;
   --t-meter-label: 5.75rem;
   --t-meter-value: 2.75rem;
-  --t-scroll-fade: 1.5rem;
+  --t-scroll-fade: 0.875rem;
   --t-confirm-width: 25rem;
   --t-confirm-pad: 1.5rem;
   --t-confirm-gap: 1.5rem;
@@ -882,10 +883,12 @@ label.t-float-name[for] { cursor: pointer; }
 @media (hover: hover) {
   .t-panel-press:hover { color: var(--t-ink); }
 }
-.t-panel-body { min-width: 0; min-height: 0; flex: 1; }
+.t-panel-body { min-width: 0; min-height: 0; flex: 1; margin-top: calc(-1 * var(--t-header-under)); padding-top: var(--t-header-under); }
+/* A strip between them has no empty part to go up into. */
+.t-panel > :not(.t-panel-head) + .t-panel-body { --t-header-under: 0rem; }
 .t-panel-body[data-mode="scroll"] { padding-bottom: 0.75rem; }
 .t-panel-body[data-mode="fill"] { display: flex; flex-direction: column; overflow: hidden; }
-.t-panel[data-place="settings"] > .t-panel-body[data-mode="scroll"] { display: flex; flex-direction: column; gap: var(--t-settings-row-group-gap); padding: 0.25rem max(0px, calc(1rem - var(--bar, 0px))) 1.5rem 1rem; }
+.t-panel[data-place="settings"] > .t-panel-body[data-mode="scroll"] { display: flex; flex-direction: column; gap: var(--t-settings-row-group-gap); padding: calc(0.25rem + var(--t-header-under)) max(0px, calc(1rem - var(--bar, 0px))) 1.5rem 1rem; }
 .t-panel[data-place="settings"] > .t-panel-body[data-mode="scroll"] > * { flex: none; }
 /* Its rows have no icon, so a title in ink would look like one of them. */
 .t-panel[data-place="settings"] .t-group { margin-top: 0; color: var(--t-soft); }

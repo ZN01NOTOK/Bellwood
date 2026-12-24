@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createRef, type Ref } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { UI_TARGET } from "../../shared/ui-target.ts";
 import { useScrollArea } from "./scroll-area.ts";
 
 let measure = () => {};
@@ -34,7 +35,7 @@ it("fades only the edges that the content goes on past, and gives the ref on", (
   expect(area.dataset.scrolls).toBe("list");
   expect(more()).toEqual(["0", "1", "0", "0"]);
   expect(area.style.getPropertyValue("--bar")).toBe("10px");
-  area.scrollTop = 12;
+  area.scrollTop = UI_TARGET.rhythmRem.scroll.fade * 16 / 2;
   fireEvent.scroll(area);
   expect(more()).toEqual(["0.5", "1", "0", "0"]);
   area.scrollTop = 200;

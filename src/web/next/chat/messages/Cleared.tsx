@@ -33,7 +33,7 @@ export function ClearedChat({ device, outcomes }: { device: DeviceKey; outcomes:
   return (
     <ChatActsContext.Provider value={acts}>
       <div className="nc-log">
-        <div ref={scroll} role="log" aria-label="Messages" className="nc-scroll nc-low">
+        <div ref={scroll} role="log" aria-label="Messages" className="nc-scroll">
           <div className="nc-column nc-panel nc-parts">
             <QuietLine>Older messages were cleared</QuietLine>
             {outcomes.map((outcome) => <KeptOutcome key={outcome.id} outcome={outcome} />)}

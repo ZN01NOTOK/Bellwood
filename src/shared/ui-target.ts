@@ -97,14 +97,15 @@ export const UI_TARGET = {
     field: { height: rem(32), padX: rem(14), gap: rem(8) },
     chip: { height: rem(32), padX: rem(14), gap: rem(8) },
     switch: { width: rem(44), height: rem(26) },
-    header: { height: rem(56), padEnd: rem(12) },
+    // under is the space below the name that the content scrolls into. It ends where the buttons of the header do.
+    header: { height: rem(56), padEnd: rem(12), under: rem(12) },
     strip: { minHeight: rem(56), padStart: rem(20), padEnd: rem(12), gap: rem(8) },
     toast: { minHeight: rem(44), padStart: rem(20), padEnd: rem(8), gap: rem(8) },
     messageBox: { padTop: rem(16), padStart: rem(20), padEnd: rem(12), gap: rem(10) },
     conversation: { maxWidth: rem(680), gap: rem(20) },
     menu: { pad: rem(6), rowHeight: rem(28), rowPadX: rem(10), rowGap: rem(8) },
     meter: { bar: rem(6), height: rem(32), gap: rem(16), label: rem(92), value: rem(44) },
-    scroll: { fade: rem(24) },
+    scroll: { fade: rem(14) },
     confirm: { width: rem(400), pad: rem(24), gap: rem(24) },
     form: { width: rem(560), padX: rem(24), rowHeight: rem(48), label: rem(88) },
     settings: { width: rem(920), height: rem(660), nav: rem(224) },
@@ -339,8 +340,8 @@ export const TARGET_RULES = [
   },
   {
     id: "target:scrolling",
-    rule: "Everything that scrolls takes useScrollArea. Its bar shows while it moves and goes away soon after, without a track. Its content fades over scroll.fade at each edge that it goes on past, and stays whole at an edge where it ends.",
-    never: ["A scroll bar that stays", "Content cut hard at an edge", "Overflow that a screen sets for itself"],
+    rule: "Everything that scrolls takes useScrollArea. Its bar shows while it moves and goes away soon after, without a track. Its content fades over scroll.fade at each edge that it goes on past, and stays whole at an edge where it ends. scroll.fade is shorter than a line of text, so no line is gray as a whole. What scrolls ends right at what stands over or under it: a conversation goes down to the message box, and the space over the box belongs to the end of the content. The body of a panel goes up into its header by header.under.",
+    never: ["A scroll bar that stays", "Content cut hard at an edge", "An empty band between the fade and what it meets", "Overflow that a screen sets for itself"],
     retires: [],
   },
   {

@@ -778,13 +778,14 @@ function getPageVisibilitySnapshot(): boolean {
 }
 
 export interface UseProvidersSettingOptions {
+  hold?: boolean;
   enabled?: boolean;
   devices?: readonly SettingsComputer[] | null;
   defaultDeviceKey?: DeviceKey;
 }
 
-function useProviderTarget(devices: readonly SettingsComputer[] | null, defaultDeviceKey: DeviceKey) {
-  const target = useSettingsDeviceTarget(devices, defaultDeviceKey);
+function useProviderTarget(devices: readonly SettingsComputer[] | null, defaultDeviceKey: DeviceKey, hold: boolean) {
+  const target = useSettingsDeviceTarget(devices, defaultDeviceKey, { hold });
   const isRemoteTarget =
     target.deviceKey !== LOCAL_DEVICE || (typeof window !== "undefined" && !isLoopbackHostname(window.location.hostname));
   return { ...target, isRemoteTarget };
@@ -1013,14 +1014,15 @@ function useStatusActions(qc: QueryClient, queryKey: readonly unknown[], deviceK
     [deviceKey, qc, queryKey],
   );
 
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback(async () => {
     const start = guard.current;
     guard.setBusy(start, "refresh");
     try {
       await sendForRead(qc, { queryKey }, providerStatusQuery(qc, deviceKey, () => targetClient.fetchProviders({ refresh: true })), store, { rereads: true });
       refreshProviderData(qc, targetClient);
-    } catch {
-      // A failed manual refresh keeps the last status, unless it was refused.
+      return null;
+    } catch (error) {
+      return webErrorText(error);
     } finally {
       guard.clearBusy(start, "refresh");
     }
@@ -1044,19 +1046,18 @@ function useStatusActions(qc: QueryClient, queryKey: readonly unknown[], deviceK
 }
 
 export function useProvidersSetting({
+  hold = false,
   enabled = true,
   devices = null,
   defaultDeviceKey = LOCAL_DEVICE,
 }: UseProvidersSettingOptions = {}) {
   const qc = useHubQueryClient();
   const {
-    selectableComputers,
-    deviceKey: effectiveDeviceKey,
-    device,
-    selectDevice,
+    selectableComputers, deviceKey: effectiveDeviceKey,
+    device, selectDevice,
     client: targetClient,
     isRemoteTarget,
-  } = useProviderTarget(devices, defaultDeviceKey);
+  } = useProviderTarget(devices, defaultDeviceKey, hold);
   const fallback = device?.fallback ?? "off";
   const pageVisible = useSyncExternalStore(subscribePageVisibility, getPageVisibilitySnapshot, () => true);
   const [busyKey, actionGuard] = useProviderActionGuard(effectiveDeviceKey);
@@ -1079,7 +1080,7 @@ export function useProvidersSetting({
   const vendorActions = useVendorActions(run, targetClient, qc, queryKey, effectiveDeviceKey);
   const { gitError, refresh, installGit } = useStatusActions(qc, queryKey, effectiveDeviceKey, targetClient, actionGuard);
 
-  const loadError: ErrorLike | null = enabled && queryError && !status ? webErrorText(queryError) : null;
+  const loadError: ErrorLike | null = enabled && queryError && (hold || !status) ? webErrorText(queryError) : null;
 
   return useMemo(
     () => ({

@@ -1,3 +1,6 @@
+import type { DeviceKey } from "../../devices.ts";
+import type { SettingsComputer } from "../../settings-device-target.ts";
+import { ProvidersPage } from "./ProvidersPage.tsx";
 import { useRef } from "react";
 import type { NotifySettings } from "../../notify.ts";
 import type { ComputerRenameApi, RelayDraftApi } from "../../settings-drafts.ts";
@@ -15,7 +18,9 @@ import { SettingsNav } from "./SettingsNav.tsx";
 import { useVersionCheck } from "./version-check.ts";
 
 /** Settings over the main window, which stays mounted and keeps its place. */
-export function SettingsWindow({ open, section, onSectionChange, onClose, notify, devices, rename, relayDraft }: {
+export function SettingsWindow({ device = "", computers: machines, open, section, onSectionChange, onClose, notify, devices, rename, relayDraft }: {
+  device?: DeviceKey;
+  computers?: readonly SettingsComputer[];
   open: boolean;
   section: SettingsDialogSection | undefined;
   onSectionChange: (section: SettingsDialogSection) => void;
@@ -27,6 +32,7 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
   rename: ComputerRenameApi;
   relayDraft: RelayDraftApi;
 }) {
+  const escape = useRef<(() => void) | null>(null);
   const nav = useRef<HTMLDivElement>(null);
   // Kept here so that a check goes on, and tells how it ended, while another page is open.
   const versionCheck = useVersionCheck();
@@ -38,6 +44,7 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
       <TargetWindow
         open={open}
         onClose={onClose}
+        onEscape={(event) => { if (escape.current) { event.preventDefault(); escape.current(); } }}
         label="Settings"
         width="settings"
         firstFocus={() => nav.current?.querySelector<HTMLElement>("[aria-current]")}
@@ -45,6 +52,8 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
       >
         {current === "general" ? (
           <GeneralPage notify={notify} versionCheck={versionCheck} onClose={onClose} />
+        ) : current === "providers" ? (
+          <ProvidersPage device={device} computers={machines ?? devices?.devices ?? []} onClose={onClose} escape={escape} />
         ) : current === "computers" && devices !== null ? (
           <ComputersPage settings={devices} computers={computers} rename={rename} relayDraft={relayDraft} onClose={onClose} />
         ) : (

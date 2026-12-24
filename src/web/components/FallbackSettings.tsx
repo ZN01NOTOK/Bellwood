@@ -1,50 +1,16 @@
-import { useState } from "react";
 import {
-  isAgentVendor,
-  isSelectable,
-  pickableVendorCatalogs,
   vendorLabel,
-  type AgentVendor,
-  type FallbackChoice,
-  type ModelCatalog,
   type Pm,
   type PmFallbackChoice,
 } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
-import { errorText, type ErrorLike } from "../format.ts";
-import { useModelCatalogs, useServerModelCatalogs, vendorOptionLabel } from "../models.tsx";
+import { type ErrorLike } from "../format.ts";
+import { useModelCatalogs } from "../models.tsx";
 import type { ProvidersSettingModel } from "../settings-model.ts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
-interface FallbackOption<T extends string> {
-  value: T;
-  label: string;
-  disabled?: boolean;
-}
-
-const NO_CATALOGS: readonly ModelCatalog[] = [];
-const OFF_OPTION: FallbackOption<"off"> = { value: "off", label: "Off" };
-
-function vendorOptions(catalogs: readonly ModelCatalog[], selected: string, own?: AgentVendor): FallbackOption<AgentVendor>[] {
-  return pickableVendorCatalogs(catalogs, isAgentVendor(selected) ? selected : null)
-    .filter((c) => c.vendor !== own || c.vendor === selected).map((c) => ({ value: c.vendor, label: vendorOptionLabel(c), disabled: !isSelectable(c.availability) }));
-}
-
-/** Saves on select with the control locked until the save settles; the shown value otherwise always comes from the server. */
-function useSavedChoice<T extends string>(value: T, save: (next: T) => Promise<unknown>) {
-  const [pending, setPending] = useState<T | null>(null);
-  const [error, setError] = useState<ErrorLike | null>(null);
-  const change = (next: T) => {
-    if (pending !== null || next === value) return;
-    setPending(next);
-    setError(null);
-    void save(next)
-      .catch((err: unknown) => setError(errorText(err)))
-      .finally(() => setPending(null));
-  };
-  return { shown: pending ?? value, busy: pending !== null, change, error };
-}
+import { useProviderFallback, useSavedChoice, vendorOptions, type FallbackOption } from "../provider-fallback.ts";
 
 function FallbackRow<T extends string>({
   value,
@@ -83,14 +49,10 @@ function FallbackRow<T extends string>({
 
 /** The selected computer's default Fallback; every PM set to Default follows it. */
 export function ProvidersFallbackGroup({ model }: { model: ProvidersSettingModel }) {
-  // Cached catalogs show at once; fetching waits for the first open so the page load stays one request.
-  const [opened, setOpened] = useState(false);
-  const catalogs = useServerModelCatalogs({ client: model.targetClient, enabled: opened }) ?? NO_CATALOGS;
-  const { shown, busy, change, error } = useSavedChoice<FallbackChoice>(model.fallback, (vendor) => model.targetClient.putFallback({ vendor }));
-  const options: FallbackOption<FallbackChoice>[] = [OFF_OPTION, ...vendorOptions(catalogs, shown)];
+  const { shown, busy, change, error, options, open } = useProviderFallback(model);
   return (
     <SettingsGroup label="Fallback">
-      <FallbackRow value={shown} options={options} disabled={busy} error={error} onChange={change} onOpen={() => setOpened(true)} />
+      <FallbackRow value={shown} options={options} disabled={busy} error={error} onChange={change} onOpen={open} />
     </SettingsGroup>
   );
 }
@@ -101,7 +63,7 @@ export function PmFallbackRow({ pm, defaultFallback, disabled }: { pm: Pm; defau
   const { shown, busy, change, error } = useSavedChoice<PmFallbackChoice>(pm.fallback ?? "default", (vendor) => client.putPmFallback(pm.id, { vendor }));
   const options: FallbackOption<PmFallbackChoice>[] = [
     { value: "default", label: `Default (${defaultFallback === "off" ? "Off" : vendorLabel(defaultFallback)})` },
-    OFF_OPTION,
+    { value: "off", label: "Off" },
     ...vendorOptions(catalogs, shown, pm.vendor),
   ];
   return <FallbackRow value={shown} options={options} disabled={disabled || busy} error={error} onChange={change} />;

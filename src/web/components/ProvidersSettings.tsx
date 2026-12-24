@@ -1,3 +1,5 @@
+import { useOwnedAuthCancellation, type ProvidersHostSession } from "../provider-sign-in.ts";
+export type { ProvidersHostSession } from "../provider-sign-in.ts";
 import { ChevronRight } from "../ui/icons.ts";
 import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -12,7 +14,6 @@ import {
   type ProviderSheetTarget,
 } from "../settings-drafts.ts";
 import {
-  isProviderAuthFlowActive,
   type ProvidersSettingModel,
   type VendorSyncModel,
 } from "../settings-model.ts";
@@ -303,49 +304,6 @@ export function ProvidersListSection({
       <ProvidersFallbackGroup key={model.deviceKey} model={model} />
     </>
   );
-}
-
-export interface ProvidersHostSession {
-  isMounted: () => boolean;
-  registerCancel: (cancel: (() => void) | null) => void;
-}
-
-function useOwnedAuthCancellation(
-  inSignIn: boolean,
-  sheetItem: ProviderStatusItem | undefined,
-  deviceKey: string,
-  cleanupAuth: ProvidersSettingModel["cleanupAuth"],
-  session?: ProvidersHostSession,
-): () => void {
-  const activeRef = useRef<(() => void) | null>(null);
-  const prevDeviceKeyRef = useRef(deviceKey);
-
-  const cancel = useCallback(() => {
-    const active = activeRef.current;
-    if (active === null) return;
-    activeRef.current = null;
-    active();
-  }, []);
-
-  const flow = sheetItem?.authFlow;
-  const flowId = inSignIn && flow && !flow.ownedByOtherClient && flow.phase !== "verifying" && isProviderAuthFlowActive(flow.phase)
-    ? flow.flowId
-    : null;
-  const vendor = flowId !== null && sheetItem !== undefined ? sheetItem.vendor : null;
-
-  useEffect(() => {
-    session?.registerCancel(cancel);
-  }, [cancel, session]);
-
-  useEffect(() => {
-    if (prevDeviceKeyRef.current !== deviceKey) {
-      prevDeviceKeyRef.current = deviceKey;
-      cancel();
-    }
-    activeRef.current = vendor !== null && flowId !== null ? () => void cleanupAuth(vendor, flowId) : null;
-  }, [cancel, cleanupAuth, deviceKey, flowId, vendor]);
-
-  return cancel;
 }
 
 const readElementWidth = (el: HTMLElement | null): number => {

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import type { UiTheme } from "../../../shared/ui-tokens.ts";
 import { UI_THEME_LABELS, UI_THEMES } from "../../../shared/ui-tokens.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
@@ -25,9 +25,9 @@ export function GeneralPage({ notify, versionCheck, onClose }: { notify: NotifyS
   const theme = useUiTheme();
   const { version, fromSource, offer, checking, upToDate, failure, check, dismiss } = versionCheck;
   const dismissed = useDismissedUpdate();
-  const [isOfferOpen, setOfferOpen] = useState(false);
   const visit = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
   const versionControl = useRef<HTMLButtonElement>(null);
+  const installer = offer?.installer;
   const versionAct = offer ? "update" : fromSource || checking || upToDate ? null : "check";
   useKeptFocus(versionControl, `${failure !== null} ${versionAct}`);
 
@@ -62,20 +62,15 @@ export function GeneralPage({ notify, versionCheck, onClose }: { notify: NotifyS
           label="Version"
           value={fromSource ? "From source" : offer ? undefined : checking ? <Loader size="button" /> : upToDate ? "Up to date" : version}
           control={offer ? (
-            <TargetButton ref={versionControl} aria-expanded={isOfferOpen} onClick={() => setOfferOpen(!isOfferOpen)}>Update to {offer.latestVersion}</TargetButton>
+            <TargetButton ref={versionControl} onClick={() => visit(installer?.downloadUrl ?? offer.releaseUrl)}>Update to {offer.latestVersion}</TargetButton>
           ) : versionAct ? (
             <TargetIconButton ref={versionControl} quiet aria-label="Check for updates" onClick={check}><RefreshCw /></TargetIconButton>
           ) : null}
         />
       </div>
-      {offer && isOfferOpen && (
+      {offer && (
         <div>
-          {offer.installer && (
-            <>
-              <TargetSettingsRow label="Download" value={offer.installer.fileName} onOpen={() => visit(offer.installer!.downloadUrl)} />
-              <TargetSettingsRow label="SHA-256" onOpen={() => visit(offer.installer!.sha256Url)} />
-            </>
-          )}
+          {installer && <TargetSettingsRow label="SHA-256" value={installer.fileName} onOpen={() => visit(installer.sha256Url)} />}
           <TargetSettingsRow label="Release notes" onOpen={() => visit(offer.releaseUrl)} />
           {dismissed !== offer.latestVersion && <TargetSettingsRow label="Skip this version" acts onOpen={() => dismissUpdate(offer.latestVersion)} />}
         </div>

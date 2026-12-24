@@ -326,16 +326,15 @@ describe("Version", () => {
     await userEvent.click(refresh());
     const update = await within(row("Version")).findByRole("button", { name: "Update to 0.7.0" });
     expect(update).toHaveFocus();
-    expect(update).toHaveAttribute("aria-expanded", "false");
     const visit = vi.spyOn(window, "open").mockReturnValue(null);
     await userEvent.keyboard("{Enter}");
-    expect(update).toHaveAttribute("aria-expanded", "true");
-    for (const [label, url] of [["Download", FILE], ["SHA-256", FILE + ".sha256"], ["Release notes", newer.releaseUrl]] as const) {
+    expect(visit).toHaveBeenCalledWith(FILE, "_blank", "noopener,noreferrer");
+    for (const [label, url] of [["SHA-256", FILE + ".sha256"], ["Release notes", newer.releaseUrl]] as const) {
       await userEvent.click(within(row(label)).getByRole("button"));
       expect(visit).toHaveBeenLastCalledWith(url, "_blank", "noopener,noreferrer");
     }
-    await userEvent.click(update);
-    expect(within(page("General")).queryByText("Download")).toBeNull();
+    await userEvent.click(within(row("Skip this version")).getByRole("button"));
+    expect(within(page("General")).queryByText("Skip this version")).toBeNull();
   });
 
   it("offers no update when it runs from source", async () => {

@@ -15,7 +15,7 @@ import { TargetPanel } from "../../ui/panel.tsx";
 import { GroupTitle } from "../../ui/row.tsx";
 import { Strip } from "../../ui/strip.tsx";
 import { RefreshCw } from "../../ui/target-icons.ts";
-import { formatBytes } from "../../upload.ts";
+import { storageSize } from "./storage-size.ts";
 import type { SettingsWindowProps } from "../views.tsx";
 import { ComputerSelect } from "./ComputerSelect.tsx";
 import { ResourceReview } from "./ResourceReview.tsx";
@@ -30,6 +30,7 @@ export function ResourcePanel({ target, onClose }: { target: SettingsDeviceTarge
   const { writable } = useDeviceRead(deviceKey);
   const model = useResourcesModel({ deviceKey, enabled: writable });
   const { snapshot, partitioned, refreshing, refresh, cleaning, decidingKey, loadError, actionError } = model;
+  const [keptOpen, setKeptOpen] = useState(false);
   const [pending, setPending] = useState<HeldResourceItem | null>(null);
   const key = useMemo(() => RESOURCES_QUERY_KEY(deviceKey), [deviceKey]);
   useReadEnded(useHubQueryClient(), key, () => setPending(null), { partly: true });
@@ -37,6 +38,11 @@ export function ResourcePanel({ target, onClose }: { target: SettingsDeviceTarge
   const locked = !writable || cleaning || refreshing || decidingKey !== null;
   const error = actionError ?? loadError;
   const issue = !writable ? "Can’t reach " + (target.device?.info.name ?? "this computer") : error && errorLine(error);
+  const review = (item: HeldResourceItem) => (
+    <TargetSettingsRow key={item.kind + item.targetKey} label={item.label}
+      value={item.kind === "process" ? "Still running" : item.bytes === null ? REASON_LABELS[item.reason] : storageSize(item.bytes)}
+      {...(!locked ? { onOpen: () => setPending(item) } : {})} />
+  );
   return (
     <TargetPanel place="settings" title="Resources" onClose={onClose}
       actions={refreshing ? <Loader size="button" /> : <TargetIconButton quiet aria-label="Refresh" disabled={locked} onClick={refresh}><RefreshCw /></TargetIconButton>}
@@ -45,18 +51,16 @@ export function ResourcePanel({ target, onClose }: { target: SettingsDeviceTarge
       <div><ComputerSelect target={target} /></div>
       {!snapshot ? issue ? <LoadFailed busy={refreshing} {...(writable ? { onRetry: refresh } : {})}>{issue}</LoadFailed> : <Loader size="page" /> : (
         <>
-          {[partitioned.needsDecision, partitioned.kept].map((items, index) => items.length > 0 && (
-            <div key={index}>
-              <GroupTitle name={index ? "Kept" : "Needs review"} />
-              {items.map(item => (
-                <TargetSettingsRow key={item.kind + item.targetKey} label={item.label}
-                  value={item.kind === "process" ? "Still running" : item.bytes === null ? REASON_LABELS[item.reason] : formatBytes(item.bytes)}
-                  {...(!locked ? { onOpen: () => setPending(item) } : {})} />
-              ))}
-            </div>
-          ))}
-          {snapshot.heldTruncated && <TargetSettingsRow label="Pending items shown" value={partitioned.needsDecision.length + " of " + snapshot.attentionCount} />}
-          <StorageRows key={deviceKey} model={model} snapshot={snapshot} locked={locked} />
+          {partitioned.needsDecision.length > 0 && <div>
+            <GroupTitle name="Needs review" />
+            {snapshot.heldTruncated && <TargetSettingsRow label="Pending items shown" value={partitioned.needsDecision.length + " of " + snapshot.attentionCount} />}
+            {partitioned.needsDecision.map(review)}
+          </div>}
+          <StorageRows model={model} snapshot={snapshot} locked={locked} />
+          {partitioned.kept.length > 0 && <div>
+            <GroupTitle name="Kept" open={keptOpen} onToggle={() => setKeptOpen(!keptOpen)} end={String(partitioned.kept.length)} />
+            {keptOpen && partitioned.kept.map(review)}
+          </div>}
           {pending && writable && <ResourceReview item={pending} model={model} close={() => setPending(current => current === pending ? null : current)} />}
         </>
       )}

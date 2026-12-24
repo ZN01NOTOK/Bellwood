@@ -1,11 +1,13 @@
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import type { DeviceKey } from "../../devices.ts";
+import { LOCAL_DEVICE } from "../../devices.ts";
 import type { SettingsDeviceTarget } from "../../settings-device-target.ts";
 import { TargetSelect } from "../../ui/select.tsx";
 
 export function ComputerSelect({ target }: { target: SettingsDeviceTarget }) {
   const { selectableComputers, deviceKey, selectDevice, device } = target;
   const options = selectableComputers.map(d => ({ value: d.key, label: d.info.name }));
+  if (!options.length && deviceKey !== LOCAL_DEVICE) options.push({ value: LOCAL_DEVICE, label: "This computer" });
   if (device && !options.some(o => o.value === deviceKey)) options.push({ value: deviceKey, label: device.info.name });
   return (
     <TargetSettingsRow label="Computer" value={options.length < 2 ? device?.info.name ?? "This computer" : undefined}

@@ -24,8 +24,8 @@
 [data-look="new"][data-area="chat"] .nc-panel .nc-after { padding-top: 1rem; }
 [data-look="new"][data-area="chat"] .nc-near { margin-top: calc(0.25rem - var(--t-conversation-gap)); }
 [data-look="new"][data-area="chat"] .nc-panel .nc-near { margin-top: calc(0.25rem - 1rem); }
-[data-look="new"][data-area="chat"] .nc-over { margin-bottom: calc(0.4375rem - var(--t-conversation-gap)); }
-[data-look="new"][data-area="chat"] .nc-panel .nc-over { margin-bottom: calc(0.4375rem - 1rem); }
+[data-look="new"][data-area="chat"] .nc-over { margin-bottom: calc(0.5rem - var(--t-conversation-gap)); }
+[data-look="new"][data-area="chat"] .nc-panel .nc-over { margin-bottom: calc(0.5rem - 1rem); }
 [data-look="new"][data-area="chat"] .nc-playing { overflow-y: clip; }
 [data-look="new"][data-area="chat"] .nc-steps { padding-top: 1rem; }
 [data-look="new"][data-area="chat"] .nc-pictures { display: flex; flex-wrap: wrap; gap: 0.5rem; }

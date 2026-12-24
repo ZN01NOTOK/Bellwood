@@ -81,8 +81,8 @@ export function FailedRow({ name, onRetry, busy = false, flush = false }: {
   );
 }
 
-/** The gray line over a group. It folds the group, opens a page with all of it, or only names it. */
-export function GroupTitle({ name, icon: TitleIcon, end, action, columns, open, onToggle, onOpen, controls, flush = false }: {
+/** The line over a group. It folds the group, opens a page with all of it, or only names it. */
+export function GroupTitle({ name, icon: TitleIcon, end, action, columns, open, onToggle, onOpen, controls, flush = false, small = false }: {
   name: string;
   icon?: Icon;
   end?: string;
@@ -96,6 +96,8 @@ export function GroupTitle({ name, icon: TitleIcon, end, action, columns, open, 
   controls?: string;
   /** No space above, for the first group in a view. */
   flush?: boolean;
+  /** The left column, where the names of groups are smaller than those of the projects. */
+  small?: boolean;
 }) {
   const phone = useMobileShell();
   const inside = (
@@ -111,7 +113,7 @@ export function GroupTitle({ name, icon: TitleIcon, end, action, columns, open, 
   );
   const press = onToggle ?? onOpen;
   return (
-    <div className="t-group" data-flush={flush || undefined} data-phone={phone || undefined}>
+    <div className="t-group" data-small={small || undefined} data-flush={flush || undefined} data-phone={phone || undefined}>
       {press ? (
         <button type="button" className="t-group-toggle" aria-expanded={onToggle ? open === true : undefined} aria-controls={controls} onClick={press}>{inside}</button>
       ) : (

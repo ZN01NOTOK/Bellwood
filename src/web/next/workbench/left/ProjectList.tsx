@@ -69,7 +69,7 @@ export function ProjectList({ model, shell, actions, floating, routerRef }: {
         {model.fleet.listFailed && (groups.some(group => group.snapshot)
           ? <Strip id="projects" action={{ label: "Try again", onClick: shell.refreshFleet }}>Can’t load your projects</Strip>
           : <LoadFailed onRetry={shell.refreshFleet}>Can’t load your projects</LoadFailed>)}
-        {pinned.length > 0 && <section aria-label="Pinned"><GroupTitle name="Pinned" icon={Pin} /><ul>{pinned.map(row)}</ul></section>}
+        {pinned.length > 0 && <section aria-label="Pinned"><GroupTitle small name="Pinned" icon={Pin} /><ul>{pinned.map(row)}</ul></section>}
         {groups.map(group => {
           const offline = isReadOnly(group.status);
           const status = offline ? "Offline" : group.status === "connecting" ? "Connecting" : group.status === "reconnecting" ? "Reconnecting" : undefined;
@@ -77,7 +77,7 @@ export function ProjectList({ model, shell, actions, floating, routerRef }: {
           return (
             <section key={group.key} aria-label={group.name}>
               <div ref={heading(group.key)}>
-                <GroupTitle name={group.name} icon={Monitor} end={status} open={open}
+                <GroupTitle small name={group.name} icon={Monitor} end={status} open={open}
                   action={group.writable && (
                     <TargetIconButton aria-label={`New project manager on ${group.name}`} onClick={() => actions.create(group.key)}><Plus /></TargetIconButton>
                   )}
@@ -89,7 +89,7 @@ export function ProjectList({ model, shell, actions, floating, routerRef }: {
         })}
         {archived.length > 0 && (
           <section aria-label="Archived">
-            <GroupTitle name="Archived" icon={Archive} open={archiveOpen} onToggle={() => setArchiveOpen(!archiveOpen)} />
+            <GroupTitle small name="Archived" icon={Archive} open={archiveOpen} onToggle={() => setArchiveOpen(!archiveOpen)} />
             <ul>{archived.filter(item => archiveOpen || active(item)).map(row)}</ul>
           </section>
         )}

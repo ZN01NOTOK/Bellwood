@@ -14,11 +14,9 @@ const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.to
 const rem = (value: number) => (value === 0 ? "0" : `${value}rem`);
 
 function expected() {
-  const { weights, typeRem, rhythmRem, radiiPx, motionMs, colors, shadows } = UI_TARGET;
-  const weightOf = (weight: number) => (weight === weights.text ? "var(--t-weight-text)" : weight === weights.strong ? "var(--t-weight-strong)" : String(weight));
+  const { typeRem, rhythmRem, radiiPx, motionMs, colors, shadows } = UI_TARGET;
   const shared = new Map<string, string>([
-    ...Object.entries(weights).map(([name, value]): [string, string] => [`--t-weight-${kebab(name)}`, String(value)]),
-    ...Object.entries(typeRem).map(([name, type]): [string, string] => [`--t-type-${kebab(name)}`, `${weightOf(type.weight)} ${rem(type.size)}/${rem(type.line)} var(--font-${name === "code" ? "code" : "ui"})`]),
+    ...Object.entries(typeRem).map(([name, type]): [string, string] => [`--t-type-${kebab(name)}`, `${type.weight} ${rem(type.size)}/${rem(type.line)} var(--font-${name === "code" ? "code" : "ui"})`]),
     ...Object.entries(rhythmRem).flatMap(([part, sizes]) => Object.entries(sizes).map(([name, value]): [string, string] => [`--t-${kebab(part)}-${kebab(name)}`, rem(value)])),
     ...Object.entries(radiiPx).map(([name, value]): [string, string] => [`--t-radius-${kebab(name)}`, `${value}px`]),
     ...Object.entries(motionMs).map(([name, value]): [string, string] => [`--t-motion-${kebab(name)}`, `${value}ms`]),
@@ -60,16 +58,34 @@ describe("target look", () => {
     expect(styles("[data-scrolls] [data-scrolls]")["overscroll-behavior"]).toBe("auto");
   });
 
-  it("draws all text in one weight over regular, keeps code regular and puts the next weight of the Chinese font on what stands out", () => {
-    const { weights, typeRem } = UI_TARGET;
-    const { text, paragraph, message, menu, code, filledButton, title } = typeRem;
-    expect([text, paragraph, message, menu].map(({ weight }) => weight)).toEqual(Array(4).fill(weights.text));
-    expect(code.weight).toBe(400);
-    // The Chinese font draws 401 to 500 in one weight and 501 to 600 in the next.
-    const drawn = (weight: number) => Math.ceil(weight / 100) * 100;
-    expect([weights.text, filledButton.weight, title.weight].map(drawn)).toEqual([500, 600, 600]);
-    expect(title.weight).toBeGreaterThan(filledButton.weight);
-    expect(styles(".t-prose strong").font).toBe("var(--t-type-title)");
+  it("tells roles apart by weights that the Chinese font has, and keeps what stands beside a name close to its size", () => {
+    const { typeRem } = UI_TARGET;
+    expect([...new Set(Object.values(typeRem).map(({ weight }) => weight as number))].sort((a, b) => a - b)).toEqual([400, 500, 600]);
+    const { title, name, nameStrong, text, note, smallTitle, message, messageNow, messageStrong } = typeRem;
+    for (const steps of [[text, name, nameStrong], [note, name, title], [message, messageNow, messageStrong]]) expect(steps.map(({ weight }) => weight)).toEqual([400, 500, 600]);
+    const size = ({ size }: { size: number }) => size * 16;
+    expect([title, message, name, text, note, smallTitle].map(size)).toEqual([15, 14, 13, 13, 12, 11]);
+    expect(size(name) - size(note)).toBeLessThanOrEqual(1);
+  });
+
+  it("gives each part the text of its role", () => {
+    const font = (selector: string) => styles(selector).font;
+    const roles = {
+      title: [".t-panel-title", ".t-panel-press", ".t-form-title"],
+      name: [".t-row", ".t-group", ".t-set", ".t-button", ".t-file"],
+      "name-strong": [".t-row[data-needs-you] .t-row-name", ".t-float-heading"],
+      text: [".t-menu-row", ".t-model", ".t-select", ".t-set-value", ".t-strip", ".t-input", "div.t-row-main,\n.t-row[data-over] .t-row-main"],
+      note: [".t-row-end", ".t-group-end", ".t-answer-end"],
+      "small-title": [".t-group[data-small]"],
+      message: [".t-prose", ".t-own", ".t-quiet", ".t-question", ".t-answer", ".t-box .t-input"],
+      "message-now": [".t-check-row[aria-current]"],
+      "message-strong": [".t-prose strong", ".t-prose :is(h1, h2, h3, h4, h5, h6)"],
+    };
+    for (const [role, parts] of Object.entries(roles)) for (const part of parts) expect(font(part), part).toBe(`var(--t-type-${role})`);
+  });
+
+  it("writes a group title in ink over rows with marks, and in gray where the names under it would look the same", () => {
+    expect([".t-group", ".t-group[data-small]", '.t-panel[data-place="settings"] .t-group'].map((part) => styles(part).color)).toEqual(["var(--t-ink)", "var(--t-soft)", "var(--t-soft)"]);
   });
 
   it("only brightens a line of words under the pointer and keeps the ring for the keyboard", () => {

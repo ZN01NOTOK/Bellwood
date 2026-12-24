@@ -52,21 +52,20 @@ const DARK = {
   onAction: "#ffffff",
 } as const satisfies Record<TargetColor, string>;
 
-// PingFang SC has only 400, 500 and 600 here, so it draws text in 500 and strong in 600. The values between only set how heavy Latin text is.
-const WEIGHTS = { text: 450, strong: 550 } as const;
-
 export const UI_TARGET = {
-  weights: WEIGHTS,
-  // paragraph is for windows, strips, questions and typing; message is for conversations and documents.
+  // Weights are only 400, 500 and 600, the ones that PingFang SC has here. It would draw one between them as the next.
   typeRem: {
-    text: { size: rem(15), line: rem(22), weight: WEIGHTS.text },
-    paragraph: { size: rem(15), line: rem(24), weight: WEIGHTS.text },
-    message: { size: rem(15), line: rem(26), weight: WEIGHTS.text },
-    filledButton: { size: rem(15), line: rem(22), weight: WEIGHTS.strong },
     title: { size: rem(15), line: rem(22), weight: 600 },
-    menu: { size: rem(14), line: rem(20), weight: WEIGHTS.text },
-    code: { size: rem(14), line: rem(22), weight: 400 },
-    badge: { size: rem(13), line: rem(20), weight: 600 },
+    name: { size: rem(13), line: rem(20), weight: 500 },
+    nameStrong: { size: rem(13), line: rem(20), weight: 600 },
+    text: { size: rem(13), line: rem(20), weight: 400 },
+    note: { size: rem(12), line: rem(18), weight: 400 },
+    smallTitle: { size: rem(11), line: rem(16), weight: 500 },
+    message: { size: rem(14), line: rem(21), weight: 400 },
+    messageNow: { size: rem(14), line: rem(21), weight: 500 },
+    messageStrong: { size: rem(14), line: rem(21), weight: 600 },
+    code: { size: rem(13), line: rem(20), weight: 400 },
+    badge: { size: rem(11), line: rem(18), weight: 600 },
   },
   colors: { light: LIGHT, dark: DARK },
   shadows: {
@@ -86,17 +85,17 @@ export const UI_TARGET = {
   icon: { gridRem: rem(16), strokePx: 1.5 },
   rhythmRem: {
     // between is the slit that keeps the fills of two neighbors apart. It is part of height, so lists keep their pitch.
-    row: { height: rem(36), padX: rem(12), gap: rem(10), between: rem(2) },
-    groupTitle: { height: rem(32), above: rem(14), fill: rem(28) },
-    settingsRow: { minHeight: rem(56), padX: rem(12), groupGap: rem(24) },
-    answerRow: { minHeight: rem(44), padX: rem(12), gap: rem(14) },
+    row: { height: rem(32), padX: rem(12), gap: rem(10), between: rem(2) },
+    groupTitle: { height: rem(28), above: rem(12), fill: rem(24) },
+    settingsRow: { minHeight: rem(48), padX: rem(12), groupGap: rem(24) },
+    answerRow: { minHeight: rem(40), padX: rem(12), gap: rem(14) },
     checklistRow: { minHeight: rem(28), gap: rem(10) },
     phoneRow: { height: rem(48) },
-    button: { height: rem(36), padX: rem(18), gap: rem(8) },
-    smallButton: { height: rem(32), padX: rem(14) },
-    iconButton: { size: rem(32), tiny: rem(24), large: rem(36) },
-    field: { height: rem(36), padX: rem(14), gap: rem(8) },
-    chip: { height: rem(36), padX: rem(14), gap: rem(8) },
+    button: { height: rem(32), padX: rem(16), gap: rem(8) },
+    smallButton: { height: rem(28), padX: rem(12) },
+    iconButton: { size: rem(32), tiny: rem(24), row: rem(28), large: rem(36) },
+    field: { height: rem(32), padX: rem(14), gap: rem(8) },
+    chip: { height: rem(32), padX: rem(14), gap: rem(8) },
     switch: { width: rem(44), height: rem(26) },
     header: { height: rem(56), padEnd: rem(12) },
     strip: { minHeight: rem(56), padStart: rem(20), padEnd: rem(12), gap: rem(8) },
@@ -107,7 +106,7 @@ export const UI_TARGET = {
     meter: { bar: rem(6), height: rem(32), gap: rem(16), label: rem(92), value: rem(44) },
     scroll: { fade: rem(24) },
     confirm: { width: rem(400), pad: rem(24), gap: rem(24) },
-    form: { width: rem(560), padX: rem(24), rowHeight: rem(52), label: rem(88) },
+    form: { width: rem(560), padX: rem(24), rowHeight: rem(48), label: rem(88) },
     settings: { width: rem(920), height: rem(660), nav: rem(224) },
     columns: { left: rem(248), right: rem(368) },
   },
@@ -297,14 +296,14 @@ export const TARGET_RULES = [
     retires: [],
   },
   {
-    id: "target:one-text-size",
-    rule: "Text has one size in the two fonts of FONT_STACKS. Only the rows of a menu, code and the number in a badge are smaller, and nothing is larger. Everything is written in one weight that is slightly heavier than regular, UI_TARGET.weights.text, except code, which is 400. A filled button and the current step of a checklist take weights.strong, and 600 is for the name of a window or a panel, bold words in a reply and a row that needs you. Position and space show what matters, not size. Texts on one line share one size and one weight.",
-    never: ["Small text", "A large heading", "Two sizes or weights on one line"],
+    id: "target:text-by-role",
+    rule: "Text takes its size and weight from what it is, in the two fonts of FONT_STACKS. UI_TARGET.typeRem has one entry for each role. title is the name of a panel or a window and the strongest text there is. name is a name in a list, the left column, Settings or Profile, a group title and the label of a button. nameStrong is a row that needs you and the heading of a small window. text is what stands beside names: a value with a chevron, the rows of a menu, a field, a strip, an empty view and a line that opens nothing. note is a value at the end of a row and is only one step smaller than the name. smallTitle is a group title in the left column. message is a conversation, a question, a confirmation and the message box, messageNow is the current step of a checklist, and messageStrong is a heading or bold words in a reply. code and badge are for code and a count. A menu is never larger than the list that it opens over.",
+    never: ["One weight for names and what explains them", "A large name over small gray text", "A weight between 400, 500 and 600", "A size or a weight for one screen"],
     retires: ["ui:semantic-type-roles"],
   },
   {
     id: "target:one-kind-of-text-per-block",
-    rule: "A block holds one kind of text. Say two things in one sentence, or put the second behind a click. Gray text is only for a value at the end of a row, a placeholder, a group title, a step of a checklist that is not the current one and what is already over.",
+    rule: "A block holds one kind of text. Say two things in one sentence, or put the second behind a click. Gray text is only for a value at the end of a row, a placeholder, a group title in the left column and in Settings, a step of a checklist that is not the current one and what is already over.",
     never: ["Gray text under or right beside a bold line", "A caption that explains a control"],
     retires: [],
   },

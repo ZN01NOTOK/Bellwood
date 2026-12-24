@@ -69,6 +69,7 @@ export function ProfileHome({ pm, project, folders, triggers, persona, onPersona
           switchingTo={persona.switchingToVendor ?? null}
           onSave={saveModel}
           onManageProviders={onManageProviders}
+          onSignIn={onManageProviders}
         />
       )}
       <TargetSettingsRow

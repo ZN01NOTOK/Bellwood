@@ -487,7 +487,10 @@ describe("the model", () => {
   const change = async () => {
     fireEvent.click(button(/^Model: /));
     await flush();
-    fireEvent.keyDown(screen.getByRole("slider", { name: "Effort" }), { key: "ArrowRight" });
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Effort: Default" }), { key: "ArrowRight" });
+    await flush();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+    await flush();
     fireEvent.click(button("Save"));
     await flush();
   };
@@ -497,7 +500,8 @@ describe("the model", () => {
     fireEvent.click(button(/^Model: /));
     await flush();
     expect(screen.getByText("Applies after this turn")).toBeInTheDocument();
-    fireEvent.click(button("Cancel"));
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await flush();
     await change();
     const [call] = api.callsTo("PUT", /\/pms\/1\/persona$/);
@@ -510,7 +514,7 @@ describe("the model", () => {
     show();
     await change();
     expect(screen.getByRole("alert")).toBeInTheDocument();
-    expect(screen.getByRole("slider", { name: "Effort" })).toHaveAttribute("aria-valuetext", "Low");
+    expect(screen.getByRole("menuitem", { name: "Effort: Low" })).toBeInTheDocument();
   });
 
   it("is not in the side panel or with a Worker", () => {

@@ -15,7 +15,7 @@ const rem = (value: number) => (value === 0 ? "0" : `${value}rem`);
 
 function expected() {
   const { weights, typeRem, rhythmRem, radiiPx, motionMs, colors, shadows } = UI_TARGET;
-  const weightOf = (weight: number) => (weight === weights.reading ? "var(--t-weight-reading)" : String(weight));
+  const weightOf = (weight: number) => (weight === weights.text ? "var(--t-weight-text)" : weight === weights.strong ? "var(--t-weight-strong)" : String(weight));
   const shared = new Map<string, string>([
     ...Object.entries(weights).map(([name, value]): [string, string] => [`--t-weight-${kebab(name)}`, String(value)]),
     ...Object.entries(typeRem).map(([name, type]): [string, string] => [`--t-type-${kebab(name)}`, `${weightOf(type.weight)} ${rem(type.size)}/${rem(type.line)} var(--font-${name === "code" ? "code" : "ui"})`]),
@@ -60,12 +60,15 @@ describe("target look", () => {
     expect(styles("[data-scrolls] [data-scrolls]")["overscroll-behavior"]).toBe("auto");
   });
 
-  it("draws what is read heavier than controls and lighter than bold, in one weight", () => {
+  it("draws all text in one weight over regular, keeps code regular and puts the next weight of the Chinese font on what stands out", () => {
     const { weights, typeRem } = UI_TARGET;
-    expect([typeRem.message.weight, typeRem.paragraph.weight]).toEqual([weights.reading, weights.reading]);
-    expect(weights.reading).toBeGreaterThan(typeRem.text.weight);
-    // Above 500 the Chinese font would take the weight of bold text.
-    expect(weights.reading).toBeLessThanOrEqual(500);
+    const { text, paragraph, message, menu, code, filledButton, title } = typeRem;
+    expect([text, paragraph, message, menu].map(({ weight }) => weight)).toEqual(Array(4).fill(weights.text));
+    expect(code.weight).toBe(400);
+    // The Chinese font draws 401 to 500 in one weight and 501 to 600 in the next.
+    const drawn = (weight: number) => Math.ceil(weight / 100) * 100;
+    expect([weights.text, filledButton.weight, title.weight].map(drawn)).toEqual([500, 600, 600]);
+    expect(title.weight).toBeGreaterThan(filledButton.weight);
     expect(styles(".t-prose strong").font).toBe("var(--t-type-title)");
   });
 

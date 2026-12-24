@@ -23,9 +23,13 @@ export async function isBlockedFullRun(argv: readonly string[], env: NodeJS.Proc
   const { createCLI } = await import("vitest/node");
   const cli = createCLI();
   const { args, options } = cli.parse([...argv], { run: false });
-  if (cli.matchedCommandName === "list") return false;
-  if (options.version || options.help || options.listTags || options.clearCache || options.mergeReports) return false;
-  return !args.some((arg) => arg !== "");
+  // The parser clears the matched command when it only prints help or the version, which a subcommand ignores for `--version`.
+  if (!cli.matchedCommand || cli.matchedCommandName === "list") return false;
+  const skipsTests = options.listTags || options.clearCache || options.mergeReports || (options.standalone && args.length === 0);
+  // `doctor` ignores these options and measures the suite repeatedly.
+  if (skipsTests && cli.matchedCommandName !== "doctor") return false;
+  // An empty filter matches every file, even next to a real path.
+  return args.length === 0 || args.includes("");
 }
 
 /** Runs as a plugin hook so that code importing the config only to read it never triggers the guard. */

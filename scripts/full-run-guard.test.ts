@@ -31,12 +31,30 @@ describe("local full test run guard", () => {
     ["watch"],
     ["dev"],
     ["--watch --project=web"],
+    ["run --version"],
+    ["watch --version"],
+    ["run --standalone=false"],
+    ["doctor --listTags"],
+    ["doctor --clearCache"],
+    ["doctor --mergeReports"],
+    ["doctor --standalone"],
   ])("blocks `vitest %s`", async (command) => {
     expect(await blocked(command.split(" ").filter(Boolean))).toBe(true);
   });
 
-  it("blocks an empty path, which matches every file", async () => {
-    expect(await blocked(["run", ""])).toBe(true);
+  it.each([
+    [["run", ""]],
+    [["run", "scripts/lint.test.ts", ""]],
+    [["run", "", "scripts/lint.test.ts"]],
+    [["scripts/lint.test.ts", ""]],
+    [["", ""]],
+    [["watch", "", "--standalone"]],
+  ])("blocks an empty path, which matches every file: %j", async (args) => {
+    expect(await blocked(args)).toBe(true);
+  });
+
+  it("allows a leading empty argument without a subcommand, which Vitest drops", async () => {
+    expect(await blocked(["", "scripts/lint.test.ts"])).toBe(false);
   });
 
   it.each([
@@ -53,14 +71,17 @@ describe("local full test run guard", () => {
     ["run --listTags"],
     ["run --clearCache"],
     ["run --mergeReports"],
+    ["run --version src/hub/cli.test.ts"],
+    ["--standalone"],
+    ["watch --standalone"],
   ])("allows `vitest %s`", async (command) => {
     expect(await blocked(command.split(" "))).toBe(false);
   });
 
-  it.each(["--version", "--help"])("allows `vitest %s`", async (flag) => {
+  it.each(["--version", "--help", "run --help", "doctor --help"])("allows `vitest %s`, which only prints", async (command) => {
     vi.spyOn(console, "info").mockImplementation(() => {});
     vi.spyOn(console, "log").mockImplementation(() => {});
-    expect(await blocked([flag])).toBe(false);
+    expect(await blocked(command.split(" "))).toBe(false);
   });
 
   it.each(["CI", ENV_ALLOW_FULL_TEST_RUN])("allows a full run only while %s is enabled", async (name) => {

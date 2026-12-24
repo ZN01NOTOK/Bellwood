@@ -5,7 +5,7 @@ import {
 import { LOCAL_DEVICE, conversationKey, type DeviceKey } from "./devices.ts";
 import { deviceGrant } from "./read-scope.ts";
 import type { HubState } from "./state.ts";
-import { bucketOf, endsEarly, messageCardId, messageIn, sandboxAskOf, shownEntries, type WaitingApp, type WaitingBucket, type WaitingEntry, type WaitingIndex } from "./waiting-state.ts";
+import { bucketOf, mayLackCards, messageCardId, messageIn, sandboxAskOf, shownEntries, type WaitingApp, type WaitingBucket, type WaitingEntry, type WaitingIndex } from "./waiting-state.ts";
 
 export type WaitingKind = "question" | "gate" | "sandbox" | "app";
 
@@ -249,10 +249,10 @@ function pmWaitingOf(state: HubState, device: DeviceKey, pm: Pm, bucket: Waiting
     if (entry.origin === "blocker") steps.push(stepOf(state, device, pm, entry));
     else if (entry.origin !== "legacy" && !asked.has(entry.askMessageId) && messageIn(state, entry)?.meta?.gateRef === undefined) cards.push(cardOf(state, device, pm, entry));
   }
-  const listed = !endsEarly(bucket) && (bucket.read !== null || !(cut.decision || cut.sandbox || cut.app));
+  const listed = !mayLackCards(bucket) && (bucket.read !== null || !(cut.decision || cut.sandbox || cut.app));
   const next: PmWaiting = {
     cards: cards.length === 0 ? NO_CARDS : kept(prev?.cards, cards.sort(oldestFirst)), steps: steps.length === 0 ? NO_STEPS : kept(prev?.steps, steps),
-    complete: listed && !bucket.uncertain && !bucket.dropped && !bucket.refused && bucket.error === undefined, stepsRead: bucket.read !== null, error: bucket.error ?? null,
+    complete: listed && !bucket.uncertain && bucket.error === undefined, stepsRead: bucket.read !== null, error: bucket.error ?? null,
   };
   const same = prev !== undefined && prev.cards === next.cards && prev.steps === next.steps && prev.complete === next.complete && prev.stepsRead === next.stepsRead && prev.error === next.error;
   return same ? prev : next;

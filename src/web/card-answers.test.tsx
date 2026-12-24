@@ -3,13 +3,14 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyRouterSlice, serverInfoFor, type Message, type RouterDecisionItem, type StateSnapshot, type TaskGraph, type TaskNode, type WaitingCoverage } from "../shared/index.ts";
+import { SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
 import { API_ERRORS } from "../shared/errors.ts";
 import { cardAnswers, type AnswerRequest } from "./card-answers.ts";
 import { StepUserActionCard } from "./components/GraphActions.tsx";
 import { WaitingProvider, useCardAnswer, useWaiting } from "./data-view.ts";
 import type { DecisionSubmissionInput } from "./decision-actions.ts";
 import { getDecisionDraft, setDecisionDraft } from "./decision-drafts.ts";
-import { DeviceScope } from "./device-scope.tsx";
+import { ContentOwner, DeviceScope } from "./device-scope.tsx";
 import { CARD_ANSWERS_UNSETTLED_MAX } from "./limits.ts";
 import { revokeReadScope } from "./read-scope.ts";
 import { SELF, OSAKA, TOKYO, device, rig, secretSnapshot } from "./test-reads.ts";
@@ -59,7 +60,10 @@ async function open(over: Partial<StateSnapshot> = {}) {
 }
 
 beforeEach(() => localStorage.clear());
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cardAnswers.reset();
+  vi.unstubAllGlobals();
+});
 
 describe("one answer for one card", () => {
   it("sends once however many screens and clicks ask for it, and keeps the card until the ledger has it", async () => {
@@ -285,9 +289,10 @@ describe("a card drawn from its step, whose message is not loaded", () => {
   const graph = { id: 7, pmId: 1, conversationId: 1, title: "Release", status: "active", nodes: [node], edges: [] } as unknown as TaskGraph;
   const approval = { ...node, gateAskMessageId: null, sandboxApproval: { id: 4, text: "Run it" } } as unknown as TaskNode;
   const noMessages = [makeConvSnapshot([], { conversation: { id: 1, pmId: 1 } })];
-  const draw = async (step: TaskNode, over: Partial<StateSnapshot> = {}) => {
+  /** The Work panel does not say whose card it is. `owner` stands for a screen that does. */
+  const draw = async (step: TaskNode, over: Partial<StateSnapshot> = {}, owner: { pmId?: number } = { pmId: 1 }) => {
     const own = await open({ router: { ...emptyRouterSlice(), items: [item(6)] }, conversations: noMessages, ...over });
-    render(<StepUserActionCard graph={graph} node={step} />, { wrapper: ({ children }) => own.wrapper({ children: <DeviceScope client={own.store.hub(TOKYO).client} server={serverInfoFor("linux")}>{children}</DeviceScope> }) });
+    render(<StepUserActionCard graph={graph} node={step} />, { wrapper: ({ children }) => own.wrapper({ children: <DeviceScope client={own.store.hub(TOKYO).client} server={serverInfoFor("linux")}><ContentOwner {...owner}>{children}</ContentOwner></DeviceScope> }) });
     return own;
   };
   const press = (name: RegExp) => fireEvent.click(screen.getByRole("button", { name }));
@@ -308,5 +313,54 @@ describe("a card drawn from its step, whose message is not loaded", () => {
     await reply(`/d/${TOKYO}/api/pms/1/pending-cards`, { code: "not_found", error: API_ERRORS.not_found.text }, 404);
     expect(await screen.findByRole("alert")).toHaveTextContent(API_ERRORS.conflict.text);
     expect(screen.getByRole("button", { name: /^Reject/ })).toBeEnabled();
+  });
+
+  const DECIDE = `/d/${TOKYO}/api/sandbox-approvals/4/decide`;
+  const LIST = `/d/${TOKYO}/api/pms/1/pending-cards`;
+  const named = { pendingSandboxApprovals: [{ ...SANDBOX_APPROVAL, id: 4, pmId: 1, conversationId: 1, messageId: null, status: "pending" as const, createdAt: 4 }] };
+  const bucketIn = (own: Awaited<ReturnType<typeof draw>>) => own.viewOf(TOKYO)!.state.waiting.pms[1]!;
+
+  it.each(["was lost when the list was refused for a while", "was never named"])("says that the answer failed when an older computer’s list leaves out an approval that %s", async (why) => {
+    const own = await draw(approval, { waitingCoverage: undefined, ...(why !== "was never named" && named) });
+    if (why !== "was never named") {
+      await own.reply(LIST, { code: "forbidden", error: "Not now" }, 403);
+      expect(bucketIn(own)).toMatchObject({ entries: [], dropped: true, refused: true });
+    } else await own.reply(LIST, []);
+    press(/^Reject/);
+    await own.reply(DECIDE, { code: "conflict", error: "Not now" }, 409);
+    await own.reply(LIST, []);
+    await waitFor(() => expect(bucketIn(own)).toMatchObject({ partial: false, uncertain: false, read: expect.any(Number) }));
+    expect(bucketIn(own).entries.some(({ id }) => id === "sandbox:4")).toBe(false);
+    expect(await screen.findByRole("alert")).toHaveTextContent(API_ERRORS.conflict.text);
+    expect(screen.getByRole("button", { name: /^Reject/ })).toBeEnabled();
+    press(/^Reject/);
+    expect(posts(DECIDE)).toHaveLength(2);
+  });
+
+  it("says that the answer failed when the card was listed at the press and lost while an older computer was asked", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    const own = await draw(approval, { waitingCoverage: undefined, ...named }, {});
+    await own.reply(LIST, []);
+    press(/^Reject/);
+    await own.reply(DECIDE, { code: "conflict", error: "Not now" }, 409);
+    await own.reply(LIST, { code: "forbidden", error: "Not now" }, 403);
+    expect(bucketIn(own)).toMatchObject({ entries: [], dropped: true, refused: true });
+    own.answer(LIST, []);
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    await waitFor(() => expect(cardAnswers.get(`${TOKYO}\nsandbox:4`)?.phase).not.toBe("checking"));
+    expect(bucketIn(own)).toMatchObject({ entries: [], dropped: true, partial: false });
+    expect(screen.getByRole("alert")).toHaveTextContent(API_ERRORS.conflict.text);
+    press(/^Reject/);
+    expect(posts(DECIDE)).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
+  it("takes a card for over that the whole list of a current computer leaves out", async () => {
+    const own = await draw(approval);
+    press(/^Reject/);
+    await own.reply(DECIDE, { code: "conflict", error: "Handled" }, 409);
+    await own.reply(`/d/${TOKYO}/api/pms/1/pending-cards?view=waiting`, { cards: [], next: null, seq: 10, serverNow: Date.now() });
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Reject/ })).toBeEnabled());
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

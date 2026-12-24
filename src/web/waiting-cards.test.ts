@@ -1,15 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX, WAITING_ASK_QUESTION_CHARS, emptyRouterSlice, formatSandboxApprovalCardText, type AppApprovalSummary, type Message, type PendingCard, type RouterDecisionItem, type SandboxApprovalSummary, type StateSnapshot,
   type TaskGraph, type WaitingCardRow, type WaitingCoverage,
 } from "../shared/index.ts";
 import { SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
+import { answerKey, cardAnswers, type AnswerHub } from "./card-answers.ts";
+import { ApiError, localClient } from "./client.ts";
+import { LOCAL_DEVICE } from "./devices.ts";
 import { WAITING_ENTRIES_PER_DEVICE_MAX, WAITING_ENTRIES_PER_DEVICE_MAX_BYTES } from "./limits.ts";
 import { workersOf } from "./selectors.ts";
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
 import { OTHER_BOOT_ID, changeOf, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, messageChange } from "./test-utils.ts";
 import { deviceWaitingOf } from "./waiting-cards.ts";
-import type { WaitingAction } from "./waiting-state.ts";
+import { MISSING_REASONS, type WaitingAction, type WaitingBucket } from "./waiting-state.ts";
 
 const NOW = Date.now();
 const LISTED: WaitingCoverage = { version: 1, decisionsTruncated: false, sandboxTruncated: false, appTruncated: false, serverNow: NOW };
@@ -482,6 +485,57 @@ describe("cards that were dropped without an answer", () => {
     const state = archive(archive(load({ activeTaskGraphs: [gateGraph(5)] }), 11), 12, null);
     expect(pmOf(state)).toMatchObject({ cards: [{ kind: "gate" }], complete: false });
     expect(pmOf(read(state, []))).toMatchObject({ cards: [{ kind: "gate" }], complete: true });
+  });
+});
+
+describe("each reason why cards may be missing", () => {
+  const reasons: Record<(typeof MISSING_REASONS)[number], Partial<WaitingBucket>> = {
+    partial: { partial: true }, lacks: { lacks: { cards: 1, bytes: 10 } }, dropped: { dropped: true }, refused: { refused: true },
+  };
+  const listed = read(load(), [], { seq: 15 });
+  const because = (patch: Partial<WaitingBucket>, from = listed): HubState => ({ ...from, waiting: { ...from.waiting, pms: { ...from.waiting.pms, 1: { ...from.waiting.pms[1]!, ...patch } } } });
+  const asked = changeOf(12, "router.item.created", { item: item(5) });
+  const entries = (state: HubState) => state.waiting.pms[1]!.entries;
+
+  /** Null once the card is taken for over, which also takes the failure away. */
+  async function refusedAnswer(state: HubState): Promise<string | null> {
+    onTestFinished(() => cardAnswers.reset());
+    const hub: AnswerHub = { client: localClient, waiting: { retry: () => {}, answered: () => {} } as unknown as AnswerHub["waiting"], state: { ...state, connection: "open", recovering: false }, subscribe: () => () => {} };
+    const card = { device: LOCAL_DEVICE, id: "sandbox:4", askMessageId: null, pmId: 1 };
+    const reply = { choice: "reject", note: "" };
+    cardAnswers.submit(card, { reply, expects: { chosenOption: "reject", note: "" }, send: () => Promise.reject(new ApiError(409, { text: "Not now", code: "conflict", raw: "Not now" })) }, { client: localClient, hub });
+    await vi.waitFor(() => expect(["sending", "checking"]).not.toContain(cardAnswers.get(answerKey(card))?.phase));
+    return cardAnswers.get(answerKey(card))?.phase ?? null;
+  }
+
+  it("leaves a whole list to prove what it does", async () => {
+    expect(pmOf(listed).complete).toBe(true);
+    expect(entries(applyChange(listed, asked))).toEqual([]);
+    expect(entries(load({ seq: 20, router: router(item(5)) }, listed))).toMatchObject([{ id: "m:5", arrived: true }]);
+    expect(entries(read(listed, [row(5)]))).toMatchObject([{ id: "m:5", arrived: true }]);
+    expect(await refusedAnswer(listed)).toBeNull();
+  });
+
+  it.each(MISSING_REASONS)("%s: the list is not complete, takes in a late event, and does not prove a card over", async (reason) => {
+    const state = because(reasons[reason]);
+    expect(pmOf(state).complete).toBe(false);
+    expect(entries(applyChange(state, asked))).toMatchObject([{ id: "m:5" }]);
+    expect(await refusedAnswer(state)).toBe("failed");
+  });
+
+  it.each(MISSING_REASONS)("%s: a card that turns up later is new only where the reason cannot have hidden it", (reason) => {
+    const state = because(reasons[reason]);
+    const isNew = (next: HubState) => entries(next)[0]!.arrived === true;
+    // A snapshot names its cards whatever a list left out, and a list never held the dropped cards.
+    expect([isNew(load({ seq: 20, router: router(item(5)) }, state)), isNew(read(state, [row(5)]))]).toEqual([reason === "partial", reason === "dropped"]);
+  });
+
+  it("still announces what was asked while a computer without a list was disconnected", () => {
+    const older = { waitingCoverage: undefined, router: router(item(5)) };
+    const known = reducer(load(older), { type: "waitingRead", pmId: 1, rows: [], seq: 10, partial: true });
+    expect(pmOf(known).complete).toBe(false);
+    const back = load({ ...older, seq: 20, router: router(item(5), item(6)) }, known);
+    expect(waiting(back).cards.map(({ askMessageId, arrived }) => [askMessageId, arrived])).toEqual([[6, true], [5, false]]);
   });
 });
 

@@ -89,8 +89,10 @@ const UNREAD: WaitingBucket = { entries: NO_ENTRIES, read: null, partial: false,
 export const EMPTY_WAITING: WaitingIndex = { pms: {}, cut: { decision: false, sandbox: false, app: false }, pages: false, skew: 0, settled: [] };
 
 export const bucketOf = (index: WaitingIndex, pmId: PmId): WaitingBucket => index.pms[pmId] ?? UNREAD;
-/** Whether there are, or may be, cards beyond the entries: the computer named only some, or there was no room for the rest. */
-export const endsEarly = ({ partial, lacks }: WaitingBucket): boolean => partial || lacks !== undefined;
+/** Every reason why a project may have cards beyond its entries. A new one belongs here, and then holds wherever that matters. */
+export const MISSING_REASONS = ["partial", "lacks", "dropped", "refused"] as const satisfies readonly (keyof WaitingBucket)[];
+/** Whether cards may be missing, so that not being among the entries proves nothing. `except` names a reason that cannot concern the cards in question. */
+export const mayLackCards = (bucket: WaitingBucket, except?: (typeof MISSING_REASONS)[number]): boolean => MISSING_REASONS.some((reason) => reason !== except && Boolean(bucket[reason]));
 /** The entries of a project that may be shown. */
 export const shownEntries = (bucket: WaitingBucket | undefined): readonly WaitingEntry[] => (bucket === undefined || bucket.refused ? NO_ENTRIES : bucket.entries);
 
@@ -199,13 +201,13 @@ function withinLimits(index: WaitingIndex, pmId: PmId, next: readonly WaitingEnt
   return { entries: next };
 }
 
-/** An older computer's list never names a card without a message, so having room again does not bring that one back. */
-const isLost = ({ pages }: WaitingIndex, { askMessageId }: WaitingEntry) => !pages && askMessageId === null;
+/** An older computer's list never names a card without a message, so it neither brings one back nor tells that it is over. */
+export const isNeverListed = ({ pages }: WaitingIndex, { askMessageId }: Pick<WaitingEntry, "askMessageId">): boolean => !pages && askMessageId === null;
 
 function leftOut(index: WaitingIndex, entry: WaitingEntry, need: Room): WaitingIndex {
   const bucket = bucketOf(index, entry.pmId);
   const lacks = bucket.lacks !== undefined && bucket.lacks.bytes <= need.bytes ? bucket.lacks : need;
-  const dropped = bucket.dropped === true || isLost(index, entry);
+  const dropped = bucket.dropped === true || isNeverListed(index, entry);
   return lacks === bucket.lacks && dropped === (bucket.dropped === true) ? index : withBucket(index, entry.pmId, { ...bucket, lacks, ...(dropped && { dropped }) });
 }
 
@@ -345,7 +347,7 @@ function afterMessage(before: HubState, after: HubState, { type, data: { message
 /** A whole list read after this change already shows what came of it, so a late event must not bring back what ended since. */
 function covered({ waiting, seq }: HubState, pmId: PmId): boolean {
   const bucket = bucketOf(waiting, pmId);
-  return bucket.read !== null && !endsEarly(bucket) && seq <= bucket.read;
+  return bucket.read !== null && !mayLackCards(bucket) && seq <= bucket.read;
 }
 
 const gateMessagesOf = (graph: TaskGraph | undefined) =>
@@ -478,7 +480,8 @@ export function waitingFromSnapshot(state: HubState, snapshot: StateSnapshot): W
     if (archivedAt != null) index = dropCards(index, id);
   }
   const newest = newestKnown(state.waiting);
-  const allKnown = ({ refused, dropped, lacks }: WaitingBucket) => !refused && !dropped && lacks === undefined;
+  // How far a list went says nothing about what snapshots and events named. Where those end early, `cut` tells.
+  const allKnown = (bucket: WaitingBucket) => !mayLackCards(bucket, "partial");
   // A list that ended early gives up its older cards bit by bit, so there only one newer than all known is new.
   const isNew = ({ origin, createdAt, pmId }: WaitingEntry) => state.phase === "ready" && allKnown(bucketOf(state.waiting, pmId)) && origin !== "legacy" && origin !== "blocker" && (!state.waiting.cut[origin] || createdAt > newest);
   for (const entry of [...earlier, ...listed]) if (active.has(entry.pmId)) index = put(index, entry, !wasKnown(state.waiting, entry) && isNew(entry));
@@ -522,21 +525,21 @@ function afterRead(state: HubState, action: Extract<WaitingAction, { type: "wait
     if (entry === "unknown") partial = true;
     if (entry === null || typeof entry === "string" || hasEnded(state.waiting.settled, entry)) continue;
     const known = old.entries.find(({ id }) => id === entry.id);
-    // Where everything was named before, a card nobody named is one that was just asked.
-    const named = !endsEarly(old) && !old.refused && entry.origin !== "legacy" && (old.read !== null || (entry.origin !== "blocker" && !state.waiting.cut[entry.origin]));
+    // Where everything was named before, a card nobody named is one that was just asked. Dropped cards that were not read since are not in this list either.
+    const named = !mayLackCards(old, "dropped") && entry.origin !== "legacy" && (old.read !== null || (entry.origin !== "blocker" && !state.waiting.cut[entry.origin]));
     const arrived = known === undefined && named;
     found.set(entry.id, merged(known, arrived ? asArrived(entry) : entry));
   }
   // The plain list leaves out cards without a message, and a list that ended early leaves out the rest.
   for (const entry of old.entries) {
-    if (!found.has(entry.id) && (partial || (!state.waiting.pages && entry.askMessageId === null))) found.set(entry.id, entry);
+    if (!found.has(entry.id) && (partial || isNeverListed(state.waiting, entry))) found.set(entry.id, entry);
   }
   const { cut, pages, skew } = state.waiting;
   const all = [...found.values()].toSorted(inOrder);
   const same = all.length === old.entries.length && all.every((entry, i) => entry === old.entries[i]);
   const kept = same ? { entries: old.entries } : withinLimits(state.waiting, pmId, all);
   const unlistable = !pages && (cut.decision || cut.sandbox || cut.app);
-  const dropped = !pages && (old.dropped === true || all.slice(kept.entries.length).some((entry) => isLost(state.waiting, entry)));
+  const dropped = !pages && (old.dropped === true || all.slice(kept.entries.length).some((entry) => isNeverListed(state.waiting, entry)));
   const bucket: WaitingBucket = { ...kept, read: seq, partial: partial || unlistable, uncertain: false, ...(dropped && { dropped }) };
   return { ...state, waiting: { ...withBucket(state.waiting, pmId, bucket), skew: serverNow === undefined ? skew : skewFrom(serverNow, skew) } };
 }

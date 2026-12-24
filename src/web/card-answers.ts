@@ -9,7 +9,7 @@ import { CARD_ANSWERS_KEPT_MAX, CARD_ANSWERS_UNSETTLED_MAX, WAITING_RETRY } from
 import { onResetQueryClient } from "./query-client.ts";
 import { cardTarget, onReadScopeRemoved, scopeCovers, type CardOwner } from "./read-scope.ts";
 import type { HubState } from "./state.ts";
-import { bucketOf, cardHasEnded, endsEarly, messageCardId, messageIn, takesQuestions, waitingEntryOf } from "./waiting-state.ts";
+import { bucketOf, cardHasEnded, isNeverListed, mayLackCards, messageCardId, messageIn, takesQuestions, waitingEntryOf } from "./waiting-state.ts";
 
 /** One card, under the same name on every screen that can answer it. */
 export interface AnswerSubject extends CardOwner {
@@ -97,7 +97,7 @@ function outcomeIn(message: Parameters<typeof askOf>[0] | undefined): Found {
 }
 
 /** For a card without a message, only its project's list can tell whether it still waits, and only a whole one that it does not. */
-function findListed(hub: AnswerHub, pmId: number, id: string): Promise<Found> {
+function findListed(hub: AnswerHub, pmId: number, card: Pick<AnswerSubject, "id" | "askMessageId">): Promise<Found> {
   hub.waiting.retry(pmId);
   return new Promise((resolve, reject) => {
     let off = () => {};
@@ -109,7 +109,8 @@ function findListed(hub: AnswerHub, pmId: number, id: string): Promise<Found> {
       off();
       if (isActive && error !== undefined) reject(error);
       else if (!isActive) resolve("gone");
-      else resolve(entries.some((entry) => entry.id === id) ? "open" : endsEarly(bucket) ? "unknown" : "gone");
+      else if (entries.some(({ id }) => id === card.id)) resolve("open");
+      else resolve(mayLackCards(bucket) || isNeverListed(state.waiting, card) ? "unknown" : "gone");
     };
     off = hub.subscribe(look);
     look(hub.state);
@@ -124,7 +125,7 @@ async function findCard({ subject, client, hub }: Attempt): Promise<Found> {
   }
   // No list names a step that asked without a message.
   if (hub === null || pmId == null || isStep(id)) return "unknown";
-  return findListed(hub, pmId, id);
+  return findListed(hub, pmId, subject);
 }
 
 /** Every answer of this page on its way. A card is sent once at a time, whichever screens show it, and none of them hides it before the ledger has the answer. */

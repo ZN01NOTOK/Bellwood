@@ -3,7 +3,7 @@
  * The middle dot and the en dash stay out because real page addresses contain them.
  */
 const FULL_WIDTH_MARK = "(?:[“”‘’…—]|(?=[\\p{P}\\p{S}\\p{Zs}])[\\u3000-\\u303f\\ufe10-\\ufe1f\\ufe30-\\ufe6f\\uff00-\\uffef])";
-const MARK = new RegExp(FULL_WIDTH_MARK, "u");
+export const MARK = new RegExp(FULL_WIDTH_MARK, "u");
 const MARKS = new RegExp(`(${FULL_WIDTH_MARK})`, "u");
 const MAY_HOLD_ADDRESS = /https?:\/\/|www\./iu;
 

@@ -4,13 +4,14 @@ import { openExternalBrowserPage, useProviderSignIn } from "../../provider-sign-
 import { TargetButton } from "../../ui/button.tsx";
 import { TargetField } from "../../ui/input.tsx";
 import { TargetSelect } from "../../ui/select.tsx";
+import { ProviderJob } from "./ProviderJob.tsx";
 import { Strip } from "../../ui/strip.tsx";
 
 export function ProviderSignIn(props: Parameters<typeof useProviderSignIn>[0] & { off: boolean }) {
   const sign = useProviderSignIn(props);
   const { activeFlow: flow, selection, variants, submitting, linkCopy, codeCopy } = sign;
   const { targets, selectedMethod: method, targetId, variantId } = selection;
-  const locked = submitting || props.off;
+  const locked = submitting || props.off || props.item.job?.phase === "running";
   const device = sign.isDeviceCodeActive || method?.kind === "device_code";
   const key = method?.kind === "api_key";
   const url = device ? flow?.verificationUrl : flow?.authorizeUrl;
@@ -61,6 +62,9 @@ export function ProviderSignIn(props: Parameters<typeof useProviderSignIn>[0] & 
           </>
         )}
       </div>
+      {!props.returnToAccount && !flow && props.item.canUpdate && (
+        <div><ProviderJob item={props.item} model={props.model} off={submitting || props.off} /></div>
+      )}
     </>
   );
 }

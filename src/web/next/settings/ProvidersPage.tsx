@@ -1,4 +1,5 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useState } from "react";
+import type { RefObject } from "react";
 import type { DeviceKey } from "../../devices.ts";
 import { errorLine } from "../../format.ts";
 import { useOwnedAuthCancellation } from "../../provider-sign-in.ts";

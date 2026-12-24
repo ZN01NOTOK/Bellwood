@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { isSelectable, type ProviderStatusItem } from "../../../shared/index.ts";
+import { isSelectable } from "../../../shared/index.ts";
+import type { ProviderStatusItem } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { webErrorText } from "../../format.ts";
 import { extractProviderAuthTargets } from "../../provider-auth-flow.ts";

@@ -18,14 +18,14 @@ export function ProviderJob({ item, model, off }: { item: ProviderStatusItem | n
   return (
     <>
       <TargetSettingsRow label={item?.installed ? "Version" : label} error={error ? errorLine(error) : null}
-        value={running ? <Loader size="button" /> : item?.version}
+        value={running || model.busyKey === `install:${item?.vendor}` ? <Loader size="button" /> : item?.version}
         control={running ? item && (
           <TargetIconButton quiet aria-label={`Cancel ${label}`} disabled={locked} onClick={() => model.cancelJob(item.vendor, { jobId: job.jobId })}><X /></TargetIconButton>
         ) : !item ? (
           <TargetButton off={locked || !model.status?.canInstallGit} busy={model.busyKey === "git"} onClick={model.installGit}>Install</TargetButton>
         ) : item.installed ? item.canUpdate && (
           <TargetButton off={locked} busy={model.busyKey === `update:${item.vendor}`} onClick={() => model.update(item.vendor)}>Update</TargetButton>
-        ) : model.busyKey === `install:${item.vendor}` ? <Loader size="button" /> : (
+        ) : (
           <TargetIconButton quiet aria-label={`Install ${label}`} disabled={locked || !item.canInstall} onClick={() => model.install(item.vendor)}><Download /></TargetIconButton>
         )} />
       {job?.phase === "failed" && job.logTail.trim() && (

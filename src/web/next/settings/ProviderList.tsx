@@ -23,7 +23,7 @@ export function ProviderList({ computers, model, off, onOpen }: {
     <>
       <div>
         <TargetSettingsRow label="Computer" control={<TargetSelect label="Computer" value={deviceKey}
-          options={computers.map(({ key, info, status }) => ({ value: key, label: info.name, disabled: status !== "online" }))}
+          options={computers.map(({ key, info, status }) => ({ value: key, label: info.name || "This computer", disabled: status !== "online" }))}
           disabled={computers.length < 2} onValueChange={key => model.selectDevice(key as DeviceKey)} />} />
         {status && <TargetSettingsRow label="Fallback" error={fallback.error && errorLine(fallback.error)}
           control={<TargetSelect label="Fallback" value={fallback.shown} options={fallback.options} disabled={off || fallback.busy}

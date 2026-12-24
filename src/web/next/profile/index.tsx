@@ -1,3 +1,5 @@
+import { Roles } from "./Roles.tsx";
+import { Triggers } from "./Triggers.tsx";
 import { Environment } from "./Environment.tsx";
 import { Memory } from "./Memory.tsx";
 import { useClient } from "../../device-scope.tsx";
@@ -132,6 +134,8 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
   if (own === "memory" || own === "persona") {
     return <AreaRoot area="profile"><Memory {...props} owner={owner} resident={persona.text} onSave={saveMemory} onChange={retry} /></AreaRoot>;
   }
+  if (own === "roles" && project) return <AreaRoot area="profile"><Roles {...props} projectId={project.id} onChange={retry} /></AreaRoot>;
+  if (own === "triggers") return <AreaRoot area="profile"><Triggers {...props} triggers={triggers} pmId={pm.id} /></AreaRoot>;
   if (own === "environment") {
     return <AreaRoot area="profile"><Environment {...props} owner={owner} onChange={retry} /></AreaRoot>;
   }

@@ -1,3 +1,6 @@
+import { Roles } from "./Roles.tsx";
+import { Triggers } from "./Triggers.tsx";
+import { makeWorkerRoleDetail, makeTrigger } from "../../test-utils.ts";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -86,4 +89,79 @@ it("opens clean, rejects duplicate names, merges fresh entries and leaves no val
   render(<Environment {...props} />);
   await screen.findByText("REGION");
   expect(screen.queryByText("example")).toBeNull();
+});
+
+const failed = { status: 500, body: { code: "busy", error: "busy" } };
+
+it("trims role names before rejecting duplicates and keeps a failed creation in the dialog", async () => {
+  api.getWorkerRoles = () => ({ status: 200, body: { roles: [makeWorkerRoleDetail({ name: "builder" })] } });
+  api.postWorkerRole = () => failed;
+  render(<Roles {...props} projectId={1} />);
+  await button("builder");
+  await click("New role");
+  change("Name", " builder ");
+  expect(screen.getByText("builder is already there")).toBeVisible();
+  change("Name", "reviewer");
+  change("Use when", "reviewing");
+  await click("Create");
+  expect(await screen.findByRole("dialog")).toHaveTextContent(/Couldn’t create role/);
+  expect(screen.getByLabelText("Name")).toHaveValue("reviewer");
+});
+
+it("keeps a role draft while saving memory and a memory draft while the role is updated", async () => {
+  let role = makeWorkerRoleDetail({ name: "builder", summary: "original", memory: "- [rule] base" });
+  api.getWorkerRoles = () => ({ status: 200, body: { roles: [role] } });
+  api.getWorkerRole = () => ({ status: 200, body: role });
+  api.putWorkerRole = (_project, _id, body) => {
+    role = { ...role, memory: body.text ?? role.memory, revision: role.revision + 1 };
+    return { status: 200, body: { role, changed: true } };
+  };
+  const view = render(<Roles {...props} projectId={1} />);
+  await click("builder");
+  await userEvent.click(await screen.findByText("Use when"));
+  change("Use when", "writing");
+  await click("Memory");
+  await click("MEMORY.md");
+  const box = screen.getByRole("textbox");
+  fireEvent.change(box, { target: { value: "- [rule] keep" } });
+  role = { ...role, summary: "changed", revision: role.revision + 1 };
+  view.rerender(<Roles {...props} projectId={1} rev={1} />);
+  expect(box).toHaveValue("- [rule] keep");
+  await click("Save");
+  await button("Undo");
+  await click("Back");
+  await click("Back");
+  expect(screen.getByRole("textbox")).toHaveValue("writing");
+  expect(screen.getByText(/Use when changed/)).toBeVisible();
+});
+
+it("shows trigger validation and request failures inside the form and preserves the task across disconnect", async () => {
+  api.addTrigger = () => failed;
+  const page = <Triggers {...props} pmId={1} triggers={[]} />;
+  const view = render(page);
+  await click("New trigger");
+  change("Name", "check");
+  change("Task", "check logs");
+  change("Daily at", "30:00");
+  expect(screen.getByRole("dialog")).toHaveTextContent("Use HH:MM");
+  change("Daily at", "09:00");
+  await click("Create");
+  await screen.findByText(/Couldn’t create trigger/);
+  expect(screen.getByRole("dialog")).toHaveTextContent("Couldn’t create trigger");
+  view.rerender(<Triggers {...props} readOnly pmId={1} triggers={[]} />);
+  expect(await button("Create")).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByLabelText("Task")).toHaveValue("check logs");
+});
+
+it("pauses and deletes a trigger by id", async () => {
+  const pause = vi.spyOn(api, "setTriggerEnabled");
+  const remove = vi.spyOn(api, "removeTrigger");
+  render(<Triggers {...props} pmId={1} triggers={[makeTrigger({ id: 91, name: "check" })]} />);
+  await userEvent.click(screen.getByRole("switch"));
+  expect(pause).toHaveBeenCalledWith(91, false);
+  await userEvent.click(await screen.findByText("check"));
+  await click("Delete");
+  await settle();
+  await pointerClick(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);
+  expect(remove).toHaveBeenCalledWith(91);
 });

@@ -1,0 +1,118 @@
+import { useState } from "react";
+import {
+  MAX_TASK_BYTES, TRIGGERS_PER_PM_MAX, TRIGGER_EVERY_MAX_MINUTES, TRIGGER_EVERY_MIN_MINUTES, TRIGGER_NAME_MAX_CHARS,
+  parseDailyTime, triggerClockOf, utf8Bytes, type TriggerRecord,
+} from "../../../shared/index.ts";
+import { TargetSettingsRow } from "../../components/SettingsList.tsx";
+import { useClient } from "../../device-scope.tsx";
+import { formatTime, formatTriggerClock, nameError } from "../../format.ts";
+import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
+import { Confirm } from "../../ui/confirm.tsx";
+import { Empty } from "../../ui/empty.tsx";
+import { FormDialog, FormLine } from "../../ui/form-dialog.tsx";
+import { TargetPanel } from "../../ui/panel.tsx";
+import { TargetProse } from "../../ui/prose.tsx";
+import { GroupTitle } from "../../ui/row.tsx";
+import { TargetSelect } from "../../ui/select.tsx";
+import { Strip } from "../../ui/strip.tsx";
+import { TargetSwitch } from "../../ui/switch.tsx";
+import { Plus } from "../../ui/target-icons.ts";
+import { useRegisterUnsaved } from "../../unsaved-guard.tsx";
+import { useAction, type PageProps } from "./editing.ts";
+import { AS_WRITTEN } from "./history-model.ts";
+
+function frequency(trigger: TriggerRecord) {
+  const clock = triggerClockOf(trigger.command);
+  if (!clock) return "Command";
+  if (clock.kind === "daily") return "Daily at " + clock.time;
+  if (clock.kind === "every") {
+    const minutes = clock.ms / 60000;
+    return "Every " + (minutes % 60 ? minutes + " min" : minutes === 60 ? "hour" : minutes / 60 + " hours");
+  }
+  return formatTriggerClock(clock);
+}
+
+export function Triggers({ pmId, triggers, readOnly, onBack, onClose, bodyRef }: PageProps & { pmId: number; triggers: readonly TriggerRecord[] }) {
+  const [adding, add] = useState(false);
+  const [selected, open] = useState<number | null>(null);
+  const [removing, remove] = useState(false);
+  const [intent, setIntent] = useState<{ id: number; enabled: boolean }>();
+  const client = useClient();
+  const action = useAction();
+  const detail = triggers.find(t => t.id === selected);
+  const full = triggers.filter(t => t.status === "active").length >= TRIGGERS_PER_PM_MAX;
+  const toggle = (id: number, enabled: boolean) => {
+    setIntent({ id, enabled });
+    void action.run(enabled ? "Couldn’t turn on trigger" : "Couldn’t turn off trigger", async () => {
+      await client.putTriggerEnabled(id, enabled);
+    });
+  };
+  const retry = triggers.find(t => t.id === intent?.id);
+  const locked = readOnly || action.busy;
+  const close = () => { remove(false); action.reset(); };
+  if (detail) return (
+    <TargetPanel title={detail.name} bodyRef={bodyRef} onClose={onClose} onBack={() => { close(); open(null); }}>
+      <TargetSettingsRow label="Schedule" value={frequency(detail)} />
+      <TargetSettingsRow label="Status" value={detail.enabled ? detail.status : "Paused"} />
+      {detail.nextFireAt !== null && <TargetSettingsRow label="Next run" value={formatTime(detail.nextFireAt)} />}
+      {detail.lastFireAt !== null && <TargetSettingsRow label="Last run" value={formatTime(detail.lastFireAt)} />}
+      <TargetSettingsRow label="Last result" value={detail.lastStatus ?? "No runs yet"} />
+      <div className="px-3">
+        {detail.lastError && <TargetProse text={detail.lastError} remarkPlugins={AS_WRITTEN} />}
+        {!triggerClockOf(detail.command) && <><GroupTitle name="Command" /><TargetProse text={detail.command} remarkPlugins={AS_WRITTEN} /></>}
+        {detail.body && <><GroupTitle name="Task" /><TargetProse text={detail.body} remarkPlugins={AS_WRITTEN} /></>}
+        <TargetButton off={locked} onClick={() => remove(true)}>Delete</TargetButton>
+      </div>
+      <Confirm open={removing && !readOnly} id={String(detail.id)} verb="Delete" onClose={close} busy={action.busy} error={action.error}
+        onConfirm={() => void action.run("Couldn’t delete trigger", async () => { await client.deleteTrigger(detail.id); close(); open(null); })}>
+        Delete {detail.name}?
+      </Confirm>
+    </TargetPanel>
+  );
+  return (
+    <TargetPanel title="Triggers" bodyRef={bodyRef} onBack={onBack} onClose={onClose}
+      actions={<TargetIconButton aria-label="New trigger" disabled={locked || full} onClick={() => add(true)}><Plus /></TargetIconButton>}
+      strip={action.error && <Strip id="toggle" onDismiss={action.reset}
+        action={!locked && retry && intent && retry.enabled !== intent.enabled ? { label: "Try again", onClick: () => toggle(intent.id, intent.enabled) } : undefined}>{action.error}</Strip>}>
+      {!triggers.length && <Empty>No triggers yet</Empty>}
+      {triggers.map(t => (
+        <TargetSettingsRow key={t.id} label={t.name} value={t.lastStatus === "failed" || t.status === "failed" ? "Failed" : frequency(t)}
+          onOpen={() => { close(); open(t.id); }}
+          control={<TargetSwitch aria-label={t.name} disabled={locked || t.status === "closed" || t.status === "expired"}
+            checked={t.enabled && t.status === "active"} onCheckedChange={enabled => toggle(t.id, enabled)} />} />
+      ))}
+      {adding && <NewTrigger pmId={pmId} locked={locked || full} onClose={() => add(false)} />}
+    </TargetPanel>
+  );
+}
+
+export function NewTrigger({ pmId, locked, onClose }: { pmId: number; locked: boolean; onClose: () => void }) {
+  const client = useClient();
+  const action = useAction();
+  const [name, setName] = useState("");
+  const [body, setBody] = useState("");
+  const [unit, setUnit] = useState("daily");
+  const [time, setTime] = useState("09:00");
+  const [every, setEvery] = useState("1");
+  const daily = unit === "daily";
+  const minutes = /^\d+$/.test(every.trim()) ? Number(every) * (unit === "hours" ? 60 : 1) : NaN;
+  const problem = nameError(name, TRIGGER_NAME_MAX_CHARS) ?? (/[【】]/.test(name) ? "Name can't contain 【 or 】" :
+    utf8Bytes(body) > MAX_TASK_BYTES ? "Task is too long" :
+    daily ? parseDailyTime(time.trim()) === null ? "Use HH:MM, like 09:00" : null :
+    minutes >= TRIGGER_EVERY_MIN_MINUTES && minutes <= TRIGGER_EVERY_MAX_MINUTES ? null : "Use 15 minutes to 168 hours");
+  useRegisterUnsaved(!!name || !!body || !daily || time !== "09:00" || every !== "1");
+  const submit = () => void action.run("Couldn’t create trigger", async () => {
+    await client.postAddTrigger(pmId, { name: name.trim(), body, ...(daily ? { daily: time.trim() } : { everyMinutes: minutes }) });
+    onClose();
+  });
+  return (
+    <FormDialog title="New trigger" open onClose={onClose} error={problem ?? action.error} busy={action.busy}
+      ready={!locked && !!name.trim() && !!body.trim() && !problem} onSubmit={submit}
+      chips={<TargetSelect label="Schedule" value={unit} onValueChange={setUnit}
+        options={[{ label: "Daily", value: "daily" }, { label: "Hours", value: "hours" }, { label: "Minutes", value: "minutes" }]} />}>
+      <FormLine label="Name" value={name} onChange={e => setName(e.target.value)} />
+      <FormLine tall label="Task" value={body} onChange={e => setBody(e.target.value)} />
+      <FormLine label={daily ? "Daily at" : "Every"} value={daily ? time : every} onChange={e => (daily ? setTime : setEvery)(e.target.value)} />
+    </FormDialog>
+  );
+}

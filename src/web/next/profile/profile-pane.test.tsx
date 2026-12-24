@@ -114,13 +114,12 @@ describe("Profile home", () => {
     expect(calls.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["Triggers", "Memory", "Worker roles", "Environment", "Worktree setup"])("says that %s is not ready, and Back returns the focus to its row", async (name) => {
+  it.each(["Triggers", "Memory", "Worker roles", "Environment", "Worktree setup"])("opens %s, and Back returns the focus to its row", async (name) => {
     await open();
     within(row(name)).getByRole("button").focus();
     await userEvent.keyboard("{Enter}");
     const page = screen.getByRole("region", { name });
-    expect(within(page).getByRole("status")).toHaveTextContent("Not ready yet");
-    expect(within(page).getAllByRole("button").map((item) => item.getAttribute("aria-label"))).toEqual(["Back", "Close"]);
+    expect(page).not.toHaveTextContent("Not ready yet");
     expect(button("Back")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(within(row(name)).getByRole("button")).toHaveFocus();

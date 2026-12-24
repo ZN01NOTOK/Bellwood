@@ -16,7 +16,7 @@ export function TargetProgress({ value, label }: {
   );
 }
 
-/** Groups of bars. Their three columns line up across all groups. */
+/** Groups of bars. Each bar has the whole width, under the line that says what it is. */
 export function MeterList({ children }: { children: React.ReactNode }) {
   return <div className="t-meters">{children}</div>;
 }
@@ -35,8 +35,10 @@ export function MeterGroup({ name, busy = false, children }: {
   );
 }
 
-export function MeterRow({ name, value, label, title }: {
+export function MeterRow({ name, note, value, label, title }: {
   name: string;
+  /** What is worth less than the name and the value, such as when it starts again. */
+  note?: string | undefined;
   value: number;
   label: string;
   /** The whole of what the name says in short, under the pointer. */
@@ -45,8 +47,9 @@ export function MeterRow({ name, value, label, title }: {
   return (
     <li className="t-meter-row" title={title}>
       <span>{name}</span>
-      <TargetProgress value={value} label={label} />
+      {note && <span className="t-meter-note">{note}</span>}
       <span className="t-meter-value">{Math.round(value)}%</span>
+      <TargetProgress value={value} label={label} />
     </li>
   );
 }

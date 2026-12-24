@@ -76,7 +76,7 @@ describe("target look", () => {
       "name-strong": [".t-row[data-needs-you] .t-row-name", ".t-float-heading"],
       text: [".t-menu-row", ".t-model", ".t-select", ".t-set-value", ".t-strip", ".t-input", "div.t-row-main,\n.t-row[data-over] .t-row-main"],
       note: [".t-row-end", ".t-group-end", ".t-answer-end"],
-      "small-title": [".t-group[data-small]"],
+      "small-title": [".t-group[data-small]", ".t-meters"],
       message: [".t-prose", ".t-own", ".t-quiet", ".t-question", ".t-answer", ".t-box .t-input"],
       "message-now": [".t-check-row[aria-current]"],
       "message-strong": [".t-prose strong", ".t-prose :is(h1, h2, h3, h4, h5, h6)"],

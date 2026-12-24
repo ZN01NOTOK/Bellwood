@@ -12,10 +12,10 @@ it.each([[41, "41", "41%"], [0, "0", "0%"], [100, "100", "100%"], [140, "100", "
 });
 
 it("names a group and keeps its rows while they are read again", () => {
-  render(<MeterList><MeterGroup name="Codex" busy><MeterRow name="Until 15:05" value={92} label="Used until 15:05" title="The whole date" /></MeterGroup></MeterList>);
+  render(<MeterList><MeterGroup name="Codex" busy><MeterRow name="5 hours" note="Resets 15:05" value={92} label="Used in 5 hours, resets 15:05" title="The whole date" /></MeterGroup></MeterList>);
   const group = screen.getByRole("region", { name: "Codex" });
   expect(within(group).getByRole("heading", { name: /Codex/ })).toBeInTheDocument();
   expect(within(group).getByRole("img", { name: "Loading" })).toBeInTheDocument();
   expect(within(group).getByRole("listitem")).toHaveAttribute("title", "The whole date");
-  expect(within(group).getByText("92%")).toBeInTheDocument();
+  expect(within(group).getByRole("listitem")).toHaveTextContent("5 hoursResets 15:0592%");
 });

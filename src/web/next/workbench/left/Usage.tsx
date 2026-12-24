@@ -33,10 +33,13 @@ function groupsOf(blocks: readonly QuotaVendor[], statuses: readonly QuotaVendor
   ];
 }
 
-function wordsOf({ short, resetsAt }: QuotaWindowUsage): { name: string; label: string; title?: string } {
-  if (resetsAt === null) return { name: short, label: `Used in ${short}` };
-  const until = formatDateTimeLong(resetsAt * 1000);
-  return { name: `Until ${formatDateShort(resetsAt * 1000)}`, label: `Used until ${until}`, title: `${short}, until ${until}` };
+const WINDOW_NAMES: Readonly<Record<string, string>> = { five_hour: "5 hours", seven_day: "7 days", thirty_day: "30 days" };
+
+function wordsOf({ key, short, resetsAt }: QuotaWindowUsage): { name: string; label: string; note?: string; title?: string } {
+  const name = WINDOW_NAMES[key] ?? short;
+  if (resetsAt === null) return { name, label: `Used in ${name}` };
+  const at = formatDateTimeLong(resetsAt * 1000);
+  return { name, note: `Resets ${formatDateShort(resetsAt * 1000)}`, label: `Used in ${name}, resets ${at}`, title: `${name}, resets ${at}` };
 }
 
 /** What the Usage window shows. It is mounted when the window opens. */
@@ -72,8 +75,7 @@ export function Usage({ blocks, statuses, loading, readFailed, onRetry }: {
         {groups.map((group) => (
           <MeterGroup key={group.id} name={group.name} busy={group.busy}>
             {group.windows.length > 0 && group.windows.map((usage) => {
-              const { name, label, title } = wordsOf(usage);
-              return <MeterRow key={usage.key} name={name} value={usage.percent} label={label} title={title} />;
+              return <MeterRow key={usage.key} {...wordsOf(usage)} value={usage.percent} />;
             })}
           </MeterGroup>
         ))}

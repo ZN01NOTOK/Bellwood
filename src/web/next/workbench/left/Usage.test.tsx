@@ -30,11 +30,11 @@ const again = () => screen.getByRole("button", { name: "Try again" });
 it("says the time today, the day after that, and the whole of both under the pointer", () => {
   show({ blocks: [claude, gemini] });
   const rows = within(screen.getByRole("region", { name: "Claude" })).getAllByRole("listitem");
-  expect(rows[0]).toHaveTextContent("Until 23:591%");
-  expect(rows[1]).toHaveTextContent("Until Dec 2996%");
-  expect(rows[1]).toHaveAttribute("title", "7d, until December 29, 2031 at 03:00");
-  expect(screen.getByRole("progressbar", { name: "Used until December 29, 2031 at 03:00" })).toHaveAttribute("aria-valuenow", "96");
-  expect(within(screen.getByRole("region", { name: "Antigravity Gemini" })).getByRole("listitem")).toHaveTextContent("5h0%");
+  expect(rows[0]).toHaveTextContent("5 hoursResets 23:591%");
+  expect(rows[1]).toHaveTextContent("7 daysResets Dec 2996%");
+  expect(rows[1]).toHaveAttribute("title", "7 days, resets December 29, 2031 at 03:00");
+  expect(screen.getByRole("progressbar", { name: "Used in 7 days, resets December 29, 2031 at 03:00" })).toHaveAttribute("aria-valuenow", "96");
+  expect(within(screen.getByRole("region", { name: "Antigravity Gemini" })).getByRole("listitem")).toHaveTextContent("5 hours0%");
 });
 
 it("keeps the order of the vendors while the first reading of one is on its way", () => {

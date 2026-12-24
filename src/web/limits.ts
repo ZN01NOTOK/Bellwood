@@ -5,6 +5,8 @@ export const COPIED_RESET_MS = 1500;
 export const PIN_REPEAT_MS = 400;
 export const IMAGE_LOADING_DELAY_MS = 180;
 export const IMAGE_PROBE_TIMEOUT_MS = 4500;
+// A picture that failed is asked for again after each of these, and then only when something changed.
+export const IMAGE_RETRY_DELAYS_MS: readonly number[] = [500, 2_000, 5_000];
 export const SCROLLBAR_IDLE_HIDE_MS = 900;
 export const LOAD_OLDER_DISTANCE_PX = 40;
 // Conversations of the new desktop that reopen where they were left.

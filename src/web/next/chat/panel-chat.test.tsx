@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
-import { ApiError } from "../../client.ts";
+import { ApiError, localClient } from "../../client.ts";
 import { MAX_MESSAGE_BYTES } from "../../../shared/index.ts";
 import type { Message } from "../../../shared/index.ts";
 import { ChatHost } from "../../chat-host.tsx";
@@ -193,15 +193,39 @@ describe("a Worker", () => {
 });
 
 describe("a side chat that has begun", () => {
-  it("has its own words in the box and no way to hand anything over", () => {
+  it("previews the summary, keeps edits offline, and retries the same return without ending", async () => {
+    vi.spyOn(localClient, "draftSideChatSummary").mockResolvedValue({ summary: "Initial", throughMessageId: 23 });
+    const send = vi.spyOn(localClient, "returnSideChat").mockRejectedValueOnce(new Error()).mockResolvedValue({ ended: false, returnId: 3, pmMessageId: 4 });
+    const chat = show(<SideChat target={target} />, stateOf({ kind: "side_chat" }));
+    await pressOnEdge("Not now");
+    await pressOnEdge("Send");
+    await flush();
+    const summary = screen.getByRole("textbox", { name: "Summary" });
+    expect(summary).toHaveValue("Initial");
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.change(summary, { target: { value: "Updated" } });
+    const option = screen.getByRole("switch");
+    expect(option).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(option);
+    chat.device(OFFLINE);
+    expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("aria-disabled", "true");
+    chat.device(ONLINE);
+    await pressOnEdge("Send");
+    expect(summary).toHaveValue("Updated");
+    await pressOnEdge("Send");
+    expect(send).toHaveBeenCalledWith(WORKER, { clientId: expect.any(String), summary: "Updated", throughMessageId: 23, endAfterSend: false });
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    expect(screen.getByText(/^Sent to/)).toBeVisible();
+  });
+  it("offers to send the chat above its own input", () => {
     show(<SideChat target={target} />, stateOf({ kind: "side_chat" }));
     expect(box()).toHaveAttribute("placeholder", "Ask on the side");
-    expect(screen.queryByRole("button", { name: /send this chat|hand|return/i })).toBeNull();
+    expect(screen.getByText(/Send this chat to/)).toBeVisible();
   });
 
-  it("is not ready once it ended", () => {
+  it("keeps the chat and shows its end", () => {
     show(<SideChat target={target} />, stateOf({ kind: "side_chat", lines: [ended] }));
-    expect(screen.getByText("Not ready yet")).toBeInTheDocument();
+    expect(screen.getByText(/^Ended/)).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 });

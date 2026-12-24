@@ -1,6 +1,8 @@
 import type { UiScreen } from "../../../shared/ui-target.ts";
 
 export const screens = [
+  { file: "ReturnChat.tsx", name: "ReturnChat" },
+  { file: "ReturnChat.tsx", name: "ReturnForm" },
   { file: "ChatLog.tsx", name: "ChatLog" },
   { file: "ChatLog.tsx", name: "ChatVisit" },
   { file: "ChatLog.tsx", name: "LogRows" },

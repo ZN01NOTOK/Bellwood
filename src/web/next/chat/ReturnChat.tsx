@@ -2,13 +2,11 @@ import type { ReactNode } from "react";
 import { useEffect, useState, createContext, useContext } from "react";
 import type { DraftSideChatSummaryResponse } from "../../../shared/index.ts";
 import { validateSideChatReturnSummary } from "../../../shared/index.ts";
-import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { useDeviceRead, useLiveRead } from "../../data-view.ts";
 import { useClient } from "../../device-scope.tsx";
 import { newClientId } from "../../format.ts";
-import { FormDialog, FormLine } from "../../ui/form-dialog.tsx";
+import { FormDialog, FormLine, FormSwitch } from "../../ui/form-dialog.tsx";
 import { PermissionStrip, Strip } from "../../ui/strip.tsx";
-import { TargetSwitch } from "../../ui/switch.tsx";
 import { useRegisterUnsaved, useUnsavedGuard } from "../../unsaved-guard.tsx";
 import type { ChatTarget } from "../chat-place.ts";
 
@@ -79,9 +77,9 @@ export function ReturnForm({ id, name, writable, onClose, onSent }: {
     <FormDialog open title={"Send to " + name} verb="Send" onClose={() => guard(onClose)} onSubmit={() => void send()}
       ready={writable && !!draft && checked.ok} busy={busy} error={problem}
       errorAction={failed && writable ? { label: "Try again", onClick: () => retry(attempt + 1) } : undefined}>
-      <FormLine label="Summary" tall placeholder={draft ? "Summary" : "Preparing summary…"} value={summary}
+      <FormLine label="Summary" tall framed placeholder={draft ? "Summary" : "Preparing summary…"} value={summary}
         onChange={e => { change(e.target.value); setError(undefined); }} />
-      <TargetSettingsRow label="Close it after sending" control={<TargetSwitch aria-label="Close it after sending" checked={endAfterSend} onCheckedChange={end} />} />
+      <FormSwitch label="Close it after sending" checked={endAfterSend} onCheckedChange={end} />
     </FormDialog>
   );
 }

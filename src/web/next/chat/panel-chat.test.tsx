@@ -204,7 +204,7 @@ describe("a side chat that has begun", () => {
     expect(summary).toHaveValue("Initial");
     expect(send).not.toHaveBeenCalled();
     fireEvent.change(summary, { target: { value: "Updated" } });
-    const option = screen.getByRole("switch");
+    const option = screen.getByRole("switch", { name: "Close it after sending" });
     expect(option).toHaveAttribute("aria-checked", "true");
     fireEvent.click(option);
     chat.device(OFFLINE);
@@ -217,10 +217,21 @@ describe("a side chat that has begun", () => {
     expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
     expect(screen.getByText(/^Sent to/)).toBeVisible();
   });
-  it("offers to send the chat above its own input", () => {
-    show(<SideChat target={target} />, stateOf({ kind: "side_chat" }));
+  it("keeps file upload and ordinary send below the side chat offer", () => {
+    const state = stateOf({ kind: "side_chat" });
+    const chat = show(<SideChat target={target} />, { ...state, sessions: [] });
     expect(box()).toHaveAttribute("placeholder", "Ask on the side");
     expect(screen.getByText(/Send this chat to/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add files" })).toBeVisible();
+    const [offer, submit] = screen.getAllByRole("button", { name: "Send" });
+    expect(offer).toBeVisible();
+    expect(submit).toBeVisible();
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    type("One more question");
+    expect(submit).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(submit!);
+    expect(chat.commands.send).toHaveBeenCalledWith(WORKER, "One more question", []);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("keeps the chat and shows its end", () => {

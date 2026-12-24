@@ -304,6 +304,7 @@
   font: var(--t-type-paragraph);
   outline: none;
 }
+.t-input[data-code], .t-set[data-code] { font: var(--t-type-code); }
 .t-input::placeholder { color: var(--t-soft); }
 .t-input:disabled { color: var(--t-disabled); }
 textarea.t-input { min-height: 4.75rem; max-height: 40dvh; resize: none; field-sizing: content; }
@@ -722,6 +723,11 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 .t-form-row { display: flex; min-height: var(--t-form-row-height); gap: 1rem; padding: 0.875rem var(--t-form-pad-x); font: var(--t-type-paragraph); cursor: text; }
 .t-form-row + .t-form-row { min-height: calc(var(--t-form-row-height) + 1px); padding-top: calc(0.875rem + 1px); background: linear-gradient(var(--t-hairline), var(--t-hairline)) no-repeat center top / calc(100% - 2 * var(--t-form-pad-x)) 1px; }
 
+.t-form-row[data-toggle] { align-items: center; justify-content: space-between; cursor: pointer; }
+.t-form-row[data-framed] .t-form-label { padding-top: 0.5rem; }
+.t-form-row[data-framed] .t-input { padding: 0.5rem var(--t-field-pad-x); border-radius: var(--t-radius-settings-row); box-shadow: inset 0 0 0 1px var(--t-rim); }
+.t-form-row[data-framed] .t-input:focus { box-shadow: inset 0 0 0 1px var(--t-edge); }
+.t-form-row[data-framed] .t-input:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: -2px; }
 .t-form-label { width: var(--t-form-label); flex: none; }
 .t-form[data-busy] .t-form-label { color: var(--t-disabled); }
 .t-form-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 1rem var(--t-form-pad-x) 1.5rem; }

@@ -76,8 +76,8 @@ export function Environment({ owner, onChange, readOnly, rev, ...panel }: Props)
   const valueError = name && !keyError && entries ? checkMemoryEnvEntries([...entries.filter(e => e.key !== original?.key), { key: name, value: draft.value }]) : null;
   const fields = (
     <div className="flex flex-col gap-2 p-3">
-      <TargetField aria-label="NAME" placeholder="NAME" disabled={locked} value={draft.key} error={keyError} onChange={e => edit({ ...draft, key: e.target.value })} />
-      <TargetField error={valueError} aria-label="Value" placeholder="Value" disabled={locked} type="password" autoComplete="new-password" value={draft.value} onChange={e => edit({ ...draft, value: e.target.value })} />
+      <TargetField code aria-label="NAME" placeholder="NAME" disabled={locked} value={draft.key} error={keyError} onChange={e => edit({ ...draft, key: e.target.value })} />
+      <TargetField code error={valueError} aria-label="Value" placeholder="Value" disabled={locked} type="password" autoComplete="new-password" value={draft.value} onChange={e => edit({ ...draft, value: e.target.value })} />
       <div className="flex flex-wrap justify-end gap-2">
         {original && <TargetButton off={locked} onClick={() => save(true)}>Remove</TargetButton>}
         {original && <TargetButton off={action.busy} onClick={reset}>Cancel</TargetButton>}
@@ -86,14 +86,15 @@ export function Environment({ owner, onChange, readOnly, rev, ...panel }: Props)
     </div>
   );
   return (
-    <TargetPanel bodyRef={panel.bodyRef} onClose={panel.onClose} onBack={() => dirty ? guard(panel.onBack) : panel.onBack()} title="Environment" foot={entries && !original && (!readOnly || dirty) && fields}
+    <TargetPanel bodyRef={panel.bodyRef} onClose={panel.onClose} onBack={() => dirty ? guard(panel.onBack) : panel.onBack()} title="Environment"
       strip={action.error ? <Strip id="env" onDismiss={action.reset}>{action.error}</Strip> : failed && <LoadFailed onRetry={() => retry(attempt + 1)}>Couldn’t load Environment</LoadFailed>}>
       {!failed && !entries && <Loader size="page" />}
       {entries?.map(entry => entry.key === original?.key ? <div key={entry.key}>{fields}</div> : (
-        <TargetSettingsRow key={entry.key} label={entry.key} value={shown === entry.key ? entry.value : "••••••••"} acts
+        <TargetSettingsRow code key={entry.key} label={entry.key} value={shown === entry.key ? entry.value : "••••••••"} acts
           onOpen={locked || dirty || original ? undefined : () => { select(entry); edit(entry); show(null); }}
-          control={<TargetIconButton aria-label={shown === entry.key ? "Hide" : "Show"} onClick={() => show(shown === entry.key ? null : entry.key)}>{shown === entry.key ? <EyeOff /> : <Eye />}</TargetIconButton>} />
+          control={<TargetIconButton quiet aria-label={shown === entry.key ? "Hide" : "Show"} onClick={() => show(shown === entry.key ? null : entry.key)}>{shown === entry.key ? <EyeOff /> : <Eye />}</TargetIconButton>} />
       ))}
+      {entries && !original && (!readOnly || dirty) && fields}
       {original && entries && !entries.some(entry => entry.key === original.key) && fields}
     </TargetPanel>
   );

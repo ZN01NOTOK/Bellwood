@@ -6,6 +6,7 @@ import { TargetWindow } from "./dialog.tsx";
 import { TargetInput, TargetTextarea } from "./input.tsx";
 import { useScrollArea } from "./scroll-area.ts";
 import { Strip, type StripAction } from "./strip.tsx";
+import { TargetSwitch } from "./switch.tsx";
 import { X } from "./target-icons.ts";
 import { TruncatedText } from "./truncated-text.tsx";
 
@@ -60,11 +61,20 @@ export function FormDialog({ open, title, children, chips, verb = "Create", read
 }
 
 /** One line of a form: what it is on the left, what you write on the right. tall is for more than one line of text. */
-export function FormLine({ label, tall = false, ...props }: { label: string; tall?: boolean } & Omit<React.ComponentProps<"input"> & React.ComponentProps<"textarea">, "ref">) {
+export function FormLine({ label, tall = false, framed = false, ...props }: { label: string; tall?: boolean; framed?: boolean } & Omit<React.ComponentProps<"input"> & React.ComponentProps<"textarea">, "ref">) {
   return (
-    <label className="t-form-row">
+    <label className="t-form-row" data-framed={framed || undefined}>
       <span className="t-form-label">{label}</span>
       {tall ? <TargetTextarea {...props} /> : <TargetInput {...props} />}
+    </label>
+  );
+}
+
+export function FormSwitch({ label, checked, onCheckedChange }: { label: string; checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+  return (
+    <label className="t-form-row" data-toggle="">
+      <span>{label}</span>
+      <TargetSwitch aria-label={label} checked={checked} onCheckedChange={onCheckedChange} />
     </label>
   );
 }

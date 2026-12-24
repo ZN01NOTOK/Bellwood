@@ -218,3 +218,17 @@ it("redacts a failed environment update and removes only the selected variable o
   expect(put).toHaveBeenLastCalledWith(props.owner, { entries: [keep] });
   expect(put).toHaveBeenCalledTimes(2);
 });
+
+it("keeps the add fields in the scrolling Environment list after the last variable", async () => {
+  const entries = Array.from({ length: 16 }, (_, index) => ({ key: "ITEM_" + index, value: "" }));
+  api.getMemoryEnv = () => ({ status: 200, body: { entries } });
+  const bodyRef = { current: null as HTMLDivElement | null };
+  render(<Environment {...props} bodyRef={bodyRef} />);
+  const last = await screen.findByText("ITEM_15");
+  const field = screen.getByLabelText("NAME");
+  expect(bodyRef.current).toContainElement(last);
+  expect(bodyRef.current).toContainElement(field);
+  expect(bodyRef.current).toContainElement(screen.getByLabelText("Value"));
+  expect(bodyRef.current).toContainElement(await button("Add"));
+  expect(last.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});

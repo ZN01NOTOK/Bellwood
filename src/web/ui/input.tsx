@@ -20,7 +20,8 @@ export function Textarea({ className, variant = "field", ...props }: React.Compo
 }
 
 /** Target look: a pill on its own line. An error is an ink line around it and one sentence below. */
-export function TargetField({ icon, end, error, className, ...props }: React.ComponentProps<"input"> & {
+export function TargetField({ icon, end, error, code, className, ...props }: React.ComponentProps<"input"> & {
+  code?: boolean;
   icon?: React.ReactNode;
   end?: React.ReactNode;
   error?: string | null;
@@ -31,7 +32,7 @@ export function TargetField({ icon, end, error, className, ...props }: React.Com
     <div>
       <label className="t-field" data-error={failed || undefined}>
         {icon}
-        <TargetInput aria-invalid={failed || undefined} aria-describedby={failed ? note : undefined} className={className} {...props} />
+        <TargetInput data-code={code || undefined} aria-invalid={failed || undefined} aria-describedby={failed ? note : undefined} className={className} {...props} />
         {end}
       </label>
       {failed && <p id={note} role="alert" className="t-field-note">{error}</p>}

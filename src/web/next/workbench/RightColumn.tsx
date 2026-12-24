@@ -9,13 +9,14 @@ import type { PanelContent } from "./panel-content.ts";
 import { ProfilePage } from "./ProfilePage.tsx";
 import type { RightColumnState } from "./use-right-column.ts";
 import { TerminalPage } from "./terminal/TerminalPage.tsx";
+import type { OpenCard } from "./work/needs-you.ts";
 import { WorkPage } from "./work/WorkPage.tsx";
 import type { SideChats } from "./worker/side-chats.ts";
 import { useChatFile } from "./worker/use-chat-file.ts";
 import { WorkerPage } from "./worker/WorkerPage.tsx";
 
 /** One page of the right column. Each finished page takes over its kind and draws its own header. */
-export function RightColumn({ content, model, shell, sideChats, start, terminal, files, onFilesLocation, onBrowseFolder, onOpenWorker, onOpenMessage, onBack, onClose }: {
+export function RightColumn({ content, model, shell, sideChats, start, terminal, files, onFilesLocation, onBrowseFolder, onOpenWorker, onOpenMessage, onOpenCard, onBack, onClose }: {
   content: PanelContent;
   sideChats: SideChats;
   start: RightColumnState["sideChat"]["start"];
@@ -28,6 +29,7 @@ export function RightColumn({ content, model, shell, sideChats, start, terminal,
   onBrowseFolder: (folderId: number) => void;
   onOpenWorker: (conversationId: number) => void;
   onOpenMessage: (messageId: number) => void;
+  onOpenCard: OpenCard;
   /** Left out where there is nothing to go back to. */
   onBack: (() => void) | undefined;
   onClose: () => void;
@@ -73,6 +75,7 @@ export function RightColumn({ content, model, shell, sideChats, start, terminal,
         onClose={onClose}
         onOpenWorker={onOpenWorker}
         onOpenMessage={onOpenMessage}
+        onOpenCard={onOpenCard}
       />
     );
   }

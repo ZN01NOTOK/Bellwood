@@ -1,12 +1,11 @@
+import type { MessageId } from "../../../../shared/index.ts";
 import { endsAccess, useStepsForYou, useWaiting } from "../../../data-view.ts";
 import type { ReadView } from "../../../data-view.ts";
 import { useClient } from "../../../device-scope.tsx";
 import type { RefreshSource } from "./refresh-notice.ts";
 
-export interface QuestionLinks {
-  openQuestion: (key: string) => void;
-  openRouterCard: (key: string) => void;
-}
+/** Opens a card on the message box of its project, and the message that asked when there is one. */
+export type OpenCard = (key: string, messageId: MessageId | null) => void;
 
 export interface Need {
   key: string;
@@ -14,20 +13,19 @@ export interface Need {
   open: (() => void) | undefined;
 }
 
-export function useNeedsYou(pmId: number, links?: QuestionLinks) {
+export function useNeedsYou(pmId: number, openCard?: OpenCard) {
   const { device } = useClient();
   const cards = useWaiting(device, pmId);
   const steps = useStepsForYou(device, pmId);
   const denied = endsAccess(cards.error?.cause) || endsAccess(steps.error?.cause);
   const lines: Need[] = [];
   const online = cards.status === "online";
-  const actions = online && !denied ? links : undefined;
+  const open = online && !denied ? openCard : undefined;
   for (const card of cards.data ?? []) {
-    const open = card.askMessageId === null ? actions?.openRouterCard : actions?.openQuestion;
-    lines.push({ key: card.key, name: card.question, open: open && (() => open(card.key)) });
+    lines.push({ key: card.key, name: card.question, open: open && (() => open(card.key, card.askMessageId)) });
   }
   for (const step of steps.data ?? []) {
-    lines.push({ key: step.key, name: step.text, open: actions && (() => actions.openQuestion(step.key)) });
+    lines.push({ key: step.key, name: step.text, open: open && (() => open(step.key, step.askMessageId)) });
   }
   const count = cards.complete && cards.error === null ? cards.data?.length : undefined;
   const sources: ReadView<unknown>[] = [cards, steps];

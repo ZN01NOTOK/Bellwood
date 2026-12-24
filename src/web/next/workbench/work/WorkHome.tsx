@@ -14,7 +14,7 @@ import { doneKey, DoneRow } from "./DoneRows.tsx";
 import { homeLines } from "./group-order.ts";
 import { MemberRow } from "./MemberRow.tsx";
 import { useNeedsYou } from "./needs-you.ts";
-import type { QuestionLinks } from "./needs-you.ts";
+import type { OpenCard } from "./needs-you.ts";
 import { useRefreshNotice } from "./refresh-notice.ts";
 import { MoreFailed, WorkUnread } from "./WorkState.tsx";
 
@@ -26,11 +26,11 @@ interface HomeProps {
   onOpenWorker: (conversationId: number) => void;
 }
 
-export function ProjectWorkHome({ access, workers, deviceName, onClose, onOpenWorker, pmId, questionLinks }: HomeProps & {
+export function ProjectWorkHome({ access, workers, deviceName, onClose, onOpenWorker, pmId, onOpenCard }: HomeProps & {
   pmId: number;
-  questionLinks?: QuestionLinks | undefined;
+  onOpenCard?: OpenCard | undefined;
 }) {
-  const needs = useNeedsYou(pmId, access?.online === false ? undefined : questionLinks);
+  const needs = useNeedsYou(pmId, access?.online === false ? undefined : onOpenCard);
   if (needs.denied) return <TargetPanel title="Work" onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
   return <WorkHome access={access} workers={workers} deviceName={deviceName} onClose={onClose} onOpenWorker={onOpenWorker} needs={needs} />;
 }

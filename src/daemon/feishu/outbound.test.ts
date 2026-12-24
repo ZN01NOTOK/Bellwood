@@ -301,3 +301,9 @@ describe("卡片里的本机图片和本机路径链接", () => {
     expect(splitFeishuMarkdown("[![图](/tmp/a.png)](/tmp/a.png)")).toEqual(["图片「图」"]);
   });
 });
+
+describe("裸网址后面的本机文件", () => {
+  it("网址遇到中文标点就停，紧跟着的本机链接照样换成文字", () => {
+    expect(splitFeishuMarkdown("见 https://x.com/1，[报告](/tmp/a.md)")).toEqual(["见 https://x.com/1，报告"]);
+  });
+});

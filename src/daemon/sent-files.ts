@@ -2,9 +2,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, realpathSync, rmSync, type Stats } from "node:fs";
 import { lstat, mkdir, open, realpath, rm, stat as statAsync, utimes, type FileHandle } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
 import {
   CREDENTIAL_HOME_PATHS,
   DATA_DIR_READABLE_ENTRIES,
@@ -25,6 +22,7 @@ import {
   type SessionId,
   VENDOR_LIST,
 } from "../shared/index.ts";
+import { markdownParser } from "./markdown.ts";
 import { resolveUpload, sanitizeFileName } from "./uploads.ts";
 import {
   isPathInsideOrEqual,
@@ -68,8 +66,6 @@ export function createSentFileIoSlots(max = MAX_SENT_FILE_IO_INFLIGHT) {
 
 /** Copies land in a temp-named directory and are renamed when complete; startup removes leftovers. */
 const PARTIAL_PREFIX = ".partial-";
-
-const markdown = unified().use(remarkParse).use(remarkGfm);
 
 export function sentFileId(name: string, contentSha256: string): string {
   return createHash("sha256").update(`${name}\u0000${contentSha256}`).digest("hex").slice(0, 16);
@@ -306,7 +302,7 @@ async function copyOpened(
 
 export function localLinksIn(text: string): LocalLink[] {
   if (!text.includes("](") && !text.includes("<")) return [];
-  return localLinksOf(markdown.parse(text) as MdNode, text);
+  return localLinksOf(markdownParser.parse(text) as MdNode, text);
 }
 
 export type LocalLink = { href: string; local: LocalHref };
@@ -378,7 +374,7 @@ export function shareFilePaths(paths: readonly string[], scope: ShareScope, sign
 export function markdownLinksOf(text: string): { href: string; label: string }[] {
   if (!text.includes("](")) return [];
   const textOf = (node: MdNode): string => node.value ?? (node.children ?? []).map(textOf).join("");
-  return linkNodesOf(markdown.parse(text) as MdNode).map((node) => ({
+  return linkNodesOf(markdownParser.parse(text) as MdNode).map((node) => ({
     href: node.url!,
     label: (node.type === "image" ? (node.alt ?? "") : textOf(node)).trim(),
   }));

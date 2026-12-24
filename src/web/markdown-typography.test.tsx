@@ -160,3 +160,12 @@ describe("链接与行内文件链接样式", () => {
     expect(css).toMatch(/\.markdown a code,\s*\.markdown \[data-file-link\] code\s*\{[^}]*color:\s*inherit/);
   });
 });
+
+describe("裸网址", () => {
+  it("遇到中文标点就停，后面的字和网址照常显示", () => {
+    const text = "地址 https://github.com/a/b/pull/838，分支 hub/88、https://x.com/1。完";
+    const { container } = render(<Markdown text={text} />);
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["https://github.com/a/b/pull/838", "https://x.com/1"]);
+    expect(container.querySelector("p")!.textContent).toBe(text);
+  });
+});

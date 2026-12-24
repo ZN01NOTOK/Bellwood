@@ -25,7 +25,7 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 - `@larksuiteoapi/node-sdk`: Feishu Open API, persistent WebSocket events, card callbacks, QR `registerApp`, and message `normalize`. Only `daemon/feishu/sdk.ts` imports this package; all other modules depend on `daemon/feishu/transport.ts` (`docs/architecture.md#feishu-integration`).
 - `sharp`: On-demand temporary image resizing before Feishu uploads (`daemon/feishu/files.ts`) and PNG rendering of slime group avatars (`daemon/feishu/avatars.ts`).
 - `p-limit`: Concurrency cap for Feishu media pre-uploads and reconnect catch-up (`daemon/feishu/context.ts`, `daemon/feishu/inbound-catchup.ts`).
-- `unified`, `remark-parse`, and `remark-gfm`: Markdown AST parsing for sent file extraction (`sent-files.ts`).
+- `unified`, `remark-parse`, and `remark-gfm`: Markdown AST parsing for sent files, report pull request links, and Feishu cards (`daemon/markdown.ts`).
 - Built-in Node modules: `node:sqlite` for the SQLite database (`store/`) and `node:fs` for skill symlink sync (`src/vendors/_common/sync/skills.ts`).
 
 ### Web workbench (`src/web`)

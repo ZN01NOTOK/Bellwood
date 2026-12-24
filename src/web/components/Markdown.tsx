@@ -19,6 +19,7 @@ import {
   type MdNode,
   type SentFile,
 } from "../../shared/index.ts";
+import { remarkBareUrls } from "../../shared/bare-url.ts";
 import { isChartLanguage } from "../charts/registry.ts";
 import { CHART_CLOSED_ATTR, remarkChartBlocks } from "../charts/remark-chart-blocks.ts";
 import { FileCard } from "./Attachments.tsx";
@@ -183,7 +184,7 @@ const NO_FILES: SentFile[] = [];
 export const Markdown = memo(function Markdown({ text, files = NO_FILES, messageId, reveal }: { text: string; files?: SentFile[]; messageId?: number; reveal?: boolean }) {
   const client = useClient();
   const remarkPlugins = useMemo(
-    () => [remarkGfm, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough, remarkBreaks, remarkChartBlocks, remarkSentFiles(files, client.url)],
+    () => [remarkGfm, remarkBareUrls, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough, remarkBreaks, remarkChartBlocks, remarkSentFiles(files, client.url)],
     [files, client],
   );
   const context = useMemo(() => ({ files, messageId }), [files, messageId]);

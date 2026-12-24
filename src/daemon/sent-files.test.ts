@@ -649,3 +649,9 @@ describe("取消信号在每次 await 恢复后都要看：已取消的不占槽
     expect(slots.acquire(2, undefined)).not.toBeNull();
   });
 });
+
+describe("裸网址后面的本机文件", () => {
+  it("网址遇到中文标点就停，紧跟着的文件照样认出来", () => {
+    expect(localLinksIn("见 https://x.com/1，[报告](/tmp/a.md)").map((link) => link.href)).toEqual(["/tmp/a.md"]);
+  });
+});

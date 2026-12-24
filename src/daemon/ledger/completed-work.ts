@@ -3,7 +3,6 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   COMPLETED_WORK_PAGE_SIZE,
   MAX_GRAPH_NODES,
-  extractReportPrUrl,
   parseWorkerReport,
   type CompletedCursor,
   type CompletedStep,
@@ -17,6 +16,7 @@ import {
   type WorkerId,
   type WorkerMessageMeta,
 } from "../../shared/index.ts";
+import { extractReportPrUrl } from "../markdown.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
 import { readStoredArtifact, workerIdsOf } from "./task-graphs/rows.ts";

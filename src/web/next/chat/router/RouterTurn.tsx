@@ -1,10 +1,11 @@
-import { memo, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { sanitizeAgentText } from "../../../../shared/index.ts";
 import type { RouterCommandRecord } from "../../../../shared/index.ts";
 import { describeFailure } from "../../../../shared/errors.ts";
-import { describeStep } from "../../../../shared/step-labels.ts";
+import { describeStep, STEP_TEXT } from "../../../../shared/step-labels.ts";
 import { DeviceScopeOf, useClient } from "../../../device-scope.tsx";
 import type { DeviceKey } from "../../../devices.ts";
+import type { ReplyKey } from "../../../reply-play/run.ts";
 import { errorLine, errorTitle } from "../../../format.ts";
 import type { ErrorLike } from "../../../format.ts";
 import { useForwardReply } from "../../../forward-reply.ts";
@@ -12,15 +13,18 @@ import { canRetryCommand } from "../../../router-stream.ts";
 import type { RouterTurnDestination, RouterTurnEntry } from "../../../router-stream.ts";
 import { retryStateOf } from "../../../router-commands.ts";
 import { TargetButton } from "../../../ui/button.tsx";
-import { TargetOwnMessage } from "../../../ui/prose.tsx";
+import { TargetOwnMessage, TargetReplyFoot } from "../../../ui/prose.tsx";
 import { GroupTitle, QuietLine, Row } from "../../../ui/row.tsx";
 import { useOpened } from "../messages/chat-acts.ts";
 import { CopyText } from "../messages/CopyText.tsx";
 import { MessageFiles } from "../messages/Files.tsx";
 import { attachedFiles } from "../messages/files.ts";
 import { OutgoingMessage } from "../messages/Own.tsx";
-import { RawFailure, ReplyFoot, StoppedLine } from "../messages/Process.tsx";
+import { useArrival, useRun } from "../messages/playing.ts";
+import { RawFailure, StoppedLine } from "../messages/Process.tsx";
 import { ReplyText } from "../messages/Reply.tsx";
+import { replyPartsOf } from "../messages/reply-parts.ts";
+import { Revealed } from "../messages/Revealed.tsx";
 import { Said } from "../messages/Said.tsx";
 import { EntryActs } from "./EntryActs.tsx";
 import { pendingOf } from "./pending.ts";
@@ -49,9 +53,24 @@ export function SentTo({ to, acts }: { to: RouterTurnDestination; acts: RouterAc
   return <Row name={to.name} end={opLabel ?? computer} onClick={() => open(deviceKey, conversationId)} />;
 }
 
+/** What Router said. It appears evenly if it came while the reader waited for it. */
+export function RouterReply({ playKey, text }: { playKey: ReplyKey; text: string }) {
+  const run = useRun(playKey, [text]);
+  const draw = useCallback((part: string) => <ReplyText text={part} />, []);
+  return run ? <Revealed run={run} isMessage draw={draw} /> : <ReplyText text={text} />;
+}
+
+/** Stands close under a reply: that it is still being written, then its Copy in the same place. */
+export function ReplyEnd({ copy, isPlaying }: { copy: string; isPlaying: boolean }) {
+  return <TargetReplyFoot>{isPlaying ? <QuietLine working>{STEP_TEXT.text}</QuietLine> : <CopyText text={copy} />}</TargetReplyFoot>;
+}
+
 /** What the project said to a message that went straight to it. */
 export function ProjectReply({ to, acts }: { to: RouterTurnDestination; acts: RouterActs }) {
   const state = useForwardReply(to, acts.storeForDevice, acts.clientForDevice(to.deviceKey));
+  const reply = "reply" in state ? state.reply : null;
+  const playKey = `${to.deviceKey}:${reply?.id}`;
+  const isPlaying = useArrival(playKey, reply && replyPartsOf(reply, false).join("\n\n"), state.kind === "waiting");
   if (state.kind === "silent" || state.kind === "unknown") return null;
   const failure = state.kind === "ended" && state.status === "failed" ? describeFailure(state.reason ?? "", { vendor: state.vendor }) : null;
   return (
@@ -62,7 +81,10 @@ export function ProjectReply({ to, acts }: { to: RouterTurnDestination; acts: Ro
       : (
         <DeviceScopeOf deviceKey={to.deviceKey}>
           <EntryActs device={to.deviceKey} pmId={to.pmId} conversationId={to.conversationId}>
-            <Said message={state.reply} foot={<ReplyFoot copy={state.reply.text} />} />
+            <div className="nc-parts">
+              <Said message={state.reply} playKey={playKey} foot={<ReplyEnd copy={state.reply.text} isPlaying={false} />} />
+              {isPlaying && <div className="nc-near"><ReplyEnd copy="" isPlaying /></div>}
+            </div>
           </EntryActs>
         </DeviceScopeOf>
       )}
@@ -96,15 +118,18 @@ export const RouterTurn = memo(function RouterTurn({ entry, host, acts }: { entr
   const plan = command?.plan ?? null;
   const reply = sanitizeAgentText(plan?.reply ?? "");
   const hasReply = reply.trim() !== "" && !(plan?.track === "A" && status === "dispatched");
+  const playKey = `router:${command?.id}`;
+  const isPlaying = useArrival(playKey, hasReply ? reply : null, status === "planning");
+  const hasEnd = hasReply && (isPlaying || (status !== "planning" && status !== "failed"));
   return (
     <EntryActs device={host} pmId={null} uploads>
       <div className="nc-parts">
         <Asked entry={entry} />
         {destinations.length > 0 && <div className="nc-workers">{destinations.map((to) => <SentTo key={to.key} to={to} acts={acts} />)}</div>}
-        {hasReply && <ReplyText text={reply} />}
+        {hasReply && <RouterReply playKey={playKey} text={reply} />}
         {plan?.replyTruncated === true && <QuietLine>Only the start of this reply was kept</QuietLine>}
-        {hasReply && status !== "planning" && status !== "failed" && <div className="nc-near"><ReplyFoot copy={reply} /></div>}
-        {status === "planning" && <QuietLine working>{describeStep(null)}</QuietLine>}
+        {hasEnd && <div className="nc-near"><ReplyEnd copy={reply} isPlaying={isPlaying} /></div>}
+        {status === "planning" && !isPlaying && <QuietLine working>{describeStep(null)}</QuietLine>}
         {status === "failed" && command && (
           <RouterFailure command={command} retryError={retryError} onRetry={live && canRetryCommand(command) ? () => acts.onRetry(command) : undefined} />
         )}

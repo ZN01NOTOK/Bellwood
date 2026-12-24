@@ -127,7 +127,7 @@ export const UI_TARGET = {
     attachment: 12,
     stop: 3,
   },
-  motionMs: { working: 2400, loading: 750, turn: 160, tint: 120 },
+  motionMs: { working: 2400, loading: 750, settle: 440, turn: 160, tint: 120 },
 } as const;
 
 export const LEGACY_UI_PARTS = {
@@ -328,7 +328,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:few-states",
-    rule: "Three dots show a state: they move while work runs, stand in a blue row when you are needed and in a gray row when something else is. An ink exclamation mark shows an error. Keep the supplied checklist order, completed steps first and remaining steps in creation order. A completed step has an ink disc with a check and every unfinished step has an empty ring. The current step has ink words, a little heavier, and a slightly stronger ring, and nothing in the list moves. Only a step that the data marks as in progress is current, and only while the work runs. Show pending question indicators only on the Router count, left column projects and Work questions. The left column marks only projects that are working, need you or failed. A Worker is working, waiting or failed. Work that is over shows the same ink disc with a check wherever it is listed, when it reported its work done. Work that gave up, failed or was cancelled never does. Working dots move one at a time into the empty corner. Light passes over the words that say what runs now, such as Thinking. Only that light and the marks for working and loading move, and they stand still with reduced motion.",
+    rule: "Three dots show a state: they move while work runs, stand in a blue row when you are needed and in a gray row when something else is. An ink exclamation mark shows an error. Keep the supplied checklist order, completed steps first and remaining steps in creation order. A completed step has an ink disc with a check and every unfinished step has an empty ring. The current step has ink words, a little heavier, and a slightly stronger ring, and nothing in the list moves. Only a step that the data marks as in progress is current, and only while the work runs. Show pending question indicators only on the Router count, left column projects and Work questions. The left column marks only projects that are working, need you or failed. A Worker is working, waiting or failed. Work that is over shows the same ink disc with a check wherever it is listed, when it reported its work done. Work that gave up, failed or was cancelled never does. Working dots move one at a time into the empty corner. Light passes over the words that say what runs now, such as Thinking. Of the states only that light and the marks for working and loading move, and they stand still with reduced motion.",
     never: ["A new state", "A mark on an idle project", "A see-through dot or line", "A warning about usage", "Light over words when nothing runs", "A guess at the current step"],
     retires: ["ui:single-source-work-status"],
   },
@@ -388,8 +388,8 @@ export const TARGET_RULES = [
   },
   {
     id: "target:replies",
-    rule: "Use message text for replies and code text for code. The line that says what runs now or how long the work took sits close under its reply, with the Copy of the whole reply on the same line once it is done. Copy always shows there and beside your own message. The button to the end of the conversation floats over the messages and takes no space. Preserve document structure and heading semantics at body size. Keep tables, images and charts within the message. The one picture of a reply is large. Several pictures, and every picture of your own message, are small and never larger than they are. Each has a hairline. Pictures stand on lines of their own over the file cards. Preserve alternative text for unavailable images. Use only sanitized chart output. Keep the report body, questions, links and files.",
-    never: ["A screen injecting HTML", "A chart that widens the conversation", "A Copy that waits for the pointer"],
+    rule: "Use message text for replies and code text for code. While work runs, the line that says what runs now is the last thing of its turn, under the text, the cards and the checklist. Once the work is over and its text still appears, that line says Writing without a time. After a stop it says Stopping without a time. When the work is over and its text has appeared, that line moves to the top of the turn within motionMs.settle and says how long the work took. A turn has one such line at any time. Copy of the whole reply is under its last text, and Copy of your own message is under its bubble at the side of the bubble. Both always show and take their room from the start. A reply that arrives while you look appears evenly and is never faster than it can be read. What already shows keeps its place, and what comes after waits. History, a conversation that opens and reduced motion show everything at once in its place. The button to the end of the conversation floats over the messages and takes no space. Preserve document structure and heading semantics at body size. Keep tables, images and charts within the message. The one picture of a reply is large. Several pictures, and every picture of your own message, are small and never larger than they are. Each has a hairline. Pictures stand on lines of their own over the file cards. Preserve alternative text for unavailable images. Use only sanitized chart output. Keep the report body, questions, links and files.",
+    never: ["A screen injecting HTML", "A chart that widens the conversation", "A Copy that waits for the pointer", "Two lines about the same work", "A time that is longer than the work took", "Text that moves while it is read"],
     retires: [],
   },
   {

@@ -19,7 +19,7 @@ export function EntryActs({ device, pmId, conversationId, uploads = false, child
   uploads?: boolean;
   children: ReactNode;
 }) {
-  const { opened } = useChatActs();
+  const { opened, player } = useChatActs();
   const client = useClient();
   const server = useServerInfo();
   const openPreview = useOpenPreview();
@@ -39,13 +39,14 @@ export function EntryActs({ device, pmId, conversationId, uploads = false, child
   const acts = useMemo(() => ({
     device,
     opened,
+    player,
     onPicture: (_source: number | string, file: ChatFile) => open(file, setPicture),
     ...(openPreview ? {
       onOpenFile: (file: ChatFile) => open(file, (preview, held) => openPreview({
         origin: "conversation", file: preview, held, returnLabel: null, scope: { client, server }, reading: { position: { top: 0, left: 0 } },
       })),
     } : {}),
-  }), [device, opened, open, openPreview, client, server]);
+  }), [device, opened, player, open, openPreview, client, server]);
   return (
     <ChatActsContext.Provider value={acts}>
       <ContentOwner pmId={pmId} conversationId={conversationId}>{children}</ContentOwner>

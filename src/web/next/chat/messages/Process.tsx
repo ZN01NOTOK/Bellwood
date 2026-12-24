@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
 import type { Message } from "../../../../shared/index.ts";
 import { SECOND_TICK_MS } from "../../../limits.ts";
+import { useWorkMark } from "../../../reply-play/glide.ts";
 import { formatDuration, workedFor } from "../../../step-labels.ts";
 import type { ChecklistStepView, TurnProgressView } from "../../../turn-progress.ts";
 import { TargetReplyFoot } from "../../../ui/prose.tsx";
@@ -12,25 +12,21 @@ import { runningTextAt, runningTimeAt } from "./running-line.ts";
 import type { RunningLine } from "./running-line.ts";
 import { stepLineOf } from "./steps.ts";
 
-/** Closes a reply with its Copy, after what `line` says about the work. What the line opens goes under both. */
-export function ReplyFoot({ line, copy, children }: { line?: ReactNode; copy?: string | undefined; children?: ReactNode }) {
-  return (
-    <div className="nc-parts">
-      <TargetReplyFoot>{line}{copy !== undefined && <CopyText text={copy} />}</TargetReplyFoot>
-      {children}
-    </div>
-  );
-}
-
-/** What the agent does now, with its time. It opens the steps so far. */
+/** What the agent does now, with its time. The steps so far open over it, so that it stays the last line. */
 export function RunningNow({ id, line, steps }: { id: string; line: RunningLine; steps: readonly Message[] }) {
   const [isOpen, toggle] = useOpened(`${id}:now`);
   const now = useNow(SECOND_TICK_MS, line.startedAt === null ? line.retryAt : Infinity);
   const time = runningTimeAt(line, now);
+  const mark = useWorkMark("now");
   return (
-    <ReplyFoot line={<QuietLine working={line.isWorking} {...(time === undefined ? {} : { time })} {...(steps.length > 0 ? { onOpen: toggle, expanded: isOpen } : {})}>{runningTextAt(line, now)}</QuietLine>}>
-      {isOpen && steps.length > 0 && <StepLines steps={steps.map(stepLineOf)} />}
-    </ReplyFoot>
+    <>
+      {isOpen && steps.length > 0 && <div className="nc-steps"><StepLines steps={steps.map(stepLineOf)} /></div>}
+      <div ref={mark}>
+        <TargetReplyFoot>
+          <QuietLine working={line.isWorking} {...(time === undefined ? {} : { time })} {...(steps.length > 0 ? { onOpen: toggle, expanded: isOpen } : {})}>{runningTextAt(line, now)}</QuietLine>
+        </TargetReplyFoot>
+      </div>
+    </>
   );
 }
 
@@ -73,42 +69,42 @@ export function StoppedLine({ id, reason }: { id: string; reason: string }) {
   );
 }
 
-/** How long a piece of work took, and what was done in it. */
-export function EndedWork({ id, view, isStopped, failure, copy }: {
+/** How long a piece of work took, over its reply, and what was done in it. */
+export function WorkDone({ id, view, isStopped, failure }: {
   id: string;
   view: Extract<TurnProgressView, { kind: "ended_summary" | "ended_expandable" }>;
   isStopped: boolean;
   failure: string | null;
-  copy: string | undefined;
 }) {
   const [isOpen, toggle] = useOpened(id);
+  const mark = useWorkMark("done");
   const hasSteps = view.kind === "ended_expandable";
   const text = isStopped ? `Stopped after ${formatDuration(view.workedForMs)}` : workedFor(view.workedForMs);
-  if (!hasSteps && failure === null) return <ReplyFoot line={<QuietLine>{text}</QuietLine>} copy={copy} />;
+  const canOpen = hasSteps || failure !== null;
   return (
-    <ReplyFoot line={<QuietLine onOpen={toggle} expanded={isOpen}>{text}</QuietLine>} copy={copy}>
+    <div className="nc-parts">
+      <div ref={mark}><QuietLine {...(canOpen ? { onOpen: toggle, expanded: isOpen } : {})}>{text}</QuietLine></div>
       {isOpen && hasSteps && view.steps && <div>{view.steps.map((step) => <EndedStep key={step.item.id} id={id} step={step} />)}</div>}
       {isOpen && hasSteps && !view.steps && <StepLines steps={view.unassigned.map(stepLineOf)} />}
       {isOpen && failure !== null && <RawFailure text={failure} />}
-    </ReplyFoot>
+    </div>
   );
 }
 
-/** The checklist, the line under a reply and what it opens. `copy` is the whole reply, once it is done. */
-export function TurnWork({ id, view, line, isStopped, failure, copy }: { id: string; view: TurnProgressView; line: RunningLine | null; isStopped: boolean; failure: string | null; copy: string | undefined }) {
-  if (view.kind === "hidden") return copy === undefined ? null : <ReplyFoot copy={copy} />;
-  if (view.kind !== "running") return <EndedWork id={id} view={view} isStopped={isStopped} failure={failure} copy={copy} />;
+/** What runs now, under everything that the turn has so far: its checklist, then the one line that stays last. */
+export function WorkNow({ id, view, line, isUnderText }: { id: string; view: Extract<TurnProgressView, { kind: "running" }>; line: RunningLine | null; isUnderText: boolean }) {
+  const mark = useWorkMark("list");
   return (
     <>
       {view.steps && (
-        <div>
+        <div ref={mark}>
           {view.steps.map(({ item }) => {
             const isNow = item.status === "in_progress" && line !== null;
             return <ChecklistRow key={item.id} state={item.status === "completed" ? "done" : isNow ? "now" : undefined}>{isNow ? item.activeTitle ?? item.title : item.title}</ChecklistRow>;
           })}
         </div>
       )}
-      {line && <RunningNow id={id} line={line} steps={view.activeProcess} />}
+      {line && <div className={view.steps || isUnderText ? "nc-near" : ""}><RunningNow id={id} line={line} steps={view.activeProcess} /></div>}
     </>
   );
 }

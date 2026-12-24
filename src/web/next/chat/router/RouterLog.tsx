@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
 import { useAllWaiting } from "../../../data-view.ts";
 import type { DeviceView } from "../../../devices.ts";
+import { ReplyPlayer } from "../../../reply-play/player.ts";
 import { useListHold, useSettledPress, useWhileFree } from "../../../use-list-hold.ts";
 import type { RouterChat } from "../../../use-router-chat.ts";
 import { useRouterEntries } from "../../../use-router-entries.ts";
@@ -12,6 +13,7 @@ import { useScrollArea } from "../../../ui/scroll-area.ts";
 import { ChevronDown } from "../../../ui/target-icons.ts";
 import { LogHead } from "../ChatLog.tsx";
 import { ChatActsContext, createOpened } from "../messages/chat-acts.ts";
+import { replyReader } from "../messages/reply-parts.ts";
 import type { RouterActs } from "./router-acts.ts";
 import { RouterBriefing } from "./RouterBriefing.tsx";
 import { RouterTurn } from "./RouterTurn.tsx";
@@ -44,6 +46,14 @@ export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
   const { slots, turn } = useWaitingList(useAllWaiting().cards, hold);
   // What is said meanwhile would push the cards, so it waits until the mouse has left them.
   const entries = useWhileFree(all, hold.isStill);
+  const [player] = useState(() => new ReplyPlayer(replyReader(false)));
+  // A reply that grows would push the cards under it away from the one who is about to press there.
+  const pace = hold.isStill ? "still" : hold.isFree || slots.length === 0 ? "even" : "whole";
+  useLayoutEffect(() => player.setPace(pace), [player, pace]);
+  const waiting = commands.pendingTurns.length;
+  useEffect(() => {
+    if (waiting > 0) player.hurry();
+  }, [player, waiting]);
   const log = useRouterLog({
     entries,
     ownCount: stream.turns.length + commands.pendingTurns.length,
@@ -67,7 +77,7 @@ export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
   });
   const scroll = useScrollArea(log.logRef);
   const [opened] = useState(createOpened);
-  const shared = useMemo(() => ({ device: host.key, opened }), [host.key, opened]);
+  const shared = useMemo(() => ({ device: host.key, opened, player }), [host.key, opened, player]);
   const { loadEarlier: retry } = log;
   const onRetry = useCallback(() => retry(), [retry]);
   return (

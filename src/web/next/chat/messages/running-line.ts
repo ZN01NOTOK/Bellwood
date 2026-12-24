@@ -15,6 +15,12 @@ export interface RunningLine {
   readonly retryAt: number | null;
 }
 
+const WRITING: RunningLine = { text: STEP_TEXT.text, isWorking: true, startedAt: null, retryAt: null };
+const STOPPING: RunningLine = { ...WRITING, text: STEP_TEXT.stopping };
+
+/** What the line says while the text of work that is over still appears. It counts no more, or it would pass the time that the work took. */
+export const lineAfterWork = ({ text }: RunningLine): RunningLine => (text === STOPPING.text ? STOPPING : WRITING);
+
 /** What the agent does now, or null when it does nothing. */
 export function runningLineOf(session: SessionState | null): RunningLine | null {
   if (session === null || !hasAgentStatus(session)) return null;
@@ -23,7 +29,8 @@ export function runningLineOf(session: SessionState | null): RunningLine | null 
     const resetsAt = session.rateLimit?.resetsAt;
     return { ...line, isWorking: false, text: rateLimitedText(resetsAt ? formatResetTime(resetsAt) : null) };
   }
-  if (session.activity === "stopping" || session.activity === "preparing" || session.activity === "background") return { ...line, text: STEP_TEXT[session.activity] };
+  if (session.activity === "stopping") return STOPPING;
+  if (session.activity === "preparing" || session.activity === "background") return { ...line, text: STEP_TEXT[session.activity] };
   if (session.apiRetry) return { ...line, isWorking: false, text: "Reconnecting", retryAt: session.apiRetry.retryAt };
   return { ...line, text: describeStep(session.step) };
 }

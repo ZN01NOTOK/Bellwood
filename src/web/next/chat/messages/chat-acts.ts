@@ -4,7 +4,9 @@ import type { StoreApi } from "zustand";
 import type { ConversationId, MessageId } from "../../../../shared/index.ts";
 import { LOCAL_DEVICE } from "../../../devices.ts";
 import type { DeviceKey } from "../../../devices.ts";
+import { ReplyPlayer } from "../../../reply-play/player.ts";
 import type { ChatFile } from "./files.ts";
+import { replyReader } from "./reply-parts.ts";
 
 interface Opened {
   readonly keys: ReadonlySet<string>;
@@ -18,6 +20,8 @@ export const createOpened = (): OpenedStore => createStore(() => ({ keys: new Se
 export interface ChatActs {
   readonly device: DeviceKey;
   readonly opened: OpenedStore;
+  /** Shows the replies that arrive during this visit. */
+  readonly player: ReplyPlayer;
   readonly onPicture?: (source: MessageId | string, file: ChatFile) => void;
   /** Left out where a Worker has no place to open. Its row is then only shown. */
   readonly onOpenWorker?: ((id: ConversationId) => void) | undefined;
@@ -25,7 +29,10 @@ export interface ChatActs {
   readonly onOpenFile?: ((file: ChatFile) => void) | undefined;
 }
 
-export const ChatActsContext = createContext<ChatActs>({ device: LOCAL_DEVICE, opened: createOpened() });
+/** For places where nothing arrives. */
+export const idlePlayer = new ReplyPlayer(replyReader(false));
+
+export const ChatActsContext = createContext<ChatActs>({ device: LOCAL_DEVICE, opened: createOpened(), player: idlePlayer });
 
 export const useChatActs = (): ChatActs => useContext(ChatActsContext);
 

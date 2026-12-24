@@ -87,7 +87,8 @@ export function useVirtualRows({ scrollRef, listRef, count, getItemKey, followin
     measureElement(node, entry, instance) {
       // Refresh row starts between synchronous ref measurements so resizeItem compares against the already adjusted offset.
       if (prepending && !entry) instance.getTotalSize();
-      return measureElement(node, entry, instance);
+      // Entries come one frame late, and a row that grows in every frame has another height by then.
+      return direct && entry ? (node as HTMLElement).offsetHeight : measureElement(node, entry, instance);
     },
     // Footer padding puts the virtual end above the physical bottom of the scroller.
     scrollEndThreshold: following ? undefined : -1,

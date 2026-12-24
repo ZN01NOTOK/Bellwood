@@ -1,38 +1,23 @@
 import { memo, useCallback, useMemo } from "react";
 import type { ReactNode } from "react";
-import { APP_APPROVAL_SETTLED_LABELS, askOf, isBlankAgentTextMessage, sanitizeAgentText } from "../../../../shared/index.ts";
-import type { Message, SentFile } from "../../../../shared/index.ts";
+import { APP_APPROVAL_SETTLED_LABELS, askOf, isBlankAgentTextMessage } from "../../../../shared/index.ts";
+import type { Message } from "../../../../shared/index.ts";
 import { useClient } from "../../../device-scope.tsx";
 import { formatTime } from "../../../format.ts";
-import { displayText } from "../../../markdown-files.ts";
+import { useWorkMark } from "../../../reply-play/glide.ts";
+import type { ReplyKey } from "../../../reply-play/run.ts";
 import { TargetOwnMessage } from "../../../ui/prose.tsx";
 import type { ProseTarget } from "../../../ui/prose.tsx";
 import { QuietLine } from "../../../ui/row.tsx";
 import { useMessageMark } from "../../../useMessageLog.ts";
-import { fullReportOf, pullRequestName } from "../../../worker-report-view.ts";
-import type { FullReport } from "../../../worker-report-view.ts";
 import { useChatActs } from "./chat-acts.ts";
 import { CopyText } from "./CopyText.tsx";
 import { MessageFiles } from "./Files.tsx";
 import { chatFilesOf, filesOfReply } from "./files.ts";
+import { useRun } from "./playing.ts";
 import { ReplyText } from "./Reply.tsx";
-
-/** What a Worker says at the end of its work, with where it left the plan and its pull request. */
-export function WorkerReport({ report, files, opens }: {
-  report: FullReport;
-  files?: SentFile[];
-  opens?: (target: ProseTarget) => (() => void) | undefined;
-}) {
-  const { summary, body, deviation, question, pr } = report;
-  const parts = [
-    summary,
-    body,
-    deviation && `Changed from the plan: ${deviation}`,
-    question && `Question: ${question}`,
-    pr && `[${pullRequestName(pr)}](<${pr}>)`,
-  ].filter((part) => part !== null);
-  return <>{parts.map((part, i) => <ReplyText key={i} text={part} files={files} opens={opens} />)}</>;
-}
+import { replyPartsOf } from "./reply-parts.ts";
+import { Revealed } from "./Revealed.tsx";
 
 /** What nobody chose: the permission ran out, or went with the Worker that asked. */
 const ENDED_PERMISSIONS: readonly (string | undefined)[] = [APP_APPROVAL_SETTLED_LABELS.expired, APP_APPROVAL_SETTLED_LABELS.revoked];
@@ -49,28 +34,37 @@ export function AskOutcome({ message }: { message: Message }) {
   return ask.answered && answer !== "" ? <TargetOwnMessage actions={<CopyText text={answer} />}>{answer}</TargetOwnMessage> : null;
 }
 
-/** One message of the agent. In a Worker's own conversation a report shows its parts. `foot` is the line of the whole reply, given to its last message. */
-export const Said = memo(function Said({ message, hasReports = false, foot }: { message: Message; hasReports?: boolean; foot?: ReactNode }) {
+/** One message of the agent. `foot` is the Copy of the whole reply, given to its last message. */
+export const Said = memo(function Said({ message, playKey = message.id, hasReports = false, foot }: {
+  message: Message;
+  /** What the player calls this message, where messages of several computers stand together. */
+  playKey?: ReplyKey;
+  hasReports?: boolean;
+  foot?: ReactNode;
+}) {
   const mark = useMessageMark(message.id);
+  const late = useWorkMark("late");
   const client = useClient();
   const files = useMemo(() => filesOfReply(message), [message]);
-  const text = useMemo(() => sanitizeAgentText(message.text), [message.text]);
+  const parts = useMemo(() => replyPartsOf(message, hasReports), [message, hasReports]);
+  const run = useRun(playKey, parts);
   const { onPicture } = useChatActs();
   const attached = useMemo(() => chatFilesOf(files, message.id, client.url), [files, message.id, client]);
-  const cards = useMemo(() => attached.filter((file, i) => !file.isImage || !text.includes(files[i]!.href)), [attached, files, text]);
+  const cards = useMemo(() => attached.filter((file, i) => !file.isImage || !message.text.includes(files[i]!.href)), [attached, files, message.text]);
   const opens = useCallback(({ kind, url, sentIndex }: ProseTarget) => {
     if (!onPicture || kind !== "image" || sentIndex === undefined) return;
     const file = attached[sentIndex];
     if (file?.isImage && file.url === url) return () => onPicture(message.id, file);
   }, [attached, message.id, onPicture]);
-  const report = hasReports && askOf(message) === null ? fullReportOf(text) : null;
+  const draw = useCallback((text: string) => <ReplyText text={text} files={files} opens={opens} />, [files, opens]);
   if (isBlankAgentTextMessage(message)) return null;
+  const isPlaying = run !== null && !run.finished;
   return (
     <div ref={mark} className="nc-parts">
-      {report ? <WorkerReport report={report} files={files} opens={opens} /> : <ReplyText text={displayText(text)} files={files} opens={opens} />}
-      <MessageFiles source={message.id} files={cards} />
-      {foot !== undefined && <div className="nc-near">{foot}</div>}
-      <AskOutcome message={message} />
+      {run ? <Revealed run={run} isMessage draw={draw} /> : parts.map((part, i) => <ReplyText key={i} text={part} files={files} opens={opens} />)}
+      {!isPlaying && cards.length > 0 && <div ref={late}><MessageFiles source={message.id} files={cards} /></div>}
+      {!isPlaying && foot !== undefined && <div ref={late} className="nc-near">{foot}</div>}
+      {!isPlaying && <AskOutcome message={message} />}
     </div>
   );
 });

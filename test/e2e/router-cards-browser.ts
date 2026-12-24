@@ -20,6 +20,7 @@ const PROJECTS = [BILLING, WEBSITE, NEWS, DOCS, PHONES].map(({ project }) => pro
 
 const KEPT = "Keep the old backups? Keep both copies";
 const WAITS = "Publish the new landing page? Wait for review";
+const REPLY = Array.from({ length: 6 }, (_, i) => `Part ${i + 1}: the nightly export ran for every customer, the invoices are out and the backup of the old database is complete.`).join("\n\n");
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 let browser: Browser;
@@ -63,6 +64,8 @@ async function open({ latency = 80, touch = false }: Setup) {
     elsewhere.add(ask.text);
     ledger.resolveRouterItem(item!.id, { clientId: "elsewhere", optionIndex: 2 });
   };
+  const asked = ledger.createRouterCommand({ clientId: "ask-router", inputText: "How is everything?", vendor: "claude", status: "planning" }).command;
+  const reply = () => ledger.updateRouterCommand(asked.id, { status: "answered", plan: { intent: "answer", reply: REPLY, actions: [], track: "B" } });
   const stored = () => PROJECTS.flatMap((name) => ledger.snapshot().conversations.find(({ conversation }) => conversation.id === ids[`${name}:conversation`])!.messages.flatMap((message) => {
     const ask = askOf(message);
     return ask?.chosenOption && !elsewhere.has(message.text) ? [`${message.text} ${ask.chosenOption}`] : [];
@@ -102,7 +105,7 @@ async function open({ latency = 80, touch = false }: Setup) {
     await server.stop();
     assert.deepEqual(errors, []);
   };
-  return { page, net, add, answerElsewhere, stored, card, answersOf, press, rest, close };
+  return { page, net, add, reply, answerElsewhere, stored, card, answersOf, press, rest, close };
 }
 type Desk = Awaited<ReturnType<typeof open>>;
 
@@ -200,6 +203,24 @@ describe("a press on the waiting cards answers what was read, or nothing", { con
       await sleep(400 + gap);
       await press(at);
     });
+  }
+
+  for (const touch of [false, true]) for (const gap of [100, 700]) {
+    misclick(`a reply of Router appears above, ${gap} ms${touch ? ", touch" : ""}`, [WAITS], sparedAt(gap, []), async ({ page, reply, card, rest, press }) => {
+      reply();
+      await page.getByText("Part 1").waitFor();
+      await sleep(1500);
+      // The text goes on until the mouse is in the card, so the place is only known then.
+      if (!touch) await rest("Website", 1);
+      const before = await rest("Website", 1);
+      const isPlaying = async () => (await page.getByText("Writing", { exact: true }).count()) === 1;
+      assert.equal(await isPlaying(), !touch);
+      await sleep(gap);
+      const now = (await card("Website").locator(".t-answer").nth(1).boundingBox())!;
+      assert.ok(Math.abs(now.y + now.height / 2 - before.y) < 1, "the card moved under the pointer");
+      assert.equal(await isPlaying(), !touch);
+      await press(before);
+    }, { touch });
   }
 
   misclick("Enter is held down and the next question has the same answers", [KEPT], null, async ({ page, add, answersOf, card }) => {

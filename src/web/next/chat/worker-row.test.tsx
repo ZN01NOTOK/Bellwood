@@ -8,7 +8,7 @@ import { formatTime } from "../../format.ts";
 import type { ReadsStore } from "../../read-view.ts";
 import { initialState, reducer } from "../../state.ts";
 import { makeConvSnapshot, makePm, makeSession, makeSnapshot, makeWorkerLine } from "../../test-utils.ts";
-import { ChatActsContext, createOpened } from "./messages/chat-acts.ts";
+import { ChatActsContext, createOpened, idlePlayer } from "./messages/chat-acts.ts";
 import { WorkerRow } from "./messages/Notices.tsx";
 
 const NOW = 1_800_000_000_000;
@@ -33,7 +33,7 @@ function show(device: string, state: ReturnType<typeof stateOf> | null) {
   const reads: ReadsStore = { ...createStore(() => new Map()), live: { ...live, ensureConversation: vi.fn() } };
   render(
     <DeviceReadsProvider value={reads}>
-      <ChatActsContext.Provider value={{ device, opened: createOpened() }}>
+      <ChatActsContext.Provider value={{ device, opened: createOpened(), player: idlePlayer }}>
         <WorkerRow line={failed.meta as unknown as Parameters<typeof WorkerRow>[0]["line"]} at={failed.createdAt} />
       </ChatActsContext.Provider>
     </DeviceReadsProvider>,

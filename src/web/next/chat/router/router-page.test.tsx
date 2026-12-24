@@ -114,6 +114,34 @@ it("shows what was said, where it went and what the projects reported, and count
   expect(location.hash).toBe("#/c/1");
 });
 
+it("lets a reply appear that was waited for, says Writing without a time until then, and then offers its Copy", async () => {
+  const planning = command({ status: "planning", plan: null, updatedAt: 20_000 });
+  await open({ commands: [planning] });
+  const log = within(page().getByRole("log"));
+  expect(log.getByText("Working")).toBeInTheDocument();
+  expect(log.getAllByRole("button", { name: "Copy" })).toHaveLength(1);
+  act(() => FakeWebSocket.last.push(changeOf(11, "router.command.updated", { command: command({ updatedAt: 21_000 }) })));
+  const reply = log.getByText("busy");
+  expect(reply.closest(".nc-playing")).not.toBeNull();
+  expect(log.getByText("Writing").closest(".t-quiet")).toHaveTextContent(/^Writing$/);
+  expect(log.queryByText("Working")).toBeNull();
+  await waitFor(() => expect(log.queryByText("Writing")).toBeNull(), { timeout: 4_000 });
+  expect(reply).toBeInTheDocument();
+  expect(reply.closest(".nc-playing")).toBeNull();
+  const [own, whole] = log.getAllByRole("button", { name: "Copy" });
+  const isBefore = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  expect(isBefore(log.getByText("Which project is busy?"), own!)).toBe(true);
+  expect(isBefore(reply, whole!)).toBe(true);
+});
+
+it("shows a reply at once that was there when the page opened", async () => {
+  await open({ commands: [command()] });
+  const log = within(page().getByRole("log"));
+  expect(log.getByText("busy").closest(".nc-playing")).toBeNull();
+  expect(log.queryByText("Writing")).toBeNull();
+  expect(log.getAllByRole("button", { name: "Copy" })).toHaveLength(2);
+});
+
 it("sends to Router, or straight to a project picked with @, which can be taken off again", async () => {
   const { api, user } = await open();
   await user.type(box(), "Who is free?{Enter}");

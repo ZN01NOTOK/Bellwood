@@ -25,6 +25,7 @@ import {
   type SessionId,
   VENDOR_LIST,
 } from "../shared/index.ts";
+import { remarkBareUrls } from "../shared/bare-url.ts";
 import { resolveUpload, sanitizeFileName } from "./uploads.ts";
 import {
   isPathInsideOrEqual,
@@ -69,7 +70,7 @@ export function createSentFileIoSlots(max = MAX_SENT_FILE_IO_INFLIGHT) {
 /** Copies land in a temp-named directory and are renamed when complete; startup removes leftovers. */
 const PARTIAL_PREFIX = ".partial-";
 
-const markdown = unified().use(remarkParse).use(remarkGfm);
+const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkBareUrls);
 
 export function sentFileId(name: string, contentSha256: string): string {
   return createHash("sha256").update(`${name}\u0000${contentSha256}`).digest("hex").slice(0, 16);

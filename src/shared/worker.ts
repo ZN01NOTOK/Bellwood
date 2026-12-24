@@ -1,4 +1,5 @@
 import { agentTextOf } from "./attachments.ts";
+import { BARE_URL } from "./bare-url.ts";
 import { truncateChars } from "./domain.ts";
 import { feishuDeliveryOriginOf, feishuDeliveryPrefixes } from "./feishu.ts";
 import type { Message, WorkerId, WorkerEvent, WorkerLineStatus } from "./domain.ts";
@@ -64,7 +65,6 @@ const NO_COMMIT = "无";
 const NO_PR_PREFIX = /^无(?:$|[（(\s，,。；;：:—-])/u;
 const NONE_WORDS = new Set(["无", "没有", "暂无", "none", "n/a"]);
 const NONE_WITH_PAREN = /^无\s*[（(][^）)\r\n]*[）)][。.\s]*$/u;
-const HTTP_URL_IN_TEXT = /https?:\/\/[^\s<>)"'）\]】]+/iu;
 
 export function isReportFieldNone(raw: string): boolean {
   const trimmed = raw.trim();
@@ -80,9 +80,9 @@ export function hasReportQuestion(questions: string): boolean {
 
 export function extractReportPrUrl(pr: string | null | undefined): string | null {
   if (!pr) return null;
-  const match = HTTP_URL_IN_TEXT.exec(pr.trim());
+  const match = BARE_URL.exec(pr.trim());
   if (match === null) return null;
-  const url = match[0].replace(/[.,;。，；!！?？]+$/u, "");
+  const url = match[0].replace(/[.,;!?]+$/u, "");
   return /^https?:\/\/\S+$/iu.test(url) ? url : null;
 }
 

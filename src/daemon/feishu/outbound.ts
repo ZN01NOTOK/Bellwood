@@ -2,6 +2,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type { Change } from "../../shared/api.ts";
+import { remarkBareUrls } from "../../shared/bare-url.ts";
 import { askOf, isHandoverTraffic, type ConversationId, type Message, type MessageId, type PmId } from "../../shared/domain.ts";
 import type { Deliverable } from "../../shared/deliverables.ts";
 import { feishuOriginOf } from "../../shared/feishu.ts";
@@ -159,7 +160,7 @@ interface MdastNode {
   position?: { start: { offset?: number }; end: { offset?: number } };
 }
 
-const markdownParser = unified().use(remarkParse).use(remarkGfm);
+const markdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkBareUrls);
 // Card Markdown only accepts uploaded image keys; any other image URL fails the whole card with 200570.
 const FEISHU_IMAGE_KEY = /^img_[\w-]+$/;
 const WEB_URL = /^https?:\/\//i;

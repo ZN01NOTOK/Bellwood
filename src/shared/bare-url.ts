@@ -1,0 +1,96 @@
+/**
+ * Full-width marks end a bare address, and so do the curly quotes, ellipsis and dash that Chinese shares with English.
+ * The middle dot and the en dash stay out because real page addresses contain them.
+ */
+const FULL_WIDTH_MARK = "(?:[“”‘’…—]|(?=[\\p{P}\\p{S}\\p{Zs}])[\\u3000-\\u303f\\ufe10-\\ufe1f\\ufe30-\\ufe6f\\uff00-\\uffef])";
+const MARK = new RegExp(FULL_WIDTH_MARK, "u");
+const MARKS = new RegExp(`(${FULL_WIDTH_MARK})`, "u");
+const MAY_HOLD_ADDRESS = /https?:\/\/|www\./iu;
+
+/** The first address written in plain text, up to white space, a closing mark or full-width punctuation. */
+export const BARE_URL = new RegExp(`https?:\\/\\/(?:(?!${FULL_WIDTH_MARK})[^\\s<>)"'\\]])+`, "iu");
+
+type Code = number | null;
+type State = (code: Code) => State | undefined;
+type Try = (construct: Construct, ok: State, nok?: State) => State;
+interface Effects {
+  attempt: Try;
+  check: Try;
+}
+interface Construct {
+  name?: string;
+  tokenize: (this: unknown, effects: Effects, ok: State, nok: State) => State;
+}
+type ConstructMap = Record<string, Construct | Construct[]>;
+interface TextNode {
+  type: string;
+  value?: string;
+  children?: TextNode[];
+}
+interface ParserData {
+  micromarkExtensions?: { text?: ConstructMap }[];
+  fromMarkdownExtensions?: unknown[];
+}
+
+const isMark = (code: Code) => code !== null && code > 127 && MARK.test(String.fromCharCode(code));
+
+/** Shows the parser the end of the text where a mark stands, so what follows is read as ordinary Markdown. */
+function endAtMark(construct: Construct): Construct {
+  return {
+    ...construct,
+    tokenize(effects, ok, nok) {
+      let actual: Code = null;
+      let left = false;
+      // The tokenizer itself must get the real character back, or its own checks fail.
+      const real = (state: State): State => () => state(actual);
+      const leave = (state: State): State => () => {
+        left = true;
+        return state(actual);
+      };
+      const part = (inner: Construct): Construct => ({
+        ...inner,
+        tokenize(partEffects, partOk, partNok) {
+          return inner.tokenize.call(this, within(partEffects), real(partOk), real(partNok));
+        },
+      });
+      const within = (outer: Effects): Effects => ({
+        ...outer,
+        attempt: (inner, ...states) => outer.attempt(part(inner), ...states),
+        check: (inner, ...states) => outer.check(part(inner), ...states),
+      });
+      const step = (state: State): State => (code) => {
+        actual = code;
+        const next = state(isMark(code) ? null : code);
+        return left || next === undefined ? next : step(next);
+      };
+      return step(construct.tokenize.call(this, within(effects), leave(ok), leave(nok)));
+    },
+  };
+}
+
+const bounded = (construct: Construct) =>
+  construct.name === "protocolAutolink" || construct.name === "wwwAutolink" ? endAtMark(construct) : construct;
+
+/** remark-gfm searches the remaining text for addresses again, one text node at a time. */
+function splitAtMarks(node: TextNode): void {
+  if (node.children === undefined || node.type === "link" || node.type === "linkReference") return;
+  node.children = node.children.flatMap((child) => {
+    if (child.type === "text" && child.value !== undefined && MAY_HOLD_ADDRESS.test(child.value) && MARK.test(child.value)) {
+      return child.value.split(MARKS).filter((value) => value !== "").map((value) => ({ type: "text", value }));
+    }
+    splitAtMarks(child);
+    return [child];
+  });
+}
+
+/** Ends bare addresses at full-width punctuation. Must run after remarkGfm, whose address rules it narrows. */
+export function remarkBareUrls(this: { data: () => unknown }): void {
+  const data = this.data() as ParserData;
+  for (const extension of data.micromarkExtensions ?? []) {
+    if (extension.text === undefined) continue;
+    extension.text = Object.fromEntries(
+      Object.entries(extension.text).map(([code, constructs]) => [code, Array.isArray(constructs) ? constructs.map(bounded) : bounded(constructs)]),
+    );
+  }
+  data.fromMarkdownExtensions?.unshift({ transforms: [splitAtMarks] });
+}

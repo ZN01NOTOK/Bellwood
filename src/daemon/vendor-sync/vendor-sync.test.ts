@@ -654,6 +654,17 @@ enabled = true
       expect(previewBody.mcpServers).toHaveLength(1);
       expect(previewBody.mcpServers[0].name).toBe("demo");
       expect(JSON.stringify(previewBody)).not.toContain("sk-1234567890");
+      const choice = { kind: "mcp", key: "demo", choice: "skip" };
+      const put = (payload: object) => app.inject({ method: "PUT", url: API_PATHS.vendorSyncChoice, headers: { host, origin, cookie }, payload });
+      expect(previewBody.choices).toEqual([]);
+      expect((await put({ ...choice, choice: "delete" })).statusCode).toBe(400);
+      expect((await put({ ...choice, key: "missing" })).statusCode).toBe(404);
+      expect((await put(choice)).statusCode).toBe(200);
+      const again = await app.inject({ method: "GET", url: API_PATHS.vendorSyncPreview, headers: { host, cookie } });
+      expect(again.json().choices).toEqual([choice]);
+      expect(again.json().mcpServers).toEqual(previewBody.mcpServers);
+      expect(existsSync(join(userHome, ".codex", "config.toml"))).toBe(false);
+      expect((await put({ ...choice, choice: "sync" })).statusCode).toBe(200);
 
       // 非法字段被 Zod strict 拦截回 400
       const badRes = await app.inject({

@@ -1029,10 +1029,10 @@ iframe.t-inline-file[sandbox] { color-scheme: light; background: Canvas; }
 .t-image-open:focus-visible,
 .t-link:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: 2px; }
 
-.t-qr-code {
+.t-panel [data-qr] {
   display: block;
   width: min(100%, 11rem);
   margin: 1rem auto;
 }
-.t-qr-code rect { fill: white; }
-.t-qr-code path { fill: black; }
+.t-panel [data-qr] rect { fill: white; }
+.t-panel [data-qr] path { fill: black; }

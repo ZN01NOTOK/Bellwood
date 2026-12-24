@@ -7,12 +7,12 @@ import { useDeviceRead } from "../../read-view.ts";
 import type { SettingsComputer } from "../../settings-device-target.ts";
 import { useProviderSheet } from "../../settings-drafts.ts";
 import { useProvidersSetting } from "../../settings-model.ts";
-import { TargetIconButton } from "../../ui/button.tsx";
 import { LoadFailed } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";
+import { SettingsRefresh } from "./SettingsRefresh.tsx";
+import { computerIssue } from "./computer-issue.ts";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { Strip } from "../../ui/strip.tsx";
-import { RefreshCw } from "../../ui/target-icons.ts";
 import { ProviderAccount } from "./ProviderAccount.tsx";
 import { ProviderList } from "./ProviderList.tsx";
 import { ProviderSignIn } from "./ProviderSignIn.tsx";
@@ -49,8 +49,8 @@ export function ProvidersPage({ device, computers, onClose, escape }: {
   });
   const failed = status?.providers.find(p => p.job?.phase === "failed" && (!item || p === item));
   const update = failed?.job?.kind === "update";
-  const message = !writable ? "Computer offline" : failure?.key === deviceKey ? failure.text :
-    model.loadError ? errorLine(model.loadError) : null;
+  const message = computerIssue(writable) ?? (failure?.key === deviceKey ? failure.text :
+    model.loadError ? errorLine(model.loadError) : null);
   const retry = message ? refresh : failed && (update ? failed.canUpdate : failed.canInstall)
     ? () => void (update ? model.update(failed.vendor) : model.install(failed.vendor)) : null;
   const notice = message ?? (failed ? `Couldn’t ${update ? "update" : "install"} ${failed.label}` : "");
@@ -61,7 +61,7 @@ export function ProvidersPage({ device, computers, onClose, escape }: {
     <TargetPanel key={sheet?.id ?? deviceKey} place="settings" title={title} onClose={onClose}
       {...(detail ? { onBack: back } : {})}
       mode={!status && computers.length < 2 ? "fill" : "scroll"}
-      actions={!detail && (refreshing ? <Loader size="button" /> : <TargetIconButton quiet aria-label="Refresh" disabled={!writable} onClick={refresh}><RefreshCw /></TargetIconButton>)}
+      actions={!detail && <SettingsRefresh busy={refreshing} disabled={!writable} refresh={refresh} />}
       strip={status && notice && hidden !== noticeId && (
         <Strip place="settings" id={noticeId} onDismiss={() => setHidden(noticeId)}
           {...(retry && writable ? { action: { label: "Try again", onClick: retry, busy: !!model.busyKey } } : {})}>{notice}</Strip>

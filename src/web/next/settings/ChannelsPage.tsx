@@ -6,12 +6,13 @@ import { useNow } from "../../useNow.ts";
 import { useDeviceRead } from "../../read-view.ts";
 import type { SettingsComputer } from "../../settings-device-target.ts";
 import { useAccount } from "../../settings-model.ts";
-import { TargetIconButton } from "../../ui/button.tsx";
 import { Empty, LoadFailed } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";
+import { SettingsRefresh } from "./SettingsRefresh.tsx";
+import { computerIssue } from "./computer-issue.ts";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { Strip } from "../../ui/strip.tsx";
-import { Hash, RefreshCw } from "../../ui/target-icons.ts";
+import { Hash } from "../../ui/target-icons.ts";
 import { ChannelBot } from "./ChannelBot.tsx";
 import { ChannelGroups } from "./ChannelGroups.tsx";
 import { ChannelSetup } from "./ChannelSetup.tsx";
@@ -46,8 +47,8 @@ export function ChannelsPage({ computers, onClose }: { computers: readonly Setti
   const groups = nodes.some(node => node.groups.length > 0);
   const starting = !status && !groups && local.phase === "loading";
   const empty = status?.state === "unconfigured" && !status.registration && !setup && !groups && !view.multiDevice;
-  const problem = !writable ? "Computer offline" : local.phase === "unavailable" ? "Feishu is unavailable on this computer" :
-    local.phase !== "loading" && !ready ? "Couldn’t load channels" : null;
+  const problem = computerIssue(writable) ?? (local.phase === "unavailable" ? "Feishu is unavailable on this computer" :
+    local.phase !== "loading" && !ready ? "Couldn’t load channels" : null);
   const failed = actions.errors.bot;
   const missing = bot?.missing.join(", ");
   const accountError = view.multiDevice && (account.error ?? account.loadError);
@@ -62,7 +63,7 @@ export function ChannelsPage({ computers, onClose }: { computers: readonly Setti
   const fill = (!status && !groups) || empty;
   return (
     <TargetPanel place="settings" title="Channels" mode={fill ? "fill" : "scroll"} onClose={onClose}
-      actions={fetching || busy ? <Loader size="button" /> : <TargetIconButton quiet aria-label="Refresh" onClick={refresh}><RefreshCw /></TargetIconButton>}
+      actions={<SettingsRefresh busy={fetching || busy} disabled={!writable} refresh={refresh} />}
       strip={notice && hidden !== notice && (status || groups) && (
         <Strip place="settings" id={notice} onDismiss={() => hide(notice)}
           {...(lost && ready && bot?.canSetUp ? { action: { label: "Connect again", onClick: connect, busy } } :

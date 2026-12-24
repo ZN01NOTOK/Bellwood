@@ -46,13 +46,11 @@ import {
 } from "./settings-model.ts";
 import { SettingsDeviceTargetProvider, useSettingsDeviceTarget, type SettingsComputer } from "./settings-device-target.ts";
 import {
-  formatVendorSyncRemovalConfirm,
-  hasVendorSyncChanges,
+  syncChangeCount,
   mcpSyncConclusion,
   mcpSyncDisplayBadges,
   skillSyncConclusion,
   skillSyncDisplayBadges,
-  vendorSyncRemovalSummary,
 } from "./vendor-sync-view.ts";
 import { useShellModel } from "./shell-model.ts";
 import { initialState } from "./state.ts";
@@ -695,10 +693,10 @@ describe("useVendorSyncSetting", () => {
     });
     act(() => result.current.applyVendorSync());
     await waitFor(() => expect(result.current.preview).toBeNull());
-    expect(result.current.lastSummary).toBe("1 MCP synced, 1 MCP removed, 1 skills linked");
+    expect(result.current.lastSummary).toBe("1 MCP synced, 1 skills linked");
     expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/).at(-1)!.body).toEqual({
       selectedMcpKeys: ["mcp-a"],
-      removeMcpKeys: ["mcp-b"],
+      removeMcpKeys: [],
       selectedSkillKeys: ["global:skill-1"],
       removeSkillKeys: [],
     });
@@ -770,7 +768,7 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     await waitFor(() => expect(result.current.preview).toBeNull());
     expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/).at(-1)!.body).toMatchObject({
       selectedMcpKeys: [],
-      removeMcpKeys: ["plain"],
+      removeMcpKeys: [],
       confirmedHostBoundMcpKeys: [],
     });
   });
@@ -1141,14 +1139,14 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     const selected = new Set(["events"]);
     const pending = preview.mcpServers[0]!;
     expect(mcpSyncConclusion(pending, true).text).toBe("Add to Codex");
-    expect(hasVendorSyncChanges(preview, selected, new Set())).toBe(true);
+    expect(syncChangeCount(preview, selected, new Set())).toBe(1);
     const synced = { ...pending, vendors: [{ ...pending.vendors[0]!, status: "present" as const }] };
     expect(mcpSyncConclusion(synced, true).text).toBe("All synced");
-    expect(hasVendorSyncChanges({ ...preview, mcpServers: [synced] }, selected, new Set())).toBe(false);
+    expect(syncChangeCount({ ...preview, mcpServers: [synced] }, selected, new Set())).toBe(0);
   });
 
-  it("hasVendorSyncChanges returns false when every item is already synced or non-destructive no-op, and true for adds or removals", () => {
-    expect(hasVendorSyncChanges(null, new Set(), new Set())).toBe(false);
+  it("counts only selected additions as changes", () => {
+    expect(syncChangeCount(null, new Set(), new Set())).toBe(0);
     const allSynced: VendorSyncPreviewResponse = {
       scannedAt: 1,
       truncated: false,
@@ -1196,16 +1194,16 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
         { key: "c:1", name: "slack", vendor: "claude", vendorLabel: "Claude Code", kind: "cloud_connector", reason: "OAuth" },
       ],
     };
-    expect(hasVendorSyncChanges(allSynced, new Set(["gh"]), new Set(["global:s1"]))).toBe(false);
-    expect(hasVendorSyncChanges(allSynced, new Set(), new Set(["global:s1"]))).toBe(true);
-    expect(hasVendorSyncChanges(allSynced, new Set(["gh", "host"]), new Set(["global:s1"]))).toBe(true);
-    expect(hasVendorSyncChanges(allSynced, new Set(["gh"]), new Set())).toBe(true);
+    expect(syncChangeCount(allSynced, new Set(["gh"]), new Set(["global:s1"]))).toBe(0);
+    expect(syncChangeCount(allSynced, new Set(), new Set(["global:s1"]))).toBe(0);
+    expect(syncChangeCount(allSynced, new Set(["gh", "host"]), new Set(["global:s1"]))).toBe(1);
+    expect(syncChangeCount(allSynced, new Set(["gh"]), new Set())).toBe(0);
     const nativeOnlySkill: VendorSyncPreviewResponse = {
       ...allSynced,
       mcpServers: [],
       skills: [{ ...allSynced.skills[0]!, vendors: [{ vendor: "codex", label: "Codex", status: "native" }] }],
     };
-    expect(hasVendorSyncChanges(nativeOnlySkill, new Set(), new Set())).toBe(false);
+    expect(syncChangeCount(nativeOnlySkill, new Set(), new Set())).toBe(0);
   });
 });
 
@@ -1445,7 +1443,7 @@ describe("Providers 摘要 WeakMap 缓存与登录方法纯函数", () => {
     expect(defaultProviderAuthTargetId(null)).toBeUndefined();
   });
 
-  it("vendor-sync-view caches display badges stably by WeakMap and summarizes removals accurately", () => {
+  it("vendor-sync-view caches display badges stably by WeakMap and preserves skipped providers", () => {
     const mcp = {
       key: "filesystem",
       name: "filesystem",
@@ -1473,33 +1471,20 @@ describe("Providers 摘要 WeakMap 缓存与登录方法纯函数", () => {
     expect(mcpSyncDisplayBadges(mcp, true)).toBe(mcpSyncDisplayBadges(mcp, true));
     expect(mcpSyncDisplayBadges(mcp, false)).toBe(mcpSyncDisplayBadges(mcp, false));
     expect(mcpSyncDisplayBadges(mcp, false)).toEqual([
-      { vendor: "codex", label: "Codex", statusText: "Remove", tone: "danger" },
-      { vendor: "cursor", label: "Cursor", statusText: "Remove", tone: "danger" },
+      { vendor: "codex", label: "Codex", statusText: "Synced", tone: "neutral" },
+      { vendor: "cursor", label: "Cursor", statusText: "Kept existing", tone: "neutral" },
     ]);
     expect(skillSyncDisplayBadges(skill, true)).toBe(skillSyncDisplayBadges(skill, true));
     expect(skillSyncDisplayBadges(skill, false)).toBe(skillSyncDisplayBadges(skill, false));
     expect(skillSyncDisplayBadges(skill, false)).toEqual([
-      { vendor: "claude", label: "Claude Code", statusText: "Remove", tone: "danger" },
+      { vendor: "claude", label: "Claude Code", statusText: "Linked", tone: "neutral" },
       { vendor: "codex", label: "Codex", statusText: "Native", tone: "neutral" },
     ]);
-
-    const preview: VendorSyncPreviewResponse = {
-      scannedAt: 1,
-      truncated: false,
-      mcpServers: [mcp],
-      skills: [skill],
-      nonSyncable: [],
-    };
-    const both = vendorSyncRemovalSummary(preview, new Set(), new Set());
-    expect(both).toEqual({ mcpCount: 1, skillCount: 1, total: 2 });
-    expect(formatVendorSyncRemovalConfirm(both)).toBe("Remove 1 MCP server and 1 skill from provider configs?");
-    const onlyMcp = vendorSyncRemovalSummary(preview, new Set(), new Set(["global:review"]));
-    expect(formatVendorSyncRemovalConfirm(onlyMcp)).toBe("Remove 1 MCP server from provider configs?");
 
     expect(mcpSyncConclusion(mcp, true)).toBe(mcpSyncConclusion(mcp, true));
     expect(mcpSyncConclusion(mcp, true)).toEqual({ text: "Add to Claude Code", tone: "muted" });
     expect(mcpSyncConclusion(mcp, false)).toBe(mcpSyncConclusion(mcp, false));
-    expect(mcpSyncConclusion(mcp, false)).toEqual({ text: "Remove from Codex, Cursor", tone: "danger" });
+    expect(mcpSyncConclusion(mcp, false)).toEqual({ text: "Not synced", tone: "muted" });
 
     const manyMcp = {
       ...mcp,
@@ -1513,7 +1498,7 @@ describe("Providers 摘要 WeakMap 缓存与登录方法纯函数", () => {
       ],
     };
     expect(mcpSyncConclusion(manyMcp, true)).toEqual({ text: "Add to 3 providers", tone: "muted" });
-    expect(mcpSyncConclusion(manyMcp, false)).toEqual({ text: "Remove from 3 providers", tone: "danger" });
+    expect(mcpSyncConclusion(manyMcp, false)).toEqual({ text: "Not synced", tone: "muted" });
 
     const syncedMcp = { ...mcp, vendors: [{ vendor: "codex" as const, label: "Codex", status: "present" as const }] };
     expect(mcpSyncConclusion(syncedMcp, true)).toEqual({ text: "All synced", tone: "muted" });
@@ -1532,7 +1517,7 @@ describe("Providers 摘要 WeakMap 缓存与登录方法纯函数", () => {
     expect(skillSyncConclusion(skill, true)).toBe(skillSyncConclusion(skill, true));
     expect(skillSyncConclusion(skill, true)).toEqual({ text: "Add to Antigravity", tone: "muted" });
     expect(skillSyncConclusion(skill, false)).toBe(skillSyncConclusion(skill, false));
-    expect(skillSyncConclusion(skill, false)).toEqual({ text: "Remove from Claude Code", tone: "danger" });
+    expect(skillSyncConclusion(skill, false)).toEqual({ text: "Not synced", tone: "muted" });
 
     const nonRemovableSkill = {
       ...skill,

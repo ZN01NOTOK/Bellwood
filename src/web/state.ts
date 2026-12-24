@@ -803,6 +803,7 @@ export function reducer(state: HubState, action: HubAction): HubState {
     case "waitingRetry":
     case "waitingExpired":
     case "messagesRead":
+    case "waitingAnswered":
       return waitingReducer(state, action);
     case "olderStart":
       return {

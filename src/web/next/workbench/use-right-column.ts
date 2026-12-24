@@ -7,6 +7,7 @@ import { usePanelVisits } from "../../panel-visits.ts";
 import { routeHash } from "../../route.ts";
 import { useUnsavedGuard } from "../../unsaved-guard.tsx";
 import { useSideChatNavigation } from "../../use-side-chat.ts";
+import { openCard } from "../chat/index.tsx";
 import { useTerminalHistory } from "./terminal/terminal-history.ts";
 import { panelContentOf } from "./panel-content.ts";
 import type { PanelContent } from "./panel-content.ts";
@@ -105,18 +106,19 @@ export function useRightColumn(model: ShellModel, c: ShellContent) {
     openWorkerConversation(id);
   }), [guard, uncover, toggleRail, openWorkerConversation]);
 
-  /** Shows a message in the conversation. A column that covers it closes, and Back in the browser returns to the page that was open. */
-  const openMessage = useCallback((id: MessageId, isCovered: boolean) => guard(() => {
+  /** Shows a message in the conversation, or a card on its message box. A column that covers it closes, and Back in the browser returns to the page that was open. */
+  const openInChat = useCallback((id: MessageId | null, isCovered: boolean, card?: string) => guard(() => {
     if (isCovered) {
       work?.reveal?.();
       toggleRail(false);
     }
-    openAsk(id);
+    if (id !== null) openAsk(id);
+    if (card !== undefined) openCard(card);
   }), [guard, work, toggleRail, openAsk]);
 
   const canGoBack = content?.kind === "terminal" || (isWork && work !== null && work.visit.target.view !== "overview") || content?.kind === "worker" || content?.kind === "side-chat-draft" ||
     (content?.kind === "reader" && (shown || under !== null || draft !== null || (host !== opened && opened.activePreview !== null)));
-  return { content, host, work, terminal, openTerminal, files, remember, sideChat, canGoBack, back, close, uncover, toggleWork, openFiles, openWorker, openMessage };
+  return { content, host, work, terminal, openTerminal, files, remember, sideChat, canGoBack, back, close, uncover, toggleWork, openFiles, openWorker, openInChat };
 }
 
 export type RightColumnState = ReturnType<typeof useRightColumn>;

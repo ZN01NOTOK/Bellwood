@@ -52,7 +52,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const fit = useDesktopViewportFit(remPx);
   const column = useRightColumn(model, content);
   const sideChats = useSideChats(model, content, column);
-  const { content: shown, close, openMessage } = column;
+  const { content: shown, close, openInChat } = column;
   const isOpen = shown !== null;
   const { showListColumn, showChatColumn } = desktopPanePresentationOf(fit, isOpen);
   const isCovered = !showChatColumn;
@@ -60,7 +60,8 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const panelRem = isCovered ? 0 : SHELL_PANEL_REM.min;
   const { main, right, workButton, markClosed } = useColumnFocus(isCovered, !isOpen);
   const closeColumn = useCallback(() => close(markClosed), [close, markClosed]);
-  const showMessage = useCallback((id: number) => openMessage(id, isCovered), [openMessage, isCovered]);
+  const showMessage = useCallback((id: number) => openInChat(id, isCovered), [openInChat, isCovered]);
+  const showCard = useCallback((key: string, id: number | null) => openInChat(id, isCovered, key), [openInChat, isCovered]);
   const isFilesShown = shown?.kind === "files";
   const isTerminal = shown?.kind === "terminal";
   const toggleTerminal = isTerminal ? closeColumn : column.openTerminal;
@@ -149,6 +150,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                         onBrowseFolder={column.openFiles}
                         onOpenWorker={column.openWorker}
                         onOpenMessage={showMessage}
+                        onOpenCard={showCard}
                         onBack={column.canGoBack ? column.back : undefined}
                         onClose={closeColumn}
                       />

@@ -15,7 +15,7 @@ import { makeSnapshot } from "../../../test-utils.ts";
 import { conversationOf, crowd, liveOf, memberOf, PM_CONVERSATION, refused, reportOf, WorkWindowServer } from "../../../test-work-window.ts";
 import { rereadWork } from "../../../work-refresh.ts";
 import { WorkContext, WorkVisit, type WorkAccess, type WorkTarget } from "../../../work-visit.ts";
-import type { QuestionLinks } from "./needs-you.ts";
+import type { OpenCard } from "./needs-you.ts";
 import { WorkPage } from "./WorkPage.tsx";
 
 const REMOTE = "0f0e0d0c-0b0a-4908-8706-050403020100";
@@ -52,8 +52,8 @@ function computer(server: WorkWindowServer, device: string | null = null) {
   vi.spyOn(client, "fetchWorkPage").mockImplementation((_pmId, query) => server.answer(query));
   const actions = { onBack: vi.fn(), onClose: vi.fn(), onOpenWorker: vi.fn(), onOpenMessage: vi.fn() };
   const scope = (children: ReactNode) => <DeviceScope client={client} server={makeSnapshot().server}>{children}</DeviceScope>;
-  const page = (access: WorkAccess | null, workers: readonly WorkerEntry[] = server.live(), questionLinks?: QuestionLinks) =>
-    scope(<WorkContext value={access}><WorkPage questionLinks={questionLinks} workers={workers} deviceName="Tokyo Mini" {...actions} /></WorkContext>);
+  const page = (access: WorkAccess | null, workers: readonly WorkerEntry[] = server.live(), onOpenCard?: OpenCard) =>
+    scope(<WorkContext value={access}><WorkPage onOpenCard={onOpenCard} workers={workers} deviceName="Tokyo Mini" {...actions} /></WorkContext>);
   return { actions, scope, page };
 }
 
@@ -526,11 +526,11 @@ function ask(key: string, askMessageId: number | null): reads.WaitingCard {
   };
 }
 
-it("counts only questions and keeps all three rows passive until both destinations are installed", async () => {
+it("counts only questions and keeps all three rows passive until they have somewhere to open", async () => {
   const { asks, view } = waiting([ask("Refund?", 7), ask("Allow?", null)], [{ key: "step", text: "Sign in", askMessageId: 8, blockerId: 2 }]);
   const { page } = computer(crowd(0, 0), REMOTE);
   const access = accessOf(new WorkVisit({ view: "overview" }));
-  const links = { openQuestion: vi.fn(), openRouterCard: vi.fn() };
+  const links = vi.fn<OpenCard>();
   const { rerender } = render(page(access));
   const section = screen.getByRole("region", { name: "Needs you" });
   expect(asks).toHaveBeenCalledWith(REMOTE, 1);
@@ -540,8 +540,7 @@ it("counts only questions and keeps all three rows passive until both destinatio
   fireEvent.click(screen.getByText("Refund?"));
   fireEvent.click(screen.getByText("Sign in"));
   fireEvent.click(screen.getByText("Allow?"));
-  expect(links.openQuestion.mock.calls).toEqual([["Refund?"], ["step"]]);
-  expect(links.openRouterCard.mock.calls).toEqual([["Allow?"]]);
+  expect(links.mock.calls).toEqual([["Refund?", 7], ["step", 8], ["Allow?", null]]);
   asks.mockReturnValue({ ...view, complete: false });
   rerender(page({ ...access, online: false }, [], links));
   expect(section.textContent).toBe("Needs youRefund?Allow?Sign in");

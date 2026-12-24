@@ -2,8 +2,8 @@ import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query
 import { createContext, useCallback, useContext, useEffect, useMemo } from "react";
 import { useStore, type StoreApi } from "zustand";
 import type { ConversationId, MessageId, PmId } from "../shared/index.ts";
+import type { AnswerHub } from "./card-answers.ts";
 import type { HubClient } from "./client.ts";
-import type { DeviceHub } from "./device-hub.ts";
 import type { DevicesSnapshot } from "./devices-store.ts";
 import type { DeviceKey, DeviceStatus } from "./devices.ts";
 import { WAITING_RETRY } from "./limits.ts";
@@ -19,12 +19,13 @@ type Snapshot = Pick<DevicesSnapshot, "devices" | "waiting" | "listed">;
 
 /** Made by the devices store. The cards, the computers and what they allow always come from the same moment. */
 export interface WaitingSource extends Pick<StoreApi<Snapshot>, "getState" | "getInitialState" | "subscribe"> {
-  hub(device: DeviceKey): Pick<DeviceHub, "client" | "waiting"> | null;
+  hub(device: DeviceKey): AnswerHub | null;
 }
 
 const NOTHING: Snapshot = { devices: [], waiting: new Map(), listed: false };
 const WaitingContext = createContext<WaitingSource>({ getState: () => NOTHING, getInitialState: () => NOTHING, subscribe: () => () => {}, hub: () => null });
 export const WaitingProvider = WaitingContext.Provider;
+export const useWaitingSource = (): WaitingSource => useContext(WaitingContext);
 
 const NO_CARDS: readonly WaitingCard[] = [];
 const NO_STEPS: readonly StepForYou[] = [];
@@ -160,11 +161,11 @@ const textsOf = (results: UseQueryResult<AskText>[]) => ({
 const stepView = ({ key, askMessageId, text, blockerId }: StepCard, whole = text): StepForYou => ({ key, askMessageId, text: whole, blockerId });
 
 /** Steps such as a sign-in that the user confirms with Done. They are not waiting cards and are in no count of them. */
-export function useStepsForYou(rawDevice: string | null, pmId: PmId): ReadView<readonly StepForYou[]> {
+export function useStepsForYou(rawDevice: string | null, pmId: PmId | null): ReadView<readonly StepForYou[]> {
   const source = useContext(WaitingContext);
   const qc = useHubQueryClient();
   const device = readDevice(rawDevice);
-  const { steps, stepsRead, error } = useStore(source, ({ waiting }) => waiting.get(device)?.pms.get(pmId) ?? NO_PM_WAITING);
+  const { steps, stepsRead, error } = useStore(source, ({ waiting }) => (pmId === null ? undefined : waiting.get(device)?.pms.get(pmId)) ?? NO_PM_WAITING);
   const reread = useWatched(source, device, pmId);
   const short = useMemo(() => steps.filter(({ ready }) => !ready), [steps]);
   const client = source.hub(device)?.client ?? null;
@@ -184,5 +185,5 @@ export function useStepsForYou(rawDevice: string | null, pmId: PmId): ReadView<r
   }, [read, reread]);
   const live = useLive(source, device, pmId, data, error ?? read.error, again);
   const loading = data === undefined && live.error === null;
-  return useReadView({ device, pmId }, useMemo(() => ({ ...live, isFetching: live.isFetching || loading }) as ReadSource<readonly StepForYou[]>, [live, loading]));
+  return useReadView({ device, ...(pmId !== null && { pmId }) }, useMemo(() => ({ ...live, isFetching: live.isFetching || loading }) as ReadSource<readonly StepForYou[]>, [live, loading]));
 }

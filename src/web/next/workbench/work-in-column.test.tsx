@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { emptyRouterSlice, type Message, type RouterDecisionItem, type StateSnapshot } from "../../../shared/index.ts";
 import { WORK_CAPABILITIES, type WorkQuery } from "../../../shared/task-groups.ts";
 import { App } from "../../App.tsx";
 import { ApiError } from "../../client.ts";
@@ -34,7 +35,7 @@ afterEach(() => {
 });
 
 /** One group of three Workers, answered from the made-up window server, and one Worker outside of it. */
-async function open(windows = true): Promise<{ user: ReturnType<typeof userEvent.setup>; server: WorkWindowServer }> {
+async function open(windows = true, over: Partial<StateSnapshot> = {}): Promise<{ user: ReturnType<typeof userEvent.setup>; server: WorkWindowServer }> {
   history.replaceState(null, "", "/#/c/1");
   const server = crowd(3, 1);
   server.reports = [reportOf(3, REPORT, { pmConversationId: 1 })];
@@ -51,7 +52,10 @@ async function open(windows = true): Promise<{ user: ReturnType<typeof userEvent
       ...server.active.map(({ workerId, title }) => worker(workerId, title, { taskGroup: server.group })),
       worker(26, "Check the probe timeout"),
     ],
+    ...over,
   }));
+  const cards = (over.router?.items ?? []).flatMap((item) => (item.kind === "decision" ? [{ origin: "decision", itemId: item.id, askMessageId: item.askMessageId, question: item.question, createdAt: item.createdAt }] : []));
+  api.waitingCards = () => ({ status: 200, body: { cards, next: null, seq: 0, serverNow: Date.now() } });
   api.install();
   const { fetch } = globalThis;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -100,6 +104,27 @@ it("opens a Worker of a group and comes back to its row", async () => {
   await back(user, "#2 Task 2");
   const row = await within(await page("Payment fixes G12")).findByRole("button", { name: /#2 Task 2/ });
   await waitFor(() => expect(row).toHaveFocus());
+});
+
+/** A question that waits in the conversation of the project. */
+const asking = (): Partial<StateSnapshot> => ({
+  waitingCoverage: { version: 1, decisionsTruncated: false, sandboxTruncated: false, appTruncated: false, serverNow: Date.now() },
+  router: { ...emptyRouterSlice(), items: [{ id: 70, kind: "decision", status: "pending", pmId: 1, projectId: 10, conversationId: 1, question: "Refund it?", context: "", options: ["Yes", "No"], askMessageId: 7, resolution: null, createdAt: 7, updatedAt: 7 } satisfies RouterDecisionItem] },
+  conversations: [makeConvSnapshot([makeMessage({ id: 7, text: "Refund it?", meta: { needsUser: true, options: ["Yes", "No"] } as Message["meta"] })], { conversation: { id: 1, pmId: 1, projectId: 10, title: "Billing" } })],
+});
+
+it.each([["beside the conversation", 1280], ["over the conversation", 600]])("opens a question from Work on the message box, as often as it is asked for, %s", async (_, width) => {
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => width });
+  const { user } = await open(true, asking());
+  const question = () => screen.queryByRole("group", { name: "Question" });
+  for (let time = 0; time < 2; time++) {
+    if (!screen.queryByRole("region", { name: "Work" })) await user.click(screen.getByRole("button", { name: "Work" }));
+    await user.click(await within(await page("Work")).findByRole("button", { name: /Refund it\?/ }));
+    await waitFor(() => expect(question()).toHaveFocus());
+    expect(screen.queryByRole("region", { name: "Work" }) !== null).toBe(width === 1280);
+    await user.keyboard("{Escape}");
+    expect(question()).toBeNull();
+  }
 });
 
 it("starts at Work again after the column was closed", async () => {

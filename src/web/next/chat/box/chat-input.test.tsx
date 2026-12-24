@@ -373,13 +373,14 @@ describe("a message that was not sent", () => {
     expect(commands.actions.onRetryMessage).toHaveBeenCalledExactlyOnceWith(4);
   });
 
-  it("takes the place of waiting questions, which come back after it", async () => {
-    const { show: next } = show(sourceOf({ waiting: 2 }));
-    expect(screen.getByRole("status")).toHaveTextContent("2 questions are waiting. Not ready yet");
-    next(sourceOf({ waiting: 2, pending: [unsent()] }));
-    expect(screen.queryByText(/questions/)).toBeNull();
+  it("takes the place of what waits, which comes back after it", async () => {
+    const waiting: InputSource["waiting"] = { cards: [{ key: "0.1//1/m:7", kind: "step", step: { key: "0.1//1/m:7", askMessageId: 7, text: "Sign in", blockerId: 3 } }], isComplete: true, hasMessages: true };
+    const { show: next } = show(sourceOf({ waiting }));
+    expect(screen.getByRole("group", { name: "Permission" })).toHaveTextContent("Tell me when you’re done");
+    next(sourceOf({ waiting, pending: [unsent()] }));
+    expect(screen.queryByRole("group", { name: "Permission" })).toBeNull();
     await pressOnEdge("Dismiss");
-    expect(screen.getByText("2 questions are waiting. Not ready yet")).toBeInTheDocument();
+    expect(button("Done")).toBeInTheDocument();
   });
 });
 

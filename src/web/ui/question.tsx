@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ANSWERED_NOTICE_MS } from "../limits.ts";
 import { useDismissGuard, usePressGuard } from "../use-press-guard.ts";
+import { useTakeFocus } from "../use-take-focus.ts";
 import { TargetIconButton } from "./button.tsx";
 import { Loader } from "./loader.tsx";
 import { useScrollArea } from "./scroll-area.ts";
@@ -16,6 +17,8 @@ export interface QuestionProps {
   onAnswer: (answer: string) => void;
   /** The answer on its way. */
   sending?: string | null;
+  /** Takes no answer now, because its computer is away or the rest of the question is not here yet. */
+  off?: boolean;
   /** Why the answer did not arrive. It takes the place of the question until you try again or close it. */
   error?: string | null;
   onRetry?: () => void;
@@ -33,36 +36,26 @@ export interface QuestionProps {
 }
 
 export function Question(props: QuestionProps) {
-  const { id, text, answers, recommended, onAnswer, sending = null, error, onRetry, onDismissError, onFold, answeredElsewhere = false, pages, place = "edge", takeFocus = false } = props;
+  const { id, text, answers, recommended, onAnswer, sending = null, off = false, error, onRetry, onDismissError, onFold, answeredElsewhere = false, pages, place = "edge", takeFocus = false } = props;
   const root = useRef<HTMLDivElement>(null);
-  const strip = useRef<HTMLDivElement>(null);
   const textScroll = useScrollArea<HTMLDivElement>();
   const answersScroll = useScrollArea<HTMLDivElement>();
   const setOver = useGoneNotice(id, answeredElsewhere, props.onGone);
   const failed = error != null && error !== "";
-  const still = sending !== null || answeredElsewhere;
+  const still = off || sending !== null || answeredElsewhere;
   // The answers come back under the pointer that closed the error, so that is a new subject as well.
   const subject = JSON.stringify([id, text, answers, failed]);
   const guard = usePressGuard(subject);
   // Where a page button goes can change while the question stays, and that must not hold up its answers.
   const page = usePressGuard(JSON.stringify([subject, pages?.at, pages?.of]));
   const keep = useDismissGuard(subject);
+  useTakeFocus(root, takeFocus);
   useEffect(() => {
-    if (!takeFocus) return;
-    const opener = document.activeElement;
-    const place = root.current;
-    place?.focus({ preventScroll: true });
-    return () => {
-      const left = document.activeElement === document.body || place?.contains(document.activeElement);
-      if (left && opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, [takeFocus]);
-  useEffect(() => {
-    if (failed && document.activeElement === document.body) strip.current?.querySelector("button")?.focus({ preventScroll: true });
+    if (failed && document.activeElement === document.body) root.current?.querySelector("button")?.focus({ preventScroll: true });
   }, [failed]);
   if (failed) {
     return (
-      <div ref={strip} className="t-question-failed" data-card={place === "card" || undefined}>
+      <div ref={root} tabIndex={-1} className="t-question-failed" data-card={place === "card" || undefined}>
         <Strip id={id} {...(onRetry ? { action: { label: "Try again", onClick: onRetry } } : {})} {...(onDismissError ? { onDismiss: onDismissError } : {})}>{error}</Strip>
       </div>
     );

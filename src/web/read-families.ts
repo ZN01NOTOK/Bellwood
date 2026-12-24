@@ -1,6 +1,6 @@
 import { parseMemoryOwnerKey, type PmId, type ProjectId, type ConversationId } from "../shared/index.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
-import { cardTarget, readDevice, type CardOwner, type ReadTarget } from "./read-scope.ts";
+import { readDevice, type ReadTarget } from "./read-scope.ts";
 
 type Key = readonly unknown[];
 
@@ -43,7 +43,6 @@ export const READ_FAMILIES = {
   "ask-history": { target: (key) => ({ device: deviceAt(key, 1), conversationId: key[2] as ConversationId, pmId: key[3] as PmId | null }) },
   "browser-sessions": ofBrowser,
   capabilities: { target: capabilitiesTarget },
-  "card-answer": { target: (key) => cardTarget(deviceAt(key, 1), key[2] as CardOwner) },
   "completed-work": ofPm,
   "composer-commands": ofComposer,
   "composer-files": ofComposer,

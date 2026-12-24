@@ -1,21 +1,15 @@
-import { memo, useRef, useState } from "react";
+import { memo } from "react";
 import type { PmId, TaskGraphId, TaskNode, WorkerId } from "../../shared/index.ts";
+import { stepCardId } from "../card-answers.ts";
 import type { HubClient } from "../client.ts";
 import { ContentOwner } from "../device-scope.tsx";
-import { cardAnswerKey, clearDecisionDraft, gateDecisionDraftKey, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
-import { errorLine, errorText, errorTitle, type ErrorLike } from "../format.ts";
-import { useReadMutation } from "../data-view.ts";
-import { useHubQueryClient } from "../query-client.ts";
+import { gateDecisionDraftKey, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
+import { gateRequest } from "../decision-actions.ts";
+import { errorLine, errorText, errorTitle } from "../format.ts";
 import type { WorkerEntry } from "../selectors.ts";
+import { useMessageAnswer } from "../use-card-answer.ts";
 import { CardBody, CardNoteForm } from "./Deliverables.tsx";
 import { OPTION_LIST, OptionRow } from "./OptionRow.tsx";
-
-function makeClientId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `gate-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
 
 export function resolveBoundWorker(
   node: TaskNode,
@@ -37,47 +31,15 @@ export const GateDecisionCard = memo(function GateDecisionCard({
   node: TaskNode;
   client: HubClient;
 }) {
-  const qc = useHubQueryClient();
   const draftKey = gateDecisionDraftKey(client.device, graphId, node.key, node.gateAskMessageId);
   const draft = useDecisionDraft(draftKey);
   const hasOptions = node.gateOptions.length > 0;
-  const [err, setErr] = useState<ErrorLike | null>(null);
-  const clientIdRef = useRef<string | null>(null);
-  const inFlightRef = useRef(false);
-
-  const decideMutation = useReadMutation(
-    {
-      reads: () => cardAnswerKey(client.device, { pmId }),
-      send: async (vars: { choice: string | null; note: string | null }) => {
-        clientIdRef.current ??= makeClientId();
-        return client.postTaskGraphDecide(graphId, node.key, {
-          clientId: clientIdRef.current,
-          ...(node.gateAskMessageId !== null ? { askMessageId: node.gateAskMessageId } : {}),
-          choice: vars.choice,
-          ...(vars.note !== null ? { note: vars.note } : {}),
-        });
-      },
-      onMutate: () => setErr(null),
-      onSuccess: () => {
-        clientIdRef.current = null;
-        clearDecisionDraft(draftKey);
-      },
-      onError: (error) => {
-        setErr(errorText(error));
-      },
-      onSettled: () => {
-        inFlightRef.current = false;
-      },
-    },
-    qc,
-  );
-
-  const submit = (choice: string | null, rawNote: string) => {
-    if (inFlightRef.current) return;
-    const trimmed = rawNote.trim();
-    if (choice === null && trimmed === "") return;
-    inFlightRef.current = true;
-    decideMutation.mutate({ choice, note: trimmed === "" ? null : trimmed });
+  const id = stepCardId(graphId, node.key, node.gateAskMessageId);
+  const { state, isLocked, submit: send } = useMessageAnswer({ id, pmId, askMessageId: node.gateAskMessageId, draftKey }, client);
+  const err = state?.phase === "failed" ? errorText(state.error) : null;
+  const submit = (choice: string | null, note: string) => {
+    if (choice === null && note.trim() === "") return;
+    send(gateRequest(client, { graphId, nodeKey: node.key, askMessageId: node.gateAskMessageId, ...(node.gateCheckpoint && { checkpoint: true }) }, choice, note));
   };
 
   const showQuestion = node.gateQuestion !== null && node.gateQuestion.trim() !== "" && node.gateQuestion !== node.title;
@@ -107,7 +69,7 @@ export const GateDecisionCard = memo(function GateDecisionCard({
                 index={idx}
                 recommended={isRec}
                 compact
-                disabled={decideMutation.isPending}
+                disabled={isLocked}
                 onClick={() => submit(opt, getDecisionDraft(draftKey))}
               >
                 {opt}
@@ -126,8 +88,8 @@ export const GateDecisionCard = memo(function GateDecisionCard({
         variant="row"
         value={draft}
         onChange={(next) => setDecisionDraft(draftKey, next, { pmId })}
-        disabled={decideMutation.isPending}
-        pending={decideMutation.isPending}
+        disabled={isLocked}
+        pending={isLocked}
         onSubmitNote={(raw) => submit(null, raw)}
         buttonSize="sm"
       />

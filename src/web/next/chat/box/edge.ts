@@ -2,15 +2,26 @@ import { errorLine, errorTitle } from "../../../format.ts";
 import type { PendingMessage } from "../../../state.ts";
 import type { StopControl } from "../../../useStop.ts";
 import type { StagedFiles } from "../../../upload.ts";
+import type { EdgeCard } from "./edge-cards.ts";
 
-/** One sentence that may stand on the top edge of the message box. */
-export interface EdgeItem {
+/** Something that wants the top edge of the message box, which has room for one. */
+export interface EdgeEntry {
   readonly id: string;
+  /** Something the reader just did did not work, so it may take the place of what is there. */
+  readonly isOwn: boolean;
+}
+
+/** A question, a permission or a step. It draws itself, also when its answer did not arrive. */
+export interface EdgeCardItem extends EdgeEntry {
+  readonly card: EdgeCard;
+}
+
+/** One sentence that may stand there. */
+export interface EdgeItem extends EdgeEntry {
+  readonly card?: never;
   readonly text: string;
   /** The raw reason, shown while the pointer rests on the sentence. */
   readonly title?: string | undefined;
-  /** Something the reader just did did not work, so it may take the place of what is there. */
-  readonly isOwn: boolean;
   readonly isNews?: boolean;
   readonly action?: { readonly label: string; readonly run: () => void; readonly busy?: boolean };
   /** What the cross does. Null leaves the cross out, and by default it only folds the sentence. */
@@ -31,6 +42,7 @@ export const noticeOf = ({ id, text, title, action, onDismiss }: ChatNotice): Ed
 
 export interface EdgeState {
   readonly shown: string | null;
+  /** The failures that already had their turn. */
   readonly known: readonly string[];
   readonly folded: readonly string[];
 }
@@ -40,14 +52,16 @@ export const EMPTY_EDGE: EdgeState = { shown: null, known: [], folded: [] };
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id, i) => id === b[i]);
 
 /** Keeps what is shown until it is over, unless something else that the reader just did fails. Items are in the order in which a free place takes them. */
-export function nextEdge(state: EdgeState, items: readonly EdgeItem[]): EdgeState {
-  const known = items.map((item) => item.id);
-  const folded = state.folded.filter((id) => known.includes(id));
+export function nextEdge(state: EdgeState, items: readonly EdgeEntry[]): EdgeState {
+  const known = items.filter((item) => item.isOwn).map((item) => item.id);
+  const folded = state.folded.filter((id) => items.some((item) => item.id === id));
   const open = items.filter((item) => !folded.includes(item.id));
   const failed = open.find((item) => item.isOwn && !state.known.includes(item.id));
   const shown = (failed ?? open.find((item) => item.id === state.shown) ?? open[0])?.id ?? null;
   return shown === state.shown && same(known, state.known) && same(folded, state.folded) ? state : { shown, known, folded };
 }
+
+export const showEdge = (state: EdgeState, id: string): EdgeState => (state.shown === id ? state : { ...state, shown: id });
 
 export const foldEdge = (state: EdgeState, id: string): EdgeState => ({ ...state, shown: null, folded: [...state.folded, id] });
 
@@ -61,10 +75,8 @@ export interface EdgeFacts {
   readonly undelivered: { readonly key: string; readonly reason: string | null; readonly retry: () => void; readonly busy: boolean } | null;
   readonly stop: Pick<StopControl, "failed" | "onStop">;
   readonly isTooLong: boolean;
-  /** Questions and permissions that wait for an answer. */
-  readonly waiting: number;
-  /** This Worker asked for a permission. */
-  readonly needsPermission: boolean;
+  /** What waits for the reader, and whether an answer to it from here did not arrive. */
+  readonly cards: readonly { readonly card: EdgeCard; readonly isFailed: boolean }[];
   readonly outside: EdgeItem | null;
   readonly onSendAgain: (pending: PendingMessage) => void;
   readonly onChooseAgain: (pending: PendingMessage) => void;
@@ -96,17 +108,18 @@ function unsentItem(pending: PendingMessage, { computer, retrying, onSendAgain, 
 }
 
 /** Everything that wants the top edge now, first the latest thing that the reader did. */
-export function edgeItems(facts: EdgeFacts): EdgeItem[] {
-  const { pending, undelivered, stop, isTooLong, waiting, needsPermission, outside } = facts;
-  const items: (EdgeItem | null)[] = [
+export function edgeItems(facts: EdgeFacts): (EdgeItem | EdgeCardItem)[] {
+  const { pending, undelivered, stop, isTooLong, cards, outside } = facts;
+  const cardItems = (isOwn: boolean) => cards.filter(({ isFailed }) => isFailed === isOwn).map(({ card }): EdgeCardItem => ({ id: `card:${card.key}`, isOwn, card }));
+  const items: (EdgeItem | EdgeCardItem | null)[] = [
     isTooLong ? { id: "long", text: "This message is too long", isOwn: true, dismiss: null } : null,
     noticeItem(facts),
     outside,
+    ...cardItems(true),
     ...pending.toReversed().map((item) => unsentItem(item, facts)),
     undelivered && { id: `undelivered:${undelivered.key}`, text: "Not sent", title: undelivered.reason ?? undefined, isOwn: true, action: { label: "Try again", run: undelivered.retry, busy: undelivered.busy } },
     stop.failed ? { id: "stop", text: "Couldn’t stop it", isOwn: true, action: { label: "Try again", run: stop.onStop } } : null,
-    needsPermission ? { id: "permission", text: "A permission is waiting. Not ready yet", isOwn: false, isNews: true, dismiss: null } : null,
-    waiting > 0 ? { id: "waiting", text: `${waiting === 1 ? "1 question is" : `${waiting} questions are`} waiting. Not ready yet`, isOwn: false, isNews: true, dismiss: null } : null,
+    ...cardItems(false),
   ];
   return items.filter((item) => item !== null);
 }

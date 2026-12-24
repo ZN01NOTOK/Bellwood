@@ -9,10 +9,11 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { createServer, type ViteDevServer } from "vite";
+import { UI_TARGET } from "../../src/shared/ui-target.ts";
 
 const VIEWPORT = { width: 1440, height: 900 };
 const NOW = new Date("2026-11-24T14:38:00");
-const ROW_HEIGHT = 36;
+const ROW_HEIGHT = UI_TARGET.rhythmRem.row.height * 16;
 const REPORT_BLOCKS = 400;
 
 interface Controls {

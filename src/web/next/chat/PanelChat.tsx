@@ -1,7 +1,7 @@
 import type { ReactNode, Ref } from "react";
 import { AreaRoot } from "../../ui/area.tsx";
 
-/** A conversation in the right column. Its messages stand at the end, over the message box. */
+/** A conversation in the right column. Its messages start at the top, over the message box. */
 export function PanelChat({ zone, box, children }: {
   /** Where files may be dropped. */
   zone: Ref<HTMLDivElement>;

@@ -1,25 +1,28 @@
 import { render } from "@testing-library/react";
 import { useRef } from "react";
+import type { CSSProperties } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useGlide, useWorkMark } from "./glide.ts";
 import type { Stage } from "./glide.ts";
+import type { LogPlace } from "../useMessageLog.ts";
 
 interface Look { readonly isDone: boolean; readonly rowY: number; readonly saidY: number; readonly lineY: number }
 
-const moved = vi.fn<(name: string, frames: Record<string, unknown>) => void>();
+const moved = vi.fn<(name: string, frames: Record<string, unknown>, options: KeyframeAnimationOptions) => void>();
+const cancelled = vi.fn<(name: string) => void>();
 const hold = vi.fn();
 const RUNNING: Stage = { line: "a", message: 2, isPlaying: true, news: 0, rev: 1, wasAway: false };
 const OVER: Stage = { ...RUNNING, line: null, message: null, isPlaying: false };
 const START: Look = { isDone: false, rowY: 10, saidY: 200, lineY: 300 };
 const END: Look = { isDone: true, rowY: -40, saidY: 190, lineY: 150 };
 
-function Log({ look, stage }: { look: Look; stage: Stage }) {
+function Log({ look, stage, reader = null }: { look: Look; stage: Stage; reader?: LogPlace | null }) {
   const logRef = useRef<HTMLDivElement>(null);
-  const place = useRef(() => null);
+  const place = useRef(() => reader);
   const [now, done, late, oldDone] = [useWorkMark("now"), useWorkMark("done"), useWorkMark("late"), useWorkMark("done")];
   useGlide({ logRef, place, hold }, stage, { time: "--time", ease: "--ease" });
   return (
-    <div ref={logRef} data-y={0} data-name="log">
+    <div ref={logRef} style={{ "--time": "440ms" } as CSSProperties} data-y={0} data-name="log">
       <div>
         <div data-index={0} data-name="old row" data-y={look.rowY}>
           <div ref={oldDone} data-name="old line" data-y={look.rowY} />
@@ -47,9 +50,10 @@ beforeEach(() => {
   });
   Object.defineProperty(Element.prototype, "animate", {
     configurable: true,
-    value(this: HTMLElement, frames: Record<string, unknown>) {
-      moved(this.dataset.name!, frames);
-      return { cancel: () => {} } as Animation;
+    value(this: HTMLElement, frames: Record<string, unknown>, options: KeyframeAnimationOptions) {
+      const name = this.dataset.name!;
+      moved(name, frames, options);
+      return { cancel: () => cancelled(name) } as unknown as Animation;
     },
   });
 });
@@ -59,18 +63,46 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("moves the one line up from where it was, an older row as a whole, and fades in what is new", () => {
+const waysOf = (name: string) => moved.mock.calls.filter(([n]) => n === name).map(([, frames]) => frames);
+
+it("takes the line under the work away at once, moves the text, and then fades in the line over it in its place", () => {
   const container = finish();
-  const waysOf = (name: string) => moved.mock.calls.filter(([n]) => n === name).map(([, frames]) => frames);
   expect(hold).toHaveBeenCalledOnce();
-  expect(waysOf("done")).toContainEqual({ translate: ["0 150px", "0 0"] });
-  expect(waysOf("now")).toContainEqual({ translate: ["0 0", "0 -150px"] });
+  expect(waysOf("done")).toEqual([{ opacity: [0, 1] }]);
+  const { duration, delay, fill } = moved.mock.calls.find(([name]) => name === "done")![2];
+  expect({ duration, fill }).toEqual({ duration: 440, fill: "backwards" });
+  expect(delay).toBeGreaterThan(300);
+  expect(waysOf("now")).toEqual([]);
   expect(waysOf("old row")).toEqual([{ translate: ["0 50px", "0 0"] }]);
   expect(waysOf("text")).toEqual([{ translate: ["0 10px", "0 0"] }]);
   expect(waysOf("Copy")).toEqual([{ opacity: [0, 1] }]);
   expect([...waysOf("old line"), ...waysOf("old text")]).toEqual([]);
-  // The copy that fades is no second line for anyone who does not see it.
-  expect(container.querySelectorAll('[data-work="now"]')).toHaveLength(0);
+  expect(container.querySelectorAll('[data-name="now"]')).toHaveLength(0);
+});
+
+it("does not wait with the line when nothing has to make way for it", () => {
+  const view = render(<Log look={START} stage={RUNNING} />);
+  view.rerender(<Log look={{ ...START, isDone: true }} stage={OVER} />);
+  expect(moved.mock.calls.filter(([name]) => name === "done").map(([, frames, { delay }]) => [frames, delay])).toEqual([[{ opacity: [0, 1] }, 0]]);
+});
+
+it("ends the moves but not the fading when something else changes meanwhile", () => {
+  const view = render(<Log look={START} stage={RUNNING} />);
+  view.rerender(<Log look={END} stage={OVER} />);
+  view.rerender(<Log look={END} stage={{ ...OVER, line: "b" }} />);
+  view.rerender(<Log look={END} stage={{ ...OVER, line: "b", news: 1 }} />);
+  expect(cancelled.mock.calls.flat().sort()).toEqual(["old row", "text"]);
+});
+
+it("keeps the message in the middle of the view for a reader who scrolled up", () => {
+  const show = (reader: LogPlace) => {
+    const view = render(<Log look={{ ...START, saidY: 240 }} stage={RUNNING} reader={reader} />);
+    view.rerender(<Log look={END} stage={OVER} reader={reader} />);
+    return hold.mock.lastCall![0] as LogPlace;
+  };
+  expect(show({ id: 1, top: 40 })).toEqual({ id: 2, top: 240 });
+  // The log has not come yet to the place that it was asked for.
+  expect(show({ id: 1, top: 5 })).toEqual({ id: 1, top: 5 });
 });
 
 it("only puts everything in its place after an absence, and with reduced motion", () => {

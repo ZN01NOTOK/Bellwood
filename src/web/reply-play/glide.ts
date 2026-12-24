@@ -30,13 +30,10 @@ export interface Stage {
 /** The names of the tokens that say how long a move takes and how it starts and ends. */
 export interface Tempo { readonly time: string; readonly ease: string }
 
-interface Ghost { readonly el: HTMLElement; readonly mark: WorkMark; readonly box: DOMRect }
-
 interface Before {
   readonly tops: ReadonlyMap<string | Element, number>;
   /** The lines and the Copy of work that was done before. */
   readonly settled: ReadonlySet<Element>;
-  readonly ghosts: readonly Ghost[];
   readonly place: LogPlace | null;
 }
 
@@ -46,20 +43,24 @@ const nameOf = (el: HTMLElement): string | Element => el.dataset.messageId ?? el
 const all = (log: HTMLElement, selector: string) => [...log.querySelectorAll<HTMLElement>(selector)];
 const topIn = (log: HTMLElement, el: Element) => el.getBoundingClientRect().top - log.getBoundingClientRect().top;
 
-function look(log: HTMLElement, place: LogPlace | null): Before {
-  return {
-    tops: new Map(all(log, `${ROWS}, ${PARTS}`).map((el) => [nameOf(el), topIn(log, el)])),
-    settled: new Set(all(log, '[data-work="done"], [data-work="late"]')),
-    ghosts: all(log, '[data-work="now"], [data-work="list"]').map((el) => ({ el: el.cloneNode(true) as HTMLElement, mark: el.dataset.work as WorkMark, box: el.getBoundingClientRect() })),
-    place,
-  };
+/** Keeps what the middle of the view shows, since a line that comes over a reply would push away the text being read. */
+function steadyPlace(log: HTMLElement, place: LogPlace, tops: Before["tops"]): LogPlace {
+  // The log is still on its way to a place that it was asked for.
+  if (Math.abs((tops.get(String(place.id)) ?? Infinity) - place.top) > 1) return place;
+  const { top, height } = log.getBoundingClientRect();
+  const read = all(log, "[data-message-id]").map((el) => ({ id: Number(el.dataset.messageId), box: el.getBoundingClientRect() })).find(({ box }) => box.top <= top + height / 2 && box.bottom > top + height / 2);
+  return read ? { id: read.id, top: read.box.top - top } : place;
 }
 
-/** The share of the way in which the words of the line change, and how faint it gets over the text that it passes. */
-const SWAP = 0.3;
-const PASSING = 0.35;
+function look(log: HTMLElement, place: LogPlace | null): Before {
+  const tops = new Map(all(log, `${ROWS}, ${PARTS}`).map((el) => [nameOf(el), topIn(log, el)]));
+  return { tops, settled: new Set(all(log, '[data-work="done"], [data-work="late"]')), place: place && steadyPlace(log, place, tops) };
+}
+
 /** Something new waits this share of the time, until what was in its place has made way. */
 const MAKE_WAY = 0.4;
+/** The line over finished work waits longer, since the text under it starts in its place. */
+const LINE_WAITS = 0.8;
 
 /** A build may write 440ms as .44s. */
 export const msOf = (time: string): number => (parseFloat(time) || 0) * (time.trim().endsWith("ms") ? 1 : 1000);
@@ -71,26 +72,25 @@ function movers(log: HTMLElement, before: Before): HTMLElement[] {
   return [...rows.filter((row) => !isChanged(row)), ...all(log, PARTS).filter((el) => { const row = el.closest<HTMLElement>(ROWS); return row === null || isChanged(row); })];
 }
 
-/** Moves everything from where it was to where it is. Returns what ends that at once. */
+/** Moves everything from where it was to where it is. Returns what ends the moves at once. What fades in goes on, or it would show all of a sudden. */
 function play(log: HTMLElement, before: Before, playing: ReplyKey | null, { time, ease }: Tempo): (() => void)[] {
   if (typeof log.animate !== "function") return [];
   const stops: (() => void)[] = [];
   const styles = getComputedStyle(log);
-  const options: KeyframeAnimationOptions = { duration: msOf(styles.getPropertyValue(time)), easing: styles.getPropertyValue(ease).trim() };
-  const move = (el: HTMLElement, frames: PropertyIndexedKeyframes): Animation => {
-    const animation = el.animate(frames, options);
-    stops.push(() => animation.cancel());
-    return animation;
-  };
+  const options = { duration: msOf(styles.getPropertyValue(time)), easing: styles.getPropertyValue(ease).trim() };
+  const start = (el: HTMLElement, frames: PropertyIndexedKeyframes, delay = 0) => el.animate(frames, { ...options, delay, fill: "backwards" });
   const view = log.getBoundingClientRect();
   const column = log.firstElementChild as HTMLElement;
+  let hasMoved = false;
   for (const el of movers(log, before)) {
     const was = before.tops.get(nameOf(el));
     const isNews = el.dataset.work === "list" || (el.dataset.messageId !== undefined && el.dataset.messageId !== String(playing));
-    if (was === undefined && isNews) move(el, { opacity: [0, 0, 1], offset: [0, MAKE_WAY, 1] });
+    if (was === undefined && isNews) start(el, { opacity: [0, 0, 1], offset: [0, MAKE_WAY, 1] });
     const top = topIn(log, el);
     if (was === undefined || Math.abs(was - top) < 0.5 || Math.min(was, top) > view.height) continue;
-    const way = move(el, { translate: [`0 ${was - top}px`, "0 0"] });
+    const way = start(el, { translate: [`0 ${was - top}px`, "0 0"] });
+    stops.push(() => way.cancel());
+    hasMoved = true;
     if (was < top) continue;
     // What starts under its place would make the page longer, and the log would follow that end.
     column.style.overflowY = "clip";
@@ -99,36 +99,9 @@ function play(log: HTMLElement, before: Before, playing: ReplyKey | null, { time
     stops.push(release);
   }
   const isNew = (el: HTMLElement) => !before.settled.has(el);
-  for (const el of all(log, '[data-work="late"]').filter(isNew)) move(el, { opacity: [0, 1] });
-  const ghosts = before.ghosts.filter(({ mark }) => !log.querySelector(`[data-work="${mark}"]`));
-  const now = ghosts.find(({ mark }) => mark === "now");
-  const done = all(log, '[data-work="done"]').findLast(isNew);
-  const isSeen = ({ top, bottom }: DOMRect) => top >= view.top && bottom <= view.bottom;
-  const goal = done?.getBoundingClientRect();
-  const way = now && goal && isSeen(goal) && isSeen(now.box) ? goal.top - now.box.top : 0;
-  if (done && way !== 0) {
-    move(done, { translate: [`0 ${-way}px`, "0 0"] });
-    const isPassing = way < -now!.box.height;
-    move(done, isPassing ? { opacity: [0, 1, PASSING, 1, 1], offset: [0, SWAP, 0.5, 1 - SWAP / 2, 1] } : { opacity: [0, 1, 1], offset: [0, SWAP, 1] });
-  } else if (done) move(done, { opacity: [0, 1] });
-  for (const ghost of ghosts) {
-    const el = placed(column, ghost);
-    stops.push(() => el.remove());
-    if (ghost === now) move(el, { translate: ["0 0", `0 ${way}px`] });
-    move(el, { opacity: [1, 0, 0], offset: [0, SWAP, 1] }).onfinish = () => el.remove();
-  }
+  for (const el of all(log, '[data-work="late"]').filter(isNew)) start(el, { opacity: [0, 1] });
+  for (const el of all(log, '[data-work="done"]').filter(isNew)) start(el, { opacity: [0, 1] }, hasMoved ? options.duration * LINE_WAITS : 0);
   return stops;
-}
-
-/** Puts a copy of an element that is gone back where it was. */
-function placed(parent: Element, { el, box }: Ghost): HTMLElement {
-  delete el.dataset.work;
-  el.inert = true;
-  Object.assign(el.style, { position: "absolute", width: `${box.width}px`, margin: "0", pointerEvents: "none", top: "0", left: "0" });
-  parent.append(el);
-  const at = el.getBoundingClientRect();
-  Object.assign(el.style, { top: `${box.top - at.top}px`, left: `${box.left - at.left}px` });
-  return el;
 }
 
 /** Moves what a finished reply rearranges from where it was. What the reader looks at keeps its place, and the page never scrolls away. */

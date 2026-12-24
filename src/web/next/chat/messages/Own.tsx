@@ -41,7 +41,7 @@ export function OutgoingMessage({ pending }: { pending: PendingMessage }) {
   return (
     <div className="flex flex-col gap-2">
       <MessageFiles source={pending.clientId} files={files} end />
-      {(pending.text !== "" || files.length === 0) && <TargetOwnMessage waiting>{pending.text}</TargetOwnMessage>}
+      {(pending.text !== "" || files.length === 0) && <TargetOwnMessage waiting actions={pending.text === "" ? undefined : <CopyText text={pending.text} />}>{pending.text}</TargetOwnMessage>}
     </div>
   );
 }

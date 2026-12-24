@@ -323,7 +323,7 @@ export class DeviceHub {
     this.stopStream();
   }
 
-  private applyChange(change: Change): void {
+  private applyChange(change: Change, isLive = false): void {
     if (!this.cursor || change.seq <= this.cursor.seq) return;
     this.cursor = { bootId: this.cursor.bootId, seq: change.seq };
     if (change.type === "project.updated" && change.data.taskGroupsChanged) {
@@ -340,6 +340,7 @@ export class DeviceHub {
     if (change.type === "message.created") {
       const message = change.data.message;
       if (message.sender === "agent" && message.kind === "text") {
+        this.streams.announce(message, isLive);
         this.streams.clearConversation(message.conversationId, message.sessionId);
       }
     }
@@ -544,7 +545,7 @@ export class DeviceHub {
     } else if (referencesUnknownConversation(this.state, message)) {
       void this.resync(connection, { buffered: [message], replayFrom: null });
     } else {
-      this.applyChange(message);
+      this.applyChange(message, true);
     }
   }
 

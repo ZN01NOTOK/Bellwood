@@ -74,7 +74,7 @@ export const TargetProse = memo(function TargetProse({ text, remarkPlugins, fenc
   return <ProseContext value={handlers}><div className="t-prose">{content}</div></ProseContext>;
 });
 
-/** The one line right under a reply: what runs now or how long it took, then the quiet icon buttons of the reply. It always shows and keeps its height. */
+/** The one line right under a reply: what runs now, and in its place the quiet icon buttons of the whole reply once it is done. It always shows and keeps its height. */
 export function TargetReplyFoot({ children }: { children: React.ReactNode }) {
   return <div className="t-message-foot">{children}</div>;
 }
@@ -83,10 +83,10 @@ export function TargetReplyFoot({ children }: { children: React.ReactNode }) {
 export function TargetOwnMessage({ children, waiting = false, actions, className }: {
   children: React.ReactNode;
   waiting?: boolean;
-  /** Quiet icon buttons before the message, level with its last line. */
+  /** Quiet icon buttons under the message, at its end of the line. */
   actions?: React.ReactNode;
   className?: string;
 }) {
   const own = <div className={cn("t-own", className)} data-waiting={waiting || undefined}>{children}</div>;
-  return actions ? <div className="t-message"><div className="t-message-actions">{actions}</div>{own}</div> : own;
+  return actions ? <div className="t-message">{own}<div className="t-message-actions">{actions}</div></div> : own;
 }

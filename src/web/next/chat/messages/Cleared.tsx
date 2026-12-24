@@ -1,27 +1,26 @@
 import { useMemo, useState } from "react";
 import type { DeviceKey } from "../../../devices.ts";
-import { displayText } from "../../../markdown-files.ts";
 import type { WorkerOutcome } from "../../../selectors.ts";
+import { TargetReplyFoot } from "../../../ui/prose.tsx";
 import { QuietLine } from "../../../ui/row.tsx";
 import { useScrollArea } from "../../../ui/scroll-area.ts";
-import { fullReportOf } from "../../../worker-report-view.ts";
-import { ChatActsContext, createOpened } from "./chat-acts.ts";
+import { ChatActsContext, createOpened, idlePlayer } from "./chat-acts.ts";
 import type { ChatActs } from "./chat-acts.ts";
-import { ReplyFoot, StoppedLine } from "./Process.tsx";
+import { CopyText } from "./CopyText.tsx";
+import { StoppedLine } from "./Process.tsx";
 import { ReplyText } from "./Reply.tsx";
-import { WorkerReport } from "./Said.tsx";
+import { reportPartsOf } from "./reply-parts.ts";
 
 /** How one piece of a Worker's work ended, from what its project kept. */
 export function KeptOutcome({ outcome: { id, line, reportBody } }: { outcome: WorkerOutcome }) {
   const summary = line.summary?.trim() ?? "";
   if (line.event !== "report") return <StoppedLine id={`outcome:${id}`} reason={summary} />;
-  const report = reportBody === null ? null : fullReportOf(reportBody);
-  const text = reportBody === null ? summary : displayText(reportBody);
-  if (!report && text === "") return null;
+  const parts = (reportBody === null ? [summary] : reportPartsOf(reportBody)).filter((part) => part !== "");
+  if (parts.length === 0) return null;
   return (
     <>
-      <div className="nc-parts">{report ? <WorkerReport report={report} /> : <ReplyText text={text} />}</div>
-      <div className="nc-near"><ReplyFoot copy={reportBody ?? summary} /></div>
+      <div className="nc-parts">{parts.map((part, i) => <ReplyText key={i} text={part} />)}</div>
+      <div className="nc-near"><TargetReplyFoot><CopyText text={reportBody ?? summary} /></TargetReplyFoot></div>
     </>
   );
 }
@@ -30,7 +29,7 @@ export function KeptOutcome({ outcome: { id, line, reportBody } }: { outcome: Wo
 export function ClearedChat({ device, outcomes }: { device: DeviceKey; outcomes: readonly WorkerOutcome[] }) {
   const [opened] = useState(createOpened);
   const scroll = useScrollArea<HTMLDivElement>();
-  const acts = useMemo<ChatActs>(() => ({ device, opened }), [device, opened]);
+  const acts = useMemo<ChatActs>(() => ({ device, opened, player: idlePlayer }), [device, opened]);
   return (
     <ChatActsContext.Provider value={acts}>
       <div className="nc-log">

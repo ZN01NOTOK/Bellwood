@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode, RefObject } from "react";
 import { attachmentsOf, isHandoverTraffic, isRewoundMessage, isSilentTriggerMessage } from "../../../shared/index.ts";
 import type { ConversationId, Message, MessageId, SessionState } from "../../../shared/index.ts";
@@ -6,6 +6,8 @@ import type { TurnSummary } from "../../../shared/turn.ts";
 import type { DeviceKey } from "../../devices.ts";
 import { groupMessages, liveTurnKeyOf, visibleMessages } from "../../selectors.ts";
 import type { ConversationView, OlderState, PendingMessage } from "../../state.ts";
+import { useGlide } from "../../reply-play/glide.ts";
+import { ReplyPlayer } from "../../reply-play/player.ts";
 import type { LiveStreamStore } from "../../stream-store.ts";
 import { groupMessageRows, isWorkerCard } from "../../system-events.ts";
 import type { DisplayRow } from "../../system-events.ts";
@@ -21,13 +23,15 @@ import { useMessageLog } from "../../useMessageLog.ts";
 import type { LogPlace } from "../../useMessageLog.ts";
 import type { FocusTarget } from "../../useVirtualRows.ts";
 import { chatPlaceOf, visitChat } from "./chat-places.ts";
-import { ChatActsContext, createOpened } from "./messages/chat-acts.ts";
+import { arrangeRows } from "./log-rows.ts";
+import { ChatActsContext, createOpened, useChatActs } from "./messages/chat-acts.ts";
 import type { ChatActs } from "./messages/chat-acts.ts";
 import { LogRow } from "./messages/LogRow.tsx";
 import { OutgoingMessage } from "./messages/Own.tsx";
+import { replyReader } from "./messages/reply-parts.ts";
 import { useRunningLine } from "./messages/running-line.ts";
+import type { RunningLine } from "./messages/running-line.ts";
 import { Turn } from "./messages/Turn.tsx";
-import type { LiveTurn } from "./messages/Turn.tsx";
 import { useChatPicture } from "./messages/use-chat-picture.ts";
 
 /** Everything that one conversation shows. */
@@ -58,15 +62,24 @@ type PlaceReader = RefObject<() => LogPlace | null>;
 const NO_PENDING: readonly PendingMessage[] = [];
 const EMPTY_TURN = { key: "next", work: [], checklists: [], parts: [], startedAt: 0, endedAt: 0, turnId: null, durationMs: null };
 const RETURN_VISIT = -1;
+const SETTLE = { time: "--t-motion-settle", ease: "--t-ease-settle" } as const;
 
 const addsRow = (m: Message): boolean => !isHandoverTraffic(m) && !isSilentTriggerMessage(m) && !(isRewoundMessage(m) && attachmentsOf(m).length === 0);
 const isCard = (row: DisplayRow | undefined): boolean => row?.kind === "message" && isWorkerCard(row.message);
 
-/** Rows of Workers stand together, and everything else keeps the gap of a conversation. */
-const gapAfter = (rows: readonly DisplayRow[], index: number, count: number): "none" | "near" | "full" => {
-  const cards = [rows[index], rows[index + 1]].filter(isCard).length;
-  return index === count - 1 || cards === 2 ? "none" : cards === 1 ? "near" : "full";
+/** Rows of Workers stand together, and everything else keeps the gap of a conversation. A row has the gap over it, so that one more row changes no other. */
+const gapBefore = (rows: readonly DisplayRow[], index: number): "none" | "near" | "full" => {
+  const cards = [rows[index - 1], rows[index]].filter(isCard).length;
+  return index === 0 || cards === 2 ? "none" : cards === 1 ? "near" : "full";
 };
+
+/** The line of what runs now. It stays as it was until the last text has appeared. */
+function useHeldLine(line: RunningLine | null, isPlaying: boolean): RunningLine | null {
+  const [held, setHeld] = useState(line);
+  const next = line ?? (isPlaying ? held : null);
+  if (next !== held) setHeld(next);
+  return next;
+}
 
 const unansweredIn = (turns: readonly TurnSummary[] | undefined, message: Message): boolean =>
   !turns?.some((turn) => turn.firstOutputId !== null && turn.inputs.some((input) => input.messageId === message.id));
@@ -99,18 +112,19 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
   const older = jump.history ? jump.older : source.older;
   const messages = useMemo(() => visibleMessages(loaded), [loaded]);
   const grouped = groupMessages(messages, turns);
-  const rows = groupMessageRows(grouped.items);
 
-  const nowLine = useRunningLine(session);
-  const line = isDetached ? null : nowLine;
+  const { player } = useChatActs();
+  const play = useSyncExternalStore(player.subscribe, player.snapshot);
+  const heldLine = useHeldLine(useRunningLine(session), play.isBusy);
+  const line = isDetached ? null : heldLine;
   const legacy = isDetached ? null : session?.streamingText || null;
-  const stream = useMemo(() => streams && { id, store: streams }, [streams, id]);
-  const live = useMemo<LiveTurn>(() => ({ line, stream, legacy }), [line, stream, legacy]);
+  const live = useMemo(() => ({ line }), [line]);
   const isBusy = line !== null || legacy !== null;
   const activeTurnId = isDetached ? null : session?.activeTurnId;
-  const liveKey = activeTurnId === undefined && (!isBusy || pending.length > 0) ? null : liveTurnKeyOf(grouped, activeTurnId);
+  const activeKey = activeTurnId === undefined && (!isBusy || pending.length > 0) ? null : liveTurnKeyOf(grouped, activeTurnId);
+  const { rows, liveKey, playingKey, news } = arrangeRows(groupMessageRows(grouped.items), activeKey, isDetached ? null : play.message);
 
-  const isStreaming = isBusy && stream !== undefined;
+  const isStreaming = isBusy && streams !== undefined;
   const loadEarlier = useCallback(() => loadOlder(id), [loadOlder, id]);
   const log = useMessageLog({
     items: rows,
@@ -131,6 +145,9 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
   useLayoutEffect(() => {
     readerRef.current = () => log.place.current();
   });
+  const { fit } = log;
+  useLayoutEffect(() => player.onGrow(fit), [player, fit]);
+  useGlide(log, { line: line && (liveKey ?? "next"), message: play.message, isPlaying: play.isBusy, news, rev: source.snapshotRev, wasAway: play.wasAway }, SETTLE);
 
   const scroll = useScrollArea(log.logRef);
   const count = rows.length + pending.length;
@@ -142,7 +159,7 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
           <div ref={log.listRef} className="nc-rows">
             {log.rows.map(({ key, index }) => {
               const row = rows[index];
-              const gap = gapAfter(rows, index, count);
+              const gap = gapBefore(rows, index);
               return (
                 <div key={key} ref={log.rowRef(index)} className={gap === "full" ? "nc-row nc-row-gap" : gap === "near" ? "nc-row nc-row-near" : "nc-row"}>
                   {row === undefined ? <OutgoingMessage pending={pending[index - rows.length]!} /> : (
@@ -150,6 +167,7 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
                       row={row}
                       summary={row.kind === "turn" ? turns?.find((turn) => turn.id === row.turnId) : undefined}
                       live={row.kind === "turn" && row.key === liveKey ? live : null}
+                      playing={row.kind === "turn" && row.key === playingKey ? play.message : null}
                       hasReports={kind === "worker"}
                       isUnanswered={row.kind === "message" && row.message.status === "failed" && unansweredIn(turns, row.message)}
                     />
@@ -159,7 +177,7 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
             })}
           </div>
           {place === "main" && count === 0 && !isBusy && !hasMore && <Empty>No messages yet</Empty>}
-          {isBusy && liveKey === null && <div className={count === 0 ? "nc-next" : "nc-next nc-after"}><Turn turn={EMPTY_TURN} summary={undefined} live={live} hasReports={false} /></div>}
+          {isBusy && liveKey === null && <div className={count === 0 ? "nc-next" : "nc-next nc-after"}><Turn turn={EMPTY_TURN} summary={undefined} live={live} playing={null} hasReports={false} /></div>}
           {after !== null && <div className={count === 0 ? "nc-next" : "nc-next nc-after"}>{after}</div>}
           <div className="nc-end" />
         </div>
@@ -192,8 +210,19 @@ export function ChatVisit({ device, source, place = "main", end, focus: asked = 
   const focus = useMemo<FocusTarget | null>(() => target && { id: target.id, n: target.n, ...(target.n === RETURN_VISIT && kept ? { top: kept.top } : {}) }, [target, kept]);
 
   const [opened] = useState(createOpened);
+  const [player] = useState(() => new ReplyPlayer(replyReader(conversation.kind === "worker")));
+  const { streams, session, pending } = source;
+  useLayoutEffect(() => streams && player.follow(streams, conversation.id), [player, streams, conversation.id]);
+  const isStopping = session?.activity === "stopping";
+  useEffect(() => {
+    player.setStopping(isStopping);
+  }, [player, isStopping]);
+  const waiting = pending.length;
+  useEffect(() => {
+    if (waiting > 0) player.hurry();
+  }, [player, waiting]);
   const { picture, onPicture, close } = useChatPicture(owner, jump.history?.messages ?? source.view.messages, jump.history?.joined === false ? NO_PENDING : source.pending);
-  const acts = useMemo<ChatActs>(() => ({ device, opened, onOpenWorker, onOpenFile, onPicture }), [device, opened, onOpenWorker, onOpenFile, onPicture]);
+  const acts = useMemo<ChatActs>(() => ({ device, opened, player, onOpenWorker, onOpenFile, onPicture }), [device, opened, player, onOpenWorker, onOpenFile, onPicture]);
   return (
     <ChatActsContext.Provider value={acts}>
       <LogRows key={jump.anchor} source={source} place={place} end={end} readerRef={readerRef} jump={jump} focus={focus} onFocusDone={onFocusDone} />

@@ -101,6 +101,44 @@ export const STREAM_PACER_MIN_CHARS_PER_MS = 0.06;
 export const STREAM_CODE_HIGHLIGHT_THROTTLE_MS = 160;
 export const STREAM_REVEAL_FADE_MS = 110;
 export const STREAM_STORE_MAX_CONVERSATIONS = 64;
+
+/** How replies appear on the new desktop. Lengths of text are in em, so a full Chinese character counts one. */
+export const REPLY_PLAY = {
+  /** The text on screen stays about this far behind the text that has arrived. */
+  lagS: 3,
+  /** Em each second that is still easy on the eye. Above it the speed rises only partly with the backlog. */
+  comfort: 70,
+  catchUp: 0.2,
+  /** Once the whole text is here, it never goes slower than this. */
+  floor: 42,
+  /** The speed drifts towards its goal within about this time. */
+  easeS: 0.6,
+  /** The last characters slow down. */
+  landS: 0.25,
+  landMin: 9,
+  /** After a stop, or once the reader answers, the rest comes within about a second. */
+  hurryS: 0.12,
+  hurryEaseS: 0.1,
+  /** The first characters wait for a small supply, unless the text is already whole. */
+  gatherMs: 700,
+  /** How long one character takes to appear. */
+  fadeMs: 700,
+  /** A frame that comes later than this was not drawn at all, as in a hidden window. */
+  awayMs: 1000,
+  maxFrameMs: 50,
+  /** A stream that ended waits this long for its message. */
+  orphanMs: 5_000,
+  /** The next line starts to open when this part of the current one is written. */
+  opensAt: 0.35,
+  firstLineOpen: 0.8,
+  lookAheadEm: 24,
+  heightOmega: 11,
+  emPerChar: 0.8,
+  /** A table starts with this many lines. Its columns then keep their width. */
+  tableLinesFirst: 6,
+  /** A longer message is simply there. */
+  maxChars: 20_000,
+} as const;
 export const TERMINAL_XTERM_SCROLLBACK_LINES = 2_000;
 export const TERMINAL_PANE_HEIGHT_REM = { min: 9.5, default: 16.5, max: 36 } as const;
 export const TERMINAL_CHAT_MIN_REM = 12.5;

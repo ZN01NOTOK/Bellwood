@@ -53,6 +53,15 @@ function placeIn(log: HTMLElement): LogPlace | null {
   return place;
 }
 
+/** Returns whether the log still shows the message of that place. */
+function scrollBackTo(place: LogPlace, log: HTMLElement, virtualizer: { scrollOffset: number | null }): boolean {
+  const el = log.querySelector(`[data-message-id="${place.id}"]`);
+  if (!el) return false;
+  log.scrollTop += el.getBoundingClientRect().top - log.getBoundingClientRect().top - place.top;
+  virtualizer.scrollOffset = log.scrollTop;
+  return true;
+}
+
 /** Marks the element of one message, so that a jump and a kept place can find it. */
 export function useMessageMark(id: MessageId): (node: HTMLElement | null) => void {
   return useCallback((node) => {
@@ -82,7 +91,7 @@ export function useMessageLog({ items, firstId, pending, lastKey, streaming, has
     resumeOnClamp: !!onReturnToLive,
     startAtTop: opening >= 0,
   });
-  const { ref: logRef, contentRef, following, away, disengage, scrollToBottom, loadOlder, onScroll } = stick;
+  const { ref: logRef, contentRef, following, away, disengage, pin, scrollToBottom, loadOlder, onScroll } = stick;
   useLayoutEffect(() => {
     onFollowingChange?.(following && !onLoadNewer && !focus && seeking === null);
   }, [onFollowingChange, following, onLoadNewer, focus, seeking]);
@@ -149,7 +158,21 @@ export function useMessageLog({ items, firstId, pending, lastKey, streaming, has
       return following || !logRef.current ? null : placeIn(logRef.current);
     };
   });
-  return { logRef, contentRef, listRef, rowRef, rows: virtualizer.getVirtualItems(), following, away: away || !!onLoadNewer, toEnd, loadOlder, place };
+  /** Takes over the new height of every row before the page is drawn, and stays at the end if the reader is there. */
+  const fit = useCallback(() => {
+    for (const row of list.current?.querySelectorAll<HTMLElement>(":scope > [data-index]") ?? []) virtualizer.resizeItem(Number(row.dataset.index), row.offsetHeight);
+    pin();
+  }, [virtualizer, pin]);
+  // The virtualizer measures no new row while the log moves, and a log that follows a reply always does.
+  useLayoutEffect(() => {
+    if (streaming && following) fit();
+  }, [count, streaming, following, fit]);
+  /** Fits the rows and keeps the given place where it was. */
+  const hold = useCallback((held: LogPlace | null) => {
+    fit();
+    if (held && logRef.current && scrollBackTo(held, logRef.current, virtualizer)) disengage();
+  }, [logRef, virtualizer, fit, disengage]);
+  return { logRef, contentRef, listRef, rowRef, rows: virtualizer.getVirtualItems(), following, away: away || !!onLoadNewer, toEnd, loadOlder, place, fit, hold };
 }
 
 function useLogListeners(logRef: RefObject<HTMLDivElement | null>, list: RefObject<HTMLDivElement | null>, onScroll: () => void, onFocus: (event: FocusEvent) => void, onBlur: (event: FocusEvent) => void) {

@@ -235,7 +235,9 @@ describe("Copy", () => {
   const parts = [makeUserMessage({ id: 1, text: "fix  it\n/now" }), makeMessage({ id: 2, text: "Looking" }), makeToolMessage({ id: 3, text: "Bash: pnpm test", meta: { name: "Bash" } }), makeMessage({ id: 4, text: "**Fixed**\n\n- one" })];
   const copies = () => screen.queryAllByRole("button", { name: "Copy" });
 
-  it("stands once beside your message and once under a reply that is done, which it takes whole", async () => {
+  const isBefore = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+  it("stands once under your message and once under a reply that is done, which it takes whole", async () => {
     const running = turnOf(1, [2, 3, 4], { status: "running", outcome: null, endedAt: null, durationMs: null });
     const view = show(sourceOf(parts, { turns: [running], session: makeSession({ status: "running", activity: "working", activeTurnId: running.id }) }));
     const text = screen.getByText("Fixed");
@@ -246,7 +248,9 @@ describe("Copy", () => {
     const write = vi.spyOn(navigator.clipboard, "writeText");
     const [own, reply] = copies();
     expect(copies()).toHaveLength(2);
-    expect(reply!.parentElement!.firstElementChild).toBe(screen.getByRole("button", { name: "Worked for 3m" }));
+    expect(isBefore(screen.getByText(/^fix/), own!)).toBe(true);
+    expect(isBefore(text, reply!)).toBe(true);
+    expect(isBefore(screen.getByRole("button", { name: "Worked for 3m" }), screen.getByText("Looking"))).toBe(true);
     expect(reply!.closest("[data-message-id]")).toHaveTextContent("Fixed");
     await user.click(own!);
     await user.click(reply!);
@@ -275,12 +279,13 @@ describe("Copy", () => {
     }
   });
 
-  it("stands under a reply whose time is not known, and on the line of one that stopped", async () => {
+  it("stands under a reply whose time is not known, and under one that stopped", () => {
     const view = show(sourceOf([parts[0]!, parts[1]!]));
     expect(copies()).toHaveLength(2);
-    expect(copies()[1]!.parentElement!.firstElementChild).toBe(copies()[1]);
+    expect(isBefore(screen.getByText("Looking"), copies()[1]!)).toBe(true);
     view.show(sourceOf(parts, { turns: [turnOf(1, [2, 3, 4], { outcome: "interrupted" })] }));
-    expect(copies()[1]!.parentElement!.firstElementChild).toHaveTextContent("Stopped after 3m");
+    expect(isBefore(screen.getByRole("button", { name: "Stopped after 3m" }), screen.getByText("Looking"))).toBe(true);
+    expect(isBefore(screen.getByText("Fixed"), copies()[1]!)).toBe(true);
     view.show(sourceOf([parts[0]!, parts[2]!], { turns: [turnOf(1, [3], { outcome: "interrupted" })] }));
     expect(screen.getByRole("button", { name: "Stopped after 3m" })).toBeInTheDocument();
     expect(copies()).toHaveLength(1);
@@ -324,7 +329,7 @@ describe("a piece of work", () => {
     const write = vi.spyOn(navigator.clipboard, "writeText");
     await user.click(screen.getByRole("button", { name: "Stopped after 3m" }));
     expect(screen.getByText("TypeError: boom")).toBeInTheDocument();
-    await user.click(screen.getAllByRole("button", { name: "Copy" }).at(-1)!);
+    await user.click(screen.getAllByRole("button", { name: "Copy" })[1]!);
     expect(write).toHaveBeenLastCalledWith("TypeError: boom");
   });
 
@@ -544,11 +549,33 @@ describe("a reply that is being written", () => {
     const session = makeSession({ status: "running", activity: "working", activeTurnId: turn.id });
     const view = show(sourceOf([input], { streams, session, turns: [turn] }));
     const push = (delta: string, streamSeq: number) => act(() => streams.applyStreamEvent({ type: "session.stream", sessionId: 1, conversationId: 1, streamSeq, mode: streamSeq === 1 ? "reset" : "append", delta }));
+    const lineOf = (name: string | RegExp) => screen.queryByText(name);
     push("First part", 1);
     push(" and more", 2);
-    expect(await screen.findByText("First part and more")).toBeInTheDocument();
-    act(() => streams.clearConversation(1));
-    view.show(sourceOf([input, makeMessage({ id: 2, text: "First part and more" })], { streams, turns: [turnOf(1, [2])] }));
+    expect(await screen.findByText("First part and")).toBeInTheDocument();
+    const reply = makeMessage({ id: 2, text: "First part and more" });
+    act(() => {
+      streams.announce(reply, true);
+      streams.clearConversation(1);
+    });
+    await act(async () => view.show(sourceOf([input, reply], { streams, turns: [turnOf(1, [2])] })));
     expect(screen.getAllByText("First part and more")).toHaveLength(1);
+    // The work ends on the page when its last text has appeared.
+    expect(lineOf(/^Worked for/)).toBeNull();
+    expect(document.querySelectorAll('[data-work="now"]')).toHaveLength(1);
+    expect(await screen.findByText(/^Worked for/, undefined, { timeout: 4_000 })).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-work="now"]')).toHaveLength(0);
+    expect(screen.getAllByText("First part and more")).toHaveLength(1);
+  });
+
+  it("shows a message at once that a recovery brings", () => {
+    const streams = createLiveStreamStore();
+    const input = makeUserMessage({ id: 1, text: "write" });
+    const view = show(sourceOf([input], { streams }));
+    const reply = makeMessage({ id: 2, text: "Done meanwhile" });
+    act(() => streams.announce(reply, false));
+    view.show(sourceOf([input, reply], { streams, turns: [turnOf(1, [2])] }));
+    expect(screen.getByText("Done meanwhile").closest(".nc-playing")).toBeNull();
+    expect(screen.getByText(/^Worked for/)).toBeInTheDocument();
   });
 });

@@ -77,7 +77,7 @@ describe("target look", () => {
   it("changes nothing about the size of a message or its Copy with the pointer", () => {
     const pointed = blocks.filter(({ header }) => /\.t-(?:message|own|quiet)[^,]*:hover/.test(header)).flatMap(({ declarations }) => declarations.map(({ prop }) => prop));
     expect(new Set(pointed)).toEqual(new Set(["color"]));
-    expect(styles(".t-message-foot").height).toBe("var(--t-icon-button-size)");
+    expect(styles(":is(.t-message-actions, .t-message-foot)").height).toBe("var(--t-icon-button-size)");
   });
 
   it("keeps the loader of a settings row ink where its value is muted", () => {
@@ -127,6 +127,7 @@ describe("target look", () => {
     const light = declared(head!);
     light.delete("--t-ease-working");
     light.delete("--t-ease-loading");
+    light.delete("--t-ease-settle");
     expect(Object.fromEntries(light)).toEqual(Object.fromEntries(want.light));
     expect(Object.fromEntries(declared(dark!.slice(0, dark!.indexOf("}"))))).toEqual(Object.fromEntries(want.dark));
   });

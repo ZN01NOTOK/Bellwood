@@ -86,9 +86,6 @@ export function resetDecisionDrafts(): void {
   store.setState({ drafts: {} });
 }
 
-/** Names what is sent for a card by the owner of the card. */
-export const cardAnswerKey = (device: string | null, owner: CardOwner) => ["card-answer", device, owner] as const;
-
 function ownsDraft(scope: ReadScope, key: string, { owner }: Draft): boolean {
   if (scope.kind === "session") return true;
   const device = /^(?:ask|gate|item):([^:]*):/.exec(key)?.[1];

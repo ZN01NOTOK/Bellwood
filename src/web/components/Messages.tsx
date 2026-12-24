@@ -67,7 +67,8 @@ export interface MessageActions {
   resume?: ResumeContext;
   onRevertPersona: (changeId: PersonaChangeId) => Promise<void>;
   vendorOf?: (conversationId: ConversationId, sessionId?: import("../../shared/index.ts").SessionId | null) => AgentVendor | undefined;
-  onAnswerAsk?: (messageId: MessageId, body: { clientId: string; choice: string | null; note?: string }) => Promise<void>;
+  /** Whether questions in this chat still take an answer. */
+  canAnswer?: boolean;
 }
 
 export const BUBBLE = "rounded-bubble w-fit max-w-full px-4 py-2.5 leading-relaxed";
@@ -94,12 +95,12 @@ const NO_DELIVERABLES: readonly Deliverable[] = [];
 export const AgentText = memo(function AgentText({
   message,
   highlighted,
-  onAnswerAsk,
+  canAnswer = false,
   leanReports = false,
 }: {
   message: Message;
   highlighted: boolean;
-  onAnswerAsk?: MessageActions["onAnswerAsk"];
+  canAnswer?: boolean | undefined;
   leanReports?: boolean;
 }) {
   const deliverables = useMemo(() => askOf(message)?.deliverables ?? NO_DELIVERABLES, [message.sender, message.meta]);
@@ -125,6 +126,8 @@ export const AgentText = memo(function AgentText({
       {blocker?.appApprovalRef !== undefined ? (
         <AppApprovalCard
           {...blocker.appApprovalRef}
+          askMessageId={message.id}
+          conversationId={message.conversationId}
           text={text}
           answered={blocker.answered === true}
           chosenOption={blocker.chosenOption}
@@ -134,6 +137,8 @@ export const AgentText = memo(function AgentText({
       ) : blocker?.sandboxApprovalRef !== undefined ? (
         <SandboxApprovalCard
           approvalId={blocker.sandboxApprovalRef.approvalId}
+          askMessageId={message.id}
+          conversationId={message.conversationId}
           text={text}
           answered={blocker.answered === true}
           chosenOption={blocker.chosenOption}
@@ -148,7 +153,7 @@ export const AgentText = memo(function AgentText({
           className="w-full max-w-[min(100%,36rem)]"
         />
       ) : askCard ? (
-        <AskCard card={askCard} files={files} deliverables={deliverables} messageId={message.id} conversationId={message.conversationId} onAnswerAsk={onAnswerAsk} />
+        <AskCard card={askCard} files={files} deliverables={deliverables} messageId={message.id} conversationId={message.conversationId} canAnswer={canAnswer} />
       ) : leanReport !== null ? (
         <WorkerReportText report={leanReport} message={message} />
       ) : (
@@ -248,7 +253,7 @@ export const TurnView = memo(
         <div className="flex flex-col gap-2.5">
           {turn.parts.map((m) =>
             m.sender === "agent" ? (
-              <AgentText key={m.id} message={m} highlighted={m.id === highlightId} onAnswerAsk={actions.onAnswerAsk} leanReports={leanReports} />
+              <AgentText key={m.id} message={m} highlighted={m.id === highlightId} canAnswer={actions.canAnswer} leanReports={leanReports} />
             ) : (
               <TurnNotice key={m.id} message={m} highlighted={m.id === highlightId} actions={actions} revertedChanges={reverted} />
             ),
@@ -666,7 +671,7 @@ export const MessageBubble = memo(
     return (
       <div className={cn("flex flex-col", head ? "mt-6 [[data-list-head]>&]:mt-2" : "mt-2.5")} data-side="left" data-head={head}>
         <LongBrief>
-          <AgentText message={message} highlighted={highlighted} onAnswerAsk={actions.onAnswerAsk} />
+          <AgentText message={message} highlighted={highlighted} canAnswer={actions.canAnswer} />
         </LongBrief>
       </div>
     );

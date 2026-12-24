@@ -1,11 +1,13 @@
-import { useRef, useState, type ReactElement } from "react";
-import { APP_APPROVAL_DECISIONS, APP_APPROVAL_SETTLED_LABELS, type AppApprovalDecision, type AppApprovalId, type AppApprovalRiskLevel, type AppApprovalStatus } from "../../shared/index.ts";
-import { useClient } from "../device-scope.tsx";
-import { errorLine, errorText, newClientId } from "../format.ts";
+import type { ReactElement } from "react";
+import { APP_APPROVAL_DECISIONS, APP_APPROVAL_SETTLED_LABELS, type AppApprovalDecision, type AppApprovalId, type AppApprovalRiskLevel, type AppApprovalStatus, type ConversationId, type MessageId } from "../../shared/index.ts";
+import { appRequest } from "../decision-actions.ts";
+import { useClient, useContentOwner } from "../device-scope.tsx";
+import { errorLine, errorText } from "../format.ts";
 import { SECOND_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
 import { Button } from "../ui/button.tsx";
 import { Clock } from "../ui/icons.ts";
+import { useMessageAnswer } from "../use-card-answer.ts";
 import { useNow } from "../useNow.ts";
 
 export interface AppApprovalCardViewProps {
@@ -75,6 +77,8 @@ export function AppApprovalCardView({
 
 export interface AppApprovalCardProps {
   approvalId: AppApprovalId;
+  askMessageId?: MessageId | null;
+  conversationId?: ConversationId;
   workerId: number;
   appId: string;
   appName: string;
@@ -94,16 +98,14 @@ export interface AppApprovalCardProps {
 
 /**
  * Postcondition: renders AppApprovalCardView from the message ref plus the live snapshot row (title, warning, expiry);
- * posts one decision per card with a stable clientId, ignores repeat clicks while in flight, and shows the settled
- * label from the message once the ledger settles the card.
+ * sends one decision per card, whichever screens show it, and shows the settled label from the message once the ledger
+ * settles the card.
  */
 export function AppApprovalCard(props: AppApprovalCardProps): ReactElement {
   const { approvalId, workerId, workerTitle = "", appId, appName, riskLevel, warning = null, expiresAt, decisions, disabled, deviceName, className } = props;
   const client = useClient();
-  const request = useRef<{ id: string; busy: boolean } | null>(null);
-  const [decision, setDecision] = useState<AppApprovalStatus>("pending");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { state, isLocked, submit } = useMessageAnswer({ id: `app:${approvalId}`, pmId: useContentOwner().pmId, conversationId: props.conversationId, askMessageId: props.askMessageId ?? null }, client);
+  const decision: AppApprovalStatus = state?.phase === "answered" ? (state.reply.choice === "allow" ? "allowed" : "denied") : "pending";
   const settled = props.chosenOption === APP_APPROVAL_SETTLED_LABELS.revoked ? "revoked"
     : props.closed ? "expired"
     : props.answered ? props.chosenOption === APP_APPROVAL_SETTLED_LABELS.allowed ? "allowed" : "denied"
@@ -112,26 +114,14 @@ export function AppApprovalCard(props: AppApprovalCardProps): ReactElement {
   const remaining = expiresAt === undefined ? null : Math.max(0, expiresAt - now);
   const status = settled === "pending" && remaining === 0 ? "expired" : settled;
 
-  const submit = async (choice: AppApprovalDecision) => {
-    if (disabled || status !== "pending" || request.current?.busy) return;
-    const attempt = request.current ?? { id: newClientId(), busy: false };
-    request.current = attempt;
-    attempt.busy = true;
-    setBusy(true);
-    setError(null);
-    try {
-      const { approval } = await client.postDecideAppApproval(approvalId, { decision: choice, clientId: attempt.id });
-      setDecision(approval.status);
-    } catch (err) {
-      setError(errorLine(errorText(err)));
-    } finally {
-      attempt.busy = false;
-      setBusy(false);
-    }
+  const error = state?.phase === "failed" ? errorLine(errorText(state.error)) : null;
+  const onDecide = (choice: AppApprovalDecision) => {
+    if (!disabled && status === "pending") submit(appRequest(client, approvalId, choice));
   };
-
-  return <AppApprovalCardView decisions={decisions} {...{
-    workerId, workerTitle, appId, appName, riskLevel, warning, status, busy, disabled, error, deviceName, className,
-    remainingMs: remaining, onDecide: (choice: AppApprovalDecision) => { void submit(choice); },
-  }} />;
+  return (
+    <AppApprovalCardView
+      workerId={workerId} workerTitle={workerTitle} appId={appId} appName={appName} riskLevel={riskLevel} warning={warning} status={status} remainingMs={remaining}
+      busy={isLocked} disabled={disabled} error={error} deviceName={deviceName} decisions={decisions} onDecide={onDecide} className={className}
+    />
+  );
 }

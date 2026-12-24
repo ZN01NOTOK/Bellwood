@@ -5,7 +5,7 @@ import { WAITING_CLOCK_SLACK_MS, WAITING_ENTRIES_MAX, WAITING_ENTRIES_MAX_BYTES,
 import { endsAccess } from "./read-cache.ts";
 import { holdRead } from "./read-scope.ts";
 import type { HubState } from "./state.ts";
-import { bucketOf, expiredIn, nextExpiry, takesQuestions, waitingSize, type WaitingAction } from "./waiting-state.ts";
+import { bucketOf, expiredIn, nextExpiry, takesQuestions, waitingSize, type EndedCard, type WaitingAction } from "./waiting-state.ts";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -110,6 +110,10 @@ export class WaitingReader {
     this.pauses.delete(pmId);
     this.host.apply({ type: "waitingRetry", pmId });
   };
+
+  answered(card: EndedCard, { chosenOption, note }: { readonly chosenOption: string | null; readonly note: string }): void {
+    this.host.apply({ type: "waitingAnswered", card, chosenOption, note });
+  }
 
   private abortAll(): void {
     for (const job of this.jobs.values()) job.abort();

@@ -229,8 +229,8 @@ export const Conversation = memo(function Conversation({
     continueTurn: (turnId, vendor) => client.postContinueTurn(turnId, vendor === undefined ? undefined : { vendor }),
   }, [resumeVendor, resumeFallback, client]);
   const messageActions = useMemo<MessageActions>(
-    () => (archived ? actions : { ...actions, ...(resume !== null && { resume }), onAnswerAsk: async (messageId, body) => void (await client.postAnswerAsk(messageId, body)) }),
-    [actions, archived, client, resume],
+    () => (archived ? actions : { ...actions, ...(resume !== null && { resume }), canAnswer: true }),
+    [actions, archived, resume],
   );
 
   const agent = useMemo(() => ({ name: entry.name, look: entry.look }), [entry.name, entry.look]);

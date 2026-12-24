@@ -480,6 +480,17 @@ function jsonResponse(reply: Reply): Response {
   return new Response(body, { status: reply.status, headers: { "content-type": "application/json" } });
 }
 
+/** What the ledger returns for an answer it has just recorded, which names the request. */
+export function answeredItem(over: Partial<RouterDecisionItem>, body: ResolveRouterItemRequest): Reply {
+  const { clientId = "", optionIndex = null, choice = null, note = "" } = body as { clientId?: string; optionIndex?: number | null; choice?: string | null; note?: string };
+  const chosenOption = choice ?? (optionIndex === null ? null : (over.options?.[optionIndex] ?? null));
+  const item: RouterDecisionItem = {
+    id: 1, kind: "decision", pmId: 1, projectId: null, conversationId: 1, question: "", context: "", options: [], askMessageId: null, createdAt: 1_000, updatedAt: 1_000, ...over,
+    status: "resolved", resolution: { chosenIndex: optionIndex, chosenOption, note, actor: "router", resolvedAt: 1_000, clientId },
+  };
+  return { status: 200, body: { item } };
+}
+
 /** 每个接口一个可替换的回应；calls 记下所有请求，测试拿它对答案。 */
 export class FakeApi {
   calls: RecordedCall[] = [];
@@ -712,23 +723,7 @@ export class FakeApi {
     body: { items: [], nextCursor: null, hasMore: false } satisfies RouterItemsPage,
   });
   /** POST /api/router/items/:id/resolve。 */
-  resolveRouterItem: (id: number, body: ResolveRouterItemRequest) => Reply | Promise<Reply> = (id) => ({
-    status: 200,
-    body: {
-      item: {
-        id,
-        kind: "report",
-        status: "archived",
-        pmId: 1,
-        projectId: null,
-        conversationId: 1,
-        summary: "",
-        links: [],
-        createdAt: 1_000,
-        updatedAt: 1_000,
-      },
-    },
-  });
+  resolveRouterItem: (id: number, body: ResolveRouterItemRequest) => Reply | Promise<Reply> = (id, body) => answeredItem({ id }, body);
   /** POST /api/user-blockers/:id/recheck（提醒卡上点 Done）。默认：重查还没登录。 */
   recheckUserBlocker: (id: number) => Reply | Promise<Reply> = (id) => ({
     status: 200,
@@ -738,26 +733,7 @@ export class FakeApi {
     } satisfies RecheckUserBlockerResponse,
   });
   /** POST /api/asks/:messageId/answer（在对话里的提问卡上点选项或填写）。默认：回一张已拍板的卡。 */
-  answerAsk: (messageId: number, body: ResolveRouterItemRequest) => Reply | Promise<Reply> = (messageId) => ({
-    status: 200,
-    body: {
-      item: {
-        id: messageId,
-        kind: "decision",
-        status: "resolved",
-        pmId: 1,
-        projectId: null,
-        conversationId: 1,
-        question: "",
-        context: "",
-        options: [],
-        askMessageId: messageId,
-        resolution: null,
-        createdAt: 1_000,
-        updatedAt: 1_000,
-      },
-    },
-  });
+  answerAsk: (messageId: number, body: ResolveRouterItemRequest) => Reply | Promise<Reply> = (messageId, body) => answeredItem({ id: messageId, askMessageId: messageId }, body);
   /** POST /api/router/reports/archive-all。 */
   archiveAllRouterReports: () => Reply | Promise<Reply> = () => ({
     status: 200,

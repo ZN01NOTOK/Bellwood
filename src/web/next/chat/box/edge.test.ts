@@ -1,16 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PendingMessage } from "../../../state.ts";
 import { makeAttachment } from "../../../test-utils.ts";
-import { edgeItems, EMPTY_EDGE, foldEdge, nextEdge, noticeOf } from "./edge.ts";
+import type { EdgeCard } from "./edge-cards.ts";
+import { edgeItems, EMPTY_EDGE, foldEdge, nextEdge, noticeOf, showEdge } from "./edge.ts";
 import type { EdgeFacts, EdgeItem } from "./edge.ts";
 
 const unsent = (over: Partial<PendingMessage> = {}): PendingMessage => ({ clientId: "c1", conversationId: 1, pmId: 1, text: "Ship it", attachments: [], phase: "failed", createdAt: 1, ...over });
 
 const factsOf = (over: Partial<EdgeFacts> = {}): EdgeFacts => ({
   computer: "Tokyo", staging: { files: [], notice: null, dismissNotice: vi.fn() }, pending: [], retrying: new Set(), undelivered: null,
-  stop: { failed: false, onStop: vi.fn() }, isTooLong: false, waiting: 0, needsPermission: false, outside: null, onSendAgain: vi.fn(), onChooseAgain: vi.fn(), onUploadAgain: vi.fn(), ...over,
+  stop: { failed: false, onStop: vi.fn() }, isTooLong: false, cards: [], outside: null, onSendAgain: vi.fn(), onChooseAgain: vi.fn(), onUploadAgain: vi.fn(), ...over,
 });
-const linesOf = (over: Partial<EdgeFacts>) => edgeItems(factsOf(over)).map(({ text, action }) => (action ? `${text} [${action.label}]` : text));
+const linesOf = (over: Partial<EdgeFacts>) => edgeItems(factsOf(over)).flatMap((item) => (item.card ? [] : [item.action ? `${item.text} [${item.action.label}]` : item.text]));
+const waits = (key: string, isFailed = false) => ({ card: { key, kind: "step", step: { key, askMessageId: 1, text: "", blockerId: 1 } } satisfies EdgeCard, isFailed });
 const file = (name: string) => ({ key: name, file: new File(["x"], name) });
 const staged = (names: string[], message: string, kind: "failed" | "skipped" = "failed") => ({ files: names.map(file), notice: { kind, message }, dismissNotice: vi.fn() });
 
@@ -26,10 +28,7 @@ describe("what the edge can say", () => {
     ["a file that is gone", { pending: [unsent({ failure: "attachments_missing", attachments: [makeAttachment({ name: "a.txt" })] })] }, ["Not sent, a.txt was moved or deleted [Choose again]"]],
     ["a refused message", { pending: [unsent({ failure: "rejected", reason: { text: "Too many files", raw: "400" } })] }, ["Not sent. Too many files"]],
     ["a message that is on its way", { pending: [unsent({ phase: "sending" })] }, []],
-    ["a permission that a Worker waits for", { needsPermission: true }, ["A permission is waiting. Not ready yet"]],
     ["what failed around the conversation", { outside: noticeOf({ id: "stop", text: "Couldn’t stop it", action: { label: "Try again", run: vi.fn() }, onDismiss: vi.fn() }) }, ["Couldn’t stop it [Try again]"]],
-    ["one question", { waiting: 1 }, ["1 question is waiting. Not ready yet"]],
-    ["more questions", { waiting: 3 }, ["3 questions are waiting. Not ready yet"]],
   ])("%s", (_, facts, lines) => expect(linesOf(facts)).toEqual(lines));
 
   it("keeps a message that is sent again, with its button at work", () => {
@@ -37,9 +36,9 @@ describe("what the edge can say", () => {
     expect(item).toMatchObject({ id: "unsent:c1", action: { label: "Try again", busy: true } });
   });
 
-  it("puts the latest message first, and questions last", () => {
-    const ids = edgeItems(factsOf({ pending: [unsent(), unsent({ clientId: "c2" })], stop: { failed: true, onStop: vi.fn() }, waiting: 1 })).map(({ id }) => id);
-    expect(ids).toEqual(["unsent:c2", "unsent:c1", "stop", "waiting"]);
+  it("puts what failed first, with the latest message in front, and what waits last in the order it was given", () => {
+    const ids = edgeItems(factsOf({ pending: [unsent(), unsent({ clientId: "c2" })], stop: { failed: true, onStop: vi.fn() }, cards: [waits("a"), waits("b"), waits("c", true)] })).map(({ id }) => id);
+    expect(ids).toEqual(["card:c", "unsent:c2", "unsent:c1", "stop", "card:a", "card:b"]);
   });
 });
 
@@ -56,6 +55,15 @@ describe("which one is shown", () => {
   it("gives the place to something that you just did and that failed", () => {
     expect(shownAfter([item("waiting", false)], [item("stop"), item("waiting", false)])).toBe("stop");
     expect(shownAfter([item("a")], [item("b"), item("a")])).toBe("b");
+  });
+
+  it("gives a card the place again each time its answer fails, and leaves it there when the failure is taken away", () => {
+    const other = item("other");
+    const failed = nextEdge(nextEdge(EMPTY_EDGE, [other, item("card", false)]), [item("card"), other]);
+    expect(failed.shown).toBe("card");
+    const back = nextEdge(failed, [other, item("first", false), item("card", false)]);
+    expect(back.shown).toBe("card");
+    expect(nextEdge(showEdge(back, "other"), [item("card"), other]).shown).toBe("card");
   });
 
   it("does not show a folded one again until it happens again", () => {

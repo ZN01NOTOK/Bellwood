@@ -1,6 +1,6 @@
 import {
   DELIVERABLES_PER_CARD_MAX, askOf, extractAskCard, pendingDecisionsOf, sentFilesOf, splitCardTitle,
-  type ConversationId, type Deliverable, type Message, type MessageId, type PendingDecision, type Pm, type PmId, type Project, type SandboxApprovalId, type SentFile, type UserBlockerId,
+  type ConversationId, type Deliverable, type Message, type MessageId, type PendingDecision, type Pm, type PmId, type Project, type SandboxApprovalId, type SentFile, type UserBlockerId, type WorkerId,
 } from "../shared/index.ts";
 import { LOCAL_DEVICE, conversationKey, type DeviceKey } from "./devices.ts";
 import { deviceGrant } from "./read-scope.ts";
@@ -30,7 +30,7 @@ export interface WaitingCard {
   readonly deliverables: readonly Deliverable[];
   /** Questions and gates. */
   readonly decision: PendingDecision | null;
-  readonly sandbox: { readonly approvalId: SandboxApprovalId; readonly text: string } | null;
+  readonly sandbox: { readonly approvalId: SandboxApprovalId; readonly text: string; /** Unknown while only an older computer’s list names it. */ readonly workerId?: WorkerId } | null;
   readonly app: (WaitingApp & { readonly text: string }) | null;
   /** False until the whole question and its options, or all that an approval allows, are known. It must not be answered before that. */
   readonly ready: boolean;
@@ -166,14 +166,14 @@ export function withAskText(card: WaitingCard, { detail, text }: AskText): Waiti
   return { ...questionCard(card.key, card.device, whole, detail, { ready: decision.source.itemId >= 0, arrived: card.arrived }), files };
 }
 
-function approvalCard(key: string, device: DeviceKey, entry: WaitingEntry, skew: number, whole: string | null): WaitingCard {
+function approvalCard(key: string, device: DeviceKey, entry: WaitingEntry, skew: number, whole: string | null, workerId: WorkerId | undefined): WaitingCard {
   const expiresAt = entry.expiresAt === undefined ? null : entry.expiresAt - skew;
   const { approvalId } = entry;
   const text = whole ?? entry.text;
   return {
     key, kind: entry.origin === "app" ? "app" : "sandbox", device, pmId: entry.pmId, conversationId: entry.conversationId, askMessageId: entry.askMessageId, question: text,
     createdAt: entry.createdAt, expiresAt, options: NONE, recommended: null, context: null, files: NONE, deliverables: NONE, decision: null,
-    sandbox: entry.origin === "sandbox" ? { approvalId: approvalId!, text } : null,
+    sandbox: entry.origin === "sandbox" ? { approvalId: approvalId!, text, ...(workerId !== undefined && { workerId }) } : null,
     app: entry.app ? { ...entry.app, text, ...(expiresAt !== null && { expiresAt }) } : null, ready: whole !== null, arrived: entry.arrived === true,
   };
 }
@@ -205,8 +205,10 @@ function cardOf(state: HubState, device: DeviceKey, pm: Pm, entry: WaitingEntry)
   const { skew } = state.waiting;
   const message = messageIn(state, entry);
   if (entry.origin !== "decision") {
-    const whole = entry.clipped ? (sandboxAskOf(message, entry)?.text ?? null) : entry.text;
-    return made(madeCards, entry, [key, skew, whole], () => approvalCard(key, device, entry, skew, whole)) as WaitingCard;
+    const asked = sandboxAskOf(message, entry);
+    const whole = entry.clipped ? (asked?.text ?? null) : entry.text;
+    const workerId = entry.workerId ?? asked?.workerId;
+    return made(madeCards, entry, [key, skew, whole, workerId], () => approvalCard(key, device, entry, skew, whole, workerId)) as WaitingCard;
   }
   return made(madeCards, entry, [key, message, pm.name, state.projects], () => {
     const detail = message ? askDetailOf(message) : null;

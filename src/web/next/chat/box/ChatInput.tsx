@@ -15,6 +15,7 @@ import { ClosedInput } from "./ClosedInput.tsx";
 import { closedOf } from "./closed.ts";
 import { noticeOf } from "./edge.ts";
 import type { ChatNotice } from "./edge.ts";
+import type { WaitingHere } from "./use-edge.ts";
 import { InputEditor } from "./InputEditor.tsx";
 
 /** What the message box needs to know about its conversation. */
@@ -29,8 +30,8 @@ export interface InputSource {
   readonly computer: string;
   /** Only for a Worker or a side chat. */
   readonly worker: { readonly phase: WorkerPhase; readonly outcome: Pick<WorkerOutcome, "at" | "line"> | null } | null;
-  /** Questions and permissions of this conversation that wait for an answer. */
-  readonly waiting?: number | undefined;
+  /** What waits for the reader in this conversation. */
+  readonly waiting?: WaitingHere | undefined;
 }
 
 /** The commands of the computer that the conversation is on. */
@@ -76,7 +77,6 @@ export function InputVisit({ device, source, commands, draft, staging, place = "
       source={source}
       commands={commands}
       onSend={(text, files) => staging.track(commands.send(id, text, files))}
-      needsPermission={kind === "worker" && view.workerKind !== "side_chat" && workerNow.state === "waiting" && workerNow.waitingFor === "you"}
       outside={outside}
       draft={draft}
       staging={staging}

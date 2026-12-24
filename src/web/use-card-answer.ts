@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { answerKey, cardAnswers, type AnswerHub, type AnswerRequest, type AnswerSubject, type CardAnswerState } from "./card-answers.ts";
 import type { HubClient } from "./client.ts";
 import { appRequest, decisionRequest, sandboxRequest, type DecisionSubmissionInput } from "./decision-actions.ts";
@@ -23,7 +24,7 @@ export interface CardAnswer {
   readonly writable: boolean;
   /** The card with everything it asks or allows, or null once it no longer waits. */
   readonly detail: WaitingDetail | null;
-  /** False when nothing was sent: the card is over, not fully read, already on its way, or its computer takes no answer. */
+  /** False when nothing was sent: the card is over, not read far enough for this, already on its way, or its computer takes no answer. */
   readonly submit: (action: CardAction) => boolean;
   readonly retry: () => void;
   /** Takes a failure away, unless that answer may still arrive. */
@@ -44,7 +45,9 @@ function requestOf(client: HubClient, { decision, sandbox, app }: WaitingCard, a
 
 /** Sends the answer to a card that the caller has just read as waiting. */
 export function answerCard(card: WaitingCard, action: CardAction, at: { client: HubClient; hub: AnswerHub | null }): boolean {
-  if (!card.ready || (card.expiresAt !== null && card.expiresAt <= Date.now())) return false;
+  // Saying no is safe before everything it asks for is known.
+  const isKnown = card.ready || ("allow" in action && !action.allow);
+  if (!isKnown || (card.expiresAt !== null && card.expiresAt <= Date.now())) return false;
   const request = requestOf(at.client, card, action);
   return request !== null && cardAnswers.submit(subjectOf(card), request, at);
 }
@@ -73,6 +76,11 @@ export function useCardAnswer(key: string | null): CardAnswer {
   return useMemo(() => ({
     phase: state?.phase ?? "idle", reply: state?.reply ?? null, error: state?.error ?? null, unsure: state?.unsure ?? false, writable, detail, submit, retry, dismiss,
   }), [state, writable, detail, submit, retry, dismiss]);
+}
+
+/** What became of the answers to several cards, in their order. A card that nobody here answered has none. */
+export function useAnswerPhases(keys: readonly string[]): readonly (CardAnswerState["phase"] | undefined)[] {
+  return useStore(cardAnswers.store, useShallow((all) => keys.map((key) => all[answerKey(placeOfKey(key))]?.phase)));
 }
 
 type MessageSubject = Omit<AnswerSubject, "device">;

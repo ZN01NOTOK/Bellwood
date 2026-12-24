@@ -1,7 +1,10 @@
+import { useRef } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { usePressGuard } from "../use-press-guard.ts";
+import { useTakeFocus } from "../use-take-focus.ts";
 import { TargetButton, TargetIconButton } from "./button.tsx";
+import { useScrollArea } from "./scroll-area.ts";
 import { X } from "./target-icons.ts";
 
 export interface StripAction {
@@ -9,6 +12,9 @@ export interface StripAction {
   onClick: () => void;
   busy?: boolean;
 }
+
+/** `off` is for one that cannot be chosen yet, such as Allow before all that it allows is known. */
+type PermissionAction = StripAction & { off?: boolean };
 
 type StripControls =
   | {
@@ -50,25 +56,34 @@ export function Strip({ id = "", children, action, onDismiss, place = "edge", ne
 }
 
 /** A permission: one sentence, the way out and the exact verb. It has no cross and takes no press that began in its first half second. */
-export function PermissionStrip({ id, children, deny, allow, stops = false, className }: {
+export function PermissionStrip({ id, children, details, deny, allow, stops = false, takeFocus = false, className }: {
   /** Which request this is. A new one starts its own half second. */
   id: string;
   children: React.ReactNode;
+  /** All that is asked for, where nothing else on the screen says it. */
+  details?: string | undefined;
   /** Leave it out when there is only one thing to say. */
-  deny?: StripAction;
-  allow: StripAction;
+  deny?: PermissionAction;
+  allow: PermissionAction;
   /** The verb ends or deletes something. */
   stops?: boolean;
+  /** You opened it yourself. One that arrives leaves the focus where you type. */
+  takeFocus?: boolean;
   className?: string;
 }) {
+  const root = useRef<HTMLDivElement>(null);
+  const scroll = useScrollArea<HTMLSpanElement>();
   const guard = usePressGuard(JSON.stringify([id, deny?.label, allow.label]));
+  useTakeFocus(root, takeFocus);
   const busy = deny?.busy === true || allow.busy === true;
-  const button = (name: "deny" | "allow", action: StripAction, kind: "line" | "main" | "stop") => (
-    <TargetButton size="small" kind={kind} busy={action.busy ?? false} off={busy && action.busy !== true} {...guard(name, action.onClick, !busy)}>{action.label}</TargetButton>
-  );
+  const button = (name: "deny" | "allow", action: PermissionAction, kind: "line" | "main" | "stop") => {
+    const off = action.off === true || (busy && action.busy !== true);
+    return <TargetButton size="small" kind={kind} busy={action.busy ?? false} off={off} {...guard(name, action.onClick, !busy && !off)}>{action.label}</TargetButton>;
+  };
   return (
-    <div role="group" aria-label="Permission" className={cn("t-strip", className)} data-place="edge">
+    <div ref={root} role="group" aria-label="Permission" tabIndex={-1} className={cn("t-strip", className)} data-place="edge">
       <span className="t-strip-text">{children}</span>
+      {details && <span ref={scroll} className="t-strip-details">{details}</span>}
       <span className="t-strip-actions">
         {deny && button("deny", deny, "line")}
         {button("allow", allow, stops ? "stop" : deny ? "main" : "line")}

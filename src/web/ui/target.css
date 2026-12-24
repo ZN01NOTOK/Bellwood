@@ -577,6 +577,8 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 .t-strip[data-place="picker"] { min-height: 0; padding: 0 var(--t-menu-row-pad-x); border-bottom: 0; }
 .t-strip-text { min-width: 0; min-height: 2.5rem; flex: 1 1 auto; max-width: 100%; align-content: center; padding: 0.125rem 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .t-strip-text[data-line] { flex-basis: 100%; }
+.t-strip-details { max-height: 22dvh; flex: 1 1 100%; overflow-wrap: anywhere; color: var(--t-soft); font: var(--t-type-text); white-space: pre-line; }
+.t-strip[tabindex], .t-question-failed { outline: none; }
 .t-strip-actions { display: flex; flex: none; max-width: 100%; gap: var(--t-strip-gap); margin: 0.25rem 0; }
 .t-strip-cross { position: absolute; top: 0.75rem; right: var(--t-strip-pad-end); display: flex; }
 .t-toast-place {

@@ -23,12 +23,14 @@ import { isComposingKey, isTouch, mayTakeFocus, useComposerEscape } from "../../
 import { useFileDrop } from "../../../useFileDrop.ts";
 import type { StopControl } from "../../../useStop.ts";
 import { workerPickLabels } from "../../../worker-pick.ts";
-import { edgeItems, EMPTY_EDGE, foldEdge, nextEdge } from "./edge.ts";
-import type { EdgeFacts, EdgeItem } from "./edge.ts";
+import type { EdgeItem } from "./edge.ts";
+import { EdgeCardView } from "./EdgeCardView.tsx";
 import { EdgeStrip } from "./EdgeStrip.tsx";
 import type { InputCommands, InputSource } from "./ChatInput.tsx";
 import { ModelChoice } from "./ModelChoice.tsx";
 import { StagedItem } from "./StagedFiles.tsx";
+import { useEdge } from "./use-edge.ts";
+import type { OwnFacts } from "./use-edge.ts";
 
 const LIST_LABEL: Record<MenuKind, string> = { command: "Commands", file: "Files", target: "Projects", vendor: "Provider", model: "Model", effort: "Effort" };
 
@@ -43,14 +45,13 @@ const rowsOf = (kind: MenuKind, items: readonly MenuItem[]): CommandItem[] =>
     return [{ id: String(index), name, ...(kind === "file" ? { icon: item.id.endsWith("/") ? Folder : FileText } : {}) }];
   });
 
-export function InputEditor({ source, commands, onSend, sendError, needsPermission = false, outside = null, draft, staging, stop, canWrite, showModel, dropZone, hadFocus, onManageProviders }: {
+export function InputEditor({ source, commands, onSend, sendError, outside = null, draft, staging, stop, canWrite, showModel, dropZone, hadFocus, onManageProviders }: {
   /** Without a view the conversation begins with the first message. */
   source: Omit<InputSource, "view" | "session" | "worker"> & { readonly view: InputSource["view"] | null; readonly draftPmId?: number };
   /** For messages that are already there, so a new conversation has none. */
   commands: InputCommands | null;
   onSend: (text: string, files: File[]) => void;
   sendError?: string;
-  needsPermission?: boolean;
   outside?: EdgeItem | null;
   draft: DraftSlot;
   staging: StagedFiles;
@@ -63,7 +64,7 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
   hadFocus: RefObject<boolean>;
   onManageProviders?: (() => void) | undefined;
 }) {
-  const { view, pending, pm, personaRev, project, computer, waiting = 0 } = source;
+  const { view, pending, pm, personaRev, project, computer, waiting } = source;
   const id = view?.conversation.id ?? null;
   const value = useStore(draft.store);
   const pick = useStore(draft.pick);
@@ -174,11 +175,10 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
   }, [pending, draft]);
 
   const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
-  const [edge, setEdge] = useState(EMPTY_EDGE);
   const last = view?.messages.findLast((message) => message.sender === "user");
   const isUndelivered = last?.status === "failed" && last.meta?.["deliveryConfirmed"] !== true;
-  const facts: EdgeFacts = {
-    computer, staging, pending, retrying, stop, isTooLong, waiting, needsPermission,
+  const facts: OwnFacts = {
+    computer, staging, pending, retrying, stop, isTooLong,
     outside: sendError && hasContent ? {
       id: `first:${staging.owner}`, text: `Not sent. ${sendError}`, isOwn: true,
       ...(canSend ? { action: { label: "Try again", run: submit } } : {}),
@@ -196,10 +196,14 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
     },
     onUploadAgain: submit,
   };
-  const items = edgeItems(facts);
-  const settled = nextEdge(edge, items);
-  if (settled !== edge) setEdge(settled);
-  const shown = items.find((item) => item.id === settled.shown);
+  const edge = useEdge(facts, waiting);
+  const { shown } = edge;
+  const edgeHadFocus = useRef(false);
+  // The card that had the focus is gone. One that was opened elsewhere has given it back there by now, if it could.
+  useEffect(() => {
+    if (edgeHadFocus.current && document.activeElement === document.body && mayTakeFocus(field.current!)) field.current!.focus({ preventScroll: true });
+    edgeHadFocus.current = false;
+  });
 
   const isDropping = useFileDrop(dropZone ?? box, busy ? null : staging.add);
   const catalogs = useModelCatalogs(false);
@@ -244,7 +248,22 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
         </div>
       )}
       <TargetMessageBox
-        notice={shown && <EdgeStrip item={shown} onFold={() => setEdge((now) => foldEdge(now, shown.id))} />}
+        notice={shown?.card ? (
+          <EdgeCardView
+            key={`${shown.id}:${edge.focused}`}
+            card={shown.card}
+            computer={computer}
+            canWrite={canWrite}
+            pages={edge.pages}
+            isOver={edge.isOver}
+            isOneOfMany={edge.isOneOfMany}
+            takeFocus={edge.focused !== null}
+            hasMessage={waiting?.hasMessages ?? false}
+            hadFocus={edgeHadFocus}
+            onFold={edge.fold}
+            onGone={edge.leave}
+          />
+        ) : shown && <EdgeStrip item={shown} onFold={edge.fold} />}
         attachments={attachments}
         editor={
           <TargetTextarea

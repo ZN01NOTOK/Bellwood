@@ -3,6 +3,7 @@ import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough/parseOnly";
 import remarkGfm from "remark-gfm";
 import { REPORT_END, REPORT_START, linkNodesOf, parseLocalHref, sanitizeAgentText, sentFileUrl, type MdNode, type SentFile } from "../shared/index.ts";
+import { remarkBareUrls } from "../shared/bare-url.ts";
 import { remarkChartBlocks } from "./charts/remark-chart-blocks.ts";
 
 export const SENT_FILE_ATTR = "data-sent-file";
@@ -56,7 +57,7 @@ function remarkSentFiles(files: SentFile[], url: (path: string) => string) {
 
 // remark-cjk-friendly must run after remarkGfm so emphasis next to CJK punctuation closes correctly.
 export const messagePlugins = (files: SentFile[], url: (path: string) => string) =>
-  [remarkGfm, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough, remarkBreaks, remarkChartBlocks, remarkSentFiles(files, url)];
+  [remarkGfm, remarkBareUrls, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough, remarkBreaks, remarkChartBlocks, remarkSentFiles(files, url)];
 
 export function displayText(text: string): string {
   const clean = sanitizeAgentText(text);

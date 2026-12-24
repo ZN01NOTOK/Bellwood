@@ -11,7 +11,8 @@ import type { WorkerHandoffNavSourceTarget, WorkerHandoffNavTarget } from "../..
 import { HANDOFF_NAV_READS_MAX, TURN_TOOLS_MAX_PER_SESSION } from "../../../shared/limits.ts";
 import { parseReviewTarget } from "../../../shared/review.ts";
 import { toolCategory } from "../../../shared/step-labels.ts";
-import { extractReportPrUrl, parseWorkerReport, unwrapWorkerReportText } from "../../../shared/worker.ts";
+import { parseWorkerReport, unwrapWorkerReportText } from "../../../shared/worker.ts";
+import { extractReportPrUrl } from "../../../shared/markdown.ts";
 import type { Db } from "../../store/index.ts";
 import { toMessage, type MessageDbRow } from "../rows.ts";
 import { upstreamReportFilePath, type DirectUpstreamEntry, type UpstreamSourceInfo } from "../task-graph-handoff.ts";

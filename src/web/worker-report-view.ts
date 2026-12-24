@@ -1,5 +1,6 @@
 import { LRUCache } from "lru-cache";
-import { extractReportPrUrl, hasReportQuestion, isReportFieldNone, parseWorkerReport } from "../shared/index.ts";
+import { hasReportQuestion, isReportFieldNone, parseWorkerReport } from "../shared/index.ts";
+import { extractReportPrUrl } from "../shared/markdown.ts";
 
 // Invariant: Worker detail shows the summary, optional collapsible body prose, the open question, and the files.
 

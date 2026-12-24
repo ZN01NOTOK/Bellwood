@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { leanReportOf } from "./worker-report-view.ts";
+import { fullReportOf, leanReportOf } from "./worker-report-view.ts";
 
 const FULL_REPORT = `这里是一段开场白。
 
@@ -104,5 +104,11 @@ describe("leanReportOf", () => {
     const second = leanReportOf(FULL_REPORT);
     expect(first).not.toBeNull();
     expect(first).toBe(second);
+  });
+});
+
+describe("fullReportOf", () => {
+  it.each(["https://github.com/a/b/pull/838，分支 hub/88", "已开（https://github.com/a/b/pull/838）", "[#838](https://github.com/a/b/pull/838)，已开"])("reads only the address of the pull request from %s", (pr) => {
+    expect(fullReportOf(`=== 汇报 ===\n状态: 做完了\n摘要: Done\nPR: ${pr}\n=== 汇报结束 ===`)?.pr).toBe("https://github.com/a/b/pull/838");
   });
 });

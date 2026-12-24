@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { remarkChartBlocks } from "../charts/remark-chart-blocks.ts";
 import { TargetCodeBlock, TargetCommandLine } from "../components/CodeBlock.tsx";
 import { TargetMessageBox, TargetSendButton } from "../components/Composer.tsx";
+import { messagePlugins } from "../markdown-files.ts";
+import { REPORT_PLUGINS } from "../report-prose.ts";
 import { TargetTextarea } from "./input.tsx";
 import { TargetChart } from "./chart.tsx";
 import { TargetProse, type ProseFence } from "./prose.tsx";
@@ -35,6 +37,13 @@ describe("prose", () => {
     expect(open).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("link", { name: "bad" })).not.toBeInTheDocument();
     expect(screen.getByText(/bad/)).toBeInTheDocument();
+  });
+
+  it.each([["a message or a file", messagePlugins([], (path) => path)], ["a report", REPORT_PLUGINS]])("ends a bare address in %s at full-width punctuation", (_name, plugins) => {
+    const text = "See https://github.com/a/b/pull/838，then hub/88、https://x.com/1。Done";
+    const { container } = render(<TargetProse text={text} remarkPlugins={plugins} />);
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["https://github.com/a/b/pull/838", "https://x.com/1"]);
+    expect(container.querySelector("p")).toHaveTextContent(text);
   });
 
   it("puts no HTML from the text into the page", () => {

@@ -52,7 +52,7 @@
   "src/web/components/AppApprovalCard.tsx#legacy-mobile:p:role=\"status\"": 1,
   "src/web/components/AppApprovalCard.tsx#legacy-mobile:p:role=\"alert\"": 1,
   "src/web/components/AppApprovalCard.tsx#legacy-mobile:appearance:\"mt-2 text-xs text-danger\"": 1,
-  "src/web/components/AppApprovalCard.tsx#legacy-mobile:spread:{...{ workerId, workerTitle, appId, appName, riskLevel, warning, status, busy, disabled, error, deviceName, className, remainingMs: remaining, onDecide: (choice: AppApprovalDecision) => { void submit(choice); }, }}": 1,
+  "src/web/components/AppApprovalCard.tsx#legacy-mobile:dynamic-class:className={className}": 1,
   "src/web/components/AskCard.tsx#legacy-mobile:appearance:\"w-full min-w-0 overflow-hidden rounded-shell bg-chat-wait px-5 pt-4 pb-2\"": 1,
   "src/web/components/AskCard.tsx#legacy-mobile:appearance:\"w-full min-w-0 leading-relaxed font-semibold text-foreground\"": 1,
   "src/web/components/AskCard.tsx#legacy-mobile:appearance:\"leading-relaxed text-foreground\"": 1,

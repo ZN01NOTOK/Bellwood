@@ -71,7 +71,12 @@ export type WaitingAction =
   | { type: "waitingRetry"; pmId: PmId }
   | { type: "waitingExpired"; now: number }
   /** Messages that some screen read for itself. */
-  | { type: "messagesRead"; messages: readonly Message[] };
+  | { type: "messagesRead"; messages: readonly Message[] }
+  /** The computer confirmed an answer sent from here, which can be before any event says so. */
+  | { type: "waitingAnswered"; card: EndedCard; chosenOption: string | null; note: string };
+
+/** A card as an answer names it, which may not know where it was asked. */
+export type EndedCard = Pick<WaitingEntry, "id" | "askMessageId"> & { readonly conversationId?: ConversationId };
 
 type WaitingState = Pick<HubState, "waiting" | "pendingCardsRev">;
 
@@ -175,6 +180,20 @@ function endedBy(messages: readonly Message[]): string[] {
 }
 
 const hasEnded = (ended: readonly string[], entry: Parameters<typeof endKey>[0]) => ended.includes(entry.id) || ended.includes(endKey(entry));
+
+/** The list names the message of an approval, while a step or an item that stands for the same card may not. */
+export function cardHasEnded({ settled }: WaitingIndex, { id, askMessageId, conversationId }: EndedCard): boolean {
+  if (settled.includes(id) || (askMessageId !== null && settled.includes(messageCardId(askMessageId)))) return true;
+  return conversationId !== undefined && settled.includes(endKey({ id, conversationId, askMessageId }));
+}
+
+export function waitingEntryOf({ waiting }: Pick<HubState, "waiting">, id: string): WaitingEntry | undefined {
+  for (const bucket of Object.values(waiting.pms)) {
+    const entry = bucket?.entries.find((own) => own.id === id);
+    if (entry) return entry;
+  }
+  return undefined;
+}
 
 function put(index: WaitingIndex, entry: WaitingEntry, arrived = false): WaitingIndex {
   if (hasEnded(index.settled, entry)) return index;
@@ -479,8 +498,26 @@ const ranOut = ({ skew }: WaitingIndex, now: number) => (entry: WaitingEntry) =>
 export const expiredIn = (index: WaitingIndex, now: number): PmId[] =>
   Object.keys(index.pms).map(Number).filter((pmId) => bucketOf(index, pmId).entries.some(ranOut(index, now)));
 
+/** Ends the card and marks its loaded message, so that no screen offers it again before the event arrives. */
+function afterAnswer(state: HubState, { card, chosenOption, note }: Extract<WaitingAction, { type: "waitingAnswered" }>): HubState {
+  const { id, askMessageId, conversationId } = card;
+  const ofMessage = askMessageId === null ? [] : [messageCardId(askMessageId)];
+  // An approval number alone can return for another kind of request, so it only ends together with where it was asked.
+  const isApproval = !id.startsWith("m:") && !id.startsWith("i:");
+  const own = isApproval && conversationId !== undefined ? [...new Set([askMessageId, null])].map((message) => endKey({ id, conversationId, askMessageId: message })) : [id];
+  const waiting = settle(state.waiting, [...new Set([...ofMessage, ...own])]);
+  const next = waiting === state.waiting ? state : { ...state, waiting };
+  const view = conversationId === undefined ? undefined : state.conversations[conversationId];
+  const message = conversationId === undefined ? undefined : messageIn(state, { conversationId, askMessageId });
+  const ask = message && askOf(message);
+  if (!view || !message || !ask || ask.answered || ask.closed) return next;
+  const answered = { ...message, meta: { ...message.meta, answered: true, ...(chosenOption !== null && { chosenOption }), ...(note !== "" && { answerNote: note }) } } as Message;
+  return { ...next, conversations: { ...state.conversations, [view.conversation.id]: { ...view, messages: view.messages.map((one) => (one === message ? answered : one)) } } };
+}
+
 export function waitingReducer(state: HubState, action: WaitingAction): HubState {
   if (action.type === "waitingRead") return afterRead(state, action);
+  if (action.type === "waitingAnswered") return afterAnswer(state, action);
   if (action.type === "messagesRead") return waitingAfterMessages(state, action.messages);
   if (action.type === "waitingExpired") {
     const pmIds = expiredIn(state.waiting, action.now);

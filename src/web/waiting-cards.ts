@@ -139,6 +139,12 @@ function decisionOf(entry: WaitingEntry, detail: AskDetail | null, { pm, project
 
 const keyOf = (device: DeviceKey, pm: Pm, id: string) => `${deviceGrant(device)}.${pm.createdAt}/${device}/${pm.id}/${id}`;
 
+/** What `WaitingCard.key` names, also once the card has left every list. `id` is the one of its entry. */
+export function placeOfKey(key: string): { readonly device: DeviceKey; readonly pmId: PmId; readonly id: string } {
+  const [, device = LOCAL_DEVICE, pmId, id = ""] = key.split("/", 4);
+  return { device, pmId: Number(pmId), id };
+}
+
 function questionCard(key: string, device: DeviceKey, decision: PendingDecision, detail: AskDetail | null, { ready, arrived }: Pick<WaitingCard, "ready" | "arrived">): WaitingCard {
   return {
     key, kind: decision.source.kind === "gate" ? "gate" : "question", device, pmId: decision.pmId, conversationId: decision.conversationId, askMessageId: decision.askMessageId,

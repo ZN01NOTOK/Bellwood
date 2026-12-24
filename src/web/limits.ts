@@ -151,6 +151,10 @@ export const WAITING_REREAD_MS = 300;
 export const WAITING_RETRY = { firstMs: 3_000, maxMs: 60_000 } as const;
 // Smaller differences are the time an answer spent on the way, not a wrong clock.
 export const WAITING_CLOCK_SLACK_MS = 2_000;
+// Answers of one computer that are sent or checked at once. None of these may be forgotten, so further ones wait.
+export const CARD_ANSWERS_UNSETTLED_MAX = 32;
+// Answers that arrived or failed, kept for the screens that still show their card.
+export const CARD_ANSWERS_KEPT_MAX = 64;
 export const NOTIFIED_CARDS_MAX = 4_096;
 // A list read in one go starts over when it changes between two pages, and gives up after twice the pages it may hold.
 export const WORK_WHOLE_READS_MAX = 2 * COMPLETED_WORK_MAX_PAGES;

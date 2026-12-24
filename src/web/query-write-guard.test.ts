@@ -29,7 +29,6 @@ const LEGACY_UNGUARDED_WRITERS: Readonly<Record<string, number>> = {
 // Raw mutations whose variables and answer hold no shared content: ids, a decision, or this browser's own sign-ins. Everything else goes through useReadMutation.
 const CONTENT_FREE_MUTATIONS: Readonly<Record<string, number>> = {
   "components/GraphActions.tsx": 1,
-  "components/SandboxApprovalCard.tsx": 1,
   "components/UserBlockerCard.tsx": 1,
   "components/WorkPanel.tsx": 1,
   "components/WorkPanelShell.tsx": 1,

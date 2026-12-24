@@ -29,7 +29,8 @@ describe("Worker sandbox confirmation card", () => {
     act(() => { fireEvent.click(button); fireEvent.click(button); });
     await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post).toHaveBeenCalledWith(4, { decision: value, clientId: expect.any(String) });
-    await act(async () => finish({ approval: SANDBOX_APPROVAL, workerStatus: "open" }));
+    const { clientId } = post.mock.calls[0]![1];
+    await act(async () => finish({ approval: { ...SANDBOX_APPROVAL, id: 4, status: value === "approve" ? "approved" : "rejected", decisionClientId: clientId }, workerStatus: "open" }));
     expect(await screen.findByRole("status")).toHaveTextContent(value === "approve" ? "Approved" : "Rejected");
   });
 

@@ -2,8 +2,8 @@ import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query
 import { createContext, useCallback, useContext, useEffect, useMemo } from "react";
 import { useStore, type StoreApi } from "zustand";
 import type { ConversationId, MessageId, PmId } from "../shared/index.ts";
+import type { AnswerHub } from "./card-answers.ts";
 import type { HubClient } from "./client.ts";
-import type { DeviceHub } from "./device-hub.ts";
 import type { DevicesSnapshot } from "./devices-store.ts";
 import type { DeviceKey, DeviceStatus } from "./devices.ts";
 import { WAITING_RETRY } from "./limits.ts";
@@ -19,12 +19,13 @@ type Snapshot = Pick<DevicesSnapshot, "devices" | "waiting" | "listed">;
 
 /** Made by the devices store. The cards, the computers and what they allow always come from the same moment. */
 export interface WaitingSource extends Pick<StoreApi<Snapshot>, "getState" | "getInitialState" | "subscribe"> {
-  hub(device: DeviceKey): Pick<DeviceHub, "client" | "waiting"> | null;
+  hub(device: DeviceKey): AnswerHub | null;
 }
 
 const NOTHING: Snapshot = { devices: [], waiting: new Map(), listed: false };
 const WaitingContext = createContext<WaitingSource>({ getState: () => NOTHING, getInitialState: () => NOTHING, subscribe: () => () => {}, hub: () => null });
 export const WaitingProvider = WaitingContext.Provider;
+export const useWaitingSource = (): WaitingSource => useContext(WaitingContext);
 
 const NO_CARDS: readonly WaitingCard[] = [];
 const NO_STEPS: readonly StepForYou[] = [];

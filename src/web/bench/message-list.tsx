@@ -11,7 +11,7 @@ import "../styles.css";
 
 const IDENTITY: AgentIdentity = { name: "Bench PM", look: defaultLookOf(1) };
 const agentOf = () => IDENTITY;
-const ACTIONS: MessageActions = { retry: {}, onOpenWorker: () => {}, onRetryMessage: () => {}, onRevertPersona: () => Promise.resolve(), onAnswerAsk: () => Promise.resolve() };
+const ACTIONS: MessageActions = { retry: {}, onOpenWorker: () => {}, onRetryMessage: () => {}, onRevertPersona: () => Promise.resolve(), canAnswer: true };
 const noop = () => {};
 
 const CODE = ["```ts", "export function total(rows: { price: number; qty: number }[]): number {", "  let sum = 0;", "  for (const row of rows) {", "    sum += row.price * row.qty;", "  }", "  return sum;", "}", "", "console.log(total([{ price: 3, qty: 2 }]));", "```"].join("\n");

@@ -2,7 +2,6 @@ import { StatusShimmer } from "./StatusShimmer.tsx";
 import { ChevronRight, TriangleAlert, X } from "../ui/icons.ts";
 import {
   memo,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -17,16 +16,9 @@ import {
 } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
 import { DeviceScope, DeviceScopeOf, FleetDeviceScopes, FleetLooks, useClient } from "../device-scope.tsx";
-import { submitDecision } from "../decision-actions.ts";
-import {
-  clearDecisionDraft,
-  getDecisionDraft,
-  routerDecisionDraftKey,
-  setDecisionDraft,
-  useDecisionDraft,
-} from "../decision-drafts.ts";
+import { useDecisionDraft } from "../decision-drafts.ts";
 import type { DeviceView } from "../devices.ts";
-import { errorText, webErrorText, type ErrorLike } from "../format.ts";
+import { webErrorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { useRouterChat } from "../use-router-chat.ts";
 import type { RouterHost } from "../router-host.ts";
@@ -49,6 +41,7 @@ import { RouterDecisionCard, RouterDecisionPreview } from "./RouterDecisionCard.
 import { RouterModelPicker } from "./RouterModelPicker.tsx";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
 import { RouterStream } from "./RouterStream.tsx";
+import { useRouterDecisions, type ClosedRouterDraft } from "./useRouterDecisions.ts";
 
 const ROUTER_TRAY_VISIBLE_ROWS = 3;
 
@@ -62,7 +55,7 @@ function WaitingSandboxCard({ card, online, deviceName }: { card: WaitingCard; o
   const { card: whole, error } = useAskDetail(card, useClient())!;
   if (whole.sandbox === null) return null;
   return (
-    <SandboxApprovalCard approvalId={whole.sandbox.approvalId} text={whole.sandbox.text} disabled={!online || !whole.ready} loadError={error ? webErrorText(error) : null} deviceName={deviceName} />
+    <SandboxApprovalCard approvalId={whole.sandbox.approvalId} askMessageId={whole.askMessageId} conversationId={whole.conversationId} text={whole.sandbox.text} disabled={!online || !whole.ready} loadError={error ? webErrorText(error) : null} deviceName={deviceName} />
   );
 }
 
@@ -74,31 +67,11 @@ function useFleetApprovalCards({ approvals, multiDevice }: FleetRouterView): rea
       <div key={key} data-waiting-card={key}>
         <DeviceScopeOf deviceKey={deviceKey}>
           {sandbox && <WaitingSandboxCard card={waiting} online={online} deviceName={name} />}
-          {card && <AppApprovalCard {...card} disabled={!online || !ready} deviceName={name} />}
+          {card && <AppApprovalCard {...card} askMessageId={waiting.askMessageId} conversationId={waiting.conversationId} disabled={!online || !ready} deviceName={name} />}
         </DeviceScopeOf>
       </div>
     );
   }), [approvals, multiDevice]);
-}
-
-interface ClosedRouterDraft {
-  decisionKey: string;
-  draftKey: string;
-  pmName: string;
-  question: string;
-  deviceKey: string;
-  conversationId: ConversationId;
-}
-
-function closedDraftOf(entry: FleetDecisionEntry): ClosedRouterDraft {
-  return {
-    decisionKey: entry.decision.key,
-    draftKey: routerDecisionDraftKey(entry.deviceId, entry.decision),
-    pmName: entry.decision.pmName,
-    question: entry.decision.question,
-    deviceKey: entry.deviceKey,
-    conversationId: entry.decision.conversationId,
-  };
 }
 
 const ClosedRouterDraftCard = memo(function ClosedRouterDraftCard({
@@ -135,6 +108,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
   sandboxCards,
   closedDraft,
   multiDevice,
+  busyDecisions,
   decisionErrors,
   onNoteFocus,
   onNoteChange,
@@ -153,6 +127,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
   sandboxCards: readonly ReactNode[];
   closedDraft: ClosedRouterDraft | null;
   multiDevice: boolean;
+  busyDecisions: ReadonlySet<string>;
   decisionErrors: Readonly<Record<string, ErrorLike>>;
   onNoteFocus: (decisionKey: string) => void;
   onNoteChange: (decision: PendingDecision, draftKey: string, value: string) => void;
@@ -250,7 +225,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
                   desktop={desktop}
                   questionRef={questionHeading}
                   multiDevice={multiDevice}
-                  busy={false}
+                  busy={busyDecisions.has(wholeEntry.decision.key)}
                   error={decisionErrors[wholeEntry.decision.key] ?? detailError}
                   onNoteFocus={onNoteFocus}
                   onNoteChange={onNoteChange}
@@ -294,10 +269,6 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
   );
 });
 
-function decisionInstanceToken(entry: FleetDecisionEntry): string {
-  return `${entry.decision.askMessageId ?? ""}:${entry.decision.updatedAt}`;
-}
-
 function TargetChip({
   label,
   deviceName,
@@ -316,175 +287,6 @@ function TargetChip({
       </button>
     </li>
   );
-}
-
-function useRouterDecisions(
-  decisions: readonly FleetDecisionEntry[],
-  clientForDevice: (deviceKey: string) => HubClient,
-) {
-  const [hiddenDecisionTokens, setHiddenDecisionTokens] = useState<Readonly<Record<string, string>>>({});
-  const [decisionErrors, setDecisionErrors] = useState<Readonly<Record<string, ErrorLike>>>({});
-  const [selectedDecisionKey, setSelectedDecisionKey] = useState<string | null>(null);
-  const [scrollResetToken, setScrollResetToken] = useState(0);
-  const [closedDraft, setClosedDraft] = useState<ClosedRouterDraft | null>(null);
-  const [trackedExpanded, setTrackedExpanded] = useState<FleetDecisionEntry | null>(null);
-  const decisionsRef = useRef(decisions);
-  decisionsRef.current = decisions;
-
-  const visibleDecisions = useMemo(
-    () => decisions.filter((d) => hiddenDecisionTokens[d.decision.key] !== decisionInstanceToken(d)),
-    [decisions, hiddenDecisionTokens],
-  );
-
-  // Promote a remotely closed card with an unsent draft during render so the next card never mounts in its slot.
-  let activeClosedDraft = closedDraft;
-  if (activeClosedDraft !== null && getDecisionDraft(activeClosedDraft.draftKey).trim() === "") {
-    activeClosedDraft = null;
-    setClosedDraft(null);
-  }
-  if (trackedExpanded !== null) {
-    const trackedKey = trackedExpanded.decision.key;
-    const trackedDraftKey = routerDecisionDraftKey(trackedExpanded.deviceId, trackedExpanded.decision);
-    const stillPresent = decisions.some(
-      (d) => d.decision.key === trackedKey && routerDecisionDraftKey(d.deviceId, d.decision) === trackedDraftKey,
-    );
-    const locallyHidden = hiddenDecisionTokens[trackedKey] === decisionInstanceToken(trackedExpanded);
-    if (!stillPresent && !locallyHidden && getDecisionDraft(trackedDraftKey).trim() !== "") {
-      const nextClosed = closedDraftOf(trackedExpanded);
-      activeClosedDraft = nextClosed;
-      setClosedDraft(nextClosed);
-      setTrackedExpanded(null);
-    }
-  }
-
-  const currentExpanded =
-    activeClosedDraft !== null
-      ? null
-      : ((selectedDecisionKey !== null ? visibleDecisions.find((d) => d.decision.key === selectedDecisionKey) : undefined) ??
-        visibleDecisions[0] ??
-        null);
-
-  useEffect(() => {
-    setTrackedExpanded((prev) => {
-      if (prev === currentExpanded) return prev;
-      if (
-        prev !== null &&
-        currentExpanded !== null &&
-        prev.decision.key === currentExpanded.decision.key &&
-        routerDecisionDraftKey(prev.deviceId, prev.decision) === routerDecisionDraftKey(currentExpanded.deviceId, currentExpanded.decision)
-      ) {
-        return prev;
-      }
-      return currentExpanded;
-    });
-  }, [currentExpanded]);
-
-  useEffect(() => {
-    const activeTokenByKey = new Map(decisions.map((d) => [d.decision.key, decisionInstanceToken(d)]));
-    setHiddenDecisionTokens((prev) => {
-      const entries = Object.entries(prev);
-      if (entries.length === 0) return prev;
-      const kept = entries.filter(([k, tok]) => activeTokenByKey.get(k) === tok);
-      return kept.length === entries.length ? prev : Object.fromEntries(kept);
-    });
-    setDecisionErrors((prev) => {
-      const keys = Object.keys(prev);
-      if (keys.length === 0 || keys.every((k) => activeTokenByKey.has(k))) return prev;
-      return Object.fromEntries(Object.entries(prev).filter(([k]) => activeTokenByKey.has(k)));
-    });
-  }, [decisions]);
-
-  const handleNoteFocus = useCallback(
-    (decisionKey: string) => {
-      setSelectedDecisionKey(decisionKey);
-    },
-    [setSelectedDecisionKey],
-  );
-
-  const handleNoteChange = useCallback(
-    ({ key: decisionKey, pmId, conversationId }: PendingDecision, draftKey: string, value: string) => {
-      setSelectedDecisionKey(decisionKey);
-      setDecisionDraft(draftKey, value, { pmId, conversationId });
-      setDecisionErrors((prev) => {
-        if (prev[decisionKey] === undefined) return prev;
-        const { [decisionKey]: _removed, ...rest } = prev;
-        return rest;
-      });
-    },
-    [setSelectedDecisionKey],
-  );
-
-  const handleShowDecision = useCallback((key: string) => {
-    setClosedDraft(null);
-    setSelectedDecisionKey(key);
-  }, []);
-
-  const handleSelectKey = useCallback(
-    (key: string) => {
-      handleShowDecision(key);
-      setScrollResetToken((n) => n + 1);
-    },
-    [handleShowDecision],
-  );
-
-  const handleDismissClosedDraft = useCallback(() => {
-    setClosedDraft((prev) => {
-      if (prev !== null) clearDecisionDraft(prev.draftKey);
-      return null;
-    });
-    setSelectedDecisionKey(null);
-  }, [setClosedDraft, setSelectedDecisionKey]);
-
-  const inflightDecisions = useRef(new Set<string>());
-  const handleDecisionSubmit = useCallback(
-    async (entry: FleetDecisionEntry, optionIndex: number | null, note: string) => {
-      const key = entry.decision.key;
-      const draftKey = routerDecisionDraftKey(entry.deviceId, entry.decision);
-      const token = decisionInstanceToken(entry);
-      if (inflightDecisions.current.has(key)) return;
-      inflightDecisions.current.add(key);
-      setHiddenDecisionTokens((prev) => ({ ...prev, [key]: token }));
-      setDecisionErrors((prev) => {
-        if (prev[key] === undefined) return prev;
-        const { [key]: _removed, ...rest } = prev;
-        return rest;
-      });
-      try {
-        const client = clientForDevice(entry.deviceKey);
-        await submitDecision(client, entry.decision, { optionIndex, note });
-        clearDecisionDraft(draftKey);
-      } catch (err) {
-        setHiddenDecisionTokens((prev) => {
-          if (prev[key] !== token) return prev;
-          const { [key]: _removed, ...rest } = prev;
-          return rest;
-        });
-        if (!decisionsRef.current.some((d) => d.decision.key === key) && getDecisionDraft(draftKey).trim() !== "") {
-          setClosedDraft(closedDraftOf(entry));
-        } else {
-          setSelectedDecisionKey(key);
-          setDecisionErrors((prev) => ({ ...prev, [key]: errorText(err) }));
-        }
-      } finally {
-        inflightDecisions.current.delete(key);
-      }
-    },
-    [clientForDevice, setClosedDraft, setSelectedDecisionKey],
-  );
-
-  return {
-    visibleDecisions,
-    closedDraft: activeClosedDraft,
-    decisionErrors,
-    selectedDecisionKey,
-    scrollResetToken,
-    handleNoteFocus,
-    handleNoteChange,
-    handleShowDecision,
-    handleSelectKey,
-    handleDismissClosedDraft,
-    handleDecisionSubmit,
-  };
 }
 
 export const RouterWorkbench = memo(function RouterWorkbench({
@@ -541,6 +343,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   const {
     visibleDecisions,
     closedDraft,
+    busyDecisions,
     decisionErrors,
     selectedDecisionKey,
     scrollResetToken,
@@ -579,6 +382,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
           sandboxCards={sandboxCards}
           closedDraft={closedDraft}
           multiDevice={view.multiDevice}
+          busyDecisions={busyDecisions}
           decisionErrors={decisionErrors}
           onNoteFocus={handleNoteFocus}
           onNoteChange={handleNoteChange}
@@ -602,6 +406,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
       sandboxCards,
       closedDraft,
       view.multiDevice,
+      busyDecisions,
       decisionErrors,
       handleNoteFocus,
       handleNoteChange,

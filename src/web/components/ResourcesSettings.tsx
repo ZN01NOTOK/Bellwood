@@ -33,6 +33,8 @@ const REASON_LABELS: Readonly<Record<HeldResourceReason, string>> = {
   git_op_in_progress: "Git operation paused",
   unmerged_branch: "Unmerged branch",
   probe_failed: "Could not inspect",
+  graph_history: "Kept for task graph history",
+  unverified_path: "Folder changed. Check it yourself",
   unmerged_ended_branch: "Unmerged branch",
   orphaned_temp_dir: "Leftover temp folder",
   leaked_process: "Leftover background process",
@@ -137,13 +139,17 @@ function HeldItemRow({
     <SettingsRow label={item.label} detail={detail}>
       {() => (
         <span className="info-actions">
-          <InfoAction disabled={busy} aria-describedby={mobile ? undefined : targetId} onClick={onToggleKeep}>
-            {busy && <BusyIcon className="size-3.5" aria-hidden="true" />}
-            {kept ? "Allow cleanup" : "Keep"}
-          </InfoAction>
-          <InfoAction danger disabled={busy} aria-describedby={mobile ? undefined : targetId} onClick={onDiscardClick}>
-            {item.kind === "process" ? "Stop…" : "Delete…"}
-          </InfoAction>
+          {item.reason !== "graph_history" && item.reason !== "unverified_path" && (
+            <InfoAction disabled={busy} aria-describedby={mobile ? undefined : targetId} onClick={onToggleKeep}>
+              {busy && <BusyIcon className="size-3.5" aria-hidden="true" />}
+              {kept ? "Allow cleanup" : "Keep"}
+            </InfoAction>
+          )}
+          {item.reason !== "unverified_path" && (
+            <InfoAction danger disabled={busy} aria-describedby={mobile ? undefined : targetId} onClick={onDiscardClick}>
+              {item.kind === "process" ? "Stop…" : "Delete…"}
+            </InfoAction>
+          )}
         </span>
       )}
     </SettingsRow>
@@ -203,7 +209,7 @@ function OverviewGroup({
   const activeBranches = snapshot.branches.reduce((sum, r) => sum + r.activeCount, 0);
   const cleanableBranches = snapshot.branches.reduce((sum, r) => sum + r.mergedCleanableCount, 0);
   const heldBranches = snapshot.branches.reduce((sum, r) => sum + r.unmergedHeldCount, 0);
-  const heldWorktrees = snapshot.held.filter((h) => h.kind === "worktree").length;
+  const heldWorktrees = snapshot.held.filter((h) => h.kind === "worktree" && !(mobile && h.keptAt !== null)).length;
 
   const workspaceParts: string[] = [];
   if (activeBranches > 0) workspaceParts.push(`${activeBranches} active`);

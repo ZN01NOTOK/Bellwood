@@ -384,7 +384,7 @@ function resolveReviewPlan(db: Db, input: PlanInput): Extract<StepWorkspacePlan,
   if (worker === null) {
     throw fail(
       "invalid",
-      `审查步骤「${step.node_key}」找不到被审分支：上一步没有在 worktree 分支上干活的 Worker（比如在主文件夹里干的）。用 ${HUB_COMMAND} graph patch 给它写 "base": "<被审分支>"`,
+      `审查步骤「${step.node_key}」找不到被审分支：上一步没有在 worktree 分支上干活的 Worker（比如在主文件夹里干的）。改用 ${HUB_COMMAND} worker start --review-branch <分支> --expect-commit <完整提交号> 另派独立审查，再用 ${HUB_COMMAND} graph done ${step.node_key} 或 graph skip ${step.node_key} 收尾`,
     );
   }
   return { kind: "review", branch: worker.branch };

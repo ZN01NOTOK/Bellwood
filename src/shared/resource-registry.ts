@@ -5,8 +5,6 @@ import {
   BRANCH_MERGED_RETENTION_DAYS,
   BRANCH_UNMERGED_HOLD_DAYS,
   CHECKLIST_MAX_ITEMS,
-  COMPLETED_GRAPHS_MAX_ROWS,
-  COMPLETED_GRAPH_RETENTION_DAYS,
   DAEMON_LOG_MAX_BYTES,
   ENDED_WORKER_STEPS_KEEP,
   FEISHU_DECISIONS_MAX_ROWS,
@@ -195,11 +193,6 @@ const WORKER_RETENTION_LIMITS: readonly ResourceLimitRef[] = [
   limit("WORKER_RETENTION_MAX_ENDED", WORKER_RETENTION_MAX_ENDED, "workers"),
 ];
 
-const GRAPH_RETENTION_LIMITS: readonly ResourceLimitRef[] = [
-  limit("COMPLETED_GRAPH_RETENTION_DAYS", COMPLETED_GRAPH_RETENTION_DAYS, "days"),
-  limit("COMPLETED_GRAPHS_MAX_ROWS", COMPLETED_GRAPHS_MAX_ROWS, "rows"),
-];
-
 const ROUTER_ITEM_LIMITS: readonly ResourceLimitRef[] = [
   limit("ROUTER_ITEM_RETENTION_DAYS", ROUTER_ITEM_RETENTION_DAYS, "days"),
   limit("ROUTER_ITEMS_TERMINAL_MAX_ROWS", ROUTER_ITEMS_TERMINAL_MAX_ROWS, "rows"),
@@ -294,14 +287,14 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
     limit("ROUTER_AUDIT_LOG_RETENTION_DAYS", ROUTER_AUDIT_LOG_RETENTION_DAYS, "days"),
     limit("ROUTER_AUDIT_LOG_MAX_ROWS", ROUTER_AUDIT_LOG_MAX_ROWS, "rows"),
   ]),
-  table("task_graphs", "growing", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
-  table("task_graph_steps", "growing", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
-  table("task_graph_step_states", "growing", "migrations/0057_pm_agenda.sql", "src/daemon/ledger/pm-agenda.ts", "automatic", GRAPH_RETENTION_LIMITS),
-  table("task_graph_step_slots", "growing", "src/daemon/ledger/task-graphs/slots.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
-  table("task_graph_step_roles", "growing", "src/daemon/ledger/task-graphs/store.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
-  table("task_graph_edges", "growing", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
-  table("task_graph_step_capabilities", "growing", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
-  table("task_graph_step_sandbox", "growing", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
+  table("task_graphs", "retained_metadata", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
+  table("task_graph_steps", "retained_metadata", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
+  table("task_graph_step_states", "retained_metadata", "migrations/0057_pm_agenda.sql", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
+  table("task_graph_step_slots", "retained_metadata", "src/daemon/ledger/task-graphs/slots.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
+  table("task_graph_step_roles", "retained_metadata", "src/daemon/ledger/task-graphs/store.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
+  table("task_graph_edges", "retained_metadata", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
+  table("task_graph_step_capabilities", "retained_metadata", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
+  table("task_graph_step_sandbox", "retained_metadata", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
   table("feishu_posts", "growing", "src/daemon/feishu/store.ts", "src/daemon/feishu/store.ts", "automatic", [
     limit("FEISHU_POST_RETENTION_DAYS", FEISHU_POST_RETENTION_DAYS, "days"),
     limit("FEISHU_POSTS_MAX_ROWS", FEISHU_POSTS_MAX_ROWS, "rows"),
@@ -483,7 +476,7 @@ const HUB_PATH_ENTRIES: readonly ResourceRegistryEntry[] = [
   pathEntry("runDir", "data_dir", "bounded_config", "src/daemon/daemon.ts", "src/daemon/daemon.ts", "overwrite"),
   pathEntry("hubSock", "data_dir", "bounded_config", "src/daemon/agent-api/server.ts", "src/daemon/agent-api/server.ts", "overwrite"),
   pathEntry("hubBinDir", "data_dir", "bounded_config", "src/daemon/agent-api/shim.ts", "src/daemon/agent-api/shim.ts", "overwrite"),
-  pathEntry("worktreesDir", "worktree", "growing", "src/daemon/handlers.ts", "src/daemon/worktree-cleanup.ts", "automatic_or_hold", [
+  pathEntry("worktreesDir", "worktree", "growing", "src/daemon/handlers.ts", "src/daemon/worktree-cleanup.ts, src/daemon/resources/graph-worktrees.ts", "automatic_or_hold", [
     limit("WORKTREE_RETENTION_DAYS", WORKTREE_RETENTION_DAYS, "days"),
     limit("WORKTREE_CLEANUP_BATCH_LIMIT", WORKTREE_CLEANUP_BATCH_LIMIT, "entries"),
   ]),

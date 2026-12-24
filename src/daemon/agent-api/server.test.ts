@@ -671,9 +671,9 @@ describe("agent api over inject", () => {
         arrange: (hold) => ({ refreshVendor: hold }),
       },
       {
-        name: "graph.create：探完工作区后不再查自动派发的厂商",
-        command: "graph.create",
-        args: { title: "图", specJson: '{"nodes":[{"key":"n1","title":"第一步"}]}' },
+        name: "graph.done：探完工作区后不再查自动派发的厂商",
+        command: "graph.done",
+        args: { graphId: 1, nodeKey: "n1" },
         arrange: (hold) => ({ probeWorkspace: async () => {
             await hold();
             return {} as WorkspaceProbe;

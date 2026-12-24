@@ -378,6 +378,27 @@ describe("ResourcesSettings", () => {
     expect(within(keptRegion).getByRole("button", { name: "Allow cleanup" })).toBeVisible();
   });
 
+  it.each([false, true])("offers only what applies to folders kept for task graph history (mobile: %s)", async (mobile) => {
+    const user = userEvent.setup();
+    const kept = { ...HELD_WORKTREE, samplePaths: [], dirtyCount: 0, keptAt: 1_760_000_005_000 };
+    const api = new FakeApi(makeSnapshot({}));
+    api.resources = () => ({ status: 200, body: makeResources([
+      { ...kept, reason: "graph_history" },
+      { ...kept, targetKey: "43", label: "#43 Replaced", reason: "unverified_path" },
+    ]) });
+    api.install();
+    renderPanel(mobile);
+
+    const region = await screen.findByRole("region", { name: "Kept" });
+    expect(screen.queryByRole("region", { name: "Needs review" })).toBeNull();
+    await user.click(within(region).getByRole("button", { name: /Kept/ }));
+    expect(within(region).getByText(/Kept for task graph history/)).toBeVisible();
+    expect(within(region).getByText(/Folder changed\. Check it yourself/)).toBeVisible();
+    expect(within(region).queryByRole("button", { name: "Allow cleanup" })).toBeNull();
+    await user.click(within(region).getByRole("button", { name: "Delete…" }));
+    expect(await screen.findByRole("dialog", { name: "Delete workspace?" })).toBeVisible();
+  });
+
   it("triggers Refresh and Clean up and shows inline errors when a request fails", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));

@@ -4,6 +4,7 @@ import { MIN_WORKER_MAX_TIME_MS } from "../../shared/limits.ts";
 import { listActions, setActionStatus } from "../actions/index.ts";
 import { canDeliverSystemMessage, createSessionSendHandler } from "../handlers.ts";
 import { createSessionStore } from "../store/index.ts";
+import { editSeedGraph, seedGraph } from "./task-graph-fixture.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
@@ -37,12 +38,12 @@ async function deliver(id: number, settleAction = false) {
 const eligible = (id: number) => canDeliverSystemMessage(f.ledger, f.pm.sessionId, id);
 
 function readyGraph() {
-  const { id: graphId } = f.hub("graph.create", { specJson: '{"title":"Example","nodes":[{"key":"a","title":"A"}]}' }).data.graph;
+  const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: '{"title":"Example","nodes":[{"key":"a","title":"A"}]}' }).data.graph;
   f.hub("graph.skip", { graphId, nodeKey: "a", reason: "No longer needed" });
   return { graphId, id: notice("pm.wakeup", "graph.ready_to_finish") };
 }
 
-const patch = (graphId: number) => f.hub("graph.patch", { graphId, specJson: '{"addSteps":[{"key":"b","title":"B"}]}' });
+const patch = (graphId: number) => editSeedGraph(f.db, f.ledger, f.pm.sessionId, { graphId, specJson: '{"addSteps":[{"key":"b","title":"B"}]}' });
 
 function putLegacyEnvelope(graphId: number, id: number): void {
   const meta = { event: "task_graph.ready_to_finish", graphId, seq: 1 } satisfies SystemMessageMeta;
@@ -82,7 +83,7 @@ it("S8.1: an older queue entry cannot claim a new ready period", async () => {
 });
 
 function graphWithTwoLeaves() {
-  return f.hub("graph.create", {
+  return seedGraph(f.db, f.ledger, f.pm.sessionId, {
     specJson: JSON.stringify({ title: "Example", steps: [{ key: "a", title: "A", deps: [] }, { key: "b", title: "B", deps: [] }] }),
   }).data.graph.id;
 }
@@ -92,7 +93,7 @@ it("retires a leaf notice at delivery when the graph gains a successor", async (
   f.ledger.skipTaskNode(graphId, "a", { reason: "No longer needed" });
   const id = notice("pm.wakeup");
   expect(eligible(id)).toBe(true);
-  f.hub("graph.patch", { graphId, specJson: '{"addSteps":[{"key":"next","title":"Next","deps":["a"]}]}' });
+  editSeedGraph(f.db, f.ledger, f.pm.sessionId, { graphId, specJson: '{"addSteps":[{"key":"next","title":"Next","deps":["a"]}]}' });
   expect(await deliver(id)).toBe(0);
   expect(f.ledger.getMessage(id)?.status).toBe("stopped");
 });
@@ -202,7 +203,7 @@ it("checks older notices without a stored deadline against the running turn", as
 
 
 it("does not recover a stale Worker notice returned to the queue after replacement", async () => {
-  const { id: graphId } = f.hub("graph.create", { specJson: '{"title":"Example","nodes":[{"key":"a","title":"A"}]}' }).data.graph;
+  const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: '{"title":"Example","nodes":[{"key":"a","title":"A"}]}' }).data.graph;
   const start = () => f.hub("worker.start", { graphId, node: "a", task: "Inspect", noWorktree: true }).data.worker.id;
   const workerId = start();
   f.begin(workerId);

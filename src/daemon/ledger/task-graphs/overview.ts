@@ -1,6 +1,4 @@
-import type { AgentSessionRow, TaskGraph } from "../../../shared/domain.ts";
-import type { HubCommand } from "../../../shared/hub.ts";
-import { COMPLETED_GRAPHS_MAX_ROWS, COMPLETED_GRAPH_RETENTION_MS } from "../../../shared/limits.ts";
+import type { AgentSessionRow, TaskGraph, TaskGraphId } from "../../../shared/domain.ts";
 import { isAgentVendor, type AgentVendor } from "../../../shared/vendors.ts";
 import { hydrateGraphs } from "./store.ts";
 import type { TaskGraphCtx, TaskGraphDbRow } from "./types.ts";
@@ -15,79 +13,12 @@ export function activeSnapshotGraphs(g: TaskGraphCtx): TaskGraph[] {
   return hydrateGraphs(g, rows);
 }
 
-export function purgeExpiredBatch(g: TaskGraphCtx, nowMs: number, maxRows: number): number {
-  if (maxRows <= 0) return 0;
-  return g.write(() => {
-    const cutoff = nowMs - COMPLETED_GRAPH_RETENTION_MS;
-    const threshold = g.db.get<{ ts: number; id: number }>(
-      `SELECT COALESCE(completed_at, updated_at) AS ts, id FROM task_graphs
-        WHERE status != 'active'
-        ORDER BY COALESCE(completed_at, updated_at) DESC, id DESC LIMIT 1 OFFSET ?`,
-      COMPLETED_GRAPHS_MAX_ROWS,
-    );
-    if (threshold === undefined) {
-      return g.db.run(
-        `DELETE FROM task_graphs
-          WHERE id IN (
-            SELECT id FROM task_graphs
-             WHERE status != 'active' AND COALESCE(completed_at, updated_at) <= ?
-             LIMIT ?
-          )`,
-        cutoff,
-        maxRows,
-      ).changes;
-    }
-    return g.db.run(
-      `DELETE FROM task_graphs
-        WHERE id IN (
-          SELECT id FROM task_graphs
-           WHERE status != 'active'
-             AND (
-               COALESCE(completed_at, updated_at) <= ?
-               OR COALESCE(completed_at, updated_at) < ?
-               OR (COALESCE(completed_at, updated_at) = ? AND id <= ?)
-             )
-           ORDER BY COALESCE(completed_at, updated_at) ASC, id ASC
-           LIMIT ?
-        )`,
-      cutoff,
-      threshold.ts,
-      threshold.ts,
-      threshold.id,
-      maxRows,
-    ).changes;
-  });
-}
-
-function specStepItems(specJson: unknown): Record<string, unknown>[] {
-  if (typeof specJson !== "string") return [];
-  const items: Record<string, unknown>[] = [];
-  try {
-    const obj = JSON.parse(specJson) as Record<string, unknown>;
-    for (const key of ["steps", "nodes", "addSteps", "addNodes", "updateSteps", "updateNodes"]) {
-      const arr = obj[key];
-      if (!Array.isArray(arr)) continue;
-      for (const item of arr) {
-        if (typeof item === "object" && item !== null) items.push(item as Record<string, unknown>);
-      }
-    }
-  } catch {
-  }
-  return items;
-}
-
 export function graphNeedsCapabilityInventory(
   g: TaskGraphCtx,
   caller: AgentSessionRow | null,
-  command: HubCommand,
-  body: Record<string, unknown>,
+  graphId?: TaskGraphId,
 ): boolean {
   if (caller === null || caller.role !== "pm" || caller.pmId === null) return false;
-  if ((command === "graph.create" || command === "graph.patch") && specStepItems(body.specJson).some((item) => item.noOuterSandbox === true)) {
-    return true;
-  }
-  if (command === "graph.create") return false;
-  const graphId = typeof body.graphId === "number" ? body.graphId : undefined;
   const row =
     graphId !== undefined
       ? g.db.get<{ x: number }>(
@@ -108,29 +39,19 @@ export function graphNeedsCapabilityInventory(
   return row !== undefined;
 }
 
-export function graphAutoDispatchVendors(g: TaskGraphCtx, caller: AgentSessionRow | null, command: HubCommand, body: Record<string, unknown>): AgentVendor[] {
+export function graphAutoDispatchVendors(g: TaskGraphCtx, caller: AgentSessionRow | null, graphId?: TaskGraphId): AgentVendor[] {
   if (caller === null || caller.role !== "pm" || caller.pmId === null) return [];
-  const out = new Set<AgentVendor>();
-  if (command === "graph.create" || command === "graph.patch") {
-    for (const item of specStepItems(body.specJson)) {
-      if (isAgentVendor(item.vendor)) out.add(item.vendor);
-    }
-  }
-  if (command !== "graph.create") {
-    const graphId = typeof body.graphId === "number" ? body.graphId : undefined;
-    const rows =
-      graphId !== undefined
-        ? g.db.all<{ vendor: string | null }>(
-            "SELECT vendor FROM task_graph_steps WHERE graph_id = ? AND status != 'done' AND vendor IS NOT NULL",
-            graphId,
-          )
-        : g.db.all<{ vendor: string | null }>(
-            `SELECT n.vendor FROM task_graph_steps n
-               JOIN task_graphs g ON g.id = n.graph_id
-              WHERE g.pm_id = ? AND g.status = 'active' AND n.status != 'done' AND n.vendor IS NOT NULL`,
-            caller.pmId,
-          );
-    for (const r of rows) if (r.vendor !== null && isAgentVendor(r.vendor)) out.add(r.vendor);
-  }
-  return [...out];
+  const rows =
+    graphId !== undefined
+      ? g.db.all<{ vendor: string }>(
+          "SELECT vendor FROM task_graph_steps WHERE graph_id = ? AND status != 'done' AND vendor IS NOT NULL",
+          graphId,
+        )
+      : g.db.all<{ vendor: string }>(
+          `SELECT n.vendor FROM task_graph_steps n
+             JOIN task_graphs g ON g.id = n.graph_id
+            WHERE g.pm_id = ? AND g.status = 'active' AND n.status != 'done' AND n.vendor IS NOT NULL`,
+          caller.pmId,
+        );
+  return [...new Set(rows.map((r) => r.vendor).filter(isAgentVendor))];
 }

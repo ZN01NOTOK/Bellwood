@@ -10,6 +10,7 @@ import { AGENT_VENDORS, type VendorAvailability } from "../../shared/vendors.ts"
 import { createModelCatalogs, type ModelCatalogs } from "../driver/model-catalog.ts";
 import { createResolveFolder } from "../ledger/files.ts";
 import { createLedger, type SqliteLedger } from "../ledger/index.ts";
+import { seedGraph } from "../ledger/task-graph-fixture.ts";
 import { openDatabase } from "../store/db.ts";
 import type { Db } from "../store/index.ts";
 import { migrate } from "../store/migrate.ts";
@@ -97,7 +98,7 @@ const settle = async () => {
 };
 
 async function blockerCard() {
-  ledger.hubCall(lin.sessionId, "graph.create", {
+  seedGraph(db, ledger, lin.sessionId, {
     specJson: JSON.stringify({ title: "测试图", steps: [{ key: "s1", title: "第一步", brief: "做", vendor: "claude" }] }),
   });
   await settle();

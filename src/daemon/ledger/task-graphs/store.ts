@@ -1,25 +1,17 @@
-import { pendingSandboxCardsForSteps, writeStepNoOuterSandbox } from "../sandbox-approvals.ts";
+import { pendingSandboxCardsForSteps } from "../sandbox-approvals.ts";
 import { askOf, type AskMeta, type MessageId, type PmId, type ProjectId, type TaskEdge, type TaskGraph, type TaskGraphId, type TaskGraphStatus, type TaskNode, type TaskNodeKey } from "../../../shared/domain.ts";
-import { HUB_COMMAND } from "../../../shared/names.ts";
 import { parseWorkerCapabilitiesJson, type WorkerCapabilities } from "../../../shared/pm-capabilities.ts";
 import type { UserBlocker } from "../../../shared/user-blockers.ts";
 import type { Db } from "../../store/index.ts";
-import { writeWorkerCapabilities } from "../capability-rows.ts";
 import { fail, type Pending } from "../context.ts";
 import type { MessageDbRow } from "../rows.ts";
 import { parseJsonOr, toTaskNode } from "./rows.ts";
 import { graphTriggersOf } from "../trigger-store.ts";
-import { slotViewsOf, writeStepSlot } from "./slots.ts";
-import type { NewStep } from "./spec.ts";
+import { slotViewsOf } from "./slots.ts";
 import type { GraphMaps, TaskEdgeDbRow, TaskGraphCtx, TaskGraphDbRow, TaskNodeDbRow } from "./types.ts";
 
 const SELECT_STEP_WITH_ROLE =
   "SELECT s.*, sr.role AS role FROM task_graph_steps s LEFT JOIN task_graph_step_roles sr ON sr.step_id = s.id";
-
-export function writeStepRole(db: Db, stepId: number, role: string | null): void {
-  if (role === null) db.run("DELETE FROM task_graph_step_roles WHERE step_id = ?", stepId);
-  else db.run("INSERT INTO task_graph_step_roles (step_id, role) VALUES (?, ?) ON CONFLICT(step_id) DO UPDATE SET role = excluded.role", stepId, role);
-}
 
 export const getGraphRow = (db: Db, id: TaskGraphId): TaskGraphDbRow | undefined =>
   db.get<TaskGraphDbRow>("SELECT * FROM task_graphs WHERE id = ?", id);
@@ -264,15 +256,10 @@ export const touchGraph = (db: Db, graphId: TaskGraphId, t: number): void => {
   db.run("UPDATE task_graphs SET updated_at = ? WHERE id = ?", t, graphId);
 };
 
-export function publishGraphIn(
-  g: TaskGraphCtx,
-  p: Pending,
-  graphId: TaskGraphId,
-  type: "task_graph.created" | "task_graph.updated" = "task_graph.updated",
-): TaskGraph {
+export function publishGraphIn(g: TaskGraphCtx, p: Pending, graphId: TaskGraphId): TaskGraph {
   const slimGraph = loadGraph(g, graphId, false)!;
   const graph = loadGraph(g, graphId)!;
-  p.changes.push({ type, data: { graph: slimGraph } });
+  p.changes.push({ type: "task_graph.updated", data: { graph: slimGraph } });
   return graph;
 }
 
@@ -280,42 +267,6 @@ export function pushSlimGraphIn(g: TaskGraphCtx, p: Pending, graphId: TaskGraphI
   const graph = loadGraph(g, graphId, false);
   if (graph !== null) p.changes.push({ type: "task_graph.updated", data: { graph } });
 }
-
-export function insertStepRow(db: Db, graphId: TaskGraphId, n: NewStep, sortOrder: number, t: number): void {
-  const stepId = db.run(
-    `INSERT INTO task_graph_steps (
-       graph_id, node_key, title,
-       brief, vendor, model, effort, readonly, max_time_ms, confirm, review, base, pm_note,
-       status, waiting_for, skipped, sort_order,
-       active_worker_id, worker_ids_json, artifact_json,
-       gate_question, gate_options_json, gate_summary_md, gate_recommended, gate_ask_message_id, decision_json,
-       created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', NULL, 0, ?, NULL, '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`,
-    graphId,
-    n.key,
-    n.title,
-    n.brief,
-    n.vendor,
-    n.model,
-    n.effort,
-    n.readonly,
-    n.maxTimeMs,
-    n.confirm,
-    n.review,
-    n.base,
-    sortOrder,
-    t,
-    t,
-  ).lastInsertRowid;
-  if (n.role !== null) writeStepRole(db, Number(stepId), n.role);
-  writeWorkerCapabilities(db, { table: "task_graph_step_capabilities", stepId }, n.capabilities);
-  if (n.noOuterSandbox) writeStepNoOuterSandbox(db, stepId, true);
-  if (n.slot !== null) writeStepSlot(db, Number(stepId), n.slot);
-}
-
-export const insertEdgeRow = (db: Db, graphId: TaskGraphId, e: TaskEdge): void => {
-  db.run("INSERT INTO task_graph_edges (graph_id, from_key, to_key) VALUES (?, ?, ?)", graphId, e.fromKey, e.toKey);
-};
 
 /** `activeWorkerId: undefined` keeps the bound worker. */
 export function leaveStepIn(
@@ -358,7 +309,7 @@ export function resolveGraphForPm(
     return row;
   }
   const activeRows = activeGraphRowsOfPm(db, pmId);
-  if (activeRows.length === 0) throw fail("not_found", `当前没有活跃的任务图（先用 ${HUB_COMMAND} graph create 创建）`);
+  if (activeRows.length === 0) throw fail("not_found", `当前没有活跃的任务图`);
   if (activeRows.length === 1) return activeRows[0]!;
   if (opts.nodeKey !== undefined) return pickGraphByNodeKey(db, activeRows, opts.nodeKey);
   throw fail(

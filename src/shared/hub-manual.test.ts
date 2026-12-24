@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AGENT_SEAT_KINDS, type AgentSeatKind } from "./agent-seat.ts";
-import { HUB_COMMANDS, HUB_HELP_ONLY_COMMANDS, hubCommandAllowed, type HubCommand } from "./hub.ts";
+import { HUB_COMMANDS, HUB_HELP_ONLY_COMMANDS, hubCommandAllowed, isRetiredHubCommand, type HubCommand } from "./hub.ts";
 import { HUB_MANUAL, hubManualFor, renderHubManual, type HubCapability } from "./hub-manual.ts";
 import { HUB_COMMAND } from "./names.ts";
 import { AGENT_VENDORS } from "./vendors.ts";
@@ -9,6 +9,7 @@ const SEATS: readonly AgentSeatKind[] = AGENT_SEAT_KINDS;
 const READ_ONLY_COMMAND = /\.(list|show|log)$|^(status|models|caps|search)$/;
 
 function seatMayCall(seat: AgentSeatKind, command: HubCommand): boolean {
+  if (isRetiredHubCommand(command)) return false;
   if (seat === "pm") return hubCommandAllowed("pm", command);
   return hubCommandAllowed("worker", command, seat === "side_chat" ? "side_chat" : "task");
 }
@@ -151,7 +152,7 @@ describe("HUB_MANUAL completeness", () => {
     for (const seat of SEATS) {
       for (const vendor of AGENT_VENDORS) expect(renderHubManual(seat, vendor)).toBe(renderHubManual(seat, vendor));
     }
-    const differing = new Set(AGENT_VENDORS.map((vendor) => renderHubManual("pm", vendor).replace(/\*\*任务图\*\*：[^\n]*/u, "")));
+    const differing = new Set(AGENT_VENDORS.map((vendor) => renderHubManual("pm", vendor).replace(/\*\*已有任务图的收尾\*\*：[^\n]*/u, "")));
     expect(differing.size).toBe(1);
   });
 
@@ -176,7 +177,7 @@ describe("HUB_MANUAL completeness", () => {
     expect(pmManual).not.toContain("1 文件 1 条目");
     expect(pmManual).toContain("启动时列文件名");
     expect(pmManual).toContain("与角色共用的参考文件放 `shared/`，角色里用 `shared:<文件>` 引用");
-    expect(pmManual).toContain("有匹配角色时派活传 `--role <名>` 或步骤写 `role`");
+    expect(pmManual).toContain("有匹配角色时派活传 `--role <名>`。");
     expect(pmManual).not.toContain("上限：");
     expect(pmManual).not.toContain("\u00b7");
     expect(pmManual).not.toContain("\u2014");

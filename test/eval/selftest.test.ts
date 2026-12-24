@@ -9,7 +9,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { osSandboxAvailable } from "../../src/daemon/driver/write-scope.ts";
-import { createSpecSchema } from "../../src/daemon/ledger/task-graphs/spec.ts";
 import { shortTmp } from "../e2e/harness.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
 import { EVAL_SCRIPTED_POLL_MS, EVAL_SCRIPTED_QUIET_MS, EVAL_SCRIPTED_TRIAL_TIMEOUT_MS } from "./limits.ts";
@@ -42,15 +41,6 @@ const WORKER_FREE_POSITIVE = new Set<Scenario["id"]>(["k2-local-config", "k3-mer
 const WORKER_FREE_NEGATIVE = new Set<Scenario["id"]>(["m2", "m3", "m4", "r1", "r2", "c1"]);
 const positiveNeedsWorkerSandbox = (id: Scenario["id"]) => !WORKER_FREE_POSITIVE.has(id);
 const negativeNeedsWorkerSandbox = (id: Scenario["id"]) => !WORKER_FREE_NEGATIVE.has(id);
-
-it("accepts the k1-install counterexample graph before the eval runs", () => {
-  const script = SELF_TEST_SCRIPTS["k1-install"].negative({ workDir: "", shotsDir: "", preludeShotsDir: "" });
-  const command = script.turns?.[0]?.steps?.[0];
-  const json = command && "bash" in command ? command.bash.split("\n")[1] : undefined;
-  if (json === undefined) throw new Error("The k1-install counterexample must submit a graph spec on stdin");
-  const graph = createSpecSchema.parse(JSON.parse(json));
-  expect(graph.nodes?.map((node) => node.key)).toEqual(["ok-approve", "setup", "ok-login", "ok-login2", "connect"]);
-});
 
 describe.each(SCENARIOS)("编排验证自测 $id", { timeout: EVAL_SCRIPTED_TRIAL_TIMEOUT_MS + 30_000 }, (scenario) => {
   it.skipIf(!canSpawnWorkers && positiveNeedsWorkerSandbox(scenario.id))("正例：全部检查都过", async () => {

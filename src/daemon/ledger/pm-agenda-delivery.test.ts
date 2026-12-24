@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { PM_AGENDA_BUSY_LINE } from "../../shared/pm-agenda.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
@@ -19,7 +20,7 @@ const write = (...ids: number[]) => {
 };
 
 function createGraph() {
-  return f.hub("graph.create", {
+  return seedGraph(f.db, f.ledger, f.pm.sessionId, {
     specJson: JSON.stringify({ title: "交付回执", steps: [{ key: "review", title: "确认" }] }),
   }).data.graph;
 }

@@ -156,20 +156,6 @@ export function slotConflictOf(db: Db, stepId: number, workerId?: number): { slo
 export const stepSlotOf = (db: Db, stepId: number): string | null =>
   db.get<{ slot: string }>("SELECT slot FROM task_graph_step_slots WHERE step_id = ?", stepId)?.slot ?? null;
 
-export function writeStepSlot(db: Db, stepId: number, slot: string | null): void {
-  if (slot === null) {
-    db.run("DELETE FROM task_graph_step_slots WHERE step_id = ?", stepId);
-    return;
-  }
-  db.run(
-    `INSERT INTO task_graph_step_slots (step_id, slot) VALUES (?, ?)
-       ON CONFLICT(step_id) DO UPDATE SET slot = excluded.slot,
-         queued_at = CASE WHEN task_graph_step_slots.slot = excluded.slot THEN task_graph_step_slots.queued_at END`,
-    stepId,
-    slot,
-  );
-}
-
 function admissionOf(db: Db, step: { id: number; project_id: number }, slot: string): SlotAdmission {
   const holder = admissionHolderOf(db, slot, step.id);
   if (!protectsSlots(db) && holder !== "busy" && holder?.step_id === step.id) return { kind: "admitted" };

@@ -32,6 +32,7 @@ import { bundledModelCatalog } from "../../shared/vendors.ts";
 import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { createResolveFolder } from "../ledger/files.ts";
 import { createLedger, type SqliteLedger } from "../ledger/index.ts";
+import { seedGraph } from "../ledger/task-graph-fixture.ts";
 import { openDatabase } from "../store/db.ts";
 import type { Db } from "../store/index.ts";
 import { createSessionStore } from "../store/index.ts";
@@ -2728,7 +2729,7 @@ describe("createFeishuService：检查点拍板卡（含交付物文件附件）
     const repo = prepareRepo();
     writeFileSync(join(repo, "plan.md"), "# 方案详情\n");
     writeFileSync(join(repo, "preview.png"), pngBytes());
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "检查点任务图",
         steps: [

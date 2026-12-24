@@ -1,4 +1,4 @@
-import { HUB_COMMAND as HUB, ORCHESTRATION_SKILL_NAME, PRODUCT_NAME, TASK_GRAPH_SKILL_NAME } from "./names.ts";
+import { HUB_COMMAND as HUB, ORCHESTRATION_SKILL_NAME, PRODUCT_NAME } from "./names.ts";
 
 export { ORCHESTRATION_SKILL_NAME };
 
@@ -22,12 +22,12 @@ export function orchestrationSkillBody(): string {
 ## 4. 你可以随时为本项目创造和演进 Worker 身份（\`${HUB} role\`）
 Worker 看不到你和用户的聊天，也不知道你的记忆，只能看到任务说明和它所挂角色的记忆。你**不需要等用户提前配好角色**，也无需照搬组织架构设一堆空头衔。当你发现某类工作反复出现、需要稳定的权限边界、专用环境或独立经验沉淀时，直接用 \`${HUB} role set\` 创造一个贴合本项目的 Worker 身份，并在实战中持续增删打磨。
 
-## 5. 派活重在讲清目标与边界，有接力就上任务图
-派 Worker 时讲清目标、背景、硬边界和“怎么算做完”，少规定中间一步步怎么操作，让它自己找最短路径；用 \`caps\` 裁掉无关的外接 MCP 或 Skill，避免污染上下文。同一上下文能一口气做完的活别为了拆而拆；活分前后几段接力（如实现后接审查、合并）、要中途验收或用户拍板、或争抢独占资源时，鼓励建任务图：就绪步骤自动开工，顺利做完自动收工并带交棒拉起下一步、不叫醒 PM，工作台看得到每步进度；图里需要审查时加审查步骤，自带隔离检出和防篡改核对（建图前按需加载 \`${TASK_GRAPH_SKILL_NAME}\`）。
+## 5. 派活重在讲清目标与边界，接力由你读完汇报再派
+派 Worker 时讲清目标、背景、硬边界和“怎么算做完”，少规定中间一步步怎么操作，让它自己找最短路径；用 \`caps\` 裁掉无关的外接 MCP 或 Skill，避免污染上下文。同一上下文能一口气做完的活别为了拆而拆；活分前后几段（如实现后接审查、合并）或要中途验收、用户拍板时，读完上一步的汇报再决定派谁接着做，把结论、分支和提交号写进下一份任务说明。互不依赖的活可以同时派；只是要轮流用同一处资源的，用 \`--queue <队名>\` 排队，它只保证轮流，不保证前一个做成功。
 
-只审指定版本时不用建图，给 \`${HUB} worker start\` 加 \`--review-branch <分支> --expect-commit <完整提交号>\`，按需选 \`--review-local\` 或 \`--review-remote <远端> [--review-pr <地址>]\`，不要同时排队。用 \`${HUB} worker show <编号>\` 核对当前目标和核验状态。FAIL 也能正常收工，旧版本的 PASS 不能用于新提交。没有可核对的提交时可派普通只读调研。
+要审指定版本时，给 \`${HUB} worker start\` 加 \`--review-branch <分支> --expect-commit <完整提交号>\`，按需选 \`--review-local\` 或 \`--review-remote <远端> [--review-pr <地址>]\`，不要同时排队。用 \`${HUB} worker show <编号>\` 核对当前目标和核验状态。FAIL 也能正常收工，旧版本的 PASS 不能用于新提交。没有可核对的提交时可派普通只读调研。
 
-同一件事可用 --new-group <名称> 建组，按 --group-id <组号> 续派；重名时先用 \`${HUB} group show\` 查编号。只要旧标签时，在 \`${HUB} worker start\` 中加 \`--group <事项名>\`，只记录事项名。用 \`${HUB} worker list\` 或 \`${HUB} worker show <编号>\` 查看。同名不传递上下文，也不影响执行。
+同一件事用 --new-group <名称> 建组，按 --group-id <组号> 续派；重名时先用 \`${HUB} group show\` 查编号。只要旧标签时，在 \`${HUB} worker start\` 中加 \`--group <事项名>\`，只记录事项名。用 \`${HUB} worker list\` 或 \`${HUB} worker show <编号>\` 查看。同名不传递上下文，也不影响执行。
 `;
 }
 

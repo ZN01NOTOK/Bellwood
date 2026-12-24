@@ -21,6 +21,7 @@ import { addWorktree, createRepoLock, realpathLoose } from "./git/index.ts";
 import { createReviewVerifyHandler, createSessionEndHandler, createWorktreeCreateHandler } from "./handlers.ts";
 import { createResolveFolder } from "./ledger/files.ts";
 import { createLedger, type SqliteLedger } from "./ledger/index.ts";
+import { seedGraph } from "./ledger/task-graph-fixture.ts";
 import { ensureProjectWorktreeBridge, loadManagedWorktreeRoots, normalizePathForComparison, registerManagedWorktreeRoot } from "./platform/index.ts";
 import { createBranchCleanup } from "./resources/branch-cleanup.ts";
 import { createResourceDecisionsStore } from "./resources/decisions.ts";
@@ -108,6 +109,12 @@ async function spawnWorktreeWorker(title = "修功能"): Promise<WorkerRecord> {
   return ledger.hubCall(pm.sessionId, "worker.show", { workerId: started.id }).data.worker;
 }
 
+/** 没有 worker_review_requests 这一行的审查算任务图的审查，不自动清理。 */
+function markIndependentReview(target: Db, workerId: WorkerId, reviewedBranch: string): void {
+  target.run("UPDATE workers SET branch = NULL, review_json = ? WHERE id = ?", JSON.stringify({ branch: reviewedBranch, snapshot: null }), workerId);
+  target.run("INSERT INTO worker_review_requests(worker_id, preflight_json) VALUES(?, '{}')", workerId);
+}
+
 /** 审查 Worker：不挂分支、记下被审分支，审查目录 detached 检出被审分支的提交。 */
 async function spawnReviewWorker(reviewedBranch: string): Promise<WorkerRecord> {
   const started = ledger.hubCall(
@@ -116,7 +123,7 @@ async function spawnReviewWorker(reviewedBranch: string): Promise<WorkerRecord> 
     { title: "审查", task: "审查实现", vendor: "claude" },
     { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } },
   ).data.worker;
-  db.run("UPDATE workers SET branch = NULL, review_json = ? WHERE id = ?", JSON.stringify({ branch: reviewedBranch, snapshot: null }), started.id);
+  markIndependentReview(db, started.id, reviewedBranch);
   const wt = await addWorktree({ repoFolder: repo, worktreePath: started.worktreePath!, branch: null, base: `refs/heads/${reviewedBranch}` });
   ledger.onWorktreeCreated(started.id, wt.baseCommit);
   return ledger.hubCall(pm.sessionId, "worker.show", { workerId: started.id }).data.worker;
@@ -836,7 +843,7 @@ process.exit(res.status ?? 1);
   }, 60_000);
 
   it("换人共享同一个 worktree：0 提交已收工的前任（注册 worktree / 孤儿目录）不能靠“0 提交秒清”或“前任满 3 天”删掉后任还在用或未到期的目录", async () => {
-    const graph = ledger.hubCall(pm.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, pm.sessionId, {
       title: "共享目录边界",
       specJson: JSON.stringify({ nodes: [{ key: "s1", title: "实现" }] }),
     }).data.graph;
@@ -884,52 +891,14 @@ process.exit(res.status ?? 1);
     expect(await cleanup.runOnce()).toEqual([]);
     expect(existsSync(dir)).toBe(true);
 
-    // 4. 末任收工也满 3 天后才回收
+    // 4. 末任收工也满 3 天后：任务图用过的目录仍不自动回收，只等用户自己删
     now += WORKTREE_RETENTION_MS;
-    expect(await cleanup.runOnce()).toEqual([w1.id]);
-    expect(existsSync(dir)).toBe(false);
-  });
-
-  it("换人共享同一个 worktree：前任已满 3 天但后任刚收工且分支未合并时不删，等后任收工也满 3 天才删", async () => {
-    const graph = ledger.hubCall(pm.sessionId, "graph.create", {
-      title: "接力清理",
-      specJson: JSON.stringify({ nodes: [{ key: "s1", title: "实现" }] }),
-    }).data.graph;
-    const w1 = ledger.hubCall(
-      pm.sessionId,
-      "worker.start",
-      { title: "实现", task: "做功能", vendor: "claude", node: "s1" },
-      { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } },
-    ).data.worker;
-    const wt = await addWorktree({ repoFolder: repo, worktreePath: w1.worktreePath!, branch: w1.branch! });
-    ledger.onWorktreeCreated(w1.id, wt.baseCommit);
-    writeFileSync(join(w1.worktreePath!, "step1.txt"), "progress\n");
-    git(w1.worktreePath!, "add", "-A");
-    git(w1.worktreePath!, "commit", "-q", "-m", "wip");
-    ledger.hubCall(pm.sessionId, "worker.end", { workerId: w1.id });
-
-    // 4 天后 w2 接手同一个 worktree，随即收工并取消任务图（分支未合并）
-    now += WORKTREE_RETENTION_MS + 86_400_000;
-    const w2 = ledger.hubCall(
-      pm.sessionId,
-      "worker.start",
-      { node: "s1", vendor: "codex" },
-      { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } },
-    ).data.worker;
-    expect(w2.worktreePath).toBe(w1.worktreePath);
-    now += 60_000;
-    ledger.hubCall(pm.sessionId, "worker.end", { workerId: w2.id });
-    ledger.hubCall(pm.sessionId, "graph.cancel", { graphId: graph.id });
-
-    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (l) => logs.push(l), now: () => now });
-    // 后任刚收工 0 秒：不能按前任 4 天前的收工时刻提前删掉共享目录
     expect(await cleanup.runOnce()).toEqual([]);
-    expect(existsSync(w1.worktreePath!)).toBe(true);
-
-    // 等后任收工也满 3 天后，正常清理一次
-    now += WORKTREE_RETENTION_MS + 1_000;
-    expect(await cleanup.runOnce()).toEqual([w1.id]);
-    expect(existsSync(w1.worktreePath!)).toBe(false);
+    expect(readFileSync(join(dir, "successor.txt"), "utf8")).toBe("后任的活\n");
+    expect(await cleanup.inspectHeldWorktrees()).toMatchObject([{ workerId: w1.id, reason: "graph_history", worktreePath: dir }]);
+    await cleanup.discardWorktree(w1.id);
+    expect(existsSync(dir)).toBe(false);
+    expect(branchExists(w1.branch!)).toBe(true);
   });
 
   it("跨盘同卷 .fusa-wt 根目录自动回收闭环：已合并秒清、满 3 天清理、孤儿清理，以及 PM 归档到期连根删净 .fusa-wt/<projectId>", async () => {
@@ -1693,7 +1662,7 @@ describe("review detached worktree cleanup regressions", () => {
     expect(isWorktreeListed(repo, review.worktreePath!)).toBe(false);
   });
 
-  it("removes review detached worktrees immediately on a real daemon after startup, worker end, and graph cancel while keeping branch worktrees protected", async () => {
+  it("removes independent review worktrees immediately on a real daemon after startup and worker end while keeping branch and graph worktrees protected", async () => {
     const daemonHome = join(root, "daemon-home");
     const userHome = join(root, "daemon-user");
     mkdirSync(userHome, { recursive: true });
@@ -1746,7 +1715,7 @@ describe("review detached worktree cleanup regressions", () => {
       }
 
       seedNow = Date.now();
-      const graph = seedLedger.hubCall(seedPmSession, "graph.create", {
+      const graph = seedGraph(seedDb, seedLedger, seedPmSession, {
         title: "Review cleanup graph",
         specJson: JSON.stringify({
           nodes: [
@@ -1778,7 +1747,7 @@ describe("review detached worktree cleanup regressions", () => {
           probeOk,
         ).data.worker;
         if (!opts.node) {
-          seedDb.run("UPDATE workers SET branch = NULL, review_json = ? WHERE id = ?", JSON.stringify({ branch: impl.branch!, snapshot: null }), w.id);
+          markIndependentReview(seedDb, w.id, impl.branch!);
         }
         const wt = await addWorktree({ repoFolder: daemonRepo, worktreePath: w.worktreePath!, branch: null, base: `refs/heads/${impl.branch!}` });
         seedLedger.onWorktreeCreated(w.id, wt.baseCommit);
@@ -1835,6 +1804,13 @@ describe("review detached worktree cleanup regressions", () => {
       const cookie = login.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
       const headers = { "content-type": "application/json", origin, cookie };
 
+      const cancelRes = await fetch(`${origin}${API_PATHS.taskGraphCancel(graphId)}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ reason: "abort graph" }),
+      });
+      expect(cancelRes.status).toBe(200);
+
       const endRes = await fetch(`${origin}${API_PATHS.endWorker(rManualConvId)}`, { method: "POST", headers: { origin, cookie } });
       expect(endRes.status).toBe(202);
       await vi.waitFor(
@@ -1844,20 +1820,8 @@ describe("review detached worktree cleanup regressions", () => {
         },
         { timeout: 5_000, interval: 50 },
       );
-
-      const cancelRes = await fetch(`${origin}${API_PATHS.taskGraphCancel(graphId)}`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ reason: "abort graph" }),
-      });
-      expect(cancelRes.status).toBe(200);
-      await vi.waitFor(
-        () => {
-          expect(existsSync(rCancelPath)).toBe(false);
-          expect(isWorktreeListed(daemonRepo, rCancelPath)).toBe(false);
-        },
-        { timeout: 5_000, interval: 50 },
-      );
+      expect(existsSync(rCancelPath)).toBe(true);
+      expect(isWorktreeListed(daemonRepo, rCancelPath)).toBe(true);
       expect(existsSync(implPath)).toBe(true);
       expect(isWorktreeListed(daemonRepo, implPath)).toBe(true);
       for (const dirtyPath of dirtyPaths) expect(existsSync(dirtyPath)).toBe(true);
@@ -1866,8 +1830,8 @@ describe("review detached worktree cleanup regressions", () => {
     }
   }, 30_000);
 
-  it("cleans review worktrees immediately after review PASS auto-finish, review FAIL takeover, and coalesced scheduleReviewCleanup without waiting for the hourly tick", async () => {
-    const graph = ledger.hubCall(pm.sessionId, "graph.create", {
+  it("cleans independent review worktrees on a coalesced scheduleReviewCleanup but keeps the ones an old graph's PASS and FAIL reviews used", async () => {
+    const graph = seedGraph(db, ledger, pm.sessionId, {
       title: "PASS and FAIL takeover cleanup",
       specJson: JSON.stringify({
         nodes: [
@@ -1969,25 +1933,11 @@ describe("review detached worktree cleanup regressions", () => {
 
       const revPass = ledger.hubCall(pm.sessionId, "worker.start", { title: "rev-2", task: "re-review", vendor: "claude", node: "review", graphId: graph.id }, probeOk).data.worker;
       const revPassSession = await prepareReviewCheckout(revPass);
-      await vi.waitFor(
-        () => {
-          expect(existsSync(revFail.worktreePath!)).toBe(false);
-          expect(isWorktreeListed(repo, revFail.worktreePath!)).toBe(false);
-        },
-        { timeout: 5_000, interval: 50 },
-      );
-      expect(existsSync(revPass.worktreePath!)).toBe(true);
-
       deliverReviewReport(revPass, revPassSession, "PASS");
-      await vi.waitFor(
-        () => {
-          expect(existsSync(revPass.worktreePath!)).toBe(false);
-          expect(isWorktreeListed(repo, revPass.worktreePath!)).toBe(false);
-        },
-        { timeout: 5_000, interval: 50 },
-      );
-      expect(existsSync(impl.worktreePath!)).toBe(true);
-      expect(git(repo, "rev-parse", impl.branch!)).toBe(implSha);
+      const status = (id: WorkerId) => db.get("SELECT status FROM agent_sessions WHERE worker_id = ?", id);
+      await vi.waitFor(() => {
+        for (const id of [revFail.id, revPass.id]) expect(status(id)).toEqual({ status: "ended" });
+      }, { timeout: 5_000, interval: 50 });
 
       const coal1 = await spawnReviewWorker(impl.branch!);
       const coal2 = await spawnReviewWorker(impl.branch!);
@@ -2004,6 +1954,12 @@ describe("review detached worktree cleanup regressions", () => {
         },
         { timeout: 5_000, interval: 50 },
       );
+      for (const { worktreePath } of [revFail, revPass]) {
+        expect(readFileSync(join(worktreePath!, "node_modules", "pkg", "index.js"), "utf8")).toBe("1\n");
+        expect(isWorktreeListed(repo, worktreePath!)).toBe(true);
+      }
+      expect(existsSync(impl.worktreePath!)).toBe(true);
+      expect(git(repo, "rev-parse", impl.branch!)).toBe(implSha);
     } finally {
       unsub();
       await executor.stop();
@@ -2016,6 +1972,10 @@ describe("review detached worktree cleanup regressions", () => {
     let stopped = false;
     const stubLedger = {
       branchOwners: ledger.branchOwners,
+      listGraphWorktrees: () => {
+        if (stopped) callsAfterStop++;
+        return [];
+      },
       listEndedWorktreeWorkers: () => {
         if (stopped) callsAfterStop++;
         return [];
@@ -2224,7 +2184,7 @@ describe("review detached worktree cleanup regressions", () => {
 
       const spawnEndedReview = async (title: string): Promise<{ worker: WorkerRecord; sessionId: SessionId }> => {
         const w = seedLedger.hubCall(created.sessionId, "worker.start", { title, task: "review", vendor: "claude" }, probeOk).data.worker;
-        seedDb.run("UPDATE workers SET branch = NULL, review_json = ? WHERE id = ?", JSON.stringify({ branch: impl.branch!, snapshot: null }), w.id);
+        markIndependentReview(seedDb, w.id, impl.branch!);
         const wt = await addWorktree({ repoFolder: daemonRepo, worktreePath: w.worktreePath!, branch: null, base: `refs/heads/${impl.branch!}` });
         seedLedger.onWorktreeCreated(w.id, wt.baseCommit);
         seedLedger.hubCall(created.sessionId, "worker.end", { workerId: w.id });
@@ -2330,7 +2290,7 @@ describe("review detached worktree cleanup regressions", () => {
         { title: `review-${mode}`, task: "review", vendor: "claude" },
         { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } },
       ).data.worker;
-      db.run("UPDATE workers SET branch = NULL, review_json = ? WHERE id = ?", JSON.stringify({ branch: impl.branch!, snapshot: null }), started.id);
+      markIndependentReview(db, started.id, impl.branch!);
       const startedSessionId = db.get<{ id: SessionId }>("SELECT id FROM agent_sessions WHERE worker_id = ?", started.id)!.id;
 
       let attempt = 0;
@@ -2457,7 +2417,7 @@ describe("review detached worktree cleanup regressions", () => {
         { title: `r2-${drainMode}`, task: "review", vendor: "claude" },
         { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } },
       ).data.worker;
-      db.run("UPDATE workers SET branch = NULL, review_json = ? WHERE id = ?", JSON.stringify({ branch: impl.branch!, snapshot: null }), r2.id);
+      markIndependentReview(db, r2.id, impl.branch!);
 
       const innerLock = createRepoLock();
       let r1LockCalls = 0;

@@ -27,7 +27,6 @@ import type { HubCapsArgs, HubCapsData } from "./hub-caps.ts";
 import type { HubChecklistRequest } from "./hub-checklist.ts";
 import type { WorkerCapabilityMode } from "./pm-capabilities.ts";
 import type { RouterItem, RouterReportLink } from "./router.ts";
-import { hubLimitMaximum } from "./hub-limits.ts";
 import type { SelfReloadStatus } from "./api.ts";
 import type { AskDetail, PendingAsk } from "./pending-asks.ts";
 import type { TriggerId, TriggerRecord, TriggerRunSummary } from "./trigger.ts";
@@ -97,6 +96,15 @@ export const HUB_COMMANDS = [
   "terminal.end",
 ] as const;
 export type HubCommand = (typeof HUB_COMMANDS)[number];
+
+/** Still routed, so a caller that predates the change is told what to do instead of getting an unknown-command error. */
+export const RETIRED_HUB_COMMANDS = ["graph.create", "graph.patch"] as const satisfies readonly HubCommand[];
+export type RetiredHubCommand = (typeof RETIRED_HUB_COMMANDS)[number];
+export const GRAPH_AUTHORING_RETIRED = "任务图不再新建或修改。请改派 Worker，相关工作放进任务组";
+
+export function isRetiredHubCommand(command: HubCommand): command is RetiredHubCommand {
+  return (RETIRED_HUB_COMMANDS as readonly HubCommand[]).includes(command);
+}
 
 export const TERMINAL_HUB_KEYS = ["enter", "ctrl-c", "ctrl-d", "esc", "tab", "up", "down"] as const;
 export type TerminalHubKey = (typeof TERMINAL_HUB_KEYS)[number];
@@ -319,89 +327,8 @@ export interface HubArgsMap {
   "terminal.end": Record<string, never>;
 }
 
-export interface CreateTaskGraphNodeInput {
-  key: TaskNodeKey;
-  title: string;
-  brief?: string;
-  role?: string;
-  vendor?: AgentVendor;
-  model?: string;
-  effort?: string;
-  maxTime?: string | number;
-  readonly?: boolean;
-  noOuterSandbox?: boolean;
-  caps?: WorkerCapabilityMode;
-  allow?: string[];
-  confirm?: boolean;
-  review?: boolean;
-  base?: string;
-  slot?: string;
-  deps?: TaskNodeKey[];
-}
-
-export type CreateTaskGraphStepInput = CreateTaskGraphNodeInput;
-
-export interface CreateTaskGraphEdgeInput {
-  from: TaskNodeKey;
-  to: TaskNodeKey;
-}
-
-export interface CreateTaskGraphSpecInput {
-  title?: string;
-  goal?: string;
-  originMsgId?: MessageId;
-  steps?: CreateTaskGraphStepInput[];
-  nodes?: CreateTaskGraphNodeInput[];
-  edges?: CreateTaskGraphEdgeInput[];
-}
-
-export interface PatchTaskGraphNodeInput {
-  key: TaskNodeKey;
-  title?: string;
-  brief?: string | null;
-  role?: string | null;
-  vendor?: AgentVendor | null;
-  model?: string | null;
-  effort?: string | null;
-  maxTime?: string | number | null;
-  readonly?: boolean;
-  noOuterSandbox?: boolean;
-  caps?: WorkerCapabilityMode | null;
-  allow?: string[];
-  confirm?: boolean;
-  review?: boolean;
-  base?: string | null;
-  slot?: string | null;
-  deps?: TaskNodeKey[];
-}
-
-export type PatchTaskGraphStepInput = PatchTaskGraphNodeInput;
-
-export interface PatchTaskGraphSpecInput {
-  title?: string;
-  goal?: string | null;
-  addSteps?: CreateTaskGraphStepInput[];
-  updateSteps?: PatchTaskGraphStepInput[];
-  removeSteps?: TaskNodeKey[];
-  skipSteps?: TaskNodeKey[];
-  doneSteps?: TaskNodeKey[];
-  addNodes?: CreateTaskGraphNodeInput[];
-  updateNodes?: PatchTaskGraphNodeInput[];
-  removeNodes?: TaskNodeKey[];
-  skipNodes?: TaskNodeKey[];
-  addEdges?: CreateTaskGraphEdgeInput[];
-  removeEdges?: CreateTaskGraphEdgeInput[];
-}
-
 export const ASK_CARD_WHERE = "卡片显示在对话里，用户直接在卡上点选；没回答时右栏和总助也会列出，回答后自动移走";
 export const ASK_CARD_TELL_USER = "跟用户说“卡在上面，直接点选”，别让用户去右栏找";
-
-const EXAMPLE_BRIEF = `…（最多 ${hubLimitMaximum("step.brief")}）`;
-export const TASK_GRAPH_CREATE_JSON_HINT =
-  `{"title":"…","goal":"…","steps":[{"key":"step1","title":"…","brief":"${EXAMPLE_BRIEF}"},{"key":"step2","title":"…","brief":"${EXAMPLE_BRIEF}"}]}`;
-
-export const TASK_GRAPH_PATCH_JSON_HINT =
-  `{"goal":"…","addSteps":[{"key":"step3","title":"…","brief":"${EXAMPLE_BRIEF}","deps":["step2"]}],"updateSteps":[{"key":"step2","brief":"${EXAMPLE_BRIEF}"}],"removeSteps":["old"],"skipSteps":["optional"],"doneSteps":[]}`;
 
 export type HubArgs<C extends HubCommand> = HubArgsMap[C];
 
@@ -605,10 +532,10 @@ interface HubDataMap {
   "trigger.resume": { trigger: TriggerRecord };
   "trigger.remove": { trigger: TriggerRecord };
   "router.report": { item: RouterItem };
-  "graph.create": { graph: TaskGraph };
+  "graph.create": never;
   "graph.show": { graph: TaskGraph };
   "graph.list": { graphs: TaskGraph[] };
-  "graph.patch": { graph: TaskGraph };
+  "graph.patch": never;
   "graph.done": { graph: TaskGraph };
   "graph.decide": { graph: TaskGraph };
   "graph.skip": { graph: TaskGraph };

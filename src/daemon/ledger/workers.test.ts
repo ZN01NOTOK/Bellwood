@@ -26,6 +26,7 @@ import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger } from "./index.ts";
 import type { LedgerOptions, SqliteLedger } from "./index.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 let db: Db;
 let root: string;
@@ -2012,7 +2013,7 @@ describe("Direct user chat with a Worker", () => {
   });
 
   it.each(["done", "question"] as const)("keeps graph state during chat and handles a formal %s report", (kind) => {
-    const graph = hub(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "Direct chat", steps: [{ key: "implement", title: "Implement" }] }),
     }).data.graph;
     worker = start({ noWorktree: true, graphId: graph.id, node: "implement" }).data.worker;
@@ -2900,7 +2901,7 @@ describe("方案 U1：supersededBySteer 静默打断再续发与任务图/直聊
     ledger.snapshot().activeTaskGraphs.find((g) => g.id === graphId)?.nodes.find((n) => n.key === key);
 
   it("PM 在任务图步骤运行中打断续发：Turn 1 静默停、步骤保 running、重启不重发、Turn 2 汇报推进完成", () => {
-    const graph = hub(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "测试图", nodes: [{ key: "step-1", title: "第一步" }] }),
     }).data.graph;
     const worker = start({ title: "第一步", noWorktree: true, node: "step-1" }).data.worker;
@@ -2934,7 +2935,7 @@ describe("方案 U1：supersededBySteer 静默打断再续发与任务图/直聊
   });
 
   it("用户直聊打断正在跑任务图步骤的 Worker：Turn 2 报错或纯文本不静默吞掉、步骤不卡死，Turn 2 汇报后下一轮直聊恢复静默", () => {
-    const graphA = hub(lin.sessionId, "graph.create", {
+    const graphA = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "图 A", nodes: [{ key: "step-a", title: "步骤 A" }] }),
     }).data.graph;
     const wA = start({ title: "A", noWorktree: true, node: "step-a" }).data.worker;
@@ -2966,7 +2967,7 @@ describe("方案 U1：supersededBySteer 静默打断再续发与任务图/直聊
     expect(workerLines().some((m) => workerEventOf(m)?.workerId === wA.id && workerEventOf(m)?.event === "turn_failed")).toBe(true);
     expect(stepOf(graphA.id, "step-a")).toMatchObject({ status: "waiting", waitingFor: "pm" });
 
-    const graphB = hub(lin.sessionId, "graph.create", {
+    const graphB = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "图 B", nodes: [{ key: "step-b", title: "步骤 B" }] }),
     }).data.graph;
     const wB = start({ title: "B", noWorktree: true, node: "step-b" }).data.worker;
@@ -2988,7 +2989,7 @@ describe("方案 U1：supersededBySteer 静默打断再续发与任务图/直聊
     expect(workerLines().some((m) => workerEventOf(m)?.workerId === wB.id && workerEventOf(m)?.event === "report")).toBe(true);
     expect(stepOf(graphB.id, "step-b")).toMatchObject({ status: "waiting", waitingFor: "pm" });
 
-    const graphC = hub(lin.sessionId, "graph.create", {
+    const graphC = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "图 C", nodes: [{ key: "step-c", title: "步骤 C" }] }),
     }).data.graph;
     const wC = start({ title: "C", noWorktree: true, node: "step-c" }).data.worker;
@@ -3040,7 +3041,7 @@ describe("方案 U1：supersededBySteer 静默打断再续发与任务图/直聊
   });
 
   it("变体 1a：supersededBySteer 后接棒消息被 message.cancelled 取消且无剩余消息时发 turn_failed 并推进任务图，有后续排队时不提前报失败", () => {
-    const graph = hub(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "图 1a", nodes: [{ key: "step-1a", title: "步骤 1a" }] }),
     }).data.graph;
     const w = start({ title: "1a", noWorktree: true, node: "step-1a", maxTimeMs: 60_000 }).data.worker;
@@ -3076,7 +3077,7 @@ describe("方案 U1：supersededBySteer 静默打断再续发与任务图/直聊
   });
 
   it("变体 1b：用户直聊接棒消息在 session.send 重试耗尽进入 onActionFailed 时发 turn_failed、清 maxTime 并推进任务图", () => {
-    const graph = hub(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "图 1b", nodes: [{ key: "step-1b", title: "步骤 1b" }] }),
     }).data.graph;
     const w = start({ title: "1b", noWorktree: true, node: "step-1b", maxTimeMs: 60_000 }).data.worker;
@@ -3122,7 +3123,7 @@ describe("方案 U1：supersededBySteer 静默打断再续发与任务图/直聊
   });
 
   it("变体 1c：stopSessionIn 直接取消 SQLite queued 接棒消息与 settleStoppedSession 兜底结算均幂等发一次 turn_failed", () => {
-    const graph1 = hub(lin.sessionId, "graph.create", {
+    const graph1 = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "图 1c-stop", nodes: [{ key: "step-1c-a", title: "步骤 1c-a" }] }),
     }).data.graph;
     const w1 = start({ title: "1c-a", noWorktree: true, node: "step-1c-a", maxTimeMs: 60_000 }).data.worker;
@@ -3151,7 +3152,7 @@ describe("方案 U1：supersededBySteer 静默打断再续发与任务图/直聊
     ledger.applyDriverEvent(s1, { type: "message.cancelled", messageIds: [w1m2], reason: "stop", at: ++now });
     expect(workerLines().filter((m) => workerEventOf(m)?.workerId === w1.id && workerEventOf(m)?.event === "turn_failed")).toHaveLength(1);
 
-    const graph2 = hub(lin.sessionId, "graph.create", {
+    const graph2 = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({ title: "图 1c-settle", nodes: [{ key: "step-1c-b", title: "步骤 1c-b" }] }),
     }).data.graph;
     const w2 = start({ title: "1c-b", noWorktree: true, node: "step-1c-b", maxTimeMs: 60_000 }).data.worker;

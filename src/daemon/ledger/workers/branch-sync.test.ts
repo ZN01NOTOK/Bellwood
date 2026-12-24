@@ -8,6 +8,7 @@ import { REPORT_END, REPORT_START } from "../../../shared/worker.ts";
 import { addWorktree } from "../../git/index.ts";
 import { createWorktreeBranchProbe } from "../../git/worktree-branch.ts";
 import { createWorktreeCreateHandler } from "../../handlers.ts";
+import { seedGraph } from "../task-graph-fixture.ts";
 import { workerOpsFixture } from "../test-helpers.ts";
 
 describe("linked worktree branch reconciliation", () => {
@@ -59,7 +60,7 @@ describe("linked worktree branch reconciliation", () => {
     prepareRepo();
     const probePr = vi.fn(async () => null);
     const api = f.api({ probePr });
-    const { id: graphId } = f.hub("graph.create", { specJson: JSON.stringify({
+    const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: JSON.stringify({
       title: "Branch continuity", nodes: [
         { key: "impl", title: "Implement" },
         { key: "review", title: "Review", review: true, vendor: "codex", deps: ["impl"] },
@@ -114,7 +115,7 @@ describe("linked worktree branch reconciliation", () => {
 
   it("reconciles at turn settlement before recording the artifact and leaves other worktrees and main-folder Workers alone", async () => {
     prepareRepo();
-    const { id: graphId } = f.hub("graph.create", { specJson: '{"title":"Turn settlement","nodes":[{"key":"impl","title":"Implement"}]}' }).data.graph;
+    const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: '{"title":"Turn settlement","nodes":[{"key":"impl","title":"Implement"}]}' }).data.graph;
     const main = f.hub("worker.start", { title: "Main", task: "Look around", noWorktree: true }).data.worker;
     const workspace = { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } as const;
     const start = (title: string, node?: string) => f.ledger.hubCall(f.pm.sessionId, "worker.start", { title, task: "Change app", graphId, node }, { workspace }).data.worker;
@@ -131,7 +132,7 @@ describe("linked worktree branch reconciliation", () => {
 
   it("keeps the graph's ready time when a branch rename refreshes a finished step", async () => {
     prepareRepo();
-    const { id: graphId } = f.hub("graph.create", { specJson: '{"title":"Ready time","nodes":[{"key":"impl","title":"Implement"}]}' }).data.graph;
+    const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: '{"title":"Ready time","nodes":[{"key":"impl","title":"Implement"}]}' }).data.graph;
     const impl = start("Implementation", graphId, "impl");
     await checkout(impl.id);
     f.advance(60_000);
@@ -154,7 +155,7 @@ describe("linked worktree branch reconciliation", () => {
     "checks out the renamed upstream branch after %s",
     async (trigger) => {
       prepareRepo();
-      const { id: graphId } = f.hub("graph.create", { specJson: JSON.stringify({
+      const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: JSON.stringify({
         title: "Review after rename",
         nodes: [
           { key: "impl", title: "Implement", confirm: trigger === "user decision" },
@@ -215,7 +216,7 @@ describe("linked worktree branch reconciliation", () => {
 
   it("keeps an explicit review base when the upstream branch is renamed", async () => {
     prepareRepo();
-    const { id: graphId } = f.hub("graph.create", { specJson: JSON.stringify({
+    const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: JSON.stringify({
       title: "Explicit base",
       nodes: [
         { key: "impl", title: "Implement" },
@@ -236,7 +237,7 @@ describe("linked worktree branch reconciliation", () => {
   });
 
   it("refreshes only open, active graph, and recent worktrees, while finding an older Worker by ID", async () => {
-    const { id: graphId } = f.hub("graph.create", { specJson: '{"title":"Active graph","nodes":[{"key":"impl","title":"Implement"}]}' }).data.graph;
+    const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: '{"title":"Active graph","nodes":[{"key":"impl","title":"Implement"}]}' }).data.graph;
     const seed = (title: string, graph?: number, node?: string) => {
       const worker = start(title, graph, node);
       f.ledger.onWorktreeCreated(worker.id, "base");
@@ -297,7 +298,7 @@ describe("linked worktree branch reconciliation", () => {
 
   it("auto-captures HEAD into artifact.commit on writable worktrees, skips unchanged HEAD, and isolates inherited steps", async () => {
     prepareRepo();
-    const { id: graphId } = f.hub("graph.create", {
+    const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, {
       specJson: JSON.stringify({
         title: "Auto HEAD capture",
         nodes: [

@@ -23,6 +23,7 @@ import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { createSessionStore, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createLedger, type SqliteLedger } from "./ledger.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 describe("worker roles ledger, memory audit, and retention", () => {
   let db: Db;
@@ -1138,7 +1139,7 @@ describe("worker roles ledger, memory audit, and retention", () => {
 
     const startConfirmStep = (title: string, role: string) => {
       now += 1_000;
-      const { graph } = ledger.hubCall(sessionId, "graph.create", {
+      const { graph } = seedGraph(db, ledger, sessionId, {
         specJson: JSON.stringify({
           title,
           steps: [{ key: "design", title: "方案", brief: "写方案", confirm: true, readonly: true, role }],

@@ -30,6 +30,8 @@ export function realpathOrLiteral(path: string, userHome: string): string {
 
 export interface ResolveFolderOptions {
   dataHome: string;
+  /** Worker directories may also live outside the data home; a project there would open a kept private worktree to new Workers. */
+  worktreeRoots?: () => readonly string[];
   userHome?: string;
 }
 
@@ -51,9 +53,11 @@ export function createResolveFolder(options: ResolveFolderOptions): ResolveFolde
       throw new LedgerRequestError("invalid", `文件夹读不了（${code ?? String(error)}）：${literal}`);
     }
     if (!statSync(real).isDirectory()) throw new LedgerRequestError("invalid", `这不是文件夹，是一个文件：${real}`);
-    const dataHome = realpathOrLiteral(options.dataHome, userHome);
-    if (real === dataHome || real.startsWith(dataHome.endsWith(sep) ? dataHome : dataHome + sep)) {
-      throw new LedgerRequestError("invalid", `不能用 ${PRODUCT_ID} 自己的数据目录：${real}`);
+    for (const root of [options.dataHome, ...(options.worktreeRoots?.() ?? [])]) {
+      const dir = realpathOrLiteral(root, userHome);
+      if (real === dir || real.startsWith(dir.endsWith(sep) ? dir : dir + sep)) {
+        throw new LedgerRequestError("invalid", `不能用 ${PRODUCT_ID} 自己的${root === options.dataHome ? "数据" : "工作树"}目录：${real}`);
+      }
     }
     return real;
   };

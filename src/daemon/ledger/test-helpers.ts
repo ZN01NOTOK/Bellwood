@@ -8,8 +8,19 @@ import type { DriverEvent } from "../../shared/driver.ts";
 import { createSessionTokens } from "../agent-api/tokens.ts";
 import { createAgentApi, type AgentApiOptions } from "../agent-api/server.ts";
 import { openTestDb } from "../store/test-helpers.ts";
+import type { createWorkerExit } from "../worker-exit.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type LedgerOptions } from "./index.ts";
+
+type WorkerExit = ReturnType<typeof createWorkerExit>;
+
+/** Makes a start inside run() claim the slot directly, because no command lets an independent Worker claim one. */
+export function claimingSlot<T>(exit: WorkerExit, slot: string, run: () => T): T {
+  const { enroll } = exit;
+  if (!enroll) throw new Error("The Worker exit fixture observes no launches");
+  exit.enroll = (create, _slot, deferred, stepId) => enroll(create, slot, deferred, stepId);
+  try { return run(); } finally { exit.enroll = enroll; }
+}
 
 export function workerOpsFixture(extra: Partial<LedgerOptions> = {}, db = openTestDb()) {
   let now = Date.parse("2026-11-25T09:00:00Z");

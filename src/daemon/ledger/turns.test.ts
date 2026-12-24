@@ -4,6 +4,7 @@ import { TURN_SUMMARIES_PER_PAGE_MAX } from "../../shared/limits.ts";
 import { replyIdOf } from "../../shared/turn-reply.ts";
 import type { TurnSummary } from "../../shared/turn.ts";
 import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
@@ -43,7 +44,7 @@ function takeIn(workerId: WorkerId, id: MessageId) {
 
 describe("one turn per model execution", () => {
   it("measures a PM turn on the daemon clock and keeps a mid-turn system notice inside it", async () => {
-    const graphId = f.hub("graph.create", { specJson: '{"title":"Example","nodes":[{"key":"step","title":"Step"}]}' }).data.graph.id;
+    const graphId = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: '{"title":"Example","nodes":[{"key":"step","title":"Step"}]}' }).data.graph.id;
     const { messageId } = f.ledger.postUserMessage({ conversationId: f.project.conversationId, clientId: "start", text: "Start" });
     pmEmit("message.delivered", { messageIds: [messageId] });
     pmEmit("message.processing", { messageIds: [messageId] });
@@ -152,7 +153,7 @@ it("caps the summaries on one message page and covers every turn behind it", asy
 });
 
 describe("restart recovery", () => {
-  const graph = () => f.hub("graph.create", { specJson: '{"title":"Example","nodes":[{"key":"a","title":"A"}]}' }).data.graph.id;
+  const graph = () => seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: '{"title":"Example","nodes":[{"key":"a","title":"A"}]}' }).data.graph.id;
 
   function interruptedBrief() {
     const graphId = graph();

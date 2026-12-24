@@ -11,7 +11,7 @@ import { validateAskOptions } from "../../shared/domain.ts";
 import type { AgentSessionRow, PmId, SessionId } from "../../shared/domain.ts";
 import { feishuGuestTurnBlockReason, feishuOriginOf } from "../../shared/feishu.ts";
 import { sideChatKindOfSession } from "./workers/kind.ts";
-import { ASK_CARD_TELL_USER, ASK_CARD_WHERE, hubCommandAllowed } from "../../shared/hub.ts";
+import { ASK_CARD_TELL_USER, ASK_CARD_WHERE, GRAPH_AUTHORING_RETIRED, hubCommandAllowed } from "../../shared/hub.ts";
 import { HUB_CHECKLIST_COMMAND, HUB_CHECKLIST_USAGE, hubChecklistRequestSchema } from "../../shared/hub-checklist.ts";
 import type { HubArgs, HubBucketQuota, HubCommand, HubModelQuota, HubResult, HubVendorModels, ProjectCard, WorkerStartQueuedResult } from "../../shared/hub.ts";
 import { LedgerRequestError, type HubCallContext, type ResolvedTerminalHubTarget } from "../../shared/ledger.ts";
@@ -343,16 +343,6 @@ export function createLedgerHubCommands(
   workerPlatform: string = process.platform,
 ) {
   const { db, now, write } = ctx;
-  const withManual = <T extends { text: string }>(sessionId: SessionId, run: () => T): T => {
-    const note = taskGraphManual(sessionId);
-    try {
-      const result = run();
-      return note === "" ? result : { ...result, text: `${result.text}\n\n${note}` };
-    } catch (error) {
-      if (note !== "" && error instanceof LedgerRequestError) throw new LedgerRequestError(error.code, `${error.message}\n${note}`);
-      throw error;
-    }
-  };
   const { pmSession, getPersona, editPersonaChecked, assertPmNotArchived } = persona;
   const { createProjectIn, attachIn, detachIn, setupIn } = projects;
 
@@ -503,14 +493,12 @@ export function createLedgerHubCommands(
         const fileArgs = sharedFileArgs(rawFiles, context);
         return router.reportIn(p, caller, rest, fileArgs === undefined ? [] : deliverablesOfFileArgs(fileArgs.args, fileArgs.files, null));
       }
-      case "graph.create":
-        return withManual(caller.id, () => taskGraphs.createIn(p, caller, args as HubArgs<"graph.create">, context));
       case "graph.show":
         return taskGraphs.show(caller, args as HubArgs<"graph.show">);
       case "graph.list":
         return taskGraphs.list(caller, args as HubArgs<"graph.list">);
-      case "graph.patch":
-        return withManual(caller.id, () => taskGraphs.patchIn(p, caller, args as HubArgs<"graph.patch">, context));
+      case "graph.create": case "graph.patch":
+        throw fail("conflict", GRAPH_AUTHORING_RETIRED);
       case "graph.done":
         return taskGraphs.doneIn(p, caller, args as HubArgs<"graph.done">, context);
       case "graph.decide":

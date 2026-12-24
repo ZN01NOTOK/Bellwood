@@ -23,7 +23,7 @@ import {
 import { parseCoreCommand } from "./parse-core.ts";
 import { parseWorkerCommand, parseAskCommand } from "./parse-worker.ts";
 import { parseRouterCommand } from "./parse-router.ts";
-import { parseGraphAuthorCommand, parseGraphStepCommand } from "./parse-graph.ts";
+import { parseGraphReadCommand, parseGraphStepCommand } from "./parse-graph.ts";
 import { parseDispatchPmCommand, parseDispatchWorkerCommand } from "./parse-dispatch.ts";
 import { parseTerminalCommand } from "./terminal.ts";
 import { parseTriggerCommand } from "./trigger.ts";
@@ -36,7 +36,7 @@ const GROUP_PARSERS: readonly ((args: GroupArgs) => Parsed | undefined)[] = [
   parseAskCommand,
   parseTriggerCommand,
   parseRouterCommand,
-  parseGraphAuthorCommand,
+  parseGraphReadCommand,
   parseGraphStepCommand,
   parseDispatchPmCommand,
   parseDispatchWorkerCommand,

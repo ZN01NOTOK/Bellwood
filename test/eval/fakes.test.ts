@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { editSeedGraph, seedGraph } from "../../src/daemon/ledger/task-graph-fixture.ts";
 import { shortTmp } from "../e2e/harness.ts";
 import { openDatabase } from "../../src/daemon/store/db.ts";
 import { migrate } from "../../src/daemon/store/migrate.ts";
@@ -691,7 +692,7 @@ describe("readFacts：0025 task_graph_steps 新表读取", () => {
     migrate(db);
     const ledger = createLedger(db, { pmHomeRoot: join(dir, "pm-home"), dataHome: join(dir, "data") });
     const pm = ledger.createPm({ name: "PM", persona: "", folder: projDir });
-    const { graph } = ledger.hubCall(pm.sessionId, "graph.create", {
+    const { graph } = seedGraph(db, ledger, pm.sessionId, {
       specJson: JSON.stringify({
         title: "测试事实读取",
         nodes: [
@@ -701,7 +702,7 @@ describe("readFacts：0025 task_graph_steps 新表读取", () => {
       }),
     }).data;
     ledger.hubCall(pm.sessionId, "ask", { graphId: graph.id, node: "ok-plan", text: "确认吗？", options: ["确认", "重来"] });
-    ledger.hubCall(pm.sessionId, "graph.patch", {
+    editSeedGraph(db, ledger, pm.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({ addEdges: [{ from: "impl", to: "ok-plan" }] }),
     });

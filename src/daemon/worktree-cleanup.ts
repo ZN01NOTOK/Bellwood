@@ -37,6 +37,7 @@ import {
   removeTreeWithRetry,
   renameWithWindowsRetry,
 } from "./platform/index.ts";
+import { graphWorktreeCheck, graphWorktreeOffline, type GraphWorktree } from "./resources/graph-worktrees.ts";
 import { discardWorktreeFor, inspectHeldWorktreesFor } from "./resources/worktree-hold.ts";
 
 const TRASH_DIR = ".trash";
@@ -46,6 +47,7 @@ const OUT_OF_QUOTA = Symbol("out-of-quota");
 export interface WorktreeCleanupLedger {
   readonly branchOwners: import("./resources/branch-cleanup.ts").BranchCleanupLedger;
   listEndedWorktreeWorkers(): EndedWorktreeCandidate[];
+  listGraphWorktrees(): GraphWorktree[];
   isWorkerCleanable(workerId: WorkerId): boolean;
 }
 
@@ -149,6 +151,7 @@ async function emptyWorktreeTrash(
   git: GitOptions,
   log: (line: string) => void,
   timedOutRepos: Set<string>,
+  pruneBlocked: (repoFolder: string) => boolean,
 ): Promise<void> {
   const groups = new Map<string, { folder: string; stages: string[] }>();
   const { signal } = git;
@@ -192,6 +195,7 @@ async function emptyWorktreeTrash(
           } catch (error) { report(stage, error); }
         }
         if (emptied.length && folder && statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
+          if (pruneBlocked(folder)) return;
           await pruneWorktrees(folder, git);
         }
         for (const stage of emptied) await removeTreeWithRetry(stage, { signal });
@@ -237,7 +241,8 @@ async function cleanReview(candidate: Extract<EndedWorktreeCandidate, { review: 
 }
 
 interface CleanupRuntime {
-  readonly ledger: WorktreeCleanupLedger;
+  /** Reads the ledger and the disk each time, so it is also the last check before a directory moves. */
+  readonly mayRemove: (candidate: EndedWorktreeCandidate) => boolean;
   readonly currentRoots: () => string[];
   readonly log: (line: string) => void;
   readonly now: () => number;
@@ -286,7 +291,7 @@ async function cleanOrphanCandidate(
     return false;
   }
   // Re-check right before acting in case the Worker restarted.
-  if (rt.isStopped() || !isUnderWorktreesDir(candidate.worktreePath, rt.currentRoots()) || !rt.ledger.isWorkerCleanable(candidate.workerId)) return false;
+  if (!rt.mayRemove(candidate)) return false;
   try {
     await rt.moveToTrash(candidate, false);
   } catch (error) {
@@ -305,7 +310,7 @@ async function processBranchCandidate(
   takeQuota: () => boolean,
   snapshotFor: ReturnType<typeof roundSnapshots>,
 ): Promise<WorkerId | null | typeof OUT_OF_QUOTA> {
-  if (rt.isStopped() || !isUnderWorktreesDir(candidate.worktreePath, rt.currentRoots()) || !rt.ledger.isWorkerCleanable(candidate.workerId)) return null;
+  if (!rt.mayRemove(candidate)) return null;
 
   if (inspectWorktreeLink(candidate.worktreePath) === "orphan") {
     if (!takeQuota()) return OUT_OF_QUOTA;
@@ -364,7 +369,7 @@ async function processBranchCandidate(
     }
   }
 
-  if (rt.isStopped() || !isUnderWorktreesDir(candidate.worktreePath, rt.currentRoots()) || !rt.ledger.isWorkerCleanable(candidate.workerId)) return null;
+  if (!rt.mayRemove(candidate)) return null;
 
   try {
     await rt.moveToTrash(candidate, true);
@@ -395,9 +400,7 @@ async function moveReviewsToTrash(
       removed = await rt.repoLock.run(
         candidate.repoFolder,
         async () => {
-          if (rt.isStopped() || !isUnderWorktreesDir(candidate.worktreePath, rt.currentRoots()) || !rt.ledger.isWorkerCleanable(candidate.workerId)) {
-            return false;
-          }
+          if (!rt.mayRemove(candidate)) return false;
           return cleanReview(candidate, rt.currentRoots(), rt.git, rt.log);
         },
         rt.git.signal,
@@ -440,10 +443,15 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
   const moveToTrash = (candidate: EndedWorktreeCandidate, linked: boolean) =>
     moveCandidateToTrash(candidate, linked, currentRoots(), git);
 
-  const emptyTrash = (timedOut = new Set<string>()) => emptyWorktreeTrash(currentRoots(), repoLock, git, log, timedOut);
+  const pruneBlocked = (repoFolder: string) => graphWorktreeOffline(ledger.listGraphWorktrees(), repoFolder, currentRoots());
+  const emptyTrash = (timedOut = new Set<string>()) => emptyWorktreeTrash(currentRoots(), repoLock, git, log, timedOut, pruneBlocked);
+
+  let usedByGraph = graphWorktreeCheck(() => ledger.listGraphWorktrees());
+  const mayRemove = ({ workerId, worktreePath }: EndedWorktreeCandidate): boolean =>
+    !stopped && isUnderWorktreesDir(worktreePath, currentRoots()) && ledger.isWorkerCleanable(workerId) && !usedByGraph(worktreePath);
 
   const rt: CleanupRuntime = {
-    ledger,
+    mayRemove,
     currentRoots,
     log,
     now,
@@ -463,9 +471,11 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
     moveToTrash,
   };
 
-  const listAllCandidates = (): EndedWorktreeCandidate[] | null => {
+  const listRemovable = (): EndedWorktreeCandidate[] | null => {
+    // Paths are resolved again each round because a link or mount can change between rounds.
+    usedByGraph = graphWorktreeCheck(() => ledger.listGraphWorktrees());
     try {
-      return ledger.listEndedWorktreeWorkers();
+      return ledger.listEndedWorktreeWorkers().filter(mayRemove);
     } catch (error) {
       log(`${LOG_PREFIX} 清理 worktree：读取候选失败：${errorText(error)}`);
       return null;
@@ -473,10 +483,8 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
   };
 
   const moveCandidatesToTrash = async (timedOut: Set<string>): Promise<WorkerId[]> => {
-    const all = listAllCandidates();
-    if (all === null || stopped) return [];
-    const roots = currentRoots();
-    const eligible = all.filter((c) => isUnderWorktreesDir(c.worktreePath, roots) && ledger.isWorkerCleanable(c.workerId));
+    const eligible = listRemovable();
+    if (eligible === null || stopped) return [];
     if (eligible.length === 0) {
       cursor = 0;
       return [];
@@ -526,13 +534,9 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
 
   const doCleanReviewsOnce = async (): Promise<void> => {
     if (stopped) return;
-    const all = listAllCandidates();
-    if (all === null || stopped) return;
-    const roots = currentRoots();
-    const reviewCandidates = all.filter(
-      (c): c is Extract<EndedWorktreeCandidate, { review: true }> =>
-        c.review && isUnderWorktreesDir(c.worktreePath, roots) && ledger.isWorkerCleanable(c.workerId),
-    );
+    const removable = listRemovable();
+    if (removable === null || stopped) return;
+    const reviewCandidates = removable.filter((c): c is Extract<EndedWorktreeCandidate, { review: true }> => c.review);
     if (reviewCandidates.length === 0) return;
     const timedOut = new Set<string>();
     await moveReviewsToTrash(rt, reviewCandidates, timedOut);
@@ -605,6 +609,7 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
     repoLock,
     mergeVerdicts,
     listEndedWorktreeWorkers: () => ledger.listEndedWorktreeWorkers(),
+    listGraphWorktrees: () => ledger.listGraphWorktrees(),
     isWorkerCleanable: (workerId: WorkerId) => ledger.isWorkerCleanable(workerId),
     isManagedPath: (worktreePath: string) => isUnderWorktreesDir(worktreePath, currentRoots()),
     moveToTrash,

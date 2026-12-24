@@ -9,6 +9,7 @@ import { isPmAgendaItemOpen, pmAgendaOf } from "./pm-agenda.ts";
 import { createPmFrictionFixture, reportBlock, type PmFrictionFixture } from "./pm-friction-fixture.ts";
 import { dueAgendaRemindersOf, startAgendaReminderLoop } from "./pm-agenda-reminders.ts";
 import { systemWakeupKey } from "./system-wakeups.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 const MINUTE = 60_000;
 
@@ -223,7 +224,7 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
 
     // Archived PMs are never reminded, and queued reminders for them become stale.
     const archivedPm = f.createPm("归档经理");
-    const otherGraph = f.ledger.hubCall(archivedPm.sessionId, "graph.create", {
+    const otherGraph = seedGraph(f.db, f.ledger, archivedPm.sessionId, {
       specJson: JSON.stringify({ title: "已归档", steps: [{ key: "a", title: "步" }] }),
     }).data.graph;
     for (const msg of f.pmMessages(archivedPm.conversationId).filter((m) => m.status === "queued")) {

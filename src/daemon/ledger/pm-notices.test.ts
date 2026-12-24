@@ -47,7 +47,7 @@ describe("S2 & N1: typed PM notices and leaf user-decision handoff", () => {
     expect(wake.text).toContain("plan");
     expect(wake.text).toContain("后面没有步骤");
     expect(wake.text).toContain("还有 1 条线在跑");
-    expect(wake.text).toContain("hub graph patch");
+    expect(wake.text).toContain("hub worker start");
     expect(wake.text).toContain("按选项一开干");
     expect(f.pmSystemMessages().filter(isGraphReadyNotice)).toEqual([]);
 

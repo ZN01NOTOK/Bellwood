@@ -6,6 +6,7 @@ import { takePendingBatch } from "../../../src/daemon/driver/driver-helpers.ts";
 import { takePersonaNote } from "../../../src/daemon/driver/persona-note.ts";
 import { MemorySessionStore } from "../../../src/daemon/driver/test-helpers.ts";
 import { createLedger } from "../../../src/daemon/ledger/index.ts";
+import { seedGraph } from "../../../src/daemon/ledger/task-graph-fixture.ts";
 import { personaUpdateNote } from "../../../src/daemon/prompt.ts";
 import { systemPromptOf } from "../../../src/daemon/test-helpers.ts";
 import { openDatabase } from "../../../src/daemon/store/db.ts";
@@ -128,7 +129,7 @@ export async function runResidentEfficiencyScenario(
       { text: "Prefer concise evidence-first replies.\n- Always attach verification evidence.", reason: "tier1 habit" },
       { kind: "user" },
     );
-    ledger.hubCall(pm.sessionId, "graph.create", {
+    seedGraph(db, ledger, pm.sessionId, {
       specJson: JSON.stringify({ title: "Resident agenda check", nodes: [{ key: "verify", title: "Verify" }] }),
     });
 
@@ -362,7 +363,7 @@ export async function runFirstMessageEfficiencyScenario(
       { text: "Initial first-message persona.\n- Always verify first_message channel.", reason: "tier1 first_message habit" },
       { kind: "user" },
     );
-    ledger.hubCall(pm.sessionId, "graph.create", {
+    seedGraph(db, ledger, pm.sessionId, {
       specJson: JSON.stringify({ title: "First-message agenda", nodes: [{ key: "check", title: "Check" }] }),
     });
 

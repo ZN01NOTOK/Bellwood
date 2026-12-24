@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TaskGraphId, TaskNode, WorkerId } from "../../shared/domain.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
 import { createPmFrictionFixture, reportBlock, type PmFrictionFixture } from "./pm-friction-fixture.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 import { slotHolderOf } from "./task-graphs/slots.ts";
 import { createSessionStore } from "../store/index.ts";
 
@@ -18,7 +19,7 @@ describe("step slots: every exit path frees the slot and the oldest waiter start
 
   const slotted = (title: string, session = f.lin.sessionId) => {
     const spec = { title, steps: [{ key: "review-real", title: "真实环境审查", brief: "真实环境跑一遍", slot: "real-env", deps: [] }] };
-    return f.ledger.hubCall(session, "graph.create", { specJson: JSON.stringify(spec) }).data.graph;
+    return seedGraph(f.db, f.ledger, session, { specJson: JSON.stringify(spec) }).data.graph;
   };
   const step = (graphId: TaskGraphId): TaskNode => f.showGraph(graphId).nodes.find((n) => n.key === "review-real")!;
   const holderWorker = (graphId: TaskGraphId): WorkerId => step(graphId).activeWorkerId!;
@@ -38,16 +39,13 @@ describe("step slots: every exit path frees the slot and the oldest waiter start
     expect(step(second.id).status).toBe("running");
   });
 
-  it("a waiter that is skipped or removed leaves the line, and the next one keeps its place", () => {
+  it("a waiter that is skipped leaves the line, and the next one keeps its place", () => {
     const first = slotted("图甲");
     const second = slotted("图乙");
     const third = slotted("图丙");
     expect(step(third.id).slotQueue?.position).toBe(2);
-    f.patchGraph({ skipSteps: ["review-real"] }, second.id);
+    f.ledger.hubCall(f.lin.sessionId, "graph.skip", { graphId: second.id, nodeKey: "review-real" });
     expect(step(third.id).slotQueue).toMatchObject({ position: 1, holder: { graphId: first.id } });
-    f.patchGraph({ updateSteps: [{ key: "review-real", slot: null }] }, third.id);
-    expect(step(third.id).status).toBe("running");
-    expect(step(third.id).slot).toBeUndefined();
   });
 
   it("waiters start first in, first out across projects", async () => {

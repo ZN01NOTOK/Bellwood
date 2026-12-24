@@ -99,6 +99,10 @@ export type AgendaFooter =
 
 export const PM_AGENDA_PREAMBLE_HEADING = "## 该你做的（账本实时状态；和上面的交接或记录冲突时以这里为准）";
 
+/** Shown wherever a PM with unfinished graphs reads its agenda, so the project hears about the change before those graphs are stopped. */
+export const GRAPH_SUNSET_NOTICE =
+  "预告：任务图不再新建或修改，已有的图照原计划做完，仍能答题、重派、放行、跳过、取消和结束。之后的版本会停下还没做完的图：已完成的步骤和历史保留，没做完的标明“升级时停止”，不会重跑。能收尾的现在收尾；图里正在分批发布或付款的，先核清实际结果。新工作改派 Worker，相关的放进任务组。";
+
 export const PM_AGENDA_BUSY_LINE = "【用户在你还在干活时发来这条；回复的最后一段直接回答它】";
 
 const timeOf = (at: number): string => {
@@ -345,6 +349,7 @@ export function formatPmAgenda(agenda: PmAgenda, _now: number): string {
     if (omittedSteps > 0) lines.push(`  另有 ${omittedSteps} 个步骤`);
   }
   if (omitted > 0) lines.push(`另有 ${omitted} 张图`);
+  if (graphs.length > 0) lines.push(GRAPH_SUNSET_NOTICE);
   if (agenda.outside.length > 0 || agenda.userCards > 0) {
     lines.push("图外：");
     for (const item of agenda.outside) lines.push(`- ${outsideLine(item).text}`);

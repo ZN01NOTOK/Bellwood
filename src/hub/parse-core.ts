@@ -1,4 +1,4 @@
-import { SEARCH_SCOPES } from "../shared/hub.ts";
+import { GRAPH_AUTHORING_RETIRED, RETIRED_HUB_COMMANDS, SEARCH_SCOPES } from "../shared/hub.ts";
 import { checkHubLimitAmount, formatHubLimitViolations } from "../shared/hub-limits.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { CAPABILITY_KINDS, type CapabilityKind } from "../shared/pm-capabilities.ts";
@@ -183,5 +183,7 @@ ${TRIGGER_HELP}`],
 
 /** Postcondition: for a retired command or the built-in clock, run directly or looked up in help, returns what to use instead. */
 export function commandNotice(argv: readonly string[]): string | null {
-  return COMMAND_NOTICES.get((argv[0] === "help" ? argv[1] : argv[0]) ?? "") ?? null;
+  const [group = "", action = ""] = argv[0] === "help" ? argv.slice(1) : argv;
+  if ((RETIRED_HUB_COMMANDS as readonly string[]).includes(`${group}.${action}`)) return GRAPH_AUTHORING_RETIRED;
+  return COMMAND_NOTICES.get(group) ?? null;
 }

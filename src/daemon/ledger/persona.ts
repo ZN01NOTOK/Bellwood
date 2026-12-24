@@ -64,6 +64,7 @@ import { getAgentSession, type Db } from "../store/index.ts";
 import { assertHubLimit, fail } from "./context.ts";
 import type { LedgerContext, LedgerFiles, Pending } from "./context.ts";
 import { contentHash } from "./files.ts";
+import { keepsGraphWorktrees } from "./graph-worktrees.ts";
 import type { LedgerMessages } from "./messages.ts";
 import { PM_SELECT, toConversation, toPersonaChange, toPm } from "./rows.ts";
 import type { ConversationDbRow, PersonaChangeDbRow, PmDbRow } from "./rows.ts";
@@ -801,7 +802,7 @@ export function createLedgerPersona(
         const deletingIds = db.all<{ id: number }>(
           `SELECT id FROM workers WHERE pm_id = ? OR project_id IN ${inList(projectIds)} OR pm_conversation_id IN ${inList(conversationIds)} OR worker_conversation_id IN ${inList(conversationIds)}`,
           pmId).map(r => r.id);
-        if (ctx.workerExit && deletingIds.some(ctx.workerExit.blocksCleanup)) continue;
+        if (keepsGraphWorktrees(db, files, deletingIds) || deletingIds.some((id) => ctx.workerExit?.blocksCleanup(id))) continue;
         const deletingWorkers = inList(deletingIds);
         // An execution cascades with its Worker, but a surviving execution still needs its session.
         if (db.get(`SELECT 1 FROM worker_executions e WHERE worker_id IN ${deletingWorkers}

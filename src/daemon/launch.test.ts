@@ -36,6 +36,7 @@ import { vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
 import { bwrapArgs, readonlyBwrapArgs, readonlySeatbeltProfile, registerWin32MxcReadonlyProvider, seatbeltProfile } from "./driver/write-scope.ts";
 import { createLedger } from "./ledger/index.ts";
 import { createResolveFolder } from "./ledger/files.ts";
+import { seedGraph } from "./ledger/task-graph-fixture.ts";
 import { getAgentSession } from "./store/index.ts";
 import { openTestDb } from "./store/test-helpers.ts";
 import { isPathInsideOrEqual } from "./platform/index.ts";
@@ -1416,9 +1417,10 @@ describe("prepareLaunch（M2、M3）", () => {
         ledger.hubCall(pm.sessionId, "project.attach", { folder: extraDir });
         const repoProbe = { kind: "ok" as const, isRepoWithCommit: true, hasUncommittedChanges: false };
 
-        const graph = ledger.hubCall(
+        const graph = seedGraph(
+          db,
+          ledger,
           pm.sessionId,
-          "graph.create",
           {
             specJson: JSON.stringify({
               title: "审查写范围验证",

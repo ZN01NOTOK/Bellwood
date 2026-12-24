@@ -1,4 +1,4 @@
-// Invariant: automatic cleanup never deletes main, master, HEAD, checked-out worktree branches, active Worker branches, unmerged branches, or a branch that moved after it was verified; once the signal aborts it never touches the ledger again.
+// Invariant: automatic cleanup never deletes main, master, HEAD, checked-out worktree branches, active Worker branches, branches any task graph used, unmerged branches, or a branch that moved after it was verified; once the signal aborts it never touches the ledger again.
 import type { ProjectId, WorkerId } from "../../shared/domain.ts";
 import { LedgerRequestError } from "../../shared/index.ts";
 import {
@@ -36,6 +36,8 @@ export interface ManagedBranchWorkerRef {
   readonly baseCommit: string | null;
   readonly status: "open" | "ended";
   readonly inActiveGraph: boolean;
+  /** Only the user may delete a branch that any task graph used, even after the graph ended. */
+  readonly graphHistory?: boolean;
   readonly exitBlocked?: boolean;
   readonly endedAt: number | null;
 }
@@ -202,7 +204,7 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
         log(`${LOG_PREFIX} 检查分支合并状态失败（${branch.name}）：${error instanceof Error ? error.message : String(error)}`);
         continue;
       }
-      if (merged) {
+      if (merged && !refs.some((ref) => ref.graphHistory)) {
         if (nowMs - endedAt >= mergedRetentionMs) {
           mergedEligible.push({ branch: branch.name, commit: branch.commit, endedAt });
         } else {
@@ -210,18 +212,18 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
         }
         continue;
       }
-      if (nowMs - endedAt >= unmergedHoldMs) {
+      if (merged || nowMs - endedAt >= unmergedHoldMs) {
         held.push({
           kind: "git_branch",
           targetKey: `${project.projectId}:${branch.name}`,
-          reason: "unmerged_ended_branch",
+          reason: merged ? "graph_history" : "unmerged_ended_branch",
           label: branch.name,
           projectId: project.projectId,
           projectName: project.projectName,
           bytes: null,
           detectedAt: endedAt > 0 ? endedAt : nowMs,
           samplePaths: [],
-          keptAt: null,
+          keptAt: merged ? endedAt || nowMs : null,
           workerId: latest?.workerId ?? null,
           repoFolder: project.repoFolder,
           branch: branch.name,
@@ -270,7 +272,7 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
           if (quota <= 0) break;
           signal?.throwIfAborted();
           try {
-            const removed = await deleteLocalBranch(project.repoFolder, item.branch, item.commit, git, () => group.canDelete(item.branch));
+            const removed = await deleteLocalBranch(project.repoFolder, item.branch, item.commit, git, () => group.canDelete(item.branch, true));
             if (!removed) continue;
             deleted.push({ repoFolder: project.repoFolder, branch: item.branch });
             removedInRepo++;
@@ -287,7 +289,7 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
           repoFolder: project.repoFolder,
           activeCount: scan.activeCount,
           mergedCleanableCount: Math.max(0, scan.mergedTotalCount - removedInRepo),
-          unmergedHeldCount: scan.held.length,
+          unmergedHeldCount: scan.held.filter((item) => item.reason === "unmerged_ended_branch").length,
         });
       }, signal);
     }

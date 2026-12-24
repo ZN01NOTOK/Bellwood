@@ -67,15 +67,11 @@ describe("S9: one decision chain from Worker to PM to user", () => {
     expect(current()).toBe(false);
   });
 
-  it.each(["graph done", "graph patch doneSteps"])("omits the old rejection after %s releases the checkpoint", async (command) => {
+  it("omits the old rejection after graph done releases the checkpoint", async () => {
     const { id: graphId } = planThenImpl("打回后由项目经理放行");
     await rejectAfterWorkerEnded(graphId);
 
-    if (command === "graph done") {
-      f.ledger.hubCall(f.lin.sessionId, "graph.done", { graphId, nodeKey: "plan" });
-    } else {
-      f.patchGraph({ doneSteps: ["plan"] }, graphId);
-    }
+    f.ledger.hubCall(f.lin.sessionId, "graph.done", { graphId, nodeKey: "plan" });
     const impl = f.showGraph(graphId).nodes[1]!;
     expect(impl.status).toBe("running");
     await f.startWorktree(impl.activeWorkerId!);
@@ -147,15 +143,6 @@ describe("S9: one decision chain from Worker to PM to user", () => {
     expect(after.nodes.find((n) => n.key === "plan")!.status).toBe("done");
     expect(after.nodes.find((n) => n.key === "impl")!.status).toBe("running");
     expect(f.db.get<{ status: string }>("SELECT status FROM workers WHERE id = ?", wid)?.status).toBe("ended");
-  });
-
-  it("U5: graph create refuses a step that carries its own question for the user and points to hub ask --node", () => {
-    expect(() =>
-      f.createGraph({
-        title: "预先建的拍板节点",
-        steps: [{ key: "pick", title: "用户选方案", question: "选哪个方案？", options: ["甲", "乙"] }],
-      }),
-    ).toThrow(/ask --node/);
   });
 
   it("requires graph done to release a checkpoint without a user card and clears the pending flag", async () => {

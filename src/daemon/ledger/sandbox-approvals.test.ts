@@ -11,6 +11,7 @@ import { openTestDb } from "../store/test-helpers.ts";
 import { createUiServer } from "../ui-server/server.ts";
 import { loginCookie } from "../ui-server/test-login.ts";
 import { createLedger } from "./ledger.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 const TOKEN = "fixture-token-0123456789abcdef";
 const PORT = 4041;
@@ -71,7 +72,7 @@ function request(id: number | string, payload: unknown, cookie?: string) {
 }
 
 function createSandboxGraph(isRepoWithCommit = false) {
-  return f.ledger.hubCall(f.pm.sessionId, "graph.create", { specJson: JSON.stringify({
+  return seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: JSON.stringify({
     title: "Desktop",
     steps: [{ key: "run", title: "Read window", vendor: "codex", brief: "Read the Calculator window", noOuterSandbox: true, caps: "custom", allow: [COMPUTER_USE] }],
   }) }, { workspace: { kind: "ok", isRepoWithCommit, hasUncommittedChanges: false } }).data.graph;
@@ -261,7 +262,7 @@ describe("Worker sandbox approval", () => {
     const folder = join(f.root, "other");
     mkdirSync(folder);
     const owner = order === "other project" ? f.ledger.createPm({ name: "Other", persona: "", folder }) : f.pm;
-    const slotGraph = (title: string, sandboxed: boolean) => f.ledger.hubCall(sandboxed ? f.pm.sessionId : owner.sessionId, "graph.create", { specJson: JSON.stringify({
+    const slotGraph = (title: string, sandboxed: boolean) => seedGraph(f.db, f.ledger, sandboxed ? f.pm.sessionId : owner.sessionId, { specJson: JSON.stringify({
       title,
       steps: [{ key: "run", title: "Read window", vendor: "codex", brief: sandboxed || order !== "earlier" ? "Read the Calculator window" : undefined, slot: "real-env",
         ...(sandboxed ? { noOuterSandbox: true, caps: "custom", allow: [COMPUTER_USE] } : {}) }],
@@ -302,7 +303,7 @@ describe("Worker sandbox approval", () => {
     createSandboxGraph();
     const count = () => f.ledger.getRouterDigest().pms.find((pm) => pm.pmId === f.pm.pm.id)?.pendingDecisionCount;
     expect(count()).toBe(0);
-    const { graph } = f.ledger.hubCall(f.pm.sessionId, "graph.create", { specJson: JSON.stringify({
+    const { graph } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: JSON.stringify({
       title: "Review", steps: [{ key: "check", title: "Check the plan" }],
     }) }).data;
     f.ledger.hubCall(f.pm.sessionId, "ask", { graphId: graph.id, node: "check", text: "Use the current plan?" });
@@ -328,7 +329,7 @@ describe("Worker sandbox approval", () => {
 
   it("holds a fork until approval and uses the renamed upstream branch when it creates the worktree", () => {
     const workspace = { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } as const;
-    const graph = f.ledger.hubCall(f.pm.sessionId, "graph.create", { specJson: JSON.stringify({
+    const graph = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: JSON.stringify({
       title: "Desktop fork",
       steps: [
         { key: "prepare", title: "Prepare" },

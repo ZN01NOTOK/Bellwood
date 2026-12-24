@@ -13,18 +13,16 @@ import {
   MAX_GATE_QUESTION_CHARS,
   MAX_GATE_SUMMARY_CHARS,
   MAX_PERSONA_BYTES,
-  MAX_STEP_BRIEF_CHARS,
   MAX_TASK_BYTES,
+  MAX_WORKER_TITLE_CHARS,
   MEMORY_ENTRY_MAX_BYTES,
   MEMORY_HEADING_MAX_BYTES,
   MEMORY_RESIDENT_MAX_BYTES,
   ROUTER_QUESTION_MAX_CHARS,
   ROUTER_REPORT_SUMMARY_MAX_CHARS,
-  STEP_SLOT_NAME_MAX_CHARS,
   WORKER_ROLES_MAX_PER_PROJECT,
 } from "./limits.ts";
 import { HUB_COMMANDS } from "./hub.ts";
-import { taskGraphSkillBody } from "./task-graph-skill.ts";
 
 describe("measureHubLimit", () => {
   it("counts characters by code point, bytes as UTF-8, and items by length", () => {
@@ -41,12 +39,11 @@ describe("measureHubLimit", () => {
 
 describe("checkHubLimit", () => {
   it("lets the limit itself pass and reports one over it", () => {
-    expect(checkHubLimit("step.brief", "简".repeat(MAX_STEP_BRIEF_CHARS))).toBeNull();
-    expect(checkHubLimit("step.brief", "简".repeat(MAX_STEP_BRIEF_CHARS + 1), "impl")).toEqual({
-      id: "step.brief",
-      target: "impl",
-      actual: MAX_STEP_BRIEF_CHARS + 1,
-      max: MAX_STEP_BRIEF_CHARS,
+    expect(checkHubLimit("graph.finishSummary", "简".repeat(ROUTER_REPORT_SUMMARY_MAX_CHARS))).toBeNull();
+    expect(checkHubLimit("graph.finishSummary", "简".repeat(ROUTER_REPORT_SUMMARY_MAX_CHARS + 1))).toEqual({
+      id: "graph.finishSummary",
+      actual: ROUTER_REPORT_SUMMARY_MAX_CHARS + 1,
+      max: ROUTER_REPORT_SUMMARY_MAX_CHARS,
     });
   });
 
@@ -64,13 +61,12 @@ describe("formatHubLimitViolations", () => {
     );
   });
 
-  it("prefixes a step target, renders bytes as KB, and appends the no-effect line", () => {
-    const brief = checkHubLimit("step.brief", "b".repeat(MAX_STEP_BRIEF_CHARS + 234), "impl")!;
+  it("renders bytes as KB and puts each violation on its own line", () => {
+    const title = checkHubLimit("worker.title", "b".repeat(MAX_WORKER_TITLE_CHARS + 5))!;
     const task = checkHubLimit("worker.task", "t".repeat(MAX_TASK_BYTES + 5))!;
-    expect(formatHubLimitViolations([brief, task], { noEffect: "这次改图没有生效" }).split("\n")).toEqual([
-      `步骤「impl」的 brief有 ${MAX_STEP_BRIEF_CHARS + 234} 字，上限 ${MAX_STEP_BRIEF_CHARS} 字；长材料存成文件，brief 里写路径`,
+    expect(formatHubLimitViolations([title, task]).split("\n")).toEqual([
+      `Worker 标题有 ${MAX_WORKER_TITLE_CHARS + 5} 字，上限 ${MAX_WORKER_TITLE_CHARS} 字`,
       `任务说明有 ${MAX_TASK_BYTES + 5} 字节，上限 ${MAX_TASK_BYTES / 1024} KB；长材料存成文件，正文里写路径`,
-      "这次改图没有生效",
     ]);
   });
 });
@@ -119,12 +115,12 @@ describe("hubLimitsHelpLine", () => {
   });
 
   it("follows a changed rule value", () => {
-    const rule = HUB_LIMITS["step.brief"] as { max: number };
+    const rule = HUB_LIMITS["graph.finishSummary"] as { max: number };
     const original = rule.max;
     try {
       rule.max = 1234;
-      expect(hubLimitsHelpLine("graph.create")).toContain("步骤 brief 1234 字");
-      expect(formatHubLimitViolations([checkHubLimit("step.brief", "x".repeat(1235))!])).toContain("上限 1234 字");
+      expect(hubLimitsHelpLine("graph.finish")).toContain("交付摘要 1234 字");
+      expect(formatHubLimitViolations([checkHubLimit("graph.finishSummary", "x".repeat(1235))!])).toContain("上限 1234 字");
     } finally {
       rule.max = original;
     }
@@ -163,14 +159,5 @@ describe("splitAskCardText", () => {
   it("returns a null body for a one-line ask and throws on blank text", () => {
     expect(splitAskCardText("  按方案 A 吗？  ", false)).toEqual({ ok: true, card: { question: "按方案 A 吗？", body: null } });
     expect(() => splitAskCardText(" \n ", false)).toThrow(RangeError);
-  });
-});
-
-describe("unchanged shipped text", () => {
-  it("keeps the Task Graph manual's handoff limits worded as before and documents slot length and takeover --role", () => {
-    const body = taskGraphSkillBody();
-    expect(body).toContain("总上限 12,000 字均分、单路最多 4,000 字");
-    expect(body).toContain(`最多 ${STEP_SLOT_NAME_MAX_CHARS} 字`);
-    expect(body).toContain("worker start --node <步骤> [--role …]");
   });
 });

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { chromium, webkit, type Locator, type Page, type Route } from "playwright";
 import { createLedger } from "../src/daemon/ledger/index.ts";
+import { seedGraph } from "../src/daemon/ledger/task-graph-fixture.ts";
 import { openDatabase } from "../src/daemon/store/index.ts";
 import { makeEnv, waitUntil, type E2eEnv } from "../test/e2e/harness.ts";
 import type { FakeStep } from "../test/fake-claude/fake-claude.ts";
@@ -25,7 +26,7 @@ function seed(env: E2eEnv) {
       }
     };
     history(0, 28);
-    const { graph } = ledger.hubCall(pm.sessionId, "graph.create", {
+    const { graph } = seedGraph(db, ledger, pm.sessionId, {
       specJson: JSON.stringify({ title: "Scroll acceptance", steps: [{ key: "plan", title: "Review checkpoint", brief: "Review the scroll position" }] }),
     }).data;
     ledger.hubCall(pm.sessionId, "worker.end", { workerId: graph.nodes[0]!.activeWorkerId! });

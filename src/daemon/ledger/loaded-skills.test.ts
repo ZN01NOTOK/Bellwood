@@ -12,6 +12,7 @@ import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger } from "./index.ts";
 import type { SqliteLedger } from "./index.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 const SECTION = "## 上一个会话加载过的技能";
 
@@ -478,7 +479,7 @@ describe("和提问卡交付物、提醒卡交汇（#333、#336）", () => {
     withProject((vendor) => (vendor === "agy" ? "signed_out" : "available"));
     const blockerSkillPath = skill("with-blocker", "提醒卡旁边的技能");
     read(firstSession, blockerSkillPath);
-    const graph = ledger.hubCall(firstSession, "graph.create", {
+    const graph = seedGraph(db, ledger, firstSession, {
       specJson: JSON.stringify({ title: "交汇验收", steps: [{ key: "verify", title: "验收", brief: "跑一遍", vendor: "agy" }] }),
     }).data.graph;
     const cards = () => db.all("SELECT * FROM user_blocker_cards WHERE conversation_id = ?", conversationId);

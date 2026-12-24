@@ -11,7 +11,6 @@ import {
   HUB_FILE_ARGS_MAX,
   HUB_MAX_BODY_BYTES,
   TASK_GROUP_BATCH_MAX, TASK_GROUP_PAGE_SIZE, TASK_GROUP_REQUEST_MAX,
-  MAX_ACTIVE_GRAPHS_PER_PROJECT,
   MAX_DECISION_CHOICE_CHARS,
   MAX_DECISION_NOTE_CHARS,
   MAX_DESCRIPTION_CHARS,
@@ -19,7 +18,6 @@ import {
   MAX_GATE_QUESTION_CHARS,
   MAX_GATE_SUMMARY_CHARS,
   MAX_GRAPH_EDGES,
-  MAX_GRAPH_GOAL_CHARS,
   MAX_GRAPH_NODES,
   MAX_GRAPH_SPEC_BYTES,
   MAX_GRAPH_TITLE_CHARS,
@@ -27,15 +25,12 @@ import {
   MAX_NAME_CHARS,
   MAX_NODE_ARTIFACT_SUMMARY_CHARS,
   MAX_NODE_KEY_CHARS,
-  MAX_NODE_TITLE_CHARS,
   MAX_PATH_BYTES,
   MAX_PERSONA_BYTES,
   MAX_REASON_CHARS,
   MAX_SETUP_COMMAND_BYTES,
   MAX_SENT_FILE_BYTES,
   MAX_SENT_FILES_TOTAL_BYTES,
-  MAX_STEP_BASE_CHARS,
-  MAX_STEP_BRIEF_CHARS,
   MAX_TASK_BYTES,
   MAX_WORKER_TITLE_CHARS,
   MEMORY_ENTRY_MAX_BYTES,
@@ -73,7 +68,7 @@ export interface HubLimitRule {
   label: string;
   unit: HubLimitUnit;
   max: number;
-  /** Commands whose usage lists this rule; empty for rules shown in the shared stdin footer. */
+  /** Commands whose usage lists this rule; empty for rules shown in the shared stdin footer and for input no usage documents. */
   commands: readonly HubCommand[];
   tip?: string;
 }
@@ -95,7 +90,7 @@ export const HUB_LIMITS = {
   "memory.entry": { label: "单条记忆", unit: "bytes", max: MEMORY_ENTRY_MAX_BYTES, commands: ["memory.set", "role.set"] },
   "memory.heading": { label: "记忆标题", unit: "bytes", max: MEMORY_HEADING_MAX_BYTES, commands: ["memory.set", "role.set"] },
   "memory.reason": { label: "理由", unit: "chars", max: MAX_REASON_CHARS, commands: ["memory.set", "role.set", "role.remove"] },
-  "role.name": { label: "角色名", unit: "chars", max: WORKER_ROLE_NAME_MAX_CHARS, commands: ["role.show", "role.set", "role.remove", "worker.start", "worker.list", "graph.create", "graph.patch"] },
+  "role.name": { label: "角色名", unit: "chars", max: WORKER_ROLE_NAME_MAX_CHARS, commands: ["role.show", "role.set", "role.remove", "worker.start", "worker.list"] },
   "role.summary": { label: "角色简介", unit: "chars", max: WORKER_ROLE_SUMMARY_MAX_CHARS, commands: ["role.set"] },
   "role.count": { label: "活跃角色", unit: "items", max: WORKER_ROLES_MAX_PER_PROJECT, commands: ["role.set"] },
   "worker.title": { label: "Worker 标题", unit: "chars", max: MAX_WORKER_TITLE_CHARS, commands: ["worker.start"] },
@@ -104,9 +99,9 @@ export const HUB_LIMITS = {
   "group.request": { label: "重试号", unit: "chars", max: TASK_GROUP_REQUEST_MAX, commands: ["worker.start", "group.set"] },
   "group.limit": { label: "--limit", unit: "items", max: TASK_GROUP_PAGE_SIZE, commands: ["group.show"] },
   "worker.task": { label: "任务说明", unit: "bytes", max: MAX_TASK_BYTES, commands: ["worker.start", "worker.send"], tip: LONG_TEXT_TIP },
-  "worker.model": { label: "模型名", unit: "chars", max: MAX_MODEL_CHARS, commands: ["worker.start", "graph.create", "graph.patch"] },
-  "worker.allow": { label: "点名的外接能力", unit: "items", max: WORKER_CAPABILITY_ALLOW_MAX, commands: ["worker.start", "graph.create", "graph.patch"] },
-  "worker.allowKey": { label: "外接能力标识（UTF-16）", unit: "chars", max: CAPABILITY_KEY_MAX_CODE_UNITS, commands: ["worker.start", "graph.create", "graph.patch"] },
+  "worker.model": { label: "模型名", unit: "chars", max: MAX_MODEL_CHARS, commands: ["worker.start"] },
+  "worker.allow": { label: "点名的外接能力", unit: "items", max: WORKER_CAPABILITY_ALLOW_MAX, commands: ["worker.start"] },
+  "worker.allowKey": { label: "外接能力标识（UTF-16）", unit: "chars", max: CAPABILITY_KEY_MAX_CODE_UNITS, commands: ["worker.start"] },
   "search.keywords": { label: "关键词", unit: "items", max: HUB_SEARCH_MAX_KEYWORDS, commands: ["search"] },
   "search.keyword": { label: "每个关键词", unit: "chars", max: HUB_SEARCH_MAX_KEYWORD_CHARS, commands: ["search"] },
   "search.limit": { label: "--limit", unit: "items", max: HUB_SEARCH_MAX_LIMIT, commands: ["search"] },
@@ -134,16 +129,11 @@ export const HUB_LIMITS = {
   "router.links": { label: "--link", unit: "items", max: ROUTER_REPORT_LINKS_MAX, commands: ["router.report"] },
   "router.linkLabel": { label: "链接标题", unit: "chars", max: ROUTER_REPORT_LINK_LABEL_MAX_CHARS, commands: ["router.report"] },
   "router.linkTarget": { label: "链接地址", unit: "chars", max: ROUTER_REPORT_LINK_TARGET_MAX_CHARS, commands: ["router.report"] },
-  "graph.spec": { label: "JSON 正文", unit: "bytes", max: MAX_GRAPH_SPEC_BYTES, commands: ["graph.create", "graph.patch"] },
-  "graph.title": { label: "任务图标题", unit: "chars", max: MAX_GRAPH_TITLE_CHARS, commands: ["graph.create", "graph.patch"] },
-  "graph.activeCount": { label: "项目内活跃任务图", unit: "items", max: MAX_ACTIVE_GRAPHS_PER_PROJECT, commands: ["graph.create"], tip: `先完结或用 ${HUB_COMMAND} graph cancel 取消不再需要的图` },
-  "graph.goal": { label: "任务图目标", unit: "chars", max: MAX_GRAPH_GOAL_CHARS, commands: ["graph.create", "graph.patch"], tip: "长材料存成文件，目标里写路径" },
-  "graph.steps": { label: "步骤", unit: "items", max: MAX_GRAPH_NODES, commands: ["graph.create", "graph.patch"] },
-  "graph.edges": { label: "依赖边", unit: "items", max: MAX_GRAPH_EDGES, commands: ["graph.create", "graph.patch"] },
-  "step.key": { label: "步骤标识", unit: "chars", max: MAX_NODE_KEY_CHARS, commands: ["graph.create", "graph.patch", "worker.start", "ask", "graph.done", "graph.decide", "graph.skip"] },
-  "step.title": { label: "步骤标题", unit: "chars", max: MAX_NODE_TITLE_CHARS, commands: ["graph.create", "graph.patch"] },
-  "step.brief": { label: "步骤 brief", unit: "chars", max: MAX_STEP_BRIEF_CHARS, commands: ["graph.create", "graph.patch"], tip: "长材料存成文件，brief 里写路径" },
-  "step.base": { label: "审查分支名", unit: "chars", max: MAX_STEP_BASE_CHARS, commands: ["graph.create", "graph.patch"] },
+  "graph.spec": { label: "JSON 正文", unit: "bytes", max: MAX_GRAPH_SPEC_BYTES, commands: [] },
+  "graph.title": { label: "任务图标题", unit: "chars", max: MAX_GRAPH_TITLE_CHARS, commands: [] },
+  "graph.steps": { label: "步骤", unit: "items", max: MAX_GRAPH_NODES, commands: [] },
+  "graph.edges": { label: "依赖边", unit: "items", max: MAX_GRAPH_EDGES, commands: [] },
+  "step.key": { label: "步骤标识", unit: "chars", max: MAX_NODE_KEY_CHARS, commands: ["worker.start", "ask", "graph.done", "graph.decide", "graph.skip"] },
   "step.artifactSummary": { label: "步骤产物摘要", unit: "chars", max: MAX_NODE_ARTIFACT_SUMMARY_CHARS, commands: ["graph.done"] },
   "step.doneNote": { label: "放行说明", unit: "bytes", max: MAX_TASK_BYTES, commands: ["graph.done"], tip: LONG_TEXT_TIP },
   "decide.choice": { label: "所选方案", unit: "chars", max: MAX_DECISION_CHOICE_CHARS, commands: ["graph.decide"] },
@@ -160,8 +150,6 @@ export type HubLimitId = keyof typeof HUB_LIMITS;
 
 export interface HubLimitViolation {
   id: HubLimitId;
-  /** Names the offending entry when one input holds several, such as a step key. */
-  target?: string;
   actual: number;
   max: number;
 }
@@ -182,15 +170,15 @@ export function measureHubLimit(unit: HubLimitUnit, value: string | readonly unk
 
 /**
  * Postcondition: returns null when the measured value is at most HUB_LIMITS[id].max (the limit itself passes);
- * otherwise a violation carrying the measured value, the rule's max, and target.
+ * otherwise a violation carrying the measured value and the rule's max.
  */
-export function checkHubLimit(id: HubLimitId, value: string | readonly unknown[], target?: string): HubLimitViolation | null {
-  return checkHubLimitAmount(id, measureHubLimit(HUB_LIMITS[id].unit, value), target);
+export function checkHubLimit(id: HubLimitId, value: string | readonly unknown[]): HubLimitViolation | null {
+  return checkHubLimitAmount(id, measureHubLimit(HUB_LIMITS[id].unit, value));
 }
 
-export function checkHubLimitAmount(id: HubLimitId, actual: number, target?: string): HubLimitViolation | null {
+export function checkHubLimitAmount(id: HubLimitId, actual: number): HubLimitViolation | null {
   const { max } = HUB_LIMITS[id];
-  return actual <= max ? null : { id, actual, max, ...(target === undefined ? {} : { target }) };
+  return actual <= max ? null : { id, actual, max };
 }
 
 function formatAmount(unit: HubLimitUnit, value: number): string {
@@ -204,25 +192,16 @@ export function hubLimitMaximum(id: HubLimitId): string {
   return formatAmount(unit, max);
 }
 
-export function formatGraphLimitsHelp(): string {
-  const fields = ["graph.title", "graph.goal", "step.title", "step.brief", "graph.finishSummary"] satisfies HubLimitId[];
-  return fields.map((id) => `${HUB_LIMITS[id].label}最多 ${hubLimitMaximum(id)}`).join("；");
-}
-
 /**
  * Precondition: violations is non-empty.
- * Postcondition: one line per violation naming the rule label, the measured size, the limit, and the rule's tip,
- * with the step key in front when target is set. Characters, items, and bytes use Chinese units; bytes show
- * as KB when the value is a whole multiple of 1024. options.noEffect, when set, becomes the final line.
+ * Postcondition: one line per violation naming the rule label, the measured size, the limit, and the rule's tip.
+ * Characters, items, and bytes use Chinese units; bytes show as KB when the value is a whole multiple of 1024.
  */
-export function formatHubLimitViolations(violations: readonly HubLimitViolation[], options?: { noEffect?: string }): string {
-  const lines = violations.map(({ id, target, actual, max }) => {
+export function formatHubLimitViolations(violations: readonly HubLimitViolation[]): string {
+  return violations.map(({ id, actual, max }) => {
     const { label, unit, tip }: HubLimitRule = HUB_LIMITS[id];
-    const field = target === undefined ? label : `步骤「${target}」的 ${label.replace(/^步骤 /u, "")}`;
-    return `${field}有 ${formatAmount(unit, actual)}，上限 ${formatAmount(unit, max)}${tip === undefined ? "" : `；${tip}`}`;
-  });
-  if (options?.noEffect !== undefined) lines.push(options.noEffect);
-  return lines.join("\n");
+    return `${label}有 ${formatAmount(unit, actual)}，上限 ${formatAmount(unit, max)}${tip === undefined ? "" : `；${tip}`}`;
+  }).join("\n");
 }
 
 /**

@@ -45,16 +45,14 @@ it("uses this endpoint's PM capabilities without downgrading a combined request 
     response = "unreadable";
     expect(await call([...start, "--new-group", "Project", "--request-id", "retry"])).toContain("--request-id retry");
     expect(paths.splice(0)).toEqual([hubPath("worker.start")]);
-    const args = [...start, "--takeover", "3", "--workspace-revision", "1", "--slot", "lab"];
+    const args = [...start, "--takeover", "3", "--workspace-revision", "1"];
     const old = { version: 1, groups: true, taskGraphs: "full" };
     response = JSON.stringify({ ok: true, data: { role: "pm", workCapabilities: old } });
     expect(await call([...start, "--review-branch", "main", "--expect-commit", "a".repeat(40)])).toContain("review");
     expect(paths.splice(0)).toEqual([hubPath("status")]);
-    const all = { ...old, takeover: true, resourceClaims: true };
+    const all = { ...old, takeover: true };
     for (const [capabilities, expected] of [
-      [undefined, "takeover、resourceClaims"], [old, "takeover、resourceClaims"],
-      [{ ...all, version: 2 }, "takeover、resourceClaims"], [{ ...all, takeover: "true" }, "takeover"],
-      [all, "客户端"], [{ ...old, takeover: true }, "resourceClaims"],
+      [undefined, "takeover"], [old, "takeover"], [{ ...all, version: 2 }, "takeover"], [{ ...all, takeover: "true" }, "takeover"], [all, "客户端"],
     ] as const) {
       response = JSON.stringify({ ok: true, data: { role: "pm", workCapabilities: capabilities } });
       expect(await call(args)).toContain(expected);
@@ -97,15 +95,15 @@ it("keeps the CLI on the target's status route for reserved operations", async (
       const reply = await post(parseHubEndpoint(api.socketPath)!, path, tokens.issue(f.pm.sessionId), JSON.stringify(body), 5000);
       expect(reply.kind === "response" && JSON.parse(reply.body)).toMatchObject({ ok: false, code: "invalid" });
     }
-    for (const args of [[...start, "--slot", "lab", "--new-group", "Work"], [...start, "--takeover", id, "--workspace-revision", "1"],
+    for (const args of [[...start, "--takeover", id, "--workspace-revision", "1"],
       ["end", id, "--keep-worktree"], ["show", id, "--workspace"]]) {
       expect(await run(args, HUB_EXIT.rejected)).toContain("不支持");
     }
-    for (const flags of [["--slot", "bad slot"], ["--slot", "a", "--slot", "b"], ["--takeover", id], ["--review-branch", "main"], ["--slots", "lab"]]) {
+    for (const flags of [["--slot", "lab"], ["--slot", "lab", "--new-group", "Work"], ["--slot", "bad slot"], ["--slot", "a", "--slot", "b"], ["--takeover", id], ["--review-branch", "main"], ["--slots", "lab"]]) {
       await run([...start, ...flags], HUB_EXIT.usage);
     }
     expect(commands()).toEqual([{ command: "worker.start" }]);
-    expect(f.db.all("SELECT id FROM hub_calls WHERE command='status'")).toHaveLength(4);
+    expect(f.db.all("SELECT id FROM hub_calls WHERE command='status'")).toHaveLength(3);
     expect(f.db.all("SELECT id FROM workers WHERE status!='ended'")).toEqual([{ id: Number(id) }]);
   } finally {
     await api.close();

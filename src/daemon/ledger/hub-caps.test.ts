@@ -14,6 +14,7 @@ import { openTestDb } from "../store/test-helpers.ts";
 import type { Db } from "../store/index.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 
 function sampleInventory(extraCount = 0): CapabilityInventory {
   const items: CapabilityInventory["items"][number][] = [
@@ -156,7 +157,7 @@ describe("S4: read-only hub caps formatter, filtering, policy freshness, and bou
 
 describe("S5: hub graph show displays step execution flags without growing slim snapshots", () => {
   it("shows non-default caps, readonly, noOuterSandbox, and maxTime in graph show and survives restart", () => {
-    const created = ledger.hubCall(sessionId, "graph.create", {
+    const created = seedGraph(db, ledger, sessionId, {
       specJson: JSON.stringify({
         title: "Cap visibility graph",
         steps: [
@@ -194,7 +195,7 @@ describe("S5: hub graph show displays step execution flags without growing slim 
   });
 
   it("handles corrupt step capability JSON safely as none without crashing", () => {
-    const graphId = ledger.hubCall(sessionId, "graph.create", {
+    const graphId = seedGraph(db, ledger, sessionId, {
       specJson: JSON.stringify({ title: "Dirty cap", steps: [{ key: "s1", title: "S1", caps: "none" }] }),
     }).data.graph.id;
     const stepId = db.get<{ id: number }>("SELECT id FROM task_graph_steps WHERE graph_id = ? AND node_key = 's1'", graphId)!.id;
@@ -278,7 +279,7 @@ describe("S6: actionable --no-outer-sandbox validation errors", () => {
   });
 });
 
-describe("S6 regression: agent-api preloads capabilityInventory consistently for worker.start, graph.create, graph.patch, and auto-dispatch", () => {
+describe("S6 regression: agent-api preloads capabilityInventory consistently for worker.start and graph auto-dispatch", () => {
   async function createApiHarness(initialInventory: CapabilityInventory) {
     let currentInventory = initialInventory;
     const getInventory = vi.fn(async () => currentInventory);
@@ -306,7 +307,7 @@ describe("S6 regression: agent-api preloads capabilityInventory consistently for
     };
   }
 
-  it("rejects uninstalled Computer Use keys consistently across worker.start, graph.create, and graph.patch", async () => {
+  it("rejects uninstalled Computer Use keys on worker.start", async () => {
     const emptyInv: CapabilityInventory = { scannedAt: 10_000, items: [], groups: [], truncated: false };
     const api = await createApiHarness(emptyInv);
     try {
@@ -324,68 +325,20 @@ describe("S6 regression: agent-api preloads capabilityInventory consistently for
       expect(workerRes.body).toContain("没有安装");
       expect(workerRes.body).toContain("mcp:cua_repl");
       expect(workerRes.body).toContain("hub caps");
-
-      const createRes = await api.post("graph.create", {
-        specJson: JSON.stringify({
-          title: "Uninstalled CUA",
-          steps: [
-            { key: "gui", title: "GUI", brief: "Do GUI", vendor: "codex", caps: "custom", allow: ["mcp:cua_repl"], noOuterSandbox: true },
-          ],
-        }),
-      });
-      expect(createRes.statusCode).toBe(400);
-      expect(createRes.json()).toMatchObject({ ok: false, code: "invalid" });
-      expect(createRes.body).toContain("没有安装");
-      expect(createRes.body).toContain("mcp:cua_repl");
-      expect(createRes.body).toContain("hub caps");
-      expect(ledger.snapshot().activeTaskGraphs).toHaveLength(0);
-      expect(ledger.snapshot().pendingSandboxApprovals ?? []).toHaveLength(0);
-
-      // Plain graph creation without noOuterSandbox does not scan capabilityInventory.
-      api.getInventory.mockClear();
-      const plainRes = await api.post("graph.create", {
-        specJson: JSON.stringify({
-          title: "Plain graph",
-          steps: [{ key: "s1", title: "Step 1" }],
-        }),
-      });
-      expect(plainRes.statusCode).toBe(200);
-      expect(api.getInventory).not.toHaveBeenCalled();
-      const graphId = (plainRes.json() as { data: { graph: { id: number } } }).data.graph.id;
-
-      // graph.patch adding a noOuterSandbox step also rejects uninstalled capability.
-      const patchAddRes = await api.post("graph.patch", {
-        graphId,
-        specJson: JSON.stringify({
-          addSteps: [
-            { key: "gui", title: "GUI", brief: "Do GUI", vendor: "codex", caps: "custom", allow: ["mcp:cua_repl"], noOuterSandbox: true },
-          ],
-        }),
-      });
-      expect(patchAddRes.statusCode).toBe(400);
-      expect(patchAddRes.json()).toMatchObject({ ok: false, code: "invalid" });
-      expect(patchAddRes.body).toContain("没有安装");
-      expect(patchAddRes.body).toContain("mcp:cua_repl");
-
-      // graph.patch updating an existing step to noOuterSandbox also rejects uninstalled capability.
-      const patchUpdateRes = await api.post("graph.patch", {
-        graphId,
-        specJson: JSON.stringify({
-          updateSteps: [
-            { key: "s1", vendor: "codex", caps: "custom", allow: ["mcp:cua_repl"], noOuterSandbox: true },
-          ],
-        }),
-      });
-      expect(patchUpdateRes.statusCode).toBe(400);
-      expect(patchUpdateRes.json()).toMatchObject({ ok: false, code: "invalid" });
-      expect(patchUpdateRes.body).toContain("没有安装");
-      expect(patchUpdateRes.body).toContain("mcp:cua_repl");
     } finally {
       await api.app.close();
     }
   });
 
-  it("accepts dynamic computerUsePlugins keys in graph.create/graph.patch and re-validates on graph.done auto-dispatch", async () => {
+  const seedOldGraph = (title: string, capability: string) => seedGraph(db, ledger, sessionId, { specJson: JSON.stringify({
+    title,
+    steps: [
+      { key: "prep", title: "Prep" },
+      { key: "gui", title: "GUI", brief: "Do GUI", vendor: "codex", caps: "custom", allow: [capability], noOuterSandbox: true },
+    ],
+  }) }).data.graph.id;
+
+  it("re-validates an old step's Computer Use keys on graph.done auto-dispatch", async () => {
     const pluginInv: CapabilityInventory = {
       scannedAt: 10_000,
       items: [
@@ -413,35 +366,7 @@ describe("S6 regression: agent-api preloads capabilityInventory consistently for
     );
     const api = await createApiHarness(pluginInv);
     try {
-      const createRes = await api.post("graph.create", {
-        specJson: JSON.stringify({
-          title: "Dynamic plugin CUA",
-          steps: [
-            { key: "prep", title: "Prep" },
-            {
-              key: "gui",
-              title: "GUI",
-              deps: ["prep"],
-              brief: "Do GUI",
-              vendor: "codex",
-              caps: "custom",
-              allow: ["mcp:unified_cua"],
-              noOuterSandbox: true,
-            },
-          ],
-        }),
-      });
-      expect(createRes.statusCode).toBe(200);
-      const graphId = (createRes.json() as { data: { graph: { id: number } } }).data.graph.id;
-
-      // Patching another attribute on an existing noOuterSandbox step still sees the dynamic plugin key.
-      const patchRes = await api.post("graph.patch", {
-        graphId,
-        specJson: JSON.stringify({
-          updateSteps: [{ key: "gui", title: "GUI updated" }],
-        }),
-      });
-      expect(patchRes.statusCode).toBe(200);
+      const graphId = seedOldGraph("Dynamic plugin CUA", "mcp:unified_cua");
 
       // Uninstall the plugin before prep finishes: auto-dispatch via graph.done must not hang a broken sandbox card.
       api.setInventory({ scannedAt: 20_000, items: [], groups: [], truncated: false });
@@ -452,28 +377,9 @@ describe("S6 regression: agent-api preloads capabilityInventory consistently for
       const shown = ledger.hubCall(sessionId, "graph.show", { graphId }).data.graph;
       expect(shown.nodes.find((n) => n.key === "gui")).toMatchObject({ status: "waiting", waitingFor: "pm", activeWorkerId: null });
 
-      // Same for a static Computer Use key uninstalled between graph.create and graph.done auto-dispatch.
+      // Same for a static Computer Use key uninstalled before the graph.done auto-dispatch.
       api.setInventory(sampleInventory());
-      const g2Res = await api.post("graph.create", {
-        specJson: JSON.stringify({
-          title: "Static CUA uninstall before dispatch",
-          steps: [
-            { key: "prep", title: "Prep" },
-            {
-              key: "gui",
-              title: "GUI",
-              deps: ["prep"],
-              brief: "Do GUI",
-              vendor: "codex",
-              caps: "custom",
-              allow: ["mcp:cua_repl"],
-              noOuterSandbox: true,
-            },
-          ],
-        }),
-      });
-      expect(g2Res.statusCode).toBe(200);
-      const g2Id = (g2Res.json() as { data: { graph: { id: number } } }).data.graph.id;
+      const g2Id = seedOldGraph("Static CUA uninstall before dispatch", "mcp:cua_repl");
       api.setInventory({ scannedAt: 30_000, items: [], groups: [], truncated: false });
       const done2Res = await api.post("graph.done", { graphId: g2Id, nodeKey: "prep" });
       expect(done2Res.statusCode).toBe(200);

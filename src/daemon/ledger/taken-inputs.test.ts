@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { seedGraph } from "./task-graph-fixture.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 import { listActions } from "../actions/index.ts";
 import { type Change } from "../../shared/api.ts";
@@ -17,7 +18,7 @@ const progress = (uuid: string) => emit({ type: "agent.checklist", uuid, update:
 }, at: f.now() });
 
 function graphWakeup() {
-  const { id: graphId } = f.hub("graph.create", { specJson: JSON.stringify({
+  const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: JSON.stringify({
     title: "Example", nodes: [{ key: "a", title: "A" }, { key: "b", title: "B", deps: ["a"] }],
   }) }).data.graph;
   const workerId = f.hub("worker.start", { title: "Worker", task: "Inspect", noWorktree: true, node: "a", graphId }).data.worker.id;

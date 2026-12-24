@@ -68,7 +68,7 @@ export function wakePmForSettledLeafIn(
   const remaining = unsettledWorkOfLeaf(g.db, subject);
   if (remaining === null) return null;
   const work = remaining.running > 0 ? `${remaining.running} 条线在跑` : `${remaining.open} 步未完成`;
-  const body = `【任务图 #${graph.id}「${graph.title}」】${lead}，这一步后面没有步骤，图里还有 ${work}。要接着做就用 ${HUB_COMMAND} graph patch 加步骤。`;
+  const body = `【任务图 #${graph.id}「${graph.title}」】${lead}，这一步后面没有步骤，图里还有 ${work}。还有后续工作的，用 ${HUB_COMMAND} worker start 另派 Worker。`;
   return wakeGraphPmIn(g, p, graph, subject, [body, ...details].join("\n"));
 }
 

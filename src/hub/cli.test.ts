@@ -16,13 +16,12 @@ import {
   ENV_HUB_TOKEN,
   HUB_COMMAND,
   HUB_EXIT,
+  GRAPH_AUTHORING_RETIRED,
   HUB_FILE_ARGS_MAX,
   LedgerRequestError,
   MAX_GATE_OPTIONS,
   MAX_NAME_CHARS,
   ROUTER_REPORT_SUMMARY_MAX_CHARS,
-  TASK_GRAPH_CREATE_JSON_HINT,
-  TASK_GRAPH_PATCH_JSON_HINT,
   type SessionTokens,
 } from "../shared/index.ts";
 import { LOCAL_ERRORS } from "../shared/errors.ts";
@@ -683,21 +682,20 @@ describe("hub cli", () => {
       });
     });
 
-    it("graph create / patch 的 usage 直接附一行中立 JSON 字段示例", async () => {
-      const r = await hub(["help", "--all"]);
-      expect(r.stdout).toContain(`JSON：${TASK_GRAPH_CREATE_JSON_HINT}`);
-      expect(r.stdout).toContain(`JSON：${TASK_GRAPH_PATCH_JSON_HINT}`);
-      for (const field of ["title", "goal", "steps", "brief"]) {
-        expect(TASK_GRAPH_CREATE_JSON_HINT).toContain(`"${field}"`);
-      }
-      for (const field of ["goal", "addSteps", "updateSteps", "removeSteps", "skipSteps"]) {
-        expect(TASK_GRAPH_PATCH_JSON_HINT).toContain(`"${field}"`);
-      }
+    it.each([
+      ["graph", "create", "--title", "主线流图", "--stdin"],
+      ["graph", "create", "--json-file", "spec.json"],
+      ["graph", "create", "--help"],
+      ["graph", "patch", "9", "--stdin"],
+      ["graph", "patch"],
+    ])("hub %s %s 非零退出，说明改用什么，不发请求", async (...argv) => {
+      const r = await hub(argv, { stdin: stdinOf('{"steps":[{"key":"n1","title":"第一步"}]}\n') });
+      expect(r.code).not.toBe(0);
+      expect(r.stderr).toContain(GRAPH_AUTHORING_RETIRED);
+      expect(ledger.calls).toEqual([]);
     });
 
-    it("graph create / show / list / ask / patch / done / decide / skip / cancel / finish parse cleanly", async () => {
-      const spec = JSON.stringify({ nodes: [{ key: "n1", title: "第一步" }] });
-      expect((await hub(["graph", "create", "--title", "主线流图", "--stdin"], { stdin: stdinOf(`${spec}\n`) })).code).toBe(0);
+    it("graph show / list / ask / done / decide / skip / cancel / finish parse cleanly", async () => {
       expect((await hub(["graph", "show"])).code).toBe(0);
       expect((await hub(["graph", "show", "9"])).code).toBe(0);
       expect((await hub(["graph", "list", "--all"])).code).toBe(0);
@@ -710,7 +708,6 @@ describe("hub cli", () => {
           )
         ).code,
       ).toBe(0);
-      expect((await hub(["graph", "patch", "9", "--stdin"], { stdin: stdinOf('{"skipNodes":["n1"]}\n') })).code).toBe(0);
       expect(
         (
           await hub([
@@ -737,7 +734,6 @@ describe("hub cli", () => {
       expect((await hub(["graph", "finish", "9", "--unmerged-ok", "--stdin"], { stdin: stdinOf("实验分支保留不合并\n") })).code).toBe(0);
 
       expect(ledger.calls.map((c) => ({ command: c.command, args: c.args }))).toEqual([
-        { command: "graph.create", args: { title: "主线流图", specJson: spec } },
         { command: "graph.show", args: {} },
         { command: "graph.show", args: { graphId: 9 } },
         { command: "graph.list", args: { all: true } },
@@ -751,7 +747,6 @@ describe("hub cli", () => {
             text: "调研发现 2 项端口不同",
           },
         },
-        { command: "graph.patch", args: { graphId: 9, specJson: '{"skipNodes":["n1"]}' } },
         {
           command: "graph.done",
           args: {
@@ -803,10 +798,8 @@ describe("hub cli", () => {
       [["router", "note"]],
       [["router", "note", "--clear", "--text", "冲突"]],
       [["graph"]],
-      [["graph", "create", "--title", "缺stdin"]],
       [["graph", "ask", "confirm-mcp"]],
       [["graph", "ask", "confirm-mcp", "--question", "问", "--recommended", "1"]],
-      [["graph", "patch"]],
       [["graph", "finish"]],
       [["graph", "finish", "1", "2", "--stdin"]],
       [["graph", "decide", "confirm-mcp"]],

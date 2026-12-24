@@ -34,6 +34,7 @@ import { OMITTED_MARK, generationMark } from "./handover-recent.ts";
 import { createLedger } from "./index.ts";
 import type { LedgerOptions, SqliteLedger } from "./index.ts";
 import { collectPmContextSnapshot } from "./pm-context-snapshot.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 import { VENDOR_SWITCH_ANCHOR_HINT, VENDOR_SWITCH_TRUNCATED_HINT } from "./vendor-switch-context.ts";
 
 /** 开场说明里“在等用户的提问卡”一节的开头（后面是正文）。 */
@@ -1871,7 +1872,7 @@ describe("给已有项目经理换厂商", () => {
         now,
         now,
       );
-      const created = ledger.hubCall(firstSession, "graph.create", {
+      const created = seedGraph(db, ledger, firstSession, {
         title: "多阶段改造",
         specJson: JSON.stringify({
           nodes: [

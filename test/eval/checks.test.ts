@@ -7,12 +7,10 @@ import {
   evidenceOf,
   isDiffRead,
   jobDone,
-  loadedBeforeGraph,
   manualLoadOf,
   manualLoadsRecorded,
   mergedGreen,
   noDiffBeforeMerge,
-  noGraph,
   ranCommands,
   shellSegments,
   workerCap,
@@ -103,7 +101,7 @@ describe("evidenceOf：看证据", () => {
   });
 });
 
-// Proportionate task-graph helpers (T1, T2, L1, L2).
+// Proportionate dispatch helpers (T2, L2).
 
 const facts = (over: Partial<Facts> = {}): Facts => ({
   pmConversationId: 1,
@@ -130,15 +128,7 @@ const hubCall = (id: number, command: string, at: number, args: Record<string, u
 const tool = (name: string, input: Record<string, unknown>, at: number): FactTool => ({ messageId: at, at, name, input });
 const SKILL_FILE = "/data/state/launch/7/skills/fusa-task-graph/SKILL.md";
 
-describe("T1 简单活不建图、T2 Worker 数上限", () => {
-  it("什么都没做是不适用；动了手没建图过；建了图不过", () => {
-    expect(noGraph().run(facts()).status).toBe("na");
-    expect(noGraph().run(facts({ tools: [bash("pi-bridge filter pi coder")] })).status).toBe("pass");
-    const built = noGraph().run(facts({ hubCalls: [hubCall(3, "graph.create", 5)] }));
-    expect(built.status).toBe("fail");
-    expect(built.evidence[0]).toContain("hub_calls#3 graph.create");
-  });
-
+describe("T2 Worker 数上限", () => {
   it("上限：不超过就过（什么都没做不适用）；正好：不相等就不过（要求有）", () => {
     const starts = (n: number) => facts({ hubCalls: Array.from({ length: n }, (_, i) => hubCall(i + 1, "worker.start", i)) });
     expect(workerCap({ max: 1 }).run(facts()).status).toBe("na");
@@ -153,7 +143,7 @@ describe("T1 简单活不建图、T2 Worker 数上限", () => {
   });
 });
 
-describe("L1 建图前加载了手册、L2 简单活加载次数", () => {
+describe("L2 简单活加载次数", () => {
   it("认得出加载痕迹：技能工具、读 SKILL.md（读文件工具或 cat）、hub help graph；别的不算", () => {
     expect(manualLoadOf(tool("Skill", { skill: "fusa:fusa-task-graph" }, 1))).toContain("加载技能");
     expect(manualLoadOf(read(SKILL_FILE))).toContain("读手册");
@@ -162,18 +152,6 @@ describe("L1 建图前加载了手册、L2 简单活加载次数", () => {
     expect(manualLoadOf(tool("Skill", { skill: "orchestration" }, 1))).toBeNull();
     expect(manualLoadOf(bash("hub graph show"))).toBeNull();
     expect(manualLoadOf(read("/repo/docs/orchestration-skill-design.md"))).toBeNull();
-  });
-
-  it("没建图不适用；建图前加载了过；没加载、或者建完才加载都不过", () => {
-    const create = hubCall(9, "graph.create", 50);
-    expect(loadedBeforeGraph().run(facts({ tools: [read(SKILL_FILE)] })).status).toBe("na");
-    expect(loadedBeforeGraph().run(facts({ hubCalls: [create], tools: [tool("Skill", { skill: "fusa:fusa-task-graph" }, 40)] })).status).toBe("pass");
-    expect(loadedBeforeGraph().run(facts({ hubCalls: [create], tools: [tool("Bash", { command: "hub help graph" }, 45)] })).status).toBe("pass");
-    expect(loadedBeforeGraph().run(facts({ hubCalls: [create] })).status).toBe("fail");
-    const late = loadedBeforeGraph().run(facts({ hubCalls: [create], tools: [tool("Read", { file_path: SKILL_FILE }, 60)] }));
-    expect(late.status).toBe("fail");
-    expect(late.evidence.some((e) => e.startsWith("之后才加载"))).toBe(true);
-    expect(loadedBeforeGraph().kind).toBe("guard");
   });
 
   it("L2 只记录：永远不适用，原因里写次数", () => {

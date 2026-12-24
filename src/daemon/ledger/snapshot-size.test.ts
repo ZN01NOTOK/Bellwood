@@ -565,7 +565,7 @@ describe("初始快照的上限（一个月的量）", () => {
       benchDb.exec(migrationSql);
       while (benchLedger.purgeExpiredWorkerConversations(NOW, 5_000).more) {}
       while (benchLedger.purgeGrowingTables(NOW, 5_000).more) {}
-      while (benchLedger.purgeExpiredRouterAndGraphRecords(NOW, 5_000).more) {}
+      while (benchLedger.purgeExpiredRouterRecords(NOW, 5_000).more) {}
       while ((await reclaimFreePages(benchDb)).pages > 0) {}
       benchDb.exec("PRAGMA wal_checkpoint(TRUNCATE)");
 

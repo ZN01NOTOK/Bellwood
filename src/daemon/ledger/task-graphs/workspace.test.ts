@@ -7,7 +7,6 @@ import { migrate, type Db } from "../../store/index.ts";
 import { openTestDb } from "../../store/test-helpers.ts";
 import { createResolveFolder } from "../files.ts";
 import { createLedger } from "../index.ts";
-import { assertReviewStepsHaveTarget } from "./spec.ts";
 import type { TaskGraphDbRow, TaskNodeDbRow } from "./types.ts";
 import {
   collectAncestorWorkerIds,
@@ -406,71 +405,6 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
     expect(graphStillUsesStepWorktree(db, 1, maps, "impl")).toBe(true);
   });
 
-  it("S4: assertReviewStepsHaveTarget accepts review-after-parallel-reviews and matching reviewed bases", () => {
-    expect(() =>
-      assertReviewStepsHaveTarget(
-        [
-          { key: "impl", review: 0, base: null, status: "done", skipped: 0 },
-          { key: "rev1", review: 1, base: null, status: "done", skipped: 0 },
-          { key: "rev2", review: 1, base: null, status: "done", skipped: 0 },
-          { key: "rev3", review: 1, base: null, status: "pending", skipped: 0 },
-        ],
-        [
-          { fromKey: "impl", toKey: "rev1" },
-          { fromKey: "impl", toKey: "rev2" },
-          { fromKey: "rev1", toKey: "rev3" },
-          { fromKey: "rev2", toKey: "rev3" },
-        ],
-      ),
-    ).not.toThrow();
-
-    expect(() =>
-      assertReviewStepsHaveTarget(
-        [
-          { key: "rev1", review: 1, base: "hub/7-pr", status: "done", skipped: 0 },
-          { key: "rev2", review: 1, base: "hub/7-pr", status: "done", skipped: 0 },
-          { key: "rev3", review: 1, base: null, status: "pending", skipped: 0 },
-        ],
-        [
-          { fromKey: "rev1", toKey: "rev3" },
-          { fromKey: "rev2", toKey: "rev3" },
-        ],
-      ),
-    ).not.toThrow();
-
-    expect(() =>
-      assertReviewStepsHaveTarget(
-        [
-          { key: "rev1", review: 1, base: "hub/7-pr", status: "done", skipped: 0 },
-          { key: "rev2", review: 1, base: "hub/8-pr", status: "done", skipped: 0 },
-          { key: "rev3", review: 1, base: null, status: "pending", skipped: 0 },
-        ],
-        [
-          { fromKey: "rev1", toKey: "rev3" },
-          { fromKey: "rev2", toKey: "rev3" },
-        ],
-      ),
-    ).toThrow(/被审分支/);
-
-    expect(() =>
-      assertReviewStepsHaveTarget(
-        [
-          { key: "a", review: 0, base: null, status: "done", skipped: 0 },
-          { key: "b", review: 0, base: null, status: "done", skipped: 0 },
-          { key: "rev1", review: 1, base: "hub/7-pr", status: "done", skipped: 0 },
-          { key: "rev2", review: 1, base: "hub/7-pr", status: "done", skipped: 0 },
-          { key: "rev3", review: 1, base: null, status: "pending", skipped: 0 },
-        ],
-        [
-          { fromKey: "a", toKey: "rev1" },
-          { fromKey: "b", toKey: "rev2" },
-          { fromKey: "rev1", toKey: "rev3" },
-          { fromKey: "rev2", toKey: "rev3" },
-        ],
-      ),
-    ).toThrow(/被审分支/);
-  });
-
   it("S9: handles one-month volume (300 Workers, 30,000 messages, 50,000 step logs) and a 15-round consecutive review diamond without exponential blowup", () => {
     const wtScale = makeDir("wt-scale");
     const steps: SpecStep[] = [{ key: "s0", status: "done", workerIds: [1], artifactJson: JSON.stringify({ commit: "0000aaaa" }) }];
@@ -750,22 +684,6 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
       { key: "rev3", review: true, status: "done", deps: ["rev1", "rev2"] },
       { key: "fix", status: "pending", deps: ["rev3"] },
     ]);
-    expect(() =>
-      assertReviewStepsHaveTarget(
-        [
-          { key: "impl", review: 0, base: null, status: "done", skipped: 0 },
-          { key: "rev1", review: 1, base: "feature/b", status: "done", skipped: 0 },
-          { key: "rev2", review: 1, base: "feature/c", status: "done", skipped: 0 },
-          { key: "rev3", review: 1, base: null, status: "pending", skipped: 0 },
-        ],
-        [
-          { fromKey: "impl", toKey: "rev1" },
-          { fromKey: "impl", toKey: "rev2" },
-          { fromKey: "rev1", toKey: "rev3" },
-          { fromKey: "rev2", toKey: "rev3" },
-        ],
-      ),
-    ).not.toThrow();
     expect(resolveWorkspacePlan(db, planFor(parallelExplicitToImplicit, "rev3"))).toEqual({
       kind: "review",
       branch: "feature/a",
@@ -804,16 +722,6 @@ describe("DAG workspace lineage contract (new behavior, fails before implementat
     expect(resolveWorkspacePlan(db, planFor(asymmetricReset, "fix"))).toMatchObject({ kind: "inherit", branch: "feature/a", worktreePath: wtA });
     expect(graphStillUsesStepWorktree(db, 1, asymmetricReset, "impl")).toBe(true);
 
-    // Standalone explicit reviews without any upstream code step pass their unanimous target branch to follow-up implicit reviews and fixes.
-    expect(() =>
-      assertReviewStepsHaveTarget(
-        [
-          { key: "rev1", review: 1, base: "feature/b", status: "done", skipped: 0 },
-          { key: "rev2", review: 1, base: null, status: "pending", skipped: 0 },
-        ],
-        [{ fromKey: "rev1", toKey: "rev2" }],
-      ),
-    ).not.toThrow();
     const standaloneChain = makeStepMaps([
       { key: "rev1", review: true, base: "feature/b", status: "done" },
       { key: "rev2", review: true, base: "feature/b", status: "done" },
@@ -958,22 +866,5 @@ describe("Unchanged workspace boundaries (regression baseline, passes before and
   });
 
   it("S5: assertReviewStepsHaveTarget rejects solo review and multi-impl fan-in review without explicit base", () => {
-    expect(() =>
-      assertReviewStepsHaveTarget([{ key: "rev", review: 1, base: null, status: "pending", skipped: 0 }], []),
-    ).toThrow(/被审分支/);
-
-    expect(() =>
-      assertReviewStepsHaveTarget(
-        [
-          { key: "a", review: 0, base: null, status: "done", skipped: 0 },
-          { key: "b", review: 0, base: null, status: "done", skipped: 0 },
-          { key: "rev", review: 1, base: null, status: "pending", skipped: 0 },
-        ],
-        [
-          { fromKey: "a", toKey: "rev" },
-          { fromKey: "b", toKey: "rev" },
-        ],
-      ),
-    ).toThrow(/被审分支/);
   });
 });

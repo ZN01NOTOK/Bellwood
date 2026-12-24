@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vit
 import type { QuotaResponse } from "../../shared/api.ts";
 import { MAX_QUOTA_REASON_CHARS, OBSERVED_QUOTA_FALLBACK_TTL_MS } from "../../shared/limits.ts";
 import { AGENT_VENDORS } from "../../shared/vendors.ts";
+import { insertSeedGraph } from "../ledger/task-graph-fixture.ts";
 import { workerOpsFixture } from "../ledger/test-helpers.ts";
 import { removeTreeWithRetry } from "../platform/index.ts";
 import { migrate, openDatabase } from "../store/index.ts";
@@ -113,12 +114,12 @@ describe("hub models quota inventory", () => {
       ok: true, text: expect.stringContaining("限额已用完（重置：2026-11-25T11:10:00.000Z）"),
       data: { vendors: [expect.objectContaining({ quota: expect.objectContaining({ status: "limited", resetsAt: CHINA_RESET }) })] },
     });
-    const { body, statusCode } = await api("graph.create", { specJson: JSON.stringify({
-      title: "Continue scheduling",
-      nodes: [{ key: "run", title: "Run", vendor: "claude", brief: "Do the job" }],
-    }) });
+    const graphId = insertSeedGraph(f.db, f.pm.sessionId, { title: "Continue scheduling", steps: [
+      { key: "plan", title: "Plan" }, { key: "run", title: "Run", vendor: "claude", brief: "Do the job" },
+    ] });
+    const { body, statusCode } = await api("graph.skip", { graphId, nodeKey: "plan" });
     expect(statusCode, body).toBe(200);
-    expect(JSON.parse(body).data.graph.nodes[0]).toMatchObject({ status: "running" });
+    expect(JSON.parse(body).data.graph.nodes[1]).toMatchObject({ status: "running" });
     f.advance(CHINA_RESET * 1000 - NOW);
     expect((await models()).text).toContain("状态: 可用");
     reject();

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AGENT_SEAT_KINDS } from "../shared/agent-seat.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
 import { HUB_LIMITS, hubLimitsHelpLine, type HubLimitId, type HubLimitRule } from "../shared/hub-limits.ts";
-import { HUB_MAX_BODY_BYTES, MAX_STEP_BRIEF_CHARS, ROUTER_REPORT_SUMMARY_MAX_CHARS } from "../shared/limits.ts";
+import { HUB_MAX_BODY_BYTES, ROUTER_REPORT_SUMMARY_MAX_CHARS } from "../shared/limits.ts";
 import { HUB_COMMAND_SPECS, HUB_USAGE, commandUsageFor } from "./usage.ts";
 
 function amount(rule: HubLimitRule): string {
@@ -25,11 +25,9 @@ describe("hub limits in help", () => {
     }
   });
 
-  it("shows the limits the user hit in full hub help", () => {
+  it("shows the summary and question limits in full hub help", () => {
     const sections = HUB_USAGE.split(/\n(?=  hub )/u);
     const of = (prefix: string) => sections.find((s) => s.startsWith(`  hub ${prefix}`)) ?? "";
-    expect(of("graph create")).toContain(`步骤 brief ${MAX_STEP_BRIEF_CHARS} 字`);
-    expect(of("graph patch")).toContain(`步骤 brief ${MAX_STEP_BRIEF_CHARS} 字`);
     expect(of("graph finish")).toContain(`交付摘要 ${ROUTER_REPORT_SUMMARY_MAX_CHARS} 字`);
     expect(of("router report")).toContain(`汇报摘要 ${ROUTER_REPORT_SUMMARY_MAX_CHARS} 字`);
     expect(of("ask ")).toContain("上限：");

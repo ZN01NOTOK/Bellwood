@@ -3,6 +3,7 @@ import type { NewAction } from "../../shared/actions.ts";
 import { listActions } from "../actions/index.ts";
 import type { Pending } from "./context.ts";
 import { enqueueSystemWakeupIn } from "./system-wakeups.ts";
+import { seedGraph } from "./task-graph-fixture.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
@@ -25,7 +26,7 @@ it("queues one system message per wakeup cause", () => {
 });
 
 it("requeues delivered system work when the agent stops before reading it", () => {
-  const { id: graphId } = f.hub("graph.create", { specJson: '{"title":"Example","nodes":[{"key":"step","title":"Step"}]}' }).data.graph;
+  const { id: graphId } = seedGraph(f.db, f.ledger, f.pm.sessionId, { specJson: '{"title":"Example","nodes":[{"key":"step","title":"Step"}]}' }).data.graph;
   const { messageId } = f.ledger.cancelTaskGraph(graphId, { reason: "Cancelled" });
   expect(messageId).not.toBeNull();
   if (messageId === null) throw new Error("Missing graph wakeup");

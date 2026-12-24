@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { AGENT_SEAT_KINDS } from "../shared/agent-seat.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
 import { buildRouterSystemPrompt } from "../daemon/router/prompt.ts";
-import { HUB_COMMANDS, HUB_EXIT } from "../shared/hub.ts";
+import { GRAPH_AUTHORING_RETIRED, HUB_COMMANDS, HUB_EXIT, RETIRED_HUB_COMMANDS, isRetiredHubCommand } from "../shared/hub.ts";
 import { HUB_ERROR_SUGGESTIONS_MAX, MEMORY_UNTIL_MAX_DAYS } from "../shared/limits.ts";
 import { parseLocalDay } from "../shared/memory.ts";
 import { agentMemoryWriteVerdict } from "../shared/memory-audit.ts";
@@ -43,10 +43,10 @@ async function invokeHub(argv: string[], env: Record<string, string | undefined>
 }
 
 describe("S1: progressive-disclosure help and exact scoping", () => {
-  it("registers every HUB_COMMANDS entry plus caps, self-reload, and dispatch in HUB_CLI_REGISTRY", () => {
+  it("registers every usable HUB_COMMANDS entry plus caps, self-reload, and dispatch in HUB_CLI_REGISTRY", () => {
     const ids = new Set<HubCliCommandId>(HUB_CLI_REGISTRY.map((entry: HubCliEntry) => entry.id));
     for (const command of HUB_COMMANDS) {
-      expect(ids.has(command), `missing registry entry for ${command}`).toBe(true);
+      expect(ids.has(command), command).toBe(!isRetiredHubCommand(command));
     }
     expect(ids.has("caps")).toBe(true);
     expect(ids.has("self.reload")).toBe(true);
@@ -66,12 +66,6 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
     expect(routerHelp?.kind).toBe("entries");
     if (routerHelp?.kind === "entries") {
       expect(routerHelp.entries.map((e) => e.cli)).toEqual(["router report"]);
-    }
-
-    const graphCreateHelp = resolveHelpTarget(["help", "graph", "create"]);
-    expect(graphCreateHelp?.kind).toBe("entries");
-    if (graphCreateHelp?.kind === "entries") {
-      expect(graphCreateHelp.entries.map((e) => e.cli)).toEqual(["graph create"]);
     }
 
     const flagHelp = resolveHelpTarget(["worker", "start", "--help"]);
@@ -120,10 +114,10 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
     expect(workerStartRes.stdout).not.toContain("hub search");
     expect(workerStartRes.stdout).toContain("上限：");
 
-    const graphCreateRes = await invokeHub(["help", "graph", "create"]);
-    expect(graphCreateRes.code).toBe(HUB_EXIT.ok);
-    expect(graphCreateRes.stdout).toContain("hub graph create");
-    expect(graphCreateRes.stdout).not.toContain("# 任务图手册");
+    for (const command of RETIRED_HUB_COMMANDS) {
+      const retired = await invokeHub(["help", ...command.split(".")]);
+      expect(retired).toEqual({ code: HUB_EXIT.usage, stdout: "", stderr: expect.stringContaining(GRAPH_AUTHORING_RETIRED) });
+    }
 
     const dispatchRes = await invokeHub(["help", "dispatch"]);
     expect(dispatchRes.code).toBe(HUB_EXIT.ok);

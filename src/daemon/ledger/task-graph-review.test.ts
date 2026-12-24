@@ -28,6 +28,7 @@ import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
 import { agendaLinesOf } from "../../shared/pm-agenda.ts";
+import { editSeedGraph, seedGraph } from "./task-graph-fixture.ts";
 
 const gitEnv = {
   ...process.env,
@@ -166,7 +167,7 @@ describe("审查步骤只查不修", () => {
 
   /** impl -> review -> docs：impl 提交并推到 origin、汇报做完了，审查目录建好。返回各步的 Worker 和被审提交。 */
   const startReview = async (reviewStep: { confirm?: boolean; vendor?: "agy" } = {}) => {
-    const graph = ledger.hubCall(lin.sessionId, "graph.create", {
+    const graph = seedGraph(db, ledger, lin.sessionId, {
       specJson: JSON.stringify({
         title: "修翻页",
         goal: "修好翻页并通过独立审查。",
@@ -532,26 +533,7 @@ describe("审查步骤只查不修", () => {
   });
 
   const createGraph = (steps: unknown[]) =>
-    ledger.hubCall(lin.sessionId, "graph.create", { specJson: JSON.stringify({ title: "审查", goal: "只查不修", steps }) }).data.graph;
-
-  it("审查步骤找不到被审分支（没有上一步、多路合流、base 写 main）：建图、改图直接拒绝，不降级成普通 Worker", () => {
-    const solo = { key: "review", title: "独立审查", brief: "审查 hub/target-pr", review: true };
-    expect(() => createGraph([solo])).toThrow(/被审分支/);
-    expect(() =>
-      createGraph([
-        { key: "a", title: "A", brief: "做 A", deps: [] },
-        { key: "b", title: "B", brief: "做 B", deps: [] },
-        { ...solo, deps: ["a", "b"] },
-      ]),
-    ).toThrow(/被审分支/);
-    expect(() => createGraph([{ key: "impl", title: "实现", brief: "做" }, { ...solo, base: "main" }])).toThrow(/被审分支/);
-    expect(db.get<{ n: number }>("SELECT count(*) AS n FROM workers")).toEqual({ n: 0 });
-
-    const graph = createGraph([{ key: "impl", title: "实现" }]);
-    expect(() =>
-      ledger.hubCall(lin.sessionId, "graph.patch", { graphId: graph.id, specJson: JSON.stringify({ addSteps: [{ ...solo, deps: [] }] }) }),
-    ).toThrow(/被审分支/);
-  });
+    seedGraph(db, ledger, lin.sessionId, { specJson: JSON.stringify({ title: "审查", goal: "只查不修", steps }) }).data.graph;
 
   it("补建的单步审查图：base 写被审分支，审查目录 detached 在它上面、不挂分支；汇报不写验证提交就停下", async () => {
     git(repoDir, "checkout", "-b", "hub/target-pr");
@@ -743,7 +725,7 @@ describe("审查步骤只查不修", () => {
     },
   );
 
-  it("accept 在跑时用 graph.patch 补并行 review（自动派活与手动 worker.start）：不收工在跑的 accept Worker", async () => {
+  it("accept 在跑时补进来的并行 review（自动派活与手动 worker.start）：不收工在跑的 accept Worker", async () => {
     const graph = createGraph([
       { key: "build", title: "实现", brief: "完成开发", deps: [] },
       { key: "accept", title: "真实浏览验收", brief: "正在验收", deps: ["build"] },
@@ -753,7 +735,7 @@ describe("审查步骤只查不修", () => {
     await runWorktreeSync(wAccept);
     expect(workerRow(wAccept)).toMatchObject({ status: "open", worktree_path: build.worktree_path });
 
-    ledger.hubCall(lin.sessionId, "graph.patch", {
+    editSeedGraph(db, ledger, lin.sessionId, {
       graphId: graph.id,
       specJson: JSON.stringify({
         addSteps: [

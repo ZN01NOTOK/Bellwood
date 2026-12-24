@@ -21,6 +21,7 @@ import { createSessionStore, migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { editSeedGraph, seedGraph } from "./task-graph-fixture.ts";
 import { collectUpstreamToolNav } from "./task-graphs/upstream.ts";
 import { taskDedupeKey } from "./workers/text.ts";
 
@@ -260,7 +261,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
     const createdPm = ledger.createPm({ name: "Cmd PM", persona: "Cmd PM", folder: plainDir });
     const plainSessionId = createdPm.sessionId;
 
-    const created = ledger.hubCall(plainSessionId, "graph.create", {
+    const created = seedGraph(db, ledger, plainSessionId, {
       specJson: JSON.stringify({
         title: "Command-only graph",
         goal: "Ensure shell commands never emit handoff nav",
@@ -295,7 +296,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
 
   it("injects nav on initial review, keeps L2 prefix identical, is idempotent, and uses since_last_review on re-review", async () => {
     const goal = "Implement feature X cleanly across all steps.";
-    const created = ledger.hubCall(pm.sessionId, "graph.create", {
+    const created = seedGraph(db, ledger, pm.sessionId, {
       specJson: JSON.stringify({
         title: "Nav flow",
         goal,
@@ -380,7 +381,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
     });
     // Mark review1 done and add fix -> review2.
     ledger.hubCall(pm.sessionId, "graph.done", { graphId, nodeKey: "review1", summary: "Review 1 recorded FAIL" });
-    ledger.hubCall(pm.sessionId, "graph.patch", {
+    editSeedGraph(db, ledger, pm.sessionId, {
       graphId,
       specJson: JSON.stringify({
         addSteps: [
@@ -431,7 +432,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
   });
 
   it("falls back to branch scope when force-push breaks ancestry from prevVerifiedSha", async () => {
-    const created = ledger.hubCall(pm.sessionId, "graph.create", {
+    const created = seedGraph(db, ledger, pm.sessionId, {
       specJson: JSON.stringify({
         title: "Force-push re-review",
         goal: "Verify force-push fallback",
@@ -458,7 +459,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
       .graph.nodes.find((n) => n.key === "review1")!.activeWorkerId;
     await recordToolsAndReport(rev1Id, { reply: report({ summary: "FAIL v1", verdict: "FAIL", sha: c1 }) });
     ledger.hubCall(pm.sessionId, "graph.done", { graphId, nodeKey: "review1", summary: "FAIL recorded" });
-    ledger.hubCall(pm.sessionId, "graph.patch", {
+    editSeedGraph(db, ledger, pm.sessionId, {
       graphId,
       specJson: JSON.stringify({
         addSteps: [
@@ -496,7 +497,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
     const createdPm = ledger.createPm({ name: "Plain PM", persona: "Plain PM", folder: plainDir });
     const plainSessionId = createdPm.sessionId;
 
-    const created = ledger.hubCall(plainSessionId, "graph.create", {
+    const created = seedGraph(db, ledger, plainSessionId, {
       specJson: JSON.stringify({
         title: "Plain graph",
         goal: "Non-git workflow",
@@ -531,7 +532,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
   });
 
   it("orders earlier verified commits by causal review workerId rather than task_graph_steps.updated_at", async () => {
-    const created = ledger.hubCall(pm.sessionId, "graph.create", {
+    const created = seedGraph(db, ledger, pm.sessionId, {
       specJson: JSON.stringify({
         title: "Causal review ordering",
         goal: "Select latest review commit by workerId, not updated_at",
@@ -558,7 +559,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
       .graph.nodes.find((n) => n.key === "review1")!.activeWorkerId;
     await recordToolsAndReport(rev1Id, { reply: report({ summary: "FAIL c1", verdict: "FAIL", sha: c1 }) });
     ledger.hubCall(pm.sessionId, "graph.done", { graphId, nodeKey: "review1", summary: "review1 FAIL" });
-    ledger.hubCall(pm.sessionId, "graph.patch", {
+    editSeedGraph(db, ledger, pm.sessionId, {
       graphId,
       specJson: JSON.stringify({
         addSteps: [
@@ -585,7 +586,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
       .graph.nodes.find((n) => n.key === "review2")!.activeWorkerId;
     await recordToolsAndReport(rev2Id, { reply: report({ summary: "FAIL c2", verdict: "FAIL", sha: c2 }) });
     ledger.hubCall(pm.sessionId, "graph.done", { graphId, nodeKey: "review2", summary: "review2 FAIL" });
-    ledger.hubCall(pm.sessionId, "graph.patch", {
+    editSeedGraph(db, ledger, pm.sessionId, {
       graphId,
       specJson: JSON.stringify({
         addSteps: [
@@ -633,7 +634,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
     git(repoDir, "checkout", "main");
 
     // Case 1: Single-upstream review step with explicit base !== upstream branch.
-    const single = ledger.hubCall(pm.sessionId, "graph.create", {
+    const single = seedGraph(db, ledger, pm.sessionId, {
       specJson: JSON.stringify({
         title: "Single explicit base review",
         goal: "Verify explicit review base clears mismatched upstream worktree",
@@ -685,7 +686,7 @@ describe("task graph handoff nav async injection, re-review baseline, and L2 pre
     const otherHead = git(repoDir, "rev-parse", "HEAD");
     git(repoDir, "checkout", "main");
 
-    const multi = ledger.hubCall(pm.sessionId, "graph.create", {
+    const multi = seedGraph(db, ledger, pm.sessionId, {
       specJson: JSON.stringify({
         title: "Multi explicit base review",
         goal: "Verify multi-upstream explicit review base applies consistently",

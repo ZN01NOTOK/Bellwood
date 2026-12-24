@@ -1,4 +1,5 @@
 import { createBranchOwners } from "./branch-owners.ts";
+import { listGraphWorktrees } from "./graph-worktrees.ts";
 import { workWindow } from "./work-window.ts";
 import { taskGroupPage } from "./task-group-pages.ts";
 import { setGroupIn } from "./task-groups.ts";
@@ -13,7 +14,7 @@ import type { LedgerSessions } from "./sessions.ts";
 import { isReviewWorktreeSession, isWorkerCleanable, isWorktreeCleaned, listEndedWorktreeWorkers } from "./workers/cleanup.ts";
 import { createWorkersCtx, ownWorker, workerRow, workerSession } from "./workers/ctx.ts";
 import { isWorkerInFlight } from "./workers/lines.ts";
-import { bareRoleDispatchReminderIn, clearRoleDispatchReminders, dispatchStepWorkerIn, forgetRoleDispatchReminder } from "./workers/dispatch.ts";
+import { clearRoleDispatchReminders, dispatchStepWorkerIn, forgetRoleDispatchReminder } from "./workers/dispatch.ts";
 import { afterDriverEvent, clearEndedSessionIn, settleStoppedSteeredPmTurnIn, settleTurn, turnFactsOf } from "./workers/driver-events.ts";
 import {
   deliverToWorkerIn,
@@ -104,7 +105,6 @@ export function createLedgerWorkers(
     setGroupIn: bind(setGroupIn),
     taskGroupPage: bind(taskGroupPage), workWindow: bind(workWindow),
     dispatchStepWorkerIn: bind(dispatchStepWorkerIn),
-    bareRoleDispatchReminderIn: bind(bareRoleDispatchReminderIn),
     forgetRoleDispatchReminder: bind(forgetRoleDispatchReminder),
     sendIn: bind(sendIn),
     maxTimeIn: bind(maxTimeIn),
@@ -160,6 +160,7 @@ export function createLedgerWorkers(
     cleanup: {
       branchOwners: createBranchOwners(w.db),
       listEndedWorktreeWorkers: bind(listEndedWorktreeWorkers),
+      listGraphWorktrees: () => listGraphWorktrees(w.db),
       isReviewWorktreeSession: bind(isReviewWorktreeSession),
       isWorkerCleanable: bind(isWorkerCleanable),
     },

@@ -38,7 +38,7 @@ import { isCrossPlatformAbsolutePath, isWindowsNamedPipe } from "../platform/ind
 import { listenOnRunSocket } from "../run-socket.ts";
 import { unlessAborted } from "../sent-files.ts";
 import type { RouterSandboxGuard } from "../router/sandbox.ts";
-import type { WorkerPr, WorkerPrProbeResult } from "../../shared/hub.ts";
+import { isRetiredHubCommand, type WorkerPr, type WorkerPrProbeResult } from "../../shared/hub.ts";
 import type { SelfReloadStatus } from "../../shared/api.ts";
 import type { HubCallContext, WorkspaceProbe } from "../../shared/ledger.ts";
 import type { HubFileArg } from "../../shared/deliverables.ts";
@@ -623,25 +623,20 @@ function createPreparation(opts: AgentApiOptions) {
       }
       return { graphPrs };
     }
-    if (
-      command === "graph.create" ||
-      command === "graph.patch" ||
-      command === "graph.done" ||
-      command === "graph.decide" ||
-      command === "graph.skip"
-    ) {
+    if (command === "graph.done" || command === "graph.decide" || command === "graph.skip") {
       const context: HubCallContext = {};
+      const graphId = body.graphId as number | undefined;
       const folder = ledger.workerStartFolder(sessionId);
       if (folder !== null) context.workspace = opts.workerExit?.enroll
         ? await defaultProbeWorkspace(folder, { metadataOnly: true, signal }) : await probeWorkspace(folder);
       if (signal.aborted) return context;
-      if (opts.capabilityInventory !== undefined && (ledger.graphNeedsCapabilityInventory?.(sessionId, command, body) ?? true)) {
+      if (opts.capabilityInventory !== undefined && (ledger.graphNeedsCapabilityInventory?.(sessionId, graphId) ?? true)) {
         context.capabilityInventory = await opts.capabilityInventory.get({ projectDir: folder });
         if (signal.aborted) return context;
       }
       if (opts.refreshVendor) {
         const refresh = opts.refreshVendor;
-        await Promise.all((ledger.graphAutoDispatchVendors?.(sessionId, command, body) ?? []).map((v) => refresh(v)));
+        await Promise.all((ledger.graphAutoDispatchVendors?.(sessionId, graphId) ?? []).map((v) => refresh(v)));
       }
       return context;
     }
@@ -777,7 +772,7 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
       const stillAuthorized = () => tokens.resolve(auth.token) === auth.sessionId;
       // The token may be revoked while the body uploads, so check before preparing.
       if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
-      const context = await runPrepare(auth.sessionId, command, body, stillAuthorized);
+      const context = isRetiredHubCommand(command) ? {} : await runPrepare(auth.sessionId, command, body, stillAuthorized);
       if (context === null || closing.signal.aborted) return shuttingDown(reply);
       // Prepares (large copies, git probes) take time, so check the token again before calling the ledger.
       if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);

@@ -8,6 +8,7 @@ import { SELF_RELOAD_BUSY_ITEMS_MAX, SELF_RELOAD_QUIET_MS } from "../shared/limi
 import { pmMemoryDirPath } from "../shared/paths.ts";
 import { createResolveFolder } from "./ledger/files.ts";
 import { createLedger, type SqliteLedger } from "./ledger/index.ts";
+import { seedGraph } from "./ledger/task-graph-fixture.ts";
 import { createSelfReload, createStagedWebBuild, type BuildOutcome } from "./self-reload.ts";
 import {
   describeBusySessionsForReload,
@@ -189,7 +190,7 @@ describe("S8 and S9: PM-own memory file sharing, Worker/cross-PM isolation, rece
   });
 
   it("includes --message <id> in hub ask --node receipt and aligns max-time help copy with 时间预算", () => {
-    const graphId = ledger.hubCall(pm1SessionId, "graph.create", {
+    const graphId = seedGraph(db, ledger, pm1SessionId, {
       specJson: JSON.stringify({ title: "G", steps: [{ key: "plan", title: "Plan" }] }),
     }).data.graph.id;
     const stepAsk = ledger.hubCall(pm1SessionId, "ask", {

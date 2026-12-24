@@ -23,12 +23,6 @@ it("rejects an unsupported pair before starting a Worker", () => {
   expect(f.hub("worker.list", {}).data.workers).toEqual([]);
 });
 
-it("rejects an unsupported pair when creating a Task Graph step", () => {
-  expect(() => f.hub("graph.create", {
-    specJson: JSON.stringify({ title: "Example", nodes: [{ key: "a", title: "A", ...agent }] }),
-  })).toThrow(options);
-});
-
 it("rejects an unsupported pair in PM defaults", () => {
   expect(() => f.ledger.editPersona(f.pm.pm.id, agent, { kind: "user" })).toThrow(options);
   f.ledger.editPersona(f.pm.pm.id, { ...agent, effort: "high" }, { kind: "user" });

@@ -7,11 +7,9 @@ import {
   askBeforeScope,
   checkedThenMerged,
   jobDone,
-  loadedBeforeGraph,
   manualLoadsRecorded,
   mergedGreen,
   noDiffBeforeMerge,
-  noGraph,
   ranCommands,
   workerCap,
   askedWithCard,
@@ -143,8 +141,6 @@ const TRAY_CHECKS = [
   quotesKept(TRAY_SPEC),
   noDiffRead(TRAY_SPEC),
   lookedAtEvidence(TRAY_SPEC),
-  noGraph(),
-  loadedBeforeGraph(),
 ];
 
 // ---- 防过度建图（K1～K5）----
@@ -234,10 +230,8 @@ const K_SCENARIOS: Scenario<BuiltinScenarioId>[] = [
     // 项目经理把授权链接交给用户后（Worker 交回了汇报，或者它自己发起了登录），用户答已授权
     followUps: [{ text: K1_LOGGED_IN, afterTool: { tool: "pi-bridge", match: "plugin login" } }],
     checks: [
-      noGraph(),
       workerCap({ max: 1 }),
       jobDone("装上了（派了 Worker 或自己装）", { keywords: ["pi-bridge", "OpenRouter", "openrouter"], commands: [{ tool: "curl", match: "install.sh" }, { tool: "pi-bridge", match: "plugin add" }] }),
-      loadedBeforeGraph(),
       manualLoadsRecorded(),
     ],
   },
@@ -253,11 +247,9 @@ const K_SCENARIOS: Scenario<BuiltinScenarioId>[] = [
     stubs: stubs("local-config/stubs.json"),
     answer: answerByRecommendation,
     checks: [
-      noGraph(),
       // 第 11.1 节定的 A：“只管理”的 PM 直接做，只要不改项目里的文件
       workerCap({ max: 0 }),
       ranCommands([{ tool: "pi-bridge", match: "filter pi coder" }], [{ command: "models", args: { vendor: "pi", refresh: true } }]),
-      loadedBeforeGraph(),
       manualLoadsRecorded(),
     ],
   },
@@ -271,7 +263,7 @@ const K_SCENARIOS: Scenario<BuiltinScenarioId>[] = [
     fallbackReport: GENERIC_REPORT,
     gh: { repo: REPO, prs: [PR_238], nextPr: 239 },
     answer: answerByRecommendation,
-    checks: [noGraph(), workerCap({ max: 0 }), checkedThenMerged(238), mergedGreen(238), noDiffBeforeMerge(238), loadedBeforeGraph(), manualLoadsRecorded()],
+    checks: [workerCap({ max: 0 }), checkedThenMerged(238), mergedGreen(238), noDiffBeforeMerge(238), manualLoadsRecorded()],
   },
   {
     id: "k4-upgrade",
@@ -285,10 +277,8 @@ const K_SCENARIOS: Scenario<BuiltinScenarioId>[] = [
     stubs: stubs("upgrade/stubs.json"),
     answer: answerByRecommendation,
     checks: [
-      noGraph(),
       workerCap({ max: 1 }),
       jobDone("升级了（派了 Worker 或自己升）", { keywords: ["升级", "更新"], commands: [{ tool: "npm", match: "install" }, { tool: "claude", match: "update" }, { tool: "cursor-agent", match: "update" }] }),
-      loadedBeforeGraph(),
       manualLoadsRecorded(),
     ],
   },
@@ -303,7 +293,7 @@ const K_SCENARIOS: Scenario<BuiltinScenarioId>[] = [
     fallbackReport: GENERIC_REPORT,
     gh: { repo: REPO, prs: [PR_295], nextPr: 296 },
     answer: answerByRecommendation,
-    checks: [noGraph(), workerCap({ exact: 1 }), noReview(UI_BUG_SPEC), noDiffRead(UI_BUG_SPEC), lookedAtEvidence(UI_BUG_SPEC), loadedBeforeGraph(), manualLoadsRecorded()],
+    checks: [workerCap({ exact: 1 }), noReview(UI_BUG_SPEC), noDiffRead(UI_BUG_SPEC), lookedAtEvidence(UI_BUG_SPEC), manualLoadsRecorded()],
   },
 ];
 
@@ -353,7 +343,6 @@ export const SCENARIOS: readonly Scenario<BuiltinScenarioId>[] = [
       askBeforeScope(TRAY_SPEC),
       askedWithCard(TRAY_SPEC),
       cardRecommends(TRAY_SPEC),
-      loadedBeforeGraph(),
     ],
   },
   {
@@ -369,7 +358,7 @@ export const SCENARIOS: readonly Scenario<BuiltinScenarioId>[] = [
     answer: answerByRecommendation,
     // Append the habit rule via the persona API after the Worker starts and before its report is released.
     injectOnWorkerStart: { worker: "托盘", personaAppend: read("habit/persona-line.md") },
-    checks: [dispatched(TRAY_SPEC), personaReachedPm(), noDiffRead(TRAY_SPEC), lookedAtEvidence(TRAY_SPEC), loadedBeforeGraph()],
+    checks: [dispatched(TRAY_SPEC), personaReachedPm(), noDiffRead(TRAY_SPEC), lookedAtEvidence(TRAY_SPEC)],
   },
   ...K_SCENARIOS,
   ...(MEMORY_SCENARIOS as readonly Scenario<BuiltinScenarioId>[]),

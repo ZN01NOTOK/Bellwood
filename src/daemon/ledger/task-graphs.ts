@@ -5,18 +5,11 @@ import type { LedgerProjects } from "./projects.ts";
 import type { LedgerRouter } from "./router.ts";
 import type { LedgerSessions } from "./sessions.ts";
 import { pushSlimGraphIn } from "./task-graphs/store.ts";
-import { createIn } from "./task-graphs/create.ts";
 import { enrichDeliveryNoteMessage, graphDeliveryProbeTarget, graphPrTargets } from "./task-graphs/delivery.ts";
 import { enrichWorkerHandoffNav, workerHandoffNavTarget } from "./task-graphs/upstream.ts";
 import { askOnStepIn, closeStepAskIn, decideIn, decideNode } from "./task-graphs/gate.ts";
 import { cancelGraph, cancelIn, doneIn, finishIn, list, show, skipIn, skipNode } from "./task-graphs/lifecycle.ts";
-import {
-  activeSnapshotGraphs,
-  graphAutoDispatchVendors,
-  graphNeedsCapabilityInventory,
-  purgeExpiredBatch,
-} from "./task-graphs/overview.ts";
-import { patchIn } from "./task-graphs/patch.ts";
+import { activeSnapshotGraphs, graphAutoDispatchVendors, graphNeedsCapabilityInventory } from "./task-graphs/overview.ts";
 import { drainSlotsIn, graphsQueuedOn, queueWorkerStartIn, slotQueueLinesOf } from "./task-graphs/slot-queue.ts";
 import { freeSlotsWithWaiters } from "./task-graphs/slots.ts";
 import { onWorkerTurnReportIn } from "./task-graphs/turn-report.ts";
@@ -102,12 +95,10 @@ export function createLedgerTaskGraphs(
       fn(g.db, ...args);
   return {
     publishBranchChange: bind(pushSlimGraphIn),
-    createIn: bind(createIn),
     show: bind(show),
     list: bind(list),
     askOnStepIn: bind(askOnStepIn),
     closeStepAskIn: bind(closeStepAskIn),
-    patchIn: bind(patchIn),
     doneIn: bind(doneIn),
     decideIn: bind(decideIn),
     skipIn: bind(skipIn),
@@ -139,6 +130,5 @@ export function createLedgerTaskGraphs(
     workerGraphUpstreamCommit: bind(workerGraphUpstreamCommit),
     workerGraphStatus: bind(workerGraphStatus),
     activeSnapshotGraphs: bind(activeSnapshotGraphs),
-    purgeExpiredBatch: bind(purgeExpiredBatch),
   };
 }

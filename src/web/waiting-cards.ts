@@ -5,7 +5,7 @@ import {
 import { LOCAL_DEVICE, conversationKey, type DeviceKey } from "./devices.ts";
 import { deviceGrant } from "./read-scope.ts";
 import type { HubState } from "./state.ts";
-import { bucketOf, messageCardId, messageIn, sandboxAskOf, shownEntries, type WaitingApp, type WaitingBucket, type WaitingEntry, type WaitingIndex } from "./waiting-state.ts";
+import { bucketOf, endsEarly, messageCardId, messageIn, sandboxAskOf, shownEntries, type WaitingApp, type WaitingBucket, type WaitingEntry, type WaitingIndex } from "./waiting-state.ts";
 
 export type WaitingKind = "question" | "gate" | "sandbox" | "app";
 
@@ -232,7 +232,7 @@ function gatesOf(state: HubState, device: DeviceKey): ReadonlyMap<PmId, readonly
 }
 
 function pmWaitingOf(state: HubState, device: DeviceKey, pm: Pm, bucket: WaitingBucket, asking: readonly PendingDecision[], prev: PmWaiting | undefined): PmWaiting {
-  const { cut, full } = state.waiting;
+  const { cut } = state.waiting;
   // Graphs and events go on naming the cards of a project that may no longer be read.
   const gates = bucket.refused ? NONE : asking;
   const asked = new Set(gates.map(({ askMessageId }) => askMessageId));
@@ -249,10 +249,10 @@ function pmWaitingOf(state: HubState, device: DeviceKey, pm: Pm, bucket: Waiting
     if (entry.origin === "blocker") steps.push(stepOf(state, device, pm, entry));
     else if (entry.origin !== "legacy" && !asked.has(entry.askMessageId) && messageIn(state, entry)?.meta?.gateRef === undefined) cards.push(cardOf(state, device, pm, entry));
   }
-  const listed = bucket.read !== null ? !bucket.partial : !(cut.decision || cut.sandbox || cut.app);
+  const listed = !endsEarly(bucket) && (bucket.read !== null || !(cut.decision || cut.sandbox || cut.app));
   const next: PmWaiting = {
     cards: cards.length === 0 ? NO_CARDS : kept(prev?.cards, cards.sort(oldestFirst)), steps: steps.length === 0 ? NO_STEPS : kept(prev?.steps, steps),
-    complete: listed && !bucket.uncertain && !bucket.dropped && !bucket.refused && bucket.error === undefined && !full, stepsRead: bucket.read !== null, error: bucket.error ?? null,
+    complete: listed && !bucket.uncertain && !bucket.dropped && !bucket.refused && bucket.error === undefined, stepsRead: bucket.read !== null, error: bucket.error ?? null,
   };
   const same = prev !== undefined && prev.cards === next.cards && prev.steps === next.steps && prev.complete === next.complete && prev.stepsRead === next.stepsRead && prev.error === next.error;
   return same ? prev : next;
@@ -263,7 +263,7 @@ const byBucket = new WeakMap<WaitingBucket, PmWaiting>();
 
 export function deviceWaitingOf(state: HubState, device: DeviceKey): DeviceWaiting {
   const { waiting, conversations, activeTaskGraphs, pms, projects } = state;
-  const deps = [device, deviceGrant(device), conversations, activeTaskGraphs, pms, projects, waiting.settled, waiting.cut, waiting.skew, waiting.full];
+  const deps = [device, deviceGrant(device), conversations, activeTaskGraphs, pms, projects, waiting.settled, waiting.cut, waiting.skew];
   const hit = byIndex.get(waiting.pms);
   if (hit !== undefined && sameItems(hit.deps, deps)) return hit.value;
   const gates = gatesOf(state, device);

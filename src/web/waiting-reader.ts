@@ -5,7 +5,7 @@ import { WAITING_CLOCK_SLACK_MS, WAITING_READS, WAITING_REREAD_MS, WAITING_RETRY
 import { endsAccess } from "./read-cache.ts";
 import { holdRead } from "./read-scope.ts";
 import type { HubState } from "./state.ts";
-import { bucketOf, expiredIn, nextExpiry, takesQuestions, type EndedCard, type WaitingAction } from "./waiting-state.ts";
+import { bucketOf, expiredIn, hasRoomAgain, nextExpiry, takesQuestions, type EndedCard, type WaitingAction } from "./waiting-state.ts";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -105,9 +105,10 @@ export class WaitingReader {
   }
 
   private needs(state: HubState, pmId: PmId): boolean {
-    const { read, uncertain, error, refused } = bucketOf(state.waiting, pmId);
+    const bucket = bucketOf(state.waiting, pmId);
+    const { read, uncertain, error, refused } = bucket;
     const { decision, sandbox, app } = state.waiting.cut;
-    if (uncertain || refused || error !== undefined) return true;
+    if (uncertain || refused || error !== undefined || hasRoomAgain(state.waiting, bucket)) return true;
     if (read === null) return this.watched.has(pmId) || decision || sandbox || app;
     return this.watched.has(pmId) && (state.pendingCardsRev[pmId] ?? 0) > read;
   }

@@ -36,6 +36,9 @@ export interface WaitingEntry {
   readonly arrived?: true;
 }
 
+/** What cards take of all that is kept of one computer. */
+interface Room { readonly cards: number; readonly bytes: number }
+
 /** Lasts as long as the project does, also while it is archived and has no cards. */
 export interface WaitingBucket {
   readonly entries: readonly WaitingEntry[];
@@ -43,6 +46,8 @@ export interface WaitingBucket {
   readonly read: number | null;
   /** The list says there is more than it could name. */
   readonly partial: boolean;
+  /** What the next card takes that found no room here. Once there is as much, the list is worth reading again. */
+  readonly lacks?: Room;
   /** Something changed that no event describes, so only the list can tell. */
   readonly uncertain: boolean;
   /** Cards went that nobody answered. A list with every card makes up for them, but an older computer's leaves some out, so there only a snapshot does. */
@@ -62,7 +67,6 @@ export interface WaitingIndex {
   readonly skew: number;
   /** Cards that ended, for as long as the computer runs. Nothing read or replayed later brings them back. */
   readonly settled: readonly string[];
-  readonly full: boolean;
 }
 
 export type WaitingAction =
@@ -82,9 +86,11 @@ type WaitingState = Pick<HubState, "waiting" | "pendingCardsRev">;
 
 const NO_ENTRIES: readonly WaitingEntry[] = [];
 const UNREAD: WaitingBucket = { entries: NO_ENTRIES, read: null, partial: false, uncertain: false };
-export const EMPTY_WAITING: WaitingIndex = { pms: {}, cut: { decision: false, sandbox: false, app: false }, pages: false, skew: 0, settled: [], full: false };
+export const EMPTY_WAITING: WaitingIndex = { pms: {}, cut: { decision: false, sandbox: false, app: false }, pages: false, skew: 0, settled: [] };
 
 export const bucketOf = (index: WaitingIndex, pmId: PmId): WaitingBucket => index.pms[pmId] ?? UNREAD;
+/** Whether there are, or may be, cards beyond the entries: the computer named only some, or there was no room for the rest. */
+export const endsEarly = ({ partial, lacks }: WaitingBucket): boolean => partial || lacks !== undefined;
 /** The entries of a project that may be shown. */
 export const shownEntries = (bucket: WaitingBucket | undefined): readonly WaitingEntry[] => (bucket === undefined || bucket.refused ? NO_ENTRIES : bucket.entries);
 
@@ -168,17 +174,39 @@ function sizeOf(entry: WaitingEntry): number {
   return size;
 }
 
-/** As many of a project's next cards as this computer may still have beside those of its other projects. All cards come in through here. */
-function withinLimits(index: WaitingIndex, pmId: PmId, next: readonly WaitingEntry[]): readonly WaitingEntry[] {
-  let count = 0;
-  let bytes = 0;
+function roomLeft(index: WaitingIndex, without?: PmId): Room {
+  let [cards, bytes] = [WAITING_ENTRIES_PER_DEVICE_MAX, WAITING_ENTRIES_PER_DEVICE_MAX_BYTES];
   for (const [id, bucket] of Object.entries(index.pms)) {
-    if (bucket === undefined || Number(id) === pmId) continue;
-    count += bucket.entries.length;
-    for (const entry of bucket.entries) bytes += sizeOf(entry);
+    if (bucket === undefined || Number(id) === without) continue;
+    cards -= bucket.entries.length;
+    for (const entry of bucket.entries) bytes -= sizeOf(entry);
   }
-  const end = next.findIndex((entry) => ++count > WAITING_ENTRIES_PER_DEVICE_MAX || (bytes += sizeOf(entry)) > WAITING_ENTRIES_PER_DEVICE_MAX_BYTES);
-  return end < 0 ? next : next.slice(0, end);
+  return { cards, bytes };
+}
+const fits = (need: Room, left: Room) => need.cards <= left.cards && need.bytes <= left.bytes;
+
+/** Whether a card that found no room would now find it. False right after every read, so a full computer is not read again and again. */
+export const hasRoomAgain = (index: WaitingIndex, { lacks }: WaitingBucket): boolean => lacks !== undefined && fits(lacks, roomLeft(index));
+
+/** As many of a project's listed cards as there is room for beside those of the other projects. */
+function withinLimits(index: WaitingIndex, pmId: PmId, next: readonly WaitingEntry[]): Pick<WaitingBucket, "entries" | "lacks"> {
+  let left = roomLeft(index, pmId);
+  for (const [i, entry] of next.entries()) {
+    const need = { cards: 1, bytes: sizeOf(entry) };
+    if (!fits(need, left)) return { entries: next.slice(0, i), lacks: need };
+    left = { cards: left.cards - 1, bytes: left.bytes - need.bytes };
+  }
+  return { entries: next };
+}
+
+/** An older computer's list never names a card without a message, so having room again does not bring that one back. */
+const isLost = ({ pages }: WaitingIndex, { askMessageId }: WaitingEntry) => !pages && askMessageId === null;
+
+function leftOut(index: WaitingIndex, entry: WaitingEntry, need: Room): WaitingIndex {
+  const bucket = bucketOf(index, entry.pmId);
+  const lacks = bucket.lacks !== undefined && bucket.lacks.bytes <= need.bytes ? bucket.lacks : need;
+  const dropped = bucket.dropped === true || isLost(index, entry);
+  return lacks === bucket.lacks && dropped === (bucket.dropped === true) ? index : withBucket(index, entry.pmId, { ...bucket, lacks, ...(dropped && { dropped }) });
 }
 
 const asArrived = (entry: WaitingEntry): WaitingEntry => ({ ...entry, arrived: true });
@@ -218,10 +246,12 @@ function put(index: WaitingIndex, entry: WaitingEntry, arrived = false): Waiting
   if (hasEnded(index.settled, entry)) return index;
   const bucket = bucketOf(index, entry.pmId);
   const at = bucket.entries.findIndex(({ id }) => id === entry.id);
-  const next = merged(bucket.entries[at], at < 0 && arrived ? asArrived(entry) : entry);
-  if (at >= 0 && next === bucket.entries[at]) return index;
+  const old = bucket.entries[at];
+  const next = merged(old, old === undefined && arrived ? asArrived(entry) : entry);
+  if (next === old) return index;
+  const need = { cards: old === undefined ? 1 : 0, bytes: sizeOf(next) - (old === undefined ? 0 : sizeOf(old)) };
+  if (!fits(need, roomLeft(index))) return leftOut(index, entry, need);
   const entries = (at < 0 ? [...bucket.entries, next] : bucket.entries.with(at, next)).toSorted(inOrder);
-  if (withinLimits(index, entry.pmId, entries) !== entries) return index.full ? index : { ...index, full: true };
   return withBucket(index, entry.pmId, { ...bucket, entries });
 }
 
@@ -314,8 +344,8 @@ function afterMessage(before: HubState, after: HubState, { type, data: { message
 
 /** A whole list read after this change already shows what came of it, so a late event must not bring back what ended since. */
 function covered({ waiting, seq }: HubState, pmId: PmId): boolean {
-  const { read, partial } = bucketOf(waiting, pmId);
-  return read !== null && !partial && seq <= read;
+  const bucket = bucketOf(waiting, pmId);
+  return bucket.read !== null && !endsEarly(bucket) && seq <= bucket.read;
 }
 
 const gateMessagesOf = (graph: TaskGraph | undefined) =>
@@ -448,7 +478,7 @@ export function waitingFromSnapshot(state: HubState, snapshot: StateSnapshot): W
     if (archivedAt != null) index = dropCards(index, id);
   }
   const newest = newestKnown(state.waiting);
-  const allKnown = ({ refused, dropped }: WaitingBucket) => !refused && !dropped;
+  const allKnown = ({ refused, dropped, lacks }: WaitingBucket) => !refused && !dropped && lacks === undefined;
   // A list that ended early gives up its older cards bit by bit, so there only one newer than all known is new.
   const isNew = ({ origin, createdAt, pmId }: WaitingEntry) => state.phase === "ready" && allKnown(bucketOf(state.waiting, pmId)) && origin !== "legacy" && origin !== "blocker" && (!state.waiting.cut[origin] || createdAt > newest);
   for (const entry of [...earlier, ...listed]) if (active.has(entry.pmId)) index = put(index, entry, !wasKnown(state.waiting, entry) && isNew(entry));
@@ -493,7 +523,7 @@ function afterRead(state: HubState, action: Extract<WaitingAction, { type: "wait
     if (entry === null || typeof entry === "string" || hasEnded(state.waiting.settled, entry)) continue;
     const known = old.entries.find(({ id }) => id === entry.id);
     // Where everything was named before, a card nobody named is one that was just asked.
-    const named = !old.partial && !old.refused && entry.origin !== "legacy" && (old.read !== null || (entry.origin !== "blocker" && !state.waiting.cut[entry.origin]));
+    const named = !endsEarly(old) && !old.refused && entry.origin !== "legacy" && (old.read !== null || (entry.origin !== "blocker" && !state.waiting.cut[entry.origin]));
     const arrived = known === undefined && named;
     found.set(entry.id, merged(known, arrived ? asArrived(entry) : entry));
   }
@@ -503,11 +533,11 @@ function afterRead(state: HubState, action: Extract<WaitingAction, { type: "wait
   }
   const { cut, pages, skew } = state.waiting;
   const all = [...found.values()].toSorted(inOrder);
-  const entries = all.length === old.entries.length && all.every((entry, i) => entry === old.entries[i]) ? old.entries : withinLimits(state.waiting, pmId, all);
+  const same = all.length === old.entries.length && all.every((entry, i) => entry === old.entries[i]);
+  const kept = same ? { entries: old.entries } : withinLimits(state.waiting, pmId, all);
   const unlistable = !pages && (cut.decision || cut.sandbox || cut.app);
-  const short = entries.length < all.length;
-  const dropped = !pages && (old.dropped === true || short);
-  const bucket: WaitingBucket = { entries, read: seq, partial: partial || unlistable || short, uncertain: false, ...(dropped && { dropped }) };
+  const dropped = !pages && (old.dropped === true || all.slice(kept.entries.length).some((entry) => isLost(state.waiting, entry)));
+  const bucket: WaitingBucket = { ...kept, read: seq, partial: partial || unlistable, uncertain: false, ...(dropped && { dropped }) };
   return { ...state, waiting: { ...withBucket(state.waiting, pmId, bucket), skew: serverNow === undefined ? skew : skewFrom(serverNow, skew) } };
 }
 

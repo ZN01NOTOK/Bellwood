@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyRouterSlice, type AppApprovalSummary, type PendingCard, type RouterDecisionItem, type StateSnapshot, type WaitingCardRow, type WaitingCardsPage, type WaitingCoverage } from "../shared/index.ts";
 import { ApiError } from "./client.ts";
-import { WAITING_CLOCK_SLACK_MS, WAITING_REREAD_MS, WAITING_RETRY } from "./limits.ts";
+import { WAITING_CLOCK_SLACK_MS, WAITING_ENTRIES_PER_DEVICE_MAX, WAITING_REREAD_MS, WAITING_RETRY } from "./limits.ts";
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
 import { changeOf, makeConvSnapshot, makePm, makeProject, makeSnapshot, makeUserMessage, messageChange } from "./test-utils.ts";
 import { deviceWaitingOf } from "./waiting-cards.ts";
@@ -306,4 +306,114 @@ it("ends reads and timers with the computer", async () => {
   await answer(own.calls[0], page([row(1)]));
   await vi.advanceTimersByTimeAsync(120_000);
   expect([own.ids(), own.calls.length, vi.getTimerCount()]).toEqual([[], 1, 0]);
+});
+
+const sized = (id: number, pmId: number, chars = 0, askMessageId: number | null = null): RouterDecisionItem =>
+  ({ ...asked, id, askMessageId, pmId, projectId: pmId, conversationId: pmId, question: `Question ${id}`, context: "x".repeat(chars), createdAt: id, updatedAt: id });
+const sizedRow = (id: number, pmId: number, chars = 0): WaitingCardRow => ({ origin: "decision", itemId: id, askMessageId: null, question: `Question ${id}`, createdAt: id, item: sized(id, pmId, chars) });
+const span = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
+/** What fills one computer. A context takes two bytes per character. */
+const LIMITS = { "by number": { most: WAITING_ENTRIES_PER_DEVICE_MAX, chars: 0 }, "by size": { most: 41, chars: 50_000 } } as const;
+type Computer = ReturnType<typeof computer>;
+const listOf = (own: Computer, pmId: number) => deviceWaitingOf(own.state, "a").pms.get(pmId)!;
+const newCard = (own: Computer, seq: number, item: RouterDecisionItem) => own.set(applyChange(own.state, changeOf(seq, "router.item.created", { item })));
+const endCard = (own: Computer, seq: number, id: number) => own.set(applyChange(own.state, changeOf(seq, "router.item.updated", { item: { ...sized(id, 1), status: "resolved" } })));
+
+const LEFT_OUT = span(5_001, 3);
+/** Project 1 fills the computer. The three cards of project 2 find no room, whichever way they arrive. */
+const arrivals: Record<string, (limit: keyof typeof LIMITS) => Promise<Computer>> = {
+  "in its list": async (limit) => {
+    const { most, chars } = LIMITS[limit];
+    const own = computer("a", { pms: 2, cut: true });
+    await answer(own.calls[0], page(span(1, most).map((id) => sizedRow(id, 1, chars))));
+    await answer(own.calls[1], page(LEFT_OUT.map((id) => sizedRow(id, 2, chars))));
+    return own;
+  },
+  "in a snapshot": async (limit) => {
+    const { most, chars } = LIMITS[limit];
+    return computer("a", { pms: 2, over: { router: { ...emptyRouterSlice(), items: [...span(1, most).map((id) => sized(id, 1, chars)), ...LEFT_OUT.map((id) => sized(id, 2, chars))] } } });
+  },
+  "as events": async (limit) => {
+    const { most, chars } = LIMITS[limit];
+    const own = computer("a", { pms: 2, over: { router: { ...emptyRouterSlice(), items: span(1, most).map((id) => sized(id, 1, chars)) } } });
+    LEFT_OUT.forEach((id, i) => newCard(own, 11 + i, sized(id, 2, chars)));
+    return own;
+  },
+};
+const ways = Object.keys(arrivals).flatMap((way) => (Object.keys(LIMITS) as (keyof typeof LIMITS)[]).map((limit) => [way, limit] as const));
+
+it.each(ways)("fills in cards that found no room %s, as soon as another project’s cards end (full %s)", async (way, limit) => {
+  const own = await arrivals[way]!(limit);
+  const reads = own.calls.length;
+  expect([listOf(own, 1).complete, listOf(own, 2).cards.length, listOf(own, 2).complete, own.complete()]).toEqual([true, 0, false, false]);
+  for (const i of [1, 2, 3]) {
+    endCard(own, 100 + i, i);
+    expect([own.calls.length, own.calls.at(-1)!.pmId]).toEqual([reads + i, 2]);
+    await answer(own.calls.at(-1), page(LEFT_OUT.map((id) => sizedRow(id, 2, LIMITS[limit].chars)), null, 100 + i));
+    expect([listOf(own, 2).cards.length, own.complete()]).toEqual([i, i === 3]);
+  }
+  endCard(own, 200, 4);
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(own.calls).toHaveLength(reads + 3);
+  // They were asked long ago, so there is nothing to announce.
+  expect(listOf(own, 2).cards.some(({ arrived }) => arrived)).toBe(false);
+});
+
+it.each(ways)("asks nothing more while the computer stays full, after cards found no room %s (full %s)", async (way, limit) => {
+  const own = await arrivals[way]!(limit);
+  const reads = own.calls.length;
+  for (const i of span(0, 20)) {
+    own.set(applyChange(own.state, messageChange(101 + i, "message.created", makeUserMessage({ id: 9_000 + i, conversationId: 1 }))));
+    own.set({ ...own.state, connection: "reconnecting" });
+    own.set({ ...own.state, connection: "open" });
+    await vi.advanceTimersByTimeAsync(60_000);
+  }
+  expect([own.calls.length, own.complete()]).toEqual([reads, false]);
+});
+
+it("waits for as much room as the next card takes, and not for the first that comes free", async () => {
+  const own = computer("a", { pms: 2, cut: true });
+  await answer(own.calls[0], page([...span(1, 80).map((id) => sizedRow(id, 1, 25_000)), ...span(81, 5).map((id) => sizedRow(id, 1))]));
+  await answer(own.calls[1], page([sizedRow(5_001, 2, 70_000)]));
+  for (const id of span(81, 5)) endCard(own, id, id);
+  expect([own.calls.length, own.complete()]).toEqual([2, false]);
+  endCard(own, 100, 1);
+  expect(own.calls).toHaveLength(3);
+});
+
+it("fills in the new wording of a card that had no room to grow", async () => {
+  const own = computer("a", { over: { router: { ...emptyRouterSlice(), items: [...span(1, 41).map((id) => sized(id, 1, 50_000)), sized(42, 1)] } } });
+  own.set(applyChange(own.state, changeOf(11, "router.item.updated", { item: { ...sized(42, 1, 40_000), question: "New wording" } })));
+  expect([listOf(own, 1).cards.at(-1)!.question, own.complete(), own.calls.length]).toEqual(["Question 42", false, 0]);
+  endCard(own, 12, 1);
+  await answer(own.calls[0], page([...span(2, 40).map((id) => sizedRow(id, 1, 50_000)), { ...sizedRow(42, 1), item: { ...sized(42, 1, 40_000), question: "New wording" } } as WaitingCardRow], null, 12));
+  expect([listOf(own, 1).cards.at(-1)!.question, own.complete(), own.calls.length]).toEqual(["New wording", true, 1]);
+});
+
+it("fills them in when the project that took the room is archived, and judges anew with every snapshot", async () => {
+  const own = await arrivals["in its list"]!("by number");
+  archive(own, 11, 1);
+  await answer(own.calls[2], page(LEFT_OUT.map((id) => sizedRow(id, 2)), null, 11));
+  expect([listOf(own, 2).cards.length, own.complete(), own.calls.length]).toEqual([3, true, 3]);
+
+  const again = await arrivals["in a snapshot"]!("by number");
+  again.reload(20);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect([again.complete(), again.calls.length]).toEqual([false, 0]);
+  const small = { ...emptyRouterSlice(), items: LEFT_OUT.map((id) => sized(id, 2)) };
+  again.set({ ...reducer(again.state, { type: "loaded", snapshot: makeSnapshot({ seq: 30, pms: [1, 2].map((id) => makePm({ id })), router: small, waitingCoverage: LISTED, conversations: [] }) }), connection: "open" });
+  expect([listOf(again, 2).cards.map(({ arrived }) => arrived), again.complete(), again.calls.length]).toEqual([[false, false, false], true, 0]);
+});
+
+it.each([[5_001, true], [null, false]])("fills in what an older computer’s list names, and does not call it whole for a card it cannot name (%s)", async (askMessageId, complete) => {
+  const own = computer("a", { pms: 2, old: true });
+  const release = own.reader.watch(1);
+  await answer(own.plain[0], span(1, WAITING_ENTRIES_PER_DEVICE_MAX).map((id) => ({ askMessageId: id, question: `Question ${id}`, createdAt: id })));
+  release();
+  newCard(own, 11, sized(5_001, 2, 0, askMessageId));
+  expect([own.plain.length, listOf(own, 2).complete]).toEqual([1, false]);
+  own.set(applyChange(own.state, changeOf(12, "router.item.updated", { item: { ...sized(1, 1, 0, 1), status: "resolved" } })));
+  await answer(own.plain[1], askMessageId === null ? [] : [{ askMessageId, question: "Question 5001", createdAt: 5_001 }]);
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect([own.plain.length, listOf(own, 2).cards.length, listOf(own, 2).complete]).toEqual([2, complete ? 1 : 0, complete]);
 });

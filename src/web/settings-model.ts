@@ -1014,15 +1014,15 @@ function useStatusActions(qc: QueryClient, queryKey: readonly unknown[], deviceK
     [deviceKey, qc, queryKey],
   );
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (report?: (error: ErrorLike | null) => void) => {
     const start = guard.current;
     guard.setBusy(start, "refresh");
     try {
       await sendForRead(qc, { queryKey }, providerStatusQuery(qc, deviceKey, () => targetClient.fetchProviders({ refresh: true })), store, { rereads: true });
       refreshProviderData(qc, targetClient);
-      return null;
+      if (guard.isCurrent(start)) report?.(null);
     } catch (error) {
-      return webErrorText(error);
+      if (guard.isCurrent(start)) report?.(webErrorText(error));
     } finally {
       guard.clearBusy(start, "refresh");
     }

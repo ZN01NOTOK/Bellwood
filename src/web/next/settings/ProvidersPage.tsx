@@ -33,8 +33,7 @@ export function ProvidersPage({ device, computers, onClose, escape }: {
   const [hidden, setHidden] = useState("");
   const refresh = async () => {
     setHidden("");
-    const error = await model.refresh();
-    setFailure(error ? { key: deviceKey, text: errorLine(error) } : null);
+    await model.refresh(error => setFailure(error ? { key: deviceKey, text: errorLine(error) } : null));
   };
   const back = () => {
     if (!sheet || getCurrent() !== sheet) return;

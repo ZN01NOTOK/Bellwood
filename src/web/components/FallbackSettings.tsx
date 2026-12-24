@@ -1,5 +1,6 @@
 import {
   vendorLabel,
+  type FallbackChoice,
   type Pm,
   type PmFallbackChoice,
 } from "../../shared/index.ts";

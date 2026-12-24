@@ -1,5 +1,5 @@
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { isAgentVendor, vendorSpec, type QuotaResponse } from "../shared/index.ts";
 import type { HubClient } from "./client.ts";
 import { QUOTA_REFRESHING_POLL_MS } from "./limits.ts";
@@ -76,7 +76,7 @@ function refreshOnOpen(qc: QueryClient, client: HubClient, options: ReturnType<t
 /**
  * Postcondition: each transition to enabled (the user opened Usage) asks the daemon for one probe per vendor, and statuses
  * say loading from that render on. The snapshot is re-read every QUOTA_REFRESHING_POLL_MS until no vendor reports
- * refreshing, also after enabled turns false; nothing polls otherwise.
+ * refreshing, also after enabled turns false; nothing polls otherwise. refresh asks again while enabled.
  */
 export function useFetchedQuota(
   qc: QueryClient,
@@ -95,6 +95,8 @@ export function useFetchedQuota(
     refetchInterval: ({ state }) => isRefreshing(state.data) && (enabled || state.status !== "error") ? QUOTA_REFRESHING_POLL_MS : false,
   }, qc);
   const [replied, setReplied] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const refresh = useCallback(() => setAttempt((n) => n + 1), []);
   useEffect(() => {
     if (!enabled) return;
     let live = true;
@@ -103,11 +105,11 @@ export function useFetchedQuota(
       live = false;
       setReplied(false);
     };
-  }, [enabled, qc, client, options]);
+  }, [enabled, attempt, qc, client, options]);
   const resets = useMemo(() => data?.groups.flatMap((g) => Object.values(g.windows).map((w) => w.resetsAt * 1000)) ?? [], [data]);
   const now = useRerenderAt(resets);
   const asOf = resets.reduce((last, t) => t <= now ? Math.max(last, t) : last, 0);
   const blocks = useMemo(() => data?.groups.length ? fetchedQuotaUsage(data, asOf, current) : NO_QUOTA, [data, asOf, current]);
   const pending = enabled && !replied;
-  return useMemo(() => quotaView(data, blocks, pending, isError), [data, blocks, pending, isError]);
+  return useMemo(() => ({ ...quotaView(data, blocks, pending, isError), readFailed: isError, refresh }), [data, blocks, pending, isError, refresh]);
 }

@@ -21,9 +21,9 @@ type StripControls =
 
 /**
  * edge is the top of a message box or the space under a header, and settings is the space under the header of a Settings page.
- * window is under the title of a window, picker is over its buttons.
+ * window is under the title of a window, picker is over its buttons, and float is at the top of a floating window.
  */
-type StripPlace = "edge" | "settings" | "window" | "picker";
+type StripPlace = "edge" | "settings" | "window" | "picker" | "float";
 
 /** One sentence that says what went wrong, at most one thing to do, and a cross. */
 export function Strip({ id = "", children, action, onDismiss, place = "edge", news = false, large = false, className }: StripControls & {

@@ -37,6 +37,21 @@ export function formatQuotaReset(resetsAtSeconds: number, now: Date = new Date()
   return d.toDateString() === now.toDateString() ? time : `${d.getMonth() + 1}/${d.getDate()} ${time}`;
 }
 
+const SHORT_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const LONG_DATE = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", day: "numeric" });
+const clock = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+/** The time on the same day, and the day alone on any other. */
+export function formatDateShort(ms: number, now: Date = new Date()): string {
+  const d = new Date(ms);
+  return d.toDateString() === now.toDateString() ? clock(d) : SHORT_DATE.format(d);
+}
+
+export function formatDateTimeLong(ms: number): string {
+  const d = new Date(ms);
+  return `${LONG_DATE.format(d)} at ${clock(d)}`;
+}
+
 export function formatTokens(count: number): string {
   return `${formatCount(count)} ${count === 1 ? "token" : "tokens"}`;
 }

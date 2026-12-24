@@ -1,3 +1,9 @@
+import { Environment } from "./Environment.tsx";
+import { Memory } from "./Memory.tsx";
+import { useClient } from "../../device-scope.tsx";
+import { sendForRead } from "../../data-view.ts";
+import { useHubQueryClient } from "../../query-client.ts";
+import { personaQueryKey } from "../../pm-persona.ts";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { FallbackChoice, Pm, Project, ProjectFolder, TriggerRecord } from "../../../shared/index.ts";
 import { infoPageTitle } from "../../info-rows.ts";
@@ -45,6 +51,8 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
   onManageProviders: () => void;
 }) {
   const { load, retry, set } = usePersona(pm.id, rev);
+  const qc = useHubQueryClient();
+  const client = useClient();
   const [isRetrying, setRetrying] = useState(false);
   const archived = pm.archivedAt != null;
   const archive = useArchive(pm, onArchived);
@@ -86,15 +94,6 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
       </AreaRoot>
     );
   }
-  if (own !== null && own !== "history") {
-    return (
-      <AreaRoot area="profile">
-        <TargetPanel key={own} title={infoPageTitle(own)} mode="fill" bodyRef={body} onBack={() => onNavigate(null)} onClose={onClose}>
-          <Empty>Not ready yet</Empty>
-        </TargetPanel>
-      </AreaRoot>
-    );
-  }
   if (load.phase !== "ready") {
     return (
       <AreaRoot area="profile">
@@ -115,6 +114,27 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
     );
   }
   const { persona } = load;
+  const props = { bodyRef: body, rev, readOnly: archived || readOnly, onBack: () => onNavigate(null), onClose };
+  const owner = { kind: "pm", pmId: pm.id } as const;
+  const saveMemory = async (text: string) => {
+    const ref = { queryKey: personaQueryKey(client.device, pm.id) };
+    const result = await sendForRead(qc, ref, () => client.putPersona(pm.id, { text }), answer => set(answer.persona));
+    const id = result.persona.revertableChangeId;
+    if (id == null || !result.changed) return undefined;
+    return async () => {
+      try {
+        await sendForRead(qc, ref, () => client.postRevertPersonaChange(id), answer => set(answer.persona));
+      } finally {
+        retry();
+      }
+    };
+  };
+  if (own === "memory" || own === "persona") {
+    return <AreaRoot area="profile"><Memory {...props} owner={owner} resident={persona.text} onSave={saveMemory} onChange={retry} /></AreaRoot>;
+  }
+  if (own === "environment") {
+    return <AreaRoot area="profile"><Environment {...props} owner={owner} onChange={retry} /></AreaRoot>;
+  }
   return (
     <AreaRoot area="profile">
       <TargetPanel title={pm.name} bodyRef={body} onClose={onClose}>

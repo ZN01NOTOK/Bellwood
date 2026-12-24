@@ -1,0 +1,89 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { SETTLE_MS } from "../../limits.ts";
+import { queryClient } from "../../query-client.ts";
+import { pointerClick } from "../../test-pointer.ts";
+import { FakeApi, makeSnapshot } from "../../test-utils.ts";
+import { Environment } from "./Environment.tsx";
+import { Memory } from "./Memory.tsx";
+
+const props = { rev: 0, owner: { kind: "pm", pmId: 1 } as const, bodyRef: null, readOnly: false, onBack: vi.fn(), onClose: vi.fn(), onChange: vi.fn() };
+const memory = { ...props, resident: "- [rule] base", onSave: vi.fn() };
+let api: FakeApi;
+beforeEach(() => {
+  api = new FakeApi(makeSnapshot({}));
+  api.install();
+});
+afterEach(() => { vi.restoreAllMocks(); });
+const button = (name: string) => screen.findByRole("button", { name });
+const click = async (name: string) => userEvent.click(await button(name));
+const change = (field: string, value: string) => fireEvent.change(screen.getByLabelText(field), { target: { value } });
+const settle = () => act(() => new Promise(resolve => setTimeout(resolve, SETTLE_MS)));
+
+it("compares contents across revisions, offline, conflicts and a matching echo", async () => {
+  const view = render(<Memory {...memory} />);
+  await click("MEMORY.md");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "- [rule] mine" } });
+  view.rerender(<Memory {...memory} rev={1} readOnly />);
+  expect(screen.getByRole("textbox")).toHaveValue("- [rule] mine");
+  expect(await button("Save")).toHaveAttribute("aria-disabled", "true");
+  expect(screen.queryByText(/changed while/)).toBeNull();
+  view.rerender(<Memory {...memory} resident="- [rule] theirs" />);
+  expect(screen.getByText(/changed while/)).toBeVisible();
+  await click("Save");
+  expect(screen.getByText("Save over the newer version?")).toBeVisible();
+  await settle();
+  await pointerClick(screen.getAllByRole("button", { name: "Cancel" }).at(-1)!);
+  view.rerender(<Memory {...memory} resident="- [rule] mine" />);
+  expect(await button("Save")).toHaveAttribute("aria-disabled", "true");
+  view.rerender(<Memory {...memory} resident="- [rule] later" />);
+  expect(screen.getByRole("textbox")).toHaveValue("- [rule] later");
+});
+
+it("creates only a new file, saves by keyboard, undoes and deletes it", async () => {
+  const put = vi.spyOn(api, "putMemoryFile");
+  const remove = vi.spyOn(api, "deleteMemoryFile");
+  render(<Memory {...memory} />);
+  await waitFor(async () => expect(await button("New file")).toBeEnabled());
+  await click("New file");
+  change("Name", "notes/a.md");
+  await click("Create");
+  const editor = await screen.findByRole("textbox", { name: "notes/a.md" });
+  expect(put).toHaveBeenCalledWith(props.owner, "notes/a.md", { content: "", createOnly: true });
+  fireEvent.change(editor, { target: { value: "updated" } });
+  fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+  await click("Undo");
+  await waitFor(() => expect(editor).toHaveValue(""));
+  await click("Delete");
+  await settle();
+  await pointerClick(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);
+  await button("MEMORY.md");
+  expect(remove).toHaveBeenCalledWith(props.owner, "notes/a.md");
+  expect(screen.queryByText("notes/a.md")).toBeNull();
+});
+
+it("opens clean, rejects duplicate names, merges fresh entries and leaves no value in the cache", async () => {
+  const existing = { key: "REGION", value: "example" };
+  api.getMemoryEnv = () => ({ status: 200, body: { entries: [existing] } });
+  const put = vi.spyOn(api, "putMemoryEnv");
+  const view = render(<Environment {...props} />);
+  await button("Show");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(await button("Add")).toHaveAttribute("aria-disabled", "true");
+  change("NAME", "region");
+  expect(screen.getByText("region is already there")).toBeVisible();
+  change("NAME", "OTHER");
+  change("Value", "temporary");
+  const extra = { key: "NEW", value: "external" };
+  api.getMemoryEnv = () => ({ status: 200, body: { entries: [existing, extra] } });
+  await click("Add");
+  await waitFor(() => expect(put).toHaveBeenCalledWith(props.owner, { entries: [existing, extra, { key: "OTHER", value: "temporary" }] }));
+  await userEvent.click(screen.getAllByRole("button", { name: "Show" })[0]!);
+  expect(screen.getByText("example")).toBeVisible();
+  view.unmount();
+  expect(queryClient.getQueriesData({ queryKey: ["memory-env"] })).toEqual([]);
+  render(<Environment {...props} />);
+  await screen.findByText("REGION");
+  expect(screen.queryByText("example")).toBeNull();
+});

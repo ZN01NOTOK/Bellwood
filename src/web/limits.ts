@@ -1,5 +1,6 @@
 import { SHELL_GEOMETRY_PX } from "../shared/ui-tokens.ts";
 
+export const PROFILE_SAVED_MS = 1_500;
 export const COPIED_RESET_MS = 1500;
 export const PIN_REPEAT_MS = 400;
 export const IMAGE_LOADING_DELAY_MS = 180;

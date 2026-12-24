@@ -1,6 +1,10 @@
 import type { UiScreen } from "../../../shared/ui-target.ts";
 
 export const screens = [
+  { file: "Memory.tsx", name: "Memory" },
+  { file: "Memory.tsx", name: "MemoryFile" },
+  { file: "MemoryEditor.tsx", name: "MemoryEditor" },
+  { file: "Environment.tsx", name: "Environment" },
   { file: "index.tsx", name: "ProfilePane" },
   { file: "ProfileHome.tsx", name: "ProfileHome" },
   { file: "ProfileActions.tsx", name: "ProfileActions" },

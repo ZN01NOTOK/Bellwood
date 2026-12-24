@@ -11,9 +11,9 @@ import { feishuGuestTierOrder, feishuGuestTierPolicy } from "../../../shared/fei
 import type { FeishuChatPolicyRequest, FeishuChatView, FeishuGuestTier, FeishuTriggerMode } from "../../../shared/feishu.ts";
 import { TargetSelect } from "../../ui/select.tsx";
 
-const PHASE = { loading: "Loading…", offline: "Offline", needs_update: "Needs update", unavailable: "Unavailable", error: "Couldn’t load", ready: "" };
+const PHASE = { loading: "", offline: "Offline", needs_update: "Needs update", unavailable: "Unavailable", error: "Couldn’t load", ready: "" };
 
-export function ChannelGroups({ view, actions, off }: { view: FeishuChannelsView; actions: ChannelsActions; off: boolean }) {
+export function ChannelGroups({ view, shown, actions, off }: { view: FeishuChannelsView; shown: FeishuChannelsView; actions: ChannelsActions; off: boolean }) {
   const [query, search] = useState("");
   const ready = view.nodes.filter(node => node.phase === "ready").map(node => node.key);
   const busy = off || !!actions.busy;
@@ -23,6 +23,8 @@ export function ChannelGroups({ view, actions, off }: { view: FeishuChannelsView
   const groups = view.nodes.flatMap(node => node.groups.map(chat => ({ chat, node })));
   const searchable = groups.length > CHANNELS_GROUP_SEARCH_THRESHOLD;
   const needle = searchable ? query.toLowerCase().trim() : "";
+  // None is an answer only once some computer gave it and no other one can still add to it.
+  const unknown = shown.nodes.some(node => node.phase === "loading") ? "loading" : shown.nodes.some(node => node.phase === "ready") ? undefined : "failed";
   const visible = groups.filter(({ chat }) => chat.name.toLowerCase().includes(needle));
   return (
     <>
@@ -34,17 +36,17 @@ export function ChannelGroups({ view, actions, off }: { view: FeishuChannelsView
             off={busy || node.phase !== "ready" || !view.bot?.canManageGroups} computer={view.multiDevice ? node.name : ""}
             save={policy => actions.setPolicy(node.key, policy)} />
         ))}
-        {!visible.length && <TargetSettingsRow label={needle ? "No matching project groups" : "No project groups yet"} />}
+        {!visible.length && <TargetSettingsRow label={!groups.length && unknown ? "Groups" : needle ? "No matching project groups" : "No project groups yet"} unknown={groups.length ? undefined : unknown} />}
         <TargetSettingsRow label="Resync groups" acts busy={resyncing} off={busy || !ready.length} onOpen={() => actions.resync(ready)} />
       </div>
       {view.multiDevice && <div>
         <GroupTitle name="Computers" />
-        {view.nodes.map(node => (
-          <TargetSettingsRow key={node.key} label={node.name}
+        {shown.nodes.map(node => (
+          <TargetSettingsRow key={node.key} label={node.name} unknown={node.phase === "loading" ? "loading" : undefined}
             value={node.sync === "out_of_sync" ? "Out of sync" : node.sync === "unconfigured" ? "Not synced" : node.status ? LABELS[node.status.state] : PHASE[node.phase]}
             error={actions.errors[`node:${node.key}`] ? "Couldn’t save changes. Try again." : null}
-            control={node.phase === "ready" ? <TargetButton busy={actions.busy === `resync:${node.key}`} off={busy} onClick={() => actions.resync([node.key])}>Resync</TargetButton> :
-              <TargetButton off={busy || node.phase === "offline" || node.phase === "loading"} onClick={() => actions.retryNode(node.key)}>Try again</TargetButton>} />
+            control={node.phase === "ready" ? <TargetButton busy={actions.busy === `resync:${node.key}`} off={busy || !ready.includes(node.key)} onClick={() => actions.resync([node.key])}>Resync</TargetButton> :
+              <TargetButton off={busy || node.phase === "offline"} onClick={() => actions.retryNode(node.key)}>Try again</TargetButton>} />
         ))}
       </div>}
       {!view.multiDevice && !!actions.errors["node:"] && <TargetSettingsRow label="Project groups" error="Couldn’t save changes. Try again." />}

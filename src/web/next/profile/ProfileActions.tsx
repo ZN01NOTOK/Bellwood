@@ -11,7 +11,7 @@ export function ProfileActions({ pm, renewing, switching, readOnly, pinned, pinD
   pm: Pm;
   /** A handoff to a new session is on its way. */
   renewing: boolean;
-  /** So is one to another provider, which starts a new session by itself. */
+  /** So is one to another provider, which starts a new session by itself, or it is not known whether one is. */
   switching: boolean;
   readOnly: boolean;
   pinned: boolean;

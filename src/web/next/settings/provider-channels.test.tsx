@@ -86,6 +86,7 @@ const claudeRow = async (name = vendorLabel("claude")) => within(await screen.fi
 it("shows what an install is doing beside its loader and Cancel", async () => {
   claudeWith({ installed: false, version: null, job: working("install", "Downloading installer…") });
   render(providers, { wrapper });
+  await screen.findByText("Downloading installer…");
   const row = await claudeRow();
   expect(row.getByText("Downloading installer…")).toHaveClass("t-set-value", "t-cut");
   expect(row.getAllByRole("img", { name: "Loading" })).toHaveLength(1);
@@ -95,6 +96,7 @@ it("shows what an install is doing beside its loader and Cancel", async () => {
 it("shows what an update is doing in the list, under the name of the provider", async () => {
   claudeWith({ version: "2.0.1", job: working("update", "Updating CLI…") });
   render(providers, { wrapper });
+  await screen.findByText("Updating CLI…");
   expect((await claudeRow()).getByText("Updating CLI…")).toBeVisible();
   expect(screen.queryByText("2.0.1")).toBeNull();
 });

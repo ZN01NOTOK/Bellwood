@@ -17,8 +17,7 @@ import { infoPageTitle } from "../../info-rows.ts";
 import type { InfoPage } from "../../info-rows.ts";
 import { personaQueryKey, usePersona } from "../../pm-persona.ts";
 import { AreaRoot } from "../../ui/area.tsx";
-import { Empty, LoadFailed } from "../../ui/empty.tsx";
-import { Loader } from "../../ui/loader.tsx";
+import { Empty, Unread } from "../../ui/empty.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { useArchive } from "./home-model.ts";
 import { ProfileActions } from "./ProfileActions.tsx";
@@ -87,12 +86,18 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
     onNavigate(next);
   };
 
-  if (own === "history" && load.phase === "ready") {
+  const persona = load.phase === "ready" ? load.persona : null;
+  const failed = persona === null && (load.phase === "error" || isRetrying) ? `Couldn’t load ${pm.name}` : null;
+  const tryAgain = () => {
+    setRetrying(true);
+    retry();
+  };
+  if (own === "history" && persona) {
     return (
       <AreaRoot area="profile">
         <ProfileHistory
           pm={pm}
-          persona={load.persona}
+          persona={persona}
           readOnly={readOnly}
           bodyRef={body}
           onPersona={set}
@@ -103,26 +108,15 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
       </AreaRoot>
     );
   }
-  if (load.phase !== "ready") {
+  if (!persona && own === "history") {
     return (
       <AreaRoot area="profile">
-        <TargetPanel title={own === null ? pm.name : infoPageTitle(own)} mode="fill" onClose={onClose} {...(own === null ? {} : { onBack: () => onNavigate(null) })}>
-          {load.phase === "error" || isRetrying ? (
-            <LoadFailed
-              busy={load.phase === "loading"}
-              onRetry={() => {
-                setRetrying(true);
-                retry();
-              }}
-            >
-              Couldn’t load {pm.name}
-            </LoadFailed>
-          ) : <Loader size="page" />}
+        <TargetPanel title={infoPageTitle(own)} onClose={onClose} onBack={() => onNavigate(null)}>
+          <Unread failed={failed} busy={load.phase === "loading"} onRetry={tryAgain} />
         </TargetPanel>
       </AreaRoot>
     );
   }
-  const { persona } = load;
   const props = { bodyRef: body, rev, readOnly: archived || readOnly, onBack: () => onNavigate(null), onClose };
   const owner = { kind: "pm", pmId: pm.id } as const;
   const saveMemory = async (text: string) => {
@@ -149,7 +143,8 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
     </AreaRoot>
   );
   if (own === "memory" || own === "persona") {
-    return <AreaRoot area="profile"><Memory {...props} owner={owner} resident={persona.text} onSave={saveMemory} onChange={retry} /></AreaRoot>;
+    const resident = persona ? persona.text : { failed, busy: load.phase === "loading", onRetry: tryAgain };
+    return <AreaRoot area="profile"><Memory {...props} owner={owner} resident={resident} onSave={saveMemory} onChange={retry} /></AreaRoot>;
   }
   if (own === "roles" && project) return <AreaRoot area="profile"><Roles {...props} projectId={project.id} onChange={retry} /></AreaRoot>;
   if (own === "triggers") return <AreaRoot area="profile"><Triggers {...props} triggers={triggers} pmId={pm.id} /></AreaRoot>;
@@ -158,13 +153,15 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
   }
   return (
     <AreaRoot area="profile">
-      <TargetPanel title={pm.name} bodyRef={body} onClose={onClose}>
+      <TargetPanel title={pm.name} bodyRef={body} onClose={onClose}
+        strip={failed && <Strip id="profile" action={{ label: "Try again", onClick: tryAgain, busy: load.phase === "loading" }}>{failed}</Strip>}>
         <ProfileHome
           pm={pm}
           project={project}
           folders={folders}
           triggers={triggers}
           persona={persona}
+          unknown={persona ? undefined : failed ? "failed" : "loading"}
           onPersona={set}
           readOnly={readOnly}
           onOpenPage={openPage}
@@ -178,7 +175,7 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
           <ProfileActions
             pm={pm}
             renewing={renewing}
-            switching={persona.switchingToVendor != null}
+            switching={persona === null || persona.switchingToVendor != null}
             readOnly={readOnly}
             pinned={pinned}
             pinDisabled={pinDisabled}

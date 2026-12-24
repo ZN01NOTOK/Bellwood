@@ -127,7 +127,7 @@ export const UI_TARGET = {
     attachment: 12,
     stop: 3,
   },
-  motionMs: { working: 2400, loading: 750, settle: 440, turn: 160, tint: 120 },
+  motionMs: { working: 2400, loading: 750, settle: 440, turn: 160, tint: 120, wait: 300 },
 } as const;
 
 export const LEGACY_UI_PARTS = {
@@ -232,7 +232,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   strip: { target: ["Strip", "PermissionStrip", "PermissionButtons"] },
   toast: { target: ["ToastPlace", "Toast"] },
   question: { target: ["Question", "PermissionCard"] },
-  empty: { target: ["Empty", "LoadFailed", "EndBar"] },
+  empty: { target: ["Empty", "LoadFailed", "Unread", "EndBar"] },
   fileContent: { target: ["TargetCsv", "TargetInlineFile"] },
   prose: { target: ["TargetProse", "TargetReplyFoot", "TargetOwnMessage"] },
   image: { target: ["TargetImage"] },
@@ -400,8 +400,8 @@ export const TARGET_RULES = [
   },
   {
     id: "target:empty-and-loading",
-    rule: "An empty view is one small icon and a few words. The first screen and a new project show only the message box. While something loads, the loader moves and there are no words. A view that could not load says so in its center with Try again. A folder or one more page that could not load says so on a line of its list, which stays while it is read again. A group with nothing in it says so on a line of its own.",
-    never: ["The word Loading", "A welcome text"],
+    rule: "An empty view is one small icon and a few words. The first screen and a new project show only the message box. While something loads, the loader moves and there are no words. What the app knows by itself shows at once: the title, the groups, the names of the rows and the controls that need no answer. Only a part that is not known yet has the loader, at the end of its row or in the place of its list, and it fails and is asked for again on its own. A row whose state is not known claims nothing, takes no press and keeps its place when the answer comes. An earlier answer stays while it is read again. A loader comes in only after motionMs.wait. A view that could not load says so in its center with Try again. A folder or one more page that could not load says so on a line of its list, which stays while it is read again. A group with nothing in it says so on a line of its own.",
+    never: ["The word Loading", "A welcome text", "A loader in place of what is known", "A state that was not read"],
     retires: [],
   },
   {

@@ -123,14 +123,16 @@ const picks = async (menu: string) => {
 };
 
 describe("the page", () => {
-  it("shows a loader alone, then the account and every computer, this one first", async () => {
+  it("shows every computer at once, this one first, and waits only for the account", async () => {
     let answerAccount!: () => void;
     const once = new Promise<void>((resolve) => { answerAccount = resolve; });
     const { fetch } = globalThis;
     vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => { await once; return fetch(...args); });
     await show(signedIn(), [STUDIO, TOKYO, MAC]);
-    expect(page().getByRole("img", { name: "Loading" })).toBeInTheDocument();
-    expect(page().queryByRole("group")).toBeNull();
+    expect(page().getAllByRole("group").map((item) => item.textContent)).toEqual(["GitHub", "macThis computer", "studio", "tokyoOffline"]);
+    expect(page().getAllByRole("img", { name: "Loading" })).toHaveLength(1);
+    expect(within(row("GitHub")).getByRole("img", { name: "Loading" })).toBeInTheDocument();
+    expect(within(row("GitHub")).queryByRole("button")).toBeNull();
     answerAccount();
     await settle();
     expect(row("GitHub")).toHaveTextContent(/^GitHubalice$/);

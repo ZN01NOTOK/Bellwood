@@ -98,6 +98,7 @@
   --t-motion-settle: 440ms;
   --t-motion-turn: 160ms;
   --t-motion-tint: 120ms;
+  --t-motion-wait: 300ms;
   --t-ease-working: cubic-bezier(0.5, 0, 0.2, 1);
   --t-ease-loading: cubic-bezier(0.6, 0, 0.3, 1);
   --t-ease-settle: cubic-bezier(0.42, 0, 0.58, 1);
@@ -355,6 +356,10 @@ textarea.t-input[data-full] { padding: 0.25rem 1.25rem; min-height: 0; max-heigh
   50% { transform: translateX(0) scaleX(1); }
   100% { transform: translateX(11.4px) scaleX(0); }
 }
+@keyframes t-late {
+  from { visibility: hidden; }
+}
+.t-loader-page, .t-loader[data-late] { animation: t-late var(--t-motion-tint) var(--t-motion-wait) backwards; }
 @media (prefers-reduced-motion: no-preference) {
   .t-mark-dot { animation: t-working var(--t-motion-working) var(--t-ease-working) infinite; }
   .t-loader-head { animation: t-loading-head var(--t-motion-loading) var(--t-ease-loading) infinite alternate; }
@@ -795,6 +800,9 @@ label.t-float-name[for] { cursor: pointer; }
 .t-empty-icon > svg { width: 1.25rem; height: 1.25rem; }
 .t-empty-text { max-width: 100%; overflow-wrap: anywhere; text-wrap: balance; }
 .t-empty-action { max-width: 100%; margin-top: 0.25rem; }
+.t-unread { display: grid; height: 100%; min-height: 7.5rem; flex: 1; }
+.t-unread:not(:only-child) { height: auto; }
+.t-unread:not(:only-child) > .t-empty { padding-bottom: 0; }
 .t-end-bar { overflow: hidden; border-radius: var(--t-radius-message-box); background: var(--t-base); box-shadow: 0 0 0 1px var(--t-rim), var(--t-shadow-message-box); }
 .t-end-bar > .t-strip { border-bottom: 0; }
 .t-end-bar .t-strip-actions { margin: 0.125rem 0; }

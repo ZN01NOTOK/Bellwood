@@ -529,7 +529,12 @@ export function useFeishuChannels(devices: readonly SettingsComputer[] | null, a
     )) refreshAll(qc, targets);
     previous.current = view.nodes;
   }, [view.nodes, qc, targets]);
+  // An earlier answer is shown as it was while it is checked, but only `view` says what can be changed now.
+  const shown = useMemo(
+    () => (results.some((result) => result.retained) ? channelsViewOf(computers, results.map((result) => ({ ...result, retained: false })), account, keep) : view),
+    [computers, results, account, keep, view],
+  );
   const display = keep ? results.find((result, index) => computers[index]?.key === LOCAL_DEVICE && result.data?.registration)?.data ??
     results.find(result => result.data?.appId)?.data : undefined;
-  return { view, display, fetching, actions: useChannelsActions(qc, view, targets) };
+  return { view, shown, display, fetching, actions: useChannelsActions(qc, view, targets) };
 }

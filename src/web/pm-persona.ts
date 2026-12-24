@@ -19,6 +19,7 @@ import { useLeaveCheck } from "./leave-checks.ts";
 import { useModelCatalog } from "./models.tsx";
 import { draftOf, settingOf, type AgentDraft, type AgentRowKey } from "./components/AgentRows.tsx";
 import { guardedQueryFn, queryGenerationOf, useHubQueryClient, type QueryGeneration } from "./query-client.ts";
+import { retainedRead } from "./read-cache.ts";
 
 export type PersonaLoad = { phase: "loading" } | { phase: "error"; info: ErrorInfo } | { phase: "ready"; persona: PersonaView };
 
@@ -59,7 +60,7 @@ export function usePersona(pmId: number, rev: number, enabled = true) {
     {
       queryKey,
       queryFn: guardedQueryFn(qc, genId, queryKey, () => client.fetchPersona(pmId)),
-      staleTime: 0,
+      ...retainedRead(),
       enabled,
     },
     qc,

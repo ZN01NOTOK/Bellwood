@@ -7,8 +7,6 @@ import { useDeviceRead } from "../../read-view.ts";
 import type { SettingsComputer } from "../../settings-device-target.ts";
 import { useProviderSheet } from "../../settings-drafts.ts";
 import { useProvidersSetting } from "../../settings-model.ts";
-import { LoadFailed } from "../../ui/empty.tsx";
-import { Loader } from "../../ui/loader.tsx";
 import { SettingsRefresh } from "./SettingsRefresh.tsx";
 import { computerIssue } from "./computer-issue.ts";
 import { TargetPanel } from "../../ui/panel.tsx";
@@ -48,8 +46,9 @@ export function ProvidersPage({ device, computers, onClose, escape }: {
   useImperativeHandle<(() => void) | null, (() => void) | null>(escape, () => (sheet && item ? back : null));
   const failed = status?.providers.find(p => p.job?.phase === "failed" && (!item || p === item));
   const update = failed?.job?.kind === "update";
-  const message = computerIssue(writable) ?? (failure?.key === deviceKey ? failure.text :
-    model.loadError ? errorLine(model.loadError) : null);
+  const unknown = status ? undefined : model.loading && writable ? "loading" : "failed";
+  const message = computerIssue(writable) ?? (unknown === "loading" ? null : failure?.key === deviceKey ? failure.text :
+    model.loadError ? errorLine(model.loadError) : unknown ? "Couldn’t load providers" : null);
   const retry = message ? refresh : failed && (update ? failed.canUpdate : failed.canInstall)
     ? () => void (update ? model.update(failed.vendor) : model.install(failed.vendor)) : null;
   const notice = message ?? (failed ? `Couldn’t ${update ? "update" : "install"} ${failed.label}` : "");
@@ -59,10 +58,9 @@ export function ProvidersPage({ device, computers, onClose, escape }: {
   return (
     <TargetPanel key={sheet?.id ?? deviceKey} place="settings" title={title} onClose={onClose}
       {...(detail ? { onBack: back } : {})}
-      mode={!status && computers.length < 2 ? "fill" : "scroll"}
       actions={!detail && <SettingsRefresh busy={refreshing} disabled={!writable} refresh={refresh} />}
-      strip={status && notice && hidden !== noticeId && (
-        <Strip place="settings" id={noticeId} onDismiss={() => setHidden(noticeId)}
+      strip={notice && hidden !== noticeId && (
+        <Strip place="settings" id={noticeId} {...(status ? { onDismiss: () => setHidden(noticeId) } : {})}
           {...(retry && writable ? { action: { label: "Try again", onClick: retry, off: !!model.busyKey, busy: model.busyKey === (message || !failed ? "refresh" : `${update ? "update" : "install"}:${failed.vendor}`) } } : {})}>{notice}</Strip>
       )}>
       {detail ? sheet.mode === "signin" ? (
@@ -71,12 +69,8 @@ export function ProvidersPage({ device, computers, onClose, escape }: {
       ) : (
         <ProviderAccount item={item} model={model} off={!writable} onSwitch={() => setMode("signin", true, sheet)} onDone={() => close(sheet)} />
       ) : (
-        <>
-          {(status || computers.length > 1) && <ProviderList computers={computers} model={model} off={!writable}
-            onOpen={(vendor, signin) => open(signin ? { vendor, deviceKey, mode: "signin", returnToAccount: false } : { vendor, deviceKey, mode: "account" })} />}
-          {!status && (model.loading ? <Loader size="page" /> :
-            <LoadFailed busy={refreshing} {...(writable ? { onRetry: refresh } : {})}>{message ?? "Couldn’t load providers"}</LoadFailed>)}
-        </>
+        <ProviderList computers={computers} model={model} unknown={unknown} off={!writable}
+          onOpen={(vendor, signin) => open(signin ? { vendor, deviceKey, mode: "signin", returnToAccount: false } : { vendor, deviceKey, mode: "account" })} />
       )}
     </TargetPanel>
   );

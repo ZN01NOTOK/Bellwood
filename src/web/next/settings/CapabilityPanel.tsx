@@ -8,7 +8,7 @@ import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { useReadView } from "../../data-view.ts";
 import { errorLine, errorText } from "../../format.ts";
 import { TargetButton } from "../../ui/button.tsx";
-import { Empty, LoadFailed } from "../../ui/empty.tsx";
+import { Empty, Unread } from "../../ui/empty.tsx";
 import { TargetField } from "../../ui/input.tsx";
 import { Loader } from "../../ui/loader.tsx";
 import { SettingsRefresh } from "./SettingsRefresh.tsx";
@@ -25,12 +25,13 @@ export function CapabilityPanel({ scope, client, lead, writable, computer, child
   back: RefObject<(() => void) | null> | undefined;
   scope: CapabilityScope; client: HubClient; lead: AgentVendor | null; writable: boolean; computer: string; children: ReactNode; onClose: () => void;
 }) {
-  const vendor = useVendorSyncSetting(client, "capabilities");
+  const vendor = useVendorSyncSetting(client, "capabilities", { keep: true });
   const [sync, setSync] = useState(false);
-  const { preview, scanning, scanError, previewVendorSync, changes } = vendor;
+  const { preview, isEarlier, scanning, scanError, previewVendorSync, changes } = vendor;
+  const isDue = !preview || isEarlier;
   useEffect(() => {
-    if (writable && scope.kind !== "router" && !preview && !scanning && !scanError) previewVendorSync();
-  }, [writable, scope.kind, preview, scanning, scanError, previewVendorSync]);
+    if (writable && scope.kind !== "router" && isDue && !scanning && !scanError) previewVendorSync();
+  }, [writable, scope.kind, isDue, scanning, scanError, previewVendorSync]);
   const [search, setSearch] = useState("");
   const query = useCapabilitiesView(scope, writable, client);
   const read = useReadView({ device: client.device, pmId: scope.kind === "pm" ? scope.pmId : null }, query);
@@ -50,13 +51,13 @@ export function CapabilityPanel({ scope, client, lead, writable, computer, child
     >
       <div>
         {children}
-        {scope.kind !== "router" && <TargetSettingsRow label="CLI config sync" value={changes ? changes + (changes === 1 ? " change" : " changes") : undefined} onOpen={() => setSync(true)} />}
+        {scope.kind !== "router" && <TargetSettingsRow label="CLI config sync" value={scanning && !preview ? <Loader size="button" late /> : changes ? changes + (changes === 1 ? " change" : " changes") : undefined} onOpen={() => setSync(true)} />}
         {changed > 0 && <TargetSettingsRow label={changed + " changed here"} control={<TargetButton off={!writable} onClick={editor.reset}>Reset</TargetButton>} />}
       </div>
-      {!view ? issue ? <LoadFailed {...(writable ? { onRetry: () => void editor.refresh() } : {})}>{issue}</LoadFailed> : <Loader size="page" /> : (
+      <TargetField icon={<Search />} type="search" aria-label="Search capabilities" value={search} placeholder="Search" onChange={event => setSearch(event.target.value)} />
+      {!view ? <Unread failed={issue} busy={editor.refreshing} onRetry={writable ? () => void editor.refresh() : undefined} /> : (
         <>
           {lead && !vendorSupportsAnyCapabilityIsolation(lead, view.inventory) && <Strip place="settings" news>{vendorLabel(lead)} uses global config only. Switches apply to other providers.</Strip>}
-          <TargetField icon={<Search />} type="search" aria-label="Search capabilities" value={search} placeholder="Search" onChange={event => setSearch(event.target.value)} />
           {sections.length === 0 && <Empty>{search.trim() ? "No matches" : "No capabilities found"}</Empty>}
           {sections.map(section => (
             <div key={section.id}>

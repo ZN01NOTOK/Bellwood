@@ -72,7 +72,7 @@ const row = (name: string) => screen.getByRole("group", { name });
 const button = (name: string) => screen.getByRole("button", { name });
 const open = async (props: Parameters<typeof Column>[0] = {}) => {
   const view = render(<Column {...props} />);
-  await screen.findByRole("group", { name: "Model" });
+  await waitFor(() => expect(row("Model").textContent).not.toBe("Model"));
   return view;
 };
 /** Confirmations and strips take no press that began in their first half second. */
@@ -165,14 +165,51 @@ describe("Profile home", () => {
     render(<Column />);
     const again = await screen.findByRole("button", { name: "Try again" });
     expect(screen.getByRole("alert")).toHaveTextContent(`Couldn’t load ${NAME}`);
+    expect(row("Model").textContent).toBe("Model");
+    expect(button("New session")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Archive")).not.toHaveAttribute("aria-disabled");
     let answer!: (reply: { status: number; body: PersonaView }) => void;
     api.getPersona = () => new Promise((resolve) => {
       answer = resolve;
     });
-    await userEvent.click(again);
+    await settled();
+    await pointerClick(again);
     await waitFor(() => expect(button("Try again")).toHaveAttribute("aria-busy", "true"));
     await act(async () => answer({ status: 200, body: PERSONA }));
-    expect(await screen.findByRole("group", { name: "Model" })).toHaveTextContent("Opus High");
+    await waitFor(() => expect(row("Model")).toHaveTextContent("Opus High"));
+  });
+
+  it("names the rows before the profile is read, and what does not depend on it can be used", async () => {
+    let answer!: (reply: { status: number; body: PersonaView }) => void;
+    api.getPersona = () => new Promise((resolve) => {
+      answer = resolve;
+    });
+    const calls = actions();
+    render(<Column {...calls} />);
+    expect(screen.getAllByRole("group").map((group) => group.textContent)).toEqual([
+      "Model", "FallbackDefault (Off)", "Folderpay-gateway", "Triggers1", "Capabilities", "Memory", "Worker roles", "Environment", "Worktree setupNone", "History",
+    ]);
+    expect(within(row("Model")).queryByRole("button")).toBeNull();
+    expect(button("New session")).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(within(row("Folder")).getByRole("button"));
+    expect(calls.onBrowseFolder).toHaveBeenCalledWith(FOLDER.id);
+    await act(async () => answer({ status: 200, body: PERSONA }));
+    await waitFor(() => expect(row("Model")).toHaveTextContent("Opus High"));
+    expect(button("New session")).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("reads the files of Memory beside the profile, and opens nothing until both are there", async () => {
+    let answer!: (reply: { status: number; body: PersonaView }) => void;
+    api.getPersona = () => new Promise((resolve) => {
+      answer = resolve;
+    });
+    const tree = vi.spyOn(api, "getMemoryTree");
+    render(<Column start="memory" />);
+    await waitFor(() => expect(tree).toHaveBeenCalled());
+    expect(within(row("MEMORY.md")).getByRole("button")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByText("No memory yet")).toBeNull();
+    await act(async () => answer({ status: 200, body: PERSONA }));
+    await waitFor(() => expect(within(row("MEMORY.md")).getByRole("button")).not.toHaveAttribute("aria-disabled"));
   });
 
   it("clears the profile and a picked model when access ends", async () => {
@@ -181,7 +218,7 @@ describe("Profile home", () => {
     await pick("Sonnet");
     api.getPersona = () => ({ status: 403, body: { code: "forbidden", error: "forbidden" } });
     act(() => revokeReadScope({ kind: "project", device: "", pmId: 1, projectIds: [1], conversationIds: [2] }));
-    await waitFor(() => expect(screen.queryByRole("group", { name: "Model" })).toBeNull());
+    await waitFor(() => expect(row("Model").textContent).toBe("Model"));
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(queryClient.getQueryData(["persona", "", 1])).toBeUndefined();
   });

@@ -4,6 +4,7 @@ import type { Ref } from "react";
 import { useEffect, useRef, useState } from "react";
 import { useReadEnded } from "../../data-view.ts";
 import { guardedQueryFn, useHubQueryClient } from "../../query-client.ts";
+import { retainedRead } from "../../read-cache.ts";
 import { useRegisterUnsaved } from "../../unsaved-guard.tsx";
 import { failure } from "./home-model.ts";
 
@@ -17,7 +18,7 @@ export interface PageProps {
 
 export function useProfileRead<T>(queryKey: QueryKey, generation: string, fetcher: (signal?: AbortSignal) => Promise<T>, rev: number) {
   const qc = useHubQueryClient();
-  const query = useQuery({ queryKey, queryFn: guardedQueryFn(qc, generation, queryKey, fetcher), staleTime: 0 }, qc);
+  const query = useQuery({ queryKey, queryFn: guardedQueryFn(qc, generation, queryKey, fetcher), ...retainedRead() }, qc);
   const previous = useRef(rev);
   const { refetch } = query;
   useEffect(() => {

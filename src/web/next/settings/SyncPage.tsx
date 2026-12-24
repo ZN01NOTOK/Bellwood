@@ -3,8 +3,7 @@ import { useImperativeHandle, useState } from "react";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { errorLine } from "../../format.ts";
 import { TargetButton } from "../../ui/button.tsx";
-import { Empty, LoadFailed } from "../../ui/empty.tsx";
-import { Loader } from "../../ui/loader.tsx";
+import { Empty, Unread } from "../../ui/empty.tsx";
 import { SettingsRefresh } from "./SettingsRefresh.tsx";
 import { computerIssue } from "./computer-issue.ts";
 import { TargetPanel } from "../../ui/panel.tsx";
@@ -35,7 +34,7 @@ export function SyncPage({ vendor, writable, onBack, onClose, back }: {
       foot={preview && !item && !vendor.isEmptyPreview && <TargetSettingsRow label={changes ? changes + (changes === 1 ? " change" : " changes") : "Everything is in sync"}
         control={changes > 0 && <TargetButton kind="main" busy={applying} off={locked} onClick={applyVendorSync}>Sync</TargetButton>} />}
     >
-      {!preview ? issue ? <LoadFailed {...(writable ? { onRetry: previewVendorSync } : {})}>{issue}</LoadFailed> : <Loader size="page" />
+      {!preview ? <Unread failed={issue} onRetry={writable ? previewVendorSync : undefined} />
         : item ? <SyncDetail key={selected} item={item} locked={locked} vendor={vendor} />
         : vendor.isEmptyPreview ? <Empty>Everything is in sync</Empty>
         : <SyncRows vendor={vendor} locked={locked} select={select} />}

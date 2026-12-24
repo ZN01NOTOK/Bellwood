@@ -253,6 +253,8 @@ interface TargetRowName {
   file?: boolean;
   label: string;
   error?: string | null;
+  /** The state of the row was not read, so it shows only its name, with a loader while the answer is on its way, and takes no press. */
+  unknown?: "loading" | "failed" | undefined;
 }
 
 type TargetSettingsRowProps = TargetRowName & (
@@ -335,8 +337,14 @@ function useAskedFocus(row: RefObject<HTMLElement | null>, asks: boolean): void 
   }, [asks, row]);
 }
 
+/** While the state of a row is unknown, only its name is left, so it claims nothing and there is nothing to press. */
+const knownOf = ({ unknown, ...row }: TargetSettingsRowProps): Omit<TargetSettingsRowProps, "unknown"> => (
+  unknown === undefined ? row : { label: row.label, off: unknown === "failed", value: unknown === "loading" && <TargetLoader size="button" late /> }
+);
+
 /** Target look: a name on the left and at most one value and one control on the right. */
-export function TargetSettingsRow({ label, file, code, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, off = false, question, swap, columns, error, ...rest }: TargetSettingsRowProps) {
+export function TargetSettingsRow(props: TargetSettingsRowProps) {
+  const { label, file, code, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, off = false, question, swap, columns, error, ...rest } = knownOf(props);
   // As the trigger of a popover, the row gets the props of its button from Radix. A view never writes them.
   const trigger: ComponentProps<"button"> = rest;
   const floats = trigger["aria-haspopup"] !== undefined;
@@ -357,7 +365,7 @@ export function TargetSettingsRow({ label, file, code, value, inlineAction, cont
     ),
   } : swap;
   const failed = error != null && error !== "";
-  const hasValue = value !== undefined && value !== null && value !== "";
+  const hasValue = value !== undefined && value !== null && value !== false && value !== "";
   const hasControl = inlineAction !== undefined || (control !== undefined && control !== null && control !== false);
   const Turn = expanded ? TargetChevronUp : floats || expanded === false ? TargetChevronDown : TargetChevronRight;
   const nameText = <TruncatedText id={name} className="t-set-name">{label}</TruncatedText>;
@@ -393,7 +401,7 @@ export function TargetSettingsRow({ label, file, code, value, inlineAction, cont
     );
   }
   return (
-    <div ref={row} className="t-set" data-code={code || undefined} data-opens={(opens && !still) || undefined} data-off={(opens && off && !busy) || undefined} data-error={failed || undefined}>
+    <div ref={row} className="t-set" data-code={code || undefined} data-opens={(opens && !still) || undefined} data-off={(off && !busy) || undefined} data-error={failed || undefined}>
       <div className="t-set-row" role="group" aria-labelledby={name} aria-describedby={failed ? note : undefined}>
         {opens
           ? <button

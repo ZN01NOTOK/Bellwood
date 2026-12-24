@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { VendorSyncApplyRequest, VendorSyncApplyResponse, VendorSyncChoice, VendorSyncPreviewResponse } from "../shared/index.ts";
 import { invalidateDeviceCapabilities } from "./capabilities-model.ts";
@@ -6,7 +7,8 @@ import { useReadEnded, useReadMutation } from "./data-view.ts";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { webErrorText, type ErrorLike } from "./format.ts";
-import { advanceQueryGenerationsWithPrefix, useHubQueryClient } from "./query-client.ts";
+import { advanceQueryGeneration, advanceQueryGenerationsWithPrefix, useHubQueryClient } from "./query-client.ts";
+import { retainedRead } from "./read-cache.ts";
 import { syncChangeCount } from "./vendor-sync-view.ts";
 export { visibleMcpVendorBadges } from "./vendor-sync-view.ts";
 
@@ -46,10 +48,33 @@ interface VendorSyncView {
   readonly device: DeviceKey;
   readonly session: VendorSyncSession | null;
   readonly summary: string | null;
+  /** The session is what an earlier visit read, so it is still to be read again. */
+  readonly isEarlier?: boolean;
 }
 type VendorSyncApplyVars = VendorSyncScope & { readonly client: HubClient; readonly session: VendorSyncSession | null; remove?: Pick<VendorSyncChoice, "kind" | "key"> };
 
 const VENDOR_SYNC_MUTATION_KEY = (step: "scan" | "apply", device: DeviceKey) => ["vendor-sync", step, device] as const;
+
+const keptPreviewKey = (device: DeviceKey) => ["vendor-sync", "preview", device] as const;
+
+/** Keeps the last preview for the next visit, inside the same budget as other reads. */
+function keepPreview(qc: QueryClient, device: DeviceKey, preview: VendorSyncPreviewResponse): void {
+  const queryKey = keptPreviewKey(device);
+  // Created first, since a write alone would give it the default lifetime instead of the off-screen one.
+  qc.getQueryCache().build(qc, qc.defaultQueryOptions({ queryKey, ...retainedRead() }));
+  advanceQueryGeneration(qc, queryKey.join(":"));
+  qc.setQueryData<VendorSyncPreviewResponse>(queryKey, preview);
+}
+
+function sessionOf(scope: VendorSyncScope, preview: VendorSyncPreviewResponse): VendorSyncSession {
+  const choices = new Map(preview.choices?.map(item => [item.kind + ":" + item.key, item.choice]));
+  return {
+    ...scope,
+    preview,
+    checkedMcp: new Set(preview.mcpServers.filter(item => (choices.get("mcp:" + item.key) ?? (item.hostBound ? "skip" : "sync")) === "sync").map((item) => item.key)),
+    checkedSkills: new Set(preview.skills.filter(item => choices.get("skill:" + item.key) !== "skip").map((item) => item.key)),
+  };
+}
 
 function buildApplyRequest(session: VendorSyncSession, remove?: VendorSyncApplyVars["remove"]): VendorSyncApplyRequest {
   if (remove) return { selectedMcpKeys: [], selectedSkillKeys: [], removeMcpKeys: remove.kind === "mcp" ? [remove.key] : [], removeSkillKeys: remove.kind === "skill" ? [remove.key] : [] };
@@ -77,13 +102,18 @@ function buildApplyRequest(session: VendorSyncSession, remove?: VendorSyncApplyV
   };
 }
 
-export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSyncEntry = "providers") {
+/** With keep, it starts from what the last visit read. The caller reads again while isEarlier is true. */
+export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSyncEntry = "providers", { keep = false }: { keep?: boolean } = {}) {
   const qc = useHubQueryClient();
   const contextClient = useClient();
   const client = explicitClient ?? contextClient;
   const targetDevice = client.device ?? LOCAL_DEVICE;
-  const [view, setView] = useState<VendorSyncView>({ device: targetDevice, session: null, summary: null });
-  if (view.device !== targetDevice) setView({ device: targetDevice, session: null, summary: null });
+  const start = (): VendorSyncView => {
+    const kept = keep ? qc.getQueryData<VendorSyncPreviewResponse>(keptPreviewKey(targetDevice)) : undefined;
+    return { device: targetDevice, session: kept ? sessionOf({ device: targetDevice, entry }, kept) : null, summary: null, isEarlier: kept !== undefined };
+  };
+  const [view, setView] = useState<VendorSyncView>(start);
+  if (view.device !== targetDevice) setView(start());
   const session = view.device === targetDevice ? view.session : null;
   const current = sameScope(session, targetDevice, entry) ? session : null;
   const preview = current?.preview ?? null;
@@ -107,6 +137,7 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
       onSuccess: (result, { session: applied }) => {
         if (!applied) return;
         invalidateDeviceCapabilities(qc, applied.device);
+        qc.removeQueries({ queryKey: keptPreviewKey(applied.device) });
         setView((prev) => (prev.device === applied.device && prev.session?.preview === applied.preview ? { device: prev.device, session: null, summary: formatVendorSyncSummary(result) } : prev));
       },
     },
@@ -140,17 +171,12 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
         if (scanGenRef.current !== gen) return;
         resetApply();
         resetChoice();
-        const choices = new Map(data.choices?.map(item => [item.kind + ":" + item.key, item.choice]));
-        const next: VendorSyncSession = {
-          ...scope,
-          preview: data,
-          checkedMcp: new Set(data.mcpServers.filter(item => (choices.get("mcp:" + item.key) ?? (item.hostBound ? "skip" : "sync")) === "sync").map((item) => item.key)),
-          checkedSkills: new Set(data.skills.filter(item => choices.get("skill:" + item.key) !== "skip").map((item) => item.key)),
-        };
-        setView((prev) => (prev.device === scope.device ? { ...prev, session: next } : prev));
+        if (keep) keepPreview(qc, scope.device, data);
+        const next = sessionOf(scope, data);
+        setView((prev) => (prev.device === scope.device ? { ...prev, session: next, isEarlier: false } : prev));
       },
     });
-  }, [client, entry, mutateScan, resetApply, resetChoice, targetDevice]);
+  }, [client, entry, keep, mutateScan, qc, resetApply, resetChoice, targetDevice]);
 
   const applyVendorSync = useCallback(() => {
     mutateApply({ client, device: targetDevice, entry, session: current });
@@ -165,7 +191,11 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
     });
     resetApply();
     if (!current.preview.choices) update();
-    else save({ kind, key, choice: on ? "sync" : "skip" }, { onSuccess: update });
+    else save({ kind, key, choice: on ? "sync" : "skip" }, { onSuccess: () => {
+      // What was kept still holds the choice from before this one.
+      qc.removeQueries({ queryKey: keptPreviewKey(targetDevice) });
+      update();
+    } });
   };
   const toggleMcp = (key: string, on: boolean) => choose("mcp", key, on);
   const toggleSkill = (key: string, on: boolean) => choose("skill", key, on);
@@ -192,6 +222,7 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
 
   return {
     preview,
+    isEarlier: current !== null && view.isEarlier === true,
     checkedMcp,
     checkedSkills,
     lastSummary,

@@ -11,7 +11,8 @@ export interface HomeRow {
 }
 
 export interface HomeRowsInput {
-  readonly persona: Pick<PersonaView, "text" | "changes" | "findings" | "memoryFileCount" | "envKeyCount" | "workerRoleCount">;
+  /** Null while it is not known. */
+  readonly persona: Pick<PersonaView, "text" | "changes" | "findings" | "memoryFileCount" | "envKeyCount" | "workerRoleCount"> | null;
   readonly folders: readonly Pick<ProjectFolder, "path">[];
   readonly triggers: readonly Pick<TriggerRecord, "status">[];
   /** How many capabilities this project sets for itself, or null while it is not known. */
@@ -22,7 +23,7 @@ export interface HomeRowsInput {
 
 const countOf = (count: number | null | undefined): string | null => (count == null ? null : count === 0 ? "None" : String(count));
 
-function memoryValue({ text, findings, memoryFileCount }: HomeRowsInput["persona"]): string | null {
+function memoryValue({ text, findings, memoryFileCount }: NonNullable<HomeRowsInput["persona"]>): string | null {
   const issues = findings?.filter(isSupportedMemoryFinding).length ?? 0;
   if (issues > 0) return issues === 1 ? "1 issue" : `${issues} issues`;
   if (memoryFileCount == null) return null;
@@ -39,10 +40,10 @@ export function homeRows({ persona, folders, triggers, changedCapabilities, arch
     only ? row("folders", folderBaseName(only.path), "Folder") : row("folders", countOf(folders.length)),
     row("triggers", countOf(triggers.filter(({ status }) => status === "active").length)),
     ...(archived ? [] : [row("capabilities", changedCapabilities === null ? null : changedCapabilities === 0 ? "Default" : `${changedCapabilities} changed`)]),
-    row("memory", memoryValue(persona)),
-    ...(project ? [row("roles", countOf(persona.workerRoleCount))] : []),
-    row("environment", countOf(persona.envKeyCount)),
+    row("memory", persona && memoryValue(persona)),
+    ...(project ? [row("roles", countOf(persona?.workerRoleCount))] : []),
+    row("environment", countOf(persona?.envKeyCount)),
     ...(project ? [row("worktree", project.setupCommand?.trim() ? "Configured" : "None")] : []),
-    row("history", countOf(persona.changes.length)),
+    row("history", countOf(persona?.changes.length)),
   ];
 }

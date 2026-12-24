@@ -13,9 +13,11 @@ import { TargetSwitch } from "../../ui/switch.tsx";
 import { MoreHorizontal } from "../../ui/target-icons.ts";
 import { ChannelBinding } from "./ChannelBinding.tsx";
 
-export function ChannelBot({ status, view, account, actions, off }: {
+export function ChannelBot({ status, view, shown, account, actions, off }: {
   status: FeishuStatusView;
   view: FeishuChannelsView;
+  /** The same with earlier answers that are being checked, only to read. */
+  shown: FeishuChannelsView;
   account: ReturnType<typeof useAccount>;
   actions: ChannelsActions;
   off: boolean;
@@ -26,6 +28,8 @@ export function ChannelBot({ status, view, account, actions, off }: {
   const locked = actions.busy !== null || off;
   const { priority, hubOrder, bot } = view;
   const host = hubOrder?.find(row => row.isHub);
+  const shownHost = shown.hubOrder?.find(row => row.isHub);
+  const isHostUnread = !shownHost && shown.nodes.some(node => node.phase === "loading");
   const options = hubOrder?.map(row => ({
     label: row.name, value: row.id, disabled: row.rank === null || !canHost(row, status.appId !== null),
   }));
@@ -48,8 +52,8 @@ export function ChannelBot({ status, view, account, actions, off }: {
         control={<TargetSwitch aria-label="Dissolve its project groups too" checked={dissolve} disabled={locked} onCheckedChange={setDissolve} />} />}
       {confirm && view.hasOfflineComputers && <TargetSettingsRow label="Offline computers disconnect when they reconnect" />}
       {!options && status.appId && <TargetSettingsRow label="Host computer" value={status.hosting === false ? "Waiting for host" : view.local.name || "This computer"} />}
-      {options && <TargetSettingsRow label="Host computer" value={account.busy ? "Switching…" : undefined}
-        control={<TargetSelect label="Host computer" value={host?.id ?? "Waiting for host"} options={options} disabled={locked || !!account.busy || !options.length}
+      {options && <TargetSettingsRow label="Host computer" unknown={isHostUnread ? "loading" : undefined} value={account.busy ? "Switching…" : undefined}
+        control={<TargetSelect label="Host computer" value={shownHost?.id ?? "Waiting for host"} options={options} disabled={locked || !!account.busy || !options.length}
           onValueChange={promote} />} />}
       {host?.rank && host.rank > 1 && canHost(host, !!status.appId) && <TargetSettingsRow label={host.name}
         control={<TargetButton off={locked || !!account.busy} onClick={() => promote(host.id)}>Keep as host</TargetButton>} />}

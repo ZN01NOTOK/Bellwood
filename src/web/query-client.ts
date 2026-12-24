@@ -8,7 +8,7 @@ import { QUERY_GENERATIONS_MAX } from "./limits.ts";
 
 notifyManager.setScheduler(queueMicrotask);
 
-const DEFAULT_QUERY_STALE_TIME_MS = 30_000;
+export const DEFAULT_QUERY_STALE_TIME_MS = 30_000;
 export const DEFAULT_QUERY_GC_TIME_MS = 5 * 60_000;
 
 function createHubQueryClient(): QueryClient {

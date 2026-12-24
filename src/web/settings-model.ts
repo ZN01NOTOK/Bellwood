@@ -71,6 +71,7 @@ export {
   visibleAuthMethodsForTarget,
 } from "./provider-auth-flow.ts";
 import { refreshProviderData } from "./quota.ts";
+import { retainedRead } from "./read-cache.ts";
 import { useSettingsDeviceTarget, type SettingsComputer } from "./settings-device-target.ts";
 
 export { ACCOUNT_QUERY_KEY };
@@ -388,7 +389,7 @@ export function useBrowserSessions({
       queryKey: BROWSER_SESSIONS_QUERY_KEY,
       queryFn: async () => (await fetchBrowserSessions()).sessions,
       enabled,
-      staleTime: 0,
+      ...retainedRead(),
       refetchInterval: enabled && pollWhileActive ? SESSIONS_POLL_MS : false,
     },
     qc,
@@ -870,7 +871,7 @@ export function useProvidersSetting({
       queryKey,
       queryFn: providerStatusQuery(qc, effectiveDeviceKey, () => targetClient.fetchProviders()),
       enabled,
-      staleTime: 0,
+      ...retainedRead(),
       refetchInterval: (query) =>
         enabled && pageVisible && hasActiveProviderWork(query.state.data) ? PROVIDER_ACTIVE_POLL_MS : false,
     },

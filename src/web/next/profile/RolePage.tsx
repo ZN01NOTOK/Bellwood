@@ -7,9 +7,8 @@ import { useClient } from "../../device-scope.tsx";
 import { useHubQueryClient } from "../../query-client.ts";
 import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
 import { Confirm } from "../../ui/confirm.tsx";
-import { Empty, LoadFailed } from "../../ui/empty.tsx";
+import { Empty, Unread } from "../../ui/empty.tsx";
 import { TargetField } from "../../ui/input.tsx";
-import { Loader } from "../../ui/loader.tsx";
 import { Menu, MenuItem } from "../../ui/menu.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { GroupTitle } from "../../ui/row.tsx";
@@ -28,7 +27,9 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
   const qc = useHubQueryClient();
   const queryKey = workerRoleDetailQueryKey(client.device, projectId, id);
   const detail = useProfileRead(queryKey, workerRoleDetailGenId(client.device, projectId, id), signal => client.fetchWorkerRole(projectId, id, signal), page.rev);
-  const role = detail.data;
+  // The list already holds the name, the summary and the score. The memory comes with the detail.
+  const role = detail.data ?? roles.find(known => known.id === id);
+  const memory = detail.data?.memory;
   const [sub, show] = useState<"memory" | "environment" | null>(null);
   const [dialog, ask] = useState<"rename" | "archive" | "overwrite" | null>(null);
   const [editing, edit] = useState(false);
@@ -37,11 +38,11 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
   const action = useAction();
   if (!role) return (
     <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} onBack={page.onBack} title="Worker role">
-      {detail.isError ? <LoadFailed onRetry={() => void detail.refetch()}>Couldn’t load role</LoadFailed> : <Loader size="page" />}
+      <Unread failed={detail.isError && "Couldn’t load role"} onRetry={() => void detail.refetch()} />
     </TargetPanel>
   );
   const archived = role.archivedAt !== null;
-  const locked = page.readOnly || action.busy || detail.isError;
+  const locked = page.readOnly || action.busy || detail.isError || !detail.data;
   const update = async (body: UpdateWorkerRoleRequest) => {
     await sendForRead(qc, { queryKey }, () => client.putWorkerRole(projectId, id, body),
       answer => commitWorkerRoleDetail(qc, client.device, projectId, answer.role));
@@ -49,9 +50,9 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
   };
   const refresh = () => { void invalidateWorkerRoleDetail(qc, client.device, projectId, id); onChange(); };
   const child = { rev: page.rev, bodyRef: page.bodyRef, onClose: page.onClose, readOnly: locked || archived, owner: { kind: "role", roleId: id } as const, onChange: refresh, onBack: () => show(null) };
-  if (sub === "memory") return <Memory {...child} resident={role.memory} onSave={async text => {
+  if (sub === "memory" && memory !== undefined) return <Memory {...child} resident={memory} onSave={async text => {
     await update({ text });
-    return () => update({ text: role.memory });
+    return () => update({ text: memory });
   }} />;
   if (sub === "environment") return <Environment {...child} />;
   const problem = checkWorkerRoleSummary(draft.text);
@@ -69,7 +70,7 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
     refresh();
     page.onBack();
   });
-  const strip = detail.isError ? <LoadFailed onRetry={() => void detail.refetch()}>Couldn’t refresh role</LoadFailed>
+  const strip = detail.isError ? <Strip id="role-read" action={{ label: "Try again", onClick: () => void detail.refetch(), busy: detail.isFetching }}>Couldn’t refresh role</Strip>
     : action.error && !dialog ? <Strip id="role" onDismiss={action.reset}>{action.error}</Strip>
     : draft.conflict && <Strip id="summary" action={{ label: "Load it", onClick: cancel }}>Use when changed while you were editing</Strip>;
   return (
@@ -87,7 +88,7 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
           </div>
         </div>
       ) : <TargetSettingsRow acts label="Use when" value={role.summary} onOpen={locked || archived ? undefined : () => edit(true)} />}
-      <TargetSettingsRow label="Memory" onOpen={() => show("memory")} />
+      <TargetSettingsRow label="Memory" unknown={memory !== undefined ? undefined : detail.isError ? "failed" : "loading"} onOpen={() => show("memory")} />
       <TargetSettingsRow label="Environment" onOpen={() => show("environment")} />
       <Score workerRole={role} />
       {dialog === "rename" && <RoleForm roles={roles} current={role} locked={locked || archived} onClose={close}

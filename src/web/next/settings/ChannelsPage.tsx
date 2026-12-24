@@ -6,8 +6,9 @@ import { useNow } from "../../useNow.ts";
 import { useDeviceRead } from "../../read-view.ts";
 import type { SettingsComputer } from "../../settings-device-target.ts";
 import { useAccount } from "../../settings-model.ts";
-import { Empty, LoadFailed } from "../../ui/empty.tsx";
-import { Loader } from "../../ui/loader.tsx";
+import { TargetSettingsRow } from "../../components/SettingsList.tsx";
+import { Empty, Unread } from "../../ui/empty.tsx";
+import { GroupTitle } from "../../ui/row.tsx";
 import { SettingsRefresh } from "./SettingsRefresh.tsx";
 import { computerIssue } from "./computer-issue.ts";
 import { TargetPanel } from "../../ui/panel.tsx";
@@ -19,7 +20,7 @@ import { ChannelSetup } from "./ChannelSetup.tsx";
 
 export function ChannelsPage({ computers, onClose }: { computers: readonly SettingsComputer[]; onClose: () => void }) {
   const account = useAccount({ enabled: computers.length > 1 });
-  const { view, display, fetching, actions } = useFeishuChannels(computers, account.status, { keep: true });
+  const { view, shown, display, fetching, actions } = useFeishuChannels(computers, account.status, { keep: true });
   const { writable } = useDeviceRead("");
   const [setup, setSetup] = useState(false);
   const [hidden, hide] = useState("");
@@ -46,7 +47,8 @@ export function ChannelsPage({ computers, onClose }: { computers: readonly Setti
     actions.startRegistration();
   }, [actions, busy, expires, now, ready, status]);
   const groups = nodes.some(node => node.groups.length > 0);
-  const starting = !status && !groups && local.phase === "loading";
+  // One computer alone may have no channel at all, so there is no row to name before it answers.
+  const isUnread = !status && !groups && !view.multiDevice;
   const empty = status?.state === "unconfigured" && !status.registration && !setup && !groups && !view.multiDevice;
   const problem = computerIssue(writable) ?? (local.phase === "unavailable" ? "Feishu is unavailable on this computer" :
     local.phase !== "loading" && !ready ? "Couldn’t load channels" : null);
@@ -61,28 +63,31 @@ export function ChannelsPage({ computers, onClose }: { computers: readonly Setti
     setSetup(true);
     if (ready && !busy) actions.startRegistration();
   };
-  const fill = (!status && !groups) || empty;
   return (
-    <TargetPanel place="settings" title="Channels" mode={fill ? "fill" : "scroll"} onClose={onClose}
+    <TargetPanel place="settings" title="Channels" mode={isUnread || empty ? "fill" : "scroll"} onClose={onClose}
       actions={<SettingsRefresh busy={fetching} disabled={!writable || busy} refresh={refresh} />}
-      strip={notice && hidden !== notice && (status || groups) && (
+      strip={notice && hidden !== notice && !isUnread && (
         <Strip place="settings" id={notice} onDismiss={() => hide(notice)}
           {...(lost && ready && bot?.canSetUp ? { action: { label: "Connect again", onClick: connect, busy: registering, off: busy } } :
             problem || accountError ? { action: { label: "Try again", onClick: refresh, busy: fetching } } : {})}>{notice}</Strip>
       )}>
-      {starting ? <Loader size="page" /> : !status && !groups ? (
-        <LoadFailed busy={fetching} onRetry={refresh}>{problem ?? "Couldn’t load channels"}</LoadFailed>
+      {isUnread ? (
+        <Unread failed={problem ?? (local.phase !== "loading" && "Couldn’t load channels")} busy={fetching} onRetry={refresh} />
       ) : empty ? (
         <Empty icon={Hash} {...(ready ? { action: { label: "Connect Lark or Feishu", onClick: connect, busy: registering, off: busy } } : {})}>No channels yet</Empty>
       ) : (
         <>
+          {!status && view.multiDevice && <div>
+            <GroupTitle name="Lark / Feishu" />
+            {["Lark / Feishu", "Host computer"].map(name => <TargetSettingsRow key={name} label={name} unknown={local.phase === "loading" && writable ? "loading" : "failed"} />)}
+          </div>}
           {status && <div>
-            <ChannelBot key={status.appId ?? "setup"} status={status} view={view} account={account} actions={actions} off={!ready} />
+            <ChannelBot key={status.appId ?? "setup"} status={status} view={view} shown={shown} account={account} actions={actions} off={!ready} />
             {(bot?.canSetUp || status.registration || status.state === "registering") && (
               <ChannelSetup now={now} status={status} actions={actions} off={!ready} onCancel={() => { expired.current = null; setSetup(false); }} />
             )}
           </div>}
-          {(groups || bot?.canManageGroups || view.multiDevice) && <ChannelGroups view={view} actions={actions} off={!writable} />}
+          {(groups || bot?.canManageGroups || view.multiDevice) && <ChannelGroups view={view} shown={shown} actions={actions} off={!writable} />}
         </>
       )}
     </TargetPanel>

@@ -6,9 +6,9 @@ import { sendForRead } from "../../data-view.ts";
 import { useClient } from "../../device-scope.tsx";
 import { useHubQueryClient } from "../../query-client.ts";
 import { TargetIconButton } from "../../ui/button.tsx";
-import { Empty, LoadFailed } from "../../ui/empty.tsx";
+import { Empty, Unread } from "../../ui/empty.tsx";
+import { Strip } from "../../ui/strip.tsx";
 import { FormDialog, FormLine } from "../../ui/form-dialog.tsx";
-import { Loader } from "../../ui/loader.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { GroupTitle } from "../../ui/row.tsx";
 import { Plus } from "../../ui/target-icons.ts";
@@ -40,9 +40,9 @@ export function Roles({ projectId, onChange, ...page }: RoleProps) {
   };
   if (selected !== null) return <RolePage bodyRef={page.bodyRef} rev={page.rev} readOnly={page.readOnly} onClose={page.onClose} projectId={projectId} roles={roles} id={selected} onChange={refresh} onBack={() => open(null)} />;
   return (
-    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} onBack={page.onBack} title="Worker roles" actions={<TargetIconButton aria-label="New role" disabled={page.readOnly || !list.data} onClick={() => add(true)}><Plus /></TargetIconButton>}>
-      {list.isPending && <Loader size="page" />}
-      {list.isError && <LoadFailed onRetry={() => void list.refetch()}>Couldn’t load roles</LoadFailed>}
+    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} onBack={page.onBack} title="Worker roles" actions={<TargetIconButton aria-label="New role" disabled={page.readOnly || !list.data} onClick={() => add(true)}><Plus /></TargetIconButton>}
+      strip={list.data && list.isError && <Strip id="roles-read" action={{ label: "Try again", onClick: () => void list.refetch(), busy: list.isFetching }}>Couldn’t load roles</Strip>}>
+      {!list.data && <Unread failed={list.isError && "Couldn’t load roles"} onRetry={() => void list.refetch()} />}
       {list.data && roles.length === 0 && <Empty>No roles yet</Empty>}
       {active.map(role => <TargetSettingsRow key={role.id} label={role.name} onOpen={() => open(role.id)} />)}
       {!!archived.length && <GroupTitle name="Archived" open={expanded} onToggle={() => expand(!expanded)} />}

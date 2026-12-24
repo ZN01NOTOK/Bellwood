@@ -31,7 +31,8 @@ import { sendForRead, useReadMutation } from "./data-view.ts";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { errorText, type ErrorInfo } from "./format.ts";
-import { advanceQueryGenerationsWithPrefix, guardedQueryFn, queryGenerationOf, useHubQueryClient } from "./query-client.ts";
+import { DEFAULT_QUERY_STALE_TIME_MS, advanceQueryGenerationsWithPrefix, guardedQueryFn, queryGenerationOf, useHubQueryClient } from "./query-client.ts";
+import { retainedRead } from "./read-cache.ts";
 
 export type CapabilityScopeKey = "default" | "router" | `pm:${PmId}`;
 
@@ -450,7 +451,13 @@ export function useCapabilitiesView(scope: CapabilityScope, enabled = true, expl
   const { client, deviceKey } = useCapabilityClient(explicitClient);
   const queryKey = capabilitiesQueryKey(deviceKey, scope);
   return useQuery(
-    { queryKey, queryFn: guardedQueryFn(qc, generationId(deviceKey, capabilityScopeKey(scope)), queryKey, () => client.fetchCapabilities(scope)), enabled },
+    {
+      queryKey,
+      queryFn: guardedQueryFn(qc, generationId(deviceKey, capabilityScopeKey(scope)), queryKey, () => client.fetchCapabilities(scope)),
+      enabled,
+      ...retainedRead(),
+      staleTime: DEFAULT_QUERY_STALE_TIME_MS,
+    },
     qc,
   );
 }

@@ -6,9 +6,8 @@ import { sendForRead, useReadEnded } from "../../data-view.ts";
 import { useClient } from "../../device-scope.tsx";
 import { useHubQueryClient } from "../../query-client.ts";
 import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
-import { LoadFailed } from "../../ui/empty.tsx";
+import { Unread } from "../../ui/empty.tsx";
 import { TargetField } from "../../ui/input.tsx";
-import { Loader } from "../../ui/loader.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { Strip } from "../../ui/strip.tsx";
 import { Eye, EyeOff } from "../../ui/target-icons.ts";
@@ -87,8 +86,8 @@ export function Environment({ owner, onChange, readOnly, rev, ...panel }: Props)
   );
   return (
     <TargetPanel bodyRef={panel.bodyRef} onClose={panel.onClose} onBack={() => dirty ? guard(panel.onBack) : panel.onBack()} title="Environment"
-      strip={action.error ? <Strip id="env" onDismiss={action.reset}>{action.error}</Strip> : failed && <LoadFailed onRetry={() => retry(attempt + 1)}>Couldn’t load Environment</LoadFailed>}>
-      {!failed && !entries && <Loader size="page" />}
+      strip={action.error ? <Strip id="env" onDismiss={action.reset}>{action.error}</Strip> : failed && entries && <Strip id="env-read" action={{ label: "Try again", onClick: () => retry(attempt + 1) }}>Couldn’t load Environment</Strip>}>
+      {!entries && <Unread failed={failed && "Couldn’t load Environment"} onRetry={() => retry(attempt + 1)} />}
       {entries?.map(entry => entry.key === original?.key ? <div key={entry.key}>{fields}</div> : (
         <TargetSettingsRow code key={entry.key} label={entry.key} value={shown === entry.key ? entry.value : "••••••••"} acts
           onOpen={locked || dirty || original ? undefined : () => { select(entry); edit(entry); show(null); }}

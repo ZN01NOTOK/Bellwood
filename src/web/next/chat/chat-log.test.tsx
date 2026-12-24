@@ -137,7 +137,7 @@ describe("conversation pictures", () => {
     expect(onFocusDone).toHaveBeenCalledTimes(1);
   });
 
-  const sizes = () => [...log().querySelectorAll("img")].map((image) => image.getAttribute("data-size"));
+  const sizes = () => [...log().querySelectorAll(".t-image")].map((image) => image.getAttribute("data-size"));
   const several = ["a", "b", "c"].map((name, i) => makeAttachment({ id: String(i).repeat(16), name: `${name}.png`, mime: "image/png" }));
 
   it("shows several pictures small, whoever sends them, and keeps the one picture of a reply large", async () => {

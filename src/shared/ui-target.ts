@@ -127,7 +127,7 @@ export const UI_TARGET = {
     attachment: 12,
     stop: 3,
   },
-  motionMs: { working: 2400, loading: 750, settle: 440, turn: 160, tint: 120 },
+  motionMs: { working: 2400, loading: 750, settle: 440, turn: 160, tint: 120, wait: 180 },
 } as const;
 
 export const LEGACY_UI_PARTS = {
@@ -322,7 +322,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:one-icon-set",
-    rule: "Icons are one set, drawn on a 16px grid with a 1.5px line at every size, round caps and round joins, in one color. One meaning has one icon on every screen. An icon names a thing or an action. Errors and notices have no icon.",
+    rule: "Icons are one set, drawn on a 16px grid with a 1.5px line at every size, round caps and round joins, in one color. One meaning has one icon on every screen. An icon names a thing or an action. Errors and notices have no icon, except the frame of target:pictures.",
     never: ["An icon that changes color with a state", "A pattern or a decoration"],
     retires: [],
   },
@@ -388,8 +388,14 @@ export const TARGET_RULES = [
   },
   {
     id: "target:replies",
-    rule: "Use message text for replies and code text for code. While work runs, the line that says what runs now is the last thing of its turn, under the text, the cards and the checklist. Once the work is over and its text still appears, that line says Writing without a time. After a stop it says Stopping without a time. When the work is over and its text has appeared, that line moves to the top of the turn within motionMs.settle and says how long the work took. It stands as close over the text as it stood under it. A turn has one such line at any time. Copy of the whole reply is under its last text, and Copy of your own message is under its bubble at the side of the bubble. Both always show and take their room from the start. A reply that arrives while you look appears evenly and is never faster than it can be read. What already shows keeps its place, and what comes after waits. History, a conversation that opens and reduced motion show everything at once in its place. The button to the end of the conversation floats over the messages and takes no space. Preserve document structure and heading semantics at body size. Keep tables, images and charts within the message. The one picture of a reply is large. Several pictures, and every picture of your own message, are small and never larger than they are. Each has a hairline. Pictures stand on lines of their own over the file cards. Preserve alternative text for unavailable images. Use only sanitized chart output. Keep the report body, questions, links and files.",
+    rule: "Use message text for replies and code text for code. While work runs, the line that says what runs now is the last thing of its turn, under the text, the cards and the checklist. Once the work is over and its text still appears, that line says Writing without a time. After a stop it says Stopping without a time. When the work is over and its text has appeared, that line moves to the top of the turn within motionMs.settle and says how long the work took. It stands as close over the text as it stood under it. A turn has one such line at any time. Copy of the whole reply is under its last text, and Copy of your own message is under its bubble at the side of the bubble. Both always show and take their room from the start. A reply that arrives while you look appears evenly and is never faster than it can be read. What already shows keeps its place, and what comes after waits. History, a conversation that opens and reduced motion show everything at once in its place. The button to the end of the conversation floats over the messages and takes no space. Preserve document structure and heading semantics at body size. Keep tables, images and charts within the message. The one picture of a reply is large. Several pictures, and every picture of your own message, are small and never larger than they are. Each has a hairline. Pictures stand on lines of their own over the file cards. A picture that cannot be opened follows target:pictures. Use only sanitized chart output. Keep the report body, questions, links and files.",
     never: ["A screen injecting HTML", "A chart that widens the conversation", "A Copy that waits for the pointer", "Two lines about the same work", "A time that is longer than the work took", "Text that moves while it is read"],
+    retires: [],
+  },
+  {
+    id: "target:pictures",
+    rule: "A picture stands in a frame that has the same size, corners and hairline while it loads, when it shows and when it cannot be opened. While it loads the frame is plain gray, after motionMs.wait so that a quick picture does not flash. When it cannot be opened, the frame stays gray with a small ImageOff in its middle, in the soft color. A frame that is large enough adds Can’t open in menu text under the icon, and a small one has the icon alone. This is the one error with an icon, a fill and small gray text, because the frame stands for the picture. The file name is in the tooltip and for screen readers. A short failure is tried again a few times without a word, and again when the computer or the network is back. After that a press on the frame tries again. A file that is gone is not asked for again.",
+    never: ["A file name in place of a picture", "A frame that changes size", "Red", "Endless tries"],
     retires: [],
   },
   {

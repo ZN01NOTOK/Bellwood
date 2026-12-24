@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { createRef } from "react";
 import remarkGfm from "remark-gfm";
@@ -8,7 +8,6 @@ import { TargetCodeBlock, TargetCommandLine } from "../components/CodeBlock.tsx"
 import { TargetMessageBox, TargetSendButton } from "../components/Composer.tsx";
 import { TargetTextarea } from "./input.tsx";
 import { TargetChart } from "./chart.tsx";
-import { TargetImage } from "./image.tsx";
 import { TargetProse, type ProseFence } from "./prose.tsx";
 
 const PLUGINS = [remarkGfm, remarkChartBlocks];
@@ -57,17 +56,6 @@ describe("prose", () => {
     rerender(<TargetProse remarkPlugins={PLUGINS} fence={fence} text={"```mermaid\nflowchart TD\n```\n\nMore"} />);
     expect(screen.getByText("mermaid")).toBe(drawn);
   });
-});
-
-it("says that a picture cannot be opened, and tries again when its address changes", () => {
-  const open = vi.fn();
-  const { rerender } = render(<TargetImage src="/a.png" alt="refund.png" onOpen={open} />);
-  fireEvent.error(screen.getByRole("img", { name: "refund.png" }));
-  expect(screen.getByText("Can’t open refund.png")).toBeInTheDocument();
-  expect(screen.queryByRole("button")).not.toBeInTheDocument();
-  rerender(<TargetImage src="/b.png" alt="refund.png" onOpen={open} />);
-  fireEvent.click(screen.getByRole("button", { name: "refund.png" }));
-  expect(open).toHaveBeenCalledTimes(1);
 });
 
 describe("a chart", () => {

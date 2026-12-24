@@ -98,6 +98,7 @@
   --t-motion-settle: 440ms;
   --t-motion-turn: 160ms;
   --t-motion-tint: 120ms;
+  --t-motion-wait: 180ms;
   --t-ease-working: cubic-bezier(0.5, 0, 0.2, 1);
   --t-ease-loading: cubic-bezier(0.6, 0, 0.3, 1);
   --t-ease-settle: cubic-bezier(0.42, 0, 0.58, 1);
@@ -1050,15 +1051,25 @@ iframe.t-inline-file[sandbox] { color-scheme: light; background: Canvas; }
 }
 
 /* image.tsx and chart.tsx */
-.t-image { display: inline-block; width: 12.5rem; max-width: 100%; height: 8rem; border-radius: var(--t-radius-file); object-fit: cover; vertical-align: top; }
+.t-image { display: inline-flex; width: 12.5rem; max-width: 100%; height: 8rem; flex-direction: column; align-items: center; justify-content: center; gap: 0.375rem; overflow: hidden; border-radius: var(--t-radius-file); color: var(--t-soft); font: var(--t-type-menu); vertical-align: top; }
 .t-image:is([data-size="question"], [data-size="own"]) { width: 9.375rem; height: 6rem; }
 .t-image[data-size="small"] { width: 4.5rem; height: 4.5rem; border-radius: var(--t-radius-attachment); }
 .t-image:is([data-size="reply"], [data-size="own"], [data-size="small"]) { border: 1px solid var(--t-rim); }
-.t-image:is([data-size="own"], [data-size="small"]) { background: var(--t-own); object-fit: scale-down; }
+.t-image:is([data-size="own"], [data-size="small"], [data-state="failed"], [data-state="again"]) { background: var(--t-own); }
 .t-image[data-size="thumb"] { width: 2.25rem; height: 2.25rem; border-radius: var(--t-radius-attachment); }
-.t-image-open { display: inline-block; width: fit-content; max-width: 100%; border-radius: var(--t-radius-file); cursor: zoom-in; vertical-align: top; }
-.t-image-open:is([data-size="small"], [data-size="thumb"]) { border-radius: var(--t-radius-attachment); }
-.t-image-failed { color: var(--t-ink); font: var(--t-type-message); overflow-wrap: anywhere; }
+.t-image > img { width: 100%; max-width: none; height: 100%; object-fit: cover; }
+.t-image:is([data-size="own"], [data-size="small"]) > img { object-fit: scale-down; }
+/* A picture that comes at once does not flash gray first, and no browser writes its name into the frame. */
+.t-image[data-state="loading"] { animation: t-image-wait 1ms var(--t-motion-wait) both; }
+.t-image:not([data-state="ready"]) > img { color: transparent; }
+.t-image > svg { width: 1.25rem; height: 1.25rem; flex: none; }
+.t-image[data-size="thumb"] > svg { width: 1rem; height: 1rem; }
+button.t-image { cursor: zoom-in; }
+button.t-image[data-state="failed"] { cursor: pointer; }
+@keyframes t-image-wait {
+  from { background: transparent; }
+  to { background: var(--t-own); }
+}
 .t-chart { min-width: 0; overflow: hidden; border-radius: var(--t-radius-card); background: var(--t-base); color: var(--t-ink); font: var(--t-type-text); box-shadow: inset 0 0 0 1px var(--t-rim); }
 .t-chart[data-failed] { display: flex; min-height: 3.5rem; align-items: center; gap: 0.5rem; padding: 0.625rem 0.625rem 0.625rem 1.25rem; }
 .t-chart-head { display: flex; height: 3rem; align-items: center; padding: 0 0.5rem 0 1.25rem; }
@@ -1080,7 +1091,7 @@ iframe.t-inline-file[sandbox] { color-scheme: light; background: Canvas; }
 .t-quiet:focus-visible,
 .t-file-main:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: -2px; }
 .t-send:focus-visible,
-.t-image-open:focus-visible,
+.t-image:focus-visible,
 .t-link:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: 2px; }
 
 .t-panel [data-qr] {

@@ -3,6 +3,12 @@ import type { UiScreen } from "../../../shared/ui-target.ts";
 export const screens = [
   { file: "index.tsx", name: "SettingsWindow" },
   { file: "SettingsNav.tsx", name: "SettingsNav" },
+  { file: "ChannelsPage.tsx", name: "ChannelsPage" },
+  { file: "ChannelBot.tsx", name: "ChannelBot" },
+  { file: "ChannelGroups.tsx", name: "ChannelGroups" },
+  { file: "ChannelGroups.tsx", name: "ChannelPolicy" },
+  { file: "ChannelSetup.tsx", name: "ChannelSetup" },
+  { file: "ChannelBinding.tsx", name: "ChannelBinding" },
   { file: "ProvidersPage.tsx", name: "ProvidersPage" },
   { file: "ProviderList.tsx", name: "ProviderList" },
   { file: "ProviderAccount.tsx", name: "ProviderAccount" },

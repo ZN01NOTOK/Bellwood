@@ -1,3 +1,4 @@
+import { ChannelsPage } from "./ChannelsPage.tsx";
 import type { DeviceKey } from "../../devices.ts";
 import type { SettingsComputer } from "../../settings-device-target.ts";
 import { ProvidersPage } from "./ProvidersPage.tsx";
@@ -52,6 +53,8 @@ export function SettingsWindow({ device = "", computers: machines, open, section
       >
         {current === "general" ? (
           <GeneralPage notify={notify} versionCheck={versionCheck} onClose={onClose} />
+        ) : current === "channels" ? (
+          <ChannelsPage computers={machines ?? devices?.devices ?? []} onClose={onClose} />
         ) : current === "providers" ? (
           <ProvidersPage device={device} computers={machines ?? devices?.devices ?? []} onClose={onClose} escape={escape} />
         ) : current === "computers" && devices !== null ? (

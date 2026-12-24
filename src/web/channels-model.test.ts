@@ -142,6 +142,32 @@ describe("Feishu status queries and writes", () => {
     return { qc, wrapper };
   }
 
+  it("keeps the save and its failure visible across a page change, then clears it on retry", async () => {
+    const { qc, wrapper } = retainedQueries();
+    vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(status());
+    const sent = deferred<void>();
+    const denied = new Error("Unavailable");
+    vi.spyOn(localClient, "postFeishuDisconnect").mockImplementationOnce(async () => {
+      await sent.promise;
+      throw denied;
+    }).mockResolvedValue(status());
+    const open = () => renderHook(() => useFeishuChannels(null, null, { keep: true }), { wrapper });
+    const first = open();
+    await waitFor(() => expect(first.result.current.view.local.phase).toBe("ready"));
+    act(() => { void first.result.current.actions.disconnect(false); });
+    first.unmount();
+    const second = open();
+    expect(second.result.current.actions.busy).toBe("disconnect");
+    sent.resolve();
+    await waitFor(() => expect(second.result.current.actions.errors.bot).toBe(denied));
+    expect(second.result.current.actions.busy).toBeNull();
+    await waitFor(() => expect(second.result.current.view.local.phase).toBe("ready"));
+    await act(async () => { await second.result.current.actions.disconnect(false); });
+    await waitFor(() => expect(second.result.current.actions.errors.bot).toBeUndefined());
+    second.unmount();
+    qc.clear();
+  });
+
   it("shows groups immediately, rechecks on reopening and drops them after five idle minutes", async () => {
     const next = deferred<FeishuStatusView>();
     const read = vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValueOnce(status()).mockReturnValue(next.promise);

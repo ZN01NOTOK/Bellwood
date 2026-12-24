@@ -1,3 +1,4 @@
+import type { SettingsDeviceTarget } from "../../settings-device-target.ts";
 import { useMemo, useState } from "react";
 import type { HeldResourceItem } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
@@ -6,7 +7,7 @@ import { errorLine } from "../../format.ts";
 import { useHubQueryClient } from "../../query-client.ts";
 import { REASON_LABELS } from "../../resource-labels.ts";
 import { RESOURCES_QUERY_KEY, useResourcesModel } from "../../resources-model.ts";
-import { useSettingsDeviceTarget, type SettingsDeviceTarget } from "../../settings-device-target.ts";
+import { useSettingsDeviceTarget } from "../../settings-device-target.ts";
 import { TargetIconButton } from "../../ui/button.tsx";
 import { LoadFailed } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";

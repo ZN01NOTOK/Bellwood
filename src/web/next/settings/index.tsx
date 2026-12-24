@@ -8,6 +8,7 @@ import { Empty } from "../../ui/empty.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import type { SettingsDialogSection } from "../../workbench-nav.ts";
 import { useComputers } from "./computers-model.ts";
+import { CapabilitiesPage } from "./CapabilitiesPage.tsx";
 import { ComputersPage } from "./ComputersPage.tsx";
 import { GeneralPage } from "./GeneralPage.tsx";
 import { SECTION_LABELS, sectionsOf } from "./sections.ts";
@@ -49,6 +50,8 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
       >
         {current === "general" ? (
           <GeneralPage notify={notify} versionCheck={versionCheck} onClose={onClose} />
+        ) : current === "capabilities" ? (
+          <CapabilitiesPage context={context} onClose={onClose} />
         ) : current === "resources" ? (
           <ResourcesPage context={context} onClose={onClose} />
         ) : current === "security" ? (

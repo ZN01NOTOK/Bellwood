@@ -16,4 +16,7 @@ export const screens = [
   { file: "ComputerSelect.tsx", name: "ComputerSelect" },
   { file: "ResourceReview.tsx", name: "ResourceReview" },
   { file: "StorageRows.tsx", name: "StorageRows" },
+  { file: "CapabilitiesPage.tsx", name: "CapabilitiesPage" },
+  { file: "CapabilityPanel.tsx", name: "CapabilityPanel" },
+  { file: "CapabilityRows.tsx", name: "CapabilityRows" },
 ] as const satisfies readonly UiScreen[];

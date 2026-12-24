@@ -47,6 +47,7 @@ export function ChannelBot({ status, view, account, actions, off }: {
       {confirm && !off && <TargetSettingsRow label="Dissolve its project groups too"
         control={<TargetSwitch aria-label="Dissolve its project groups too" checked={dissolve} disabled={locked} onCheckedChange={setDissolve} />} />}
       {confirm && view.hasOfflineComputers && <TargetSettingsRow label="Offline computers disconnect when they reconnect" />}
+      {!options && status.appId && <TargetSettingsRow label="Host computer" value={status.hosting === false ? "Waiting for host" : view.local.name || "This computer"} />}
       {options && <TargetSettingsRow label="Host computer" value={account.busy ? "Switching…" : undefined}
         control={<TargetSelect label="Host computer" value={host?.id ?? "Waiting for host"} options={options} disabled={locked || !!account.busy || !options.length}
           onValueChange={promote} />} />}

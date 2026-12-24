@@ -1,18 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { parseFeishuAppId } from "../../../shared/feishu.ts";
 import type { FeishuBrandName, FeishuStatusView } from "../../../shared/feishu.ts";
 import { formatCountdown } from "../../browser-sessions.ts";
 import type { ChannelsActions } from "../../channels-model.ts";
 import { TargetQrCode } from "../../ui/registration-code.tsx";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
-import { SECOND_TICK_MS } from "../../limits.ts";
 import { TargetButton } from "../../ui/button.tsx";
 import { TargetField } from "../../ui/input.tsx";
 import { TargetSelect } from "../../ui/select.tsx";
-import { useNow } from "../../useNow.ts";
 
-export function ChannelSetup({ status, actions, off, onCancel }: {
+export function ChannelSetup({ now, status, actions, off, onCancel }: {
   status: FeishuStatusView;
+  now: number;
   actions: ChannelsActions;
   off: boolean;
   onCancel: () => void;
@@ -23,15 +22,8 @@ export function ChannelSetup({ status, actions, off, onCancel }: {
   const [secret, setSecret] = useState("");
   const id = parseFeishuAppId(appId.trim());
   const qr = status.registration;
-  const now = useNow(SECOND_TICK_MS, qr?.expiresAt ?? null);
   const expired = qr && now >= qr.expiresAt;
-  const renewed = useRef<number | null>(null);
   const locked = off || !!actions.busy;
-  useEffect(() => {
-    if (!expired || locked || renewed.current === qr.expiresAt) return;
-    renewed.current = qr.expiresAt;
-    actions.startRegistration();
-  }, [actions, expired, locked, qr]);
   const cancel = () => {
     if (qr) actions.cancelRegistration();
     onCancel();

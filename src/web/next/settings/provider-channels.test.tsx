@@ -71,11 +71,32 @@ it("never renders an expired QR and replaces it once", async () => {
   };
   vi.spyOn(localClient, "fetchFeishuStatus").mockImplementation(async () => status);
   const renew = vi.spyOn(localClient, "postFeishuRegistration").mockImplementation(async () => {
-    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByRole("img", { name: "Feishu registration QR code" })).toBeNull();
     status = { ...status, registration: { url: "https://example.test/new", expiresAt: Date.now() + 60000 } };
     return status;
   });
   render(channels, { wrapper });
+  await screen.findByRole("img", { name: "Feishu registration QR code" });
+  expect(renew).toHaveBeenCalledOnce();
+});
+
+it("replaces a code that expired away from Channels even if the server already cleared it", async () => {
+  const empty: FeishuStatusView = {
+    state: "unconfigured", brand: null, appId: null, botName: null, ownerName: null, ownerOpenId: null, missing: [], lastError: null,
+    chats: [], registration: null,
+  };
+  let now = Date.now();
+  const old = { ...empty, state: "registering", registration: { url: "https://example.test/old", expiresAt: now + 60000 } } as const;
+  const fresh = { ...old, registration: { url: "https://example.test/new", expiresAt: now + 180000 } };
+  vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValueOnce(old).mockResolvedValueOnce(empty).mockResolvedValue(fresh);
+  const renew = vi.spyOn(localClient, "postFeishuRegistration").mockResolvedValue(fresh);
+  const first = render(channels, { wrapper });
+  await screen.findByRole("img", { name: "Feishu registration QR code" });
+  first.unmount();
+  now += 90000;
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  render(channels, { wrapper });
+  expect(screen.queryByRole("img", { name: "Feishu registration QR code" })).toBeNull();
   await screen.findByRole("img", { name: "Feishu registration QR code" });
   expect(renew).toHaveBeenCalledOnce();
 });

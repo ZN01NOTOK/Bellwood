@@ -29,7 +29,7 @@ import type { ChatActs } from "./messages/chat-acts.ts";
 import { LogRow } from "./messages/LogRow.tsx";
 import { OutgoingMessage } from "./messages/Own.tsx";
 import { replyReader } from "./messages/reply-parts.ts";
-import { useRunningLine } from "./messages/running-line.ts";
+import { lineAfterWork, useRunningLine } from "./messages/running-line.ts";
 import type { RunningLine } from "./messages/running-line.ts";
 import { Turn } from "./messages/Turn.tsx";
 import { useChatPicture } from "./messages/use-chat-picture.ts";
@@ -73,10 +73,10 @@ const gapBefore = (rows: readonly DisplayRow[], index: number): "none" | "near" 
   return index === 0 || cards === 2 ? "none" : cards === 1 ? "near" : "full";
 };
 
-/** The line of what runs now. It stays as it was until the last text has appeared. */
+/** The line of what runs now. When the work is over, it stays until the last text has appeared. */
 function useHeldLine(line: RunningLine | null, isPlaying: boolean): RunningLine | null {
   const [held, setHeld] = useState(line);
-  const next = line ?? (isPlaying ? held : null);
+  const next = line ?? (isPlaying ? held && lineAfterWork(held) : null);
   if (next !== held) setHeld(next);
   return next;
 }

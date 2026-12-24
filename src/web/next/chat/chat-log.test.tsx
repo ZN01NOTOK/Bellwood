@@ -568,6 +568,27 @@ describe("a reply that is being written", () => {
     expect(screen.getAllByText("First part and more")).toHaveLength(1);
   });
 
+  it.each([
+    ["runs a command", { activity: "working", step: { type: "tool_use", name: "Bash", input: { command: "pnpm test" } } }, "Writing", "ok", /^Worked for/],
+    ["stops", { activity: "stopping" }, "Stopping", "interrupted", /^Stopped after/],
+    ["fails", { activity: "working" }, "Writing", "failed", /^Stopped after/],
+  ] as const)("counts no more once the work is over while its text still appears, when it %s", async (_, state, words, outcome, over) => {
+    const streams = createLiveStreamStore();
+    const input = makeUserMessage({ id: 1, text: "write" });
+    const turn = turnOf(1, [], { status: "running", outcome: null, endedAt: null, durationMs: null });
+    const startedAt = Date.now() - 9_000;
+    const session = makeSession({ status: "running", activeTurnId: turn.id, stepStartedAt: startedAt, ...state });
+    const view = show(sourceOf([input], { streams, session, turns: [turn] }));
+    const line = () => document.querySelector<HTMLElement>('[data-work="now"]');
+    expect(line()!.querySelector(".t-quiet-time") !== null).toBe(state.activity !== "stopping");
+    const reply = makeMessage({ id: 2, text: "A text that is still to appear" });
+    act(() => streams.announce(reply, true));
+    await act(async () => view.show(sourceOf([input, reply], { streams, turns: [turnOf(1, [2], { outcome })] })));
+    expect(line()).toHaveTextContent(new RegExp(`^${words}$`));
+    expect(await screen.findByText(over, undefined, { timeout: 4_000 })).toBeInTheDocument();
+    expect(line()).toBeNull();
+  });
+
   it("shows a message at once that a recovery brings", () => {
     const streams = createLiveStreamStore();
     const input = makeUserMessage({ id: 1, text: "write" });

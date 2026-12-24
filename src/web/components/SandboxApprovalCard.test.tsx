@@ -9,7 +9,7 @@ import { SandboxApprovalCard, type SandboxApprovalCardProps } from "./SandboxApp
 function mount(overrides: Partial<SandboxApprovalCardProps> = {}, decide = vi.fn<HubClient["postDecideSandboxApproval"]>()) {
   const client = { ...createClient(null), postDecideSandboxApproval: decide };
   render(<DeviceScope client={client} server={serverInfoFor("darwin")}>
-    <SandboxApprovalCard approvalId={4} text={formatSandboxApprovalCardText(SANDBOX_APPROVAL)} {...overrides} />
+    <SandboxApprovalCard approvalId={4} conversationId={null} text={formatSandboxApprovalCardText(SANDBOX_APPROVAL)} {...overrides} />
   </DeviceScope>);
   return decide;
 }

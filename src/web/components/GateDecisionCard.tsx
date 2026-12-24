@@ -1,5 +1,5 @@
 import { memo } from "react";
-import type { PmId, TaskGraphId, TaskNode, WorkerId } from "../../shared/index.ts";
+import type { ConversationId, PmId, TaskGraphId, TaskNode, WorkerId } from "../../shared/index.ts";
 import { stepCardId } from "../card-answers.ts";
 import type { HubClient } from "../client.ts";
 import { ContentOwner } from "../device-scope.tsx";
@@ -23,11 +23,13 @@ export function resolveBoundWorker(
 export const GateDecisionCard = memo(function GateDecisionCard({
   graphId,
   pmId,
+  conversationId,
   node,
   client,
 }: {
   graphId: TaskGraphId;
   pmId: PmId;
+  conversationId: ConversationId;
   node: TaskNode;
   client: HubClient;
 }) {
@@ -35,7 +37,7 @@ export const GateDecisionCard = memo(function GateDecisionCard({
   const draft = useDecisionDraft(draftKey);
   const hasOptions = node.gateOptions.length > 0;
   const id = stepCardId(graphId, node.key, node.gateAskMessageId);
-  const { state, isLocked, submit: send } = useMessageAnswer({ id, pmId, askMessageId: node.gateAskMessageId, draftKey }, client);
+  const { state, isLocked, submit: send } = useMessageAnswer({ id, pmId, conversationId, askMessageId: node.gateAskMessageId, draftKey }, client);
   const err = state?.phase === "failed" ? errorText(state.error) : null;
   const submit = (choice: string | null, note: string) => {
     if (choice === null && note.trim() === "") return;

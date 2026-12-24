@@ -52,7 +52,7 @@ describe("time shown in a surface that was hidden", () => {
     const client = createClient(null);
     const card = (
       <DeviceScope client={client} server={serverInfoFor("darwin")}>
-        <AppApprovalCard workerId={5} appId="com.apple.calculator" appName="Calculator" riskLevel="low" approvalId={4}
+        <AppApprovalCard workerId={5} appId="com.apple.calculator" appName="Calculator" riskLevel="low" approvalId={4} conversationId={null}
           text="Let Computer Use control Calculator" expiresAt={T0 + 30_000} />
       </DeviceScope>
     );

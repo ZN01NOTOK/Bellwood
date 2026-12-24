@@ -11,7 +11,7 @@ const app = { workerId: 5, workerTitle: "Check totals", appId: "com.apple.calcul
 function mount(props: Partial<AppApprovalCardProps> = {}, decide = vi.fn<HubClient["postDecideAppApproval"]>()) {
   const client = { ...createClient(null), postDecideAppApproval: decide };
   render(<DeviceScope client={client} server={serverInfoFor("darwin")}>
-    <AppApprovalCard {...app} approvalId={4} text="Let Computer Use control Calculator" {...props} />
+    <AppApprovalCard {...app} approvalId={4} conversationId={null} text="Let Computer Use control Calculator" {...props} />
   </DeviceScope>);
   return decide;
 }

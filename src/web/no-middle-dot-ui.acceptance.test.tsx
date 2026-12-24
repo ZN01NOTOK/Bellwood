@@ -207,6 +207,7 @@ describe("new behavior: Web UI renders zero U+00B7 separators (expected to fail 
     wrap(
       <SandboxApprovalCard
         approvalId={4}
+        conversationId={null}
         deviceName="Tokyo"
         text={formatSandboxApprovalCardText(SANDBOX_APPROVAL)}
       />,
@@ -277,6 +278,7 @@ describe("regression: unchanged Web UI guarantees (expected to pass before and a
     wrap(
       <AppApprovalCard
         approvalId={4}
+        conversationId={null}
         workerId={5}
         workerTitle="Check totals"
         appId="com.apple.calculator"

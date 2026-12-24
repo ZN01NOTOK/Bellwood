@@ -9,7 +9,7 @@ import { CARD_ANSWERS_KEPT_MAX, CARD_ANSWERS_UNSETTLED_MAX, WAITING_RETRY } from
 import { onResetQueryClient } from "./query-client.ts";
 import { cardTarget, onReadScopeRemoved, scopeCovers, type CardOwner } from "./read-scope.ts";
 import type { HubState } from "./state.ts";
-import { bucketOf, cardHasEnded, messageCardId, messageIn, takesQuestions, waitingEntryOf } from "./waiting-state.ts";
+import { bucketOf, cardHasEnded, endsEarly, messageCardId, messageIn, takesQuestions, waitingEntryOf } from "./waiting-state.ts";
 
 /** One card, under the same name on every screen that can answer it. */
 export interface AnswerSubject extends CardOwner {
@@ -96,18 +96,20 @@ function outcomeIn(message: Parameters<typeof askOf>[0] | undefined): Found {
   return ask.answered || ask.closed ? { chosenOption: ask.chosenOption ?? null, note: ask.answerNote ?? "", closed: ask.closed === true } : "open";
 }
 
-/** For a card without a message, only its project's list can tell whether it still waits. */
-function isListedAgain(hub: AnswerHub, pmId: number, id: string): Promise<boolean> {
+/** For a card without a message, only its project's list can tell whether it still waits, and only a whole one that it does not. */
+function findListed(hub: AnswerHub, pmId: number, id: string): Promise<Found> {
   hub.waiting.retry(pmId);
   return new Promise((resolve, reject) => {
     let off = () => {};
     const look = (state: HubState): void => {
-      const { read, uncertain, error, entries } = bucketOf(state.waiting, pmId);
+      const bucket = bucketOf(state.waiting, pmId);
+      const { read, uncertain, error, entries } = bucket;
       const isActive = takesQuestions(state, pmId);
       if (isActive && error === undefined && (read === null || uncertain)) return;
       off();
       if (isActive && error !== undefined) reject(error);
-      else resolve(isActive && entries.some((entry) => entry.id === id));
+      else if (!isActive) resolve("gone");
+      else resolve(entries.some((entry) => entry.id === id) ? "open" : endsEarly(bucket) ? "unknown" : "gone");
     };
     off = hub.subscribe(look);
     look(hub.state);
@@ -122,7 +124,7 @@ async function findCard({ subject, client, hub }: Attempt): Promise<Found> {
   }
   // No list names a step that asked without a message.
   if (hub === null || pmId == null || isStep(id)) return "unknown";
-  return (await isListedAgain(hub, pmId, id)) ? "open" : "gone";
+  return findListed(hub, pmId, id);
 }
 
 /** Every answer of this page on its way. A card is sent once at a time, whichever screens show it, and none of them hides it before the ledger has the answer. */

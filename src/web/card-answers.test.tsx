@@ -1,12 +1,15 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyRouterSlice, type Message, type RouterDecisionItem, type StateSnapshot, type TaskGraph, type WaitingCoverage } from "../shared/index.ts";
+import { emptyRouterSlice, serverInfoFor, type Message, type RouterDecisionItem, type StateSnapshot, type TaskGraph, type TaskNode, type WaitingCoverage } from "../shared/index.ts";
+import { API_ERRORS } from "../shared/errors.ts";
 import { cardAnswers, type AnswerRequest } from "./card-answers.ts";
+import { StepUserActionCard } from "./components/GraphActions.tsx";
 import { WaitingProvider, useCardAnswer, useWaiting } from "./data-view.ts";
 import type { DecisionSubmissionInput } from "./decision-actions.ts";
 import { getDecisionDraft, setDecisionDraft } from "./decision-drafts.ts";
+import { DeviceScope } from "./device-scope.tsx";
 import { CARD_ANSWERS_UNSETTLED_MAX } from "./limits.ts";
 import { revokeReadScope } from "./read-scope.ts";
 import { SELF, OSAKA, TOKYO, device, rig, secretSnapshot } from "./test-reads.ts";
@@ -274,5 +277,36 @@ describe("what is kept", () => {
     const at = (id: number) => cardAnswers.submit({ device: TOKYO, id: `m:${id}`, askMessageId: id, pmId: 1, conversationId: 1 }, request, { client: hub.client, hub });
     const sent = Array.from({ length: CARD_ANSWERS_UNSETTLED_MAX + 1 }, (_, i) => at(100 + i));
     expect([sent.filter(Boolean).length, sent.at(-1), request.send.mock.calls.length]).toEqual([CARD_ANSWERS_UNSETTLED_MAX, false, CARD_ANSWERS_UNSETTLED_MAX]);
+  });
+});
+
+describe("a card drawn from its step, whose message is not loaded", () => {
+  const node = { key: "ship", title: "Ship", status: "waiting", workerIds: [], activeWorkerId: null, artifact: null, gateQuestion: "Ship it?", gateOptions: ["Yes", "No"], gateRecommended: null, gateSummaryMd: "", gateAskMessageId: 5 } as unknown as TaskNode;
+  const graph = { id: 7, pmId: 1, conversationId: 1, title: "Release", status: "active", nodes: [node], edges: [] } as unknown as TaskGraph;
+  const approval = { ...node, gateAskMessageId: null, sandboxApproval: { id: 4, text: "Run it" } } as unknown as TaskNode;
+  const noMessages = [makeConvSnapshot([], { conversation: { id: 1, pmId: 1 } })];
+  const draw = async (step: TaskNode, over: Partial<StateSnapshot> = {}) => {
+    const own = await open({ router: { ...emptyRouterSlice(), items: [item(6)] }, conversations: noMessages, ...over });
+    render(<StepUserActionCard graph={graph} node={step} />, { wrapper: ({ children }) => own.wrapper({ children: <DeviceScope client={own.store.hub(TOKYO).client} server={serverInfoFor("linux")}>{children}</DeviceScope> }) });
+    return own;
+  };
+  const press = (name: RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+
+  it.each([[500, "internal"], [409, "conflict"]] as const)("says that the answer failed with %i, and takes another try", async (status, code) => {
+    const { reply } = await draw(node);
+    press(/Yes/);
+    await reply(`/d/${TOKYO}/api/task-graphs/7/nodes/ship/decide`, { code, error: "The ledger is busy" }, status);
+    await reply(ORIGINAL, { messages: [ask(5)], hasMore: false });
+    expect(await screen.findByRole("alert")).toHaveTextContent(API_ERRORS[code].text);
+    expect(screen.getByRole("button", { name: /Yes/ })).toBeEnabled();
+  });
+
+  it("does not take a card for over because a list that is not whole leaves it out", async () => {
+    const { reply } = await draw(approval, { waitingCoverage: undefined });
+    press(/^Reject/);
+    await reply(`/d/${TOKYO}/api/sandbox-approvals/4/decide`, { code: "conflict", error: "Not now" }, 409);
+    await reply(`/d/${TOKYO}/api/pms/1/pending-cards`, { code: "not_found", error: API_ERRORS.not_found.text }, 404);
+    expect(await screen.findByRole("alert")).toHaveTextContent(API_ERRORS.conflict.text);
+    expect(screen.getByRole("button", { name: /^Reject/ })).toBeEnabled();
   });
 });

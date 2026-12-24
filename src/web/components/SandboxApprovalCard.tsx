@@ -10,7 +10,7 @@ import { useMessageAnswer } from "../use-card-answer.ts";
 export interface SandboxApprovalCardProps {
   approvalId: SandboxApprovalId;
   askMessageId?: MessageId | null;
-  conversationId?: ConversationId;
+  conversationId: ConversationId | null;
   text: string;
   answered?: boolean;
   chosenOption?: string;

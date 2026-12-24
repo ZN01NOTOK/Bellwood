@@ -78,7 +78,7 @@ export function AppApprovalCardView({
 export interface AppApprovalCardProps {
   approvalId: AppApprovalId;
   askMessageId?: MessageId | null;
-  conversationId?: ConversationId;
+  conversationId: ConversationId | null;
   workerId: number;
   appId: string;
   appName: string;

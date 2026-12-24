@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
+import type { ConversationId } from "../shared/index.ts";
 import { answerKey, cardAnswers, type AnswerHub, type AnswerRequest, type AnswerSubject, type CardAnswerState } from "./card-answers.ts";
 import type { HubClient } from "./client.ts";
 import { appRequest, decisionRequest, sandboxRequest, type DecisionSubmissionInput } from "./decision-actions.ts";
@@ -83,16 +84,18 @@ export function useAnswerPhases(keys: readonly string[]): readonly (CardAnswerSt
   return useStore(cardAnswers.store, useShallow((all) => keys.map((key) => all[answerKey(placeOfKey(key))]?.phase)));
 }
 
-type MessageSubject = Omit<AnswerSubject, "device">;
+/** Where the card was asked has to be said, or null when nobody knows. Without it, what became of an answer cannot be looked up in the chat. */
+type MessageSubject = Omit<AnswerSubject, "device" | "conversationId"> & { readonly conversationId: ConversationId | null };
 
 /** For a card drawn from its message or its step rather than from the list. It shares the lock and the outcome with the listed one. */
 export function useMessageAnswer(subject: MessageSubject, client: HubClient): { readonly state: CardAnswerState | undefined; readonly isLocked: boolean; readonly submit: (request: AnswerRequest) => boolean } {
   const source = useWaitingSource();
   const device = readDevice(client.device);
+  const { conversationId, ...card } = subject;
   const state = useStore(cardAnswers.store, (all) => all[answerKey({ device, id: subject.id })]);
   return {
     state,
     isLocked: state !== undefined && state.phase !== "failed",
-    submit: (request) => cardAnswers.submit({ ...subject, device }, request, { client, hub: source.hub(device) }),
+    submit: (request) => cardAnswers.submit({ ...card, device, ...(conversationId !== null && { conversationId }) }, request, { client, hub: source.hub(device) }),
   };
 }

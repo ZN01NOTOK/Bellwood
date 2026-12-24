@@ -628,7 +628,12 @@ label.t-float-name[for] { cursor: pointer; }
 .t-question-head { display: flex; min-height: 2.5rem; flex: none; align-items: flex-start; gap: 0.5rem; padding: 0 0.25rem 0.25rem 0.75rem; }
 .t-question-text { max-height: 22dvh; flex: 1; padding: 0.25rem 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .t-question[data-card] .t-question-text { max-height: none; }
-.t-question[data-over] .t-question-text { color: var(--t-soft); }
+/* The page buttons keep their place free in a card, so that a second question never turns a line of the first one. */
+.t-question[data-card] > .t-question-head { position: relative; padding-right: 6.75rem; }
+.t-question[data-card] .t-question-pages { position: absolute; top: 0; right: 0.25rem; }
+.t-question-details { display: flex; min-width: 0; flex-direction: column; gap: 0.625rem; padding: 0 0.75rem 0.5rem; overflow-wrap: anywhere; }
+.t-question-buttons { display: flex; min-height: var(--t-small-button-height); align-items: center; justify-content: flex-end; gap: var(--t-button-gap); padding: 0.25rem 0.75rem 0; }
+.t-question[data-over] :is(.t-question-text, .t-question-details, .t-question-buttons) { color: var(--t-soft); }
 .t-question-pages { display: flex; flex: none; align-items: center; color: var(--t-soft); font: var(--t-type-text); font-variant-numeric: tabular-nums; }
 .t-answers { display: flex; flex-direction: column; gap: var(--t-row-between); }
 .t-answer {

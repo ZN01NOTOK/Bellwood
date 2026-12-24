@@ -17,6 +17,8 @@ export const POPUP_SEARCH_MAX_CHARS = 128;
 // How long a question that was answered elsewhere keeps saying so.
 export const ANSWERED_NOTICE_MS = 2_000;
 export const TOAST_MS = 4_000;
+// Under the fade at the top of the conversation with Router.
+export const ROUTER_CARD_TOP_PX = 24;
 export const NEAR_BOTTOM_DISTANCE_PX = 80;
 export const SCROLL_ROUNDING_PX = 1;
 export const LAYOUT_CACHE_PER_ARRAY_MAX = 64;

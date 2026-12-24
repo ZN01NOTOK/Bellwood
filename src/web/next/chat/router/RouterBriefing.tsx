@@ -1,25 +1,19 @@
 import { memo, useMemo } from "react";
-import { deliverableOriginOfFile, sentFilesOfDeliverables } from "../../../../shared/index.ts";
-import type { SentFile } from "../../../../shared/index.ts";
+import { sentFilesOfDeliverables } from "../../../../shared/index.ts";
 import { DeviceScopeOf, useClient } from "../../../device-scope.tsx";
 import { parseBriefingLink } from "../../../router-stream.ts";
 import type { RouterBriefingEntry } from "../../../router-stream.ts";
 import { GroupTitle, QuietLine } from "../../../ui/row.tsx";
 import { MessageFiles } from "../messages/Files.tsx";
-import { chatFilesOf } from "../messages/files.ts";
-import type { ChatFile } from "../messages/files.ts";
 import { ReplyText } from "../messages/Reply.tsx";
 import { EntryActs } from "./EntryActs.tsx";
 import type { RouterActs } from "./router-acts.ts";
-
-/** A copy that was handed over without its original has no place of its own in a message. */
-const filesOf = (files: readonly SentFile[], url: (path: string) => string): ChatFile[] =>
-  chatFilesOf(files, 0, url).map(({ sent, ...file }, i) => (deliverableOriginOfFile(files[i]!) && sent ? { ...file, sent } : file));
+import { handedFilesOf } from "./router-files.ts";
 
 /** The words and the files of one briefing. */
 export function BriefingText({ entry: { report, key } }: { entry: RouterBriefingEntry }) {
   const client = useClient();
-  const files = useMemo(() => filesOf(sentFilesOfDeliverables(report.deliverables ?? []), client.url), [report.deliverables, client]);
+  const files = useMemo(() => handedFilesOf(sentFilesOfDeliverables(report.deliverables ?? []), client.url), [report.deliverables, client]);
   return (
     <>
       <ReplyText text={report.summary} />
@@ -36,7 +30,7 @@ export const RouterBriefing = memo(function RouterBriefing({ entry, isFirst, isN
   isNew: boolean;
   acts: RouterActs;
 }) {
-  const { deviceKey, deviceName, self, pmId, report, projectName, pmName } = entry;
+  const { deviceKey, deviceName, self, pmId, report, pmName } = entry;
   const computer = (acts.isFleet || !self) && deviceName !== "" ? deviceName : undefined;
   return (
     <div className="nc-parts">
@@ -44,7 +38,7 @@ export const RouterBriefing = memo(function RouterBriefing({ entry, isFirst, isN
       <section>
         {(isFirst || isNew) && (
           <div className="nc-title">
-            <GroupTitle flush name={projectName ?? pmName} {...(computer ? { end: computer } : {})} onOpen={() => acts.onOpenConversation(deviceKey, report.conversationId)} />
+            <GroupTitle flush name={pmName} {...(computer ? { end: computer } : {})} onOpen={() => acts.onOpenConversation(deviceKey, report.conversationId)} />
           </div>
         )}
         <div className="flex flex-col gap-2">

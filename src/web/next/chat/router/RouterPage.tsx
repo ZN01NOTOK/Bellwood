@@ -46,7 +46,7 @@ export function RouterPage({ content, devices, selfId }: RouterPageProps) {
       <FleetDeviceScopes lookup={scopeOf}>
         <DeviceScope client={hostClient} server={hostState.server}>
           <div ref={zone} className="nc-chat">
-            {isReady ? <RouterLog key={host.key} chat={chat} selfId={selfId} acts={acts} empty={<Empty>{complete ? "All clear" : "No messages yet"}</Empty>} /> : <Loader size="page" />}
+            {isReady ? <RouterLog key={host.key} chat={chat} devices={devices} wanted={content.routerCard} selfId={selfId} acts={acts} empty={<Empty>{complete ? "All clear" : "No messages yet"}</Empty>} /> : <Loader size="page" />}
             <div className="nc-box">
               <div className="nc-box-column">
                 <RouterBox chat={chat} draft={draft} staging={staging} dropZone={zone} onManageProviders={() => openManageProviders(host.key)} />

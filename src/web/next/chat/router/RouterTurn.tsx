@@ -46,7 +46,7 @@ export function SentTo({ to, acts }: { to: RouterTurnDestination; acts: RouterAc
   const { deviceKey, conversationId, worker, opLabel, deviceName, self } = to;
   const computer = (acts.isFleet || !self) && deviceName !== "" ? deviceName : undefined;
   const open = worker ? acts.onOpenWorker : acts.onOpenConversation;
-  return <Row name={worker ? to.name : to.projectName ?? to.name} end={opLabel ?? computer} onClick={() => open(deviceKey, conversationId)} />;
+  return <Row name={to.name} end={opLabel ?? computer} onClick={() => open(deviceKey, conversationId)} />;
 }
 
 /** What the project said to a message that went straight to it. */
@@ -56,7 +56,7 @@ export function ProjectReply({ to, acts }: { to: RouterTurnDestination; acts: Ro
   const failure = state.kind === "ended" && state.status === "failed" ? describeFailure(state.reason ?? "", { vendor: state.vendor }) : null;
   return (
     <section>
-      <div className="nc-title"><GroupTitle flush name={to.projectName ?? to.name} onOpen={() => acts.onOpenConversation(to.deviceKey, to.conversationId)} /></div>
+      <div className="nc-title"><GroupTitle flush name={to.name} onOpen={() => acts.onOpenConversation(to.deviceKey, to.conversationId)} /></div>
       {state.kind === "waiting" ? <QuietLine working>{describeStep(null)}</QuietLine>
       : state.kind === "ended" ? <StoppedLine id={`forward:${to.key}:${to.forwardMessageId}`} reason={failure ? failure.raw || failure.text : ""} />
       : (

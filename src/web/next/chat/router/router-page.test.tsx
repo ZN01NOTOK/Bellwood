@@ -2,12 +2,13 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_VENDOR, emptyRouterSlice } from "../../../../shared/index.ts";
-import type { RouterCommandRecord, RouterReportItem, RouterSlice } from "../../../../shared/index.ts";
+import type { Message, RouterCommandRecord, RouterReportItem, RouterSlice } from "../../../../shared/index.ts";
 import { App } from "../../../App.tsx";
 import { startDesktop } from "../../../desktop-start.ts";
+import { OFFLINE_AFTER_MS } from "../../../devices.ts";
 import { resetQueryClient } from "../../../query-client.ts";
 import { pointerClick } from "../../../test-pointer.ts";
-import { changeOf, FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makePm, makeProject, makeSnapshot } from "../../../test-utils.ts";
+import { changeOf, FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot } from "../../../test-utils.ts";
 import { screens } from "../../workbench/screens.ts";
 
 vi.hoisted(() => vi.stubEnv("MODE", "desktop-progress"));
@@ -23,6 +24,8 @@ beforeEach(() => {
   Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => 1280 });
 });
 afterEach(() => {
+  isTokyoOnline = true;
+  vi.useRealTimers();
   cleanup();
   resetQueryClient();
   sessionStorage.clear();
@@ -46,6 +49,8 @@ const snapshotOf = (router: Partial<RouterSlice> = {}, id = 1, name = "Billing")
   router: { ...emptyRouterSlice(), ...router },
 });
 
+let isTokyoOnline = true;
+
 async function open(router: Partial<RouterSlice> = {}, tokyo?: FakeApi, setup?: (api: FakeApi) => void) {
   history.replaceState(null, "", "/#/router");
   const api = new FakeApi(snapshotOf(router));
@@ -59,7 +64,7 @@ async function open(router: Partial<RouterSlice> = {}, tokyo?: FakeApi, setup?: 
       const url = new URL(String(input), "http://127.0.0.1:1");
       if (url.pathname === "/api/devices") return Response.json({ devices: [
         { id: HERE, name: "MacBook", self: true, platform: "darwin", online: true, link: "local", fingerprint: null },
-        { id: TOKYO, name: "Tokyo", self: false, platform: "linux", online: true, link: "relay", fingerprint: null },
+        { id: TOKYO, name: "Tokyo", self: false, platform: "linux", online: isTokyoOnline, link: isTokyoOnline ? "relay" : null, fingerprint: null },
       ] });
       return url.pathname.startsWith(`/d/${TOKYO}/`) ? tokyo.fetch(url.pathname.slice(TOKYO.length + 3) + url.search, init) : api.fetch(input, init);
     }));
@@ -74,7 +79,7 @@ async function open(router: Partial<RouterSlice> = {}, tokyo?: FakeApi, setup?: 
 }
 
 /** What just appeared takes no press for half a second. */
-const press = async (name: string) => {
+const press = async (name: string | RegExp) => {
   const button = await page().findByRole("button", { name });
   await act(() => new Promise((resolve) => { setTimeout(resolve, 550); }));
   await pointerClick(button);
@@ -172,11 +177,11 @@ it("asks for earlier pages, and again after a failure", async () => {
   let isGone = true;
   const { user } = await open({ commands: [command()], commandsHasMore: true }, undefined, (api) => {
     const { fetch } = api;
-    api.fetch = async (input, init) => {
+    api.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (!String(input).includes("/api/router/commands?")) return fetch(input, init);
       if (isGone) return Response.json({ error: "gone", code: "internal" }, { status: 500 });
       return Response.json({ commands: [command({ id: 7, clientId: "old", inputText: "The first thing", createdAt: 1_000 })], nextCursor: null, hasMore: false });
-    };
+    });
   });
   expect(await page().findByText("Couldn’t load earlier messages")).toBeInTheDocument();
   isGone = false;
@@ -243,4 +248,86 @@ it("offers to read the capabilities again when that failed", async () => {
   isBroken = false;
   await user.click(menu.getByRole("button", { name: "Try again" }));
   expect(await menu.findByRole("switch", { name: "playwright" })).toBeInTheDocument();
+});
+
+const ask = (id: number, text: string, meta: Partial<Message["meta"]> = {}) =>
+  makeMessage({ id, conversationId: 1, sender: "agent", text, createdAt: id * 1_000, meta: { needsUser: true, ...meta }, dedupeKey: `ask:1:${id}` });
+const waiting = (...messages: Message[]) => (api: FakeApi) => {
+  const { conversations, router: _none, ...rest } = snapshotOf();
+  api.state = () => ({ status: 200, body: makeSnapshot({ ...rest, conversations: [{ ...conversations[0]!, messages }] }) });
+};
+const billing = () => within(page().getByRole("region", { name: "Billing" }));
+/** The ledger keeps an item for each question. */
+const itemOf = (askId: number) => 100_000 + askId;
+const answersTo = (api: FakeApi, id: number) => api.callsTo("POST", new RegExp(`^/api/router/items/${itemOf(id)}/resolve$`));
+
+it("answers a question on its card, keeps it when that fails and sends the same answer again", async () => {
+  const { api } = await open({}, undefined, waiting(ask(41, "Replay the old callbacks?\n\nThey failed **last night**.", { options: ["Replay (Recommended)", "Skip"] }), ask(42, "Close the ticket?", { options: ["Yes", "No"] })));
+  const good = api.resolveRouterItem;
+  api.resolveRouterItem = () => ({ status: 403, body: { error: "No", code: "forbidden" } });
+  await page().findByRole("group", { name: "Waiting for you" });
+  expect(await billing().findByText("Replay the old callbacks?")).toBeInTheDocument();
+  expect(billing().getByText("last night").tagName).toBe("STRONG");
+  expect(billing().getByText("1 / 2")).toBeInTheDocument();
+  expect(page().queryByText("All clear")).toBeNull();
+  await press(/Skip$/);
+  expect(await billing().findByText("Couldn’t send your answer")).toBeInTheDocument();
+  api.resolveRouterItem = good;
+  await press("Try again");
+  await waitFor(() => expect(answersTo(api, 41)).toHaveLength(2));
+  const [first, second] = answersTo(api, 41).map(({ body }) => body as { clientId: string; optionIndex: number });
+  expect(first).toMatchObject({ optionIndex: 1 });
+  expect(second).toEqual(first);
+  expect(answersTo(api, 42)).toHaveLength(0);
+});
+
+it("pages through the questions of one project", async () => {
+  const { api } = await open({}, undefined, waiting(ask(41, "Replay them?", { options: ["Replay", "Skip"] }), ask(42, "Close the ticket?", { options: ["Yes", "No"] })));
+  await page().findByText("1 / 2");
+  await press("Next question");
+  expect(billing().getByText("Close the ticket?")).toBeInTheDocument();
+  expect(billing().getByText("2 / 2")).toBeInTheDocument();
+  await press(/Yes$/);
+  await waitFor(() => expect(answersTo(api, 42)).toHaveLength(1));
+  expect(answersTo(api, 41)).toHaveLength(0);
+});
+
+it("sends you to the project when a question has nothing to choose from", async () => {
+  await open({}, undefined, waiting(ask(41, "Which name should the report have?")));
+  await press("Reply in Billing");
+  expect(location.hash).toBe("#/c/1");
+});
+
+it("asks to allow or deny a permission with all that was said about it", async () => {
+  const { api } = await open({}, undefined, waiting(ask(41, "Worker #3 (Build)\nReads **every** file", { sandboxApprovalRef: { approvalId: 11, workerId: 3 } })));
+  expect(await page().findByText("Run this without the sandbox?")).toBeInTheDocument();
+  expect(billing().getByText("Reads **every** file")).toBeInTheDocument();
+  await press("Deny");
+  await waitFor(() => expect(api.calls.filter(({ method }) => method === "POST").map(({ path }) => path)).toContain("/api/sandbox-approvals/11/decide"));
+});
+
+it("shows a file that came with a question once", async () => {
+  const copy = { id: "0123456789abcdef", name: "notes.pdf", mime: "application/pdf", size: 12, href: "/tmp/notes.pdf" };
+  await open({}, undefined, waiting(ask(41, "Is this right?", {
+    options: ["Yes", "No"], files: [{ ...copy, path: copy.href, status: "saved", mtime: null }], deliverables: [{ ...copy, label: "Notes", origin: null }],
+  })));
+  expect(await billing().findAllByText("notes.pdf")).toHaveLength(1);
+});
+
+it("keeps the questions of a computer that went away, and takes no answer to them", async () => {
+  const { conversations, router: _none, ...rest } = snapshotOf({}, 2, "Payments");
+  const tokyo = new FakeApi(makeSnapshot({ ...rest, conversations: [{ ...conversations[0]!, messages: [{ ...ask(41, "Replay them?", { options: ["Replay", "Skip"] }), conversationId: 2 }] }] }));
+  await open({}, tokyo);
+  const payments = () => within(page().getByRole("region", { name: "Payments" }));
+  expect(await payments().findByRole("button", { name: /Skip$/ })).not.toHaveAttribute("aria-disabled");
+  const socket = FakeWebSocket.instances.find(({ url }) => url.includes(TOKYO))!;
+  isTokyoOnline = false;
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  act(() => socket.drop());
+  await waitFor(() => expect(payments().getByRole("button", { name: /Skip$/ })).toHaveAttribute("aria-disabled", "true"));
+  await act(() => vi.advanceTimersByTimeAsync(OFFLINE_AFTER_MS + 1_000));
+  await waitFor(() => expect(payments().getByText("Offline")).toBeInTheDocument());
+  expect(payments().getByText("Replay them?")).toBeInTheDocument();
+  await press(/Skip$/);
+  expect(tokyo.callsTo("POST", /resolve$|answer$/)).toHaveLength(0);
 });

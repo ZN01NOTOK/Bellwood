@@ -56,4 +56,8 @@ export const screens = [
   { file: "router/RouterTurn.tsx", name: "RouterFailure" },
   { file: "router/RouterTurn.tsx", name: "RouterTurn" },
   { file: "router/RouterTurn.tsx", name: "SentTo" },
+  { file: "router/WaitingCards.tsx", name: "AskDetails" },
+  { file: "router/WaitingCards.tsx", name: "WaitingAnswer" },
+  { file: "router/WaitingCards.tsx", name: "WaitingCards" },
+  { file: "router/WaitingCards.tsx", name: "WaitingSlot" },
 ] as const satisfies readonly UiScreen[];

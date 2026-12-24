@@ -24,6 +24,7 @@
     "smoke": "node test/smoke/main.ts",
     "test:code-page-browser": "node --test test/browser/code-page.browser.ts",
     "test:side-chat-browser": "vite build && node test/e2e/side-chat-browser.ts",
+    "test:router-cards-browser": "vite build --mode desktop-progress && node test/e2e/router-cards-browser.ts",
     "test:work-browser": "vite build && node test/e2e/work-browser.ts",
     "test:work-pages-browser": "node --test test/browser/work-pages.browser.ts",
     "verify": "node scripts/verify-smoke.ts",

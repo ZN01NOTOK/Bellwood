@@ -228,7 +228,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   drawer: { pending: ["TargetDrawer"], legacy: ["Drawer", "DrawerTrigger", "DrawerClose", "DrawerTitle", "DrawerContent"] },
   strip: { target: ["Strip", "PermissionStrip"] },
   toast: { target: ["ToastPlace", "Toast"] },
-  question: { target: ["Question"] },
+  question: { target: ["Question", "PermissionCard"] },
   empty: { target: ["Empty", "LoadFailed", "EndBar"] },
   fileContent: { target: ["TargetCsv", "TargetInlineFile"] },
   prose: { target: ["TargetProse", "TargetReplyFoot", "TargetOwnMessage"] },

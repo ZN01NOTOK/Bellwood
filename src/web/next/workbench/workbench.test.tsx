@@ -228,6 +228,18 @@ it("keeps the messages mounted while the width changes and the column opens", as
   }
 });
 
+it("shows Unpin in Profile for a pin already in the ledger", async () => {
+  await open("#/pm/1", true, api => {
+    const read = api.state;
+    api.state = async () => {
+      const snapshot = await read();
+      const body = snapshot.body as ReturnType<typeof makeSnapshot>;
+      return { ...snapshot, body: { ...body, pms: body.pms.map(pm => pm.id === 1 ? { ...pm, pinnedAt: 1000 } : pm) } };
+    };
+  });
+  expect(await screen.findByRole("button", { name: "Unpin" })).toBeVisible();
+});
+
 it("shows the Profile of the project, goes into History and back, and closes to the conversation", async () => {
   const user = await open("#/pm/1");
   const column = () => screen.getAllByRole("region", { name: "Billing" }).at(-1)!;

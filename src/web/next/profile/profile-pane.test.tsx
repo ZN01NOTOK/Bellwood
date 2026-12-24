@@ -138,7 +138,7 @@ describe("Profile home", () => {
     await open({ ...calls, start: "capabilities", pm: makePm({ name: NAME, archivedAt: 1_000 }) });
     expect(calls.onOpenCapabilities).not.toHaveBeenCalled();
     expect(screen.queryByRole("group", { name: "Capabilities" })).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("Not ready yet");
+    expect(screen.getByRole("status")).toHaveTextContent("Archived");
     for (const name of ["New session", "Pin", "Archive"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(within(row("Folder")).queryByRole("button")).toBeNull();
     expect(within(row("Model")).queryByRole("button")).toBeNull();

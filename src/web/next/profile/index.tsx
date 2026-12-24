@@ -1,3 +1,9 @@
+import { SetupPage } from "./SetupPage.tsx";
+import { archiveDaysLeft } from "../../format.ts";
+import { TargetSettingsRow } from "../../components/SettingsList.tsx";
+import { MINUTE_TICK_MS } from "../../limits.ts";
+import { useNow } from "../../useNow.ts";
+import { Strip } from "../../ui/strip.tsx";
 import { Roles } from "./Roles.tsx";
 import { Triggers } from "./Triggers.tsx";
 import { Environment } from "./Environment.tsx";
@@ -57,6 +63,8 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
   const client = useClient();
   const [isRetrying, setRetrying] = useState(false);
   const archived = pm.archivedAt != null;
+  const now = useNow(MINUTE_TICK_MS);
+  const remaining = pm.archivedAt == null ? null : archiveDaysLeft(pm.archivedAt, now);
   const archive = useArchive(pm, onArchived);
   const own = ownPageOf(page, project);
 
@@ -131,6 +139,16 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
       }
     };
   };
+  if (own === "worktree" && project) return <AreaRoot area="profile"><SetupPage {...props} project={project} /></AreaRoot>;
+  if (own === "folders") return (
+    <AreaRoot area="profile">
+      <TargetPanel {...props} title="Folders">
+        {!folders.length && <Empty>No folders</Empty>}
+        {folders.map(folder => <TargetSettingsRow key={folder.id} label={folder.path} value={folder.isMain ? "Main folder" : null}
+          onOpen={archived ? undefined : () => onBrowseFolder(folder.id)} />)}
+      </TargetPanel>
+    </AreaRoot>
+  );
   if (own === "memory" || own === "persona") {
     return <AreaRoot area="profile"><Memory {...props} owner={owner} resident={persona.text} onSave={saveMemory} onChange={retry} /></AreaRoot>;
   }
@@ -157,7 +175,7 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
           defaultFallback={defaultFallback}
           rowsRef={rows}
         />
-        {archived ? <div><Empty>Not ready yet</Empty></div> : (
+        {archived ? <Strip news>{remaining ? "Archived, " + remaining : "Archived"}</Strip> : (
           <ProfileActions
             pm={pm}
             renewing={renewing}

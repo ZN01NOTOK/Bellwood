@@ -1,6 +1,7 @@
 import type { UiScreen } from "../../../shared/ui-target.ts";
 
 export const screens = [
+  { file: "SetupPage.tsx", name: "SetupPage" },
   { file: "Roles.tsx", name: "Roles" },
   { file: "Roles.tsx", name: "RoleForm" },
   { file: "RolePage.tsx", name: "RolePage" },

@@ -82,7 +82,7 @@ export function RightColumn({ content, model, shell, sideChats, start, terminal,
   }
   return (
     <TargetPanel title={content.kind === "terminal" ? "Terminal" : content.kind === "files" ? "Files" : "Profile"} mode="fill" onBack={onBack} onClose={onClose}>
-      <Empty>Not ready yet</Empty>
+      <Empty>{content.kind === "terminal" ? "Terminal unavailable" : content.kind === "files" ? "No folders" : "Project unavailable"}</Empty>
     </TargetPanel>
   );
 }

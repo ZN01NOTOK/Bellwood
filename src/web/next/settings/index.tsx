@@ -11,6 +11,7 @@ import { useComputers } from "./computers-model.ts";
 import { ComputersPage } from "./ComputersPage.tsx";
 import { GeneralPage } from "./GeneralPage.tsx";
 import { SECTION_LABELS, sectionsOf } from "./sections.ts";
+import { SecurityPage } from "./SecurityPage.tsx";
 import { SettingsNav } from "./SettingsNav.tsx";
 import { useVersionCheck } from "./version-check.ts";
 
@@ -45,6 +46,8 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
       >
         {current === "general" ? (
           <GeneralPage notify={notify} versionCheck={versionCheck} onClose={onClose} />
+        ) : current === "security" ? (
+          <SecurityPage onClose={onClose} />
         ) : current === "computers" && devices !== null ? (
           <ComputersPage settings={devices} computers={computers} rename={rename} relayDraft={relayDraft} onClose={onClose} />
         ) : (

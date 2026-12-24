@@ -1546,7 +1546,6 @@
   "src/web/components/ProviderDetailPanels.tsx#legacy-renders": 1,
   "src/web/components/ProvidersChrome.tsx#legacy-renders": 1,
   "src/web/components/ProvidersSettings.tsx#legacy-renders": 1,
-  "src/web/components/QrCode.tsx#legacy-renders": 1,
   "src/web/components/QuotaHourglass.tsx#legacy-renders": 1,
   "src/web/components/QuotaPopover.tsx#legacy-renders": 1,
   "src/web/components/ResourcesSettings.tsx#legacy-renders": 1,

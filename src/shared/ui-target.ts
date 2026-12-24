@@ -171,6 +171,7 @@ export const UI_PARTS = {
   lightbox: "src/web/ui/lightbox.tsx",
   chart: "src/web/ui/chart.tsx",
   terminal: "src/web/ui/terminal.tsx",
+  qrImage: "src/web/components/QrCode.tsx",
   settingsRow: "src/web/components/SettingsList.tsx",
   messageBox: "src/web/components/Composer.tsx",
   codeBlock: "src/web/components/CodeBlock.tsx",
@@ -236,6 +237,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   lightbox: { target: ["TargetLightbox"] },
   chart: { target: ["TargetChart"] },
   terminal: { target: ["TargetTerminal"] },
+  qrImage: { shared: ["QrImage", "qrModules"] },
   settingsRow: {
     target: ["TargetSettingsRow"],
     legacy: ["INFO_ROW", "SETTINGS_CLOSE", "SettingsPageHeader", "SettingsGroup", "CollapsibleGroup", "SettingsRow", "InfoAction", "ReadonlyValue", "RowError"],

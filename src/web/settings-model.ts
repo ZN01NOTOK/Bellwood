@@ -329,7 +329,7 @@ export function useSignInLink(sessions?: readonly BrowserSessionInfo[] | null) {
 
   const linkMutation = useMutation(
     {
-      mutationFn: () => postLoginLink(),
+      mutationFn: async () => { setLink(await postLoginLink()); },
       onMutate: () => {
         if (sessions !== undefined) {
           const current = sessionsRef.current;
@@ -348,7 +348,6 @@ export function useSignInLink(sessions?: readonly BrowserSessionInfo[] | null) {
           setBaseline(null);
         }
       },
-      onSuccess: (created) => setLink(created),
     },
     qc,
   );
@@ -389,7 +388,7 @@ export function useBrowserSessions({
   const [confirmingSelf, setConfirmingSelf] = useState(false);
   const [confirmingAll, setConfirmingAll] = useState(false);
 
-  const { data: rawSessions, error: queryError } = useQuery(
+  const { data: rawSessions, refetch, error: queryError } = useQuery(
     {
       queryKey: BROWSER_SESSIONS_QUERY_KEY,
       queryFn: async () => (await fetchBrowserSessions()).sessions,
@@ -473,6 +472,7 @@ export function useBrowserSessions({
     signOutAsync,
     signOutAll,
     signOutAllAsync,
+    refresh: () => void refetch(),
   };
 }
 

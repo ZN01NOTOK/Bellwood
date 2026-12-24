@@ -129,7 +129,7 @@ describe("Settings window", () => {
       await userEvent.keyboard("{Enter}");
       expect(within(nav()).getByRole("button", { name })).toHaveAttribute("aria-current", "true");
       const body = page(name);
-      if (name === "Computers") {
+      if (name === "Computers" || name === "Security & Access") {
         expect(within(body).queryByText("Not ready yet")).toBeNull();
         continue;
       }

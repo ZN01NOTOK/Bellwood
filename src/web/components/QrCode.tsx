@@ -27,7 +27,7 @@ function modulesPath(modules: boolean[][]): string {
   return parts.join("");
 }
 
-export function QrCode({ text, label, className }: { text: string; label: string; className?: string }) {
+export function QrImage({ text, label, className = "size-40" }: { text: string; label: string; className?: string }) {
   const modules = qrModules(text);
   const side = modules.length + QUIET_ZONE * 2;
   return (

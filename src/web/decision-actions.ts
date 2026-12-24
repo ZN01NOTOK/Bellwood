@@ -34,7 +34,8 @@ function itemReceipt({ item }: ResolveRouterItemResponse, clientId: string, isAs
   return { chosenOption: item.resolution.chosenOption, note: item.resolution.note };
 }
 
-interface GateStep extends GateRef { readonly askMessageId: MessageId | null }
+/** Every caller has to say whether the step is a checkpoint, since that decides how an answer is recorded. */
+type GateStep = Omit<GateRef, "checkpoint"> & { readonly askMessageId: MessageId | null; readonly checkpoint: boolean };
 
 /** The step has to have moved on from this very question. */
 function hasMovedOn(graph: TaskGraph | undefined, { graphId, nodeKey, askMessageId }: GateStep): boolean {
@@ -58,7 +59,7 @@ export function gateRequest(client: Pick<HubClient, "postTaskGraphDecide">, step
 
 /** An answer to a question in the chat, named by its message. */
 export function askRequest(client: Pick<HubClient, "postAnswerAsk" | "postTaskGraphDecide">, { messageId, gateRef }: { messageId: MessageId; gateRef?: GateRef | undefined }, choice: string | null, rawNote: string): AnswerRequest {
-  if (gateRef) return gateRequest(client, { ...gateRef, askMessageId: messageId }, choice, rawNote);
+  if (gateRef) return gateRequest(client, { ...gateRef, checkpoint: gateRef.checkpoint === true, askMessageId: messageId }, choice, rawNote);
   const note = rawNote.trim();
   return {
     reply: { choice, note }, expects: { chosenOption: choice, note },
@@ -71,7 +72,7 @@ export function decisionRequest(client: Pick<HubClient, "postResolveRouterItem" 
   const note = rawNote.trim();
   const choice = optionIndex === null ? null : options[optionIndex];
   if (choice === undefined || (choice === null && note === "")) return null;
-  if (source.kind === "gate") return gateRequest(client, { graphId: source.graphId, nodeKey: source.nodeKey, askMessageId }, choice, note);
+  if (source.kind === "gate") return gateRequest(client, { graphId: source.graphId, nodeKey: source.nodeKey, checkpoint: source.checkpoint, askMessageId }, choice, note);
   const { itemId } = source;
   return {
     reply: { choice, note }, expects: { chosenOption: choice, note },

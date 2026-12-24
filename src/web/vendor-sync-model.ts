@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { VendorSyncApplyRequest, VendorSyncApplyResponse, VendorSyncChoice, VendorSyncPreviewResponse } from "../shared/index.ts";
+import { bindingOf, choiceHolds, type VendorSyncApplyRequest, type VendorSyncApplyResponse, type VendorSyncChoice, type VendorSyncPreviewResponse } from "../shared/index.ts";
 import { invalidateDeviceCapabilities } from "./capabilities-model.ts";
 import type { HubClient } from "./client.ts";
 import { useReadEnded, useReadMutation } from "./data-view.ts";
@@ -67,12 +67,16 @@ function keepPreview(qc: QueryClient, device: DeviceKey, preview: VendorSyncPrev
 }
 
 function sessionOf(scope: VendorSyncScope, preview: VendorSyncPreviewResponse): VendorSyncSession {
-  const choices = new Map(preview.choices?.map(item => [item.kind + ":" + item.key, item.choice]));
+  const choices = new Map(preview.choices?.map(item => [item.kind + ":" + item.key, item]));
+  const isOn = ({ key, hostBound }: VendorSyncPreviewResponse["mcpServers"][number]) => {
+    const kept = choices.get("mcp:" + key);
+    return kept && choiceHolds(kept, hostBound) ? kept.choice === "sync" : !hostBound;
+  };
   return {
     ...scope,
     preview,
-    checkedMcp: new Set(preview.mcpServers.filter(item => (choices.get("mcp:" + item.key) ?? (item.hostBound ? "skip" : "sync")) === "sync").map((item) => item.key)),
-    checkedSkills: new Set(preview.skills.filter(item => choices.get("skill:" + item.key) !== "skip").map((item) => item.key)),
+    checkedMcp: new Set(preview.mcpServers.filter(isOn).map((item) => item.key)),
+    checkedSkills: new Set(preview.skills.filter(item => choices.get("skill:" + item.key)?.choice !== "skip").map((item) => item.key)),
   };
 }
 
@@ -190,8 +194,9 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
       return { ...prev, session: { ...current, [field]: toggledSet(current[field], key, on) } };
     });
     resetApply();
+    const hostBound = kind === "mcp" && on ? current.preview.mcpServers.find(item => item.key === key)?.hostBound : undefined;
     if (!current.preview.choices) update();
-    else save({ kind, key, choice: on ? "sync" : "skip" }, { onSuccess: () => {
+    else save({ kind, key, choice: on ? "sync" : "skip", ...(hostBound && { boundTo: bindingOf(hostBound) }) }, { onSuccess: () => {
       // What was kept still holds the choice from before this one.
       qc.removeQueries({ queryKey: keptPreviewKey(targetDevice) });
       update();

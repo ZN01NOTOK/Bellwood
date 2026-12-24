@@ -1,15 +1,15 @@
 import { MAX_PENDING_CARDS_PER_PM, type PendingCard, type PmId, type WaitingCardRow } from "../shared/index.ts";
 import { ApiError, type HubClient } from "./client.ts";
 import { takesWrites, type DeviceKey } from "./devices.ts";
-import { WAITING_CLOCK_SLACK_MS, WAITING_ENTRIES_MAX, WAITING_ENTRIES_MAX_BYTES, WAITING_READS, WAITING_REREAD_MS, WAITING_RETRY } from "./limits.ts";
+import { WAITING_CLOCK_SLACK_MS, WAITING_READS, WAITING_REREAD_MS, WAITING_RETRY } from "./limits.ts";
 import { endsAccess } from "./read-cache.ts";
 import { holdRead } from "./read-scope.ts";
 import type { HubState } from "./state.ts";
-import { bucketOf, expiredIn, nextExpiry, takesQuestions, waitingSize, type EndedCard, type WaitingAction } from "./waiting-state.ts";
+import { bucketOf, expiredIn, nextExpiry, takesQuestions, type EndedCard, type WaitingAction } from "./waiting-state.ts";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
-/** What every computer of one window shares: how many lists are read at once, and how many cards are kept. */
+/** What every computer of one window shares: how many lists are read at once. */
 export class WaitingBudget {
   private readonly readers = new Set<WaitingReader>();
   private running = 0;
@@ -32,17 +32,6 @@ export class WaitingBudget {
     this.running--;
     // The one that just finished goes last, so a computer with many projects does not hold up the others.
     for (const reader of [...this.readers].sort((a, b) => Number(a === from) - Number(b === from))) reader.poke();
-  }
-
-  get full(): boolean {
-    let entries = 0;
-    let bytes = 0;
-    for (const reader of this.readers) {
-      const size = reader.size();
-      entries += size.entries;
-      bytes += size.bytes;
-    }
-    return entries >= WAITING_ENTRIES_MAX || bytes >= WAITING_ENTRIES_MAX_BYTES;
   }
 }
 
@@ -86,10 +75,6 @@ export class WaitingReader {
     this.abortAll();
     this.pauses.clear();
     this.budget.leave(this);
-  }
-
-  size() {
-    return waitingSize(this.host.state.waiting);
   }
 
   /** Keeps a project's list checked against its computer until the returned function runs. */
@@ -226,7 +211,7 @@ export class WaitingReader {
         last = { seq: page.seq, serverNow: page.serverNow };
         if (page.next === null) return { rows, ...last, partial: false };
         if (page.next === cursor || page.cards.length === 0) throw new Error("The list of waiting cards does not end");
-        if (rows.length >= MAX_PENDING_CARDS_PER_PM || this.budget.full) return { rows, ...last, partial: true };
+        if (rows.length >= MAX_PENDING_CARDS_PER_PM) return { rows, ...last, partial: true };
         cursor = page.next;
       } catch (error) {
         if (!(error instanceof ApiError)) throw error;

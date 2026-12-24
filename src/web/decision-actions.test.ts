@@ -48,6 +48,7 @@ function makeGateDecision(over: Partial<PendingDecision> = {}): PendingDecision 
       nodeTitle: "确认 WAL",
       blockedNodeCount: 2,
       nextNodeTitles: ["迁移脚本", "压测"],
+      checkpoint: false,
       recommended: "开启 WAL",
     },
     ...over,

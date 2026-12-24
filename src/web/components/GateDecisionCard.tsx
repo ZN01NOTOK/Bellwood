@@ -39,7 +39,7 @@ export const GateDecisionCard = memo(function GateDecisionCard({
   const err = state?.phase === "failed" ? errorText(state.error) : null;
   const submit = (choice: string | null, note: string) => {
     if (choice === null && note.trim() === "") return;
-    send(gateRequest(client, { graphId, nodeKey: node.key, askMessageId: node.gateAskMessageId, ...(node.gateCheckpoint && { checkpoint: true }) }, choice, note));
+    send(gateRequest(client, { graphId, nodeKey: node.key, askMessageId: node.gateAskMessageId, checkpoint: node.gateCheckpoint === true }, choice, note));
   };
 
   const showQuestion = node.gateQuestion !== null && node.gateQuestion.trim() !== "" && node.gateQuestion !== node.title;

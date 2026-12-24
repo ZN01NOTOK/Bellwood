@@ -4,7 +4,7 @@ import {
   type AppApprovalDecision, type AppApprovalRef, type AppApprovalSummary, type AskMeta, type Change, type ConversationId, type Message, type MessageId,
   type PendingCard, type PmId, type RouterDecisionItem, type SandboxApprovalSummary, type StateSnapshot, type TaskGraph, type WaitingCardRow, type WorkerId,
 } from "../shared/index.ts";
-import { WAITING_CLOCK_SLACK_MS, WAITING_ENTRIES_PER_DEVICE_MAX } from "./limits.ts";
+import { WAITING_CLOCK_SLACK_MS, WAITING_ENTRIES_PER_DEVICE_MAX, WAITING_ENTRIES_PER_DEVICE_MAX_BYTES } from "./limits.ts";
 import type { HubState } from "./state.ts";
 import { conversationPmOf } from "./state-removal.ts";
 
@@ -160,7 +160,26 @@ function merged(old: WaitingEntry | undefined, next: WaitingEntry): WaitingEntry
   return sameValue(old, all) ? old : all;
 }
 
-const countOf = (index: WaitingIndex) => Object.values(index.pms).reduce((sum, bucket) => sum + (bucket?.entries.length ?? 0), 0);
+const sizes = new WeakMap<WaitingEntry, number>();
+function sizeOf(entry: WaitingEntry): number {
+  let size = sizes.get(entry);
+  // Two bytes per character is what an engine keeps for text outside Latin-1.
+  if (size === undefined) sizes.set(entry, (size = JSON.stringify(entry).length * 2));
+  return size;
+}
+
+/** As many of a project's next cards as this computer may still have beside those of its other projects. All cards come in through here. */
+function withinLimits(index: WaitingIndex, pmId: PmId, next: readonly WaitingEntry[]): readonly WaitingEntry[] {
+  let count = 0;
+  let bytes = 0;
+  for (const [id, bucket] of Object.entries(index.pms)) {
+    if (bucket === undefined || Number(id) === pmId) continue;
+    count += bucket.entries.length;
+    for (const entry of bucket.entries) bytes += sizeOf(entry);
+  }
+  const end = next.findIndex((entry) => ++count > WAITING_ENTRIES_PER_DEVICE_MAX || (bytes += sizeOf(entry)) > WAITING_ENTRIES_PER_DEVICE_MAX_BYTES);
+  return end < 0 ? next : next.slice(0, end);
+}
 
 const asArrived = (entry: WaitingEntry): WaitingEntry => ({ ...entry, arrived: true });
 
@@ -201,8 +220,8 @@ function put(index: WaitingIndex, entry: WaitingEntry, arrived = false): Waiting
   const at = bucket.entries.findIndex(({ id }) => id === entry.id);
   const next = merged(bucket.entries[at], at < 0 && arrived ? asArrived(entry) : entry);
   if (at >= 0 && next === bucket.entries[at]) return index;
-  if (at < 0 && countOf(index) >= WAITING_ENTRIES_PER_DEVICE_MAX) return index.full ? index : { ...index, full: true };
   const entries = (at < 0 ? [...bucket.entries, next] : bucket.entries.with(at, next)).toSorted(inOrder);
+  if (withinLimits(index, entry.pmId, entries) !== entries) return index.full ? index : { ...index, full: true };
   return withBucket(index, entry.pmId, { ...bucket, entries });
 }
 
@@ -482,10 +501,9 @@ function afterRead(state: HubState, action: Extract<WaitingAction, { type: "wait
   for (const entry of old.entries) {
     if (!found.has(entry.id) && (partial || (!state.waiting.pages && entry.askMessageId === null))) found.set(entry.id, entry);
   }
-  const room = Math.max(0, WAITING_ENTRIES_PER_DEVICE_MAX - countOf(state.waiting) + old.entries.length);
   const { cut, pages, skew } = state.waiting;
   const all = [...found.values()].toSorted(inOrder);
-  const entries = all.length === old.entries.length && all.every((entry, i) => entry === old.entries[i]) ? old.entries : all.slice(0, room);
+  const entries = all.length === old.entries.length && all.every((entry, i) => entry === old.entries[i]) ? old.entries : withinLimits(state.waiting, pmId, all);
   const unlistable = !pages && (cut.decision || cut.sandbox || cut.app);
   const short = entries.length < all.length;
   const dropped = !pages && (old.dropped === true || short);
@@ -543,20 +561,4 @@ export function nextExpiry(index: WaitingIndex): number | null {
   let next = Infinity;
   for (const bucket of Object.values(index.pms)) for (const { expiresAt } of bucket?.entries ?? []) if (expiresAt !== undefined) next = Math.min(next, expiresAt);
   return next === Infinity ? null : next - index.skew;
-}
-
-const sizes = new WeakMap<WaitingEntry, number>();
-export function waitingSize(index: WaitingIndex): { entries: number; bytes: number } {
-  let entries = 0;
-  let bytes = 0;
-  for (const bucket of Object.values(index.pms)) {
-    for (const entry of bucket?.entries ?? []) {
-      let size = sizes.get(entry);
-      // Two bytes per character is what an engine keeps for text outside Latin-1.
-      if (size === undefined) sizes.set(entry, (size = JSON.stringify(entry).length * 2));
-      entries++;
-      bytes += size;
-    }
-  }
-  return { entries, bytes };
 }

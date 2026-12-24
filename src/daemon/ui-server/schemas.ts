@@ -356,6 +356,10 @@ export const vendorSyncChoiceBodySchema = z.object({
   kind: z.enum(["mcp", "skill"]),
   key: syncItemKeySchema,
   choice: z.enum(["sync", "skip"]),
+  boundTo: z.object({
+    app: syncItemKeySchema.optional(),
+    vendors: z.array(vendorSchema).min(1).max(AGENT_VENDORS.length),
+  }).strict().optional(),
 }).strict();
 
 export const vendorSyncApplyBodySchema = z

@@ -2,9 +2,10 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyRouterSlice, type Message, type RouterDecisionItem, type StateSnapshot, type WaitingCoverage } from "../shared/index.ts";
+import { emptyRouterSlice, type Message, type RouterDecisionItem, type StateSnapshot, type TaskGraph, type WaitingCoverage } from "../shared/index.ts";
 import { cardAnswers, type AnswerRequest } from "./card-answers.ts";
 import { WaitingProvider, useCardAnswer, useWaiting } from "./data-view.ts";
+import type { DecisionSubmissionInput } from "./decision-actions.ts";
 import { getDecisionDraft, setDecisionDraft } from "./decision-drafts.ts";
 import { CARD_ANSWERS_UNSETTLED_MAX } from "./limits.ts";
 import { revokeReadScope } from "./read-scope.ts";
@@ -41,7 +42,7 @@ async function open(over: Partial<StateSnapshot> = {}) {
   const key = keyOf(0);
   const { result } = renderHook(() => ({ answer: useCardAnswer(key), cards: useWaiting(TOKYO, 1).data?.map(({ askMessageId }) => askMessageId) ?? [] }), { wrapper });
   const now = () => ({ phase: result.current.answer.phase, cards: result.current.cards });
-  const send = (action = YES) => {
+  const send = (action: DecisionSubmissionInput = YES) => {
     let isSent = false;
     act(() => { isSent = result.current.answer.submit(action); });
     return isSent;
@@ -216,6 +217,40 @@ describe("a card answered on two sides", () => {
     await act(async () => late.reply({ code: "internal", error: "no" }, 500));
     expect([next.result.current.phase, next.result.current.detail?.card.askMessageId]).toEqual(["idle", 6]);
     expect(posts(`/d/${TOKYO}/api/router/items/60/resolve`)).toEqual([]);
+  });
+});
+
+describe("a checkpoint sent back with a note alone", () => {
+  const DECIDE = `/d/${TOKYO}/api/task-graphs/7/nodes/ship/decide`;
+  const STEP_DRAFT = `ask:${TOKYO}:5`;
+  const step = {
+    key: "ship", title: "Ship", status: "waiting", waitingFor: "user", skipped: false, sortOrder: 0, activeWorkerId: null, workerIds: [], artifact: null, decision: null,
+    gateQuestion: "Ship it?", gateOptions: ["通过", "打回"], gateSummaryMd: null, gateRecommended: null, gateAskMessageId: 5, gateCheckpoint: true, createdAt: 1, updatedAt: 1,
+  } as const;
+  const graph = {
+    id: 7, projectId: 1, pmId: 1, conversationId: 1, title: "Release", status: "active", originMsgId: null, nodes: [step], edges: [], createdAt: 1, updatedAt: 1, completedAt: null, readySince: null,
+  } as unknown as TaskGraph;
+  const gate = { gateRef: { graphId: 7, nodeKey: "ship", checkpoint: true } } as Partial<Message["meta"]>;
+  const recorded = ask(5, { ...gate, answered: true, chosenOption: "打回", answerNote: "Not yet" });
+  const event = messageChange(11, "message.updated", recorded);
+  const decided = { graph: { ...graph, nodes: [{ ...step, status: "running", waitingFor: null, gateAskMessageId: null }] }, messageId: 9 };
+
+  it.each(["the event comes first", "the response comes first", "the response is lost"])("is the user’s own answer when %s", async (order) => {
+    const { send, reply, now, push, take, store } = await open({ router: emptyRouterSlice(), activeTaskGraphs: [graph], conversations: [makeConvSnapshot([ask(5, gate)], { conversation: { id: 1, pmId: 1 } })] });
+    setDecisionDraft(STEP_DRAFT, "Not yet", { pmId: 1, conversationId: 1 });
+    expect(send({ optionIndex: null, note: "Not yet" })).toBe(true);
+    if (order === "the event comes first") push(event);
+    else if (order === "the response comes first") await reply(DECIDE, decided);
+    else {
+      await reply(DECIDE, { code: "internal", error: "no" }, 500);
+      await reply(ORIGINAL, { messages: [recorded], hasMore: false });
+    }
+    expect(now().phase).toBe("answered");
+    expect(getDecisionDraft(STEP_DRAFT)).toBe("");
+    if (order === "the event comes first") await act(async () => (await take(DECIDE)).reply(decided));
+    const shown = store.getSnapshot().devices.find(({ key }) => key === TOKYO)!.state.conversations[1]!.messages.find(({ id }) => id === 5)!;
+    if (order !== "the response is lost") expect(shown.meta).toMatchObject({ answered: true, chosenOption: "打回", answerNote: "Not yet" });
+    expect(posts(DECIDE)).toHaveLength(1);
   });
 });
 

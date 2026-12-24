@@ -665,6 +665,8 @@ enabled = true
       expect(again.json().mcpServers).toEqual(previewBody.mcpServers);
       expect(existsSync(join(userHome, ".codex", "config.toml"))).toBe(false);
       expect((await put({ ...choice, choice: "sync" })).statusCode).toBe(200);
+      expect((await put({ ...choice, choice: "sync", boundTo: { app: "ChatGPT", vendors: ["unknown"] } })).statusCode).toBe(400);
+      expect((await put({ ...choice, choice: "sync", boundTo: { app: "ChatGPT", vendors: ["codex"] } })).json()).toMatchObject({ boundTo: { app: "ChatGPT", vendors: ["codex"] } });
 
       // 非法字段被 Zod strict 拦截回 400
       const badRes = await app.inject({

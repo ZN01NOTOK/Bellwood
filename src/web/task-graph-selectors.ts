@@ -184,7 +184,7 @@ function samePendingDecision(a: PendingDecision, b: PendingDecision): boolean {
       a.source.nodeTitle === b.source.nodeTitle &&
       a.source.blockedNodeCount === b.source.blockedNodeCount &&
       a.source.recommended === b.source.recommended &&
-      Boolean(a.source.checkpoint) === Boolean(b.source.checkpoint) &&
+      a.source.checkpoint === b.source.checkpoint &&
       sameStringList(a.source.nextNodeTitles, b.source.nextNodeTitles)
     );
   }
@@ -263,7 +263,7 @@ function gateDecisionsOf(state: HubState, conversationId: ConversationId, device
           blockedNodeCount,
           nextNodeTitles,
           recommended: node.gateRecommended,
-          ...(node.gateCheckpoint ? { checkpoint: true } : {}),
+          checkpoint: node.gateCheckpoint === true,
         },
       });
     }

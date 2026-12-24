@@ -15,7 +15,7 @@ const entry: FleetDecisionEntry = {
     deliverables: [{ id: "report", label: "Audit file", name: "audit.md", href: "audit.md", mime: "text/markdown", size: 10, origin: null }],
     source: {
       kind: "gate", graphId: 5, graphTitle: "Reporting", nodeKey: "export", nodeTitle: "Regional export",
-      blockedNodeCount: 1, nextNodeTitles: [], recommended: null,
+      blockedNodeCount: 1, nextNodeTitles: [], recommended: null, checkpoint: false,
     },
   },
 };

@@ -4,7 +4,7 @@ import {
   type TaskGraph, type WaitingCardRow, type WaitingCoverage,
 } from "../shared/index.ts";
 import { SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
-import { WAITING_ENTRIES_PER_DEVICE_MAX } from "./limits.ts";
+import { WAITING_ENTRIES_PER_DEVICE_MAX, WAITING_ENTRIES_PER_DEVICE_MAX_BYTES } from "./limits.ts";
 import { workersOf } from "./selectors.ts";
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
 import { OTHER_BOOT_ID, changeOf, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, messageChange } from "./test-utils.ts";
@@ -515,4 +515,34 @@ it("keeps every reference when nothing about the cards changed", () => {
   expect(waiting(next)).toBe(before);
   const other = applyChange(next, changeOf(12, "router.item.created", { item: item(7, { pmId: 2, conversationId: 2, projectId: 2 }) }));
   expect(pmOf(other)).toBe(before.pms.get(1));
+});
+
+describe("the most that is kept of one computer", () => {
+  const heavy = (id: number, pmId = 1) => item(id, { askMessageId: null, pmId, projectId: pmId, conversationId: pmId, context: "x".repeat(20_000) });
+  const heavyRow = (id: number, pmId = 1): WaitingCardRow => ({ origin: "decision", itemId: id, askMessageId: null, question: `Question ${id}`, createdAt: id, item: heavy(id, pmId) });
+  const ids = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
+  const bytesOf = (state: HubState) => Object.values(state.waiting.pms).flatMap((bucket) => bucket?.entries ?? []).reduce((sum, entry) => sum + JSON.stringify(entry).length * 2, 0);
+  const lists = (count: number) => [1, 2].reduce((state, pmId) => read(state, ids(pmId * 1_000, count).map((id) => heavyRow(id, pmId)), { pmId }), load());
+  const sources: Record<string, (count: number) => HubState> = {
+    "one page of each project": lists,
+    "a snapshot": (count) => load({ router: router(...[1, 2].flatMap((pmId) => ids(pmId * 1_000, count).map((id) => heavy(id, pmId)))) }),
+    events: (count) => ids(11, count * 2).reduce((state, seq) => applyChange(state, changeOf(seq, "router.item.created", { item: heavy(seq, (seq % 2) + 1) })), load()),
+  };
+
+  it.each(Object.keys(sources))("holds for %s, and says that cards are missing", (source) => {
+    const [few, many] = [sources[source]!(20), sources[source]!(100)];
+    expect([waiting(few).cards.length, waiting(few).complete]).toEqual([40, true]);
+    expect(bytesOf(many)).toBeLessThanOrEqual(WAITING_ENTRIES_PER_DEVICE_MAX_BYTES);
+    expect(bytesOf(many)).toBeGreaterThan(WAITING_ENTRIES_PER_DEVICE_MAX_BYTES * 0.9);
+    expect(waiting(many).complete).toBe(false);
+  });
+
+  it("also holds when a card that is known grows, which stays as it was", () => {
+    const [full, known] = [sources.events!(100), 5_000];
+    const small = item(known, { askMessageId: null });
+    const room = applyChange({ ...full, waiting: { ...full.waiting, pms: { 1: { ...full.waiting.pms[1]!, entries: full.waiting.pms[1]!.entries.slice(1) }, 2: full.waiting.pms[2] } } }, changeOf(1_000, "router.item.created", { item: small }));
+    const grown = applyChange(room, changeOf(1_001, "router.item.updated", { item: { ...heavy(known), context: "x".repeat(60_000) } }));
+    expect(bytesOf(grown)).toBeLessThanOrEqual(WAITING_ENTRIES_PER_DEVICE_MAX_BYTES);
+    expect(questions(grown)).toContain(`Question ${known}`);
+  });
 });

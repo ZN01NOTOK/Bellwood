@@ -1,5 +1,4 @@
 import { agentTextOf } from "./attachments.ts";
-import { BARE_URL } from "./bare-url.ts";
 import { truncateChars } from "./domain.ts";
 import { feishuDeliveryOriginOf, feishuDeliveryPrefixes } from "./feishu.ts";
 import type { Message, WorkerId, WorkerEvent, WorkerLineStatus } from "./domain.ts";
@@ -76,14 +75,6 @@ export function isReportFieldNone(raw: string): boolean {
 
 export function hasReportQuestion(questions: string): boolean {
   return !isReportFieldNone(questions);
-}
-
-export function extractReportPrUrl(pr: string | null | undefined): string | null {
-  if (!pr) return null;
-  const match = BARE_URL.exec(pr.trim());
-  if (match === null) return null;
-  const url = match[0].replace(/[.,;!?]+$/u, "");
-  return /^https?:\/\/\S+$/iu.test(url) ? url : null;
 }
 
 function collapseWhitespace(text: string): string {

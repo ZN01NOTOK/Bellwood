@@ -3,11 +3,11 @@ import type { TaskArtifact, TaskNodeWaitReason, WorkerId } from "../../../shared
 import { MAX_NODE_ARTIFACT_COMMIT_CHARS, MAX_NODE_ARTIFACT_SUMMARY_CHARS } from "../../../shared/limits.ts";
 import { reviewReportProblem, reviewVerifyFailedText, type ReviewTarget, type ReviewVerifyResult } from "../../../shared/review.ts";
 import {
-  extractReportPrUrl,
   hasReportQuestion,
   type ParsedWorkerReport,
 } from "../../../shared/worker.ts";
 import { stepDeliverablesOfReport } from "../../deliverables.ts";
+import { extractReportPrUrl } from "../../markdown.ts";
 import type { Pending } from "../context.ts";
 import { formatStepWaitingPmMessage } from "../task-graph-handoff.ts";
 import type { ReportMessage } from "../workers.ts";

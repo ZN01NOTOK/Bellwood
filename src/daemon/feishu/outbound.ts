@@ -1,8 +1,4 @@
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
 import type { Change } from "../../shared/api.ts";
-import { remarkBareUrls } from "../../shared/bare-url.ts";
 import { askOf, isHandoverTraffic, type ConversationId, type Message, type MessageId, type PmId } from "../../shared/domain.ts";
 import type { Deliverable } from "../../shared/deliverables.ts";
 import { feishuOriginOf } from "../../shared/feishu.ts";
@@ -10,6 +6,7 @@ import { FEISHU_CARD_MARKDOWN_JSON_BYTES, FEISHU_CARD_MAX_CHARS, FEISHU_CATCHUP_
 import type { RouterCommandRecord, RouterItem } from "../../shared/router.ts";
 import { parseLocalHref, sentFilesOf, type SentFile } from "../../shared/sent-files.ts";
 import { describeStep, STEP_TEXT } from "../../shared/step-labels.ts";
+import { markdownParser } from "../markdown.ts";
 import type { FeishuChatBinding } from "./store.ts";
 
 export type FeishuOutboundIntent =
@@ -160,7 +157,6 @@ interface MdastNode {
   position?: { start: { offset?: number }; end: { offset?: number } };
 }
 
-const markdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkBareUrls);
 // Card Markdown only accepts uploaded image keys; any other image URL fails the whole card with 200570.
 const FEISHU_IMAGE_KEY = /^img_[\w-]+$/;
 const WEB_URL = /^https?:\/\//i;

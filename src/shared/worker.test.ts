@@ -7,7 +7,6 @@ import {
   WORKER_REPORT_STATUSES,
   WORKER_REPORT_STATUS_LABELS,
   deliveryParts,
-  extractReportPrUrl,
   hasReportQuestion,
   offGraphDoneTail,
   parseWorkerReport,
@@ -201,7 +200,6 @@ describe("parseWorkerReport", () => {
       },
     });
     if (withHandoff.kind === "ok") {
-      expect(extractReportPrUrl(withHandoff.report.pr)).toBe("https://github.com/org/repo/pull/312");
       expect(hasReportQuestion(withHandoff.report.questions)).toBe(false);
     }
 
@@ -211,13 +209,11 @@ describe("parseWorkerReport", () => {
     const contained = parseWorkerReport(`正文结论：补充注意事项。\n\n${report("状态: 做完了\n摘要: 好了\n交棒: 补充注意事项")}`);
     expect(contained).toMatchObject({ kind: "ok", report: { body: "正文结论：补充注意事项。" } });
 
-    // PR: 无 或说明性文字不提取为 URL；带说明文字包裹的链接也能干净提取
+    // PR: 无 或说明性文字不当成 PR
     for (const nonePr of ["无", "无（本步只读）", "无，不用提 PR"]) {
       const p = parseWorkerReport(report(`状态: 做完了\n摘要: 调研完\nPR: ${nonePr}`));
       expect(p).toMatchObject({ kind: "ok", report: { pr: null } });
     }
-    expect(extractReportPrUrl("PR #315（https://github.com/org/repo/pull/315）。")).toBe("https://github.com/org/repo/pull/315");
-    expect(extractReportPrUrl(null)).toBeNull();
 
     // 以“无”开头的真实中文句子（如“无法…”、“无需…”）绝不能误判成无偏离或无问题
     const realDev = parseWorkerReport(

@@ -4,7 +4,6 @@ import { unified } from "unified";
 import { describe, expect, it } from "vitest";
 import { remarkBareUrls } from "./bare-url.ts";
 import { linkNodesOf, type MdNode } from "./sent-files.ts";
-import { extractReportPrUrl } from "./worker.ts";
 
 const fixed = unified().use(remarkParse).use(remarkGfm).use(remarkBareUrls);
 const plain = unified().use(remarkParse).use(remarkGfm);
@@ -78,8 +77,31 @@ describe("bare addresses in Markdown", () => {
   });
 });
 
-describe("the pull request address in a report", () => {
-  it.each([`${PR}，分支 hub/88`, `${PR}。`, `已开（${PR}）`, `《${PR}》`, `${PR}：已开`, `${PR}……`, `${PR}, branch`, `[PR](${PR})`])("reads %s", (text) => {
-    expect(extractReportPrUrl(text)).toBe(PR);
+const HOSTS = [
+  ["https://b.example", "https://b.example"],
+  ["www.b.example", "http://www.b.example"],
+] as const;
+const PATHS = ["/src/__tests__/unit.ts", "/src/**/unit*.ts", "/a_b_c/*x*/d"];
+const TAILS = ["", "，后面", " **粗体** 和 [报告](/tmp/a.md)", "，**粗体**、[报告](/tmp/a.md)，_斜体_。"];
+
+describe("addresses right after full-width punctuation", () => {
+  const cases = HOSTS.flatMap(([host, url]) => PATHS.flatMap((path) => TAILS.map((tail) => [host + path, url + path, tail] as const)));
+
+  it.each(cases)("reads %s as %s before %j the way it does after a space", (address, url, tail) => {
+    for (const before of ["见，", "（", "https://a.example/1，", "**重点**：", "见\u3000"]) {
+      const text = `${before}${address}${tail}`;
+      const tree = fixed.parse(text) as MdNode;
+      const expected = [...(before.startsWith("https") ? ["https://a.example/1"] : []), url, ...(tail.includes("[") ? ["/tmp/a.md"] : [])];
+      expect(linkNodesOf(tree).map((node) => node.url)).toEqual(expected);
+      const kinds = (part: string) => (fixed.parse(part) as MdNode).children![0]!.children!.map((node) => node.type);
+      expect(kinds(`见，${address}${tail}`)).toEqual(kinds(`见 ${address}${tail}`));
+    }
+  });
+
+  it("matches the space form at every step while a reply is still arriving", () => {
+    const text = "www.b.example/src/__tests__/*a*/unit.ts，**粗体** [报告](/tmp/a.md)";
+    for (let end = 1; end <= text.length; end++) {
+      expect(urls(`见，${text.slice(0, end)}`)).toEqual(urls(`见 ${text.slice(0, end)}`));
+    }
   });
 });

@@ -7,19 +7,21 @@ const MARK = new RegExp(FULL_WIDTH_MARK, "u");
 const MARKS = new RegExp(`(${FULL_WIDTH_MARK})`, "u");
 const MAY_HOLD_ADDRESS = /https?:\/\/|www\./iu;
 
-/** The first address written in plain text, up to white space, a closing mark or full-width punctuation. */
-export const BARE_URL = new RegExp(`https?:\\/\\/(?:(?!${FULL_WIDTH_MARK})[^\\s<>)"'\\]])+`, "iu");
-
 type Code = number | null;
 type State = (code: Code) => State | undefined;
+type Previous = (this: TokenizeContext, code: Code) => boolean;
 type Try = (construct: Construct, ok: State, nok?: State) => State;
+interface TokenizeContext {
+  previous: Code;
+}
 interface Effects {
   attempt: Try;
   check: Try;
 }
 interface Construct {
   name?: string;
-  tokenize: (this: unknown, effects: Effects, ok: State, nok: State) => State;
+  previous?: Previous;
+  tokenize: (this: TokenizeContext, effects: Effects, ok: State, nok: State) => State;
 }
 type ConstructMap = Record<string, Construct | Construct[]>;
 interface TextNode {
@@ -34,10 +36,16 @@ interface ParserData {
 
 const isMark = (code: Code) => code !== null && code > 127 && MARK.test(String.fromCharCode(code));
 
-/** Shows the parser the end of the text where a mark stands, so what follows is read as ordinary Markdown. */
+const SPACE = 32;
+const spaceForMark = (code: Code) => (isMark(code) ? SPACE : code);
+
+/** Shows the parser a space where a mark stands before the address and the end of the text where one stands after it. */
 function endAtMark(construct: Construct): Construct {
   return {
     ...construct,
+    previous(code) {
+      return construct.previous?.call(this, spaceForMark(code)) ?? true;
+    },
     tokenize(effects, ok, nok) {
       let actual: Code = null;
       let left = false;
@@ -63,7 +71,9 @@ function endAtMark(construct: Construct): Construct {
         const next = state(isMark(code) ? null : code);
         return left || next === undefined ? next : step(next);
       };
-      return step(construct.tokenize.call(this, within(effects), leave(ok), leave(nok)));
+      // The address rules check the character before them again when they start.
+      const context = Object.create(this, { previous: { value: spaceForMark(this.previous) } }) as TokenizeContext;
+      return step(construct.tokenize.call(context, within(effects), leave(ok), leave(nok)));
     },
   };
 }
@@ -71,7 +81,7 @@ function endAtMark(construct: Construct): Construct {
 const bounded = (construct: Construct) =>
   construct.name === "protocolAutolink" || construct.name === "wwwAutolink" ? endAtMark(construct) : construct;
 
-/** remark-gfm searches the remaining text for addresses again, one text node at a time. */
+/** remark-gfm searches text the tokenizer passed over, such as after an unclosed bracket, one text node at a time. */
 function splitAtMarks(node: TextNode): void {
   if (node.children === undefined || node.type === "link" || node.type === "linkReference") return;
   node.children = node.children.flatMap((child) => {

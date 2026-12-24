@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { bindingOf, type VendorSyncChoice, type VendorSyncHostBound } from "../../shared/index.ts";
+import { MAX_VENDOR_SYNC_MCP_ITEMS, bindingOf, type VendorSyncChoice, type VendorSyncHostBound, type VendorSyncPreviewResponse } from "../../shared/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { choicesFor, saveChoice } from "./choices.ts";
 import { createVendorSyncService } from "./index.ts";
@@ -104,4 +104,30 @@ it("needs no confirmation once the connector is no longer part of an app", () =>
   const before = shown();
   inCodex("npx");
   expect(apply(before)).toMatchObject({ syncedMcpCount: 1, unconfirmedMcpKeys: [] });
+});
+
+it("remembers a connector that was turned off while a scan does not find it, whatever else is changed", () => {
+  inCodex("npx");
+  save("skip");
+  writeFileSync(join(root, ".codex", "config.toml"), "");
+  writeFileSync(join(root, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { other: { command: "npx" } } }));
+  expect(saveChoice(db, sync.preview(), { kind: "mcp", key: "other", choice: "skip" }, 2)).toBe(true);
+  expect(choices().map(({ key }) => key)).toEqual(["other"]);
+  inCodex("npx");
+  expect(choices()).toContainEqual({ kind: "mcp", key: "helper", choice: "skip" });
+});
+
+it("gives up the oldest choices for what is missing, and only as many as a new one needs", () => {
+  const found = (...names: string[]): VendorSyncPreviewResponse => ({ ...sync.preview(), mcpServers: names.map((name) => ({ key: name, name, transport: "stdio", maskedTarget: "", maskedAuth: [], usesMcpRemoteBridge: false, vendors: [] })) });
+  const names = Array.from({ length: MAX_VENDOR_SYNC_MCP_ITEMS }, (_, i) => `helper-${i}`);
+  const put = (preview: VendorSyncPreviewResponse, key: string, at: number) => saveChoice(db, preview, { kind: "mcp", key, choice: "skip" }, at);
+  names.forEach((name, i) => put(found(...names), name, i));
+  const kept = () => new Set(choicesFor(db, found(...names, "new", "newer")).map(({ key }) => key));
+  // Changing one that is known needs no room.
+  put(found("helper-0", "helper-5"), "helper-5", 1_000);
+  expect(kept().size).toBe(MAX_VENDOR_SYNC_MCP_ITEMS);
+  put(found("helper-0", "new"), "new", 1_001);
+  expect([kept().size, kept().has("helper-0"), kept().has("helper-1"), kept().has("helper-2")]).toEqual([MAX_VENDOR_SYNC_MCP_ITEMS, true, false, true]);
+  put(found("helper-0", "newer"), "newer", 1_002);
+  expect([kept().size, kept().has("helper-2"), kept().has("new")]).toEqual([MAX_VENDOR_SYNC_MCP_ITEMS, false, true]);
 });

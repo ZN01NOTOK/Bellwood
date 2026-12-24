@@ -1,6 +1,9 @@
+import { useUnsavedGuard } from "../../unsaved-guard.tsx";
+import { useNow } from "../../useNow.ts";
 import { useEffect, useRef, useState } from "react";
-import { localDayFromMs, MAX_PERSONA_BYTES, PM_MEMORY_INDEX_FILE, utf8Bytes, type MemoryOwner, type MemoryTreeResponse } from "../../../shared/index.ts";
-import { PROFILE_SAVED_MS } from "../../limits.ts";
+import type { MemoryOwner, MemoryTreeResponse } from "../../../shared/index.ts";
+import { localDayFromMs, MAX_PERSONA_BYTES, PM_MEMORY_INDEX_FILE, utf8Bytes } from "../../../shared/index.ts";
+import { MINUTE_TICK_MS, PROFILE_SAVED_MS } from "../../limits.ts";
 import { useClient } from "../../device-scope.tsx";
 import { lineRangeInText, memoryAuditViewOf, memoryTreeQueryKey } from "../../memory-model.ts";
 import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
@@ -9,7 +12,8 @@ import { TargetTextarea } from "../../ui/input.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { Strip } from "../../ui/strip.tsx";
 import { Trash2 } from "../../ui/target-icons.ts";
-import { useAction, useDraft, type PageProps } from "./editing.ts";
+import type { PageProps } from "./editing.ts";
+import { useAction, useDraft } from "./editing.ts";
 
 type Undo = () => Promise<void>;
 
@@ -22,6 +26,7 @@ export function MemoryEditor({ owner, path, tree, saved, deletion, retry, onSave
   retry?: (() => void) | undefined;
   onSave: (text: string) => Promise<Undo | undefined>;
 }) {
+  const { guard } = useUnsavedGuard();
   const input = useRef<HTMLTextAreaElement>(null);
   const cursor = useRef(0);
   const draft = useDraft(saved, memoryTreeQueryKey(useClient().device, owner));
@@ -30,7 +35,8 @@ export function MemoryEditor({ owner, path, tree, saved, deletion, retry, onSave
   const [recent, setRecent] = useState(false);
   const action = useAction();
   const tooBig = utf8Bytes(draft.text) > MAX_PERSONA_BYTES;
-  const audit = path === PM_MEMORY_INDEX_FILE && !tooBig ? memoryAuditViewOf(owner.kind, draft.text, tree.items, localDayFromMs(Date.now()),
+  const today = localDayFromMs(useNow(MINUTE_TICK_MS));
+  const audit = path === PM_MEMORY_INDEX_FILE && !tooBig ? memoryAuditViewOf(owner.kind, draft.text, tree.items, today,
     { sharedFiles: tree.sharedFiles?.map(item => item.path) ?? null }) : null;
   const lines = [...new Set(audit?.groups.flatMap(g => g.items.flatMap(i => i.line === null ? [] : [i.line])))].sort((a, b) => a - b);
   const show = () => {
@@ -48,6 +54,7 @@ export function MemoryEditor({ owner, path, tree, saved, deletion, retry, onSave
     return () => clearTimeout(timer);
   }, [receipt]);
   if (receipt && receipt.text !== saved && !action.busy) setReceipt(null);
+  const back = () => draft.dirty ? guard(onBack) : onBack();
   const disabled = readOnly || action.busy;
   const canSave = draft.dirty && !disabled && !tooBig;
   const save = () => {
@@ -74,17 +81,17 @@ export function MemoryEditor({ owner, path, tree, saved, deletion, retry, onSave
     : lines.length ? <Strip id="audit" action={{ label: "Show", onClick: show }}>{lines.length === 1 ? "1 line needs" : lines.length + " lines need"} a look</Strip>
     : audit?.groups[0] ? <Strip>{audit.groups[0].label}</Strip> : null;
   return (
-    <TargetPanel title={path} mode="fill" bodyRef={bodyRef} onBack={onBack} onClose={onClose} strip={strip}
+    <TargetPanel title={path} mode="fill" bodyRef={bodyRef} onBack={back} onClose={onClose} strip={strip}
       actions={<>
         {receipt && !draft.dirty && recent && <Strip news>Saved</Strip>}
         {undo && !draft.dirty && <TargetButton size="small" off={disabled} onClick={() => void action.run("Couldn’t undo", async () => { await undo(); setReceipt(null); })}>Undo</TargetButton>}
         {deletion && <TargetIconButton aria-label="Delete" disabled={disabled} onClick={() => { action.reset(); setAsk("delete"); }}><Trash2 /></TargetIconButton>}
       </>}
-      foot={<div className="flex justify-end gap-2 p-3">
-        <TargetButton off={action.busy} onClick={onBack}>Cancel</TargetButton>
+      foot={<div className="flex justify-end gap-2 px-1">
+        <TargetButton off={action.busy} onClick={back}>Cancel</TargetButton>
         <TargetButton kind="main" busy={action.busy} off={!canSave} onClick={request}>Save</TargetButton>
       </div>}>
-      <TargetTextarea aria-label={path} className="px-3 py-2" fullHeight ref={input} value={draft.text} readOnly={disabled}
+      <TargetTextarea aria-label={path} fullHeight ref={input} value={draft.text} readOnly={disabled}
         onChange={e => { action.reset(); draft.edit(e.target.value); cursor.current = 0; }}
         onKeyDown={e => {
           if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); request(); }

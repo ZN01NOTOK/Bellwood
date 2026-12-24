@@ -1,8 +1,6 @@
 import { useState } from "react";
-import {
-  checkWorkerRoleName, checkWorkerRoleSummary, MAX_PERSONA_BYTES, normalizeWorkerRoleName, sameWorkerRoleName, utf8Bytes,
-  type CreateWorkerRoleRequest, type WorkerRoleView,
-} from "../../../shared/index.ts";
+import type { CreateWorkerRoleRequest, WorkerRoleView } from "../../../shared/index.ts";
+import { checkWorkerRoleName, checkWorkerRoleSummary, MAX_PERSONA_BYTES, normalizeWorkerRoleName, sameWorkerRoleName, utf8Bytes } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { sendForRead } from "../../data-view.ts";
 import { useClient } from "../../device-scope.tsx";
@@ -16,7 +14,8 @@ import { GroupTitle } from "../../ui/row.tsx";
 import { Plus } from "../../ui/target-icons.ts";
 import { useRegisterUnsaved, useUnsavedGuard } from "../../unsaved-guard.tsx";
 import { commitWorkerRoleDetail, invalidateWorkerRoles, partitionWorkerRoles, workerRolesGenId, workerRolesQueryKey } from "../../worker-roles-model.ts";
-import { useAction, useProfileRead, type PageProps } from "./editing.ts";
+import type { PageProps } from "./editing.ts";
+import { useAction, useProfileRead } from "./editing.ts";
 import { RolePage } from "./RolePage.tsx";
 
 export type RoleProps = PageProps & { projectId: number; onChange: () => void };
@@ -39,9 +38,9 @@ export function Roles({ projectId, onChange, ...page }: RoleProps) {
     add(false);
     open(role.id);
   };
-  if (selected !== null) return <RolePage {...page} projectId={projectId} roles={roles} id={selected} onChange={refresh} onBack={() => open(null)} />;
+  if (selected !== null) return <RolePage bodyRef={page.bodyRef} rev={page.rev} readOnly={page.readOnly} onClose={page.onClose} projectId={projectId} roles={roles} id={selected} onChange={refresh} onBack={() => open(null)} />;
   return (
-    <TargetPanel {...page} title="Worker roles" actions={<TargetIconButton aria-label="New role" disabled={page.readOnly || !list.data} onClick={() => add(true)}><Plus /></TargetIconButton>}>
+    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} onBack={page.onBack} title="Worker roles" actions={<TargetIconButton aria-label="New role" disabled={page.readOnly || !list.data} onClick={() => add(true)}><Plus /></TargetIconButton>}>
       {list.isPending && <Loader size="page" />}
       {list.isError && <LoadFailed onRetry={() => void list.refetch()}>Couldn’t load roles</LoadFailed>}
       {list.data && roles.length === 0 && <Empty>No roles yet</Empty>}

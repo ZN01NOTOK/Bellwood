@@ -1,13 +1,13 @@
 import { Roles } from "./Roles.tsx";
 import { Triggers } from "./Triggers.tsx";
-import { makeWorkerRoleDetail, makeTrigger } from "../../test-utils.ts";
+
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SETTLE_MS } from "../../limits.ts";
 import { queryClient } from "../../query-client.ts";
 import { pointerClick } from "../../test-pointer.ts";
-import { FakeApi, makeSnapshot } from "../../test-utils.ts";
+import { FakeApi, makeSnapshot, makeWorkerRoleDetail, makeTrigger } from "../../test-utils.ts";
 import { Environment } from "./Environment.tsx";
 import { Memory } from "./Memory.tsx";
 
@@ -164,4 +164,57 @@ it("pauses and deletes a trigger by id", async () => {
   await settle();
   await pointerClick(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);
   expect(remove).toHaveBeenCalledWith(91);
+});
+
+it("keeps failed file creation editable, checks names and retries without overwriting", async () => {
+  const put = vi.spyOn(api, "putMemoryFile").mockReturnValueOnce(failed);
+  api.getMemoryTree = () => ({ status: 200, body: { items: [{ path: "old.md", bytes: 2, isDir: false }], totalBytes: 2 } });
+  render(<Memory {...memory} />);
+  await button("old.md");
+  await click("New file");
+  change("Name", "old.md");
+  expect(await button("Create")).toHaveAttribute("aria-disabled", "true");
+  change("Name", "new.md");
+  await click("Create");
+  await screen.findByText(/Couldn’t create file/);
+  expect(screen.getByLabelText("Name")).toHaveValue("new.md");
+  await click("Create");
+  await screen.findByRole("textbox", { name: "new.md" });
+  expect(put.mock.calls[1]).toEqual(put.mock.calls[0]);
+});
+
+it("checks memory lines, requires confirmation and enforces a byte limit", async () => {
+  const onSave = vi.fn();
+  render(<Memory {...memory} onSave={onSave} />);
+  await click("MEMORY.md");
+  const editor = screen.getByRole("textbox");
+  fireEvent.change(editor, { target: { value: "界".repeat(11000) } });
+  expect(screen.getByText(/exceeds 32 KB/)).toBeVisible();
+  expect(await button("Save")).toHaveAttribute("aria-disabled", "true");
+  fireEvent.change(editor, { target: { value: "one\ntwo" } });
+  await button("Show");
+  await settle();
+  await pointerClick(await button("Show"));
+  expect(editor).toHaveProperty("selectionStart", 0);
+  await pointerClick(await button("Show"));
+  expect(editor).toHaveProperty("selectionStart", 4);
+  await click("Save");
+  await settle();
+  await pointerClick(await button("Save anyway"));
+  expect(onSave).toHaveBeenCalledWith("one\ntwo");
+});
+
+it("redacts a failed environment update and removes only the selected variable on retry", async () => {
+  const entry = { key: "NAME_A", value: "placeholder" };
+  const keep = { key: "NAME_B", value: "" };
+  api.getMemoryEnv = () => ({ status: 200, body: { entries: [entry, keep] } });
+  const put = vi.spyOn(api, "putMemoryEnv").mockReturnValueOnce({ status: 400, body: { error: entry.value } });
+  render(<Environment {...props} />);
+  await userEvent.click(await screen.findByText(entry.key));
+  await click("Remove");
+  expect(await screen.findByRole("alert")).not.toHaveTextContent(entry.value);
+  expect(screen.getByLabelText("Value")).toHaveValue(entry.value);
+  await click("Remove");
+  expect(put).toHaveBeenLastCalledWith(props.owner, { entries: [keep] });
+  expect(put).toHaveBeenCalledTimes(2);
 });

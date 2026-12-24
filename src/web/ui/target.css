@@ -307,7 +307,7 @@
 .t-input::placeholder { color: var(--t-soft); }
 .t-input:disabled { color: var(--t-disabled); }
 textarea.t-input { min-height: 4.75rem; max-height: 40dvh; resize: none; field-sizing: content; }
-textarea.t-input[data-full] { min-height: 0; max-height: none; field-sizing: fixed; }
+textarea.t-input[data-full] { padding: 0.25rem 1.25rem; min-height: 0; max-height: none; field-sizing: fixed; }
 @media (pointer: coarse) {
   .t-input { font-size: max(16px, 0.9375rem); }
 }

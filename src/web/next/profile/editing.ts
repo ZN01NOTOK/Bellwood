@@ -1,5 +1,7 @@
-import { useQuery, type QueryKey } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type Ref } from "react";
+import type { QueryKey } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
+import type { Ref } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useReadEnded } from "../../data-view.ts";
 import { guardedQueryFn, useHubQueryClient } from "../../query-client.ts";
 import { useRegisterUnsaved } from "../../unsaved-guard.tsx";
@@ -25,13 +27,13 @@ export function useProfileRead<T>(queryKey: QueryKey, generation: string, fetche
   return query;
 }
 
-export function useDraft(saved: string, key: QueryKey, visible = true) {
+export function useDraft(saved: string, key: QueryKey) {
   const [draft, set] = useState<{ base: string; text: string } | null>(null);
   const clear = () => set(null);
   useReadEnded(useHubQueryClient(), key, clear);
   if (draft?.text === saved) clear();
   const dirty = draft !== null && draft.text !== saved;
-  useRegisterUnsaved(dirty && visible);
+  useRegisterUnsaved(dirty);
   return {
     dirty, clear, text: draft?.text ?? saved, conflict: dirty && draft.base !== saved,
     edit: (text: string) => set(text === saved ? null : { base: draft?.base ?? saved, text }),

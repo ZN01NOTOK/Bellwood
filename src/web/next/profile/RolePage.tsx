@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { checkWorkerRoleSummary, normalizeWorkerRoleSummary, type UpdateWorkerRoleRequest, type WorkerRoleView } from "../../../shared/index.ts";
+import type { UpdateWorkerRoleRequest, WorkerRoleView } from "../../../shared/index.ts";
+import { checkWorkerRoleSummary, normalizeWorkerRoleSummary } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { sendForRead } from "../../data-view.ts";
 import { useClient } from "../../device-scope.tsx";
@@ -19,7 +20,8 @@ import { commitWorkerRoleDetail, invalidateWorkerRoleDetail, workerRoleDetailGen
 import { useAction, useDraft, useProfileRead } from "./editing.ts";
 import { Environment } from "./Environment.tsx";
 import { Memory } from "./Memory.tsx";
-import { RoleForm, type RoleProps } from "./Roles.tsx";
+import type { RoleProps } from "./Roles.tsx";
+import { RoleForm } from "./Roles.tsx";
 
 export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps & { id: number; roles: readonly WorkerRoleView[] }) {
   const client = useClient();
@@ -34,7 +36,7 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
   const draft = useDraft(role?.summary ?? "", queryKey);
   const action = useAction();
   if (!role) return (
-    <TargetPanel {...page} title="Worker role">
+    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} onBack={page.onBack} title="Worker role">
       {detail.isError ? <LoadFailed onRetry={() => void detail.refetch()}>Couldn’t load role</LoadFailed> : <Loader size="page" />}
     </TargetPanel>
   );
@@ -46,7 +48,7 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
     onChange();
   };
   const refresh = () => { void invalidateWorkerRoleDetail(qc, client.device, projectId, id); onChange(); };
-  const child = { ...page, readOnly: locked || archived, owner: { kind: "role", roleId: id } as const, onChange: refresh, onBack: () => show(null) };
+  const child = { rev: page.rev, bodyRef: page.bodyRef, onClose: page.onClose, readOnly: locked || archived, owner: { kind: "role", roleId: id } as const, onChange: refresh, onBack: () => show(null) };
   if (sub === "memory") return <Memory {...child} resident={role.memory} onSave={async text => {
     await update({ text });
     return () => update({ text: role.memory });
@@ -71,7 +73,7 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
     : action.error && !dialog ? <Strip id="role" onDismiss={action.reset}>{action.error}</Strip>
     : draft.conflict && <Strip id="summary" action={{ label: "Load it", onClick: cancel }}>Use when changed while you were editing</Strip>;
   return (
-    <TargetPanel {...page} title={role.name} strip={strip} onBack={() => guard(page.onBack)}
+    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} title={role.name} strip={strip} onBack={() => guard(page.onBack)}
       actions={<Menu align="end" trigger={<TargetIconButton aria-label="More"><MoreHorizontal /></TargetIconButton>}>
         {!archived && <MenuItem name="Rename" disabled={locked} onSelect={() => ask("rename")} />}
         <MenuItem name={archived ? "Restore" : "Archive"} disabled={locked || draft.dirty} onSelect={() => { action.reset(); ask("archive"); }} />
@@ -84,10 +86,10 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
             <TargetButton off={locked || archived || !!problem || !draft.dirty} onClick={() => draft.conflict ? ask("overwrite") : save()}>Save</TargetButton>
           </div>
         </div>
-      ) : <TargetSettingsRow label="Use when" value={role.summary} onOpen={locked || archived ? undefined : () => edit(true)} />}
+      ) : <TargetSettingsRow acts label="Use when" value={role.summary} onOpen={locked || archived ? undefined : () => edit(true)} />}
       <TargetSettingsRow label="Memory" onOpen={() => show("memory")} />
       <TargetSettingsRow label="Environment" onOpen={() => show("environment")} />
-      <Score role={role} />
+      <Score workerRole={role} />
       {dialog === "rename" && <RoleForm roles={roles} current={role} locked={locked || archived} onClose={close}
         onSubmit={async ({ name }) => { await update({ name }); close(); }} />}
       <Confirm id={String(id)} open={!page.readOnly && (dialog === "archive" || dialog === "overwrite")} busy={action.busy} error={action.error}
@@ -98,7 +100,7 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
   );
 }
 
-export function Score({ role }: { role: WorkerRoleView }) {
+export function Score({ workerRole: role }: { workerRole: WorkerRoleView }) {
   const score = role.scorecard;
   const rate = ({ count, total }: typeof score.rework) => total ? Math.round(count / total * 100) + "%" : "—";
   if (!score.uses14d) return <Empty>No runs yet</Empty>;

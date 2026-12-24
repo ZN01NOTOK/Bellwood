@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronDown } from "../ui/icons.ts";
-import { Check as TargetCheck, ChevronDown as TargetChevronDown, ChevronRight as TargetChevronRight, ChevronUp as TargetChevronUp, Copy as TargetCopy, RefreshCw as TargetReset } from "../ui/target-icons.ts";
+import { FileText as TargetFileText, Check as TargetCheck, ChevronDown as TargetChevronDown, ChevronRight as TargetChevronRight, ChevronUp as TargetChevronUp, Copy as TargetCopy, RefreshCw as TargetReset } from "../ui/target-icons.ts";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { errorLine, errorTitle, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
@@ -247,6 +247,7 @@ export interface TargetRowColumn {
 }
 
 interface TargetRowName {
+  file?: boolean;
   label: string;
   error?: string | null;
 }
@@ -327,7 +328,7 @@ function useAskedFocus(row: RefObject<HTMLElement | null>, asks: boolean): void 
 }
 
 /** Target look: a name on the left and at most one value and one control on the right. */
-export function TargetSettingsRow({ label, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, question, swap, columns, error, ...rest }: TargetSettingsRowProps) {
+export function TargetSettingsRow({ label, file, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, question, swap, columns, error, ...rest }: TargetSettingsRowProps) {
   // As the trigger of a popover, the row gets the props of its button from Radix. A view never writes them.
   const trigger: ComponentProps<"button"> = rest;
   const floats = trigger["aria-haspopup"] !== undefined;
@@ -359,6 +360,7 @@ export function TargetSettingsRow({ label, value, inlineAction, control, onOpen,
   const main = (
     <>
       {busy && !hasValue && loader}
+      {file && <span className="t-slot mr-3"><TargetFileText /></span>}
       {nameText}
       {(opens || !hasControl) && (hasValue || turns) && <span className="t-set-end">{busy && hasValue && loader}{valueText}{turns && <span className="t-set-turn"><Turn /></span>}</span>}
     </>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { checkMemoryEnvKey, type MemoryEnvEntry, type MemoryOwner } from "../../../shared/index.ts";
+import type { MemoryEnvEntry, MemoryOwner } from "../../../shared/index.ts";
+import { checkMemoryEnvKey, checkMemoryEnvEntries, memoryOwnerKey, parseMemoryOwnerKey } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { sendForRead, useReadEnded } from "../../data-view.ts";
 import { useClient } from "../../device-scope.tsx";
@@ -11,9 +12,10 @@ import { Loader } from "../../ui/loader.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { Strip } from "../../ui/strip.tsx";
 import { Eye, EyeOff } from "../../ui/target-icons.ts";
-import { useRegisterUnsaved } from "../../unsaved-guard.tsx";
+import { useRegisterUnsaved, useUnsavedGuard } from "../../unsaved-guard.tsx";
 import { memoryEnvQueryKey } from "../../worker-roles-model.ts";
-import { useAction, type PageProps } from "./editing.ts";
+import type { PageProps } from "./editing.ts";
+import { useAction } from "./editing.ts";
 
 type Props = PageProps & { owner: MemoryOwner; onChange: () => void };
 const blank = { key: "", value: "" };
@@ -39,13 +41,14 @@ export function Environment({ owner, onChange, readOnly, rev, ...panel }: Props)
   const name = draft.key.trim();
   const dirty = draft.key !== (original ?? blank).key || draft.value !== (original ?? blank).value;
   useRegisterUnsaved(dirty);
+  const { guard } = useUnsavedGuard();
   const keyError = !name ? null : duplicate(entries ?? [], name, original?.key) ? name + " is already there" : checkMemoryEnvKey(name);
-  const identity = JSON.stringify(owner);
+  const identity = memoryOwnerKey(owner);
   useEffect(() => {
     const controller = new AbortController();
     request.current = controller;
     fail(false);
-    void client.fetchMemoryEnv(JSON.parse(identity), controller.signal).then(
+    void client.fetchMemoryEnv(parseMemoryOwnerKey(identity)!, controller.signal).then(
       (data) => { if (!controller.signal.aborted) setEntries(data.entries); },
       () => { if (!controller.signal.aborted) fail(true); },
     );
@@ -70,19 +73,20 @@ export function Environment({ owner, onChange, readOnly, rev, ...panel }: Props)
       retry(attempt + 1);
     }, true);
   };
+  const valueError = name && !keyError && entries ? checkMemoryEnvEntries([...entries.filter(e => e.key !== original?.key), { key: name, value: draft.value }]) : null;
   const fields = (
     <div className="flex flex-col gap-2 p-3">
       <TargetField aria-label="NAME" placeholder="NAME" disabled={locked} value={draft.key} error={keyError} onChange={e => edit({ ...draft, key: e.target.value })} />
-      <TargetField aria-label="Value" placeholder="Value" disabled={locked} type="password" autoComplete="new-password" value={draft.value} onChange={e => edit({ ...draft, value: e.target.value })} />
+      <TargetField error={valueError} aria-label="Value" placeholder="Value" disabled={locked} type="password" autoComplete="new-password" value={draft.value} onChange={e => edit({ ...draft, value: e.target.value })} />
       <div className="flex flex-wrap justify-end gap-2">
         {original && <TargetButton off={locked} onClick={() => save(true)}>Remove</TargetButton>}
         {original && <TargetButton off={action.busy} onClick={reset}>Cancel</TargetButton>}
-        <TargetButton off={locked || !name || !!keyError || !dirty} busy={action.busy} onClick={() => save(false)}>{original ? "Save" : "Add"}</TargetButton>
+        <TargetButton off={locked || !name || !!keyError || !!valueError || !dirty} busy={action.busy} onClick={() => save(false)}>{original ? "Save" : "Add"}</TargetButton>
       </div>
     </div>
   );
   return (
-    <TargetPanel {...panel} title="Environment" foot={entries && !original && fields}
+    <TargetPanel bodyRef={panel.bodyRef} onClose={panel.onClose} onBack={() => dirty ? guard(panel.onBack) : panel.onBack()} title="Environment" foot={entries && !original && (!readOnly || dirty) && fields}
       strip={action.error ? <Strip id="env" onDismiss={action.reset}>{action.error}</Strip> : failed && <LoadFailed onRetry={() => retry(attempt + 1)}>Couldn’t load Environment</LoadFailed>}>
       {!failed && !entries && <Loader size="page" />}
       {entries?.map(entry => entry.key === original?.key ? <div key={entry.key}>{fields}</div> : (

@@ -1,8 +1,6 @@
 import { useState } from "react";
-import {
-  MAX_TASK_BYTES, TRIGGERS_PER_PM_MAX, TRIGGER_EVERY_MAX_MINUTES, TRIGGER_EVERY_MIN_MINUTES, TRIGGER_NAME_MAX_CHARS,
-  parseDailyTime, triggerClockOf, utf8Bytes, type TriggerRecord,
-} from "../../../shared/index.ts";
+import type { TriggerRecord } from "../../../shared/index.ts";
+import { MAX_TASK_BYTES, TRIGGERS_PER_PM_MAX, TRIGGER_EVERY_MAX_MINUTES, TRIGGER_EVERY_MIN_MINUTES, TRIGGER_NAME_MAX_CHARS, parseDailyTime, triggerClockOf, utf8Bytes } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { useClient } from "../../device-scope.tsx";
 import { formatTime, formatTriggerClock, nameError } from "../../format.ts";
@@ -17,8 +15,9 @@ import { TargetSelect } from "../../ui/select.tsx";
 import { Strip } from "../../ui/strip.tsx";
 import { TargetSwitch } from "../../ui/switch.tsx";
 import { Plus } from "../../ui/target-icons.ts";
-import { useRegisterUnsaved } from "../../unsaved-guard.tsx";
-import { useAction, type PageProps } from "./editing.ts";
+import { useRegisterUnsaved, useUnsavedGuard } from "../../unsaved-guard.tsx";
+import type { PageProps } from "./editing.ts";
+import { useAction } from "./editing.ts";
 import { AS_WRITTEN } from "./history-model.ts";
 
 function frequency(trigger: TriggerRecord) {
@@ -76,7 +75,7 @@ export function Triggers({ pmId, triggers, readOnly, onBack, onClose, bodyRef }:
         action={!locked && retry && intent && retry.enabled !== intent.enabled ? { label: "Try again", onClick: () => toggle(intent.id, intent.enabled) } : undefined}>{action.error}</Strip>}>
       {!triggers.length && <Empty>No triggers yet</Empty>}
       {triggers.map(t => (
-        <TargetSettingsRow key={t.id} label={t.name} value={t.lastStatus === "failed" || t.status === "failed" ? "Failed" : frequency(t)}
+        <TargetSettingsRow acts key={t.id} label={t.name} value={t.lastStatus === "failed" || t.status === "failed" ? "Failed" : frequency(t)}
           onOpen={() => { close(); open(t.id); }}
           control={<TargetSwitch aria-label={t.name} disabled={locked || t.status === "closed" || t.status === "expired"}
             checked={t.enabled && t.status === "active"} onCheckedChange={enabled => toggle(t.id, enabled)} />} />
@@ -89,6 +88,7 @@ export function Triggers({ pmId, triggers, readOnly, onBack, onClose, bodyRef }:
 export function NewTrigger({ pmId, locked, onClose }: { pmId: number; locked: boolean; onClose: () => void }) {
   const client = useClient();
   const action = useAction();
+  const { guard } = useUnsavedGuard();
   const [name, setName] = useState("");
   const [body, setBody] = useState("");
   const [unit, setUnit] = useState("daily");
@@ -99,14 +99,14 @@ export function NewTrigger({ pmId, locked, onClose }: { pmId: number; locked: bo
   const problem = nameError(name, TRIGGER_NAME_MAX_CHARS) ?? (/[【】]/.test(name) ? "Name can't contain 【 or 】" :
     utf8Bytes(body) > MAX_TASK_BYTES ? "Task is too long" :
     daily ? parseDailyTime(time.trim()) === null ? "Use HH:MM, like 09:00" : null :
-    minutes >= TRIGGER_EVERY_MIN_MINUTES && minutes <= TRIGGER_EVERY_MAX_MINUTES ? null : "Use 15 minutes to 168 hours");
+    minutes >= TRIGGER_EVERY_MIN_MINUTES && minutes <= TRIGGER_EVERY_MAX_MINUTES ? null : "Use " + TRIGGER_EVERY_MIN_MINUTES + " minutes to " + TRIGGER_EVERY_MAX_MINUTES / 60 + " hours");
   useRegisterUnsaved(!!name || !!body || !daily || time !== "09:00" || every !== "1");
   const submit = () => void action.run("Couldn’t create trigger", async () => {
     await client.postAddTrigger(pmId, { name: name.trim(), body, ...(daily ? { daily: time.trim() } : { everyMinutes: minutes }) });
     onClose();
   });
   return (
-    <FormDialog title="New trigger" open onClose={onClose} error={problem ?? action.error} busy={action.busy}
+    <FormDialog title="New trigger" open onClose={() => guard(onClose)} error={problem ?? action.error} busy={action.busy}
       ready={!locked && !!name.trim() && !!body.trim() && !problem} onSubmit={submit}
       chips={<TargetSelect label="Schedule" value={unit} onValueChange={setUnit}
         options={[{ label: "Daily", value: "daily" }, { label: "Hours", value: "hours" }, { label: "Minutes", value: "minutes" }]} />}>

@@ -26,7 +26,7 @@ export function SyncPage({ vendor, writable, onBack, onClose, back }: {
   const locked = !writable || busy;
   const error = scanError ?? choiceError ?? applyError;
   const issue = computerIssue(writable) ?? (error && errorLine(error));
-  const retry = scanError ? previewVendorSync : choiceError ? vendor.retryChoice : applyError && !removing ? applyVendorSync : null;
+  const retry = scanError ? previewVendorSync : choiceError ? vendor.retryChoice : applyError && !removing && !vendor.notice ? applyVendorSync : null;
   return (
     <TargetPanel key={selected} place="settings" title={item?.name ?? "CLI config sync"} onClose={onClose} onBack={goBack}
       actions={!item && <SettingsRefresh busy={scanning} disabled={locked} refresh={previewVendorSync} />}

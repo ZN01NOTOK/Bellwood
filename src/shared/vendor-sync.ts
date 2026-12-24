@@ -69,11 +69,13 @@ export interface VendorSyncChoice {
 
 export const bindingOf = ({ app, sources }: VendorSyncHostBound): VendorSyncBinding => ({ ...(app !== undefined && { app }), vendors: sources.map(({ vendor }) => vendor) });
 
-/** Whether a kept choice still counts for the item that now has its key. Sync itself copies a connector to further providers, so only a source that is gone makes it another one. */
-export function choiceHolds({ choice, boundTo }: VendorSyncChoice, hostBound: VendorSyncHostBound | undefined): boolean {
-  if (choice === "skip" || hostBound === undefined) return true;
+/** Whether a confirmation counts for the item that now has its key. Sync itself copies a connector to further providers, so only a source that is gone makes it another one. */
+export function bindingHolds(boundTo: VendorSyncBinding | undefined, hostBound: Pick<VendorSyncHostBound, "app" | "sources"> | undefined): boolean {
+  if (hostBound === undefined) return true;
   return boundTo !== undefined && boundTo.app === hostBound.app && boundTo.vendors.every((vendor) => hostBound.sources.some((source) => source.vendor === vendor));
 }
+
+export const choiceHolds = ({ choice, boundTo }: VendorSyncChoice, hostBound: VendorSyncHostBound | undefined): boolean => choice === "skip" || bindingHolds(boundTo, hostBound);
 
 export interface VendorSyncPreviewResponse {
   scannedAt: number;
@@ -81,8 +83,16 @@ export interface VendorSyncPreviewResponse {
   skills: VendorSyncSkillPreviewItem[];
   nonSyncable: VendorSyncNonSyncableItem[];
   truncated: boolean;
+  /** The computer takes confirmations by key alone. Current ones say so too, so that an older page sends them and is told why they do not count. */
   hostBoundConfirmSupported?: boolean;
+  /** The computer checks what a confirmation was for. Without it, no app's connector may be sent. */
+  hostBoundIdentitySupported?: boolean;
   choices?: VendorSyncChoice[];
+}
+
+export interface VendorSyncConfirmation {
+  key: string;
+  boundTo: VendorSyncBinding;
 }
 
 export interface VendorSyncApplyRequest {
@@ -90,12 +100,16 @@ export interface VendorSyncApplyRequest {
   removeMcpKeys: string[];
   selectedSkillKeys: string[];
   removeSkillKeys: string[];
+  confirmedHostBound?: VendorSyncConfirmation[];
+  /** Only for older computers, always empty: it keeps them from copying a connector that became part of an app since the preview. */
   confirmedHostBoundMcpKeys?: string[];
 }
 
 export interface VendorSyncApplyResponse {
   backupId: string | null;
   syncedMcpCount: number;
+  /** Selected, but part of an app that was not confirmed as it is now, so not copied. Older computers do not say. */
+  unconfirmedMcpKeys?: string[];
   removedMcpCount: number;
   linkedSkillCount: number;
   unlinkedSkillCount: number;

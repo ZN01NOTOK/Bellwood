@@ -5,6 +5,7 @@ import {
   MAX_VENDOR_SYNC_MCP_ITEMS,
   MAX_VENDOR_SYNC_PROJECT_FOLDERS,
   MAX_VENDOR_SYNC_SKILL_ITEMS,
+  bindingHolds,
   vendorSpec,
   type AgentVendor,
   type VendorSyncApplyRequest,
@@ -325,6 +326,7 @@ export function createVendorSyncService(options: VendorSyncServiceOptions): Vend
         nonSyncable,
         truncated,
         hostBoundConfirmSupported: true,
+        hostBoundIdentitySupported: true,
       };
     },
 
@@ -332,19 +334,19 @@ export function createVendorSyncService(options: VendorSyncServiceOptions): Vend
       const { vendors, scans, unionMcpMap, hostBound, skills } = scanAll();
 
       const selectedMcpSet = new Set(request.selectedMcpKeys);
-      const confirmedHostBoundSet =
-        request.confirmedHostBoundMcpKeys !== undefined ? new Set(request.confirmedHostBoundMcpKeys) : null;
+      const confirmed = new Map(request.confirmedHostBound?.map(({ key, boundTo }) => [key, boundTo]));
+      const unconfirmedMcpKeys: string[] = [];
       const removeMcpSet = new Set(
         request.removeMcpKeys.filter((k) => !selectedMcpSet.has(k) && unionMcpMap.has(k) && !hostBound.has(k)),
       );
 
       const upsertMcp: Record<string, CanonicalMcpServer> = {};
       for (const key of selectedMcpSet) {
-        if (confirmedHostBoundSet !== null && hostBound.has(key) && !confirmedHostBoundSet.has(key)) {
-          continue;
-        }
         const spec = unionMcpMap.get(key);
-        if (spec) upsertMcp[key] = spec;
+        if (!spec) continue;
+        const owned = hostBound.get(key);
+        if (bindingHolds(confirmed.get(key), owned && { ...owned.detection, sources: owned.sources })) upsertMcp[key] = spec;
+        else unconfirmedMcpKeys.push(key);
       }
 
       let removedMcpCount = 0;
@@ -436,6 +438,7 @@ export function createVendorSyncService(options: VendorSyncServiceOptions): Vend
       return {
         backupId: tx.backupId,
         syncedMcpCount: Object.keys(upsertMcp).length,
+        unconfirmedMcpKeys,
         removedMcpCount,
         linkedSkillCount,
         unlinkedSkillCount,

@@ -352,14 +352,16 @@ const syncItemKeySchema = boundedCharsSchema(MAX_VENDOR_SYNC_KEY_CHARS, "key").r
   "key must not be empty",
 );
 
+const vendorSyncBindingSchema = z.object({
+  app: syncItemKeySchema.optional(),
+  vendors: z.array(vendorSchema).min(1).max(AGENT_VENDORS.length),
+}).strict();
+
 export const vendorSyncChoiceBodySchema = z.object({
   kind: z.enum(["mcp", "skill"]),
   key: syncItemKeySchema,
   choice: z.enum(["sync", "skip"]),
-  boundTo: z.object({
-    app: syncItemKeySchema.optional(),
-    vendors: z.array(vendorSchema).min(1).max(AGENT_VENDORS.length),
-  }).strict().optional(),
+  boundTo: vendorSyncBindingSchema.optional(),
 }).strict();
 
 export const vendorSyncApplyBodySchema = z
@@ -368,6 +370,7 @@ export const vendorSyncApplyBodySchema = z
     removeMcpKeys: z.array(syncItemKeySchema).max(MAX_VENDOR_SYNC_MCP_ITEMS),
     selectedSkillKeys: z.array(syncItemKeySchema).max(MAX_VENDOR_SYNC_SKILL_ITEMS),
     removeSkillKeys: z.array(syncItemKeySchema).max(MAX_VENDOR_SYNC_SKILL_ITEMS),
+    confirmedHostBound: z.array(z.object({ key: syncItemKeySchema, boundTo: vendorSyncBindingSchema }).strict()).max(MAX_VENDOR_SYNC_MCP_ITEMS).optional(),
     confirmedHostBoundMcpKeys: z.array(syncItemKeySchema).max(MAX_VENDOR_SYNC_MCP_ITEMS).optional(),
   })
   .strict();

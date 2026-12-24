@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { bindingOf, choiceHolds, type VendorSyncApplyRequest, type VendorSyncApplyResponse, type VendorSyncChoice, type VendorSyncPreviewResponse } from "../shared/index.ts";
+import { bindingOf, choiceHolds, type VendorSyncApplyRequest, type VendorSyncApplyResponse, type VendorSyncChoice, type VendorSyncConfirmation, type VendorSyncPreviewResponse } from "../shared/index.ts";
 import { invalidateDeviceCapabilities } from "./capabilities-model.ts";
 import type { HubClient } from "./client.ts";
 import { useReadEnded, useReadMutation } from "./data-view.ts";
@@ -9,7 +9,7 @@ import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { webErrorText, type ErrorLike } from "./format.ts";
 import { advanceQueryGeneration, advanceQueryGenerationsWithPrefix, useHubQueryClient } from "./query-client.ts";
 import { retainedRead } from "./read-cache.ts";
-import { syncChangeCount } from "./vendor-sync-view.ts";
+import { notSyncedText, syncChangeCount } from "./vendor-sync-view.ts";
 export { visibleMcpVendorBadges } from "./vendor-sync-view.ts";
 
 export function formatVendorSyncSummary(result: VendorSyncApplyResponse): string {
@@ -48,6 +48,8 @@ interface VendorSyncView {
   readonly device: DeviceKey;
   readonly session: VendorSyncSession | null;
   readonly summary: string | null;
+  /** What the last Sync left out, until the user goes on. */
+  readonly notice?: string | null;
   /** The session is what an earlier visit read, so it is still to be read again. */
   readonly isEarlier?: boolean;
 }
@@ -80,15 +82,20 @@ function sessionOf(scope: VendorSyncScope, preview: VendorSyncPreviewResponse): 
   };
 }
 
+/** A computer that cannot check which connector was confirmed might copy another one, so it is sent none that belongs to an app. */
+const outdatedMcpKeys = ({ preview, checkedMcp }: VendorSyncSession): string[] =>
+  preview.hostBoundIdentitySupported ? [] : preview.mcpServers.flatMap(({ key, hostBound }) => (hostBound && checkedMcp.has(key) ? [key] : []));
+
 function buildApplyRequest(session: VendorSyncSession, remove?: VendorSyncApplyVars["remove"]): VendorSyncApplyRequest {
   if (remove) return { selectedMcpKeys: [], selectedSkillKeys: [], removeMcpKeys: remove.kind === "mcp" ? [remove.key] : [], removeSkillKeys: remove.kind === "skill" ? [remove.key] : [] };
   const { preview, checkedMcp, checkedSkills } = session;
+  const outdated = outdatedMcpKeys(session);
   const selectedMcpKeys: string[] = [];
-  const confirmedHostBoundMcpKeys: string[] = [];
-  for (const item of preview.mcpServers) {
-    if (checkedMcp.has(item.key)) {
-      selectedMcpKeys.push(item.key);
-      if (item.hostBound) confirmedHostBoundMcpKeys.push(item.key);
+  const confirmedHostBound: VendorSyncConfirmation[] = [];
+  for (const { key, hostBound } of preview.mcpServers) {
+    if (checkedMcp.has(key) && !outdated.includes(key)) {
+      selectedMcpKeys.push(key);
+      if (hostBound) confirmedHostBound.push({ key, boundTo: bindingOf(hostBound) });
     }
   }
   const selectedSkillKeys: string[] = [];
@@ -102,8 +109,19 @@ function buildApplyRequest(session: VendorSyncSession, remove?: VendorSyncApplyV
     removeMcpKeys: [],
     selectedSkillKeys,
     removeSkillKeys: [],
-    ...(preview.hostBoundConfirmSupported ? { confirmedHostBoundMcpKeys } : {}),
+    ...(preview.hostBoundIdentitySupported ? { confirmedHostBound } : preview.hostBoundConfirmSupported ? { confirmedHostBoundMcpKeys: [] } : {}),
   };
+}
+
+/** When something was left out, the answer comes with a new scan, so that the page shows what is there now. */
+async function sendApply({ client, session, remove }: VendorSyncApplyVars) {
+  if (!session) throw new Error("No preview loaded");
+  const result = await client.postVendorSyncApply(buildApplyRequest(session, remove));
+  const outdated = remove ? [] : outdatedMcpKeys(session);
+  const notice = notSyncedText(result.unconfirmedMcpKeys ?? [], outdated);
+  // Sync itself is done, so a scan that fails only leaves the earlier preview, which is checked again when it is sent.
+  const fresh = notice === null ? null : await client.fetchVendorSyncPreview().catch(() => null);
+  return { result, notice, fresh };
 }
 
 /** With keep, it starts from what the last visit read. The caller reads again while isEarlier is true. */
@@ -124,6 +142,7 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
   const checkedMcp = current?.checkedMcp ?? EMPTY_STRING_SET;
   const checkedSkills = current?.checkedSkills ?? EMPTY_STRING_SET;
   const lastSummary = view.device === targetDevice ? view.summary : null;
+  const notice = (current && view.notice) ?? null;
 
   const previewKey = useMemo(() => VENDOR_SYNC_MUTATION_KEY("scan", targetDevice), [targetDevice]);
   useReadEnded(qc, previewKey, () => setView({ device: targetDevice, session: null, summary: null }));
@@ -134,15 +153,16 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
       onMutate: (vars: VendorSyncApplyVars) => {
         if (vars.session) advanceQueryGenerationsWithPrefix(qc, `capabilities:${vars.device}:`);
       },
-      send: async (vars: VendorSyncApplyVars) => {
-        if (!vars.session) throw new Error("No preview loaded");
-        return vars.client.postVendorSyncApply(buildApplyRequest(vars.session, vars.remove));
-      },
-      onSuccess: (result, { session: applied }) => {
+      send: sendApply,
+      onSuccess: ({ result, notice: left, fresh }, { session: applied }) => {
         if (!applied) return;
         invalidateDeviceCapabilities(qc, applied.device);
         qc.removeQueries({ queryKey: keptPreviewKey(applied.device) });
-        setView((prev) => (prev.device === applied.device && prev.session?.preview === applied.preview ? { device: prev.device, session: null, summary: formatVendorSyncSummary(result) } : prev));
+        setView((prev) => {
+          if (prev.device !== applied.device || prev.session?.preview !== applied.preview) return prev;
+          if (left === null) return { device: prev.device, session: null, summary: formatVendorSyncSummary(result) };
+          return { device: prev.device, session: fresh ? sessionOf(applied, fresh) : prev.session, summary: null, notice: left };
+        });
       },
     },
     qc,
@@ -182,9 +202,12 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
     });
   }, [client, entry, keep, mutateScan, qc, resetApply, resetChoice, targetDevice]);
 
+  const clearNotice = useCallback(() => setView((prev) => (prev.notice ? { ...prev, notice: null } : prev)), []);
+
   const applyVendorSync = useCallback(() => {
+    clearNotice();
     mutateApply({ client, device: targetDevice, entry, session: current });
-  }, [client, current, entry, mutateApply, targetDevice]);
+  }, [clearNotice, client, current, entry, mutateApply, targetDevice]);
 
   const choose = (kind: VendorSyncChoice["kind"], key: string, on: boolean) => {
     if (!current || choiceMutation.isPending || scanMutation.isPending || applyMutation.isPending) return;
@@ -194,6 +217,7 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
       return { ...prev, session: { ...current, [field]: toggledSet(current[field], key, on) } };
     });
     resetApply();
+    clearNotice();
     const hostBound = kind === "mcp" && on ? current.preview.mcpServers.find(item => item.key === key)?.hostBound : undefined;
     if (!current.preview.choices) update();
     else save({ kind, key, choice: on ? "sync" : "skip", ...(hostBound && { boundTo: bindingOf(hostBound) }) }, { onSuccess: () => {
@@ -216,11 +240,12 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
     if (applying) return;
     scanGenRef.current += 1;
     resetScan();
-    setView((prev) => (sameScope(prev.session, targetDevice, entry) ? { ...prev, session: null } : prev));
+    setView((prev) => (sameScope(prev.session, targetDevice, entry) ? { ...prev, session: null, notice: null } : prev));
   }, [applying, entry, resetScan, targetDevice]);
 
   const scanError: ErrorLike | null = scanMatches && scanMutation.error ? webErrorText(scanMutation.error) : null;
-  const applyError: ErrorLike | null = applyMatches && applyMutation.error ? webErrorText(applyMutation.error) : null;
+  // Shown where a failed Sync is, since a part of it did fail.
+  const applyError: ErrorLike | null = applyMatches && applyMutation.error ? webErrorText(applyMutation.error) : notice;
   const hasSyncableItems = preview !== null && (preview.mcpServers.length > 0 || preview.skills.length > 0);
   const changes = syncChangeCount(preview, checkedMcp, checkedSkills);
   const isEmptyPreview = preview !== null && preview.mcpServers.length === 0 && preview.skills.length === 0 && preview.nonSyncable.length === 0;
@@ -235,6 +260,7 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
     applying,
     scanError,
     applyError,
+    notice,
     hasSyncableItems,
     hasPendingChanges: changes > 0,
     changes,

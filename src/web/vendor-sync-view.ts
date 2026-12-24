@@ -42,6 +42,15 @@ function formatProviderTargets(labels: readonly string[]): string {
   return `${labels.length} providers`;
 }
 
+/** `changed` is no longer what was confirmed. `outdated` belongs to an app, and the computer is too old to check which one. */
+export function notSyncedText(changed: readonly string[], outdated: readonly string[]): string | null {
+  const names = outdated.length > 0 ? outdated : changed;
+  if (names.length === 0) return null;
+  const [many, subject] = [names.length > 1, names.length > 2 ? `${names.length} connectors` : names.join(" and ")];
+  if (outdated.length > 0) return `${subject} ${many ? "weren’t" : "wasn’t"} synced. Update Bellwood on that computer to sync connectors that belong to an app.`;
+  return `${subject} changed and ${many ? "weren’t synced. Check them, then turn them" : "wasn’t synced. Check it, then turn it"} on again.`;
+}
+
 export function mcpSyncConclusion(item: VendorSyncMcpPreviewItem, checked: boolean): VendorSyncConclusion {
   const cache = checked ? checkedMcpConclusionCache : uncheckedMcpConclusionCache;
   const cached = cache.get(item);

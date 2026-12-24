@@ -59,12 +59,16 @@ function registerVendorSyncRoutes(routes: FastifyInstance, c: UiCtx): void {
   routes.post(API_PATHS.vendorSyncApply, async (req): Promise<VendorSyncApplyResponse> => {
     if (!opts.vendorSync) throw new HttpError(501, "vendor sync unavailable");
     const raw = parseWithSchema(vendorSyncApplyBodySchema, req.body);
+    // Older pages confirm by key alone, which cannot be checked. Leaving the item out would tell them that all is in sync.
+    if (raw.confirmedHostBoundMcpKeys?.length) {
+      throw new HttpError(409, "Nothing was synced. This page is too old to confirm connectors that belong to an app. Update Bellwood and reload, or turn those connectors off.");
+    }
     const request: VendorSyncApplyRequest = {
       selectedMcpKeys: raw.selectedMcpKeys,
       removeMcpKeys: raw.removeMcpKeys,
       selectedSkillKeys: raw.selectedSkillKeys,
       removeSkillKeys: raw.removeSkillKeys,
-      ...(raw.confirmedHostBoundMcpKeys !== undefined ? { confirmedHostBoundMcpKeys: raw.confirmedHostBoundMcpKeys } : {}),
+      ...(raw.confirmedHostBound !== undefined ? { confirmedHostBound: raw.confirmedHostBound } : {}),
     };
     const applied = opts.vendorSync.apply(request);
     opts.capabilityInventory?.invalidate();

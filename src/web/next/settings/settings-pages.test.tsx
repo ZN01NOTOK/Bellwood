@@ -186,3 +186,17 @@ it("keeps a failed sync preview on older servers and retries without the skipped
   const expected = { selectedMcpKeys: ["beta"], selectedSkillKeys: ["example"], removeMcpKeys: [], removeSkillKeys: [] };
   await waitFor(() => expect(api.callsTo("POST", /vendor-sync/).map(call => call.body)).toEqual([expected, expected]));
 });
+
+it("stays open and names a connector that Sync left out because it now belongs to another app", async () => {
+  const now = (app: string) => ({ ...syncItems, hostBoundIdentitySupported: true, mcpServers: syncItems.mcpServers.map((own) => (own.key === "alpha" ? { ...own, hostBound: { app, sources: [{ vendor: "codex" as const, label: "Codex" }], reason: `Runs from inside ${app}` } } : own)) });
+  api.vendorSyncPreview = () => ({ status: 200, body: now("ChatGPT") });
+  const apply = api.vendorSyncApply;
+  await openSync();
+  await userEvent.click(toggle("alpha"));
+  api.vendorSyncPreview = () => ({ status: 200, body: now("Notes") });
+  api.vendorSyncApply = async (body, device) => ({ status: 200, body: { ...(await apply(body, device)).body as object, unconfirmedMcpKeys: ["alpha"] } });
+  await click("Sync");
+  expect(await screen.findByRole("alert")).toHaveTextContent("alpha changed and wasn’t synced. Check it, then turn it on again.");
+  expect(toggle("alpha")).not.toBeChecked();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});

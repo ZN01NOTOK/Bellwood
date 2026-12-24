@@ -708,6 +708,7 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     scannedAt: 1_700_000_000_000,
     truncated: false,
     hostBoundConfirmSupported: true,
+    hostBoundIdentitySupported: true,
     mcpServers: [
       { key: "plain", name: "plain", transport: "stdio", maskedTarget: "npx a", maskedAuth: [], usesMcpRemoteBridge: false, vendors: [] },
       {
@@ -725,7 +726,7 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     nonSyncable: [],
   };
 
-  it("默认不勾选；按默认值同步时它既不在 selected 也不在 remove 且 confirmedHostBoundMcpKeys 为空；手动勾上才进 selected 与 confirmedHostBoundMcpKeys，再取消勾选仍不进 remove", async () => {
+  it("默认不勾选；按默认值同步时它既不在 selected 也不在 remove 且 confirmedHostBound 为空；手动勾上才进 selected 与 confirmedHostBound，再取消勾选仍不进 remove", async () => {
     const api = new FakeApi(makeSnapshot({}));
     api.vendorSyncPreview = () => ({ status: 200, body: preview });
     api.vendorSyncApply = (body) => ({
@@ -745,7 +746,7 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/).at(-1)!.body).toMatchObject({
       selectedMcpKeys: ["plain"],
       removeMcpKeys: [],
-      confirmedHostBoundMcpKeys: [],
+      confirmedHostBound: [],
     });
 
     act(() => result.current.previewVendorSync());
@@ -756,7 +757,7 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/).at(-1)!.body).toMatchObject({
       selectedMcpKeys: ["plain", "node_repl"],
       removeMcpKeys: [],
-      confirmedHostBoundMcpKeys: ["node_repl"],
+      confirmedHostBound: [{ key: "node_repl", boundTo: { app: "ChatGPT", vendors: ["codex"] } }],
     });
 
     act(() => result.current.previewVendorSync());
@@ -769,7 +770,7 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/).at(-1)!.body).toMatchObject({
       selectedMcpKeys: [],
       removeMcpKeys: [],
-      confirmedHostBoundMcpKeys: [],
+      confirmedHostBound: [],
     });
   });
 
@@ -925,7 +926,7 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     await waitFor(() => expect(result.current.preview).toBeNull());
     expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/).at(-1)!.body).toMatchObject({
       selectedMcpKeys: ["plain", "node_repl"],
-      confirmedHostBoundMcpKeys: ["node_repl"],
+      confirmedHostBound: [{ key: "node_repl", boundTo: { app: "ChatGPT", vendors: ["codex"] } }],
     });
   });
 

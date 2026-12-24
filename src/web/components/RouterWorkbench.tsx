@@ -2,7 +2,6 @@ import { StatusShimmer } from "./StatusShimmer.tsx";
 import { ChevronRight, TriangleAlert, X } from "../ui/icons.ts";
 import {
   memo,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -10,36 +9,28 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useStore } from "zustand";
 import {
   defaultRouterSettings,
-  isDeviceId,
-  type Attachment,
   type ConversationId,
   type PendingDecision,
-  type PostRouterCommandTarget,
 } from "../../shared/index.ts";
-import { ApiError, type HubClient } from "../client.ts";
-import { DeviceScope, DeviceScopeOf, FleetDeviceScopes, FleetLooks, useClient, type DeviceScopeLookup } from "../device-scope.tsx";
-import type { ComposerSource, MenuItem } from "../composer-suggest.ts";
+import type { HubClient } from "../client.ts";
+import { DeviceScope, DeviceScopeOf, FleetDeviceScopes, FleetLooks, useClient } from "../device-scope.tsx";
 import { useDecisionDraft } from "../decision-drafts.ts";
-import { LOCAL_DEVICE, isDeviceWritable, isReadOnly, type DeviceView } from "../devices.ts";
+import type { DeviceView } from "../devices.ts";
 import { webErrorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
-import { targetUnavailable, useRouterCommands } from "../router-commands.ts";
-import { routerHostStateOf, type RouterHost } from "../router-host.ts";
-import { holdRead } from "../read-scope.ts";
-import { fleetRouterStream, type FleetRouterStream, type RouterStreamDeviceInput } from "../router-stream.ts";
+import { useRouterChat } from "../use-router-chat.ts";
+import type { RouterHost } from "../router-host.ts";
 import type {
   FleetDecisionEntry,
   FleetRouterView,
-  RouterTargetCandidate,
 } from "../selectors.ts";
 import { useAskDetail } from "../use-waiting.ts";
 import type { WaitingCard } from "../waiting-cards.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
-import { uploadThenSend, type DraftSlot, type StagedFiles } from "../upload.ts";
+import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { DraftComposer } from "./Composer.tsx";
 import { UnsentDraftBanner } from "./Deliverables.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
@@ -58,26 +49,6 @@ const CHIP_REMOVE_CLASS =
   "touch-target flex size-6 shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus";
 
 const DEFAULT_ROUTER_SETTINGS = defaultRouterSettings();
-const routerHostChanged = () => new Error("Router host changed while uploading files. Send again to retry.");
-
-function fallbackRouterHostOf(devices: readonly DeviceView[], selfId: string | null): RouterHost {
-  const local = devices.find((d) => d.key === LOCAL_DEVICE) ?? devices[0]!;
-  return {
-    key: LOCAL_DEVICE,
-    deviceId: selfId !== null && isDeviceId(selfId) ? selfId : isDeviceId(local.info.id) ? local.info.id : null,
-    name: local.info.name,
-    self: true,
-    multiDevice: devices.length > 1,
-    resolving: false,
-    ready: local.state.phase === "ready",
-    status: local.status,
-    vendor: local.state.router.settings.vendor,
-  };
-}
-
-function isForbiddenPeerError(err: unknown): boolean {
-  return err instanceof ApiError && err.status === 403 && err.code === "forbidden_peer";
-}
 
 /** Offers a decision only once everything it allows is on screen. */
 function WaitingSandboxCard({ card, online, deviceName }: { card: WaitingCard; online: boolean; deviceName: string | undefined }) {
@@ -318,12 +289,6 @@ function TargetChip({
   );
 }
 
-/** A draft kept across a reload can name a project that is not loaded, or not known to be the same one, yet. */
-function unloadedTarget(targetKey: string, devices: readonly DeviceView[]) {
-  const device = devices.find((d) => targetKey.startsWith(`${d.key || "local"}:`));
-  return { label: "Selected project", deviceName: device?.info.name ?? null, self: device?.key === LOCAL_DEVICE };
-}
-
 export const RouterWorkbench = memo(function RouterWorkbench({
   leading,
   autoFocus,
@@ -364,29 +329,16 @@ export const RouterWorkbench = memo(function RouterWorkbench({
 }) {
   const mobile = useMobileShell();
   const resolvedSelfId = selfId ?? undefined;
-  const activeHost = useMemo(() => routerHost ?? fallbackRouterHostOf(devices, selfId), [routerHost, devices, selfId]);
-  const hostClient = clientForDevice(activeHost.key);
-  const hostState = routerHostStateOf(activeHost, devices);
+  const { host: activeHost, hostClient, hostState, hostNeedsUpdate, markForbiddenPeer, stream, commands, target, source, selectTarget, send, scopeOf } = useRouterChat({
+    devices,
+    routerHost,
+    selfId,
+    view,
+    draft,
+    staging,
+    clientForDevice,
+  });
   const hostSettings = hostState.router.settings ?? DEFAULT_ROUTER_SETTINGS;
-  const activeHostRef = useRef(activeHost);
-  activeHostRef.current = activeHost;
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
-  const [forbiddenHostKey, setForbiddenHostKey] = useState<string | null>(null);
-  const markForbiddenPeer = useCallback(() => setForbiddenHostKey(activeHostRef.current.key), []);
-
-  const devicesRef = useRef(devices);
-  devicesRef.current = devices;
-  const deviceScopeLookup = useCallback<DeviceScopeLookup>(
-    (deviceKey) => {
-      const device = devicesRef.current.find((d) => d.key === deviceKey);
-      return device === undefined ? null : { client: clientForDevice(deviceKey), server: device.state.server };
-    },
-    [clientForDevice],
-  );
 
   const {
     visibleDecisions,
@@ -405,121 +357,10 @@ export const RouterWorkbench = memo(function RouterWorkbench({
 
   const sandboxCards = useFleetApprovalCards(view);
 
-  const selectedTargetKey = useStore(draft.target);
-  const targetHeld = useStore(draft.heldTarget) !== null;
-
-  const stream = useMemo<FleetRouterStream>(() => {
-    const inputs: RouterStreamDeviceInput[] = devices.map((d) => ({
-      key: d.key,
-      name: d.info.name,
-      self: d.key === LOCAL_DEVICE,
-      online: d.key === LOCAL_DEVICE || !isReadOnly(d.status),
-      link: d.key === LOCAL_DEVICE || isDeviceWritable(d.status, d.state) ? "writable" : d.status === "online" ? "checking" : "lost",
-      state: d.state,
-    }));
-    return fleetRouterStream(inputs, resolvedSelfId, activeHost.key);
-  }, [devices, resolvedSelfId, activeHost.key]);
-
-  const commands = useRouterCommands(stream.turns, resolvedSelfId, activeHost.key, clientForDevice);
-  const { send: sendCommand } = commands;
-  const hostNeedsUpdate =
-    !activeHost.self &&
-    (forbiddenHostKey === activeHost.key || commands.pendingTurns.some((t) => isForbiddenPeerError(t.unsentError)));
-
-  const selectedTarget = useMemo<RouterTargetCandidate | null>(
-    () => (selectedTargetKey === null || targetHeld ? null : (view.targets.find((t) => t.key === selectedTargetKey) ?? null)),
-    [selectedTargetKey, targetHeld, view.targets],
+  const targetChip = useMemo(
+    () => target && <TargetChip label={target.label} deviceName={target.deviceName} onRemove={() => selectTarget(null)} />,
+    [target, selectTarget],
   );
-
-  const composerSource = useMemo<ComposerSource>(
-    () => ({
-      commands: async () => [],
-      files: async () => ({ entries: [], truncated: false }),
-      targets: (rawQuery: string): MenuItem[] => {
-        const q = rawQuery.trim().toLowerCase();
-        return view.targets
-          .filter(
-            (t) =>
-              q === "" ||
-              t.label.toLowerCase().includes(q) ||
-              t.pmName.toLowerCase().includes(q) ||
-              (t.projectName?.toLowerCase().includes(q) ?? false) ||
-              t.deviceName.toLowerCase().includes(q),
-          )
-          .map((t) => {
-            const detailParts: string[] = [];
-            if (t.projectName !== null && t.projectName !== t.pmName) detailParts.push(t.pmName);
-            if (view.multiDevice || !t.self) detailParts.push(t.deviceName);
-            if (!t.online) detailParts.push("Offline");
-            return {
-              id: `target:${t.key}`,
-              label: t.label,
-              detail: detailParts.join(" "),
-              insert: `@${t.label}`,
-              disabled: !t.online,
-              look: t.look,
-              targetKey: t.key,
-            };
-          });
-      },
-    }),
-    [view.targets, view.multiDevice],
-  );
-
-  const handleSelectTarget = useCallback((targetKey: string) => draft.setTarget(targetKey), [draft]);
-
-  const handleComposerSend = useCallback(
-    (text: string, files: File[]): void | Promise<void> => {
-      const trimmed = text.trim();
-      if ((trimmed === "" && files.length === 0) || activeHostRef.current.resolving) return;
-
-      const submitHostKey = activeHostRef.current.key;
-      const submitClient = clientForDevice(submitHostKey);
-      const targetKey = selectedTargetKey;
-      const targetSnap = selectedTarget;
-      if (targetKey !== null && targetSnap === null) return Promise.reject(targetUnavailable());
-      let targetPayload: PostRouterCommandTarget | undefined;
-      let targetStays: (() => boolean) | undefined;
-      if (targetSnap !== null) {
-        targetStays = holdRead({ device: targetSnap.deviceKey, pmId: targetSnap.pmId, conversationId: targetSnap.conversationId });
-        targetPayload = {
-          ...(isDeviceId(targetSnap.deviceId) ? { deviceId: targetSnap.deviceId } : {}),
-          pmId: targetSnap.pmId,
-          ...(targetSnap.projectId !== null ? { projectId: targetSnap.projectId } : {}),
-        };
-      }
-
-      const dispatchCommand = (uploaded: Attachment[]) => {
-        sendCommand({ text: trimmed, attachments: uploaded, ...(targetPayload !== undefined ? { target: targetPayload } : {}), ...(targetStays !== undefined ? { targetStays } : {}) });
-      };
-
-      if (files.length === 0) {
-        draft.set("");
-        draft.clearTargetIfMatch(targetKey);
-        dispatchCommand([]);
-        return;
-      }
-
-      const hostStays = holdRead({ device: submitHostKey });
-      const held = () => hostStays() && targetStays?.() !== false;
-      const ended = () => (hostStays() ? targetUnavailable() : routerHostChanged());
-      return uploadThenSend(files, { client: submitClient, held, ended }, (uploaded) => {
-        // Never drop draft/staging or send old-host attachmentIds if the Router Host switched mid-upload.
-        if (!mountedRef.current || activeHostRef.current.key !== submitHostKey) throw routerHostChanged();
-        draft.clearIfMatch(trimmed);
-        draft.clearTargetIfMatch(targetKey);
-        staging.removeSent(files);
-        dispatchCommand(uploaded);
-      });
-    },
-    [selectedTargetKey, selectedTarget, draft, staging, sendCommand, clientForDevice],
-  );
-
-  const targetChip = useMemo(() => {
-    if (selectedTargetKey === null) return null;
-    const { label, deviceName, self } = selectedTarget ?? unloadedTarget(selectedTargetKey, devices);
-    return <TargetChip label={label} deviceName={view.multiDevice || !self ? deviceName : null} onRemove={() => draft.setTarget(null)} />;
-  }, [selectedTargetKey, selectedTarget, devices, view.multiDevice, draft]);
 
   const hasDecisions = visibleDecisions.length > 0 || sandboxCards.length > 0 || closedDraft !== null;
   const hostReconnecting = !activeHost.self && activeHost.status !== "online";
@@ -582,7 +423,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   );
 
   return (
-    <FleetDeviceScopes lookup={deviceScopeLookup}>
+    <FleetDeviceScopes lookup={scopeOf}>
       <FleetLooks lookOf={view.lookOf}>
       <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" onFiles={staging.add}>
         <header
@@ -639,12 +480,12 @@ export const RouterWorkbench = memo(function RouterWorkbench({
           <DraftComposer
             draft={draft}
             staging={staging}
-            source={composerSource}
+            source={source}
             placeholder={mobile ? "Tell Router…" : "Tell Router, or type @ to pick a project…"}
             autoFocus={autoFocus}
             leadingChip={targetChip}
-            onSelectTarget={handleSelectTarget}
-            onSend={handleComposerSend}
+            onSelectTarget={selectTarget}
+            onSend={send}
           />
         </div>
       </FileDropZone>

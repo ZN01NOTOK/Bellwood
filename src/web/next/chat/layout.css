@@ -30,6 +30,8 @@
 [data-look="new"][data-area="chat"] .nc-drop { position: absolute; inset: 0; z-index: 10; display: grid; }
 [data-look="new"][data-area="chat"] .nc-worker { margin: 0 calc(0rem - 0.75rem); }
 [data-look="new"][data-area="chat"] .nc-workers { margin: calc(0rem - 0.375rem) calc(0rem - 0.75rem); }
+[data-look="new"][data-area="chat"] .nc-title { margin-left: calc(0rem - var(--t-row-pad-x)); }
+[data-look="new"][data-area="chat"] .nc-middle { display: grid; flex: 1; }
 [data-look="new"][data-area="chat"] .nc-step-name { display: flex; min-width: 0; column-gap: 0.625rem; }
 [data-look="new"][data-area="chat"] .nc-step-work { padding-top: 1rem; padding-bottom: 0.5rem; padding-left: 1.25rem; }
 [data-look="new"][data-area="chat"] .nc-raw { padding-top: 0.625rem; }

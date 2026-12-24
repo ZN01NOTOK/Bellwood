@@ -25,6 +25,7 @@
     "test:code-page-browser": "node --test test/browser/code-page.browser.ts",
     "test:edge-browser": "vite build --mode desktop-progress && node --test test/e2e/edge-answers-browser.ts",
     "test:side-chat-browser": "vite build && node test/e2e/side-chat-browser.ts",
+    "test:router-cards-browser": "vite build --mode desktop-progress && node test/e2e/router-cards-browser.ts",
     "test:work-browser": "vite build && node test/e2e/work-browser.ts",
     "test:work-pages-browser": "node --test test/browser/work-pages.browser.ts",
     "test:model-picker-browser": "node --test test/browser/model-picker.browser.ts",

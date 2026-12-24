@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { ReactNode, Ref } from "react";
 import { TargetIconButton } from "../../ui/button.tsx";
-import { Empty, LoadFailed } from "../../ui/empty.tsx";
+import { LoadFailed } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { Folder, MessageSquare, PanelRight, Terminal } from "../../ui/target-icons.ts";
@@ -10,12 +10,14 @@ import { ProjectChat } from "../chat/index.tsx";
 import type { SideChats } from "./worker/side-chats.ts";
 import { useChatFile } from "./worker/use-chat-file.ts";
 
-/** The conversation that the address names, under the name of its project. */
-export function MainColumn({ place, name, projects, onTitle, pmId, sideChats, onOpenWorker, terminal, hasFiles, isFilesShown, onToggleFiles, isWorkShown, focus, onFocusDone, onToggleWork, workButton }: {
+/** Router, or the conversation that the address names, under the name of its project. */
+export function MainColumn({ place, router, routerActions, name, projects, onTitle, pmId, sideChats, onOpenWorker, terminal, hasFiles, isFilesShown, onToggleFiles, isWorkShown, focus, onFocusDone, onToggleWork, workButton }: {
   projects: ReactNode;
   onTitle: (() => void) | undefined;
   place: ChatPlace;
-  /** Null on Router, which has a header of its own. */
+  /** What stands here while the address names no project. */
+  router: ReactNode;
+  routerActions: ReactNode;
   name: string | null;
   pmId: number | null;
   sideChats: SideChats;
@@ -33,9 +35,10 @@ export function MainColumn({ place, name, projects, onTitle, pmId, sideChats, on
 }) {
   const asked = useMemo(() => focus && { messageId: focus.id, n: focus.n }, [focus]);
   const openFile = useChatFile(pmId, place.kind === "chat" ? place.target.conversationId : null);
+  if (place.kind === "none") return <TargetPanel place="chat" mode="fill" title="Router" actions={<>{projects}{routerActions}</>}>{router}</TargetPanel>;
   if (place.kind !== "chat" || name === null) {
-    const body = place.kind === "loading" ? <Loader size="page" /> : place.kind === "failed" ? <LoadFailed>{place.text}</LoadFailed> : <Empty>Not ready yet</Empty>;
-    return projects ? <TargetPanel place="chat" mode="fill" title={place.kind === "none" ? "Router" : "Projects"} actions={projects}>{body}</TargetPanel> : body;
+    const body = place.kind === "failed" ? <LoadFailed>{place.text}</LoadFailed> : <Loader size="page" />;
+    return projects ? <TargetPanel place="chat" mode="fill" title="Projects" actions={projects}>{body}</TargetPanel> : body;
   }
   return (
     <TargetPanel

@@ -3,7 +3,7 @@ export { type DeviceRead, type DeviceStatus } from "./devices.ts";
 export { usePmStop, type PmStop } from "./pm-stop.ts";
 export { endsAccess, retainedRead } from "./read-cache.ts";
 export { ReadProject, sendForRead, useReadEnded, useReadMutation } from "./read-mutation.ts";
-export { useAnswerPhases, useCardAnswer } from "./use-card-answer.ts";
+export { useAnswerPhases, useCardAnswer, type CardAnswer } from "./use-card-answer.ts";
 export { onReadScopeRemoved, scopeCovers, type ReadScope, type ReadTarget } from "./read-scope.ts";
 export {
   DeviceReadsProvider,

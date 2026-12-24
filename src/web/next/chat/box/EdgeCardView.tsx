@@ -10,7 +10,7 @@ import { useHubQueryClient } from "../../../query-client.ts";
 import { Question } from "../../../ui/question.tsx";
 import type { QuestionProps } from "../../../ui/question.tsx";
 import { PermissionStrip } from "../../../ui/strip.tsx";
-import { answerProblem, answersOf, questionLineOf } from "./edge-cards.ts";
+import { answerProblem, answersOf, permissionAnswersOf, permissionLineOf, questionLineOf } from "./edge-cards.ts";
 import type { EdgeCard } from "./edge-cards.ts";
 
 interface CardProps extends Pick<QuestionProps, "pages"> {
@@ -30,8 +30,8 @@ export function AskedQuestion({ card, computer, pages, takeFocus, isOver, onFold
   const problem = phase === "failed" ? answerProblem(error, computer, unsure) : null;
   const isUnread = !isOver && detail?.status === "error";
   const isSent = phase === "sending" || phase === "checking";
-  const failure = problem ? { error: problem.text, ...(problem.canRetry && { onRetry: retry }), ...(!unsure && { onDismissError: dismiss }) }
-    : isUnread ? { error: "Couldn’t load this question", onRetry: detail.retry, onDismissError: onFold } : {};
+  const onRetry = problem === null ? detail?.retry : problem.canRetry ? retry : undefined;
+  const onDismissError = problem === null ? onFold : unsure ? undefined : dismiss;
   return (
     <Question
       id={card.key}
@@ -45,37 +45,36 @@ export function AskedQuestion({ card, computer, pages, takeFocus, isOver, onFold
       answeredElsewhere={isOver}
       onGone={onGone}
       takeFocus={takeFocus}
-      {...failure}
-      {...(pages && !isOver && { pages })}
+      error={problem?.text ?? (isUnread ? "Couldn’t load this question" : null)}
+      onRetry={onRetry}
+      onDismissError={onDismissError}
+      pages={isOver ? undefined : pages}
     />
   );
 }
 
 /** A Worker that wants to leave the sandbox or control an app. Allow waits until all that it allows is known. */
 export function AskedPermission({ card, computer, takeFocus, isOver, onGone, hasMessage, isOneOfMany }: Omit<CardProps, "pages"> & { card: WaitingCard; hasMessage: boolean; isOneOfMany: boolean }) {
-  const { phase, reply, error, unsure, writable, detail, submit } = useCardAnswer(card.key);
+  const answer = useCardAnswer(card.key);
   if (isOver) return <Question id={card.key} text="" answers={[]} onAnswer={() => {}} answeredElsewhere onGone={onGone} />;
-  const { app, ready, question } = detail?.card ?? card;
-  const isSent = phase === "sending" || phase === "checking";
-  const isAllowing = reply?.choice === "allow" || reply?.choice === "approve";
+  const { phase, error, unsure, detail } = answer;
+  const whole = detail?.card ?? card;
+  const { app, question } = whole;
   const problem = phase === "failed" ? answerProblem(error, computer, unsure).text : null;
   const isUnread = detail?.status === "error";
-  const sentence = problem ?? (isUnread ? "Couldn’t load the whole request" : app ? `Let it control ${app.appName} for this run?` : "Run this without the sandbox?");
+  const failure = problem ?? (isUnread ? "Couldn’t load the whole request" : null);
   const worker = app ? `Worker #${app.workerId}${app.workerTitle ? ` (${app.workerTitle})` : ""}` : question.split("\n", 1)[0];
-  // While the first answer may still arrive, only the same one can follow it.
-  const button = (label: string, allow: boolean, isKnown: boolean) => ({
-    label, onClick: () => void submit({ allow }), busy: isSent && isAllowing === allow, off: !writable || !isKnown || (unsure && isAllowing !== allow),
-  });
-  const deny = button("Deny", false, true);
-  const allow = isUnread ? { label: "Try again", onClick: detail.retry } : button("Allow", true, ready);
+  const { deny, allow } = permissionAnswersOf(whole, whole.ready, answer);
   return (
     <PermissionStrip
       id={card.key}
       details={!hasMessage || card.askMessageId === null ? question : isOneOfMany ? worker : undefined}
       takeFocus={takeFocus}
-      {...(app && !app.decisions.includes("allow") ? { allow: deny } : { deny, allow })}
+      failed={failure !== null}
+      deny={deny}
+      allow={isUnread && deny ? { label: "Try again", onClick: detail.retry } : allow}
     >
-      {problem === null && !isUnread ? sentence : <span role="alert">{sentence}</span>}
+      {failure ?? permissionLineOf(whole)}
     </PermissionStrip>
   );
 }
@@ -100,15 +99,16 @@ export function StepElsewhere({ step, computer, takeFocus, canWrite }: Pick<Card
     <PermissionStrip
       id={step.key}
       takeFocus={takeFocus}
+      failed={problem !== null}
       allow={{ label: "Done", onClick: ask, busy: isPending || data?.resolved === true, off: !canWrite }}
     >
-      {problem === null ? "Tell me when you’re done" : <span role="alert">{problem}</span>}
+      {problem ?? "Tell me when you’re done"}
     </PermissionStrip>
   );
 }
 
 /** What waits for the reader, on the top edge of the message box. */
-export function EdgeCardView({ card, canWrite, hasMessage, isOneOfMany, hadFocus, onFold, ...props }: CardProps & {
+export function EdgeCardView({ card, computer, canWrite, hasMessage, isOneOfMany, takeFocus, isOver, pages, hadFocus, onFold, onGone }: CardProps & {
   card: EdgeCard;
   canWrite: boolean;
   hasMessage: boolean;
@@ -124,12 +124,11 @@ export function EdgeCardView({ card, canWrite, hasMessage, isOneOfMany, hadFocus
       if (own?.contains(document.activeElement)) hadFocus.current = true;
     };
   }, [hadFocus]);
-  const { pages, ...rest } = props;
   return (
     <div ref={root} className="contents">
-      {card.kind === "step" ? <StepElsewhere step={card.step} computer={props.computer} takeFocus={props.takeFocus} canWrite={canWrite} />
-        : card.kind === "question" ? <AskedQuestion card={card.card} pages={pages} onFold={onFold} {...rest} />
-        : <AskedPermission card={card.card} hasMessage={hasMessage} isOneOfMany={isOneOfMany} {...rest} />}
+      {card.kind === "step" ? <StepElsewhere step={card.step} computer={computer} takeFocus={takeFocus} canWrite={canWrite} />
+        : card.kind === "question" ? <AskedQuestion card={card.card} computer={computer} pages={pages} takeFocus={takeFocus} isOver={isOver} onFold={onFold} onGone={onGone} />
+        : <AskedPermission card={card.card} computer={computer} hasMessage={hasMessage} isOneOfMany={isOneOfMany} takeFocus={takeFocus} isOver={isOver} onGone={onGone} />}
     </div>
   );
 }

@@ -1,0 +1,96 @@
+import { useCallback, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
+import { useAllWaiting } from "../../../data-view.ts";
+import type { DeviceView } from "../../../devices.ts";
+import { useListHold, useSettledPress, useWhileFree } from "../../../use-list-hold.ts";
+import type { RouterChat } from "../../../use-router-chat.ts";
+import { useRouterEntries } from "../../../use-router-entries.ts";
+import { useRouterLog, useShownCards } from "../../../use-router-log.ts";
+import { TargetIconButton } from "../../../ui/button.tsx";
+import { useScrollArea } from "../../../ui/scroll-area.ts";
+import { ChevronDown } from "../../../ui/target-icons.ts";
+import { LogHead } from "../ChatLog.tsx";
+import { ChatActsContext, createOpened } from "../messages/chat-acts.ts";
+import type { RouterActs } from "./router-acts.ts";
+import { RouterBriefing } from "./RouterBriefing.tsx";
+import { RouterTurn } from "./RouterTurn.tsx";
+import { SLOT_ID } from "./card-view.ts";
+import { useWaitingList } from "./use-waiting-list.ts";
+import { WaitingCards } from "./WaitingCards.tsx";
+
+/** The conversation with Router, what the projects reported to it, and at the end what waits for an answer. Showing a report counts as reading it. */
+export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
+  chat: RouterChat;
+  devices: readonly DeviceView[];
+  /** The card that a notification was about. */
+  wanted: ShellContent["routerCard"];
+  selfId: string | null;
+  acts: RouterActs;
+  /** What stands in the middle while there is nothing to read. */
+  empty: ReactNode;
+}) {
+  const { host, stream, commands, markForbiddenPeer } = chat;
+  const { entries: all, hasMore, anyError, anyFetching, loadEarlier, newDividerKey } = useRouterEntries({
+    stream,
+    hostKey: host.key,
+    selfId: selfId ?? undefined,
+    pendingTurns: commands.pendingTurns,
+    clientForDevice: acts.clientForDevice,
+    onForbiddenPeer: markForbiddenPeer,
+  });
+  const list = useRef<HTMLDivElement>(null);
+  const hold = useListHold(list, SLOT_ID);
+  const { slots, turn } = useWaitingList(useAllWaiting().cards, hold);
+  // What is said meanwhile would push the cards, so it waits until the mouse has left them.
+  const entries = useWhileFree(all, hold.isStill);
+  const log = useRouterLog({
+    entries,
+    ownCount: stream.turns.length + commands.pendingTurns.length,
+    hasMore,
+    isLoading: anyFetching || hold.isStill,
+    hasFailed: anyError,
+    onLoadEarlier: loadEarlier,
+  });
+  useSettledPress(list, log.logRef, log.contentRef);
+  useShownCards(log, list, {
+    hasCards: slots.length > 0,
+    wanted: wanted.key,
+    partOf: (key) => {
+      const slot = slots.find(({ cards }) => cards.some((card) => card.key === key));
+      return slot ? SLOT_ID + slot.key : null;
+    },
+    onShown: () => {
+      if (wanted.key !== null) turn(wanted.key);
+      wanted.shown();
+    },
+  });
+  const scroll = useScrollArea(log.logRef);
+  const [opened] = useState(createOpened);
+  const shared = useMemo(() => ({ device: host.key, opened }), [host.key, opened]);
+  const { loadEarlier: retry } = log;
+  const onRetry = useCallback(() => retry(), [retry]);
+  return (
+    <ChatActsContext.Provider value={shared}>
+      <div className="nc-log">
+        <div ref={scroll} role="log" aria-label="Messages" className="nc-scroll">
+          <div ref={log.contentRef} className="nc-column nc-main nc-still">
+            {hasMore && <LogHead older={anyFetching ? "loading" : anyError ? "error" : undefined} onRetry={onRetry} />}
+            <div className="nc-parts">
+              {entries.map((entry, i) => {
+                if (entry.kind === "turn") return <RouterTurn key={entry.key} entry={entry} host={host.key} acts={acts} />;
+                const last = entries[i - 1];
+                const isFirst = last?.kind !== "briefing" || last.deviceKey !== entry.deviceKey || last.pmId !== entry.pmId;
+                return <RouterBriefing key={entry.key} entry={entry} isFirst={isFirst} isNew={entry.key === newDividerKey} acts={acts} />;
+              })}
+              {slots.length > 0 && <WaitingCards slots={slots} hold={hold} listRef={list} devices={devices} onTurn={turn} acts={acts} />}
+            </div>
+            {entries.length === 0 && slots.length === 0 && !hasMore && <div className="nc-middle">{empty}</div>}
+            <div className="nc-end" />
+          </div>
+        </div>
+        {log.away && <div className="nc-latest"><TargetIconButton floating aria-label="Scroll to bottom" onClick={log.toEnd}><ChevronDown /></TargetIconButton></div>}
+      </div>
+    </ChatActsContext.Provider>
+  );
+}

@@ -1,0 +1,341 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { DEFAULT_AGENT_VENDOR, emptyRouterSlice } from "../../../../shared/index.ts";
+import type { Message, RouterCommandRecord, RouterReportItem, RouterSlice } from "../../../../shared/index.ts";
+import { App } from "../../../App.tsx";
+import { startDesktop } from "../../../desktop-start.ts";
+import { OFFLINE_AFTER_MS } from "../../../devices.ts";
+import { resetQueryClient } from "../../../query-client.ts";
+import { pointerClick } from "../../../test-pointer.ts";
+import { changeOf, FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot } from "../../../test-utils.ts";
+import { screens } from "../../workbench/screens.ts";
+
+vi.hoisted(() => vi.stubEnv("MODE", "desktop-progress"));
+
+const HERE = "00000000-0000-4000-8000-000000000001";
+const TOKYO = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
+
+beforeAll(async () => { await import("../../index.tsx"); });
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.setItem("agent-hub.desktopProgress.v1", "new");
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: fine)", media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => 1280 });
+});
+afterEach(() => {
+  isTokyoOnline = true;
+  vi.useRealTimers();
+  cleanup();
+  resetQueryClient();
+  sessionStorage.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  delete document.documentElement.dataset["startShell"];
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
+});
+
+const command = (over: Partial<RouterCommandRecord> = {}): RouterCommandRecord => ({
+  id: 301, clientId: "cmd-1", inputText: "Which project is busy?", vendor: DEFAULT_AGENT_VENDOR, model: null, effort: null, status: "answered",
+  plan: { intent: "answer", reply: "Billing is **busy**.", actions: [], track: "B" }, dispatched: null, error: null, durationMs: 1, createdAt: 20_000, updatedAt: 20_000, ...over,
+});
+const report = (over: Partial<RouterReportItem> = {}): RouterReportItem => ({
+  id: 201, kind: "report", status: "unread", pmId: 1, projectId: 10, conversationId: 1, summary: "Refunds are fixed", links: [], createdAt: 30_000, updatedAt: 30_000, ...over,
+});
+const snapshotOf = (router: Partial<RouterSlice> = {}, id = 1, name = "Billing") => makeSnapshot({
+  pms: [makePm({ id, name })],
+  projects: [makeProject({ id: id * 10, name, pmId: id, conversationId: id })],
+  conversations: [makeConvSnapshot([], { conversation: { id, pmId: id, projectId: id * 10, title: name } })],
+  router: { ...emptyRouterSlice(), ...router },
+});
+
+let isTokyoOnline = true;
+
+async function open(router: Partial<RouterSlice> = {}, tokyo?: FakeApi, setup?: (api: FakeApi) => void) {
+  history.replaceState(null, "", "/#/router");
+  const api = new FakeApi(snapshotOf(router));
+  setup?.(api);
+  if (tokyo) {
+    api.account = () => ({ status: 200, body: {
+      state: "signed_in", login: { provider: "github", userId: "1", login: "alice" }, accountId: "acct_aaaaaaaaaaaaaaaaaaaaaaaaaa", relayUrl: "https://relay.example",
+      relay: "connected", devices: [], approvals: [], centerPriority: [TOKYO, HERE], feishuHolder: TOKYO,
+    } });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://127.0.0.1:1");
+      if (url.pathname === "/api/devices") return Response.json({ devices: [
+        { id: HERE, name: "MacBook", self: true, platform: "darwin", online: true, link: "local", fingerprint: null },
+        { id: TOKYO, name: "Tokyo", self: false, platform: "linux", online: isTokyoOnline, link: isTokyoOnline ? "relay" : null, fingerprint: null },
+      ] });
+      return url.pathname.startsWith(`/d/${TOKYO}/`) ? tokyo.fetch(url.pathname.slice(TOKYO.length + 3) + url.search, init) : api.fetch(input, init);
+    }));
+  } else api.install();
+  installFakeWebSocket();
+  startDesktop(screens.length);
+  await act(async () => render(<App />));
+  await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(tokyo ? 2 : 1));
+  act(() => FakeWebSocket.instances.forEach((ws) => ws.open()));
+  await screen.findByRole("textbox", { name: "Message" });
+  return { api, user: userEvent.setup() };
+}
+
+/** What just appeared takes no press for half a second. */
+const press = async (name: string | RegExp) => {
+  const button = await page().findByRole("button", { name });
+  await act(() => new Promise((resolve) => { setTimeout(resolve, 550); }));
+  await pointerClick(button);
+};
+const page = () => within(screen.getByRole("region", { name: "Router" }));
+const box = () => page().getByRole("textbox", { name: "Message" });
+const sent = (api: FakeApi) => api.callsTo("POST", /^\/api\/router\/commands$/).map(({ body }) => body as { clientId: string; text: string; target?: object });
+
+it("says that all is clear while nobody asks and nothing was said", async () => {
+  await open();
+  expect(await page().findByText("All clear")).toBeInTheDocument();
+  expect(screen.queryByText("Not ready yet")).toBeNull();
+  expect(box()).toHaveAttribute("placeholder", "Tell Router");
+  expect(box()).toHaveFocus();
+});
+
+it("shows what was said, where it went and what the projects reported, and counts the reports as read once", async () => {
+  const { api, user } = await open({
+    commands: [command({ dispatched: [
+      { deviceId: HERE, deviceName: "MacBook", pmId: 1, pmName: "Billing", projectId: 10, projectName: "Billing", conversationId: 1, messageId: 0, ok: true, op: "worker.start", workerConversationId: 90, title: "Test the refunds" },
+    ] })],
+    items: [report(), report({ id: 202, summary: "And released", createdAt: 31_000 })],
+  });
+  const log = within(page().getByRole("log"));
+  expect(log.getByText("Which project is busy?")).toBeInTheDocument();
+  expect(log.getByText("busy").tagName).toBe("STRONG");
+  expect(log.getByRole("button", { name: /Test the refunds/ })).toHaveTextContent("Started");
+  expect(log.getByText("New")).toBeInTheDocument();
+  expect(log.getAllByRole("button", { name: "Billing" })).toHaveLength(1);
+  await waitFor(() => expect(api.callsTo("POST", /archive-all$/)).toHaveLength(1));
+  await user.click(log.getByRole("button", { name: "Billing" }));
+  expect(location.hash).toBe("#/c/1");
+});
+
+it("sends to Router, or straight to a project picked with @, which can be taken off again", async () => {
+  const { api, user } = await open();
+  await user.type(box(), "Who is free?{Enter}");
+  await waitFor(() => expect(sent(api)).toHaveLength(1));
+  expect(sent(api)[0]).not.toHaveProperty("target");
+  expect(box()).toHaveValue("");
+  await user.type(box(), "@bil{Enter}");
+  expect(page().getByRole("button", { name: "To Billing" })).toBeInTheDocument();
+  await user.click(page().getByRole("button", { name: "Let Router pick the project" }));
+  expect(page().queryByRole("button", { name: "To Billing" })).toBeNull();
+  await user.type(box(), "@bil{Enter}run the tests{Enter}");
+  await waitFor(() => expect(sent(api)).toHaveLength(2));
+  expect(sent(api)[1]).toMatchObject({ text: "run the tests", target: { pmId: 1, projectId: 10 } });
+  expect(page().queryByRole("button", { name: "To Billing" })).toBeNull();
+});
+
+it("says what did not arrive and sends the same message again", async () => {
+  const { api, user } = await open();
+  const answer = api.postRouterCommand;
+  api.postRouterCommand = () => ({ status: 502, body: { error: "gone", code: "device_offline" } });
+  await user.type(box(), "Who is free?{Enter}");
+  expect(await page().findByText(/^Not sent, .* didn’t answer$/)).toBeInTheDocument();
+  api.postRouterCommand = answer;
+  await press("Try again");
+  await waitFor(() => expect(sent(api)).toHaveLength(2));
+  expect(sent(api)[1]!.clientId).toBe(sent(api)[0]!.clientId);
+  await waitFor(() => expect(page().queryByText(/^Not sent/)).toBeNull());
+});
+
+it("puts the words of a refused message back into the box, once", async () => {
+  const { api, user } = await open();
+  api.postRouterCommand = () => ({ status: 400, body: { error: "Too long for Router", code: "invalid" } });
+  await user.type(box(), "Who is free?{Enter}");
+  expect(await page().findByText("Not sent. Too long for Router")).toBeInTheDocument();
+  expect(box()).toHaveValue("Who is free?");
+  expect(page().queryByRole("button", { name: "Try again" })).toBeNull();
+  await user.clear(box());
+  act(() => FakeWebSocket.last.push(changeOf(11, "router.command.created", { command: command() })));
+  expect(await page().findByText("Which project is busy?")).toBeInTheDocument();
+  expect(box()).toHaveValue("");
+});
+
+it("tries what Router did not finish again, once for each press, and says when even that fails", async () => {
+  const failed = command({ status: "failed", error: "It stopped", plan: { intent: "ambiguous", reply: "", actions: [], track: "B", errorRaw: "session_ended" } });
+  const { api, user } = await open({ commands: [failed] });
+  const retries = () => api.callsTo("POST", /^\/api\/router\/commands\/301\/retry$/);
+  let settle: (reply: { status: number; body: unknown }) => void = () => {};
+  api.retryRouterCommand = () => new Promise((resolve) => { settle = resolve; });
+  await user.click(page().getByRole("button", { name: "Router couldn’t finish this" }));
+  expect(page().getByText(/session_ended/)).toBeInTheDocument();
+  await user.dblClick(page().getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(retries()).toHaveLength(1));
+  expect(page().queryByRole("button", { name: "Try again" })).toBeNull();
+  await act(async () => settle({ status: 409, body: { error: "busy", code: "conflict" } }));
+  expect(await page().findByText("Couldn’t try again")).toBeInTheDocument();
+  await user.click(page().getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(retries()).toHaveLength(2));
+});
+
+it("asks for earlier pages, and again after a failure", async () => {
+  let isGone = true;
+  const { user } = await open({ commands: [command()], commandsHasMore: true }, undefined, (api) => {
+    const { fetch } = api;
+    api.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes("/api/router/commands?")) return fetch(input, init);
+      if (isGone) return Response.json({ error: "gone", code: "internal" }, { status: 500 });
+      return Response.json({ commands: [command({ id: 7, clientId: "old", inputText: "The first thing", createdAt: 1_000 })], nextCursor: null, hasMore: false });
+    });
+  });
+  expect(await page().findByText("Couldn’t load earlier messages")).toBeInTheDocument();
+  isGone = false;
+  await user.click(page().getByRole("button", { name: "Try again" }));
+  expect(await page().findByText("The first thing")).toBeInTheDocument();
+  expect(page().queryByText("Couldn’t load earlier messages")).toBeNull();
+});
+
+it("shows Auto, and saves nothing until something else is picked", async () => {
+  const { api, user } = await open();
+  await user.click(page().getByRole("button", { name: "Model: Auto" }));
+  const picker = within(await screen.findByRole("dialog", { name: "Change model" }));
+  expect(picker.getByText("Auto")).toBeInTheDocument();
+  expect(picker.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(api.callsTo("PUT", /settings$/)).toHaveLength(0);
+});
+
+it("follows Router to another computer and says when that one is too old or away", async () => {
+  const tokyo = new FakeApi(snapshotOf({ commands: [command({ inputText: "Asked in Tokyo" })] }, 2, "Payments"));
+  const { user } = await open({}, tokyo);
+  expect(await page().findByText("Asked in Tokyo")).toBeInTheDocument();
+  tokyo.postRouterCommand = () => ({ status: 403, body: { error: "forbidden", code: "forbidden_peer" } });
+  await user.type(box(), "Who is free?{Enter}");
+  expect(await page().findByText(/^Not sent\./)).toBeInTheDocument();
+  expect(box()).toHaveValue("Who is free?");
+  await press("Dismiss");
+  expect(await page().findByText("Update Bellwood on Tokyo to share Router")).toBeInTheDocument();
+});
+
+it("turns what Router may use on and off, and takes a switch back when it was not saved", async () => {
+  const { api, user } = await open({}, undefined, (fake) => {
+    fake.capabilityRouter = { ...fake.capabilityRouter, overrides: { "skill:design:critique": true } };
+  });
+  await user.click(page().getByRole("button", { name: "Capabilities" }));
+  const menu = within(await screen.findByRole("dialog", { name: "Capabilities" }));
+  const design = await menu.findByRole("switch", { name: "design" });
+  expect(design).not.toBeChecked();
+  expect(menu.getByText("1/2")).toBeInTheDocument();
+  await user.click(design);
+  await waitFor(() => expect(design).toBeChecked());
+  expect(menu.queryByText("1/2")).toBeNull();
+
+  const server = menu.getByRole("switch", { name: "playwright" });
+  expect(server).not.toBeChecked();
+  api.patchCapabilities = () => ({ status: 500, body: { error: "The disk is full" } });
+  await user.click(menu.getByText("playwright"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t save the change");
+  await waitFor(() => expect(server).not.toBeChecked());
+
+  await user.click(menu.getByRole("button", { name: "Open in Settings" }));
+  await waitFor(() => expect(location.hash).toBe("#/settings/capabilities"));
+  expect(screen.queryByRole("dialog", { name: "Capabilities" })).toBeNull();
+});
+
+it("offers to read the capabilities again when that failed", async () => {
+  let isBroken = true;
+  const { user } = await open({}, undefined, (fake) => {
+    const read = fake.getCapabilities;
+    fake.getCapabilities = (scope, refresh) => (isBroken ? { status: 500, body: { error: "The scan broke" } } : read(scope, refresh));
+  });
+  await user.click(page().getByRole("button", { name: "Capabilities" }));
+  const menu = within(await screen.findByRole("dialog", { name: "Capabilities" }));
+  expect(await menu.findByText("Couldn’t load capabilities", {}, { timeout: 5_000 })).toBeInTheDocument();
+  isBroken = false;
+  await user.click(menu.getByRole("button", { name: "Try again" }));
+  expect(await menu.findByRole("switch", { name: "playwright" })).toBeInTheDocument();
+});
+
+const ask = (id: number, text: string, meta: Partial<Message["meta"]> = {}) =>
+  makeMessage({ id, conversationId: 1, sender: "agent", text, createdAt: id * 1_000, meta: { needsUser: true, ...meta }, dedupeKey: `ask:1:${id}` });
+const waiting = (...messages: Message[]) => (api: FakeApi) => {
+  const { conversations, router: _none, ...rest } = snapshotOf();
+  api.state = () => ({ status: 200, body: makeSnapshot({ ...rest, conversations: [{ ...conversations[0]!, messages }] }) });
+};
+const billing = () => within(page().getByRole("region", { name: "Billing" }));
+/** The ledger keeps an item for each question. */
+const itemOf = (askId: number) => 100_000 + askId;
+const answersTo = (api: FakeApi, id: number) => api.callsTo("POST", new RegExp(`^/api/router/items/${itemOf(id)}/resolve$`));
+
+it("answers a question on its card, keeps it when that fails and sends the same answer again", async () => {
+  const { api } = await open({}, undefined, waiting(ask(41, "Replay the old callbacks?\n\nThey failed **last night**.", { options: ["Replay (Recommended)", "Skip"] }), ask(42, "Close the ticket?", { options: ["Yes", "No"] })));
+  const good = api.resolveRouterItem;
+  api.resolveRouterItem = () => ({ status: 403, body: { error: "No", code: "forbidden" } });
+  await page().findByRole("group", { name: "Waiting for you" });
+  expect(await billing().findByText("Replay the old callbacks?")).toBeInTheDocument();
+  expect(billing().getByText("last night").tagName).toBe("STRONG");
+  expect(billing().getByText("1 / 2")).toBeInTheDocument();
+  expect(page().queryByText("All clear")).toBeNull();
+  await press(/Skip$/);
+  expect(await billing().findByText(/^Not sent\./)).toBeInTheDocument();
+  api.resolveRouterItem = good;
+  await press("Try again");
+  await waitFor(() => expect(answersTo(api, 41)).toHaveLength(2));
+  const [first, second] = answersTo(api, 41).map(({ body }) => body as { clientId: string; optionIndex: number });
+  expect(first).toMatchObject({ optionIndex: 1 });
+  expect(second).toEqual(first);
+  expect(answersTo(api, 42)).toHaveLength(0);
+});
+
+it("answers with the option that was pressed, also when two would read the same without their mark", async () => {
+  const { api } = await open({}, undefined, waiting(ask(41, "Replay them?", { options: ["Yes (Recommended)", "Yes"] })));
+  await page().findByText("Replay them?");
+  await press(/BYes$/);
+  await waitFor(() => expect(answersTo(api, 41)).toHaveLength(1));
+  expect(answersTo(api, 41)[0]!.body).toMatchObject({ optionIndex: 1 });
+});
+
+it("pages through the questions of one project", async () => {
+  const { api } = await open({}, undefined, waiting(ask(41, "Replay them?", { options: ["Replay", "Skip"] }), ask(42, "Close the ticket?", { options: ["Yes", "No"] })));
+  await page().findByText("1 / 2");
+  await press("Next question");
+  expect(billing().getByText("Close the ticket?")).toBeInTheDocument();
+  expect(billing().getByText("2 / 2")).toBeInTheDocument();
+  await press(/Yes$/);
+  await waitFor(() => expect(answersTo(api, 42)).toHaveLength(1));
+  expect(answersTo(api, 41)).toHaveLength(0);
+});
+
+it("sends you to the project when a question has nothing to choose from", async () => {
+  await open({}, undefined, waiting(ask(41, "Which name should the report have?")));
+  await press("Reply in Billing");
+  expect(location.hash).toBe("#/c/1");
+});
+
+it("asks to allow or deny a permission with all that was said about it", async () => {
+  const { api } = await open({}, undefined, waiting(ask(41, "Worker #3 (Build)\nReads **every** file", { sandboxApprovalRef: { approvalId: 11, workerId: 3 } })));
+  expect(await page().findByText("Run this without the sandbox?")).toBeInTheDocument();
+  expect(billing().getByText("Reads **every** file")).toBeInTheDocument();
+  await press("Deny");
+  await waitFor(() => expect(api.calls.filter(({ method }) => method === "POST").map(({ path }) => path)).toContain("/api/sandbox-approvals/11/decide"));
+});
+
+it("shows a file that came with a question once", async () => {
+  const copy = { id: "0123456789abcdef", name: "notes.pdf", mime: "application/pdf", size: 12, href: "/tmp/notes.pdf" };
+  await open({}, undefined, waiting(ask(41, "Is this right?", {
+    options: ["Yes", "No"], files: [{ ...copy, path: copy.href, status: "saved", mtime: null }], deliverables: [{ ...copy, label: "Notes", origin: null }],
+  })));
+  expect(await billing().findAllByText("notes.pdf")).toHaveLength(1);
+});
+
+it("keeps the questions of a computer that went away, and takes no answer to them", async () => {
+  const { conversations, router: _none, ...rest } = snapshotOf({}, 2, "Payments");
+  const tokyo = new FakeApi(makeSnapshot({ ...rest, conversations: [{ ...conversations[0]!, messages: [{ ...ask(41, "Replay them?", { options: ["Replay", "Skip"] }), conversationId: 2 }] }] }));
+  await open({}, tokyo);
+  const payments = () => within(page().getByRole("region", { name: "Payments" }));
+  expect(await payments().findByRole("button", { name: /Skip$/ })).not.toHaveAttribute("aria-disabled");
+  const socket = FakeWebSocket.instances.find(({ url }) => url.includes(TOKYO))!;
+  isTokyoOnline = false;
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  act(() => socket.drop());
+  await waitFor(() => expect(payments().getByRole("button", { name: /Skip$/ })).toHaveAttribute("aria-disabled", "true"));
+  await act(() => vi.advanceTimersByTimeAsync(OFFLINE_AFTER_MS + 1_000));
+  await waitFor(() => expect(payments().getByText("Offline")).toBeInTheDocument());
+  expect(payments().getByText("Replay them?")).toBeInTheDocument();
+  await press(/Skip$/);
+  expect(tokyo.callsTo("POST", /resolve$|answer$/)).toHaveLength(0);
+});

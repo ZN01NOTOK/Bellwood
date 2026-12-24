@@ -47,6 +47,7 @@ export const READ_FAMILIES = {
   "composer-commands": ofComposer,
   "composer-files": ofComposer,
   "composer-files-search": ofComposer,
+  "feishu-save": { target: () => ({ device: LOCAL_DEVICE, mixed: true, account: true }) },
   "feishu-status": { target: (key) => ({ device: deviceAt(key, 1), mixed: true, account: true }) },
   "memory-env": { target: memoryTarget, secret: true },
   "memory-file": { target: memoryTarget },

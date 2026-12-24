@@ -1,11 +1,12 @@
 import { APP_APPROVAL_SETTLED_LABELS, askOf } from "../../../../shared/index.ts";
 import type { Message, WorkerId } from "../../../../shared/index.ts";
 import { ApiError } from "../../../client.ts";
-import type { StepForYou, WaitingCard } from "../../../data-view.ts";
+import type { CardAnswer, StepForYou, WaitingCard } from "../../../data-view.ts";
 import { cleanOptionLabel } from "../../../decision-actions.ts";
 import { errorLine, webErrorText } from "../../../format.ts";
 import { stripMarkdown } from "../../../plainText.ts";
 import { routerDecisionText } from "../../../router-decision-text.ts";
+import type { PermissionAnswers } from "../../../ui/strip.tsx";
 
 /** One thing that waits for the reader and is answered on the top edge of the message box. */
 export type EdgeCard =
@@ -44,11 +45,28 @@ export function answersOf(options: readonly string[]): readonly string[] {
 
 const isTurnedDown = (error: unknown): error is ApiError => error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
 
+/** The one sentence of an approval. */
+export const permissionLineOf = ({ app }: WaitingCard): string => (app ? `Let it control ${app.appName} for this run?` : "Run this without the sandbox?");
+
+export const isYes = (reply: CardAnswer["reply"]): boolean => reply?.choice === "allow" || reply?.choice === "approve";
+
+/** The buttons of an approval. No is safe before all that it allows is known. While the first answer may still arrive, only the same one can follow it. */
+export function permissionAnswersOf({ app }: WaitingCard, isKnown: boolean, { phase, reply, unsure, writable, submit }: CardAnswer): PermissionAnswers {
+  const isSent = phase === "sending" || phase === "checking";
+  const button = (label: string, allow: boolean, canChoose: boolean) => ({
+    label, onClick: () => void submit({ allow }), busy: isSent && isYes(reply) === allow, off: !writable || !canChoose || (unsure && isYes(reply) !== allow),
+  });
+  const deny = button("Deny", false, true);
+  return app && !app.decisions.includes("allow") ? { allow: deny } : { deny, allow: button("Allow", true, isKnown) };
+}
+
 /** Why an answer did not arrive, and whether sending the same one again could help. */
 export function answerProblem(error: unknown, computer: string, unsure: boolean): { readonly text: string; readonly canRetry: boolean } {
+  // The page itself held it back, and says why.
+  if (error instanceof Error && !(error instanceof ApiError)) return { text: error.message, canRetry: true };
   if (unsure || !isTurnedDown(error)) return { text: `Not sent, ${computer} didn’t answer`, canRetry: true };
-  // The card changed meanwhile and still waits.
-  return { text: `Not sent. ${errorLine(webErrorText(error))}`, canRetry: error.status === 404 || error.status === 409 };
+  // The card changed meanwhile and still waits, or the right to answer it can come back.
+  return { text: `Not sent. ${errorLine(webErrorText(error))}`, canRetry: [403, 404, 409].includes(error.status) };
 }
 
 /** Whether someone answered it, rather than that it ran out or was withdrawn. */

@@ -1,9 +1,13 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
+import { useId } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { useAreaMark } from "./area.tsx";
 import { useScrollArea } from "./scroll-area.ts";
+import { TargetSwitch } from "./switch.tsx";
+import { ChevronRight } from "./target-icons.ts";
+import { TruncatedText } from "./truncated-text.tsx";
 
 export const Popover = PopoverPrimitive.Root;
 export const PopoverTrigger = PopoverPrimitive.Trigger;
@@ -49,5 +53,26 @@ export function TargetPopoverContent({ className, children, sideOffset = 8, coll
         <div ref={scroll}>{children}</div>
       </PopoverPrimitive.Content>
     </PopoverPrimitive.Portal>
+  );
+}
+
+/** Target look: the name at the top of a floating window. */
+export function TargetFloatHeading({ children }: { children: string }) {
+  return <div className="t-float-heading"><TruncatedText>{children}</TruncatedText></div>;
+}
+
+/** Target look: one line under that name, with its switch, or one that opens a page. A line that cannot change here only says why. */
+export function TargetFloatRow({ name, value, checked, onCheckedChange, onOpen }: { name: string; value?: string | undefined } & (
+  | { checked: boolean; onCheckedChange: (checked: boolean) => void; onOpen?: undefined }
+  | { checked?: undefined; onCheckedChange?: undefined; onOpen?: () => void }
+)) {
+  const id = useId();
+  if (onOpen) return <button type="button" className="t-float-row" onClick={onOpen}><TruncatedText className="t-float-name">{name}</TruncatedText><ChevronRight /></button>;
+  return (
+    <div className="t-float-row">
+      <label htmlFor={checked === undefined ? undefined : id} className="t-float-name"><TruncatedText>{name}</TruncatedText></label>
+      {value && <span className="t-float-value">{value}</span>}
+      {checked !== undefined && <TargetSwitch id={id} checked={checked} onCheckedChange={onCheckedChange} />}
+    </div>
   );
 }

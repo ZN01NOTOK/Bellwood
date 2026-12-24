@@ -1,12 +1,11 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
 import { ChevronDown, ChevronRight, Plus } from "../ui/icons.ts";
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   AVAILABILITY_LABELS,
   bundledModelCatalog,
-  compareCausalStamp,
   effortLabel,
   effortsFor,
   isSelectable,
@@ -24,6 +23,7 @@ import {
 } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorText, type ErrorLike } from "../format.ts";
+import { useRouterModel } from "../use-router-model.ts";
 import { cn } from "../lib/utils.ts";
 import { ADD_PROVIDER_LABEL, isCatalogLoading, useModelCatalogs, useRefreshModelCatalogs, useRevalidateModels } from "../models.tsx";
 import { Button } from "../ui/button.tsx";
@@ -150,11 +150,6 @@ function RouterModelEffortFields({
   );
 }
 
-interface OptimisticSettings {
-  settings: RouterSettings;
-  confirmed: boolean;
-}
-
 function buildAutoTriggerDisplay(
   activeResolution: ReturnType<typeof resolveRouterModelPreview>,
   catalogMap: ReadonlyMap<AgentVendor, ModelCatalog>,
@@ -258,18 +253,6 @@ function buildRouterTriggerDisplay(
   };
 }
 
-function settingsCaughtUp(live: RouterSettings, saved: RouterSettings): boolean {
-  if (live.rev !== undefined && saved.rev !== undefined) {
-    return (
-      compareCausalStamp(
-        { rev: live.rev, writer: live.writer ?? "" },
-        { rev: saved.rev, writer: saved.writer ?? "" },
-      ) >= 0
-    );
-  }
-  return live.vendor === saved.vendor && live.model === saved.model && live.effort === saved.effort;
-}
-
 export const RouterModelPicker = memo(function RouterModelPicker({
   settings,
   mobile,
@@ -286,32 +269,9 @@ export const RouterModelPicker = memo(function RouterModelPicker({
 
   const [open, setOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [optimistic, setOptimistic] = useState<OptimisticSettings | null>(null);
   const [saveError, setSaveError] = useState<ErrorLike | null>(null);
-
-  const seqRef = useRef(0);
-  const aliveRef = useRef(true);
-  const clientRef = useRef(client);
-  clientRef.current = client;
-  useEffect(() => {
-    aliveRef.current = true;
-    return () => {
-      aliveRef.current = false;
-    };
-  }, []);
-  useEffect(() => {
-    seqRef.current += 1;
-    setOptimistic(null);
-    setSaveError(null);
-  }, [client]);
-
-  // Keep the last local choice until the snapshot's causal stamp (or legacy fields) catches up, so a stale echo cannot flip the picker back.
-  const optimisticFresh =
-    optimistic !== null && !(optimistic.confirmed && settingsCaughtUp(settings, optimistic.settings));
-  if (optimistic !== null && !optimisticFresh) {
-    setOptimistic(null);
-  }
-  const effectiveSettings = optimisticFresh ? optimistic.settings : settings;
+  useEffect(() => setSaveError(null), [client]);
+  const { settings: effectiveSettings, save } = useRouterModel(settings);
 
   const catalogMap = useMemo(() => {
     const map = new Map<AgentVendor, ModelCatalog>();
@@ -347,21 +307,14 @@ export const RouterModelPicker = memo(function RouterModelPicker({
 
   const applyUpdate = useCallback(
     async (next: UpdateRouterSettingsRequest) => {
-      const submitClient = client;
-      const mine = ++seqRef.current;
       setSaveError(null);
-      setOptimistic({ settings: { ...next, updatedAt: settings.updatedAt }, confirmed: false });
       try {
-        const res = await submitClient.putRouterSettings(next);
-        if (!aliveRef.current || mine !== seqRef.current || clientRef.current !== submitClient) return;
-        setOptimistic({ settings: res.settings, confirmed: true });
+        await save(next);
       } catch (err) {
-        if (!aliveRef.current || mine !== seqRef.current || clientRef.current !== submitClient) return;
-        setOptimistic(null);
         setSaveError(errorText(err));
       }
     },
-    [client, settings.updatedAt],
+    [save],
   );
 
   const handleRadioChange = useCallback(

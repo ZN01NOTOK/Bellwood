@@ -44,6 +44,8 @@ it("says why an answer did not arrive, and offers it again only where that can h
   expect(answerProblem(error(409, "Taken"), "Tokyo", true)).toEqual(silent);
   expect(answerProblem(error(409, "Taken"), "Tokyo", false)).toEqual({ text: "Not sent. Taken", canRetry: true });
   expect(answerProblem(error(400, "No such option"), "Tokyo", false)).toEqual({ text: "Not sent. No such option", canRetry: false });
+  expect(answerProblem(error(403, "No"), "Tokyo", false)).toEqual({ text: "Not sent. No", canRetry: true });
+  expect(answerProblem(new Error("Choose the same one"), "Tokyo", true)).toEqual({ text: "Choose the same one", canRetry: true });
 });
 
 it("tells an answer from a question that was closed or a permission that ran out", () => {

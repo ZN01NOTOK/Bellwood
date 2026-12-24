@@ -62,8 +62,8 @@ export function ProviderSignIn(props: Parameters<typeof useProviderSignIn>[0] & 
           </>
         )}
       </div>
-      {!props.returnToAccount && !flow && props.item.canUpdate && (
-        <div><ProviderJob item={props.item} model={props.model} off={submitting || props.off} /></div>
+      {!props.returnToAccount && !flow && (props.item.canUpdate || props.item.job?.kind === "update") && (
+        <div><ProviderJob named={false} item={props.item} model={props.model} off={submitting || props.off} /></div>
       )}
     </>
   );

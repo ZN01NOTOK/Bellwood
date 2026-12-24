@@ -8,17 +8,24 @@ import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
 import { Loader } from "../../ui/loader.tsx";
 import { Download, X } from "../../ui/target-icons.ts";
 
-export function ProviderJob({ item, model, off }: { item: ProviderStatusItem | null; model: ProvidersSettingModel; off: boolean }) {
+export function ProviderJob({ item, model, off, named = true }: {
+  item: ProviderStatusItem | null;
+  model: ProvidersSettingModel;
+  off: boolean;
+  /** False on a page that already carries the name of the provider. */
+  named?: boolean;
+}) {
   const [show, setShow] = useState(false);
   const job = item ? item.job : model.status?.gitJob;
   const running = job?.phase === "running";
+  const progress = running ? job.progressLine : null;
   const error = item ? model.rowErrors[item.vendor] : model.gitError ?? (job?.phase === "failed" ? job.error : null);
   const locked = off || !!model.busyKey;
   const label = item?.label ?? "Git";
   return (
     <>
-      <TargetSettingsRow label={item?.installed ? "Version" : label} error={error ? errorLine(error) : null}
-        value={running || model.busyKey === `install:${item?.vendor}` ? <Loader size="button" /> : item?.version}
+      <TargetSettingsRow label={named ? label : "Version"} error={error ? errorLine(error) : null}
+        busy={!!progress} value={progress || (running || model.busyKey === `install:${item?.vendor}` ? <Loader size="button" /> : item?.version)}
         control={running ? item && (
           <TargetIconButton quiet aria-label={`Cancel ${label}`} disabled={locked} onClick={() => model.cancelJob(item.vendor, { jobId: job.jobId })}><X /></TargetIconButton>
         ) : !item ? (

@@ -1,6 +1,6 @@
-import { vendorLabel } from "../../../shared/index.ts";
+import { type ProvidersStatusResponse, type ProviderStatusItem, vendorLabel } from "../../../shared/index.ts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
 import type { FeishuStatusView } from "../../../shared/feishu.ts";
@@ -62,6 +62,80 @@ it("keeps the account after going offline and blocks a second update", async () 
   expect(screen.getByText("Account")).toBeVisible();
   await press("Update");
   expect(api.providerUpdate).toHaveBeenCalledOnce();
+});
+
+const working = (kind: "install" | "update", progressLine: string | null, phase: "running" | "failed" = "running") => ({
+  jobId: "j1", kind, phase, progressLine, error: phase === "failed" ? "No space left" : null, logTail: "", startedAt: 1, finishedAt: phase === "failed" ? 2 : null,
+});
+const withJobs = (change: (status: ProvidersStatusResponse) => ProvidersStatusResponse) => {
+  qc.clear();
+  const api = new FakeApi(makeSnapshot({}));
+  const read = api.providersStatus;
+  api.providersStatus = async (...args) => {
+    const reply = await read(...args);
+    return { ...reply, body: change(reply.body as ProvidersStatusResponse) };
+  };
+  api.install();
+  return api;
+};
+const claudeWith = (over: Partial<ProviderStatusItem>) => withJobs(status => ({
+  ...status, providers: status.providers.map(p => (p.vendor === "claude" ? { ...p, ...over } : p)),
+}));
+const claudeRow = async (name = vendorLabel("claude")) => within(await screen.findByRole("group", { name }));
+
+it("shows what an install is doing beside its loader and Cancel", async () => {
+  claudeWith({ installed: false, version: null, job: working("install", "Downloading installer…") });
+  render(providers, { wrapper });
+  const row = await claudeRow();
+  expect(row.getByText("Downloading installer…")).toHaveClass("t-set-value", "t-cut");
+  expect(row.getAllByRole("img", { name: "Loading" })).toHaveLength(1);
+  expect(row.getByRole("button", { name: `Cancel ${vendorLabel("claude")}` })).toBeEnabled();
+});
+
+it("shows what an update is doing in the list, under the name of the provider", async () => {
+  claudeWith({ version: "2.0.1", job: working("update", "Updating CLI…") });
+  render(providers, { wrapper });
+  expect((await claudeRow()).getByText("Updating CLI…")).toBeVisible();
+  expect(screen.queryByText("2.0.1")).toBeNull();
+});
+
+it("keeps the row of an update on the sign-in page, where the server allows no second one", async () => {
+  let job: ProviderStatusItem["job"] = null;
+  const signedOut = (item: ProviderStatusItem): ProviderStatusItem =>
+    ({ ...item, availability: "signed_out", accountSummary: null, canSignOut: false, canUpdate: !job, job });
+  const api = withJobs(status => ({ ...status, providers: status.providers.map(p => (p.vendor === "claude" ? signedOut(p) : p)) }));
+  api.providerUpdate = async () => {
+    job = working("update", "Running installer…");
+    const status = await api.providersStatus({ refresh: false, device: null });
+    return { status: 200, body: (status.body as ProvidersStatusResponse).providers.find(p => p.vendor === "claude")! };
+  };
+  render(providers, { wrapper });
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${vendorLabel("claude")}.*Signed out`) }));
+  await screen.findByText("Sign in with");
+  await press("Update");
+  const row = await claudeRow("Version");
+  expect(await row.findByText("Running installer…")).toBeVisible();
+  expect(row.getByRole("button", { name: `Cancel ${vendorLabel("claude")}` })).toBeEnabled();
+});
+
+it("shows what the Git install is doing", async () => {
+  withJobs(status => ({ ...status, gitInstalled: false, canInstallGit: true, gitJob: working("install", "Installing Git via WinGet…") }));
+  render(providers, { wrapper });
+  expect((await claudeRow("Git")).getByText("Installing Git via WinGet…")).toHaveClass("t-set-value");
+});
+
+it("keeps only the loader when there is no text yet, and the same error when the install failed", async () => {
+  claudeWith({ installed: false, version: null, job: working("install", null) });
+  const first = render(providers, { wrapper });
+  const row = await claudeRow();
+  expect(row.getAllByRole("img", { name: "Loading" })).toHaveLength(1);
+  expect(screen.getByRole("group", { name: vendorLabel("claude") }).textContent).toBe(vendorLabel("claude"));
+  first.unmount();
+  withJobs(status => ({ ...status, gitInstalled: false, canInstallGit: true, gitJob: working("install", "Installing Git via WinGet…", "failed") }));
+  render(providers, { wrapper });
+  const git = await claudeRow("Git");
+  expect(git.queryByText("Installing Git via WinGet…")).toBeNull();
+  expect(await screen.findByRole("alert")).toHaveTextContent("No space left");
 });
 
 it("never renders an expired QR and replaces it once", async () => {

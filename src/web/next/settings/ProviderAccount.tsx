@@ -46,7 +46,7 @@ export function ProviderAccount({ item, model, off, onSwitch, onDone }: {
       {error && <Strip place="settings" id={error} onDismiss={() => setError("")}>{error}</Strip>}
       <div>
         <TargetSettingsRow label="Account" value={item.accountSummary ?? (isProviderAuthenticated(item) ? "Signed in" : "Signed out")} />
-        {(item.version || item.canUpdate || item.job?.kind === "update") && <ProviderJob item={item} model={model} off={off} />}
+        {(item.version || item.canUpdate || item.job?.kind === "update") && <ProviderJob named={false} item={item} model={model} off={off} />}
         {!targets && item.authMethods.length > 0 && <TargetSettingsRow label="Switch account" busy={off || busy} onOpen={onSwitch} />}
         {item.canSignOut && <TargetSettingsRow label="Sign out" acts busy={off || busy} onOpen={() => ask("")} question={question(item.label)} />}
       </div>

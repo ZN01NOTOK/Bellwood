@@ -99,6 +99,7 @@ export function DesktopHost({ model, content, views = desktopViews }: { model: S
                 relayDraft,
                 device: content.settingsDevice,
                 capabilityScope: content.settingsCapabilityScope,
+                currentProject: content.active?.pm ? { device: model.current.key, pmId: content.active.pm.id } : null,
                 computers: content.settingsComputers,
                 computerPms: content.computerPms,
                 localServer: local.state.server,

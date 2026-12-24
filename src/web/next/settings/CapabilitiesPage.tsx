@@ -16,9 +16,9 @@ const scopes = [{ value: "default", label: "Project defaults" }, { value: "route
 export function CapabilitiesPage({ context, onClose, back }: { back?: RefObject<(() => void) | null>; context: Partial<SettingsWindowProps>; onClose: () => void }) {
   const target = useSettingsDeviceTarget(context.computers, context.device, { hold: true });
   const [choice, choose] = useState(context.capabilityScope ?? "default");
-  const [picked, pick] = useState("");
+  const [picked, pick] = useState(context.currentProject ?? null);
   const projects = capabilityProjectOptions(context.computerPms?.get(target.deviceKey) ?? []);
-  const project = projects.find(p => picked === target.deviceKey + "/" + p.pmId) ?? projects[0];
+  const project = projects.find(p => picked?.device === target.deviceKey && picked.pmId === p.pmId) ?? projects[0];
   const router = choice === "router";
   const host = context.routerHost;
   const key = router ? host?.key ?? LOCAL_DEVICE : target.deviceKey;
@@ -38,7 +38,7 @@ export function CapabilitiesPage({ context, onClose, back }: { back?: RefObject<
       {scope.kind === "default" && <ComputerSelect target={target} />}
       {scope.kind === "pm" && <TargetSettingsRow label="Project" control={
         <TargetSelect label="Project" value={String(scope.pmId)} options={projects.map(p => ({ label: p.label, value: String(p.pmId) }))}
-          onValueChange={id => pick(target.deviceKey + "/" + id)} />
+          onValueChange={id => pick({ device: target.deviceKey, pmId: Number(id) })} />
       } />}
       {router && host?.multiDevice && <TargetSettingsRow label="Hosted on" value={host.name}
         {...(context.devices && context.onSectionChange ? { onOpen: () => context.onSectionChange?.("computers") } : {})} />}

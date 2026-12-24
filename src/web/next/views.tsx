@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
+import type { PmId } from "../../shared/index.ts";
 import type { ShellContent, ShellModel } from "../components/WorkPanelShell.tsx";
+import type { DeviceKey } from "../devices.ts";
 import type { ComputerRenameApi, RelayDraftApi } from "../settings-drafts.ts";
 import type { SettingsDialogSection } from "../workbench-nav.ts";
 import type { ChatPlace } from "./chat-place.ts";
@@ -17,6 +19,8 @@ export interface SettingsWindowProps {
   readonly relayDraft: RelayDraftApi;
   readonly device: ShellContent["settingsDevice"];
   readonly capabilityScope: ShellContent["settingsCapabilityScope"];
+  /** The project behind Settings, which Capabilities starts on. */
+  readonly currentProject: { readonly device: DeviceKey; readonly pmId: PmId } | null;
   readonly computers: ShellContent["settingsComputers"];
   readonly computerPms: ShellContent["computerPms"];
   readonly localServer: ShellModel["local"]["state"]["server"];
@@ -43,7 +47,7 @@ export const desktopViews: DesktopViews = {
       open={props.open} section={props.section} onSectionChange={props.onSectionChange} onClose={props.onClose}
       notify={props.notify} devices={props.devices} rename={props.rename} relayDraft={props.relayDraft}
       device={props.device} computers={props.computers} computerPms={props.computerPms} capabilityScope={props.capabilityScope}
-      localServer={props.localServer} routerHost={props.routerHost} clientForDevice={props.clientForDevice}
+      currentProject={props.currentProject} localServer={props.localServer} routerHost={props.routerHost} clientForDevice={props.clientForDevice}
     />
   ),
   workbench: ({ model, content, place }) => <Workbench model={model} content={content} place={place} />,

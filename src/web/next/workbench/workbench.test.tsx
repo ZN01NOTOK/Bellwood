@@ -13,13 +13,13 @@ import { screens } from "./screens.ts";
 
 const slots = vi.hoisted(() => {
   vi.stubEnv("MODE", "desktop-progress");
-  return { edit: false };
+  return { edit: false, settings: false };
 });
 vi.mock("../views.tsx", async (load) => {
   const { desktopViews } = await load<typeof import("../views.tsx")>();
   const views: DesktopViews = {
     workbench: (props) => <>{slots.edit && <Edit />}{desktopViews.workbench!(props)}</>,
-    settings: ({ open, onClose }) => open && <div role="dialog" aria-label="Settings"><button onClick={onClose}>Close Settings</button></div>,
+    settings: (props) => slots.settings ? desktopViews.settings!(props) : props.open && <div role="dialog" aria-label="Settings"><button onClick={props.onClose}>Close Settings</button></div>,
   };
   return { desktopViews: views };
 });
@@ -34,6 +34,7 @@ let setWidth: (px: number) => void;
 beforeAll(async () => { await import("../index.tsx"); });
 beforeEach(() => {
   slots.edit = false;
+  slots.settings = false;
   localStorage.clear();
   sessionStorage.setItem("agent-hub.desktopProgress.v1", "new");
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
@@ -226,6 +227,17 @@ it("keeps the messages mounted while the width changes and the column opens", as
     setWidth(width);
     expect(within(chat()).getByRole("log")).toBe(log);
   }
+});
+
+it("opens Settings from Profile on the capabilities of that project, not of the first one", async () => {
+  slots.settings = true;
+  const user = await open();
+  act(() => { location.hash = "#/pm/2"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  const column = (await screen.findAllByRole("region", { name: "Blog" })).at(-1)!;
+  await user.click(within(await within(column).findByRole("group", { name: "Capabilities" })).getByRole("button"));
+  const settings = await screen.findByRole("dialog", { name: "Settings" });
+  expect(await within(settings).findByRole("combobox", { name: "Applies to" })).toHaveTextContent("Project");
+  expect(within(settings).getByRole("combobox", { name: "Project" })).toHaveTextContent("Blog");
 });
 
 it("shows Unpin in Profile for a pin already in the ledger", async () => {

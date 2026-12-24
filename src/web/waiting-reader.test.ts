@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyRouterSlice, type AppApprovalSummary, type PendingCard, type RouterDecisionItem, type StateSnapshot, type WaitingCardRow, type WaitingCardsPage, type WaitingCoverage } from "../shared/index.ts";
+import { API_ERRORS, humanize } from "../shared/errors.ts";
 import { ApiError } from "./client.ts";
 import { WAITING_CLOCK_SLACK_MS, WAITING_ENTRIES_PER_DEVICE_MAX, WAITING_REREAD_MS, WAITING_RETRY } from "./limits.ts";
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
@@ -416,4 +417,35 @@ it.each([[5_001, true], [null, false]])("fills in what an older computer’s lis
   await answer(own.plain[1], askMessageId === null ? [] : [{ askMessageId, question: "Question 5001", createdAt: 5_001 }]);
   await vi.advanceTimersByTimeAsync(600_000);
   expect([own.plain.length, listOf(own, 2).cards.length, listOf(own, 2).complete]).toEqual([2, complete ? 1 : 0, complete]);
+});
+
+const missing = (raw: string) => new ApiError(404, humanize({ code: "not_found", error: raw }, 404));
+
+it("keeps the cards of a computer that has no such list, calls them not all, and asks it only once", async () => {
+  const items = [asked, { ...asked, id: 2, askMessageId: 2, pmId: 2, projectId: 2, conversationId: 2 }];
+  const own = computer("a", { pms: 2, old: true, over: { router: { ...emptyRouterSlice(), items } } });
+  own.reader.watch(1);
+  await fail(own.plain[0], missing(API_ERRORS.not_found.text));
+  own.reader.watch(2);
+  own.reader.retry(1);
+  for (const seq of [11, 12, 13]) own.change(seq, 1);
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect([own.ids(1), own.ids(2), own.complete(), own.plain.length]).toEqual([[1], [2], false, 1]);
+  expect(deviceWaitingOf(own.state, "a").pms.get(1)!.error).toBeNull();
+  newCard(own, 14, sized(3, 1, 0, 3));
+  expect(own.ids(1)).toEqual([1, 3]);
+  archive(own, 15, 1);
+  expect(deviceWaitingOf(own.state, "a").cards.map(({ pmId }) => pmId)).toEqual([2]);
+
+  // It may have been updated in the meantime.
+  own.reload(20);
+  for (const call of own.plain.slice(1)) await answer(call, [{ askMessageId: call.pmId, question: `Question ${call.pmId}`, createdAt: 1 }]);
+  expect([own.ids(1), own.complete(), own.plain.length]).toEqual([[1], true, 3]);
+});
+
+it("still ends the cards of an older computer’s project that is gone", async () => {
+  const own = computer("a", { old: true, over: { router: { ...emptyRouterSlice(), items: [asked] } } });
+  own.reader.watch(1);
+  await fail(own.plain[0], missing("Active project manager not found"));
+  expect(own.ids()).toEqual([]);
 });

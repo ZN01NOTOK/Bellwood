@@ -1,3 +1,4 @@
+import { API_ERRORS } from "../shared/errors.ts";
 import { MAX_PENDING_CARDS_PER_PM, type PendingCard, type PmId, type WaitingCardRow } from "../shared/index.ts";
 import { ApiError, type HubClient } from "./client.ts";
 import { takesWrites, type DeviceKey } from "./devices.ts";
@@ -8,6 +9,9 @@ import type { HubState } from "./state.ts";
 import { bucketOf, expiredIn, hasRoomAgain, nextExpiry, takesQuestions, type EndedCard, type WaitingAction } from "./waiting-state.ts";
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** A computer answers an address it does not know with the general text. For a project that is gone it gives the reason instead. */
+const isUnknownAddress = (error: unknown) => error instanceof ApiError && error.status === 404 && error.raw === API_ERRORS.not_found.text;
 
 /** What every computer of one window shares: how many lists are read at once. */
 export class WaitingBudget {
@@ -52,6 +56,8 @@ export class WaitingReader {
   private readonly jobs = new Map<PmId, AbortController>();
   private readonly pauses = new Map<PmId, Pause>();
   private snapshotRev = -1;
+  /** The computer is from before there was a list. Only a new snapshot can mean that it was updated. */
+  private hasNoList = false;
   private alive = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly host: Host;
@@ -124,6 +130,7 @@ export class WaitingReader {
     const { state } = this.host;
     if (state.snapshotRev !== this.snapshotRev) {
       this.snapshotRev = state.snapshotRev;
+      this.hasNoList = false;
       this.pauses.clear();
       this.abortAll();
     }
@@ -166,7 +173,7 @@ export class WaitingReader {
     const ended = new Promise<never>((_, reject) => { onAbort = () => reject(job.signal.reason); });
     job.signal.addEventListener("abort", onAbort, { once: true });
     try {
-      const reading = this.host.state.waiting.pages ? this.pages(pmId, job.signal, current) : this.plain(pmId, job.signal);
+      const reading = this.host.state.waiting.pages ? this.pages(pmId, job.signal, current) : this.plain(pmId, job.signal, current);
       const listing = await Promise.race([reading, ended]);
       if (!current()) return;
       if (listing === null) this.pause(pmId, true);
@@ -191,11 +198,20 @@ export class WaitingReader {
     return (this.host.state.pendingCardsRev[pmId] ?? 0) > seq;
   }
 
-  private async plain(pmId: PmId, signal: AbortSignal): Promise<Listing | null> {
+  private async plain(pmId: PmId, signal: AbortSignal, current: () => boolean): Promise<Listing | null> {
     // This list does not say when it was made. What had arrived before the request is in it.
     const { seq } = this.host.state;
-    const rows = await this.host.client.fetchPendingCards(pmId, signal);
-    return this.changedSince(pmId, seq) ? null : { rows, seq, partial: false };
+    // Without a list, what the snapshot and the events name stays, and there may be more.
+    const nothing = { rows: [], seq, partial: true };
+    if (this.hasNoList) return nothing;
+    try {
+      const rows = await this.host.client.fetchPendingCards(pmId, signal);
+      return this.changedSince(pmId, seq) ? null : { rows, seq, partial: false };
+    } catch (error) {
+      if (!current() || !isUnknownAddress(error)) throw error;
+      this.hasNoList = true;
+      return nothing;
+    }
   }
 
   /** Null when the cards changed on the way, so the pages do not belong together. */

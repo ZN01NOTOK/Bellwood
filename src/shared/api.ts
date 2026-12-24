@@ -209,6 +209,7 @@ export const API_PATHS = {
   loginLinks: "/api/login-links",
 
   vendorSyncPreview: "/api/vendor-sync/preview",
+  vendorSyncChoice: "/api/vendor-sync/choice",
   vendorSyncApply: "/api/vendor-sync/apply",
 
   providers: "/api/providers",

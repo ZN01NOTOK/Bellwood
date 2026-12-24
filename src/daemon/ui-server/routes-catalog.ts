@@ -16,6 +16,7 @@ import {
   type VendorSyncApplyResponse,
   type VendorSyncPreviewResponse,
 } from "../../shared/index.ts";
+import { choicesFor, saveChoice } from "../vendor-sync/choices.ts";
 import type { ProviderManager } from "../provider-manager/index.ts";
 import { clientOwnerKeyOf, peerLoopbackBridgeEnabled, type UiCtx } from "./context.ts";
 import { HttpError, parseVendorParam, parseWithSchema } from "./http.ts";
@@ -28,10 +29,12 @@ import {
   providerStartAuthBodySchema,
   providerSubmitAuthBodySchema,
   vendorSyncApplyBodySchema,
+  vendorSyncChoiceBodySchema,
 } from "./schemas.ts";
 
 function registerVendorSyncRoutes(routes: FastifyInstance, c: UiCtx): void {
   const { opts } = c;
+  const db = (opts.db ?? c.ownedDb)!;
   routes.get(API_PATHS.vendorSyncPreview, async (): Promise<VendorSyncPreviewResponse> => {
     if (!opts.vendorSync) {
       return {
@@ -42,7 +45,15 @@ function registerVendorSyncRoutes(routes: FastifyInstance, c: UiCtx): void {
         truncated: false,
       };
     }
-    return opts.vendorSync.preview();
+    const preview = opts.vendorSync.preview();
+    return { ...preview, choices: choicesFor(db, preview) };
+  });
+
+  routes.put(API_PATHS.vendorSyncChoice, async (req) => {
+    if (!opts.vendorSync) throw new HttpError(501, "vendor sync unavailable");
+    const choice = parseWithSchema(vendorSyncChoiceBodySchema, req.body);
+    if (!saveChoice(db, opts.vendorSync.preview(), choice, (opts.now ?? Date.now)())) throw new HttpError(404, "item no longer available");
+    return choice;
   });
 
   routes.post(API_PATHS.vendorSyncApply, async (req): Promise<VendorSyncApplyResponse> => {

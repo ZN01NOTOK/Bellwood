@@ -352,6 +352,12 @@ const syncItemKeySchema = boundedCharsSchema(MAX_VENDOR_SYNC_KEY_CHARS, "key").r
   "key must not be empty",
 );
 
+export const vendorSyncChoiceBodySchema = z.object({
+  kind: z.enum(["mcp", "skill"]),
+  key: syncItemKeySchema,
+  choice: z.enum(["sync", "skip"]),
+}).strict();
+
 export const vendorSyncApplyBodySchema = z
   .object({
     selectedMcpKeys: z.array(syncItemKeySchema).max(MAX_VENDOR_SYNC_MCP_ITEMS),

@@ -64,7 +64,7 @@ export function ProvidersPage({ device, computers, onClose, escape }: {
       actions={!detail && <SettingsRefresh busy={refreshing} disabled={!writable} refresh={refresh} />}
       strip={status && notice && hidden !== noticeId && (
         <Strip place="settings" id={noticeId} onDismiss={() => setHidden(noticeId)}
-          {...(retry && writable ? { action: { label: "Try again", onClick: retry, busy: !!model.busyKey } } : {})}>{notice}</Strip>
+          {...(retry && writable ? { action: { label: "Try again", onClick: retry, off: !!model.busyKey, busy: model.busyKey === (message || !failed ? "refresh" : `${update ? "update" : "install"}:${failed.vendor}`) } } : {})}>{notice}</Strip>
       )}>
       {detail ? sheet.mode === "signin" ? (
         <ProviderSignIn item={item} model={model} returnToAccount={sheet.returnToAccount} off={!writable}

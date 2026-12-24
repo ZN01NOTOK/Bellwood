@@ -226,6 +226,8 @@ export interface TargetRowQuestion {
   onConfirm: () => void;
   onCancel: () => void;
   busy?: boolean;
+  /** Something else runs. The verb is gray, and Cancel still works. */
+  off?: boolean;
 }
 
 export interface TargetRowSwap {
@@ -266,7 +268,10 @@ type TargetSettingsRowProps = TargetRowName & (
       acts?: boolean;
       /** The row unfolds what is under it instead of opening a page. */
       expanded?: boolean;
+      /** What this row does runs right now. */
       busy?: boolean;
+      /** The row cannot be used now, such as while something else runs. It only goes gray. */
+      off?: boolean;
       /** Takes the place of the row while it waits for an answer. */
       question?: TargetRowQuestion | null;
       columns?: undefined;
@@ -283,6 +288,7 @@ type TargetSettingsRowProps = TargetRowName & (
       acts?: undefined;
       expanded?: undefined;
       busy?: undefined;
+      off?: undefined;
       question?: undefined;
     }
   | {
@@ -295,6 +301,7 @@ type TargetSettingsRowProps = TargetRowName & (
       acts?: undefined;
       expanded?: undefined;
       busy?: undefined;
+      off?: undefined;
       question?: undefined;
       swap?: undefined;
     }
@@ -329,7 +336,7 @@ function useAskedFocus(row: RefObject<HTMLElement | null>, asks: boolean): void 
 }
 
 /** Target look: a name on the left and at most one value and one control on the right. */
-export function TargetSettingsRow({ label, file, code, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, question, swap, columns, error, ...rest }: TargetSettingsRowProps) {
+export function TargetSettingsRow({ label, file, code, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, off = false, question, swap, columns, error, ...rest }: TargetSettingsRowProps) {
   // As the trigger of a popover, the row gets the props of its button from Radix. A view never writes them.
   const trigger: ComponentProps<"button"> = rest;
   const floats = trigger["aria-haspopup"] !== undefined;
@@ -345,7 +352,7 @@ export function TargetSettingsRow({ label, file, code, value, inlineAction, cont
     buttons: (
       <>
         <TargetButton data-out="" off={question.busy ?? false} {...guard("cancel", question.onCancel, question.busy !== true)}>Cancel</TargetButton>
-        <TargetButton kind="stop" busy={question.busy ?? false} {...guard("confirm", question.onConfirm, question.busy !== true)}>{question.verb}</TargetButton>
+        <TargetButton kind="stop" busy={question.busy ?? false} off={question.off ?? false} {...guard("confirm", question.onConfirm, !question.busy && !question.off)}>{question.verb}</TargetButton>
       </>
     ),
   } : swap;
@@ -358,6 +365,7 @@ export function TargetSettingsRow({ label, file, code, value, inlineAction, cont
   const loader = <span className="t-set-busy"><TargetLoader size="button" /></span>;
   const opens = onOpen !== undefined || floats;
   const turns = opens && !acts;
+  const still = busy || off;
   const main = (
     <>
       {busy && !hasValue && loader}
@@ -385,7 +393,7 @@ export function TargetSettingsRow({ label, file, code, value, inlineAction, cont
     );
   }
   return (
-    <div ref={row} className="t-set" data-code={code || undefined} data-opens={opens || undefined} data-error={failed || undefined}>
+    <div ref={row} className="t-set" data-code={code || undefined} data-opens={(opens && !still) || undefined} data-off={(opens && off && !busy) || undefined} data-error={failed || undefined}>
       <div className="t-set-row" role="group" aria-labelledby={name} aria-describedby={failed ? note : undefined}>
         {opens
           ? <button
@@ -393,9 +401,9 @@ export function TargetSettingsRow({ label, file, code, value, inlineAction, cont
               {...trigger}
               type="button"
               className="t-set-main"
-              aria-disabled={busy || undefined}
+              aria-disabled={still || undefined}
               onClick={(event) => {
-                if (busy) return;
+                if (still) return;
                 trigger.onClick?.(event);
                 onOpen?.();
               }}

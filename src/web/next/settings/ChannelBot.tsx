@@ -41,7 +41,7 @@ export function ChannelBot({ status, view, account, actions, off }: {
           <MenuItem name="Disconnect" onSelect={() => { setDissolve(false); ask(true); }} />
         </Menu>}
         question={confirm && !off ? {
-          id: JSON.stringify([status.appId, dissolve]), text: `Disconnect ${name}?`, verb: "Disconnect", busy: locked,
+          id: JSON.stringify([status.appId, dissolve]), text: `Disconnect ${name}?`, verb: "Disconnect", busy: actions.busy === "disconnect", off: locked,
           onConfirm: () => void actions.disconnect(dissolve).then(ok => { if (ok) ask(false); }), onCancel: () => ask(false),
         } : null} />}
       {confirm && !off && <TargetSettingsRow label="Dissolve its project groups too"

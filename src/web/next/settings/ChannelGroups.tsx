@@ -17,6 +17,8 @@ export function ChannelGroups({ view, actions, off }: { view: FeishuChannelsView
   const [query, search] = useState("");
   const ready = view.nodes.filter(node => node.phase === "ready").map(node => node.key);
   const busy = off || !!actions.busy;
+  // One computer alone has no row of its own, so its resync shows here.
+  const resyncing = actions.busy === "resync:all" || (!view.multiDevice && actions.busy === `resync:${ready[0]}`);
 
   const groups = view.nodes.flatMap(node => node.groups.map(chat => ({ chat, node })));
   const searchable = groups.length > CHANNELS_GROUP_SEARCH_THRESHOLD;
@@ -33,7 +35,7 @@ export function ChannelGroups({ view, actions, off }: { view: FeishuChannelsView
             save={policy => actions.setPolicy(node.key, policy)} />
         ))}
         {!visible.length && <TargetSettingsRow label={needle ? "No matching project groups" : "No project groups yet"} />}
-        <TargetSettingsRow label="Resync groups" acts busy={busy || !ready.length} onOpen={() => actions.resync(ready)} />
+        <TargetSettingsRow label="Resync groups" acts busy={resyncing} off={busy || !ready.length} onOpen={() => actions.resync(ready)} />
       </div>
       {view.multiDevice && <div>
         <GroupTitle name="Computers" />
@@ -41,7 +43,7 @@ export function ChannelGroups({ view, actions, off }: { view: FeishuChannelsView
           <TargetSettingsRow key={node.key} label={node.name}
             value={node.sync === "out_of_sync" ? "Out of sync" : node.sync === "unconfigured" ? "Not synced" : node.status ? LABELS[node.status.state] : PHASE[node.phase]}
             error={actions.errors[`node:${node.key}`] ? "Couldn’t save changes. Try again." : null}
-            control={node.phase === "ready" ? <TargetButton off={busy} onClick={() => actions.resync([node.key])}>Resync</TargetButton> :
+            control={node.phase === "ready" ? <TargetButton busy={actions.busy === `resync:${node.key}`} off={busy} onClick={() => actions.resync([node.key])}>Resync</TargetButton> :
               <TargetButton off={busy || node.phase === "offline" || node.phase === "loading"} onClick={() => actions.retryNode(node.key)}>Try again</TargetButton>} />
         ))}
       </div>}

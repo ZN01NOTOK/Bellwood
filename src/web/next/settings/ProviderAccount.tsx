@@ -22,6 +22,7 @@ export function ProviderAccount({ item, model, off, onSwitch, onDone }: {
   const [error, setError] = useState("");
   const targets = extractProviderAuthTargets(item.authMethods);
   const busy = !!model.busyKey || item.job?.phase === "running";
+  const leaving = model.busyKey === `auth-logout:${item.vendor}`;
   const logout = async (targetId?: string) => {
     if (off || busy) return;
     setError("");
@@ -39,7 +40,7 @@ export function ProviderAccount({ item, model, off, onSwitch, onDone }: {
   const question = (name: string, targetId?: string) => !off && asked === (targetId ?? "") ? {
     id: JSON.stringify([item.vendor, targetId, item.accountSummary]),
     text: targetId ? `Remove ${name}?` : `Sign out of ${name}?`, verb: targetId ? "Remove" : "Sign out",
-    onConfirm: () => void logout(targetId), onCancel: () => ask(null), busy,
+    onConfirm: () => void logout(targetId), onCancel: () => ask(null), busy: leaving, off: busy,
   } : null;
   return (
     <>
@@ -47,8 +48,8 @@ export function ProviderAccount({ item, model, off, onSwitch, onDone }: {
       <div>
         <TargetSettingsRow label="Account" value={item.accountSummary ?? (isProviderAuthenticated(item) ? "Signed in" : "Signed out")} />
         {(item.version || item.canUpdate || item.job?.kind === "update") && <ProviderJob named={false} item={item} model={model} off={off} />}
-        {!targets && item.authMethods.length > 0 && <TargetSettingsRow label="Switch account" busy={off || busy} onOpen={onSwitch} />}
-        {item.canSignOut && <TargetSettingsRow label="Sign out" acts busy={off || busy} onOpen={() => ask("")} question={question(item.label)} />}
+        {!targets && item.authMethods.length > 0 && <TargetSettingsRow label="Switch account" off={off || busy} onOpen={onSwitch} />}
+        {item.canSignOut && <TargetSettingsRow label="Sign out" acts busy={leaving && !asked} off={off || busy} onOpen={() => ask("")} question={question(item.label)} />}
       </div>
       {targets && <div>
         <GroupTitle name="Model providers" action={<TargetButton off={off || busy} onClick={onSwitch}>Add</TargetButton>} />

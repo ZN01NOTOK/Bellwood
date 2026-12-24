@@ -34,7 +34,7 @@ export function SyncDetail({ item, vendor, locked }: { item: VendorSyncMcpPrevie
         <div>
           {!mcp && <Strip place="settings" news>Unlinking keeps the original files.</Strip>}
           <TargetSettingsRow label={mcp ? "Remove from all providers" : "Unlink"} acts
-            {...(!locked ? { onOpen: () => ask(true) } : {})}
+            off={locked} onOpen={() => ask(true)}
             question={asking ? {
               id: item.key, text: verb + " " + item.name + " from " + count + (count === 1 ? " provider?" : " providers?"),
               busy: vendor.applying, verb, onCancel: () => ask(false),

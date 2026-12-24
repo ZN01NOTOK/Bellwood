@@ -55,7 +55,7 @@ export function SecurityPage({ onClose }: { onClose: () => void }) {
                     </Menu>
                   }
                   question={session.current && confirmingSelf ? {
-                    id: session.id, text: "Sign out of this browser?", verb: "Sign out", busy: busy !== null,
+                    id: session.id, text: "Sign out of this browser?", verb: "Sign out", busy: busy === "exit:" + session.id, off: busy !== null,
                     onConfirm: () => model.signOut(session), onCancel: () => setConfirmingSelf(false),
                   } : null}
                 />

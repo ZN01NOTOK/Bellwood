@@ -91,7 +91,8 @@ export function AccountGroup({ status, computers, relayDraft }: { status: Accoun
             id: `sign-out:${status.login.userId}`,
             text: isAwaiting ? "Sign out?" : "Sign out? Your other computers disappear from here.",
             verb: "Sign out",
-            busy: busy !== null,
+            busy: busy === "logout",
+            off: busy !== null,
             onConfirm: () => act({ kind: "sign-out" }),
             onCancel: keepAccount,
           } : null}

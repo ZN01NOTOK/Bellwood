@@ -41,7 +41,7 @@ export function ResourcePanel({ target, onClose }: { target: SettingsDeviceTarge
   const review = (item: HeldResourceItem) => (
     <TargetSettingsRow key={item.kind + item.targetKey} label={item.label}
       value={item.kind === "process" ? "Still running" : item.bytes === null ? REASON_LABELS[item.reason] : storageSize(item.bytes)}
-      {...(!locked ? { onOpen: () => setPending(item) } : {})} />
+      off={locked} onOpen={() => setPending(item)} />
   );
   return (
     <TargetPanel place="settings" title="Resources" onClose={onClose}

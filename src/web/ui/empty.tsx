@@ -18,7 +18,7 @@ function Middle({ icon: MiddleIcon, children, action, failed = false }: { icon?:
     <div className="t-empty" role={failed ? "alert" : "status"} data-failed={failed || undefined}>
       {MiddleIcon && <span className="t-empty-icon"><MiddleIcon /></span>}
       <span className="t-empty-text">{children}</span>
-      {action && <span className="t-empty-action"><TargetButton busy={action.busy ?? false} onClick={action.onClick}>{action.label}</TargetButton></span>}
+      {action && <span className="t-empty-action"><TargetButton busy={action.busy ?? false} off={action.off ?? false} onClick={action.onClick}>{action.label}</TargetButton></span>}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -145,6 +145,34 @@ it("does not open twice while it is busy, and waits with the loader before the n
   await userEvent.click(screen.getByRole("button", { name: /Switch account/ }));
   expect(open).not.toHaveBeenCalled();
   expect(screen.getByRole("img", { name: "Loading" })).toBeInTheDocument();
+});
+
+it("only goes gray and takes no press while something else runs", async () => {
+  const open = vi.fn();
+  const row = (off: boolean) => <TargetSettingsRow label="Switch account" value="Lin" off={off} onOpen={open} />;
+  const { rerender } = render(row(false));
+  const button = screen.getByRole("button", { name: /Switch account/ });
+  const before = button.innerHTML;
+  rerender(row(true));
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(button.innerHTML).toBe(before);
+  await userEvent.click(button);
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("leaves the way out of a question open while something else runs", async () => {
+  const answers = { onConfirm: vi.fn(), onCancel: vi.fn() };
+  render(<TargetSettingsRow label="Sign out" question={{ id: "1", text: "Sign out of Codex?", verb: "Sign out", off: true, ...answers }} />);
+  const verb = screen.getByRole("button", { name: "Sign out" });
+  expect(verb).toHaveAttribute("aria-disabled", "true");
+  expect(verb).not.toHaveAttribute("aria-busy");
+  await userEvent.click(verb);
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(answers.onConfirm).not.toHaveBeenCalled();
+  await waitFor(() => {
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(answers.onCancel).toHaveBeenCalled();
+  });
 });
 
 function SignOut({ onOut, onClose }: { onOut: () => void; onClose: () => void }) {

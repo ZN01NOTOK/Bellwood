@@ -35,7 +35,7 @@ export function SyncPage({ vendor, writable, onBack, onClose, back }: {
   return (
     <TargetPanel key={selected} place="settings" title={item?.name ?? "CLI config sync"} onClose={onClose} onBack={goBack}
       actions={!item && <SettingsRefresh busy={scanning} disabled={locked} refresh={previewVendorSync} />}
-      strip={preview && issue && <Strip id={"sync-" + issue} place="settings" {...(writable && retry ? { action: { label: "Try again", busy, onClick: retry } } : {})}>{issue}</Strip>}
+      strip={preview && issue && <Strip id={"sync-" + issue} place="settings" {...(writable && retry ? { action: { label: "Try again", busy: scanError ? scanning : choiceError ? saving : applying, off: busy, onClick: retry } } : {})}>{issue}</Strip>}
       foot={preview && !item && !vendor.isEmptyPreview && <TargetSettingsRow label={changes ? changes + (changes === 1 ? " change" : " changes") : "Everything is in sync"}
         control={changes > 0 && <TargetButton kind="main" busy={applying} off={locked} onClick={applyVendorSync}>Sync</TargetButton>} />}
     >

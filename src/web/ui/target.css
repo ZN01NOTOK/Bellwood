@@ -871,6 +871,8 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 .t-set-main { display: flex; min-width: 0; min-height: var(--t-settings-row-min-height); flex: 1; align-items: center; padding: 0.5rem var(--t-settings-row-pad-x); border-radius: var(--t-radius-settings-row); text-align: left; }
 button.t-set-main { cursor: pointer; }
 button.t-set-main[aria-disabled="true"] { cursor: default; }
+.t-set[data-off] .t-set-main,
+.t-set[data-off] .t-set-main :is(.t-set-value, .t-set-turn) { color: var(--t-disabled); }
 button.t-set-main:active:not([aria-disabled="true"]) { background: var(--t-press); }
 .t-set-name { min-width: 0; flex: 1; }
 .t-set-busy { display: grid; flex: none; margin-right: 0.625rem; }

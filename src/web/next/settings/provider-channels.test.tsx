@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
-import type { FeishuStatusView } from "../../../shared/feishu.ts";
+import type { FeishuAppId, FeishuOpenId, FeishuStatusView } from "../../../shared/feishu.ts";
 import { localClient } from "../../client.ts";
 import type { DeviceRead } from "../../devices.ts";
 import { DeviceReadsProvider } from "../../read-view.ts";
@@ -97,6 +97,92 @@ it("shows what an update is doing in the list, under the name of the provider", 
   render(providers, { wrapper });
   expect((await claudeRow()).getByText("Updating CLI…")).toBeVisible();
   expect(screen.queryByText("2.0.1")).toBeNull();
+});
+
+const loaders = () => screen.queryAllByRole("img", { name: "Loading" });
+const still = (name: string) => {
+  const button = screen.getByRole("button", { name });
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(button).not.toHaveAttribute("aria-busy");
+  expect(within(button).queryByRole("img", { name: "Loading" })).toBeNull();
+  return button;
+};
+
+it("turns only the Version row while an update runs, and the other rows are gray and take no press", async () => {
+  let job: ProviderStatusItem["job"] = null;
+  const api = withJobs(status => ({ ...status, providers: status.providers.map(p => (p.vendor === "claude" ? { ...p, canUpdate: !job, job } : p)) }));
+  api.providerUpdate = async () => {
+    job = working("update", "Updating CLI…");
+    const status = await api.providersStatus({ refresh: false, device: null });
+    return { status: 200, body: (status.body as ProvidersStatusResponse).providers.find(p => p.vendor === "claude")! };
+  };
+  render(providers, { wrapper });
+  await press(vendorLabel("claude"));
+  await press("Update");
+  expect(await (await claudeRow("Version")).findByText("Updating CLI…")).toBeVisible();
+  expect(loaders()).toHaveLength(1);
+  fireEvent.click(still("Switch account"));
+  fireEvent.click(still("Sign out"));
+  expect(screen.queryByText("Sign in with")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+});
+
+it("turns only the row of Sign out while it signs out", async () => {
+  const api = claudeWith({});
+  let finish!: () => void;
+  const logout = api.providerAuthLogout;
+  api.providerAuthLogout = async (...args) => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    return logout(...args);
+  };
+  const first = render(providers, { wrapper });
+  await press(vendorLabel("claude"));
+  await press("Sign out");
+  await waitFor(() => {
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(screen.getByRole("button", { name: "Sign out" })).toHaveAttribute("aria-busy", "true");
+  });
+  still("Switch account");
+  still("Update");
+  expect(document.querySelectorAll(".t-loader")).toHaveLength(1);
+  await waitFor(() => expect(finish).toBeDefined());
+  finish();
+  first.unmount();
+});
+
+const connected: FeishuStatusView = {
+  state: "connected", brand: "feishu", appId: "cli_a1" as FeishuAppId, botName: "Bell", ownerName: "Lin", ownerOpenId: "ou_1" as FeishuOpenId, missing: [], lastError: null,
+  chats: [], registration: null,
+};
+
+it("turns only what was asked for in Channels, not Resync groups or Refresh along with it", async () => {
+  vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(connected);
+  let finish!: (status: FeishuStatusView) => void;
+  const pending = new Promise<FeishuStatusView>(resolve => { finish = resolve; });
+  vi.spyOn(localClient, "postFeishuDisconnect").mockReturnValue(pending);
+  render(channels, { wrapper });
+  fireEvent.keyDown(await screen.findByRole("button", { name: "More for Bell" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Disconnect" }));
+  await waitFor(() => {
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    expect(screen.getByRole("button", { name: "Disconnect" })).toHaveAttribute("aria-busy", "true");
+  });
+  still("Resync groups");
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+  expect(document.querySelectorAll(".t-loader")).toHaveLength(1);
+  await act(async () => finish(connected));
+});
+
+it("turns the row of Resync groups while it resyncs", async () => {
+  vi.spyOn(localClient, "fetchFeishuStatus").mockResolvedValue(connected);
+  let finish!: (status: FeishuStatusView) => void;
+  vi.spyOn(localClient, "postFeishuResync").mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  render(channels, { wrapper });
+  await press("Resync groups");
+  const row = screen.getByRole("group", { name: "Resync groups" });
+  expect(await within(row).findByRole("img", { name: "Loading" })).toBeInTheDocument();
+  expect(document.querySelectorAll(".t-loader")).toHaveLength(1);
+  await act(async () => finish(connected));
 });
 
 it("keeps the row of an update on the sign-in page, where the server allows no second one", async () => {

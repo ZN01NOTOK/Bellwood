@@ -30,6 +30,7 @@ export function ChannelsPage({ computers, onClose }: { computers: readonly Setti
   }, [status]);
   const ready = local.phase === "ready" && writable;
   const busy = actions.busy !== null;
+  const registering = actions.busy === "register";
   const expires = status?.registration?.expiresAt;
   const now = useNow(SECOND_TICK_MS, expires ?? null);
   const expired = useRef<number | null>(null);
@@ -63,16 +64,16 @@ export function ChannelsPage({ computers, onClose }: { computers: readonly Setti
   const fill = (!status && !groups) || empty;
   return (
     <TargetPanel place="settings" title="Channels" mode={fill ? "fill" : "scroll"} onClose={onClose}
-      actions={<SettingsRefresh busy={fetching || busy} disabled={!writable} refresh={refresh} />}
+      actions={<SettingsRefresh busy={fetching} disabled={!writable || busy} refresh={refresh} />}
       strip={notice && hidden !== notice && (status || groups) && (
         <Strip place="settings" id={notice} onDismiss={() => hide(notice)}
-          {...(lost && ready && bot?.canSetUp ? { action: { label: "Connect again", onClick: connect, busy } } :
+          {...(lost && ready && bot?.canSetUp ? { action: { label: "Connect again", onClick: connect, busy: registering, off: busy } } :
             problem || accountError ? { action: { label: "Try again", onClick: refresh, busy: fetching } } : {})}>{notice}</Strip>
       )}>
       {starting ? <Loader size="page" /> : !status && !groups ? (
         <LoadFailed busy={fetching} onRetry={refresh}>{problem ?? "Couldn’t load channels"}</LoadFailed>
       ) : empty ? (
-        <Empty icon={Hash} {...(ready ? { action: { label: "Connect Lark or Feishu", onClick: connect, busy } } : {})}>No channels yet</Empty>
+        <Empty icon={Hash} {...(ready ? { action: { label: "Connect Lark or Feishu", onClick: connect, busy: registering, off: busy } } : {})}>No channels yet</Empty>
       ) : (
         <>
           {status && <div>

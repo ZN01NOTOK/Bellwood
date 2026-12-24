@@ -36,7 +36,7 @@ export function ChannelSetup({ now, status, actions, off, onCancel }: {
       {qr && !expired ? (
         <>
           <TargetSettingsRow label="Scan with Lark or Feishu" value={formatCountdown(qr.expiresAt - now)}
-            control={<TargetButton off={locked} onClick={cancel}>Cancel</TargetButton>} />
+            control={<TargetButton busy={actions.busy === "cancel"} off={locked} onClick={cancel}>Cancel</TargetButton>} />
           {!off && <QrImage text={qr.url} label="Feishu registration QR code" />}
         </>
       ) : (

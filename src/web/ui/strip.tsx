@@ -11,10 +11,9 @@ export interface StripAction {
   label: string;
   onClick: () => void;
   busy?: boolean;
+  /** It cannot be chosen now, such as while something else runs, or Allow before all that it allows is known. */
+  off?: boolean;
 }
-
-/** `off` is for one that cannot be chosen yet, such as Allow before all that it allows is known. */
-type PermissionAction = StripAction & { off?: boolean };
 
 type StripControls =
   | {
@@ -47,7 +46,7 @@ export function Strip({ id = "", children, action, onDismiss, place = "edge", ne
       <span className="t-strip-text">{children}</span>
       {action && (
         <span className="t-strip-actions">
-          <TargetButton size={large ? "default" : "small"} busy={action.busy ?? false} {...guard("action", action.onClick, action.busy !== true)}>{action.label}</TargetButton>
+          <TargetButton size={large ? "default" : "small"} busy={action.busy ?? false} off={action.off ?? false} {...guard("action", action.onClick, !action.busy && !action.off)}>{action.label}</TargetButton>
         </span>
       )}
       {onDismiss && <span className="t-strip-cross"><TargetIconButton quiet aria-label="Dismiss" {...guard("dismiss", onDismiss)}><X /></TargetIconButton></span>}
@@ -63,8 +62,8 @@ export function PermissionStrip({ id, children, details, deny, allow, stops = fa
   /** All that is asked for, where nothing else on the screen says it. */
   details?: string | undefined;
   /** Leave it out when there is only one thing to say. */
-  deny?: PermissionAction;
-  allow: PermissionAction;
+  deny?: StripAction;
+  allow: StripAction;
   /** The verb ends or deletes something. */
   stops?: boolean;
   /** You opened it yourself. One that arrives leaves the focus where you type. */
@@ -76,7 +75,7 @@ export function PermissionStrip({ id, children, details, deny, allow, stops = fa
   const guard = usePressGuard(JSON.stringify([id, deny?.label, allow.label]));
   useTakeFocus(root, takeFocus);
   const busy = deny?.busy === true || allow.busy === true;
-  const button = (name: "deny" | "allow", action: PermissionAction, kind: "line" | "main" | "stop") => {
+  const button = (name: "deny" | "allow", action: StripAction, kind: "line" | "main" | "stop") => {
     const off = action.off === true || (busy && action.busy !== true);
     return <TargetButton size="small" kind={kind} busy={action.busy ?? false} off={off} {...guard(name, action.onClick, !busy && !off)}>{action.label}</TargetButton>;
   };

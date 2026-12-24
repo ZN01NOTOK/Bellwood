@@ -1,8 +1,21 @@
+import { SetupPage } from "./SetupPage.tsx";
+import { archiveDaysLeft } from "../../format.ts";
+import { TargetSettingsRow } from "../../components/SettingsList.tsx";
+import { MINUTE_TICK_MS } from "../../limits.ts";
+import { useNow } from "../../useNow.ts";
+import { Strip } from "../../ui/strip.tsx";
+import { Roles } from "./Roles.tsx";
+import { Triggers } from "./Triggers.tsx";
+import { Environment } from "./Environment.tsx";
+import { Memory } from "./Memory.tsx";
+import { useClient } from "../../device-scope.tsx";
+import { sendForRead } from "../../data-view.ts";
+import { useHubQueryClient } from "../../query-client.ts";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { FallbackChoice, Pm, Project, ProjectFolder, TriggerRecord } from "../../../shared/index.ts";
 import { infoPageTitle } from "../../info-rows.ts";
 import type { InfoPage } from "../../info-rows.ts";
-import { usePersona } from "../../pm-persona.ts";
+import { personaQueryKey, usePersona } from "../../pm-persona.ts";
 import { AreaRoot } from "../../ui/area.tsx";
 import { Empty, LoadFailed } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";
@@ -45,8 +58,12 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
   onManageProviders: () => void;
 }) {
   const { load, retry, set } = usePersona(pm.id, rev);
+  const qc = useHubQueryClient();
+  const client = useClient();
   const [isRetrying, setRetrying] = useState(false);
   const archived = pm.archivedAt != null;
+  const now = useNow(MINUTE_TICK_MS, archived ? Infinity : null);
+  const remaining = pm.archivedAt == null ? null : archiveDaysLeft(pm.archivedAt, now);
   const archive = useArchive(pm, onArchived);
   const own = ownPageOf(page, project);
 
@@ -86,15 +103,6 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
       </AreaRoot>
     );
   }
-  if (own !== null && own !== "history") {
-    return (
-      <AreaRoot area="profile">
-        <TargetPanel key={own} title={infoPageTitle(own)} mode="fill" bodyRef={body} onBack={() => onNavigate(null)} onClose={onClose}>
-          <Empty>Not ready yet</Empty>
-        </TargetPanel>
-      </AreaRoot>
-    );
-  }
   if (load.phase !== "ready") {
     return (
       <AreaRoot area="profile">
@@ -115,6 +123,39 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
     );
   }
   const { persona } = load;
+  const props = { bodyRef: body, rev, readOnly: archived || readOnly, onBack: () => onNavigate(null), onClose };
+  const owner = { kind: "pm", pmId: pm.id } as const;
+  const saveMemory = async (text: string) => {
+    const ref = { queryKey: personaQueryKey(client.device, pm.id) };
+    const result = await sendForRead(qc, ref, () => client.putPersona(pm.id, { text }), answer => set(answer.persona));
+    const id = result.persona.revertableChangeId;
+    if (id == null || !result.changed) return undefined;
+    return async () => {
+      try {
+        await sendForRead(qc, ref, () => client.postRevertPersonaChange(id), answer => set(answer.persona));
+      } finally {
+        retry();
+      }
+    };
+  };
+  if (own === "worktree" && project) return <AreaRoot area="profile"><SetupPage {...props} project={project} /></AreaRoot>;
+  if (own === "folders") return (
+    <AreaRoot area="profile">
+      <TargetPanel {...props} title="Folders">
+        {!folders.length && <Empty>No folders</Empty>}
+        {folders.map(folder => <TargetSettingsRow key={folder.id} label={folder.path} value={folder.isMain ? "Main folder" : null}
+          onOpen={archived ? undefined : () => onBrowseFolder(folder.id)} />)}
+      </TargetPanel>
+    </AreaRoot>
+  );
+  if (own === "memory" || own === "persona") {
+    return <AreaRoot area="profile"><Memory {...props} owner={owner} resident={persona.text} onSave={saveMemory} onChange={retry} /></AreaRoot>;
+  }
+  if (own === "roles" && project) return <AreaRoot area="profile"><Roles {...props} projectId={project.id} onChange={retry} /></AreaRoot>;
+  if (own === "triggers") return <AreaRoot area="profile"><Triggers {...props} triggers={triggers} pmId={pm.id} /></AreaRoot>;
+  if (own === "environment") {
+    return <AreaRoot area="profile"><Environment {...props} owner={owner} onChange={retry} /></AreaRoot>;
+  }
   return (
     <AreaRoot area="profile">
       <TargetPanel title={pm.name} bodyRef={body} onClose={onClose}>
@@ -133,7 +174,7 @@ export function ProfilePane({ pm, project, folders, triggers, rev, renewing, pag
           defaultFallback={defaultFallback}
           rowsRef={rows}
         />
-        {archived ? <div><Empty>Not ready yet</Empty></div> : (
+        {archived ? <Strip news>{remaining ? "Archived, " + remaining : "Archived"}</Strip> : (
           <ProfileActions
             pm={pm}
             renewing={renewing}

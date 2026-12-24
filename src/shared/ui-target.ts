@@ -224,7 +224,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   panel: { target: ["TargetPanel"], legacy: ["PanelHeader", "PanelBody", "PanelSection", "PanelSectionHeader", "PanelRow", "PanelState"] },
   dialog: { target: ["TargetWindow"], legacy: ["Dialog", "ZOOM_DIALOG", "DialogClose", "DialogContent", "DialogBody", "DialogForm", "DialogFooter"] },
   confirm: { target: ["Confirm"] },
-  form: { target: ["FormDialog", "FormLine"] },
+  form: { target: ["FormDialog", "FormLine", "FormSwitch"] },
   drawer: { pending: ["TargetDrawer"], legacy: ["Drawer", "DrawerTrigger", "DrawerClose", "DrawerTitle", "DrawerContent"] },
   strip: { target: ["Strip", "PermissionStrip"] },
   toast: { target: ["ToastPlace", "Toast"] },

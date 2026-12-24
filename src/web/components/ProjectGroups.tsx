@@ -26,7 +26,7 @@ function newerProject(live: Project, confirmed: Project | null): Project {
 
 const setupCommandKey = (device: string | null, projectId: ProjectId) => ["project-command", device ?? "", projectId] as const;
 
-function useSetupCommandEditor(project: Project) {
+export function useSetupCommandEditor(project: Project) {
   const client = useClient();
   const qc = useHubQueryClient();
   const [confirmed, setConfirmed] = useState<Project | null>(null);

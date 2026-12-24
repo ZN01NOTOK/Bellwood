@@ -1,8 +1,7 @@
 import { useRef } from "react";
 import { useLiveRead } from "../../data-view.ts";
 import { workerPhaseOf } from "../../selectors.ts";
-import { AreaRoot } from "../../ui/area.tsx";
-import { Empty } from "../../ui/empty.tsx";
+import { ReturnChat } from "./ReturnChat.tsx";
 import type { SideChatStart } from "../../use-side-chat.ts";
 import type { ChatTarget } from "../chat-place.ts";
 import type { ChatInputProps } from "./box/ChatInput.tsx";
@@ -16,14 +15,13 @@ export interface SideChatProps extends Pick<ChatLogProps, "focus" | "onFocusDone
   readonly target: ChatTarget;
 }
 
-/** A side chat that has begun. Its end, and what is handed back to the project, have no approved screen yet. */
 export function SideChat({ target, notice, focus, onFocusDone, onOpenWorker, onOpenFile }: SideChatProps) {
   const { device, conversationId: id } = target;
   const zone = useRef<HTMLDivElement>(null);
   const hasEnded = useLiveRead(device, (state) => state?.conversations[id] !== undefined && workerPhaseOf(state, id) === "ended");
-  if (hasEnded) return <AreaRoot area="chat"><Empty>Not ready yet</Empty></AreaRoot>;
+  const box = <ChatBox target={target} place="panel" autoFocus dropZone={zone} notice={notice} />;
   return (
-    <PanelChat zone={zone} box={<ChatBox target={target} place="panel" autoFocus dropZone={zone} notice={notice} />}>
+    <PanelChat zone={zone} box={hasEnded ? box : <ReturnChat key={JSON.stringify([device, id])} target={target}>{box}</ReturnChat>}>
       <ChatMessages target={target} place="panel" focus={focus} onFocusDone={onFocusDone} onOpenWorker={onOpenWorker} onOpenFile={onOpenFile} />
     </PanelChat>
   );

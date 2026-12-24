@@ -1,3 +1,4 @@
+import { useReturnOffer } from "../ReturnChat.tsx";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, RefObject } from "react";
 import { useStore } from "zustand";
@@ -69,6 +70,7 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
   const pick = useStore(draft.pick);
   const focusRev = useStore(draft.focusRev);
   const { files, busy, notice } = staging;
+  const returnOffer = useReturnOffer();
   const client = useClient();
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -244,7 +246,7 @@ export function InputEditor({ source, commands, onSend, sendError, needsPermissi
         </div>
       )}
       <TargetMessageBox
-        notice={shown && <EdgeStrip item={shown} onFold={() => setEdge((now) => foldEdge(now, shown.id))} />}
+        notice={shown ? <EdgeStrip item={shown} onFold={() => setEdge((now) => foldEdge(now, shown.id))} /> : returnOffer}
         attachments={attachments}
         editor={
           <TargetTextarea

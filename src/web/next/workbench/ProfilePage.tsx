@@ -30,7 +30,7 @@ export function ProfilePage({ model, shell, pm, page, onBrowseFolder, onClose }:
       renewing={entry !== undefined && isRenewing(state, entry.id)}
       page={page}
       readOnly={isReadOnly(current.status)}
-      pinned={pin?.pinned ?? false}
+      pinned={pin?.pinned ?? (pm.pinnedAt != null)}
       pinDisabled={!!pin?.locked || !isDeviceWritable(current.status, state)}
       defaultFallback={state.fallback ?? "off"}
       onNavigate={(next) => guard(() => shell.openProfile(pm.id, next ?? undefined))}

@@ -116,13 +116,12 @@ describe("Profile home", () => {
     expect(calls.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["Triggers", "Memory", "Worker roles", "Environment", "Worktree setup"])("says that %s is not ready, and Back returns the focus to its row", async (name) => {
+  it.each(["Triggers", "Memory", "Worker roles", "Environment", "Worktree setup"])("opens %s, and Back returns the focus to its row", async (name) => {
     await open();
     within(row(name)).getByRole("button").focus();
     await userEvent.keyboard("{Enter}");
     const page = screen.getByRole("region", { name });
-    expect(within(page).getByRole("status")).toHaveTextContent("Not ready yet");
-    expect(within(page).getAllByRole("button").map((item) => item.getAttribute("aria-label"))).toEqual(["Back", "Close"]);
+    expect(page).not.toHaveTextContent("Not ready yet");
     expect(button("Back")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(within(row(name)).getByRole("button")).toHaveFocus();
@@ -141,7 +140,7 @@ describe("Profile home", () => {
     await open({ ...calls, start: "capabilities", pm: makePm({ name: NAME, archivedAt: 1_000 }) });
     expect(calls.onOpenCapabilities).not.toHaveBeenCalled();
     expect(screen.queryByRole("group", { name: "Capabilities" })).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("Not ready yet");
+    expect(screen.getByRole("status")).toHaveTextContent("Archived");
     for (const name of ["New session", "Pin", "Archive"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(within(row("Folder")).queryByRole("button")).toBeNull();
     expect(within(row("Model")).queryByRole("button")).toBeNull();

@@ -589,6 +589,28 @@ describe("a reply that is being written", () => {
     expect(line()).toBeNull();
   });
 
+  it("has one line about the work when the turn ends before the session says so", () => {
+    const [input, reply] = [makeUserMessage({ id: 1, text: "write" }), makeMessage({ id: 2, text: "Done" })];
+    const turn = turnOf(1, [2], { status: "running", outcome: null, endedAt: null, durationMs: null });
+    const session = makeSession({ status: "running", activity: "working", activeTurnId: turn.id });
+    const lines = () => [...document.querySelectorAll('[data-work="now"], [data-work="done"]')].map((line) => (line as HTMLElement).dataset.work);
+    const view = show(sourceOf([input, reply], { session, turns: [turn] }));
+    expect(lines()).toEqual(["now"]);
+    view.show(sourceOf([input, reply], { session, turns: [turnOf(1, [2])] }));
+    expect(lines()).toEqual(["done"]);
+  });
+
+  it("puts the line of finished work close over its reply only, and over what it opens", () => {
+    const [input, reply] = [makeUserMessage({ id: 1, text: "write" }), makeMessage({ id: 3, text: "Done" })];
+    const isClose = () => document.querySelector('[data-work="done"]')!.classList.contains("nc-over");
+    const view = show(sourceOf([input, makeToolMessage({ id: 2 }), reply], { turns: [turnOf(1, [2, 3])] }));
+    expect(isClose()).toBe(true);
+    view.show(sourceOf([input, makeToolMessage({ id: 2 })], { turns: [turnOf(1, [2])] }));
+    expect(isClose()).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Worked for 3m" }));
+    expect(isClose()).toBe(true);
+  });
+
   it("shows a message at once that a recovery brings", () => {
     const streams = createLiveStreamStore();
     const input = makeUserMessage({ id: 1, text: "write" });

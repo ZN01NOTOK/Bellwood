@@ -46,6 +46,8 @@ function partsTogether(parts: readonly Message[]): Message[][] {
   return groups;
 }
 
+const isSaid = (part: Message | undefined): boolean => part?.sender === "agent" || part?.sender === "pm";
+
 /** What the agent said in one piece of work, and the last message of it, which has the Copy of the whole reply under it. */
 function replyOf(parts: readonly Message[]): { readonly lastId: MessageId; readonly text: string } | null {
   const said = parts.filter((part) => part.sender === "agent" && !isBlankAgentTextMessage(part) && part.text.trim() !== "");
@@ -66,7 +68,7 @@ export const Turn = memo(function Turn({ turn, summary, live, playing, hasReport
   const isStopped = summary?.outcome === "interrupted" || summary?.outcome === "failed";
   return (
     <div className="nc-parts">
-      {(view.kind === "ended_summary" || view.kind === "ended_expandable") && <WorkDone id={turn.key} view={view} isStopped={isStopped} failure={summary?.failureReason ?? null} />}
+      {(view.kind === "ended_summary" || view.kind === "ended_expandable") && <WorkDone id={turn.key} view={view} isStopped={isStopped} failure={summary?.failureReason ?? null} isOverText={isSaid(parts.find((part) => !isBlankAgentTextMessage(part)))} />}
       {partsTogether(parts).map((group) => (
         <div key={group[0]!.id} className={isWorkerCard(group[0]!) ? "nc-workers" : "contents"}>
           {group.map((message) =>

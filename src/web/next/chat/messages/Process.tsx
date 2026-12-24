@@ -69,25 +69,27 @@ export function StoppedLine({ id, reason }: { id: string; reason: string }) {
   );
 }
 
-/** How long a piece of work took, over its reply, and what was done in it. */
-export function WorkDone({ id, view, isStopped, failure }: {
+/** How long a piece of work took, close over its reply, and what was done in it. What the line opens stands between the two. */
+export function WorkDone({ id, view, isStopped, failure, isOverText }: {
   id: string;
   view: Extract<TurnProgressView, { kind: "ended_summary" | "ended_expandable" }>;
   isStopped: boolean;
   failure: string | null;
+  isOverText: boolean;
 }) {
   const [isOpen, toggle] = useOpened(id);
   const mark = useWorkMark("done");
   const hasSteps = view.kind === "ended_expandable";
   const text = isStopped ? `Stopped after ${formatDuration(view.workedForMs)}` : workedFor(view.workedForMs);
   const canOpen = hasSteps || failure !== null;
+  const isOpened = canOpen && isOpen;
   return (
-    <div className="nc-parts">
-      <div ref={mark}><QuietLine {...(canOpen ? { onOpen: toggle, expanded: isOpen } : {})}>{text}</QuietLine></div>
-      {isOpen && hasSteps && view.steps && <div>{view.steps.map((step) => <EndedStep key={step.item.id} id={id} step={step} />)}</div>}
-      {isOpen && hasSteps && !view.steps && <StepLines steps={view.unassigned.map(stepLineOf)} />}
-      {isOpen && failure !== null && <RawFailure text={failure} />}
-    </div>
+    <>
+      <div ref={mark} className={isOpened || isOverText ? "nc-over" : ""}><QuietLine {...(canOpen ? { onOpen: toggle, expanded: isOpen } : {})}>{text}</QuietLine></div>
+      {isOpened && hasSteps && view.steps && <div>{view.steps.map((step) => <EndedStep key={step.item.id} id={id} step={step} />)}</div>}
+      {isOpened && hasSteps && !view.steps && <div className="nc-raw"><StepLines steps={view.unassigned.map(stepLineOf)} /></div>}
+      {isOpened && failure !== null && <RawFailure text={failure} />}
+    </>
   );
 }
 

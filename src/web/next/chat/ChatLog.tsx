@@ -115,7 +115,9 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
 
   const { player } = useChatActs();
   const play = useSyncExternalStore(player.subscribe, player.snapshot);
-  const heldLine = useHeldLine(useRunningLine(session), play.isBusy);
+  // The end of a turn arrives just before the session says that nothing runs.
+  const isOver = turns?.some(({ id: turn, status }) => turn === session?.activeTurnId && status === "ended") === true;
+  const heldLine = useHeldLine(useRunningLine(isOver ? null : session), play.isBusy);
   const line = isDetached ? null : heldLine;
   const legacy = isDetached ? null : session?.streamingText || null;
   const live = useMemo(() => ({ line }), [line]);

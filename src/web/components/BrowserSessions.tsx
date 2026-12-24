@@ -2,7 +2,7 @@ import { BusyIcon } from "../ui/status-glyphs.tsx";
 import { describeUserAgent, formatCountdown, userAgentDevice } from "../browser-sessions.ts";
 import { useBrowserSessions, useSignInLink } from "../settings-model.ts";
 import { PlatformIcon } from "./DeviceBadges.tsx";
-import { QrImage as QrCode } from "./QrCode.tsx";
+import { QrCode } from "./QrCode.tsx";
 import { TimeAgo } from "./TimeAgo.tsx";
 import { InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 

@@ -1,5 +1,4 @@
 import type * as React from "react";
-import { StatusShimmer } from "../components/StatusShimmer.tsx";
 import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { TargetButton, TargetIconButton } from "./button.tsx";
@@ -145,6 +144,18 @@ export function TargetFileCard({ kind = "reply", name, icon: FileIcon = FileText
   );
 }
 
+/** Light passes over the words, the same light as on the outgoing desktop. */
+function RunningWords({ children }: { children: string }) {
+  return (
+    <span className="status-shimmer t-quiet-text">
+      {children}
+      <span className="status-shimmer-track" aria-hidden="true">
+        <span className="status-shimmer-mask"><span className="status-shimmer-beam" data-text={children} /></span>
+      </span>
+    </span>
+  );
+}
+
 /** One gray line in a conversation: what runs now with its time, how long a piece of work took, or a small piece of news. */
 export function QuietLine({ children, working = false, time, onOpen, expanded }: {
   children: string;
@@ -158,7 +169,7 @@ export function QuietLine({ children, working = false, time, onOpen, expanded }:
   const inside = (
     <span className="t-quiet-main" data-marked={working || undefined}>
       {working && <span className="t-slot"><StateMark state="working" /></span>}
-      {working ? <StatusShimmer text={children} className="t-quiet-text" /> : <TruncatedText className="t-quiet-text">{children}</TruncatedText>}
+      {working ? <RunningWords>{children}</RunningWords> : <TruncatedText className="t-quiet-text">{children}</TruncatedText>}
       {time && <span className="t-quiet-time">{time}</span>}
     </span>
   );

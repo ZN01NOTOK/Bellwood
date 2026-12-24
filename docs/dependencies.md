@@ -37,9 +37,9 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 - `@tanstack/react-virtual`: Dynamic row-height virtual scrolling for the chat message list (`useVirtualRows.ts`, `components/MessageList.tsx`).
 - `tailwindcss` and `@tailwindcss/vite`: Styling (`styles.css`).
 - `lucide-react`: Smooth-line UI icons re-exported from `src/web/ui/icons.ts` alongside custom device-type and pinned SVGs.
-- `react-resizable-panels`: Resizable multi-column shell panes with min and max bounds (`src/web/ui/resizable.tsx`).
+- `react-resizable-panels`: Resizable multi-column shell panes with min and max bounds (`src/web/ui/panes.tsx` and `src/web/ui/resizable.tsx`).
 - `clsx` and `tailwind-merge`: Class merging in `cn()` (`lib/utils.ts`). `class-variance-authority`: button variants (`ui/button.tsx`).
-- `qrcode-generator`: QR code rendering in `components/QrCode.tsx` and terminal QR output in `src/feishu/main.ts`.
+- `qrcode-generator`: QR code rendering in `src/web/qr-path.ts` and terminal QR output in `src/feishu/main.ts`.
 - Markdown rendering: `react-markdown`, `remark-gfm`, `remark-breaks`, `remark-cjk-friendly`, and `remark-cjk-friendly-gfm-strikethrough` (`markdown-files.ts`, `components/Markdown.tsx`, `ui/prose.tsx`).
 - Syntax highlighting: `shiki` (`highlight.ts`).
 - Charts and diagrams: `mermaid`, `vega`, `vega-lite`, `vega-embed`, `vega-interpreter`, and `dompurify` (`charts/`).

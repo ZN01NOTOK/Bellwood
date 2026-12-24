@@ -28,7 +28,7 @@ import {
   makeWorkerConversation,
   makeWorkerLine,
 } from "./test-utils.ts";
-import { computePaneLayout } from "./ui/resizable.tsx";
+import { computePaneLayout } from "./ui/panes.tsx";
 import { applyUiScale, DEFAULT_UI_SCALE, saveUiScale, UI_SCALE_KEY, UI_SCALE_ROOT_PX, UI_SCALES } from "./ui-scale.ts";
 import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 

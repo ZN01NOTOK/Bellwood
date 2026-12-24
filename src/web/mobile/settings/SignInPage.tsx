@@ -1,7 +1,7 @@
 import { QrCode as QrCodeIcon } from "../../ui/icons.ts";
 import { BusyIcon } from "../../ui/status-glyphs.tsx";
 import { formatCountdown } from "../../browser-sessions.ts";
-import { QrImage as QrCode } from "../../components/QrCode.tsx";
+import { QrCode } from "../../components/QrCode.tsx";
 import { RowError, SettingsGroup } from "../../components/SettingsList.tsx";
 import { useBrowserSessions, useSignInLink } from "../../settings-model.ts";
 import { Button } from "../../ui/button.tsx";

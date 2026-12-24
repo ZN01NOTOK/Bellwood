@@ -119,9 +119,8 @@ export function AppApprovalCard(props: AppApprovalCardProps): ReactElement {
     if (!disabled && status === "pending") submit(appRequest(client, approvalId, choice));
   };
   return (
-    <AppApprovalCardView
-      workerId={workerId} workerTitle={workerTitle} appId={appId} appName={appName} riskLevel={riskLevel} warning={warning} status={status} remainingMs={remaining}
-      busy={isLocked} disabled={disabled} error={error} deviceName={deviceName} decisions={decisions} onDecide={onDecide} className={className}
-    />
+    <AppApprovalCardView {...{
+      workerId, workerTitle, appId, appName, riskLevel, warning, status, remainingMs: remaining, busy: isLocked, disabled, error, deviceName, decisions, onDecide, className,
+    }} />
   );
 }

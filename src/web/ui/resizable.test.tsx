@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { computePaneLayout, Pane, PaneGroup, PaneHandle, TargetPane, TargetPaneGroup, TargetPaneHandle } from "./resizable.tsx";
+import { computePaneLayout, TargetPane, TargetPaneGroup, TargetPaneHandle } from "./panes.tsx";
+import { Pane, PaneGroup, PaneHandle } from "./resizable.tsx";
 
 function mockHorizontalLayout(groupWidth = 1400, sepWidth = 2, rootPx = 16) {
   document.documentElement.style.fontSize = `${rootPx}px`;

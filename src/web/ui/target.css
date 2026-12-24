@@ -847,7 +847,7 @@ label.t-float-name[for] { cursor: pointer; }
 }
 .t-select:disabled { color: var(--t-disabled); cursor: default; }
 
-/* resizable.tsx */
+/* panes.tsx */
 .t-panes { min-width: 0; min-height: 0; flex: 1; }
 .t-pane { display: flex; min-width: 0; min-height: 0; flex-direction: column; background: var(--t-base); }
 /* The library puts the class on an element inside the one that takes attributes. */
@@ -1110,10 +1110,10 @@ button.t-image[data-state="failed"] { cursor: pointer; }
 .t-image:focus-visible,
 .t-link:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: 2px; }
 
-.t-panel [data-qr] {
+.t-qr {
   display: block;
   width: min(100%, 11rem);
   margin: 1rem auto;
 }
-.t-panel [data-qr] rect { fill: white; }
-.t-panel [data-qr] path { fill: black; }
+.t-qr rect { fill: white; }
+.t-qr path { fill: black; }

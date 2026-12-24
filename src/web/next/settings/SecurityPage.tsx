@@ -1,5 +1,5 @@
 import { describeUserAgent, formatCountdown } from "../../browser-sessions.ts";
-import { QrImage } from "../../components/QrCode.tsx";
+import { TargetQrImage } from "../../ui/qr-image.tsx";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { errorLine, formatAgo } from "../../format.ts";
 import { useBrowserSessions, useSignInLink } from "../../settings-model.ts";
@@ -29,7 +29,7 @@ export function SecurityPage({ onClose }: { onClose: () => void }) {
         {qr.link && (qr.expired
           ? <TargetSettingsRow label="Expired" control={<TargetButton busy={qr.busy} onClick={qr.generate}>Create again</TargetButton>} />
           : <div className="flex flex-col items-center gap-2">
-              <QrImage label="Sign-in QR code" text={qr.link.url} />
+              <TargetQrImage label="Sign-in QR code" text={qr.link.url} />
               <span>{formatCountdown(qr.remainingMs)} left</span>
             </div>)}
       </div>

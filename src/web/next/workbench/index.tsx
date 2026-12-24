@@ -9,7 +9,7 @@ import { AreaRoot } from "../../ui/area.tsx";
 import { TargetIconButton } from "../../ui/button.tsx";
 import { Popover, PopoverTrigger, TargetPopoverContent } from "../../ui/popover.tsx";
 import { PanelLeftOpen } from "../../ui/target-icons.ts";
-import { TargetPane, TargetPaneGroup, TargetPaneHandle } from "../../ui/resizable.tsx";
+import { TargetPane, TargetPaneGroup, TargetPaneHandle } from "../../ui/panes.tsx";
 import { useTerminalShortcut } from "../../use-project-terminal.ts";
 import { WorkContext } from "../../work-visit.ts";
 import type { ChatPlace } from "../chat-place.ts";

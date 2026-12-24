@@ -3,7 +3,7 @@ import { parseFeishuAppId } from "../../../shared/feishu.ts";
 import type { FeishuBrandName, FeishuStatusView } from "../../../shared/feishu.ts";
 import { formatCountdown } from "../../browser-sessions.ts";
 import type { ChannelsActions } from "../../channels-model.ts";
-import { QrImage } from "../../components/QrCode.tsx";
+import { TargetQrImage } from "../../ui/qr-image.tsx";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { TargetButton } from "../../ui/button.tsx";
 import { TargetField } from "../../ui/input.tsx";
@@ -37,7 +37,7 @@ export function ChannelSetup({ now, status, actions, off, onCancel }: {
         <>
           <TargetSettingsRow label="Scan with Lark or Feishu" value={formatCountdown(qr.expiresAt - now)}
             control={<TargetButton busy={actions.busy === "cancel"} off={locked} onClick={cancel}>Cancel</TargetButton>} />
-          {!off && <QrImage text={qr.url} label="Feishu registration QR code" />}
+          {!off && <TargetQrImage text={qr.url} label="Feishu registration QR code" />}
         </>
       ) : (
         <TargetSettingsRow label={expired ? "Code expired" : "Connect Lark or Feishu"}

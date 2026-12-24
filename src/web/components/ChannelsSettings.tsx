@@ -18,7 +18,7 @@ import { Switch } from "../ui/switch.tsx";
 import { useNow } from "../useNow.ts";
 import { PlatformIcon } from "./DeviceBadges.tsx";
 import { CredentialsForm, ProjectPolicy } from "./FeishuForms.tsx";
-import { QrImage as QrCode } from "./QrCode.tsx";
+import { QrCode } from "./QrCode.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 

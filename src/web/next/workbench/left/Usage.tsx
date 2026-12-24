@@ -75,7 +75,8 @@ export function Usage({ blocks, statuses, loading, readFailed, onRetry }: {
         {groups.map((group) => (
           <MeterGroup key={group.id} name={group.name} busy={group.busy}>
             {group.windows.length > 0 && group.windows.map((usage) => {
-              return <MeterRow key={usage.key} {...wordsOf(usage)} value={usage.percent} />;
+              const { name, note, label, title } = wordsOf(usage);
+              return <MeterRow key={usage.key} name={name} note={note} value={usage.percent} label={label} title={title} />;
             })}
           </MeterGroup>
         ))}

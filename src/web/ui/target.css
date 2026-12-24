@@ -507,7 +507,7 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
   outline: none;
 }
 .t-float > [data-scrolls] { flex: 1 1 auto; scrollbar-width: thin; }
-.t-meter-float { border-radius: var(--t-radius-menu); }
+.t-float[data-size="small"] { border-radius: var(--t-radius-menu); }
 .t-menu { width: max-content; min-width: 10rem; max-width: min(22.5rem, var(--radix-popper-available-width, 22.5rem)); border-radius: var(--t-radius-menu); }
 .t-menu[data-wide] { width: 100%; max-width: none; max-height: 40dvh; }
 .t-menu > [data-scrolls] { position: relative; padding: var(--t-menu-pad); padding-right: max(0px, calc(var(--t-menu-pad) - var(--bar, 0px))); }

@@ -44,12 +44,15 @@ export function PopoverContent({
 }
 
 /** Target look: a floating window without padding of its own. */
-export function TargetPopoverContent({ className, children, sideOffset = 8, collisionPadding = 12, ...props }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+export function TargetPopoverContent({ className, children, size = "default", sideOffset = 8, collisionPadding = 12, ...props }: React.ComponentProps<typeof PopoverPrimitive.Content> & {
+  /** A small one holds a few short lines, like a menu. */
+  size?: "default" | "small";
+}) {
   const mark = useAreaMark();
   const scroll = useScrollArea<HTMLDivElement>();
   return (
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Content data-slot="popover-content" sideOffset={sideOffset} collisionPadding={collisionPadding} className={cn("t-float", className)} {...props} {...mark}>
+      <PopoverPrimitive.Content data-slot="popover-content" data-size={size} sideOffset={sideOffset} collisionPadding={collisionPadding} className={cn("t-float", className)} {...props} {...mark}>
         <div ref={scroll}>{children}</div>
       </PopoverPrimitive.Content>
     </PopoverPrimitive.Portal>

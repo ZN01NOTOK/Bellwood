@@ -37,7 +37,7 @@ export function Footer({ model, shell, actions }: { model: ShellModel; shell: Sh
           <PopoverTrigger asChild>
             <TargetIconButton size="large" aria-label="Usage"><Hourglass /></TargetIconButton>
           </PopoverTrigger>
-          <TargetPopoverContent className="t-meter-float" aria-label="Usage" side="top">
+          <TargetPopoverContent size="small" aria-label="Usage" side="top">
             <Usage blocks={blocks} statuses={statuses} loading={loading} readFailed={readFailed} onRetry={refresh} />
           </TargetPopoverContent>
         </Popover>

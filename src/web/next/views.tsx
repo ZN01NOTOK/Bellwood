@@ -38,8 +38,8 @@ export interface DesktopViews {
 }
 
 export const desktopViews: DesktopViews = {
-  settings: ({ open, section, onSectionChange, onClose, notify, devices, rename, relayDraft }) => (
-    <SettingsWindow open={open} section={section} onSectionChange={onSectionChange} onClose={onClose} notify={notify} devices={devices} rename={rename} relayDraft={relayDraft} />
+  settings: props => (
+    <SettingsWindow open={props.open} section={props.section} onSectionChange={props.onSectionChange} onClose={props.onClose} notify={props.notify} devices={props.devices} rename={props.rename} relayDraft={props.relayDraft} context={props} />
   ),
   workbench: ({ model, content, place }) => <Workbench model={model} content={content} place={place} />,
 };

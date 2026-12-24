@@ -11,12 +11,15 @@ import { useComputers } from "./computers-model.ts";
 import { ComputersPage } from "./ComputersPage.tsx";
 import { GeneralPage } from "./GeneralPage.tsx";
 import { SECTION_LABELS, sectionsOf } from "./sections.ts";
+import type { SettingsWindowProps } from "../views.tsx";
+import { ResourcesPage } from "./ResourcesPage.tsx";
 import { SecurityPage } from "./SecurityPage.tsx";
 import { SettingsNav } from "./SettingsNav.tsx";
 import { useVersionCheck } from "./version-check.ts";
 
 /** Settings over the main window, which stays mounted and keeps its place. */
-export function SettingsWindow({ open, section, onSectionChange, onClose, notify, devices, rename, relayDraft }: {
+export function SettingsWindow({ open, section, onSectionChange, onClose, notify, devices, rename, relayDraft, context = {} }: {
+  context?: SettingsWindowProps;
   open: boolean;
   section: SettingsDialogSection | undefined;
   onSectionChange: (section: SettingsDialogSection) => void;
@@ -46,6 +49,8 @@ export function SettingsWindow({ open, section, onSectionChange, onClose, notify
       >
         {current === "general" ? (
           <GeneralPage notify={notify} versionCheck={versionCheck} onClose={onClose} />
+        ) : current === "resources" ? (
+          <ResourcesPage context={context} onClose={onClose} />
         ) : current === "security" ? (
           <SecurityPage onClose={onClose} />
         ) : current === "computers" && devices !== null ? (

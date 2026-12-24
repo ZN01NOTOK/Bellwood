@@ -14,7 +14,7 @@ export function ChannelBinding({ actions, host, off }: { actions: ChannelsAction
   return (
     <>
       <TargetSettingsRow label="Owner binding" value={host === null ? "Waiting for host" : undefined}
-        control={host !== null && <TargetButton busy={actions.busy === "bind"} off={off} onClick={() => actions.issueBindCode(host).then(set)}>{binding ? "New binding code" : "Show binding code"}</TargetButton>} />
+        control={host !== null && <TargetButton busy={actions.busy === "bind"} off={off} onClick={() => void actions.issueBindCode(host).then(set)}>{binding ? "New binding code" : "Show binding code"}</TargetButton>} />
       {binding && (binding.expiresAt <= now ? <TargetSettingsRow label="Code expired" /> :
         <TargetSettingsRow label="Send this code to the bot in a direct message" value={`${binding.code} — ${formatCountdown(binding.expiresAt - now)}`} />)}
     </>

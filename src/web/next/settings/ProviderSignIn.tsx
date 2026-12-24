@@ -41,13 +41,13 @@ export function ProviderSignIn(props: Parameters<typeof useProviderSignIn>[0] & 
                 <TargetSettingsRow label={waiting} swap={{ busy: !flow.userCode, buttons: (
                   <>
                     {flow.userCode && <TargetButton onClick={() => codeCopy.copy(flow.userCode!)}>{codeCopy.copied ? "Copied" : "Copy code"}</TargetButton>}
-                    <TargetButton off={props.off} onClick={sign.handleCancelFlow}>Cancel</TargetButton>
+                    <TargetButton off={props.off} onClick={() => void sign.handleCancelFlow()}>Cancel</TargetButton>
                   </>
                 ) }} />
                 {url && <TargetSettingsRow label={device ? "Open verification page" : "Open sign-in page"} onOpen={() => openExternalBrowserPage(url)}
                   control={<TargetButton onClick={() => linkCopy.copy(url)}>{linkCopy.copied ? "Copied" : "Copy link"}</TargetButton>} />}
               </>
-            ) : !key && <TargetSettingsRow label="" control={<TargetButton kind="main" off={locked} busy={submitting} onClick={sign.handleStartInteractive}>
+            ) : !key && <TargetSettingsRow label="" control={<TargetButton kind="main" off={locked} busy={submitting} onClick={() => void sign.handleStartInteractive()}>
               {device ? "Get device code" : props.model.isRemoteTarget ? "Open sign-in page" : "Continue in browser"}
             </TargetButton>} />}
             {enter && <TargetSettingsRow label={key ? method.label : "Or paste the code"} swap={{
@@ -57,7 +57,7 @@ export function ProviderSignIn(props: Parameters<typeof useProviderSignIn>[0] & 
                 autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false}
                 onChange={e => (key ? sign.setApiKey : sign.setManualInput)(e.target.value)}
                 onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void submit(e); }} />,
-              buttons: <TargetButton off={locked || !value.trim()} busy={submitting} onClick={submit}>{key ? "Save" : "Submit"}</TargetButton>,
+              buttons: <TargetButton off={locked || !value.trim()} busy={submitting} onClick={(event) => void submit(event)}>{key ? "Save" : "Submit"}</TargetButton>,
             }} />}
           </>
         )}

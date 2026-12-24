@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useImperativeHandle, useLayoutEffect, useState } from "react";
 import type { RefObject } from "react";
 import type { DeviceKey } from "../../devices.ts";
 import { errorLine } from "../../format.ts";
@@ -31,9 +31,9 @@ export function ProvidersPage({ device, computers, onClose, escape }: {
   const cancel = useOwnedAuthCancellation(sheet?.mode === "signin", item, deviceKey, model.cleanupAuth);
   const [failure, setFailure] = useState<{ key: DeviceKey; text: string } | null>(null);
   const [hidden, setHidden] = useState("");
-  const refresh = async () => {
+  const refresh = () => {
     setHidden("");
-    await model.refresh(error => setFailure(error ? { key: deviceKey, text: errorLine(error) } : null));
+    void model.refresh(error => setFailure(error ? { key: deviceKey, text: errorLine(error) } : null));
   };
   const back = () => {
     if (!sheet || getCurrent() !== sheet) return;
@@ -44,9 +44,8 @@ export function ProvidersPage({ device, computers, onClose, escape }: {
   useLayoutEffect(() => () => { close(); cancel(); }, [cancel, close]);
   useLayoutEffect(() => {
     if (sheet && (sheet.deviceKey !== deviceKey || (status && !item))) close(sheet);
-    escape.current = sheet && item ? back : null;
-    return () => { escape.current = null; };
   });
+  useImperativeHandle<(() => void) | null, (() => void) | null>(escape, () => (sheet && item ? back : null));
   const failed = status?.providers.find(p => p.job?.phase === "failed" && (!item || p === item));
   const update = failed?.job?.kind === "update";
   const message = computerIssue(writable) ?? (failure?.key === deviceKey ? failure.text :

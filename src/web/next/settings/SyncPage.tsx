@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { useLayoutEffect, useState } from "react";
+import { useImperativeHandle, useState } from "react";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { errorLine } from "../../format.ts";
 import { TargetButton } from "../../ui/button.tsx";
@@ -22,11 +22,7 @@ export function SyncPage({ vendor, writable, onBack, onClose, back }: {
   const item = preview?.mcpServers.find(m => selected === "mcp:" + m.key) ?? preview?.skills.find(s => selected === "skill:" + s.key);
   if (selected && !item) select(null);
   const goBack = item ? () => select(null) : onBack;
-  useLayoutEffect(() => {
-    if (!back) return;
-    back.current = goBack;
-    return () => { back.current = null; };
-  }, [back, goBack]);
+  useImperativeHandle(back, () => goBack);
   const busy = scanning || applying || saving;
   const locked = !writable || busy;
   const error = scanError ?? choiceError ?? applyError;

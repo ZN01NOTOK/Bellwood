@@ -111,7 +111,7 @@ type Desk = Awaited<ReturnType<typeof open>>;
 
 /** The first list is what was meant. A press without effect is allowed where the second one is given. */
 function misclick(name: string, wanted: readonly string[], spared: readonly string[] | null, body: (desk: Desk) => Promise<void>, setup: Setup = {}): void {
-  it(name, async (t) => {
+  void it(name, async (t) => {
     const desk = await open(setup);
     try {
       await body(desk);
@@ -130,7 +130,7 @@ const sparedAt = (gap: number, spared: readonly string[]) => (gap < 500 ? spared
 /** A line arrives over the socket a moment after the ledger has it. */
 const ARRIVES_MS = 250;
 
-describe("a press on the waiting cards answers what was read, or nothing", { concurrency: 4 }, () => {
+void describe("a press on the waiting cards answers what was read, or nothing", { concurrency: 4 }, () => {
   for (const latency of [80, 450]) {
     misclick(`double click, ${latency} ms away`, [KEPT], null, async ({ rest, press }) => {
       const at = await rest("Billing", 0);

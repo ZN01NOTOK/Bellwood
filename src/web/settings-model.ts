@@ -497,7 +497,7 @@ export function useCachedBrowserSessionsSummary(): BrowserSessionsSummary {
   }, [data]);
 }
 
-export { formatVendorSyncSummary, useVendorSyncSetting, visibleMcpVendorBadges, type VendorSyncEntry, type VendorSyncModel } from "./vendor-sync-model.ts";
+export { useVendorSyncSetting, visibleMcpVendorBadges, type VendorSyncModel } from "./vendor-sync-model.ts";
 
 export { PROVIDERS_QUERY_KEY };
 

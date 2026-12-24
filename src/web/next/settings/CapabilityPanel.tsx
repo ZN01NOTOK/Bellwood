@@ -45,7 +45,7 @@ export function CapabilityPanel({ scope, client, lead, writable, computer, child
   if (sync) return <SyncPage vendor={vendor} writable={writable} back={back} onBack={() => setSync(false)} onClose={onClose} />;
   return (
     <TargetPanel place="settings" title="Capabilities" onClose={onClose}
-      actions={<SettingsRefresh busy={editor.refreshing} disabled={!writable} refresh={editor.refresh} />}
+      actions={<SettingsRefresh busy={editor.refreshing} disabled={!writable} refresh={() => void editor.refresh()} />}
       strip={view && issue && <Strip place="settings">{issue}</Strip>}
     >
       <div>

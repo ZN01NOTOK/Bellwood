@@ -27,13 +27,13 @@ export function ProviderJob({ item, model, off, named = true }: {
       <TargetSettingsRow label={named ? label : "Version"} error={error ? errorLine(error) : null}
         busy={!!progress} value={progress || (running || model.busyKey === `install:${item?.vendor}` ? <Loader size="button" /> : item?.version)}
         control={running ? item && (
-          <TargetIconButton quiet aria-label={`Cancel ${label}`} disabled={locked} onClick={() => model.cancelJob(item.vendor, { jobId: job.jobId })}><X /></TargetIconButton>
+          <TargetIconButton quiet aria-label={`Cancel ${label}`} disabled={locked} onClick={() => void model.cancelJob(item.vendor, { jobId: job.jobId })}><X /></TargetIconButton>
         ) : !item ? (
-          <TargetButton off={locked || !model.status?.canInstallGit} busy={model.busyKey === "git"} onClick={model.installGit}>Install</TargetButton>
+          <TargetButton off={locked || !model.status?.canInstallGit} busy={model.busyKey === "git"} onClick={() => void model.installGit()}>Install</TargetButton>
         ) : item.installed ? item.canUpdate && (
-          <TargetButton off={locked} busy={model.busyKey === `update:${item.vendor}`} onClick={() => model.update(item.vendor)}>Update</TargetButton>
+          <TargetButton off={locked} busy={model.busyKey === `update:${item.vendor}`} onClick={() => void model.update(item.vendor)}>Update</TargetButton>
         ) : (
-          <TargetIconButton quiet aria-label={`Install ${label}`} disabled={locked || !item.canInstall} onClick={() => model.install(item.vendor)}><Download /></TargetIconButton>
+          <TargetIconButton quiet aria-label={`Install ${label}`} disabled={locked || !item.canInstall} onClick={() => void model.install(item.vendor)}><Download /></TargetIconButton>
         )} />
       {job?.phase === "failed" && job.logTail.trim() && (
         <>

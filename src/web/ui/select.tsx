@@ -179,7 +179,8 @@ export interface TargetSelectOption {
 }
 
 /** Target look: the value in gray with a chevron, which opens a list with the current one checked. */
-export function TargetSelect({ label, value, options, onValueChange, disabled = false }: {
+export function TargetSelect({ onOpenChange, label, value, options, onValueChange, disabled = false }: {
+  onOpenChange?: (open: boolean) => void;
   /** What is being chosen, for a screen reader. In a table it names the row and the column. */
   label: string;
   value: string;
@@ -192,7 +193,7 @@ export function TargetSelect({ label, value, options, onValueChange, disabled = 
   const scroll = useScrollArea<HTMLDivElement>();
   const shown = options.find((option) => option.value === value)?.label ?? value;
   return (
-    <SelectPrimitive.Root value={encodeValue(value) ?? ""} onValueChange={(next) => onValueChange(decodeValue(next))} disabled={disabled}>
+    <SelectPrimitive.Root {...(onOpenChange ? { onOpenChange } : {})} value={encodeValue(value) ?? ""} onValueChange={(next) => onValueChange(decodeValue(next))} disabled={disabled}>
       <SelectPrimitive.Trigger aria-label={label} className="t-select">
         <TruncatedText><SelectPrimitive.Value>{shown}</SelectPrimitive.Value></TruncatedText>
         <TargetChevronDown />

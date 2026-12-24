@@ -53,6 +53,12 @@ export interface VendorSyncNonSyncableItem {
   reason: string;
 }
 
+export interface VendorSyncChoice {
+  kind: "mcp" | "skill";
+  key: string;
+  choice: "sync" | "skip";
+}
+
 export interface VendorSyncPreviewResponse {
   scannedAt: number;
   mcpServers: VendorSyncMcpPreviewItem[];
@@ -60,6 +66,7 @@ export interface VendorSyncPreviewResponse {
   nonSyncable: VendorSyncNonSyncableItem[];
   truncated: boolean;
   hostBoundConfirmSupported?: boolean;
+  choices?: VendorSyncChoice[];
 }
 
 export interface VendorSyncApplyRequest {

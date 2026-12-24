@@ -121,20 +121,14 @@ describe("Settings window", () => {
     expect(page("General")).toBeInTheDocument();
   });
 
-  it("walks the pages with the keyboard, and an unfinished page offers nothing but the way out", async () => {
+  it("opens every settings page with the keyboard", async () => {
     await openWindow();
     for (const name of ["Providers", "Channels", "Capabilities", "Resources", "Computers", "Security & Access"]) {
       await userEvent.tab();
       expect(within(nav()).getByRole("button", { name })).toHaveFocus();
       await userEvent.keyboard("{Enter}");
       expect(within(nav()).getByRole("button", { name })).toHaveAttribute("aria-current", "true");
-      const body = page(name);
-      if (name === "Computers") {
-        expect(within(body).queryByText("Not ready yet")).toBeNull();
-        continue;
-      }
-      expect(within(body).getByRole("status")).toHaveTextContent("Not ready yet");
-      expect(within(body).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Close"]);
+      expect(within(page(name)).queryByText("Not ready yet")).toBeNull();
     }
     expect(within(settings()).queryByRole("region", { name: "General" })).toBeNull();
   });
@@ -215,8 +209,8 @@ describe("General", () => {
 
   it.each([
     ["denied", "Blocked by the browser"],
-    ["unsupported", "Not ready yet"],
-    ["install", "Not ready yet"],
+    ["unsupported", "This browser doesn't support notifications"],
+    ["install", "In Safari, tap Add to Home Screen, then open the app from its icon"],
   ] as const)("offers no switch while notifications are %s", async (permission, text) => {
     await openWindow({ notify: { ...granted, permission, enabled: false } });
     expect(within(row("Notify me when it’s my turn")).getByText(text)).toBeInTheDocument();
@@ -319,21 +313,22 @@ describe("Version", () => {
     await waitFor(() => expect(refresh()).toHaveFocus());
   });
 
-  it("offers the update on the button that was pressed, and opens no download while its rows have no original", async () => {
+  it("offers the update on the button that was pressed, and opens the installer, checksum and release in the browser", async () => {
     api.updateCheck = () => ({ status: 200, body: newer });
     await openWindow();
     await within(row("Version")).findByText("0.6.0");
     await userEvent.click(refresh());
     const update = await within(row("Version")).findByRole("button", { name: "Update to 0.7.0" });
     expect(update).toHaveFocus();
-    expect(update).toHaveAttribute("aria-expanded", "false");
-    const before = within(settings()).getAllByRole("button").length;
+    const visit = vi.spyOn(window, "open").mockReturnValue(null);
     await userEvent.keyboard("{Enter}");
-    expect(update).toHaveAttribute("aria-expanded", "true");
-    expect(within(page("General")).getByRole("status")).toHaveTextContent("Not ready yet");
-    expect(within(settings()).getAllByRole("button")).toHaveLength(before);
-    await userEvent.click(update);
-    expect(within(page("General")).queryByRole("status")).toBeNull();
+    expect(visit).toHaveBeenCalledWith(FILE, "_blank", "noopener,noreferrer");
+    for (const [label, url] of [["SHA-256", FILE + ".sha256"], ["Release notes", newer.releaseUrl]] as const) {
+      await userEvent.click(within(row(label)).getByRole("button"));
+      expect(visit).toHaveBeenLastCalledWith(url, "_blank", "noopener,noreferrer");
+    }
+    await userEvent.click(within(row("Skip this version")).getByRole("button"));
+    expect(within(page("General")).queryByText("Skip this version")).toBeNull();
   });
 
   it("offers no update when it runs from source", async () => {

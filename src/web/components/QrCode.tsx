@@ -27,11 +27,11 @@ function modulesPath(modules: boolean[][]): string {
   return parts.join("");
 }
 
-export function QrCode({ text, label, className }: { text: string; label: string; className?: string }) {
+export function QrImage({ text, label, className = "size-40" }: { text: string; label: string; className?: string }) {
   const modules = qrModules(text);
   const side = modules.length + QUIET_ZONE * 2;
   return (
-    <svg role="img" aria-label={label} viewBox={`0 0 ${side} ${side}`} shapeRendering="crispEdges" className={className}>
+    <svg data-qr="" role="img" aria-label={label} viewBox={`0 0 ${side} ${side}`} shapeRendering="crispEdges" className={className}>
       <rect width={side} height={side} className="fill-background" />
       <path d={modulesPath(modules)} className="fill-foreground" />
     </svg>

@@ -687,7 +687,7 @@ describe("layout switch acceptance", () => {
     const apply = api.callsTo("POST", /\/api\/vendor-sync\/apply$/);
     expect(apply).toHaveLength(1);
     expect(apply[0]).toMatchObject({ path: `${endpoint}/apply`, body: {
-      selectedMcpKeys: [], removeMcpKeys: [], selectedSkillKeys: ["global:review-helper"], removeSkillKeys: ["global:release-notes"],
+      selectedMcpKeys: [], removeMcpKeys: [], selectedSkillKeys: ["global:review-helper"], removeSkillKeys: [],
     } });
     expect(api.callsTo("GET", /\/api\/vendor-sync\/preview$/)).toMatchObject([{ path: `${endpoint}/preview` }]);
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Sync$/ })).toBeNull());

@@ -1023,3 +1023,11 @@ iframe.t-inline-file[sandbox] { color-scheme: light; background: Canvas; }
 .t-send:focus-visible,
 .t-image-open:focus-visible,
 .t-link:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: 2px; }
+
+.t-panel [data-qr] {
+  display: block;
+  width: min(100%, 11rem);
+  margin: 1rem auto;
+}
+.t-panel [data-qr] rect { fill: white; }
+.t-panel [data-qr] path { fill: black; }

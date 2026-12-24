@@ -256,7 +256,7 @@ type TargetSettingsRowProps = TargetRowName & (
       /** One muted text, or a Loader while something installs. */
       value?: ReactNode;
       /** Copies or resets what this row holds. Return true, or a promise of it, to show a check once it is done. */
-      inlineAction?: { kind: "copy" | "reset"; label: string; onClick: () => unknown };
+      inlineAction?: { kind: "copy" | "reset"; label: string; onClick: () => unknown } | undefined;
       control?: ReactNode;
       /** Opens the page of this row. The whole row does it unless the row has another control. */
       onOpen?: () => void;

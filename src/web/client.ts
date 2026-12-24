@@ -131,6 +131,7 @@ import {
   type UpdateWorkerRoleRequest,
   type UserBlockerId,
   type VendorSyncApplyRequest,
+  type VendorSyncChoice,
   type VendorSyncApplyResponse,
   type VendorSyncPreviewResponse,
   type WaitingCardsPage,
@@ -486,6 +487,7 @@ export function createClient(device: DeviceId | null) {
     postResourceDecision: (body: ResourceDecisionRequest) =>
       postJson<ResourceDecisionResponse>(at(API_PATHS.resourceDecision), body, SLOW_API_REQUEST_TIMEOUT_MS),
     postResourceCleanup: () => postJson<ResourceCleanupResponse>(at(API_PATHS.resourceCleanup), {}, SLOW_API_REQUEST_TIMEOUT_MS),
+    putVendorSyncChoice: (body: VendorSyncChoice) => putJson<VendorSyncChoice>(at(API_PATHS.vendorSyncChoice), body),
     fetchVendorSyncPreview: () => request<VendorSyncPreviewResponse>(at(API_PATHS.vendorSyncPreview), undefined, SLOW_API_REQUEST_TIMEOUT_MS),
     postVendorSyncApply: (body: VendorSyncApplyRequest) => postJson<VendorSyncApplyResponse>(at(API_PATHS.vendorSyncApply), body, SLOW_API_REQUEST_TIMEOUT_MS),
     ...providerRoutes(at),

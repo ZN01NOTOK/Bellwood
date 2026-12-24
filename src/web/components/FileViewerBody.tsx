@@ -2,12 +2,12 @@ import { ManagedImage } from "./ManagedImage.tsx";
 import { Check, Code, Copy, Eye, FileText, MoreHorizontal } from "../ui/icons.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MAX_PREVIEW_CSV_ROWS, MAX_PREVIEW_TEXT_BYTES, codeLanguageOf, type PreviewKind } from "../../shared/index.ts";
-import { fetchFileBytes } from "../client.ts";
 import { COPIED_RESET_MS, HEADER_ICON } from "../limits.ts";
 import { parseCsv } from "../csv.ts";
 import { useResolvedTheme } from "../ui-theme.ts";
 import { highlightHtml } from "../highlight.ts";
 import { formatBytes } from "../upload.ts";
+import { isBinaryText, textLimitOf, useFileText } from "../use-file-text.ts";
 import { Button } from "../ui/button.tsx";
 import { PanelState } from "../ui/panel.tsx";
 import { createPortal } from "react-dom";
@@ -18,29 +18,6 @@ import { ImageLightbox } from "./ImageLightbox.tsx";
 import { Markdown } from "./Markdown.tsx";
 
 const MB = 1024 * 1024;
-
-type TextState = { status: "loading" } | { status: "error" } | { status: "ready"; text: string; truncated: boolean };
-
-function useFileText(url: string, enabled: boolean, maxBytes: number | null): TextState {
-  const [state, setState] = useState<TextState>({ status: "loading" });
-  useEffect(() => {
-    if (!enabled) return;
-    let alive = true;
-    const controller = new AbortController();
-    fetchFileBytes(url, maxBytes, controller.signal).then(
-      ({ bytes, truncated }) => {
-        if (!alive) return;
-        setState({ status: "ready", text: new TextDecoder().decode(bytes), truncated });
-      },
-      () => alive && setState({ status: "error" }),
-    );
-    return () => {
-      alive = false;
-      controller.abort();
-    };
-  }, [url, enabled, maxBytes]);
-  return state;
-}
 
 function CodeView({ text, language }: { text: string; language: string }) {
   const dark = useResolvedTheme() === "dark";
@@ -129,9 +106,7 @@ const rowsLabel = (total: number, shown: number) => (total > shown ? `${total} r
 function usePreviewBody(file: PreviewFile, kind: PreviewKind) {
   const isText = kind === "markdown" || kind === "code";
   const isCsv = kind === "csv";
-  const mayGrow = file.target?.kind === "project";
-  const textLimit = mayGrow || file.size === null || file.size > MAX_PREVIEW_TEXT_BYTES ? MAX_PREVIEW_TEXT_BYTES : null;
-  const state = useFileText(file.url, isText || isCsv, textLimit);
+  const state = useFileText(file.url, isText || isCsv, textLimitOf(file));
   const [source, setSource] = useState(false);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -151,7 +126,7 @@ function usePreviewBody(file: PreviewFile, kind: PreviewKind) {
   let note: string | null = null;
   let body: React.ReactNode = null;
   let reading = false;
-  if (state.status === "ready" && state.text.includes("\0")) {
+  if (state.status === "ready" && isBinaryText(state.text)) {
     body = <OtherInfo file={file} />;
   } else if (isText && state.status === "ready") {
     const { text, truncated } = state;

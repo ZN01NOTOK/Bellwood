@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
+import { useLeaveCheck } from "./leave-checks.ts";
 import { useMobileShell } from "./shell-layout.ts";
 import { Button } from "./ui/button.tsx";
 import { Dialog, DialogContent, DialogFooter } from "./ui/dialog.tsx";
@@ -44,12 +45,19 @@ export function DiscardConfirmDialog({
   );
 }
 
+export interface DiscardQuestion {
+  readonly open: boolean;
+  readonly onKeep: () => void;
+  readonly onDiscard: () => void;
+}
+
 export function UnsavedGuardProvider({
   children,
-  look = "legacy",
+  confirm,
 }: {
   children: React.ReactNode;
-  look?: "legacy" | "new";
+  /** Asks in the look of the new desktop. */
+  confirm?: (question: DiscardQuestion) => React.ReactNode;
 }): React.ReactElement {
   const mobile = useMobileShell();
   const checkersRef = useRef(new Set<() => boolean>());
@@ -91,17 +99,13 @@ export function UnsavedGuardProvider({
     }
   }, [pendingAction]);
 
+  const question: DiscardQuestion = { open: pendingAction !== null, onKeep: keepEditing, onDiscard: confirmDiscard };
+
   return (
     <UnsavedGuardContext.Provider value={value}>
       {children}
       {/* Unmount with the desktop navigation so the destination's layout effect sees focus released. */}
-      {(pendingAction !== null || (look === "legacy" && mobile)) && (
-        <DiscardConfirmDialog
-          open={pendingAction !== null}
-          onKeep={keepEditing}
-          onDiscard={confirmDiscard}
-        />
-      )}
+      {confirm ? confirm(question) : (question.open || mobile) && <DiscardConfirmDialog open={question.open} onKeep={keepEditing} onDiscard={confirmDiscard} />}
     </UnsavedGuardContext.Provider>
   );
 }
@@ -110,16 +114,25 @@ export function useUnsavedGuard(): UnsavedGuardValue {
   return useContext(UnsavedGuardContext);
 }
 
+let isAnswered = false;
+
+/** The user just answered here for the page as a whole, so the browser does not ask again while it unloads. */
+export function leaveAnswered(): void {
+  isAnswered = true;
+}
+
 export function useRegisterUnsaved(dirty: boolean): void {
   const { register } = useUnsavedGuard();
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  useLeaveCheck("unsaved", dirty);
 
   useEffect(() => register(() => dirtyRef.current), [register]);
 
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (isAnswered) return;
       event.preventDefault();
       event.returnValue = "";
     };

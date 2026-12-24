@@ -80,7 +80,7 @@ export function activeWorkOf(graphs: readonly TaskGraph[], workers: readonly Wor
   return result;
 }
 
-function localMidnight(ms: number): number {
+export function localMidnight(ms: number): number {
   const d = new Date(ms);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 }

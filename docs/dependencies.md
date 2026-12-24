@@ -24,23 +24,23 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 - `@microsoft/mxc-sdk`: Windows 11 24H2+ MXC ProcessContainer probing and read-only container execution, failing closed when MXC is unavailable (`daemon/platform/win32/mxc-readonly.ts`, `daemon/platform/win32/mxc-runner.ts`).
 - `@larksuiteoapi/node-sdk`: Feishu Open API, persistent WebSocket events, card callbacks, QR `registerApp`, and message `normalize`. Only `daemon/feishu/sdk.ts` imports this package; all other modules depend on `daemon/feishu/transport.ts` (`docs/architecture.md#feishu-integration`).
 - `sharp`: On-demand temporary image resizing before Feishu uploads (`daemon/feishu/files.ts`) and PNG rendering of slime group avatars (`daemon/feishu/avatars.ts`).
-- `p-limit`: Concurrency cap for Feishu media pre-uploads and reconnect catch-up (`daemon/feishu/context.ts`, `daemon/feishu/inbound-catchup.ts`).
-- `unified`, `remark-parse`, and `remark-gfm`: Markdown AST parsing for sent files, report pull request links, and Feishu cards (`daemon/markdown.ts`).
+- `p-limit`: Concurrency cap for Feishu media pre-uploads and reconnect catch-up (`daemon/feishu/context.ts`, `daemon/feishu/inbound-catchup.ts`), and for the folders that the web file tree reads at once (`src/web/useProjectFiles.ts`).
+- `unified`, `remark-parse`, and `remark-gfm`: Markdown AST parsing for sent files, report pull request links, and Feishu cards (`src/shared/markdown.ts`).
 - Built-in Node modules: `node:sqlite` for the SQLite database (`store/`) and `node:fs` for skill symlink sync (`src/vendors/_common/sync/skills.ts`).
 
 ### Web workbench (`src/web`)
 
-- `@xterm/xterm` and `@xterm/addon-fit`: On-demand terminal emulation and cell sizing in the conversation pane.
+- `@xterm/xterm` and `@xterm/addon-fit`: On-demand terminal emulation and cell sizing (`terminal-screen.ts`, loaded by the conversation pane through `components/TerminalSurface.tsx` and by `ui/terminal.tsx`).
 - `react` and `react-dom`: UI runtime. `vite` and `@vitejs/plugin-react`: bundler (`vite.config.ts`).
 - `zustand`: Client state (`components/Composer.tsx`, `device-hub.ts`, `devices-store.ts`).
 - `@tanstack/react-query`: On-demand fetching and caching (`App.tsx`, `query-client.ts`, `read-cache.ts`, `components/MemoryEditor.tsx`, `settings-model.ts`).
 - `@tanstack/react-virtual`: Dynamic row-height virtual scrolling for the chat message list (`useVirtualRows.ts`, `components/MessageList.tsx`).
 - `tailwindcss` and `@tailwindcss/vite`: Styling (`styles.css`).
 - `lucide-react`: Smooth-line UI icons re-exported from `src/web/ui/icons.ts` alongside custom device-type and pinned SVGs.
-- `react-resizable-panels`: Resizable multi-column shell panes with min and max bounds (`src/web/ui/resizable.tsx`).
+- `react-resizable-panels`: Resizable multi-column shell panes with min and max bounds (`src/web/ui/panes.tsx` and `src/web/ui/resizable.tsx`).
 - `clsx` and `tailwind-merge`: Class merging in `cn()` (`lib/utils.ts`). `class-variance-authority`: button variants (`ui/button.tsx`).
-- `qrcode-generator`: QR code rendering in `components/QrCode.tsx` and terminal QR output in `src/feishu/main.ts`.
-- Markdown rendering: `react-markdown`, `remark-gfm`, `remark-breaks`, `remark-cjk-friendly`, and `remark-cjk-friendly-gfm-strikethrough` (`components/Markdown.tsx`, `ui/prose.tsx`).
+- `qrcode-generator`: QR code rendering in `src/web/qr-path.ts` and terminal QR output in `src/feishu/main.ts`.
+- Markdown rendering: `react-markdown`, `remark-gfm`, `remark-breaks`, `remark-cjk-friendly`, and `remark-cjk-friendly-gfm-strikethrough` (`markdown-files.ts`, `components/Markdown.tsx`, `ui/prose.tsx`).
 - Syntax highlighting: `shiki` (`highlight.ts`).
 - Charts and diagrams: `mermaid`, `vega`, `vega-lite`, `vega-embed`, `vega-interpreter`, and `dompurify` (`charts/`).
 

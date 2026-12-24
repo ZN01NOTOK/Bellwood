@@ -130,11 +130,11 @@ export function StepUserActionCard({ graph, node }: { graph: TaskGraph; node: Ta
         </span>
       </div>
       {node.sandboxApproval != null ? (
-        <SandboxApprovalCard key={node.sandboxApproval.id} approvalId={node.sandboxApproval.id} text={node.sandboxApproval.text} />
+        <SandboxApprovalCard key={node.sandboxApproval.id} approvalId={node.sandboxApproval.id} conversationId={graph.conversationId} text={node.sandboxApproval.text} />
       ) : node.userBlocker != null && isTaskNodeUserBlocked(node) ? (
         <UserBlockerCard blockerId={node.userBlocker.id} text={userBlockerCardText(node.userBlocker)} showStatus={false} />
       ) : (
-        <GateDecisionCard key={node.gateAskMessageId ?? node.key} graphId={graph.id} pmId={graph.pmId} node={node} client={client} />
+        <GateDecisionCard key={node.gateAskMessageId ?? node.key} graphId={graph.id} pmId={graph.pmId} conversationId={graph.conversationId} node={node} client={client} />
       )}
     </div>
   );

@@ -4,6 +4,7 @@ import ReactMarkdown, { type Options } from "react-markdown";
 import { CHART_CLOSED_ATTR } from "../charts/remark-chart-blocks.ts";
 import { codeSource, languageOf, TargetCodeBlock } from "../components/CodeBlock.tsx";
 import { cn } from "../lib/utils.ts";
+import { SENT_FILE_ATTR } from "../markdown-files.ts";
 import { TargetImage } from "./image.tsx";
 
 export interface ProseFence {
@@ -15,6 +16,8 @@ export interface ProseFence {
 
 export interface ProseTarget {
   kind: "link" | "image";
+  /** Set by the message plugin only for a file attached to this reply. */
+  sentIndex?: number;
   url: string;
   /** The alternative text of a picture. */
   alt: string;
@@ -37,11 +40,12 @@ function ProseLink({ href = "", children }: React.ComponentProps<"a">) {
   return <a className="t-link" href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
 }
 
-function ProseImage({ src, alt = "" }: React.ComponentProps<"img">) {
+function ProseImage({ src, alt = "", [SENT_FILE_ATTR]: index, "data-size": size }: React.ComponentProps<"img"> & { [SENT_FILE_ATTR]?: string; "data-size"?: "small" }) {
   const url = typeof src === "string" ? src : "";
-  const open = useContext(ProseContext).opens?.({ kind: "image", url, alt });
+  const sent = typeof index === "string" && /^\d+$/.test(index) ? { sentIndex: Number(index) } : {};
+  const open = useContext(ProseContext).opens?.({ kind: "image", url, alt, ...sent });
   if (url === "") return <>{alt}</>;
-  return <TargetImage src={url} alt={alt} {...(open ? { onOpen: open } : {})} />;
+  return <TargetImage src={url} alt={alt} {...(size ? { size } : {})} {...(open ? { onOpen: open } : {})} />;
 }
 
 function ProseTable({ children }: React.ComponentProps<"table">) {
@@ -70,7 +74,19 @@ export const TargetProse = memo(function TargetProse({ text, remarkPlugins, fenc
   return <ProseContext value={handlers}><div className="t-prose">{content}</div></ProseContext>;
 });
 
+/** The one line right under a reply: what runs now, and in its place the quiet icon buttons of the whole reply once it is done. It always shows and keeps its height. */
+export function TargetReplyFoot({ children }: { children: React.ReactNode }) {
+  return <div className="t-message-foot">{children}</div>;
+}
+
 /** What you wrote, at the end of the line in its own gray. While it waits to be sent it has only an outline. */
-export function TargetOwnMessage({ children, waiting = false, className }: { children: React.ReactNode; waiting?: boolean; className?: string }) {
-  return <div className={cn("t-own", className)} data-waiting={waiting || undefined}>{children}</div>;
+export function TargetOwnMessage({ children, waiting = false, actions, className }: {
+  children: React.ReactNode;
+  waiting?: boolean;
+  /** Quiet icon buttons under the message, at its end of the line. */
+  actions?: React.ReactNode;
+  className?: string;
+}) {
+  const own = <div className={cn("t-own", className)} data-waiting={waiting || undefined}>{children}</div>;
+  return actions ? <div className="t-message">{own}<div className="t-message-actions">{actions}</div></div> : own;
 }

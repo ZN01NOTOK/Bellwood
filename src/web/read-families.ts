@@ -1,6 +1,6 @@
 import { parseMemoryOwnerKey, type PmId, type ProjectId, type ConversationId } from "../shared/index.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
-import { cardTarget, readDevice, type CardOwner, type ReadTarget } from "./read-scope.ts";
+import { readDevice, type ReadTarget } from "./read-scope.ts";
 
 type Key = readonly unknown[];
 
@@ -43,17 +43,16 @@ export const READ_FAMILIES = {
   "ask-history": { target: (key) => ({ device: deviceAt(key, 1), conversationId: key[2] as ConversationId, pmId: key[3] as PmId | null }) },
   "browser-sessions": ofBrowser,
   capabilities: { target: capabilitiesTarget },
-  "card-answer": { target: (key) => cardTarget(deviceAt(key, 1), key[2] as CardOwner) },
   "completed-work": ofPm,
   "composer-commands": ofComposer,
   "composer-files": ofComposer,
   "composer-files-search": ofComposer,
+  "feishu-save": { target: () => ({ device: LOCAL_DEVICE, mixed: true, account: true }) },
   "feishu-status": { target: (key) => ({ device: deviceAt(key, 1), mixed: true, account: true }) },
   "memory-env": { target: memoryTarget, secret: true },
   "memory-file": { target: memoryTarget },
   "memory-tree": { target: memoryTarget },
   models: ofDevice,
-  "pending-cards": ofPm,
   persona: ofPm,
   "project-command": ofProject,
   "project-files": ofPm,
@@ -67,6 +66,7 @@ export const READ_FAMILIES = {
   "router-stream": { target: (key) => ({ device: deviceAt(key, 2), mixed: true }) },
   update: ofBrowser,
   "vendor-sync": { target: (key) => ({ device: deviceAt(key, 2) }) },
+  "waiting-detail": { target: (key) => ({ device: deviceAt(key, 1), pmId: key[2] as PmId, conversationId: key[3] as ConversationId }) },
   work: ofPm,
   "worker-role": ofProject,
   "worker-roles": ofProject,

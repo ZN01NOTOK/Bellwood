@@ -85,6 +85,17 @@ function inlineActionIssue(context: RowContext, value: unknown): string | null {
   return props.every(([name, item]) => name !== "kind" || (stringsOf(context.scope, item) ?? [""]).every((kind) => kind === "copy" || kind === "reset")) ? null : hint;
 }
 
+/** A swapped row holds a field and buttons, so nothing else can be drawn in the place of a row. */
+function swapIssue(context: RowContext, value: unknown): string | null {
+  const props = propsOf(context.scope, value);
+  if (!props) return UNREADABLE;
+  for (const [, item] of props.filter(([name]) => name === "field")) {
+    const nodes = branchesOf(context.scope, item);
+    if (!nodes?.every((node) => isEmpty(node) || (elementOf(node) && context.partOf(elementOf(node)!.name as AstNode)?.name === "TargetField"))) return "the field of a swapped row is one TargetField, written in the view";
+  }
+  return null;
+}
+
 function columnsIssue(context: RowContext, row: AstNode): string | null {
   const lists = finalValues(context.scope, elementOf(row)!, "columns");
   if (lists?.length !== 1 || lists[0]?.type !== "ArrayExpression") return "columns must be one list written in the view";
@@ -111,7 +122,7 @@ export function settingsRowIssue(context: RowContext, element: AstNode, props: r
   if (shown(element.children).length > 0 || has("children")) return "a settings row takes no children";
   if (props.some(([name, value]) => (name === "label" || name === "error") && tagsIn(context.scope, value).some((tag) => !context.isPassive(tag.name as AstNode)))) return "the name and the error of a row are text";
   if (has("columns") && (has("value") || has("control") || has("inlineAction"))) return "columns replace value, inlineAction and control";
-  const checks = { value: valueIssue, control: (from: RowContext, value: unknown) => controlIssue(from, value), inlineAction: inlineActionIssue };
+  const checks = { value: valueIssue, control: (from: RowContext, value: unknown) => controlIssue(from, value), inlineAction: inlineActionIssue, swap: swapIssue };
   for (const [name, check] of Object.entries(checks)) {
     for (const [key, value] of props) {
       const issue = key === name ? check(context, value) : null;

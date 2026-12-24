@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-function isClipped(label: HTMLSpanElement) {
+export function isClipped(label: HTMLElement) {
   if (label.scrollWidth > label.clientWidth) return true;
   // Integer widths can still agree when a fraction of a pixel triggers an ellipsis.
   const width = label.getBoundingClientRect().width;

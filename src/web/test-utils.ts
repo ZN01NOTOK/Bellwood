@@ -18,6 +18,7 @@ import {
   isQuietMessage,
   parseMemoryOwnerKey,
   serverInfoFor,
+  splitCardTitle,
   WS_UPSTREAM_OPEN_TEXT,
   vendorLabel,
   vendorSupportsCapabilityIsolation,
@@ -85,6 +86,7 @@ import type {
   ResourcesSnapshot,
   ResolveRouterItemRequest,
   RetryRouterCommandRequest,
+  RouterDecisionItem,
   RouterItemsPage,
   SessionState,
   StateSnapshot,
@@ -94,8 +96,10 @@ import type {
   AnswerApprovalRequest,
   SetCenterPriorityRequest,
   StartLoginRequest,
+  VendorSyncChoice,
   VendorSyncApplyRequest,
   VendorSyncPreviewResponse,
+  WaitingCardsPage,
   WorkerMessageMeta,
   WorkerRoleDetail,
   WorkerRoleId,
@@ -103,6 +107,7 @@ import type {
   WorkerRolesListResponse,
   WsServerMessage,
 } from "../shared/index.ts";
+import type { WaitingCard } from "./waiting-cards.ts";
 
 // ---- 数据构造 ----
 
@@ -362,6 +367,27 @@ export function makeConvSnapshot(
 export const TEST_BOOT_ID = "00000000-0000-4000-8000-000000000001";
 export const OTHER_BOOT_ID = "00000000-0000-4000-8000-000000000002";
 
+export function makeWaitingCard(over: Partial<WaitingCard> = {}): WaitingCard {
+  return {
+    key: "card", kind: "question", device: "", pmId: 1, conversationId: 1, askMessageId: 1, question: "Ship it?", createdAt: 1_000, expiresAt: null, options: [], recommended: null,
+    context: null, files: [], deliverables: [], decision: null, sandbox: null, app: null, ready: true, arrived: false, ...over,
+  };
+}
+
+/** The Router items a ledger keeps for the open questions in these chats. */
+function questionsIn(conversations: readonly ConversationSnapshot[]): RouterDecisionItem[] {
+  return conversations.flatMap(({ conversation, messages }) => messages.flatMap((message): RouterDecisionItem[] => {
+    const ask = askOf(message);
+    if (ask === null || ask.answered || ask.closed || ask.gateRef || ask.blockerRef || ask.sandboxApprovalRef || ask.appApprovalRef) return [];
+    if (conversation.kind !== "pm" || conversation.pmId === null) return [];
+    const { title, body } = splitCardTitle(message.text);
+    return [{
+      id: 100_000 + message.id, kind: "decision", status: "pending", pmId: conversation.pmId, projectId: conversation.projectId, conversationId: conversation.id,
+      question: title, context: body, options: ask.options ?? [], askMessageId: message.id, resolution: null, createdAt: message.createdAt, updatedAt: message.createdAt,
+    }];
+  }));
+}
+
 export function makeSnapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
   return {
     seq: 10,
@@ -374,7 +400,7 @@ export function makeSnapshot(over: Partial<StateSnapshot> = {}): StateSnapshot {
     health: [],
     schedules: [],
     triggers: [],
-    router: emptyRouterSlice(),
+    router: { ...emptyRouterSlice(), items: questionsIn(over.conversations ?? []) },
     activeTaskGraphs: [],
     server: { ...serverInfoFor("darwin"), confirmsUpstream: true },
     ...over,
@@ -455,10 +481,26 @@ function jsonResponse(reply: Reply): Response {
   return new Response(body, { status: reply.status, headers: { "content-type": "application/json" } });
 }
 
+/** What the ledger returns for an answer it has just recorded, which names the request. */
+export function answeredItem(over: Partial<RouterDecisionItem>, body: ResolveRouterItemRequest): Reply {
+  const { clientId = "", optionIndex = null, choice = null, note = "" } = body as { clientId?: string; optionIndex?: number | null; choice?: string | null; note?: string };
+  const chosenOption = choice ?? (optionIndex === null ? null : (over.options?.[optionIndex] ?? null));
+  const item: RouterDecisionItem = {
+    id: 1, kind: "decision", pmId: 1, projectId: null, conversationId: 1, question: "", context: "", options: [], askMessageId: null, createdAt: 1_000, updatedAt: 1_000, ...over,
+    status: "resolved", resolution: { chosenIndex: optionIndex, chosenOption, note, actor: "router", resolvedAt: 1_000, clientId },
+  };
+  return { status: 200, body: { item } };
+}
+
 /** 每个接口一个可替换的回应；calls 记下所有请求，测试拿它对答案。 */
 export class FakeApi {
   calls: RecordedCall[] = [];
   state: () => Reply | Promise<Reply>;
+  /** GET /api/pms/:id/pending-cards?view=waiting. Empty unless the test stores cards. */
+  waitingCards: (pmId: number, cursor: string | null) => Reply | Promise<Reply> = () => ({
+    status: 200,
+    body: { cards: [], next: null, seq: 0, serverNow: Date.now() } satisfies WaitingCardsPage,
+  });
   startSideChat: (pmId: number, body: StartSideChatRequest) => Reply | Promise<Reply> = () => ({ status: 201, body: { conversationId: 99 } });
   postMessage: (conversationId: number, body: PostMessageRequest) => Reply | Promise<Reply> = () => ({
     status: 200,
@@ -682,23 +724,7 @@ export class FakeApi {
     body: { items: [], nextCursor: null, hasMore: false } satisfies RouterItemsPage,
   });
   /** POST /api/router/items/:id/resolve。 */
-  resolveRouterItem: (id: number, body: ResolveRouterItemRequest) => Reply | Promise<Reply> = (id) => ({
-    status: 200,
-    body: {
-      item: {
-        id,
-        kind: "report",
-        status: "archived",
-        pmId: 1,
-        projectId: null,
-        conversationId: 1,
-        summary: "",
-        links: [],
-        createdAt: 1_000,
-        updatedAt: 1_000,
-      },
-    },
-  });
+  resolveRouterItem: (id: number, body: ResolveRouterItemRequest) => Reply | Promise<Reply> = (id, body) => answeredItem({ id }, body);
   /** POST /api/user-blockers/:id/recheck（提醒卡上点 Done）。默认：重查还没登录。 */
   recheckUserBlocker: (id: number) => Reply | Promise<Reply> = (id) => ({
     status: 200,
@@ -708,26 +734,7 @@ export class FakeApi {
     } satisfies RecheckUserBlockerResponse,
   });
   /** POST /api/asks/:messageId/answer（在对话里的提问卡上点选项或填写）。默认：回一张已拍板的卡。 */
-  answerAsk: (messageId: number, body: ResolveRouterItemRequest) => Reply | Promise<Reply> = (messageId) => ({
-    status: 200,
-    body: {
-      item: {
-        id: messageId,
-        kind: "decision",
-        status: "resolved",
-        pmId: 1,
-        projectId: null,
-        conversationId: 1,
-        question: "",
-        context: "",
-        options: [],
-        askMessageId: messageId,
-        resolution: null,
-        createdAt: 1_000,
-        updatedAt: 1_000,
-      },
-    },
-  });
+  answerAsk: (messageId: number, body: ResolveRouterItemRequest) => Reply | Promise<Reply> = (messageId, body) => answeredItem({ id: messageId, askMessageId: messageId }, body);
   /** POST /api/router/reports/archive-all。 */
   archiveAllRouterReports: () => Reply | Promise<Reply> = () => ({
     status: 200,
@@ -829,6 +836,7 @@ export class FakeApi {
     status: 200,
     body: { scannedAt: Date.now(), mcpServers: [], skills: [], nonSyncable: [], truncated: false } satisfies VendorSyncPreviewResponse,
   });
+  vendorSyncChoice: (body: VendorSyncChoice, device: string | null) => Reply | Promise<Reply> = body => ({ status: 200, body });
   /** POST /api/vendor-sync/apply（支持 /d/<device>/api/vendor-sync/apply，本机 device 为 null）。 */
   vendorSyncApply: (body: VendorSyncApplyRequest, device: string | null) => Reply | Promise<Reply> = (body) => ({
     status: 200,
@@ -1181,7 +1189,10 @@ export class FakeApi {
     const sideChat = /^\/api\/pms\/(\d+)\/side-chats$/.exec(url.pathname);
     if (method === "POST" && sideChat) return jsonResponse(await this.startSideChat(Number(sideChat[1]), body));
     const cards = /^\/api\/pms\/(\d+)\/pending-cards$/.exec(url.pathname);
-    if (method === "GET" && cards) return jsonResponse(await this.pendingCards(Number(cards[1])));
+    if (method === "GET" && cards) {
+      const { view, cursor = null } = Object.fromEntries(url.searchParams);
+      return jsonResponse(await (view === "waiting" ? this.waitingCards(Number(cards[1]), cursor) : this.pendingCards(Number(cards[1]))));
+    }
     const completed = /^\/api\/pms\/(\d+)\/completed$/.exec(url.pathname);
     if (method === "GET" && completed) {
       return jsonResponse(await this.completedWork(Number(completed[1]), url.searchParams));
@@ -1217,6 +1228,7 @@ export class FakeApi {
       const device = vendorSyncScoped[1] === undefined ? null : decodeURIComponent(vendorSyncScoped[1]);
       const subPath = vendorSyncScoped[2];
       if (method === "GET" && subPath === API_PATHS.vendorSyncPreview) return jsonResponse(await this.vendorSyncPreview(device));
+      if (method === "PUT" && subPath === API_PATHS.vendorSyncChoice) return jsonResponse(await this.vendorSyncChoice(body, device));
       if (method === "POST" && subPath === API_PATHS.vendorSyncApply) return jsonResponse(await this.vendorSyncApply(body, device));
     }
     const providerScoped = /^(?:\/d\/([^/]+))?(\/api\/providers(?:\/.*)?)$/.exec(url.pathname);

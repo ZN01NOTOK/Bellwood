@@ -1,5 +1,5 @@
 import { PencilLine } from "../ui/icons.ts";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useMemo } from "react";
 import {
   CONFIRM_REJECT_OPTION,
   sentFilesOf,
@@ -9,16 +9,16 @@ import {
   type ExtractedAskCard,
   type MessageId,
 } from "../../shared/index.ts";
-import { askDecisionDraftKey, cardAnswerKey, clearDecisionDraft, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
+import { askDecisionDraftKey, clearDecisionDraft, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
 import { useClient, useContentOwner } from "../device-scope.tsx";
 import { useMobileShell } from "../shell-layout.ts";
-import { errorLine, errorText, errorTitle, newClientId, type ErrorLike } from "../format.ts";
-import { useReadMutation } from "../data-view.ts";
-import { useHubQueryClient } from "../query-client.ts";
+import { errorLine, errorText, errorTitle } from "../format.ts";
 import { CardBody, CardNoteForm, UnsentDraftBanner } from "./Deliverables.tsx";
 import { Markdown } from "./Markdown.tsx";
-import type { MessageActions } from "./Messages.tsx";
 import { OPTION_LIST, OptionRow } from "./OptionRow.tsx";
+import { askRequest } from "../decision-actions.ts";
+import { useMessageAnswer } from "../use-card-answer.ts";
+import { messageCardId } from "../waiting-state.ts";
 import { useAskPress } from "./useAskPress.ts";
 
 export const AskCard = memo(function AskCard({
@@ -27,71 +27,40 @@ export const AskCard = memo(function AskCard({
   deliverables,
   messageId,
   conversationId,
-  onAnswerAsk,
+  canAnswer,
 }: {
   card: ExtractedAskCard;
   files: ReturnType<typeof sentFilesOf>;
   deliverables: readonly Deliverable[];
   messageId: MessageId;
   conversationId: ConversationId;
-  onAnswerAsk?: MessageActions["onAnswerAsk"];
+  canAnswer: boolean;
 }) {
   const client = useClient();
   const mobile = useMobileShell();
-  const qc = useHubQueryClient();
   const gateRef = card.gateRef;
   const draftKey = askDecisionDraftKey(client.device, messageId);
   const draft = useDecisionDraft(draftKey);
   const owner = { pmId: useContentOwner().pmId, conversationId };
   const hasOptions = card.options.length > 0;
-  const [submitted, setSubmitted] = useState<{ chosenOption?: string; note?: string } | null>(null);
-  const [err, setErr] = useState<ErrorLike | null>(null);
-  const clientIdRef = useRef<string | null>(null);
-  const inFlightRef = useRef(false);
+  const { state, isLocked, submit: send } = useMessageAnswer({ ...owner, id: messageCardId(messageId), askMessageId: messageId, draftKey }, client);
+  const err = state?.phase === "failed" ? errorText(state.error) : null;
+  const isPending = state?.phase === "sending" || state?.phase === "checking";
 
-  const decideMutation = useReadMutation(
-    {
-      reads: () => cardAnswerKey(client.device, owner),
-      send: async (vars: { choice: string | null; note: string | null }) => {
-        clientIdRef.current ??= newClientId();
-        const body = { clientId: clientIdRef.current, choice: vars.choice, ...(vars.note !== null ? { note: vars.note } : {}) };
-        if (gateRef === undefined) return onAnswerAsk?.(messageId, body);
-        return client.postTaskGraphDecide(gateRef.graphId, gateRef.nodeKey, { ...body, askMessageId: messageId });
-      },
-      onMutate: () => setErr(null),
-      onSuccess: (_data, vars) => {
-        clientIdRef.current = null;
-        const chosenOption = vars.choice ?? (gateRef?.checkpoint ? CONFIRM_REJECT_OPTION : null);
-        setSubmitted({ ...(chosenOption !== null ? { chosenOption } : {}), ...(vars.note !== null ? { note: vars.note } : {}) });
-        clearDecisionDraft(draftKey);
-      },
-      onError: (error) => {
-        setErr(errorText(error));
-      },
-      onSettled: () => {
-        inFlightRef.current = false;
-      },
-    },
-    qc,
-  );
-
-  const submit = (choice: string | null, rawNote: string) => {
-    if (inFlightRef.current) return;
-    const trimmed = rawNote.trim();
-    if (choice === null && trimmed === "") return;
-    inFlightRef.current = true;
-    decideMutation.mutate({ choice, note: trimmed === "" ? null : trimmed });
+  const submit = (choice: string | null, note: string) => {
+    if (choice !== null || note.trim() !== "") send(askRequest(client, { messageId, gateRef }, choice, note));
   };
 
-  const effectiveChosen = card.chosenOption ?? submitted?.chosenOption;
-  const answerNote = card.answerNote ?? submitted?.note;
-  const answered = card.answered || submitted !== null;
-  const disabled = answered || (gateRef === undefined && !onAnswerAsk) || decideMutation.isPending;
+  const arrived = state?.phase === "answered" ? state.reply : null;
+  const effectiveChosen = card.chosenOption ?? arrived?.choice ?? (arrived && gateRef?.checkpoint ? CONFIRM_REJECT_OPTION : undefined);
+  const answerNote = card.answerNote ?? (arrived?.note || undefined);
+  const answered = card.answered || arrived !== null;
+  const disabled = answered || (gateRef === undefined && !canAnswer) || isLocked;
   const pressRef = useAskPress(mobile && !disabled, messageId, card.options.length);
   const { title: cardTitle, body: cardBody } = useMemo(() => splitCardTitle(card.question), [card.question]);
   const showUnsentDraft =
     answered &&
-    !decideMutation.isPending &&
+    !isPending &&
     draft.trim() !== "" &&
     (answerNote === undefined || answerNote.trim() !== draft.trim());
 
@@ -161,7 +130,7 @@ export const AskCard = memo(function AskCard({
           value={draft}
           onChange={(next) => setDecisionDraft(draftKey, next, owner)}
           disabled={disabled}
-          pending={decideMutation.isPending}
+          pending={isPending}
           onSubmitNote={(raw) => submit(null, raw)}
           className={err !== null || (hasOptions && !card.closed) ? undefined : "mt-3"}
         />

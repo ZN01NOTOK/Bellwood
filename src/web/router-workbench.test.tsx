@@ -44,6 +44,7 @@ import { resetQueryClient } from "./query-client.ts";
 import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 import {
   FakeApi,
+  answeredItem,
   FakeWebSocket,
   changeOf,
   installFakeNotification,
@@ -417,7 +418,7 @@ describe("最左栏嫩芽铃入口与项目列表去重", () => {
           gateOptions: ["灰度", "全量"],
           gateSummaryMd: "指标平稳",
           gateRecommended: "灰度",
-          gateAskMessageId: null,
+          gateAskMessageId: 91,
           decision: null,
           artifact: null,
           createdAt: 30_000,
@@ -519,12 +520,12 @@ describe("Needs You 托盘", () => {
 
     const { localApi, setTokyoOffline } = installFleet({ local: localSnap, tokyo: tokyoSnap, tokyoOnline: true });
     let failNext = false;
-    localApi.resolveRouterItem = (_id, _body) => {
+    localApi.resolveRouterItem = (_id, body) => {
       if (failNext) {
         failNext = false;
         return { status: 409, body: { error: "该待决项已被其他终端处理", code: "conflict" } };
       }
-      return { status: 200, body: { item: { ...d1, status: "resolved" }, messageId: 501 } };
+      return answeredItem(d1, body);
     };
 
     const user = userEvent.setup();
@@ -908,9 +909,9 @@ describe("Needs You 托盘", () => {
     });
     const { localApi } = installFleet({ local: localSnap });
     let releaseResolve: (() => void) | null = null;
-    localApi.resolveRouterItem = () =>
+    localApi.resolveRouterItem = (_id, body) =>
       new Promise((resolve) => {
-        releaseResolve = () => resolve({ status: 200, body: { item: { ...decisions[0]!, status: "resolved" }, messageId: 502 } });
+        releaseResolve = () => resolve(answeredItem(decisions[0]!, body));
       });
     const user = userEvent.setup();
     await openRouter();

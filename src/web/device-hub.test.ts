@@ -389,6 +389,25 @@ describe("DeviceHub change stream recovery", () => {
     hub.dispose();
   });
 
+  it("announces a reply before its draft is cleared, and says which ones a recovery brought", async () => {
+    installFakeWebSocket();
+    const { hub, requests } = await readyHub(null, makeSnapshot({ seq: 10, bootId: BOOT_A, conversations: [makeConvSnapshot([])] }));
+    onTestFinished(() => hub.dispose());
+    const socket = FakeWebSocket.last;
+    socket.open();
+    const heard: [number, boolean, string][] = [];
+    hub.streams.onMessage(1, (message, isLive) => heard.push([message.id, isLive, hub.streams.getSnapshot(1).text]));
+    socket.push({ type: "session.stream", mode: "reset", conversationId: 1, sessionId: 1, streamSeq: 1, delta: "reply" });
+    socket.push(messageChange(11, "message.created", makeMessage({ id: 2, text: "reply" })));
+    socket.push(messageChange(12, "message.created", makeUserMessage({ id: 3 })));
+    socket.push({ type: "resync" });
+    socket.push(messageChange(13, "message.created", makeMessage({ id: 4, text: "missed" })));
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    requests[1]!.resolve(makeSnapshot({ seq: 12, bootId: BOOT_A, conversations: [makeConvSnapshot([])] }));
+    await vi.waitFor(() => expect(hub.state.seq).toBe(13));
+    expect(heard).toEqual([[2, true, "reply"], [4, false, ""]]);
+  });
+
   it.each(["commit", "idle", "ended", "broken", "turn end"] as const)("drops the live draft after %s without a clear frame", async (end) => {
     installFakeWebSocket();
     const { hub } = await readyHub(null, makeSnapshot({ seq: 1, conversations: [makeConvSnapshot([])] }));
@@ -530,6 +549,30 @@ describe("DeviceHub（zustand store 驱动）", () => {
 
     hub.dispose();
   });
+});
+
+it("reads earlier messages again when one of them ended on the way, so it is not shown as still open", async () => {
+  const request = (meta: object = {}) => makeMessage({ id: 5, conversationId: 1, text: "Send it?", meta: { needsUser: true, options: ["Yes"], ...meta } });
+  const api = new FakeApi(makeSnapshot({ seq: 2, conversations: [makeConvSnapshot([makeUserMessage({ id: 10, conversationId: 1, text: "Later" })], { hasMore: true })] }));
+  const pages: ((messages: ReturnType<typeof makeMessage>[]) => void)[] = [];
+  api.older = () => new Promise((resolve) => pages.push((messages) => resolve({ status: 200, body: { messages, hasMore: false } })));
+  api.install();
+  installFakeWebSocket();
+  const hub = new DeviceHub(LOCAL_DEVICE, localClient, () => {});
+  onTestFinished(() => hub.dispose());
+  hub.start();
+  await vi.waitFor(() => expect(hub.state.phase).toBe("ready"));
+  FakeWebSocket.last.open();
+  const loading = hub.loadOlder(1);
+  await vi.waitFor(() => expect(pages).toHaveLength(1));
+  FakeWebSocket.last.push(messageChange(3, "message.updated", request({ answered: true })));
+  pages[0]!([request()]);
+  await vi.waitFor(() => expect(pages).toHaveLength(2));
+  expect(hub.state.conversations[1]!.messages.map(({ id }) => id)).toEqual([10]);
+  pages[1]!([request({ answered: true })]);
+  await loading;
+  expect(hub.state.conversations[1]!.messages.map(({ id, meta }) => [id, meta?.answered])).toEqual([[5, true], [10, undefined]]);
+  expect(pages).toHaveLength(2);
 });
 
 describe("DeviceHub 按需拉取", () => {

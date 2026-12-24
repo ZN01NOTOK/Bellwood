@@ -1,6 +1,5 @@
 import { DEVICE_PROXY_PREFIX, type Change, type DeviceId, type LedgerSnapshot, type PushPayload } from "./api.ts";
 import { attachmentsOf } from "./attachments.ts";
-import { pendingDecisionsOf, type PendingDecision } from "./decisions.ts";
 import {
   askOf,
   isHandoverTraffic,
@@ -19,7 +18,7 @@ import {
 } from "./domain.ts";
 import { ROUTER_ACTIVE_ITEMS_SNAPSHOT_MAX, ROUTER_RECENT_COMMANDS_SNAPSHOT_MAX } from "./limits.ts";
 import { isRewoundMessage } from "./rewind.ts";
-import { emptyRouterSlice, type RouterItem, type RouterReportItem, type RouterSlice } from "./router.ts";
+import { emptyRouterSlice, type RouterSlice } from "./router.ts";
 import { normalizeTaskGraph, normalizeTaskGraphs } from "./task-graph-compat.ts";
 
 export const WAITING_SETTLE_MS = 3_000;
@@ -34,7 +33,6 @@ export interface ReminderState {
   sessions: SessionState[];
   router?: RouterSlice;
   activeTaskGraphs?: TaskGraph[];
-  pendingSandboxCards?: readonly { id: number }[];
   pending: readonly { conversationId: ConversationId; phase: "sending" | "failed" }[];
 }
 
@@ -225,89 +223,6 @@ export function allPendingAsks(state: ReminderState): { conversationId: Conversa
   }
   byPms.set(state.pms, out);
   return out;
-}
-
-const unreadReportsCache = new WeakMap<readonly RouterItem[], WeakMap<readonly Pm[], RouterReportItem[]>>();
-const NO_REPORTS: RouterReportItem[] = [];
-
-export function unreadRouterReports(state: Pick<ReminderState, "pms" | "router">): RouterReportItem[] {
-  const items = state.router?.items;
-  if (!items || items.length === 0) return NO_REPORTS;
-  let byPms = unreadReportsCache.get(items);
-  if (!byPms) {
-    byPms = new WeakMap();
-    unreadReportsCache.set(items, byPms);
-  }
-  const cached = byPms.get(state.pms);
-  if (cached !== undefined) return cached;
-
-  const archivedPms = new Set<PmId>();
-  for (const pm of state.pms) {
-    if (pm.archivedAt != null) archivedPms.add(pm.id);
-  }
-  const found = items
-    .filter((item): item is RouterReportItem => item.kind === "report" && item.status === "unread" && !archivedPms.has(item.pmId))
-    .toSorted((a, b) => b.createdAt - a.createdAt || b.id - a.id);
-  const res = found.length === 0 ? NO_REPORTS : found;
-  byPms.set(state.pms, res);
-  return res;
-}
-
-export function askingConversations(state: ReminderState, deviceId = "local"): Set<ConversationId> {
-  const set = new Set<ConversationId>();
-  for (const { conversationId } of allPendingAsks(state)) {
-    set.add(conversationId);
-  }
-  for (const decision of pendingDecisionsOf(state, deviceId)) {
-    set.add(decision.conversationId);
-  }
-  return set;
-}
-
-export interface RouterReminderSummary {
-  pendingCount: number;
-  unreadReportCount: number;
-  subtitle: string;
-}
-
-export function routerReminderSummary(
-  devices: readonly { deviceId: string; state: ReminderState }[],
-): RouterReminderSummary {
-  let pendingCount = 0;
-  let sandboxCount = 0;
-  let unreadReportCount = 0;
-  let topDecision: PendingDecision | null = null;
-  let topReport: RouterReportItem | null = null;
-
-  for (const { deviceId, state } of devices) {
-    const decisions = pendingDecisionsOf(state, deviceId);
-    pendingCount += decisions.length;
-    sandboxCount += state.pendingSandboxCards?.length ?? 0;
-    const firstDec = decisions[0];
-    if (
-      firstDec !== undefined &&
-      (topDecision === null ||
-        firstDec.createdAt > topDecision.createdAt ||
-        (firstDec.createdAt === topDecision.createdAt && firstDec.key.localeCompare(topDecision.key) < 0))
-    ) {
-      topDecision = firstDec;
-    }
-
-    const reports = unreadRouterReports(state);
-    unreadReportCount += reports.length;
-    const firstRep = reports[0];
-    if (
-      firstRep !== undefined &&
-      (topReport === null ||
-        firstRep.createdAt > topReport.createdAt ||
-        (firstRep.createdAt === topReport.createdAt && firstRep.id > topReport.id))
-    ) {
-      topReport = firstRep;
-    }
-  }
-
-  const subtitle = topDecision?.question ?? (sandboxCount > 0 ? "Worker sandbox approval" : topReport?.summary ?? "All clear");
-  return { pendingCount: pendingCount + sandboxCount, unreadReportCount, subtitle };
 }
 
 export function renewingIn(messages: Message[]): boolean {

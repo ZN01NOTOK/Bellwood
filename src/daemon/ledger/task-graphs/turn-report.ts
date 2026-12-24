@@ -7,7 +7,7 @@ import {
   type ParsedWorkerReport,
 } from "../../../shared/worker.ts";
 import { stepDeliverablesOfReport } from "../../deliverables.ts";
-import { extractReportPrUrl } from "../../markdown.ts";
+import { extractReportPrUrl } from "../../../shared/markdown.ts";
 import type { Pending } from "../context.ts";
 import { formatStepWaitingPmMessage } from "../task-graph-handoff.ts";
 import type { ReportMessage } from "../workers.ts";

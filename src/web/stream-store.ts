@@ -1,7 +1,7 @@
 import { MAX_STREAMING_TEXT_CHARS } from "../shared/limits.ts";
 import { STREAM_STORE_MAX_CONVERSATIONS } from "./limits.ts";
 import type { SessionStreamDeltaMessage } from "../shared/api.ts";
-import type { ConversationId, SessionId, SessionState } from "../shared/domain.ts";
+import type { ConversationId, Message, SessionId, SessionState } from "../shared/domain.ts";
 
 export interface LiveStreamEntry {
   readonly sessionId: SessionId | null;
@@ -28,6 +28,11 @@ export interface LiveStreamStore {
 
   subscribe(conversationId: ConversationId, listener: () => void): () => void;
 
+  /** Says that a message of the agent was kept, before it is on the page and before the stream that it ends is cleared. A message is not live when a recovery brings it late. */
+  announce(message: Message, isLive: boolean): void;
+
+  onMessage(conversationId: ConversationId, listener: (message: Message, isLive: boolean) => void): () => void;
+
   hasActiveDeltaStream(): boolean;
 
   size(): number;
@@ -40,9 +45,19 @@ const empty: LiveStreamEntry = { sessionId: null, streamSeq: 0, text: "", active
 export function createLiveStreamStore(options: LiveStreamStoreOptions = {}): LiveStreamStore {
   const entries = new Map<ConversationId, LiveStreamEntry>();
   const listeners = new Map<ConversationId, Set<() => void>>();
+  const messageListeners = new Map<ConversationId, Set<(message: Message, isLive: boolean) => void>>();
   const maxChars = options.maxTextChars ?? MAX_STREAMING_TEXT_CHARS;
   function notify(id: ConversationId) {
     listeners.get(id)?.forEach((fn) => fn());
+  }
+  function listen<T>(groups: Map<ConversationId, Set<T>>, id: ConversationId, fn: T) {
+    const group = groups.get(id) ?? new Set();
+    groups.set(id, group);
+    group.add(fn);
+    return () => {
+      group.delete(fn);
+      if (!group.size) groups.delete(id);
+    };
   }
   function put(id: ConversationId, sessionId: SessionId, streamSeq: number, text: string) {
     const previous = entries.get(id);
@@ -82,15 +97,9 @@ export function createLiveStreamStore(options: LiveStreamStoreOptions = {}): Liv
       if (entry?.active && entry.sessionId !== null && (sessionId == null || entry.sessionId === sessionId)) put(id, entry.sessionId, entry.streamSeq, "");
     },
     getSnapshot: (id) => entries.get(id) ?? empty,
-    subscribe(id, fn) {
-      const group = listeners.get(id) ?? new Set();
-      listeners.set(id, group);
-      group.add(fn);
-      return () => {
-        group.delete(fn);
-        if (!group.size) listeners.delete(id);
-      };
-    },
+    subscribe: (id, fn) => listen(listeners, id, fn),
+    announce: (message, isLive) => messageListeners.get(message.conversationId)?.forEach((fn) => fn(message, isLive)),
+    onMessage: (id, fn) => listen(messageListeners, id, fn),
     hasActiveDeltaStream() {
       for (const entry of entries.values()) if (entry.streamSeq > 0 && entry.active) return true;
       return false;

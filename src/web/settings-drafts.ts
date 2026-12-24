@@ -1,6 +1,8 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentVendor } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
+import { useLeaveCheck } from "./leave-checks.ts";
+import type { DeviceSettings } from "./settings-model.ts";
 
 export interface ProviderSheetTarget {
   readonly id: number;
@@ -133,3 +135,21 @@ export function useRelayDraft() {
 }
 
 export type RelayDraftApi = ReturnType<typeof useRelayDraft>;
+
+/** What Settings is editing about the computers. It ends when they are off the screen, which is null, and when the computer itself is gone. */
+export function useComputersDrafts(shown: DeviceSettings | null): { readonly rename: ComputerRenameApi; readonly relayDraft: RelayDraftApi; readonly isUnsaved: boolean } {
+  const rename = useComputerRename();
+  const relayDraft = useRelayDraft();
+  const renamed = shown?.devices.find((device) => device.key === rename.rename?.deviceKey);
+  const isUnsaved = (renamed !== undefined && rename.rename?.name !== renamed.info.name) || relayDraft.url.trim() !== "";
+  useLeaveCheck("unsaved", isUnsaved);
+  useEffect(() => {
+    if (shown === null) {
+      rename.finish();
+      relayDraft.reset();
+    } else if (rename.rename !== null && renamed === undefined) {
+      rename.finish();
+    }
+  }, [shown, renamed, rename, relayDraft]);
+  return { rename, relayDraft, isUnsaved };
+}

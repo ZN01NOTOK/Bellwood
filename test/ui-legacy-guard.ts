@@ -3,7 +3,7 @@ import { Visitor, type Node, type parseSync } from "oxc-parser";
 import { UI_PART_EXPORTS, UI_PARTS } from "../src/shared/ui-target.ts";
 import { memberPropertyName, staticStringValue } from "./ast-guard.ts";
 import { lineNumberAt } from "./css-guard.ts";
-import { buildUiGraph, drawsItself, isPartFile, NEXT_DIR, REACT_FACTORIES } from "./ui-graph.ts";
+import { buildUiGraph, DESKTOP_ENTRY, drawsItself, isPartFile, NEXT_DIR, REACT_FACTORIES } from "./ui-graph.ts";
 import type { HigGuardHit } from "./ui-hig-guard.ts";
 
 const APP = "src/web/App.tsx";
@@ -64,7 +64,7 @@ export function targetImplementations(file: string, program: Program, owners: ty
 const appearance = /(?:^|[\s:])(?:bg-|text-|font-|leading-|tracking-|border(?:-|\b)|rounded|ring-|shadow|outline-|opacity-|fill-|stroke-|decoration-|animate-|transition-|duration-|ease-)|#[\da-f]{6}\b|var\(--/i;
 const interactive = /^(?:on(?:Click|DoubleClick|Key|Pointer|Mouse|Touch|Drag|Drop|Focus|Blur|Submit|Change|Input)|contentEditable|tabIndex)/;
 
-function findings(file: string, source: string, program: Program, module: ReturnType<typeof parseSync>["module"], owners: typeof UI_PART_EXPORTS, imports: Set<string>) {
+function findings(file: string, source: string, program: Program, module: ReturnType<typeof parseSync>["module"], owners: typeof UI_PART_EXPORTS, imports: Set<string>, desktop: Set<string>) {
   const hits: Omit<HigGuardHit, "check">[] = [];
   const targets = targetImplementations(file, program, owners);
   const factories = new Set(module.staticImports.flatMap(({ entries, moduleRequest }) =>
@@ -114,7 +114,11 @@ function findings(file: string, source: string, program: Program, module: Return
     ImportExpression(node) {
       const path = staticStringValue(node.source);
       if (path === null) unresolvedImport = true;
-      if (path?.startsWith(".")) imports.add(posix.join(posix.dirname(file), path));
+      if (path?.startsWith(".")) {
+        const loaded = posix.join(posix.dirname(file), path);
+        // The new desktop never runs on a phone, so what only it reaches is not the phone's either.
+        (file === APP && loaded === DESKTOP_ENTRY ? desktop : imports).add(loaded);
+      }
       if (node.source.type !== "Literal") record("dynamic-import", node);
     },
   }).visit(program);
@@ -134,7 +138,7 @@ export function legacyFindings(sources: Iterable<[string, string]>, owners = UI_
     if (file.startsWith("src/web/mobile/")) mobile.add(file);
     const dependencies = runtimeImports(file, parsed.module, desktop);
     edges.set(file, dependencies);
-    const found = findings(file, source, parsed.program as unknown as Program, parsed.module, owners, dependencies);
+    const found = findings(file, source, parsed.program as unknown as Program, parsed.module, owners, dependencies, desktop);
     if (found.unresolvedImport) unresolved.add(file);
     if (!file.startsWith("src/web/") || file.startsWith(NEXT_DIR)) continue;
     hits.push(...found.hits);

@@ -15,12 +15,9 @@ import {
   ReminderTracker,
   WAITING_SETTLE_MS,
   applyReminderChange,
-  askingConversations,
   pendingAsks,
   reminderPayload,
   reminderStateFrom,
-  routerReminderSummary,
-  unreadRouterReports,
   visibleSessionOf,
   waitingConversations,
   type ReminderState,
@@ -52,14 +49,6 @@ function snapshot(over: { pm1?: Message[]; sessions?: SessionState[] } = {}): St
 
 let seq = 100;
 const change = (c: Omit<Change, "seq">): Change => ({ ...c, seq: ++seq }) as Change;
-
-it("counts sandbox approvals across devices and shows their reminder when no ordinary decision is waiting", () => {
-  const state = reminderStateFrom(snapshot());
-  expect(routerReminderSummary([
-    { deviceId: "local", state: { ...state, pendingSandboxCards: [{ id: 1 }] } },
-    { deviceId: DEVICE, state: { ...state, pendingSandboxCards: [{ id: 1 }, { id: 2 }] } },
-  ])).toEqual({ pendingCount: 3, unreadReportCount: 0, subtitle: "Worker sandbox approval" });
-});
 
 describe("规则（从 web/selectors.ts 搬来，行为不变）", () => {
   it("等你：项目经理停下、最后一条是它说的、上次看之后有新消息", () => {
@@ -215,8 +204,8 @@ describe("reminderPayload：推送只带标题，不带正文", () => {
   });
 });
 
-describe("Router 跨设备汇总：PendingDecision 与未读 Router 汇报", () => {
-  it("汇总跨设备待决项与未读汇报，不重复计入已有 hub ask 的对话，归档 PM 自动排除，副标题优先级严格为待决问题 > 未读摘要 > All clear", () => {
+describe("Router 待决项随变更更新", () => {
+  it("跨设备各算各的待决项，同一提问不重复，归档 PM 自动排除，答完或收起汇报后都清掉", () => {
     const localSnap = snapshot({
       pm1: [ask({ id: 5 })],
     });
@@ -324,22 +313,10 @@ describe("Router 跨设备汇总：PendingDecision 与未读 Router 汇报", () 
     const localState = reminderStateFrom(localSnap);
     const remoteState = reminderStateFrom(remoteSnap);
 
-    // 对话 1 同时有 ask#5 与绑着 ask#5 的 decision#11，只算一次对话 1；对话 3 有无 ask 消息的 gate-1，也算在等你确定里
-    expect([...askingConversations(localState)]).toEqual([1]);
-    expect([...askingConversations(remoteState)]).toEqual([3]);
-    // 用户在对话 1 发着消息：卡照样在等，发消息不回答任何卡
-    expect([...askingConversations({ ...localState, pending: [{ conversationId: 1, phase: "sending" }] })]).toEqual([1]);
-    expect(unreadRouterReports(localState).map((r) => r.id)).toEqual([12]);
+    // 对话 1 的 ask#5 与绑着它的 decision#11 是同一项；归档 PM 的旧问题不算
+    expect(pendingDecisionsOf(localState).map((d) => d.askMessageId)).toEqual([5]);
+    expect(pendingDecisionsOf(remoteState, DEVICE).map((d) => d.question)).toEqual(["远端切 50% 流量？"]);
 
-    const both = routerReminderSummary([
-      { deviceId: "local", state: localState },
-      { deviceId: DEVICE, state: remoteState },
-    ]);
-    expect(both.pendingCount).toBe(2);
-    expect(both.unreadReportCount).toBe(1);
-    expect(both.subtitle).toBe("远端切 50% 流量？");
-
-    // 拍板完所有待决项后，副标题降级到最新未读汇报摘要；再全部归档后回到 All clear
     const afterResolveLocal = applyReminderChange(
       localState,
       change({
@@ -364,30 +341,13 @@ describe("Router 跨设备汇总：PendingDecision 与未读 Router 汇报", () 
         },
       }),
     );
-    const onlyReport = routerReminderSummary([
-      { deviceId: "local", state: afterResolveLocal },
-      { deviceId: DEVICE, state: afterResolveRemote },
-    ]);
-    expect(onlyReport).toEqual({
-      pendingCount: 0,
-      unreadReportCount: 1,
-      subtitle: "老马完成了第 1 波接口验收",
-    });
-
+    expect(pendingDecisionsOf(afterResolveLocal)).toEqual([]);
+    expect(pendingDecisionsOf(afterResolveRemote, DEVICE)).toEqual([]);
     const archivedAll = applyReminderChange(
       afterResolveLocal,
       change({ type: "router.reports.archived_all", data: { archivedIds: [12], updatedAt: T0 + 200 } }),
     );
-    expect(
-      routerReminderSummary([
-        { deviceId: "local", state: archivedAll },
-        { deviceId: DEVICE, state: afterResolveRemote },
-      ]),
-    ).toEqual({
-      pendingCount: 0,
-      unreadReportCount: 0,
-      subtitle: "All clear",
-    });
+    expect(archivedAll.router?.items.filter((item) => item.kind === "report" && item.status === "unread")).toEqual([]);
   });
 
   it("跨端旧版本 Peer 兼容：未升级远端推来 waiting_user / skipped 旧节点时，提醒与待拍板投影正常识别且保持 === 引用稳定", () => {
@@ -471,14 +431,6 @@ describe("Router 跨设备汇总：PendingDecision 与未读 Router 汇报", () 
     expect(firstDirect[0]).toMatchObject({
       question: "远端旧门禁要不要放行？",
       source: { kind: "gate", blockedNodeCount: 1, nextNodeTitles: ["真正受阻的下游"] },
-    });
-
-    const state = reminderStateFrom(rawSnap);
-    expect(askingConversations(state, DEVICE).has(1)).toBe(true);
-    expect(routerReminderSummary([{ deviceId: DEVICE, state }])).toEqual({
-      pendingCount: 1,
-      unreadReportCount: 0,
-      subtitle: "远端旧门禁要不要放行？",
     });
   });
 });

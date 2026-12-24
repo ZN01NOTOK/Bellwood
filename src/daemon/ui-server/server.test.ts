@@ -43,6 +43,7 @@ import {
   type RetryRouterCommandRequest,
   vendorSpec,
   type StateSnapshot,
+  type VendorSyncApplyRequest,
   type WaitingCardsPage,
   type WsServerMessage,
 } from "../../shared/index.ts";
@@ -1419,8 +1420,9 @@ describe("项目准备命令", () => {
     expect((await call("PUT", "/api/projects/abc/setup-command", { body: { command: null } })).statusCode).toBe(400);
   });
 
-  it("POST /api/vendor-sync/apply 成功后触发 capabilityInventory.invalidate", async () => {
+  it("POST /api/vendor-sync/apply 成功后触发 capabilityInventory.invalidate；确认要带身份，旧页面只带名字的确认整个拒绝", async () => {
     let invalidated = 0;
+    const applied: VendorSyncApplyRequest[] = [];
     await app.close();
     app = createUiServer({
       ledger: ledger.asLedger(),
@@ -1432,15 +1434,19 @@ describe("项目准备命令", () => {
       db,
       vendorSync: {
         preview: () => ({ scannedAt: 1, mcpServers: [], skills: [], nonSyncable: [], truncated: false }),
-        apply: () => ({
-          backupId: "b1",
-          syncedMcpCount: 1,
-          removedMcpCount: 0,
-          linkedSkillCount: 0,
-          unlinkedSkillCount: 0,
-          preservedPrivateSkillCount: 0,
-          updatedFiles: 1,
-        }),
+        apply: (request) => {
+          applied.push(request);
+          return {
+            backupId: "b1",
+            syncedMcpCount: 1,
+            unconfirmedMcpKeys: [],
+            removedMcpCount: 0,
+            linkedSkillCount: 0,
+            unlinkedSkillCount: 0,
+            preservedPrivateSkillCount: 0,
+            updatedFiles: 1,
+          };
+        },
       },
       capabilityInventory: {
         get: async () => ({ scannedAt: 1, items: [], groups: [], truncated: false }),
@@ -1451,16 +1457,16 @@ describe("项目准备命令", () => {
     });
     await app.ready();
 
-    const res = await call("POST", "/api/vendor-sync/apply", {
-      body: {
-        selectedMcpKeys: ["codegraph"],
-        removeMcpKeys: [],
-        selectedSkillKeys: [],
-        removeSkillKeys: [],
-      },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(invalidated).toBe(1);
+    const body = { selectedMcpKeys: ["codegraph"], removeMcpKeys: [], selectedSkillKeys: [], removeSkillKeys: [] };
+    const send = async (extra: object) => (await call("POST", "/api/vendor-sync/apply", { body: { ...body, ...extra } })).statusCode;
+    const confirmedHostBound = [{ key: "codegraph", boundTo: { app: "ChatGPT", vendors: ["codex"] } }];
+    expect(await send({ confirmedHostBound })).toBe(200);
+    expect(await send({ confirmedHostBoundMcpKeys: [] })).toBe(200);
+    expect(applied).toEqual([{ ...body, confirmedHostBound }, body]);
+    expect(invalidated).toBe(2);
+    expect(await send({ confirmedHostBoundMcpKeys: ["codegraph"] })).toBe(409);
+    expect(await send({ confirmedHostBound: [{ key: "codegraph", boundTo: { app: "ChatGPT", vendors: [] } }] })).toBe(400);
+    expect(applied).toHaveLength(2);
   });
 });
 

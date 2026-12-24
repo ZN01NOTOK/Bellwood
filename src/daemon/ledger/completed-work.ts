@@ -16,7 +16,7 @@ import {
   type WorkerId,
   type WorkerMessageMeta,
 } from "../../shared/index.ts";
-import { extractReportPrUrl } from "../markdown.ts";
+import { extractReportPrUrl } from "../../shared/markdown.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
 import { readStoredArtifact, workerIdsOf } from "./task-graphs/rows.ts";

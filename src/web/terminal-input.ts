@@ -1,6 +1,9 @@
 import { TERMINAL_WS_INPUT_MAX_BYTES } from "../shared/limits.ts";
 import { byteLength } from "./format.ts";
 
+export const TERMINAL_TAKEN_OVER = "Terminal opened in another view";
+export const TERMINAL_MISSING = "Unknown terminal";
+
 type PendingInput = { kind: "keys" | "paste"; data: string };
 
 export class TerminalInputBuffer {

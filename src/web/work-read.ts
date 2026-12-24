@@ -2,7 +2,7 @@ import { replaceEqualDeep, type InfiniteData, type Query, type QueryClient, type
 import type { WorkPage, WorkQuery } from "../shared/task-groups.ts";
 import { ApiError } from "./client.ts";
 import { newClientId } from "./format.ts";
-import { WORK_PLACE_READS_MAX } from "./limits.ts";
+import { COMPLETED_WORK_MAX_PAGES, WORK_PLACE_READS_MAX, WORK_WHOLE_READS_MAX } from "./limits.ts";
 import type { WorkAccess, WorkAnchor } from "./work-visit.ts";
 
 /** Where a page starts: an address the server gave, the rows it is read around, or null for the top. */
@@ -23,6 +23,38 @@ export type ReadWorkPage = (at: { cursor?: string; around?: string }, signal: Ab
 
 /** A page address that no longer works, as opposed to a request the server refuses in any form. */
 class WindowExpired extends Error {}
+
+const isExpired = (error: unknown) => error instanceof ApiError && (error.status === 400 || error.status === 409);
+
+/**
+ * Answers every read with all pages from the top joined into one, so nobody is missing and no half of a change is shown.
+ * Pages of two versions are never joined, and a page that fails fails the whole read.
+ */
+export function readWhole(read: ReadWorkPage): ReadWorkPage {
+  return async (_at, signal) => {
+    let pages: WorkPage[] = [];
+    for (let reads = 0; reads < WORK_WHOLE_READS_MAX; reads++) {
+      const cursor = pages.at(-1)?.next;
+      let page: WorkPage;
+      try {
+        page = await read(cursor ? { cursor } : {}, signal);
+      } catch (error) {
+        if (!cursor || !isExpired(error)) throw error;
+        pages = [];
+        continue;
+      }
+      if (pages.length > 0 && page.revision !== pages[0]!.revision) {
+        pages = [];
+        continue;
+      }
+      pages.push(page);
+      if (page.next === null || pages.length === COMPLETED_WORK_MAX_PAGES) {
+        return { ...pages[0]!, items: pages.flatMap((part): unknown[] => part.items), next: null, previous: null } as WorkPage;
+      }
+    }
+    throw new Error("The list kept changing while it was read");
+  };
+}
 
 /** Only what changes the answer names a list; where its reader is or how it is reached does not. */
 export function workFilterOf(filter: WorkQuery): WorkQuery {
@@ -147,7 +179,7 @@ export function workReader(filter: WorkQuery, access: WorkAccess, read: ReadWork
     try {
       return await read({ cursor: start }, signal);
     } catch (error) {
-      if (error instanceof ApiError && (error.status === 400 || error.status === 409)) throw new WindowExpired();
+      if (isExpired(error)) throw new WindowExpired();
       throw error;
     }
   }

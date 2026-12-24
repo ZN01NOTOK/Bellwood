@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RouterDecisionItem, StateSnapshot } from "../shared/index.ts";
+import type { RouterDecisionItem, StateSnapshot, WaitingCardsPage } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import {
   changeOf,
@@ -48,6 +48,7 @@ function snapshot(archived = false): StateSnapshot {
     ],
     sessions: [makeSession({ sessionId: 10, conversationId: 1, pmId: 1 }), makeSession({ sessionId: 20, conversationId: 2, pmId: 2 })],
   });
+  snap.waitingCoverage = { version: 1, decisionsTruncated: true, sandboxTruncated: false, appTruncated: false, serverNow: Date.now() };
   snap.router = {
     ...snap.router,
     items: [
@@ -58,10 +59,15 @@ function snapshot(archived = false): StateSnapshot {
   return snap;
 }
 
+const listOf = (...items: RouterDecisionItem[]): WaitingCardsPage => ({
+  cards: items.map(({ id, askMessageId, question, createdAt }) => ({ origin: "decision", itemId: id, askMessageId: askMessageId!, question, createdAt })),
+  next: null, seq: 10, serverNow: Date.now(),
+});
+
 async function boot(snap: StateSnapshot) {
   window.history.replaceState(null, "", "/#/c/1");
   const api = new FakeApi(snap);
-  api.pendingCards = pmId => ({ status: 200, body: pmId === 1 ? [oldItem, loadedItem] : [] });
+  api.waitingCards = pmId => ({ status: 200, body: pmId === 1 ? listOf(oldItem, loadedItem) : listOf() });
   api.older = () => ({
     status: 200,
     body: { messages: [oldAsk], hasMore: false },
@@ -94,13 +100,13 @@ describe("Needs you after a reload", () => {
     const api = await boot(snapshot());
     await user.click(await screen.findByRole("button", { name: /^Show work panel/ }));
     const panel = await screen.findByRole("complementary", { name: "Work panel" });
-    expect(rowsOf(panel)).toEqual(["Keep the old schedule?, waiting on you", "Ship it today?, waiting on you"]);
+    await waitFor(() => expect(rowsOf(panel)).toEqual(["Keep the old schedule?, waiting on you", "Ship it today?, waiting on you"]));
 
     await user.click(within(panel).getByRole("button", { name: "Keep the old schedule?, waiting on you" }));
     await waitFor(() => expect(api.callsTo("GET", /^\/api\/conversations\/1\/messages$/).length).toBeGreaterThan(0));
     await within(screen.getByRole("main")).findByText("Keep the old schedule?");
 
-    api.pendingCards = () => ({ status: 200, body: [loadedItem] });
+    api.waitingCards = () => ({ status: 200, body: { ...listOf(loadedItem), seq: 51 } });
     act(() => {
       FakeWebSocket.last.push(messageChange(50, "message.updated", { ...oldAsk, meta: { needsUser: true, answered: true } }));
       FakeWebSocket.last.push(changeOf(51, "router.item.updated", { item: { ...oldItem, status: "resolved", updatedAt: 9_999 } }));
@@ -113,31 +119,32 @@ describe("Needs you after a reload", () => {
     const api = await boot(snapshot());
     await user.click(await screen.findByRole("button", { name: /^Show work panel/ }));
     const panel = await screen.findByRole("complementary", { name: "Work panel" });
-    expect(rowsOf(panel)).toHaveLength(2);
-    api.pendingCards = () => ({ status: 200, body: [loadedItem] });
+    await waitFor(() => expect(rowsOf(panel)).toHaveLength(2));
+    api.waitingCards = () => ({ status: 200, body: { ...listOf(loadedItem), seq: 50 } });
     act(() => FakeWebSocket.last.push(changeOf(50, "router.item.updated", { item: { ...oldItem, status: "resolved", updatedAt: 9_999 } })));
     await waitFor(() => expect(rowsOf(screen.getByRole("complementary", { name: "Work panel" }))).toEqual(["Ship it today?, waiting on you"]));
   });
 
-  it("does not restore a stale loaded card while retrying a failed ledger read", async () => {
+  it("keeps the other question through a failed ledger read, and a stale answer to the retry does not bring the answered one back", async () => {
     const user = userEvent.setup();
     const api = await boot(snapshot());
     await user.click(await screen.findByRole("button", { name: /^Show work panel/ }));
-    await screen.findByRole("region", { name: "Needs you" });
-    api.pendingCards = () => ({ status: 503, body: { error: "Unavailable" } });
+    const panel = await screen.findByRole("complementary", { name: "Work panel" });
+    await waitFor(() => expect(rowsOf(panel)).toHaveLength(2));
+    api.waitingCards = () => ({ status: 503, body: { error: "Unavailable" } });
     act(() => FakeWebSocket.last.push(changeOf(50, "router.item.updated", { item: { ...oldItem, status: "resolved" } })));
-    const retry = await within(screen.getByRole("complementary", { name: "Work panel" })).findByRole("button", { name: "Retry" });
-    expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
-    api.pendingCards = () => ({ status: 200, body: [oldItem] });
+    const retry = await within(panel).findByRole("button", { name: "Retry" });
+    expect(rowsOf(panel)).toEqual(["Ship it today?, waiting on you"]);
+    api.waitingCards = () => ({ status: 200, body: { ...listOf(oldItem, loadedItem), seq: 50 } });
     await user.click(retry);
-    await screen.findByRole("region", { name: "Needs you" });
-    expect(rowsOf(screen.getByRole("complementary", { name: "Work panel" }))).toEqual(["Keep the old schedule?, waiting on you"]);
+    await waitFor(() => expect(within(panel).queryByRole("button", { name: "Retry" })).toBeNull());
+    expect(rowsOf(panel)).toEqual(["Ship it today?, waiting on you"]);
   });
 
   it("shows no stored question for an archived PM", async () => {
     const api = await boot(snapshot(true));
     await waitFor(() => expect(within(screen.getByRole("main")).getByText("Ship it today?")).toBeInTheDocument());
     expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
-    expect(api.callsTo("GET", /pending-cards$/)).toHaveLength(0);
+    expect(api.callsTo("GET", /pms\/1\/pending-cards$/)).toHaveLength(0);
   });
 });

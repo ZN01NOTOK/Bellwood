@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -6,6 +6,8 @@ import { TargetSettingsRow } from "../components/SettingsList.tsx";
 import { COPIED_RESET_MS, SETTLE_MS } from "../limits.ts";
 import { TargetButton, TargetIconButton } from "./button.tsx";
 import { TargetWindow } from "./dialog.tsx";
+import { TargetField } from "./input.tsx";
+import { Popover, PopoverTrigger, TargetPopoverContent } from "./popover.tsx";
 import { GroupTitle } from "./row.tsx";
 import { TargetSelect } from "./select.tsx";
 
@@ -42,6 +44,31 @@ it("points onward only when the row opens a page or unfolds, not when it acts in
   expect([arrows(/Switch account/), arrows(/Skills/), arrows(/Sign out/)]).toEqual([1, 1, 0]);
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(out).toHaveBeenCalledTimes(1);
+});
+
+it("opens a popover from the whole row, points down either way and gets the focus back", async () => {
+  const opened = vi.fn();
+  const view = (busy: boolean) => (
+    <Popover onOpenChange={opened}>
+      <PopoverTrigger asChild><TargetSettingsRow label="Model" value="Opus" busy={busy} /></PopoverTrigger>
+      <TargetPopoverContent aria-label="Change model">Models</TargetPopoverContent>
+    </Popover>
+  );
+  const { rerender } = render(<><TargetSettingsRow label="Skills" expanded={false} onOpen={() => {}} />{view(true)}</>);
+  const row = screen.getByRole("button", { name: /Model/ });
+  const down = screen.getByRole("button", { name: "Skills" }).querySelector("svg")!.innerHTML;
+  await userEvent.click(row);
+  expect(opened).not.toHaveBeenCalled();
+  rerender(<><TargetSettingsRow label="Skills" expanded={false} onOpen={() => {}} />{view(false)}</>);
+  expect(row).toHaveAttribute("aria-expanded", "false");
+  expect(row.querySelector(".t-set-turn svg")!.innerHTML).toBe(down);
+  await userEvent.click(screen.getByText("Opus"));
+  expect(screen.getByRole("dialog", { name: "Change model" })).toBeInTheDocument();
+  expect(row).toHaveAttribute("aria-expanded", "true");
+  expect(row.querySelector(".t-set-turn svg")!.innerHTML).toBe(down);
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(row).toHaveFocus();
 });
 
 it("shows a check only after a copy that worked", async () => {
@@ -85,12 +112,67 @@ it("says what is wrong under the row and ties it to the row", () => {
   expect(screen.getByRole("group", { name: "Workspace" })).toHaveAccessibleDescription("Couldn’t save the folder");
 });
 
+it("stays a row between its neighbors while a field or a sentence takes its place", async () => {
+  const leave = vi.fn();
+  const answered = vi.fn();
+  const { container } = render(
+    <TargetWindow open onClose={leave} label="Settings">
+      <TargetSettingsRow label="Studio Mac" swap={{ field: <TargetField aria-label="Computer name" error="Couldn’t rename Studio Mac" />, buttons: <TargetButton>Save</TargetButton>, onEscape: answered }} />
+      <TargetSettingsRow label="Relay" swap={{ field: <TargetField aria-label="Relay URL" />, keepsLabel: true, buttons: <TargetButton>Default</TargetButton> }} />
+      <TargetSettingsRow label="Is Tokyo showing 123 456?" swap={{ busy: true, buttons: <TargetButton>No</TargetButton> }} />
+      <TargetSettingsRow label="Tokyo" />
+    </TargetWindow>,
+  );
+  expect(container.ownerDocument.querySelectorAll(".t-set + .t-set")).toHaveLength(3);
+  const renamed = screen.getByRole("group", { name: "Studio Mac" });
+  expect(renamed).not.toHaveTextContent(/^Studio Mac/);
+  expect(screen.getByRole("group", { name: "Relay" })).toHaveTextContent("Relay");
+  expect(within(screen.getByRole("group", { name: /Is Tokyo/ })).getByRole("img", { name: "Loading" })).toBeInTheDocument();
+  const field = screen.getByRole("textbox", { name: "Computer name" });
+  field.focus();
+  fireEvent.keyDown(field, { key: "Escape", isComposing: true });
+  expect(answered).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Escape}");
+  expect([answered.mock.calls.length, leave.mock.calls.length]).toEqual([1, 0]);
+  screen.getByRole("textbox", { name: "Relay URL" }).focus();
+  await userEvent.keyboard("{Escape}");
+  expect([answered.mock.calls.length, leave.mock.calls.length]).toEqual([1, 1]);
+});
+
 it("does not open twice while it is busy, and waits with the loader before the name", async () => {
   const open = vi.fn();
   render(<TargetSettingsRow label="Switch account" busy onOpen={open} />);
   await userEvent.click(screen.getByRole("button", { name: /Switch account/ }));
   expect(open).not.toHaveBeenCalled();
   expect(screen.getByRole("img", { name: "Loading" })).toBeInTheDocument();
+});
+
+it("only goes gray and takes no press while something else runs", async () => {
+  const open = vi.fn();
+  const row = (off: boolean) => <TargetSettingsRow label="Switch account" value="Lin" off={off} onOpen={open} />;
+  const { rerender } = render(row(false));
+  const button = screen.getByRole("button", { name: /Switch account/ });
+  const before = button.innerHTML;
+  rerender(row(true));
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(button.innerHTML).toBe(before);
+  await userEvent.click(button);
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("leaves the way out of a question open while something else runs", async () => {
+  const answers = { onConfirm: vi.fn(), onCancel: vi.fn() };
+  render(<TargetSettingsRow label="Sign out" question={{ id: "1", text: "Sign out of Codex?", verb: "Sign out", off: true, ...answers }} />);
+  const verb = screen.getByRole("button", { name: "Sign out" });
+  expect(verb).toHaveAttribute("aria-disabled", "true");
+  expect(verb).not.toHaveAttribute("aria-busy");
+  await userEvent.click(verb);
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(answers.onConfirm).not.toHaveBeenCalled();
+  await waitFor(() => {
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(answers.onCancel).toHaveBeenCalled();
+  });
 });
 
 function SignOut({ onOut, onClose }: { onOut: () => void; onClose: () => void }) {

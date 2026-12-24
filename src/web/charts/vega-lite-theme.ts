@@ -5,7 +5,7 @@ export function vegaLiteConfig(theme: ChartTheme): Config {
   const first = theme.categoryColors[0]!;
   const text = { font: theme.fontFamily, color: theme.foreground, fontSize: theme.fontSize };
   return {
-    background: theme.background,
+    background: theme.canvas,
     font: theme.fontFamily,
     view: { stroke: "transparent" },
     mark: { color: theme.mutedForeground, tooltip: true },

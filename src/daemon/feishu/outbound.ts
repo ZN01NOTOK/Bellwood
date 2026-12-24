@@ -6,7 +6,7 @@ import { FEISHU_CARD_MARKDOWN_JSON_BYTES, FEISHU_CARD_MAX_CHARS, FEISHU_CATCHUP_
 import type { RouterCommandRecord, RouterItem } from "../../shared/router.ts";
 import { parseLocalHref, sentFilesOf, type SentFile } from "../../shared/sent-files.ts";
 import { describeStep, STEP_TEXT } from "../../shared/step-labels.ts";
-import { markdownParser } from "../markdown.ts";
+import { markdownParser } from "../../shared/markdown.ts";
 import type { FeishuChatBinding } from "./store.ts";
 
 export type FeishuOutboundIntent =

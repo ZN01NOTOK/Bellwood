@@ -1,17 +1,40 @@
-import { useState } from "react";
+import type * as React from "react";
+import { useImageLoad } from "../use-image-load.ts";
+import { ImageOff } from "./target-icons.ts";
 
-/** A picture in a card of its own. When it cannot be read, one sentence stands in its place until src changes. */
+/** A picture in a frame of its own, which keeps its size while the picture loads and when it cannot be opened. */
 export function TargetImage({ src, alt, size = "reply", onOpen }: {
   src: string;
   /** What it shows, or its file name. */
   alt: string;
-  /** reply is in a message, question is over the answers, and thumb is a file on its way in. */
-  size?: "reply" | "question" | "thumb";
+  /** reply is the one picture of a reply, own is the one picture of your message, small is one of several, question is over the answers, and thumb is a file on its way in. */
+  size?: "reply" | "own" | "small" | "question" | "thumb";
   /** Opens it at its full size. */
   onOpen?: () => void;
 }) {
-  const [failed, setFailed] = useState<string | null>(null);
-  if (failed === src) return <span className="t-image-failed" role="img" aria-label={`Can’t open ${alt}`}>{`Can’t open ${alt}`}</span>;
-  const picture = <img src={src} alt={alt} loading="lazy" decoding="async" className="t-image" data-size={size} onError={() => setFailed(src)} />;
-  return onOpen ? <button type="button" title={alt} className="t-image-open" data-size={size} onClick={onOpen}>{picture}</button> : picture;
+  const { phase, attempt, onLoad, onError, retry } = useImageLoad(src);
+  const failed = phase === "failed" || phase === "gone";
+  const shown = phase === "loading" || phase === "ready";
+  const words = `Can’t open ${alt}`;
+  const frame = { className: "t-image", "data-size": size, "data-state": failed ? "failed" : phase === "ready" ? phase : attempt > 0 ? "again" : "loading" };
+  const content = (
+    <>
+      {shown && <img key={attempt} src={src} alt={alt} loading="lazy" decoding="async" onLoad={onLoad} onError={onError} />}
+      {failed && <ImageOff />}
+      {failed && size !== "small" && size !== "thumb" && <span>Can’t open</span>}
+    </>
+  );
+  const press = phase === "failed" ? retry : phase === "gone" ? undefined : onOpen;
+  if (!press) return <span {...frame} {...(shown ? {} : { role: "img", "aria-label": failed ? words : alt })} title={failed ? words : undefined}>{content}</span>;
+  const onClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+    // Pointer activation does not focus buttons in every browser.
+    event.currentTarget.focus({ preventScroll: true });
+    if (failed) {
+      // A picture can stand in a link, which would open as well.
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    press();
+  };
+  return <button type="button" {...frame} title={failed ? words : alt} aria-label={failed ? `${words}. Try again` : undefined} onClick={onClick}>{content}</button>;
 }

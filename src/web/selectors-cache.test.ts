@@ -24,6 +24,7 @@ import {
   type PersonaChangeId,
   type ProjectDirPage,
   type RouterCommandRecord,
+  type RouterDecisionItem,
   type RouterItem,
   type SessionState,
   type TaskGraph,
@@ -41,7 +42,6 @@ import { sidebarOf } from "./sidebar.ts";
 import { LOCAL_DEVICE, placeholderSelf, type DeviceView } from "./devices.ts";
 import {
   activeGraphsOf,
-  deviceRouterView,
   fleetRouterView,
   groupMessages,
   hasFetchedQuotaSession,
@@ -56,6 +56,7 @@ import {
 } from "./selectors.ts";
 import { applyChange, initialState, reducer, type ConversationView, type HubState } from "./state.ts";
 import { turnProgress } from "./turn-progress.ts";
+import { deviceWaitingOf } from "./waiting-cards.ts";
 import { downloadOfferOf, updateReminderOf } from "./update-model.ts";
 import { describeResourcesSummary, partitionHeldResources } from "./resources-model.ts";
 import { activeFrontierStepsOf, causalSetsOf, graphFlowOf, overviewGeometryOf } from "./graph-flow.ts";
@@ -474,43 +475,13 @@ describe("selector 缓存：300 个 Worker、3 万条消息", () => {
     expect(listConversations(rewound)).toBe(nextEntries);
   });
 
-  it("Router 跨设备视图（deviceRouterView / fleetRouterView）：300 Worker、3 万条消息下流式 session.status 与无关消息更新均保持 === 引用稳定且中位数 < 2 ms，router/task_graph/pm 变化立即失效", () => {
+  it("Router 跨设备视图（fleetRouterView）：300 Worker、3 万条消息下流式 session.status 与无关消息更新均保持 === 引用稳定且中位数 < 2 ms，router/task_graph/pm 变化立即失效", () => {
     const localBase = monthState();
-    const localWithRouter: HubState = {
-      ...localBase,
-      router: {
-        ...localBase.router,
-        items: [
-          {
-            id: 1,
-            kind: "decision",
-            status: "pending",
-            pmId: 1,
-            projectId: 1,
-            conversationId: PM_CONVERSATION,
-            question: "本地拍板项",
-            context: "上下文",
-            options: ["A", "B"],
-            askMessageId: null,
-            resolution: null,
-            createdAt: 10_000,
-            updatedAt: 10_000,
-          },
-          {
-            id: 2,
-            kind: "report",
-            status: "unread",
-            pmId: 1,
-            projectId: 1,
-            conversationId: PM_CONVERSATION,
-            summary: "本地阶段汇报",
-            links: [],
-            createdAt: 9_000,
-            updatedAt: 9_000,
-          },
-        ],
-      },
+    const question: RouterDecisionItem = {
+      id: 1, kind: "decision", status: "pending", pmId: 1, projectId: 1, conversationId: PM_CONVERSATION, question: "本地拍板项", context: "上下文",
+      options: ["A", "B"], askMessageId: null, resolution: null, createdAt: 10_000, updatedAt: 10_000,
     };
+    const localWithRouter = applyChange(localBase, changeOf(localBase.seq + 1, "router.item.created", { item: question }));
     const remoteState: HubState = {
       ...initialState,
       phase: "ready",
@@ -527,15 +498,14 @@ describe("selector 缓存：300 个 Worker、3 万条消息", () => {
       { id: "tokyo-id", name: "Tokyo", self: false, online: true, state: remoteState },
     ];
 
-    const firstDeviceView = deviceRouterView(localWithRouter, "local");
-    expect(deviceRouterView(localWithRouter, "local")).toBe(firstDeviceView);
+    const firstWaiting = deviceWaitingOf(localWithRouter, LOCAL_DEVICE);
+    expect(deviceWaitingOf(localWithRouter, LOCAL_DEVICE)).toBe(firstWaiting);
 
     const firstFleet = fleetRouterView(makeDevices(localWithRouter));
     expect(fleetRouterView(makeDevices(localWithRouter))).toBe(firstFleet);
     expect(firstFleet.decisions).toHaveLength(1);
-    expect(firstFleet.summary.unreadReportCount).toBe(1);
 
-    // 流式增量文字更新与 Worker 消息到达都不换 deviceRouterView / fleetRouterView 引用
+    // 流式增量文字更新与 Worker 消息到达都不换 deviceWaitingOf / fleetRouterView 引用
     const pmSession = makeSession({
       sessionId: 88_888,
       conversationId: PM_CONVERSATION,
@@ -546,7 +516,7 @@ describe("selector 缓存：300 个 Worker、3 万条消息", () => {
       streamingText: "片段一",
     });
     let ticking = applyChange(localWithRouter, sessionChange(localWithRouter.seq + 1, pmSession));
-    expect(deviceRouterView(ticking, "local")).toBe(firstDeviceView);
+    expect(deviceWaitingOf(ticking, LOCAL_DEVICE)).toBe(firstWaiting);
     expect(fleetRouterView(makeDevices(ticking))).toBe(firstFleet);
 
     let seq = ticking.seq;
@@ -562,7 +532,7 @@ describe("selector 缓存：300 个 Worker、3 万条消息", () => {
     const resolved = applyChange(
       ticking,
       changeOf(++seq, "router.item.updated", {
-        item: { ...(localWithRouter.router.items[0] as Extract<(typeof localWithRouter.router.items)[number], { kind: "decision" }>), status: "resolved" },
+        item: { ...question, status: "resolved" },
       }),
     );
     const afterResolve = fleetRouterView(makeDevices(resolved));
@@ -570,11 +540,13 @@ describe("selector 缓存：300 个 Worker、3 万条消息", () => {
     expect(afterResolve.decisions).toHaveLength(0);
     expect(fleetRouterView(makeDevices(resolved))).toBe(afterResolve);
 
-    const withApproval = { ...resolved, pendingSandboxCards: [{ id: 3, conversationId: PM_CONVERSATION, text: "Inspect Calculator" }] };
+    const asked = makeMessage({ id: 900_000, conversationId: PM_CONVERSATION, text: "Inspect Calculator", meta: { needsUser: true, sandboxApprovalRef: { approvalId: 3, workerId: 4 } } });
+    const withApproval = applyChange(resolved, changeOf(++seq, "message.created", { message: asked }));
     const afterApproval = fleetRouterView(makeDevices(withApproval));
-    expect(afterApproval.summary.pendingCount).toBe(1);
+    expect(afterApproval.pendingCount).toBe(1);
     expect(fleetRouterView(makeDevices({ ...withApproval, seq: withApproval.seq + 1 }))).toBe(afterApproval);
-    expect(fleetRouterView(makeDevices({ ...withApproval, pendingSandboxCards: [] })).summary.pendingCount).toBe(0);
+    const allowed = applyChange(withApproval, changeOf(++seq, "message.updated", { message: { ...asked, meta: { ...asked.meta, answered: true } } }));
+    expect(fleetRouterView(makeDevices(allowed)).pendingCount).toBe(0);
 
     // 还没连上的远端设备（phase 不是 ready）不许击穿缓存：它的空视图每次都是同一份引用
     const withLoading = (local: HubState) => [...makeDevices(local), { id: "osaka-id", name: "Osaka", self: false, online: false, state: initialState }];
@@ -1137,14 +1109,14 @@ describe("shell list and rail selectors", () => {
       { key: LOCAL_DEVICE, name: "Mac", platform: "darwin", status: "online" },
       { key: "tokyo", name: "Tokyo", platform: "linux", status: "online" },
     ];
-    const asking = new Set<string>(["1", "tokyo/2", "tokyo/3"]);
-    const rail0 = railComputersOf(computers, asking);
-    expect(railComputersOf(computers, asking)).toBe(rail0);
+    const counts = new Map([[LOCAL_DEVICE, 1], ["tokyo", 2]]);
+    const rail0 = railComputersOf(computers, counts);
+    expect(railComputersOf(computers, counts)).toBe(rail0);
     expect(rail0.map((c) => c.badge)).toEqual([1, 2]);
-    const rail1 = railComputersOf(computers, new Set<string>(["1"]));
+    const rail1 = railComputersOf(computers, new Map([[LOCAL_DEVICE, 1]]));
     expect(rail1).not.toBe(rail0);
     expect(rail1.map((c) => c.badge)).toEqual([1, 0]);
-    expect(railComputersOf(computers, new Set<string>(["1"]))).not.toBe(rail1);
+    expect(railComputersOf(computers, new Map([[LOCAL_DEVICE, 1]]))).not.toBe(rail1);
 
     const withRate = applyChange(
       streamed,

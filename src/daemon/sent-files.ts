@@ -22,7 +22,7 @@ import {
   type SessionId,
   VENDOR_LIST,
 } from "../shared/index.ts";
-import { markdownParser } from "./markdown.ts";
+import { markdownParser } from "../shared/markdown.ts";
 import { resolveUpload, sanitizeFileName } from "./uploads.ts";
 import {
   isPathInsideOrEqual,

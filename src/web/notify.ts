@@ -1,12 +1,15 @@
+import { LRUCache } from "lru-cache";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PRODUCT_ID, PRODUCT_NAME } from "../shared/names.ts";
-import { WAITING_SETTLE_MS, notificationTag, pendingDecisionsOf, type ConversationId } from "../shared/index.ts";
+import { WAITING_SETTLE_MS, notificationTag, type ConversationId } from "../shared/index.ts";
 import { LOCAL_DEVICE, conversationKey, type DeviceKey } from "./devices.ts";
 import { NEEDS_YOU, YOUR_TURN } from "./format.ts";
 import { stripMarkdown } from "./plainText.ts";
 import { hasPushSubscription, pushSupport, subscribePush, unsubscribePush } from "./push.ts";
-import { allPendingAsks, askingConversations, listConversations, previewText, waitingConversations, type LastSeen } from "./selectors.ts";
+import { NOTIFIED_CARDS_MAX } from "./limits.ts";
+import { listConversations, previewText, waitingConversations, type LastSeen } from "./selectors.ts";
 import type { HubState } from "./state.ts";
+import { askingConversationsOf, deviceWaitingOf, type StepCard, type WaitingCard } from "./waiting-cards.ts";
 
 function sameSessionActivities(a: HubState["sessions"], b: HubState["sessions"]): boolean {
   if (a === b) return true;
@@ -38,16 +41,15 @@ interface WaitingMemoEntry {
   list: Array<{ device: DeviceKey; key: string; id: ConversationId }>;
 }
 
-interface AsksMemoEntry {
-  conversations: HubState["conversations"];
-  pms: HubState["pms"];
-  projects: HubState["projects"];
-  pending: HubState["pending"];
-  routerItems: unknown;
-  activeTaskGraphs: HubState["activeTaskGraphs"];
-  asks: Array<{ uid: string; device: DeviceKey; conversationId: ConversationId; text: string }>;
-  askingKey: string;
+interface AskNotice {
+  text: string;
+  /** Set for a card without a chat message, which only Router can show. */
+  routerCard: string | null;
 }
+
+const askTextOf = (card: WaitingCard | StepCard, state: HubState | undefined) =>
+  state?.conversations[card.conversationId]?.messages.findLast(({ id }) => id === card.askMessageId)?.text ??
+  ("text" in card ? card.text : [card.question, card.context].filter(Boolean).join("\n"));
 
 export { WAITING_SETTLE_MS };
 
@@ -136,7 +138,7 @@ export interface ConversationRef {
   id: ConversationId;
 }
 
-export function useDeviceReminders(devices: readonly ReminderDevice[], viewing: ConversationRef | null, onOpen: (ref: ConversationRef) => void) {
+export function useDeviceReminders(devices: readonly ReminderDevice[], viewing: ConversationRef | null, onOpen: (ref: ConversationRef, routerCard: string | null) => void) {
   const foreground = useForeground();
   const lastSeenRef = useRef<Partial<Record<DeviceKey, LastSeen>>>({});
   const getLastSeen = (device: DeviceKey): LastSeen => {
@@ -207,11 +209,15 @@ export function useDeviceReminders(devices: readonly ReminderDevice[], viewing: 
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const opened = useRef(new Set<DeviceKey>());
 
-  const announce = useCallback((ref: ConversationRef, ask?: string) => {
+  const announce = useCallback((ref: ConversationRef, ask?: AskNotice) => {
     const { devices, viewing, foreground, onOpen, notifyEnabled } = latest.current;
-    if (foreground && viewing !== null && viewing.device === ref.device && viewing.id === ref.id) return;
-    // Push already covers background tabs; avoid a duplicate notification.
-    if (!foreground && hasPushSubscription()) return;
+    const routerCard = ask?.routerCard ?? null;
+    // Neither the open chat nor a push, which is made from chat messages, tells about a card without one.
+    if (routerCard === null) {
+      if (foreground && viewing !== null && viewing.device === ref.device && viewing.id === ref.id) return;
+      // Push already covers background tabs; avoid a duplicate notification.
+      if (!foreground && hasPushSubscription()) return;
+    }
     if (!notifyEnabled || currentPermission() !== "granted") return;
     const device = devices.find((d) => d.key === ref.device);
     const entry = device && listConversations(device.state).find((e) => e.id === ref.id);
@@ -220,12 +226,12 @@ export function useDeviceReminders(devices: readonly ReminderDevice[], viewing: 
     const tag = `${ref.device === LOCAL_DEVICE ? "" : `${ref.device}:`}${notificationTag(entry.pm?.id ?? null, ref.id)}`;
     try {
       const notification = new Notification(`${entry.name}${location}: ${ask === undefined ? YOUR_TURN : NEEDS_YOU}`, {
-        body: ask === undefined ? previewText(entry) : stripMarkdown(ask),
+        body: ask === undefined ? previewText(entry) : stripMarkdown(ask.text),
         tag: ask === undefined ? tag : `ask-${tag}`,
       });
       notification.onclick = () => {
         window.focus();
-        onOpen(ref);
+        onOpen(ref, routerCard);
         notification.close();
       };
     } catch {
@@ -262,71 +268,31 @@ export function useDeviceReminders(devices: readonly ReminderDevice[], viewing: 
     // candidates is a new array on every state change; depend on its content key instead.
   }, [readyKeys, candidatesKey, announce]);
 
-  const asksCacheRef = useRef(new Map<DeviceKey, AsksMemoEntry>());
-  const { asks, askingKey } = useMemo(() => {
-    const allAsks: Array<{ uid: string; device: DeviceKey; conversationId: ConversationId; text: string }> = [];
-    const askingParts: string[] = [];
-    for (const d of ready) {
-      const prev = asksCacheRef.current.get(d.key);
-      let entry = prev;
-      if (
-        entry === undefined ||
-        entry.conversations !== d.state.conversations ||
-        entry.pms !== d.state.pms ||
-        entry.projects !== d.state.projects ||
-        entry.pending !== d.state.pending ||
-        entry.routerItems !== d.state.router.items ||
-        entry.activeTaskGraphs !== d.state.activeTaskGraphs
-      ) {
-        const deviceId = d.key === LOCAL_DEVICE ? "local" : d.key;
-        const msgItems = allPendingAsks(d.state).map(({ conversationId, message }) => ({
-          uid: `ask:${d.key}:${message.id}`,
-          device: d.key,
-          conversationId,
-          text: message.text,
-        }));
-        const decisionItems = pendingDecisionsOf(d.state, deviceId)
-          .filter(
-            (dec) =>
-              dec.askMessageId === null &&
-              !d.state.pending.some((p) => p.conversationId === dec.conversationId && p.phase !== "failed"),
-          )
-          .map((dec) => ({
-            uid: `dec:${dec.key}`,
-            device: d.key,
-            conversationId: dec.conversationId,
-            text: dec.question,
-          }));
-        const askingIds = [...askingConversations(d.state, deviceId)].map((id) => conversationKey(d.key, id));
-        entry = {
-          conversations: d.state.conversations,
-          pms: d.state.pms,
-          projects: d.state.projects,
-          pending: d.state.pending,
-          routerItems: d.state.router.items,
-          activeTaskGraphs: d.state.activeTaskGraphs,
-          asks: [...msgItems, ...decisionItems],
-          askingKey: askingIds.join(","),
-        };
-        asksCacheRef.current.set(d.key, entry);
-      }
-      allAsks.push(...entry.asks);
-      if (entry.askingKey !== "") askingParts.push(entry.askingKey);
-    }
-    return { asks: allAsks, askingKey: askingParts.join(",") };
+  const { asks, askingKey, countsKey } = useMemo(() => {
+    const all = ready.map((d) => deviceWaitingOf(d.state, d.key));
+    return {
+      asks: all,
+      askingKey: all.flatMap((own) => [...askingConversationsOf(own)]).join(","),
+      countsKey: JSON.stringify(all.map(({ device, cards }) => [device, cards.length])),
+    };
   }, [devices]);
   const asking = useMemo<ReadonlySet<string>>(() => new Set(askingKey === "" ? [] : askingKey.split(",")), [askingKey]);
-  const knownAsks = useRef(new Set<string>());
+  const cardCounts = useMemo<ReadonlyMap<DeviceKey, number>>(() => new Map(JSON.parse(countsKey) as [DeviceKey, number][]), [countsKey]);
+  const announced = useRef(new LRUCache<string, true>({ max: NOTIFIED_CARDS_MAX }));
   const asksOpened = useRef(new Set<DeviceKey>());
   useEffect(() => {
-    const fresh = new Set(asks.map((a) => a.device).filter((device) => !asksOpened.current.has(device)));
-    for (const { uid, device, conversationId, text } of asks) {
-      if (knownAsks.current.has(uid)) continue;
-      knownAsks.current.add(uid);
-      if (!fresh.has(device)) announce({ device, id: conversationId }, text);
+    for (const { device, cards, pms } of asks) {
+      const opened = asksOpened.current.has(device);
+      asksOpened.current.add(device);
+      const steps = [...pms.values()].flatMap((own) => own.steps);
+      for (const card of [...cards, ...steps]) {
+        if (!card.arrived || announced.current.get(card.key)) continue;
+        announced.current.set(card.key, true);
+        const state = latest.current.devices.find(({ key }) => key === device)?.state;
+        if (opened) announce({ device, id: card.conversationId }, { text: askTextOf(card, state), routerCard: card.askMessageId === null ? card.key : null });
+      }
     }
-    for (const device of readyKeys) asksOpened.current.add(device);
-  }, [readyKeys, asks, announce]);
+  }, [asks, announce]);
 
   useEffect(() => {
     const pending = timers.current;
@@ -336,7 +302,8 @@ export function useDeviceReminders(devices: readonly ReminderDevice[], viewing: 
     };
   }, []);
 
-  const reminded = new Set([...waiting, ...asking]).size;
+  const cardCount = [...cardCounts.values()].reduce((sum, count) => sum + count, 0);
+  const reminded = cardCount + [...waiting].filter((key) => !asking.has(key)).length;
   useEffect(() => {
     document.title = reminded > 0 ? `(${reminded}) ${PRODUCT_NAME}` : PRODUCT_NAME;
   }, [reminded]);
@@ -370,12 +337,12 @@ export function useDeviceReminders(devices: readonly ReminderDevice[], viewing: 
     () => ({ permission, enabled: notifyEnabled, setEnabled }),
     [permission, notifyEnabled, setEnabled],
   );
-  return { waiting, asking, notify };
+  return { waiting, asking, cardCount, cardCounts, notify };
 }
 
-export function useWaitingReminders(state: HubState, viewing: ConversationId | null, onOpen: (conversationId: ConversationId) => void) {
+export function useWaitingReminders(state: HubState, viewing: ConversationId | null, onOpen: (conversationId: ConversationId, routerCard: string | null) => void) {
   const devices = useMemo(() => [{ key: LOCAL_DEVICE, name: "", state }], [state]);
-  const reminders = useDeviceReminders(devices, viewing === null ? null : { device: LOCAL_DEVICE, id: viewing }, (ref) => onOpen(ref.id));
+  const reminders = useDeviceReminders(devices, viewing === null ? null : { device: LOCAL_DEVICE, id: viewing }, (ref, routerCard) => onOpen(ref.id, routerCard));
   const waiting = useMemo<ReadonlySet<ConversationId>>(() => new Set([...reminders.waiting].map(Number)), [reminders.waiting]);
   const asking = useMemo<ReadonlySet<ConversationId>>(() => new Set([...reminders.asking].map(Number)), [reminders.asking]);
   return { waiting, asking, notify: reminders.notify };

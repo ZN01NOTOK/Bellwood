@@ -147,7 +147,7 @@ async function vendorSync({ page, open, rounds, requests, screenshot }: CaseCont
   });
   await page.route(`**${endpoint}/apply`, (route) => route.fulfill({ json: {
     backupId: "layout-switch", syncedMcpCount: 2, removedMcpCount: 0, linkedSkillCount: 1,
-    unlinkedSkillCount: 1, preservedPrivateSkillCount: 0, updatedFiles: 1,
+    unlinkedSkillCount: 0, preservedPrivateSkillCount: 0, updatedFiles: 1,
   } }));
   if (startNarrow) await page.setViewportSize({ width: 675, height: 800 });
   else await installDevices(page);
@@ -181,7 +181,7 @@ async function vendorSync({ page, open, rounds, requests, screenshot }: CaseCont
   assert.deepEqual(applies[0]?.body, {
     selectedMcpKeys: ["github", "linear"], removeMcpKeys: [],
     selectedSkillKeys: ["project:/tmp/fusa-ui-shots/projects/agent-hub:poteto-mode"],
-    removeSkillKeys: ["global:frontend-rules"],
+    removeSkillKeys: [],
     confirmedHostBoundMcpKeys: [],
   });
 }

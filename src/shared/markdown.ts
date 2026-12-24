@@ -1,8 +1,8 @@
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { MARK, remarkBareUrls } from "../shared/bare-url.ts";
-import type { MdNode } from "../shared/sent-files.ts";
+import { MARK, remarkBareUrls } from "./bare-url.ts";
+import type { MdNode } from "./sent-files.ts";
 
 export const markdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkBareUrls);
 

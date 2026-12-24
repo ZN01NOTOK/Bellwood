@@ -152,7 +152,7 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
     if (onLoadNewer && !navigating.current && el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight) onLoadNewer();
   }, [canLoadOlder, loadOlder, onLoadNewer, pinIfFollowing]);
 
-  return { ref, contentRef, following: position === "following", away: position === "away", disengage, scrollToBottom, loadOlder, onScroll };
+  return { ref, contentRef, following: position === "following", away: position === "away", disengage, pin: pinIfFollowing, scrollToBottom, loadOlder, onScroll };
 }
 
 function layoutOf(el: HTMLElement): ScrollLayout {

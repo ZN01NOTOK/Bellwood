@@ -1,11 +1,12 @@
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
-import { TargetIconButton } from "./button.tsx";
+import { TargetButton, TargetIconButton } from "./button.tsx";
 import type { Icon } from "./icons.ts";
 import { Loader } from "./loader.tsx";
 import { StateMark, type TargetState } from "./status-glyphs.tsx";
 import { ChevronDown, ChevronRight, ChevronUp, FileText, X } from "./target-icons.ts";
+import { TruncatedText } from "./truncated-text.tsx";
 
 export interface RowProps extends Omit<React.ComponentProps<"button">, "type" | "name" | "children"> {
   name: string;
@@ -28,7 +29,7 @@ export function Row({ name, state, icon: RowIcon, end, actions, selected = false
   const inside = (
     <>
       <span className="t-slot">{state ? <StateMark state={state} /> : RowIcon ? <RowIcon /> : null}</span>
-      <span className="t-row-name" title={name}>{name}</span>
+      <TruncatedText className="t-row-name">{name}</TruncatedText>
       {end !== undefined && end !== null && <span className="t-row-end">{end}</span>}
     </>
   );
@@ -62,8 +63,25 @@ export function Row({ name, state, icon: RowIcon, end, actions, selected = false
   );
 }
 
-/** The gray line over a group. It folds the group, opens a page with all of it, or only names it. */
-export function GroupTitle({ name, icon: TitleIcon, end, action, columns, open, onToggle, onOpen, controls, flush = false }: {
+/** One line of a list that could not load. Its text lines up with the names of the rows around it, and the button follows the text. */
+export function FailedRow({ name, onRetry, busy = false, flush = false }: {
+  name: string;
+  onRetry: () => void;
+  /** It is being read again. The line stays until that has ended. */
+  busy?: boolean;
+  /** The text starts at the edge, where no rows stand around it. */
+  flush?: boolean;
+}) {
+  return (
+    <div className="t-failed" data-flush={flush || undefined}>
+      <div className="t-failed-name"><Row name={name} /></div>
+      <TargetButton size="small" busy={busy} onClick={onRetry}>Try again</TargetButton>
+    </div>
+  );
+}
+
+/** The line over a group. It folds the group, opens a page with all of it, or only names it. */
+export function GroupTitle({ name, icon: TitleIcon, end, action, columns, open, onToggle, onOpen, controls, flush = false, small = false }: {
   name: string;
   icon?: Icon;
   end?: string;
@@ -77,26 +95,30 @@ export function GroupTitle({ name, icon: TitleIcon, end, action, columns, open, 
   controls?: string;
   /** No space above, for the first group in a view. */
   flush?: boolean;
+  /** The left column, where the names of groups are smaller than those of the projects. */
+  small?: boolean;
 }) {
   const phone = useMobileShell();
   const inside = (
     <>
-      {TitleIcon && <span className="t-slot"><TitleIcon /></span>}
-      <span className="t-group-name" title={name}>{name}</span>
-      {onToggle && <span className="t-group-turn"><ChevronDown /></span>}
-      {!onToggle && onOpen && <span className="t-group-turn"><ChevronRight /></span>}
+      <span className="t-group-label">
+        {TitleIcon && <span className="t-slot"><TitleIcon /></span>}
+        <TruncatedText>{name}</TruncatedText>
+        {onToggle && <span className="t-group-turn"><ChevronDown /></span>}
+        {!onToggle && onOpen && <span className="t-group-turn"><ChevronRight /></span>}
+      </span>
       {end && <span className="t-group-end">{end}</span>}
     </>
   );
   const press = onToggle ?? onOpen;
   return (
-    <div className="t-group" data-flush={flush || undefined} data-phone={phone || undefined}>
+    <div className="t-group" data-small={small || undefined} data-flush={flush || undefined} data-phone={phone || undefined}>
       {press ? (
         <button type="button" className="t-group-toggle" aria-expanded={onToggle ? open === true : undefined} aria-controls={controls} onClick={press}>{inside}</button>
       ) : (
         <div className="t-group-toggle">{inside}</div>
       )}
-      {columns && <span className="t-group-columns">{columns.map((column) => <span key={column.id} id={column.id} className="t-group-column" title={column.label}>{column.label}</span>)}</span>}
+      {columns && <span className="t-group-columns">{columns.map((column) => <span key={column.id} id={column.id} className="t-group-column">{column.label}</span>)}</span>}
       {action}
     </div>
   );
@@ -113,7 +135,7 @@ export function TargetFileCard({ kind = "reply", name, icon: FileIcon = FileText
   busy?: boolean;
   disabled?: boolean;
 }) {
-  const inside = <>{busy ? <Loader label="Uploading" /> : <FileIcon />}<span className="t-file-name" title={name}>{name}</span></>;
+  const inside = <>{busy ? <Loader label="Uploading" /> : <FileIcon />}<TruncatedText>{name}</TruncatedText></>;
   return (
     <span className="t-file" data-kind={kind}>
       {onOpen ? <button type="button" className="t-file-main" disabled={disabled} onClick={onOpen}>{inside}</button> : <span className="t-file-main" data-disabled={disabled || undefined}>{inside}</span>}
@@ -122,20 +144,32 @@ export function TargetFileCard({ kind = "reply", name, icon: FileIcon = FileText
   );
 }
 
+/** Light passes over the words, the same light as on the outgoing desktop. */
+function RunningWords({ children }: { children: string }) {
+  return (
+    <span className="status-shimmer t-quiet-text">
+      {children}
+      <span className="status-shimmer-track" aria-hidden="true">
+        <span className="status-shimmer-mask"><span className="status-shimmer-beam" data-text={children} /></span>
+      </span>
+    </span>
+  );
+}
+
 /** One gray line in a conversation: what runs now with its time, how long a piece of work took, or a small piece of news. */
-export function QuietLine({ children, working = false, icon: LineIcon, time, onOpen, expanded }: {
-  children: React.ReactNode;
+export function QuietLine({ children, working = false, time, onOpen, expanded }: {
+  children: string;
+  /** Work runs now, so light passes over the words. */
   working?: boolean;
-  icon?: Icon;
   time?: string;
   onOpen?: () => void;
   /** The line folds the steps under it. Leave it out when it opens a panel. */
   expanded?: boolean;
 }) {
   const inside = (
-    <span className="t-quiet-main" data-marked={working || LineIcon ? "" : undefined}>
-      {working ? <StateMark state="working" /> : LineIcon && <LineIcon />}
-      <span className="t-quiet-text">{children}</span>
+    <span className="t-quiet-main" data-marked={working || undefined}>
+      {working && <span className="t-slot"><StateMark state="working" /></span>}
+      {working ? <RunningWords>{children}</RunningWords> : <TruncatedText className="t-quiet-text">{children}</TruncatedText>}
       {time && <span className="t-quiet-time">{time}</span>}
     </span>
   );
@@ -158,6 +192,10 @@ export function StepLines({ steps }: { steps: readonly { text: string; code?: bo
 }
 
 /** One step of a checklist. The owner keeps the order that it was given. */
-export function ChecklistRow({ children, done = false }: { children: React.ReactNode; done?: boolean }) {
-  return <div className="t-check-row" data-done={done || undefined}><StateMark state={done ? "done" : "notDone"} /><span>{children}</span></div>;
+export function ChecklistRow({ children, state }: {
+  children: React.ReactNode;
+  /** now is the step that the data marks while the work runs. Leave it out for a step that has not started. */
+  state?: "done" | "now" | undefined;
+}) {
+  return <div className="t-check-row" aria-current={state === "now" ? "step" : undefined}><StateMark state={state === "done" ? "done" : "notDone"} /><span>{children}</span></div>;
 }

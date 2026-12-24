@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import type { BrowserSessionInfo } from "../../shared/index.ts";
 import { FakeApi, makeSnapshot } from "../test-utils.ts";
 import { BrowserSessionsSettings } from "./BrowserSessions.tsx";
-import { qrModules } from "./QrCode.tsx";
+import { qrModules } from "../qr-path.ts";
 
 /** 老服务端回 { error: "internal_error" } 时网页显示的话：中文 + 怎么办（shared/errors.ts 的表）。 */
 const INTERNAL = "守护进程出了意外的错，已记进日志，重试一次；还不行看日志";

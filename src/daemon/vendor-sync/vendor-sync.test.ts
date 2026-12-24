@@ -654,6 +654,19 @@ enabled = true
       expect(previewBody.mcpServers).toHaveLength(1);
       expect(previewBody.mcpServers[0].name).toBe("demo");
       expect(JSON.stringify(previewBody)).not.toContain("sk-1234567890");
+      const choice = { kind: "mcp", key: "demo", choice: "skip" };
+      const put = (payload: object) => app.inject({ method: "PUT", url: API_PATHS.vendorSyncChoice, headers: { host, origin, cookie }, payload });
+      expect(previewBody.choices).toEqual([]);
+      expect((await put({ ...choice, choice: "delete" })).statusCode).toBe(400);
+      expect((await put({ ...choice, key: "missing" })).statusCode).toBe(404);
+      expect((await put(choice)).statusCode).toBe(200);
+      const again = await app.inject({ method: "GET", url: API_PATHS.vendorSyncPreview, headers: { host, cookie } });
+      expect(again.json().choices).toEqual([choice]);
+      expect(again.json().mcpServers).toEqual(previewBody.mcpServers);
+      expect(existsSync(join(userHome, ".codex", "config.toml"))).toBe(false);
+      expect((await put({ ...choice, choice: "sync" })).statusCode).toBe(200);
+      expect((await put({ ...choice, choice: "sync", boundTo: { app: "ChatGPT", vendors: ["unknown"] } })).statusCode).toBe(400);
+      expect((await put({ ...choice, choice: "sync", boundTo: { app: "ChatGPT", vendors: ["codex"] } })).json()).toMatchObject({ boundTo: { app: "ChatGPT", vendors: ["codex"] } });
 
       // 非法字段被 Zod strict 拦截回 400
       const badRes = await app.inject({
@@ -981,7 +994,7 @@ command = "/Applications/Foo Bar.app/Contents/MacOS/helper"
 
     const defaults = preview.mcpServers.filter((m) => !m.hostBound).map((m) => m.key);
     expect(defaults).toEqual(["github"]);
-    svc.apply({ selectedMcpKeys: defaults, removeMcpKeys: [], selectedSkillKeys: [], removeSkillKeys: [], confirmedHostBoundMcpKeys: [] });
+    svc.apply({ selectedMcpKeys: defaults, removeMcpKeys: [], selectedSkillKeys: [], removeSkillKeys: [], confirmedHostBound: [] });
     expect(Object.keys(claudeServers())).toEqual(["github"]);
   });
 
@@ -1023,10 +1036,13 @@ command = "/Applications/Foo Bar.app/Contents/MacOS/helper"
     expect(codexBefore.length).toBeGreaterThan(0);
   });
 
-  it("用户显式勾选后照常同步到别家，源头 Codex 仍一个字节不变（含 env_vars、startup_timeout_sec）", () => {
+  it("用户显式勾选后照常同步到别家，源头 Codex 仍一个字节不变（含 env_vars、startup_timeout_sec）；没带确认的请求不抄", () => {
     const svc = service();
     const before = readFileSync(codexPath);
-    const res = svc.apply({ selectedMcpKeys: ["node_repl"], removeMcpKeys: [], selectedSkillKeys: [], removeSkillKeys: [] });
+    const request = { selectedMcpKeys: ["node_repl"], removeMcpKeys: [], selectedSkillKeys: [], removeSkillKeys: [] };
+    expect(svc.apply(request)).toMatchObject({ syncedMcpCount: 0, unconfirmedMcpKeys: ["node_repl"] });
+    expect(claudeServers().node_repl).toBeUndefined();
+    const res = svc.apply({ ...request, confirmedHostBound: [{ key: "node_repl", boundTo: { app: "ChatGPT", vendors: ["codex"] } }] });
     expect(res.syncedMcpCount).toBe(1);
     expect(claudeServers().node_repl).toMatchObject({
       command: "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl",
@@ -1094,7 +1110,7 @@ command = "/Applications/Foo Bar.app/Contents/MacOS/helper"
       removeMcpKeys: [],
       selectedSkillKeys: [],
       removeSkillKeys: [],
-      confirmedHostBoundMcpKeys: [],
+      confirmedHostBound: [],
     });
 
     const codexRaw = readFileSync(codexPath, "utf8");
@@ -1150,7 +1166,7 @@ oauth = { client_id = "abc" }
     expect(codexAfter).toContain("[mcp_servers.oauth_disabled]");
   });
 
-  it("预览与 apply 两次扫描不一致：预览时是普通项、apply 前在磁盘上变成 hostBound 时，未在 confirmedHostBoundMcpKeys 确认则不往别家补、也不删源头", () => {
+  it("预览与 apply 两次扫描不一致：预览时是普通项、apply 前在磁盘上变成 hostBound 时，未在 confirmedHostBound 确认则不往别家补、也不删源头", () => {
     writeFileSync(
       codexPath,
       `[mcp_servers.morphing]
@@ -1161,7 +1177,7 @@ args = ["portable-morphing"]
     );
     const svc = service();
     const preview = svc.preview();
-    expect(preview.hostBoundConfirmSupported).toBe(true);
+    expect(preview).toMatchObject({ hostBoundConfirmSupported: true, hostBoundIdentitySupported: true });
     expect(preview.mcpServers.find((m) => m.key === "morphing")?.hostBound).toBeUndefined();
 
     // 用户看预览窗期间，宿主应用把 morphing 改写成了应用自带的 MCP
@@ -1171,13 +1187,13 @@ env_vars = ["HOST_SECRET"]
 `;
     writeFileSync(codexPath, updatedCodex, "utf8");
 
-    // 1. 按预览时的默认勾选提交（confirmedHostBoundMcpKeys 为空）：不往 Claude 补，也不改 Codex
+    // 1. 按预览时的默认勾选提交（confirmedHostBound 为空）：不往 Claude 补，也不改 Codex
     const res1 = svc.apply({
       selectedMcpKeys: ["morphing"],
       removeMcpKeys: [],
       selectedSkillKeys: [],
       removeSkillKeys: [],
-      confirmedHostBoundMcpKeys: [],
+      confirmedHostBound: [],
     });
     expect(res1.syncedMcpCount).toBe(0);
     expect(claudeServers().morphing).toBeUndefined();
@@ -1189,18 +1205,18 @@ env_vars = ["HOST_SECRET"]
       removeMcpKeys: ["morphing"],
       selectedSkillKeys: [],
       removeSkillKeys: [],
-      confirmedHostBoundMcpKeys: [],
+      confirmedHostBound: [],
     });
     expect(res2.removedMcpCount).toBe(0);
     expect(readFileSync(codexPath, "utf8")).toBe(updatedCodex);
 
-    // 3. 重新扫描看到警告并显式确认（confirmedHostBoundMcpKeys 含 morphing）后，正常同步到 Claude
+    // 3. 重新扫描看到警告并显式确认（confirmedHostBound 含 morphing）后，正常同步到 Claude
     const res3 = svc.apply({
       selectedMcpKeys: ["morphing"],
       removeMcpKeys: [],
       selectedSkillKeys: [],
       removeSkillKeys: [],
-      confirmedHostBoundMcpKeys: ["morphing"],
+      confirmedHostBound: [{ key: "morphing", boundTo: { app: "ChatGPT", vendors: ["codex"] } }],
     });
     expect(res3.syncedMcpCount).toBe(1);
     expect(claudeServers().morphing).toMatchObject({

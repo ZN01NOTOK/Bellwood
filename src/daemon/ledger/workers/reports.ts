@@ -7,7 +7,7 @@ import { parseReviewTarget, type ReviewVerifyResult } from "../../../shared/revi
 import { userBlockerKindOfFailure } from "../../../shared/user-blockers.ts";
 import { isAgentVendor } from "../../../shared/vendors.ts";
 import { offGraphDoneTail, parseWorkerReport } from "../../../shared/worker.ts";
-import { extractReportPrUrl } from "../../markdown.ts";
+import { extractReportPrUrl } from "../../../shared/markdown.ts";
 import type { Pending } from "../context.ts";
 import { getAgentSession } from "../../store/index.ts";
 import { idle } from "../sessions.ts";

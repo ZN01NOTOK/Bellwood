@@ -1,22 +1,20 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { createStore, useStore } from "zustand";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { terminalTargetOf, type ListTerminalsResponse, type Pm, type ProjectFolder, type TerminalTarget } from "../../shared/index.ts";
+import { terminalTargetOf, type ListTerminalsResponse, type Pm, type ProjectFolder } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { guardedQueryFn, useHubQueryClient } from "../query-client.ts";
-import { newClientId } from "../format.ts";
 import { readRootRemPx } from "../shell-layout.ts";
 import {
-  clampTerminalPaneHeightPx, INITIAL_TERMINAL_PANE_STATE, invalidateProjectTerminal, isTerminalEligible, isTerminalToggleShortcut,
-  projectTerminalGenId, projectTerminalKey, readTerminalPaneHeightRem, reduceTerminalState, resolveNextTerminalTarget,
-  TERMINAL_HEIGHT_STORAGE_KEY, terminalOpenErrorMessage, terminalTriggerStateOf, type TerminalUiEvent,
+  clampTerminalPaneHeightPx, invalidateProjectTerminal, isTerminalEligible,
+  projectTerminalGenId, projectTerminalKey, readTerminalPaneHeightRem, resolveNextTerminalTarget,
+  TERMINAL_HEIGHT_STORAGE_KEY, terminalTriggerStateOf,
 } from "../terminal-model.ts";
 import { ProjectTerminalPane, ProjectTerminalTrigger } from "./ProjectTerminalPane.tsx";
 import { TERMINAL_STATUS_REFRESH_MS } from "../limits.ts";
 import { ConnectingTerminalInput } from "./ConnectingTerminalInput.tsx";
-import { TerminalInputBuffer } from "../terminal-input.ts";
+import { useProjectTerminal, useTerminalShortcut } from "../use-project-terminal.ts";
 import type TerminalSurface from "./TerminalSurface.tsx";
-import type { TerminalInput } from "./TerminalSurface.tsx";
+import type { TerminalInput } from "../terminal-screen.ts";
 
 type Context = { trigger: ReactNode; pane: ReactNode };
 const Placement = createContext<Context>({ trigger: null, pane: null });
@@ -35,12 +33,7 @@ export function ConversationTerminal(props: Props) {
 function TerminalController({ pm, folders, readOnly, mobile, children }: Props & { pm: Pm }) {
   const client = useClient();
   const qc = useHubQueryClient();
-  const [store] = useState(() => createStore(() => INITIAL_TERMINAL_PANE_STATE));
-  const state = useStore(store);
-  const dispatch = useCallback((event: TerminalUiEvent) => store.setState(reduceTerminalState(store.getState(), event), true), [store]);
-  const seq = useRef(0);
   const input = useRef<TerminalInput | null>(null);
-  const buffer = useRef<TerminalInputBuffer | null>(null);
   const [Surface, setSurface] = useState<typeof TerminalSurface | null>(null);
   const [composing, setComposing] = useState(false);
   const focusOnMount = useRef(true);
@@ -53,8 +46,17 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
   const [bodyHeight, setBodyHeight] = useState(0);
   const [rem, setRem] = useState(readRootRemPx);
   const [preferred, setPreferred] = useState<number | null>(null);
-  const [pendingFolder, setPendingFolder] = useState<number | null>(null);
   const [dragged, setDragged] = useState(false);
+  const { state, dispatch, buffer, pendingFolder, setPendingFolder, open, restartTarget, end } = useProjectTerminal({
+    pmId: pm.id, folders, onRequest(requestSeq) {
+      focusOnMount.current = true;
+      if (!Surface) void import("./TerminalSurface.tsx").then(
+        (module) => setSurface(() => module.default),
+        () => dispatch({ type: "open_failed", requestSeq, message: "Could not load terminal" }),
+      );
+      setComposing(false);
+    },
+  });
   const queryKey = projectTerminalKey(client.device, pm.id);
   const list = useQuery<ListTerminalsResponse>({
     queryKey,
@@ -73,33 +75,6 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
     void invalidateProjectTerminal(qc, client.device, pm.id);
     scope.current?.closest(".chat-text")?.querySelector<HTMLButtonElement>("[data-terminal-trigger]")?.focus();
   };
-  const open = async (target: TerminalTarget, previousId?: string, restart = false) => {
-    setPendingFolder(null);
-    const requestSeq = ++seq.current;
-    buffer.current?.close();
-    focusOnMount.current = true;
-    buffer.current = new TerminalInputBuffer((message) => {
-      dispatch({ type: "open_failed", requestSeq, message });
-    });
-    if (!Surface) void import("./TerminalSurface.tsx").then(
-      (module) => setSurface(() => module.default),
-      () => dispatch({ type: "open_failed", requestSeq, message: "Could not load terminal" }),
-    );
-    setComposing(false);
-    dispatch({ type: "open_requested", pmId: pm.id, target, requestSeq });
-    try {
-      if (restart && previousId) await client.endTerminal(previousId).catch((err) => { if (err?.status !== 404) throw err; });
-      if (seq.current !== requestSeq) return;
-      const previous = !restart && previousId ? (await client.listTerminals(pm.id)).terminals.find((t) => t.id === previousId) : null;
-      if (seq.current !== requestSeq) return;
-      const terminal = previous ?? (await client.openTerminal(pm.id, target, newClientId())).terminal;
-      if (store.getState().phase !== "error") dispatch({ type: "attaching", terminal, requestSeq });
-      void invalidateProjectTerminal(qc, client.device, pm.id);
-    } catch (err) {
-      const code = err && typeof err === "object" && "code" in err ? err.code : null;
-      dispatch({ type: "open_failed", requestSeq, message: terminalOpenErrorMessage(code, target) });
-    }
-  };
   const toggle = () => {
     if (readOnly) return;
     if (state.open) return hide();
@@ -112,17 +87,7 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
       : resolveNextTerminalTarget(folders, state.target);
     void open(target, running?.id ?? state.terminalId ?? undefined);
   };
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.repeat || e.defaultPrevented || !isTerminalToggleShortcut(e) || readOnly) return;
-      if (document.querySelector('[role="dialog"]') && !document.querySelector('[role="dialog"][data-terminal-pane]')) return;
-      e.preventDefault();
-      toggle();
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  });
-  useEffect(() => () => { seq.current++; }, []);
+  useTerminalShortcut(toggle, readOnly);
   useLayoutEffect(() => {
     if (mobile || !state.open) return;
     const chat = scope.current?.closest(".chat-text");
@@ -159,23 +124,10 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
     setPreferred(px / rem);
     if (commit) try { localStorage.setItem(TERMINAL_HEIGHT_STORAGE_KEY, String(px / rem)); } catch {}
   };
-  const end = async () => {
-    const id = state.terminalId;
-    if (!id) return;
-    setPendingFolder(null);
-    try {
-      await client.endTerminal(id);
-      dispatch({ type: "ended", terminalId: id });
-      void invalidateProjectTerminal(qc, client.device, pm.id);
-    } catch {
-      dispatch({ type: "disconnected", terminalId: id, message: "Could not end terminal" });
-    }
-  };
   const sendInput = (data: string) => {
     buffer.current?.send(data);
     input.current?.focus();
   };
-  const restartTarget = resolveNextTerminalTarget(folders, state.target);
   const pane = state.open && <div ref={scope} className="contents">
     <ProjectTerminalPane state={state} folders={folders} mobile={mobile} {...height}
       onResizeHeightPx={(px) => changeHeight(px, false)} onCommitHeightPx={(px) => changeHeight(px, true)}

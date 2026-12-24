@@ -165,10 +165,10 @@ export function manageReads(qc: QueryClient): () => void {
   };
 }
 
-/** An archived project has no active work or open questions, so what was cached about them is read again. */
+/** An archived project has no active work, so what was cached about it is read again. */
 export function rereadActiveWork(qc: QueryClient, device: DeviceKey, pmId: PmId): void {
   const ended = qc.getQueryCache().getAll().filter(({ queryKey }) => {
-    if (queryKey[0] !== "work" && queryKey[0] !== "pending-cards") return false;
+    if (queryKey[0] !== "work") return false;
     const target = readFamilyOf(queryKey)!.target(queryKey);
     return target.device === device && target.pmId === pmId;
   });

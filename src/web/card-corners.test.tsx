@@ -32,6 +32,7 @@ import {
   makeSystemMessage,
   makeWorkerLine,
   messageChange,
+  makeWaitingCard,
 } from "./test-utils.ts";
 
 const WEB_DIR = resolve("src/web");
@@ -206,6 +207,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
       <RouterDecisionCard
         desktop
         entry={{
+          card: makeWaitingCard(),
           deviceKey: "local",
           deviceId: "00000000-0000-4000-8000-000000000001",
           deviceName: "MacBook",

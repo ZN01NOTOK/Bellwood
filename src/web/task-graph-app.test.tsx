@@ -4,6 +4,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
 import type { DeviceInfo, StateSnapshot, TaskGraph, TaskNode } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import * as ActiveTabMod from "./components/ActiveTab.tsx";
@@ -181,7 +182,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     const needs = await within(rail).findByRole("region", { name: "Needs you" });
     expect(within(needs).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
       "独立提问：要不要加日志？, waiting on you",
-      "门禁提问：现在上线吗？, waiting on you",
+      "现在上线吗？, waiting on you",
     ]);
     expect(within(needs).getByText("发布流水线")).toBeInTheDocument();
 
@@ -207,7 +208,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     await bootSingle(graphSnapshot());
     const panel = sidePanel();
     expect(panel).toHaveAttribute("data-layout", "sheet");
-    await user.click(await within(panel).findByRole("button", { name: "门禁提问：现在上线吗？, waiting on you" }));
+    await user.click(await within(panel).findByRole("button", { name: "现在上线吗？, waiting on you" }));
     const chat = await screen.findByRole("main");
     await waitFor(() => expect(chat.querySelector('[data-message-id="99"]')).toHaveAttribute("data-highlighted", "true"));
     expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
@@ -619,6 +620,7 @@ describe("手机整页工作面板：同一份 ActiveTab", () => {
       projects: [makeProject({ id: 1, pmId: 1, conversationId: 1 })],
       conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1 } })],
       activeTaskGraphs: [active],
+      ...(node.sandboxApproval && { pendingSandboxApprovals: [{ ...SANDBOX_APPROVAL, id: node.sandboxApproval.id, pmId: 1, conversationId: 1, messageId: null, status: "pending" }] }),
     }));
     const toggle = await screen.findByRole("button", { name: "Show work panel (needs you)" });
     fireEvent.click(toggle);
@@ -1127,9 +1129,9 @@ describe("P0-1 & P1-3: ended Worker entry across all graph surfaces + back conte
   });
 
   it.each([
-    ["a chat decision", "加日志吗？, waiting on you", false],
-    ["an inline step decision", "现在上线吗？, waiting on you", true],
-  ] as const)("drops a pending graph Worker jump once the user opens %s in Needs you", async (_case, rowName, inline) => {
+    ["a chat decision in Needs you", "加日志吗？, waiting on you", false],
+    ["a step without a chat card in its graph", "确认上线, waiting on you", true],
+  ] as const)("drops a pending graph Worker jump once the user opens %s", async (_case, name, inline) => {
     Element.prototype.scrollIntoView = vi.fn();
     onTestFinished(() => { Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
     const user = userEvent.setup();
@@ -1172,16 +1174,16 @@ describe("P0-1 & P1-3: ended Worker entry across all graph surfaces + back conte
     const rail = await waitFor(sidePanel);
     await user.click(within(graphCard("Decision race graph")).getByRole("button", { name: "Deferred worker step, waiting on PM" }));
     const needsYou = await within(rail).findByRole("region", { name: "Needs you" });
-    const decision = within(needsYou).getByRole("button", { name: rowName });
+    expect(within(needsYou).getAllByRole("button")).toHaveLength(1);
     // A bare click event, as assistive tech sends it, so the row itself must drop the jump.
-    fireEvent.click(decision);
-    if (inline) expect(decision).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(within(inline ? graphCard("Decision race graph") : needsYou).getByRole("button", { name }));
+    if (inline) expect(await within(rail).findByTestId("peel-gate-card")).toBeInTheDocument();
 
     await act(async () => { lookupGate.resolve(); });
     await act(async () => {});
     expect(window.location.hash).toBe("#/c/1");
     expect(screen.queryByRole("complementary", { name: "Deferred worker" })).toBeNull();
-    if (inline) expect(within(sidePanel()).getByRole("button", { name: rowName })).toHaveAttribute("aria-expanded", "true");
+    if (inline) expect(within(sidePanel()).getByTestId("peel-gate-card")).toBeInTheDocument();
   });
 
   it("still opens the graph Worker when its lookup returns and the user chose nothing else", async () => {

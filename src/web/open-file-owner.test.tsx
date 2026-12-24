@@ -19,7 +19,7 @@ import type { RouterTurnEntry } from "./router-stream.ts";
 import { initialState, type HubState } from "./state.ts";
 import { FIRST, OTHER, REPLACED, WORKER, fleet, hear, paired, serve, settle, type World } from "./test-fleet.ts";
 import { OSAKA, SELF, TOKYO, device } from "./test-reads.ts";
-import { FakeWebSocket, installFakeWebSocket, makeAttachment, makeConversation, makeMessage, makeUserMessage } from "./test-utils.ts";
+import { FakeWebSocket, installFakeWebSocket, makeAttachment, makeConversation, makeMessage, makeUserMessage, makeWaitingCard } from "./test-utils.ts";
 
 const OLD = { ...FIRST, files: "old" };
 const NEXT = { ...REPLACED, files: "new" };
@@ -205,7 +205,7 @@ describe("a file opened from", () => {
 
   it.each<[string, () => ReactElement, ReadScope[], ReadScope | null]>([
     ["a step of a task graph", () => <StepUserActionCard graph={graph} node={graph.nodes[0]!} />, [project(2)], project(1)],
-    ["a question in Router", () => <RouterDecisionCard entry={{ decision, deviceKey: "", deviceId: "", deviceName: "", self: true, online: true, look: {} as never }} desktop multiDevice={false} busy={false} error={null} onNoteFocus={none} onNoteChange={none} onSubmit={none} onOpenConversation={none} />, [project(2), conversation(2)], project(1)],
+    ["a question in Router", () => <RouterDecisionCard entry={{ card: makeWaitingCard(), decision, deviceKey: "", deviceId: "", deviceName: "", self: true, online: true, look: {} as never }} desktop multiDevice={false} busy={false} error={null} onNoteFocus={none} onNoteChange={none} onSubmit={none} onOpenConversation={none} />, [project(2), conversation(2)], project(1)],
     ["a reply shown in Router", () => <ForwardReply dest={{ key: "d", deviceKey: "", deviceName: "", self: true, worker: false, conversationId: 1, name: "First", projectName: null, pmId: 1, opLabel: null, forwardMessageId: 10 }} stores={() => store} client={localClient} onOpenConversation={none} />, [project(2), conversation(2)], project(1)],
     ["what the user sent to Router", () => <RouterTurnRow entry={turn} multiDevice={false} clientForDevice={() => localClient} storeForDevice={() => store} retryPending={false} retryError={undefined} onRetryCommand={none} onRetryUnsent={none} onOpenConversation={none} onOpenWorker={none} />, [project(1), project(2), conversation(1)], { kind: "session" }],
     ["a place that does not say whose it is", () => <AttachmentList attachments={attachments} />, [{ kind: "account" }], project(2)],

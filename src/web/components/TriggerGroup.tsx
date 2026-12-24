@@ -15,6 +15,7 @@ import {
 } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorText, formatTriggerClock, nameError, type ErrorLike } from "../format.ts";
+import { useLeaveCheck } from "../leave-checks.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
 import { Button } from "../ui/button.tsx";
 import { Input, Textarea } from "../ui/input.tsx";
@@ -141,16 +142,23 @@ function intervalError(minutes: number): string | null {
   return `Use ${TRIGGER_EVERY_MIN_MINUTES} minutes to ${TRIGGER_EVERY_MAX_MINUTES / 60} hours`;
 }
 
+const DEFAULT_TIME = "09:00";
+const DEFAULT_EVERY = "1";
+const DEFAULT_UNIT: Unit = "hours";
+
 function NewTriggerForm({ pmId, onClose }: { pmId: number; onClose: () => void }) {
   const client = useClient();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"daily" | "interval">("daily");
-  const [time, setTime] = useState("09:00");
-  const [every, setEvery] = useState("1");
-  const [unit, setUnit] = useState<Unit>("hours");
+  const [time, setTime] = useState(DEFAULT_TIME);
+  const [every, setEvery] = useState(DEFAULT_EVERY);
+  const [unit, setUnit] = useState<Unit>(DEFAULT_UNIT);
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorLike | null>(null);
+
+  // Both schedules count, since the one that is not shown keeps what was typed.
+  useLeaveCheck("unsaved", name !== "" || body !== "" || kind !== "daily" || time !== DEFAULT_TIME || every !== DEFAULT_EVERY || unit !== DEFAULT_UNIT);
 
   const nameProblem = nameError(name, TRIGGER_NAME_MAX_CHARS) ?? (/[【】]/.test(name) ? "Name can't contain 【 or 】" : null);
   const minutes = /^[0-9]+$/.test(every.trim()) ? Number(every.trim()) * (unit === "hours" ? 60 : 1) : NaN;

@@ -1,9 +1,13 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
+import { useId } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { useAreaMark } from "./area.tsx";
-import { ChevronDown } from "./target-icons.ts";
+import { useScrollArea } from "./scroll-area.ts";
+import { TargetSwitch } from "./switch.tsx";
+import { ChevronRight } from "./target-icons.ts";
+import { TruncatedText } from "./truncated-text.tsx";
 
 export const Popover = PopoverPrimitive.Root;
 export const PopoverTrigger = PopoverPrimitive.Trigger;
@@ -40,21 +44,38 @@ export function PopoverContent({
 }
 
 /** Target look: a floating window without padding of its own. */
-export function TargetPopoverContent({ className, sideOffset = 8, collisionPadding = 12, ...props }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+export function TargetPopoverContent({ className, children, size = "default", sideOffset = 8, collisionPadding = 12, ...props }: React.ComponentProps<typeof PopoverPrimitive.Content> & {
+  /** A small one holds a few short lines, like a menu. */
+  size?: "default" | "small";
+}) {
   const mark = useAreaMark();
+  const scroll = useScrollArea<HTMLDivElement>();
   return (
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Content data-slot="popover-content" sideOffset={sideOffset} collisionPadding={collisionPadding} className={cn("t-float", className)} {...props} {...mark} />
+      <PopoverPrimitive.Content data-slot="popover-content" data-size={size} sideOffset={sideOffset} collisionPadding={collisionPadding} className={cn("t-float", className)} {...props} {...mark}>
+        <div ref={scroll}>{children}</div>
+      </PopoverPrimitive.Content>
     </PopoverPrimitive.Portal>
   );
 }
 
-/** Target look: the name at the top of a floating window, which opens a list in its place. */
-export function TargetFloatTitle({ expanded, children, ...props }: Omit<React.ComponentProps<"button">, "type"> & { expanded: boolean }) {
+/** Target look: the name at the top of a floating window. */
+export function TargetFloatHeading({ children }: { children: string }) {
+  return <div className="t-float-heading"><TruncatedText>{children}</TruncatedText></div>;
+}
+
+/** Target look: one line under that name, with its switch, or one that opens a page. A line that cannot change here only says why. */
+export function TargetFloatRow({ name, value, checked, onCheckedChange, onOpen }: { name: string; value?: string | undefined } & (
+  | { checked: boolean; onCheckedChange: (checked: boolean) => void; onOpen?: undefined }
+  | { checked?: undefined; onCheckedChange?: undefined; onOpen?: () => void }
+)) {
+  const id = useId();
+  if (onOpen) return <button type="button" className="t-float-row" onClick={onOpen}><TruncatedText className="t-float-name">{name}</TruncatedText><ChevronRight /></button>;
   return (
-    <button aria-haspopup="menu" aria-expanded={expanded} className="t-float-title" {...props} type="button">
-      <span className="t-button-text">{children}</span>
-      <span className="t-float-turn"><ChevronDown /></span>
-    </button>
+    <div className="t-float-row">
+      <label htmlFor={checked === undefined ? undefined : id} className="t-float-name"><TruncatedText>{name}</TruncatedText></label>
+      {value && <span className="t-float-value">{value}</span>}
+      {checked !== undefined && <TargetSwitch id={id} checked={checked} onCheckedChange={onCheckedChange} />}
+    </div>
   );
 }

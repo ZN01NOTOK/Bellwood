@@ -385,7 +385,7 @@ describe("图表块：源码切换、放大、复制", () => {
 });
 
 describe("12. 主包不静态引用图表库", () => {
-  const files = ["components/Markdown.tsx", "components/CodeBlock.tsx", "components/ChartBlock.tsx", "charts/registry.ts", "charts/cache.ts", "charts/remark-chart-blocks.ts", "charts/theme.ts"];
+  const files = ["components/Markdown.tsx", "components/CodeBlock.tsx", "components/ChartBlock.tsx", "charts/useChart.ts", "charts/registry.ts", "charts/cache.ts", "charts/remark-chart-blocks.ts", "charts/theme.ts"];
   const staticImport = /^\s*(?:import|export)\s[^;]*?from\s*["'](?:mermaid|vega|vega-[^"']*)["']|^\s*import\s*["'](?:mermaid|vega|vega-[^"']*)["']/m;
 
   it.each(files)("%s 里没有 import ... from \"mermaid\" / \"vega*\"", (file) => {

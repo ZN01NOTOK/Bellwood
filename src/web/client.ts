@@ -50,6 +50,7 @@ import {
   type PmPinResponse,
   type FileAction,
   type FileActionResponse,
+  type Message,
   type MessageId,
   type ConversationsLookup,
   type CompletedCursor,
@@ -130,8 +131,10 @@ import {
   type UpdateWorkerRoleRequest,
   type UserBlockerId,
   type VendorSyncApplyRequest,
+  type VendorSyncChoice,
   type VendorSyncApplyResponse,
   type VendorSyncPreviewResponse,
+  type WaitingCardsPage,
   type WorkerRoleId,
   type WorkerRoleMutationResponse,
   type WorkerRoleResponse,
@@ -142,6 +145,7 @@ import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-str
 import { API_ERRORS, GENERIC_ERROR_TEXT, LOCAL_ERRORS, humanize, type ErrorCode, type HumanError } from "../shared/errors.ts";
 import type { TurnReplyView } from "../shared/turn-reply.ts";
 import { checkConnections } from "./connection.ts";
+import { registerLeaveCheck } from "./leave-checks.ts";
 import { holdRead, readTargetOfPath, revokeReadScope } from "./read-scope.ts";
 
 export class ApiError extends Error {
@@ -157,6 +161,15 @@ export class ApiError extends Error {
     this.hint = human.hint;
     this.raw = human.raw;
   }
+}
+
+const messageReaders = new Map<DeviceId | null, (messages: readonly Message[]) => void>();
+/** Several screens read pages of a chat for themselves. What follows that computer hears what a page says before its reader does. */
+export function onMessagesRead(device: DeviceId | null, listener: (messages: readonly Message[]) => void): () => void {
+  messageReaders.set(device, listener);
+  return () => {
+    if (messageReaders.get(device) === listener) messageReaders.delete(device);
+  };
 }
 
 const TOO_LARGE_MESSAGE = "Too large to send (max 1 MB)";
@@ -225,10 +238,21 @@ export function accessRevoked(): ApiError {
   return new ApiError(0, { code: "access_revoked", ...LOCAL_ERRORS.access_revoked, raw: "" });
 }
 
+let writes = 0;
+registerLeaveCheck("sending", () => writes > 0);
+
+function trackWrite(result: Promise<unknown>): void {
+  writes += 1;
+  const end = () => void (writes -= 1);
+  result.then(end, end);
+}
+
 async function request<T>(path: string, init?: RequestInit, timeoutMs: number | null = API_REQUEST_TIMEOUT_MS): Promise<T> {
   const device = deviceOf(path);
   if (init?.method !== undefined && device !== null) requireWritable(device);
-  return watched(path, () => send<T>(path, init, timeoutMs));
+  const result = watched(path, () => send<T>(path, init, timeoutMs));
+  if (init?.method !== undefined) trackWrite(result);
+  return result;
 }
 
 async function watched<T>(path: string, run: () => Promise<T>): Promise<T> {
@@ -363,11 +387,15 @@ export function createClient(device: DeviceId | null) {
       request<ProjectFileSearchResponse>(at(API_PATHS.pmFilesSearch(pmId, folderId, query)), { signal }),
     fetchState: (signal?: AbortSignal) => request<StateSnapshot>(at(API_PATHS.state), signal ? { signal } : undefined, SLOW_API_REQUEST_TIMEOUT_MS),
     postDismissHealth: (body: DismissHealthRequest) => postJson<void>(at(API_PATHS.dismissHealth), body),
-    fetchOlderMessages: (conversationId: ConversationId, before: MessageId, signal?: AbortSignal) =>
-      request<MessagesPage>(`${at(API_PATHS.messages(conversationId))}?before=${before}`, signal ? { signal } : undefined),
+    fetchOlderMessages: async (conversationId: ConversationId, before: MessageId, signal?: AbortSignal): Promise<MessagesPage> => {
+      const page = await request<MessagesPage>(`${at(API_PATHS.messages(conversationId))}?before=${before}`, signal ? { signal } : undefined);
+      messageReaders.get(device)?.(page.messages);
+      return page;
+    },
     fetchConversationsLookup: (query: { ids?: readonly ConversationId[]; workerIds?: readonly WorkerId[] }) =>
       request<ConversationsLookup>(at(API_PATHS.conversationsLookup(query))),
     fetchPendingCards: (pmId: PmId, signal: AbortSignal) => request<PendingCard[]>(at(API_PATHS.pendingCards(pmId)), { signal }),
+    fetchWaitingCards: (pmId: PmId, cursor: string | null, signal: AbortSignal) => request<WaitingCardsPage>(at(API_PATHS.waitingCards(pmId, cursor)), { signal }),
     fetchWorkPage: (pmId: PmId, query: import("../shared/task-groups.ts").WorkQuery, signal: AbortSignal) =>
       request<import("../shared/task-groups.ts").WorkPage>(at(API_PATHS.taskGroups(pmId, query)), { signal }),
     fetchCompletedWork: (pmId: PmId, cursor: CompletedCursor | null, signal?: AbortSignal) =>
@@ -459,6 +487,7 @@ export function createClient(device: DeviceId | null) {
     postResourceDecision: (body: ResourceDecisionRequest) =>
       postJson<ResourceDecisionResponse>(at(API_PATHS.resourceDecision), body, SLOW_API_REQUEST_TIMEOUT_MS),
     postResourceCleanup: () => postJson<ResourceCleanupResponse>(at(API_PATHS.resourceCleanup), {}, SLOW_API_REQUEST_TIMEOUT_MS),
+    putVendorSyncChoice: (body: VendorSyncChoice) => putJson<VendorSyncChoice>(at(API_PATHS.vendorSyncChoice), body),
     fetchVendorSyncPreview: () => request<VendorSyncPreviewResponse>(at(API_PATHS.vendorSyncPreview), undefined, SLOW_API_REQUEST_TIMEOUT_MS),
     postVendorSyncApply: (body: VendorSyncApplyRequest) => postJson<VendorSyncApplyResponse>(at(API_PATHS.vendorSyncApply), body, SLOW_API_REQUEST_TIMEOUT_MS),
     ...providerRoutes(at),

@@ -2,12 +2,10 @@ import {
   splitCardTitle,
   type CompletedWorkItem,
   type MessageId,
-  type PendingCard,
   type TaskGraph,
-  type TaskGraphId,
   type TaskNode,
-  type TaskNodeKey,
 } from "../shared/index.ts";
+import type { StepCard, WaitingCard } from "./waiting-cards.ts";
 import { stripMarkdown } from "./plainText.ts";
 import type { WorkerEntry } from "./selectors.ts";
 import { activeWorkOf, showStepUserCard, type CompletedDay } from "./work-panel-model.ts";
@@ -30,17 +28,22 @@ const STATUS_RANK: Readonly<Record<WorkStatus, number>> = {
   cancelled: 8,
 };
 
-export type DecisionTarget =
-  | { kind: "ask"; messageId: MessageId }
-  | { kind: "step"; graphId: TaskGraphId; nodeKey: TaskNodeKey };
+/** What waits for the user in the project on screen. */
+export interface WorkWaiting {
+  cards: readonly WaitingCard[];
+  /** Listed with the cards but not counted: Done confirms them, nothing is asked. */
+  steps: readonly StepCard[];
+  loading: boolean;
+  retry: (() => void) | null;
+}
 
 export interface DecisionItem {
-  /** `ask:<message id>` whenever a chat card exists, so a step and its card never list twice. */
   key: string;
   title: string;
   /** The task graph the decision belongs to, or null for a plain PM question. */
   context: string | null;
-  target: DecisionTarget;
+  /** Null for a card without a chat message, which only Router can show. */
+  messageId: MessageId | null;
 }
 
 export interface GraphWorkItem {
@@ -76,7 +79,7 @@ export type CompletedEntry =
   | { kind: "item"; key: string; item: CompletedWorkItem }
   | { kind: "group"; key: string; name: string; items: readonly CompletedWorkItem[]; finishedAt: number };
 
-const decisionsCache = new WeakMap<readonly PendingCard[], WeakMap<readonly TaskGraph[], readonly DecisionItem[]>>();
+const decisionsCache = new WeakMap<Pick<WorkWaiting, "cards" | "steps">,WeakMap<readonly TaskGraph[], readonly DecisionItem[]>>();
 const workItemsCache = new WeakMap<readonly TaskGraph[], WeakMap<readonly WorkerEntry[], readonly WorkItem[]>>();
 const completedEntriesCache = new WeakMap<readonly CompletedWorkItem[], readonly CompletedEntry[]>();
 const recentCache = new WeakMap<readonly CompletedDay[], Map<number, readonly CompletedEntry[]>>();
@@ -87,44 +90,46 @@ function firstLine(text: string): string {
   return stripMarkdown(line);
 }
 
-function stepTitleOf(node: TaskNode): string {
-  const question = node.gateQuestion === null ? "" : firstLine(node.gateQuestion);
-  return question !== "" ? question : node.title;
+type WaitingRows = Pick<WorkWaiting, "cards" | "steps">;
+
+function waitingRowOf({ cards, steps }: WaitingRows, node: TaskNode): WaitingCard | StepCard | undefined {
+  const { sandboxApproval, userBlocker, gateAskMessageId } = node;
+  if (sandboxApproval) return cards.find(card => card.sandbox?.approvalId === sandboxApproval.id);
+  if (userBlocker) return steps.find(step => step.blockerId === userBlocker.id);
+  return gateAskMessageId === null ? undefined : cards.find(card => card.askMessageId === gateAskMessageId);
 }
 
-export function pendingMessageOf(cards: readonly PendingCard[], node: TaskNode): MessageId | null {
-  return cards.find(card => node.sandboxApproval ? card.sandboxApprovalId === node.sandboxApproval.id
-    : node.userBlocker ? card.blockerId === node.userBlocker.id : card.askMessageId === node.gateAskMessageId)?.askMessageId ?? null;
+export function pendingMessageOf(waiting: WaitingRows, node: TaskNode): MessageId | null {
+  return waitingRowOf(waiting, node)?.askMessageId ?? null;
 }
 
-export function decisionsOf(cards: readonly PendingCard[], graphs: readonly TaskGraph[]): readonly DecisionItem[] {
-  let byGraphs = decisionsCache.get(cards);
+/** Whether a graph step leads to something that waits. The phone lists no other question in Work, only in Router. */
+export function graphsAsk(waiting: WaitingRows, graphs: readonly TaskGraph[]): boolean {
+  return graphs.some(graph => graph.nodes.some(node => showStepUserCard(node, graph.status) && waitingRowOf(waiting, node) !== undefined));
+}
+
+export function decisionsOf(waiting: WaitingRows, graphs: readonly TaskGraph[]): readonly DecisionItem[] {
+  let byGraphs = decisionsCache.get(waiting);
   if (!byGraphs) {
     byGraphs = new WeakMap();
-    decisionsCache.set(cards, byGraphs);
+    decisionsCache.set(waiting, byGraphs);
   }
   const hit = byGraphs.get(graphs);
   if (hit) return hit;
   const context = new Map<MessageId, string>();
-  const entries: { at: number; item: DecisionItem }[] = [];
   for (const graph of graphs) {
     for (const node of graph.nodes) {
-      if (!showStepUserCard(node, graph.status)) continue;
-      const id = pendingMessageOf(cards, node);
-      if (id != null) context.set(id, graph.title);
-      else if (node.gateAskMessageId == null && !node.sandboxApproval && !node.userBlocker) entries.push({
-        at: node.updatedAt,
-        item: { key: `step:${graph.id}:${node.key}`, title: stepTitleOf(node), context: graph.title, target: { kind: "step", graphId: graph.id, nodeKey: node.key } },
-      });
+      const id = showStepUserCard(node, graph.status) ? pendingMessageOf(waiting, node) : null;
+      if (id !== null) context.set(id, graph.title);
     }
   }
-  for (const { askMessageId: messageId, question, createdAt } of cards) {
-    entries.push({ at: createdAt, item: {
-      key: `ask:${messageId}`, title: firstLine(question) || "Question from the PM",
-      context: context.get(messageId) ?? null, target: { kind: "ask", messageId },
-    } });
-  }
-  const result = entries.sort((a, b) => a.at - b.at).map(entry => entry.item);
+  const rows = [
+    ...waiting.cards.map(({ key, question, createdAt, askMessageId }) => ({ key, text: question, createdAt, messageId: askMessageId })),
+    ...waiting.steps.map(({ key, text, createdAt, askMessageId }) => ({ key, text, createdAt, messageId: askMessageId })),
+  ];
+  const result = rows.sort((a, b) => a.createdAt - b.createdAt).map(({ key, text, messageId }) => ({
+    key, title: firstLine(text) || "Question from the PM", context: messageId === null ? null : context.get(messageId) ?? null, messageId,
+  }));
   byGraphs.set(graphs, result);
   return result;
 }

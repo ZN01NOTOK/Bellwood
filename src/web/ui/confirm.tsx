@@ -7,7 +7,7 @@ import { TargetWindow } from "./dialog.tsx";
 import { TargetSwitch } from "./switch.tsx";
 
 /** One short paragraph, the way out and the exact verb. The focus starts on the way out. */
-export function Confirm({ id, open, children, verb, out = "Cancel", stops = true, busy = false, error, option, onConfirm, onClose }: {
+export function Confirm({ id, open, children, verb, out = "Cancel", stops = true, busy = false, error, option, alternate, onConfirm, onClose }: {
   /** Which operation on which subject, such as archive and the project id: two subjects can share every word. A new id or verb is a new question, and a press that began on the last one does nothing. */
   id: string;
   open: boolean;
@@ -22,6 +22,7 @@ export function Confirm({ id, open, children, verb, out = "Cancel", stops = true
   error?: string | null;
   /** One more choice that goes with the action. */
   option?: { label: string; checked: boolean; onChange: (checked: boolean) => void };
+  alternate?: { label: string; onClick: () => void };
   onConfirm: () => void;
   onClose: () => void;
 }) {
@@ -46,6 +47,7 @@ export function Confirm({ id, open, children, verb, out = "Cancel", stops = true
         )}
         <div className="t-confirm-actions">
           <TargetButton ref={wayOut} size={size} off={busy} onClick={onClose}>{failed ? "Close" : out}</TargetButton>
+          {!failed && alternate && <TargetButton size={size} off={busy} onClick={alternate.onClick}>{alternate.label}</TargetButton>}
           <TargetButton kind={stops ? "stop" : "main"} size={size} busy={busy} onClick={onConfirm}>{failed ? "Try again" : verb}</TargetButton>
         </div>
       </div>

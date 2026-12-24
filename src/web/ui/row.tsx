@@ -146,19 +146,18 @@ export function TargetFileCard({ kind = "reply", name, icon: FileIcon = FileText
 }
 
 /** One gray line in a conversation: what runs now with its time, how long a piece of work took, or a small piece of news. */
-export function QuietLine({ children, working = false, icon: LineIcon, time, onOpen, expanded }: {
+export function QuietLine({ children, working = false, time, onOpen, expanded }: {
   children: string;
   /** Work runs now, so light passes over the words. */
   working?: boolean;
-  icon?: Icon;
   time?: string;
   onOpen?: () => void;
   /** The line folds the steps under it. Leave it out when it opens a panel. */
   expanded?: boolean;
 }) {
   const inside = (
-    <span className="t-quiet-main" data-marked={working || LineIcon ? "" : undefined}>
-      {(working || LineIcon) && <span className="t-slot">{working ? <StateMark state="working" /> : LineIcon && <LineIcon />}</span>}
+    <span className="t-quiet-main" data-marked={working || undefined}>
+      {working && <span className="t-slot"><StateMark state="working" /></span>}
       {working ? <StatusShimmer text={children} className="t-quiet-text" /> : <TruncatedText className="t-quiet-text">{children}</TruncatedText>}
       {time && <span className="t-quiet-time">{time}</span>}
     </span>

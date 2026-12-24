@@ -611,6 +611,18 @@ describe("a reply that is being written", () => {
     expect(isClose()).toBe(true);
   });
 
+  it("puts no icon before news from the system", () => {
+    const news = [
+      makeSystemMessage({ id: 1, text: "Files attached", event: { event: "folder.attached", projectId: 1, folderId: 2, path: "/work/app" } }),
+      makeSystemMessage({ id: 2, text: "Check changed", event: { event: "persona.changed", pmId: 1, personaChangeId: 3, revertOf: null } }),
+    ];
+    for (const message of news) {
+      const view = show(sourceOf([message]));
+      expect(screen.getByText(message.text).closest(".t-quiet")!.querySelector("svg, .t-slot")).toBeNull();
+      view.unmount();
+    }
+  });
+
   it("shows a message at once that a recovery brings", () => {
     const streams = createLiveStreamStore();
     const input = makeUserMessage({ id: 1, text: "write" });

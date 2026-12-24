@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type * as React from "react";
 import {
   AVAILABILITY_LABELS,
@@ -24,15 +24,11 @@ import { TargetButton } from "../ui/button.tsx";
 import { TargetWindow } from "../ui/dialog.tsx";
 import { TargetField } from "../ui/input.tsx";
 import { Loader } from "../ui/loader.tsx";
-import { ChoiceList, MenuLine, type ChoiceItem } from "../ui/menu.tsx";
-import { Popover, PopoverTrigger, TargetFloatTitle, TargetPopoverContent } from "../ui/popover.tsx";
+import { MenuBranch, MenuBranches, MenuChoice, MenuItem, MenuLine } from "../ui/menu.tsx";
+import { Popover, PopoverTrigger, TargetPopoverContent } from "../ui/popover.tsx";
 import { Strip } from "../ui/strip.tsx";
 import { draftOf, modelOf, settingOf, type AgentDraft } from "./AgentRows.tsx";
 import { applyEdit, openEdit, type EditedFields, type ModelEdit } from "./model-edit.ts";
-
-const AUTO = "auto";
-const MANAGE = "manage";
-const EFFORT_DOT_REM = { first: 5 / 16, step: 2 / 16 } as const;
 
 export interface ModelPickerProps {
   /** Whose model this is, such as the computer and the conversation. value and onSave belong to it. A new id drops the draft, and a save on its way stays with the last one. */
@@ -60,7 +56,7 @@ export interface ModelPickerProps {
   align?: "start" | "center" | "end";
 }
 
-/** The one picker for a provider, a model and an effort. Nothing changes until Save, and closing it drops the draft. */
+/** The one picker for a provider, a model and an effort, one row each. Nothing changes until Save, and closing it drops the draft. */
 export function ModelPicker({ id, trigger, open, onOpenChange, side = "top", align = "end", ...body }: ModelPickerProps) {
   const phone = useMobileShell();
   // Whose saves are on their way. One that ends late must not unlock another.
@@ -68,27 +64,16 @@ export function ModelPicker({ id, trigger, open, onOpenChange, side = "top", ali
   const saving = saves.includes(id);
   const setSaving = (on: boolean) => setSaves((now) => (on ? [...now, id] : now.filter((one) => one !== id)));
   const close = () => onOpenChange(false);
-  const back = useRef<(() => void) | null>(null);
-  const setStep = useCallback((step: (() => void) | null) => {
-    back.current = step;
-  }, []);
-  const float = useRef<HTMLDivElement>(null);
-  // What had the focus went away with the last draft. The window of a phone keeps the focus inside by itself.
+  const root = useRef<HTMLDivElement>(null);
+  // What had the focus went away with the last draft. Radix misses that right after a row closed its choices.
   useEffect(() => {
-    if (document.activeElement === document.body) float.current?.focus({ preventScroll: true });
+    if (document.activeElement === document.body) root.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
   }, [id]);
   const keep = useDismissGuard(id);
-  const editor = <PickerBody key={id} {...body} onStep={setStep} saving={saving} onSaving={setSaving} onClose={close} />;
+  const editor = <PickerBody key={id} {...body} root={root} saving={saving} onSaving={setSaving} onClose={close} />;
   const hold = (event: Event) => {
     if (saving) event.preventDefault();
     else keep(event);
-  };
-  // Radix reads Escape before the content does, so the step back is taken here.
-  const escape = (event: KeyboardEvent) => {
-    hold(event);
-    if (back.current === null) return;
-    event.preventDefault();
-    back.current();
   };
   return (
     <Popover open={open} onOpenChange={(next) => {
@@ -96,9 +81,9 @@ export function ModelPicker({ id, trigger, open, onOpenChange, side = "top", ali
     }}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       {phone ? (
-        <TargetWindow open={open} onClose={close} label="Change model" locked={saving} onEscape={escape} onOutside={hold}>{editor}</TargetWindow>
+        <TargetWindow open={open} onClose={close} label="Change model" locked={saving} onEscape={hold} onOutside={hold}>{editor}</TargetWindow>
       ) : (
-        <TargetPopoverContent ref={float} className="t-model-float" side={side} align={align} aria-label="Change model" onEscapeKeyDown={escape} onInteractOutside={hold}>
+        <TargetPopoverContent className="t-model-float" side={side} align={align} aria-label="Change model" onEscapeKeyDown={hold} onInteractOutside={hold}>
           {editor}
         </TargetPopoverContent>
       )}
@@ -106,9 +91,8 @@ export function ModelPicker({ id, trigger, open, onOpenChange, side = "top", ali
   );
 }
 
-function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, switchingTo = null, onSave, onSignIn, onManageProviders, onStep, saving, onSaving, onClose }: Omit<ModelPickerProps, "id" | "trigger" | "open" | "onOpenChange" | "side" | "align"> & {
-  /** What Escape does instead of closing the picker, or null when it closes. */
-  onStep: (step: (() => void) | null) => void;
+function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, switchingTo = null, onSave, onSignIn, onManageProviders, root, saving, onSaving, onClose }: Omit<ModelPickerProps, "id" | "trigger" | "open" | "onOpenChange" | "side" | "align"> & {
+  root: React.Ref<HTMLDivElement>;
   saving: boolean;
   onSaving: (saving: boolean) => void;
   onClose: () => void;
@@ -120,10 +104,9 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
   const edit = openEdit(kept, inUse);
   if (edit !== kept) setEdit(edit);
   const picked = applyEdit(edit, inUse, catalogOf);
-  const [listing, setListing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
-  const root = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const scope = usePressScope(saving ? "saving" : "");
   useEffect(() => {
     alive.current = true;
@@ -136,36 +119,17 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
   const result = picked === null ? null : settingOf(picked, catalog);
   const next = result === null ? null : result.ok ? result.setting : undefined;
   const state = catalog === null ? null : providerState(catalog, unavailable);
-  const signedOut = catalog !== null && !isSelectable(catalog.availability);
   const pending = switchingTo !== null;
   const locked = saving || pending;
   const problem = picked === null || catalog === null ? null : draftProblem(picked, catalog);
-  const canSave = problem === null && !listing && state?.savable !== false && !pending && next !== undefined && !sameSetting(next, value);
-
-  const focusTitle = () => root.current?.querySelector<HTMLElement>(".t-float-title")?.focus();
-  useEffect(() => {
-    if (!listing) return;
-    onStep(() => {
-      setListing(false);
-      focusTitle();
-    });
-    return () => onStep(null);
-  }, [onStep, listing]);
+  const canSave = problem === null && state?.savable !== false && !pending && next !== undefined && !sameSetting(next, value);
 
   const change = (next: ModelEdit) => {
     setEdit(openEdit(next, inUse));
     setError(null);
   };
-  const pickProvider = (id: string) => {
-    if (id === MANAGE) {
-      onClose();
-      onManageProviders?.();
-      return;
-    }
-    setListing(false);
-    if (id === AUTO) change(null);
-    else if (id !== picked?.vendor) change({ vendor: id as AgentVendor, picked: true });
-    focusTitle();
+  const changeFields = (fields: EditedFields) => {
+    if (picked !== null) change({ ...edit, vendor: picked.vendor, ...fields });
   };
   const save = async () => {
     if (!canSave || saving || next === undefined) return;
@@ -182,145 +146,147 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
   };
 
   // A name you write says it under its field.
-  const notice = error ?? (edit !== undefined && !listing && picked?.modelChoice !== CUSTOM_MODEL ? problem : null);
+  const notice = error ?? (edit !== undefined && picked?.modelChoice !== CUSTOM_MODEL ? problem : null);
   const lines = [
     state?.limit,
     pending ? `Switching to ${vendorLabel(switchingTo)} after this turn` : note,
   ].filter((line) => line !== undefined);
   return (
     <div ref={root} className="t-model" {...scope}>
-      <TargetFloatTitle expanded={listing} disabled={locked} aria-label={`Provider: ${catalog?.label ?? "Auto"}`} onClick={() => setListing(!listing)}>
-        {catalog?.label ?? "Auto"}
-      </TargetFloatTitle>
-      {listing ? (
-        <ChoiceList label="Provider" autoFocus items={providerItems(catalogs, unavailable, auto, onManageProviders !== undefined)} value={picked?.vendor ?? AUTO} onPick={pickProvider} />
-      ) : (
-        picked !== null && catalog !== null && <ModelAndEffort draft={picked} catalog={catalog} problem={problem} locked={locked} onChange={(fields) => change({ ...edit, vendor: picked.vendor, ...fields })} onSubmit={() => void save()} />
-      )}
-      {!listing && signedOut && (
-        <div className="t-model-line">
-          <span className="t-model-grow">{AVAILABILITY_LABELS[catalog.availability]}</span>
-          {onSignIn && catalog.availability === "signed_out" && <TargetButton onClick={() => onSignIn(catalog.vendor)}>Sign in</TargetButton>}
-        </div>
-      )}
-      {!listing && lines.map((line) => <div key={line} className="t-model-line"><span className="t-model-grow">{line}</span></div>)}
-      {notice && <Strip place="picker">{notice}</Strip>}
-      <div className="t-model-actions">
-        <TargetButton off={saving} onClick={onClose}>Cancel</TargetButton>
-        <TargetButton kind="main" busy={saving} off={!canSave && !saving} onClick={() => void save()}>Save</TargetButton>
-      </div>
-    </div>
-  );
-}
-
-function ModelAndEffort({ draft, catalog, problem, locked, onChange, onSubmit }: {
-  draft: AgentDraft;
-  catalog: ModelCatalog;
-  /** Why this cannot be saved. */
-  problem: string | null;
-  locked: boolean;
-  /** Only the field you changed. */
-  onChange: (fields: EditedFields) => void;
-  onSubmit: () => void;
-}) {
-  const field = useRef<HTMLInputElement>(null);
-  const loading = isCatalogLoading(catalog);
-  const custom = draft.modelChoice === CUSTOM_MODEL;
-  const listed = effortsFor(catalog, modelOf(draft));
-  const efforts = draft.effort === "" || listed.includes(draft.effort) ? listed : [...listed, draft.effort];
-  return (
-    <>
-      {loading ? (
-        <div className="t-model-wait"><Loader size="page" label="Loading models" /></div>
-      ) : (
-        <ChoiceList
-          label="Model"
-          items={modelItems(catalog, draft.modelChoice)}
-          value={draft.modelChoice}
-          disabled={locked}
-          onPick={(id) => {
-            onChange({ model: { modelChoice: id, customModel: id === CUSTOM_MODEL ? draft.customModel : "" } });
-            if (id === CUSTOM_MODEL) requestAnimationFrame(() => field.current?.focus());
-          }}
-        />
-      )}
-      {custom && !loading && (
+      <MenuBranches label="Model">
+        <MenuBranch name="Provider" value={catalog?.label ?? (auto ? "Auto" : undefined)} disabled={locked}>
+          <ProviderChoices
+            catalogs={catalogs}
+            unavailable={unavailable}
+            picked={picked?.vendor ?? null}
+            auto={auto}
+            onPick={(vendor) => {
+              if (vendor !== (picked?.vendor ?? null)) change(vendor === null ? null : { vendor, picked: true });
+            }}
+            onManage={onManageProviders && (() => {
+              onClose();
+              onManageProviders();
+            })}
+          />
+        </MenuBranch>
+        <ModelAndEffort draft={picked} catalog={catalog} locked={locked} field={field} onChange={changeFields} />
+      </MenuBranches>
+      {catalog !== null && picked?.modelChoice === CUSTOM_MODEL && (
         <div className="t-model-name">
           <TargetField
             ref={field}
             aria-label="Model name"
-            value={draft.customModel}
+            value={picked.customModel}
             disabled={locked}
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
             placeholder={catalog.customModelExample ?? "Model name"}
             error={problem}
-            onChange={(event) => onChange({ model: { modelChoice: CUSTOM_MODEL, customModel: event.target.value } })}
+            onChange={(event) => changeFields({ model: { modelChoice: CUSTOM_MODEL, customModel: event.target.value } })}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
               event.preventDefault();
-              onSubmit();
+              void save();
             }}
           />
         </div>
       )}
-      {efforts.length > 1 && (
-        <>
-          <MenuLine />
-          <EffortDots efforts={efforts} value={draft.effort} labelOf={(effort) => effortLabel(effort, draft.vendor, catalog)} disabled={locked} onChange={(effort) => onChange({ effort })} />
-        </>
+      {catalog !== null && !isSelectable(catalog.availability) && (
+        <div className="t-model-line">
+          <span className="t-model-grow">{AVAILABILITY_LABELS[catalog.availability]}</span>
+          {onSignIn && catalog.availability === "signed_out" && <TargetButton onClick={() => onSignIn(catalog.vendor)}>Sign in</TargetButton>}
+        </div>
       )}
+      {lines.map((line) => <div key={line} className="t-model-line"><span className="t-model-grow">{line}</span></div>)}
+      {notice && <Strip place="picker">{notice}</Strip>}
+      {(edit !== undefined || saving) && (
+        <div className="t-model-actions">
+          <TargetButton off={saving} onClick={onClose}>Cancel</TargetButton>
+          <TargetButton kind="main" busy={saving} off={!canSave && !saving} onClick={() => void save()}>Save</TargetButton>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProviderChoices({ catalogs, unavailable, picked, auto, onPick, onManage }: {
+  catalogs: readonly ModelCatalog[];
+  unavailable: Partial<Record<AgentVendor, string>>;
+  picked: AgentVendor | null;
+  auto: boolean;
+  /** Null is Auto. */
+  onPick: (vendor: AgentVendor | null) => void;
+  onManage: (() => void) | undefined;
+}) {
+  return (
+    <>
+      {auto && <MenuChoice name="Auto" checked={picked === null} onSelect={() => onPick(null)} />}
+      {catalogs.map((catalog) => {
+        const { limit, pickable } = providerState(catalog, unavailable);
+        return (
+          <MenuChoice
+            key={catalog.vendor}
+            name={catalog.label}
+            end={limit ?? AVAILABILITY_LABELS[catalog.availability] ?? undefined}
+            checked={catalog.vendor === picked}
+            disabled={!pickable}
+            onSelect={() => onPick(catalog.vendor)}
+          />
+        );
+      })}
+      {onManage && <MenuLine />}
+      {onManage && <MenuItem name="Manage providers" onSelect={onManage} />}
     </>
   );
 }
 
-/** Dots that grow with the effort. None is filled for the default, and pressing the last filled dot goes back to it. */
-function EffortDots({ efforts, value, labelOf, disabled, onChange }: {
-  efforts: readonly string[];
-  value: string;
-  labelOf: (effort: string) => string;
-  disabled: boolean;
-  onChange: (effort: string) => void;
+/** The rows for a model and an effort. Both stay without a provider, so the window keeps its three rows. */
+function ModelAndEffort({ draft, catalog, locked, field, onChange }: {
+  draft: AgentDraft | null;
+  catalog: ModelCatalog | null;
+  locked: boolean;
+  /** Where you write a name, which takes the focus after Custom…. */
+  field: React.RefObject<HTMLInputElement | null>;
+  /** Only the field you changed. */
+  onChange: (fields: EditedFields) => void;
 }) {
-  const label = useId();
-  const at = efforts.indexOf(value) + 1;
-  const text = at === 0 ? DEFAULT_CHOICE : labelOf(value);
-  const set = (to: number) => {
-    const next = Math.min(Math.max(to, 0), efforts.length);
-    if (!disabled && next !== at) onChange(next === 0 ? "" : efforts[next - 1]!);
-  };
+  const toField = useRef(false);
+  if (draft === null || catalog === null) return <><MenuBranch name="Model" disabled>{null}</MenuBranch><MenuBranch name="Effort" disabled>{null}</MenuBranch></>;
+  const models = modelChoices(catalog, draft.modelChoice);
+  const listed = effortsFor(catalog, modelOf(draft));
+  const efforts = draft.effort === "" || listed.includes(draft.effort) ? listed : [...listed, draft.effort];
+  const nameOf = (effort: string) => (effort === "" ? DEFAULT_CHOICE : effortLabel(effort, draft.vendor, catalog));
   return (
-    <div className="t-model-line">
-      <span id={label} className="t-model-grow">Effort</span>
-      <div
-        role="slider"
-        tabIndex={0}
-        aria-labelledby={label}
-        aria-valuemin={0}
-        aria-valuemax={efforts.length}
-        aria-valuenow={at}
-        aria-valuetext={text}
-        aria-disabled={disabled || undefined}
-        className="t-effort"
-        onKeyDown={(event) => {
-          const to = { ArrowRight: at + 1, ArrowUp: at + 1, ArrowLeft: at - 1, ArrowDown: at - 1, Home: 0, End: efforts.length }[event.key];
-          if (to === undefined) return;
+    <>
+      <MenuBranch
+        name="Model"
+        value={models.find(({ id }) => id === draft.modelChoice)?.name ?? CUSTOM_NAME}
+        disabled={locked}
+        onClosed={(event) => {
+          if (!toField.current) return;
+          toField.current = false;
           event.preventDefault();
-          set(to);
+          field.current?.focus();
         }}
       >
-        {efforts.map((effort, i) => {
-          const size = `${EFFORT_DOT_REM.first + i * EFFORT_DOT_REM.step}rem`;
-          return (
-            <span key={effort} className="t-effort-stop" title={labelOf(effort)} onClick={() => set(at === i + 1 ? 0 : i + 1)}>
-              <span className="t-effort-dot" data-on={i < at || undefined} style={{ width: size, height: size }} />
-            </span>
-          );
-        })}
-      </div>
-      <span className="t-effort-label">{text}</span>
-    </div>
+        {isCatalogLoading(catalog) ? <div className="t-model-wait"><Loader size="page" label="Loading models" /></div> : models.map(({ id, name, title }) => (
+          <MenuChoice
+            key={id}
+            name={name}
+            title={title}
+            checked={id === draft.modelChoice}
+            onSelect={() => {
+              toField.current = id === CUSTOM_MODEL;
+              onChange({ model: { modelChoice: id, customModel: id === CUSTOM_MODEL ? draft.customModel : "" } });
+            }}
+          />
+        ))}
+      </MenuBranch>
+      <MenuBranch name="Effort" value={nameOf(draft.effort)} disabled={locked || efforts.length === 0}>
+        {["", ...efforts].map((effort) => <MenuChoice key={effort} name={nameOf(effort)} checked={effort === draft.effort} onSelect={() => onChange({ effort })} />)}
+      </MenuBranch>
+    </>
   );
 }
 
@@ -339,26 +305,15 @@ function providerState(catalog: ModelCatalog, unavailable: Partial<Record<AgentV
   };
 }
 
-function providerItems(catalogs: readonly ModelCatalog[], unavailable: Partial<Record<AgentVendor, string>>, auto: boolean, manage: boolean): ChoiceItem[] {
-  const providers = catalogs.map((catalog): ChoiceItem => {
-    const { limit, pickable } = providerState(catalog, unavailable);
-    const end = limit ?? AVAILABILITY_LABELS[catalog.availability];
-    return { id: catalog.vendor, name: catalog.label, ...(end == null ? {} : { end }), disabled: !pickable };
-  });
-  return [
-    ...(auto ? [{ id: AUTO, name: "Auto" }] : []),
-    ...providers,
-    ...(manage ? [{ id: MANAGE, name: "Manage providers", action: true }] : []),
-  ];
-}
+const CUSTOM_NAME = "Custom…";
 
-function modelItems(catalog: ModelCatalog, choice: string): ChoiceItem[] {
+function modelChoices(catalog: ModelCatalog, choice: string): { id: string; name: string; title?: string | undefined }[] {
   const unlisted = choice !== "" && choice !== CUSTOM_MODEL && !catalog.models.some((model) => model.id === choice);
   return [
     { id: "", name: defaultModelText(catalog) },
-    ...catalog.models.map((model): ChoiceItem => ({ id: model.id, name: model.label, ...(model.description === null ? {} : { title: model.description }) })),
+    ...catalog.models.map(({ id, label, description }) => ({ id, name: label, title: description ?? undefined })),
     ...(unlisted ? [{ id: choice, name: choice }] : []),
-    ...(catalog.customModelExample === null ? [] : [{ id: CUSTOM_MODEL, name: "Custom…" }]),
+    ...(catalog.customModelExample === null ? [] : [{ id: CUSTOM_MODEL, name: CUSTOM_NAME }]),
   ];
 }
 

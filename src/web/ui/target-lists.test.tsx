@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ import { Chip } from "./chip.tsx";
 import { TargetCollapsible } from "./collapsible.tsx";
 import { Empty, EndBar, LoadFailed } from "./empty.tsx";
 import { Loader } from "./loader.tsx";
-import { ChoiceList, CommandList, commandListProps, Menu, MenuChoice, MenuItem, moveCommand } from "./menu.tsx";
+import { CommandList, commandListProps, Menu, MenuBranch, MenuBranches, MenuChoice, MenuItem, moveCommand } from "./menu.tsx";
 import { ChecklistRow, FailedRow, GroupTitle, QuietLine, Row, TargetFileCard } from "./row.tsx";
 import { TargetSwitch } from "./switch.tsx";
 import { Folder, Plus } from "./target-icons.ts";
@@ -158,20 +158,37 @@ it("walks a menu with the keyboard and gives the focus back", async () => {
   expect(chip).toHaveFocus();
 });
 
-it("moves through a choice list, skips what is off and picks with Enter", async () => {
+it("opens the choices of a row beside it at the checked one, and goes back to the row", async () => {
   const pick = vi.fn();
-  const items = [{ id: "a", name: "Alpha" }, { id: "b", name: "Beta", end: "Not signed in", disabled: true }, { id: "c", name: "Gamma" }, { id: "m", name: "Manage", action: true }];
-  const { rerender } = render(<ChoiceList autoFocus label="Provider" items={items} value="a" onPick={pick} />);
-  expect(screen.getByRole("menuitemradio", { name: "Alpha" })).toHaveFocus();
+  const view = (off = false) => (
+    <MenuBranches label="Settings">
+      <MenuBranch name="Alpha" value="One">
+        <MenuChoice name="Zero" checked={false} onSelect={() => pick("zero")} />
+        <MenuChoice name="One" checked onSelect={() => pick("one")} />
+        <MenuChoice name="Two" checked={false} disabled onSelect={() => pick("two")} />
+        <MenuChoice name="Three" checked={false} onSelect={() => pick("three")} />
+      </MenuBranch>
+      <MenuBranch name="Beta" disabled>{null}</MenuBranch>
+      <MenuBranch name="Gamma" disabled={off}><MenuItem name="Do it" onSelect={() => pick("do")} /></MenuBranch>
+    </MenuBranches>
+  );
+  const { rerender } = render(view());
+  const alpha = screen.getByRole("menuitem", { name: "Alpha: One" });
+  alpha.focus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(screen.getByRole("menuitemradio", { name: "One" })).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  expect(pick.mock.calls).toEqual([["three"]]);
+  await waitFor(() => expect(alpha).toHaveFocus());
   await userEvent.keyboard("{ArrowDown}");
-  expect(screen.getByRole("menuitemradio", { name: "Gamma" })).toHaveFocus();
-  await userEvent.keyboard("{Enter}{End}{Enter}{ArrowDown}");
-  expect(pick.mock.calls).toEqual([["c"], ["m"]]);
-  expect(screen.getByRole("menuitemradio", { name: "Alpha" })).toHaveFocus();
-  await userEvent.click(screen.getByRole("menuitemradio", { name: /Beta/ }));
-  rerender(<ChoiceList disabled label="Provider" items={items} value="a" onPick={pick} />);
-  await userEvent.click(screen.getByRole("menuitemradio", { name: "Gamma" }));
-  expect(pick).toHaveBeenCalledTimes(2);
+  const gamma = screen.getByRole("menuitem", { name: "Gamma" });
+  expect(gamma).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(screen.getByRole("menuitem", { name: "Do it" })).toBeInTheDocument();
+  rerender(view(true));
+  expect(screen.queryByRole("menuitem", { name: "Do it" })).not.toBeInTheDocument();
+  rerender(view());
+  expect(screen.queryByRole("menuitem", { name: "Do it" })).not.toBeInTheDocument();
 });
 
 it("keeps the focus in the text box while a command list moves", async () => {

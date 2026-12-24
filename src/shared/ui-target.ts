@@ -52,20 +52,19 @@ const DARK = {
   onAction: "#ffffff",
 } as const satisfies Record<TargetColor, string>;
 
-// PingFang SC has no weight between 400 and 500, so any value above 400 draws Chinese in 500. The value itself only sets how heavy Latin text is.
-const READING_WEIGHT = 450;
+// PingFang SC has only 400, 500 and 600 here, so it draws text in 500 and strong in 600. The values between only set how heavy Latin text is.
+const WEIGHTS = { text: 450, strong: 550 } as const;
 
 export const UI_TARGET = {
-  weights: { reading: READING_WEIGHT },
+  weights: WEIGHTS,
   // paragraph is for windows, strips, questions and typing; message is for conversations and documents.
   typeRem: {
-    text: { size: rem(15), line: rem(22), weight: 400 },
-    paragraph: { size: rem(15), line: rem(24), weight: READING_WEIGHT },
-    message: { size: rem(15), line: rem(26), weight: READING_WEIGHT },
-    filledButton: { size: rem(15), line: rem(22), weight: 500 },
+    text: { size: rem(15), line: rem(22), weight: WEIGHTS.text },
+    paragraph: { size: rem(15), line: rem(24), weight: WEIGHTS.text },
+    message: { size: rem(15), line: rem(26), weight: WEIGHTS.text },
+    filledButton: { size: rem(15), line: rem(22), weight: WEIGHTS.strong },
     title: { size: rem(15), line: rem(22), weight: 600 },
-    menu: { size: rem(14), line: rem(20), weight: 400 },
-    menuTitle: { size: rem(14), line: rem(20), weight: 600 },
+    menu: { size: rem(14), line: rem(20), weight: WEIGHTS.text },
     code: { size: rem(14), line: rem(22), weight: 400 },
     badge: { size: rem(13), line: rem(20), weight: 600 },
   },
@@ -219,8 +218,8 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
     legacy: ["PaneGroup", "Pane", "PaneHandle"],
   },
   scrollArea: { target: ["useScrollArea"] },
-  popover: { target: ["TargetPopoverContent", "TargetFloatTitle"], shared: ["Popover", "PopoverTrigger"], legacy: ["PopoverContent"] },
-  menu: { target: ["Menu", "MenuItem", "MenuDownload", "MenuChoice", "MenuLine", "ChoiceList", "commandListProps", "moveCommand", "CommandList"] },
+  popover: { target: ["TargetPopoverContent"], shared: ["Popover", "PopoverTrigger"], legacy: ["PopoverContent"] },
+  menu: { target: ["Menu", "MenuItem", "MenuDownload", "MenuChoice", "MenuLine", "MenuBranches", "MenuBranch", "commandListProps", "moveCommand", "CommandList"] },
   panel: { target: ["TargetPanel"], legacy: ["PanelHeader", "PanelBody", "PanelSection", "PanelSectionHeader", "PanelRow", "PanelState"] },
   dialog: { target: ["TargetWindow"], legacy: ["Dialog", "ZOOM_DIALOG", "DialogClose", "DialogContent", "DialogBody", "DialogForm", "DialogFooter"] },
   confirm: { target: ["Confirm"] },
@@ -294,7 +293,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:one-text-size",
-    rule: "Text has one size in the two fonts of FONT_STACKS. Only the rows of a menu, code and the number in a badge are smaller, and nothing is larger. The weight is 400 in rows and controls and slightly heavier, UI_TARGET.weights.reading, in what is read or typed, with 500 in a filled button and the current step of a checklist, and 600 for the name of a window, a panel or a popover group and for a row that needs you. Position and space show what matters, not size. Texts on one line share one size and one weight.",
+    rule: "Text has one size in the two fonts of FONT_STACKS. Only the rows of a menu, code and the number in a badge are smaller, and nothing is larger. Everything is written in one weight that is slightly heavier than regular, UI_TARGET.weights.text, except code, which is 400. A filled button and the current step of a checklist take weights.strong, and 600 is for the name of a window or a panel, bold words in a reply and a row that needs you. Position and space show what matters, not size. Texts on one line share one size and one weight.",
     never: ["Small text", "A large heading", "Two sizes or weights on one line"],
     retires: ["ui:semantic-type-roles"],
   },
@@ -366,7 +365,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:one-message-box",
-    rule: "One message box serves projects, Workers, Router and side chats. It has add files at the start, and the model and Send at the end. Send is a gray circle with nothing to send, blue with something to send and an ink square while work runs. Files sit above the text. Errors and questions share one place on the top edge. For a free place, take the latest failed user action, then the reason work stopped, a permission or the oldest question. Keep the current item until resolved, folded, answered or replaced by a new failed user action. A new model applies on Save.",
+    rule: "One message box serves projects, Workers, Router and side chats. It has add files at the start, and the model and Send at the end. Send is a gray circle with nothing to send, blue with something to send and an ink square while work runs. Files sit above the text. Errors and questions share one place on the top edge. For a free place, take the latest failed user action, then the reason work stopped, a permission or the oldest question. Keep the current item until resolved, folded, answered or replaced by a new failed user action. The model picker has three rows, Provider, Model and Effort, each with its value and an arrow. A row opens its choices beside it, about eight at a time around the one in use. Cancel and Save show only once something changed, and a new model applies on Save.",
     never: ["A second kind of message box", "A model picker of its own on one screen"],
     retires: [],
   },

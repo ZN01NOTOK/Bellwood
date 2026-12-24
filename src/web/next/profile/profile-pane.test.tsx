@@ -2,9 +2,10 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { API_PATHS, type PersonaView } from "../../../shared/index.ts";
+import { AGENT_VENDORS, API_PATHS, bundledModelCatalog, type PersonaView } from "../../../shared/index.ts";
 import type { InfoPage } from "../../info-rows.ts";
 import { SETTLE_MS } from "../../limits.ts";
+import { ModelCatalogProvider } from "../../models.tsx";
 import { queryClient } from "../../query-client.ts";
 import { manageReads } from "../../read-cache.ts";
 import { revokeReadScope } from "../../read-scope.ts";
@@ -86,6 +87,7 @@ const press = async (dialog: HTMLElement, name: string) => pointerClick(within(d
 const modelRow = () => within(row("Model")).getByRole("button");
 const pick = async (name: string) => {
   await pointerClick(modelRow());
+  await pointerClick(await screen.findByRole("menuitem", { name: /^Model: / }));
   await pointerClick(await screen.findByRole("menuitemradio", { name }));
 };
 const posts = (path: RegExp) => api.callsTo("POST", path);
@@ -203,9 +205,19 @@ describe("Model", () => {
     const view = await open();
     await pick("Sonnet");
     view.rerender(<Column readOnly />);
-    expect(screen.getByRole("menuitemradio", { name: "Sonnet" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("menuitem", { name: "Model: Sonnet" })).toBeInTheDocument();
     await pointerClick(button("Cancel"));
     await waitFor(() => expect(within(row("Model")).queryByRole("button")).toBeNull());
+  });
+
+  it("leads to the providers from one that is signed out", async () => {
+    api.models = () => ({ status: 200, body: { catalogs: AGENT_VENDORS.map((vendor) => ({ ...bundledModelCatalog(vendor), source: "vendor", availability: "signed_out" })) } });
+    const onManageProviders = vi.fn();
+    render(<ModelCatalogProvider><Column onManageProviders={onManageProviders} /></ModelCatalogProvider>);
+    await screen.findByRole("group", { name: "Model" });
+    await pointerClick(modelRow());
+    await pointerClick(await screen.findByRole("button", { name: "Sign in" }));
+    expect(onManageProviders).toHaveBeenCalledTimes(1);
   });
 
   it("changes nothing until Save, shows what the server kept and returns the focus", async () => {
@@ -229,7 +241,7 @@ describe("Model", () => {
     await pick("Sonnet");
     await pointerClick(button("Save"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Not saved: Too busy right now. Try again shortly");
-    expect(screen.getByRole("menuitemradio", { name: "Sonnet" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("menuitem", { name: "Model: Sonnet" })).toBeInTheDocument();
     expect(row("Model")).toHaveTextContent("Opus High");
     api.putPersona = () => ({ status: 200, body: { changed: true, persona: { ...PERSONA, model: "sonnet" } } });
     await settled();

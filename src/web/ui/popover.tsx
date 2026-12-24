@@ -4,8 +4,6 @@ import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { useAreaMark } from "./area.tsx";
 import { useScrollArea } from "./scroll-area.ts";
-import { ChevronDown } from "./target-icons.ts";
-import { TruncatedText } from "./truncated-text.tsx";
 
 export const Popover = PopoverPrimitive.Root;
 export const PopoverTrigger = PopoverPrimitive.Trigger;
@@ -51,15 +49,5 @@ export function TargetPopoverContent({ className, children, sideOffset = 8, coll
         <div ref={scroll}>{children}</div>
       </PopoverPrimitive.Content>
     </PopoverPrimitive.Portal>
-  );
-}
-
-/** Target look: the name at the top of a floating window, which opens a list in its place. */
-export function TargetFloatTitle({ expanded, children, ...props }: Omit<React.ComponentProps<"button">, "type"> & { expanded: boolean }) {
-  return (
-    <button aria-haspopup="menu" aria-expanded={expanded} className="t-menu-row t-float-title" {...props} type="button">
-      <TruncatedText>{children}</TruncatedText>
-      <span className="t-float-turn"><ChevronDown /></span>
-    </button>
   );
 }

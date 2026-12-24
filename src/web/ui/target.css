@@ -1,12 +1,12 @@
 :root {
-  --t-weight-reading: 450;
-  --t-type-text: 400 0.9375rem/1.375rem var(--font-ui);
-  --t-type-paragraph: var(--t-weight-reading) 0.9375rem/1.5rem var(--font-ui);
-  --t-type-message: var(--t-weight-reading) 0.9375rem/1.625rem var(--font-ui);
-  --t-type-filled-button: 500 0.9375rem/1.375rem var(--font-ui);
+  --t-weight-text: 450;
+  --t-weight-strong: 550;
+  --t-type-text: var(--t-weight-text) 0.9375rem/1.375rem var(--font-ui);
+  --t-type-paragraph: var(--t-weight-text) 0.9375rem/1.5rem var(--font-ui);
+  --t-type-message: var(--t-weight-text) 0.9375rem/1.625rem var(--font-ui);
+  --t-type-filled-button: var(--t-weight-strong) 0.9375rem/1.375rem var(--font-ui);
   --t-type-title: 600 0.9375rem/1.375rem var(--font-ui);
-  --t-type-menu: 400 0.875rem/1.25rem var(--font-ui);
-  --t-type-menu-title: 600 0.875rem/1.25rem var(--font-ui);
+  --t-type-menu: var(--t-weight-text) 0.875rem/1.25rem var(--font-ui);
   --t-type-code: 400 0.875rem/1.375rem var(--font-code);
   --t-type-badge: 600 0.8125rem/1.25rem var(--font-ui);
   --t-row-height: 2.25rem;
@@ -164,8 +164,7 @@
 :is(.t-row, .t-group) .t-icon-button:focus-visible,
 .t-menu-row:focus-visible,
 .t-group-toggle:focus-visible > .t-group-label,
-.t-answer:focus-visible,
-.t-effort:focus-visible {
+.t-answer:focus-visible {
   outline: 2px solid var(--t-focus, var(--t-ink));
   outline-offset: -2px;
 }
@@ -352,7 +351,7 @@ textarea.t-input { min-height: 4.75rem; max-height: 40dvh; resize: none; field-s
   .t-loader-bar { animation: t-loading-bar var(--t-motion-loading) var(--t-ease-loading) infinite alternate; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .t-button, .t-switch, .t-switch-thumb, .t-group-turn, .t-float-turn, .t-effort-dot { transition: none; }
+  .t-button, .t-switch, .t-switch-thumb, .t-group-turn { transition: none; }
 }
 
 /* row.tsx: the fill leaves half of the slit free on each side, and the press reaches over it. */
@@ -479,7 +478,6 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 .t-menu > [data-scrolls] { position: relative; padding: var(--t-menu-pad); padding-right: max(0px, calc(var(--t-menu-pad) - var(--bar, 0px))); }
 .t-menu > [data-scrolls],
 .t-menu-list { display: flex; flex-direction: column; gap: var(--t-row-between); }
-.t-menu-list > [role="presentation"] { display: contents; }
 .t-menu-row {
   position: relative;
   display: flex;
@@ -501,6 +499,7 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
   .t-menu-row:not([data-phone]) { min-height: var(--t-row-height); }
 }
 .t-menu-row[data-highlighted],
+.t-menu-row[aria-expanded="true"],
 .t-menu-row[aria-selected="true"]:not([data-state]) { background: var(--t-selected); }
 .t-menu-row:active { background: var(--t-press); }
 .t-menu-row:is([data-disabled], [aria-disabled="true"], :disabled) { background: transparent; color: var(--t-disabled); cursor: default; }
@@ -509,14 +508,17 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 }
 .t-menu-name { flex: 1; }
 .t-menu-end { flex: none; color: var(--t-soft); }
-.t-menu-row:is([data-disabled], [aria-disabled="true"], :disabled) > .t-menu-end { color: inherit; }
+.t-menu-row:is([data-disabled], [aria-disabled="true"], :disabled) > :is(.t-menu-end, .t-menu-turn) { color: inherit; }
+/* A row that opens its choices beside it. They start level with it and show about eight, and half a row says that there are more. */
+.t-menu-row[aria-haspopup] > .t-menu-name { flex: none; }
+.t-menu-row[aria-haspopup] > .t-menu-end { flex: 1; text-align: right; }
+.t-menu-turn { display: grid; flex: none; margin-left: auto; color: var(--t-soft); }
+.t-menu[data-branch] { --branch-row: var(--t-menu-row-height); max-height: min(calc(var(--t-menu-pad) + 8.5 * (var(--branch-row) + var(--t-row-between))), var(--radix-popper-available-height, 100dvh)); }
+@media (pointer: coarse) {
+  .t-menu[data-branch] { --branch-row: var(--t-row-height); }
+}
 .t-menu-line { height: 1px; flex: none; margin: 0.25rem var(--t-menu-row-pad-x); background: var(--t-hairline); }
 .t-menu-none { display: flex; min-height: var(--t-menu-row-height); align-items: center; padding: 0 var(--t-menu-row-pad-x); color: var(--t-soft); }
-
-/* The name at the top of a floating window is one more row over its list. */
-.t-float-title { gap: 0.25rem; font: var(--t-type-menu-title); }
-.t-float-turn { display: grid; flex: none; color: var(--t-soft); transition: transform var(--t-motion-turn); }
-.t-float-title[aria-expanded="true"] > .t-float-turn { transform: rotate(180deg); }
 
 /* chip.tsx and badge.tsx */
 .t-chip {
@@ -740,18 +742,11 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 
 /* ModelPicker.tsx */
 .t-model { display: flex; flex-direction: column; gap: var(--t-row-between); padding: var(--t-menu-pad); font: var(--t-type-menu); }
-.t-model-float { width: 17.5rem; border-radius: var(--t-radius-menu); }
-.t-model-wait { height: 9rem; }
+.t-model-float { width: 16rem; border-radius: var(--t-radius-menu); }
+.t-model-wait { height: 6rem; }
 .t-model-name { padding: 0.25rem 0; }
 .t-model-line { display: flex; min-height: 2.25rem; align-items: center; gap: 0.75rem; padding: 0 var(--t-menu-row-pad-x); }
 .t-model-grow { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.t-effort { display: flex; height: 2rem; align-items: center; border-radius: var(--t-radius-answer); cursor: pointer; }
-.t-effort[aria-disabled="true"] { cursor: default; }
-.t-effort-stop { display: grid; height: 100%; place-items: center; padding: 0 0.21875rem; }
-.t-effort-dot { border-radius: var(--t-radius-pill); background: var(--t-rim); transition: background-color var(--t-motion-tint); }
-.t-effort-dot[data-on] { background: var(--t-ink); }
-.t-effort[aria-disabled="true"] .t-effort-dot[data-on] { background: var(--t-disabled); }
-.t-effort-label { min-width: 3.5rem; color: var(--t-soft); text-align: right; }
 .t-model-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; padding: 0.375rem; }
 
 /* area.tsx */

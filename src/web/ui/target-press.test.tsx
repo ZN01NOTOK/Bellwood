@@ -1,6 +1,6 @@
 import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentSetting } from "../../shared/index.ts";
+import { bundledModelCatalog, type AgentSetting } from "../../shared/index.ts";
 import { ModelPicker } from "../components/ModelPicker.tsx";
 import { TargetSettingsRow, type TargetRowQuestion } from "../components/SettingsList.tsx";
 import { MAX_PENDING_POINTERS, SETTLE_MS } from "../limits.ts";
@@ -575,16 +575,17 @@ describe("a confirmation and a toast belong to one operation on one subject, wit
 
 it("does not give a finger that is still down on the model picker to the next conversation", () => {
   const value: AgentSetting = { vendor: "claude", model: null, effort: null };
-  const left = vi.fn();
-  const picker = (id: string) => <ModelPicker id={id} open trigger={<button type="button">Model</button>} onOpenChange={() => left(id)} value={value} catalogs={[]} onSave={async () => {}} />;
+  const signIn = vi.fn();
+  const catalogs = [{ ...bundledModelCatalog("claude"), availability: "signed_out" as const }];
+  const picker = (id: string) => <ModelPicker id={id} open trigger={<button type="button">Model</button>} onOpenChange={() => {}} value={value} catalogs={catalogs} onSave={async () => {}} onSignIn={() => signIn(id)} />;
   const { rerender } = render(picker("w1"));
-  down("Cancel", { pointerType: "touch" });
+  down("Sign in", { pointerType: "touch" });
   rerender(picker("w2"));
-  up("Cancel");
-  expect(left).not.toHaveBeenCalled();
-  down("Cancel", { pointerType: "touch" });
-  up("Cancel");
-  expect(left).toHaveBeenCalledExactlyOnceWith("w2");
+  up("Sign in");
+  expect(signIn).not.toHaveBeenCalled();
+  down("Sign in", { pointerType: "touch" });
+  up("Sign in");
+  expect(signIn).toHaveBeenCalledExactlyOnceWith("w2");
 });
 
 it("cannot show a confirmation, a toast or a model picker without saying whose it is", () => {

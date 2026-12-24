@@ -62,6 +62,7 @@ async function fill(user: ReturnType<typeof userEvent.setup>) {
   await user.click(button("Main folder"));
   await user.type(field("Folder path"), " /work/billing {Enter}");
   await user.click(button("Model"));
+  await pointerClick(await screen.findByRole("menuitem", { name: /^Model: / }));
   await pointerClick(await choice("Sonnet"));
   await pointerClick(button("Save"));
   await waitFor(() => expect(button("Model")).toHaveTextContent(/sonnet/i));
@@ -180,6 +181,7 @@ it("does not apply a model until Save", async () => {
   const { user } = setup();
   await user.type(field("Name"), "Billing");
   await user.click(button("Model"));
+  await pointerClick(await screen.findByRole("menuitem", { name: /^Model: / }));
   await pointerClick(await choice("Sonnet"));
   await pointerClick(button("Cancel"));
   expect(button("Model")).not.toHaveTextContent(/sonnet/i);

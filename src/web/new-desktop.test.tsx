@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +8,7 @@ import type { ShellContent } from "./components/WorkPanelShell.tsx";
 import type { DesktopViews } from "./next/views.tsx";
 import type { FakeApi } from "./test-utils.ts";
 import { WAY_OUT_AFTER_MS } from "./limits.ts";
+import { SIGNED_OUT_TEST_ID } from "./shell-gate.ts";
 import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 
 const KEY = "agent-hub.desktopProgress.v1";
@@ -208,6 +210,23 @@ describe("before there is a workbench", () => {
     await boot({ setup: (api) => { api.state = () => ({ status, body }); } });
     expect(await back()).toBeInTheDocument();
     expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  describe.each([["new", "new"], ["current", null]] as const)("on the %s desktop", (_, stored) => {
+    it.each([
+      ["signed out", 401, () => screen.findByText("Not signed in"), 1],
+      ["failed", 500, () => screen.findByRole("button", { name: /^(Try again|Retry)$/ }), 0],
+      ["loading", null, () => screen.findByRole(stored ? "img" : "status", stored ? { name: "Loading" } : {}), 0],
+    ] as const)("marks the page for the Mac app only when signed out: %s", async (_, status, shown, marks) => {
+      await boot({ stored, setup: (api) => { api.state = () => status === null ? new Promise(() => {}) : { status, body: { error: "x" } }; } });
+      expect(await shown()).toBeInTheDocument();
+      expect(screen.queryAllByTestId(SIGNED_OUT_TEST_ID)).toHaveLength(marks);
+    });
+  });
+
+  it("carries the mark that the Mac app looks for", () => {
+    const looked = [...readFileSync("apps/macos/MainWindowController.swift", "utf8").matchAll(/data-testid=\\?"([^"\\]+)/g)].map(([, id]) => id);
+    expect(looked).toEqual([SIGNED_OUT_TEST_ID, SIGNED_OUT_TEST_ID]);
   });
 
   it("goes back through the stored choice, or says why it stays", async () => {

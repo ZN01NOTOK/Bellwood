@@ -5,6 +5,9 @@ import type { ShellModel } from "./components/WorkPanelShell.tsx";
 const SIGN_IN_ON_COMPUTER = "On a computer, open the sign-in link printed in the terminal at startup";
 const SIGN_IN_ON_PHONE = "On a phone, scan the code under Settings → Security & Access → Sign in on another device on a signed-in computer";
 
+/** The Mac app looks for this test id to sign in again by itself, so only a signed-out page may carry it. */
+export const SIGNED_OUT_TEST_ID = "unauthenticated";
+
 export type ShellGate =
   | { readonly kind: "loading" }
   | { readonly kind: "signed-out"; readonly lines: readonly string[] }

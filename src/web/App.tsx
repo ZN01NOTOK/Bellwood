@@ -17,7 +17,7 @@ import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import { WorkPanelToggle } from "./components/WorkPanel.tsx";
 import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
 import { useComputersDrafts, type ComputerRenameApi } from "./settings-drafts.ts";
-import { shellGateOf, type ShellGate } from "./shell-gate.ts";
+import { shellGateOf, SIGNED_OUT_TEST_ID, type ShellGate } from "./shell-gate.ts";
 import { Surface, SurfaceOutlet, SurfaceScope } from "./shell-surfaces.tsx";
 import { settingsBodies, WorkbenchSettings } from "./WorkbenchSettings.tsx";
 import { FullPage, WorkbenchSurfaces } from "./WorkbenchSurfaces.tsx";
@@ -67,7 +67,7 @@ function sessionQuotaOf(state: HubState): ReturnType<typeof quotaUsage> {
 
 function gatePage(gate: ShellGate): React.ReactNode {
   if (gate.kind === "loading") return <FullPage busy title="Loading…" />;
-  if (gate.kind === "signed-out") return <FullPage testId="unauthenticated" title="Not signed in" lines={gate.lines} />;
+  if (gate.kind === "signed-out") return <FullPage testId={SIGNED_OUT_TEST_ID} title="Not signed in" lines={gate.lines} />;
   return (
     <FullPage
       title={gate.text}
@@ -513,7 +513,7 @@ function NextViews({ model, gate, load }: NewDesktopProps & { load: NonNullable<
   const { DesktopDiscard, DesktopGate, DesktopHost } = use(load());
   return (
     <UnsavedGuardProvider confirm={({ open, onKeep, onDiscard }) => <DesktopDiscard open={open} onKeep={onKeep} onDiscard={onDiscard} />}>
-      {gate ? <div data-window-drag className="flex min-h-0 flex-1 flex-col"><DesktopGate gate={gate} /></div> : model.content && <DesktopHost model={model} content={model.content} />}
+      {gate ? <div data-window-drag data-testid={gate.kind === "signed-out" ? SIGNED_OUT_TEST_ID : undefined} className="flex min-h-0 flex-1 flex-col"><DesktopGate gate={gate} /></div> : model.content && <DesktopHost model={model} content={model.content} />}
     </UnsavedGuardProvider>
   );
 }

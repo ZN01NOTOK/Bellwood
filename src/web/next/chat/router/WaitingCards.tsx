@@ -57,7 +57,7 @@ export function WaitingAnswer({ project, hold, name, computer, onTurn, onReply }
   const isPermission = card.sandbox !== null || card.app !== null;
   const problem = end === null && answer.phase === "failed" ? answerProblem(answer.error, computer, answer.unsure) : null;
   const error = problem?.text ?? (isUnread ? `Couldn’t load ${isPermission ? "the whole request" : "this question"}` : null);
-  const onRetry = problem === null ? () => whole?.retry() : problem.canRetry ? answer.retry : undefined;
+  const onRetry = problem === null ? () => whole?.retry() : problem.canRetry && !answer.needsUpload ? answer.retry : undefined;
   const onDismissError = problem !== null && !answer.unsure ? answer.dismiss : undefined;
   const at = cards.findIndex((one) => one.key === shown.key) + 1;
   const pages = cards.length > 1 ? { at, of: cards.length, onGo: (to: number) => onTurn(cards[to - 1]!.key) } : undefined;
@@ -93,7 +93,7 @@ export function WaitingAnswer({ project, hold, name, computer, onTurn, onReply }
       sending={isSent ? chosen : null}
       answered={end?.reply ? chosen : null}
       answeredElsewhere={end !== null && end.reply === null}
-      link={isReady && answers.length === 0 && end === null ? { label: `Reply in ${name}`, onClick: onReply } : undefined}
+      link={end === null && (problem === null ? isReady && answers.length === 0 : answer.needsUpload) ? { label: `Reply in ${name}`, onClick: onReply } : undefined}
       pages={pages}
       error={error}
       onRetry={onRetry}

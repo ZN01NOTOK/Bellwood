@@ -104,7 +104,7 @@ const attach = (...names: string[]) => {
 const attachFolder = (...names: string[]) => {
   let finish: (entries: FileSystemEntry[]) => void = () => {};
   const batch = new Promise<FileSystemEntry[]>((done) => { finish = done; });
-  const readEntries = vi.fn<FileSystemDirectoryReader["readEntries"]>().mockImplementationOnce(async (done) => done(await batch)).mockImplementation((done) => done([]));
+  const readEntries = vi.fn<FileSystemDirectoryReader["readEntries"]>().mockImplementationOnce((done) => { void (async () => done(await batch))(); }).mockImplementation((done) => done([]));
   const folder = { isDirectory: true, name: "shots", createReader: () => ({ readEntries }) };
   fireEvent.paste(box(), { clipboardData: { files: [new File([], "shots")], items: [{ kind: "file", webkitGetAsEntry: () => folder }] } });
   return () => act(async () => finish(names.map((name) => ({ isFile: true, name, file: (done: FileCallback) => done(new File(["x"], name)) }) as unknown as FileSystemEntry)));
@@ -668,6 +668,9 @@ describe("what is written under a question", () => {
     ["after words that were begun beside another question", async ({ push }, read) => {
       push(messageChange(11, "message.created", ask(7)));
       write("As in these");
+      await settle();
+      enter();
+      expect([isOff("Reply"), sentTo()]).toEqual([true, []]);
       await read();
     }],
   ])("keeps the question that a folder was dropped at when it is read %s", async (_, visit) => {

@@ -37,7 +37,7 @@ export interface QuestionProps extends FailureProps {
   answered?: string | null;
   /** Takes no answer now, because its computer is away or the rest of the question is not here yet. */
   off?: boolean;
-  /** The one thing to do about a question without answers. */
+  /** The one thing to do about a question without answers, or about an answer that cannot go again from here. */
   link?: StripAction | undefined;
   /** Folds the question. It stays open in the work panel. Router questions leave it out. */
   onFold?: () => void;
@@ -65,7 +65,7 @@ export function Question(props: QuestionProps) {
   const guard = usePressGuard(subject);
   const keep = useDismissGuard(subject);
   useTakeFocus(root, takeFocus);
-  if (failed) return <Failure root={root} id={id} card={place === "card"} error={error} onRetry={onRetry} onDismissError={onDismissError} />;
+  if (failed) return <Failure root={root} id={id} card={place === "card"} error={error} onRetry={onRetry} link={link} onDismissError={onDismissError} />;
   return (
     <div
       ref={root}
@@ -150,13 +150,14 @@ export function PermissionCard({ id, text, lines, loading = false, ended = null,
   );
 }
 
-function Failure({ root, id, card, error, onRetry, onDismissError }: FailureProps & { root: RefObject<HTMLDivElement | null>; id: string; card: boolean }) {
+function Failure({ root, id, card, error, onRetry, link, onDismissError }: FailureProps & Pick<QuestionProps, "link"> & { root: RefObject<HTMLDivElement | null>; id: string; card: boolean }) {
+  const action = onRetry ? { label: "Try again", onClick: onRetry } : link;
   useEffect(() => {
     if (document.activeElement === document.body) root.current?.querySelector("button")?.focus({ preventScroll: true });
   }, [root]);
   return (
     <div ref={root} tabIndex={-1} className="t-question-failed" data-card={card || undefined}>
-      <Strip id={id} {...(onRetry ? { action: { label: "Try again", onClick: onRetry } } : {})} {...(onDismissError ? { onDismiss: onDismissError } : {})}>{error}</Strip>
+      <Strip id={id} {...(action ? { action } : {})} {...(onDismissError ? { onDismiss: onDismissError } : {})}>{error}</Strip>
     </div>
   );
 }

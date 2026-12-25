@@ -27,7 +27,7 @@ export function AskedQuestion({ card, computer, pages, takeFocus, isOver, onFold
   onFold: () => void;
   onReplyAgain?: (() => void) | undefined;
 }) {
-  const { phase, reply, error, unsure, writable, detail, submit, retry, dismiss } = useCardAnswer(card.key);
+  const { phase, reply, error, unsure, needsUpload, writable, detail, submit, retry, dismiss } = useCardAnswer(card.key);
   const { question, context, options, decision, ready } = detail?.card ?? card;
   const answers = useMemo(() => answersOf(options), [options]);
   const recommended = decision === null ? null : recommendedIndexOf(decision);
@@ -35,7 +35,7 @@ export function AskedQuestion({ card, computer, pages, takeFocus, isOver, onFold
   const isUnread = !isOver && detail?.status === "error";
   const isSent = phase === "sending" || phase === "checking";
   // While the first words may still arrive, only the same ones can follow them.
-  const again = !unsure && reply?.choice === null && onReplyAgain ? onReplyAgain : retry;
+  const again = !unsure && reply?.choice === null && onReplyAgain ? onReplyAgain : needsUpload ? undefined : retry;
   const onRetry = problem === null ? detail?.retry : problem.canRetry ? again : undefined;
   const onDismissError = problem === null ? onFold : unsure ? undefined : dismiss;
   return (

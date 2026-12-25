@@ -108,12 +108,13 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const [cursor, setCursor] = useState(value.length);
   useEffect(() => staging.ensurePreviews?.(), [staging]);
 
-  const { written, holdsFiles, isReplying, turn } = useWritten(draft, staging);
+  const { written, holdsFiles, isReading, isReplying, turn } = useWritten(draft, staging);
   // The words that are on their way stay as they are until they have arrived.
   const isLocked = busy || isReplying;
   const hasWords = !isBlank(value);
   const hasContent = hasWords || files.length > 0;
-  const isReady = canWrite && hasContent && !isLocked;
+  // A folder that is still being read would be left behind.
+  const isReady = canWrite && hasContent && !isLocked && !isReading;
 
   /** Words and files belong to the question that is there when they are begun, and to nothing that comes later. */
   const put = (text: string, isBegun = !hasWords && !holdsFiles) => {
@@ -324,7 +325,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
             onPaste={(event) => {
               if (event.clipboardData.files.length === 0) return;
               event.preventDefault();
-              readDropped(event.clipboardData, add);
+              if (!busy) readDropped(event.clipboardData, add);
             }}
             onKeyDown={onKeyDown}
           />

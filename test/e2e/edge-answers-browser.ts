@@ -649,3 +649,42 @@ void it("answers with a file alone, and uploads it anew for another try unless t
   assert.deepEqual([uploads(), answers().length, named(own.note(first)), own.outcome(second), messages(posts)], [3, 3, ["rates.txt"], "waiting", 0]);
   await shoot(page, "23-file-alone");
 });
+
+void it("sends a refused answer with a file from Router on to its box, and what arrives names the new upload", async (t) => {
+  const own = project();
+  const item = own.ask("Which rates do we use?", ["Old", "New"]);
+  const { page, posts, answers } = await open(t, own);
+  let refused = "";
+  await page.route("**/resolve", (route) => {
+    refused = (route.request().postDataJSON() as { note: string }).note;
+    return route.fulfill({ status: 403, json: { error: { code: "forbidden", message: "Busy" } } });
+  });
+  await shown(page, "Which rates do we use?");
+  await settle(page);
+  await choose(page, TEXT_FILE);
+  await send(page, "Reply").waitFor();
+  await field(page).press("Enter");
+  await page.getByRole("alert").filter({ hasText: "Not sent" }).waitFor();
+  const old = /^- `(.+)`$/mu.exec(refused)![1]!;
+  assert.ok(old.startsWith(dir));
+  rmSync(dirname(old), { recursive: true });
+  await page.unroute("**/resolve");
+  await page.goto(`${server.origin}/#/router`);
+  const card = page.getByRole("region", { name: "Router" }).getByRole("region", { name: `Billing ${projects}`, exact: true });
+  await card.getByRole("alert").filter({ hasText: "Not sent" }).waitFor();
+  assert.equal(await card.getByRole("button", { name: "Try again" }).count(), 0);
+  await settle(page);
+  await card.scrollIntoViewIfNeeded();
+  await shoot(page, "24-refused-file-in-router");
+  await card.getByRole("button", { name: `Reply in Billing ${projects}` }).click();
+  await page.getByRole("list", { name: "Files to send" }).waitFor();
+  assert.equal(answers().length, 1);
+  await settle(page);
+  await shoot(page, "25-refused-file-in-box");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await question(page).waitFor({ state: "detached" });
+  await page.getByRole("log").getByRole("button", { name: /rates\.txt/ }).waitFor();
+  const uploads = posts.filter((path) => path.endsWith("/uploads")).length;
+  assert.deepEqual([uploads, answers().length, named(own.note(item)), messages(posts)], [2, 2, ["rates.txt"], 0]);
+  assert.ok(!own.note(item).includes(old));
+});

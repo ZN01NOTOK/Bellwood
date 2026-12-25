@@ -21,6 +21,8 @@ export interface CardAnswer {
   readonly error: unknown;
   /** A failed answer may still arrive, so only the same one can be sent again. */
   readonly unsure: boolean;
+  /** As in `CardAnswerState`. Then `retry` does nothing. */
+  readonly needsUpload: boolean;
   /** Whether its computer takes an answer now. */
   readonly writable: boolean;
   /** The card with everything it asks or allows, or null once it no longer waits. */
@@ -50,7 +52,7 @@ export function answerCard(card: WaitingCard, action: CardAction, at: { client: 
   const isKnown = card.ready || ("allow" in action && !action.allow);
   if (!isKnown || (card.expiresAt !== null && card.expiresAt <= Date.now())) return false;
   const request = requestOf(at.client, card, action);
-  return request !== null && cardAnswers.submit(subjectOf(card), { ...request, onArrived }, at);
+  return request !== null && cardAnswers.submit(subjectOf(card), { ...request, onArrived, hasFiles: "note" in action && action.hasFiles === true }, at);
 }
 
 export function useCardAnswer(key: string | null): CardAnswer {
@@ -75,7 +77,7 @@ export function useCardAnswer(key: string | null): CardAnswer {
   const retry = useCallback(() => void (own !== null && cardAnswers.retry(own)), [own]);
   const dismiss = useCallback(() => void (own !== null && cardAnswers.dismiss(own)), [own]);
   return useMemo(() => ({
-    phase: state?.phase ?? "idle", reply: state?.reply ?? null, error: state?.error ?? null, unsure: state?.unsure ?? false, writable, detail, submit, retry, dismiss,
+    phase: state?.phase ?? "idle", reply: state?.reply ?? null, error: state?.error ?? null, unsure: state?.unsure ?? false, needsUpload: state?.needsUpload ?? false, writable, detail, submit, retry, dismiss,
   }), [state, writable, detail, submit, retry, dismiss]);
 }
 

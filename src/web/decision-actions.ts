@@ -11,6 +11,8 @@ const RECOMMENDED_PREFIX = /^(?:\(\s*(?:recommended|推荐)\s*\)|（\s*推荐\s*
 export interface DecisionSubmissionInput {
   optionIndex: number | null;
   note: string;
+  /** The note names files that were uploaded for it. */
+  hasFiles?: boolean;
 }
 
 export function cleanOptionLabel(raw: string): string {

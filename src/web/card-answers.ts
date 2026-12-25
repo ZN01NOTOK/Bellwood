@@ -38,6 +38,8 @@ export interface AnswerRequest {
   readonly expects: AnswerReceipt;
   /** Null when the answer does not prove that this very request was recorded. */
   readonly send: (clientId: string) => Promise<AnswerReceipt | null>;
+  /** It names uploaded files, which the computer cleans up in time. */
+  readonly hasFiles?: boolean;
   /** Runs once the ledger has this reply, also when the screen that sent it is gone. */
   readonly onArrived?: (() => void) | undefined;
 }
@@ -49,6 +51,8 @@ export interface CardAnswerState {
   readonly error: unknown;
   /** The failed request may still arrive, so only the same reply can be sent again. */
   readonly unsure: boolean;
+  /** It certainly did not arrive and named files, so it cannot go again as it was: the message box uploads them anew. */
+  readonly needsUpload?: boolean;
 }
 
 export type AnswerHub = Pick<DeviceHub, "client" | "waiting" | "state" | "subscribe">;
@@ -166,7 +170,7 @@ export class CardAnswers {
   retry(key: string): void {
     const attempt = this.attempts.get(key);
     const state = this.get(key);
-    if (!attempt || !state) return;
+    if (!attempt || !state || state.needsUpload) return;
     if (state.phase === "failed") this.start(attempt);
     else this.recheck(attempt);
   }
@@ -248,7 +252,7 @@ export class CardAnswers {
   }
 
   private fail({ key, request, unsure, error }: Attempt, reason = error ?? new Error(UNCONFIRMED_TEXT)): void {
-    this.set(key, { phase: "failed", reply: request.reply, error: reason, unsure });
+    this.set(key, { phase: "failed", reply: request.reply, error: reason, unsure, needsUpload: request.hasFiles === true && !unsure });
   }
 
   private arrived(attempt: Attempt): void {

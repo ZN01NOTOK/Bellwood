@@ -25,7 +25,7 @@ const uploadFor = (key: string, unsure: boolean, client: UploadOwner["client"]):
 const noteOf = (text: string, attachments: readonly (Attachment | undefined)[]): string => agentTextOf({ text: text.trim(), meta: { attachments } });
 
 /** What is in the box, and whether it is on its way to a question. Until then `turn` can lead it to another one, or to none. */
-export function useWritten(draft: DraftSlot, { files }: Pick<StagedFiles, "files">): { readonly written: Written; readonly holdsFiles: boolean; readonly isReplying: boolean; readonly turn: (about: Written["about"]) => void } {
+export function useWritten(draft: DraftSlot, { files }: Pick<StagedFiles, "files">): { readonly written: Written; readonly holdsFiles: boolean; readonly isReading: boolean; readonly isReplying: boolean; readonly turn: (about: Written["about"]) => void } {
   const text = useStore(draft.store);
   const pick = useStore(draft.pick);
   const use = draftUse(draft, files);
@@ -40,7 +40,7 @@ export function useWritten(draft: DraftSlot, { files }: Pick<StagedFiles, "files
   const turn = useCallback((to: Written["about"]) => {
     if (!isReplying) turnTo(draft, to);
   }, [draft, isReplying]);
-  return { written: { text, note: noteOf(text, files.map(({ file }) => uploaded.get(file)?.[about ?? ""])), about: isEmpty ? null : about, hasFiles: files.length > 0, hasPick: pick !== null }, holdsFiles, isReplying, turn };
+  return { written: { text, note: noteOf(text, files.map(({ file }) => uploaded.get(file)?.[about ?? ""])), about: isEmpty ? null : about, hasFiles: files.length > 0, hasPick: pick !== null }, holdsFiles, isReading: reads > 0, isReplying, turn };
 }
 
 /** Sends what is in the box to the question it answers, or else as a message. */
@@ -70,7 +70,7 @@ export function useSend({ question, written, draft, staging, isReady, onMessage 
       const note = noteOf(text, attachments);
       // While the files were on their way, the reader may have turned to another question. A note that got too long says so in the box.
       if (use.getState().about !== key || isLongReply(note)) return;
-      const isSent = answer({ optionIndex: null, note }, () => {
+      const isSent = answer({ optionIndex: null, note, hasFiles: files.length > 0 }, () => {
         const { about } = use.getState();
         // It can arrive late, when the reader has turned the same words to another question.
         if (about !== null && about !== key) return;

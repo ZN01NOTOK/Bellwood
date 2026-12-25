@@ -13,7 +13,7 @@ import { SETTLE_MS } from "../../../limits.ts";
 import { ModelCatalogProvider } from "../../../models.tsx";
 import type { ReadsStore } from "../../../read-view.ts";
 import type { PendingMessage } from "../../../state.ts";
-import { FakeApi, fakeDropData, makeConversation, makeMessage, makePm, makeSession, makeSnapshot, makeUserMessage, makeWorkerConversation } from "../../../test-utils.ts";
+import { FakeApi, fakeDropData, fakeFileEntry, fakeFolderEntry, makeConversation, makeMessage, makePm, makeSession, makeSnapshot, makeUserMessage, makeWorkerConversation } from "../../../test-utils.ts";
 import { useDraftStore, useStagingStore } from "../../../upload.ts";
 import { ChatInput } from "../index.tsx";
 import type { ChatInputProps, InputCommands, InputSource } from "../index.tsx";
@@ -330,6 +330,45 @@ describe("files", () => {
     await pressOnEdge("Try again");
     expect(commands.send).toHaveBeenLastCalledWith(1, "Look here", [expect.objectContaining({ name: "a.txt" })]);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["is read", [fakeFileEntry(text("a.txt"))], false, ["a.txt"]],
+    ["turns out to be empty", [], false, []],
+    ["cannot be read", [], true, []],
+  ])("lets you write but not send until a folder %s", async (_, inside, broken, taken) => {
+    const { commands } = show();
+    const folder = fakeFolderEntry("shots", inside, { broken });
+    let begin!: () => void;
+    const held = new Promise<void>((resolve) => { begin = resolve; });
+    const createReader = () => {
+      const reader = (folder as unknown as FileSystemDirectoryEntry).createReader();
+      return { readEntries: (...done: Parameters<typeof reader.readEntries>) => void held.then(() => reader.readEntries(...done)) };
+    };
+    fireEvent.paste(box(), { clipboardData: fakeDropData([{ ...folder, createReader } as typeof folder]) });
+    type("Look");
+    expect([box().value, box().readOnly, isOff(button("Send"))]).toEqual(["Look", false, true]);
+    press("Enter");
+    fireEvent.click(button("Send"));
+    expect(commands.send).not.toHaveBeenCalled();
+    begin();
+    await flush();
+    expect(isOff(button("Send"))).toBe(false);
+    press("Enter");
+    expect(commands.send).toHaveBeenCalledExactlyOnceWith(1, "Look", taken.map((name) => expect.objectContaining({ name })));
+  });
+
+  it("takes no folder during an upload, rather than losing it once it is read", async () => {
+    const { commands, kept } = show();
+    commands.send.mockReturnValueOnce(new Promise<void>(() => {}));
+    type("Look");
+    fireEvent.paste(box(), { clipboardData: fakeDropData([text("a.txt")]) });
+    press("Enter");
+    const add = vi.spyOn(kept.staging.of("1"), "add");
+    fireEvent.paste(box(), { clipboardData: fakeDropData([fakeFolderEntry("shots", [fakeFileEntry(text("b.txt"))])]) });
+    await flush();
+    expect(add).not.toHaveBeenCalled();
+    expect(names()).toEqual(["a.txt"]);
   });
 
   it("says which files it did not take until you go on", () => {

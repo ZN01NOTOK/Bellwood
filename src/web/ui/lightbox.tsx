@@ -38,12 +38,12 @@ function FileControls({ file }: { file: PreviewFile }) {
         <a className="t-icon-button" href={file.url} download={file.name} aria-label="Download" title="Download"><Download /></a>
         {reveal && (
           <TargetIconButton aria-label="Show in Finder" disabled={busy !== null} onClick={() => void run("reveal")}>
-            {busy === "reveal" ? <Loader size="button" /> : <Folder />}
+            {busy === "reveal" ? <Loader /> : <Folder />}
           </TargetIconButton>
         )}
         {open && (
           <TargetIconButton aria-label="Open with default app" disabled={busy !== null} onClick={() => void run("open")}>
-            {busy === "open" ? <Loader size="button" /> : <ExternalLink />}
+            {busy === "open" ? <Loader /> : <ExternalLink />}
           </TargetIconButton>
         )}
       </div>

@@ -1,11 +1,12 @@
 import { useCallback, useMemo, useState } from "react";
-import { attachmentsOf, deliverableOriginOfFile, isRewoundMessage } from "../../../../shared/index.ts";
+import { askOf, attachmentsOf, deliverableOriginOfFile, isRewoundMessage } from "../../../../shared/index.ts";
 import type { Message, MessageId, SentFile } from "../../../../shared/index.ts";
 import { useClient } from "../../../device-scope.tsx";
 import { holdRead, readDevice } from "../../../read-scope.ts";
 import type { PendingMessage } from "../../../state.ts";
 import { useUnsavedGuard } from "../../../unsaved-guard.tsx";
 import type { PlaceOwner } from "../chat-places.ts";
+import { answerIn, placeAnswers } from "../own-answers.ts";
 import { attachedFiles, chatFilesOf, filesOfReply } from "./files.ts";
 import type { ChatFile } from "./files.ts";
 
@@ -22,19 +23,21 @@ function pictureOf({ source, file }: Selection, messages: readonly Message[], pe
     if (!outgoing || outgoing.failure === "attachments_missing") return null;
     files = attachedFiles(outgoing.attachments, url);
   } else {
-    const message = messages.find((item) => item.id === source);
+    const message = placeAnswers([...messages]).find((item) => item.id === source);
     if (!message || isRewoundMessage(message)) return null;
     if (message.sender === "user") files = attachedFiles(attachmentsOf(message), url);
     else {
       reply = filesOfReply(message);
-      files = chatFilesOf(reply, source, url);
+      const ask = askOf(message);
+      files = [...chatFilesOf(reply, source, url), ...(ask ? attachedFiles(answerIn(ask).attachments, url) : [])];
     }
   }
   const match = files.find((item) => item.key === file.key && item.url === file.url && item.sent?.messageId === file.sent?.messageId && item.sent?.index === file.sent?.index);
   if (!match?.isImage || !match.url) return null;
   const { name, mime, size, sent } = match;
   // A handed-over copy can have no original on this computer.
-  const copyOnly = reply && deliverableOriginOfFile(reply[files.indexOf(match)]!) === null;
+  const handed = reply?.[files.indexOf(match)];
+  const copyOnly = handed && deliverableOriginOfFile(handed) === null;
   const target = copyOnly ? null : sent ? { kind: "sent" as const, ...sent } : { kind: "upload" as const, id: match.key };
   return { name, mime, size, url: match.url, target };
 }

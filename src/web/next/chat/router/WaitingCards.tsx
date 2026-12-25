@@ -31,13 +31,14 @@ export function AskDetails({ card, files }: { card: WaitingCard; files: readonly
 }
 
 /** One card, with its answer on the way, arrived or failed. */
-export function WaitingAnswer({ project, hold, name, computer, onTurn, onOpen }: {
+export function WaitingAnswer({ project, hold, name, computer, onTurn, onReply }: {
   project: CardSlot;
   hold: ListHold;
   name: string;
   computer: string;
   onTurn: (cardKey: string) => void;
-  onOpen: () => void;
+  /** Opens this very card where words can answer it. */
+  onReply: () => void;
 }) {
   const { key, shown, end, cards } = project;
   const answer = useCardAnswer(shown.key);
@@ -56,7 +57,7 @@ export function WaitingAnswer({ project, hold, name, computer, onTurn, onOpen }:
   const isPermission = card.sandbox !== null || card.app !== null;
   const problem = end === null && answer.phase === "failed" ? answerProblem(answer.error, computer, answer.unsure) : null;
   const error = problem?.text ?? (isUnread ? `Couldn’t load ${isPermission ? "the whole request" : "this question"}` : null);
-  const onRetry = problem === null ? () => whole?.retry() : problem.canRetry ? answer.retry : undefined;
+  const onRetry = problem === null ? () => whole?.retry() : problem.canRetry && !answer.needsUpload ? answer.retry : undefined;
   const onDismissError = problem !== null && !answer.unsure ? answer.dismiss : undefined;
   const at = cards.findIndex((one) => one.key === shown.key) + 1;
   const pages = cards.length > 1 ? { at, of: cards.length, onGo: (to: number) => onTurn(cards[to - 1]!.key) } : undefined;
@@ -92,7 +93,7 @@ export function WaitingAnswer({ project, hold, name, computer, onTurn, onOpen }:
       sending={isSent ? chosen : null}
       answered={end?.reply ? chosen : null}
       answeredElsewhere={end !== null && end.reply === null}
-      link={isReady && answers.length === 0 && end === null ? { label: `Reply in ${name}`, onClick: onOpen } : undefined}
+      link={end === null && (problem === null ? isReady && answers.length === 0 : answer.needsUpload) ? { label: `Reply in ${name}`, onClick: onReply } : undefined}
       pages={pages}
       error={error}
       onRetry={onRetry}
@@ -115,14 +116,14 @@ export function WaitingSlot({ project, hold, name, computer, end, onTurn, acts }
 }) {
   const { key, device, shown } = project;
   const box = useKeptHeight(hold.isFree);
-  const open = () => acts.onOpenConversation(device, shown.conversationId);
+  const open = (card?: string) => acts.onOpenConversation(device, shown.conversationId, card);
   return (
     <section id={SLOT_ID + key} aria-label={name}>
-      <div className="nc-title"><GroupTitle flush name={name} {...(end ? { end } : {})} onOpen={open} /></div>
+      <div className="nc-title"><GroupTitle flush name={name} {...(end ? { end } : {})} onOpen={() => open()} /></div>
       <div ref={box}>
         <DeviceScopeOf deviceKey={device}>
           <EntryActs device={device} pmId={shown.pmId} conversationId={shown.conversationId}>
-            <WaitingAnswer key={shown.key} project={project} hold={hold} name={name} computer={computer} onTurn={onTurn} onOpen={open} />
+            <WaitingAnswer key={shown.key} project={project} hold={hold} name={name} computer={computer} onTurn={onTurn} onReply={() => open(shown.key)} />
           </EntryActs>
         </DeviceScopeOf>
       </div>

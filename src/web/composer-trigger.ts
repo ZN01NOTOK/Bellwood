@@ -58,6 +58,9 @@ export function removeLeadingCommand(text: string, end: number): string {
   return text.slice(text[afterSpace] === "\n" ? afterSpace + 1 : afterSpace);
 }
 
+/** Whether text may be a command, before anyone knows which there are. A path is none. */
+export const startsCommand = (text: string): boolean => text.startsWith("/") && !text.slice(1).split(/\s/, 1)[0]!.includes("/");
+
 export function leadingCommandEnd(value: string, commands: readonly Pick<ComposerCommand, "name">[]): number | null {
   if (!value.startsWith("/") || commands.length === 0) return null;
   const end = wordEndFrom(value, 1);

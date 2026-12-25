@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useChatHost } from "../../chat-host.tsx";
+import { conversationName } from "../../conversation-list.ts";
 import { useLiveRead, useStepsForYou, useWaiting } from "../../data-view.ts";
 import type { PmId } from "../../../shared/index.ts";
 import { conversationKey } from "../../devices.ts";
@@ -31,7 +32,6 @@ export function ChatBox({ target, place = "main", autoFocus = false, dropZone, n
   const source = useChatSource(device, id);
   const pmId = source?.view.conversation.pmId ?? null;
   const pm = useLiveRead(device, (state) => state?.pms.find((one) => one.id === pmId) ?? null);
-  const name = useLiveRead(device, (state) => state?.projects.find((one) => one.pmId === pmId)?.name);
   const personaRev = useLiveRead(device, (state) => (pmId === null ? 0 : state?.personaRev[pmId] ?? 0));
   const phase = useLiveRead(device, (state) => (state ? workerPhaseOf(state, id) : "open"));
   const outcome = useLiveRead(device, (state) => (state && workerOutcomesOf(state, id).at(-1)) ?? null);
@@ -44,7 +44,7 @@ export function ChatBox({ target, place = "main", autoFocus = false, dropZone, n
   return (
     <ChatInput
       device={device}
-      source={{ view, session, pending, pm, personaRev, project: name ?? pm?.name ?? view.conversation.title, computer, worker, waiting }}
+      source={{ view, session, pending, pm, personaRev, project: conversationName(pm, view.conversation), computer, worker, waiting }}
       commands={commands}
       draft={drafts.of(key)}
       staging={staging.of(key)}

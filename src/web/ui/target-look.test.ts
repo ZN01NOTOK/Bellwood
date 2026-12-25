@@ -5,6 +5,8 @@ import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { splitCssBlocksAndDeclarations } from "../../../test/css-guard.ts";
 import { UI_PART_EXPORTS, UI_TARGET } from "../../shared/ui-target.ts";
+import { UI_SCALE_ROOT_PX } from "../../shared/ui-tokens.ts";
+import { Loader } from "./loader.tsx";
 import * as icons from "./target-icons.ts";
 
 const CSS = readFileSync("src/web/ui/target.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -14,18 +16,30 @@ const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.to
 const rem = (value: number) => (value === 0 ? "0" : `${value}rem`);
 
 function expected() {
-  const { typeRem, rhythmRem, radiiPx, motionMs, colors, shadows } = UI_TARGET;
+  const { typeRem, rhythmRem, radiiPx, motionMs, colors, shadows, icon } = UI_TARGET;
   const shared = new Map<string, string>([
     ...Object.entries(typeRem).map(([name, type]): [string, string] => [`--t-type-${kebab(name)}`, `${type.weight} ${rem(type.size)}/${rem(type.line)} var(--font-${name === "code" ? "code" : "ui"})`]),
     ...Object.entries(rhythmRem).flatMap(([part, sizes]) => Object.entries(sizes).map(([name, value]): [string, string] => [`--t-${kebab(part)}-${kebab(name)}`, rem(value)])),
     ...Object.entries(radiiPx).map(([name, value]): [string, string] => [`--t-radius-${kebab(name)}`, `${value}px`]),
     ...Object.entries(motionMs).map(([name, value]): [string, string] => [`--t-motion-${kebab(name)}`, `${value}ms`]),
+    ["--t-icon-small", rem(icon.smallRem)],
+    ["--t-icon-thin", `${icon.thinPx}px`],
   ]);
   const themed = (theme: "light" | "dark") => new Map<string, string>([
     ...Object.entries(colors[theme]).map(([name, value]): [string, string] => [`--t-${kebab(name)}`, value]),
     ...Object.entries(shadows[theme]).map(([name, value]): [string, string] => [`--t-shadow-${kebab(name)}`, value]),
   ]);
   return { light: new Map([...shared, ...themed("light")]), dark: themed("dark") };
+}
+
+/** The contrast of two hex colors, as WCAG counts it. */
+function contrast(a: string, b: string): number {
+  const light = (hex: string) => [0.2126, 0.7152, 0.0722].reduce((sum, part, i) => {
+    const value = Number.parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
+    return sum + part * (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  }, 0.05);
+  const [x, y] = [light(a), light(b)];
+  return Math.max(x, y) / Math.min(x, y);
 }
 
 function declared(css: string): Map<string, string> {
@@ -37,7 +51,7 @@ function strayValues(css: string): string[] {
   return [
     ...(css.match(/#[0-9a-f]{3,8}\b/gi) ?? []),
     ...(css.match(/\b(?:rgb|hsl|oklch)a?\(/gi) ?? []),
-    ...(css.match(/(?:^|[\s;{])(?:font-size|font-weight|line-height|opacity):(?!\s*max\(16px)[^;]+/g) ?? []),
+    ...(css.match(/(?:^|[\s;{])(?:font-size|font-weight|line-height|opacity):(?!\s*(?:max\(16px|inherit\b))[^;]+/g) ?? []),
     ...(css.match(/border-radius:\s*(?!0;|var\(--t-radius-)[^;]+/g) ?? []).filter((value) => /\d/.test(value.replaceAll(/var\([^)]*\)|\b0\b/g, ""))),
   ].map((value) => value.trim());
 }
@@ -58,28 +72,40 @@ describe("target look", () => {
     expect(styles("[data-scrolls] [data-scrolls]")["overscroll-behavior"]).toBe("auto");
   });
 
-  it("tells roles apart by weights that the Chinese font has, and keeps what stands beside a name close to its size", () => {
+  it("writes everything in the medium weight and only titles, words that stand out and counts in semibold", () => {
     const { typeRem } = UI_TARGET;
-    expect([...new Set(Object.values(typeRem).map(({ weight }) => weight as number))].sort((a, b) => a - b)).toEqual([400, 500, 600]);
-    const { title, name, nameStrong, text, note, smallTitle, message, messageNow, messageStrong } = typeRem;
-    for (const steps of [[text, name, nameStrong], [note, name, title], [message, messageNow, messageStrong]]) expect(steps.map(({ weight }) => weight)).toEqual([400, 500, 600]);
-    const size = ({ size }: { size: number }) => size * 16;
-    expect([title, message, name, text, note, smallTitle].map(size)).toEqual([15, 14, 13, 13, 12, 11]);
-    expect(size(name) - size(note)).toBeLessThanOrEqual(1);
+    const heavy = Object.entries(typeRem).filter(([, { weight }]) => weight !== 500);
+    expect(Object.fromEntries(heavy.map(([name, { weight }]) => [name, weight]))).toEqual({ title: 600, textStrong: 600, messageStrong: 600, badge: 600 });
+    const { title, message, text, note, smallTitle } = typeRem;
+    expect([title, message, text, note, smallTitle].map(({ size }) => size * 16)).toEqual([15, 14, 13, 12, 11]);
+  });
+
+  it("tells names, text and what explains them apart by color, and keeps all of them easy to read", () => {
+    for (const colors of Object.values(UI_TARGET.colors)) {
+      const { ink, body, soft, base, side, raised, own, hover, selected } = colors;
+      for (const under of [base, raised, own]) {
+        expect(contrast(body, under)).toBeGreaterThan(7);
+        expect(contrast(ink, under)).toBeGreaterThan(contrast(body, under) * 1.2);
+        expect(contrast(body, under)).toBeGreaterThan(contrast(soft, under) * 1.2);
+      }
+      for (const under of [base, side, raised, own, hover, selected]) expect(contrast(soft, under)).toBeGreaterThan(4.5);
+    }
+    const colorOf = (part: string) => styles(part).color;
+    for (const part of [".t-prose", ".t-own", ".t-box .t-input", ".t-code-body", ".t-code-page", ".t-csv"]) expect(colorOf(part), part).toBe("var(--t-body)");
+    for (const part of [".t-row", ".t-panel-press", ".t-prose :is(h1, h2, h3, h4, h5, h6)", ".t-link", ".t-question", ".t-check-row[aria-current]"]) expect(colorOf(part), part).toBe("var(--t-ink)");
+    for (const part of [".t-row-end", ".t-prose blockquote", ".t-table th", ".t-check-row", "div.t-row-main,\n.t-row[data-over] .t-row-main"]) expect(colorOf(part), part).toBe("var(--t-soft)");
   });
 
   it("gives each part the text of its role", () => {
     const font = (selector: string) => styles(selector).font;
     const roles = {
       title: [".t-panel-title", ".t-panel-press", ".t-form-title"],
-      name: [".t-row", ".t-group", ".t-set", ".t-button", ".t-file"],
-      "name-strong": [".t-row[data-needs-you] .t-row-name", ".t-float-heading"],
-      text: [".t-menu-row", ".t-model", ".t-select", ".t-set-value", ".t-strip", ".t-input", "div.t-row-main,\n.t-row[data-over] .t-row-main"],
+      "text-strong": [".t-row[data-needs-you] .t-row-name", ".t-float-heading"],
+      text: [".t-row", ".t-group", ".t-set", ".t-button", ".t-file", ".t-menu-row", ".t-model", ".t-select", ".t-strip", ".t-input"],
       note: [".t-row-end", ".t-group-end", ".t-answer-end"],
       "small-title": [".t-group[data-small]", ".t-meters"],
       message: [".t-prose", ".t-own", ".t-quiet", ".t-question", ".t-answer", ".t-box .t-input"],
-      "message-now": [".t-check-row[aria-current]"],
-      "message-strong": [".t-prose strong", ".t-prose :is(h1, h2, h3, h4, h5, h6)"],
+      "message-strong": [".t-check-row[aria-current]", ".t-prose strong", ".t-prose :is(h1, h2, h3, h4, h5, h6)"],
     };
     for (const [role, parts] of Object.entries(roles)) for (const part of parts) expect(font(part), part).toBe(`var(--t-type-${role})`);
   });
@@ -93,15 +119,52 @@ describe("target look", () => {
     expect(blocks.filter(({ header }) => header.includes(".t-quiet:focus-visible")).flatMap(({ declarations }) => declarations.map(({ prop }) => prop))).toContain("outline");
   });
 
-  it("changes nothing about the size of a message or its Copy with the pointer", () => {
-    const pointed = blocks.filter(({ header }) => /\.t-(?:message|own|quiet)[^,]*:hover/.test(header)).flatMap(({ declarations }) => declarations.map(({ prop }) => prop));
+  it("changes only colors in a reply, its Copy and your own message with the pointer", () => {
+    const pointed = blocks.filter(({ header }) => /\.t-(?:message|reply|own|quiet)[^,]*:hover/.test(header)).flatMap(({ declarations }) => declarations.map(({ prop }) => prop));
     expect(new Set(pointed)).toEqual(new Set(["color"]));
-    expect(styles(":is(.t-message-actions, .t-message-foot)").height).toBe("var(--t-icon-button-size)");
+    expect(styles(".t-message-foot").height).toBe("var(--t-icon-button-size)");
   });
 
-  it("keeps the loader of a settings row ink where its value is muted", () => {
-    expect(styles(".t-set-value").color).toBe("var(--t-soft)");
-    expect(styles(".t-set-value > .t-loader").color).toBe("var(--t-ink)");
+  it("draws Copy under a reply 12px large, with room for the press, and its line right under the start of the text", () => {
+    const { icon, rhythmRem: { iconButton } } = UI_TARGET;
+    // The two sheets of Copy go from 1.75 to 14.25 on the grid of 16.
+    const px = icon.smallRem * 16;
+    expect(px * (12.5 / 16) + icon.thinPx).toBeCloseTo(12, 1);
+    expect(iconButton.row * UI_SCALE_ROOT_PX.sm).toBeGreaterThanOrEqual(24);
+    const start = (iconButton.row * 16 - px) / 2 + px * (1.75 / 16) - icon.thinPx / 2;
+    expect(styles(".t-message-foot > .t-icon-button:first-child")["margin-left"]).toBe("-0.5rem");
+    expect(start - 0.5 * 16).toBeCloseTo(0, 1);
+  });
+
+  it("draws the loader as an open ring with the line of the icons at every size", () => {
+    for (const props of [{}, { late: true }, { size: "page" as const }]) {
+      const svg = render(createElement(Loader, props)).container.querySelector("svg")!;
+      expect(svg).toHaveAttribute("stroke-width", "1.5");
+      expect(svg).toHaveAttribute("stroke-linecap", "round");
+      expect(svg).toHaveAttribute("stroke", "currentColor");
+      expect([...svg.children].map((shape) => [shape.tagName, shape.getAttribute("d"), shape.getAttribute("vector-effect")])).toEqual([["path", "M8 2.5A5.5 5.5 0 1 1 2.5 8", "non-scaling-stroke"]]);
+    }
+    expect(blocks.filter(({ header }) => header.includes("t-loader")).flatMap(({ declarations }) => declarations.map(({ prop }) => prop)).filter((prop) => prop.startsWith("stroke"))).toEqual([]);
+    expect(styles(".t-loader")).toMatchObject({ width: "1rem", height: "1rem" });
+    expect(styles('.t-loader[data-size="page"]')).toEqual({ width: "1.25rem", height: "1.25rem" });
+  });
+
+  it("draws the loader soft in a page and at the end of a settings row, and in the color around it elsewhere", () => {
+    for (const part of [".t-loader-page", ".t-set-value", ".t-set-end > .t-set-busy"]) expect(styles(part).color, part).toBe("var(--t-soft)");
+    expect(blocks.filter(({ header, declarations }) => header.includes("t-loader") && declarations.some(({ prop }) => prop === "color")).map(({ header }) => header)).toEqual([".t-loader-page"]);
+  });
+
+  it("turns the loader evenly, also when it comes in late, and holds it still with reduced motion", () => {
+    const late = "t-late var(--t-motion-tint) var(--t-motion-wait) backwards";
+    const turn = "t-loading var(--t-motion-loading) linear infinite";
+    const animations = (list: typeof blocks) => Object.fromEntries(list.filter(({ header }) => header.includes("t-loader"))
+      .flatMap(({ header, declarations }) => declarations.filter(({ prop }) => prop.startsWith("animation")).map(({ value }) => [header, value])));
+    const top = splitCssBlocksAndDeclarations(CSS).blocks;
+    const media = (header: string) => top.filter((block) => block.header === header).flatMap((block) => [...block.blocks]);
+    expect(UI_TARGET.motionMs.loading).toBe(1000);
+    expect(animations(top.filter(({ header }) => !header.startsWith("@")))).toEqual({ ".t-loader-page, .t-loader[data-late]": late });
+    expect(animations(media("@media (prefers-reduced-motion: no-preference)"))).toEqual({ ".t-loader": turn, ".t-loader[data-late]": `${turn}, ${late}` });
+    expect(animations(media("@media (prefers-reduced-motion: reduce)"))).toEqual({});
   });
 
   it("wraps code at spaces, scrolls unbreakable runs and keeps commands on one line", () => {
@@ -145,10 +208,30 @@ describe("target look", () => {
     const want = expected();
     const light = declared(head!);
     light.delete("--t-ease-working");
-    light.delete("--t-ease-loading");
     light.delete("--t-ease-settle");
     expect(Object.fromEntries(light)).toEqual(Object.fromEntries(want.light));
     expect(Object.fromEntries(declared(dark!.slice(0, dark!.indexOf("}"))))).toEqual(Object.fromEntries(want.dark));
+    const picture = CSS.split('& .t-window[data-width="image"] {')[1]!;
+    expect(Object.fromEntries(declared(picture.slice(0, picture.indexOf("}"))))).toEqual(Object.fromEntries(Object.entries(UI_TARGET.pictureColors).map(([name, value]) => [`--t-${kebab(name)}`, value])));
+  });
+
+  it("puts what lies on top of a column one step above it, and every fill in dark above what it lies on", () => {
+    const { base, side, raised, own, hover, selected, selectedRow, press, hairline, rim, edge } = UI_TARGET.colors.dark;
+    const rising = (...colors: string[]) => expect(colors).toEqual([...new Set(colors)].sort());
+    rising(base, side, raised, hover, selected, press, rim, edge);
+    rising(raised, own, selected);
+    rising(raised, hairline, rim);
+    expect(selectedRow).toBe(selected);
+    for (const part of [".t-box", ".t-end-bar", ".t-float", ".t-toast", ".t-window", ".t-chart", ".t-question[data-card]", ".t-question-failed[data-card]"]) {
+      expect(styles(part).background, part).toBe("var(--t-raised)");
+    }
+    expect(styles(".t-pane-handle").background).toBe("var(--t-side-edge)");
+    expect(styles(".t-pane-handle[data-line]").background).toBe("var(--t-hairline)");
+  });
+
+  it("shows no line beside the left column in light, where the colors alone part the columns", () => {
+    const { base, sideEdge, raised } = UI_TARGET.colors.light;
+    expect([sideEdge, raised]).toEqual([base, base]);
   });
 
   it("writes no color, text size, weight or corner outside the variables", () => {

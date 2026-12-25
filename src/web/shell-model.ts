@@ -36,7 +36,8 @@ import { NO_PM_WAITING } from "./waiting-cards.ts";
 import { withoutEndedApprovals } from "./waiting-state.ts";
 import { graphsAsk, type WorkWaiting } from "./work-overview-model.ts";
 import { totalRunningWorkers } from "../shared/reminders.ts";
-import { useDeviceReminders, type ConversationRef } from "./notify.ts";
+import { openCard } from "./kept-cards.ts";
+import { useDeviceReminders, type ConversationRef, type NoticedCard } from "./notify.ts";
 import { useAccount } from "./settings-model.ts";
 import { useDraftStore, useStagingStore } from "./upload.ts";
 import { mobileBack } from "./mobile/back.ts";
@@ -261,7 +262,11 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const reminderDevices = useMemo(() => fleet.devices.map((d) => ({ key: d.key, name: d.info.name, state: d.state })), [fleet.devices]);
   const routerCard = useRouterCard(selectRouter);
   const { open: openRouterCard } = routerCard;
-  const openReminder = useCallback((ref: ConversationRef, card: string | null) => (card === null ? select(ref) : openRouterCard(card)), [select, openRouterCard]);
+  const openReminder = useCallback((ref: ConversationRef, card: NoticedCard | null) => {
+    if (card?.hasMessage === false) return openRouterCard(card.key);
+    if (card) openCard(card.key);
+    select(ref);
+  }, [select, openRouterCard]);
   const reminders = useDeviceReminders(reminderDevices, activeId === null ? null : { device: current.key, id: activeId }, openReminder);
   const runningWorkers = useMemo(
     () => fleet.devices.reduce((sum, d) => (d.state.phase !== "ready" ? sum : sum + totalRunningWorkers(d.state)), 0),

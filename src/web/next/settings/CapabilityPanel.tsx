@@ -51,7 +51,7 @@ export function CapabilityPanel({ scope, client, lead, writable, computer, child
     >
       <div>
         {children}
-        {scope.kind !== "router" && <TargetSettingsRow label="CLI config sync" value={scanning && !preview ? <Loader size="button" late /> : changes ? changes + (changes === 1 ? " change" : " changes") : undefined} onOpen={() => setSync(true)} />}
+        {scope.kind !== "router" && <TargetSettingsRow label="CLI config sync" value={scanning && !preview ? <Loader late /> : changes ? changes + (changes === 1 ? " change" : " changes") : undefined} onOpen={() => setSync(true)} />}
         {changed > 0 && <TargetSettingsRow label={changed + " changed here"} control={<TargetButton off={!writable} onClick={editor.reset}>Reset</TargetButton>} />}
       </div>
       <TargetField icon={<Search />} type="search" aria-label="Search capabilities" value={search} placeholder="Search" onChange={event => setSearch(event.target.value)} />

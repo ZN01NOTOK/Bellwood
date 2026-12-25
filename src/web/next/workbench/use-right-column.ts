@@ -4,10 +4,10 @@ import type { ShellContent, ShellModel } from "../../components/WorkPanelShell.t
 import { isDeviceWritable, routeDeviceOf } from "../../devices.ts";
 import { useWorkPanelPreview } from "../../file-preview-host.tsx";
 import { usePanelVisits } from "../../panel-visits.ts";
+import { openCard } from "../../kept-cards.ts";
 import { routeHash } from "../../route.ts";
 import { useUnsavedGuard } from "../../unsaved-guard.tsx";
 import { useSideChatNavigation } from "../../use-side-chat.ts";
-import { openCard } from "../chat/index.tsx";
 import { useTerminalHistory } from "./terminal/terminal-history.ts";
 import { panelContentOf } from "./panel-content.ts";
 import type { PanelContent } from "./panel-content.ts";

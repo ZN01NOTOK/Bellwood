@@ -250,6 +250,12 @@ describe("useDraftStore：发出或删除对话后回收空槽", () => {
     s1.setPick(null);
     expect(drafts.of("1")).not.toBe(s1);
 
+    // 旧槽回收后才收尾的回答，不能带走接替它的新槽
+    const next = drafts.of("1");
+    next.set("新写的");
+    s1.clearIfMatch("");
+    expect(drafts.of("1")).toBe(next);
+
     // 删除对话（retain）时，即使有未发草稿和标签也一并清掉
     const s2 = drafts.of("2");
     s2.set("未发");

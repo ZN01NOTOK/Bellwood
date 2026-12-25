@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from "react";
 import { attachmentsOf, isHandoverTraffic, isRewoundMessage, isSilentTriggerMessage } from "../../../shared/index.ts";
 import type { ConversationId, Message, MessageId, SessionState } from "../../../shared/index.ts";
 import type { TurnSummary } from "../../../shared/turn.ts";
+import { useLastAnswer } from "../../data-view.ts";
 import type { DeviceKey } from "../../devices.ts";
 import { groupMessages, liveTurnKeyOf, visibleMessages } from "../../selectors.ts";
 import type { ConversationView, OlderState, PendingMessage } from "../../state.ts";
@@ -33,6 +34,7 @@ import { lineAfterWork, useRunningLine } from "./messages/running-line.ts";
 import type { RunningLine } from "./messages/running-line.ts";
 import { Turn } from "./messages/Turn.tsx";
 import { useChatPicture } from "./messages/use-chat-picture.ts";
+import { placeAnswers, showsAnswer } from "./own-answers.ts";
 
 /** Everything that one conversation shows. */
 export interface ChatSource {
@@ -97,7 +99,9 @@ export function LogHead({ older, onRetry }: { older: OlderState | undefined; onR
 }
 
 /** The messages of one conversation, or of the older part of it that a jump opened. */
-export function LogRows({ source, place = "main", end = null, readerRef, jump, focus, onFocusDone }: Pick<ChatLogProps, "source" | "place" | "end"> & {
+export function LogRows({ source, place = "main", end = null, answers, readerRef, jump, focus, onFocusDone }: Pick<ChatLogProps, "source" | "place" | "end"> & {
+  /** Grows with each answer from this window that arrived here. */
+  answers: number;
   readerRef: PlaceReader;
   jump: ReturnType<typeof useAskHistory>;
   focus: FocusTarget | null;
@@ -110,7 +114,7 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
   const pending = isDetached ? NO_PENDING : source.pending;
   const after = isDetached ? null : end;
   const older = jump.history ? jump.older : source.older;
-  const messages = useMemo(() => visibleMessages(loaded), [loaded]);
+  const messages = useMemo(() => placeAnswers(visibleMessages(loaded)), [loaded]);
   const grouped = groupMessages(messages, turns);
 
   const { player } = useChatActs();
@@ -132,6 +136,7 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
     items: rows,
     firstId: messages[0]?.id,
     pending,
+    ownCount: answers,
     lastKey: `${messages.findLast(addsRow)?.id ?? 0}:${pending.length}:${isBusy}:${after !== null}`,
     streaming: isStreaming,
     hasMore,
@@ -219,15 +224,30 @@ export function ChatVisit({ device, source, place = "main", end, focus: asked = 
   useEffect(() => {
     player.setStopping(isStopping);
   }, [player, isStopping]);
+  const last = useLastAnswer();
+  const { messages } = source.view;
+  const answers = useMemo(() => (last.clientId !== null && showsAnswer(messages, last.clientId) ? last.count : 0), [messages, last]);
   const waiting = pending.length;
   useEffect(() => {
     if (waiting > 0) player.hurry();
   }, [player, waiting]);
-  const { picture, onPicture, close } = useChatPicture(owner, jump.history?.messages ?? source.view.messages, jump.history?.joined === false ? NO_PENDING : source.pending);
+  useEffect(() => {
+    if (answers > 0) player.hurry();
+  }, [player, answers]);
+  // Old history ends before what the reader says from here, so that takes them back to the end.
+  const own = waiting + answers;
+  const ownSeen = useRef(own);
+  const isDetached = jump.history?.joined === false;
+  const { reset } = jump;
+  useLayoutEffect(() => {
+    if (own > ownSeen.current && isDetached) reset();
+    ownSeen.current = own;
+  }, [own, isDetached, reset]);
+  const { picture, onPicture, close } = useChatPicture(owner, jump.history?.messages ?? source.view.messages, isDetached ? NO_PENDING : source.pending);
   const acts = useMemo<ChatActs>(() => ({ device, opened, player, onOpenWorker, onOpenFile, onPicture }), [device, opened, player, onOpenWorker, onOpenFile, onPicture]);
   return (
     <ChatActsContext.Provider value={acts}>
-      <LogRows key={jump.anchor} source={source} place={place} end={end} readerRef={readerRef} jump={jump} focus={focus} onFocusDone={onFocusDone} />
+      <LogRows key={jump.anchor} source={source} place={place} end={end} answers={answers} readerRef={readerRef} jump={jump} focus={focus} onFocusDone={onFocusDone} />
       {picture && <TargetLightbox file={picture} src={picture.url} owner={owner} onClose={close} />}
     </ChatActsContext.Provider>
   );

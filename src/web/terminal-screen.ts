@@ -22,6 +22,8 @@ export interface TerminalLook {
   readonly sizeRem: number;
   /** The height of a row. Without it the font decides. */
   readonly lineRem?: number;
+  /** The weight of plain output. Without it the terminal decides. */
+  readonly weight?: number;
 }
 
 /** The look of today's desktop and the phone. */
@@ -56,7 +58,7 @@ export function useTerminalScreen(element: RefObject<HTMLDivElement | null>, { i
     const terminal = new Terminal({
       theme: look.themeOf(useResolvedTheme.getState()), minimumContrastRatio: 4.5, scrollback: TERMINAL_XTERM_SCROLLBACK_LINES,
       fontFamily: FONT_STACKS.code, fontSize: Math.round(readRootRemPx() * look.sizeRem),
-      cursorBlink: true, allowProposedApi: false,
+      ...(look.weight === undefined ? {} : { fontWeight: look.weight }), cursorBlink: true, allowProposedApi: false,
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);

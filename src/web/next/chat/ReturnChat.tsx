@@ -17,7 +17,7 @@ export function ReturnChat({ target: { device, conversationId: id }, children }:
   const { writable } = useDeviceRead(device);
   const pmId = useLiveRead(device, state => state?.conversations[id]?.conversation.pmId);
   const pm = useLiveRead(device, state => state?.pms.find(p => p.id === pmId));
-  const name = useLiveRead(device, state => state?.projects.find(p => p.pmId === pmId)?.name) ?? pm?.name;
+  const name = pm?.name;
   const [mode, set] = useState<"offer" | "later" | "edit" | "sent">("offer");
   const available = pm && name && pm.archivedAt == null;
   const offer = !available || !writable || mode === "edit" ? null :

@@ -85,7 +85,7 @@ export function ProfileHome({ pm, project, folders, triggers, persona, unknown, 
         // An archived project has no Files to open.
         return page === "folders" && only && archived
           ? <TargetSettingsRow key={page} label={label} value={value} />
-          : <TargetSettingsRow key={page} label={label} value={waits ? <Loader size="button" late /> : value} onOpen={() => open(page, i + ROWS_ABOVE)} />;
+          : <TargetSettingsRow key={page} label={label} value={waits ? <Loader late /> : value} onOpen={() => open(page, i + ROWS_ABOVE)} />;
       })}
     </div>
   );

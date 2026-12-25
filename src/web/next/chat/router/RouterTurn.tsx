@@ -13,7 +13,7 @@ import { canRetryCommand } from "../../../router-stream.ts";
 import type { RouterTurnDestination, RouterTurnEntry } from "../../../router-stream.ts";
 import { retryStateOf } from "../../../router-commands.ts";
 import { TargetButton } from "../../../ui/button.tsx";
-import { TargetOwnMessage, TargetReplyFoot } from "../../../ui/prose.tsx";
+import { TargetOwnMessage, TargetReply, TargetReplyFoot } from "../../../ui/prose.tsx";
 import { GroupTitle, QuietLine, Row } from "../../../ui/row.tsx";
 import { useOpened } from "../messages/chat-acts.ts";
 import { CopyText } from "../messages/CopyText.tsx";
@@ -39,7 +39,7 @@ export function Asked({ entry }: { entry: RouterTurnEntry }) {
     <div className="flex flex-col gap-2">
       <MessageFiles source={entry.clientId} files={files} end />
       {(entry.inputText !== "" || files.length === 0) && (
-        <TargetOwnMessage actions={entry.inputText === "" ? undefined : <CopyText text={entry.inputText} />}>{entry.inputText}</TargetOwnMessage>
+        <TargetOwnMessage>{entry.inputText}</TargetOwnMessage>
       )}
     </div>
   );
@@ -81,10 +81,10 @@ export function ProjectReply({ to, acts }: { to: RouterTurnDestination; acts: Ro
       : (
         <DeviceScopeOf deviceKey={to.deviceKey}>
           <EntryActs device={to.deviceKey} pmId={to.pmId} conversationId={to.conversationId}>
-            <div className="nc-parts">
+            <TargetReply><div className="nc-parts">
               <Said message={state.reply} playKey={playKey} foot={<ReplyEnd copy={state.reply.text} isPlaying={false} />} />
               {isPlaying && <div className="nc-near"><ReplyEnd copy="" isPlaying /></div>}
-            </div>
+            </div></TargetReply>
           </EntryActs>
         </DeviceScopeOf>
       )}
@@ -126,9 +126,13 @@ export const RouterTurn = memo(function RouterTurn({ entry, host, acts }: { entr
       <div className="nc-parts">
         <Asked entry={entry} />
         {destinations.length > 0 && <div className="nc-workers">{destinations.map((to) => <SentTo key={to.key} to={to} acts={acts} />)}</div>}
-        {hasReply && <RouterReply playKey={playKey} text={reply} />}
-        {plan?.replyTruncated === true && <QuietLine>Only the start of this reply was kept</QuietLine>}
-        {hasEnd && <div className="nc-near"><ReplyEnd copy={reply} isPlaying={isPlaying} /></div>}
+        {(hasReply || plan?.replyTruncated === true) && (
+          <TargetReply><div className="nc-parts">
+            {hasReply && <RouterReply playKey={playKey} text={reply} />}
+            {plan?.replyTruncated === true && <QuietLine>Only the start of this reply was kept</QuietLine>}
+            {hasEnd && <div className="nc-near"><ReplyEnd copy={reply} isPlaying={isPlaying} /></div>}
+          </div></TargetReply>
+        )}
         {status === "planning" && !isPlaying && <QuietLine working>{describeStep(null)}</QuietLine>}
         {status === "failed" && command && (
           <RouterFailure command={command} retryError={retryError} onRetry={live && canRetryCommand(command) ? () => acts.onRetry(command) : undefined} />

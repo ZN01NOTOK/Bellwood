@@ -17,7 +17,7 @@ import type { ReadsStore } from "../../read-view.ts";
 import { initialState, reducer } from "../../state.ts";
 import type { HubState } from "../../state.ts";
 import { createLiveStreamStore } from "../../stream-store.ts";
-import { makeAttachment, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnapshot, makeWorkerLine } from "../../test-utils.ts";
+import { makeAttachment, makeConvSnapshot, makeMessage, makePm, makeProject, makeSession, makeSnapshot, makeWorkerLine } from "../../test-utils.ts";
 import { useDraftStore, useStagingStore } from "../../upload.ts";
 import { useSideChatNavigation } from "../../use-side-chat.ts";
 import { NewSideChat, SideChat, WorkerChat } from "./index.tsx";
@@ -193,6 +193,11 @@ describe("a Worker", () => {
 });
 
 describe("a side chat that has begun", () => {
+  it("offers itself to the project by its name in the left column", () => {
+    const state = stateOf({ kind: "side_chat" });
+    show(<SideChat target={target} />, { ...state, pms: state.pms.map((pm) => ({ ...pm, name: "Billing" })), projects: [makeProject({ pmId: state.pms[0]!.id, name: "billing-service" })] });
+    expect(screen.getByText("Send this chat to Billing?")).toBeVisible();
+  });
   it("previews the summary, keeps edits offline, and retries the same return without ending", async () => {
     vi.spyOn(localClient, "draftSideChatSummary").mockResolvedValue({ summary: "Initial", throughMessageId: 23 });
     const send = vi.spyOn(localClient, "returnSideChat").mockRejectedValueOnce(new Error()).mockResolvedValue({ ended: false, returnId: 3, pmMessageId: 4 });

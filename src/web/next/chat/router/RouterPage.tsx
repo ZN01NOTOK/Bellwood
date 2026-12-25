@@ -3,6 +3,7 @@ import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
 import { useAllWaiting } from "../../../data-view.ts";
 import { DeviceScope, FleetDeviceScopes } from "../../../device-scope.tsx";
 import type { DeviceView } from "../../../devices.ts";
+import { openCard } from "../../../kept-cards.ts";
 import { ROUTER_DRAFT_KEY } from "../../../shell-model.ts";
 import { AreaRoot } from "../../../ui/area.tsx";
 import { Empty } from "../../../ui/empty.tsx";
@@ -34,7 +35,10 @@ export function RouterPage({ content, devices, selfId }: RouterPageProps) {
   const acts = useMemo<RouterActs>(() => ({
     clientForDevice,
     storeForDevice,
-    onOpenConversation: (device, id) => guard(() => openDeviceConversation(device, id)),
+    onOpenConversation: (device, id, card) => guard(() => {
+      if (card !== undefined) openCard(card);
+      openDeviceConversation(device, id);
+    }),
     onOpenWorker: (device, id) => guard(() => openDeviceWorker(device, id)),
     onRetry,
     retries,

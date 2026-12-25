@@ -13,7 +13,7 @@ export interface Closed {
 export interface ClosedFacts {
   readonly computer: string;
   readonly device: Pick<DeviceRead, "status" | "lastOnlineAt">;
-  /** The project that the conversation belongs to. */
+  /** The project that the conversation belongs to, by its name in the left column. */
   readonly project: string;
   readonly archivedAt: number | null;
   /** Set for a Worker. A side chat is one that never waits for the project manager. */

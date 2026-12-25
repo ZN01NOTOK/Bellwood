@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentTextOf, attachmentsOf, isImageMime, mimeOfFileName, uploadUrl, type Attachment } from "./attachments.ts";
+import { agentTextOf, attachmentsOf, isImageMime, mimeOfFileName, splitAgentText, uploadUrl, type Attachment } from "./attachments.ts";
 
 const photo: Attachment = { id: "a1b2c3d4e5f60718", name: "屏幕截图.png", path: "/data/uploads/a1b2c3d4e5f60718/屏幕截图.png", size: 2048, mime: "image/png" };
 const doc: Attachment = { id: "0011223344556677", name: "报告 v2.pdf", path: "/data/uploads/0011223344556677/报告 v2.pdf", size: 9, mime: "application/pdf" };
@@ -46,6 +46,30 @@ describe("附件：发给 agent 的正文", () => {
     const text = agentTextOf({ text: "", meta: { attachments: [photo] } });
     expect(text.startsWith("\n")).toBe(false);
     expect(text).toContain(photo.path);
+  });
+});
+
+describe("附件：从正文里还原", () => {
+  const PATHS = [photo.path, doc.path, "/d/0011223344556677/a`b.txt", "/d/0011223344556677/x``y`", "C:\\Users\\某人\\uploads\\0011223344556677\\图 1.png", "/d/0011223344556677/- `x`.txt"];
+  const files = PATHS.map((path): Attachment => {
+    const [id, name] = path.split(/[\\/]/u).slice(-2) as [string, string];
+    return { id, name, path, size: 0, mime: mimeOfFileName(name) };
+  });
+  const HEADING = agentTextOf({ text: "", meta: { attachments: [photo] } }).split("\n")[0]!;
+
+  it.each(["", "看看这两个", "两段\n\n- `a`\n", `我写过「${HEADING}」`, `${HEADING}\n- \`${photo.path}\``])("拼出去再读回来，字和文件都不变：%j", (text) => {
+    for (const attachments of [files, ...files.map((file) => [file])]) {
+      expect(splitAgentText(agentTextOf({ text, meta: { attachments } }))).toEqual({ text, attachments });
+    }
+  });
+
+  it("末尾和拼出去的不完全一样：整段原样留着", () => {
+    const whole = agentTextOf({ text: "看看", meta: { attachments: [photo, doc] } });
+    const others = [
+      "", "看看", HEADING, `看看\n\n${HEADING}`, `${whole}\n`, `${whole}\n再说一句`, whole.replace("\n\n", "\n"), `\n\n${agentTextOf({ text: "", meta: { attachments: [photo] } })}`,
+      whole.replace("- ", "* "), whole.replace("- `", "- ``"), whole.replace(photo.id, "xyz"), whole.replace(photo.path, "/etc/passwd"), whole.replace(HEADING, HEADING.slice(1)),
+    ];
+    for (const text of others) expect(splitAgentText(text)).toEqual({ text, attachments: [] });
   });
 });
 

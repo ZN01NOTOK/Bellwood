@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { DeviceKey } from "../../../devices.ts";
 import type { WorkerOutcome } from "../../../selectors.ts";
-import { TargetReplyFoot } from "../../../ui/prose.tsx";
+import { TargetReply, TargetReplyFoot } from "../../../ui/prose.tsx";
 import { QuietLine } from "../../../ui/row.tsx";
 import { useScrollArea } from "../../../ui/scroll-area.ts";
 import { ChatActsContext, createOpened, idlePlayer } from "./chat-acts.ts";
@@ -18,10 +18,10 @@ export function KeptOutcome({ outcome: { id, line, reportBody } }: { outcome: Wo
   const parts = (reportBody === null ? [summary] : reportPartsOf(reportBody)).filter((part) => part !== "");
   if (parts.length === 0) return null;
   return (
-    <>
-      <div className="nc-parts">{parts.map((part, i) => <ReplyText key={i} text={part} />)}</div>
+    <TargetReply><div className="nc-parts">
+      {parts.map((part, i) => <ReplyText key={i} text={part} />)}
       <div className="nc-near"><TargetReplyFoot><CopyText text={reportBody ?? summary} /></TargetReplyFoot></div>
-    </>
+    </div></TargetReply>
   );
 }
 

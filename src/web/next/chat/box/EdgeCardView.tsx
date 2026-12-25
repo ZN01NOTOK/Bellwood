@@ -21,16 +21,22 @@ interface CardProps extends Pick<QuestionProps, "pages"> {
   readonly onGone: () => void;
 }
 
-/** A question of the project manager: one sentence and its options. One that no message asked has to say it all here. */
-export function AskedQuestion({ card, computer, pages, takeFocus, isOver, onFold, onGone }: CardProps & { card: WaitingCard; onFold: () => void }) {
-  const { phase, reply, error, unsure, writable, detail, submit, retry, dismiss } = useCardAnswer(card.key);
+/** A question of the project manager: one sentence and its options. One that no message asked has to say it all here. `onReplyAgain` sends the words that are in the message box now. */
+export function AskedQuestion({ card, computer, pages, takeFocus, isOver, onFold, onGone, onReplyAgain }: CardProps & {
+  card: WaitingCard;
+  onFold: () => void;
+  onReplyAgain?: (() => void) | undefined;
+}) {
+  const { phase, reply, error, unsure, needsUpload, writable, detail, submit, retry, dismiss } = useCardAnswer(card.key);
   const { question, context, options, decision, ready } = detail?.card ?? card;
   const answers = useMemo(() => answersOf(options), [options]);
   const recommended = decision === null ? null : recommendedIndexOf(decision);
   const problem = phase === "failed" ? answerProblem(error, computer, unsure) : null;
   const isUnread = !isOver && detail?.status === "error";
   const isSent = phase === "sending" || phase === "checking";
-  const onRetry = problem === null ? detail?.retry : problem.canRetry ? retry : undefined;
+  // While the first words may still arrive, only the same ones can follow them.
+  const again = !unsure && reply?.choice === null && onReplyAgain ? onReplyAgain : needsUpload ? undefined : retry;
+  const onRetry = problem === null ? detail?.retry : problem.canRetry ? again : undefined;
   const onDismissError = problem === null ? onFold : unsure ? undefined : dismiss;
   return (
     <Question
@@ -108,7 +114,7 @@ export function StepElsewhere({ step, computer, takeFocus, canWrite }: Pick<Card
 }
 
 /** What waits for the reader, on the top edge of the message box. */
-export function EdgeCardView({ card, computer, canWrite, hasMessage, isOneOfMany, takeFocus, isOver, pages, hadFocus, onFold, onGone }: CardProps & {
+export function EdgeCardView({ card, computer, canWrite, hasMessage, isOneOfMany, takeFocus, isOver, pages, hadFocus, onFold, onGone, onReplyAgain }: CardProps & {
   card: EdgeCard;
   canWrite: boolean;
   hasMessage: boolean;
@@ -116,6 +122,7 @@ export function EdgeCardView({ card, computer, canWrite, hasMessage, isOneOfMany
   /** It notes here whether it had the focus when it went away. */
   hadFocus: RefObject<boolean>;
   onFold: () => void;
+  onReplyAgain?: (() => void) | undefined;
 }) {
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -127,7 +134,7 @@ export function EdgeCardView({ card, computer, canWrite, hasMessage, isOneOfMany
   return (
     <div ref={root} className="contents">
       {card.kind === "step" ? <StepElsewhere step={card.step} computer={computer} takeFocus={takeFocus} canWrite={canWrite} />
-        : card.kind === "question" ? <AskedQuestion card={card.card} computer={computer} pages={pages} takeFocus={takeFocus} isOver={isOver} onFold={onFold} onGone={onGone} />
+        : card.kind === "question" ? <AskedQuestion card={card.card} computer={computer} pages={pages} takeFocus={takeFocus} isOver={isOver} onFold={onFold} onGone={onGone} onReplyAgain={onReplyAgain} />
         : <AskedPermission card={card.card} computer={computer} hasMessage={hasMessage} isOneOfMany={isOneOfMany} takeFocus={takeFocus} isOver={isOver} onGone={onGone} />}
     </div>
   );

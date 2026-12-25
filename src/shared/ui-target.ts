@@ -3,14 +3,19 @@ import type { UiRuleId } from "./ui-rules.ts";
 // The look for new parts and for screens as they move; ui-tokens.ts and ui-rules.ts describe the screens that have not moved.
 const rem = (px: number): number => px / 16;
 
+// ink is for names and what asks, body for text that is read, and soft for what explains.
+// base is the columns, side the left column with sideEdge as its faint line, and raised everything that lies on top of a column.
 // hairline sits between rows, rim outlines controls and cards, and edge marks a field in use, a switch that is off and an open step.
 const LIGHT = {
   lightbox: "#0c0c0c",
   ink: "#171717",
-  soft: "#696969",
+  body: "#383838",
+  soft: "#666666",
   disabled: "#8c8c8c",
   base: "#ffffff",
   side: "#f6f6f6",
+  sideEdge: "#ffffff",
+  raised: "#ffffff",
   own: "#f3f3f3",
   hover: "#f0f0f0",
   selected: "#e8e8e8",
@@ -31,8 +36,33 @@ export type TargetColor = keyof typeof LIGHT;
 
 const DARK = {
   lightbox: "#0c0c0c",
-  ink: "#ededed",
-  soft: "#a8a8a8",
+  ink: "#efefef",
+  body: "#d9d9d9",
+  soft: "#c0c0c0",
+  disabled: "#909090",
+  base: "#191919",
+  side: "#202020",
+  sideEdge: "#2c2c2c",
+  raised: "#2a2a2a",
+  own: "#323232",
+  hover: "#333333",
+  selected: "#3a3a3a",
+  selectedRow: "#3a3a3a",
+  press: "#424242",
+  hairline: "#363636",
+  rim: "#464646",
+  edge: "#666666",
+  working: "#808080",
+  needsYou: "#7ba5f7",
+  onNeedsYou: "#171717",
+  action: "#2468d4",
+  actionHover: "#1c59bb",
+  onAction: "#ffffff",
+} as const satisfies Record<TargetColor, string>;
+
+// A picture fills the window on the same black in both themes, so its controls keep their own grays over DARK.
+const PICTURE = {
+  soft: "#b3b3b3",
   disabled: "#848484",
   base: "#1f1f1f",
   side: "#141414",
@@ -45,29 +75,24 @@ const DARK = {
   rim: "#3d3d3d",
   edge: "#5e5e5e",
   working: "#767676",
-  needsYou: "#7ba5f7",
-  onNeedsYou: "#171717",
-  action: "#2468d4",
-  actionHover: "#1c59bb",
-  onAction: "#ffffff",
-} as const satisfies Record<TargetColor, string>;
+  raised: "#1f1f1f",
+} as const satisfies Partial<Record<TargetColor, string>>;
 
 export const UI_TARGET = {
-  // Weights are only 400, 500 and 600, the ones that PingFang SC has here. It would draw one between them as the next.
+  // Weights are only 500 and 600. PingFang SC has nothing between them and would draw it as the next one.
   typeRem: {
     title: { size: rem(15), line: rem(22), weight: 600 },
-    name: { size: rem(13), line: rem(20), weight: 500 },
-    nameStrong: { size: rem(13), line: rem(20), weight: 600 },
-    text: { size: rem(13), line: rem(20), weight: 400 },
-    note: { size: rem(12), line: rem(18), weight: 400 },
+    text: { size: rem(13), line: rem(20), weight: 500 },
+    textStrong: { size: rem(13), line: rem(20), weight: 600 },
+    note: { size: rem(12), line: rem(18), weight: 500 },
     smallTitle: { size: rem(11), line: rem(16), weight: 500 },
-    message: { size: rem(14), line: rem(21), weight: 400 },
-    messageNow: { size: rem(14), line: rem(21), weight: 500 },
+    message: { size: rem(14), line: rem(21), weight: 500 },
     messageStrong: { size: rem(14), line: rem(21), weight: 600 },
-    code: { size: rem(13), line: rem(20), weight: 400 },
+    code: { size: rem(13), line: rem(20), weight: 500 },
     badge: { size: rem(11), line: rem(18), weight: 600 },
   },
   colors: { light: LIGHT, dark: DARK },
+  pictureColors: PICTURE,
   shadows: {
     light: {
       selectedRow: "0 1px 2px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.08)",
@@ -82,7 +107,8 @@ export const UI_TARGET = {
       scrim: "rgb(0 0 0 / 0.5)",
     },
   },
-  icon: { gridRem: rem(16), strokePx: 1.5 },
+  // thinPx is the line of Copy under a reply and in the head of code. smallRem is Copy under a reply, which leaves some of its grid free and so shows 12px.
+  icon: { gridRem: rem(16), strokePx: 1.5, thinPx: 1.25, smallRem: rem(13.75) },
   rhythmRem: {
     // between is the slit that keeps the fills of two neighbors apart. It is part of height, so lists keep their pitch.
     row: { height: rem(32), padX: rem(12), gap: rem(10), between: rem(2) },
@@ -127,7 +153,7 @@ export const UI_TARGET = {
     attachment: 12,
     stop: 3,
   },
-  motionMs: { working: 2400, loading: 750, settle: 440, turn: 160, tint: 120, wait: 300 },
+  motionMs: { working: 2400, loading: 1000, settle: 440, turn: 160, tint: 120, wait: 300 },
 } as const;
 
 export const LEGACY_UI_PARTS = {
@@ -230,7 +256,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   question: { target: ["Question", "PermissionCard"] },
   empty: { target: ["Empty", "LoadFailed", "Unread", "EndBar"] },
   fileContent: { target: ["TargetCsv", "TargetInlineFile"] },
-  prose: { target: ["TargetProse", "TargetReplyFoot", "TargetOwnMessage"] },
+  prose: { target: ["TargetProse", "TargetReply", "TargetReplyFoot", "TargetOwnMessage"] },
   image: { target: ["TargetImage"] },
   lightbox: { target: ["TargetLightbox"] },
   chart: { target: ["TargetChart"] },
@@ -294,13 +320,13 @@ export const TARGET_RULES = [
   },
   {
     id: "target:text-by-role",
-    rule: "Text takes its size and weight from what it is, in the two fonts of FONT_STACKS. UI_TARGET.typeRem has one entry for each role. title is the name of a panel or a window and the strongest text there is. name is a name in a list, the left column, Settings or Profile, a group title and the label of a button. nameStrong is a row that needs you and the heading of a small window. text is what stands beside names: a value with a chevron, the rows of a menu, a field, a strip, an empty view and a line that opens nothing. note is a value at the end of a row and is only one step smaller than the name. smallTitle is a group title in the left column and the line over a usage bar. message is a conversation, a question, a confirmation and the message box, messageNow is the current step of a checklist, and messageStrong is a heading or bold words in a reply. code and badge are for code and a count. A menu is never larger than the list that it opens over.",
-    never: ["One weight for names and what explains them", "A large name over small gray text", "A weight between 400, 500 and 600", "A size or a weight for one screen"],
+    rule: "Text takes its size and weight from what it is, in the two fonts of FONT_STACKS. UI_TARGET.typeRem has one entry for each role. All text has the medium weight, and only titles, words that stand out and a count are semibold. title is the name of a panel or a window and the strongest text there is. text is everything in lists, columns, menus, fields, buttons, strips, Settings and Profile. textStrong is a row that needs you and the heading of a small window. note is a value at the end of a row and is only one step smaller than the name. smallTitle is a group title in the left column and the line over a usage bar. message is a conversation, a question, a confirmation and the message box. messageStrong is a heading or bold words in a reply and the current step of a checklist. code and badge are for code and a count. Color tells what matters more. ink is for a title, a name, a button, a heading, a link, a question and an error. body is a little softer, for text that is read: a reply, your own message, what you write in the message box, code and the text of a file. soft is for what explains. A menu is never larger than the list that it opens over.",
+    never: ["Regular weight", "A lighter weight for what explains a name", "A large name over small gray text", "A weight between 500 and 600", "A size or a weight for one screen"],
     retires: ["ui:semantic-type-roles"],
   },
   {
     id: "target:one-kind-of-text-per-block",
-    rule: "A block holds one kind of text. Say two things in one sentence, or put the second behind a click. Gray text is only for a value at the end of a row, the time when a usage bar starts again, a placeholder, a group title in the left column and in Settings, a step of a checklist that is not the current one and what is already over.",
+    rule: "A block holds one kind of text. Say two things in one sentence, or put the second behind a click. Gray text is only for a value at the end of a row, the time when a usage bar starts again, a placeholder, a group title in the left column and in Settings, a quotation, the headings of a table, a step of a checklist that is not the current one, a line of a list that opens nothing and what is already over.",
     never: ["Gray text under or right beside a bold line", "A caption that explains a control"],
     retires: [],
   },
@@ -312,19 +338,19 @@ export const TARGET_RULES = [
   },
   {
     id: "target:no-gray-boxes",
-    rule: "Cards, groups, fields, chips and buttons have no fill. Space separates them, and one hairline where space is not enough. A gray fill is only for your own message, hover, selection, the left column, the Settings navigation, the track of a progress bar, a Send button with nothing to send and the frame of target:pictures. A selected row in the left column has the color and shadow of selectedRow, and other selections have the selected fill with ink text. Only a whole row of a list or a menu is filled under the pointer, and a button that has a hairline or an icon alone. Text that is pressed on its own, such as the name of a panel or a value with a chevron, only gets lighter in the dark or darker in the light. A group title is filled around its name and its chevron, not across the line.",
+    rule: "Cards, groups, fields, chips and buttons have no fill. Space separates them, and one hairline where space is not enough. What lies on top of a column, such as the message box, a question, a chart, a menu, a window or a toast, has the color raised: white in light, and in dark one step above every column. In dark, hover, selected and press are lighter than raised. A gray fill is only for your own message, hover, selection, the left column, the Settings navigation, the track of a progress bar, a Send button with nothing to send and the frame of target:pictures. A selected row in the left column has the color and shadow of selectedRow, and other selections have the selected fill with ink text. Only a whole row of a list or a menu is filled under the pointer, and a button that has a hairline or an icon alone. Text that is pressed on its own, such as the name of a panel or a value with a chevron, only gets lighter in the dark or darker in the light, with its chevron. A group title is filled around its name and its chevron, not across the line.",
     never: ["A gray card, group or field", "A gray button, even a disabled one", "A pill under text that stands alone"],
     retires: ["ui:pill-circle-shapeless"],
   },
   {
     id: "target:one-icon-set",
-    rule: "Icons are one set, drawn on a 16px grid with a 1.5px line at every size, round caps and round joins, in one color. They look equally large side by side, so a round or six-sided shape fills as much of the grid as a tall one. One meaning has one icon on every screen. An icon names a thing or an action. Errors and notices have no icon, except the frame of target:pictures.",
+    rule: "Icons are one set, drawn on a 16px grid with a 1.5px line at every size, or icon.thinPx for Copy under a reply and in the head of code, round caps and round joins, in one color. They look equally large side by side, so a round or six-sided shape fills as much of the grid as a tall one. One meaning has one icon on every screen. An icon names a thing or an action. Errors and notices have no icon, except the frame of target:pictures.",
     never: ["An icon that changes color with a state", "A pattern or a decoration"],
     retires: [],
   },
   {
     id: "target:few-states",
-    rule: "Three dots show a state: they move while work runs, stand in a blue row when you are needed and in a gray row when something else is. An ink exclamation mark shows an error. Keep the supplied checklist order, completed steps first and remaining steps in creation order. A completed step has an ink disc with a check and every unfinished step has an empty ring. The current step has ink words, a little heavier, and a slightly stronger ring, and nothing in the list moves. Only a step that the data marks as in progress is current, and only while the work runs. Show pending question indicators only on the Router count, left column projects and Work questions. The left column marks only projects that are working, need you or failed. A Worker is working, waiting or failed. Work that is over shows the same ink disc with a check wherever it is listed, when it reported its work done. Work that gave up, failed or was cancelled never does. Working dots move one at a time into the empty corner. Light passes over the words that say what runs now, such as Thinking. Of the states only that light and the marks for working and loading move, and they stand still with reduced motion.",
+    rule: "Three dots show a state: they move while work runs, stand in a blue row when you are needed and in a gray row when something else is. An ink exclamation mark shows an error. Keep the supplied checklist order, completed steps first and remaining steps in creation order. A completed step has an ink disc with a check and every unfinished step has an empty ring. The current step has semibold ink words and a slightly stronger ring, and nothing in the list moves. Only a step that the data marks as in progress is current, and only while the work runs. Show pending question indicators only on the Router count, left column projects and Work questions. The left column marks only projects that are working, need you or failed. A Worker is working, waiting or failed. Work that is over shows the same ink disc with a check wherever it is listed, when it reported its work done. Work that gave up, failed or was cancelled never does. Working dots move one at a time into the empty corner. Light passes over the words that say what runs now, such as Thinking. Of the states only that light and the marks for working and loading move, and they stand still with reduced motion.",
     never: ["A new state", "A mark on an idle project", "A see-through dot or line", "A warning about usage", "Light over words when nothing runs", "A guess at the current step"],
     retires: ["ui:single-source-work-status"],
   },
@@ -378,14 +404,14 @@ export const TARGET_RULES = [
   },
   {
     id: "target:questions",
-    rule: "A question sits on the top edge of the message box: one sentence, one row for each answer and a cross. Extract a single question without options or Markdown markers. Prefer a recognized question, then the last line ending in a question mark, then the first line. Keep the surrounding conversation, pictures and files. Typing sends a normal message. Only a confirmed resolution closes the question. The cross folds it and Work can reopen it. Show a confirmed choice once as your own message using the question metadata, without sending a duplicate. Router uses a card with the project, question and choices. Lock answers during submission and confirmation. Keep Already answered for at least two seconds and until the pointer leaves when answered elsewhere. Ignore presses begun in the first 500ms, changed questions or actions, and repeated Enter or Space for questions and permissions. A permission is one sentence with Deny and Allow, and has no cross.",
-    never: ["A card in the conversation that waits for an answer", "A sentence that explains the question"],
+    rule: "A question sits on the top edge of the message box: one sentence, one row for each answer and a cross. Extract a single question without options or Markdown markers. Prefer a recognized question, then the last line ending in a question mark, then the first line. Keep the surrounding conversation, pictures and files. While a question shows, what you write answers it: the words in the empty box and the name of Send say so, and Send back for a checkpoint. The arrows choose which question that is, and so does opening one from Work, a notification or Reply in Router. Words belong to the question they were begun for or last turned to in that way, and never to one that comes later. Once that question is gone they are a message. Pictures and files go with the words, or alone, and follow the same rules. Those begun before a question came, a command and the choice of a Worker model stay a message, and so does everything beside a permission or a step. The words stay in the box, locked, until the answer has arrived. Only a confirmed resolution closes the question. The cross folds every question asked until then, the box and the words in it are for messages again, and Work can reopen one of them alone. A question asked later shows again. Show a confirmed answer once, as your own message with its pictures and files where it was given: in place of the line that woke the project because of it, and the end of the conversation comes into view as after any message, also from old history. An answer from elsewhere moves nothing. The question no longer repeats it. Only an answer that left no such line stands under its question. A line that does not say for certain what was answered stays the gray line it is. Router uses a card with the project, question and choices. Lock answers during submission and confirmation. Keep Already answered for at least two seconds and until the pointer leaves when answered elsewhere. Ignore presses begun in the first 500ms, changed questions or actions, and repeated Enter or Space for questions and permissions. A permission is one sentence with Deny and Allow, and has no cross.",
+    never: ["A card in the conversation that waits for an answer", "A sentence that explains the question", "Words that go to another question than the one that shows", "Words that are lost before their answer arrived"],
     retires: [],
   },
   {
     id: "target:replies",
-    rule: "Use message text for replies and code text for code. While work runs, the line that says what runs now is the last thing of its turn, under the text, the cards and the checklist. Once the work is over and its text still appears, that line says Writing without a time. After a stop it says Stopping without a time. When the work is over and its text has appeared, that line and the checklist are gone at once. The line that says how long the work took fades in at its place at the top of the turn over motionMs.settle, once the text has moved out of its way. Neither line moves. It stands as close over the text as the other stood under it. A turn never shows two such lines. Copy of the whole reply is under its last text, and Copy of your own message is under its bubble at the side of the bubble. Both always show and take their room from the start. A reply that arrives while you look appears evenly and is never faster than it can be read. What already shows keeps its place, and what comes after waits. History, a conversation that opens and reduced motion show everything at once in its place. The button to the end of the conversation floats over the messages and takes no space. Preserve document structure and heading semantics at body size. Keep tables, images and charts within the message. The one picture of a reply is large. Several pictures, and every picture of your own message, are small and never larger than they are. Each has a hairline. Pictures stand on lines of their own over the file cards. A picture that cannot be opened follows target:pictures. Use only sanitized chart output. Keep the report body, questions, links and files.",
-    never: ["A screen injecting HTML", "A chart that widens the conversation", "A Copy that waits for the pointer", "Two lines about the same work", "A time that is longer than the work took", "Text that moves while it is read"],
+    rule: "Use message text for replies and code text for code. While work runs, the line that says what runs now is the last thing of its turn, under the text, the cards and the checklist. Once the work is over and its text still appears, that line says Writing without a time. After a stop it says Stopping without a time. When the work is over and its text has appeared, that line and the checklist are gone at once. The line that says how long the work took fades in at its place at the top of the turn over motionMs.settle, once the text has moved out of its way. Neither line moves. It stands as close over the text as the other stood under it. A turn never shows two such lines. Copy of the whole reply is under its last text, 12px large, and its drawing starts where the text does. It fades in while the pointer is anywhere over the reply, on focus and until the reader has seen that it copied, and it always shows without a pointer that hovers. It takes its room from the start, so nothing moves. Your own message has no Copy and no room for one. A reply that arrives while you look appears evenly and is never faster than it can be read. What already shows keeps its place, and what comes after waits. History, a conversation that opens and reduced motion show everything at once in its place. The button to the end of the conversation floats over the messages and takes no space. Preserve document structure and heading semantics at body size. Keep tables, images and charts within the message. The one picture of a reply is large. Several pictures, and every picture of your own message, are small and never larger than they are. Each has a hairline. Pictures stand on lines of their own over the file cards. A picture that cannot be opened follows target:pictures. Use only sanitized chart output. Keep the report body, questions, links and files.",
+    never: ["A screen injecting HTML", "A chart that widens the conversation", "A Copy that moves text when it shows", "Two lines about the same work", "A time that is longer than the work took", "Text that moves while it is read"],
     retires: [],
   },
   {
@@ -402,7 +428,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:empty-and-loading",
-    rule: "An empty view is one small icon and a few words. The first screen and a new project show only the message box. While something loads, the loader moves and there are no words. Only a picture has a plain frame instead, as target:pictures says. What the app knows by itself shows at once: the title, the groups, the names of the rows and the controls that need no answer. Only a part that is not known yet has the loader, at the end of its row or in the place of its list, and it fails and is asked for again on its own. A row whose state is not known claims nothing, takes no press and keeps its place when the answer comes. An earlier answer stays while it is read again. A loader comes in only after motionMs.wait. A view that could not load says so in its center with Try again. A folder or one more page that could not load says so on a line of its list, which stays while it is read again. A group with nothing in it says so on a line of its own.",
+    rule: "An empty view is one small icon and a few words. The first screen and a new project show only the message box. While something loads, the loader moves and there are no words. The loader is a ring with a quarter left open and no track, which turns evenly, once in motionMs.loading, and stands still with reduced motion. Its line is 1.5px at every size. It is as large as an icon, or 20px in the center of a view. There and at the end of a Settings row it has the soft color, and anywhere else the color of the words around it. Only a picture has a plain frame instead, as target:pictures says. What the app knows by itself shows at once: the title, the groups, the names of the rows and the controls that need no answer. Only a part that is not known yet has the loader, at the end of its row or in the place of its list, and it fails and is asked for again on its own. A row whose state is not known claims nothing, takes no press and keeps its place when the answer comes. An earlier answer stays while it is read again. A loader comes in only after motionMs.wait. A view that could not load says so in its center with Try again. A folder or one more page that could not load says so on a line of its list, which stays while it is read again. A group with nothing in it says so on a line of its own.",
     never: ["The word Loading", "A welcome text", "A loader in place of what is known", "A state that was not read"],
     retires: [],
   },

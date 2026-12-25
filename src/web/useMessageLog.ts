@@ -11,6 +11,8 @@ export interface MessageLogOptions {
   /** The oldest message at hand. Older ones may still come. */
   readonly firstId: MessageId | undefined;
   readonly pending: readonly PendingMessage[];
+  /** Grows with each message of the reader that was never pending, so that the log goes to it as well. */
+  readonly ownCount?: number;
   /** Changes with everything that is added at the end. */
   readonly lastKey: string;
   readonly streaming: boolean;
@@ -70,7 +72,7 @@ export function useMessageMark(id: MessageId): (node: HTMLElement | null) => voi
 }
 
 /** Rows, scrolling and keyboard focus of a conversation, for a view that writes no styles and no attributes of its own. */
-export function useMessageLog({ items, firstId, pending, lastKey, streaming, hasMore, older, onLoadOlder, onLoadNewer, onFollowingChange, onReturnToLive, onCancelJump, focus, onFocusDone }: MessageLogOptions) {
+export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, streaming, hasMore, older, onLoadOlder, onLoadNewer, onFollowingChange, onReturnToLive, onCancelJump, focus, onFocusDone }: MessageLogOptions) {
   const [opening] = useState(() => (focus?.top === undefined ? -1 : rowIndexOf(items, focus.id)));
   const [seeking, setSeeking] = useState<MessageId | null>(() => (opening < 0 ? null : focus!.id));
   const mayCome = hasMore && older !== "error" && firstId !== undefined && focus !== null && focus.id < firstId;
@@ -84,7 +86,7 @@ export function useMessageLog({ items, firstId, pending, lastKey, streaming, has
     lastKey,
     streaming,
     onNavigate: cancelSeek,
-    ownCount: pending.length,
+    ownCount: pending.length + ownCount,
     canLoadOlder: hasMore && older === undefined && !isPlacing,
     onLoadOlder,
     onLoadNewer,

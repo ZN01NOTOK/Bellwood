@@ -5,8 +5,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Message } from "../../../shared/index.ts";
-import { sentFileUrl } from "../../../shared/index.ts";
+import { agentTextOf, MESSAGE_PAGE_SIZE, sentFileUrl } from "../../../shared/index.ts";
 import type { TurnSummary } from "../../../shared/turn.ts";
+import { cardAnswers } from "../../card-answers.ts";
+import { localClient } from "../../client.ts";
 import { revokeReadScope } from "../../read-scope.ts";
 import { createLiveStreamStore } from "../../stream-store.ts";
 import { makeAttachment, makeConversation, makeMessage, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine } from "../../test-utils.ts";
@@ -237,28 +239,27 @@ describe("Copy", () => {
 
   const isBefore = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
-  it("stands once under your message and once under a reply that is done, which it takes whole", async () => {
+  it("stands once under a reply that is done, which it takes whole, and never under your message", async () => {
     const running = turnOf(1, [2, 3, 4], { status: "running", outcome: null, endedAt: null, durationMs: null });
     const view = show(sourceOf(parts, { turns: [running], session: makeSession({ status: "running", activity: "working", activeTurnId: running.id }) }));
     const text = screen.getByText("Fixed");
-    expect(copies()).toHaveLength(1);
+    expect(copies()).toHaveLength(0);
     view.show(sourceOf(parts, { turns: [turnOf(1, [2, 3, 4])] }));
     expect(screen.getByText("Fixed")).toBe(text);
     const user = userEvent.setup();
     const write = vi.spyOn(navigator.clipboard, "writeText");
-    const [own, reply] = copies();
-    expect(copies()).toHaveLength(2);
-    expect(isBefore(screen.getByText(/^fix/), own!)).toBe(true);
+    const [reply] = copies();
+    expect(copies()).toHaveLength(1);
     expect(isBefore(text, reply!)).toBe(true);
     expect(isBefore(screen.getByRole("button", { name: "Worked for 3m" }), screen.getByText("Looking"))).toBe(true);
     expect(reply!.closest("[data-message-id]")).toHaveTextContent("Fixed");
-    await user.click(own!);
+    expect(reply!.closest(".t-reply")).toContainElement(screen.getByText("Looking"));
     await user.click(reply!);
-    expect(write.mock.calls).toEqual([["fix  it\n/now"], ["Looking\n\n**Fixed**\n\n- one"]]);
+    expect(write.mock.calls).toEqual([["Looking\n\n**Fixed**\n\n- one"]]);
   });
 
   it("says that it failed and copies on the next press", async () => {
-    show(sourceOf([parts[0]!]));
+    show(sourceOf(parts, { turns: [turnOf(1, [2, 3, 4])] }));
     const user = userEvent.setup();
     const write = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
     const fallback = vi.fn(() => false);
@@ -270,10 +271,12 @@ describe("Copy", () => {
       expect(fallback).toHaveBeenCalledExactlyOnceWith("copy");
       expect(screen.getByText("Couldn’t copy")).toHaveAttribute("aria-live", "polite");
       expect(button).toHaveFocus();
+      expect(button).toHaveAttribute("data-kept");
       await user.keyboard("{Enter}");
       expect(write).toHaveBeenCalledTimes(2);
       expect(screen.queryByText("Couldn’t copy")).toBeNull();
       expect(button).toHaveAccessibleName("Copied");
+      expect(button).toHaveAttribute("data-kept");
     } finally {
       delete (document as Partial<Document>).execCommand;
     }
@@ -281,14 +284,14 @@ describe("Copy", () => {
 
   it("stands under a reply whose time is not known, and under one that stopped", () => {
     const view = show(sourceOf([parts[0]!, parts[1]!]));
-    expect(copies()).toHaveLength(2);
-    expect(isBefore(screen.getByText("Looking"), copies()[1]!)).toBe(true);
+    expect(copies()).toHaveLength(1);
+    expect(isBefore(screen.getByText("Looking"), copies()[0]!)).toBe(true);
     view.show(sourceOf(parts, { turns: [turnOf(1, [2, 3, 4], { outcome: "interrupted" })] }));
     expect(isBefore(screen.getByRole("button", { name: "Stopped after 3m" }), screen.getByText("Looking"))).toBe(true);
-    expect(isBefore(screen.getByText("Fixed"), copies()[1]!)).toBe(true);
+    expect(isBefore(screen.getByText("Fixed"), copies()[0]!)).toBe(true);
     view.show(sourceOf([parts[0]!, parts[2]!], { turns: [turnOf(1, [3], { outcome: "interrupted" })] }));
     expect(screen.getByRole("button", { name: "Stopped after 3m" })).toBeInTheDocument();
-    expect(copies()).toHaveLength(1);
+    expect(copies()).toHaveLength(0);
   });
 
   it("stays between a reply and the answer that you chose for its question", () => {
@@ -298,11 +301,45 @@ describe("Copy", () => {
     expect(screen.getByText("Worked for 3m").compareDocumentPosition(answer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("is not on a message that was taken back", () => {
+  it("shows an answer once, where it was given, and moves it there from under its question", () => {
+    const ask = makeMessage({ id: 2, text: "Merge it?", meta: { needsUser: true, options: ["Yes", "No"], answered: true, chosenOption: "Yes", answerNote: "On Friday" } });
+    const later = [makeUserMessage({ id: 3, text: "Something else" }), makeMessage({ id: 4, text: "Done" })];
+    const wake = makeSystemMessage({ id: 5, status: "queued", text: "【Router 拍板】关于「Merge it?」\n定案：Yes\n补充说明：On Friday", event: { event: "pm.wakeup", source: "router", ref: "router-resolve:1:click" } });
+    const other = makeSystemMessage({ id: 6, status: "queued", text: "【Step ready】 Dispatch it", event: { event: "pm.wakeup", source: "task_graph", ref: "ready" } });
+    const answer = () => screen.getByText(/^Yes\s+On Friday$/);
+    const view = show(sourceOf([ask, ...later]));
+    expect(isBefore(answer(), screen.getByText("Something else"))).toBe(true);
+    view.show(sourceOf([ask, ...later, wake, other]));
+    expect(isBefore(screen.getByText("Done"), answer())).toBe(true);
+    expect(isBefore(answer(), screen.getByText("Step ready"))).toBe(true);
+    expect(answer().closest(".t-own")).not.toBeNull();
+    expect(screen.queryByText("Router 拍板")).toBeNull();
+    view.show(sourceOf([...later, wake]));
+    expect(answer()).toBeInTheDocument();
+  });
+
+  it("shows the picture that came with an answer and opens it, under its question and where it was given", () => {
+    const shot = makeAttachment({ id: "a1b2c3d4e5f60718", name: "shot.png", path: "/up/a1b2c3d4e5f60718/shot.png", mime: "image/png" });
+    const note = agentTextOf({ text: "Like this", meta: { attachments: [shot] } });
+    const ask = makeMessage({ id: 2, text: "Merge it?", meta: { needsUser: true, answered: true, answerNote: note } });
+    const wake = makeSystemMessage({ id: 5, status: "queued", text: `【Router 拍板】关于「Merge it?」\n补充说明：${note}`, event: { event: "pm.wakeup", source: "router", ref: "router-resolve:1:click" } });
+    const view = show(sourceOf([ask]));
+    for (const messages of [[ask], [ask, wake], [wake]]) {
+      view.show(sourceOf(messages));
+      expect(screen.getByText("Like this").closest(".t-own")).not.toBeNull();
+      expect(screen.queryByText(/用户随消息|\/up\//)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "shot.png" }));
+      const dialog = screen.getByRole("dialog", { name: "shot.png" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+  });
+
+  it("leaves nothing of a message that was taken back, and only an outline of one that was not sent", () => {
     show(sourceOf([makeUserMessage({ id: 1, text: "never mind", meta: { rewound: true } }), makeUserMessage({ id: 2, text: "not sent yet", status: "cancelled" })]));
     expect(screen.queryByText("never mind")).toBeNull();
     expect(screen.getByText("not sent yet").closest("[data-waiting]")).not.toBeNull();
-    expect(copies()).toHaveLength(1);
+    expect(copies()).toHaveLength(0);
   });
 });
 
@@ -329,7 +366,7 @@ describe("a piece of work", () => {
     const write = vi.spyOn(navigator.clipboard, "writeText");
     await user.click(screen.getByRole("button", { name: "Stopped after 3m" }));
     expect(screen.getByText("TypeError: boom")).toBeInTheDocument();
-    await user.click(screen.getAllByRole("button", { name: "Copy" })[1]!);
+    await user.click(screen.getAllByRole("button", { name: "Copy" })[0]!);
     expect(write).toHaveBeenLastCalledWith("TypeError: boom");
   });
 
@@ -419,6 +456,53 @@ describe("earlier messages", () => {
     view.show(sourceOf([...talk(40), ...later], { hasMore: true }));
     await settle();
     expect(topOf(52)).toBe(70);
+  });
+});
+
+describe("old history that a jump opened", () => {
+  const all = [...talk(3_000)];
+  const wake = (id: number, clientId: string) => makeSystemMessage({ id, status: "queued", text: "【Router 拍板】关于「Which one?」\n补充说明：The blue one", dedupeKey: `system:1:pm.wakeup:router-resolve:1:${clientId}`, event: { event: "pm.wakeup", source: "router", ref: `router-resolve:1:${clientId}` } });
+  const live = (...more: Message[]) => ({ ...sourceOf([...all.slice(-20), ...more], { hasMore: true }) });
+  const arrive = (clientId: string) => act(() => cardAnswers.arrivedLast.setState(({ count }) => ({ clientId, count: count + 1 })));
+  const isAtEnd = () => log().scrollTop === log().scrollHeight - VIEW_PX;
+  async function open() {
+    vi.spyOn(localClient, "fetchOlderMessages").mockImplementation(async (_id, before) => {
+      const earlier = all.filter(({ id }) => id < before);
+      return { messages: earlier.slice(-MESSAGE_PAGE_SIZE), hasMore: earlier.length > MESSAGE_PAGE_SIZE };
+    });
+    const view = show(live());
+    view.show(live(), { focus: { messageId: 201, n: 1 } });
+    await screen.findByText("question 201");
+    view.show(live(), { focus: null });
+    await settle();
+    expect(screen.queryByText("answer 3000")).toBeNull();
+    return view;
+  }
+
+  it.each(["the line first", "the receipt first"])("is left for the end once an answer from this window has arrived, %s", async (order) => {
+    const view = await open();
+    const steps = [() => view.show(live(wake(3_001, "mine"))), () => arrive("mine")];
+    for (const step of order === "the line first" ? steps : steps.reverse()) step();
+    expect(await screen.findByText("The blue one")).toBeInTheDocument();
+    await settle();
+    expect(isAtEnd()).toBe(true);
+  });
+
+  it("stays for an answer from elsewhere, and for one from here to another project", async () => {
+    const view = await open();
+    view.show(live(wake(3_001, "elsewhere")));
+    arrive("another");
+    await settle();
+    expect(screen.getByText("question 201")).toBeInTheDocument();
+    expect(screen.queryByText("The blue one")).toBeNull();
+  });
+
+  it("is left for a message from here too", async () => {
+    const view = await open();
+    view.show({ ...live(), pending: [{ clientId: "a", conversationId: 1, pmId: 1, createdAt: 1, text: "Go on", attachments: [], phase: "sending" }] });
+    expect(await screen.findByText("Go on")).toBeInTheDocument();
+    await settle();
+    expect(isAtEnd()).toBe(true);
   });
 });
 

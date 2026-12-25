@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { userMessageDedupeKey, type MessageId } from "../shared/index.ts";
+import { isBouncing } from "./scroll-ends.ts";
 import type { OlderState, PendingMessage } from "./state.ts";
 import type { DisplayRow } from "./system-events.ts";
 import { subscribeUiScale } from "./ui-scale.ts";
@@ -55,10 +56,10 @@ function placeIn(log: HTMLElement): LogPlace | null {
   return place;
 }
 
-/** Returns whether the log still shows the message of that place. */
+/** Returns whether the log went back to that place. It may show the message no longer, and a bounce ends where it should by itself. */
 function scrollBackTo(place: LogPlace, log: HTMLElement, virtualizer: { scrollOffset: number | null }): boolean {
   const el = log.querySelector(`[data-message-id="${place.id}"]`);
-  if (!el) return false;
+  if (!el || isBouncing(log)) return false;
   log.scrollTop += el.getBoundingClientRect().top - log.getBoundingClientRect().top - place.top;
   virtualizer.scrollOffset = log.scrollTop;
   return true;
@@ -93,7 +94,7 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     resumeOnClamp: !!onReturnToLive,
     startAtTop: opening >= 0,
   });
-  const { ref: logRef, contentRef, following, away, disengage, pin, scrollToBottom, loadOlder, onScroll } = stick;
+  const { ref: logRef, contentRef, following, away, disengage, pin, scrollToBottom, loadOlder } = stick;
   useLayoutEffect(() => {
     onFollowingChange?.(following && !onLoadNewer && !focus && seeking === null);
   }, [onFollowingChange, following, onLoadNewer, focus, seeking]);
@@ -129,7 +130,7 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     if (!log || !hasMore || older !== undefined || isPlacing) return;
     if (items.length === 0 || (log.clientHeight > 0 && log.scrollHeight <= log.clientHeight)) loadOlder();
   });
-  useLogListeners(logRef, list, onScroll, onFocus, onBlur);
+  useLogFocus(logRef, list, onFocus, onBlur);
   useLineAcrossScales(logRef, list, virtualizer, following);
 
   const { containerRef } = virtualizer;
@@ -177,14 +178,10 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
   return { logRef, contentRef, listRef, rowRef, rows: virtualizer.getVirtualItems(), following, away: away || !!onLoadNewer, toEnd, loadOlder, place, fit, hold };
 }
 
-function useLogListeners(logRef: RefObject<HTMLDivElement | null>, list: RefObject<HTMLDivElement | null>, onScroll: () => void, onFocus: (event: FocusEvent) => void, onBlur: (event: FocusEvent) => void) {
+function useLogFocus(logRef: RefObject<HTMLDivElement | null>, list: RefObject<HTMLDivElement | null>, onFocus: (event: FocusEvent) => void, onBlur: (event: FocusEvent) => void) {
   useEffect(() => {
-    const log = logRef.current;
-    if (!log) return;
-    log.tabIndex = 0;
-    log.addEventListener("scroll", onScroll, { passive: true });
-    return () => log.removeEventListener("scroll", onScroll);
-  }, [logRef, onScroll]);
+    if (logRef.current) logRef.current.tabIndex = 0;
+  }, [logRef]);
   useEffect(() => {
     const rows = list.current;
     if (!rows) return;

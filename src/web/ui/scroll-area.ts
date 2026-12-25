@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import type * as React from "react";
 import { UI_TARGET } from "../../shared/ui-target.ts";
+import { restingTop, scrollRange } from "../scroll-ends.ts";
 import { readRootRemPx } from "../shell-layout.ts";
 
 /** Tells target.css how far the content goes on past each edge, from 0 to 1 length of the fade, and how wide the scroll bar is. */
@@ -15,8 +16,9 @@ function watchEdges(area: HTMLElement): () => void {
   const mark = () => {
     const fade = UI_TARGET.rhythmRem.scroll.fade * readRootRemPx();
     const part = (hidden: number) => String(Math.round(Math.min(Math.max(hidden, 0) / fade, 1) * 100) / 100);
-    write("--more-top", part(area.scrollTop));
-    write("--more-bottom", part(area.scrollHeight - area.clientHeight - area.scrollTop));
+    const top = restingTop(area);
+    write("--more-top", part(top));
+    write("--more-bottom", part(scrollRange(area) - top));
     write("--more-left", part(area.scrollLeft));
     write("--more-right", part(area.scrollWidth - area.clientWidth - area.scrollLeft));
     write("--bar", `${area.offsetWidth - area.clientWidth}px`);

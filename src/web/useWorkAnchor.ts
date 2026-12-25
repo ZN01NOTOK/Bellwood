@@ -1,5 +1,6 @@
 import { useCallback, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { WORK_PAGE_EDGE_PX } from "./limits.ts";
+import { whenSettled } from "./scroll-ends.ts";
 import type { WorkResult } from "./useWorkPage.ts";
 import type { WorkAccess, WorkAnchor } from "./work-visit.ts";
 
@@ -119,7 +120,8 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
     const start = row ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
     const atTop = !row || (anchor!.atTop && !list?.newer && start + row.offsetHeight <= body.clientHeight);
     const target = atTop ? 0 : start - anchor!.offset;
-    if (row) body.scrollTop = target;
+    const moved = target - body.scrollTop;
+    if (row && moved !== 0) whenSettled(body, () => { body.scrollTop += moved; });
     const range = body.scrollHeight - body.clientHeight;
     // Too few rows below to put the reader's row back where it was, so the next page comes first.
     if (list?.more && list.canPage && !list.failed && body.clientHeight > 0 && (range < WORK_PAGE_EDGE_PX || target > range + 1)) {

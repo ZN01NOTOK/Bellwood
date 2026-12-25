@@ -18,6 +18,7 @@ it.each<[string, object, string]>([
 ])("shows %s", (_, meta, text) => {
   const { container } = render(<AskOutcome message={makeMessage({ id: 1, meta: { needsUser: true, ...meta } })} />);
   expect(container.textContent).toBe(text);
-  const isOwn = container.querySelector("button[aria-label^='Copy']") !== null;
+  expect(container.querySelector("button")).toBeNull();
+  const isOwn = container.querySelector(".t-own") !== null;
   expect(isOwn).toBe(text.startsWith("Yes") || text.startsWith("Allowed"));
 });

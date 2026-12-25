@@ -237,28 +237,27 @@ describe("Copy", () => {
 
   const isBefore = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
-  it("stands once under your message and once under a reply that is done, which it takes whole", async () => {
+  it("stands once under a reply that is done, which it takes whole, and never under your message", async () => {
     const running = turnOf(1, [2, 3, 4], { status: "running", outcome: null, endedAt: null, durationMs: null });
     const view = show(sourceOf(parts, { turns: [running], session: makeSession({ status: "running", activity: "working", activeTurnId: running.id }) }));
     const text = screen.getByText("Fixed");
-    expect(copies()).toHaveLength(1);
+    expect(copies()).toHaveLength(0);
     view.show(sourceOf(parts, { turns: [turnOf(1, [2, 3, 4])] }));
     expect(screen.getByText("Fixed")).toBe(text);
     const user = userEvent.setup();
     const write = vi.spyOn(navigator.clipboard, "writeText");
-    const [own, reply] = copies();
-    expect(copies()).toHaveLength(2);
-    expect(isBefore(screen.getByText(/^fix/), own!)).toBe(true);
+    const [reply] = copies();
+    expect(copies()).toHaveLength(1);
     expect(isBefore(text, reply!)).toBe(true);
     expect(isBefore(screen.getByRole("button", { name: "Worked for 3m" }), screen.getByText("Looking"))).toBe(true);
     expect(reply!.closest("[data-message-id]")).toHaveTextContent("Fixed");
-    await user.click(own!);
+    expect(reply!.closest(".t-reply")).toContainElement(screen.getByText("Looking"));
     await user.click(reply!);
-    expect(write.mock.calls).toEqual([["fix  it\n/now"], ["Looking\n\n**Fixed**\n\n- one"]]);
+    expect(write.mock.calls).toEqual([["Looking\n\n**Fixed**\n\n- one"]]);
   });
 
   it("says that it failed and copies on the next press", async () => {
-    show(sourceOf([parts[0]!]));
+    show(sourceOf(parts, { turns: [turnOf(1, [2, 3, 4])] }));
     const user = userEvent.setup();
     const write = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
     const fallback = vi.fn(() => false);
@@ -270,10 +269,12 @@ describe("Copy", () => {
       expect(fallback).toHaveBeenCalledExactlyOnceWith("copy");
       expect(screen.getByText("Couldn’t copy")).toHaveAttribute("aria-live", "polite");
       expect(button).toHaveFocus();
+      expect(button).toHaveAttribute("data-kept");
       await user.keyboard("{Enter}");
       expect(write).toHaveBeenCalledTimes(2);
       expect(screen.queryByText("Couldn’t copy")).toBeNull();
       expect(button).toHaveAccessibleName("Copied");
+      expect(button).toHaveAttribute("data-kept");
     } finally {
       delete (document as Partial<Document>).execCommand;
     }
@@ -281,14 +282,14 @@ describe("Copy", () => {
 
   it("stands under a reply whose time is not known, and under one that stopped", () => {
     const view = show(sourceOf([parts[0]!, parts[1]!]));
-    expect(copies()).toHaveLength(2);
-    expect(isBefore(screen.getByText("Looking"), copies()[1]!)).toBe(true);
+    expect(copies()).toHaveLength(1);
+    expect(isBefore(screen.getByText("Looking"), copies()[0]!)).toBe(true);
     view.show(sourceOf(parts, { turns: [turnOf(1, [2, 3, 4], { outcome: "interrupted" })] }));
     expect(isBefore(screen.getByRole("button", { name: "Stopped after 3m" }), screen.getByText("Looking"))).toBe(true);
-    expect(isBefore(screen.getByText("Fixed"), copies()[1]!)).toBe(true);
+    expect(isBefore(screen.getByText("Fixed"), copies()[0]!)).toBe(true);
     view.show(sourceOf([parts[0]!, parts[2]!], { turns: [turnOf(1, [3], { outcome: "interrupted" })] }));
     expect(screen.getByRole("button", { name: "Stopped after 3m" })).toBeInTheDocument();
-    expect(copies()).toHaveLength(1);
+    expect(copies()).toHaveLength(0);
   });
 
   it("stays between a reply and the answer that you chose for its question", () => {
@@ -298,11 +299,11 @@ describe("Copy", () => {
     expect(screen.getByText("Worked for 3m").compareDocumentPosition(answer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("is not on a message that was taken back", () => {
+  it("leaves nothing of a message that was taken back, and only an outline of one that was not sent", () => {
     show(sourceOf([makeUserMessage({ id: 1, text: "never mind", meta: { rewound: true } }), makeUserMessage({ id: 2, text: "not sent yet", status: "cancelled" })]));
     expect(screen.queryByText("never mind")).toBeNull();
     expect(screen.getByText("not sent yet").closest("[data-waiting]")).not.toBeNull();
-    expect(copies()).toHaveLength(1);
+    expect(copies()).toHaveLength(0);
   });
 });
 
@@ -329,7 +330,7 @@ describe("a piece of work", () => {
     const write = vi.spyOn(navigator.clipboard, "writeText");
     await user.click(screen.getByRole("button", { name: "Stopped after 3m" }));
     expect(screen.getByText("TypeError: boom")).toBeInTheDocument();
-    await user.click(screen.getAllByRole("button", { name: "Copy" })[1]!);
+    await user.click(screen.getAllByRole("button", { name: "Copy" })[0]!);
     expect(write).toHaveBeenLastCalledWith("TypeError: boom");
   });
 

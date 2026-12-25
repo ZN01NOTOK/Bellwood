@@ -1063,7 +1063,8 @@ function evaluateZeroTolerance(hits: readonly ContractHit[]): string[] {
 
 const TARGET_CONTRAST: readonly { ink: TargetColor; on: readonly TargetColor[]; minRatio: number }[] = [
   { ink: "ink", on: ["base", "side", "own", "hover", "selected", "selectedRow"], minRatio: 7 },
-  { ink: "soft", on: ["base", "side", "own", "hover"], minRatio: 4.5 },
+  { ink: "body", on: ["base", "side", "own"], minRatio: 7 },
+  { ink: "soft", on: ["base", "side", "own", "hover", "selected"], minRatio: 4.5 },
   { ink: "disabled", on: ["base", "side"], minRatio: 3 },
   { ink: "needsYou", on: ["base", "side", "hover", "selected"], minRatio: 3 },
   { ink: "onNeedsYou", on: ["needsYou"], minRatio: 4.5 },

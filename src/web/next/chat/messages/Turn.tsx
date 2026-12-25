@@ -7,7 +7,7 @@ import { workedForMsOf } from "../../../selectors.ts";
 import type { TurnItem } from "../../../selectors.ts";
 import { isWorkerCard } from "../../../system-events.ts";
 import { resolveTurnProgressView, turnProgress } from "../../../turn-progress.ts";
-import { TargetReplyFoot } from "../../../ui/prose.tsx";
+import { TargetReply, TargetReplyFoot } from "../../../ui/prose.tsx";
 import { partsUntil } from "../log-rows.ts";
 import { useChatActs } from "./chat-acts.ts";
 import { CopyText } from "./CopyText.tsx";
@@ -67,7 +67,7 @@ export const Turn = memo(function Turn({ turn, summary, live, playing, hasReport
   const reply = isRunning ? null : replyOf(parts);
   const isStopped = summary?.outcome === "interrupted" || summary?.outcome === "failed";
   return (
-    <div className="nc-parts">
+    <TargetReply><div className="nc-parts">
       {(view.kind === "ended_summary" || view.kind === "ended_expandable") && <WorkDone id={turn.key} view={view} isStopped={isStopped} failure={summary?.failureReason ?? null} isOverText={isSaid(parts.find((part) => !isBlankAgentTextMessage(part)))} />}
       {partsTogether(parts).map((group) => (
         <div key={group[0]!.id} className={isWorkerCard(group[0]!) ? "nc-workers" : "contents"}>
@@ -80,6 +80,6 @@ export const Turn = memo(function Turn({ turn, summary, live, playing, hasReport
       ))}
       {live && <GrowingReply />}
       {view.kind === "running" && <WorkNow id={turn.key} view={view} line={line} isUnderText={isWriting || parts.at(-1)?.sender === "agent"} />}
-    </div>
+    </div></TargetReply>
   );
 }, isSameTurn);

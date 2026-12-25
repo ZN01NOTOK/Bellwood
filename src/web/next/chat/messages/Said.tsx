@@ -11,7 +11,6 @@ import type { ProseTarget } from "../../../ui/prose.tsx";
 import { QuietLine } from "../../../ui/row.tsx";
 import { useMessageMark } from "../../../useMessageLog.ts";
 import { useChatActs } from "./chat-acts.ts";
-import { CopyText } from "./CopyText.tsx";
 import { MessageFiles } from "./Files.tsx";
 import { chatFilesOf, filesOfReply } from "./files.ts";
 import { useRun } from "./playing.ts";
@@ -31,7 +30,7 @@ export function AskOutcome({ message }: { message: Message }) {
   if ((app || sandbox) && (ask.closed || ENDED_PERMISSIONS.includes(ask.chosenOption))) return <QuietLine>{ask.chosenOption ?? "Request closed"}</QuietLine>;
   if (ask.closed) return <QuietLine>Question closed</QuietLine>;
   const answer = [ask.chosenOption, ask.answerNote].filter(Boolean).join("\n");
-  return ask.answered && answer !== "" ? <TargetOwnMessage actions={<CopyText text={answer} />}>{answer}</TargetOwnMessage> : null;
+  return ask.answered && answer !== "" ? <TargetOwnMessage>{answer}</TargetOwnMessage> : null;
 }
 
 /** One message of the agent. `foot` is the Copy of the whole reply, given to its last message. */

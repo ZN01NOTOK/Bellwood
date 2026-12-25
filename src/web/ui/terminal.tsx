@@ -15,6 +15,7 @@ const LOOK: TerminalLook = {
   },
   sizeRem: UI_TARGET.typeRem.code.size,
   lineRem: UI_TARGET.typeRem.code.line,
+  weight: UI_TARGET.typeRem.code.weight,
 };
 
 interface TargetTerminalProps {

@@ -74,19 +74,17 @@ export const TargetProse = memo(function TargetProse({ text, remarkPlugins, fenc
   return <ProseContext value={handlers}><div className="t-prose">{content}</div></ProseContext>;
 });
 
-/** The one line right under a reply: what runs now, and in its place the quiet icon buttons of the whole reply once it is done. It always shows and keeps its height. */
+/** All that was said in one piece of work, with its TargetReplyFoot. The buttons in there show while the pointer is anywhere over it. */
+export function TargetReply({ children }: { children: React.ReactNode }) {
+  return <div className="t-reply">{children}</div>;
+}
+
+/** The one line right under a reply: what runs now, and in its place the quiet icon buttons of the whole reply once it is done. It keeps its height while they are hidden. */
 export function TargetReplyFoot({ children }: { children: React.ReactNode }) {
   return <div className="t-message-foot">{children}</div>;
 }
 
 /** What you wrote, at the end of the line in its own gray. While it waits to be sent it has only an outline. */
-export function TargetOwnMessage({ children, waiting = false, actions, className }: {
-  children: React.ReactNode;
-  waiting?: boolean;
-  /** Quiet icon buttons under the message, at its end of the line. */
-  actions?: React.ReactNode;
-  className?: string;
-}) {
-  const own = <div className={cn("t-own", className)} data-waiting={waiting || undefined}>{children}</div>;
-  return actions ? <div className="t-message">{own}<div className="t-message-actions">{actions}</div></div> : own;
+export function TargetOwnMessage({ children, waiting = false, className }: { children: React.ReactNode; waiting?: boolean; className?: string }) {
+  return <div className={cn("t-own", className)} data-waiting={waiting || undefined}>{children}</div>;
 }

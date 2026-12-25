@@ -5,7 +5,6 @@ import { useClient } from "../../../device-scope.tsx";
 import type { PendingMessage } from "../../../state.ts";
 import { TargetOwnMessage } from "../../../ui/prose.tsx";
 import { useMessageMark } from "../../../useMessageLog.ts";
-import { CopyText } from "./CopyText.tsx";
 import { MessageFiles } from "./Files.tsx";
 import { attachedFiles } from "./files.ts";
 import { StoppedLine } from "./Process.tsx";
@@ -24,7 +23,7 @@ export function OwnMessage({ message, isUnanswered = false }: { message: Message
       <div className="flex flex-col gap-2">
         <MessageFiles source={message.id} files={files} end disabled={isTakenBack} />
         {!isTakenBack && (message.text !== "" || files.length === 0) && (
-          <TargetOwnMessage waiting={message.status === "cancelled" || (isFailed && !hasArrived)} actions={message.text === "" ? undefined : <CopyText text={message.text} />}>{message.text}</TargetOwnMessage>
+          <TargetOwnMessage waiting={message.status === "cancelled" || (isFailed && !hasArrived)}>{message.text}</TargetOwnMessage>
         )}
       </div>
       {reason !== null && <StoppedLine id={`message:${message.id}`} reason={reason} />}
@@ -41,7 +40,7 @@ export function OutgoingMessage({ pending }: { pending: PendingMessage }) {
   return (
     <div className="flex flex-col gap-2">
       <MessageFiles source={pending.clientId} files={files} end />
-      {(pending.text !== "" || files.length === 0) && <TargetOwnMessage waiting actions={pending.text === "" ? undefined : <CopyText text={pending.text} />}>{pending.text}</TargetOwnMessage>}
+      {(pending.text !== "" || files.length === 0) && <TargetOwnMessage waiting>{pending.text}</TargetOwnMessage>}
     </div>
   );
 }

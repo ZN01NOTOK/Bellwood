@@ -3,7 +3,8 @@ import type { RouterCommandsState, RouterRetries } from "../../../router-command
 
 /** What the conversation with Router can reach on every computer. */
 export interface RouterActs extends Pick<ShellContent, "clientForDevice" | "storeForDevice"> {
-  readonly onOpenConversation: ShellContent["openDeviceConversation"];
+  /** Opens a project, and one of its cards on the message box there. */
+  readonly onOpenConversation: (...to: [...Parameters<ShellContent["openDeviceConversation"]>, card?: string]) => void;
   readonly onOpenWorker: ShellContent["openDeviceWorker"];
   readonly onRetry: RouterCommandsState["retryCommand"];
   readonly retries: RouterRetries;

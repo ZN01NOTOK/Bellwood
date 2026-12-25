@@ -5,8 +5,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Message } from "../../../shared/index.ts";
-import { sentFileUrl } from "../../../shared/index.ts";
+import { MESSAGE_PAGE_SIZE, sentFileUrl } from "../../../shared/index.ts";
 import type { TurnSummary } from "../../../shared/turn.ts";
+import { cardAnswers } from "../../card-answers.ts";
+import { localClient } from "../../client.ts";
 import { revokeReadScope } from "../../read-scope.ts";
 import { createLiveStreamStore } from "../../stream-store.ts";
 import { makeAttachment, makeConversation, makeMessage, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine } from "../../test-utils.ts";
@@ -437,6 +439,53 @@ describe("earlier messages", () => {
     view.show(sourceOf([...talk(40), ...later], { hasMore: true }));
     await settle();
     expect(topOf(52)).toBe(70);
+  });
+});
+
+describe("old history that a jump opened", () => {
+  const all = [...talk(3_000)];
+  const wake = (id: number, clientId: string) => makeSystemMessage({ id, status: "queued", text: "【Router 拍板】关于「Which one?」\n补充说明：The blue one", dedupeKey: `system:1:pm.wakeup:router-resolve:1:${clientId}`, event: { event: "pm.wakeup", source: "router", ref: `router-resolve:1:${clientId}` } });
+  const live = (...more: Message[]) => ({ ...sourceOf([...all.slice(-20), ...more], { hasMore: true }) });
+  const arrive = (clientId: string) => act(() => cardAnswers.arrivedLast.setState(({ count }) => ({ clientId, count: count + 1 })));
+  const isAtEnd = () => log().scrollTop === log().scrollHeight - VIEW_PX;
+  async function open() {
+    vi.spyOn(localClient, "fetchOlderMessages").mockImplementation(async (_id, before) => {
+      const earlier = all.filter(({ id }) => id < before);
+      return { messages: earlier.slice(-MESSAGE_PAGE_SIZE), hasMore: earlier.length > MESSAGE_PAGE_SIZE };
+    });
+    const view = show(live());
+    view.show(live(), { focus: { messageId: 201, n: 1 } });
+    await screen.findByText("question 201");
+    view.show(live(), { focus: null });
+    await settle();
+    expect(screen.queryByText("answer 3000")).toBeNull();
+    return view;
+  }
+
+  it.each(["the line first", "the receipt first"])("is left for the end once an answer from this window has arrived, %s", async (order) => {
+    const view = await open();
+    const steps = [() => view.show(live(wake(3_001, "mine"))), () => arrive("mine")];
+    for (const step of order === "the line first" ? steps : steps.reverse()) step();
+    expect(await screen.findByText("The blue one")).toBeInTheDocument();
+    await settle();
+    expect(isAtEnd()).toBe(true);
+  });
+
+  it("stays for an answer from elsewhere, and for one from here to another project", async () => {
+    const view = await open();
+    view.show(live(wake(3_001, "elsewhere")));
+    arrive("another");
+    await settle();
+    expect(screen.getByText("question 201")).toBeInTheDocument();
+    expect(screen.queryByText("The blue one")).toBeNull();
+  });
+
+  it("is left for a message from here too", async () => {
+    const view = await open();
+    view.show({ ...live(), pending: [{ clientId: "a", conversationId: 1, pmId: 1, createdAt: 1, text: "Go on", attachments: [], phase: "sending" }] });
+    expect(await screen.findByText("Go on")).toBeInTheDocument();
+    await settle();
+    expect(isAtEnd()).toBe(true);
   });
 });
 

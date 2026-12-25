@@ -117,8 +117,8 @@ describe("waiting cards", () => {
       act(() => FakeNotification.last.onclick?.());
       return s.onOpen.mock.lastCall;
     };
-    expect(clicked(card(2))).toEqual([1, deviceWaitingOf(state, "").cards[0]!.key]);
-    expect(clicked(card(3, { askMessageId: 30 }))).toEqual([1, null]);
+    expect(clicked(card(2))).toEqual([1, { key: deviceWaitingOf(state, "").cards[0]!.key, hasMessage: false }]);
+    expect(clicked(card(3, { askMessageId: 30 }))).toEqual([1, { key: deviceWaitingOf(state, "").cards[0]!.key, hasMessage: true }]);
   });
 
   it("rings for a card without a message where neither the open chat nor a push tells about it", async () => {

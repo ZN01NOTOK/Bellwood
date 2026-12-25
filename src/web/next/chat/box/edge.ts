@@ -56,13 +56,13 @@ export const EMPTY_EDGE: EdgeState = { shown: null, card: null, known: [], folde
 
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id, i) => id === b[i]);
 
-/** Keeps what is shown until it is over, unless something else that the reader just did fails. Items are in the order in which a free place takes them. */
-export function nextEdge(state: EdgeState, items: readonly EdgeEntry[]): EdgeState {
+/** Keeps what is shown until it is over, unless something else that the reader just did fails. A free place goes to `wanted`, or else to the first item. */
+export function nextEdge(state: EdgeState, items: readonly EdgeEntry[], wanted: string | null = null): EdgeState {
   const known = items.filter((item) => item.isOwn).map((item) => item.id);
   const folded = state.folded.filter((id) => items.some((item) => item.id === id));
   const open = items.filter((item) => !folded.includes(item.id));
   const at = (id: string | null) => open.find((item) => item.id === id);
-  const next = open.find((item) => item.isOwn && !state.known.includes(item.id)) ?? at(state.shown) ?? open.find((item) => item.isOwn) ?? at(state.card) ?? open[0];
+  const next = open.find((item) => item.isOwn && !state.known.includes(item.id)) ?? at(state.shown) ?? open.find((item) => item.isOwn) ?? at(state.card) ?? at(wanted) ?? open[0];
   const shown = next?.id ?? null;
   const card = (next?.card ? next : at(state.card))?.id ?? null;
   return shown === state.shown && card === state.card && same(known, state.known) && same(folded, state.folded) ? state : { shown, card, known, folded };

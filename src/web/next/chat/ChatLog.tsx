@@ -99,7 +99,9 @@ export function LogHead({ older, onRetry }: { older: OlderState | undefined; onR
 }
 
 /** The messages of one conversation, or of the older part of it that a jump opened. */
-export function LogRows({ source, place = "main", end = null, readerRef, jump, focus, onFocusDone }: Pick<ChatLogProps, "source" | "place" | "end"> & {
+export function LogRows({ source, place = "main", end = null, answers, readerRef, jump, focus, onFocusDone }: Pick<ChatLogProps, "source" | "place" | "end"> & {
+  /** Grows with each answer from this window that arrived here. */
+  answers: number;
   readerRef: PlaceReader;
   jump: ReturnType<typeof useAskHistory>;
   focus: FocusTarget | null;
@@ -117,11 +119,6 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
 
   const { player } = useChatActs();
   const play = useSyncExternalStore(player.subscribe, player.snapshot);
-  const last = useLastAnswer();
-  const answers = useMemo(() => (last.clientId !== null && showsAnswer(messages, last.clientId) ? last.count : 0), [messages, last]);
-  useEffect(() => {
-    if (answers > 0) player.hurry();
-  }, [player, answers]);
   // The end of a turn arrives just before the session says that nothing runs.
   const isOver = turns?.some(({ id: turn, status }) => turn === session?.activeTurnId && status === "ended") === true;
   const heldLine = useHeldLine(useRunningLine(isOver ? null : session), play.isBusy);
@@ -227,15 +224,30 @@ export function ChatVisit({ device, source, place = "main", end, focus: asked = 
   useEffect(() => {
     player.setStopping(isStopping);
   }, [player, isStopping]);
+  const last = useLastAnswer();
+  const { messages } = source.view;
+  const answers = useMemo(() => (last.clientId !== null && showsAnswer(messages, last.clientId) ? last.count : 0), [messages, last]);
   const waiting = pending.length;
   useEffect(() => {
     if (waiting > 0) player.hurry();
   }, [player, waiting]);
-  const { picture, onPicture, close } = useChatPicture(owner, jump.history?.messages ?? source.view.messages, jump.history?.joined === false ? NO_PENDING : source.pending);
+  useEffect(() => {
+    if (answers > 0) player.hurry();
+  }, [player, answers]);
+  // Old history ends before what the reader says from here, so that takes them back to the end.
+  const own = waiting + answers;
+  const ownSeen = useRef(own);
+  const isDetached = jump.history?.joined === false;
+  const { reset } = jump;
+  useLayoutEffect(() => {
+    if (own > ownSeen.current && isDetached) reset();
+    ownSeen.current = own;
+  }, [own, isDetached, reset]);
+  const { picture, onPicture, close } = useChatPicture(owner, jump.history?.messages ?? source.view.messages, isDetached ? NO_PENDING : source.pending);
   const acts = useMemo<ChatActs>(() => ({ device, opened, player, onOpenWorker, onOpenFile, onPicture }), [device, opened, player, onOpenWorker, onOpenFile, onPicture]);
   return (
     <ChatActsContext.Provider value={acts}>
-      <LogRows key={jump.anchor} source={source} place={place} end={end} readerRef={readerRef} jump={jump} focus={focus} onFocusDone={onFocusDone} />
+      <LogRows key={jump.anchor} source={source} place={place} end={end} answers={answers} readerRef={readerRef} jump={jump} focus={focus} onFocusDone={onFocusDone} />
       {picture && <TargetLightbox file={picture} src={picture.url} owner={owner} onClose={close} />}
     </ChatActsContext.Provider>
   );

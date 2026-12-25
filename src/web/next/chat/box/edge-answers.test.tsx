@@ -4,11 +4,13 @@ import { useMemo } from "react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyRouterSlice, MAX_DECISION_NOTE_CHARS, type AppApprovalSummary, type Message, type RouterDecisionItem, type SandboxApprovalSummary, type StateSnapshot, type TaskGraph, type WaitingCoverage } from "../../../../shared/index.ts";
+import { answerKey, cardAnswers } from "../../../card-answers.ts";
 import { ChatHost } from "../../../chat-host.tsx";
 import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
 import { DeviceReadsProvider, WaitingProvider } from "../../../data-view.ts";
 import { DeviceScope } from "../../../device-scope.tsx";
 import { conversationKey } from "../../../devices.ts";
+import { keptCards, openCard } from "../../../kept-cards.ts";
 import { SETTLE_MS } from "../../../limits.ts";
 import { createLiveStreamStore } from "../../../stream-store.ts";
 import { rig, secretSnapshot, TOKYO } from "../../../test-reads.ts";
@@ -16,7 +18,6 @@ import { changeOf, makeConvSnapshot, makeMessage, makeSession, messageChange, re
 import { useDraftStore, useStagingStore } from "../../../upload.ts";
 import { ChatBox } from "../ChatBox.tsx";
 import { SideChat } from "../SideChat.tsx";
-import { keptCards, openCard } from "./kept-cards.ts";
 
 const WORKER = 30;
 const LISTED: WaitingCoverage = { version: 1, decisionsTruncated: false, sandboxTruncated: false, appTruncated: false, serverNow: Date.now() };
@@ -398,7 +399,7 @@ describe("what is written under a question", () => {
     expect(sentTo()).toEqual([]);
   });
 
-  it("goes nowhere when someone else answered, and waits in the box for the next question", async () => {
+  it("goes to no other question when someone else answered its own, and is a message from then on", async () => {
     const { push, send } = await open();
     write("Ten minutes");
     push(messageChange(11, "message.updated", ask(5, { answered: true, chosenOption: "No 5" })));
@@ -408,9 +409,98 @@ describe("what is written under a question", () => {
     expect(isOff("Reply")).toBe(true);
     await waitFor(() => expect(question()).toHaveTextContent("Question 6?"), { timeout: 3_000 });
     enter();
-    expect(sentTo()).toEqual([]);
     expect(send).not.toHaveBeenCalled();
-    expect(box()).toHaveValue("Ten minutes");
+    expect([box().value, says()[1]]).toEqual(["Ten minutes", "Send"]);
+    await settle();
+    enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith(1, "Ten minutes", []);
+    expect(sentTo()).toEqual([]);
+  });
+
+  it("is a message once the cross said so, whatever is asked later, until the reader turns to a question", async () => {
+    const { push, send, keyOf } = await open(only5);
+    const key = keyOf(5);
+    write("Ten minutes");
+    press("Not now");
+    expect(says()[1]).toBe("Send");
+    write("Ten minutes, I think");
+    for (const change of arrives(6)) push(change);
+    expect(question()).toHaveTextContent("Question 6?");
+    expect(says()[1]).toBe("Send");
+    act(() => openCard(key));
+    expect(question()).toHaveTextContent("Question 5?");
+    expect(says()[1]).toBe("Reply");
+    await settle();
+    press("Not now");
+    for (const change of arrives(7, 13)) push(change);
+    expect(says()[1]).toBe("Send");
+    await settle();
+    enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith(1, "Ten minutes, I think", []);
+    expect(sentTo()).toEqual([]);
+  });
+
+  it("answers another question that the reader turned to after the cross", async () => {
+    const { push } = await open(only5);
+    write("Ten minutes");
+    press("Not now");
+    for (const change of [...arrives(6), ...arrives(7, 13)]) push(change);
+    expect(says()[1]).toBe("Send");
+    await settle();
+    press("Next question");
+    expect([question().textContent, says()[1]]).toEqual([expect.stringContaining("Question 7?"), "Reply"]);
+  });
+
+  it("comes back with its own question after a visit elsewhere, also beside a permission", async () => {
+    const { show, push } = await open();
+    press("Next question");
+    write("In memory");
+    show(WORKER);
+    push(messageChange(11, "message.created", makeMessage({ id: 9, conversationId: 1, text: "Run it", meta: { needsUser: true, sandboxApprovalRef: { approvalId: 7, workerId: 3 } } as Message["meta"] })));
+    show(1);
+    expect([question().textContent, box().value, says()[1]]).toEqual([expect.stringContaining("Question 6?"), "In memory", "Reply"]);
+    await settle();
+    enter();
+    expect(sentTo()).toEqual([RESOLVE(6)]);
+    write("");
+    show(WORKER);
+    show(1);
+    expect(permission()).toHaveTextContent("Run this without the sandbox?");
+  });
+
+  it("keeps its question on the edge while the answer to another one fails", async () => {
+    const { reply } = await open();
+    press(/Yes 5/);
+    press("Next question");
+    write("In memory");
+    await reply(RESOLVE(5), { error: { code: "conflict", message: "Busy" } }, 403);
+    expect([question().textContent, says()[1]]).toEqual([expect.stringContaining("Question 6?"), "Reply"]);
+    await settle();
+    enter();
+    expect(posts(RESOLVE(6))).toMatchObject([{ optionIndex: null, note: "In memory" }]);
+    await reply(RESOLVE(6), replied(6, "In memory"));
+    expect(screen.getByRole("alert")).toHaveTextContent("Not sent. ");
+  });
+
+  it("stays with the question that it is on its way to, and is kept when it was turned to another one meanwhile", async () => {
+    const { reply, answer, keyOf } = await open();
+    const other = keyOf(6);
+    answer(`/d/${TOKYO}/api/conversations/1/messages?before=6`, { messages: [ask(5)], hasMore: false });
+    write("Ten minutes");
+    enter();
+    press("Next question");
+    expect(question()).toHaveTextContent("Question 6?");
+    await reply(RESOLVE(5), { error: { code: "internal", message: "" } }, 502);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not sent, Tokyo didn’t answer"));
+    expect(says()[1]).toBe("Reply");
+    act(() => openCard(other));
+    expect(question()).toHaveTextContent("Question 6?");
+    act(() => cardAnswers.retry(answerKey({ device: TOKYO, id: "m:5" })));
+    await reply(RESOLVE(5), replied(5, "Ten minutes"));
+    expect([box().value, says()[1]]).toEqual(["Ten minutes", "Reply"]);
+    await settle();
+    enter();
+    expect(posts(RESOLVE(6))).toMatchObject([{ note: "Ten minutes" }]);
   });
 
   it("is not sent to the chat by the press that was meant for a question the project manager just closed", async () => {

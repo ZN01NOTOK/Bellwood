@@ -1,8 +1,8 @@
 import { createStore } from "zustand";
-import type { Message } from "../../../../shared/index.ts";
-import { onReadScopeRemoved, placeOfKey, scopeCovers } from "../../../data-view.ts";
-import type { WaitingCard } from "../../../data-view.ts";
-import { FOLDED_PROJECTS_MAX } from "../../../limits.ts";
+import type { Message } from "../shared/index.ts";
+import { FOLDED_PROJECTS_MAX } from "./limits.ts";
+import { onReadScopeRemoved, scopeCovers } from "./read-scope.ts";
+import { placeOfKey, type WaitingCard } from "./waiting-cards.ts";
 
 /** The reader closed every question of a project that was asked until then, also those that were not read yet. They still wait, and Work can open them again. */
 interface Fold {

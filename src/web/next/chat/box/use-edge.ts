@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useState } from "react";
 import { useStore } from "zustand";
 import type { Message } from "../../../../shared/index.ts";
 import { useAnswerPhases, useLiveRead } from "../../../data-view.ts";
+import { cardShown, foldQuestions, isFolded, keptCards } from "../../../kept-cards.ts";
 import type { QuestionProps } from "../../../ui/question.tsx";
 import { messageIn } from "../../../waiting-state.ts";
 import { wasAnswered } from "./edge-cards.ts";
 import type { EdgeCard } from "./edge-cards.ts";
 import { edgeItems, EMPTY_EDGE, foldEdge, LONG_REPLY_ID, nextEdge, showEdge } from "./edge.ts";
 import type { EdgeCardItem, EdgeFacts, EdgeItem } from "./edge.ts";
-import { cardShown, foldQuestions, isFolded, keptCards } from "./kept-cards.ts";
 import { sendTo } from "./send-to.ts";
 import type { EdgeQuestion, Written } from "./send-to.ts";
 
@@ -50,11 +50,13 @@ function useAnsweredCard(cards: readonly EdgeCard[], last: EdgeCard | null): Edg
 }
 
 /** Keeps one thing on the top edge of the message box: what the reader did and did not work, or what waits for an answer. */
-export function useEdge(facts: OwnFacts, { waiting: { cards, isComplete, hasMessages } = NOTHING, latest, written }: {
+export function useEdge(facts: OwnFacts, { waiting: { cards, isComplete, hasMessages } = NOTHING, latest, written, turn }: {
   waiting: WaitingHere | undefined;
   /** The last message of the conversation. */
   latest: Message | undefined;
   written: Written;
+  /** Leads the words to the question that the reader chose, or to none. */
+  turn: (about: Written["about"]) => void;
 }): Edge {
   const [edge, setEdge] = useState(EMPTY_EDGE);
   const [last, setLast] = useState<EdgeCard | null>(null);
@@ -69,7 +71,10 @@ export function useEdge(facts: OwnFacts, { waiting: { cards, isComplete, hasMess
   const open = cards
     .map((card, i) => ({ card, isFailed: phases[i] === "failed", isDone: phases[i] === "answered" }))
     .filter(({ card, isFailed, isDone }) => !isDone && (isFailed || card.kind !== "question" || !isFolded(folded, card.card)));
-  const waits = over ? [...open, { card: over, isFailed: false }] : open;
+  // Words keep their question on the edge. What failed for another one waits until they are gone.
+  const { about } = written;
+  const isHeld = open.some(({ card }) => card.key === about);
+  const waits = [...open, ...(over ? [{ card: over, isFailed: false }] : [])].map((one) => (isHeld && one.card.key !== about ? { ...one, isFailed: false } : one));
   const questionIn = (state: typeof edge): EdgeQuestion | null => {
     const card = waits.find((one) => `card:${one.card.key}` === state.card)?.card;
     return card?.kind !== "question" ? null : { card: card.card, state: card === over ? "over" : state.shown === state.card ? "shown" : "covered" };
@@ -79,12 +84,17 @@ export function useEdge(facts: OwnFacts, { waiting: { cards, isComplete, hasMess
 
   const asked = opened && items.find(({ card }) => card?.key === opened.key);
   const isNew = asked && opened.n !== focused?.n;
-  const settled = nextEdge(isNew ? showEdge(edge, asked.id) : edge, items);
+  const settled = nextEdge(isNew ? showEdge(edge, asked.id) : edge, items, isHeld ? `card:${about}` : null);
   if (settled !== edge) setEdge(settled);
   if (isNew) setFocused(opened);
   const shown = items.find(({ id }) => id === settled.shown);
   const card = shown?.card ?? null;
   if (card !== last) setLast(card);
+
+  const turnToOpened = useEffectEvent(() => {
+    if (focused !== null && cards.some(({ key, kind }) => key === focused.key && kind === "question")) turn(focused.key);
+  });
+  useLayoutEffect(() => turnToOpened(), [focused]);
 
   // One that is not here will not come, unless its project is still being read.
   const seen = opened && (asked || isComplete) ? opened.n : null;
@@ -107,13 +117,17 @@ export function useEdge(facts: OwnFacts, { waiting: { cards, isComplete, hasMess
         if (!next) return;
         setFocused(null);
         setEdge((now) => showEdge(now, next.id));
+        turn(next.card!.key);
       },
     } : undefined,
     isOver: card !== null && card === over,
     focused: card !== null && focused?.key === card.key ? focused.n : null,
     fold: () => {
       if (card && card === over) setGone(card.key);
-      if (card || shown?.id === LONG_REPLY_ID) foldAll();
+      if (card || shown?.id === LONG_REPLY_ID) {
+        foldAll();
+        turn(null);
+      }
       else if (shown) setEdge((now) => foldEdge(now, shown.id));
     },
     leave: () => setGone(over?.key ?? null),

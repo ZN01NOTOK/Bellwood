@@ -471,3 +471,100 @@ for (const theme of ["light", "dark"] as const) void it(`shows an answer to an o
   assert.deepEqual([(await top.boundingBox())!.y > 0, await mine("Next Tuesday").count(), await mine("Keep them").count(), await mine("By mail").count()], [true, 0, 0, 0]);
   await shoot(page, `14-old-questions-${theme}`);
 });
+
+void it("answers the question that was picked in Router, also after all were closed in the project", async (t) => {
+  const own = project();
+  const [first, second] = [own.ask("Which name should the report have?"), own.ask("And which color?")];
+  const { page, posts } = await open(t, own);
+  await shown(page, "Which name should the report have?");
+  await settle(page);
+  await question(page).getByRole("button", { name: "Not now" }).click();
+  await question(page).waitFor({ state: "detached" });
+  await page.goto(`${server.origin}/#/router`);
+  const card = page.getByRole("region", { name: "Router" }).getByRole("region", { name: `Billing ${projects}`, exact: true });
+  await card.getByText("Which name should the report have?").waitFor();
+  await settle(page);
+  await card.getByRole("button", { name: "Next question" }).click();
+  await card.getByText("And which color?").waitFor();
+  await settle(page);
+  await card.getByRole("button", { name: `Reply in Billing ${projects}` }).click();
+  await shown(page, "And which color?");
+  await settle(page);
+  await shoot(page, "15-picked-in-router");
+  await field(page).click();
+  await page.keyboard.type("Blue");
+  await page.keyboard.press("Enter");
+  await question(page).waitFor({ state: "detached" });
+  await page.locator(".nc-log .t-own").filter({ hasText: "Blue" }).waitFor();
+  assert.deepEqual([own.note(second), own.outcome(first), messages(posts)], ["Blue", "waiting", 0]);
+});
+
+void it("sends what stayed in the box after the cross as a message, also under a question asked later", async (t) => {
+  const own = project();
+  const first = own.ask("How long is it cached?", ["One minute", "Ten minutes"]);
+  const { page, posts, answers } = await open(t, own);
+  await shown(page, "How long is it cached?");
+  await settle(page);
+  await field(page).click();
+  await page.keyboard.type("Look at the export");
+  await send(page, "Reply").waitFor();
+  await question(page).getByRole("button", { name: "Not now" }).click();
+  await send(page, "Send").waitFor();
+  const second = own.ask("Where does it live?", ["In memory", "In the database"]);
+  await shown(page, "Where does it live?");
+  await settle(page);
+  await field(page).click();
+  await page.keyboard.type(" first");
+  await send(page, "Send").waitFor();
+  await shoot(page, "16-message-after-cross");
+  await page.keyboard.press("Enter");
+  await page.locator(".nc-log .t-own").filter({ hasText: "Look at the export first" }).waitFor();
+  assert.deepEqual([messages(posts), answers().length, own.outcome(first), own.outcome(second)], [1, 0, "waiting", "waiting"]);
+  assert.equal(await placeholder(page), "Reply to this question");
+});
+
+void it("leaves old history for an answer or a message from here, and stays there for an answer from elsewhere", async (t) => {
+  const own = project();
+  const old = [own.ask("Which day do we move the invoices?", ["Friday", "Monday"]), own.ask("Do we keep the old totals?"), own.ask("Who tells the shops?")];
+  for (let i = 1; i <= 260; i++) own.say(`Batch ${i} is through.`);
+  const { page } = await open(t, own);
+  const log = page.getByRole("log");
+  const end = log.getByText("Batch 260 is through.", { exact: true });
+  const mine = (text: string) => log.locator(".t-own").filter({ hasText: text });
+  await end.waitFor();
+  if (await page.getByRole("region", { name: "Work" }).count() === 0) await page.getByRole("button", { name: "Work", exact: true }).click();
+  const pick = async (name: string) => {
+    await page.getByRole("region", { name: "Needs you" }).getByRole("button").filter({ hasText: name }).click();
+    await shown(page, name);
+    await log.getByText(name).waitFor();
+    await end.waitFor({ state: "detached" });
+    await settle(page);
+  };
+  const isAtEnd = () => log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop < 2);
+
+  await pick("Do we keep the old totals?");
+  await shoot(page, "17-old-history");
+  const place = async () => (await log.getByText("Do we keep the old totals?").boundingBox())!.y;
+  const before = await place();
+  server.ledger.resolveRouterItem(old[2]!, { clientId: "elsewhere", note: "Support does" });
+  await mine("Support does").waitFor();
+  await page.waitForTimeout(400);
+  assert.deepEqual([await place(), await end.count()], [before, 0]);
+  await field(page).click();
+  await page.keyboard.type("Drop them");
+  await page.keyboard.press("Enter");
+  await mine("Drop them").waitFor();
+  await page.waitForTimeout(300);
+  assert.deepEqual([own.note(old[1]!), await isAtEnd(), await mine("Support does").count()], ["Drop them", true, 1]);
+  await shoot(page, "18-back-at-the-end");
+
+  await pick("Which day do we move the invoices?");
+  await question(page).getByRole("button", { name: "Not now" }).click();
+  await field(page).click();
+  await page.keyboard.type("Anything else?");
+  await settle(page);
+  await page.keyboard.press("Enter");
+  await mine("Anything else?").waitFor();
+  await page.waitForTimeout(300);
+  assert.deepEqual([own.outcome(old[0]!), await isAtEnd()], ["waiting", true]);
+});

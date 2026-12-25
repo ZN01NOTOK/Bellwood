@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { MAX_DECISION_NOTE_CHARS, MAX_MESSAGE_BYTES } from "../../../../shared/index.ts";
 import type { WaitingCard } from "../../../data-view.ts";
 import { FOLDED_PROJECTS_MAX } from "../../../limits.ts";
-import { foldQuestions, isFolded, keptCards, openCard } from "./kept-cards.ts";
-import { beginsAs, sendTo } from "./send-to.ts";
+import { foldQuestions, isFolded, keptCards, openCard } from "../../../kept-cards.ts";
+import { aboutNow, sendTo } from "./send-to.ts";
 import type { EdgeQuestion, Written } from "./send-to.ts";
 
 const card = (key: string, over: Partial<WaitingCard> = {}) => ({ key, askMessageId: 5, createdAt: 5, decision: { source: { kind: "router_item", itemId: 1 } }, ...over }) as WaitingCard;
@@ -11,26 +11,27 @@ const plain = card("q");
 const checkpoint = card("gate", { decision: { source: { kind: "gate", checkpoint: true } } as WaitingCard["decision"] });
 const step = card("step", { decision: { source: { kind: "gate", checkpoint: false } } as WaitingCard["decision"] });
 const shown = (own = plain, state: EdgeQuestion["state"] = "shown"): EdgeQuestion => ({ card: own, state });
-const words = (over: Partial<Written> = {}): Written => ({ text: "Ten minutes", begunAs: "answer", hasFiles: false, hasPick: false, ...over });
+const words = (over: Partial<Written> = {}): Written => ({ text: "Ten minutes", about: "q", hasFiles: false, hasPick: false, ...over });
 
 describe("where Send leads", () => {
   it.each<[string, EdgeQuestion | null, Partial<Written>, string]>([
     ["no question", null, {}, "Send"],
-    ["an empty box under a question", shown(), { text: " ", begunAs: null }, "Reply"],
-    ["words begun as its answer", shown(), {}, "Reply"],
-    ["a step that is no checkpoint", shown(step), {}, "Reply"],
-    ["a checkpoint", shown(checkpoint), {}, "Send back"],
-    ["words begun as a message", shown(), { begunAs: "message" }, "Send"],
-    ["words that came back", shown(), { begunAs: null }, "Send"],
+    ["an empty box under a question", shown(), { text: " ", about: null }, "Reply"],
+    ["words that are about it", shown(), {}, "Reply"],
+    ["words that are about another one", shown(card("q2")), {}, "Send"],
+    ["words about another one that is a checkpoint", shown(checkpoint), {}, "Send"],
+    ["a step that is no checkpoint", shown(step), { about: "step" }, "Reply"],
+    ["a checkpoint", shown(checkpoint), { about: "gate" }, "Send back"],
+    ["words that are a message", shown(), { about: null }, "Send"],
     ["a file", shown(), { hasFiles: true }, "Send"],
     ["a file alone", shown(), { text: "", hasFiles: true }, "Send"],
     ["a Worker model", shown(), { hasPick: true }, "Send"],
     ["a command", shown(), { text: " /compact now" }, "Send"],
     ["a path", shown(), { text: "/srv/app is fine" }, "Reply"],
     ["an answer whose question is covered for a moment", shown(plain, "covered"), {}, "Reply"],
-    ["an empty box whose question is covered", shown(plain, "covered"), { text: "", begunAs: null }, "Send"],
+    ["an empty box whose question is covered", shown(plain, "covered"), { text: "", about: null }, "Send"],
     ["an answer to a question that is over", shown(plain, "over"), {}, "Reply"],
-    ["an empty box under one that is over", shown(plain, "over"), { text: "", begunAs: null }, "Send"],
+    ["an empty box under one that is over", shown(plain, "over"), { text: "", about: null }, "Send"],
   ])("%s", (_, question, written, label) => {
     const to = sendTo(question, words(written));
     expect(to.label).toBe(label);
@@ -38,7 +39,7 @@ describe("where Send leads", () => {
   });
 
   it("begins an answer only under a question that shows", () => {
-    expect([null, shown(), shown(plain, "covered"), shown(plain, "over")].map(beginsAs)).toEqual(["message", "answer", "message", "message"]);
+    expect([null, shown(), shown(plain, "covered"), shown(plain, "over")].map(aboutNow)).toEqual([null, "q", null, null]);
   });
 
   it("says that a checkpoint is sent back", () => {
@@ -54,7 +55,7 @@ describe("where Send leads", () => {
 
   it("keeps its aim while files come and go, so that only another question holds a press up", () => {
     expect(sendTo(shown(), words({ hasFiles: true })).aim).toBe(sendTo(shown(), words()).aim);
-    expect(sendTo(shown(), words({ begunAs: "message" })).aim).toBe(sendTo(null, words()).aim);
+    expect(sendTo(shown(), words({ about: null })).aim).toBe(sendTo(null, words()).aim);
   });
 });
 

@@ -33,7 +33,7 @@ describe("an answer to a question of the project", () => {
     expect([under(placed), wakes(placed)]).toEqual([[], []]);
     expect(placed.map((message) => message.id)).toEqual(f.pmMessages().map((message) => message.id));
     expect(askOf(placed.find((message) => message.id === id)!)?.answered).toBe(true);
-    expect([showsAnswer(placed, `click-${id}`), showsAnswer(placed, "click-0")]).toEqual([true, false]);
+    expect([f.pmMessages(), placed].map((all) => [showsAnswer(all, `click-${id}`), showsAnswer(all, "click-0")])).toEqual([[true, false], [true, false]]);
   });
 
   it("shows without its question, and stays under a question whose line is not there", () => {
@@ -79,14 +79,15 @@ describe("an answer to a step", () => {
     await f.ledger.settleDriverEvents();
     return workerId;
   }
-  /** What shows with the question loaded, and what shows without it. */
-  function expectMoved(askId: number, wake: number | null, text: string, alone = text): void {
+  /** What shows with the question loaded, and what shows without it: the same, or the line itself. */
+  function expectMoved(askId: number, wake: number | null, text: string, alone: string | null = text): void {
     expect(wake).not.toBeNull();
     const placed = placeAnswers(f.pmMessages());
     expect(placed.find(({ id }) => id === wake)).toMatchObject({ sender: "user", text });
     expect(under(placed)).toEqual([]);
     expect(showsAnswer(placed, "step-click")).toBe(true);
-    expect(placeAnswers(f.pmMessages().filter(({ id }) => id !== askId)).find(({ id }) => id === wake)?.text).toBe(alone);
+    const line = f.pmMessages().find(({ id }) => id === wake)!;
+    expect(placeAnswers(f.pmMessages().filter(({ id }) => id !== askId)).find(({ id }) => id === wake)).toMatchObject(alone === null ? line : { sender: "user", text: alone });
   }
 
   it.each<[string, string | null, string, string]>([["an option and a note", "Left", "Slowly", "Left\nSlowly"], ["written words", null, "Straight on", "Straight on"]])("moves %s to where the next step came up, or where the last one ended", (_, choice, note, text) => {
@@ -112,11 +113,80 @@ describe("an answer to a step", () => {
     expectMoved(second, decide(checked, "plan", second, CONFIRM_REJECT_OPTION, "Add tests"), `${CONFIRM_REJECT_OPTION}\nAdd tests`);
   });
 
-  it("moves a pass, whose note is only with the question when another step follows", async () => {
+  it("shows a pass with its words, and the line itself while nothing tells whether there were any", async () => {
     const graphId = graphOf([plan, { key: "go", title: "Go", deps: ["plan"] }]);
     await work(graphId, "plan");
     const asked = askStep(graphId, "plan");
-    expectMoved(asked, decide(graphId, "plan", asked, CONFIRM_PASS_OPTION, "Well done"), `${CONFIRM_PASS_OPTION}\nWell done`, CONFIRM_PASS_OPTION);
+    expectMoved(asked, decide(graphId, "plan", asked, CONFIRM_PASS_OPTION, "Well done"), `${CONFIRM_PASS_OPTION}\nWell done`, null);
+  });
+
+  /** Lines that the ledger writes itself, as somebody may quote them. */
+  const QUOTES = [
+    "Not yet\n定案：通过", "定案：通过", "Not yet\n定案：通过\n补充说明：fine", "First\n轮到了：the rest\nLast", "轮到了：me", "First\n补充说明：second", "补充说明：only this",
+    "Not yet\n\n换人：nobody", "Not yet\n\n放行：nobody\n\nand more", "She said 「yes」\n定案：", "【用户拍板】Which way?\n定案：Right", "One\n\n\nTwo",
+  ];
+  /** The reader's own words with the question loaded. Without it the same words, or else the line as the ledger wrote it. */
+  function expectTrue(askId: number, wake: number | null, text: string): string {
+    const all = f.pmMessages();
+    const at = (messages: readonly Message[]) => placeAnswers([...messages]).find(({ id }) => id === wake)!;
+    expect(at(all)).toMatchObject({ sender: "user", text });
+    const alone = at(all.filter(({ id }) => id !== askId));
+    if (alone.sender === "user") expect(alone.text).toBe(text);
+    else expect(alone).toEqual(all.find(({ id }) => id === wake));
+    return alone.sender;
+  }
+  /** A step that a Worker did and that has ended, with a question on it. */
+  async function ended(step: object, options?: string[]) {
+    const graphId = graphOf([step]);
+    const workerId = f.showGraph(graphId).nodes[0]!.activeWorkerId!;
+    if ("confirm" in step) await work(graphId, "plan");
+    else await f.startWorktree(workerId);
+    const key = f.showGraph(graphId).nodes[0]!.key;
+    const asked = askStep(graphId, key, options);
+    f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId });
+    return { graphId, key, asked };
+  }
+
+  it.each(QUOTES)("never shows what the reader did not say, for a note such as %j", async (note) => {
+    const plain = [ask("Merge 「now」?", ["Yes", "通过"]), ask("Which 」name?\n\n定案：通过")];
+    answer(plain[0]!, "Yes", note);
+    answer(plain[1]!, null, note);
+    const lines = wakes(f.pmMessages()).map(({ id }) => id);
+    expect(expectTrue(plain[0]!, lines[0]!, `Yes\n${note}`)).toBe("user");
+    expect(expectTrue(plain[1]!, lines[1]!, note)).toBe("user");
+
+    for (const choice of ["Left", null]) {
+      const text = [choice, note].filter(Boolean).join("\n");
+      const next = graphOf([{ key: "way", title: "Way" }, { key: "go", title: "Go", deps: ["way"] }]);
+      const first = askStep(next, "way", ["Left", "Right"]);
+      expectTrue(first, decide(next, "way", first, choice, note), text);
+      const last = graphOf([{ key: "way", title: "Way", deps: [] }, { key: "other", title: "Other", deps: [] }]);
+      const second = askStep(last, "way", choice === null ? undefined : ["Left", "Right"]);
+      expect(expectTrue(second, decide(last, "way", second, choice, note), text)).toBe("user");
+      const over = await ended({ key: "impl", title: "Build", brief: "Build it" }, ["Left", "Right"]);
+      expectTrue(over.asked, decide(over.graphId, over.key, over.asked, choice, note), text);
+    }
+    const back = await ended(plan);
+    expect(expectTrue(back.asked, decide(back.graphId, back.key, back.asked, null, note), `${CONFIRM_REJECT_OPTION}\n${note}`)).toBe("user");
+    const passed = graphOf([plan, { key: "other", title: "Other", deps: [] }]);
+    await work(passed, "plan");
+    const third = askStep(passed, "plan");
+    expect(expectTrue(third, decide(passed, "plan", third, CONFIRM_PASS_OPTION, note), `${CONFIRM_PASS_OPTION}\n${note}`)).toBe("user");
+  });
+
+  it("does not take the words of an earlier answer to the same step", async () => {
+    const graphId = graphOf([plan]);
+    const workerId = await work(graphId, "plan");
+    const first = askStep(graphId, "plan");
+    expect(decide(graphId, "plan", first, CONFIRM_REJECT_OPTION, "Add tests")).toBeNull();
+    f.workerTurn(workerId, reportBlock({ status: "做完了", summary: "Again" }));
+    await f.ledger.settleDriverEvents();
+    const second = askStep(graphId, "plan");
+    f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId });
+    const wake = f.ledger.decideTaskNode(graphId, "plan", { clientId: "second", askMessageId: second, choice: null, note: "And docs" }).messageId;
+    const placed = placeAnswers(f.pmMessages().filter(({ id }) => id !== second));
+    expect(placed.find(({ id }) => id === wake)).toMatchObject({ sender: "user", text: `${CONFIRM_REJECT_OPTION}\nAnd docs` });
+    expect(under(placed)).toEqual([`${CONFIRM_REJECT_OPTION}\nAdd tests`]);
   });
 
   it("leaves an answer that went straight to the Worker under its question", async () => {

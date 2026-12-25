@@ -21,14 +21,14 @@ import type { ButtonEvents } from "../../../use-press-guard.ts";
 import { useFileDrop } from "../../../useFileDrop.ts";
 import type { StopControl } from "../../../useStop.ts";
 import { useReturnOffer } from "../ReturnChat.tsx";
-import { draftUse, giveBack } from "./draft-use.ts";
+import { begin, giveBack } from "./draft-use.ts";
 import type { EdgeItem } from "./edge.ts";
 import { EdgeCardView } from "./EdgeCardView.tsx";
 import { EdgeStrip } from "./EdgeStrip.tsx";
 import type { InputCommands, InputSource } from "./ChatInput.tsx";
 import { InputAttachments } from "./InputAttachments.tsx";
 import { ModelChoice } from "./ModelChoice.tsx";
-import { beginsAs, sendTo } from "./send-to.ts";
+import { aboutNow, isBlank, sendTo } from "./send-to.ts";
 import { useEdge } from "./use-edge.ts";
 import type { OwnFacts } from "./use-edge.ts";
 import { useSend, useWritten } from "./use-send.ts";
@@ -108,16 +108,16 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const [cursor, setCursor] = useState(value.length);
   useEffect(() => staging.ensurePreviews?.(), [staging]);
 
-  const { written, isReplying } = useWritten(draft, staging);
+  const { written, isReplying, turn } = useWritten(draft, staging);
   // The words that are on their way stay as they are until they have arrived.
   const isLocked = busy || isReplying;
-  const hasWords = value.trim() !== "";
+  const hasWords = !isBlank(value);
   const hasContent = hasWords || files.length > 0;
   const isReady = canWrite && hasContent && !isLocked;
 
   /** Words belong to the question that is there when they are begun, and to nothing that comes later. */
   const put = (text: string, isBegun = !hasWords) => {
-    if (isBegun) draftUse(draft).setState({ begunAs: beginsAs(edge.question) });
+    if (isBegun) begin(draft, aboutNow(edge.question));
     draft.set(text);
   };
   const write = (text: string, at: number) => {
@@ -234,7 +234,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
     },
     onUploadAgain: () => submit(),
   };
-  const edge = useEdge(facts, { waiting, latest: view?.messages.at(-1), written });
+  const edge = useEdge(facts, { waiting, latest: view?.messages.at(-1), written, turn });
   const { to, canSend, submit, isSettled, guard } = useSend({ question: edge.question, written, draft, isReady, onMessage: (text) => onSend(text, files.map(({ file }) => file)) });
   const { shown } = edge;
   const edgeHadFocus = useRef(false);

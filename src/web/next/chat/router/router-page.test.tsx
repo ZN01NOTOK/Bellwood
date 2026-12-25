@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_VENDOR, emptyRouterSlice } from "../../../../shared/index.ts";
-import type { Message, RouterCommandRecord, RouterReportItem, RouterSlice } from "../../../../shared/index.ts";
+import type { Message, RouterCommandRecord, RouterDecisionItem, RouterReportItem, RouterSlice } from "../../../../shared/index.ts";
 import { App } from "../../../App.tsx";
 import { startDesktop } from "../../../desktop-start.ts";
 import { OFFLINE_AFTER_MS } from "../../../devices.ts";
@@ -332,6 +332,32 @@ it("sends you to the project when a question has nothing to choose from", async 
   await open({}, undefined, waiting(ask(41, "Which name should the report have?")));
   await press("Reply in Billing");
   expect(location.hash).toBe("#/c/1");
+});
+
+it("replies to the question that was picked, also when all were closed, while the name only opens the project", async () => {
+  const questions = [ask(41, "Which name should the report have?"), ask(42, "And which color?")];
+  const items = questions.map(({ id, text, createdAt }): RouterDecisionItem => ({
+    id: itemOf(id), kind: "decision", status: "pending", pmId: 1, projectId: 10, conversationId: 1, question: text, context: "", options: [], askMessageId: id, resolution: null, createdAt, updatedAt: createdAt,
+  }));
+  const waitingCoverage = { version: 1, decisionsTruncated: false, sandboxTruncated: false, appTruncated: false, serverNow: Date.now() } as const;
+  const { user } = await open({}, undefined, (fake) => {
+    fake.state = () => ({ status: 200, body: { ...snapshotOf({ items }), conversations: [{ ...snapshotOf().conversations[0]!, messages: questions }], waitingCoverage } });
+    const cards = items.map((item) => ({ origin: "decision" as const, itemId: item.id, askMessageId: item.askMessageId, question: item.question, createdAt: item.createdAt, item }));
+    fake.waitingCards = () => ({ status: 200, body: { cards, next: null, seq: 10, serverNow: Date.now() } });
+  });
+  const chat = () => screen.findByRole("group", { name: "Question" });
+  await user.click(await billing().findByRole("button", { name: "Billing" }));
+  expect(await chat()).toHaveTextContent("Which name should the report have?");
+  await act(() => new Promise((resolve) => { setTimeout(resolve, 550); }));
+  await pointerClick(screen.getByRole("button", { name: "Not now" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Question" })).toBeNull());
+  await act(async () => { location.hash = "#/router"; });
+  await page().findByText("1 / 2");
+  await press("Next question");
+  await press("Reply in Billing");
+  expect(location.hash).toBe("#/c/1");
+  expect(await chat()).toHaveTextContent("And which color?");
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Reply to this question");
 });
 
 it("asks to allow or deny a permission with all that was said about it", async () => {

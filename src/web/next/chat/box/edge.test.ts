@@ -45,7 +45,13 @@ describe("what the edge can say", () => {
 
 describe("which one is shown", () => {
   const item = (id: string, isOwn = true): EdgeItem => ({ id, text: id, isOwn });
-  const shownAfter = (...steps: EdgeItem[][]) => steps.reduce(nextEdge, EMPTY_EDGE).shown;
+  const shownAfter = (...steps: EdgeItem[][]) => steps.reduce((state, items) => nextEdge(state, items), EMPTY_EDGE).shown;
+
+  it("gives a free place to the wanted one, and to the first one without it", () => {
+    const items = [item("a", false), item("b", false)];
+    expect([null, "b", "gone"].map((wanted) => nextEdge(EMPTY_EDGE, items, wanted).shown)).toEqual(["a", "b", "a"]);
+    expect(nextEdge(nextEdge(EMPTY_EDGE, items), items, "b").shown).toBe("a");
+  });
 
   it("keeps the one that is there until it is over", () => {
     expect(shownAfter([item("waiting", false)], [item("news", false), item("waiting", false)])).toBe("waiting");

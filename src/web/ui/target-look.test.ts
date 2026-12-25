@@ -82,13 +82,13 @@ describe("target look", () => {
 
   it("tells names, text and what explains them apart by color, and keeps all of them easy to read", () => {
     for (const colors of Object.values(UI_TARGET.colors)) {
-      const { ink, body, soft, base, side, own, hover, selected } = colors;
-      for (const under of [base, own]) {
+      const { ink, body, soft, base, side, raised, own, hover, selected } = colors;
+      for (const under of [base, raised, own]) {
         expect(contrast(body, under)).toBeGreaterThan(7);
         expect(contrast(ink, under)).toBeGreaterThan(contrast(body, under) * 1.2);
         expect(contrast(body, under)).toBeGreaterThan(contrast(soft, under) * 1.2);
       }
-      for (const under of [base, side, own, hover, selected]) expect(contrast(soft, under)).toBeGreaterThan(4.5);
+      for (const under of [base, side, raised, own, hover, selected]) expect(contrast(soft, under)).toBeGreaterThan(4.5);
     }
     const colorOf = (part: string) => styles(part).color;
     for (const part of [".t-prose", ".t-own", ".t-box .t-input", ".t-code-body", ".t-code-page", ".t-csv"]) expect(colorOf(part), part).toBe("var(--t-body)");
@@ -211,6 +211,27 @@ describe("target look", () => {
     light.delete("--t-ease-settle");
     expect(Object.fromEntries(light)).toEqual(Object.fromEntries(want.light));
     expect(Object.fromEntries(declared(dark!.slice(0, dark!.indexOf("}"))))).toEqual(Object.fromEntries(want.dark));
+    const picture = CSS.split('& .t-window[data-width="image"] {')[1]!;
+    expect(Object.fromEntries(declared(picture.slice(0, picture.indexOf("}"))))).toEqual(Object.fromEntries(Object.entries(UI_TARGET.pictureColors).map(([name, value]) => [`--t-${kebab(name)}`, value])));
+  });
+
+  it("puts what lies on top of a column one step above it, and every fill in dark above what it lies on", () => {
+    const { base, side, raised, own, hover, selected, selectedRow, press, hairline, rim, edge } = UI_TARGET.colors.dark;
+    const rising = (...colors: string[]) => expect(colors).toEqual([...new Set(colors)].sort());
+    rising(base, side, raised, hover, selected, press, rim, edge);
+    rising(raised, own, selected);
+    rising(raised, hairline, rim);
+    expect(selectedRow).toBe(selected);
+    for (const part of [".t-box", ".t-end-bar", ".t-float", ".t-toast", ".t-window", ".t-chart", ".t-question[data-card]", ".t-question-failed[data-card]"]) {
+      expect(styles(part).background, part).toBe("var(--t-raised)");
+    }
+    expect(styles(".t-pane-handle").background).toBe("var(--t-side-edge)");
+    expect(styles(".t-pane-handle[data-line]").background).toBe("var(--t-hairline)");
+  });
+
+  it("shows no line beside the left column in light, where the colors alone part the columns", () => {
+    const { base, sideEdge, raised } = UI_TARGET.colors.light;
+    expect([sideEdge, raised]).toEqual([base, base]);
   });
 
   it("writes no color, text size, weight or corner outside the variables", () => {

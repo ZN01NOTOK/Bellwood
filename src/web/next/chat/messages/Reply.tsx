@@ -14,7 +14,7 @@ import { replyPlugins } from "./files.ts";
 import { Revealed } from "./Revealed.tsx";
 
 const NO_FILES: SentFile[] = [];
-const cardTheme = () => chartTheme("--t-base");
+const cardTheme = () => chartTheme({ surface: "--t-raised", line: "--t-hairline" });
 
 /** One chart of a reply. Its source opens under it. */
 export function ReplyChart({ language, source }: { language: string; source: string }) {

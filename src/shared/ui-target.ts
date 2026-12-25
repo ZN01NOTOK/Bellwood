@@ -4,6 +4,7 @@ import type { UiRuleId } from "./ui-rules.ts";
 const rem = (px: number): number => px / 16;
 
 // ink is for names and what asks, body for text that is read, and soft for what explains.
+// base is the columns, side the left column with sideEdge as its faint line, and raised everything that lies on top of a column.
 // hairline sits between rows, rim outlines controls and cards, and edge marks a field in use, a switch that is off and an open step.
 const LIGHT = {
   lightbox: "#0c0c0c",
@@ -13,6 +14,8 @@ const LIGHT = {
   disabled: "#8c8c8c",
   base: "#ffffff",
   side: "#f6f6f6",
+  sideEdge: "#ffffff",
+  raised: "#ffffff",
   own: "#f3f3f3",
   hover: "#f0f0f0",
   selected: "#e8e8e8",
@@ -35,6 +38,30 @@ const DARK = {
   lightbox: "#0c0c0c",
   ink: "#efefef",
   body: "#d9d9d9",
+  soft: "#c0c0c0",
+  disabled: "#909090",
+  base: "#191919",
+  side: "#202020",
+  sideEdge: "#2c2c2c",
+  raised: "#2a2a2a",
+  own: "#323232",
+  hover: "#333333",
+  selected: "#3a3a3a",
+  selectedRow: "#3a3a3a",
+  press: "#424242",
+  hairline: "#363636",
+  rim: "#464646",
+  edge: "#666666",
+  working: "#808080",
+  needsYou: "#7ba5f7",
+  onNeedsYou: "#171717",
+  action: "#2468d4",
+  actionHover: "#1c59bb",
+  onAction: "#ffffff",
+} as const satisfies Record<TargetColor, string>;
+
+// A picture fills the window on the same black in both themes, so its controls keep their own grays over DARK.
+const PICTURE = {
   soft: "#b3b3b3",
   disabled: "#848484",
   base: "#1f1f1f",
@@ -48,12 +75,8 @@ const DARK = {
   rim: "#3d3d3d",
   edge: "#5e5e5e",
   working: "#767676",
-  needsYou: "#7ba5f7",
-  onNeedsYou: "#171717",
-  action: "#2468d4",
-  actionHover: "#1c59bb",
-  onAction: "#ffffff",
-} as const satisfies Record<TargetColor, string>;
+  raised: "#1f1f1f",
+} as const satisfies Partial<Record<TargetColor, string>>;
 
 export const UI_TARGET = {
   // Weights are only 500 and 600. PingFang SC has nothing between them and would draw it as the next one.
@@ -69,6 +92,7 @@ export const UI_TARGET = {
     badge: { size: rem(11), line: rem(18), weight: 600 },
   },
   colors: { light: LIGHT, dark: DARK },
+  pictureColors: PICTURE,
   shadows: {
     light: {
       selectedRow: "0 1px 2px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.08)",
@@ -314,7 +338,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:no-gray-boxes",
-    rule: "Cards, groups, fields, chips and buttons have no fill. Space separates them, and one hairline where space is not enough. A gray fill is only for your own message, hover, selection, the left column, the Settings navigation, the track of a progress bar, a Send button with nothing to send and the frame of target:pictures. A selected row in the left column has the color and shadow of selectedRow, and other selections have the selected fill with ink text. Only a whole row of a list or a menu is filled under the pointer, and a button that has a hairline or an icon alone. Text that is pressed on its own, such as the name of a panel or a value with a chevron, only gets lighter in the dark or darker in the light, with its chevron. A group title is filled around its name and its chevron, not across the line.",
+    rule: "Cards, groups, fields, chips and buttons have no fill. Space separates them, and one hairline where space is not enough. What lies on top of a column, such as the message box, a question, a chart, a menu, a window or a toast, has the color raised: white in light, and in dark one step above every column. In dark, hover, selected and press are lighter than raised. A gray fill is only for your own message, hover, selection, the left column, the Settings navigation, the track of a progress bar, a Send button with nothing to send and the frame of target:pictures. A selected row in the left column has the color and shadow of selectedRow, and other selections have the selected fill with ink text. Only a whole row of a list or a menu is filled under the pointer, and a button that has a hairline or an icon alone. Text that is pressed on its own, such as the name of a panel or a value with a chevron, only gets lighter in the dark or darker in the light, with its chevron. A group title is filled around its name and its chevron, not across the line.",
     never: ["A gray card, group or field", "A gray button, even a disabled one", "A pill under text that stands alone"],
     retires: ["ui:pill-circle-shapeless"],
   },

@@ -226,7 +226,7 @@ export function TargetPane({ surface = "base", children, ...props }: Omit<PanePr
 export function TargetPaneHandle({ label, line = true, onReset }: {
   /** Names the column that it resizes. */
   label: string;
-  /** Without a line where the color of the columns already parts them, as beside the left column. */
+  /** Without the hairline where the color of the columns already parts them, as beside the left column. */
   line?: boolean;
   onReset: () => void;
 }): React.ReactElement {

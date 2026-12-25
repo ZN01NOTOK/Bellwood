@@ -129,7 +129,7 @@ export const UI_TARGET = {
     attachment: 12,
     stop: 3,
   },
-  motionMs: { working: 2400, loading: 750, settle: 440, turn: 160, tint: 120, wait: 300 },
+  motionMs: { working: 2400, loading: 1000, settle: 440, turn: 160, tint: 120, wait: 300 },
 } as const;
 
 export const LEGACY_UI_PARTS = {
@@ -404,7 +404,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:empty-and-loading",
-    rule: "An empty view is one small icon and a few words. The first screen and a new project show only the message box. While something loads, the loader moves and there are no words. Only a picture has a plain frame instead, as target:pictures says. What the app knows by itself shows at once: the title, the groups, the names of the rows and the controls that need no answer. Only a part that is not known yet has the loader, at the end of its row or in the place of its list, and it fails and is asked for again on its own. A row whose state is not known claims nothing, takes no press and keeps its place when the answer comes. An earlier answer stays while it is read again. A loader comes in only after motionMs.wait. A view that could not load says so in its center with Try again. A folder or one more page that could not load says so on a line of its list, which stays while it is read again. A group with nothing in it says so on a line of its own.",
+    rule: "An empty view is one small icon and a few words. The first screen and a new project show only the message box. While something loads, the loader moves and there are no words. The loader is a ring with a quarter left open and no track, which turns evenly, once in motionMs.loading, and stands still with reduced motion. Its line is 1.5px at every size. It is as large as an icon, or 20px in the center of a view. There and at the end of a Settings row it has the soft color, and anywhere else the color of the words around it. Only a picture has a plain frame instead, as target:pictures says. What the app knows by itself shows at once: the title, the groups, the names of the rows and the controls that need no answer. Only a part that is not known yet has the loader, at the end of its row or in the place of its list, and it fails and is asked for again on its own. A row whose state is not known claims nothing, takes no press and keeps its place when the answer comes. An earlier answer stays while it is read again. A loader comes in only after motionMs.wait. A view that could not load says so in its center with Try again. A folder or one more page that could not load says so on a line of its list, which stays while it is read again. A group with nothing in it says so on a line of its own.",
     never: ["The word Loading", "A welcome text", "A loader in place of what is known", "A state that was not read"],
     retires: [],
   },

@@ -11,7 +11,7 @@ export function SettingsRefresh({ busy, disabled, refresh }: {
 }) {
   const [isAsked, setAsked] = useState(false);
   useEffect(() => (busy ? () => setAsked(false) : undefined), [busy]);
-  return busy && isAsked ? <Loader size="button" /> : (
+  return busy && isAsked ? <Loader /> : (
     <TargetIconButton quiet aria-label="Refresh" disabled={disabled} onClick={() => { setAsked(true); refresh(); }}><RefreshCw /></TargetIconButton>
   );
 }

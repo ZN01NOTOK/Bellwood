@@ -60,7 +60,7 @@ export function GeneralPage({ notify, versionCheck, onClose }: { notify: NotifyS
         />
         <TargetSettingsRow
           label="Version"
-          value={fromSource ? "From source" : offer ? undefined : checking ? <Loader size="button" /> : upToDate ? "Up to date" : version}
+          value={fromSource ? "From source" : offer ? undefined : checking ? <Loader /> : upToDate ? "Up to date" : version}
           control={offer ? (
             <TargetButton ref={versionControl} onClick={() => visit(installer?.downloadUrl ?? offer.releaseUrl)}>Update to {offer.latestVersion}</TargetButton>
           ) : versionAct ? (

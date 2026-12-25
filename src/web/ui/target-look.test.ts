@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { splitCssBlocksAndDeclarations } from "../../../test/css-guard.ts";
 import { UI_PART_EXPORTS, UI_TARGET } from "../../shared/ui-target.ts";
 import { UI_SCALE_ROOT_PX } from "../../shared/ui-tokens.ts";
+import { Loader } from "./loader.tsx";
 import * as icons from "./target-icons.ts";
 
 const CSS = readFileSync("src/web/ui/target.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -135,9 +136,35 @@ describe("target look", () => {
     expect(start - 0.5 * 16).toBeCloseTo(0, 1);
   });
 
-  it("keeps the loader of a settings row ink where its value is muted", () => {
-    expect(styles(".t-set-value").color).toBe("var(--t-soft)");
-    expect(styles(".t-set-value > .t-loader").color).toBe("var(--t-ink)");
+  it("draws the loader as an open ring with the line of the icons at every size", () => {
+    for (const props of [{}, { late: true }, { size: "page" as const }]) {
+      const svg = render(createElement(Loader, props)).container.querySelector("svg")!;
+      expect(svg).toHaveAttribute("stroke-width", "1.5");
+      expect(svg).toHaveAttribute("stroke-linecap", "round");
+      expect(svg).toHaveAttribute("stroke", "currentColor");
+      expect([...svg.children].map((shape) => [shape.tagName, shape.getAttribute("d"), shape.getAttribute("vector-effect")])).toEqual([["path", "M8 2.5A5.5 5.5 0 1 1 2.5 8", "non-scaling-stroke"]]);
+    }
+    expect(blocks.filter(({ header }) => header.includes("t-loader")).flatMap(({ declarations }) => declarations.map(({ prop }) => prop)).filter((prop) => prop.startsWith("stroke"))).toEqual([]);
+    expect(styles(".t-loader")).toMatchObject({ width: "1rem", height: "1rem" });
+    expect(styles('.t-loader[data-size="page"]')).toEqual({ width: "1.25rem", height: "1.25rem" });
+  });
+
+  it("draws the loader soft in a page and at the end of a settings row, and in the color around it elsewhere", () => {
+    for (const part of [".t-loader-page", ".t-set-value", ".t-set-end > .t-set-busy"]) expect(styles(part).color, part).toBe("var(--t-soft)");
+    expect(blocks.filter(({ header, declarations }) => header.includes("t-loader") && declarations.some(({ prop }) => prop === "color")).map(({ header }) => header)).toEqual([".t-loader-page"]);
+  });
+
+  it("turns the loader evenly, also when it comes in late, and holds it still with reduced motion", () => {
+    const late = "t-late var(--t-motion-tint) var(--t-motion-wait) backwards";
+    const turn = "t-loading var(--t-motion-loading) linear infinite";
+    const animations = (list: typeof blocks) => Object.fromEntries(list.filter(({ header }) => header.includes("t-loader"))
+      .flatMap(({ header, declarations }) => declarations.filter(({ prop }) => prop.startsWith("animation")).map(({ value }) => [header, value])));
+    const top = splitCssBlocksAndDeclarations(CSS).blocks;
+    const media = (header: string) => top.filter((block) => block.header === header).flatMap((block) => [...block.blocks]);
+    expect(UI_TARGET.motionMs.loading).toBe(1000);
+    expect(animations(top.filter(({ header }) => !header.startsWith("@")))).toEqual({ ".t-loader-page, .t-loader[data-late]": late });
+    expect(animations(media("@media (prefers-reduced-motion: no-preference)"))).toEqual({ ".t-loader": turn, ".t-loader[data-late]": `${turn}, ${late}` });
+    expect(animations(media("@media (prefers-reduced-motion: reduce)"))).toEqual({});
   });
 
   it("wraps code at spaces, scrolls unbreakable runs and keeps commands on one line", () => {
@@ -181,7 +208,6 @@ describe("target look", () => {
     const want = expected();
     const light = declared(head!);
     light.delete("--t-ease-working");
-    light.delete("--t-ease-loading");
     light.delete("--t-ease-settle");
     expect(Object.fromEntries(light)).toEqual(Object.fromEntries(want.light));
     expect(Object.fromEntries(declared(dark!.slice(0, dark!.indexOf("}"))))).toEqual(Object.fromEntries(want.dark));

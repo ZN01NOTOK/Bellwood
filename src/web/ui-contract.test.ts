@@ -1261,7 +1261,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
       }}
     >
       <span className="t-button-label"><span className="t-button-text">{children}</span></span>
-      {busy && <span className="t-button-busy" aria-hidden="true"><Loader size="button" /></span>}
+      {busy && <span className="t-button-busy" aria-hidden="true"><Loader /></span>}
     </button>
   );
 }`;

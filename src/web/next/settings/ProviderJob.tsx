@@ -25,7 +25,7 @@ export function ProviderJob({ item, model, off, named = true }: {
   return (
     <>
       <TargetSettingsRow label={named ? label : "Version"} error={error ? errorLine(error) : null}
-        busy={!!progress} value={progress || (running || model.busyKey === `install:${item?.vendor}` ? <Loader size="button" /> : item && !item.installed ? "Not installed" : item?.version)}
+        busy={!!progress} value={progress || (running || model.busyKey === `install:${item?.vendor}` ? <Loader /> : item && !item.installed ? "Not installed" : item?.version)}
         control={running ? item && (
           <TargetIconButton quiet aria-label={`Cancel ${label}`} disabled={locked} onClick={() => void model.cancelJob(item.vendor, { jobId: job.jobId })}><X /></TargetIconButton>
         ) : !item ? (

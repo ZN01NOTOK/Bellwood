@@ -699,7 +699,7 @@ export function TargetSendButton({ mode = "send", name = "Send", disabled = fals
   const label = busy ? (mode === "stop" ? "Stopping" : "Sending") : mode === "stop" ? "Stop" : name;
   return (
     <button {...press} type="button" className="t-send" data-mode={mode} data-still={still || undefined} aria-label={label} title={label} aria-busy={busy || undefined} aria-disabled={still || undefined} onClick={(event) => { if (!still) onClick?.(event); }}>
-      {busy ? <TargetLoader size="button" aria-hidden="true" /> : mode === "stop" ? <span className="t-send-stop" /> : <TargetArrowUp />}
+      {busy ? <TargetLoader aria-hidden="true" /> : mode === "stop" ? <span className="t-send-stop" /> : <TargetArrowUp />}
     </button>
   );
 }

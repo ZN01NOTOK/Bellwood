@@ -339,7 +339,7 @@ function useAskedFocus(row: RefObject<HTMLElement | null>, asks: boolean): void 
 
 /** While the state of a row is unknown, only its name is left, so it claims nothing and there is nothing to press. */
 const knownOf = ({ unknown, ...row }: TargetSettingsRowProps): Omit<TargetSettingsRowProps, "unknown"> => (
-  unknown === undefined ? row : { label: row.label, off: unknown === "failed", value: unknown === "loading" && <TargetLoader size="button" late /> }
+  unknown === undefined ? row : { label: row.label, off: unknown === "failed", value: unknown === "loading" && <TargetLoader late /> }
 );
 
 /** Target look: a name on the left and at most one value and one control on the right. */
@@ -370,7 +370,7 @@ export function TargetSettingsRow(props: TargetSettingsRowProps) {
   const Turn = expanded ? TargetChevronUp : floats || expanded === false ? TargetChevronDown : TargetChevronRight;
   const nameText = <TruncatedText id={name} className="t-set-name">{label}</TruncatedText>;
   const valueText = hasValue && <TruncatedText className="t-set-value">{value}</TruncatedText>;
-  const loader = <span className="t-set-busy"><TargetLoader size="button" /></span>;
+  const loader = <span className="t-set-busy"><TargetLoader /></span>;
   const opens = onOpen !== undefined || floats;
   const turns = opens && !acts;
   const still = busy || off;

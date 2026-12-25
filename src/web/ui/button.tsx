@@ -73,7 +73,7 @@ export function TargetButton({ kind = "line", size = "default", busy = false, of
       }}
     >
       <span className="t-button-label"><TruncatedText>{children}</TruncatedText></span>
-      {busy && <span className="t-button-busy" aria-hidden="true"><Loader size="button" /></span>}
+      {busy && <span className="t-button-busy" aria-hidden="true"><Loader /></span>}
     </button>
   );
 }

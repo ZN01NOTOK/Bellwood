@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { saveEveryDraft } from "./auto-reload.ts";
 import { saveDesktopLook, type DesktopLook } from "./desktop-start.ts";
 import type { DeviceView } from "./devices.ts";
+import { WAY_OUT_AFTER_MS } from "./limits.ts";
 import { holdsLeaving, registerLeaveCheck, type LeaveReason } from "./leave-checks.ts";
 import { leaveAnswered, useUnsavedGuard } from "./unsaved-guard.tsx";
 
@@ -45,6 +46,20 @@ export function useDesktopSwitch(load: (isAnswered: boolean) => void = loadAgain
   }, [register, guard, load]);
   const dismiss = useCallback(() => setProblem(null), []);
   return { problem, switchTo, dismiss };
+}
+
+/** Whether what waits here has waited so long that the user may want out. */
+export function useLongWait(waits = true): boolean {
+  const [isLong, setLong] = useState(false);
+  useEffect(() => {
+    if (!waits) return;
+    const timer = setTimeout(() => setLong(true), WAY_OUT_AFTER_MS);
+    return () => {
+      clearTimeout(timer);
+      setLong(false);
+    };
+  }, [waits]);
+  return isLong;
 }
 
 /** A message that failed to send waits in this window only. */

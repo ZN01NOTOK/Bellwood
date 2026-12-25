@@ -38,7 +38,7 @@ Bellwood's macOS desktop shell (`apps/macos/`) is a native Swift application (`A
 
 1. Update the checkout to merged `main` and run `pnpm build:desktop-progress`.
 2. Restart the daemon with `hub self-reload`, or start it with `node src/daemon/main.ts`. `pnpm start`, `pnpm build`, `hub self-reload --build`, and `scripts/build-mac-app.sh --build-web` build the normal app over it, so run step 1 again after any of them.
-3. Reload the window. **Settings -> General** shows **New desktop** once a `screens.ts` under `src/web/next/` lists a finished screen. The choice lasts for that window only, and **Back to current desktop** ends it.
+3. Reload the window. **Settings -> General** shows **New desktop** on both desktops once a `screens.ts` under `src/web/next/` lists a finished screen. The choice lasts for that window only, and the same switch ends it. A screen that cannot open Settings offers **Back to current desktop** instead: signed out, failed, or loading for more than a few seconds.
 
 A page decides between the phone and the desktop shell once, when it loads with the new desktop chosen. A keyboard, a split view, or a fold does not change it until the next load, and an automatic reload waits while it would open the other shell.
 

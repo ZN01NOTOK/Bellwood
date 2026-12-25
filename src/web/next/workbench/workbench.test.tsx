@@ -18,8 +18,8 @@ const slots = vi.hoisted(() => {
 vi.mock("../views.tsx", async (load) => {
   const { desktopViews } = await load<typeof import("../views.tsx")>();
   const views: DesktopViews = {
-    workbench: (props) => <>{slots.edit && <Edit />}{desktopViews.workbench!(props)}</>,
-    settings: (props) => slots.settings ? desktopViews.settings!(props) : props.open && <div role="dialog" aria-label="Settings"><button onClick={props.onClose}>Close Settings</button></div>,
+    workbench: (props) => <>{slots.edit && <Edit />}{desktopViews.workbench(props)}</>,
+    settings: (props) => slots.settings ? desktopViews.settings(props) : props.open && <div role="dialog" aria-label="Settings"><button onClick={props.onClose}>Close Settings</button></div>,
   };
   return { desktopViews: views };
 });
@@ -205,6 +205,20 @@ it("moves the focus into the column that covers the conversation, and back when 
   await user.keyboard("{Enter}");
   expect(side("Work")).toBeNull();
   expect(work()).toHaveFocus();
+});
+
+it.each([1280, 700, 580])("opens Settings from the projects at %i px while a column is open", async (width) => {
+  slots.settings = true;
+  const user = await open("#/w/90");
+  setWidth(width);
+  if (!projects()) await user.click(screen.getByRole("button", { name: "Open projects" }));
+  await user.click(within(projects()!).getByRole("button", { name: "Settings" }));
+  const settings = await screen.findByRole("dialog", { name: "Settings" });
+  expect(within(settings).getByRole("switch", { name: "New desktop" })).toBeChecked();
+  expect(location.hash).toBe("#/settings/scale");
+  await user.click(within(settings).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(side("#9 Fix the double charge")).toBeInTheDocument();
 });
 
 it("keeps both columns under Settings", async () => {

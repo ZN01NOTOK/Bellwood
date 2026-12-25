@@ -26,7 +26,7 @@ import { DeviceReadsProvider, WaitingProvider } from "./data-view.ts";
 import { DeviceScope, FleetLooks } from "./device-scope.tsx";
 import { LOCAL_DEVICE, routeDeviceOf } from "./devices.ts";
 import { leaveNewDesktop, saveDesktopLook, useDesktopStart } from "./desktop-start.ts";
-import { useDesktopSwitch, useUnsentCheck } from "./desktop-switch.ts";
+import { useDesktopSwitch, useLongWait, useUnsentCheck } from "./desktop-switch.ts";
 import { ErrorBoundary } from "./error-boundary.ts";
 import { HEADER_ICON, HEADER_TOOL_CLASS, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
 import { mobileBack } from "./mobile/back.ts";
@@ -479,6 +479,12 @@ function FirstRunProviderCheck({ client, onDone }: { client: HubClient; onDone: 
   return null;
 }
 
+const LeaveNext = () => <Button size="sm" onClick={leaveNewDesktop}>Back to current desktop</Button>;
+
+function NextLoading() {
+  return <FullPage busy title="Loading…" action={useLongWait() && <LeaveNext />} />;
+}
+
 function NextFailed() {
   const { problem, switchTo } = useDesktopSwitch();
   return (
@@ -486,7 +492,7 @@ function NextFailed() {
       title="The new desktop could not open"
       lines={problem === null ? [] : [problem]}
       action={<div className="flex gap-2">
-        <Button size="sm" onClick={leaveNewDesktop}>Back to current desktop</Button>
+        <LeaveNext />
         <Button size="sm" variant="ghost" onClick={() => switchTo("new")}>Try again</Button>
       </div>}
     />
@@ -515,7 +521,7 @@ function NewDesktop({ model, gate }: NewDesktopProps) {
     <div className="shell-surface flex h-full w-full min-w-0 flex-col overflow-hidden">
       <div aria-hidden="true" data-window-drag className="window-controls-space shrink-0" />
       <ErrorBoundary onError={forgetNext} fallback={() => <UnsavedGuardProvider><NextFailed /></UnsavedGuardProvider>}>
-        <Suspense fallback={<FullPage busy title="Loading…" />}>
+        <Suspense fallback={<NextLoading />}>
           <NextViews model={model} gate={gate} load={loadNext} />
         </Suspense>
       </ErrorBoundary>

@@ -1,5 +1,5 @@
 import { StatusShimmer } from "../components/StatusShimmer.tsx";
-import { forwardRef, type ReactNode, type Ref } from "react";
+import { createContext, forwardRef, use, type ReactNode, type Ref } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { Button, TargetIconButton } from "./button.tsx";
@@ -297,6 +297,9 @@ type PanelTitlePress =
       titleMenu?: ReactNode;
     };
 
+/** What comes first among the icon buttons of every panel inside, whichever page it shows. */
+export const PanelActions = createContext<ReactNode>(null);
+
 /** Target look: a column or a page with its name at the top. The body scrolls, unless the caller fills it. */
 export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", mode = "scroll", onBack, backLabel = "Back", onClose, closeLabel = "Close", actions, strip, foot, bodyRef, children }: {
   title: string;
@@ -321,6 +324,7 @@ export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", 
   children: ReactNode;
 } & PanelTitlePress) {
   const scroll = useScrollArea(bodyRef, "list");
+  const first = use(PanelActions);
   const name = <>{state && <StateMark state={state} />}<TruncatedText>{title}</TruncatedText></>;
   return (
     <section aria-label={title} className="t-panel" data-place={place}>
@@ -333,6 +337,7 @@ export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", 
             <button type="button" className="t-panel-press" onClick={onTitle}>{name}</button>
           ) : name}
         </h2>
+        {first}
         {actions}
         {onClose && <TargetIconButton quiet aria-label={closeLabel} onClick={onClose}><TargetX /></TargetIconButton>}
       </header>

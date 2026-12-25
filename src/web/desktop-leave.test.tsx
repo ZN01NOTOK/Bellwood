@@ -34,7 +34,7 @@ const shown: DesktopViews = {
   settings: (props) => (
     <SettingsWindow {...props} />
   ),
-  workbench: () => <Chat />,
+  workbench: ({ content }) => <><Chat /><button onClick={content.openSettings}>Settings</button></>,
 };
 function Chat() {
   const { add, files } = useChatHost().staging.of("1");
@@ -73,6 +73,8 @@ async function boot(look: Look, hash = "#/c/1", prepare?: (api: FakeApi) => void
       { ...makeConvSnapshot([], { workerId: 88, conversation: makeWorkerConversation({ id: 101, pmId: 1, projectId: 10, title: "Layout" }) }), workerKind: "side_chat" },
     ],
   }));
+  // General tells about a failed check in an alert of its own.
+  api.update = () => ({ status: 200, body: { status: "up_to_date", installKind: "bundled", currentVersion: "0.7.0", checkedAt: 1 } });
   prepare?.(api);
   api.install();
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
@@ -93,10 +95,8 @@ const stored = () => sessionStorage.getItem(KEY);
 
 /** Presses the one way to the other desktop, from wherever it is. */
 async function go(user: User, look: Look) {
-  // Settings covers the way back and takes the pointer from it, but what is typed there must hold it all the same.
-  if (look === "new") return void fireEvent.click(await screen.findByRole("button", { name: "Back to current desktop", hidden: true }));
   if (!screen.queryByRole("dialog", { name: "Settings" })) await press(user, "Settings");
-  await user.click(await screen.findByRole("tab", { name: "General" }));
+  await user.click(await screen.findByRole(look === "new" ? "button" : "tab", { name: "General" }));
   await user.click(await screen.findByRole("switch", { name: "New desktop" }));
 }
 

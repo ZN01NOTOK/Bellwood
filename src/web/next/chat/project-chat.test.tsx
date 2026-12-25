@@ -13,7 +13,7 @@ import type { ReadsStore } from "../../read-view.ts";
 import { applyChange, initialState, reducer } from "../../state.ts";
 import type { HubState } from "../../state.ts";
 import { createLiveStreamStore } from "../../stream-store.ts";
-import { changeOf, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnapshot } from "../../test-utils.ts";
+import { changeOf, makeConvSnapshot, makeMessage, makePm, makeProject, makeSession, makeSnapshot } from "../../test-utils.ts";
 import { useDraftStore, useStagingStore } from "../../upload.ts";
 import { ProjectChat } from "./index.tsx";
 
@@ -56,6 +56,19 @@ it("reads the conversation of the computer it is given", () => {
   expect(screen.getByText("from the peer")).toBeInTheDocument();
   expect(screen.queryByText("from here")).toBeNull();
   expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
+});
+
+it("calls the project by its name in the left column, at once after a new one", () => {
+  const start: HubState = { ...loaded("hello"), pms: [makePm({ id: 1, name: "Billing" })], projects: [makeProject({ pmId: 1, name: "billing-service" })] };
+  const chat = show({ "": start });
+  const placeholder = () => screen.getByRole("textbox", { name: "Message" }).getAttribute("placeholder");
+  expect(placeholder()).toBe("Message Billing");
+  chat.set("", applyChange(start, changeOf(start.seq + 1, "pm.updated", { pm: makePm({ id: 1, name: "Invoices" }) })));
+  expect(placeholder()).toBe("Message Invoices");
+  chat.set("", reducer(initialState, { type: "loaded", snapshot: makeSnapshot({
+    pms: [makePm({ id: 1, name: "Billing" })], projects: [makeProject({ pmId: 1, name: "billing-service" })], conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1 } })],
+  }) }));
+  expect(placeholder()).toBe("What should Billing work on first?");
 });
 
 it("is not drawn again by the work of others, but is by its own", () => {

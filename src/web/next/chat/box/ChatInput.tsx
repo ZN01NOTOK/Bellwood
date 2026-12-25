@@ -26,6 +26,7 @@ export interface InputSource {
   /** The project manager of the project, for a Worker too. */
   readonly pm: Pm | null;
   readonly personaRev: number;
+  /** Its name in the left column. */
   readonly project: string;
   readonly computer: string;
   /** Only for a Worker or a side chat. */

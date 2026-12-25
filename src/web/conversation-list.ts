@@ -4,6 +4,7 @@ import {
   isRewoundMessage,
   sanitizeAgentText,
   systemNoticeText,
+  type Conversation,
   type ConversationId,
   type Message,
   type Pm,
@@ -25,6 +26,9 @@ export interface ConversationEntry {
   project: Project | null;
   folders: ProjectFolder[];
 }
+
+/** The one name that a project goes by, in the left column and in the message box. */
+export const conversationName = (pm: Pick<Pm, "name"> | null | undefined, conversation: Pick<Conversation, "title">): string => pm?.name ?? conversation.title;
 
 const EMPTY_FOLDERS: ProjectFolder[] = [];
 const conversationListCache = new WeakMap<
@@ -90,7 +94,7 @@ function computeConversationList(state: HubState): ConversationEntry[] {
       const last = view.messages.findLast((m) => !isQuietMessage(m) && !isBlankAgentTextMessage(m));
       const entry: ConversationEntry = {
         id: conversation.id,
-        name: pm?.name ?? conversation.title,
+        name: conversationName(pm, conversation),
         look: pm !== null ? resolvePmLook(pm) : defaultLookOf(conversation.id),
         lastMessage: previewMessage(view.messages),
         lastAt: last?.createdAt ?? conversation.createdAt,

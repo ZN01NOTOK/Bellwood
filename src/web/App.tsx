@@ -482,20 +482,22 @@ function FirstRunProviderCheck({ client, onDone }: { client: HubClient; onDone: 
 const LeaveNext = () => <Button size="sm" onClick={leaveNewDesktop}>Back to current desktop</Button>;
 
 function NextLoading() {
-  return <FullPage busy title="Loading…" action={useLongWait() && <LeaveNext />} />;
+  return <div data-window-drag className="min-h-0 flex-1"><FullPage busy title="Loading…" action={useLongWait() && <LeaveNext />} /></div>;
 }
 
 function NextFailed() {
   const { problem, switchTo } = useDesktopSwitch();
   return (
-    <FullPage
-      title="The new desktop could not open"
-      lines={problem === null ? [] : [problem]}
-      action={<div className="flex gap-2">
-        <LeaveNext />
-        <Button size="sm" variant="ghost" onClick={() => switchTo("new")}>Try again</Button>
-      </div>}
-    />
+    <div data-window-drag className="min-h-0 flex-1">
+      <FullPage
+        title="The new desktop could not open"
+        lines={problem === null ? [] : [problem]}
+        action={<div className="flex gap-2">
+          <LeaveNext />
+          <Button size="sm" variant="ghost" onClick={() => switchTo("new")}>Try again</Button>
+        </div>}
+      />
+    </div>
   );
 }
 
@@ -511,7 +513,7 @@ function NextViews({ model, gate, load }: NewDesktopProps & { load: NonNullable<
   const { DesktopDiscard, DesktopGate, DesktopHost } = use(load());
   return (
     <UnsavedGuardProvider confirm={({ open, onKeep, onDiscard }) => <DesktopDiscard open={open} onKeep={onKeep} onDiscard={onDiscard} />}>
-      {gate ? <DesktopGate gate={gate} /> : model.content && <DesktopHost model={model} content={model.content} />}
+      {gate ? <div data-window-drag className="flex min-h-0 flex-1 flex-col"><DesktopGate gate={gate} /></div> : model.content && <DesktopHost model={model} content={model.content} />}
     </UnsavedGuardProvider>
   );
 }
@@ -519,7 +521,6 @@ function NextViews({ model, gate, load }: NewDesktopProps & { load: NonNullable<
 function NewDesktop({ model, gate }: NewDesktopProps) {
   return loadNext && (
     <div className="shell-surface flex h-full w-full min-w-0 flex-col overflow-hidden">
-      <div aria-hidden="true" data-window-drag className="window-controls-space shrink-0" />
       <ErrorBoundary onError={forgetNext} fallback={() => <UnsavedGuardProvider><NextFailed /></UnsavedGuardProvider>}>
         <Suspense fallback={<NextLoading />}>
           <NextViews model={model} gate={gate} load={loadNext} />

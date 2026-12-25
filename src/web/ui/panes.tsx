@@ -210,13 +210,18 @@ export function TargetPaneGroup({ id, children }: Omit<PaneGroupProps, "classNam
 }
 
 /** One column. The caller keeps its width in rem, and it never leaves [minRem, maxRem]. */
-export function TargetPane({ surface = "base", children, ...props }: Omit<PaneProps, "className"> & {
-  /** side is the color of the left column. */
+export function TargetPane({ surface = "base", leads = false, headless = false, children, ...props }: Omit<PaneProps, "className"> & {
+  /** side is the left column, with its color and room for the window controls of the Mac app above it. */
   surface?: "base" | "side";
+  /** The first column while there is no left one, so its header leaves room for the window controls. */
+  leads?: boolean;
+  /** Nothing in it has a header now, so the whole column moves the window. */
+  headless?: boolean;
 }): React.ReactElement {
   const pane = usePane(props);
   return (
-    <Panel id={props.id} defaultSize={pane.defaultSize} minSize={pane.minSize} maxSize={pane.maxSize} groupResizeBehavior={pane.resizeBehavior} className="t-pane" data-surface={surface} onResize={pane.onResize}>
+    <Panel id={props.id} defaultSize={pane.defaultSize} minSize={pane.minSize} maxSize={pane.maxSize} groupResizeBehavior={pane.resizeBehavior} className={leads ? "t-pane native-leading-pane" : "t-pane"} data-surface={surface} data-window-drag={headless || undefined} onResize={pane.onResize}>
+      {surface === "side" && <div aria-hidden="true" data-window-drag className="window-controls-space shrink-0" />}
       {children}
     </Panel>
   );

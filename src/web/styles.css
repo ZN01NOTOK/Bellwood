@@ -1820,6 +1820,11 @@ body:has([data-shell="desktop"]) {
 
 [data-shell="mobile"] .composer-dock { padding-bottom: 8px; }
 
+/* The window controls would cover the corner of Settings in a low window. */
+html[data-macos-app="true"] .t-window[data-width="settings"] {
+  max-height: calc(100% - 2 * var(--topbar-height));
+}
+
 /* The native inset takes precedence over header padding utilities. */
 html[data-macos-app="true"] .native-leading-pane [data-shell-header] {
   padding-inline-start: var(--macos-window-controls-inset);
@@ -4103,7 +4108,7 @@ html[data-ui-theme="dark"] .work-minimap-svg path[data-causal="path"] {
   border-radius: var(--radius-panel);
   background: var(--lightbox-control);
 }
-html[data-macos-app="true"] .image-lightbox-title {
+html[data-macos-app="true"] :is(.image-lightbox-title, .t-lightbox-name) {
   left: var(--macos-window-controls-inset);
   max-width: calc(100% - var(--macos-window-controls-inset) - 4.5rem);
 }

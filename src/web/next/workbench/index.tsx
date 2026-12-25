@@ -105,7 +105,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
             {showListColumn && <TargetPaneHandle key="list-handle" label="Resize project list" line={false} onReset={() => reset("list")} />}
             <TargetPane key="project" id="project" minRem={chatRem + (isOpen ? panelRem : 0)}>
               <TargetPaneGroup id="project-columns">
-                <TargetPane key="chat" id="chat" minRem={chatRem} maxRem={isCovered ? 0 : undefined}>
+                <TargetPane key="chat" id="chat" leads={floating && !isCovered} headless={place.kind !== "none" && (place.kind !== "chat" || !content.active)} minRem={chatRem} maxRem={isCovered ? 0 : undefined}>
                   <div inert={isCovered} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
                     <div ref={main} className={isCovered ? "nw-covered flex min-h-0 flex-1 flex-col" : "relative flex min-h-0 min-w-0 flex-1 flex-col"}>
                       <MainColumn
@@ -137,6 +137,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                   <TargetPane
                     key="panel"
                     id="panel"
+                    leads={isCovered}
                     defaultRem={dragged.panel ?? columns.right}
                     minRem={panelRem}
                     maxRem={isCovered ? undefined : SHELL_PANEL_REM.max}

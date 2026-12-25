@@ -285,7 +285,9 @@ it("leaves Router and a project that is gone without a side column", async () =>
   await waitFor(() => expect(screen.queryByRole("region", { name: "Billing" })).toBeNull());
   expect(screen.queryByRole("button", { name: "Work" })).toBeNull();
   act(() => { location.hash = "#/c/404"; });
-  expect(await screen.findByRole("alert")).toHaveTextContent("Project not available yet");
+  const missing = await screen.findByRole("alert");
+  expect(missing).toHaveTextContent("Project not available yet");
+  expect(missing.closest("[data-window-drag]")).not.toBeNull();
 });
 
 it("shares one column between Terminal and Work and keeps the terminal page under Settings", async () => {
@@ -596,4 +598,21 @@ it("gives the focus to the list when the window grew while the creation dialog w
   setWidth(700);
   await user.keyboard("{Escape}");
   await waitFor(() => expect(showList()).toHaveFocus());
+});
+
+it("gives the window controls room in the first column, and lets every header move the window", async () => {
+  const leading = () => [...document.querySelectorAll<HTMLElement>(".native-leading-pane [data-shell-header]")].map((header) => header.closest("section"));
+  const user = await open("#/w/90");
+  const worker = side("#9 Fix the double charge")!;
+  expect(projects()!.previousElementSibling).toHaveClass("window-controls-space");
+  expect(projects()!.previousElementSibling).toHaveAttribute("data-window-drag");
+  expect(leading()).toEqual([]);
+  for (const region of [chat(), worker]) expect(region.querySelector("header")).toHaveAttribute("data-window-drag");
+  setWidth(700);
+  expect(leading()).toEqual([chat()]);
+  await user.click(showList());
+  expect(projects()!.previousElementSibling).toBeNull();
+  await user.keyboard("{Escape}");
+  setWidth(580);
+  expect(leading()).toEqual([worker]);
 });

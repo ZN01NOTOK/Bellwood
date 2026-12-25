@@ -328,7 +328,7 @@ export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", 
   const name = <>{state && <StateMark state={state} />}<TruncatedText>{title}</TruncatedText></>;
   return (
     <section aria-label={title} className="t-panel" data-place={place}>
-      <header className="t-panel-head" data-back={onBack ? "" : undefined}>
+      <header data-window-drag data-shell-header className="t-panel-head" data-back={onBack ? "" : undefined}>
         {onBack && <TargetIconButton aria-label={backLabel} onClick={onBack}><TargetArrowLeft /></TargetIconButton>}
         <h2 className="t-panel-title">
           {titleMenu ? (

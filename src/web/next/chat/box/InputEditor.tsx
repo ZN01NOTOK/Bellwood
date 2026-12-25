@@ -21,7 +21,7 @@ import type { ButtonEvents } from "../../../use-press-guard.ts";
 import { useFileDrop } from "../../../useFileDrop.ts";
 import type { StopControl } from "../../../useStop.ts";
 import { useReturnOffer } from "../ReturnChat.tsx";
-import { begin, giveBack } from "./draft-use.ts";
+import { begin, giveBack, holdFor } from "./draft-use.ts";
 import type { EdgeItem } from "./edge.ts";
 import { EdgeCardView } from "./EdgeCardView.tsx";
 import { EdgeStrip } from "./EdgeStrip.tsx";
@@ -108,7 +108,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const [cursor, setCursor] = useState(value.length);
   useEffect(() => staging.ensurePreviews?.(), [staging]);
 
-  const { written, isReplying, turn } = useWritten(draft, staging);
+  const { written, holdsFiles, isReplying, turn } = useWritten(draft, staging);
   // The words that are on their way stay as they are until they have arrived.
   const isLocked = busy || isReplying;
   const hasWords = !isBlank(value);
@@ -116,11 +116,11 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const isReady = canWrite && hasContent && !isLocked;
 
   /** Words and files belong to the question that is there when they are begun, and to nothing that comes later. */
-  const put = (text: string, isBegun = !hasContent) => {
+  const put = (text: string, isBegun = !hasWords && !holdsFiles) => {
     if (isBegun) begin(draft, aboutNow(edge.question));
     draft.set(text);
   };
-  const add = (incoming: IncomingFiles) => { put(value); staging.add(incoming); };
+  const add = (incoming: IncomingFiles) => { put(value); holdFor(draft, incoming); staging.add(incoming); };
   const write = (text: string, at: number) => {
     caret.current = at;
     setCursor(at);
@@ -308,7 +308,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
               const text = event.currentTarget;
               if (!text.value.startsWith(`/${WORKER_COMMAND}`)) caretBeforePick.current = null;
               setCursor(text.selectionStart);
-              put(text.value, !hasContent || (isAllSelected.current && files.length === 0));
+              put(text.value, !holdsFiles && (!hasWords || isAllSelected.current));
               isAllSelected.current = false;
               // A failed upload is still there after a word is changed.
               if (notice && (notice.kind === "skipped" || files.length === 0)) staging.dismissNotice();

@@ -384,7 +384,8 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
     const focusRev = createStore<number>(() => 0);
     let subs = 0;
     const gc = () => {
-      if (subs === 0 && store.getState() === "" && pick.getState() === null && target.getState() === null) {
+      // One that already took its place stays.
+      if (slotsRef.current.get(key)?.slot === slot && subs === 0 && store.getState() === "" && pick.getState() === null && target.getState() === null) {
         slotsRef.current.delete(key);
       }
     };

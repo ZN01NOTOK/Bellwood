@@ -100,6 +100,15 @@ const attach = (...names: string[]) => {
   press("Add files");
   fireEvent.change(screen.getByLabelText("Choose files"), { target: { files: names.map((name) => new File(["x"], name)) } });
 };
+/** Drops a folder that is read only once this is called. */
+const attachFolder = (...names: string[]) => {
+  let finish: (entries: FileSystemEntry[]) => void = () => {};
+  const batch = new Promise<FileSystemEntry[]>((done) => { finish = done; });
+  const readEntries = vi.fn<FileSystemDirectoryReader["readEntries"]>().mockImplementationOnce(async (done) => done(await batch)).mockImplementation((done) => done([]));
+  const folder = { isDirectory: true, name: "shots", createReader: () => ({ readEntries }) };
+  fireEvent.paste(box(), { clipboardData: { files: [new File([], "shots")], items: [{ kind: "file", webkitGetAsEntry: () => folder }] } });
+  return () => act(async () => finish(names.map((name) => ({ isFile: true, name, file: (done: FileCallback) => done(new File(["x"], name)) }) as unknown as FileSystemEntry)));
+};
 const staged = () => screen.queryAllByRole("button", { name: /^Remove / }).map((one) => one.getAttribute("aria-label")!.slice("Remove ".length));
 const isOff = (name: string | RegExp) => button(name).getAttribute("aria-disabled") === "true";
 
@@ -601,7 +610,7 @@ describe("what is written under a question", () => {
     expect(staged()).toEqual([]);
   });
 
-  it("keeps words and files when either did not arrive, and uploads nothing twice", async () => {
+  it("keeps words and files when either did not arrive, and uploads the files anew, since the computer may have cleaned them up", async () => {
     const { reply } = await open();
     const uploads = () => sentTo().filter((path) => path.includes("/uploads"));
     write("As in these");
@@ -613,16 +622,90 @@ describe("what is written under a question", () => {
     expect([box().value, staged(), posts(RESOLVE(5)).length]).toEqual(["As in these", ["a.png", "b.txt"], 0]);
     await settle();
     press("Try again");
+    await reply(UPLOAD("a.png"), stored("a.png"));
     await reply(UPLOAD("b.txt"), stored("b.txt"));
     await reply(RESOLVE(5), { error: { code: "conflict", message: "Busy" } }, 403);
     expect(screen.getByRole("alert")).toHaveTextContent("Not sent. ");
     expect([box().value, staged()]).toEqual(["As in these", ["a.png", "b.txt"]]);
     await settle();
     press("Try again");
+    const anew = { ...stored("a.png"), path: "/home/u/uploads/2/a.png" };
+    await reply(UPLOAD("a.png"), anew);
+    await reply(UPLOAD("b.txt"), stored("b.txt"));
+    await waitFor(() => expect(posts(RESOLVE(5))).toHaveLength(2));
+    expect(posts(RESOLVE(5))[1]!.note).toBe(agentTextOf({ text: "As in these", meta: { attachments: [anew, stored("b.txt")] } }));
+    expect(uploads()).toEqual([1, 2, 3].flatMap(() => [UPLOAD("a.png"), UPLOAD("b.txt")]));
+  });
+
+  it("names the same files while it may still arrive, also when they went to another question meanwhile", async () => {
+    const { reply, answer, keyOf } = await open();
+    const [first5, next6] = [keyOf(5), keyOf(6)];
+    answer(`/d/${TOKYO}/api/conversations/1/messages?before=6`, { messages: [ask(5)], hasMore: false });
+    write("As in this");
+    attach("a.png");
+    enter();
+    await reply(UPLOAD("a.png"), stored("a.png"));
+    await reply(RESOLVE(5), { error: { code: "internal", message: "" } }, 502);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not sent, Tokyo didn’t answer"));
+    act(() => openCard(next6));
+    await settle();
+    enter();
+    await reply(UPLOAD("a.png"), { ...stored("a.png"), path: "/home/u/uploads/2/a.png" });
+    await reply(RESOLVE(6), { error: { code: "conflict", message: "Busy" } }, 403);
+    act(() => openCard(first5));
+    await settle();
+    enter();
     await waitFor(() => expect(posts(RESOLVE(5))).toHaveLength(2));
     const [first, second] = posts(RESOLVE(5));
     expect(second).toEqual(first);
-    expect(uploads()).toEqual([UPLOAD("a.png"), UPLOAD("b.txt"), UPLOAD("b.txt")]);
+    expect(sentTo().filter((path) => path === UPLOAD("a.png"))).toHaveLength(2);
+  });
+
+  it.each<[string, (own: Awaited<ReturnType<typeof open>>, read: () => Promise<void>) => Promise<void>]>([
+    ["after a visit elsewhere", async ({ show }, read) => { show(WORKER); show(1); await read(); }],
+    ["during a visit elsewhere", async ({ show }, read) => { show(WORKER); await read(); show(1); }],
+    ["after words came and went", async (_, read) => { write("As in"); write(""); await read(); }],
+    ["after words that were begun beside another question", async ({ push }, read) => {
+      push(messageChange(11, "message.created", ask(7)));
+      write("As in these");
+      await read();
+    }],
+  ])("keeps the question that a folder was dropped at when it is read %s", async (_, visit) => {
+    const own = await open();
+    press("Next question");
+    await visit(own, attachFolder("a.png"));
+    await waitFor(() => expect(staged()).toEqual(["a.png"]));
+    expect([question().textContent, says()[1]]).toEqual([expect.stringContaining("Question 6?"), "Reply"]);
+    await settle();
+    enter();
+    await own.reply(UPLOAD("a.png"), stored("a.png"));
+    await waitFor(() => expect(posts(RESOLVE(6))).toMatchObject([{ note: noteWith(box().value, "a.png") }]));
+    expect(own.send).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, (own: Awaited<ReturnType<typeof open>>) => void, string, string]>([
+    ["was closed with the cross", () => press("Not now"), "", "Send"],
+    ["was left with the arrow", () => press("Next question"), "Question 6?", "Reply"],
+    ["was answered elsewhere", ({ push }) => push(messageChange(11, "message.updated", ask(5, { answered: true, chosenOption: "No 5" }))), "Question 6?", "Send"],
+  ])("treats a folder like files that are there when its question %s while it is read", async (_, change, shows, label) => {
+    const own = await open();
+    const read = attachFolder("a.png");
+    own.show(WORKER);
+    own.show(1);
+    await settle();
+    change(own);
+    await read();
+    await waitFor(() => expect([staged(), screen.queryByRole("group", { name: "Question" })?.textContent ?? "", says()[1]]).toEqual([["a.png"], expect.stringContaining(shows), label]), { timeout: 3_000 });
+  });
+
+  it("forgets the question of a folder that had nothing in it", async () => {
+    const { push, kept } = await open();
+    await attachFolder()();
+    act(() => kept.staging.of(conversationKey(TOKYO, 1)).dismissNotice());
+    push(messageChange(11, "message.updated", ask(5, { answered: true, chosenOption: "No 5" })));
+    await waitFor(() => expect(question()).toHaveTextContent("Question 6?"), { timeout: 3_000 });
+    write("Yes");
+    expect(says()[1]).toBe("Reply");
   });
 
   it.each<[string, (own: Awaited<ReturnType<typeof open>>) => void, string]>([
@@ -665,8 +748,9 @@ describe("what is written under a question", () => {
     write("Short");
     await settle();
     enter();
+    await reply(UPLOAD("a.png"), stored("a.png"));
     await waitFor(() => expect(posts(RESOLVE(5))).toMatchObject([{ note: noteWith("Short", "a.png") }]));
-    expect(sentTo()).toEqual([UPLOAD("a.png"), RESOLVE(5)]);
+    expect(sentTo()).toEqual([UPLOAD("a.png"), UPLOAD("a.png"), RESOLVE(5)]);
   });
 
   it("stays a command, and a message while a Worker model is chosen", async () => {

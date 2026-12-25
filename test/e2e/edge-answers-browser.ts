@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { after, before, it, type TestContext } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { APP_APPROVAL_SETTLED_LABELS, askOf } from "../../src/shared/index.ts";
@@ -606,10 +606,12 @@ for (const theme of ["light", "dark"] as const) void it(`answers with words, a p
   await page.getByRole("dialog").getByRole("img", { name: "Screen shot 1.png" }).waitFor();
 });
 
-void it("answers with a file alone, and keeps it for another try without a second upload", async (t) => {
+void it("answers with a file alone, and uploads it anew for another try unless the answer may have arrived", async (t) => {
   const own = project();
   const [first, second] = [own.ask("Which rates do we use?"), own.ask("And after that?")];
   const { page, posts, answers } = await open(t, own);
+  let note = "";
+  page.on("request", (request) => { if (request.url().endsWith("/resolve")) note = (request.postDataJSON() as { note: string }).note; });
   const uploads = () => posts.filter((path) => path.endsWith("/uploads")).length;
   const staged = page.getByRole("list", { name: "Files to send" });
   await shown(page, "Which rates do we use?");
@@ -622,18 +624,28 @@ void it("answers with a file alone, and keeps it for another try without a secon
   await shoot(page, "21-upload-failed");
   assert.deepEqual([uploads(), answers().length, await staged.count()], [1, 0, 1]);
   await page.unroute("**/uploads?**");
-  await page.route("**/resolve", (route) => route.abort());
+  await page.route("**/resolve", (route) => route.fulfill({ status: 403, json: { error: { code: "forbidden", message: "Busy" } } }));
   await settle(page);
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByRole("alert").filter({ hasText: "Not sent" }).waitFor();
+  assert.deepEqual([uploads(), named(note)], [2, ["rates.txt"]]);
+  // The computer cleans up what it was given long ago.
+  const old = /^- `(.+)`$/mu.exec(note)![1]!;
+  assert.ok(old.startsWith(dir));
+  rmSync(dirname(old), { recursive: true });
+  await page.unroute("**/resolve");
+  await page.route("**/resolve", (route) => route.abort());
+  await settle(page);
+  await Promise.all([page.waitForRequest("**/resolve"), page.getByRole("button", { name: "Try again" }).click()]);
+  await page.getByRole("alert").filter({ hasText: "Not sent" }).waitFor();
   await shoot(page, "22-answer-failed");
-  assert.deepEqual([uploads(), answers().length, await staged.count(), own.outcome(first)], [2, 1, 1, "waiting"]);
+  assert.deepEqual([uploads(), answers().length, await staged.count(), own.outcome(first)], [3, 2, 1, "waiting"]);
   await page.unroute("**/resolve");
   await settle(page);
   await page.getByRole("button", { name: "Try again" }).click();
   await shown(page, "And after that?");
   await staged.waitFor({ state: "detached" });
   await page.getByRole("log").getByRole("button", { name: /rates\.txt/ }).waitFor();
-  assert.deepEqual([uploads(), answers().length, named(own.note(first)), own.outcome(second), messages(posts)], [2, 2, ["rates.txt"], "waiting", 0]);
+  assert.deepEqual([uploads(), answers().length, named(own.note(first)), own.outcome(second), messages(posts)], [3, 3, ["rates.txt"], "waiting", 0]);
   await shoot(page, "23-file-alone");
 });

@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from "react";
 import { attachmentsOf, isHandoverTraffic, isRewoundMessage, isSilentTriggerMessage } from "../../../shared/index.ts";
 import type { ConversationId, Message, MessageId, SessionState } from "../../../shared/index.ts";
 import type { TurnSummary } from "../../../shared/turn.ts";
+import { useLastAnswer } from "../../data-view.ts";
 import type { DeviceKey } from "../../devices.ts";
 import { groupMessages, liveTurnKeyOf, visibleMessages } from "../../selectors.ts";
 import type { ConversationView, OlderState, PendingMessage } from "../../state.ts";
@@ -33,6 +34,7 @@ import { lineAfterWork, useRunningLine } from "./messages/running-line.ts";
 import type { RunningLine } from "./messages/running-line.ts";
 import { Turn } from "./messages/Turn.tsx";
 import { useChatPicture } from "./messages/use-chat-picture.ts";
+import { placeAnswers, showsAnswer } from "./own-answers.ts";
 
 /** Everything that one conversation shows. */
 export interface ChatSource {
@@ -110,11 +112,16 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
   const pending = isDetached ? NO_PENDING : source.pending;
   const after = isDetached ? null : end;
   const older = jump.history ? jump.older : source.older;
-  const messages = useMemo(() => visibleMessages(loaded), [loaded]);
+  const messages = useMemo(() => placeAnswers(visibleMessages(loaded)), [loaded]);
   const grouped = groupMessages(messages, turns);
 
   const { player } = useChatActs();
   const play = useSyncExternalStore(player.subscribe, player.snapshot);
+  const last = useLastAnswer();
+  const answers = useMemo(() => (last.clientId !== null && showsAnswer(messages, last.clientId) ? last.count : 0), [messages, last]);
+  useEffect(() => {
+    if (answers > 0) player.hurry();
+  }, [player, answers]);
   // The end of a turn arrives just before the session says that nothing runs.
   const isOver = turns?.some(({ id: turn, status }) => turn === session?.activeTurnId && status === "ended") === true;
   const heldLine = useHeldLine(useRunningLine(isOver ? null : session), play.isBusy);
@@ -132,6 +139,7 @@ export function LogRows({ source, place = "main", end = null, readerRef, jump, f
     items: rows,
     firstId: messages[0]?.id,
     pending,
+    ownCount: answers,
     lastKey: `${messages.findLast(addsRow)?.id ?? 0}:${pending.length}:${isBusy}:${after !== null}`,
     streaming: isStreaming,
     hasMore,

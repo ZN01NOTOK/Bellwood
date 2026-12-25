@@ -68,10 +68,10 @@ function project(name = `Billing ${++projects}`): Project {
     },
     say: (text) => ledger.applyDriverEvent(sessionId, { type: "agent.text", uuid: `edge-${pm.id}-${++said}`, text, at: Date.now() }),
     outcome(itemId) {
-      const ask = askOf(view().messages.find((message) => message.id === asked.get(itemId))!);
+      const ask = askOf(ledger.getMessage(asked.get(itemId)!)!);
       return ask?.closed ? "closed" : ask?.answered ? ask.chosenOption ?? "answered" : "waiting";
     },
-    note: (itemId) => askOf(view().messages.find((message) => message.id === asked.get(itemId))!)?.answerNote ?? "",
+    note: (itemId) => askOf(ledger.getMessage(asked.get(itemId)!)!)?.answerNote ?? "",
     worker(title) {
       const { worker } = ledger.hubCall(sessionId, "worker.start", { title, task: "Check the totals", vendor: "codex", noWorktree: true, noOuterSandbox: true, caps: "custom", allow: [COMPUTER_USE] },
         { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false }, capabilityInventory: COMPUTER_USE_INVENTORY } as never).data;
@@ -396,4 +396,78 @@ for (const theme of ["light", "dark"] as const) void it(`keeps a message that wa
   await shoot(page, `10-too-long-${theme}`);
   await field(page).fill("x".repeat(2_000));
   await shown(page, "How long is it cached?");
+});
+
+for (const theme of ["light", "dark"] as const) void it(`shows an answer to an old question at the end of the conversation, once (${theme})`, async (t) => {
+  const own = project();
+  const [first, second, third] = [own.ask("Which day do we move the invoices?", ["Friday", "Monday"]), own.ask("Do we keep the old totals?", ["Keep them", "Drop them"]), own.ask("Who tells the shops?", ["Support", "Sales"])];
+  for (let i = 1; i <= 40; i++) {
+    if (i % 4 === 0) server.ledger.postUserMessage({ conversationId: own.conversationId, clientId: `later-${i}`, text: `And what about batch ${i}?` });
+    else own.say(`Batch ${i} is through. The totals match, and nothing was sent twice.`);
+  }
+  const { page } = await open(t, own, { theme });
+  const log = page.getByRole("log");
+  const mine = (text: string) => log.locator(".t-own").filter({ hasText: text });
+  const isInView = async (text: string) => {
+    const [box, view] = [await mine(text).boundingBox(), await log.boundingBox()];
+    return box !== null && view !== null && box.y >= view.y && box.y + box.height <= view.y + view.height;
+  };
+  /** The most copies of these words that any frame showed since. */
+  const watch = async (text: string) => {
+    await page.evaluate(`(() => {
+      const seen = window.seen = { most: 0 };
+      const look = () => {
+        seen.most = Math.max(seen.most, [...document.querySelectorAll(".t-own")].filter((el) => el.textContent.includes(${JSON.stringify(text)})).length);
+        requestAnimationFrame(look);
+      };
+      look();
+    })()`);
+    return () => page.evaluate<number>("window.seen.most");
+  };
+  const up = async (by: number) => {
+    await log.hover();
+    await page.mouse.wheel(0, -by);
+    await page.waitForTimeout(150);
+  };
+
+  await shown(page, "Which day do we move the invoices?");
+  await settle(page);
+  await up(500);
+  const typed = await watch("Next Tuesday, after the audit");
+  await field(page).fill("Next Tuesday, after the audit");
+  await field(page).press("Enter");
+  await shown(page, "Do we keep the old totals?");
+  await mine("Next Tuesday, after the audit").waitFor();
+  await page.waitForTimeout(300);
+  assert.deepEqual([own.note(first), await isInView("Next Tuesday, after the audit"), await typed()], ["Next Tuesday, after the audit", true, 1]);
+  await shoot(page, `11-old-typed-${theme}`);
+
+  await up(500);
+  const clicked = await watch("Keep them");
+  await settle(page);
+  await row(page, "Keep them").click();
+  await shown(page, "Who tells the shops?");
+  await mine("Keep them").waitFor();
+  await page.waitForTimeout(300);
+  assert.deepEqual([own.outcome(second), await isInView("Keep them"), await clicked()], ["Keep them", true, 1]);
+  await shoot(page, `12-old-clicked-${theme}`);
+
+  await up(500);
+  const before = await log.evaluate((el) => el.scrollTop);
+  server.ledger.resolveRouterItem(third, { clientId: "elsewhere", optionIndex: 0, note: "By mail" });
+  await question(page).waitFor({ state: "detached" });
+  assert.equal(await log.evaluate((el) => el.scrollTop), before);
+  await page.getByRole("button", { name: "Scroll to bottom" }).click();
+  await mine("By mail").waitFor();
+  assert.equal(await log.getByText("Router 拍板").count(), 0);
+  await shoot(page, `13-all-three-${theme}`);
+
+  await page.reload();
+  await mine("By mail").waitFor();
+  assert.deepEqual([await mine("Next Tuesday").count(), await mine("Keep them").count()], [1, 1]);
+  const top = log.getByText("Which day do we move the invoices?");
+  for (let i = 0; i < 40 && !((await top.count()) > 0 && (await log.evaluate((el) => el.scrollTop)) === 0); i++) await up(700);
+  await page.waitForTimeout(300);
+  assert.deepEqual([(await top.boundingBox())!.y > 0, await mine("Next Tuesday").count(), await mine("Keep them").count(), await mine("By mail").count()], [true, 0, 0, 0]);
+  await shoot(page, `14-old-questions-${theme}`);
 });

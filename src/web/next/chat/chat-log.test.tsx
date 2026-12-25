@@ -299,6 +299,23 @@ describe("Copy", () => {
     expect(screen.getByText("Worked for 3m").compareDocumentPosition(answer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("shows an answer once, where it was given, and moves it there from under its question", () => {
+    const ask = makeMessage({ id: 2, text: "Merge it?", meta: { needsUser: true, options: ["Yes", "No"], answered: true, chosenOption: "Yes", answerNote: "On Friday" } });
+    const later = [makeUserMessage({ id: 3, text: "Something else" }), makeMessage({ id: 4, text: "Done" })];
+    const wake = makeSystemMessage({ id: 5, status: "queued", text: "【Router 拍板】关于「Merge it?」\n定案：Yes\n补充说明：On Friday", event: { event: "pm.wakeup", source: "router", ref: "router-resolve:1:click" } });
+    const other = makeSystemMessage({ id: 6, status: "queued", text: "【Step ready】 Dispatch it", event: { event: "pm.wakeup", source: "task_graph", ref: "ready" } });
+    const answer = () => screen.getByText(/^Yes\s+On Friday$/);
+    const view = show(sourceOf([ask, ...later]));
+    expect(isBefore(answer(), screen.getByText("Something else"))).toBe(true);
+    view.show(sourceOf([ask, ...later, wake, other]));
+    expect(isBefore(screen.getByText("Done"), answer())).toBe(true);
+    expect(isBefore(answer(), screen.getByText("Step ready"))).toBe(true);
+    expect(answer().closest(".t-own")).not.toBeNull();
+    expect(screen.queryByText("Router 拍板")).toBeNull();
+    view.show(sourceOf([...later, wake]));
+    expect(answer()).toBeInTheDocument();
+  });
+
   it("leaves nothing of a message that was taken back, and only an outline of one that was not sent", () => {
     show(sourceOf([makeUserMessage({ id: 1, text: "never mind", meta: { rewound: true } }), makeUserMessage({ id: 2, text: "not sent yet", status: "cancelled" })]));
     expect(screen.queryByText("never mind")).toBeNull();

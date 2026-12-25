@@ -133,6 +133,8 @@ async function findCard({ subject, client, hub }: Attempt): Promise<Found> {
 /** Every answer of this page on its way. A card is sent once at a time, whichever screens show it, and none of them hides it before the ledger has the answer. */
 export class CardAnswers {
   readonly store: StoreApi<Readonly<Record<string, CardAnswerState | undefined>>> = createStore(() => ({}));
+  /** The last answer from this page that arrived: the number of its request, and how many there were. */
+  readonly arrivedLast: StoreApi<{ readonly clientId: string | null; readonly count: number }> = createStore(() => ({ clientId: null, count: 0 }));
   private readonly attempts = new Map<string, Attempt>();
 
   get(key: string): CardAnswerState | undefined {
@@ -253,6 +255,7 @@ export class CardAnswers {
     this.end(attempt);
     if (attempt.subject.draftKey !== undefined) clearDecisionDraft(attempt.subject.draftKey);
     attempt.request.onArrived?.();
+    this.arrivedLast.setState(({ count }) => ({ clientId: attempt.clientId, count: count + 1 }));
     // The same step can ask again under the same name.
     if (isStep(attempt.subject.id)) this.drop(attempt.key);
     else this.set(attempt.key, { phase: "answered", reply: attempt.request.reply, error: null, unsure: false });

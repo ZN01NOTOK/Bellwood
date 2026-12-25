@@ -99,3 +99,6 @@ export function useMessageAnswer(subject: MessageSubject, client: HubClient): { 
     submit: (request) => cardAnswers.submit({ ...card, device, ...(conversationId !== null && { conversationId }) }, request, { client, hub: source.hub(device) }),
   };
 }
+
+/** The last answer from this page that arrived. The count only grows. */
+export const useLastAnswer = (): { readonly clientId: string | null; readonly count: number } => useStore(cardAnswers.arrivedLast);

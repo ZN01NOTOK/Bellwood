@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { API_PATHS, type CommandsResponse, type ComposerCommand, type FileEntry, type FilesResponse, type WorkerPick } from "../shared/index.ts";
 import type { KeyboardEvent } from "react";
 import { readJson } from "./client.ts";
-import { detectComposerTrigger, insertSelection, rankCommands, removeLeadingCommand, splitPath } from "./composer-trigger.ts";
+import { detectComposerTrigger, insertSelection, rankCommands, removeLeadingCommand, splitPath, startsCommand } from "./composer-trigger.ts";
 import { ADD_PROVIDER_LABEL, useModelCatalogs } from "./models.tsx";
 import { useHubQueryClient } from "./query-client.ts";
 import type { SlimeLook } from "../shared/slimes.ts";
@@ -115,7 +115,7 @@ export function useComposerSuggest({
   }, [detected]);
 
   const commandOpen = trigger?.kind === "command" && source !== undefined;
-  const leadingSlash = enabled && source !== undefined && value.startsWith("/") && !value.slice(1).split(/\s/, 1)[0]!.includes("/");
+  const leadingSlash = enabled && source !== undefined && startsCommand(value);
   const hubCommands = source?.hubCommands ?? NO_COMMANDS;
   const hasHub = hubCommands.length > 0;
   const catalogs = useModelCatalogs(hasHub && (trigger?.kind === "command" || trigger?.kind === "worker"));

@@ -3,11 +3,12 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { useMemo } from "react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyRouterSlice, type AppApprovalSummary, type Message, type RouterDecisionItem, type SandboxApprovalSummary, type StateSnapshot, type WaitingCoverage } from "../../../../shared/index.ts";
+import { emptyRouterSlice, MAX_DECISION_NOTE_CHARS, type AppApprovalSummary, type Message, type RouterDecisionItem, type SandboxApprovalSummary, type StateSnapshot, type TaskGraph, type WaitingCoverage } from "../../../../shared/index.ts";
 import { ChatHost } from "../../../chat-host.tsx";
 import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
 import { DeviceReadsProvider, WaitingProvider } from "../../../data-view.ts";
 import { DeviceScope } from "../../../device-scope.tsx";
+import { conversationKey } from "../../../devices.ts";
 import { SETTLE_MS } from "../../../limits.ts";
 import { createLiveStreamStore } from "../../../stream-store.ts";
 import { rig, secretSnapshot, TOKYO } from "../../../test-reads.ts";
@@ -37,7 +38,7 @@ const snapshot = (over: Partial<StateSnapshot> = {}) => secretSnapshot("plan", {
 const permissions = { router: emptyRouterSlice(), conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1 } }), makeConvSnapshot([], { workerId: 3, conversation: { kind: "worker", id: WORKER, pmId: 1 } })] };
 
 const RESOLVE = (id: number) => `/d/${TOKYO}/api/router/items/${id}0/resolve`;
-const posts = (path: string) => vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url) === path && init?.method === "POST").map(([, init]) => JSON.parse(String(init!.body)) as { clientId: string; optionIndex: number; decision?: string });
+const posts = (path: string) => vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url) === path && init?.method === "POST").map(([, init]) => JSON.parse(String(init!.body)) as { clientId: string; optionIndex: number | null; note?: string; decision?: string });
 const sentTo = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => String(url));
 const proof = (id: number, chosenOption = `Yes ${id}`) => ({ item: item(id, { status: "resolved", resolution: { chosenIndex: 0, chosenOption, note: "", actor: "router", resolvedAt: 1, clientId: posts(RESOLVE(id)).at(-1)!.clientId } }) });
 
@@ -46,13 +47,20 @@ async function open(over: Partial<StateSnapshot> = {}, first = 1, isSide = false
   own.answer(`/d/${TOKYO}/api/state`, snapshot(over));
   await own.start();
   await reachRemote(own.socketOf(TOKYO));
-  const send = vi.fn();
+  const send = vi.fn<(id: number, text: string, files: File[]) => void>();
+  const kept = {} as { drafts: ReturnType<typeof useDraftStore<string>>; staging: ReturnType<typeof useStagingStore<string>> };
   const streams = createLiveStreamStore();
   const hub = { stop: vi.fn(), rewind: vi.fn(() => null), retrySend: vi.fn() };
   function Shell({ children }: { children: ReactNode }) {
+    /** As the shell does with a message without files. */
+    const sendAndClear = (id: number, text: string, files: File[]) => {
+      send(id, text, files);
+      if (files.length === 0) kept.drafts.of(conversationKey(TOKYO, id)).set("");
+    };
     const drafts = useDraftStore<string>(false);
     const staging = useStagingStore<string>();
-    const content = useMemo(() => ({ send, actions: { retry: {}, onRetryMessage: vi.fn() }, openManageProviders: vi.fn(), handleLoadOlder: vi.fn(), drafts, staging }) as unknown as ShellContent, [drafts, staging]);
+    Object.assign(kept, { drafts, staging });
+    const content = useMemo(() => ({ send: sendAndClear, actions: { retry: {}, onRetryMessage: vi.fn() }, openManageProviders: vi.fn(), handleLoadOlder: vi.fn(), drafts, staging }) as unknown as ShellContent, [drafts, staging]);
     return <ChatHost content={content} streams={streams} hub={hub} computer="Tokyo">{children}</ChatHost>;
   }
   const at = (id: number) => (
@@ -74,7 +82,7 @@ async function open(over: Partial<StateSnapshot> = {}, first = 1, isSide = false
   };
   const push = (change: Parameters<ReturnType<typeof own.socketOf>["push"]>[0]) => act(() => own.socketOf(TOKYO).push(change));
   const keyOf = (messageId: number) => own.store.getSnapshot().waiting.get(TOKYO)!.pms.get(1)!.cards.find(({ askMessageId }) => askMessageId === messageId)!.key;
-  return { ...own, reply, push, keyOf, send, show: (id: number) => view.rerender(at(id)) };
+  return { ...own, kept, hub, reply, push, keyOf, send, show: (id: number) => view.rerender(at(id)) };
 }
 
 const settle = () => act(async () => { vi.advanceTimersByTime(SETTLE_MS); });
@@ -86,7 +94,7 @@ const isOff = (name: string | RegExp) => button(name).getAttribute("aria-disable
 
 beforeEach(() => {
   localStorage.clear();
-  keptCards.setState({ folded: [], opened: null });
+  keptCards.setState({ folded: {}, opened: null });
   vi.useFakeTimers({ toFake: ["performance"] });
 });
 afterEach(() => {
@@ -332,5 +340,386 @@ describe("a step to do elsewhere", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t check, Tokyo didn’t answer"));
     push(messageChange(12, "message.updated", { ...step, meta: { ...step.meta, answered: true } as Message["meta"] }));
     expect(screen.queryByRole("group", { name: "Permission" })).toBeNull();
+  });
+});
+
+const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+const write = (value: string) => fireEvent.change(box(), { target: { value } });
+const enter = () => fireEvent.keyDown(box(), { key: "Enter" });
+/** What the empty box and Send say. */
+const says = () => [box().placeholder, screen.getByRole("button", { name: /^(Send|Reply|Send back|Sending|Stop)$/ }).getAttribute("aria-label")];
+const replied = (id: number, note: string) => ({ item: item(id, { status: "resolved", resolution: { chosenIndex: null, chosenOption: null, note, actor: "router", resolvedAt: 1, clientId: posts(RESOLVE(id)).at(-1)!.clientId } }) });
+const REPLY = ["Reply to this question", "Reply"];
+const MESSAGE = ["Message plan", "Send"];
+const arrives = (id: number, seq = 11) => [changeOf(seq, "router.item.created", { item: item(id) }), messageChange(seq + 1, "message.created", ask(id))] as const;
+const none = { router: emptyRouterSlice(), conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1 } }), makeConvSnapshot([], { workerId: 3, conversation: { kind: "worker" as const, id: WORKER, pmId: 1 } })] };
+const only5 = { router: { ...emptyRouterSlice(), items: [item(5)] }, conversations: [makeConvSnapshot([ask(5)], { conversation: { id: 1, pmId: 1 } }), none.conversations[1]!] };
+
+describe("what is written under a question", () => {
+  it("answers the one that shows, once, stays in the box until it arrived, and then the next one shows", async () => {
+    const { reply, send } = await open();
+    expect(says()).toEqual(REPLY);
+    write("  Ten minutes ");
+    enter();
+    enter();
+    expect(posts(RESOLVE(5))).toMatchObject([{ optionIndex: null, note: "Ten minutes" }]);
+    expect([box().value, box().readOnly, says()[1]]).toEqual(["  Ten minutes ", true, "Sending"]);
+    press(/Yes 5/);
+    await reply(RESOLVE(5), replied(5, "Ten minutes"));
+    expect(question()).toHaveTextContent("Question 6?");
+    expect([box().value, box().readOnly, ...says()]).toEqual(["", false, ...REPLY]);
+    expect(sentTo()).toEqual([RESOLVE(5)]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("answers the one that the arrow turned to, and takes no press in its first half second", async () => {
+    await open();
+    write("In memory");
+    press("Next question");
+    expect(question()).toHaveTextContent("Question 6?");
+    enter();
+    fireEvent.click(button("Reply"));
+    expect(sentTo()).toEqual([]);
+    expect(box()).toHaveValue("In memory");
+    await settle();
+    fireEvent.click(button("Reply"));
+    expect(posts(RESOLVE(6))).toMatchObject([{ optionIndex: null, note: "In memory" }]);
+    expect(sentTo()).toEqual([RESOLVE(6)]);
+  });
+
+  it("does not send with a press on Send that began at the question before", async () => {
+    await open();
+    write("In memory");
+    fireEvent.pointerDown(button("Reply"), { pointerId: 1, button: 0 });
+    press("Next question");
+    await settle();
+    fireEvent.pointerUp(button("Reply"), { pointerId: 1, button: 0 });
+    fireEvent.click(button("Reply"), { detail: 1 });
+    expect(sentTo()).toEqual([]);
+  });
+
+  it("goes nowhere when someone else answered, and waits in the box for the next question", async () => {
+    const { push, send } = await open();
+    write("Ten minutes");
+    push(messageChange(11, "message.updated", ask(5, { answered: true, chosenOption: "No 5" })));
+    expect(question()).toHaveTextContent("Already answered");
+    await settle();
+    enter();
+    expect(isOff("Reply")).toBe(true);
+    await waitFor(() => expect(question()).toHaveTextContent("Question 6?"), { timeout: 3_000 });
+    enter();
+    expect(sentTo()).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+    expect(box()).toHaveValue("Ten minutes");
+  });
+
+  it("is not sent to the chat by the press that was meant for a question the project manager just closed", async () => {
+    const { push, send } = await open(only5);
+    write("Ten minutes");
+    push(messageChange(11, "message.updated", ask(5, { answered: true, closed: true })));
+    enter();
+    expect(send).not.toHaveBeenCalled();
+    expect(box()).toHaveValue("Ten minutes");
+    await settle();
+    expect(says()[1]).toBe("Send");
+    enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith(1, "Ten minutes", []);
+  });
+
+  it("stays a message when the question came later, also after a visit elsewhere, until it is written anew", async () => {
+    const { push, send, show } = await open(none);
+    expect(says()).toEqual(["What should plan work on first?", "Send"]);
+    write("Half a sen");
+    for (const change of arrives(5)) push(change);
+    expect(question()).toHaveTextContent("Question 5?");
+    write("Half a sentence");
+    expect(says()[1]).toBe("Send");
+    show(WORKER);
+    show(1);
+    expect(says()[1]).toBe("Send");
+    write("");
+    expect(says()).toEqual(REPLY);
+    write("Yes");
+    expect(says()[1]).toBe("Reply");
+    show(WORKER);
+    show(1);
+    expect([box().value, says()[1]]).toEqual(["Yes", "Reply"]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("answers after the message was sent, or when all of it was selected and replaced", async () => {
+    const { push, send } = await open(none);
+    write("Half a sentence");
+    for (const change of arrives(5)) push(change);
+    enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith(1, "Half a sentence", []);
+    expect(says()).toEqual(REPLY);
+    await settle();
+    write("One");
+    expect(says()[1]).toBe("Reply");
+    press("Not now");
+    write("");
+    write("Two");
+    for (const change of arrives(6, 13)) push(change);
+    expect(says()[1]).toBe("Send");
+    box().setSelectionRange(0, 3);
+    fireEvent.select(box());
+    write("T");
+    expect(says()[1]).toBe("Reply");
+  });
+
+  it("is a message with files, and an answer again without them", async () => {
+    const { send, kept, show } = await open();
+    write("As in the picture");
+    const staging = () => kept.staging.of(conversationKey(TOKYO, 1));
+    const file = new File(["x"], "a.txt", { type: "text/plain" });
+    act(() => staging().add([file]));
+    show(1);
+    expect(says()).toEqual(MESSAGE);
+    enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith(1, "As in the picture", [file]);
+    expect(question()).toHaveTextContent("Question 5?");
+    act(() => staging().remove(staging().files[0]!.key));
+    show(1);
+    expect([box().value, says()[1]]).toEqual(["As in the picture", "Reply"]);
+    expect(sentTo()).toEqual([]);
+  });
+
+  it("stays a command, and a message while a Worker model is chosen", async () => {
+    const { send, kept } = await open();
+    write("/compact now");
+    expect(says()[1]).toBe("Send");
+    enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith(1, "/compact now", []);
+    act(() => kept.drafts.of(conversationKey(TOKYO, 1)).setPick({ vendor: "codex", model: null, effort: null }));
+    expect(says()).toEqual(MESSAGE);
+    write("Draw it");
+    enter();
+    expect(send).toHaveBeenLastCalledWith(1, "Draw it", []);
+    expect(sentTo()).toEqual([]);
+  });
+
+  it("is kept whole when it is too long, and comes back to its own question or goes as a message", async () => {
+    const { send } = await open();
+    press("Next question");
+    await settle();
+    const long = "x".repeat(MAX_DECISION_NOTE_CHARS + 1);
+    write(long);
+    expect(screen.getByRole("alert")).toHaveTextContent("This reply is too long");
+    expect(isOff("Reply")).toBe(true);
+    enter();
+    write(long.slice(1));
+    expect(question()).toHaveTextContent("Question 6?");
+    write(long);
+    await settle();
+    press("Dismiss");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Question" })).toBeNull();
+    expect(box()).toHaveValue(long);
+    await settle();
+    enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith(1, long, []);
+    expect(sentTo()).toEqual([]);
+  });
+
+  it("stays when it was refused, and goes again as it reads by then, from the box or from the notice", async () => {
+    const { reply } = await open();
+    const refuse = () => reply(RESOLVE(5), { error: { code: "conflict", message: "Busy" } }, 403);
+    write("Ten");
+    enter();
+    await refuse();
+    expect(screen.getByRole("alert")).toHaveTextContent("Not sent. ");
+    expect([box().value, box().readOnly, says()[1]]).toEqual(["Ten", false, "Reply"]);
+    write("Ten minutes");
+    enter();
+    await refuse();
+    write("Ten minutes, then");
+    await settle();
+    press("Try again");
+    expect(posts(RESOLVE(5)).map(({ note }) => note)).toEqual(["Ten", "Ten minutes", "Ten minutes, then"]);
+    await reply(RESOLVE(5), replied(5, "Ten minutes, then"));
+    expect(box()).toHaveValue("");
+  });
+
+  it("can only be sent again as it was while it may still arrive", async () => {
+    const { reply, answer } = await open();
+    answer(`/d/${TOKYO}/api/conversations/1/messages?before=6`, { messages: [ask(5)], hasMore: false });
+    write("Ten minutes");
+    enter();
+    await reply(RESOLVE(5), { error: { code: "internal", message: "" } }, 502);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not sent, Tokyo didn’t answer"));
+    expect(box()).toHaveValue("Ten minutes");
+    write("Never");
+    enter();
+    expect(screen.getByRole("alert")).toHaveTextContent("Your earlier answer may still arrive");
+    expect(posts(RESOLVE(5))).toHaveLength(1);
+    write("Ten minutes");
+    enter();
+    const [first, second] = posts(RESOLVE(5));
+    expect(second).toEqual(first);
+    await reply(RESOLVE(5), replied(5, "Ten minutes"));
+    expect([box().value, question().textContent]).toEqual(["", expect.stringContaining("Question 6?")]);
+  });
+
+  it("leaves the box also when it arrives while another conversation is open", async () => {
+    const { reply, show, kept } = await open();
+    write("Ten minutes");
+    enter();
+    show(WORKER);
+    expect(kept.drafts.of(conversationKey(TOKYO, 1)).get()).toBe("Ten minutes");
+    await reply(RESOLVE(5), replied(5, "Ten minutes"));
+    show(1);
+    expect([box().value, question().textContent]).toEqual(["", expect.stringContaining("Question 6?")]);
+  });
+
+  it("goes nowhere while its computer is away", async () => {
+    const { socketOf, send } = await open();
+    write("Ten minutes");
+    act(() => socketOf(TOKYO).drop());
+    await waitFor(() => expect(isOff("Reply")).toBe(true));
+    enter();
+    expect(send).not.toHaveBeenCalled();
+    expect(sentTo()).toEqual([]);
+    expect(box()).toHaveValue("Ten minutes");
+  });
+
+  it("waits until the question was read in full, rather than going as a message", async () => {
+    const { reply, take, send } = await open({ ...none, waitingCoverage: { ...LISTED, decisionsTruncated: true } });
+    await reply(`/d/${TOKYO}/api/pms/1/pending-cards?view=waiting`, { cards: [{ origin: "decision", itemId: 90, askMessageId: 9, question: "How long?", createdAt: 9 }], next: null, seq: 10, serverNow: Date.now() });
+    await waitFor(() => expect(question()).toHaveTextContent("How long?"));
+    await settle();
+    write("Ten minutes");
+    expect(isOff("Reply")).toBe(true);
+    enter();
+    expect(send).not.toHaveBeenCalled();
+    expect(sentTo()).toEqual([]);
+    const original = await take(`/d/${TOKYO}/api/conversations/1/messages?before=10`);
+    await act(async () => original.reply({ messages: [ask(9)], hasMore: false }));
+    await waitFor(() => expect(isOff("Reply")).toBe(false));
+    enter();
+    expect(posts(RESOLVE(9))).toMatchObject([{ optionIndex: null, note: "Ten minutes" }]);
+  });
+
+  it("leaves Stop alone, with the button and with Escape", async () => {
+    const working = makeSession({ sessionId: 1, conversationId: 1, pmId: 1, status: "running", activity: "working", activeTurnId: 7 });
+    const { hub, reply } = await open({ sessions: [working] });
+    hub.stop.mockReturnValue(new Promise(() => {}));
+    expect(says()).toEqual([REPLY[0], "Stop"]);
+    write("Ten minutes");
+    expect(says()[1]).toBe("Reply");
+    enter();
+    expect(hub.stop).not.toHaveBeenCalled();
+    await reply(RESOLVE(5), replied(5, "Ten minutes"));
+    press("Stop");
+    expect(hub.stop).toHaveBeenCalledTimes(1);
+    expect(sentTo()).toEqual([RESOLVE(5)]);
+  });
+
+  it("is a message beside a permission and in the conversation of a Worker", async () => {
+    const { show, send } = await open({ pendingAppApprovals: [app(8)], pendingSandboxApprovals: [sandbox(7, { messageId: 8 })] });
+    expect(permission()).toBeInTheDocument();
+    expect(says()).toEqual(MESSAGE);
+    write("Wait");
+    enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith(1, "Wait", []);
+    show(WORKER);
+    expect(says()).toEqual(["Message", "Send"]);
+    expect(sentTo()).toEqual([]);
+  });
+
+  it("is a message beside a step to do elsewhere", async () => {
+    const { push, send } = await open(none);
+    push(messageChange(11, "message.created", makeMessage({ id: 6, conversationId: 1, text: "Sign in to Codex", meta: { needsUser: true, blockerRef: { blockerId: 3 } } as Message["meta"] })));
+    expect(permission()).toHaveTextContent("Tell me when you’re done");
+    expect(says()).toEqual(MESSAGE);
+    write("Done, I think");
+    enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith(1, "Done, I think", []);
+  });
+
+  it("sends a checkpoint back, and says so", async () => {
+    const step = {
+      key: "ship", title: "Ship", status: "waiting", waitingFor: "user", skipped: false, sortOrder: 0, activeWorkerId: null, workerIds: [], artifact: null, decision: null,
+      gateQuestion: "Ship it?", gateOptions: ["通过", "打回"], gateSummaryMd: null, gateRecommended: null, gateAskMessageId: 5, gateCheckpoint: true, createdAt: 1, updatedAt: 1,
+    } as const;
+    const graph = { id: 7, projectId: 1, pmId: 1, conversationId: 1, title: "Release", status: "active", originMsgId: null, nodes: [step], edges: [], createdAt: 1, updatedAt: 1, completedAt: null, readySince: null } as unknown as TaskGraph;
+    const { reply } = await open({ router: emptyRouterSlice(), activeTaskGraphs: [graph], conversations: [makeConvSnapshot([ask(5, { gateRef: { graphId: 7, nodeKey: "ship", checkpoint: true } })], { conversation: { id: 1, pmId: 1 } })] });
+    expect(says()).toEqual(["Say what to change to send it back", "Send back"]);
+    write("Not yet");
+    enter();
+    const path = `/d/${TOKYO}/api/task-graphs/7/nodes/ship/decide`;
+    expect(posts(path)).toMatchObject([{ choice: null, note: "Not yet" }]);
+    await reply(path, { graph: { ...graph, nodes: [{ ...step, status: "running", waitingFor: null, gateAskMessageId: null }] }, messageId: 9 });
+    expect([box().value, screen.queryByRole("group", { name: "Question" })]).toEqual(["", null]);
+  });
+});
+
+describe("the cross", () => {
+  it("closes every question that was asked until then, and the box is for messages again", async () => {
+    const { push, send, show } = await open();
+    press("Not now");
+    expect(screen.queryByRole("group", { name: "Question" })).toBeNull();
+    expect(says()).toEqual(MESSAGE);
+    // It was asked before, and only becomes known now.
+    for (const change of arrives(4)) push(change);
+    expect(screen.queryByRole("group", { name: "Question" })).toBeNull();
+    show(WORKER);
+    show(1);
+    write("Go on");
+    enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith(1, "Go on", []);
+    for (const change of arrives(7, 13)) push(change);
+    expect(question()).toHaveTextContent(/^Question 7\?AYes/);
+    expect(says()).toEqual(REPLY);
+    expect(sentTo()).toEqual([]);
+  });
+
+  it("leaves words that were begun as an answer in the box, for a message", async () => {
+    const { send } = await open();
+    write("Ten minutes");
+    press("Not now");
+    enter();
+    expect(send).not.toHaveBeenCalled();
+    await settle();
+    expect([box().value, says()[1]]).toEqual(["Ten minutes", "Send"]);
+    enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith(1, "Ten minutes", []);
+  });
+
+  it("closes them all from a question that is already answered", async () => {
+    const { push } = await open();
+    push(messageChange(11, "message.updated", ask(5, { answered: true, chosenOption: "No 5" })));
+    await settle();
+    press("Not now");
+    expect(screen.queryByRole("group", { name: "Question" })).toBeNull();
+  });
+
+  it("is undone by Work for one question alone, which is answered like any other", async () => {
+    const { keyOf, reply } = await open();
+    press("Not now");
+    act(() => openCard(keyOf(6)));
+    expect(question()).toHaveTextContent(/^Question 6\?AYes/);
+    expect(screen.queryByRole("button", { name: "Previous question" })).toBeNull();
+    await settle();
+    write("In memory");
+    enter();
+    expect(posts(RESOLVE(6))).toMatchObject([{ optionIndex: null, note: "In memory" }]);
+    await reply(RESOLVE(6), replied(6, "In memory"));
+    expect(screen.queryByRole("group", { name: "Question" })).toBeNull();
+    expect(says()).toEqual(MESSAGE);
+  });
+
+  it("says so when an answer that was on its way did not arrive", async () => {
+    const { reply } = await open();
+    write("Ten minutes");
+    enter();
+    press("Not now");
+    expect([box().value, box().readOnly]).toEqual(["Ten minutes", true]);
+    await reply(RESOLVE(5), { error: { code: "invalid", message: "No" } }, 400);
+    expect(screen.getByRole("alert")).toHaveTextContent("Not sent. ");
+    await settle();
+    press("Dismiss");
+    expect(screen.queryByRole("group", { name: "Question" })).toBeNull();
+    expect([box().value, says()[1]]).toEqual(["Ten minutes", "Send"]);
   });
 });

@@ -1,37 +1,37 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { useStore } from "zustand";
-import { HUB_COMPOSER_COMMANDS, MAX_MESSAGE_BYTES } from "../../../../shared/index.ts";
+import { HUB_COMPOSER_COMMANDS } from "../../../../shared/index.ts";
 import { TargetMessageBox, TargetSendButton } from "../../../components/Composer.tsx";
 import { conversationSource, useComposerSuggest } from "../../../composer-suggest.ts";
 import type { ComposerSource, MenuItem, MenuKind } from "../../../composer-suggest.ts";
 import { WORKER_COMMAND } from "../../../composer-trigger.ts";
 import { useClient } from "../../../device-scope.tsx";
-import { byteLength } from "../../../format.ts";
-import { useModelCatalogs } from "../../../models.tsx";
 import type { PendingMessage } from "../../../state.ts";
 import { TargetIconButton } from "../../../ui/button.tsx";
-import { Chip } from "../../../ui/chip.tsx";
 import { EndBar } from "../../../ui/empty.tsx";
 import { TargetTextarea } from "../../../ui/input.tsx";
 import { CommandList, commandListProps } from "../../../ui/menu.tsx";
 import type { CommandItem } from "../../../ui/menu.tsx";
-import { FileText, Folder, Plus, X } from "../../../ui/target-icons.ts";
+import { FileText, Folder, Plus } from "../../../ui/target-icons.ts";
 import { readDropped } from "../../../upload.ts";
 import type { DraftSlot, StagedFiles } from "../../../upload.ts";
 import { isComposingKey, isTouch, mayTakeFocus, useComposerEscape } from "../../../useComposerKeys.ts";
+import type { ButtonEvents } from "../../../use-press-guard.ts";
 import { useFileDrop } from "../../../useFileDrop.ts";
 import type { StopControl } from "../../../useStop.ts";
-import { workerPickLabels } from "../../../worker-pick.ts";
 import { useReturnOffer } from "../ReturnChat.tsx";
+import { draftUse, giveBack } from "./draft-use.ts";
 import type { EdgeItem } from "./edge.ts";
 import { EdgeCardView } from "./EdgeCardView.tsx";
 import { EdgeStrip } from "./EdgeStrip.tsx";
 import type { InputCommands, InputSource } from "./ChatInput.tsx";
+import { InputAttachments } from "./InputAttachments.tsx";
 import { ModelChoice } from "./ModelChoice.tsx";
-import { StagedItem } from "./StagedFiles.tsx";
+import { beginsAs, sendTo } from "./send-to.ts";
 import { useEdge } from "./use-edge.ts";
 import type { OwnFacts } from "./use-edge.ts";
+import { useSend, useWritten } from "./use-send.ts";
 
 const LIST_LABEL: Record<MenuKind, string> = { command: "Commands", file: "Files", target: "Projects", vendor: "Provider", model: "Model", effort: "Effort" };
 
@@ -57,15 +57,16 @@ export interface RouterInput {
   readonly model: ReactNode;
 }
 
-/** What the computer refused goes back into the box, where it can be changed. Sending the same again could never work. */
-function useRefusedWords(pending: readonly PendingMessage[], draft: DraftSlot): void {
+/** What the computer refused goes back into the box, where it can be changed. Sending the same again could never work. It waits while a reply from the box is on its way. */
+function useRefusedWords(pending: readonly PendingMessage[], draft: DraftSlot, isReplying: boolean): void {
   useEffect(() => {
+    if (isReplying) return;
     for (const item of pending) {
       if (item.failure !== "rejected" || returned.has(item)) continue;
       returned.add(item);
-      if (item.text !== "" || item.workerPick) draft.restore(item.text, item.workerPick ?? null);
+      if (item.text !== "" || item.workerPick) giveBack(draft, item.text, item.workerPick ?? null);
     }
-  }, [pending, draft]);
+  }, [pending, draft, isReplying]);
 }
 
 export function InputEditor({ source, commands, router, onSend, sendError, outside = null, draft, staging, stop, canWrite, showModel, dropZone, hadFocus, onManageProviders }: {
@@ -103,20 +104,26 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const isComposing = useRef(false);
   const caret = useRef<number | null>(null);
   const caretBeforePick = useRef<number | null>(null);
+  const isAllSelected = useRef(false);
   const [cursor, setCursor] = useState(value.length);
   useEffect(() => staging.ensurePreviews?.(), [staging]);
 
-  const isTooLong = value.length * 3 > MAX_MESSAGE_BYTES && byteLength(value) > MAX_MESSAGE_BYTES;
-  const hasContent = value.trim() !== "" || files.length > 0;
-  const canSend = canWrite && hasContent && !isTooLong && !busy;
-  const submit = () => {
-    if (canSend) onSend(value.trim(), files.map(({ file }) => file));
-  };
+  const { written, isReplying } = useWritten(draft, staging);
+  // The words that are on their way stay as they are until they have arrived.
+  const isLocked = busy || isReplying;
+  const hasWords = value.trim() !== "";
+  const hasContent = hasWords || files.length > 0;
+  const isReady = canWrite && hasContent && !isLocked;
 
+  /** Words belong to the question that is there when they are begun, and to nothing that comes later. */
+  const put = (text: string, isBegun = !hasWords) => {
+    if (isBegun) draftUse(draft).setState({ begunAs: beginsAs(edge.question) });
+    draft.set(text);
+  };
   const write = (text: string, at: number) => {
     caret.current = at;
     setCursor(at);
-    draft.set(text);
+    put(text);
   };
   const isPm = view?.conversation.kind === "pm";
   const ofConversation = useMemo(() => (id === null ? undefined : conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined)), [id, client, isPm]);
@@ -124,7 +131,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
     source: router?.suggestions ?? ofConversation,
     value,
     cursor,
-    enabled: !busy,
+    enabled: !isLocked,
     onReplace: write,
     onPick: (next, rest) => {
       draft.setPick(next);
@@ -196,21 +203,21 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
       stop.onStop();
       return true;
     }
-    const taken = id === null || !commands ? null : commands.rewind(id, stop.stopping, draft.get());
-    if (taken) draft.restore(taken.text, taken.workerPick);
+    const taken = id === null || !commands || isReplying ? null : commands.rewind(id, stop.stopping, draft.get());
+    if (taken) giveBack(draft, taken.text, taken.workerPick);
     return taken !== null;
   });
 
-  useRefusedWords(pending, draft);
+  useRefusedWords(pending, draft, isReplying);
 
   const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
   const last = view?.messages.findLast((message) => message.sender === "user");
   const isUndelivered = last?.status === "failed" && last.meta?.["deliveryConfirmed"] !== true;
   const facts: OwnFacts = {
-    computer, staging, pending, retrying, stop, isTooLong,
+    computer, staging, pending, retrying, stop,
     outside: sendError && hasContent ? {
       id: `first:${staging.owner}`, text: `Not sent. ${sendError}`, isOwn: true,
-      ...(canSend ? { action: { label: "Try again", run: submit } } : {}),
+      ...(isReady && sendTo(null, written).tooLong === null ? { action: { label: "Try again", run: () => submit() } } : {}),
     } : outside,
     undelivered: isUndelivered && commands ? { key: String(last.id), reason: last.failureReason, retry: () => commands.actions.onRetryMessage(last.id), busy: commands.actions.retry[last.id] === "retrying" } : null,
     onSendAgain: ({ clientId }) => {
@@ -220,13 +227,15 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
       again(clientId);
     },
     onChooseAgain: (item) => {
-      if (!returned.has(item)) draft.restore(item.text, item.workerPick ?? null);
+      if (isReplying) return;
+      if (!returned.has(item)) giveBack(draft, item.text, item.workerPick ?? null);
       returned.add(item);
       picker.current?.click();
     },
-    onUploadAgain: submit,
+    onUploadAgain: () => submit(),
   };
-  const edge = useEdge(facts, waiting);
+  const edge = useEdge(facts, { waiting, latest: view?.messages.at(-1), written });
+  const { to, canSend, submit, isSettled, guard } = useSend({ question: edge.question, written, draft, isReady, onMessage: (text) => onSend(text, files.map(({ file }) => file)) });
   const { shown } = edge;
   const edgeHadFocus = useRef(false);
   // The card that had the focus is gone. One that was opened elsewhere has given it back there by now, if it could.
@@ -236,46 +245,25 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   });
 
   const isDropping = useFileDrop(dropZone ?? box, busy ? null : staging.add);
-  const catalogs = useModelCatalogs(false);
   const showsStop = stop.busy && !hasContent;
+  const press: ButtonEvents = showsStop ? { onClick: stop.onStop } : guard("send", submit);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (isComposing.current || isComposingKey({ isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode })) return;
     if ((rows.length > 0 || event.key === "Escape") && suggest.handleKey(event)) return event.preventDefault();
     if (event.key !== "Enter" || event.shiftKey || isTouch()) return;
     event.preventDefault();
-    if (!event.repeat) submit();
+    if (!event.repeat && isSettled(event)) submit();
   };
   const isNew = isPm && view.messages.length === 0 && !view.hasMore && pending.length === 0;
   const placeholder = router ? "Tell Router" : isPm ? (isNew ? `What should ${project} work on first?` : `Message ${project}`) : !view || view.workerKind === "side_chat" ? "Ask on the side" : "Message";
   const target = router?.target ?? null;
   const attachments = files.length > 0 || pick || target !== null ? (
-    <>
-      {target !== null && (
-        <div className="flex max-w-full min-w-0 items-center gap-1">
-          <Chip disabled={busy} onClick={targetAgain}>{`To ${target}`}</Chip>
-          <TargetIconButton size="tiny" quiet aria-label="Let Router pick the project" disabled={busy} onClick={() => router?.onTarget(null)}><X /></TargetIconButton>
-        </div>
-      )}
-      {pick && (
-        <div className="flex max-w-full min-w-0 items-center gap-1">
-          <Chip disabled={busy} onClick={pickAgain}>{`Workers: ${workerPickLabels(pick, catalogs).join(" ")}`}</Chip>
-          <TargetIconButton size="tiny" quiet aria-label="Remove the Worker model" disabled={busy} onClick={() => draft.setPick(null)}><X /></TargetIconButton>
-        </div>
-      )}
-      {files.length > 0 && (
-        <ul aria-label="Files to send" className="contents">
-          {files.map((item) => (
-            <StagedItem
-              key={item.key}
-              item={item}
-              owner={{ pmId: view ? view.conversation.pmId : source.draftPmId, conversationId: view?.conversation.id }}
-              busy={busy}
-              onRemove={() => staging.remove(item.key)}
-            />
-          ))}
-        </ul>
-      )}
-    </>
+    <InputAttachments
+      target={target === null ? null : { name: target, onAgain: targetAgain, onRemove: () => router?.onTarget(null) }}
+      pick={pick && { value: pick, onAgain: pickAgain, onRemove: () => draft.setPick(null) }}
+      staging={staging}
+      owner={{ pmId: view ? view.conversation.pmId : source.draftPmId, conversationId: view?.conversation.id }}
+    />
   ) : undefined;
   return (
     <div ref={box} className="nc-input">
@@ -298,6 +286,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
             hasMessage={waiting?.hasMessages ?? false}
             hadFocus={edgeHadFocus}
             onFold={edge.fold}
+            onReplyAgain={canSend && to.card?.key === shown.card.key ? submit : undefined}
             onGone={edge.leave}
           />
         ) : shown ? <EdgeStrip item={shown} onFold={edge.fold} /> : returnOffer}
@@ -307,8 +296,8 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
             ref={field}
             rows={1}
             aria-label="Message"
-            placeholder={placeholder}
-            readOnly={busy}
+            placeholder={to.placeholder ?? placeholder}
+            readOnly={isLocked}
             spellCheck={false}
             autoCorrect="off"
             autoCapitalize="off"
@@ -318,11 +307,16 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
               const text = event.currentTarget;
               if (!text.value.startsWith(`/${WORKER_COMMAND}`)) caretBeforePick.current = null;
               setCursor(text.selectionStart);
-              draft.set(text.value);
+              put(text.value, !hasWords || isAllSelected.current);
+              isAllSelected.current = false;
               // A failed upload is still there after a word is changed.
               if (notice && (notice.kind === "skipped" || files.length === 0)) staging.dismissNotice();
             }}
-            onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+            onSelect={(event) => {
+              const { selectionStart, selectionEnd, value: all } = event.currentTarget;
+              setCursor(selectionStart);
+              isAllSelected.current = all !== "" && selectionStart === 0 && selectionEnd === all.length;
+            }}
             onCompositionStart={() => { isComposing.current = true; }}
             onCompositionEnd={() => { isComposing.current = false; }}
             onBlur={() => { isComposing.current = false; }}
@@ -341,9 +335,16 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
             {showModel && pm && <ModelChoice pm={pm} rev={personaRev} busy={stop.busy} disabled={!canWrite} onManageProviders={onManageProviders} />}
             <TargetSendButton
               mode={showsStop ? "stop" : "send"}
-              busy={showsStop ? stop.stopping : busy && files.length === 0}
+              name={to.label}
+              busy={showsStop ? stop.stopping : isReplying || (busy && files.length === 0)}
               disabled={showsStop ? !canWrite : !canSend || isPicking}
-              onClick={showsStop ? stop.onStop : submit}
+              onPointerDown={press.onPointerDown}
+              onPointerUp={press.onPointerUp}
+              onPointerCancel={press.onPointerCancel}
+              onKeyDown={press.onKeyDown}
+              onKeyUp={press.onKeyUp}
+              onBlur={press.onBlur}
+              onClick={press.onClick}
             />
           </>
         }

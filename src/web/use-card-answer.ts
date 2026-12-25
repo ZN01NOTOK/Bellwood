@@ -25,8 +25,8 @@ export interface CardAnswer {
   readonly writable: boolean;
   /** The card with everything it asks or allows, or null once it no longer waits. */
   readonly detail: WaitingDetail | null;
-  /** False when nothing was sent: the card is over, not read far enough for this, already on its way, or its computer takes no answer. */
-  readonly submit: (action: CardAction) => boolean;
+  /** False when nothing was sent: the card is over, not read far enough for this, already on its way, or its computer takes no answer. `onArrived` runs once the ledger has it. */
+  readonly submit: (action: CardAction, onArrived?: () => void) => boolean;
   readonly retry: () => void;
   /** Takes a failure away, unless that answer may still arrive. */
   readonly dismiss: () => void;
@@ -45,12 +45,12 @@ function requestOf(client: HubClient, { decision, sandbox, app }: WaitingCard, a
 }
 
 /** Sends the answer to a card that the caller has just read as waiting. */
-export function answerCard(card: WaitingCard, action: CardAction, at: { client: HubClient; hub: AnswerHub | null }): boolean {
+export function answerCard(card: WaitingCard, action: CardAction, at: { client: HubClient; hub: AnswerHub | null }, onArrived?: () => void): boolean {
   // Saying no is safe before everything it asks for is known.
   const isKnown = card.ready || ("allow" in action && !action.allow);
   if (!isKnown || (card.expiresAt !== null && card.expiresAt <= Date.now())) return false;
   const request = requestOf(at.client, card, action);
-  return request !== null && cardAnswers.submit(subjectOf(card), request, at);
+  return request !== null && cardAnswers.submit(subjectOf(card), { ...request, onArrived }, at);
 }
 
 export function useCardAnswer(key: string | null): CardAnswer {
@@ -66,11 +66,11 @@ export function useCardAnswer(key: string | null): CardAnswer {
   const own = place && answerKey(place);
   const state = useStore(cardAnswers.store, (all) => (own === null ? undefined : all[own]));
   const whole = detail?.card ?? null;
-  const submit = useCallback((action: CardAction) => {
+  const submit = useCallback((action: CardAction, onArrived?: () => void) => {
     const hub = place && source.hub(place.device);
     // What is on screen can be a moment behind.
     if (!hub || whole === null || listed() === null || !takesWrites(hub.state)) return false;
-    return answerCard(whole, action, { client: hub.client, hub });
+    return answerCard(whole, action, { client: hub.client, hub }, onArrived);
   }, [source, place, whole, listed]);
   const retry = useCallback(() => void (own !== null && cardAnswers.retry(own)), [own]);
   const dismiss = useCallback(() => void (own !== null && cardAnswers.dismiss(own)), [own]);

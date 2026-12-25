@@ -45,6 +45,7 @@ export const screens = [
   { file: "box/EdgeCardView.tsx", name: "EdgeCardView" },
   { file: "box/EdgeCardView.tsx", name: "StepElsewhere" },
   { file: "box/EdgeStrip.tsx", name: "EdgeStrip" },
+  { file: "box/InputAttachments.tsx", name: "InputAttachments" },
   { file: "box/InputEditor.tsx", name: "InputEditor" },
   { file: "box/ModelChoice.tsx", name: "ModelChoice" },
   { file: "box/NewChatInput.tsx", name: "NewChatInput" },

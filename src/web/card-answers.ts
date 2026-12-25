@@ -38,6 +38,8 @@ export interface AnswerRequest {
   readonly expects: AnswerReceipt;
   /** Null when the answer does not prove that this very request was recorded. */
   readonly send: (clientId: string) => Promise<AnswerReceipt | null>;
+  /** Runs once the ledger has this reply, also when the screen that sent it is gone. */
+  readonly onArrived?: (() => void) | undefined;
 }
 
 export interface CardAnswerState {
@@ -250,6 +252,7 @@ export class CardAnswers {
   private arrived(attempt: Attempt): void {
     this.end(attempt);
     if (attempt.subject.draftKey !== undefined) clearDecisionDraft(attempt.subject.draftKey);
+    attempt.request.onArrived?.();
     // The same step can ask again under the same name.
     if (isStep(attempt.subject.id)) this.drop(attempt.key);
     else this.set(attempt.key, { phase: "answered", reply: attempt.request.reply, error: null, unsure: false });

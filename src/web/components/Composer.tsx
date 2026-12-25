@@ -18,6 +18,7 @@ import { formatBytes, readDropped, useNoticeAutoHide, type ComposerNotice, type 
 import { Button } from "../ui/button.tsx";
 import { Loader as TargetLoader } from "../ui/loader.tsx";
 import { TruncatedText } from "../ui/truncated-text.tsx";
+import type { ButtonEvents } from "../use-press-guard.ts";
 import type { StopControl } from "../useStop.ts";
 import { ComposerCommandMirror } from "./ComposerCommandMirror.tsx";
 import { ComposerMenu, optionId } from "./ComposerMenu.tsx";
@@ -686,17 +687,18 @@ export function TargetMessageBox({ question, notice, attachments, editor, action
 }
 
 /** Target look: gray with nothing to send, blue with something, and an ink square that stops the work. It keeps the focus when it changes. */
-export function TargetSendButton({ mode = "send", disabled = false, busy = false, onClick }: {
+export function TargetSendButton({ mode = "send", name = "Send", disabled = false, busy = false, onClick, ...press }: ButtonEvents & {
   mode?: "send" | "stop";
+  /** What sending does here, when the words go somewhere else than into the conversation. */
+  name?: string;
   /** Nothing to send. */
   disabled?: boolean;
   busy?: boolean;
-  onClick: () => void;
 }) {
   const still = disabled || busy;
-  const label = busy ? (mode === "stop" ? "Stopping" : "Sending") : mode === "stop" ? "Stop" : "Send";
+  const label = busy ? (mode === "stop" ? "Stopping" : "Sending") : mode === "stop" ? "Stop" : name;
   return (
-    <button type="button" className="t-send" data-mode={mode} data-still={still || undefined} aria-label={label} title={label} aria-busy={busy || undefined} aria-disabled={still || undefined} onClick={() => { if (!still) onClick(); }}>
+    <button {...press} type="button" className="t-send" data-mode={mode} data-still={still || undefined} aria-label={label} title={label} aria-busy={busy || undefined} aria-disabled={still || undefined} onClick={(event) => { if (!still) onClick?.(event); }}>
       {busy ? <TargetLoader size="button" aria-hidden="true" /> : mode === "stop" ? <span className="t-send-stop" /> : <TargetArrowUp />}
     </button>
   );

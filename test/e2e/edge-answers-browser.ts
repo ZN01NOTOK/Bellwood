@@ -41,6 +41,8 @@ interface Project {
   say(text: string): void;
   /** What the ledger holds for that question. */
   outcome(itemId: number): string;
+  /** The words that came with the answer. */
+  note(itemId: number): string;
   worker(title: string): { id: number; conversationId: number };
   letIn(workerId: number, appName: string): void;
 }
@@ -69,6 +71,7 @@ function project(name = `Billing ${++projects}`): Project {
       const ask = askOf(view().messages.find((message) => message.id === asked.get(itemId))!);
       return ask?.closed ? "closed" : ask?.answered ? ask.chosenOption ?? "answered" : "waiting";
     },
+    note: (itemId) => askOf(view().messages.find((message) => message.id === asked.get(itemId))!)?.answerNote ?? "",
     worker(title) {
       const { worker } = ledger.hubCall(sessionId, "worker.start", { title, task: "Check the totals", vendor: "codex", noWorktree: true, noOuterSandbox: true, caps: "custom", allow: [COMPUTER_USE] },
         { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false }, capabilityInventory: COMPUTER_USE_INVENTORY } as never).data;
@@ -282,4 +285,115 @@ void it("fits wide and narrow windows in light and dark", async (t) => {
     await shown(page, "What should the release notes say");
     await shoot(page, `no-options-${size}-${theme}`);
   })));
+});
+
+const field = (page: Page) => page.getByRole("textbox", { name: "Message" });
+const send = (page: Page, name: "Send" | "Reply" | "Sending") => page.getByRole("button", { name, exact: true });
+const placeholder = (page: Page) => field(page).getAttribute("placeholder");
+const messages = (posts: readonly string[]) => posts.filter((path) => path.endsWith("/messages")).length;
+
+for (const theme of ["light", "dark"] as const) void it(`takes what is written as the answer to the question that shows (${theme})`, async (t) => {
+  const own = project();
+  own.say("The callback is idempotent now, and a second one changes nothing.");
+  const [first, second] = [own.ask("How long is it cached?", ["One minute", "Ten minutes"], "Ten minutes"), own.ask("Where does it live?", ["In memory", "In the database"])];
+  const { page, posts, answers } = await open(t, own, { theme });
+  const own1 = page.locator(".nc-log").getByText("About an hour, and less for refunds", { exact: true });
+  await shown(page, "How long is it cached?");
+  await settle(page);
+  assert.equal(await placeholder(page), "Reply to this question");
+  await shoot(page, `1-two-questions-${theme}`);
+  await field(page).fill("About an hour, and less for refunds");
+  await send(page, "Reply").waitFor();
+  await shoot(page, `2-typed-answer-${theme}`);
+  await page.route("**/resolve", (route) => route.abort());
+  await field(page).press("Enter");
+  await page.getByRole("alert").filter({ hasText: "Not sent" }).waitFor();
+  assert.deepEqual([await field(page).inputValue(), own.outcome(first)], ["About an hour, and less for refunds", "waiting"]);
+  await shoot(page, `3-not-sent-${theme}`);
+  await page.unroute("**/resolve");
+  await settle(page);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await shown(page, "Where does it live?");
+  assert.deepEqual([own.note(first), own.outcome(second), await field(page).inputValue()], ["About an hour, and less for refunds", "waiting", ""]);
+  await own1.waitFor();
+  assert.equal(await own1.count(), 1);
+  await shoot(page, `4-answered-next-${theme}`);
+  own.ask("Who may change it?", ["Everybody", "Admins"]);
+  await question(page).filter({ hasText: "1 / 2" }).waitFor();
+  await settle(page);
+  await page.getByRole("button", { name: "Next question" }).click();
+  await shown(page, "Who may change it?");
+  await settle(page);
+  await field(page).click();
+  await page.keyboard.type("Admins and the owner");
+  await shoot(page, `5-second-by-arrow-${theme}`);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await shown(page, "Where does it live?");
+  assert.equal(own.outcome(second), "waiting");
+  assert.deepEqual([answers().length, messages(posts)], [3, 0]);
+});
+
+for (const theme of ["light", "dark"] as const) void it(`closes all questions with one cross, and opens one alone from Work (${theme})`, async (t) => {
+  const own = project();
+  own.say("The callback is idempotent now, and a second one changes nothing.");
+  const [first, second] = [own.ask("How long is it cached?", ["One minute", "Ten minutes"]), own.ask("Where does it live?", ["In memory", "In the database"])];
+  const { page, posts } = await open(t, own, { theme });
+  await shown(page, "How long is it cached?");
+  await settle(page);
+  await question(page).getByRole("button", { name: "Not now" }).click();
+  await question(page).waitFor({ state: "detached" });
+  assert.match((await placeholder(page))!, /^Message Billing/);
+  if (await page.getByRole("region", { name: "Work" }).count() === 0) await page.getByRole("button", { name: "Work", exact: true }).click();
+  const needs = page.getByRole("region", { name: "Needs you" }).getByRole("button");
+  await needs.nth(1).waitFor();
+  assert.equal(await needs.count(), 2);
+  await shoot(page, `6-all-closed-${theme}`);
+  await needs.filter({ hasText: "Where does it live?" }).click();
+  await shown(page, "Where does it live?");
+  assert.equal(await page.getByRole("button", { name: "Previous question" }).count(), 0);
+  await settle(page);
+  await shoot(page, `7-one-from-work-${theme}`);
+  await field(page).click();
+  await page.keyboard.type("In memory, for now");
+  await page.keyboard.press("Enter");
+  await question(page).waitFor({ state: "detached" });
+  await page.waitForTimeout(200);
+  assert.deepEqual([own.note(second), own.outcome(first), messages(posts)], ["In memory, for now", "waiting", 0]);
+  assert.match((await placeholder(page))!, /^Message Billing/);
+});
+
+for (const theme of ["light", "dark"] as const) void it(`keeps a message that was begun before the question, and one with a file (${theme})`, async (t) => {
+  const own = project();
+  own.say("The callback is idempotent now, and a second one changes nothing.");
+  const { page, posts, answers } = await open(t, own, { theme });
+  await field(page).click();
+  await page.keyboard.type("Please also check ");
+  const asked = own.ask("How long is it cached?", ["One minute", "Ten minutes"]);
+  await shown(page, "How long is it cached?");
+  await settle(page);
+  await page.keyboard.type("the export");
+  await send(page, "Send").waitFor();
+  await shoot(page, `8-came-while-typing-${theme}`);
+  await page.keyboard.press("Enter");
+  await page.locator(".nc-log").getByText("Please also check the export").waitFor();
+  assert.deepEqual([messages(posts), answers().length, own.outcome(asked), await placeholder(page)], [1, 0, "waiting", "Reply to this question"]);
+  await field(page).fill("As in this file");
+  await page.getByLabel("Choose files").setInputFiles({ name: "rates.txt", mimeType: "text/plain", buffer: Buffer.from("one") });
+  await page.getByRole("list", { name: "Files to send" }).waitFor();
+  await send(page, "Send").waitFor();
+  await settle(page);
+  await shoot(page, `9-with-file-${theme}`);
+  await field(page).press("Enter");
+  await page.locator(".nc-log").getByText("As in this file").waitFor();
+  assert.deepEqual([messages(posts), answers().length, own.outcome(asked)], [2, 0, "waiting"]);
+  await field(page).fill("One");
+  await field(page).press("ControlOrMeta+a");
+  await page.keyboard.type("x".repeat(3));
+  await send(page, "Reply").waitFor();
+  await field(page).fill("x".repeat(2_001));
+  await page.getByRole("alert").filter({ hasText: "This reply is too long" }).waitFor();
+  await shoot(page, `10-too-long-${theme}`);
+  await field(page).fill("x".repeat(2_000));
+  await shown(page, "How long is it cached?");
 });

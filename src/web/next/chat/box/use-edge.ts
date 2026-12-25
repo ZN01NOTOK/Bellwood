@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { useStore } from "zustand";
+import type { Message } from "../../../../shared/index.ts";
 import { useAnswerPhases, useLiveRead } from "../../../data-view.ts";
 import type { QuestionProps } from "../../../ui/question.tsx";
 import { messageIn } from "../../../waiting-state.ts";
 import { wasAnswered } from "./edge-cards.ts";
 import type { EdgeCard } from "./edge-cards.ts";
-import { edgeItems, EMPTY_EDGE, foldEdge, nextEdge, showEdge } from "./edge.ts";
+import { edgeItems, EMPTY_EDGE, foldEdge, LONG_REPLY_ID, nextEdge, showEdge } from "./edge.ts";
 import type { EdgeCardItem, EdgeFacts, EdgeItem } from "./edge.ts";
-import { cardShown, foldCard, keptCards } from "./kept-cards.ts";
+import { cardShown, foldQuestions, isFolded, keptCards } from "./kept-cards.ts";
+import { sendTo } from "./send-to.ts";
+import type { EdgeQuestion, Written } from "./send-to.ts";
 
 /** What waits for the reader in one conversation. */
 export interface WaitingHere {
@@ -18,15 +21,18 @@ export interface WaitingHere {
   readonly hasMessages: boolean;
 }
 
-export type OwnFacts = Omit<EdgeFacts, "cards">;
+export type OwnFacts = Omit<EdgeFacts, "cards" | "tooLong">;
 
 export interface Edge {
   readonly shown: EdgeItem | EdgeCardItem | undefined;
+  /** The question that the box belongs to now. */
+  readonly question: EdgeQuestion | null;
   readonly pages: QuestionProps["pages"];
   /** Someone answered the card on the edge elsewhere. It says so for a moment. */
   readonly isOver: boolean;
   /** Which time the reader opened the card on the edge from another place, or null for one that came by itself. */
   readonly focused: number | null;
+  /** Folds a sentence, or every question that was asked until now. */
   readonly fold: () => void;
   readonly leave: () => void;
   /** Several permissions wait, so each has to say whose it is. */
@@ -44,7 +50,12 @@ function useAnsweredCard(cards: readonly EdgeCard[], last: EdgeCard | null): Edg
 }
 
 /** Keeps one thing on the top edge of the message box: what the reader did and did not work, or what waits for an answer. */
-export function useEdge(facts: OwnFacts, { cards, isComplete, hasMessages }: WaitingHere = NOTHING): Edge {
+export function useEdge(facts: OwnFacts, { waiting: { cards, isComplete, hasMessages } = NOTHING, latest, written }: {
+  waiting: WaitingHere | undefined;
+  /** The last message of the conversation. */
+  latest: Message | undefined;
+  written: Written;
+}): Edge {
   const [edge, setEdge] = useState(EMPTY_EDGE);
   const [last, setLast] = useState<EdgeCard | null>(null);
   const [gone, setGone] = useState<string | null>(null);
@@ -57,8 +68,14 @@ export function useEdge(facts: OwnFacts, { cards, isComplete, hasMessages }: Wai
 
   const open = cards
     .map((card, i) => ({ card, isFailed: phases[i] === "failed", isDone: phases[i] === "answered" }))
-    .filter(({ card, isFailed, isDone }) => !isDone && (isFailed || !folded.includes(card.key)));
-  const items = edgeItems({ ...facts, cards: over ? [...open, { card: over, isFailed: false }] : open });
+    .filter(({ card, isFailed, isDone }) => !isDone && (isFailed || card.kind !== "question" || !isFolded(folded, card.card)));
+  const waits = over ? [...open, { card: over, isFailed: false }] : open;
+  const questionIn = (state: typeof edge): EdgeQuestion | null => {
+    const card = waits.find((one) => `card:${one.card.key}` === state.card)?.card;
+    return card?.kind !== "question" ? null : { card: card.card, state: card === over ? "over" : state.shown === state.card ? "shown" : "covered" };
+  };
+  // How much fits depends on the question, and the sentence about it may cover that question. This runs again until both agree.
+  const items = edgeItems({ ...facts, tooLong: sendTo(questionIn(edge), written).tooLong, cards: waits });
 
   const asked = opened && items.find(({ card }) => card?.key === opened.key);
   const isNew = asked && opened.n !== focused?.n;
@@ -78,8 +95,10 @@ export function useEdge(facts: OwnFacts, { cards, isComplete, hasMessages }: Wai
   // A failure moves an item to the front, but not its page.
   const questions = open.filter((one) => one.card.kind === "question").map((one) => one.card.key);
   const at = card ? questions.indexOf(card.key) + 1 : 0;
+  const foldAll = () => foldQuestions(waits.flatMap((one) => (one.card.kind === "question" ? [one.card.card] : [])), latest);
   return {
     shown,
+    question: questionIn(settled),
     pages: isComplete && at > 0 ? {
       at,
       of: questions.length,
@@ -94,7 +113,7 @@ export function useEdge(facts: OwnFacts, { cards, isComplete, hasMessages }: Wai
     focused: card !== null && focused?.key === card.key ? focused.n : null,
     fold: () => {
       if (card && card === over) setGone(card.key);
-      else if (card) foldCard(card.key);
+      if (card || shown?.id === LONG_REPLY_ID) foldAll();
       else if (shown) setEdge((now) => foldEdge(now, shown.id));
     },
     leave: () => setGone(over?.key ?? null),

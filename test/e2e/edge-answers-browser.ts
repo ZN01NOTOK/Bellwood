@@ -1,8 +1,8 @@
 // Questions and permissions on the message box of the new desktop, with a real ledger behind the page. EDGE_SHOTS=<folder> keeps the pictures.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, before, it, type TestContext } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { APP_APPROVAL_SETTLED_LABELS, askOf } from "../../src/shared/index.ts";
@@ -363,7 +363,7 @@ for (const theme of ["light", "dark"] as const) void it(`closes all questions wi
   assert.match((await placeholder(page))!, /^Message Billing/);
 });
 
-for (const theme of ["light", "dark"] as const) void it(`keeps a message that was begun before the question, and one with a file (${theme})`, async (t) => {
+for (const theme of ["light", "dark"] as const) void it(`keeps a message that was begun before the question (${theme})`, async (t) => {
   const own = project();
   own.say("The callback is idempotent now, and a second one changes nothing.");
   const { page, posts, answers } = await open(t, own, { theme });
@@ -378,15 +378,6 @@ for (const theme of ["light", "dark"] as const) void it(`keeps a message that wa
   await page.keyboard.press("Enter");
   await page.locator(".nc-log").getByText("Please also check the export").waitFor();
   assert.deepEqual([messages(posts), answers().length, own.outcome(asked), await placeholder(page)], [1, 0, "waiting", "Reply to this question"]);
-  await field(page).fill("As in this file");
-  await page.getByLabel("Choose files").setInputFiles({ name: "rates.txt", mimeType: "text/plain", buffer: Buffer.from("one") });
-  await page.getByRole("list", { name: "Files to send" }).waitFor();
-  await send(page, "Send").waitFor();
-  await settle(page);
-  await shoot(page, `9-with-file-${theme}`);
-  await field(page).press("Enter");
-  await page.locator(".nc-log").getByText("As in this file").waitFor();
-  assert.deepEqual([messages(posts), answers().length, own.outcome(asked)], [2, 0, "waiting"]);
   await field(page).fill("One");
   await field(page).press("ControlOrMeta+a");
   await page.keyboard.type("x".repeat(3));
@@ -567,4 +558,82 @@ void it("leaves old history for an answer or a message from here, and stays ther
   await mine("Anything else?").waitFor();
   await page.waitForTimeout(300);
   assert.deepEqual([own.outcome(old[0]!), await isAtEnd()], ["waiting", true]);
+});
+
+const TEXT_FILE = { name: "rates.txt", mimeType: "text/plain", buffer: Buffer.from("one") };
+async function choose(page: Page, ...files: { name: string; mimeType: string; buffer: Buffer }[]) {
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add files" }).click();
+  await (await chooser).setFiles(files);
+  await page.getByRole("list", { name: "Files to send" }).waitFor();
+}
+/** The files that the answer names, which have to be on the computer. */
+const named = (note: string) => [...note.matchAll(/^- `(.+)`$/gmu)].map(([, path]) => {
+  assert.ok(existsSync(path!), path);
+  return basename(path!);
+});
+
+for (const theme of ["light", "dark"] as const) void it(`answers with words, a picture and a file, and shows them as in a message (${theme})`, async (t) => {
+  const own = project();
+  const [first, second] = [own.ask("What does it look like now?", ["As before", "Broken"]), own.ask("Which rates do we use?")];
+  const { page, posts, answers } = await open(t, own, { theme });
+  await shown(page, "What does it look like now?");
+  await settle(page);
+  await field(page).click();
+  await page.keyboard.type("Like this");
+  await choose(page, { name: "Screen shot 1.png", mimeType: "image/png", buffer: await page.screenshot() });
+  await send(page, "Reply").waitFor();
+  await shoot(page, `19-answer-with-picture-${theme}`);
+  await field(page).press("Enter");
+  await shown(page, "Which rates do we use?");
+  const log = page.getByRole("log");
+  await log.getByRole("img", { name: "Screen shot 1.png" }).waitFor();
+  await log.locator(".t-own").getByText("Like this", { exact: true }).waitFor();
+  assert.deepEqual([named(own.note(first)), own.outcome(second), messages(posts), answers().length], [["Screen shot 1.png"], "waiting", 0, 1]);
+  assert.equal(await page.getByRole("list", { name: "Files to send" }).count(), 0);
+  await settle(page);
+  await field(page).click();
+  await page.keyboard.type("These");
+  await choose(page, TEXT_FILE);
+  await field(page).press("Enter");
+  await question(page).waitFor({ state: "detached" });
+  await log.getByRole("button", { name: /rates\.txt/ }).waitFor();
+  await page.waitForTimeout(300);
+  await shoot(page, `20-answers-with-files-${theme}`);
+  assert.deepEqual([named(own.note(second)), messages(posts), answers().length], [["rates.txt"], 0, 2]);
+  assert.doesNotMatch(await log.innerText(), /uploads|\/home|用户随消息/);
+  await log.getByRole("img", { name: "Screen shot 1.png" }).click();
+  await page.getByRole("dialog").getByRole("img", { name: "Screen shot 1.png" }).waitFor();
+});
+
+void it("answers with a file alone, and keeps it for another try without a second upload", async (t) => {
+  const own = project();
+  const [first, second] = [own.ask("Which rates do we use?"), own.ask("And after that?")];
+  const { page, posts, answers } = await open(t, own);
+  const uploads = () => posts.filter((path) => path.endsWith("/uploads")).length;
+  const staged = page.getByRole("list", { name: "Files to send" });
+  await shown(page, "Which rates do we use?");
+  await settle(page);
+  await choose(page, TEXT_FILE);
+  await send(page, "Reply").waitFor();
+  await page.route("**/uploads?**", (route) => route.fulfill({ status: 500, json: { error: { code: "internal", message: "Disk full" } } }));
+  await field(page).press("Enter");
+  await page.getByRole("alert").filter({ hasText: "Couldn’t upload rates.txt" }).waitFor();
+  await shoot(page, "21-upload-failed");
+  assert.deepEqual([uploads(), answers().length, await staged.count()], [1, 0, 1]);
+  await page.unroute("**/uploads?**");
+  await page.route("**/resolve", (route) => route.abort());
+  await settle(page);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("alert").filter({ hasText: "Not sent" }).waitFor();
+  await shoot(page, "22-answer-failed");
+  assert.deepEqual([uploads(), answers().length, await staged.count(), own.outcome(first)], [2, 1, 1, "waiting"]);
+  await page.unroute("**/resolve");
+  await settle(page);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await shown(page, "And after that?");
+  await staged.waitFor({ state: "detached" });
+  await page.getByRole("log").getByRole("button", { name: /rates\.txt/ }).waitFor();
+  assert.deepEqual([uploads(), answers().length, named(own.note(first)), own.outcome(second), messages(posts)], [2, 2, ["rates.txt"], "waiting", 0]);
+  await shoot(page, "23-file-alone");
 });

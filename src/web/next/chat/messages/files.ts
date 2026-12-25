@@ -36,8 +36,9 @@ export const chatFilesOf = (files: readonly SentFile[], messageId: MessageId, ur
     sent: deliverableOriginOfFile(file) ?? { messageId, index },
   }));
 
+/** An upload is never empty, so no size means that it is not known. */
 export const attachedFiles = (attachments: readonly Attachment[], url: UrlOf): ChatFile[] =>
-  attachments.map((file) => ({ key: file.id, name: file.name, mime: file.mime, size: file.size, url: url(uploadUrl(file)), isImage: isImageMime(file.mime) }));
+  attachments.map((file) => ({ key: file.id, name: file.name, mime: file.mime, size: file.size || null, url: url(uploadUrl(file)), isImage: isImageMime(file.mime) }));
 
 /** Takes out the lines that only link to a file which has a card under the text. */
 const remarkFileCards = (files: readonly SentFile[]) => () => (tree: MdNode) => {

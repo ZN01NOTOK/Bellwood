@@ -10,9 +10,10 @@ import { TargetOwnMessage } from "../../../ui/prose.tsx";
 import type { ProseTarget } from "../../../ui/prose.tsx";
 import { QuietLine } from "../../../ui/row.tsx";
 import { useMessageMark } from "../../../useMessageLog.ts";
+import { answerIn } from "../own-answers.ts";
 import { useChatActs } from "./chat-acts.ts";
 import { MessageFiles } from "./Files.tsx";
-import { chatFilesOf, filesOfReply } from "./files.ts";
+import { attachedFiles, chatFilesOf, filesOfReply } from "./files.ts";
 import { useRun } from "./playing.ts";
 import { ReplyText } from "./Reply.tsx";
 import { replyPartsOf } from "./reply-parts.ts";
@@ -23,14 +24,21 @@ const ENDED_PERMISSIONS: readonly (string | undefined)[] = [APP_APPROVAL_SETTLED
 
 /** What the reader chose for a question in this message, or how else it ended. While it waits, only how long it can. */
 export function AskOutcome({ message }: { message: Message }) {
+  const client = useClient();
   const ask = askOf(message);
   if (ask === null) return null;
   const { appApprovalRef: app, sandboxApprovalRef: sandbox } = ask;
   if (app && !ask.answered && !ask.closed && app.expiresAt !== undefined) return <QuietLine>{`Waits until ${formatTime(app.expiresAt)}`}</QuietLine>;
   if ((app || sandbox) && (ask.closed || ENDED_PERMISSIONS.includes(ask.chosenOption))) return <QuietLine>{ask.chosenOption ?? "Request closed"}</QuietLine>;
   if (ask.closed) return <QuietLine>Question closed</QuietLine>;
-  const answer = [ask.chosenOption, ask.answerNote].filter(Boolean).join("\n");
-  return ask.answered && answer !== "" ? <TargetOwnMessage>{answer}</TargetOwnMessage> : null;
+  const { text, attachments } = answerIn(ask);
+  if (!ask.answered || (text === "" && attachments.length === 0)) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      <MessageFiles source={message.id} files={attachedFiles(attachments, client.url)} end />
+      {text !== "" && <TargetOwnMessage>{text}</TargetOwnMessage>}
+    </div>
+  );
 }
 
 /** One message of the agent. `foot` is the Copy of the whole reply, given to its last message. */

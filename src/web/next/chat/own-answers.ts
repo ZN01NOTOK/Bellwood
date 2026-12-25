@@ -1,5 +1,5 @@
-import { askOf, CONFIRM_PASS_OPTION, CONFIRM_REJECT_OPTION, systemEventOf } from "../../../shared/index.ts";
-import type { AskMeta, Message } from "../../../shared/index.ts";
+import { askOf, CONFIRM_PASS_OPTION, CONFIRM_REJECT_OPTION, splitAgentText, systemEventOf } from "../../../shared/index.ts";
+import type { AskMeta, Attachment, Message } from "../../../shared/index.ts";
 import { isPmNoticeSubject } from "../../../shared/pm-notice.ts";
 
 interface Words {
@@ -24,6 +24,12 @@ const DECIDED = "】用户已拍板（原 Worker 已收工，等你接手推进�
 
 const wordsOf = ({ chosenOption, answerNote }: AskMeta): Words => ({ choice: chosenOption ?? null, note: answerNote ?? "" });
 const textOf = ({ choice, note }: Words): string => [choice, note].filter(Boolean).join("\n");
+/** What the reader said, and the files that came with it. */
+function answerOf({ choice, note }: Words): { readonly text: string; readonly attachments: Attachment[] } {
+  const { text, attachments } = splitAgentText(note);
+  return { text: textOf({ choice, note: text }), attachments };
+}
+export const answerIn = (ask: AskMeta) => answerOf(wordsOf(ask));
 const isSame = (a: Words, b: Words): boolean => a.choice === b.choice && a.note === b.note;
 
 /** Reads the option and the note, which are nothing else than this text. */
@@ -94,10 +100,11 @@ const said = new WeakMap<Message, Message>();
 const bare = new WeakMap<Message, Message>();
 
 /** The key stays, since it ends with the number of the request that brought the answer. */
-function asOwn(message: Message, text: string): Message {
+function asOwn(message: Message, words: Words): Message {
   const known = said.get(message);
+  const { text, attachments } = answerOf(words);
   if (known?.text === text) return known;
-  const own: Message = { ...message, sender: "user", text, meta: null, status: null, failureReason: null };
+  const own: Message = { ...message, sender: "user", text, meta: attachments.length > 0 ? { attachments } : null, status: null, failureReason: null };
   said.set(message, own);
   return own;
 }
@@ -130,7 +137,7 @@ export function placeAnswers(messages: Message[]): Message[] {
     const words = from ? wordsOf(from.ask) : aloneOf(told);
     if (words === null) continue;
     placed ??= [...messages];
-    placed[at] = asOwn(message, textOf(words));
+    placed[at] = asOwn(message, words);
     if (from) placed[from.at] = withoutAnswer(messages[from.at]!);
   }
   return placed ?? messages;

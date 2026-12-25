@@ -11,7 +11,7 @@ const plain = card("q");
 const checkpoint = card("gate", { decision: { source: { kind: "gate", checkpoint: true } } as WaitingCard["decision"] });
 const step = card("step", { decision: { source: { kind: "gate", checkpoint: false } } as WaitingCard["decision"] });
 const shown = (own = plain, state: EdgeQuestion["state"] = "shown"): EdgeQuestion => ({ card: own, state });
-const words = (over: Partial<Written> = {}): Written => ({ text: "Ten minutes", about: "q", hasFiles: false, hasPick: false, ...over });
+const words = (over: Partial<Written> = {}): Written => ({ text: "Ten minutes", note: (over.text ?? "Ten minutes").trim(), about: "q", hasFiles: false, hasPick: false, ...over });
 
 describe("where Send leads", () => {
   it.each<[string, EdgeQuestion | null, Partial<Written>, string]>([
@@ -23,8 +23,12 @@ describe("where Send leads", () => {
     ["a step that is no checkpoint", shown(step), { about: "step" }, "Reply"],
     ["a checkpoint", shown(checkpoint), { about: "gate" }, "Send back"],
     ["words that are a message", shown(), { about: null }, "Send"],
-    ["a file", shown(), { hasFiles: true }, "Send"],
-    ["a file alone", shown(), { text: "", hasFiles: true }, "Send"],
+    ["a file", shown(), { hasFiles: true }, "Reply"],
+    ["a file alone", shown(), { text: "", hasFiles: true }, "Reply"],
+    ["a file alone for a checkpoint", shown(checkpoint), { text: "", about: "gate", hasFiles: true }, "Send back"],
+    ["a file alone that is a message", shown(), { text: "", about: null, hasFiles: true }, "Send"],
+    ["a file alone about another one", shown(card("q2")), { text: "", hasFiles: true }, "Send"],
+    ["a file with a command", shown(), { text: "/compact now", hasFiles: true }, "Send"],
     ["a Worker model", shown(), { hasPick: true }, "Send"],
     ["a command", shown(), { text: " /compact now" }, "Send"],
     ["a path", shown(), { text: "/srv/app is fine" }, "Reply"],
@@ -49,7 +53,8 @@ describe("where Send leads", () => {
   it("counts whole characters for a reply and bytes for a message", () => {
     const full = "😀".repeat(MAX_DECISION_NOTE_CHARS);
     expect([full, `  ${full}\n`, `${full}x`].map((text) => sendTo(shown(), words({ text })).tooLong)).toEqual([null, null, "reply"]);
-    expect(sendTo(shown(), words({ text: `${full}x`, hasFiles: true })).tooLong).toBeNull();
+    expect(sendTo(shown(), words({ note: `${full}x`, hasFiles: true })).tooLong).toBe("reply");
+    expect(sendTo(shown(), words({ note: `${full}x`, hasFiles: true, about: null })).tooLong).toBeNull();
     expect(sendTo(null, words({ text: "x".repeat(MAX_MESSAGE_BYTES + 1) })).tooLong).toBe("message");
   });
 

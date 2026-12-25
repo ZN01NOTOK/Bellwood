@@ -1,12 +1,12 @@
 import { createStore } from "zustand";
 import type { StoreApi } from "zustand";
 import type { WorkerPick } from "../../../../shared/index.ts";
-import type { DraftSlot } from "../../../upload.ts";
+import type { DraftSlot, StagedFile } from "../../../upload.ts";
 import type { Written } from "./send-to.ts";
 
 export interface DraftUse {
   readonly about: Written["about"];
-  /** Whether the words were begun as an answer. Only these can be turned to another question. */
+  /** Whether the words or files were begun as an answer. Only these can be turned to another question. */
   readonly isAnswer: boolean;
   /** The question that the words were last sent to. They stay in the box until they have arrived there. */
   readonly askedBy: string | null;
@@ -14,16 +14,17 @@ export interface DraftUse {
 
 const MESSAGE = { about: null, isAnswer: false } as const;
 
-// Outlives the message box, and goes with the draft.
-const uses = new WeakMap<DraftSlot, StoreApi<DraftUse>>();
+// Outlives the message box, and goes with the draft. A draft without words ends with the box, and then its files still know.
+const uses = new WeakMap<DraftSlot | File, StoreApi<DraftUse>>();
 
-export function draftUse(draft: DraftSlot): StoreApi<DraftUse> {
-  let use = uses.get(draft);
-  if (!use) uses.set(draft, (use = createStore<DraftUse>(() => ({ ...MESSAGE, askedBy: null }))));
+export function draftUse(draft: DraftSlot, files: readonly StagedFile[] = []): StoreApi<DraftUse> {
+  const keys = [draft, ...files.map(({ file }) => file)];
+  const use = keys.map((key) => uses.get(key)).find(Boolean) ?? createStore<DraftUse>(() => ({ ...MESSAGE, askedBy: null }));
+  for (const key of keys) uses.set(key, use);
   return use;
 }
 
-/** Notes what the words that are begun now are about. */
+/** Notes what the words or files that are begun now are about. */
 export const begin = (draft: DraftSlot, about: Written["about"]): void => draftUse(draft).setState(about === null ? MESSAGE : { about, isAnswer: true });
 
 /** Turns an answer to the question that the reader chose, or to none: from then on it is a message, until the reader chooses one. */

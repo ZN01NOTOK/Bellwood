@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Message } from "../../../shared/index.ts";
-import { MESSAGE_PAGE_SIZE, sentFileUrl } from "../../../shared/index.ts";
+import { agentTextOf, MESSAGE_PAGE_SIZE, sentFileUrl } from "../../../shared/index.ts";
 import type { TurnSummary } from "../../../shared/turn.ts";
 import { cardAnswers } from "../../card-answers.ts";
 import { localClient } from "../../client.ts";
@@ -316,6 +316,23 @@ describe("Copy", () => {
     expect(screen.queryByText("Router 拍板")).toBeNull();
     view.show(sourceOf([...later, wake]));
     expect(answer()).toBeInTheDocument();
+  });
+
+  it("shows the picture that came with an answer and opens it, under its question and where it was given", () => {
+    const shot = makeAttachment({ id: "a1b2c3d4e5f60718", name: "shot.png", path: "/up/a1b2c3d4e5f60718/shot.png", mime: "image/png" });
+    const note = agentTextOf({ text: "Like this", meta: { attachments: [shot] } });
+    const ask = makeMessage({ id: 2, text: "Merge it?", meta: { needsUser: true, answered: true, answerNote: note } });
+    const wake = makeSystemMessage({ id: 5, status: "queued", text: `【Router 拍板】关于「Merge it?」\n补充说明：${note}`, event: { event: "pm.wakeup", source: "router", ref: "router-resolve:1:click" } });
+    const view = show(sourceOf([ask]));
+    for (const messages of [[ask], [ask, wake], [wake]]) {
+      view.show(sourceOf(messages));
+      expect(screen.getByText("Like this").closest(".t-own")).not.toBeNull();
+      expect(screen.queryByText(/用户随消息|\/up\//)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "shot.png" }));
+      const dialog = screen.getByRole("dialog", { name: "shot.png" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
   });
 
   it("leaves nothing of a message that was taken back, and only an outline of one that was not sent", () => {

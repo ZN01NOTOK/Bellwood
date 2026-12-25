@@ -82,6 +82,18 @@ export function agentTextOf(message: { text: string; meta: Record<string, unknow
   return message.text.trim() === "" ? list : `${message.text}\n\n${list}`;
 }
 
+/** Undoes `agentTextOf`, except for the size, which the text does not say. Any text that it would not write exactly like this stays whole. */
+export function splitAgentText(text: string): { text: string; attachments: Attachment[] } {
+  const at = text.lastIndexOf(ATTACHMENTS_HEADING);
+  const attachments = at < 0 ? [] : text.slice(at).split("\n").flatMap((line): Attachment[] => {
+    const path = /^- (`+)(.+)\1$/u.exec(line)?.[2] ?? "";
+    const [, id, name] = /[\\/]([0-9a-f]{16})[\\/]([^\\/]+)$/u.exec(path) ?? [];
+    return id === undefined || name === undefined ? [] : [{ id, name, path, size: 0, mime: mimeOfFileName(name) }];
+  });
+  const words = text.slice(0, Math.max(0, at)).replace(/\n\n$/u, "");
+  return attachments.length > 0 && agentTextOf({ text: words, meta: { attachments } }) === text ? { text: words, attachments } : { text, attachments: [] };
+}
+
 export const UPLOAD_TOO_LARGE_MESSAGE = `文件太大，单个文件最多 ${MAX_UPLOAD_BYTES / 1024 / 1024} MB`;
 export const UPLOAD_EMPTY_MESSAGE = "文件是空的，没有内容可发";
 export const UPLOAD_BUSY_MESSAGE = "同时上传的文件太多了，稍等一下再试";

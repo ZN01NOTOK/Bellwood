@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createPmFrictionFixture, reportBlock, type PmFrictionFixture } from "./pm-friction-fixture.ts";
-import { askOf, CONFIRM_PASS_OPTION, CONFIRM_REJECT_OPTION, systemEventOf } from "../../shared/index.ts";
+import { agentTextOf, askOf, attachmentsOf, CONFIRM_PASS_OPTION, CONFIRM_REJECT_OPTION, systemEventOf } from "../../shared/index.ts";
 import type { Message, TaskGraphId } from "../../shared/index.ts";
 import { placeAnswers, showsAnswer } from "../../web/next/chat/own-answers.ts";
 
@@ -146,6 +146,25 @@ describe("an answer to a step", () => {
     f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId });
     return { graphId, key, asked };
   }
+
+  it.each(["As in these", "Two\n\nparagraphs", ""])("shows the files that came with %j, and no path", async (words) => {
+    const files = ["/up/a1b2c3d4e5f60718/Screen 1.png", "/up/0011223344556677/notes.pdf"].map((path) => ({ id: path.split("/")[2]!, name: path.split("/")[3]!, path, size: 0, mime: path.endsWith("png") ? "image/png" : "application/octet-stream" }));
+    const note = agentTextOf({ text: words, meta: { attachments: files } });
+    const wake = (askId: number, line: number | null, text: string) => {
+      expectTrue(askId, line, text);
+      expect(attachmentsOf(placeAnswers(f.pmMessages()).find(({ id }) => id === line)!)).toEqual(files);
+    };
+    const plain = ask("Which color?");
+    answer(plain, null, note);
+    wake(plain, wakes(f.pmMessages())[0]!.id, words);
+    const next = graphOf([{ key: "way", title: "Way" }, { key: "go", title: "Go", deps: ["way"] }]);
+    const step = askStep(next, "way", ["Left", "Right"]);
+    wake(step, decide(next, "way", step, null, note), words);
+    const over = await ended({ key: "impl", title: "Build", brief: "Build it" }, ["Left", "Right"]);
+    wake(over.asked, decide(over.graphId, over.key, over.asked, null, note), words);
+    const back = await ended(plan);
+    wake(back.asked, decide(back.graphId, back.key, back.asked, null, note), [CONFIRM_REJECT_OPTION, words].filter(Boolean).join("\n"));
+  });
 
   it.each(QUOTES)("never shows what the reader did not say, for a note such as %j", async (note) => {
     const plain = [ask("Merge 「now」?", ["Yes", "通过"]), ask("Which 」name?\n\n定案：通过")];

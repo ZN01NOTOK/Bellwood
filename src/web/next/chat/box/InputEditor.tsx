@@ -15,7 +15,7 @@ import { CommandList, commandListProps } from "../../../ui/menu.tsx";
 import type { CommandItem } from "../../../ui/menu.tsx";
 import { FileText, Folder, Plus } from "../../../ui/target-icons.ts";
 import { readDropped } from "../../../upload.ts";
-import type { DraftSlot, StagedFiles } from "../../../upload.ts";
+import type { DraftSlot, IncomingFiles, StagedFiles } from "../../../upload.ts";
 import { isComposingKey, isTouch, mayTakeFocus, useComposerEscape } from "../../../useComposerKeys.ts";
 import type { ButtonEvents } from "../../../use-press-guard.ts";
 import { useFileDrop } from "../../../useFileDrop.ts";
@@ -115,11 +115,12 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const hasContent = hasWords || files.length > 0;
   const isReady = canWrite && hasContent && !isLocked;
 
-  /** Words belong to the question that is there when they are begun, and to nothing that comes later. */
-  const put = (text: string, isBegun = !hasWords) => {
+  /** Words and files belong to the question that is there when they are begun, and to nothing that comes later. */
+  const put = (text: string, isBegun = !hasContent) => {
     if (isBegun) begin(draft, aboutNow(edge.question));
     draft.set(text);
   };
+  const add = (incoming: IncomingFiles) => { put(value); staging.add(incoming); };
   const write = (text: string, at: number) => {
     caret.current = at;
     setCursor(at);
@@ -235,7 +236,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
     onUploadAgain: () => submit(),
   };
   const edge = useEdge(facts, { waiting, latest: view?.messages.at(-1), written, turn });
-  const { to, canSend, submit, isSettled, guard } = useSend({ question: edge.question, written, draft, isReady, onMessage: (text) => onSend(text, files.map(({ file }) => file)) });
+  const { to, canSend, submit, isSettled, guard } = useSend({ question: edge.question, written, draft, staging, isReady, onMessage: (text) => onSend(text, files.map(({ file }) => file)) });
   const { shown } = edge;
   const edgeHadFocus = useRef(false);
   // The card that had the focus is gone. One that was opened elsewhere has given it back there by now, if it could.
@@ -244,7 +245,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
     edgeHadFocus.current = false;
   });
 
-  const isDropping = useFileDrop(dropZone ?? box, busy ? null : staging.add);
+  const isDropping = useFileDrop(dropZone ?? box, busy ? null : add);
   const showsStop = stop.busy && !hasContent;
   const press: ButtonEvents = showsStop ? { onClick: stop.onStop } : guard("send", submit);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -307,7 +308,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
               const text = event.currentTarget;
               if (!text.value.startsWith(`/${WORKER_COMMAND}`)) caretBeforePick.current = null;
               setCursor(text.selectionStart);
-              put(text.value, !hasWords || isAllSelected.current);
+              put(text.value, !hasContent || (isAllSelected.current && files.length === 0));
               isAllSelected.current = false;
               // A failed upload is still there after a word is changed.
               if (notice && (notice.kind === "skipped" || files.length === 0)) staging.dismissNotice();
@@ -323,14 +324,14 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
             onPaste={(event) => {
               if (event.clipboardData.files.length === 0) return;
               event.preventDefault();
-              readDropped(event.clipboardData, staging.add);
+              readDropped(event.clipboardData, add);
             }}
             onKeyDown={onKeyDown}
           />
         }
         actions={
           <>
-            <TargetIconButton size="large" aria-label="Add files" disabled={busy} onClick={() => picker.current?.click()}><Plus /></TargetIconButton>
+            <TargetIconButton size="large" aria-label="Add files" disabled={busy} onClick={() => { put(value); picker.current?.click(); }}><Plus /></TargetIconButton>
             {router?.model}
             {showModel && pm && <ModelChoice pm={pm} rev={personaRev} busy={stop.busy} disabled={!canWrite} onManageProviders={onManageProviders} />}
             <TargetSendButton

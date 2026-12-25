@@ -1,9 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useMemo } from "react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyRouterSlice, MAX_DECISION_NOTE_CHARS, type AppApprovalSummary, type Message, type RouterDecisionItem, type SandboxApprovalSummary, type StateSnapshot, type TaskGraph, type WaitingCoverage } from "../../../../shared/index.ts";
+import { agentTextOf, emptyRouterSlice, MAX_DECISION_NOTE_CHARS, type AppApprovalSummary, type Attachment, type Message, type RouterDecisionItem, type SandboxApprovalSummary, type StateSnapshot, type TaskGraph, type WaitingCoverage } from "../../../../shared/index.ts";
 import { answerKey, cardAnswers } from "../../../card-answers.ts";
 import { ChatHost } from "../../../chat-host.tsx";
 import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
@@ -61,7 +60,7 @@ async function open(over: Partial<StateSnapshot> = {}, first = 1, isSide = false
     const drafts = useDraftStore<string>(false);
     const staging = useStagingStore<string>();
     Object.assign(kept, { drafts, staging });
-    const content = useMemo(() => ({ send: sendAndClear, actions: { retry: {}, onRetryMessage: vi.fn() }, openManageProviders: vi.fn(), handleLoadOlder: vi.fn(), drafts, staging }) as unknown as ShellContent, [drafts, staging]);
+    const content = { send: sendAndClear, actions: { retry: {}, onRetryMessage: vi.fn() }, openManageProviders: vi.fn(), handleLoadOlder: vi.fn(), drafts, staging } as unknown as ShellContent;
     return <ChatHost content={content} streams={streams} hub={hub} computer="Tokyo">{children}</ChatHost>;
   }
   const at = (id: number) => (
@@ -91,6 +90,17 @@ const question = () => screen.getByRole("group", { name: "Question" });
 const permission = () => screen.getByRole("group", { name: "Permission" });
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const press = (name: string | RegExp) => fireEvent.click(button(name));
+const UPLOAD = (name: string) => `/d/${TOKYO}/api/uploads?name=${name}`;
+const stored = (name: string): Attachment => {
+  const id = name.charCodeAt(0).toString(16).padStart(16, "0");
+  return { id, name, path: `/home/u/uploads/${id}/${name}`, size: 1, mime: name.endsWith("png") ? "image/png" : "application/octet-stream" };
+};
+const noteWith = (text: string, ...names: string[]) => agentTextOf({ text, meta: { attachments: names.map(stored) } });
+const attach = (...names: string[]) => {
+  press("Add files");
+  fireEvent.change(screen.getByLabelText("Choose files"), { target: { files: names.map((name) => new File(["x"], name)) } });
+};
+const staged = () => screen.queryAllByRole("button", { name: /^Remove / }).map((one) => one.getAttribute("aria-label")!.slice("Remove ".length));
 const isOff = (name: string | RegExp) => button(name).getAttribute("aria-disabled") === "true";
 
 beforeEach(() => {
@@ -558,21 +568,105 @@ describe("what is written under a question", () => {
     expect(says()[1]).toBe("Reply");
   });
 
-  it("is a message with files, and an answer again without them", async () => {
-    const { send, kept, show } = await open();
-    write("As in the picture");
-    const staging = () => kept.staging.of(conversationKey(TOKYO, 1));
-    const file = new File(["x"], "a.txt", { type: "text/plain" });
-    act(() => staging().add([file]));
-    show(1);
-    expect(says()).toEqual(MESSAGE);
+  it("takes its files along once all of them are on the computer", async () => {
+    const { reply, send } = await open();
+    write(" As in these ");
+    attach("a.png", "b.txt");
+    expect(says()[1]).toBe("Reply");
     enter();
-    expect(send).toHaveBeenCalledExactlyOnceWith(1, "As in the picture", [file]);
-    expect(question()).toHaveTextContent("Question 5?");
-    act(() => staging().remove(staging().files[0]!.key));
+    await reply(UPLOAD("a.png"), stored("a.png"));
+    expect([posts(RESOLVE(5)).length, box().readOnly]).toEqual([0, true]);
+    await reply(UPLOAD("b.txt"), stored("b.txt"));
+    const note = noteWith("As in these", "a.png", "b.txt");
+    expect(posts(RESOLVE(5))).toMatchObject([{ optionIndex: null, note }]);
+    expect([box().value, staged()]).toEqual([" As in these ", ["a.png", "b.txt"]]);
+    await reply(RESOLVE(5), replied(5, note));
+    expect([box().value, staged(), question().textContent]).toEqual(["", [], expect.stringContaining("Question 6?")]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("can be a file alone, also after a visit elsewhere", async () => {
+    const { reply, show } = await open(only5);
+    attach("a.png");
+    show(WORKER);
     show(1);
-    expect([box().value, says()[1]]).toEqual(["As in the picture", "Reply"]);
+    expect(says()[1]).toBe("Reply");
+    await settle();
+    enter();
+    show(WORKER);
+    await reply(UPLOAD("a.png"), stored("a.png"));
+    await reply(RESOLVE(5), replied(5, noteWith("", "a.png")));
+    expect(posts(RESOLVE(5))).toMatchObject([{ note: noteWith("", "a.png") }]);
+    show(1);
+    expect(staged()).toEqual([]);
+  });
+
+  it("keeps words and files when either did not arrive, and uploads nothing twice", async () => {
+    const { reply } = await open();
+    const uploads = () => sentTo().filter((path) => path.includes("/uploads"));
+    write("As in these");
+    attach("a.png", "b.txt");
+    enter();
+    await reply(UPLOAD("a.png"), stored("a.png"));
+    await reply(UPLOAD("b.txt"), { error: { code: "internal", message: "Disk full" } }, 500);
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t upload b.txt");
+    expect([box().value, staged(), posts(RESOLVE(5)).length]).toEqual(["As in these", ["a.png", "b.txt"], 0]);
+    await settle();
+    press("Try again");
+    await reply(UPLOAD("b.txt"), stored("b.txt"));
+    await reply(RESOLVE(5), { error: { code: "conflict", message: "Busy" } }, 403);
+    expect(screen.getByRole("alert")).toHaveTextContent("Not sent. ");
+    expect([box().value, staged()]).toEqual(["As in these", ["a.png", "b.txt"]]);
+    await settle();
+    press("Try again");
+    await waitFor(() => expect(posts(RESOLVE(5))).toHaveLength(2));
+    const [first, second] = posts(RESOLVE(5));
+    expect(second).toEqual(first);
+    expect(uploads()).toEqual([UPLOAD("a.png"), UPLOAD("b.txt"), UPLOAD("b.txt")]);
+  });
+
+  it.each<[string, (own: Awaited<ReturnType<typeof open>>) => void, string]>([
+    ["was answered elsewhere", ({ push }) => push(messageChange(11, "message.updated", ask(5, { answered: true, chosenOption: "No 5" }))), "Send"],
+    ["was closed with the cross", () => press("Not now"), "Send"],
+    ["was left with the arrow", () => press("Next question"), "Reply"],
+  ])("goes nowhere when its question %s during the upload", async (_, change, label) => {
+    const own = await open();
+    write("As in this");
+    attach("a.png");
+    enter();
+    change(own);
+    await own.reply(UPLOAD("a.png"), stored("a.png"));
+    await settle();
+    await waitFor(() => expect([box().value, box().readOnly, staged(), says()[1]]).toEqual(["As in this", false, ["a.png"], label]), { timeout: 3_000 });
+    expect(sentTo()).toEqual([UPLOAD("a.png")]);
+    expect(own.send).not.toHaveBeenCalled();
+  });
+
+  it("stays a message when a file came before the question", async () => {
+    const { push, send } = await open(none);
+    attach("a.png");
+    for (const change of arrives(5)) push(change);
+    write("As in this");
+    expect(says()[1]).toBe("Send");
+    enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith(1, "As in this", [expect.any(File)]);
     expect(sentTo()).toEqual([]);
+  });
+
+  it("is not cut when the names of its files make it too long", async () => {
+    const { reply } = await open();
+    const long = "x".repeat(MAX_DECISION_NOTE_CHARS - 5);
+    write(long);
+    attach("a.png");
+    enter();
+    await reply(UPLOAD("a.png"), stored("a.png"));
+    expect(screen.getByRole("alert")).toHaveTextContent("This reply is too long");
+    expect([box().value, posts(RESOLVE(5)).length]).toEqual([long, 0]);
+    write("Short");
+    await settle();
+    enter();
+    await waitFor(() => expect(posts(RESOLVE(5))).toMatchObject([{ note: noteWith("Short", "a.png") }]));
+    expect(sentTo()).toEqual([UPLOAD("a.png"), RESOLVE(5)]);
   });
 
   it("stays a command, and a message while a Worker model is chosen", async () => {

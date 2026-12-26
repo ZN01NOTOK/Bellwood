@@ -1656,13 +1656,6 @@ describe("桌面端 Settings → Providers", () => {
   });
 
   it("ignores stale async sign-out, target-remove, API key, OAuth submit, and OAuth start completions after switching providers or computers", async () => {
-    const deferred = <T,>() => {
-      let resolve!: (value: T) => void;
-      const promise = new Promise<T>((r) => {
-        resolve = r;
-      });
-      return { promise, resolve };
-    };
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const v0 = AGENT_VENDORS[0]!;
@@ -1948,13 +1941,6 @@ describe("桌面端 Settings → Providers", () => {
   });
 
   it("cancels in-flight and active OAuth flows without opening the browser after leaving Providers or closing Settings", async () => {
-    const deferred = <T,>() => {
-      let resolve!: (value: T) => void;
-      const promise = new Promise<T>((r) => {
-        resolve = r;
-      });
-      return { promise, resolve };
-    };
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const v1 = AGENT_VENDORS[1]!;
@@ -2095,13 +2081,6 @@ describe("桌面端 Settings → Providers", () => {
   });
 
   it("cancels abandoned in-flight OAuth starts after closing or stepping back and reopening the same provider", async () => {
-    const deferred = <T,>() => {
-      let resolve!: (value: T) => void;
-      const promise = new Promise<T>((r) => {
-        resolve = r;
-      });
-      return { promise, resolve };
-    };
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const v0 = AGENT_VENDORS[0]!;
@@ -2241,13 +2220,6 @@ describe("桌面端 Settings → Providers", () => {
   });
 
   it("cancels abandoned in-flight OAuth starts across vendor or computer round-trips and ignores stale completions on reopened sheets", async () => {
-    const deferred = <T,>() => {
-      let resolve!: (value: T) => void;
-      const promise = new Promise<T>((r) => {
-        resolve = r;
-      });
-      return { promise, resolve };
-    };
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const v0 = AGENT_VENDORS[0]!;

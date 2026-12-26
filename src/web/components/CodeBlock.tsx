@@ -130,8 +130,9 @@ export function CodeBlock(props: ComponentProps<"pre">) {
 }
 
 /** Target look: code in a card with its name or its language and Copy. Unbreakable text scrolls inside. */
-export function TargetCodeBlock({ code, language = "", name, place = "card", bodyRef }: {
+export function TargetCodeBlock({ code, language = "", name, place = "card", bodyRef, sourceRange }: {
   code: string;
+  sourceRange?: string | undefined;
   language?: string;
   /** The file it comes from. It stands in for the language. */
   name?: string;
@@ -146,7 +147,7 @@ export function TargetCodeBlock({ code, language = "", name, place = "card", bod
   // One text node and no wrapping keep a file of ten thousand lines quick to lay out.
   if (place === "page") return <div ref={pageScroll} className="t-code-page" role="group" aria-label={name} tabIndex={0}><pre><code>{code}</code></pre></div>;
   return (
-    <div className="t-code">
+    <div className="t-code" data-source={sourceRange}>
       <div className="t-code-head">
         <TruncatedText className="t-code-name">{name ?? language}</TruncatedText>
         {failed && <span role="alert">Couldn’t copy</span>}

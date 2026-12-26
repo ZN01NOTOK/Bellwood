@@ -90,7 +90,7 @@ describe("change stream connection scope", () => {
     expect(planSnapshotRecovery(live, { bootId: TEST_BOOT_ID, seq: 41 }, null)).toEqual({ kind: "reconnect" });
   });
 
-  it("keeps only buffered changes after a same-boot snapshot in wire order", () => {
+  it("separates covered arrivals from changes to apply after a same-boot snapshot in wire order", () => {
     const live = connectionFor({ bootId: TEST_BOOT_ID, seq: 4 });
     const buffered = [5, 6, 9, 7, 10].map((seq) => healthChange(seq, makeHealth()));
     const plan = planSnapshotRecovery(live, { bootId: TEST_BOOT_ID, seq: 6 }, buffered);

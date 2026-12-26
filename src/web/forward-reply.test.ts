@@ -1,14 +1,17 @@
 // 总助时间流里转交回复的近窗选择器和补取钩子：归属只认消息编号和 replyId，本机和配对设备按设备键分开。
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { createStore, type StoreApi } from "zustand";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ROUTER_FORWARD_REPLY_MISS_RETRY_MS, type ConversationId, type Message, type TurnReplyView } from "../shared/index.ts";
 import { ApiError, type HubClient } from "./client.ts";
+import { useDesktopStart } from "./desktop-start.ts";
 import { forwardReplyOf, forwardReplyQueryKey, useForwardReply, type DeviceStoreLookup } from "./forward-reply.ts";
+import { PlaybackRecovery } from "./playback-recovery.ts";
 import type { RouterTurnDestination } from "./router-stream.ts";
 import { initialState, type ConversationView, type HubState } from "./state.ts";
+import { createLiveStreamStore } from "./stream-store.ts";
 import { makeConversation, makeMessage, makeUserMessage } from "./test-utils.ts";
 
 const view = (messages: Message[]): ConversationView => ({ conversation: makeConversation({ id: 1 }), messages, hasMore: false });
@@ -93,6 +96,171 @@ beforeEach(() => {
 });
 
 describe("useForwardReply", () => {
+  it.each([
+    { planned: true, cached: true, result: "done" },
+    { planned: true, cached: true, result: "waiting" },
+    { planned: false, cached: true, result: "waiting" },
+    { planned: false, cached: false, result: "done" },
+    { planned: false, cached: false, result: "waiting" },
+    { planned: false, cached: false, result: "timeout" },
+    { planned: false, cached: false, result: "unmount" },
+    { planned: false, cached: false, result: "remount" },
+  ])("shares a delayed lookup across snapshot and reopen signals ($planned, $cached, $result)", async ({ planned, cached, result: outcome }) => {
+    const initial = useDesktopStart.getState();
+    useDesktopStart.setState({ look: "new", mobile: false });
+    const store = storeWith({ 1: view([]) });
+    const recovery = new PlaybackRecovery(store, createLiveStreamStore());
+    recovery.start();
+    try {
+      const waiting = { request: question(10, { status: "processing" }), reply: null };
+      const done = { request: question(10, { meta: { replyId: 11 } }), reply: answer(11) };
+      let finish!: (value: TurnReplyView | Promise<TurnReplyView>) => void;
+      const pending = new Promise<TurnReplyView>((resolve) => { finish = resolve; });
+      const fetch = vi.fn<() => Promise<TurnReplyView>>();
+      if (cached) fetch.mockResolvedValueOnce(waiting);
+      fetch.mockReturnValueOnce(pending).mockResolvedValue(done);
+      const mount = () => render(dest(), () => store, clientOf(fetch));
+      const first = mount();
+      if (outcome === "remount") first.unmount();
+      const { result, unmount } = outcome === "remount" ? mount() : first;
+      if (cached) {
+        await waitFor(() => expect(result.current.kind).toBe("waiting"));
+        if (!planned) act(() => store.setState({ snapshotRev: 1 }));
+      }
+      const started = cached ? 2 : 1;
+      expect(fetch).toHaveBeenCalledTimes(planned ? 1 : started);
+      recovery.disconnected(planned);
+      act(() => store.setState({ snapshotRev: 1, connection: "connecting" }));
+      recovery.connected(() => {}, true);
+      recovery.ready(1);
+      act(() => store.setState({ snapshotRev: 2 }));
+      act(() => store.setState({ connection: "open" }));
+      expect(fetch).toHaveBeenCalledTimes(started);
+      if (outcome === "unmount") unmount();
+      await act(async () => {
+        finish(outcome === "timeout" ? Promise.reject(apiError(0)) : outcome === "done" ? done : waiting);
+      });
+      if (outcome === "unmount") {
+        expect(fetch).toHaveBeenCalledTimes(started);
+        return;
+      }
+      await waitFor(() => expect(result.current.kind).toBe("replied"));
+      expect(fetch).toHaveBeenCalledTimes(outcome === "done" ? started : started + 1);
+    } finally {
+      recovery.dispose();
+      useDesktopStart.setState(initial, true);
+    }
+  });
+
+  it("lets a paused first read start once when back online and retry on the next snapshot", async () => {
+    const initial = useDesktopStart.getState();
+    useDesktopStart.setState({ look: "new", mobile: false });
+    onlineManager.setOnline(false);
+    try {
+      const store = storeWith({ 1: view([]) }, "reconnecting");
+      const fetch = vi.fn<() => Promise<TurnReplyView>>()
+        .mockResolvedValueOnce({ request: question(10, { status: "processing" }), reply: null })
+        .mockResolvedValue({ request: question(10, { meta: { replyId: 11 } }), reply: answer(11) });
+      const { result } = render(dest(), () => store, clientOf(fetch));
+      act(() => store.setState({ connection: "open", snapshotRev: 1 }));
+      expect(fetch).not.toHaveBeenCalled();
+      await act(async () => onlineManager.setOnline(true));
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(result.current.kind).toBe("waiting");
+      act(() => store.setState({ snapshotRev: 2 }));
+      await waitFor(() => expect(result.current.kind).toBe("replied"));
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      onlineManager.setOnline(true);
+      useDesktopStart.setState(initial, true);
+    }
+  });
+
+  it.each(["exact", "changed", "old", "old on reopen", "another session", "another turn", "interrupted"])("matches a fetched answer after its request leaves the snapshot (%s)", async (variant) => {
+    const initial = useDesktopStart.getState();
+    useDesktopStart.setState({ look: "new", mobile: false });
+    const reopening = variant === "old on reopen";
+    const store = storeWith({ 1: view([]) }, reopening ? "reconnecting" : "open");
+    const recovery = new PlaybackRecovery(store, createLiveStreamStore());
+    recovery.start();
+    recovery.connected(() => {}, false);
+    try {
+      const reply = answer(11);
+      const fetch = vi.fn<() => Promise<TurnReplyView>>()
+        .mockResolvedValueOnce({ request: question(10, { status: "processing" }), reply: null })
+        .mockResolvedValue({ request: question(variant === "another turn" ? 9 : 10, { meta: { replyId: 11 } }), reply });
+      const { result } = render(dest(), () => store, clientOf(fetch));
+      await waitFor(() => expect(result.current.kind).toBe("waiting"));
+      const copy = { ...reply };
+      if (variant === "changed") copy.text += " edited";
+      if (variant === "another session") copy.sessionId = 2;
+      recovery.record(copy, variant.startsWith("old"));
+      const next = { ...store.getState(), connection: "open" as const, snapshotRev: reopening ? 0 : 1, conversations: { 1: view([copy]) } };
+      recovery.record(next, !reopening);
+      act(() => store.setState(next, true));
+      if (variant === "interrupted") recovery.resync();
+      await waitFor(() => expect(result.current.kind).toBe("replied"));
+      expect(result.current.replay).toBe(variant === "exact" ? undefined : true);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      recovery.dispose();
+      useDesktopStart.setState(initial, true);
+    }
+  });
+
+  it.each(["trigger", "start", "in flight", "new after ready", "held", "other device", "resubscribe", "cached on resubscribe"])("keeps the device origin of a delayed lookup (%s)", async (when) => {
+    const initial = useDesktopStart.getState();
+    useDesktopStart.setState({ look: "new", mobile: false });
+    const store = storeWith({ 1: view([]) });
+    const recovery = new PlaybackRecovery(when === "other device" ? storeWith({}) : store, createLiveStreamStore());
+    recovery.start();
+    recovery.connected(() => {}, false);
+    try {
+      let finish!: (value: TurnReplyView) => void;
+      const pending = new Promise<TurnReplyView>((resolve) => { finish = resolve; });
+      const fetch = vi.fn<() => Promise<TurnReplyView>>()
+        .mockResolvedValueOnce({ request: question(10, { status: "processing" }), reply: null })
+        .mockReturnValue(pending);
+      const { result, rerender } = render(dest({ deviceKey: "tokyo", self: false }), (key) => key === "tokyo" ? store : null, clientOf(fetch));
+      await waitFor(() => expect(result.current.kind).toBe("waiting"));
+      const next = { ...store.getState(), conversations: { 1: { ...view([]), outsideRev: 1 } } };
+      if (when === "start") recovery.resync();
+      recovery.record(next, when === "trigger");
+      act(() => store.setState(next, true));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      if (when === "in flight" || when === "new after ready" || when === "other device") recovery.resync();
+      const resubscribe = () => {
+        recovery.disconnected(true);
+        recovery.connected(() => {}, true);
+        recovery.ready(1);
+      };
+      if (when === "resubscribe") resubscribe();
+      recovery.ready(1);
+      const reply = answer(11);
+      if (when === "new after ready") {
+        recovery.record(reply);
+        act(() => store.setState({ conversations: { 1: { ...view([reply]), outsideRev: 1 } } }));
+      }
+      finish({ request: question(10, { meta: { replyId: 11 } }), reply });
+      await waitFor(() => expect(result.current.kind).toBe("replied"));
+      if (when === "held") {
+        expect(result.current.replay).toBeUndefined();
+        recovery.resync();
+        recovery.ready(1);
+      }
+      if (when === "cached on resubscribe") resubscribe();
+      rerender();
+      expect(result.current.replay).toBe(when === "other device" || when === "new after ready" || when.includes("resubscribe") ? undefined : true);
+      const cached = result.current;
+      rerender();
+      expect(result.current).toBe(cached);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      recovery.dispose();
+      useDesktopStart.setState(initial, true);
+    }
+  });
+
   it("近窗能定时不发补取请求", () => {
     const fetchTurnReply = vi.fn();
     const store = storeWith({ 1: view([question(10, { meta: { replyId: 11 } }), answer(11)]) });

@@ -59,6 +59,71 @@ describe("daemon stream channel acceptance (new behavior - fails against skeleto
     channel.close();
   });
 
+  it("advances each probing subscriber independently without changing the shared batch or its deadline", () => {
+    const channel = createStreamChannel({ maxFrameChars: 3 });
+    function observe() {
+      const frames: SessionStreamDeltaMessage[] = [];
+      const subscription = channel.subscribe((frame) => frames.push(frame), true);
+      return { frames, subscription, text: () => frames.map((frame) => frame.delta) };
+    }
+    const legacy = observe();
+    const a = observe();
+    const push = (delta: string) => channel.push({ sessionId: 10, conversationId: 1, delta });
+    push("one");
+    push("a🌲bc");
+    const b = observe();
+    for (let i = 0; i < 1000; i++) a.subscription.flushPending();
+    expect(a.text()).toEqual(["one", "a🌲b", "c"]);
+    expect(b.text()).toEqual(["one"]);
+    vi.advanceTimersByTime(STREAMING_DELTA_COALESCE_MS - 1);
+    push("d");
+    b.subscription.flushPending();
+    expect(b.text()).toEqual(["one", "a🌲b", "cd"]);
+    a.subscription.flushPending();
+    expect(a.text()).toEqual(["one", "a🌲b", "c", "d"]);
+    push("efg");
+    b.subscription.flushPending();
+    expect(legacy.text()).toEqual(["one"]);
+    vi.advanceTimersByTime(1);
+    expect(legacy.text()).toEqual(["one", "a🌲b", "cde", "fg"]);
+    expect(a.text()).toEqual(["one", "a🌲b", "c", "d", "e", "fg"]);
+    expect(b.text()).toEqual(["one", "a🌲b", "cd", "efg"]);
+    for (const { frames } of [legacy, a, b]) {
+      expect(frames.every((frame, i) => frame.streamSeq > (frames[i - 1]?.streamSeq ?? 0))).toBe(true);
+    }
+    channel.close();
+  });
+
+  it("drops private progress on reset, eviction, clear and unsubscribe", () => {
+    const channel = createStreamChannel({ maxBuffers: 2 });
+    const frames: SessionStreamDeltaMessage[] = [];
+    const sub = channel.subscribe((frame) => frames.push(frame), true);
+    const push = (id: number, delta: string, reset = false) => channel.push({ sessionId: id, conversationId: id, delta, reset });
+    for (const id of [1, 2]) {
+      push(id, "start");
+      push(id, "pending");
+    }
+    sub.flushPending();
+    push(3, "third");
+    push(2, "restart", true);
+    push(2, "new");
+    sub.flushPending();
+    channel.clear(2);
+    push(2, "next");
+    push(2, "tail");
+    vi.advanceTimersByTime(STREAMING_DELTA_COALESCE_MS);
+    expect(frames.map(({ sessionId, mode, delta }) => [sessionId, delta ?? mode])).toEqual([
+      [1, "start"], [2, "start"], [1, "pending"], [2, "pending"], [1, "clear"], [3, "third"],
+      [2, "restart"], [2, "new"], [2, "clear"], [2, "next"], [2, "tail"],
+    ]);
+    sub();
+    push(2, "ignored");
+    sub.flushPending();
+    vi.advanceTimersByTime(STREAMING_DELTA_COALESCE_MS);
+    expect(frames).toHaveLength(11);
+    channel.close();
+  });
+
   it("handles two consecutive turns with atomic clear between turns and zero stale bleed", () => {
     let now = 20_000;
     const channel = createStreamChannel({ now: () => now });

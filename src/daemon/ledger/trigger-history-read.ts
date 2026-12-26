@@ -21,6 +21,7 @@ export interface HistoryRow {
   checkedAt: number | null;
   stopped: number;
   firstId: number;
+  evidenceEnd?: number | null;
   id: number;
 }
 
@@ -65,25 +66,41 @@ export function groupWindow(db: Db, pmId: number, groupId: number, through: numb
 
 const reports = `kind='worker' AND json_valid(meta) AND json_extract(meta,'$.event')='report'`;
 
+// Group receipts survive missing messages. Preserve holes at their original ids when replaying nth.
+const evidence = `receipts AS MATERIALIZED (
+    SELECT id,kind,message_id,at FROM task_group_events
+    WHERE worker_id=(SELECT id FROM workers WHERE pm_id=? AND id=? AND kind='task')
+    ORDER BY id LIMIT CASE WHEN (SELECT min(id) FROM originals)=(SELECT firstId FROM origin) THEN ? ELSE 0 END
+  ),`;
+const missing = `UNION ALL SELECT message_id,at,NULL FROM receipts e
+  WHERE kind='report' AND message_id<=? AND message_id NOT IN (SELECT id FROM originals)`;
+
 export function messageWindow(db: Db, pmId: number, through: number, workerId?: number) {
   const scope = workerId === undefined
     ? "conversation_id=(SELECT id FROM conversations WHERE kind='pm' AND pm_id=? ORDER BY id LIMIT 1)"
     : `worker_id=(SELECT id FROM workers WHERE pm_id=? AND id=? AND kind='task') AND ${reports}`;
   const args = workerId === undefined ? [pmId] : [pmId, workerId];
-  return windowOf(db.all<HistoryRow>(`WITH recent AS MATERIALIZED (
+  const audit = workerId !== undefined;
+  const auditArgs = audit ? [...args, TASK_GROUP_SCAN_ROWS, through] : [];
+  return windowOf(db.all<HistoryRow>(`WITH origin AS MATERIALIZED (
+    SELECT min(id) firstId FROM messages WHERE ${scope}
+  ), originals AS MATERIALIZED (
     SELECT id,created_at FROM messages WHERE ${scope} AND id<=? ORDER BY id DESC LIMIT ?
+  ), ${audit ? evidence : ""} recent AS MATERIALIZED (
+    SELECT id,created_at,id source FROM originals ${audit ? missing : ""} ORDER BY id DESC LIMIT ?
   )
-  SELECT s.id,s.created_at at,(SELECT min(id) FROM messages WHERE ${scope}) firstId,
+  SELECT s.id,s.created_at at,(SELECT firstId FROM origin) firstId,
+    ${audit ? "(SELECT max(id) FROM receipts) evidenceEnd," : ""}
     e.id eventId,e.kind action,NULL dispatch,g.id groupId,
     (g.id IS NOT NULL OR (e.id IS NULL AND json_type(m.meta,'$.taskGroupAtReport')='null')) groupKnown,
     ${role},${message}
-    FROM recent s JOIN messages raw ON raw.id=s.id
+    FROM recent s LEFT JOIN messages raw ON raw.id=s.source
     LEFT JOIN workers w ON w.id=raw.worker_id AND w.pm_id=? AND w.kind='task' AND w.pm_conversation_id=raw.conversation_id
     ${roles}
     LEFT JOIN messages m ON m.id=s.id AND w.id IS NOT NULL AND m.sender='system' AND m.kind='worker' AND json_valid(m.meta)
     LEFT JOIN task_group_events e ON e.kind='report' AND e.message_id=m.id AND e.worker_id=w.id
     LEFT JOIN task_groups g ON g.id=e.group_id AND g.pm_id=w.pm_id AND g.id=json_extract(m.meta,'$.taskGroupAtReport.id')
-    ORDER BY s.id DESC`, ...args, through, TASK_GROUP_SCAN_ROWS, ...args, TURN_STOPPED, pmId));
+    ORDER BY s.id DESC`, ...args, ...args, through, TASK_GROUP_SCAN_ROWS, ...auditArgs, TASK_GROUP_SCAN_ROWS, TURN_STOPPED, pmId));
 }
 
 export function startWindow(db: Db, pmId: number) {

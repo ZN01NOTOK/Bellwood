@@ -134,15 +134,14 @@ it("shares one history window and binds rules omitted from a bounded CLI reminde
   expect(prompt(groupId, token).token).not.toBe(token);
 });
 
-it("can disable matching without treating an outstanding confirmation as permission to dispatch", async () => {
-  await f.close();
-  f = workerOpsFixture({ beforeWorkerStart: false });
-  const task = { ...job, role: undefined };
-  const seed = f.hub("worker.start", { ...task, requestId: "seed", newGroup: "Paused" });
-  const groupId = seed.data.dispatch!.groupId;
-  rule(1, { kind: event.kind });
-  const args = { ...task, requestId: "disabled", groupId };
-  expect(() => f.hub("worker.start", { ...args, confirmStart: "1." + "x".repeat(43) })).toThrow(/已失效/);
+it("rejects stale confirmations when no rules remain active and skips history on a fresh attempt", () => {
+  const { groupId } = sequence();
+  rule(1, event);
+  const { token } = prompt(groupId);
+  f.db.run("UPDATE triggers SET enabled=0,revision=revision+1 WHERE id=1");
+  const reads = vi.spyOn(f.db, "all");
+  const args = { ...job, requestId: "next", groupId };
+  expect(() => f.hub("worker.start", { ...args, confirmStart: token })).toThrow(/已失效/);
   expect(f.hub("worker.start", args).data.dispatch?.replayed).toBe(false);
-  expect(recentTriggerEventRuns(f.db, 1, f.now())).toEqual([]);
+  expect(reads.mock.calls.filter(([sql]) => sql.includes("JOIN task_group_events e"))).toHaveLength(0);
 });

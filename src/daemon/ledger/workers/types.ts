@@ -55,7 +55,7 @@ export interface LedgerWorkersTaskGraphHooks {
 }
 
 export interface LedgerWorkersOptions {
-  beforeWorkerStart?: BeforeWorkerStart | false;
+  beforeWorkerStart?: BeforeWorkerStart;
   worktreesDir: string;
   sideChatHomeDir: string;
   platform?: NodeJS.Platform;

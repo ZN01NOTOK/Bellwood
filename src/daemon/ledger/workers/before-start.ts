@@ -136,14 +136,12 @@ export function checkBeforeStart(
   w: WorkersCtx, project: ProjectDbRow, role: ResolvedWorkerRole | null,
   request: { groupId: number; requestId: string; digest: string }, token?: string,
 ) {
-  const match = w.options.beforeWorkerStart;
-  if (match === false && token === undefined) return;
   const now = w.now();
   const { groupId, requestId, digest } = request;
   const scope = { pmId: project.pm_id, projectId: project.id, groupId, roleId: role?.roleId ?? null, requestId, now };
   let result: ReturnType<typeof evaluate>;
   try {
-    result = match === false ? { hits: [], runs: [] } : w.db.transaction(() => evaluate(w.db, match, scope, digest, role?.revision));
+    result = w.db.transaction(() => evaluate(w.db, w.options.beforeWorkerStart, scope, digest, role?.revision));
   } catch {
     (w.options.log ?? console.error)(`before-worker-start failed for PM #${scope.pmId} G${groupId} request ${requestId}`);
     return;

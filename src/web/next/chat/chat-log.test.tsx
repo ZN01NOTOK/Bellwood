@@ -635,6 +635,11 @@ function paragraphRect(p: Element, width: number) {
   return DOMRect.fromRect({ y: p.getBoundingClientRect().top + 24 * index, width, height: 20 });
 }
 
+function revealedHeight(block: HTMLElement) {
+  const bands = [...block.style.maskSize.matchAll(/100% ([\d.]+)px/g)];
+  return bands.reduce((sum, band) => sum + Number(band[1]), 0);
+}
+
 describe("a reply that is being written", () => {
   const file = { ...makeAttachment(), href: "/work/report.pdf", status: "saved" };
   const link = `[Report](${file.href})`;
@@ -697,8 +702,49 @@ describe("a reply that is being written", () => {
     if (extra === pictures) expect(block.querySelectorAll(".nc-pictures img")).toHaveLength(2);
     if (extra?.startsWith("See ")) expect(block).toHaveTextContent("See Report");
     else expect(block).not.toHaveTextContent("Report");
-    const bands = block.style.maskSize.split(",").map((size) => parseFloat(size.trim().split(" ")[1]!));
-    expect(bands.reduce((sum, height) => sum + height, 0)).toBe(46);
+    expect(revealedHeight(block)).toBe(46);
+  });
+
+  const downloads = `- ${link}\n`.repeat(4);
+  const more = "- Fresh\n- More";
+  it.each([
+    ["plain list", "- Kept\n", more, 22],
+    ["removed rows", `${downloads}- Kept\n`, more, 22],
+    ["removed last rows", `- Kept\n${downloads}`, more, 22],
+    ["later block", `Intro\n\n${downloads}- Kept\n`, more, 22],
+    ["footnote", "Intro\n\nKept\n\n", "Fresh\n\nMore[^a]\n\n[^a]: Note", 46],
+    ["existing footer", "Intro[^a]\n\n[^a]: Note\n\nKept\n\n", "Fresh\n\nMore", 46],
+  ] as const)("keeps the last surviving row visible and the new rows covered after saving (%s)", async (_, prefix, suffix, height) => {
+    const createRange = document.createRange.bind(document);
+    vi.spyOn(document, "createRange").mockImplementation(() => {
+      const range = createRange();
+      return Object.assign(range, {
+        getClientRects: () => {
+          const row = range.startContainer.parentElement!.closest("p, li, h2")!;
+          const rows = row.closest(".t-prose")!.querySelectorAll("p, li, h2");
+          return [DOMRect.fromRect({ y: row.getBoundingClientRect().top + 24 * [...rows].indexOf(row), width: 100, height: 20 })];
+        },
+      });
+    });
+    const streams = createLiveStreamStore();
+    const input = makeUserMessage({ id: 1, text: "write" });
+    const turn = turnOf(1, [], { status: "running", outcome: null, endedAt: null, durationMs: null });
+    const session = makeSession({ status: "running", activity: "working", activeTurnId: turn.id });
+    const view = show(sourceOf([input], { streams, session, turns: [turn] }));
+    act(() => streams.applyStreamEvent({ type: "session.stream", sessionId: 1, conversationId: 1, streamSeq: 1, mode: "reset", delta: prefix }, true));
+    expect(screen.getByText("Kept")).toBeVisible();
+    if (prefix.includes(link)) expect(screen.getAllByText("Report")).toHaveLength(4);
+    const reply = makeMessage({ id: 2, text: prefix + suffix, meta: { files: [file] } });
+    await act(async () => {
+      streams.announce(reply, true);
+      streams.clearConversation(1);
+      view.show(sourceOf([input, reply], { streams, turns: [turnOf(1, [2])] }));
+    });
+    const block = screen.getByText("Fresh").closest<HTMLElement>(".nc-playing > div > div")!;
+    expect(block).toHaveTextContent("Kept");
+    expect(block).not.toHaveTextContent("Report");
+    if (suffix.includes("[^a]")) expect(block).toHaveTextContent("Note");
+    expect(revealedHeight(block)).toBe(height);
   });
 
   it("lays out only the recovered prefix before a same-frame saved reply takes over", () => {

@@ -67,7 +67,8 @@ export function shapeOf(block: HTMLElement, em: number): BlockShape {
   const { height } = block.getBoundingClientRect();
   const rows = rowsOf(bitsOf(block));
   const sections: BlockShape["sections"] = [];
-  let section: Node | undefined;
+  const offset = Number(block.dataset.start ?? 0);
+  let section: HTMLElement | null = null;
   let s = 0;
   const lines = rows.map((row, i): Line => {
     const next = rows[i + 1];
@@ -86,13 +87,12 @@ export function shapeOf(block: HTMLElement, em: number): BlockShape {
       stretches.push({ x0: left, x1: right, s0: s, s1: (s += node instanceof Text ? width : Math.min(PICTURE_MAX, width)) });
     }
     const s1 = s;
-    let node = row.bits[0]!.node;
-    while (node.parentNode && node.parentNode !== block.firstElementChild && node.parentNode !== block) node = node.parentNode;
-    if (node === section) sections.at(-1)!.s1 = s1;
-    else {
-      const offset = Number(block.dataset.start ?? 0);
-      const [start, end] = node instanceof HTMLElement ? node.dataset.source?.split(":").map(Number) ?? [] : [];
-      sections.push({ s0, s1, start: offset + (start ?? 0), end: offset + (end ?? Infinity) });
+    const bit = row.bits[0]!.node;
+    const node = (bit instanceof Element ? bit : bit.parentElement)?.closest<HTMLElement>("[data-source]") ?? null;
+    if (node && node === section) sections.at(-1)!.s1 = s1;
+    else if (node) {
+      const [start, end] = node.dataset.source!.split(":").map(Number);
+      sections.push({ s0, s1, start: offset + start!, end: offset + end! });
     }
     section = node;
     const pitch = ((next?.top ?? height + 1.4 * em) - row.top) / em;

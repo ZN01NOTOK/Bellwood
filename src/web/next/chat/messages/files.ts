@@ -55,6 +55,7 @@ const remarkFileCards = (files: readonly SentFile[]) => () => (tree: MdNode) => 
   tree.children = (tree.children ?? []).flatMap((node) => {
     if (node.type !== "list") return isOnlyCards(node) ? [] : [node];
     const rows = (node.children ?? []).filter((row) => !isOnlyCards(row));
+    rows.forEach(markSection);
     return rows.length === 0 ? [] : [{ ...node, children: rows }];
   });
 };
@@ -82,17 +83,16 @@ const remarkPictureRows = () => (tree: MdNode) => {
     node.data = { hProperties: { className: "nc-pictures" } };
     node.children = pictures.map((picture) => ({ ...picture, data: { ...picture.data, hProperties: { ...(picture.data?.["hProperties"] as object | undefined), "data-size": "small" } } }));
   }
+  nodes.forEach(markSection);
   tree.children = nodes;
 };
 
-const remarkSections = () => (tree: MdNode) => {
-  for (const node of (tree.children ?? []) as Positioned[]) {
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    if (start === undefined || end === undefined) continue;
-    const props = { ...node.data?.hProperties as object, "data-source": `${start}:${end}` };
-    node.data = { ...node.data, hProperties: props };
-  }
-};
+function markSection(node: Positioned) {
+  const start = node.position?.start.offset;
+  const end = node.position?.end.offset;
+  if (start === undefined || end === undefined) return;
+  const props = { ...node.data?.hProperties as object, "data-source": `${start}:${end}` };
+  node.data = { ...node.data, hProperties: props };
+}
 
-export const replyPlugins = (files: SentFile[], url: UrlOf) => [...messagePlugins(files, url), remarkFileCards(files), remarkPictureRows, remarkSections];
+export const replyPlugins = (files: SentFile[], url: UrlOf) => [...messagePlugins(files, url), remarkFileCards(files), remarkPictureRows];

@@ -126,6 +126,19 @@ describe("the player of one conversation", () => {
     expect(player.snapshot().isBusy).toBe(false);
   });
 
+  it("retires the old message wait when recovery restores the same active stream", () => {
+    const { streams, player, write } = start();
+    write("改好了，");
+    streams.clearConversation(1, 1);
+    player.recover();
+    streams.applyStreamEvent({ type: "session.stream", sessionId: 1, conversationId: 1, streamSeq: 2, mode: "reset", delta: text }, true);
+    vi.advanceTimersByTime(REPLY_PLAY.orphanMs);
+    expect(player.snapshot().live?.text).toBe(text);
+    streams.clearConversation(1, 1);
+    vi.advanceTimersByTime(REPLY_PLAY.orphanMs);
+    expect(player.snapshot().isBusy).toBe(false);
+  });
+
   it("plays a message that arrives whole, one after another", () => {
     const { player, keep } = start();
     keep(2);

@@ -40,7 +40,7 @@ export class ReplyPlayer {
   private readonly owned = new WeakSet<Run>();
   private readonly listeners = new Set<() => void>();
   private readonly growing = new Set<() => void>();
-  private readonly orphans = new Set<ReturnType<typeof setTimeout>>();
+  private orphan: ReturnType<typeof setTimeout> | undefined;
   private now: PlayNow = IDLE;
   private speed = 0;
   private frame: number | undefined;
@@ -94,8 +94,7 @@ export class ReplyPlayer {
   dispose(): void {
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.frame = undefined;
-    for (const timer of this.orphans) clearTimeout(timer);
-    this.orphans.clear();
+    clearTimeout(this.orphan);
     this.held = this.speed = 0;
     this.isResting = true;
     this.wasAway = false;
@@ -127,6 +126,7 @@ export class ReplyPlayer {
   }
 
   private stream({ sessionId, text, active, replayLength = 0 }: LiveStreamEntry, joining = false): void {
+    clearTimeout(this.orphan);
     if (sessionId === null) {
       if (this.open) this.drop(this.open);
       return;
@@ -157,16 +157,15 @@ export class ReplyPlayer {
   private streamEnded(): void {
     const run = this.open;
     if (!run) return;
-    const timer = setTimeout(() => {
-      this.orphans.delete(timer);
+    this.orphan = setTimeout(() => {
       if (run.messageId === null) this.drop(run);
     }, REPLY_PLAY.orphanMs);
-    this.orphans.add(timer);
   }
 
   private message(message: Message, isLive: boolean): void {
-    if (!isLive) return this.finishBacklog(this.runs.length, message);
     const run = this.open;
+    if (run && run.sessionId === message.sessionId) clearTimeout(this.orphan);
+    if (!isLive) return this.finishBacklog(this.runs.length, message);
     const parts = this.reader.message(message);
     if (!run || run.sessionId !== message.sessionId) this.arrive(message.id, parts, message.sessionId);
     else {
@@ -346,7 +345,7 @@ export class ReplyPlayer {
     }
     for (const block of blocks.slice(0, run.block)) uncover(block);
     this.passBlocks(run, now, blocks);
-    run.grow(dtS);
+    if (this.pace !== "still") run.grow(dtS);
     // Pages scroll by whole pixels, and what is under the text would tremble on parts of one.
     const height = `${Math.round(run.height)}px`;
     const { gap } = run;

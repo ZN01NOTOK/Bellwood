@@ -7,6 +7,7 @@ import { DeviceHub } from "./device-hub.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { REPLAY_TIMEOUT_MS } from "./limits.ts";
 import { checkPlaybackGap, isPlaybackReplay, onPlaybackRecovery, playbackEpoch, playbackHidden, playbackRecovering } from "./playback-recovery.ts";
+import { ReplyPlayer } from "./reply-play/player.ts";
 import { changeOf, FakeWebSocket, makeConvSnapshot, makeMessage, makeSession, makeSnapshot, messageChange, sessionChange } from "./test-utils.ts";
 
 const REMOTE = "0f0e0d0c-0b0a-4908-8706-050403020100";
@@ -91,6 +92,46 @@ it("keeps an exact stream prefix across hide, resume, ready and append before th
   off();
   visible(false);
   expect(changed).toHaveBeenCalledTimes(2);
+});
+
+it("finishes chat but holds a playing Router reply through hidden and resumed layout until the card is free", async () => {
+  const { hub, socket } = await open();
+  const reader = { stream: String, message: () => ["Chat"] };
+  const chat = new ReplyPlayer(reader);
+  const router = new ReplyPlayer(reader);
+  const leave = chat.follow(hub.streams, 1);
+  const off = onPlaybackRecovery(null, router.recover);
+  try {
+    chat.arrive(1, ["Chat"]);
+    router.arrive("router:1", ["Router"]);
+    const run = router.runOf("router:1")!;
+    const outer = document.createElement("div");
+    const block = document.createElement("div");
+    block.getBoundingClientRect = () => DOMRect.fromRect({ width: 160, height: 40 });
+    block.appendChild(document.createElement("img")).getBoundingClientRect = block.getBoundingClientRect;
+    router.attach(run, { outer, blocks: () => [block] }, true);
+    vi.advanceTimersByTime(32);
+    const height = outer.style.height;
+    expect(height).not.toBe("0px");
+    router.setPace("still");
+    visible(false);
+    vi.advanceTimersByTime(2_000);
+    router.lay(run);
+    expect(outer.style.height).toBe(height);
+    expect(chat.snapshot().isBusy).toBe(false);
+    visible(true);
+    ready(socket);
+    router.lay(run);
+    expect(outer.style.height).toBe(height);
+    router.arrive("router:2", ["New"]);
+    router.setPace("even");
+    expect(outer.style.height).toBe("");
+    expect(router.snapshot().message).toBe("router:2");
+  } finally {
+    off();
+    router.dispose();
+    leave();
+  }
 });
 
 it("stamps commands, replies and the exact state subscribers see before a batched render", async () => {
@@ -178,12 +219,16 @@ it("retires stale probes on freeze, reconnect and timeout and ignores old socket
   ready(socket, 1);
   expect(playbackRecovering(hub.store)).toBe(true);
   const retired = socket.onmessage!;
+  socket.push(delta(1, "Old socket"));
+  expect(hub.streams.getSnapshot(1).replayLength).toBe(10);
   socket.drop();
   vi.advanceTimersByTime(reconnectDelay(0));
   const next = FakeWebSocket.last;
   next.open();
   expect(ids(next)).toEqual([3]);
   retired({ data: JSON.stringify({ type: "replay.ready", id: 3 }) });
+  retired({ data: JSON.stringify(delta(2, "Stale")) });
+  expect(hub.streams.getSnapshot(1).active).toBe(false);
   ready(next, 2);
   next.push(message(11));
   expect(isPlaybackReplay(hub.state)).toBe(true);
@@ -196,6 +241,9 @@ it("retires stale probes on freeze, reconnect and timeout and ignores old socket
   expect(playbackRecovering(hub.store)).toBe(true);
   ready(next);
   expect(playbackRecovering(hub.store)).toBe(false);
+  next.push(delta(1, "Fresh"));
+  expect(hub.streams.getSnapshot(1).text).toBe("Fresh");
+  expect(hub.streams.getSnapshot(1).replayLength).toBeUndefined();
 });
 
 it("detects an idle pause on receipt or paint and coalesces the same jump across devices", async () => {
@@ -210,8 +258,12 @@ it("detects an idle pause on receipt or paint and coalesces the same jump across
   expect(isPlaybackReplay(hub.state)).toBe(true);
   expect(ids(socket)).toEqual([1]);
   expect(ids(remote.socket)).toEqual([1, 2]);
+  ready(socket);
   vi.setSystemTime(Date.now() - 8_000);
   checkPlaybackGap();
+  socket.push(message(12));
+  expect(isPlaybackReplay(hub.state)).toBe(false);
+  expect(FakeWebSocket.instances).toHaveLength(2);
   expect(ids(socket)).toEqual([1]);
   vi.spyOn(performance, "now").mockReturnValue(performance.now() + 2_000);
   checkPlaybackGap();

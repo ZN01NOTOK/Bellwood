@@ -8,6 +8,7 @@ import { cardAnswers } from "../../../card-answers.ts";
 import { startDesktop } from "../../../desktop-start.ts";
 import { OFFLINE_AFTER_MS } from "../../../devices.ts";
 import { keptCards } from "../../../kept-cards.ts";
+import { SETTLE_MS } from "../../../limits.ts";
 import { resetQueryClient } from "../../../query-client.ts";
 import { pointerClick } from "../../../test-pointer.ts";
 import { changeOf, FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot } from "../../../test-utils.ts";
@@ -81,16 +82,17 @@ async function open(router: Partial<RouterSlice> = {}, tokyo?: FakeApi, setup?: 
   return { api, user: userEvent.setup() };
 }
 
-/** What just appeared takes no press for half a second. */
-const press = async (name: string | RegExp) => {
-  const button = await page().findByRole("button", { name });
-  await act(() => new Promise((resolve) => { setTimeout(resolve, 550); }));
+function openForPress(...args: Parameters<typeof open>) {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  return open(...args);
+}
+
+async function pressSettled(button: HTMLElement) {
+  act(() => { vi.advanceTimersByTime(SETTLE_MS); });
   await pointerClick(button);
-};
-const pressInChat = async (name: string) => {
-  await act(() => new Promise((resolve) => { setTimeout(resolve, 550); }));
-  await pointerClick(screen.getByRole("button", { name }));
-};
+}
+const press = async (name: string | RegExp) => pressSettled(await page().findByRole("button", { name }));
+const pressInChat = async (name: string) => pressSettled(await screen.findByRole("button", { name }));
 const page = () => within(screen.getByRole("region", { name: "Router" }));
 const box = () => page().getByRole("textbox", { name: "Message" });
 const sent = (api: FakeApi) => api.callsTo("POST", /^\/api\/router\/commands$/).map(({ body }) => body as { clientId: string; text: string; target?: object });
@@ -166,7 +168,7 @@ it("sends to Router, or straight to a project picked with @, which can be taken 
 });
 
 it("says what did not arrive and sends the same message again", async () => {
-  const { api, user } = await open();
+  const { api, user } = await openForPress();
   const answer = api.postRouterCommand;
   api.postRouterCommand = () => ({ status: 502, body: { error: "gone", code: "device_offline" } });
   await user.type(box(), "Who is free?{Enter}");
@@ -236,7 +238,7 @@ it("shows Auto, and saves nothing until something else is picked", async () => {
 
 it("follows Router to another computer and says when that one is too old or away", async () => {
   const tokyo = new FakeApi(snapshotOf({ commands: [command({ inputText: "Asked in Tokyo" })] }, 2, "Payments"));
-  const { user } = await open({}, tokyo);
+  const { user } = await openForPress({}, tokyo);
   expect(await page().findByText("Asked in Tokyo")).toBeInTheDocument();
   tokyo.postRouterCommand = () => ({ status: 403, body: { error: "forbidden", code: "forbidden_peer" } });
   await user.type(box(), "Who is free?{Enter}");
@@ -307,7 +309,7 @@ const listed = (...questions: Message[]) => (api: FakeApi) => {
 const answersTo = (api: FakeApi, id: number) => api.callsTo("POST", new RegExp(`^/api/router/items/${itemOf(id)}/resolve$`));
 
 it("answers a question on its card, keeps it when that fails and sends the same answer again", async () => {
-  const { api } = await open({}, undefined, waiting(ask(41, "Replay the old callbacks?\n\nThey failed **last night**.", { options: ["Replay (Recommended)", "Skip"] }), ask(42, "Close the ticket?", { options: ["Yes", "No"] })));
+  const { api } = await openForPress({}, undefined, waiting(ask(41, "Replay the old callbacks?\n\nThey failed **last night**.", { options: ["Replay (Recommended)", "Skip"] }), ask(42, "Close the ticket?", { options: ["Yes", "No"] })));
   const good = api.resolveRouterItem;
   api.resolveRouterItem = () => ({ status: 403, body: { error: "No", code: "forbidden" } });
   await page().findByRole("group", { name: "Waiting for you" });
@@ -315,20 +317,28 @@ it("answers a question on its card, keeps it when that fails and sends the same 
   expect(billing().getByText("last night").tagName).toBe("STRONG");
   expect(billing().getByText("1 / 2")).toBeInTheDocument();
   expect(page().queryByText("All clear")).toBeNull();
-  await press(/Skip$/);
+  const pressAtBoundary = async (name: string | RegExp, sentBefore: number) => {
+    const button = await page().findByRole("button", { name });
+    vi.advanceTimersByTime(499);
+    await pointerClick(button);
+    expect(answersTo(api, 41)).toHaveLength(sentBefore);
+    vi.advanceTimersByTime(1);
+    await pointerClick(button);
+  };
+  await pressAtBoundary(/Skip$/, 0);
   expect(await billing().findByText(/^Not sent\./)).toBeInTheDocument();
   expect(answersTo(api, 41)).toHaveLength(1);
   const first = answersTo(api, 41)[0]!.body;
   expect(first).toMatchObject({ optionIndex: 1, clientId: expect.stringMatching(/\S/) });
   api.resolveRouterItem = good;
-  await press("Try again");
+  await pressAtBoundary("Try again", 1);
   await waitFor(() => expect(answersTo(api, 41)).toHaveLength(2));
   expect(answersTo(api, 41)[1]!.body).toEqual(first);
   expect(answersTo(api, 42)).toHaveLength(0);
 });
 
 it("answers with the option that was pressed, also when two would read the same without their mark", async () => {
-  const { api } = await open({}, undefined, waiting(ask(41, "Replay them?", { options: ["Yes (Recommended)", "Yes"] })));
+  const { api } = await openForPress({}, undefined, waiting(ask(41, "Replay them?", { options: ["Yes (Recommended)", "Yes"] })));
   await page().findByText("Replay them?");
   await press(/BYes$/);
   await waitFor(() => expect(answersTo(api, 41)).toHaveLength(1));
@@ -336,7 +346,7 @@ it("answers with the option that was pressed, also when two would read the same 
 });
 
 it("pages through the questions of one project", async () => {
-  const { api } = await open({}, undefined, waiting(ask(41, "Replay them?", { options: ["Replay", "Skip"] }), ask(42, "Close the ticket?", { options: ["Yes", "No"] })));
+  const { api } = await openForPress({}, undefined, waiting(ask(41, "Replay them?", { options: ["Replay", "Skip"] }), ask(42, "Close the ticket?", { options: ["Yes", "No"] })));
   await page().findByText("1 / 2");
   await press("Next question");
   expect(billing().getByText("Close the ticket?")).toBeInTheDocument();
@@ -347,19 +357,18 @@ it("pages through the questions of one project", async () => {
 });
 
 it("sends you to the project when a question has nothing to choose from", async () => {
-  await open({}, undefined, waiting(ask(41, "Which name should the report have?")));
+  await openForPress({}, undefined, waiting(ask(41, "Which name should the report have?")));
   await press("Reply in Billing");
   expect(location.hash).toBe("#/c/1");
 });
 
 it("replies to the question that was picked, also when all were closed, while the name only opens the project", async () => {
   const questions = [ask(41, "Which name should the report have?"), ask(42, "And which color?")];
-  const { user } = await open({}, undefined, listed(...questions));
+  const { user } = await openForPress({}, undefined, listed(...questions));
   const chat = () => screen.findByRole("group", { name: "Question" });
   await user.click(await billing().findByRole("button", { name: "Billing" }));
   expect(await chat()).toHaveTextContent("Which name should the report have?");
-  await act(() => new Promise((resolve) => { setTimeout(resolve, 550); }));
-  await pointerClick(screen.getByRole("button", { name: "Not now" }));
+  await pressInChat("Not now");
   await waitFor(() => expect(screen.queryByRole("group", { name: "Question" })).toBeNull());
   await act(async () => { location.hash = "#/router"; });
   await page().findByText("1 / 2");
@@ -370,11 +379,8 @@ it("replies to the question that was picked, also when all were closed, while th
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Reply to this question");
 });
 
-it.each([
-  ["was refused, with new uploads from its own box", 403, "Reply in Billing", 2],
-  ["may still have arrived, exactly as it was", 502, "Try again", 1],
-])("tries an answer with a file again that %s", async (_, status, action, uploads) => {
-  const { api, user } = await open({}, undefined, listed(ask(41, "Which rates do we use?", { options: ["Old", "New"] })));
+async function failFileAnswer(status: number) {
+  const { api, user } = await openForPress({}, undefined, listed(ask(41, "Which rates do we use?", { options: ["Old", "New"] })));
   const good = api.resolveRouterItem;
   api.resolveRouterItem = () => ({ status, body: { error: "No", code: "forbidden" } });
   await user.click(await billing().findByRole("button", { name: "Billing" }));
@@ -384,6 +390,14 @@ it.each([
   await user.upload(screen.getByLabelText("Choose files"), new File(["one"], "rates.txt"));
   await pressInChat("Reply");
   await failed();
+  return { api, user, good, failed };
+}
+
+it.each([
+  ["was refused, with new uploads from its own box", 403, "Reply in Billing", 2],
+  ["may still have arrived, exactly as it was", 502, "Try again", 1],
+])("tries an answer with a file again that %s", async (_, status, action, uploads) => {
+  const { api, good, failed } = await failFileAnswer(status);
   await act(async () => { location.hash = "#/router"; });
   await page().findByRole("button", { name: action });
   expect(billing().getAllByRole("button").map((one) => one.textContent)).toEqual(["Billing", action, ...(status === 403 ? [""] : [])]);
@@ -402,20 +416,14 @@ it.each([
 });
 
 it("sends nothing of a refused answer again once its file left the box, only what is written there by then", async () => {
-  const { api, user } = await open({}, undefined, listed(ask(41, "Which rates do we use?", { options: ["Old", "New"] })));
-  const good = api.resolveRouterItem;
-  api.resolveRouterItem = () => ({ status: 403, body: { error: "No", code: "forbidden" } });
-  await user.click(await billing().findByRole("button", { name: "Billing" }));
-  await screen.findByRole("group", { name: "Question" });
-  await pressInChat("Add files");
-  await user.upload(screen.getByLabelText("Choose files"), new File(["one"], "rates.txt"));
-  await pressInChat("Reply");
-  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/^Not sent/));
+  const { api, user, good } = await failFileAnswer(403);
+  const keys = Object.keys(cardAnswers.store.getState());
+  expect(keys).toHaveLength(1);
   api.resolveRouterItem = good;
   await user.click(screen.getByRole("button", { name: "Remove rates.txt" }));
   expect(screen.getByRole("alert")).toHaveTextContent(/^Not sent/);
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-  act(() => cardAnswers.retry(Object.keys(cardAnswers.store.getState())[0]!));
+  act(() => cardAnswers.retry(keys[0]!));
   expect(answersTo(api, 41)).toHaveLength(1);
   await user.type(screen.getByRole("textbox", { name: "Message" }), "The old ones");
   await pressInChat("Try again");
@@ -424,7 +432,7 @@ it("sends nothing of a refused answer again once its file left the box, only wha
 });
 
 it("asks to allow or deny a permission with all that was said about it", async () => {
-  const { api } = await open({}, undefined, waiting(ask(41, "Worker #3 (Build)\nReads **every** file", { sandboxApprovalRef: { approvalId: 11, workerId: 3 } })));
+  const { api } = await openForPress({}, undefined, waiting(ask(41, "Worker #3 (Build)\nReads **every** file", { sandboxApprovalRef: { approvalId: 11, workerId: 3 } })));
   expect(await page().findByText("Run this without the sandbox?")).toBeInTheDocument();
   expect(billing().getByText("Reads **every** file")).toBeInTheDocument();
   await press("Deny");

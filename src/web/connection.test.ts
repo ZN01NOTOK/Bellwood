@@ -94,7 +94,7 @@ describe("change stream connection scope", () => {
     const live = connectionFor({ bootId: TEST_BOOT_ID, seq: 4 });
     const buffered = [5, 6, 9, 7, 10].map((seq) => healthChange(seq, makeHealth()));
     const plan = planSnapshotRecovery(live, { bootId: TEST_BOOT_ID, seq: 6 }, buffered);
-    expect(plan).toEqual({ kind: "apply", covered: buffered.slice(0, 2), changes: [buffered[2], buffered[3], buffered[4]] });
+    expect(plan).toEqual({ kind: "apply", changes: [buffered[2], buffered[3], buffered[4]] });
   });
 
   it("parses terminal.changed frames only for positive integer pmIds", () => {

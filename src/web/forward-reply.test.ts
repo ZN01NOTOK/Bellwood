@@ -96,6 +96,38 @@ beforeEach(() => {
 });
 
 describe("useForwardReply", () => {
+  it.each(["exact", "changed", "old", "old on reopen", "another session", "another turn", "interrupted"])("matches a fetched answer after its request leaves the snapshot (%s)", async (variant) => {
+    const initial = useDesktopStart.getState();
+    useDesktopStart.setState({ look: "new", mobile: false });
+    const reopening = variant === "old on reopen";
+    const store = storeWith({ 1: view([]) }, reopening ? "reconnecting" : "open");
+    const recovery = new PlaybackRecovery(store, createLiveStreamStore());
+    recovery.start();
+    recovery.connected(() => {}, false);
+    try {
+      const reply = answer(11);
+      const fetch = vi.fn<() => Promise<TurnReplyView>>()
+        .mockResolvedValueOnce({ request: question(10, { status: "processing" }), reply: null })
+        .mockResolvedValue({ request: question(variant === "another turn" ? 9 : 10, { meta: { replyId: 11 } }), reply });
+      const { result } = render(dest(), () => store, clientOf(fetch));
+      await waitFor(() => expect(result.current.kind).toBe("waiting"));
+      const copy = { ...reply };
+      if (variant === "changed") copy.text += " edited";
+      if (variant === "another session") copy.sessionId = 2;
+      recovery.record(copy, variant.startsWith("old"));
+      const next = { ...store.getState(), connection: "open" as const, snapshotRev: reopening ? 0 : 1, conversations: { 1: view([copy]) } };
+      recovery.record(next, !reopening);
+      act(() => store.setState(next, true));
+      if (variant === "interrupted") recovery.resync();
+      await waitFor(() => expect(result.current.kind).toBe("replied"));
+      expect(result.current.replay).toBe(variant === "exact" ? undefined : true);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      recovery.dispose();
+      useDesktopStart.setState(initial, true);
+    }
+  });
+
   it.each(["trigger", "start", "in flight", "held", "other device"])("keeps the device origin of a delayed lookup (%s)", async (when) => {
     const initial = useDesktopStart.getState();
     useDesktopStart.setState({ look: "new", mobile: false });

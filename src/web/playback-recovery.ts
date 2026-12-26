@@ -1,10 +1,13 @@
+import { LRUCache } from "lru-cache";
+import { CHANGE_BUFFER_SIZE } from "../shared/limits.ts";
 import type { Change, Message, RouterCommandRecord, SessionState, SessionStreamDeltaMessage } from "../shared/index.ts";
 import { useDesktopStart } from "./desktop-start.ts";
-import { REPLY_PLAY, REPLAY_TIMEOUT_MS } from "./limits.ts";
+import { REPLY_PLAY, REPLAY_TIMEOUT_MS, SNAPSHOT_ARRIVAL_MAX_CHARS } from "./limits.ts";
 import type { HubAction, HubState } from "./state.ts";
 import type { LiveStreamEntry, LiveStreamStore } from "./stream-store.ts";
 
 type Listener = () => void;
+type Stamp = { replay: boolean };
 
 class Boundary {
   readonly listeners = new Set<Listener>();
@@ -23,7 +26,7 @@ class Boundary {
 const page = new Boundary();
 const devices = new WeakMap<object, Boundary>();
 // Buffered frames and their eventual state share a stamp even when rendering skips over the acknowledgement.
-const arrivals = new WeakMap<object, { replay: boolean }>();
+const arrivals = new WeakMap<object, Stamp>();
 const replayStamp = { replay: true };
 
 function boundaryOf(source: object | null): Boundary {
@@ -107,6 +110,77 @@ function watchPage(): Listener {
     page.recovering = false;
     lastResume = -Infinity;
   };
+}
+
+type ReplyIdentity = Pick<Message, "conversationId" | "sessionId" | "dedupeKey" | "text">;
+
+function sameReply(seen: ReplyIdentity, message: Message): boolean {
+  return message.kind === "text" && message.sender === "agent" && seen.conversationId === message.conversationId
+    && seen.sessionId === message.sessionId && seen.dedupeKey === message.dedupeKey && seen.text === message.text;
+}
+
+export function replyReplayOf(store: object, seen: Message | undefined, reply: Message): boolean | undefined {
+  if (!seen || seen.id !== reply.id || !sameReply(seen, reply)) return undefined;
+  const stamp = arrivals.get(seen);
+  return stamp && stamp !== boundaryOf(store).stamp;
+}
+
+type Answer = { seq: number; stamp: Stamp } & (ReplyIdentity | { clientId: string; text: string });
+
+// A recovery may dispatch part of its queue or drop it entirely before installing the snapshot.
+export class SnapshotArrivals {
+  private readonly answers = new LRUCache<string, Answer>({
+    max: CHANGE_BUFFER_SIZE,
+    maxSize: SNAPSHOT_ARRIVAL_MAX_CHARS,
+    sizeCalculation: (answer) => 1 + answer.text.length + ("clientId" in answer ? answer.clientId : answer.dedupeKey).length,
+  });
+  private stamp: Stamp | undefined;
+  private latest: number;
+
+  constructor(seq: number) {
+    this.latest = seq;
+  }
+
+  observe(change: Change): void {
+    const { seq, data } = change;
+    if (seq <= this.latest) return;
+    this.latest = seq;
+    const stamp = arrivals.get(change);
+    if (!stamp) return;
+    this.stamp = stamp;
+    if ("command" in data && data.command.plan?.reply) {
+      const { id, clientId, plan } = data.command;
+      const key = `command:${id}`;
+      const seen = this.answers.peek(key);
+      if (seen && "clientId" in seen && seen.clientId === clientId && seen.text === plan.reply) return;
+      this.answers.set(key, { seq, stamp, clientId, text: plan.reply });
+    } else if (!stamp.replay && change.type === "message.created") {
+      const { message } = change.data;
+      if (message.sender !== "agent" || message.kind !== "text") return;
+      const { id, conversationId, sessionId, dedupeKey, text } = message;
+      this.answers.set(`message:${id}`, { seq, stamp, conversationId, sessionId, dedupeKey, text });
+    }
+  }
+
+  // Check before a planned resubscription retires this socket's stamp.
+  current(): SnapshotArrivals | undefined {
+    return this.stamp && !this.stamp.replay ? this : undefined;
+  }
+
+  private covered(key: string, seq: number): Answer | undefined {
+    const seen = this.answers.peek(key);
+    return seen && seen.stamp === this.stamp && seen.seq <= seq ? seen : undefined;
+  }
+
+  hasCommand(command: RouterCommandRecord, seq: number): boolean {
+    const seen = this.covered(`command:${command.id}`, seq);
+    return !!seen && "clientId" in seen && seen.clientId === command.clientId && seen.text === command.plan?.reply;
+  }
+
+  replySequence(message: Message, seq: number): number | undefined {
+    const seen = this.covered(`message:${message.id}`, seq);
+    return seen && "conversationId" in seen && sameReply(seen, message) ? seen.seq : undefined;
+  }
 }
 
 let activeDevices = 0;
@@ -219,35 +293,19 @@ export class PlaybackRecovery {
     if (delta.length < remaining.length) this.initialOffsets.set(this.streams.getSnapshot(conversationId), offset + delta.length);
   }
 
-  private recordSnapshot(next: HubState, covered: readonly Change[]): void {
-    // Only this socket's bounded buffer can prove a snapshot reply arrived live.
-    const commands = new Map<number, RouterCommandRecord>();
-    const replies = new Map<number, Message>();
-    for (const change of covered) {
-      if (arrivals.get(change) !== this.boundary.stamp) continue;
-      if ("command" in change.data) commands.set(change.data.command.id, change.data.command);
-      if (change.type === "message.created") {
-        const { message } = change.data;
-        if (message.sender === "agent" && message.kind === "text") replies.set(message.id, message);
-      }
-    }
-    for (const command of next.router.commands) {
-      const seen = commands.get(command.id);
-      this.record(command, !seen || seen.clientId !== command.clientId || seen.plan?.reply !== command.plan?.reply);
-    }
+  private recordSnapshot(next: HubState, applied: number, observed?: SnapshotArrivals): void {
+    for (const command of next.router.commands) this.record(command, !observed?.hasCommand(command, next.seq));
     for (const view of Object.values(next.conversations)) {
       for (const message of view.messages) {
-        const seen = replies.get(message.id);
-        const live = seen !== undefined && seen.conversationId === message.conversationId && seen.sessionId === message.sessionId
-          && seen.sender === message.sender && seen.kind === message.kind && seen.text === message.text;
-        this.record(message, !live);
-        if (live) this.streams.announce(message, true);
+        const seq = observed?.replySequence(message, next.seq);
+        this.record(message, seq === undefined);
+        if (seq !== undefined && seq > applied) this.streams.announce(message, true);
       }
     }
     this.record(next, true);
   }
 
-  recordState(next: HubState, action: HubAction, covered: readonly Change[] = []): void {
+  recordState(next: HubState, action: HubAction, applied: number, observed?: SnapshotArrivals): void {
     if (!this.enabled) return;
     if (action.type === "change") {
       const replay = isPlaybackReplay(action.change);
@@ -255,7 +313,7 @@ export class PlaybackRecovery {
       if ("command" in data) this.record(data.command, replay);
       if ("message" in data) this.record(data.message, replay);
       this.record(next, replay);
-    } else if (action.type === "loaded") this.recordSnapshot(next, covered);
+    } else if (action.type === "loaded") this.recordSnapshot(next, applied, observed);
     else this.record(next);
   }
 

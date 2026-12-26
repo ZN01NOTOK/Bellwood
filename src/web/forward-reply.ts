@@ -9,7 +9,7 @@ import { replyIdOf, turnReplyStateOf } from "../shared/turn-reply.ts";
 import type { TurnReplyState, TurnReplyView } from "../shared/turn-reply.ts";
 import { ApiError } from "./client.ts";
 import type { HubClient } from "./client.ts";
-import { isPlaybackReplay, playbackEpoch, playbackRecovering } from "./playback-recovery.ts";
+import { isPlaybackReplay, playbackEpoch, playbackRecovering, replyReplayOf } from "./playback-recovery.ts";
 import { useHubQueryClient } from "./query-client.ts";
 import type { RouterTurnDestination } from "./router-stream.ts";
 import type { ConversationView, HubState } from "./state.ts";
@@ -80,7 +80,11 @@ export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStore
         replayTrigger.current = false;
         try {
           const view = await client.fetchTurnReply(messageId);
-          return { outcome: "ok", view, epoch, replay: replay || playbackRecovering(store) };
+          const { request, reply } = view;
+          const messages = store?.getState().conversations[conversationId]?.messages;
+          const observed = store && reply && messages && request.id === messageId && request.conversationId === conversationId
+            && replyIdOf(request) === reply.id ? replyReplayOf(store, findById(messages, reply.id), reply) : undefined;
+          return { outcome: "ok", view, epoch, replay: observed ?? (replay || playbackRecovering(store)) };
         } catch (err) {
           return err instanceof ApiError && err.status === 404 ? { outcome: "missing" } : { outcome: "failed" };
         }

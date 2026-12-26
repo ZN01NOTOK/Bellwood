@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { DEFAULT_AGENT_VENDOR, WS_STALE_MS, type RouterCommandRecord, type StateSnapshot } from "../shared/index.ts";
+import { CHANGE_BUFFER_SIZE, DEFAULT_AGENT_VENDOR, WS_STALE_MS, type RouterCommandRecord, type StateSnapshot } from "../shared/index.ts";
 import { createClient } from "./client.ts";
 import { parseServerMessage, reconnectDelay } from "./connection.ts";
 import { useDesktopStart } from "./desktop-start.ts";
@@ -240,6 +240,64 @@ it("keeps observed live answers when a full snapshot covers them without dispatc
   expect(isPlaybackReplay(remote.hub.state.conversations[1]!.messages.at(-1))).toBe(true);
   expect(live).toEqual([12, 15]);
   expect(seen).toEqual([14, 15]);
+});
+
+it.each(["partial replay", "lost buffer", "stream first"])("keeps live answers through %s and announces each once", async (path) => {
+  const initial = makeSnapshot();
+  initial.router.commands = [command];
+  const { hub, socket, resolve } = await open(REMOTE, initial);
+  const answer: RouterCommandRecord = { ...command, status: "answered", plan: { intent: "answer", reply: "Done", actions: [] } };
+  const announced: number[] = [];
+  hub.streams.onMessage(1, (reply, live) => { if (live) announced.push(reply.id); });
+  if (path !== "partial replay") socket.push({ type: "resync" });
+  ready(socket);
+  const unrelated = { ...delta(1, "other"), conversationId: 3 };
+  if (path === "stream first") socket.push(unrelated);
+  socket.push(changeOf(11, "router.command.updated", { command: answer }));
+  socket.push(message(12));
+  socket.push(messageChange(13, "message.created", makeMessage({ id: 13, conversationId: 2 })));
+  if (path === "lost buffer") socket.push(unrelated);
+  const other = makeConvSnapshot([makeMessage({ id: 13, conversationId: 2 })], { conversation: { id: 2 } });
+  const snapshot = makeSnapshot({ seq: 13, conversations: [makeConvSnapshot([makeMessage({ id: 12 })]), other] });
+  snapshot.router.commands = [answer];
+  resolve(structuredClone(snapshot));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(hub.state.seq).toBe(13);
+  expect(hub.state.router.commands.map(isPlaybackReplay)).toEqual([false]);
+  expect(hub.state.conversations[1]!.messages.map(isPlaybackReplay)).toEqual([false]);
+  expect(hub.state.conversations[2]!.messages.map(isPlaybackReplay)).toEqual([false]);
+  expect(announced).toEqual([12]);
+});
+
+it("does not promote repeated replies or a replaced message when the socket becomes ready", async () => {
+  const { hub, socket, resolve } = await open();
+  const answer: RouterCommandRecord = { ...command, status: "answered", plan: { intent: "answer", reply: "Done", actions: [] } };
+  socket.push({ type: "resync" });
+  socket.push(changeOf(11, "router.command.updated", { command: answer }));
+  socket.push(message(12));
+  ready(socket);
+  socket.push(message(12));
+  socket.push(changeOf(13, "router.command.updated", { command: { ...answer, updatedAt: 2 } }));
+  socket.push(message(14));
+  socket.push(message(15));
+  const messages = [makeMessage({ id: 12 }), makeMessage({ id: 14, dedupeKey: "replacement" }), makeMessage({ id: 15 })];
+  const snapshot = makeSnapshot({ seq: 15, conversations: [makeConvSnapshot(messages)] });
+  snapshot.router.commands = [answer];
+  resolve(snapshot);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(hub.state.router.commands.map(isPlaybackReplay)).toEqual([true]);
+  expect(hub.state.conversations[1]!.messages.map(isPlaybackReplay)).toEqual([true, true, false]);
+});
+
+it("bounds arrival evidence even after dispatch overflows and drops the buffer", async () => {
+  const { hub, socket, resolve } = await open();
+  socket.push({ type: "resync" });
+  ready(socket);
+  const last = CHANGE_BUFFER_SIZE + 11;
+  for (let seq = 11; seq <= last; seq++) socket.push(message(seq));
+  resolve(makeSnapshot({ seq: last, conversations: [makeConvSnapshot([makeMessage({ id: 11 }), makeMessage({ id: last })])] }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(hub.state.conversations[1]!.messages.map(isPlaybackReplay)).toEqual([true, false]);
 });
 
 it.each(["new boot", "another interruption"])("retires buffered live messages on %s", async (reason) => {

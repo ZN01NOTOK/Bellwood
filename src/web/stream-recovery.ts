@@ -1,6 +1,7 @@
 import { CHANGE_BUFFER_SIZE, type StateSnapshot } from "../shared/index.ts";
 import { changeCursorFromSnapshot, type ChangeCursor } from "../shared/change-stream.ts";
 import type { ChangeStreamConnection, RecoveryFrame } from "./connection.ts";
+import type { SnapshotArrivals } from "./playback-recovery.ts";
 import { DEVICE_VERIFY_SPACING_MS } from "./limits.ts";
 
 const RESYNC_RETRY_MS = 3_000;
@@ -13,6 +14,7 @@ export interface RecoveryStart {
 }
 
 export interface StreamRecovery extends RecoveryStart {
+  arrivals: SnapshotArrivals | undefined;
   connection: ChangeStreamConnection;
   done: Promise<void>;
 }

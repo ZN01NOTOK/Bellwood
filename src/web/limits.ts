@@ -113,6 +113,7 @@ export const STREAM_REVEAL_FADE_MS = 110;
 export const STREAM_STORE_MAX_CONVERSATIONS = 64;
 
 export const REPLAY_TIMEOUT_MS = 5_000;
+export const SNAPSHOT_ARRIVAL_MAX_CHARS = 1_000_000;
 
 /** How replies appear on the new desktop. Lengths of text are in em, so a full Chinese character counts one. */
 export const REPLY_PLAY = {

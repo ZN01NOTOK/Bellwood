@@ -1,5 +1,5 @@
 import { createLiveStreamStore } from "./stream-store.ts";
-import { isPlaybackReplay, PlaybackRecovery } from "./playback-recovery.ts";
+import { isPlaybackReplay, PlaybackRecovery, SnapshotArrivals } from "./playback-recovery.ts";
 import { modelsQueryKey, refreshDeviceModels } from "./models.tsx";
 import { invalidateProjectTerminal, projectTerminalKey } from "./terminal-model.ts";
 import { invalidateProjectFiles } from "./useProjectFiles.ts";
@@ -144,7 +144,7 @@ export class DeviceHub {
     return this.key !== LOCAL_DEVICE;
   }
 
-  private dispatch(action: Action, covered?: readonly Change[]): void {
+  private dispatch(action: Action, arrivals?: SnapshotArrivals): void {
     if (action.type === "loaded") {
       this.lookupGeneration++;
       this.lastProjectChange.clear();
@@ -153,7 +153,7 @@ export class DeviceHub {
     }
     const before = this.state;
     const next = withReadTimes(before, reducer(before, action), action, Date.now());
-    if (next !== before) this.playback.recordState(next, action, covered);
+    if (next !== before) this.playback.recordState(next, action, before.seq, arrivals);
     this.state = next;
     if (this.state.phase !== "ready" && before.phase === "ready") this.stopStream();
     for (const id of this.rewindBarriers.keys()) {
@@ -400,12 +400,12 @@ export class DeviceHub {
     return this.state.conversations[message.conversationId]?.conversation.pmId ?? null;
   }
 
-  private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor, covered?: readonly Change[]): void {
+  private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor, arrivals?: SnapshotArrivals): void {
     const replacing = this.cursor !== null;
     this.streams.clearAll();
     this.playback.hydrate(snapshot.sessions, !replacing && !this.remote);
     this.cursor = cursor;
-    revokeReadScopes(scopesEndedBy(snapshot, this.state, this.key), () => this.dispatch({ type: "loaded", snapshot }, covered));
+    revokeReadScopes(scopesEndedBy(snapshot, this.state, this.key), () => this.dispatch({ type: "loaded", snapshot }, arrivals));
     if (!replacing) resumeEmptyReads(this.qc, this.key);
     else {
       const queryKey = ["completed-work", this.key];
@@ -456,6 +456,7 @@ export class DeviceHub {
   private resync(connection: ChangeStreamConnection, start: RecoveryStart = { buffered: [], replayFrom: null }): Promise<void> {
     if (this.recovery?.connection === connection) return this.recovery.done;
     const recovery: StreamRecovery = {
+      arrivals: this.playback.enabled ? new SnapshotArrivals(this.state.seq) : undefined,
       ...start,
       connection,
       done: Promise.resolve().then(() => this.recoverSnapshot(recovery)),
@@ -489,7 +490,7 @@ export class DeviceHub {
     }
   }
 
-  private finishRecovery({ connection, buffered, replayFrom }: StreamRecovery, snapshot: StateSnapshot): void {
+  private finishRecovery({ connection, buffered, replayFrom, arrivals }: StreamRecovery, snapshot: StateSnapshot): void {
     const cursor = requireCursor(snapshot);
     let plan = planSnapshotRecovery(connection, cursor, buffered, replayFrom);
     if (plan.kind === "ignore") return;
@@ -499,12 +500,13 @@ export class DeviceHub {
       if (this.replay(buffered ?? []) !== null) return this.markOpen();
       plan = planSnapshotRecovery(connection, cursor, buffered);
     }
+    const observed = cursor.bootId === connection.requestedCursor.bootId ? arrivals?.current() : undefined;
     if (plan.kind !== "apply" || this.streams.hasActiveDeltaStream()) {
       this.stopStream();
-      this.installSnapshot(snapshot, cursor);
+      this.installSnapshot(snapshot, cursor, observed);
       return this.openStream();
     }
-    this.installSnapshot(snapshot, cursor, plan.covered.filter((change) => change.seq > this.state.seq));
+    this.installSnapshot(snapshot, cursor, observed);
     for (const change of plan.changes) this.applyChange(change);
     this.markOpen();
   }
@@ -551,6 +553,7 @@ export class DeviceHub {
       }
       void this.resync(connection);
     } else if (recovery !== null) {
+      recovery.arrivals?.observe(message);
       holdFrame(recovery, message, this.replay);
     } else if (referencesUnknownConversation(this.state, message)) {
       this.playback.resync();

@@ -317,12 +317,13 @@ it("answers a question on its card, keeps it when that fails and sends the same 
   expect(page().queryByText("All clear")).toBeNull();
   await press(/Skip$/);
   expect(await billing().findByText(/^Not sent\./)).toBeInTheDocument();
+  expect(answersTo(api, 41)).toHaveLength(1);
+  const first = answersTo(api, 41)[0]!.body;
+  expect(first).toMatchObject({ optionIndex: 1, clientId: expect.stringMatching(/\S/) });
   api.resolveRouterItem = good;
   await press("Try again");
   await waitFor(() => expect(answersTo(api, 41)).toHaveLength(2));
-  const [first, second] = answersTo(api, 41).map(({ body }) => body as { clientId: string; optionIndex: number });
-  expect(first).toMatchObject({ optionIndex: 1 });
-  expect(second).toEqual(first);
+  expect(answersTo(api, 41)[1]!.body).toEqual(first);
   expect(answersTo(api, 42)).toHaveLength(0);
 });
 
@@ -427,7 +428,7 @@ it("asks to allow or deny a permission with all that was said about it", async (
   expect(await page().findByText("Run this without the sandbox?")).toBeInTheDocument();
   expect(billing().getByText("Reads **every** file")).toBeInTheDocument();
   await press("Deny");
-  await waitFor(() => expect(api.calls.filter(({ method }) => method === "POST").map(({ path }) => path)).toContain("/api/sandbox-approvals/11/decide"));
+  await waitFor(() => expect(api.callsTo("POST", /^\/api\/sandbox-approvals\/11\/decide$/)).toMatchObject([{ body: { decision: "reject" } }]));
 });
 
 it("shows a file that came with a question once", async () => {

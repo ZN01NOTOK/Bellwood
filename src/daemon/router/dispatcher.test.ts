@@ -7,6 +7,7 @@ import {
   createSessionTokens,
 } from "../agent-api/tokens.ts";
 import { createLedger, type SqliteLedger } from "../ledger/index.ts";
+import { within } from "../driver/base-driver.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { migrate, openDatabase, type Db } from "../store/index.ts";
 import {
@@ -25,6 +26,7 @@ import {
   ROUTER_REPLY_MAX_CHARS,
   type RetryRouterCommandRequest,
   type RouterCommandAttachment,
+  type RouterCommandId,
   type RouterCommandRecord,
   type SessionId,
 } from "../../shared/index.ts";
@@ -875,13 +877,34 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
 
     it("close() 打断在途规划、等它收尾再返回；关闭后新指令直接标失败，不挂在 planning", async () => {
       const d = makeDispatcher({ agentTimeoutMs: 60_000 });
-      driver.onTurn = async () => {
-        // 不结束本轮，等 close
-      };
+      const started = new Promise<SessionId>((resolve) => {
+        driver.onTurn = async ({ sessionId }) => resolve(sessionId);
+      });
       const pending = d.submitCommand({ clientId: "cid-close-mid", text: "关闭时还在规划" });
-      await new Promise((r) => setTimeout(r, 20));
-      await d.close();
+      let sessionId: SessionId;
+      let commandId: RouterCommandId;
+      try {
+        const first = Promise.race([started, pending]);
+        const result = await within(first, 2_000);
+        expect(result, `Waiting for onTurn (sent: ${driver.sent.length}, busy: ${d.busy()})`).toBe("done");
+        const turn = await first;
+        if (typeof turn !== "number") throw new Error(`Command finished before onTurn: ${turn.status} ${turn.error}`);
+        sessionId = turn;
+        commandId = sandboxGuard.commandOf(sessionId)!;
+        expect(ledger.getRouterCommand(commandId)).toMatchObject({ clientId: "cid-close-mid", status: "planning" });
+        expect(driver.ended).toEqual([]);
+      } finally {
+        await d.close();
+      }
+
+      expect(d.busy()).toBe(false);
+      expect(ledger.getRouterCommand(commandId)).toMatchObject({ status: "failed", error: expect.stringContaining("关闭") });
+      expect(driver.interrupted).toContain(sessionId);
+      expect(driver.ended).toContain(sessionId);
+      expect(sandboxGuard.commandOf(sessionId)).toBeNull();
+      expectAssistantRowsSettled(db);
       const cmd = await pending;
+      expect(cmd.id).toBe(commandId);
       expect(cmd.status).toBe("failed");
       expect(cmd.error).toContain("关闭");
       expectAssistantRowsSettled(db);
@@ -889,6 +912,7 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
       const after = await d.submitCommand({ clientId: "cid-after-close", text: "关了以后发的" });
       expect(after.status).toBe("failed");
       expect(ledger.getRouterCommand(after.id)?.status).toBe("failed");
+      expect(driver.started).toEqual([sessionId]);
     });
   });
 

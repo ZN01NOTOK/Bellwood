@@ -8,6 +8,7 @@ import type { CheckLaunch } from "./check-process.ts";
 type CheckRule = Pick<TriggerEventRule, "revision" | "expiresAt"> & { command: string; cwd: string | null };
 
 interface CheckOptions {
+  now?: () => number;
   /** Return null unless the PM, active rule, source and permission are still valid. */
   current(key: Readonly<TriggerEventKey>): CheckRule | null;
   run(job: CheckLaunch): Promise<CheckResult>;
@@ -21,6 +22,7 @@ export interface CheckOutcome {
 
 interface Entry {
   key: TriggerEventKey;
+  launchCwd?: string | null;
   input: string;
   queued: number;
   resolve(outcome: CheckOutcome): void;
@@ -39,7 +41,7 @@ export function createCheckRunner(options: CheckOptions) {
 
   function current(key: TriggerEventKey) {
     const rule = options.current(key);
-    if (!rule || rule.revision !== key.revision || (rule.expiresAt !== null && !(rule.expiresAt > Date.now()))) return null;
+    if (!rule || rule.revision !== key.revision || (rule.expiresAt !== null && !(rule.expiresAt > (options.now ?? Date.now)()))) return null;
     return rule;
   }
 
@@ -49,6 +51,7 @@ export function createCheckRunner(options: CheckOptions) {
     const rule = current(key);
     if (!rule) return { result: "stale" };
     const { cwd, command } = rule;
+    entry.launchCwd = cwd;
     const valid = () => {
       const next = current(key);
       return next?.cwd === cwd && next.command === command;
@@ -92,7 +95,7 @@ export function createCheckRunner(options: CheckOptions) {
     }
   }
 
-  function enqueue(key: TriggerEventKey, facts: CheckFacts): Promise<CheckOutcome> {
+  function enqueue(key: TriggerEventKey, facts: CheckFacts, admitted?: () => void): Promise<CheckOutcome> {
     const immediate = (result: CheckResult) => Promise.resolve({ result, waitMs: 0, runtimeMs: 0 });
     if (stopped) return immediate({ result: "cancelled" });
     const { triggerId, pmId, revision, sourceId, kind, workerId, sourceMessageId, groupId } = key;
@@ -109,6 +112,7 @@ export function createCheckRunner(options: CheckOptions) {
       return immediate({ result: "failed", reason: "input" });
     }
     return new Promise((resolve) => {
+      admitted?.();
       queue.push({ key: { triggerId, pmId, revision, sourceId, kind, workerId, sourceMessageId, groupId }, input, queued: performance.now(), resolve });
       pending.set(pmId, queue);
       waiting++;
@@ -116,7 +120,7 @@ export function createCheckRunner(options: CheckOptions) {
     });
   }
 
-  async function cancel(matches: (key: Readonly<TriggerEventKey>) => boolean) {
+  async function cancel(matches: (key: Readonly<TriggerEventKey>, launchCwd?: string | null) => boolean) {
     for (const [pmId, queue] of pending) {
       const kept = queue.filter((entry) => {
         if (!matches(entry.key)) return true;
@@ -129,7 +133,7 @@ export function createCheckRunner(options: CheckOptions) {
     }
     const cleanup = [];
     for (const [entry, active] of running) {
-      if (!matches(entry.key)) continue;
+      if (!matches(entry.key, entry.launchCwd)) continue;
       active.controller.abort();
       cleanup.push(active.done);
     }

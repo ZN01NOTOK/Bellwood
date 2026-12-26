@@ -3,7 +3,7 @@ import type { TurnId } from "../../../shared/turn.ts";
 import { MAX_NODE_ARTIFACT_COMMIT_CHARS } from "../../../shared/limits.ts";
 import { currentGroup } from "../task-groups.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
-import { parseReviewTarget, type ReviewVerifyResult } from "../../../shared/review.ts";
+import { parseReviewTarget, reviewReportProblem, type ReviewVerifyResult } from "../../../shared/review.ts";
 import { userBlockerKindOfFailure } from "../../../shared/user-blockers.ts";
 import { isAgentVendor } from "../../../shared/vendors.ts";
 import { offGraphDoneTail, parseWorkerReport } from "../../../shared/worker.ts";
@@ -153,7 +153,8 @@ export function insertReport(
     const details = { status: evidence.status, prUrl, reportedCommit };
     if (!review) return { kind: "report", ...details, groupId: taskGroupAtReport?.id };
     if (!graphHandling?.handled || opts?.hasPendingFollowup || evidence.status !== "done" || evidence.deviation) return;
-    // Graph FAIL stops immediately, while PASS needs a successful branch check.
+    // FAIL brakes the graph even when the report cannot be tied to the reviewed commit.
+    if (reviewReportProblem(evidence, review) !== null) return;
     if (evidence.verdict === "FAIL" || (evidence.verdict === "PASS" && opts?.reviewVerified?.problems.length === 0)) {
       return { kind: "review-result", ...details, reportedVerdict: evidence.verdict };
     }

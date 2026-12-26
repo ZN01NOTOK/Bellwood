@@ -203,7 +203,7 @@ it("identifies silent graph reports without inventing a carrier", () => {
 
 const snapshot = { branch: "main", sha, local: sha, remote: null, pr: null, observedAt: 1 };
 
-function pendingReview() {
+function startIndependentReview() {
   const args = { title: "Review", task: "Check", requestId: "inspect", newGroup: "Inspect", review: { branch: "main", expectedCommit: sha } };
   const worker = f.ledger.hubCall(f.pm.sessionId, "worker.start", args, {
     dispatchScope: f.ledger.inspectDispatch!(f.pm.sessionId, args), reviewPreflight: snapshot,
@@ -213,7 +213,24 @@ function pendingReview() {
   writeFileSync(join(path, ".git"), "fixture");
   f.ledger.recordReviewCheckout(worker.id, path, reviewCheckoutIdentity(path)!);
   f.ledger.onWorktreeCreated(worker.id, sha, undefined, undefined, { sessionId: f.sessionOf(worker.id), generation: 1, snapshot });
-  reply(worker.id, done(`结论: FAIL\n验证提交: ${sha}`));
+  return worker;
+}
+
+const failReport = (commit: string) => done("结论: FAIL" + (commit ? "\n验证提交: " + commit : ""));
+
+it.each(["", "b".repeat(40), sha.slice(0, 7)])("rejects independent FAIL without the exact checkout (%s)", commit => {
+  const worker = startIndependentReview();
+  reply(worker.id, failReport(commit));
+  expect(f.db.get("SELECT json_extract(evidence_json,'$.verification') v FROM worker_review_results")).toEqual({ v: "invalid" });
+  expect(listActions(f.db).some(a => a.type === "review.verify")).toBe(false);
+  expect(facts).toMatchObject([{ kind: "worker-brief" }]);
+  expect(replay("review-result")).toMatchObject({ matched: 0, unknown: 0 });
+  expect(replay("report").matched).toBe(0);
+});
+
+function pendingReview() {
+  const worker = startIndependentReview();
+  reply(worker.id, failReport(sha));
   const action = listActions(f.db).find(a => a.type === "review.verify");
   if (action?.type !== "review.verify") throw new Error("Missing verification");
   expect(facts).toMatchObject([{ kind: "worker-brief" }]);
@@ -330,6 +347,15 @@ it.each([
   expect(replay("turn-failed")).toMatchObject({ matched: stopped ? 0 : 1, unknown: 0 });
 });
 
+function captureChecks() {
+  const schedule = vi.fn();
+  w.options.onTriggerEventIn = (p, fact) => {
+    facts.push(fact);
+    matchTriggerEventIn(w.ctx, p, fact, schedule);
+  };
+  return schedule;
+}
+
 it.each(["report", "review-result"] as const)("uses the trusted %s status for checks and reminders", kind => {
   const event = { kind, status: "done" } as const;
   const add = (name: string, options: { check?: string; status?: "problem" } = {}) =>
@@ -337,11 +363,7 @@ it.each(["report", "review-result"] as const)("uses the trusted %s status for ch
   const rule = add("Inspect");
   add("Check", { check: "inspect" });
   const other = add("Problem", { status: "problem" });
-  const schedule = vi.fn();
-  w.options.onTriggerEventIn = (p, fact) => {
-    facts.push(fact);
-    matchTriggerEventIn(w.ctx, p, fact, schedule);
-  };
+  const schedule = captureChecks();
   if (kind === "report") {
     reply(f.hub("worker.start", job).data.worker.id, done("结论: FAIL"));
   } else {
@@ -362,13 +384,43 @@ it.each(["report", "review-result"] as const)("uses the trusted %s status for ch
   expect(testTriggerHistory(f.db, f.pm.pm.id, { ...event, status: "problem" }).matched).toBe(0);
 });
 
-it.each(["PASS", "FAIL"] as const)("observes graph review %s at the graph's decision point", verdict => {
+function startGraphReview() {
   const graph = f.ledger.hubCall(f.pm.sessionId, "graph.create", {
     specJson: JSON.stringify({ title: "Review", steps: [{ key: "check", title: "Check", brief: "Review", review: true, base: "topic" }] }),
   }, { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } }).data.graph;
   const id = graph.nodes[0]!.activeWorkerId!;
   f.ledger.recordReviewSnapshot(id, snapshot);
   f.ledger.onWorktreeCreated(id, sha);
+  return { id, graphId: graph.id };
+}
+
+it.each([
+  ["matching", sha, 1],
+  ["abbreviated", sha.slice(0, 7), 1],
+  ["missing", "", 0],
+  ["different", "b".repeat(40), 0],
+  ["too short", sha.slice(0, 6), 0],
+] as const)("brakes on graph FAIL with a %s commit and publishes only a bound verdict", (_, commit, count) => {
+  const event = { kind: "review-result" } as const;
+  const rule = f.hub("trigger.add", { name: "Notify", body: "Inspect", event }).data.trigger;
+  f.hub("trigger.add", { name: "Check", body: "Inspect", event: { ...event, check: "inspect" } });
+  const schedule = captureChecks();
+  const { id, graphId } = startGraphReview();
+  reply(id, failReport(commit));
+  expect(f.hub("graph.show", { graphId }).data.graph.nodes[0]).toMatchObject({
+    status: "waiting", waitingFor: "pm", waitReason: "review_failed",
+  });
+  expect(listActions(f.db).some(a => a.type === "review.verify")).toBe(false);
+  expect.soft(facts.slice(1)).toHaveLength(count);
+  expect.soft(schedule).toHaveBeenCalledTimes(count);
+  if (count) expect(JSON.parse(checkInput(schedule.mock.calls[0]![2])).event).toMatchObject({ status: "FAIL", reportedCommit: commit });
+  expect.soft(f.hub("trigger.show", { triggerId: rule.id }).data.runs).toHaveLength(count);
+  expect.soft(replay("review-result")).toMatchObject({ matched: count, unknown: 0 });
+  expect(replay("report").matched).toBe(0);
+});
+
+it.each(["PASS", "FAIL"] as const)("observes graph review %s at the graph's decision point", verdict => {
+  const { id } = startGraphReview();
   reply(id, done(`结论: ${verdict}\n验证提交: ${sha}`));
   if (verdict === "PASS") {
     expect(facts).toHaveLength(1);

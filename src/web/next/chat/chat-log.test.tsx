@@ -55,7 +55,7 @@ beforeEach(() => {
     tops.set(this, Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)));
   });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    if (this instanceof HTMLImageElement && this.closest(".nc-pictures")) return paragraphRect(this.closest("p")!, 20);
+    if (this.matches(".nc-pictures .t-image")) return paragraphRect(this.closest("p")!, 20);
     const row = this.closest<HTMLElement>("[data-index]");
     const top = row ? rowTop(row) - row.closest('[role="log"]')!.scrollTop : 0;
     return DOMRect.fromRect({ y: top, width: 680, height: row ? rowPx : VIEW_PX });

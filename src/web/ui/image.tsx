@@ -3,8 +3,9 @@ import { useImageLoad } from "../use-image-load.ts";
 import { ImageOff } from "./target-icons.ts";
 
 /** A picture in a frame of its own, which keeps its size while the picture loads and when it cannot be opened. */
-export function TargetImage({ src, alt, size = "reply", onOpen }: {
+export function TargetImage({ src, alt, size = "reply", onOpen, sourceRange }: {
   src: string;
+  sourceRange?: string | undefined;
   /** What it shows, or its file name. */
   alt: string;
   /** reply is the one picture of a reply, own is the one picture of your message, small is one of several, question is over the answers, and thumb is a file on its way in. */
@@ -16,7 +17,13 @@ export function TargetImage({ src, alt, size = "reply", onOpen }: {
   const failed = phase === "failed" || phase === "gone";
   const shown = phase === "loading" || phase === "ready";
   const words = `Can’t open ${alt}`;
-  const frame = { className: "t-image", "data-size": size, "data-state": failed ? "failed" : phase === "ready" ? phase : attempt > 0 ? "again" : "loading" };
+  const frame = {
+    className: "t-image",
+    "data-source": sourceRange,
+    "data-source-image": sourceRange ? "" : undefined,
+    "data-size": size,
+    "data-state": failed ? "failed" : phase === "ready" ? phase : attempt > 0 ? "again" : "loading",
+  };
   const content = (
     <>
       {shown && <img key={attempt} src={src} alt={alt} loading="lazy" decoding="async" onLoad={onLoad} onError={onError} />}

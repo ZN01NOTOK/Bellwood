@@ -33,23 +33,25 @@ interface ProseHandlers {
 
 const ProseContext = createContext<ProseHandlers>({});
 
-function ProseLink({ href = "", children }: React.ComponentProps<"a">) {
+type SourceProps = { "data-source"?: string };
+
+function ProseLink({ href = "", children, "data-source": range }: React.ComponentProps<"a"> & SourceProps) {
   const open = useContext(ProseContext).opens?.({ kind: "link", url: href, alt: "" });
-  if (open) return <button type="button" className="t-link" onClick={open}>{children}</button>;
+  if (open) return <button type="button" className="t-link" data-source={range} onClick={open}>{children}</button>;
   // A file that is gone and an address that is not safe both arrive empty, and only their words are left.
-  if (href === "") return <>{children}</>;
-  return <a className="t-link" href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+  if (href === "") return range ? <span data-source={range}>{children}</span> : <>{children}</>;
+  return <a className="t-link" data-source={range} href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
 }
 
-function ProseImage({ src, alt = "", [SENT_FILE_ATTR]: index, "data-size": size }: React.ComponentProps<"img"> & { [SENT_FILE_ATTR]?: string; "data-size"?: "small" }) {
+function ProseImage({ src, alt = "", [SENT_FILE_ATTR]: index, "data-size": size, "data-source": range }: React.ComponentProps<"img"> & SourceProps & { [SENT_FILE_ATTR]?: string; "data-size"?: "small" }) {
   const url = typeof src === "string" ? src : "";
   const sent = typeof index === "string" && /^\d+$/.test(index) ? { sentIndex: Number(index) } : {};
   const open = useContext(ProseContext).opens?.({ kind: "image", url, alt, ...sent });
-  if (url === "") return <>{alt}</>;
-  return <TargetImage src={url} alt={alt} {...(size ? { size } : {})} {...(open ? { onOpen: open } : {})} />;
+  if (url === "") return range ? <span data-source={range}>{alt}</span> : <>{alt}</>;
+  return <TargetImage src={url} alt={alt} sourceRange={range} {...(size ? { size } : {})} {...(open ? { onOpen: open } : {})} />;
 }
 
-function ProseTable({ children, "data-source": range }: React.ComponentProps<"table"> & { "data-source"?: string }) {
+function ProseTable({ children, "data-source": range }: React.ComponentProps<"table"> & SourceProps) {
   return <div className="t-table" data-source={range}><table>{children}</table></div>;
 }
 

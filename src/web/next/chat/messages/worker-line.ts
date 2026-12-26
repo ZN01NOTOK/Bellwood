@@ -4,7 +4,7 @@ import { formatTime } from "../../../format.ts";
 import { MINUTE_TICK_MS } from "../../../limits.ts";
 import { formatDuration } from "../../../step-labels.ts";
 import type { TargetState } from "../../../ui/status-glyphs.tsx";
-import { workerStatusOf } from "../../../worker-status.ts";
+import { reportStatus } from "../../../worker-facts.ts";
 
 export interface WorkerLine {
   readonly state?: TargetState;
@@ -13,10 +13,11 @@ export interface WorkerLine {
 
 /** How a Worker's row looks from what the message itself recorded. */
 function recordedWorkerLine(line: WorkerMessageMeta, at: number): WorkerLine {
-  const { tone } = workerStatusOf(line);
-  if (tone === "danger") return { state: "error", end: formatTime(at) };
-  if (tone === "flagged") return { state: "waiting", end: "Waiting" };
-  return { ...(tone === "success" ? { state: "done" as const } : {}), end: formatTime(at) };
+  const failure = line.event === "turn_failed" || line.event === "worktree_failed" ? line.event : undefined;
+  const status = reportStatus(line, failure, line.completedStep ? "done" : undefined);
+  if (status === "failed") return { state: "error", end: formatTime(at) };
+  if (status === "flagged") return { state: "waiting", end: "Waiting" };
+  return { ...(status === "done" ? { state: "done" as const } : {}), end: formatTime(at) };
 }
 
 const elapsed = (ms: number): string => formatDuration(ms < MINUTE_TICK_MS ? ms : Math.floor(ms / MINUTE_TICK_MS) * MINUTE_TICK_MS);

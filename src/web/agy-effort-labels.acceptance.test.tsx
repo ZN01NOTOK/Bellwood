@@ -11,6 +11,8 @@ import {
 } from "../shared/index.ts";
 import { AgentRows, type AgentDraft } from "./components/AgentRows.tsx";
 import { formatModelSummary } from "./components/InfoTab.tsx";
+import { RouterModel } from "./next/chat/router/RouterModel.tsx";
+import { pointerClick } from "./test-pointer.ts";
 import { RouterModelPicker } from "./components/RouterModelPicker.tsx";
 import { ModelCatalogProvider } from "./models.tsx";
 import { describePersonaChange } from "./pm-persona.ts";
@@ -178,7 +180,7 @@ describe("New and changed behavior: Web Antigravity effort display labels", () =
     });
   });
 
-  it("W2: RouterModelPicker shows XHigh in desktop popover and mobile drawer, leaves no side effects on open-and-leave, and sends canonical xhigh", async () => {
+  it("W2: Router shows XHigh in desktop popover and mobile drawer, leaves no side effects on open-and-leave, and sends canonical xhigh", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot());
     api.models = () => ({
@@ -204,27 +206,26 @@ describe("New and changed behavior: Web Antigravity effort display labels", () =
     const desktop = render(
       <QueryClientProvider client={qcDesktop}>
         <ModelCatalogProvider>
-          <RouterModelPicker settings={initialSettings} mobile={false} />
+          <RouterModel live={initialSettings} disabled={false} onManageProviders={vi.fn()} />
         </ModelCatalogProvider>
       </QueryClientProvider>,
     );
 
-    // Open out of curiosity and leave with Escape: zero PUT mutations.
-    const trigger = screen.getByRole("button", { name: /Router model: Antigravity Gemini 4 Neon/ });
-    await user.click(trigger);
-    await screen.findByRole("dialog", { name: "Router model" });
+    const trigger = screen.getByRole("button", { name: /^Model: Antigravity Gemini 4 Neon High/ });
+    await pointerClick(trigger);
+    await screen.findByRole("dialog", { name: "Change model" });
     await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(api.callsTo("PUT", /^\/api\/router\/settings$/)).toHaveLength(0);
 
-    // Reopen, pick XHigh, verify canonical effort: "xhigh" PUT and XHigh UI text.
-    await user.click(trigger);
-    const popover = await screen.findByRole("dialog", { name: "Router model" });
-    expect(within(popover).getByRole("combobox", { name: "Model" })).toHaveAttribute("title", "Gemini 4 Neon");
-    const effortTrigger = within(popover).getByRole("combobox", { name: "Effort" });
-    await waitFor(async () => {
-      expect(await readSelectOptions(user, effortTrigger)).toEqual(["Low", "Medium", "High", "XHigh"]);
-    });
-    await pickSelectOption(user, effortTrigger, "XHigh");
+    await pointerClick(trigger);
+    expect(await screen.findByRole("menuitem", { name: "Model: Gemini 4 Neon" })).toHaveTextContent("Gemini 4 Neon");
+    await pointerClick(screen.getByRole("menuitem", { name: "Effort: High" }));
+    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Default", "Low", "Medium", "High", "XHigh"]);
+    await pointerClick(screen.getByRole("menuitemradio", { name: "XHigh" }));
+    expect(screen.getByRole("menuitem", { name: "Effort: XHigh" })).toHaveTextContent("XHigh");
+    expect(api.callsTo("PUT", /^\/api\/router\/settings$/)).toHaveLength(0);
+    await pointerClick(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(api.callsTo("PUT", /^\/api\/router\/settings$/)).toHaveLength(1);
     });
@@ -233,7 +234,7 @@ describe("New and changed behavior: Web Antigravity effort display labels", () =
       model: "gemini-4-neon",
       effort: "xhigh",
     });
-    expect(trigger).toHaveAttribute("title", "Antigravity Gemini 4 Neon, XHigh");
+    expect(trigger).toHaveAttribute("title", "Antigravity Gemini 4 Neon XHigh");
     desktop.unmount();
 
     // Mobile drawer renders XHigh cleanly as well.
@@ -252,7 +253,14 @@ describe("New and changed behavior: Web Antigravity effort display labels", () =
     expect(mobileTrigger).toHaveAttribute("title", "Antigravity Gemini 4 Neon, XHigh");
     await user.click(mobileTrigger);
     const drawer = await screen.findByRole("dialog");
-    expect(within(drawer).getByRole("button", { name: /Model & effort/ })).toHaveTextContent("XHigh");
+    const details = within(drawer).getByRole("button", { name: /Model & effort/ });
+    expect(details).toHaveTextContent("XHigh");
+    await user.click(details);
+    const mobileEffort = within(drawer).getByRole("combobox", { name: "Effort" });
+    expect(await readSelectOptions(user, mobileEffort)).toEqual(["Low", "Medium", "High", "XHigh"]);
+    expect(api.callsTo("PUT", /^\/api\/router\/settings$/)).toHaveLength(1);
+    await pickSelectOption(user, mobileEffort, "High");
+    expect(api.callsTo("PUT", /^\/api\/router\/settings$/)[1]?.body).toEqual({ vendor: "agy", model: "gemini-4-neon", effort: "high" });
   });
 
   it("W3: composer /worker picker and persona change history display XHigh and normalize XHigh to xhigh", () => {

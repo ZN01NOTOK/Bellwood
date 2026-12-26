@@ -22,7 +22,11 @@ interface BrowserTextarea {
   scrollWidth: number;
   selectionStart: number;
   selectionEnd: number;
-  ownerDocument: { activeElement: unknown; defaultView: { getComputedStyle(el: unknown): { getPropertyValue(name: string): string } } };
+  ownerDocument: {
+    activeElement: unknown;
+    defaultView: { getComputedStyle(el: unknown): { getPropertyValue(name: string): string } };
+    createElement(tag: "canvas"): { getContext(type: "2d"): { font: string; measureText(text: string): { width: number } } };
+  };
 }
 
 const geometry = (box: Locator) => box.evaluate((node) => {
@@ -49,9 +53,23 @@ function assertSingleRow(size: Awaited<ReturnType<typeof geometry>>, height: num
     `Text overflowed the single row: ${size.scrollWidth}×${size.scrollHeight}px in ${size.width}×${size.height}px`);
 }
 
+// Aim the last W across the edge, clear of the composer's single-row safety margin on either side.
+async function wrapPrefix(box: Locator): Promise<string> {
+  return box.evaluate((node) => {
+    const el = node as unknown as BrowserTextarea;
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
+    const context = el.ownerDocument.createElement("canvas").getContext("2d");
+    context.font = ["font-style", "font-weight", "font-size", "font-family"].map((key) => style.getPropertyValue(key)).join(" ");
+    const width = context.measureText("W").width;
+    const distance = (prefix: string) => Math.abs((el.clientWidth - context.measureText(prefix).width) % width - width / 2);
+    return ["", "i", "ii", "iii", "界", "界界"].sort((a, b) => distance(a) - distance(b))[0]!;
+  }, undefined, ACTION_TIMEOUT);
+}
+
 async function verifySoftWrap(page: Page, box: Locator, singleHeight: number, engine: string, outDir: string): Promise<void> {
   const frame = page.locator(CHAT_COMPOSER_FRAME_SELECTOR);
-  await box.fill("W".repeat(Math.floor((await geometry(box)).width / 24)), ACTION_TIMEOUT);
+  const prefix = await wrapPrefix(box);
+  await box.fill(prefix + "W".repeat(Math.floor((await geometry(box)).width / 24)), ACTION_TIMEOUT);
   let length = (await box.inputValue(ACTION_TIMEOUT)).length;
   for (; length < 180; length++) {
     assertSingleRow(await geometry(box), singleHeight);
@@ -59,13 +77,17 @@ async function verifySoftWrap(page: Page, box: Locator, singleHeight: number, en
     if ((await geometry(box)).multiline) break;
   }
   assert(length < 180, "Typing never crossed the soft wrap boundary");
-  assert.equal(await box.inputValue(ACTION_TIMEOUT), "W".repeat(length + 1));
+  const single = prefix + "W".repeat(length - prefix.length);
+  assert.equal(await box.inputValue(ACTION_TIMEOUT), single + "W");
   const wrapped = await geometry(box);
-  assert(wrapped.scrollHeight <= wrapped.height, "Text overflowed after the composer switched rows");
+  assert(wrapped.multiline && wrapped.height > singleHeight, "The draft did not wrap");
+  assert(wrapped.scrollHeight <= wrapped.height && wrapped.scrollWidth <= wrapped.width, "Text overflowed after the composer switched rows");
+  assert(wrapped.focused);
+  assert.deepEqual(wrapped.caret, [length + 1, length + 1]);
   await frame.screenshot({ path: join(outDir, `composer-${engine}-wrapped.png`), ...ACTION_TIMEOUT });
   await box.press("Backspace", ACTION_TIMEOUT);
   assertSingleRow(await geometry(box), singleHeight);
-  assert.equal(await box.inputValue(ACTION_TIMEOUT), "W".repeat(length));
+  assert.equal(await box.inputValue(ACTION_TIMEOUT), single);
   const after = await geometry(box);
   assert(after.focused);
   assert.deepEqual(after.caret, [length, length]);

@@ -153,7 +153,6 @@ export const TERMINAL_PANE_HEIGHT_REM = { min: 9.5, default: 16.5, max: 36 } as 
 export const TERMINAL_CHAT_MIN_REM = 12.5;
 export const TERMINAL_PANE_DEFAULT_MAX_RATIO = 0.42;
 export const TERMINAL_PANE_DRAG_MAX_RATIO = 0.65;
-export const TERMINAL_PANE_KEY_STEP_PX = 24;
 export const TERMINAL_STATUS_REFRESH_MS = 5_000;
 export const TERMINAL_PROJECTS_MAX = 64;
 export const STAGED_IMAGE_PREVIEW_CACHE_MAX = 64;

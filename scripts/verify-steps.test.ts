@@ -63,13 +63,19 @@ describe("lostAfterRestart", () => {
     expect(lostAfterRestart(before, { ...before, conversationIds: [1] })).toEqual(["conversation 2 is missing"]);
   });
 
-  it("names a message that disappeared or whose text or status changed", () => {
+  it("names a message whose status changed and a message that disappeared", () => {
     const after: PersistedDigest = { conversationIds: [1, 2], messages: [{ ...before.messages[0]!, status: "failed" }] };
     const lost = lostAfterRestart(before, after);
     expect(lost).toHaveLength(2);
     expect(lost[0]).toMatch(/^message 3 changed: .*"replied".*"failed"/);
     expect(lost[1]).toBe("message 4 in conversation 1 is missing");
-    expect(lostAfterRestart(before, { ...before, messages: [before.messages[0]!, { ...before.messages[1]!, text: "changed" }] })).toHaveLength(1);
+  });
+
+  it("names the edited message and shows its original text before the new text", () => {
+    const after = { ...before, messages: [before.messages[0]!, { ...before.messages[1]!, text: "changed" }] };
+    const lost = lostAfterRestart(before, after);
+    expect(lost).toHaveLength(1);
+    expect(lost[0]).toMatch(/^message 4 changed: .*"text":\s*"ok".*"text":\s*"changed"/);
   });
 
   it("ignores messages that only exist after the restart", () => {

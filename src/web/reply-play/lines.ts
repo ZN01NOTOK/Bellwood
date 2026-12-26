@@ -8,7 +8,7 @@ export interface Line {
   s1: number;
   stretches: Stretch[];
 }
-export interface BlockShape { lines: Line[]; length: number; height: number; sections: { s0: number; s1: number }[] }
+export interface BlockShape { lines: Line[]; length: number; height: number; sections: { s0: number; s1: number; start: number; end: number }[] }
 
 const LINE_END = 1;
 /** A line takes at least this many em of time for each em of its height, so that short lines of code or a table do not rush the page. */
@@ -79,7 +79,11 @@ export function shapeOf(block: HTMLElement, em: number): BlockShape {
     let node = row.bits[0]!.node;
     while (node.parentNode && node.parentNode !== block.firstElementChild && node.parentNode !== block) node = node.parentNode;
     if (node === section) sections.at(-1)!.s1 = s1;
-    else sections.push({ s0, s1 });
+    else {
+      const offset = Number(block.dataset.start ?? 0);
+      const [start, end] = node instanceof HTMLElement ? node.dataset.source?.split(":").map(Number) ?? [] : [];
+      sections.push({ s0, s1, start: offset + (start ?? 0), end: offset + (end ?? Infinity) });
+    }
     section = node;
     const pitch = ((next?.top ?? height + 1.4 * em) - row.top) / em;
     s += Math.max(LINE_END, HEIGHT_COST * Math.min(4, pitch) - (s1 - s0));

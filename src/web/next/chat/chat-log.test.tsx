@@ -55,6 +55,7 @@ beforeEach(() => {
     tops.set(this, Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)));
   });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (this instanceof HTMLImageElement && this.closest(".nc-pictures")) return paragraphRect(this.closest("p")!, 20);
     const row = this.closest<HTMLElement>("[data-index]");
     const top = row ? rowTop(row) - row.closest('[role="log"]')!.scrollTop : 0;
     return DOMRect.fromRect({ y: top, width: 680, height: row ? rowPx : VIEW_PX });
@@ -629,16 +630,39 @@ describe("the reader's place", () => {
   });
 });
 
+function paragraphRect(p: Element, width: number) {
+  const index = [...p.parentElement!.children].indexOf(p);
+  return DOMRect.fromRect({ y: p.getBoundingClientRect().top + 24 * index, width, height: 20 });
+}
+
 describe("a reply that is being written", () => {
-  it.each(["stream", "message", "split definition"])("covers fresh text after a late definition (%s)", (mode) => {
+  const file = { ...makeAttachment(), href: "/work/report.pdf", status: "saved" };
+  const link = `[Report](${file.href})`;
+  const pictures = "![One](https://example.org/a.png)\n\n![Two](https://example.org/b.png)";
+  const guide = "[Guide][g]";
+  const definition = "[g]: https://example.org";
+  const prefix = ["Already here", guide];
+  const withFile = ["Already here", link, guide];
+  it.each([
+    { name: "stream", old: prefix, stream: true },
+    { name: "message", old: prefix },
+    { name: "split definition", old: prefix, stream: true, split: true },
+    { name: "file", old: prefix, extra: link },
+    { name: "list", old: prefix, extra: `- ${link}` },
+    { name: "pictures", old: prefix, extra: pictures },
+    { name: "inline", old: prefix, extra: `See ${link}` },
+    { name: "earlier file", old: withFile },
+    { name: "already defined", old: [...withFile, definition] },
+    { name: "table", old: [guide, "| A |\n| - |\n| B |"] },
+    { name: "code", old: [guide, "```ts\nconst a = 1;\n```"] },
+  ])("keeps the reveal boundary across Markdown layout changes ($name)", async ({ old, stream, split, extra }) => {
     const createRange = document.createRange.bind(document);
     vi.spyOn(document, "createRange").mockImplementation(() => {
       const range = createRange();
       return Object.assign(range, {
         getClientRects: () => {
-          const p = range.startContainer.parentElement!.closest("p")!;
-          const index = [...p.parentElement!.children].indexOf(p);
-          return [DOMRect.fromRect({ y: p.getBoundingClientRect().top + 24 * index, width: p.textContent.length * 10, height: 20 })];
+          const p = range.startContainer.parentElement!.closest("p, .t-table, .t-code")!;
+          return [paragraphRect(p, p.textContent.length * 10)];
         },
       });
     });
@@ -648,13 +672,21 @@ describe("a reply that is being written", () => {
     const session = makeSession({ status: "running", activity: "working", activeTurnId: turn.id });
     const view = show(sourceOf([input], { streams, session, turns: [turn] }));
     const event = { type: "session.stream", sessionId: 1, conversationId: 1 } as const;
-    const text = "Already here\n\n[Guide][g]\n\n[g]: https://example.org\n\nFresh paragraph.\n\n";
-    const at = text.indexOf(mode === "split definition" ? "https:" : "[g]:");
-    act(() => {
+    const text = [...old, old.includes(definition) ? undefined : definition, extra, "Fresh paragraph."].filter(Boolean).join("\n\n") + "\n\n";
+    const at = split ? text.indexOf("https:") : old.join("\n\n").length + 2;
+    const earlier = old.includes(link);
+    const recover = () => {
       streams.applyStreamEvent({ ...event, streamSeq: 1, mode: "reset", delta: text.slice(0, at) }, true);
+    };
+    if (earlier) {
+      act(recover);
+      expect(screen.getByText("Report")).toBeVisible();
+    }
+    await act(async () => {
+      if (!earlier) recover();
       streams.applyStreamEvent({ ...event, streamSeq: 2, mode: "append", delta: text.slice(at) });
-      if (mode === "message") {
-        const reply = makeMessage({ id: 2, text });
+      if (!stream) {
+        const reply = makeMessage({ id: 2, text, meta: { files: [file] } });
         streams.announce(reply, true);
         streams.clearConversation(1);
         view.show(sourceOf([input, reply], { streams, turns: [turnOf(1, [2])] }));
@@ -662,6 +694,9 @@ describe("a reply that is being written", () => {
     });
     const block = screen.getByText("Fresh paragraph.").closest<HTMLElement>(".nc-playing > div > div")!;
     expect(within(block).getByRole("link", { name: "Guide" })).toHaveAttribute("href", "https://example.org");
+    if (extra === pictures) expect(block.querySelectorAll(".nc-pictures img")).toHaveLength(2);
+    if (extra?.startsWith("See ")) expect(block).toHaveTextContent("See Report");
+    else expect(block).not.toHaveTextContent("Report");
     const bands = block.style.maskSize.split(",").map((size) => parseFloat(size.trim().split(" ")[1]!));
     expect(bands.reduce((sum, height) => sum + height, 0)).toBe(46);
   });

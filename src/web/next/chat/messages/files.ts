@@ -60,16 +60,21 @@ const remarkFileCards = (files: readonly SentFile[]) => () => (tree: MdNode) => 
 };
 
 const isPicture = (node: MdNode) => node.type === "image" && Boolean(node.url);
+interface Positioned extends MdNode {
+  position?: { start: { offset?: number }; end: { offset?: number } };
+}
 const isOnlyPictures = ({ type, children = [] }: MdNode) =>
   type === "paragraph" && children.some(isPicture) && children.every((node) => isPicture(node) || node.type === "break" || (node.type === "text" && /^\s*$/u.test(node.value ?? "")));
 
 /** Pictures with no words between them stand on one line and are small, like several pictures in a message of the reader. */
 const remarkPictureRows = () => (tree: MdNode) => {
-  const nodes: MdNode[] = [];
-  let line: MdNode | null = null;
-  for (const node of tree.children ?? []) {
-    if (line !== null && isOnlyPictures(node)) line.children = [...line.children!, ...node.children!];
-    else nodes.push((line = isOnlyPictures(node) ? { ...node } : null) ?? node);
+  const nodes: Positioned[] = [];
+  let line: Positioned | null = null;
+  for (const node of (tree.children ?? []) as Positioned[]) {
+    if (line !== null && isOnlyPictures(node)) {
+      line.children = [...line.children!, ...node.children!];
+      if (line.position && node.position) line.position = { start: line.position.start, end: node.position.end };
+    } else nodes.push((line = isOnlyPictures(node) ? { ...node } : null) ?? node);
   }
   for (const node of nodes) {
     const pictures = isOnlyPictures(node) ? node.children!.filter(isPicture) : [];
@@ -80,4 +85,14 @@ const remarkPictureRows = () => (tree: MdNode) => {
   tree.children = nodes;
 };
 
-export const replyPlugins = (files: SentFile[], url: UrlOf) => [...messagePlugins(files, url), remarkFileCards(files), remarkPictureRows];
+const remarkSections = () => (tree: MdNode) => {
+  for (const node of (tree.children ?? []) as Positioned[]) {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) continue;
+    const props = { ...node.data?.hProperties as object, "data-source": `${start}:${end}` };
+    node.data = { ...node.data, hProperties: props };
+  }
+};
+
+export const replyPlugins = (files: SentFile[], url: UrlOf) => [...messagePlugins(files, url), remarkFileCards(files), remarkPictureRows, remarkSections];

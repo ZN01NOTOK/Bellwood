@@ -7,6 +7,7 @@ import {
   createSessionTokens,
 } from "../agent-api/tokens.ts";
 import { createLedger, type SqliteLedger } from "../ledger/index.ts";
+import { within } from "../driver/base-driver.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { migrate, openDatabase, type Db } from "../store/index.ts";
 import {
@@ -25,6 +26,7 @@ import {
   ROUTER_REPLY_MAX_CHARS,
   type RetryRouterCommandRequest,
   type RouterCommandAttachment,
+  type RouterCommandId,
   type RouterCommandRecord,
   type SessionId,
 } from "../../shared/index.ts";
@@ -697,7 +699,6 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
         },
         models: { list: async () => catalogs },
         resolveAttachment: (id: string) => attachmentMetaOf(uploadsDir, id),
-        agentTimeoutMs: 100,
         ...overrides,
       });
 
@@ -715,7 +716,7 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
         if (hung.has(sessionId)) await new Promise<void>(() => {});
         return origEnd(sessionId);
       };
-      const d = makeDispatcher({ maxConcurrentTrackB: 1 });
+      const d = makeDispatcher({ maxConcurrentTrackB: 1, agentTimeoutMs: 100 });
       try {
         const t0 = Date.now();
         const stuck = await d.submitCommand({ clientId: "cid-hung", text: "这条会卡死" });
@@ -776,20 +777,13 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
     });
 
     describe("总助单轮不被低超时打断（默认兜底上限）", () => {
-      const defaultTimeoutDispatcher = () =>
-        createRouterDispatcher({
-          ledger,
-          runTurn: createRouterTurnRunner({ ledger, driver, tokens, purposes: createRouterTurnPurposes(), stateDir, launchDir, cleanupGraceMs: 50 }),
-          sandboxGuard,
-          targetRegistry: {
-            selfDeviceId: () => "dev-local",
-            getPort: (id: string) => (id === "self" || id === "dev-local" ? localPort : null),
-            listPorts: () => [localPort],
-            listAllDigests: async () => [{ port: localPort, result: await localPort.getDigest() }],
-          },
-          models: { list: async () => catalogs },
-          resolveAttachment: (id: string) => attachmentMetaOf(uploadsDir, id),
-        });
+      const dispatchAfter45s = (d: RouterDispatcher): NonNullable<FakeRouterDriver["onTurn"]> =>
+        async ({ sessionId, input, emit }) => {
+          await new Promise((r) => setTimeout(r, 45_000));
+          const commandId = sandboxGuard.commandOf(sessionId)!;
+          await d.handleAgentDispatch(sessionId, commandId, { op: "pm", device: "self", pmId: pm1Id, verbatim: true });
+          emit({ type: "turn.ended", ok: true, interrupted: false, messageIds: input.messageIds, durationMs: 5, at: Date.now() });
+        };
 
       afterEach(() => {
         vi.useRealTimers();
@@ -805,13 +799,8 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
 
       it("规划 45 秒才分派完并结束：照常 dispatched，不出超时提醒", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-        const d = defaultTimeoutDispatcher();
-        driver.onTurn = async ({ sessionId, input, emit }) => {
-          await new Promise((r) => setTimeout(r, 45_000));
-          const commandId = sandboxGuard.commandOf(sessionId)!;
-          await d.handleAgentDispatch(sessionId, commandId, { op: "pm", device: "self", pmId: pm1Id, verbatim: true });
-          emit({ type: "turn.ended", ok: true, interrupted: false, messageIds: input.messageIds, durationMs: 5, at: Date.now() });
-        };
+        const d = makeDispatcher();
+        driver.onTurn = dispatchAfter45s(d);
         try {
           const pending = d.submitCommand({ clientId: "cid-slow-45s", text: "慢思考 45 秒" });
           await vi.advanceTimersByTimeAsync(45_000);
@@ -826,13 +815,8 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
 
       it("background：立即返回 planning 记录，45 秒后的终态靠账本推送，不占着请求等", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-        const d = defaultTimeoutDispatcher();
-        driver.onTurn = async ({ sessionId, input, emit }) => {
-          await new Promise((r) => setTimeout(r, 45_000));
-          const commandId = sandboxGuard.commandOf(sessionId)!;
-          await d.handleAgentDispatch(sessionId, commandId, { op: "pm", device: "self", pmId: pm1Id, verbatim: true });
-          emit({ type: "turn.ended", ok: true, interrupted: false, messageIds: input.messageIds, durationMs: 5, at: Date.now() });
-        };
+        const d = makeDispatcher();
+        driver.onTurn = dispatchAfter45s(d);
         try {
           const accepted = await returnsPromptly(d.submitCommand({ clientId: "cid-bg-45s", text: "后台慢规划" }, { background: true }));
           expect(accepted.status).toBe("planning");
@@ -847,7 +831,7 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
 
       it("retry 的 background：失败指令立即回到 planning，不占着请求", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-        const d = defaultTimeoutDispatcher();
+        const d = makeDispatcher();
         driver.onTurn = async ({ input, emit }) => {
           emit({ type: "turn.ended", ok: false, interrupted: false, error: { subtype: "error_during_execution", message: "boom" }, messageIds: input.messageIds, durationMs: 5, at: Date.now() });
         };
@@ -893,13 +877,34 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
 
     it("close() 打断在途规划、等它收尾再返回；关闭后新指令直接标失败，不挂在 planning", async () => {
       const d = makeDispatcher({ agentTimeoutMs: 60_000 });
-      driver.onTurn = async () => {
-        // 不结束本轮，等 close
-      };
+      const started = new Promise<SessionId>((resolve) => {
+        driver.onTurn = async ({ sessionId }) => resolve(sessionId);
+      });
       const pending = d.submitCommand({ clientId: "cid-close-mid", text: "关闭时还在规划" });
-      await new Promise((r) => setTimeout(r, 20));
-      await d.close();
+      let sessionId: SessionId;
+      let commandId: RouterCommandId;
+      try {
+        const first = Promise.race([started, pending]);
+        const result = await within(first, 2_000);
+        expect(result, `Waiting for onTurn (sent: ${driver.sent.length}, busy: ${d.busy()})`).toBe("done");
+        const turn = await first;
+        if (typeof turn !== "number") throw new Error(`Command finished before onTurn: ${turn.status} ${turn.error}`);
+        sessionId = turn;
+        commandId = sandboxGuard.commandOf(sessionId)!;
+        expect(ledger.getRouterCommand(commandId)).toMatchObject({ clientId: "cid-close-mid", status: "planning" });
+        expect(driver.ended).toEqual([]);
+      } finally {
+        await d.close();
+      }
+
+      expect(d.busy()).toBe(false);
+      expect(ledger.getRouterCommand(commandId)).toMatchObject({ status: "failed", error: expect.stringContaining("关闭") });
+      expect(driver.interrupted).toContain(sessionId);
+      expect(driver.ended).toContain(sessionId);
+      expect(sandboxGuard.commandOf(sessionId)).toBeNull();
+      expectAssistantRowsSettled(db);
       const cmd = await pending;
+      expect(cmd.id).toBe(commandId);
       expect(cmd.status).toBe("failed");
       expect(cmd.error).toContain("关闭");
       expectAssistantRowsSettled(db);
@@ -907,6 +912,7 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
       const after = await d.submitCommand({ clientId: "cid-after-close", text: "关了以后发的" });
       expect(after.status).toBe("failed");
       expect(ledger.getRouterCommand(after.id)?.status).toBe("failed");
+      expect(driver.started).toEqual([sessionId]);
     });
   });
 

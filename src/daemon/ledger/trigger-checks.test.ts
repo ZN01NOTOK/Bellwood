@@ -392,6 +392,7 @@ it.each([0, TRIGGER_EVENT_RUNS_MAX])("cancels a committed but unstarted receipt 
     kind: "report", sourceId: String(source.messageId), status: "checking", delivery: "wake", firedAt: f.now(),
   })!;
   overflowReceipts(rule, count);
+  if (count) overflowReceipts(add("backlog"), TRIGGER_EVENT_RECEIPTS_MAX + 1, "checking");
   f.ledger.close();
   if (!count) vi.stubEnv("AGENT_HUB_DISABLE_TRIGGER_EVENTS", "1");
   const reopened = createLedger(f.db, { dataHome: f.root, userHome: f.root, pmHomeRoot: f.root, now: f.now });
@@ -399,6 +400,8 @@ it.each([0, TRIGGER_EVENT_RUNS_MAX])("cancels a committed but unstarted receipt 
     const launch = vi.fn();
     reopened.triggerChecks.install(launch);
     expect(run(id)?.status).toBe("cancelled");
+    expect(f.db.get("SELECT count(*) n FROM trigger_event_runs WHERE status='cancelled'"))
+      .toEqual({ n: count ? TRIGGER_EVENT_RECEIPTS_MAX + 1 : 1 });
     if (!count) expect(run(id)?.reason).toContain("中断");
     expect(reopened.triggers.load().map(row => row.id)).toEqual([clock.id]);
     expect(triggerRow(f.db, rule.id)?.enabled).toBe(Number(count > 0));

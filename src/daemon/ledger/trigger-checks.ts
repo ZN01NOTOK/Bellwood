@@ -1,5 +1,5 @@
 import type { Change } from "../../shared/api.ts";
-import { TRIGGER_CHECK_PENDING, TRIGGER_CHECK_TIMEOUT_MS, TRIGGER_CRASH_MAX_STREAK } from "../../shared/limits.ts";
+import { TRIGGER_CHECK_PENDING, TRIGGER_CHECK_TIMEOUT_MS, TRIGGER_CRASH_MAX_STREAK, TRIGGER_EVENT_RECEIPTS_MAX } from "../../shared/limits.ts";
 import type { TriggerEventKey, TriggerEventReminder } from "../../shared/trigger-event.ts";
 import { createCheckRunner, type CheckOutcome } from "../triggers/check.ts";
 import type { CheckLaunch } from "../triggers/check-process.ts";
@@ -25,12 +25,18 @@ const errors: Record<Extract<CheckResult, { result: "failed" }>["reason"], strin
 };
 
 function interrupted(ctx: LedgerContext, reason: string) {
-  ctx.db.run(
-    `UPDATE trigger_event_runs SET status='cancelled',detail=json_patch(detail,?)
-      WHERE status='checking' AND wake=1 AND trigger_id IN (
-        SELECT trigger_id FROM trigger_events WHERE event_json->>'check' IS NOT NULL
-      )`, JSON.stringify({ updatedAt: ctx.now(), reason }),
-  );
+  const patch = JSON.stringify({ updatedAt: ctx.now(), reason });
+  for (;;) {
+    const batch = ctx.db.run(
+      `UPDATE trigger_event_runs SET status='cancelled',detail=json_patch(detail,?)
+        WHERE id IN (
+          SELECT r.id FROM trigger_event_runs r WHERE r.status='checking' AND r.wake=1
+            AND EXISTS (SELECT 1 FROM trigger_events e WHERE e.trigger_id=r.trigger_id AND e.event_json->>'check' IS NOT NULL)
+          LIMIT ?
+        )`, patch, TRIGGER_EVENT_RECEIPTS_MAX,
+    );
+    if (batch.changes < TRIGGER_EVENT_RECEIPTS_MAX) return;
+  }
 }
 
 function externalData(value: string) {

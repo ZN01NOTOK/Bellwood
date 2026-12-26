@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { stepOfTool } from "./tool-summary.ts";
+import { REDACTED, redactSecrets } from "./redact.ts";
+import { stepOfTool, summarizeToolCall } from "./tool-summary.ts";
 
 describe("stepOfTool：tool_use 变成“在做什么”", () => {
   it("名字照抄；Skill 带 skill 名，读写文件带 file_path，笔记本带 notebook_path", () => {
@@ -39,5 +40,31 @@ describe("stepOfTool：tool_use 变成“在做什么”", () => {
   it("太长的参数截断", () => {
     const step = stepOfTool("Read", { file_path: `/${"a".repeat(1000)}` });
     expect(step.type === "tool_use" && step.input.file_path).toHaveLength(300);
+  });
+});
+
+describe("trigger check history", () => {
+  it.each([
+    ["Bash", "command", "echo note | hub trigger add --event report --check 'echo MARKER' --stdin"],
+    ["commandExecution", "command", `/bin/sh -lc 'hub trigger edit 2 --check="echo MARKER" --event report'`],
+    ["powershell", "command", "& 'C:\\Program Files\\hub.exe' 'trigger' 'edit' 1 `\r\n '--check' 'echo MARKER' --event report"],
+    ["run_command", "CommandLine", "cmd /c HUB.EXE trigger add ^\r\n --event report --check=\"echo MARKER\""],
+    ["bash", "command", "hub --check 'echo MARKER' trigger test --event report"],
+    ["shell", "description", "hub tri\\\ngger edit 3 --event report --ch'ec'k 'echo MARKER'"],
+    ["bash", "command", `cmd='echo MARKER'; ${" ".repeat(300)}hub trigger add --event report --check "$cmd"`],
+  ])("omits the entire argument before truncation for %s %s", (name, key, value) => {
+    expect(summarizeToolCall(name, { [key]: value })).toBe(name);
+    expect(redactSecrets(value)).toBe(REDACTED);
+  });
+
+  it.each([
+    "git diff --check src/hub/trigger.test.ts",
+    "hub trigger list && git diff --check",
+    "hub trigger add --event report --name ordinary --stdin",
+    "hub trigger edit 1 --on 'run --check-only'",
+    "other trigger add --check test",
+  ])("preserves %s", command => {
+    expect(summarizeToolCall("Bash", { command })).toBe(`Bash: ${command}`);
+    expect(redactSecrets(command)).toBe(command);
   });
 });

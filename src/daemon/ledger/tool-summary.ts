@@ -1,5 +1,6 @@
 import type { AgentStep } from "../../shared/domain.ts";
-import { pickStepInput } from "../../shared/step-labels.ts";
+import { pickStepInput, STEP_INPUT_KEYS, toolAction } from "../../shared/step-labels.ts";
+import { containsTriggerCheck } from "./redact.ts";
 
 const MAX_SUMMARY_CHARS = 200;
 const KEY_ARGS = [
@@ -24,7 +25,24 @@ export function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-export function summarizeToolCall(name: string, input: unknown): string {
+const HISTORY_FIELDS = [...new Set([...KEY_ARGS, ...STEP_INPUT_KEYS, "cmd"])];
+
+function hasCheckInput(input: unknown): boolean {
+  if (typeof input === "string") return containsTriggerCheck(input);
+  if (input === null || typeof input !== "object") return false;
+  return HISTORY_FIELDS.some(key => {
+    const value: unknown = Object.getOwnPropertyDescriptor(input, key)?.value;
+    return typeof value === "string" && containsTriggerCheck(value);
+  });
+}
+
+export function toolForHistory<T extends { name: string; input?: unknown }>(tool: T): T {
+  if (!containsTriggerCheck(tool.name) && !hasCheckInput(tool.input)) return tool;
+  return { ...tool, name: toolAction(tool.name) === undefined ? "shell" : tool.name, input: {} };
+}
+
+export function summarizeToolCall(rawName: string, rawInput: unknown): string {
+  const { name, input } = toolForHistory({ name: rawName, input: rawInput });
   let summary = oneLine(name);
   if (input !== null && typeof input === "object") {
     const args = input as Record<string, unknown>;

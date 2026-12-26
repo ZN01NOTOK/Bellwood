@@ -44,6 +44,7 @@ import { createLedgerLoadedSkills } from "./loaded-skills.ts";
 import { createLedgerMessages } from "./messages.ts";
 import { createLedgerTurns, type SettledTurn } from "./turns.ts";
 import { createLedgerTurnTools } from "./turn-tools.ts";
+import { toolForHistory } from "./tool-summary.ts";
 import { createLedgerTurnResume } from "./turn-resume.ts";
 import { createLedgerFallback } from "./fallback.ts";
 import { createWorkerActivity } from "./worker-activity.ts";
@@ -209,6 +210,8 @@ function scopeDriverEvent(
   getMessage: (id: MessageId) => Message | null,
 ): Exclude<DriverEvent, TurnEndedEvent> | null {
   switch (event.type) {
+    case "agent.tool":
+      return toolForHistory(event);
     case "message.delivered":
     case "message.processing":
     case "message.cancelled":
@@ -646,7 +649,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (event.type === "agent.tool_preview" && isChecklistToolCall(event.name)) return;
       const session = getAgentSession(db, sessionId);
       if (session === null || session.status === "ended") return;
-      if (event.type === "agent.tool_preview") sessions.applyToolPreview(session, event);
+      if (event.type === "agent.tool_preview") sessions.applyToolPreview(session, toolForHistory(event));
       else if (session.role !== "assistant") sessions.applyStreamingDelta(session, event);
       return;
     }

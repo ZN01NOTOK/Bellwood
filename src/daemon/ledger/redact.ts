@@ -13,6 +13,16 @@ const PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, REDACTED],
 ];
 
+// Drop the whole invocation since shell quoting and substitutions make the end of a check ambiguous.
+export function containsTriggerCheck(text: string): boolean {
+  if (!text.includes("-")) return false;
+  const plain = text.replace(/[\\^`]\r?\n/g, "").replace(/["'`^]/g, "");
+  const words = plain.replaceAll("\\", "");
+  if (!/--check(?![\w-])/i.test(words) || !/\btrigger[\s,]+(?:add\b|edit\b|test\b|--)/i.test(words)) return false;
+  return /\bhub\b/i.test(plain) || /\bhub\b/i.test(words);
+}
+
 export function redactSecrets(text: string): string {
+  if (containsTriggerCheck(text)) return REDACTED;
   return PATTERNS.reduce((acc, [pattern, replacement]) => acc.replace(pattern, replacement), text);
 }

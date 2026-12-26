@@ -28,14 +28,15 @@ afterEach(async () => {
   await f.close();
 });
 
-function report(title = "example") {
-  const workerId = f.hub("worker.start", { title, task: "Investigate", noWorktree: true }).data.worker.id;
+function report(title = "example", group?: { groupId: number } | { newGroup: string }) {
+  const worker = f.hub("worker.start", { title, task: "Investigate", noWorktree: true, ...(group && { ...group, requestId: title }) }).data.worker;
+  const workerId = worker.id;
   f.begin(workerId);
   f.emit(workerId, { type: "agent.text", uuid: title, at: f.now(),
     text: `${REPORT_START}\n状态: 做完了\n摘要: private\n${REPORT_END}` });
   f.end(workerId);
   const messageId = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report'", workerId)!.id;
-  return { workerId, messageId };
+  return { workerId, messageId, groupId: worker.taskGroup?.id };
 }
 
 function add(name = "check", expiresMs?: number) {
@@ -137,6 +138,44 @@ it("pauses on five consecutive script errors and shows only the first error and 
   expect(failures()).toHaveLength(2);
   expect(failures()[1]!.text).toContain("自动暂停");
   expect(JSON.stringify(failures())).not.toContain("private failure");
+});
+
+it.each(["scoped", "serial"])("counts only checked reports for a %s rule despite newer ungrouped reports", async mode => {
+  const groupId = report("seed", { newGroup: "Checks" }).groupId!;
+  const scope = mode === "scoped" ? { groupId } : { serial: 2 };
+  const event = { kind: "report", check: "trusted", ...scope } as const;
+  const rule = f.hub("trigger.add", { event, name: mode, body: "Check" }).data.trigger;
+  const launch = vi.fn(async () => ({ result: "failed", reason: "exit" } as const));
+  f.ledger.triggerChecks.install(launch);
+  for (let i = 0; i < 5; i++) {
+    report("grouped" + i, { groupId });
+    report("unrelated" + i);
+    await setImmediate();
+    expect(launch).toHaveBeenCalledTimes(i + 1);
+    expect(triggerRow(f.db, rule.id)?.enabled).toBe(Number(i < 4));
+  }
+  const trial = f.hub("trigger.test", { event }).data;
+  const unknown = mode === "scoped" ? 0 : 5;
+  expect(trial).toMatchObject({ matched: mode === "scoped" ? 6 : 5, unknown });
+  expect(f.db.all("SELECT id FROM trigger_event_runs WHERE trigger_id=? AND status='unknown'", rule.id)).toHaveLength(unknown);
+  expect(failures()).toHaveLength(2);
+  expect(failures()[1]!.text).toContain("自动暂停");
+});
+
+it.each(["unknown", "no_match", "match"] as const)("restarts the streak on a script %s even if delivery is limited", async result => {
+  const event = { kind: "report", check: "trusted" } as const;
+  const rule = f.hub("trigger.add", { event, name: result, body: "Check", maxPerHour: 1 }).data.trigger;
+  const failed = { result: "failed", reason: "exit" } as const;
+  const results: CheckResult[] = [{ result: "match" }, failed, failed, failed, failed, { result }, failed];
+  f.ledger.triggerChecks.install(async () => results.shift()!);
+  for (let i = 0; i < 7; i++) {
+    report("worker" + i);
+    await setImmediate();
+    if (i === 5) expect(f.hub("trigger.show", { triggerId: rule.id }).data.runs[0]?.eventRun?.status)
+      .toBe(result === "match" ? "suppressed" : result);
+  }
+  expect(triggerRow(f.db, rule.id)?.enabled).toBe(1);
+  expect(failures()).toHaveLength(2);
 });
 
 it("keeps a full backlog bounded and cancels admitted work on shutdown", async () => {

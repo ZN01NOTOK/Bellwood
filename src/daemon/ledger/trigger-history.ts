@@ -9,6 +9,7 @@ export interface HistoryFact {
   kind: TriggerEventKind;
   workerId?: number | null;
   roleId: number | null;
+  // Null is a recorded absence of membership. Older facts may lack that evidence.
   groupId?: number | null;
   status?: WorkerLineStatus | null;
   messageId?: number | null;
@@ -29,15 +30,15 @@ const validStatus = (status: WorkerLineStatus | null | undefined): status is Wor
 
 function filter(rule: TriggerEvent, fact: HistoryFact): HistoryMatch {
   if (rule.kind !== fact.kind || (rule.roleId != null && rule.roleId !== fact.roleId)) return no;
+  if (rule.groupId != null && fact.groupId !== undefined && fact.groupId !== rule.groupId) return no;
   if (fact.kind === "report" && fact.status === "unformatted") return no;
   if (fact.kind === "report" && !validStatus(fact.status)) return unknown("status_missing");
   if (rule.role && rule.roleId == null) return unknown("role_unresolved");
-  if (rule.groupId != null && fact.groupId !== rule.groupId) return fact.groupId == null ? unknown("group_missing") : no;
   if (rule.status != null && fact.kind !== "before-worker-start") {
     if (fact.status == null) return unknown("status_missing");
     if (rule.status !== fact.status) return no;
   }
-  return yes;
+  return rule.groupId != null && fact.groupId === undefined ? unknown("group_missing") : yes;
 }
 
 function ordinary(row: HistoryRow): row is HistoryRow & { workerId: number; messageId: number; status: WorkerReportStatus } {

@@ -45,7 +45,7 @@ export function matchTriggerEventIn(ctx: LedgerContext, p: Pending, fact: Worker
   const firedAt = ctx.now();
   const rules = activeTriggerEvents(db, pmId, kind, firedAt);
   if (!rules.length) return;
-  const history = triggerHistory(db, pmId, fact);
+  const history = triggerHistory(db, pmId, { ...fact, groupId: groupId ?? null });
   const attached: TriggerEventReminder[] = [];
   const wakes = new Map<number | null, TriggerEventReminder[]>();
   const runs: NewTriggerEventRun[] = [];

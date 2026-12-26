@@ -40,13 +40,17 @@ function externalData(value: string) {
   return value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ").replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g, c => String.fromCharCode(c.charCodeAt(0) + 0xfee0));
 }
 
+// Only script unknowns and post-match suppressions have a duration. Evicted details cannot prove a streak.
+const checkOutcome = `(counted_at IS NOT NULL OR status IN ('failed','no_match')
+  OR (status IN ('unknown','suppressed') AND (detail IS NULL OR detail->>'durationMs' IS NOT NULL)))`;
+
 function failureIn(ctx: LedgerContext, p: Pending, item: TriggerEventReminder, conversation: number, code: keyof typeof errors, publish?: Publish) {
   const { db } = ctx;
   const { triggerId, revision, sourceMessageId, name, runId } = item;
   const recent = db.all<{ status: string }>(
     `SELECT CASE WHEN counted_at IS NOT NULL THEN 'match' ELSE status END AS status
        FROM trigger_event_runs WHERE trigger_id=? AND revision=? AND id<=?
-       AND status NOT IN ('checking','cancelled','suppressed') ORDER BY id DESC LIMIT ?`,
+       AND ${checkOutcome} ORDER BY id DESC LIMIT ?`,
     triggerId, revision, runId, TRIGGER_CRASH_MAX_STREAK,
   );
   const first = recent[1]?.status !== "failed";
@@ -59,7 +63,7 @@ function failureIn(ctx: LedgerContext, p: Pending, item: TriggerEventReminder, c
       `UPDATE triggers SET last_status='failed',last_error=?,updated_at=?,enabled=?,revision=revision+?
          WHERE id=? AND revision=? AND enabled=1 AND status='active'
          AND NOT EXISTS (SELECT 1 FROM trigger_event_runs WHERE trigger_id=? AND id>?
-           AND (?=0 OR status NOT IN ('checking','suppressed','cancelled')))`,
+           AND (?=0 OR ${checkOutcome}))`,
       code, at, Number(!pause), Number(pause), triggerId, revision, triggerId, runId, Number(pause),
     );
     if (changes) p.changes.push({ type: "trigger.updated", data: { trigger: toTrigger(triggerRow(db, triggerId)!) } });

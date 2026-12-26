@@ -128,7 +128,8 @@ export function messageWindow(db: Db, pmId: number, through: number, workerId?: 
   SELECT s.id,s.created_at at,(SELECT firstId FROM origin) firstId,
     ${audit ? "(SELECT max(id) FROM receipts) evidenceEnd," : ""}
     e.id eventId,e.kind action,NULL dispatch,${audit ? "g.id" : failureGroup} groupId,
-    (g.id IS NOT NULL OR (e.id IS NULL AND json_type(m.meta,'$.taskGroupAtReport')='null')) groupKnown,
+    CASE WHEN m.meta->>'event'='turn_failed' THEN json_type(m.meta,'$.triggerGroupId') IS 'null'
+      ELSE g.id IS NOT NULL OR (e.id IS NULL AND json_type(m.meta,'$.taskGroupAtReport') IS 'null') END groupKnown,
     ${role},${audit ? `${report},'report' event,NULL checkedAt,0 stopped` : `${message},${stopped} stopped`}
     FROM recent s
     LEFT JOIN workers w ON w.id=s.worker_id AND w.pm_id=? AND w.kind='task' AND w.pm_conversation_id=s.conversation_id
@@ -144,7 +145,8 @@ export function startWindow(db: Db, pmId: number) {
     SELECT id FROM workers WHERE pm_id=? ORDER BY id DESC LIMIT ?
   )
   SELECT s.id,(SELECT min(id) FROM workers WHERE pm_id=?) firstId,w.created_at at,
-    e.id eventId,e.kind action,g.id groupId,0 groupKnown,${dispatch},${role},
+    e.id eventId,e.kind action,g.id groupId,${dispatch},${role},
+    json_type(CASE WHEN json_valid(b.meta) THEN b.meta END,'$.triggerGroupId') IS 'null' groupKnown,
     b.id messageId,b.created_at briefAt,NULL event,NULL status,NULL verification,NULL checkedAt,0 stopped,
     ${explicit},q.pending_start IS NOT NULL waiting,
     CASE WHEN json_type(CASE WHEN json_valid(b.meta) THEN b.meta END,'$.triggerGroupId') IS NOT NULL THEN

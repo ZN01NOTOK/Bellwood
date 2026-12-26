@@ -1,5 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { parseCommand } from "../../hub/parse.ts";
 import { API_PATHS, type MessagesPage, type StateSnapshot, type WsServerMessage } from "../../shared/api.ts";
 import { encodeChangeStreamQuery } from "../../shared/change-stream.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
@@ -16,14 +19,29 @@ import { loginCookie } from "./test-login.ts";
 
 const marker = "CHECK_981_MARKER";
 const check = `echo ${marker}`;
-const command = `hub trigger add --name rule --event report --check "${check}" --stdin`;
+const command = `hub trigger <note add --name rule --event report --check "${check}" --stdin`;
 const visible = "git diff --check";
+const dialogue = "I will check the trigger after review.";
+
+function registration(cwd: string) {
+  const input = { name: "rule", body: "Inspect", event: { kind: "report", check } } as const;
+  if (process.platform === "win32") return input;
+  writeFileSync(join(cwd, "note"), input.body);
+  const script = `hub() { printf '%s\\n' "$@"; cat; }\n${command}`;
+  const args = execFileSync("/bin/sh", ["-c", script], { cwd, encoding: "utf8" }).split("\n");
+  const body = args.pop();
+  const parsed = parseCommand(args, {}, cwd);
+  expect(parsed).toMatchObject({ command: "trigger.add", textSource: { kind: "stdin" }, textField: "body" });
+  expect({ ...parsed.body, body }).toEqual(input);
+  return input;
+}
 
 function emitTools(f: ReturnType<typeof workerOpsFixture>) {
   const at = f.now();
   const emit = (event: DriverEvent) => f.ledger.applyDriverEvent(f.pm.sessionId, event);
   emit({ type: "session.started", resumed: false, model: null, tools: [], at });
   emit({ type: "turn.started", at });
+  emit({ type: "agent.text", uuid: "dialogue", text: dialogue, at });
   const part = { type: "tool_use", id: "a", name: "Bash", input: { command } };
   const [tool] = parseAssistant({ uuid: "a", message: { content: [part] } }, "", at);
   emit(tool!);
@@ -46,7 +64,7 @@ async function verifyLaunch(f: ReturnType<typeof workerOpsFixture>) {
     launches.push({ command, input });
     return { result: "no_match" };
   });
-  f.hub("trigger.add", { name: "rule", body: "Inspect", event: { kind: "report", check } });
+  f.hub("trigger.add", registration(f.root));
   const role = "𠮷".repeat(WORKER_ROLE_NAME_MAX_CHARS);
   f.ledger.setWorkerRole({ kind: "user" }, f.project.id, role, { text: "- [rule] Check", summary: "Check", reason: "Test" });
   const { id } = f.hub("worker.start", { title: "Example", task: "Inspect", noWorktree: true, role }).data.worker;
@@ -90,6 +108,7 @@ it("keeps PM tool messages, live steps and turn history private through HTTP and
       expect(frames.some(m => m.type === "session.status" && m.data.session.step?.type === "tool_use")).toBe(true);
       expect(frames.some(m => m.type === "trigger.updated")).toBe(true);
     }
+    for (const data of [live, replay, page, snapshot]) expect(JSON.stringify(data)).toContain(dialogue);
     const messages = f.db.all("SELECT text, meta FROM messages WHERE kind = 'tool'");
     const turns = f.db.all("SELECT name, summary, status FROM turn_tools");
     expect(messages).toHaveLength(4);

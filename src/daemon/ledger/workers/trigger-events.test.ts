@@ -5,6 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { COMPUTER_USE, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY } from "../../../../test/sandbox-approval-fixture.ts";
 import { listActions } from "../../actions/index.ts";
 import { workerOpsFixture } from "../test-helpers.ts";
+import { checkInput } from "../../triggers/check-protocol.ts";
+import { matchTriggerEventIn } from "../trigger-event-match.ts";
+import { recentTriggerEventRuns } from "../trigger-event-runs.ts";
 import { testTriggerHistory } from "../trigger-history-test.ts";
 import { triggerHistory } from "../trigger-history.ts";
 import * as context from "./ctx.ts";
@@ -302,16 +305,61 @@ it.each(["lookup", "callback"] as const)("isolates %s failures from the report a
   vi.mocked(w.options.log!).mockClear();
 });
 
-it.each(["crash", "interrupt"] as const)("classifies a background %s while a report is held", reason => {
-  const { id } = f.hub("worker.start", { ...job, vendor: "claude" }).data.worker;
+it.each([
+  ["crash", false], ["crash", true], ["interrupt", false], ["interrupt", true], ["settle", true],
+] as const)("classifies a background %s with user stop=%s while a report is held", (reason, stopped) => {
+  const rule = f.hub("trigger.add", { event: { kind: "turn-failed" }, name: "fail", body: "Investigate failure" }).data.trigger;
+  const { id, workerConversationId } = f.hub("worker.start", { ...job, vendor: "claude" }).data.worker;
   const brief = f.begin(id);
   f.emit(id, { type: "background.changed", count: 1, at: f.now() });
   reply(id, done(), brief);
   expect(facts).toHaveLength(1);
-  f.emit(id, { type: "session.exited", reason, exitCode: 1, signal: null, hadResult: false, messageIds: [], at: f.now() });
-  expect(facts.slice(1).map(x => x.kind)).toEqual(reason === "crash" ? ["turn-failed"] : []);
-  expect(f.db.all("SELECT id FROM messages WHERE json_extract(meta,'$.event')='turn_failed'")).toHaveLength(1);
-  expect(replay("turn-failed")).toMatchObject({ matched: reason === "crash" ? 1 : 0, unknown: 0 });
+  const stopId = stopped ? f.ledger.requestStop(workerConversationId) : null;
+  if (stopped) expect(stopId).not.toBeNull();
+  if (reason === "settle") f.ledger.settleStop!(f.sessionOf(id), stopId!, { driverBusy: false, setupActive: false });
+  else f.emit(id, { type: "session.exited", reason, exitCode: 1, signal: null, hadResult: false, messageIds: [], at: f.now() });
+  const rows = f.db.all<{ id: number }>("SELECT id FROM messages WHERE json_extract(meta,'$.event')='turn_failed'");
+  expect(rows).toHaveLength(1);
+  const notice = f.ledger.deliveryOf(f.ledger.getMessage(rows[0]!.id)!).text;
+  expect(notice).toContain("Checked");
+  expect.soft(notice.includes("用户亲手停了这一轮")).toBe(stopped);
+  expect.soft(notice.includes("要它接着做")).toBe(!stopped);
+  expect.soft(notice.includes("Investigate failure")).toBe(!stopped);
+  expect.soft(facts.slice(1).map(x => x.kind)).toEqual(stopped ? [] : ["turn-failed"]);
+  expect.soft(f.hub("trigger.show", { triggerId: rule.id }).data.runs).toHaveLength(stopped ? 0 : 1);
+  expect(replay("turn-failed")).toMatchObject({ matched: stopped ? 0 : 1, unknown: 0 });
+});
+
+it.each(["report", "review-result"] as const)("uses the trusted %s status for checks and reminders", kind => {
+  const event = { kind, status: "done" } as const;
+  const add = (name: string, options: { check?: string; status?: "problem" } = {}) =>
+    f.hub("trigger.add", { name, body: name, event: { ...event, ...options } }).data.trigger.id;
+  const rule = add("Inspect");
+  add("Check", { check: "inspect" });
+  const other = add("Problem", { status: "problem" });
+  const schedule = vi.fn();
+  w.options.onTriggerEventIn = (p, fact) => {
+    facts.push(fact);
+    matchTriggerEventIn(w.ctx, p, fact, schedule);
+  };
+  if (kind === "report") {
+    reply(f.hub("worker.start", job).data.worker.id, done("结论: FAIL"));
+  } else {
+    const { params } = pendingReview();
+    f.ledger.onReviewVerified(params, { problems: [], check: { state: "matched", snapshot } });
+  }
+  expect(schedule).toHaveBeenCalledOnce();
+  const input = JSON.parse(checkInput(schedule.mock.calls[0]![2]));
+  const expected = kind === "report" ? "done" : "FAIL";
+  expect.soft(input.event).toMatchObject({ kind, status: expected });
+  expect(input.history.items).toMatchObject(kind === "report" ? [{ kind, status: "done" }] : []);
+  expect(facts.at(-1)?.reportedVerdict).toBe(kind === "report" ? undefined : "FAIL");
+  const message = f.ledger.getMessage(input.event.messageId)!;
+  expect.soft(f.ledger.deliveryOf(message).text).toContain(expected + "\nInspect");
+  expect.soft(recentTriggerEventRuns(f.db, rule, f.now())[0]?.reason).toContain(expected);
+  expect(f.hub("trigger.show", { triggerId: other }).data.runs).toHaveLength(0);
+  expect(testTriggerHistory(f.db, f.pm.pm.id, event)).toMatchObject({ matched: 1, unknown: 0 });
+  expect(testTriggerHistory(f.db, f.pm.pm.id, { ...event, status: "problem" }).matched).toBe(0);
 });
 
 it.each(["PASS", "FAIL"] as const)("observes graph review %s at the graph's decision point", verdict => {

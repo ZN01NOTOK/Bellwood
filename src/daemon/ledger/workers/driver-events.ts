@@ -5,7 +5,7 @@ import type { StopSource } from "../../../shared/turn.ts";
 import { CHECKLIST_REMINDER_SQL } from "../checklist-reminders.ts";
 import type { Pending } from "../context.ts";
 import { exitFailureReason } from "../messages.ts";
-import type { BackgroundAtReply } from "../turn-background-waits.ts";
+import type { BackgroundAtReply, WaitRelease } from "../turn-background-waits.ts";
 import type { SettledTurn } from "../turns.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import type { TurnCompletionFacts, TurnEndedEvent } from "../turn-completions.ts";
@@ -14,7 +14,6 @@ import { isDirectChat, shouldDeliverDirectChatReport } from "./direct-chat.ts";
 import { isWorkerInFlight } from "./lines.ts";
 import {
   insertReport,
-  type WorkerWaitRelease,
   insertTurnFailed,
   lastAgentMessageId,
   lastAgentTextMessage,
@@ -22,7 +21,7 @@ import {
   onlyManualCompact,
   reportMessageOf,
 } from "./reports.ts";
-import { backgroundKilledNote, interruptReason, notStarted, TURN_STOPPED, turnOutcome, type TurnOutcome } from "./text.ts";
+import { backgroundKilledNote, notStarted, TURN_STOPPED, turnOutcome, type TurnOutcome } from "./text.ts";
 import { clearMaxTime, clearMaxTimeIn, ensureTurnMaxTime } from "./timers.ts";
 import type { WorkersCtx } from "./types.ts";
 
@@ -275,7 +274,7 @@ export function settleTurn(
 }
 
 export function afterDriverEvent(
-  w: WorkersCtx, p: Pending, session: AgentSessionRow, input: Exclude<DriverEvent, TurnEndedEvent>, exitStopSource: StopSource | null = null,
+  w: WorkersCtx, p: Pending, session: AgentSessionRow, input: Exclude<DriverEvent, TurnEndedEvent>, stopSource: StopSource | null,
 ): void {
   if (session.role !== "worker" || session.workerId === null || session.conversationId === null || isSideChatWorkerRow(w.db, session.workerId)) return;
   const workerId = session.workerId;
@@ -319,15 +318,14 @@ export function afterDriverEvent(
     p.after.push(() => { w.turnStarts.delete(session.id); });
     return;
   }
-  // With no running turn, only a stop request closes a worker process with reason "interrupt"; session_ended stops end the worker first.
-  const stopSource = exitStopSource ?? (event.type === "session.exited" && event.reason === "interrupt" ? "user" : null);
   const outcome = turnOutcome(event, stopSource);
   if (event.type === "session.exited" && event.reason !== "shutdown") {
     const { reason } = event;
     const followupNotifiesPm = outcome?.event === "turn_failed" && !isDirectChatTurn(w, worker, event.messageIds);
-    const release: WorkerWaitRelease = followupNotifiesPm ? { kind: "continued" }
+    const release: WaitRelease = followupNotifiesPm ? { kind: "continued" }
       : reason === "idle" ? { kind: "process_exited", reason }
-      : { kind: "process_exited", reason, stoppedByUser: stopSource === "user", failureReason: reason === "interrupt" ? interruptReason(stopSource) : exitFailureReason(event) };
+      : reason === "interrupt" ? { kind: "process_exited", reason, stopSource }
+      : { kind: "process_exited", reason, stopSource, failureReason: exitFailureReason(event) };
     const wait = w.backgroundWaits.releaseIn(p, session.id, release);
     if (wait !== null && event.messageIds.length === 0) {
       p.after.push(() => { w.turnStarts.delete(session.id); });

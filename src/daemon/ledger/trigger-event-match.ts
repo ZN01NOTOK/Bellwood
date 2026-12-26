@@ -12,13 +12,17 @@ import type { WorkerTriggerFact } from "./workers/types.ts";
 
 type Schedule = (p: Pending, item: TriggerEventReminder, facts: CheckFacts) => void;
 
+function eventStatus(fact: WorkerTriggerFact) {
+  return fact.kind === "review-result" ? fact.reportedVerdict ?? fact.status : fact.status;
+}
+
 function checkFacts(fact: WorkerTriggerFact, history: ReturnType<typeof triggerHistory>): CheckFacts {
-  const { kind, workerId, messageId, role, groupId, reportedCommit, prUrl, status, reportedVerdict } = fact;
+  const { kind, workerId, messageId, role, groupId, reportedCommit, prUrl } = fact;
   if (kind === "worker-brief") throw new Error("Unexpected check on first brief");
   return {
     event: {
       kind, workerId, messageId, role: role ?? null, groupId: groupId ?? null,
-      status: kind === "turn-failed" ? "failed" : reportedVerdict ?? status ?? null,
+      status: kind === "turn-failed" ? "failed" : eventStatus(fact) ?? null,
       reportedCommit: reportedCommit ?? null, prUrl: prUrl ?? null,
     },
     history: history.scriptHistory(),
@@ -28,7 +32,7 @@ function checkFacts(fact: WorkerTriggerFact, history: ReturnType<typeof triggerH
 function evidence(rule: TriggerEventRule, fact: WorkerTriggerFact, result: Extract<HistoryMatch, { result: "match" }>) {
   const details = [
     fact.groupId && `任务组 #${fact.groupId}`,
-    fact.reportedVerdict ?? fact.status,
+    eventStatus(fact),
     rule.event.nth && `第 ${rule.event.nth} 次符合条件的交回`,
     result.workerIds?.map((id, i) => `Worker #${id}（消息 #${result.messageIds![i]}）`).join(" → "),
   ];

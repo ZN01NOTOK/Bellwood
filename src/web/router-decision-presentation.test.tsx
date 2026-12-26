@@ -141,7 +141,7 @@ describe("desktop Router questions", () => {
     render(<WaitingAnswer
       project={{ key: "project", device: shown.device, shown, cards: [shown, next], sent: null, end: null }}
       name={decision.pmName} computer={entry.deviceName} onTurn={onTurn} onReply={vi.fn()}
-      hold={{ isFree: true, isStill: false, at: null }}
+      hold={{ isFree: true, isStill: false, byMouse: false, at: null }}
     />);
     expect(answer).toHaveBeenCalledWith(decision.key);
     const card = within(screen.getByRole("group", { name: "Question" }));

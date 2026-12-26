@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sandboxAllowsNestedSandbox } from "../../../test/sandbox-probes.ts";
 import { WIN32_MXC_UNAVAILABLE_PREFIX } from "../../shared/index.ts";
+import { TRIGGER_CHECK_TIMEOUT_MS } from "../../shared/limits.ts";
 import {
   osSandboxAvailable,
   registerWin32MxcReadonlyProvider,
@@ -12,6 +13,8 @@ import {
   type SecretScanLimits,
 } from "../driver/write-scope.ts";
 import { sideChatMemoryRootPath } from "../side-chat-memory.ts";
+import { createCheckLauncher } from "./check-process.ts";
+import { checkInput } from "./check-protocol.ts";
 import { createTriggerLauncher, type TriggerJob } from "./launch.ts";
 import { isTransientLaunchError, triggerSandboxLaunch } from "./sandbox.ts";
 
@@ -196,6 +199,42 @@ describe("trigger commands run read-only with the data directory out of reach", 
         expect(error).toMatch(/沙箱/u);
       }
     });
+
+    it("passes Unicode arguments and UTF-8 JSON through MXC or rejects the check without a fallback", async () => {
+      const available = win32MxcReadonlyAvailable();
+      const onWin32MxcRejected = vi.fn();
+      const run = createCheckLauncher({
+        dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", homeDir: root, onWin32MxcRejected,
+        baseEnv: {
+          PATH: [dirname(process.execPath), process.env.PATH].join(";"), PATHEXT: process.env.PATHEXT,
+          SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, ProgramFiles: process.env.ProgramFiles,
+          HOME: root, USERPROFILE: root, HUB_TOKEN: "secret", OPENAI_API_KEY: "secret", CUSTOM_PASSWORD: "secret",
+        },
+      });
+      writeFileSync(join(project, "check.cjs"), `
+        const fs = require("node:fs");
+        const { version, event } = JSON.parse(fs.readFileSync(0, "utf8"));
+        if (process.argv[2] !== "核对" || version !== 1 || event.role !== "检查员" || event.messageId !== 2) process.exit(1);
+        if (process.env.HUB_TOKEN || process.env.OPENAI_API_KEY || process.env.CUSTOM_PASSWORD) process.exit(2);
+        try { fs.writeFileSync("forbidden", "write"); process.exit(3); } catch {}
+        try { fs.readFileSync("../data/state/secret.txt"); process.exit(4); } catch {}
+        fs.writeFileSync(require("node:path").join(process.env.TMPDIR, "ok"), "test");
+        console.log(JSON.stringify({ result: "match", evidence: event.role }));
+      `);
+      const input = checkInput({
+        event: { kind: "report", workerId: 1, messageId: 2, role: "检查员", status: "done", groupId: 3, prUrl: null, reportedCommit: null },
+        history: null,
+      });
+      const result = await run({ ...job("node check.cjs 核对"), input, current: () => true });
+      expect(existsSync(join(project, "forbidden"))).toBe(false);
+      if (!available) {
+        expect(onWin32MxcRejected).toHaveBeenCalledOnce();
+        expect(result).toEqual({ result: "failed", reason: "launch" });
+        return;
+      }
+      expect(onWin32MxcRejected).not.toHaveBeenCalled();
+      expect(result).toEqual({ result: "match", evidence: "检查员" });
+    }, TRIGGER_CHECK_TIMEOUT_MS + 5000);
   });
 
   describe.skipIf(!posixSandbox)("inside the OS sandbox", () => {

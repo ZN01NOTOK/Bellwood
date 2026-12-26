@@ -171,12 +171,13 @@ describe("Router delivery recovery", () => {
     const accepted = await dispatcher.submitCommand({ clientId: "concurrent", text: "Send this" }, { background: true });
     await expect.poll(() => f.ledger.getRouterCommand(accepted.id)?.status).toBe("failed");
     const before = f.messages();
-    expect(before).toHaveLength(2);
-    const receipts = [f.first, f.second].map(({ pm, conversation }) => {
-      const message = before.find((row) => row.conversationId === conversation.id);
-      expect(message, `Message for PM ${pm.id}`).toMatchObject({ text: "Send this" });
-      return expect.objectContaining({ pmId: pm.id, messageId: message!.id, verbatim: true });
-    });
+    const recipients = [f.first, f.second];
+    expect(before).toMatchObject(recipients.map(({ conversation }) => ({
+      conversationId: conversation.id, text: "Send this",
+    })));
+    const receipts = recipients.map(({ pm }, i) => expect.objectContaining({
+      pmId: pm.id, messageId: before[i]!.id, verbatim: true,
+    }));
 
     f.restoreReceiptWrites();
     const [claimed, rejected] = await Promise.allSettled([

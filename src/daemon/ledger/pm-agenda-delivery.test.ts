@@ -68,6 +68,7 @@ it("marks a user message at insertion, even if the driver writes it after the PM
   expect(activity()).toBe("working");
   const second = post("插入的问题");
   expect(f.ledger.getMessage(second)?.meta?.sentWhileBusy).toBe(true);
+  expect(receipt(second).text).toContain(PM_AGENDA_BUSY_LINE);
 
   f.ledger.applyDriverEvent(f.pm.sessionId, {
     type: "turn.ended", at: f.now(), messageIds: [first], ok: true, interrupted: false, durationMs: 1,

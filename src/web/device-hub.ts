@@ -144,7 +144,7 @@ export class DeviceHub {
     return this.key !== LOCAL_DEVICE;
   }
 
-  private dispatch(action: Action): void {
+  private dispatch(action: Action, covered?: readonly Change[]): void {
     if (action.type === "loaded") {
       this.lookupGeneration++;
       this.lastProjectChange.clear();
@@ -153,7 +153,7 @@ export class DeviceHub {
     }
     const before = this.state;
     const next = withReadTimes(before, reducer(before, action), action, Date.now());
-    if (next !== before) this.playback.recordState(next, action);
+    if (next !== before) this.playback.recordState(next, action, covered);
     this.state = next;
     if (this.state.phase !== "ready" && before.phase === "ready") this.stopStream();
     for (const id of this.rewindBarriers.keys()) {
@@ -400,12 +400,12 @@ export class DeviceHub {
     return this.state.conversations[message.conversationId]?.conversation.pmId ?? null;
   }
 
-  private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor): void {
+  private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor, covered?: readonly Change[]): void {
     const replacing = this.cursor !== null;
     this.streams.clearAll();
     this.streams.hydrateFromSnapshot(snapshot.sessions, this.playback.enabled);
     this.cursor = cursor;
-    revokeReadScopes(scopesEndedBy(snapshot, this.state, this.key), () => this.dispatch({ type: "loaded", snapshot }));
+    revokeReadScopes(scopesEndedBy(snapshot, this.state, this.key), () => this.dispatch({ type: "loaded", snapshot }, covered));
     if (!replacing) resumeEmptyReads(this.qc, this.key);
     else {
       const queryKey = ["completed-work", this.key];
@@ -499,11 +499,13 @@ export class DeviceHub {
       if (this.replay(buffered ?? []) !== null) return this.markOpen();
       plan = planSnapshotRecovery(connection, cursor, buffered);
     }
-    const changes = plan.kind === "apply" && !this.streams.hasActiveDeltaStream() ? plan.changes : null;
-    if (changes === null) this.stopStream();
-    this.installSnapshot(snapshot, cursor);
-    if (changes === null) return this.openStream();
-    for (const change of changes) this.applyChange(change);
+    if (plan.kind !== "apply" || this.streams.hasActiveDeltaStream()) {
+      this.stopStream();
+      this.installSnapshot(snapshot, cursor);
+      return this.openStream();
+    }
+    this.installSnapshot(snapshot, cursor, plan.covered.filter((change) => change.seq > this.state.seq));
+    for (const change of plan.changes) this.applyChange(change);
     this.markOpen();
   }
 

@@ -33,7 +33,7 @@ export type SnapshotRecovery =
   | { kind: "ignore" }
   | { kind: "reconnect" }
   | { kind: "resume" }
-  | { kind: "apply"; changes: readonly Change[] };
+  | { kind: "apply"; covered: readonly Change[]; changes: readonly Change[] };
 
 const isStreamFrame = (frame: RecoveryFrame): frame is SessionStreamDeltaMessage => frame.type === "session.stream";
 
@@ -53,7 +53,11 @@ export function planSnapshotRecovery(
   const changes = buffered.filter((frame): frame is Change => !isStreamFrame(frame));
   if (replayFrom !== null && (changes.at(-1)?.seq ?? replayFrom) >= snapshot.seq) return { kind: "resume" };
   if (changes.length !== buffered.length) return { kind: "reconnect" };
-  return { kind: "apply", changes: changes.filter((change) => change.seq > snapshot.seq) };
+  return {
+    kind: "apply",
+    covered: changes.filter((change) => change.seq <= snapshot.seq),
+    changes: changes.filter((change) => change.seq > snapshot.seq),
+  };
 }
 
 export interface ChangeStreamHandlers {

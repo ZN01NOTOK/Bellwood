@@ -1,3 +1,4 @@
+import type { Change, Message, RouterCommandRecord } from "../shared/index.ts";
 import { useDesktopStart } from "./desktop-start.ts";
 import { REPLY_PLAY, REPLAY_TIMEOUT_MS } from "./limits.ts";
 import type { HubAction, HubState } from "./state.ts";
@@ -190,7 +191,35 @@ export class PlaybackRecovery {
     if (this.enabled) arrivals.set(value, replay ? replayStamp : this.boundary.stamp);
   }
 
-  recordState(next: HubState, action: HubAction): void {
+  private recordSnapshot(next: HubState, covered: readonly Change[]): void {
+    // Only this socket's bounded buffer can prove a snapshot reply arrived live.
+    const commands = new Map<number, RouterCommandRecord>();
+    const replies = new Map<number, Message>();
+    for (const change of covered) {
+      if (arrivals.get(change) !== this.boundary.stamp) continue;
+      if ("command" in change.data) commands.set(change.data.command.id, change.data.command);
+      if (change.type === "message.created") {
+        const { message } = change.data;
+        if (message.sender === "agent" && message.kind === "text") replies.set(message.id, message);
+      }
+    }
+    for (const command of next.router.commands) {
+      const seen = commands.get(command.id);
+      this.record(command, !seen || seen.clientId !== command.clientId || seen.plan?.reply !== command.plan?.reply);
+    }
+    for (const view of Object.values(next.conversations)) {
+      for (const message of view.messages) {
+        const seen = replies.get(message.id);
+        const live = seen !== undefined && seen.conversationId === message.conversationId && seen.sessionId === message.sessionId
+          && seen.sender === message.sender && seen.kind === message.kind && seen.text === message.text;
+        this.record(message, !live);
+        if (live) this.streams.announce(message, true);
+      }
+    }
+    this.record(next, true);
+  }
+
+  recordState(next: HubState, action: HubAction, covered: readonly Change[] = []): void {
     if (!this.enabled) return;
     if (action.type === "change") {
       const replay = isPlaybackReplay(action.change);
@@ -198,13 +227,8 @@ export class PlaybackRecovery {
       if ("command" in data) this.record(data.command, replay);
       if ("message" in data) this.record(data.message, replay);
       this.record(next, replay);
-    } else if (action.type === "loaded") {
-      for (const command of next.router.commands) this.record(command, true);
-      for (const view of Object.values(next.conversations)) {
-        for (const message of view.messages) this.record(message, true);
-      }
-      this.record(next, true);
-    } else this.record(next);
+    } else if (action.type === "loaded") this.recordSnapshot(next, covered);
+    else this.record(next);
   }
 
   dispose(): void {

@@ -5,10 +5,11 @@ import { parseServerMessage, reconnectDelay } from "./connection.ts";
 import { useDesktopStart } from "./desktop-start.ts";
 import { DeviceHub } from "./device-hub.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
+import { forwardReplyOf } from "./forward-reply.ts";
 import { REPLAY_TIMEOUT_MS } from "./limits.ts";
 import { checkPlaybackGap, isPlaybackReplay, onPlaybackRecovery, playbackEpoch, playbackHidden, playbackRecovering } from "./playback-recovery.ts";
 import { ReplyPlayer } from "./reply-play/player.ts";
-import { changeOf, FakeWebSocket, makeConvSnapshot, makeMessage, makeSession, makeSnapshot, messageChange, sessionChange } from "./test-utils.ts";
+import { changeOf, FakeWebSocket, makeConvSnapshot, makeMessage, makeSession, makeSnapshot, makeUserMessage, messageChange, OTHER_BOOT_ID, sessionChange } from "./test-utils.ts";
 
 const REMOTE = "0f0e0d0c-0b0a-4908-8706-050403020100";
 const initial = useDesktopStart.getState();
@@ -134,11 +135,12 @@ it("finishes chat but holds a playing Router reply through hidden and resumed la
   }
 });
 
+const command: RouterCommandRecord = {
+  id: 1, clientId: "1", inputText: "Test", vendor: DEFAULT_AGENT_VENDOR, model: null, effort: null, status: "planning",
+  plan: null, dispatched: null, error: null, durationMs: 1, createdAt: 1, updatedAt: 1,
+};
+
 it("stamps commands, replies and the exact state subscribers see before a batched render", async () => {
-  const command: RouterCommandRecord = {
-    id: 1, clientId: "1", inputText: "Test", vendor: DEFAULT_AGENT_VENDOR, model: null, effort: null, status: "planning",
-    plan: null, dispatched: null, error: null, durationMs: 1, createdAt: 1, updatedAt: 1,
-  };
   const snapshot = makeSnapshot({ conversations: [makeConvSnapshot([makeMessage({ id: 1 })])] });
   snapshot.router.commands = [command];
   const { hub, socket } = await open(null, snapshot);
@@ -206,6 +208,55 @@ it("keeps the first post-confirmation message live even when the remote buffer d
   resolve(makeSnapshot());
   await vi.advanceTimersByTimeAsync(0);
   expect(live).toEqual([false, true]);
+});
+
+it("keeps observed live answers when a full snapshot covers them without dispatching their changes again", async () => {
+  const { hub, socket, resolve } = await open();
+  const remote = await open(REMOTE);
+  const answer: RouterCommandRecord = { ...command, status: "answered", plan: { intent: "answer", reply: "Done", actions: [] } };
+  const request = makeUserMessage({ id: 9, meta: { replyId: 12 } });
+  const snapshot = makeSnapshot({ seq: 14, conversations: [makeConvSnapshot([request, makeMessage({ id: 11 }), makeMessage({ id: 12 })])] });
+  snapshot.router.commands = [answer, { ...answer, id: 2, clientId: "2" }];
+  const seen: number[] = [];
+  const live: number[] = [];
+  hub.subscribe((state, before) => { if (state.seq !== before.seq) seen.push(state.seq); });
+  hub.streams.onMessage(1, (reply, isLive) => { if (isLive) live.push(reply.id); });
+  socket.push({ type: "resync" });
+  socket.push(message(11));
+  ready(socket);
+  socket.push(message(12));
+  socket.push(messageChange(13, "message.updated", request));
+  socket.push(changeOf(14, "router.command.updated", { command: answer }));
+  socket.push(message(15));
+  resolve(structuredClone(snapshot));
+  remote.resolve(structuredClone(snapshot));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(hub.state.router.commands.map(isPlaybackReplay)).toEqual([false, true]);
+  expect(remote.hub.state.router.commands.map(isPlaybackReplay)).toEqual([true, true]);
+  const view = hub.state.conversations[1]!;
+  const forwarded = forwardReplyOf(view, 9);
+  expect(forwarded?.kind === "replied" && !isPlaybackReplay(forwarded.reply)).toBe(true);
+  expect(view.messages.slice(1).map(isPlaybackReplay)).toEqual([true, false, false]);
+  expect(isPlaybackReplay(remote.hub.state.conversations[1]!.messages.at(-1))).toBe(true);
+  expect(live).toEqual([12, 15]);
+  expect(seen).toEqual([14, 15]);
+});
+
+it.each(["new boot", "another interruption"])("retires buffered live messages on %s", async (reason) => {
+  const { hub, socket, resolve } = await open();
+  socket.push({ type: "resync" });
+  ready(socket);
+  socket.push(message(11));
+  if (reason === "another interruption") {
+    visible(false);
+    visible(true);
+    ready(socket);
+  }
+  const snapshot = makeSnapshot({ seq: 11, conversations: [makeConvSnapshot([makeMessage({ id: 11 })])] });
+  if (reason === "new boot") snapshot.bootId = OTHER_BOOT_ID;
+  resolve(snapshot);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(isPlaybackReplay(hub.state.conversations[1]!.messages[0])).toBe(true);
 });
 
 it("retires stale probes on freeze, reconnect and timeout and ignores old sockets", async () => {

@@ -24,19 +24,37 @@ function distance(line: Line, x: number) {
   return line.s1;
 }
 
+// Each pair counts back from the end of the source span and gives the number of skipped units.
+function decodedOffsets(text: Text, size: number) {
+  const skips = text.parentElement?.dataset.skips?.split(":").map(Number);
+  if (!skips) return;
+  const offsets = new Uint32Array(size + 1);
+  for (let i = 0; i < skips.length; i += 2) {
+    const from = size - skips[i]! + 1;
+    offsets.fill(1, from, from + skips[i + 1]!);
+  }
+  for (let i = 1; i <= size; i++) offsets[i] = offsets[i - 1]! + 1 - offsets[i]!;
+  if (offsets[size] === text.length) return offsets;
+}
+
 // Read only glyphs touched by the moving edge, before React replaces the text and after it lays out again.
 function ruler(shape: BlockShape, section: Section) {
   const text = section.text?.deref();
   const block = shape.block.deref();
-  if (!text || !block?.contains(text) || text.length !== section.end - section.start) return;
+  if (!text || !block?.contains(text)) return;
+  const size = section.end - section.start;
+  const offsets = text.length === size ? undefined : decodedOffsets(text, size);
+  if (!offsets && text.length !== size) return;
   const box = block.getBoundingClientRect();
   const range = document.createRange();
   const points = new Map([[section.start, section.s0], [section.end, section.s1]]);
   return (offset: number) => {
     const known = points.get(offset);
     if (known !== undefined) return known;
-    range.setStart(text, offset - section.start - 1);
-    range.setEnd(text, offset - section.start);
+    const end = offsets?.[offset - section.start] ?? offset - section.start;
+    if (!end) return section.s0;
+    range.setStart(text, end - 1);
+    range.setEnd(text, end);
     const rect = range.getClientRects()[0];
     if (!rect) return section.s0;
     const y = rect.top + rect.height / 2 - box.top;

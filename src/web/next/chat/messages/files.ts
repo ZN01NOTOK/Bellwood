@@ -1,6 +1,7 @@
 import { askOf, deliverableOriginOfFile, isImageMime, isSentImage, sentFilesOf, sentFilesOfDeliverables, sentFileUrl, uploadUrl } from "../../../../shared/index.ts";
 import type { Attachment, Message, MdNode, MessageId, SentFile } from "../../../../shared/index.ts";
 import { messagePlugins, SENT_FILE_ATTR } from "../../../markdown-files.ts";
+import { remarkReplySource } from "./reply-source.ts";
 
 export interface ChatFile {
   readonly key: string;
@@ -67,7 +68,7 @@ const isOnlyPictures = ({ type, children = [] }: MdNode) =>
   type === "paragraph" && children.some(isPicture) && children.every((node) => isPicture(node) || node.type === "break" || (node.type === "text" && /^\s*$/u.test(node.value ?? "")));
 
 /** Pictures with no words between them stand on one line and are small, like several pictures in a message of the reader. */
-const remarkPictureRows = () => (tree: MdNode, file: object) => {
+const remarkPictureRows = () => (tree: MdNode) => {
   const nodes: Positioned[] = [];
   let line: Positioned | null = null;
   for (const node of (tree.children ?? []) as Positioned[]) {
@@ -82,36 +83,7 @@ const remarkPictureRows = () => (tree: MdNode, file: object) => {
     node.data = { hProperties: { className: "nc-pictures" } };
     node.children = pictures.map((picture) => ({ ...picture, data: { ...picture.data, hProperties: { ...(picture.data?.["hProperties"] as object | undefined), "data-size": "small" } } }));
   }
-  const source = String(file);
-  nodes.forEach((node) => markSection(node, source));
   tree.children = nodes;
 };
 
-function markSection(node: Positioned, source: string) {
-  if (node.type === "footnoteDefinition") return;
-  const start = node.position?.start.offset;
-  const end = node.position?.end.offset;
-  if (start === undefined || end === undefined) return;
-  const children: Positioned[] = node.children ?? [];
-  const only = children.length === 1 ? children[0] : undefined;
-  const text = only?.type === "text" && node.type !== "link" && node.type !== "linkReference" ? only.position : undefined;
-  let cursor = end;
-  for (let i = children.length - 1; i >= 0; i--) {
-    const child = children[i]!;
-    // Soft breaks split text into unpositioned siblings. Walk back from the next parser boundary.
-    if (!child.position && child.type === "break") {
-      cursor = source.lastIndexOf("\n", cursor - 1);
-      if (source[cursor - 1] === "\r") cursor--;
-    } else if (!child.position && child.type === "text" && child.value && cursor >= start + child.value.length) {
-      child.position = { start: { offset: cursor - child.value.length }, end: { offset: cursor } };
-    }
-    cursor = child.position?.start.offset ?? cursor;
-    if (text || (child.type === "text" && !child.value?.trim())) continue;
-    markSection(child, source);
-  }
-  const props = { ...node.data?.hProperties as object, "data-source": `${text?.start.offset ?? start}:${text?.end.offset ?? end}` };
-  node.data = { ...node.data, hProperties: props };
-  if (node.type === "text") node.data.hName = "span";
-}
-
-export const replyPlugins = (files: SentFile[], url: UrlOf) => [...messagePlugins(files, url), remarkFileCards(files), remarkPictureRows];
+export const replyPlugins = (files: SentFile[], url: UrlOf) => [...messagePlugins(files, url), remarkFileCards(files), remarkPictureRows, remarkReplySource];

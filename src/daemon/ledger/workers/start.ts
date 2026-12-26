@@ -411,8 +411,6 @@ function dispatchIn(
   }
   const queueError = workerQueueConflict({ ...args });
   if (queueError !== null) throw fail("invalid", queueError);
-  const queueRefusal = args.queue === undefined ? null : queueStartRefusal(w);
-  if (queueRefusal !== null) throw fail("invalid", queueRefusal);
   const project = w.projects.activeProjectOf(caller.pmId);
   if (project === null) throw fail("invalid", `你还没有项目，没法派 Worker：先用 ${HUB_COMMAND} project create --folder <主文件夹> 建一个`);
   const scope = context.dispatchScope;
@@ -421,6 +419,8 @@ function dispatchIn(
   const dispatchPlan = needsStartReceipt(args) ? prepareWorkStart(w, p, project, args) : undefined;
   if (dispatchPlan?.replay) return withQueueState(w, dispatchPlan.replay);
   if (scope?.replayOnly) throw fail("conflict", "原回执已不存在，请核对已有 Worker");
+  const queueRefusal = args.queue === undefined ? null : queueStartRefusal(w);
+  if (queueRefusal !== null) throw fail("invalid", queueRefusal);
   const bindTarget =
     args.node !== undefined && args.node.trim() !== "" ? w.options.taskGraphs?.prepareWorkerBind(caller.pmId, args.node, args.graphId) : undefined;
   const queued = bindTarget === undefined ? null : w.options.taskGraphs?.queueWorkerStartIn(p, bindTarget, args) ?? null;

@@ -3,6 +3,7 @@ import { LedgerRequestError } from "../shared/ledger.ts";
 import { Readable } from "node:stream";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { saveTriggerEventIn } from "../daemon/ledger/trigger-store.ts";
 import { workerOpsFixture } from "../daemon/ledger/test-helpers.ts";
 import { startAgentApi } from "../daemon/agent-api/server.ts";
 import { createSessionTokens } from "../daemon/agent-api/tokens.ts";
@@ -12,8 +13,10 @@ import { runHub } from "./cli.ts";
 
 it("dispatches through an isolated CLI socket, reads evidence and rejects stale moves", async () => {
   const f = workerOpsFixture({ beforeWorkerStart: () => [
-    { triggerId: 15, revision: 1, factsKey: "M1", text: "Check prior work", evidence: "Worker #1" },
+    { triggerId: 15, result: "match", factsKey: "M1", evidence: "Worker #1" },
   ] });
+  f.db.run("INSERT INTO triggers(id,pm_id,name,command,body,created_at,updated_at) VALUES(15,?,'check','','Check prior work',1,1)", f.pm.pm.id);
+  saveTriggerEventIn(f.db, 15, { kind: "before-worker-start" });
   const tokens = createSessionTokens();
   const api = await startAgentApi({
     ledger: f.ledger, tokens, runDir: join(f.root, "run"),

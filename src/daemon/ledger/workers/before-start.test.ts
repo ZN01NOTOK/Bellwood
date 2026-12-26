@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WORKER_START_CONFIRM_TTL_MS } from "../../../shared/limits.ts";
 import { workerOpsFixture } from "../test-helpers.ts";
+import { recentTriggerEventRuns } from "../trigger-event-runs.ts";
+import { saveTriggerEventIn } from "../trigger-store.ts";
 import { WorkerStartReminder, type BeforeWorkerStart } from "./before-start.ts";
 
 const job = { title: "Investigate", task: "Read the records", noWorktree: true };
-const hit = { triggerId: 15, revision: 2, factsKey: "M3", text: "Check prior work", evidence: "#1 #2 #3" };
+const hit = { triggerId: 15, result: "match" as const, factsKey: "M3", evidence: "#1 #2 #3" };
 let f: ReturnType<typeof workerOpsFixture>;
 let args: typeof job & { groupId: number; requestId: string };
 const match = vi.fn<BeforeWorkerStart>();
@@ -14,6 +16,8 @@ beforeEach(() => {
   match.mockReset().mockReturnValue([hit]);
   log.mockClear();
   f = workerOpsFixture({ beforeWorkerStart: match, log });
+  f.db.run("INSERT INTO triggers(id,pm_id,name,command,body,created_at,updated_at) VALUES(15,?,'check','','Check prior work',1,1)", f.pm.pm.id);
+  saveTriggerEventIn(f.db, 15, { kind: "before-worker-start" });
   const seed = f.hub("worker.start", { ...job, newGroup: "Research", requestId: "seed" });
   args = { ...job, groupId: seed.data.dispatch!.groupId, requestId: "retry" };
 });
@@ -44,7 +48,7 @@ it("stops before writes and admits one concurrent confirmation, replaying even w
   const confirmStart = reminder();
   expect(reminder()).toBe(confirmStart);
   expect(counts()).toEqual(before);
-  const mutations = () => writes.mock.calls.map(([sql]) => sql).filter(s => /INSERT|DELETE|UPDATE/i.test(s) && !s.includes("hub_calls"));
+  const mutations = () => writes.mock.calls.map(([sql]) => sql).filter(s => /INSERT|DELETE|UPDATE/i.test(s) && !s.includes("hub_calls") && !s.includes("trigger_event_runs"));
   expect(mutations()).toEqual([]);
   const send = () => post("worker.start", { ...args, confirmStart });
   const replies = await Promise.all([send(), send()]);
@@ -56,7 +60,7 @@ it("stops before writes and admits one concurrent confirmation, replaying even w
   expect(f.db.all("SELECT id FROM actions WHERE type='session.start'")).toHaveLength(2);
   expect(match).toHaveBeenCalledTimes(3);
   f.advance(WORKER_START_CONFIRM_TTL_MS);
-  match.mockReturnValue([]);
+  f.db.run("UPDATE triggers SET enabled=0,revision=revision+1 WHERE id=15");
   expect((await send()).json().data.dispatch.replayed).toBe(true);
   expect(f.hub("worker.start", args).data.worker.id).toBe(dispatches[0].workerId);
   expect(() => f.hub("worker.start", { ...args, task: "Changed" })).toThrow(/request-id/);
@@ -71,19 +75,18 @@ it("binds the request, role, rule revision and fresh evidence even with identica
   const confirmStart = reminder({ role });
   expect(match).toHaveBeenCalledWith({
     pmId: f.pm.pm.id, projectId: f.project.id, groupId: args.groupId, roleId: expect.any(Number), requestId: args.requestId, now: f.now(),
-  });
+  }, [expect.objectContaining({ id: 15 })]);
   for (const change of [{ task: "New" }, { requestId: "other" }, { queue: "lab" }]) {
     expect(reminder({ role, confirmStart, ...change })).not.toBe(confirmStart);
   }
-  match.mockReturnValue([{ ...hit, revision: 3 }]);
-  expect(reminder({ role, confirmStart })).not.toBe(confirmStart);
-  match.mockReturnValue([{ ...hit, factsKey: "M4" }]);
-  expect(reminder({ role, confirmStart })).not.toBe(confirmStart);
-  match.mockReturnValue([hit]);
+  f.db.run("UPDATE triggers SET revision=revision+1 WHERE id=15");
+  const revised = reminder({ role, confirmStart });
+  expect(revised).not.toBe(confirmStart);
   setRole("Read new records");
-  expect(reminder({ role, confirmStart })).not.toBe(confirmStart);
-  match.mockReturnValue([]);
-  expect(() => f.hub("worker.start", { ...args, role, confirmStart })).toThrow(/原提醒已失效/);
+  const updated = reminder({ role, confirmStart: revised });
+  expect(updated).not.toBe(revised);
+  f.db.run("UPDATE triggers SET enabled=0,revision=revision+1 WHERE id=15");
+  expect(() => f.hub("worker.start", { ...args, role, confirmStart: updated })).toThrow(/原提醒已失效/);
   expect(f.hub("worker.start", { ...args, role }).data.dispatch?.replayed).toBe(false);
 });
 
@@ -118,4 +121,44 @@ it("skips unrelated starts and isolates matcher failures", async () => {
   expect(f.hub("worker.start", args).data.worker.taskGroup?.name).toBe("Research");
   expect(f.db.get("SELECT name FROM task_groups")).toEqual({ name: "Research" });
   expect(log).toHaveBeenCalledWith(expect.stringContaining("before-worker-start failed"));
+});
+
+it("replays a lost reminder at the rate limit without counting it twice", () => {
+  f.db.run("UPDATE triggers SET max_per_hour=1 WHERE id=15");
+  const original = reminder();
+  f.advance(100);
+  const retry = reminder();
+  expect(retry).not.toBe(original);
+  const runs = () => recentTriggerEventRuns(f.db, 15, f.now());
+  expect(runs()).toMatchObject([{ status: "sent", sourceId: expect.stringMatching(/^retry:/), groupId: args.groupId }]);
+  expect(f.hub("worker.start", { ...args, requestId: "other" }).data.dispatch?.replayed).toBe(false);
+  expect(runs()).toMatchObject([{ status: "suppressed" }, { status: "sent" }]);
+  expect(f.hub("worker.start", { ...args, confirmStart: original }).data.dispatch?.replayed).toBe(false);
+  expect(runs()).toHaveLength(2);
+});
+
+it("assigns new source identities on changed facts and preserves unknown results", () => {
+  const first = reminder();
+  match.mockReturnValue([{ ...hit, factsKey: "M4" }]);
+  const second = reminder({ confirmStart: first });
+  expect(second).not.toBe(first);
+  match.mockReturnValue([{ triggerId: 15, result: "unknown", factsKey: "M5", reason: "truncated" }]);
+  expect(f.hub("worker.start", args).data.dispatch?.replayed).toBe(false);
+  const runs = recentTriggerEventRuns(f.db, 15, f.now());
+  expect(new Set(runs.map(r => r.sourceId)).size).toBe(3);
+  expect(runs).toMatchObject([{ status: "unknown", reason: "truncated" }, { status: "sent" }, { status: "sent" }]);
+});
+
+it("requires a fresh decision when a second rule matches or one of the matched rules pauses", () => {
+  const first = reminder();
+  f.db.run("INSERT INTO triggers(id,pm_id,name,command,body,created_at,updated_at) VALUES(16,?,'second','','Second',1,1)", f.pm.pm.id);
+  saveTriggerEventIn(f.db, 16, { kind: "before-worker-start" });
+  match.mockReturnValue([{ ...hit, triggerId: 16 }, hit]);
+  const both = reminder({ confirmStart: first });
+  expect(both).not.toBe(first);
+  f.db.run("UPDATE triggers SET enabled=0,revision=revision+1 WHERE id=16");
+  const remaining = reminder({ confirmStart: both });
+  expect(remaining).not.toBe(both);
+  expect(f.hub("worker.start", { ...args, confirmStart: remaining }).data.dispatch?.replayed).toBe(false);
+  for (const id of [15, 16]) expect(recentTriggerEventRuns(f.db, id, f.now())).toHaveLength(1);
 });

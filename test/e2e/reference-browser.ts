@@ -7,7 +7,7 @@ import { chromium, type Route } from "playwright";
 import { seedScenario, workerReport } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 
-it("opens briefing links by their original identity and returns to the same Router position", async t => {
+void it("opens briefing links by their original identity and returns to the same Router position", async t => {
   const dir = mkdtempSync(join(tmpdir(), "briefing-"));
   const home = join(dir, "home");
   const cleanup = new AsyncDisposableStack();
@@ -115,7 +115,7 @@ it("opens briefing links by their original identity and returns to the same Rout
   assert.equal(lookups.filter(query => query.includes("workerIds=19")).length, 3);
 });
 
-it("checks references before discarding a side chat and returns through a group in one visit", async t => {
+void it("checks references before discarding a side chat and returns through a group in one visit", async t => {
   const dir = mkdtempSync(join(tmpdir(), "reference-"));
   const home = join(dir, "home");
   const cleanup = new AsyncDisposableStack();
@@ -229,7 +229,7 @@ it("checks references before discarding a side chat and returns through a group 
   assert.equal(await phone.getByRole("button", { name: "Worker #" + ids.worker + " Refunds" }).count(), 0);
 });
 
-it("binds the same numbers in one saved Router answer to separate computers", async t => {
+void it("binds the same numbers in one saved Router answer to separate computers", async t => {
   const dir = mkdtempSync(join(tmpdir(), "reference-peers-"));
   const cleanup = new AsyncDisposableStack();
   t.after(() => cleanup.disposeAsync());

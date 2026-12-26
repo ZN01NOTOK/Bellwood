@@ -57,11 +57,15 @@ function resolveReference(text: string, context: WorkReferenceContext): WorkRefe
 
 type Visit = (reference: WorkReference, markerLength: number) => MdNode | void;
 
+interface Positioned extends MdNode {
+  position?: { start: { offset?: number }; end: { offset?: number } };
+}
+
 /** Run before remarkBreaks or local link flattening discards source positions. Returning a node replaces just the marker. */
 export function processWorkReferences(tree: MdNode, context: WorkReferenceContext, visit: Visit, markdown: string): void {
   if (context.referenceVersion !== WORK_REFERENCE_VERSION || !markdown?.includes("[[")) return;
   let depth = 0;
-  function split(node: MdNode): MdNode[] {
+  function split(node: Positioned): MdNode[] {
     const text = node.value!;
     const position = node.position;
     if (position?.start.offset === undefined || position.end.offset === undefined) return [node];

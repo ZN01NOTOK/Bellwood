@@ -86,7 +86,6 @@ export function sentFilesOf(message: { meta: Record<string, unknown> | null }): 
 }
 
 export interface MdNode {
-  position?: { start: { offset?: number }; end: { offset?: number } };
   type: string;
   url?: string;
   alt?: string | null;

@@ -39,7 +39,7 @@ afterEach(() => {
 function job(): CheckLaunch {
   const input = checkInput({
     event: {
-      kind: "report", workerId: 1, messageId: 2, role: "$(false)", status: "done", groupId: 3,
+      kind: "report", workerId: 1, messageId: 2, role: "`false`", status: "done", groupId: 3,
       prUrl: "https://example.test/841", reportedCommit: null,
     },
     history: null,
@@ -125,7 +125,7 @@ it("pipes JSON without shell interpolation, tracks the child and deletes its pri
   const wrapper = fakeScript(`
     const fs = require('node:fs');
     const input = JSON.parse(fs.readFileSync(0, 'utf8'));
-    if (input.version !== 1 || input.event.role !== '$(false)') process.exit(1);
+    if (input.version !== 1 || input.event.role !== '\`false\`') process.exit(1);
     if (process.env.HUB_TOKEN || process.env.OPENAI_API_KEY || process.env.CUSTOM_PASSWORD) process.exit(2);
     fs.writeFileSync(require('node:path').join(process.env.TMPDIR, 'file'), 'test');
     console.log(JSON.stringify({result:'match', evidence:'ok'}));

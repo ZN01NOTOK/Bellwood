@@ -101,6 +101,11 @@ describe("feishuDeliveryPrefixes", () => {
 });
 
 describe("feishuGuestTurnBlockReason", () => {
+  it.each(FEISHU_GUEST_TIERS)("blocks trigger history trials for %s guests", (guestTier) => {
+    const guest = origin({ role: "guest", guestTier, mode: "shared" });
+    expect(feishuGuestTurnBlockReason("trigger.test", guest)).toMatch(/访客/);
+  });
+
   it("每一档访客的话触发的轮次里，本档 FEISHU_GUEST_BLOCKED_HUB_COMMANDS 中的每个命令都返回拒绝原因", () => {
     for (const tier of FEISHU_GUEST_TIERS) {
       for (const command of FEISHU_GUEST_BLOCKED_HUB_COMMANDS[tier]) {

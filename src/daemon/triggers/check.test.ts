@@ -1,9 +1,15 @@
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
-import { TRIGGER_CHECK_INPUT_BYTES } from "../../shared/limits.ts";
+import { TRIGGER_CHECK_INPUT_BYTES, WORKER_ROLE_NAME_MAX_CHARS } from "../../shared/limits.ts";
 import { createCheckRunner } from "./check.ts";
 import { checkInput, checkOutput, type CheckFacts, type CheckResult } from "./check-protocol.ts";
 import type { CheckLaunch } from "./check-process.ts";
+
+// Let a long URL hit the byte limit before the row cap with valid role names.
+vi.mock("../../shared/limits.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../shared/limits.ts")>()),
+  TRIGGER_CHECK_INPUT_BYTES: 36 * 1024,
+}));
 
 const event = {
   kind: "report", workerId: 101, messageId: 12345, role: "builder", status: "done", groupId: 18,
@@ -13,10 +19,24 @@ const facts: CheckFacts = { event, history: null };
 const key = (id: number, pmId = 1) => ({ triggerId: id, kind: "report" as const, pmId, revision: 1, sourceId: "report:12345" });
 const rule = { command: "check", cwd: "/project", revision: 1, expiresAt: null };
 
+it.each(["event", "history"])("validates %s roles by normalized Unicode code points", (source) => {
+  const input = (role: string | null) => checkInput({
+    event: source === "event" ? { ...event, role } : event,
+    history: { scope: "group", complete: true, throughEventId: 456, items: [{ ...event, role: source === "history" ? role : null }] },
+  });
+  for (const role of [null, "𠮷".repeat(21), "𠮷".repeat(WORKER_ROLE_NAME_MAX_CHARS), "e\u0301".repeat(WORKER_ROLE_NAME_MAX_CHARS)]) {
+    const parsed = JSON.parse(input(role));
+    expect(source === "event" ? parsed.event.role : parsed.history.items[0].role).toBe(role?.normalize("NFC") ?? null);
+  }
+  expect(() => input("a".repeat(WORKER_ROLE_NAME_MAX_CHARS + 1))).toThrow();
+  expect(() => input("bad/role")).toThrow();
+});
+
 it("projects a versioned snapshot, strips private fields and keeps the newest bounded history", () => {
   const privateEvent = { ...event, body: "private", toJSON: () => "secret" };
   const items = Array.from({ length: 201 }, (_, i) => ({
-    ...privateEvent, workerId: Number.MAX_SAFE_INTEGER - 200 + i, role: "\u0001".repeat(40), kind: "review-result" as const, status: "problem" as const,
+    ...privateEvent, workerId: Number.MAX_SAFE_INTEGER - 200 + i, role: "𠮷".repeat(WORKER_ROLE_NAME_MAX_CHARS),
+    kind: "review-result" as const, status: "problem" as const,
   }));
   const prUrl = "https://example.test/pr/" + "8".repeat(1900);
   const history = { scope: "group" as const, complete: true, throughEventId: 456, items };

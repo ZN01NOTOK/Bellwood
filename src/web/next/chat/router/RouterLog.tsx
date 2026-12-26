@@ -44,11 +44,11 @@ export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
   const list = useRef<HTMLDivElement>(null);
   const hold = useListHold(list, SLOT_ID);
   const { slots, turn } = useWaitingList(useAllWaiting().cards, hold);
-  // What is said meanwhile would push the cards, so it waits until the mouse has left them.
-  const entries = useWhileFree(all, hold.isStill);
+  // What is said meanwhile would push the cards, so it waits until the reader is done with them.
+  const entries = useWhileFree(all, hold.holdReplies);
   const [player] = useState(() => new ReplyPlayer(replyReader(false)));
   // A reply that grows would push the cards under it away from the one who is about to press there.
-  const pace = hold.isStill ? "still" : hold.isFree || slots.length === 0 ? "even" : "whole";
+  const pace = hold.holdReplies ? "still" : hold.isFree || slots.length === 0 ? "even" : "whole";
   useLayoutEffect(() => player.setPace(pace), [player, pace]);
   const waiting = commands.pendingTurns.length;
   useEffect(() => {
@@ -56,9 +56,9 @@ export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
   }, [player, waiting]);
   const log = useRouterLog({
     entries,
-    ownCount: stream.turns.length + commands.pendingTurns.length,
+    ownCount: waiting,
     hasMore,
-    isLoading: anyFetching || hold.isStill,
+    isLoading: anyFetching || hold.holdReplies,
     hasFailed: anyError,
     onLoadEarlier: loadEarlier,
   });
@@ -88,7 +88,7 @@ export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
             {hasMore && <LogHead older={anyFetching ? "loading" : anyError ? "error" : undefined} onRetry={onRetry} />}
             <div className="nc-parts">
               {entries.map((entry, i) => {
-                if (entry.kind === "turn") return <RouterTurn key={entry.key} entry={entry} host={host.key} acts={acts} />;
+                if (entry.kind === "turn") return <RouterTurn held={hold.holdReplies} key={entry.key} entry={entry} host={host.key} acts={acts} />;
                 const last = entries[i - 1];
                 const isFirst = last?.kind !== "briefing" || last.deviceKey !== entry.deviceKey || last.pmId !== entry.pmId;
                 return <RouterBriefing key={entry.key} entry={entry} isFirst={isFirst} isNew={entry.key === newDividerKey} acts={acts} />;

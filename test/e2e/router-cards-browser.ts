@@ -223,6 +223,20 @@ void describe("a press on the waiting cards answers what was read, or nothing", 
     }, { touch });
   }
 
+  misclick("a reply waits through touch release and the subsequent click", [WAITS], null, async ({ page, rest, reply, answersOf }) => {
+    const at = await rest("Website", 1);
+    const target = answersOf("Website").nth(1);
+    const before = await target.boundingBox();
+    const session = await page.context().newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+    reply();
+    await sleep(ARRIVES_MS + 500);
+    assert.deepEqual(await target.boundingBox(), before);
+    assert.equal(await page.getByText("Part 1").count(), 0);
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.getByText("Part 1").waitFor();
+  }, { touch: true });
+
   misclick("Enter is held down and the next question has the same answers", [KEPT], null, async ({ page, add, answersOf, card }) => {
     add(ALIKE);
     await sleep(700);

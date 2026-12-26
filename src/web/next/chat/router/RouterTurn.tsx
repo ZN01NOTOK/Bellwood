@@ -9,6 +9,7 @@ import type { ReplyKey } from "../../../reply-play/run.ts";
 import { errorLine, errorTitle } from "../../../format.ts";
 import type { ErrorLike } from "../../../format.ts";
 import { useForwardReply } from "../../../forward-reply.ts";
+import { useWhileFree } from "../../../use-list-hold.ts";
 import { canRetryCommand } from "../../../router-stream.ts";
 import type { RouterTurnDestination, RouterTurnEntry } from "../../../router-stream.ts";
 import { retryStateOf } from "../../../router-commands.ts";
@@ -66,8 +67,9 @@ export function ReplyEnd({ copy, isPlaying }: { copy: string; isPlaying: boolean
 }
 
 /** What the project said to a message that went straight to it. */
-export function ProjectReply({ to, acts }: { to: RouterTurnDestination; acts: RouterActs }) {
-  const state = useForwardReply(to, acts.storeForDevice, acts.clientForDevice(to.deviceKey));
+export function ProjectReply({ to, acts, held }: { held: boolean; to: RouterTurnDestination; acts: RouterActs }) {
+  const latest = useForwardReply(to, acts.storeForDevice, acts.clientForDevice(to.deviceKey));
+  const state = useWhileFree(latest, held);
   const reply = "reply" in state ? state.reply : null;
   const playKey = `${to.deviceKey}:${reply?.id}`;
   const isPlaying = useArrival(playKey, reply && replyPartsOf(reply, false).join("\n\n"), state.kind === "waiting");
@@ -111,7 +113,7 @@ export function RouterFailure({ command, retryError, onRetry }: { command: Route
 }
 
 /** One thing that the reader asked Router, where it went and what came back. */
-export const RouterTurn = memo(function RouterTurn({ entry, host, acts }: { entry: RouterTurnEntry; host: DeviceKey; acts: RouterActs }) {
+export const RouterTurn = memo(function RouterTurn({ entry, host, acts, held }: { held: boolean; entry: RouterTurnEntry; host: DeviceKey; acts: RouterActs }) {
   const { command, destinations, live } = entry;
   const { retryPending, retryError } = retryStateOf(entry, acts.retries);
   const status = retryPending ? "planning" : entry.status;
@@ -137,7 +139,7 @@ export const RouterTurn = memo(function RouterTurn({ entry, host, acts }: { entr
         {status === "failed" && command && (
           <RouterFailure command={command} retryError={retryError} onRetry={live && canRetryCommand(command) ? () => acts.onRetry(command) : undefined} />
         )}
-        {destinations.map((to) => to.forwardMessageId !== null && <ProjectReply key={to.key} to={to} acts={acts} />)}
+        {destinations.map((to) => to.forwardMessageId !== null && <ProjectReply held={held} key={to.key} to={to} acts={acts} />)}
       </div>
     </EntryActs>
   );

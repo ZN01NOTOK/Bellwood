@@ -93,6 +93,7 @@ it("starts after commit only and uses the current stored reminder with external 
   expect(JSON.parse(job.input).history).toMatchObject({ scope: "worker", throughMessageId: source.messageId, throughEventId: null });
   expect(run(id)?.status).toBe("prepared");
   const messageId = run(id)!.messageId!;
+  expect(f.db.all("SELECT pm_id,message_id FROM trigger_event_wakes")).toEqual([{ pm_id: rule.pmId, message_id: messageId }]);
   const message = f.ledger.getMessage(messageId)!;
   expect(message.text).toContain("saved reminder");
   expect(message.text).toContain("external");

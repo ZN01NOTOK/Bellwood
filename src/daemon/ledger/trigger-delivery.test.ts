@@ -2,19 +2,23 @@ import { setImmediate } from "node:timers/promises";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_WAKE_CHAIN_MAX, TRIGGER_EVENT_WAKE_PER_PM_HOUR, TRIGGER_RATE_WINDOW_MS } from "../../shared/limits.ts";
+import {
+  PM_ARCHIVE_RETENTION_MS, TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_RUNS_MAX, TRIGGER_EVENT_WAKE_CHAIN_MAX,
+  TRIGGER_EVENT_WAKE_PER_PM_HOUR, TRIGGER_RATE_WINDOW_MS,
+} from "../../shared/limits.ts";
 import type { TriggerEventReminder } from "../../shared/trigger-event.ts";
 import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { listActions } from "../actions/index.ts";
 import { makeHarness } from "../driver/test-helpers.ts";
 import { canDeliverSystemMessage, createSessionSendHandler } from "../handlers.ts";
 import { createSessionStore } from "../store/index.ts";
+import { openDatabase } from "../store/db.ts";
 import { createLedgerContext } from "./context.ts";
 import { createLedgerMessages } from "./messages.ts";
 import { createLedgerSessions } from "./sessions.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
-import { bindTriggerRemindersIn, cancelTriggerWakesIn, enqueueTriggerWakeIn } from "./trigger-delivery.ts";
-import { recentTriggerEventRuns, recordTriggerEventRunIn } from "./trigger-event-runs.ts";
+import { bindTriggerRemindersIn, cancelTriggerWakesIn, enqueueFixedWakesIn, enqueueTriggerWakeIn } from "./trigger-delivery.ts";
+import { recentTriggerEventRuns, recordTriggerEventRunIn, triggerEventRateLimit } from "./trigger-event-runs.ts";
 import { saveTriggerEventIn } from "./trigger-store.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
@@ -244,6 +248,75 @@ it("reserves per-rule and PM quota before enqueue and suppresses known repeated 
   expect(wake(reminder(b, "new", true))).toBeTypeOf("number");
 });
 
+it("keeps PM quota across rule removal, reopen and archive until the first wake ages out", () => {
+  const source = report("Quota");
+  const pmId = f.pm.pm.id;
+  for (let i = 0; i < TRIGGER_EVENT_WAKE_PER_PM_HOUR; i++) {
+    const item = reminder(source, "original", true);
+    const id = wake(item)!;
+    expect(id).toBeTypeOf("number");
+    f.hub("trigger.remove", { triggerId: item.triggerId });
+    expect(f.ledger.getMessage(id)?.status).toBe("stopped");
+    f.advance(1);
+  }
+  const extra = reminder(source, "replacement", true);
+  expect(wake(extra)).toBeNull();
+  expect(run(extra).reason).toContain("项目独立提醒");
+  const other = f.ledger.createPm({ name: "Other", persona: "", vendor: "claude" });
+  const otherRule = f.ledger.hubCall(other.sessionId, "trigger.add", {
+    name: "other", event: { kind: "report", wake: true }, body: "other",
+  }).data.trigger;
+  expect(triggerEventRateLimit(f.db, other.pm.id, otherRule.id, true, f.now())).toBeNull();
+  f.ledger.archivePm(pmId);
+  f.ledger.unarchivePm(pmId);
+  const file = join(f.root, "restart.sqlite");
+  f.db.run("VACUUM INTO ?", file);
+  const reopened = openDatabase(file);
+  try {
+    expect(triggerEventRateLimit(reopened, pmId, extra.triggerId, true, f.now())).toBe("pm");
+  } finally {
+    reopened.close();
+  }
+  const fresh = report("After archive");
+  f.advance(TRIGGER_RATE_WINDOW_MS - TRIGGER_EVENT_WAKE_PER_PM_HOUR - 1);
+  expect(wake(reminder(fresh, "early", true))).toBeNull();
+  f.advance(1);
+  expect(wake(reminder(fresh, "allowed", true))).toBeTypeOf("number");
+  expect(wake(reminder(fresh, "full", true))).toBeNull();
+  expect(f.db.all("SELECT message_id FROM trigger_event_wakes")).toHaveLength(TRIGGER_EVENT_WAKE_PER_PM_HOUR);
+  f.ledger.archivePm(pmId);
+  expect(f.ledger.purgeExpiredArchivedPms(f.now() + PM_ARCHIVE_RETENTION_MS)).toContain(pmId);
+  expect(f.db.all("SELECT message_id FROM trigger_event_wakes")).toEqual([]);
+  expect(triggerEventRateLimit(f.db, pmId, extra.triggerId, true, f.now())).toBeNull();
+});
+
+it("charges one fixed bundle even after its details rotate and shares quota with checked wakes", () => {
+  const source = report("Bundle");
+  const a = reminder(source, "a", true), b = reminder(source, "b", true);
+  const ctx = context();
+  ctx.write(p => enqueueFixedWakesIn(ctx, p, [a, b]));
+  const original = run(a).messageId!;
+  expect(original).toBeTypeOf("number");
+  expect(run(b).messageId).toBe(original);
+  for (let i = 0; i < TRIGGER_EVENT_RUNS_MAX; i++) {
+    recordTriggerEventRunIn(f.db, { ...a, sourceId: `skip-${i}`, firedAt: f.now(), status: "suppressed", delivery: "wake" });
+  }
+  expect(f.db.get("SELECT detail FROM trigger_event_runs WHERE id=?", a.runId)).toEqual({ detail: null });
+  for (let i = 1; i < TRIGGER_EVENT_WAKE_PER_PM_HOUR; ++i) expect(wake(reminder(source, "checked", true))).toBeTypeOf("number");
+  const extra = reminder(source, "limit", true);
+  expect(wake(extra)).toBeNull();
+  expect(run(extra).reason).toContain("项目独立提醒");
+  f.hub("trigger.remove", { triggerId: a.triggerId });
+  expect(f.ledger.getMessage(original)?.status).toBe("stopped");
+  expect(run(b).messageId).not.toBe(original);
+  expect(f.ledger.getMessage(run(b).messageId!)?.status).toBe("queued");
+  expect(f.db.all("SELECT message_id FROM trigger_event_wakes")).toHaveLength(TRIGGER_EVENT_WAKE_PER_PM_HOUR);
+  f.ledger.purgeGrowingTables(f.now() + TRIGGER_RATE_WINDOW_MS - 1, 10);
+  expect(f.db.all("SELECT message_id FROM trigger_event_wakes")).toHaveLength(TRIGGER_EVENT_WAKE_PER_PM_HOUR);
+  f.ledger.purgeGrowingTables(f.now() + TRIGGER_RATE_WINDOW_MS, 1);
+  expect(f.db.all("SELECT message_id FROM trigger_event_wakes")).toHaveLength(TRIGGER_EVENT_WAKE_PER_PM_HOUR - 1);
+});
+
 it("preserves a silent graph step and allows an explicit wake until delivery of the graph", () => {
   const { id: graphId } = f.hub("graph.create", { specJson: '{"title":"Graph","nodes":[{"key":"a","title":"A"}]}' }).data.graph;
   const { id } = f.hub("worker.start", { graphId, node: "a", task: "Check", noWorktree: true }).data.worker;
@@ -346,9 +419,11 @@ it("rolls back both a wake and its send action if reserving its receipt fails", 
     expect(run(item).status).toBe("failed");
     expect(listActions(f.db)).toEqual(actions);
     expect(f.db.get("SELECT 1 FROM messages WHERE meta->>'$.internal.runId'=?", item.runId)).toBeUndefined();
+    expect(f.db.all("SELECT message_id FROM trigger_event_wakes")).toEqual([]);
     expect(f.ledger.getMessage(source)?.status).toBe("queued");
     const next = reminder(source, "next", true);
     expect(ctx.write(p => enqueueTriggerWakeIn(ctx, p, next))).toBeTypeOf("number");
+    expect(f.db.all("SELECT message_id FROM trigger_event_wakes")).toEqual([{ message_id: run(next).messageId }]);
     expect(change).toHaveBeenCalledTimes(1);
     expect(action).toHaveBeenCalledTimes(1);
   } finally {

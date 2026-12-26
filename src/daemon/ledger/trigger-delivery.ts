@@ -1,7 +1,8 @@
 import { publishTriggerResultsIn } from "./trigger-event-summary.ts";
 import { systemEventOf, truncateChars, type Message, type MessageId } from "../../shared/domain.ts";
 import {
-  TRIGGER_EVENT_ATTACH_MAX, TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_REASON_MAX_CHARS, TRIGGER_EVENT_WAKE_CHAIN_MAX, TRIGGER_EVENT_WAKE_PER_PM_HOUR,
+  TRIGGER_EVENT_ATTACH_MAX, TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_REASON_MAX_CHARS, TRIGGER_EVENT_WAKE_CHAIN_MAX,
+  TRIGGER_EVENT_WAKE_PER_PM_HOUR, TRIGGER_RATE_WINDOW_MS,
 } from "../../shared/limits.ts";
 import type { TriggerEventReminder } from "../../shared/trigger-event.ts";
 import type { Db } from "../store/index.ts";
@@ -163,6 +164,11 @@ function wakeIn(ctx: Context, p: Pending, items: TriggerEventReminder[], options
     return null;
   }
   const messageId = writeTriggerWakeIn(ctx, p, target, accepted, at, options.evidence);
+  // A replacement for a partially cancelled bundle keeps the original queue reservation.
+  if (messageId) {
+    db.run("DELETE FROM trigger_event_wakes WHERE pm_id=? AND counted_at<=?", item.pmId, at - TRIGGER_RATE_WINDOW_MS);
+    db.run("INSERT INTO trigger_event_wakes(message_id,pm_id,counted_at) VALUES(?,?,?)", messageId, item.pmId, at);
+  }
   for (const { runId } of accepted) {
     if (!messageId) cancel(db, runId, at, "同一来源已有通知");
     else if (!updateTriggerEventRunIn(db, runId, { status: "prepared", updatedAt: at, messageId })) throw new Error("Trigger receipt changed");

@@ -39,6 +39,8 @@ A trigger whose condition is defined in TypeScript, such as the step slot admiss
 
 The `triggers` table holds the Project Managers' `hub trigger` rules. The clock and external command runner reads its rules at startup and on ledger changes. Internal rules store structured conditions in `trigger_events`. Their bounded `trigger_event_runs` history identifies a result by rule, revision, event kind and source ID. Use `hub trigger show <id>` to inspect the rule and its recent results.
 
+Periodic maintenance removes run details older than seven days, including those of paused and idle rules. A late reservation keeps its compact receipt until the rule's rolling hour ends. Each PM can queue up to 20 independent internal reminders per rolling hour. The queue transaction records the original message ID once in `trigger_event_wakes`, including for a bundle. Replacing a queued bundle keeps that reservation. Deleting a rule or archiving the PM preserves the quota. Permanent PM deletion removes its reservations.
+
 Before submitting `--event`, `hub trigger test` or `hub worker start --confirm-start`, the CLI checks that PM status reports `workCapabilities.version` equal to 1 and `workCapabilities.triggerEvents` equal to true. Never retry an event as an `--on` command. Changing between these sources requires a new rule.
 
 To disable internal events, restart a compatible daemon with `AGENT_HUB_DISABLE_TRIGGER_EVENTS=1`. Startup pauses enabled event rules. They remain available for inspection and removal. Clocks and external commands keep working. Clear the setting and restart before manually resuming rules. Removing rules leaves the schema version unchanged.

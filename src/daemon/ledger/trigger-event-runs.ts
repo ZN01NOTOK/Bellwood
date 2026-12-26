@@ -20,8 +20,7 @@ export function triggerEventRateLimit(db: Db, pmId: PmId, triggerId: TriggerId, 
     triggerId, pmId, since,
   )) return "rule";
   if (wake && db.get(
-    `SELECT 1 FROM triggers t JOIN trigger_event_runs r ON r.trigger_id = t.id
-      WHERE t.pm_id = ? AND r.wake = 1 AND r.counted_at > ? GROUP BY coalesce(r.detail->>'$.messageId',-r.id) LIMIT 1 OFFSET ?`,
+    "SELECT 1 FROM trigger_event_wakes WHERE pm_id=? AND counted_at>? LIMIT 1 OFFSET ?",
     pmId, since, TRIGGER_EVENT_WAKE_PER_PM_HOUR - 1,
   )) return "pm";
   return null;
@@ -43,7 +42,10 @@ function pruneIn(db: Db, ids: string, now: number): void {
        ) AND r.id NOT IN (SELECT id FROM trigger_event_runs WHERE trigger_id=j.value AND counted_at>? ORDER BY counted_at DESC LIMIT ?)
      )`, ids, TRIGGER_EVENT_RECEIPTS_MAX, now - TRIGGER_RATE_WINDOW_MS, TRIGGER_MAX_PER_HOUR_CAP,
   );
-  db.run("DELETE FROM trigger_event_runs WHERE trigger_id IN (SELECT value FROM json_each(?)) AND fired_at < ?", ids, now - TRIGGERS_RETAIN_MS);
+  db.run(
+    `DELETE FROM trigger_event_runs WHERE trigger_id IN (SELECT value FROM json_each(?)) AND purge_at < ?
+       AND (counted_at IS NULL OR counted_at <= ?)`, ids, now, now - TRIGGER_RATE_WINDOW_MS,
+  );
 }
 
 function detailOf({ updatedAt, messageId, reason, durationMs }: TriggerEventRunUpdate) {
@@ -67,13 +69,13 @@ export function recordTriggerEventRunsIn(db: Db, runs: readonly NewTriggerEventR
     return [triggerId, revision, status, counted(status) ? firedAt : null, Number(delivery === "wake"), detail];
   });
   const rows = db.all<{ id: number; trigger_id: number }>(
-    `INSERT INTO trigger_event_runs (trigger_id,revision,kind,source_id,status,fired_at,counted_at,wake,detail)
-     SELECT t.id,t.revision,?,?,j.value->>2,?,j.value->>3,j.value->>4,j.value->5
+    `INSERT INTO trigger_event_runs (trigger_id,revision,kind,source_id,status,fired_at,purge_at,counted_at,wake,detail)
+     SELECT t.id,t.revision,?,?,j.value->>2,?,?,j.value->>3,j.value->>4,j.value->5
        FROM json_each(?) j CROSS JOIN triggers t JOIN trigger_events e ON e.trigger_id=t.id
       WHERE t.id=j.value->>0 AND t.revision=j.value->>1 AND t.pm_id=? AND t.enabled=1
         AND (t.expires_at IS NULL OR t.expires_at>?) AND e.event_json->>'$.kind'=?
      ON CONFLICT(trigger_id,revision,kind,source_id) DO NOTHING RETURNING id,trigger_id`,
-    kind, sourceId, firedAt, JSON.stringify(values), pmId, firedAt, kind,
+    kind, sourceId, firedAt, firedAt + TRIGGERS_RETAIN_MS, JSON.stringify(values), pmId, firedAt, kind,
   );
   if (rows.length) pruneIn(db, JSON.stringify(rows.map(row => row.trigger_id)), firedAt);
   return new Map(rows.map(row => [row.trigger_id, row.id]));

@@ -90,6 +90,8 @@ import {
   TRIGGER_CHECK_RUNNING,
   TRIGGER_EVENT_RECEIPTS_MAX,
   TRIGGER_EVENT_RUNS_MAX,
+  TRIGGER_EVENT_WAKE_PER_PM_HOUR,
+  TRIGGER_RATE_WINDOW_MS,
   TRIGGERS_PER_PM_MAX,
   TRIGGERS_RETAIN_MS,
   TRIGGERS_RUNNING_PROCS_MAX,
@@ -395,7 +397,11 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
     limit("TRIGGERS_RETAIN_PER_PM", TRIGGERS_RETAIN_PER_PM, "rows"),
   ]),
   table("trigger_events", "retained_metadata", "src/daemon/ledger/trigger-store.ts", "src/daemon/ledger/triggers.ts", "on_archive_or_delete"),
-  table("trigger_event_runs", "growing", "src/daemon/ledger/trigger-event-runs.ts", "src/daemon/ledger/trigger-event-runs.ts", "automatic", [
+  table("trigger_event_wakes", "growing", "src/daemon/ledger/trigger-delivery.ts", "src/daemon/ledger/trigger-delivery.ts, src/daemon/ledger/db-table-retention.ts", "automatic", [
+    limit("TRIGGER_EVENT_WAKE_PER_PM_HOUR", TRIGGER_EVENT_WAKE_PER_PM_HOUR, "rows"),
+    limit("TRIGGER_RATE_WINDOW_MS", TRIGGER_RATE_WINDOW_MS, "ms"),
+  ]),
+  table("trigger_event_runs", "growing", "src/daemon/ledger/trigger-event-runs.ts", "src/daemon/ledger/trigger-event-runs.ts, src/daemon/ledger/db-table-retention.ts", "automatic", [
     limit("TRIGGER_EVENT_RUNS_MAX", TRIGGER_EVENT_RUNS_MAX, "rows"),
     limit("TRIGGER_EVENT_RECEIPTS_MAX", TRIGGER_EVENT_RECEIPTS_MAX, "rows"),
     limit("TRIGGERS_RETAIN_MS", TRIGGERS_RETAIN_MS, "ms"),

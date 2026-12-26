@@ -114,6 +114,19 @@ it("only puts everything in its place after an absence, and with reduced motion"
   expect(moved).not.toHaveBeenCalled();
 });
 
+it("stops an ongoing move on recovery and holds the reading position even when the stage stays the same", () => {
+  const reader = { id: 1, top: 5 };
+  const view = render(<Log look={START} stage={RUNNING} reader={reader} />);
+  view.rerender(<Log look={END} stage={OVER} reader={reader} />);
+  expect(moved).toHaveBeenCalled();
+  moved.mockClear();
+  hold.mockClear();
+  view.rerender(<Log look={END} stage={{ ...OVER, wasAway: true }} reader={reader} />);
+  expect(hold).toHaveBeenCalledWith(reader);
+  expect(cancelled).toHaveBeenCalledWith("text");
+  expect(moved).not.toHaveBeenCalled();
+});
+
 it("leaves a page alone that was read again as a whole", () => {
   finish({ rev: 2 });
   expect(hold).not.toHaveBeenCalled();

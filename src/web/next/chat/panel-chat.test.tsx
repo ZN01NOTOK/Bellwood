@@ -63,7 +63,7 @@ function show(page: ReactNode, state: HubState = stateOf(), first: DeviceRead = 
   const at = (now: ReactNode) => <QueryClientProvider client={client}><DeviceReadsProvider value={reads}><Shell>{now}</Shell></DeviceReadsProvider></QueryClientProvider>;
   const view = render(at(page));
   return {
-    commands, ensureConversation,
+    commands, ensureConversation, streams,
     show: (now: ReactNode) => view.rerender(at(now)),
     set: (next: HubState) => act(() => live.setState({ devices: [{ key: "", state: next }] as unknown as DeviceView[] })),
     device: (read: DeviceRead) => act(() => devices.setState(new Map([["", read]]), true)),
@@ -85,6 +85,22 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it.each(["task", "side_chat"] as const)("releases queued %s messages when the saved reply arrives during recovery", (kind) => {
+  const Page = kind === "task" ? WorkerChat : SideChat;
+  const chat = show(<Page target={target} />, stateOf({ kind }));
+  const first = makeMessage({ id: 3, conversationId: WORKER, sessionId: 9, text: "Checking a retry" });
+  const last = makeMessage({ id: 4, conversationId: WORKER, sessionId: 9, text: REPORT });
+  act(() => chat.streams.announce(first, true));
+  chat.set(stateOf({ kind, messages: [task, first] }));
+  expect(screen.getByText("Checking a retry").closest(".nc-playing")).not.toBeNull();
+  act(() => chat.streams.announce(last, false));
+  chat.set(stateOf({ kind, messages: [task, first, last] }));
+  expect(screen.getByText("Checking a retry")).toBeInTheDocument();
+  expect(screen.getByText("Fixed the retry")).toBeInTheDocument();
+  expect(screen.getByText("Retries now wait.")).toBeInTheDocument();
+  expect(document.querySelector(".nc-playing")).toBeNull();
 });
 
 it.each(["task", "side_chat"] as const)("opens a %s picture once and delegates only the document", async (kind) => {

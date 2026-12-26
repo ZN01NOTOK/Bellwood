@@ -10,6 +10,7 @@ import type { TurnSummary } from "../../../shared/turn.ts";
 import { cardAnswers } from "../../card-answers.ts";
 import { localClient } from "../../client.ts";
 import { revokeReadScope } from "../../read-scope.ts";
+import { ReplyPlayer } from "../../reply-play/player.ts";
 import { createLiveStreamStore } from "../../stream-store.ts";
 import { makeAttachment, makeConversation, makeMessage, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine } from "../../test-utils.ts";
 import { DEFAULT_UI_SCALE, saveUiScale } from "../../ui-scale.ts";
@@ -626,6 +627,34 @@ describe("the reader's place", () => {
 });
 
 describe("a reply that is being written", () => {
+  it("lays out only the recovered prefix before a same-frame saved reply takes over", () => {
+    const createRange = document.createRange.bind(document);
+    vi.spyOn(document, "createRange").mockImplementation(() => Object.assign(createRange(), {
+      getClientRects: () => [DOMRect.fromRect({ width: 160, height: 20 })],
+    }));
+    const follow = vi.spyOn(ReplyPlayer.prototype, "follow");
+    const streams = createLiveStreamStore();
+    const input = makeUserMessage({ id: 1, text: "write" });
+    const turn = turnOf(1, [], { status: "running", outcome: null, endedAt: null, durationMs: null });
+    const session = makeSession({ status: "running", activity: "working", activeTurnId: turn.id });
+    const view = show(sourceOf([input], { streams, session, turns: [turn] }));
+    const player = follow.mock.contexts[0] as ReplyPlayer;
+    const reply = makeMessage({ id: 2, text: "Already here\n\nMore to come" });
+    act(() => {
+      streams.applyStreamEvent({ type: "session.stream", sessionId: 1, conversationId: 1, streamSeq: 1, mode: "reset", delta: "Already here\n\n" });
+      player.recover();
+      streams.announce(reply, true);
+      streams.clearConversation(1);
+      view.show(sourceOf([input, reply], { streams, turns: [turnOf(1, [2])] }));
+    });
+    expect(screen.getAllByText("Already here")).toHaveLength(1);
+    expect(screen.getByText("Already here")).toBeVisible();
+    expect(screen.getByText("More to come")).not.toBeVisible();
+    act(() => player.recover());
+    expect(screen.getByText("More to come")).toBeVisible();
+    expect(screen.getByText(/^Worked for/)).toBeInTheDocument();
+  });
+
   it("grows as it comes and shows once when it is kept", async () => {
     const streams = createLiveStreamStore();
     const input = makeUserMessage({ id: 1, text: "write" });

@@ -21,7 +21,7 @@ export function Revealed({ run, isMessage, draw }: { run: Run; isMessage: boolea
   const version = useSyncExternalStore(run.subscribe, run.snapshot);
   const outer = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
-  const blocks = run.parts.flatMap((part, i) => blocksOf(i === run.parts.length - 1 ? part.slice(0, run.settled) : part));
+  const blocks = run.parts.flatMap((part, i) => blocksOf(i === run.parts.length - 1 ? part.slice(0, run.drawLength) : part));
 
   useLayoutEffect(() => {
     const view: RunView = { outer: outer.current!, blocks: () => [...(inner.current?.children ?? [])] as HTMLElement[] };
@@ -36,7 +36,7 @@ export function Revealed({ run, isMessage, draw }: { run: Run; isMessage: boolea
     };
   }, [run, player, isMessage]);
   useLayoutEffect(() => {
-    if (!run.finished && run.view?.outer === outer.current) player.lay(run);
+    if (!run.finished && version === run.version && run.view?.outer === outer.current) player.lay(run);
   }, [run, player, version]);
 
   return (

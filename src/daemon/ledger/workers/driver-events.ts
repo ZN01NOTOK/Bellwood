@@ -5,7 +5,7 @@ import type { StopSource } from "../../../shared/turn.ts";
 import { CHECKLIST_REMINDER_SQL } from "../checklist-reminders.ts";
 import type { Pending } from "../context.ts";
 import { exitFailureReason } from "../messages.ts";
-import type { BackgroundAtReply, WaitRelease } from "../turn-background-waits.ts";
+import type { BackgroundAtReply } from "../turn-background-waits.ts";
 import type { SettledTurn } from "../turns.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import type { TurnCompletionFacts, TurnEndedEvent } from "../turn-completions.ts";
@@ -14,6 +14,7 @@ import { isDirectChat, shouldDeliverDirectChatReport } from "./direct-chat.ts";
 import { isWorkerInFlight } from "./lines.ts";
 import {
   insertReport,
+  type WorkerWaitRelease,
   insertTurnFailed,
   lastAgentMessageId,
   lastAgentTextMessage,
@@ -99,7 +100,7 @@ export function settleOrphanedSteeredPmTurnIn(
   w: WorkersCtx,
   p: Pending,
   session: AgentSessionRow,
-  opts: { reason: string; turnMessageId?: MessageId | null; messageIds?: MessageId[] },
+  opts: { reason: string; stoppedByUser?: boolean; turnMessageId?: MessageId | null; messageIds?: MessageId[] },
 ): boolean {
   if (session.role !== "worker" || session.workerId === null || session.conversationId === null || isSideChatWorkerRow(w.db, session.workerId)) {
     return false;
@@ -114,12 +115,12 @@ export function settleOrphanedSteeredPmTurnIn(
   if (hasExecutableWorkerMessage(w, worker.worker_conversation_id)) return false;
   p.after.push(() => { w.turnStarts.delete(session.id); });
   clearMaxTimeIn(w, p, worker.worker_conversation_id);
-  insertTurnFailed(w, p, worker, opts.turnMessageId ?? steeredPmId, opts.messageIds ?? [], opts.reason);
+  insertTurnFailed(w, p, worker, opts.turnMessageId ?? steeredPmId, opts.messageIds ?? [], opts.reason, { stoppedByUser: opts.stoppedByUser });
   return true;
 }
 
 export function settleStoppedSteeredPmTurnIn(w: WorkersCtx, p: Pending, session: AgentSessionRow): boolean {
-  return settleOrphanedSteeredPmTurnIn(w, p, session, { reason: TURN_STOPPED });
+  return settleOrphanedSteeredPmTurnIn(w, p, session, { reason: TURN_STOPPED, stoppedByUser: true });
 }
 
 function isDirectChatTurn(
@@ -170,7 +171,7 @@ export function clearEndedSessionIn(w: WorkersCtx, p: Pending, session: AgentSes
 
 function onTurnOutcome(
   w: WorkersCtx, p: Pending, session: AgentSessionRow, workerId: WorkerId,
-  event: Extract<DriverEvent, { type: "turn.ended" | "session.exited" | "driver.error" }>, outcome: TurnOutcome,
+  event: Extract<DriverEvent, { type: "turn.ended" | "session.exited" | "driver.error" }>, outcome: TurnOutcome, stopSource: StopSource | null,
   facts: TurnCompletionFacts["worker"], settlement?: { settled: SettledTurn; previousRun: boolean },
 ): void {
   const worker = workerRow(w, workerId);
@@ -212,7 +213,9 @@ function onTurnOutcome(
     }
     // The PM never saw a draft held across a vendor-started wake turn, so the failure carries it.
     const heldReply = waiting !== null && turn?.cause === "self" ? reportMessageOf(w, waiting.draftMessageId) : null;
-    if (!quiet && turnMessageId !== null) insertTurnFailed(w, p, worker, turnMessageId, outcome.messageIds, outcome.reason, undefined, null, heldReply);
+    if (!quiet && turnMessageId !== null) insertTurnFailed(w, p, worker, turnMessageId, outcome.messageIds, outcome.reason, {
+      stoppedByUser: stopSource === "user", heldReply,
+    });
     return;
   }
 
@@ -243,9 +246,10 @@ function reportEmptyRecovery(w: WorkersCtx, p: Pending, session: AgentSessionRow
        AND status IN ('queued', 'delivered', 'processing') LIMIT 1`, worker.worker_conversation_id, lastInputId,
   )) return;
   clearMaxTimeIn(w, p, worker.worker_conversation_id);
-  insertTurnFailed(w, p, worker, lastInputId || null, [], "重启后重发的这一轮没有产出",
-    `守护进程重启后重发了上一轮的任务，但这一轮没有调用工具也没有文字产出（不是汇报格式错误）。请用 ${HUB_COMMAND} worker show ${workerId} 看现场，再用 ${HUB_COMMAND} worker send ${workerId} 说明下一步。`,
-    settled.turn.id);
+  insertTurnFailed(w, p, worker, lastInputId || null, [], "重启后重发的这一轮没有产出", {
+    detail: `守护进程重启后重发了上一轮的任务，但这一轮没有调用工具也没有文字产出（不是汇报格式错误）。请用 ${HUB_COMMAND} worker show ${workerId} 看现场，再用 ${HUB_COMMAND} worker send ${workerId} 说明下一步。`,
+    turnId: settled.turn.id,
+  });
 }
 
 export function settleTurn(
@@ -267,7 +271,7 @@ export function settleTurn(
   }
   const outcome = turnOutcome(event, settled.turn.stopSource);
   if (outcome === null) return;
-  onTurnOutcome(w, p, session, session.workerId, event, outcome, facts, { settled, previousRun });
+  onTurnOutcome(w, p, session, session.workerId, event, outcome, settled.turn.stopSource, facts, { settled, previousRun });
 }
 
 export function afterDriverEvent(
@@ -321,9 +325,9 @@ export function afterDriverEvent(
   if (event.type === "session.exited" && event.reason !== "shutdown") {
     const { reason } = event;
     const followupNotifiesPm = outcome?.event === "turn_failed" && !isDirectChatTurn(w, worker, event.messageIds);
-    const release: WaitRelease = followupNotifiesPm ? { kind: "continued" }
+    const release: WorkerWaitRelease = followupNotifiesPm ? { kind: "continued" }
       : reason === "idle" ? { kind: "process_exited", reason }
-      : { kind: "process_exited", reason, failureReason: reason === "interrupt" ? interruptReason(stopSource) : exitFailureReason(event) };
+      : { kind: "process_exited", reason, stoppedByUser: stopSource === "user", failureReason: reason === "interrupt" ? interruptReason(stopSource) : exitFailureReason(event) };
     const wait = w.backgroundWaits.releaseIn(p, session.id, release);
     if (wait !== null && event.messageIds.length === 0) {
       p.after.push(() => { w.turnStarts.delete(session.id); });
@@ -339,5 +343,5 @@ export function afterDriverEvent(
   }
   const turnStart = w.turnStarts.get(session.id) ?? outcome.turnMessageId;
   const facts = turnStart === null ? null : { turnStart, waitingForBackground: false };
-  onTurnOutcome(w, p, session, workerId, event, outcome, facts);
+  onTurnOutcome(w, p, session, workerId, event, outcome, stopSource, facts);
 }

@@ -420,6 +420,7 @@ describe("全账号一个飞书机器人（假飞书传输层）", () => {
 
     const pmIdB = snapB.pms[0]!.id;
     const sentCountBeforePolicy = feishuHub.fake.sent.length;
+    const policyDeadline = Date.now() + 10_000;
     feishuHub.pushEvent(groupMsg(chatB, "om_e2e_b_policy", "/群设置"));
     const policyCardMsg = await waitUntil("botB posts policy card to chatB", () => {
       return feishuHub.fake.sent.slice(sentCountBeforePolicy).find((s) => {
@@ -433,6 +434,9 @@ describe("全账号一个飞书机器人（假飞书传输层）", () => {
         return cardId !== undefined && (feishuHub.fake.cards.get(cardId)?.includes("群设置") ?? false);
       });
     }, 10_000);
+    // The card is visible before botB has stored its message id, and the pin request goes out only after that.
+    await waitUntil(`botB asks to pin policy card ${policyCardMsg.messageId}`, () =>
+      feishuHub.fake.callsOf("pin.create").some((c) => c.message_id === policyCardMsg.messageId) ? true : undefined, policyDeadline - Date.now());
     const clickRes = await feishuHub.pushCardAction({
       token: "tok_e2e_policy",
       messageId: policyCardMsg.messageId,
@@ -441,7 +445,7 @@ describe("全账号一个飞书机器人（假飞书传输层）", () => {
       value: { fusa: 1, kind: "set_policy", pmId: pmIdB, guestTier: "collaborator" },
       formValue: null,
     });
-    expect(clickRes.toast?.type).toBe("success");
+    expect(clickRes.toast?.type, `policy card click answered ${JSON.stringify(clickRes)}`).toBe("success");
     await waitUntil("botB updates guestTier to collaborator", async () => {
       const st = await feishuOf(botB.client);
       return st.chats.find((c) => c.chatId === chatB)?.guestTier === "collaborator" ? true : undefined;

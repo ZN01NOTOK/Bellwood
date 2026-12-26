@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -114,6 +114,18 @@ it("goes back to the default effort", async () => {
   shows("Effort", "Default");
   await pointerClick(button("Save"));
   expect(save).toHaveBeenCalledWith({ ...NOW, effort: null });
+});
+
+it("accepts typing as soon as Custom closes the menu, including when selected again", async () => {
+  await opened();
+  for (const text of ["my", "-model"]) {
+    await pointerClick(row("Model"));
+    fireEvent.click(choice("Custom…"));
+    expect(screen.queryByRole("menuitemradio")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Model name" })).toHaveFocus();
+    await userEvent.keyboard(text);
+  }
+  expect(screen.getByRole("textbox", { name: "Model name" })).toHaveValue("my-model");
 });
 
 it("checks a name you write before it can be saved", async () => {

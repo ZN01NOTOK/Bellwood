@@ -1,5 +1,6 @@
 import type { ConversationId, Message } from "../../shared/index.ts";
 import { REPLY_PLAY } from "../limits.ts";
+import { checkPlaybackGap, onPlaybackRecovery, playbackHidden } from "../playback-recovery.ts";
 import type { LiveStreamEntry, LiveStreamStore } from "../stream-store.ts";
 import { cover, frontOf, uncover } from "./cover.ts";
 import { holdColumns, shapeOf } from "./lines.ts";
@@ -47,10 +48,9 @@ export class ReplyPlayer {
   private lastDraw = 0;
   private isResting = true;
   private wasAway = false;
-  /** The next text of the stream began before the reader came. */
-  private isJoining = false;
   private isStopping = false;
   private pace: Pace = "even";
+  private held = 0;
 
   constructor(reader: ReplyReader) {
     this.reader = reader;
@@ -78,34 +78,57 @@ export class ReplyPlayer {
 
   /** Follows what arrives in a conversation until the reader leaves it. */
   follow(streams: LiveStreamStore, id: ConversationId): () => void {
-    this.isJoining = true;
+    this.stream(streams.getSnapshot(id), true);
     const read = () => this.stream(streams.getSnapshot(id));
-    read();
-    this.isJoining = false;
-    const leave = [streams.subscribe(id, read), streams.onMessage(id, (message, isLive) => this.message(message, isLive))];
+    const leave = [
+      onPlaybackRecovery(streams, this.recover),
+      streams.subscribe(id, read),
+      streams.onMessage(id, (message, isLive) => this.message(message, isLive)),
+    ];
     return () => {
       for (const fn of leave) fn();
-      this.stopAll();
+      this.dispose();
     };
   }
 
-  private stopAll(): void {
+  dispose(): void {
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.frame = undefined;
     for (const timer of this.orphans) clearTimeout(timer);
     this.orphans.clear();
-    this.byMessage.clear();
+    this.held = this.speed = 0;
+    this.isResting = true;
+    this.wasAway = false;
+    for (const run of this.runs) this.release(run);
     this.runs = [];
     this.changed();
   }
 
   private get open(): Run | undefined { return this.runs.find((run) => run.messageId === null); }
 
-  private stream({ sessionId, text, active }: LiveStreamEntry): void {
-    // The connection was lost. What it sends first when it is back is not new.
+  recover = (): void => {
+    this.finishBacklog();
+    if (this.pace !== "still") this.open?.recover();
+  };
+
+  private finishBacklog(count = this.runs.length, saved?: Message): void {
+    if (this.pace === "still") {
+      this.held = count;
+      return;
+    }
+    this.speed = 0;
+    this.wasAway = true;
+    this.runs = this.runs.filter((run, index) => {
+      if (index >= count || (!run.whole && run.sessionId !== saved?.sessionId)) return true;
+      this.release(run);
+      return false;
+    });
+    this.changed();
+  }
+
+  private stream({ sessionId, text, active, replayLength = 0 }: LiveStreamEntry, joining = false): void {
     if (sessionId === null) {
       if (this.open) this.drop(this.open);
-      this.isJoining = true;
       return;
     }
     if (!active) return this.streamEnded();
@@ -115,12 +138,17 @@ export class ReplyPlayer {
       this.drop(run);
       run = undefined;
     }
-    if (!run) {
-      run = this.begin(sessionId);
-      run.isThere = this.isJoining;
+    run ??= this.begin(sessionId);
+    const prefix = joining ? text.length : replayLength;
+    if (prefix > run.replayed) {
+      const before = prefix === text.length ? shown : this.reader.stream(text.slice(0, prefix));
+      run.replayed = prefix;
+      if (shown.startsWith(before)) {
+        run.put([before], false);
+        run.recover();
+      }
     }
-    this.isJoining = false;
-    run.put([shown], false);
+    if (shown !== run.text) run.put([shown], false);
     this.wake();
     this.changed();
   }
@@ -137,31 +165,30 @@ export class ReplyPlayer {
   }
 
   private message(message: Message, isLive: boolean): void {
-    if (!isLive) {
-      if (this.open) this.drop(this.open);
-      return;
-    }
+    if (!isLive) return this.finishBacklog(this.runs.length, message);
+    const run = this.open;
     const parts = this.reader.message(message);
-    const run = this.runs.find((r) => r.messageId === null && r.sessionId === message.sessionId);
-    if (!run) this.arrive(message.id, parts, message.sessionId);
+    if (!run || run.sessionId !== message.sessionId) this.arrive(message.id, parts, message.sessionId);
     else {
       const seen = run.text.slice(0, run.settled).trimEnd();
       const at = parts.findIndex((part) => part.startsWith(seen));
-      if (run.hasShown && at < 0) return this.drop(run);
-      if (!run.hasShown && (at !== 0 || parts.length > 1)) run.restart();
-      run.hasMore = run.hasShown && parts.length > 1;
+      const shown = run.hasShown || run.recoveredLength > 0;
+      if ((shown && at < 0) || !canPlay(parts)) return this.drop(run);
+      if (run.recoveredLength > 0 && parts[at]!.length <= run.recoveredLength) return this.drop(run);
+      if (!shown && (at !== 0 || parts.length > 1)) run.restart();
+      run.hasMore = shown && parts.length > 1;
       this.play(run, message.id, run.hasMore ? [parts[at]!] : parts);
     }
   }
 
   /** Plays a reply that comes whole. */
   arrive(key: ReplyKey, parts: readonly string[], sessionId: Run["sessionId"] = null): void {
-    const length = parts.reduce((sum, part) => sum + part.length, 0);
-    if (this.isWhole || length === 0 || length > REPLY_PLAY.maxChars) return;
+    if (this.isWhole || !canPlay(parts)) return;
     this.play(this.begin(sessionId), key, parts);
   }
 
   private play(run: Run, key: ReplyKey, parts: readonly string[]): void {
+    this.wasAway = false;
     run.messageId = key;
     run.put(parts, true);
     this.byMessage.set(key, run);
@@ -172,6 +199,7 @@ export class ReplyPlayer {
   runOf(id: ReplyKey): Run | null { return this.byMessage.get(id) ?? null; }
 
   private begin(sessionId: Run["sessionId"]): Run {
+    this.wasAway = false;
     const run = new Run(sessionId, performance.now());
     run.hurried = this.isStopping;
     this.runs.push(run);
@@ -191,6 +219,10 @@ export class ReplyPlayer {
 
   setPace(pace: Pace): void {
     this.pace = pace;
+    if (pace !== "still" && this.held) {
+      this.finishBacklog(this.held);
+      this.held = 0;
+    }
     if (this.runs.length > 0) this.wake();
   }
 
@@ -208,13 +240,13 @@ export class ReplyPlayer {
     if (run.view !== view) run.shapes = [];
     run.view = view;
     run.gap = gapAround(view.outer);
-    if (run.leftAt !== null && performance.now() - run.leftAt > REPLY_PLAY.awayMs) run.isThere = true;
+    const returning = run.leftAt !== null && performance.now() - run.leftAt > REPLY_PLAY.awayMs;
     run.leftAt = null;
     if (isMessage && !this.owned.has(run)) {
       this.owned.add(run);
       queueMicrotask(() => this.changed());
     }
-    this.lay(run);
+    this.lay(run, returning);
   }
 
   detach(run: Run, view: RunView): void {
@@ -224,7 +256,8 @@ export class ReplyPlayer {
   }
 
   /** Reads the text again after more of it was laid out or its size changed. */
-  lay(run: Run): void {
+  lay(run: Run, returning = false): void {
+    if (playbackHidden()) return;
     const blocks = run.view?.blocks() ?? [];
     blocks.forEach((block, i) => {
       const known = run.columns.get(i);
@@ -235,17 +268,16 @@ export class ReplyPlayer {
       const known = i < run.block ? run.shapes[i] : undefined;
       return known ? { ...known, height: block.getBoundingClientRect().height } : shapeOf(block, em);
     });
-    if (run.isThere) {
-      run.skip(Infinity);
-      run.isThere = false;
-    }
+    if ((returning || run.needsPrefix || this.isWhole) && this.pace !== "still") run.skip();
     const now = performance.now();
     if (run.height === 0) this.lastDraw = now;
     this.draw(run, now);
+    run.prefixMeasured();
     this.wake();
   }
 
   private wake(): void {
+    if (this.pace === "still" || playbackHidden()) return;
     if (this.isResting) {
       const now = performance.now();
       this.speed *= Math.exp(-(now - this.last) / 1000 / REPLY_PLAY.easeS);
@@ -262,8 +294,9 @@ export class ReplyPlayer {
 
   private tick = (now: number): void => {
     this.frame = undefined;
+    checkPlaybackGap();
     const run = this.runs[0];
-    if (!run || this.pace === "still") return this.rest(now);
+    if (!run || this.pace === "still" || playbackHidden()) return this.rest(now);
     if (!run.view) {
       if (run.messageId === null) return this.rest(now);
       // Its row is far out of view, or an old part of the conversation is open.
@@ -272,24 +305,15 @@ export class ReplyPlayer {
       this.frame ??= requestAnimationFrame(this.tick);
       return;
     }
+    if (run.needsPrefix) return this.rest(now);
     const passed = now - this.last;
-    const isAway = passed > REPLY_PLAY.awayMs;
     this.last = now;
-    if (this.isWhole) run.skip(Infinity);
-    else if (isAway) this.catchUp(run, now, passed);
+    if (this.isWhole) run.skip();
     else this.advance(run, Math.min(Math.max(passed, 0), REPLY_PLAY.maxFrameMs) / 1000, now);
     this.draw(run, now);
-    if (run.whole && run.block >= run.shapes.length && Math.abs(run.height - run.heightGoal) < 0.3) this.finish(run, isAway);
+    if (run.whole && run.block >= run.shapes.length && Math.abs(run.height - run.heightGoal) < 0.3) this.finish(run, false);
     this.frame ??= requestAnimationFrame(this.tick);
   };
-
-  /** Goes on as if every frame had been drawn. What is left of the absence belongs to the texts after this one. */
-  private catchUp(run: Run, now: number, passed: number): void {
-    const speed = Math.max(this.speed, REPLY_PLAY.floor);
-    const spare = passed - (run.ready / speed) * 1000;
-    run.skip((speed * passed) / 1000);
-    if (run.whole && spare > REPLY_PLAY.awayMs) this.last = now - spare;
-  }
 
   private advance(run: Run, dtS: number, now: number): void {
     if (!run.whole && !run.hasShown && now - run.firstAt < REPLY_PLAY.gatherMs) return;
@@ -340,7 +364,7 @@ export class ReplyPlayer {
       const { length } = shape;
       const isLast = run.block === run.shapes.length - 1;
       const { tail } = frontOf(run.trail, now, 0, run.head);
-      if (tail < (shape.lines.at(-1)?.s1 ?? 0) - 1e-3 || (isLast && !run.whole) || (!isLast && run.head < length)) return;
+      if (tail < (shape.lines.at(-1)?.s1 ?? 0) - 1e-3 || (isLast && (!run.whole || run.needsPrefix)) || (!isLast && run.head < length)) return;
       uncover(blocks[run.block]!);
       run.block++;
       run.head = Math.max(0, run.head - length);
@@ -349,18 +373,27 @@ export class ReplyPlayer {
   }
 
   private finish(run: Run, isAway: boolean): void {
+    this.runs.shift();
+    this.wasAway = isAway;
+    this.release(run);
+    this.changed();
+  }
+
+  private release(run: Run): void {
     run.finished = true;
     if (run.view) {
       run.view.outer.style.height = "";
       if (run.gap) run.gap.el.style.marginTop = "";
       for (const block of run.view.blocks()) uncover(block);
     }
-    this.runs = this.runs.filter((r) => r !== run);
     if (run.messageId !== null) this.byMessage.delete(run.messageId);
-    this.wasAway = isAway;
     run.changed();
-    this.changed();
   }
+}
+
+function canPlay(parts: readonly string[]): boolean {
+  const length = parts.reduce((sum, part) => sum + part.length, 0);
+  return length > 0 && length <= REPLY_PLAY.maxChars;
 }
 
 function hide({ outer }: RunView): void { outer.style.display = "none"; }

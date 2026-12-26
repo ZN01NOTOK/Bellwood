@@ -29,8 +29,10 @@ export class Run {
   finished = false;
   /** Some of the message is not in `parts`, since it goes above text that already shows. */
   hasMore = false;
-  /** Its text was there before the reader came, so it does not play. */
-  isThere = false;
+  // Wire offsets include text omitted by the reader, such as a Worker report.
+  replayed = 0;
+  recoveredLength = 0;
+  needsPrefix = false;
   readonly firstAt: number;
   leftAt: number | null = null;
   peak = 0;
@@ -67,6 +69,21 @@ export class Run {
 
   get text(): string { return this.parts.at(-1) ?? ""; }
   get hasShown(): boolean { return this.head > 0 || this.block > 0; }
+  // Measure the recovered prefix on its own even if React batches it with new text.
+  get drawLength(): number { return this.needsPrefix ? this.recoveredLength : this.settled; }
+
+  recover(): void {
+    if (!this.settled) return;
+    this.recoveredLength = this.settled;
+    this.needsPrefix = true;
+    this.changed();
+  }
+
+  prefixMeasured(): void {
+    if (!this.needsPrefix) return;
+    this.needsPrefix = false;
+    if (this.recoveredLength < this.settled) this.changed();
+  }
 
   put(parts: readonly string[], whole: boolean): void {
     this.parts = parts;
@@ -132,11 +149,9 @@ export class Run {
   get firstLine(): number { return Math.min(this.shapes[0]?.lines[0]?.bottom ?? 0, this.shapes[0]?.height ?? 0); }
 
   /** Text that came while nobody looked is simply there. */
-  skip(em: number): void {
-    const isAll = em >= this.ready;
-    this.head += Math.min(em, this.ready);
+  skip(): void {
+    this.head += this.ready;
     this.trail = [];
-    if (isAll && this.whole) this.block = this.shapes.length;
     this.height = this.heightGoal;
     this.heightSpeed = 0;
   }

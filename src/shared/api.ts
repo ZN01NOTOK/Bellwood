@@ -665,6 +665,16 @@ export interface UpstreamOpenMessage {
 
 export const WS_UPSTREAM_OPEN_TEXT = JSON.stringify({ type: "upstream.open" } satisfies UpstreamOpenMessage);
 
+export interface ReplayProbeMessage {
+  type: "replay.probe";
+  id: number;
+}
+
+export interface ReplayReadyMessage {
+  type: "replay.ready";
+  id: number;
+}
+
 export interface PresenceMessage {
   type: "presence";
   visible: boolean;

@@ -1,7 +1,8 @@
 import type { ChildProcess } from "node:child_process";
 import {
-  PROBE_SHUTDOWN_DRAIN_MS, STDIO_DRAIN_MS, TRIGGER_CHECK_INPUT_BYTES, TRIGGER_CHECK_OUTPUT_BYTES, TRIGGER_CHECK_TIMEOUT_MS, TRIGGER_COMMAND_MAX_CHARS,
+  PROBE_SHUTDOWN_DRAIN_MS, STDIO_DRAIN_MS, TRIGGER_CHECK_INPUT_BYTES, TRIGGER_CHECK_OUTPUT_BYTES, TRIGGER_CHECK_TIMEOUT_MS,
 } from "../../shared/limits.ts";
+import { checkTriggerScript } from "../../shared/trigger-event.ts";
 import { forceKillTree, killFreshGroup, termGroupAfterExit } from "../driver/process.ts";
 import { checkOutput, type CheckResult } from "./check-protocol.ts";
 import { createSandboxedLauncher } from "./launch.ts";
@@ -26,7 +27,7 @@ export function createCheckLauncher(options: TriggerLaunchOptions) {
   });
   return async (job: CheckLaunch): Promise<CheckResult> => {
     if (Buffer.byteLength(job.input) > TRIGGER_CHECK_INPUT_BYTES) return { result: "failed", reason: "input" };
-    if (!job.command.trim() || job.command.length > TRIGGER_COMMAND_MAX_CHARS) return { result: "failed", reason: "launch" };
+    if (checkTriggerScript(job.command)) return { result: "failed", reason: "launch" };
     const deadline = performance.now() + TRIGGER_CHECK_TIMEOUT_MS;
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), TRIGGER_CHECK_TIMEOUT_MS);

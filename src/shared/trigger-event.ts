@@ -94,6 +94,12 @@ const eventSchema = z.object({
   check: z.string().trim().optional(),
 }).strict();
 
+export function checkTriggerScript(command: string): string | null {
+  if (typeof command !== "string" || !command.trim() || command.includes("\0")) return "--check 不能是空命令或含空字符";
+  const limit = checkHubLimit("trigger.check", command);
+  return limit ? formatHubLimitViolations([limit]) : null;
+}
+
 export function validateTriggerEvent(input: unknown): { ok: true; value: TriggerEventInput } | { ok: false; error: string } {
   const parsed = eventSchema.safeParse(input);
   if (!parsed.success) {
@@ -117,9 +123,8 @@ export function validateTriggerEvent(input: unknown): { ok: true; value: Trigger
     return { ok: false, error: "起步和派工前提醒不能用 --check 或 --wake" };
   }
   if (check !== undefined) {
-    if (!check || check.includes("\0")) return { ok: false, error: "--check 不能是空命令或含空字符" };
-    const limit = checkHubLimit("trigger.check", check);
-    if (limit) return { ok: false, error: formatHubLimitViolations([limit]) };
+    const error = checkTriggerScript(check);
+    if (error) return { ok: false, error };
   }
   return { ok: true, value: event };
 }

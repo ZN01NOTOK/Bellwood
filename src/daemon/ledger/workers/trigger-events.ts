@@ -34,7 +34,15 @@ export function workerTriggerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, 
   // Releasing this guard must fail if SQLite discarded the entire business transaction.
   w.db.transaction(() => {
     try {
-      stageResourceWork(w.db, p, staged => emit(staged, triggerFact(w, worker, row, input)));
+      const change = p.changes.findLast(c => (c.type === "message.created" || c.type === "message.updated") && c.data.message.id === row.id);
+      const carrier = change?.type === "message.created" || change?.type === "message.updated" ? change : undefined;
+      const copy = carrier ? { ...carrier.data.message, meta: structuredClone(carrier.data.message.meta) } : undefined;
+      stageResourceWork(w.db, p, staged => {
+        if (carrier && copy) staged.changes.push({ ...carrier, data: { ...carrier.data, message: copy } });
+        emit(staged, triggerFact(w, worker, row, input));
+        if (copy) staged.changes.shift();
+      });
+      if (carrier && copy) carrier.data.message.meta = copy.meta;
     } catch {
       p.after.push(() => w.options.log?.(`Worker trigger failed: ${input.kind}, worker #${worker.id}, message #${row.id}`));
     }

@@ -88,10 +88,11 @@ it("keeps a reminder on its first queued report through priority and retries", a
     const { sessionId } = f.pm;
     t.addSession({ id: sessionId });
     await t.driver.send(sessionId, { source: "user", messageIds: [999], text: "busy" });
+    f.hub("trigger.add", { event: { kind: "report" }, name: "alpha", body: "reminder A", maxPerHour: 1 });
+    const a = report("Alpha");
     const post = f.ledger.postUserMessage({ conversationId: f.project.conversationId, clientId: "mid", text: "priority" }).messageId;
-    const a = report("Alpha"), b = report("Beta");
-    const fixed = reminder(a, "reminder A");
-    bind(a, fixed);
+    const b = report("Beta");
+    expect(delivered(b)).not.toContain("reminder A");
     const cancelled = reminder(a, "obsolete", true);
     const notice = wake(cancelled)!;
     const live = wake(reminder(a, "live wake", true))!;
@@ -136,11 +137,11 @@ it("moves the original through handover", () => {
 });
 
 it("delivers the initial brief through the real handler without altering the stored task or follow-ups", async () => {
+  f.hub("trigger.add", { event: { kind: "worker-brief" }, name: "brief", body: "First only" });
   const workerId = start("Start");
   const id = f.messageOf(workerId);
   const original = f.ledger.getMessage(id)!.text;
-  const fixed = reminder(id, "First only");
-  expect(bind(id, fixed)).toEqual([fixed.runId]);
+  const fixed = f.ledger.getMessage(id)!.meta!.triggerReminders as TriggerEventReminder[];
   const t = makeHarness();
   try {
     t.addSession({ id: f.sessionOf(workerId) });
@@ -150,7 +151,7 @@ it("delivers the initial brief through the real handler without altering the sto
     await f.ledger.settleDriverEvents();
     expect(t.stdinTexts()).toEqual([expect.stringContaining("First only")]);
     expect(f.ledger.getMessage(id)?.text).toBe(original);
-    expect(run(fixed)).toMatchObject({ status: "sent", messageId: id });
+    expect(run(fixed[0]!)).toMatchObject({ status: "sent", messageId: id });
     f.hub("worker.send", { workerId, text: "More" });
     const next = f.messageOf(workerId);
     expect(bind(next, reminder(next, "Wrong target"))).toEqual([]);

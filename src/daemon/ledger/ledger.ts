@@ -2,6 +2,7 @@ import { retireObsolete, retireInterrupted } from "./workers/stale-input.ts";
 import { finishResourceRecovery, recoveringResources } from "./workers/resource-readiness.ts";
 import { prepareResources } from "./task-graphs/resource-recovery.ts";
 import { workCapabilities } from "./trigger-event-gate.ts";
+import { matchTriggerEventIn } from "./trigger-event-match.ts";
 import { installResourceGuard } from "./workers/resources.ts";
 import { installGraphEvidence } from "./task-groups.ts";
 import { createPmDelivery } from "./pm-delivery.ts";
@@ -581,7 +582,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   subscribe(ctx.commitListeners, () => { if (!recoveringResources(db)) taskGraphs.drainSlotsAfterCommit(); });
   const activityOf = createWorkerActivity(steps, turns, tools);
   const workers = createLedgerWorkers(ctx, sessions, messages, persona, projects, {
-    turns, workerRoles,
+    turns, workerRoles, onTriggerEventIn: (p, fact) => matchTriggerEventIn(ctx, p, fact),
     worktreesDir: files.worktreesDir, sideChatHomeDir: files.sideChatHomeDir, platform: options.workerPlatform,
     ...(files.extraWorktreeRoots ? { extraWorktreeRoots: files.extraWorktreeRoots } : {}),
     taskGraphs, userBlockers,

@@ -31,21 +31,12 @@ To add a migration:
 
 If two open PRs claim the same version, the `migration-claims` check fails on the PR with the higher PR number. It names the other PR and the next free version. Renumber the migration and update its manifest entry. If a lower migration number is still waiting to merge, the manifest check requires that migration to land first. Never edit, rename, or renumber a migration that is already on `main`: ledgers that ran the old file never run it again. Add a new migration instead.
 
-### Triggers built from code
-
-A trigger whose condition is defined in TypeScript, such as the step slot admission built from `HOLDS_SLOT_SQL`, is installed by the ledger each time it opens and is named with the `code_` prefix (`CODE_TRIGGER_PREFIX`). Before `migrate()` applies any migration it drops every `code_*` trigger, because SQLite refuses to rebuild a table that a trigger body reads, and older migrations rebuild `messages`, `workers`, and the task graph tables. Migration files may create triggers only when the trigger body reads tables that no earlier migration rebuilds.
-
-### Project Manager triggers
-
-The `triggers` table holds the Project Managers' `hub trigger` rules. The clock and external command runner reads its rules at startup and on ledger changes. Internal rules store structured conditions in `trigger_events`. Their bounded `trigger_event_runs` history identifies a result by rule, revision, event kind and source ID. Use `hub trigger show <id>` to inspect the rule and its recent results.
-
-Periodic maintenance removes run details older than seven days, including those of paused and idle rules. A late reservation keeps its compact receipt until the rule's rolling hour ends. Each PM can queue up to 20 independent internal reminders per rolling hour. The queue transaction records the original message ID once in `trigger_event_wakes`, including for a bundle. Replacing a queued bundle keeps that reservation. Deleting a rule or archiving the PM preserves the quota. Permanent PM deletion removes its reservations.
-
-Before submitting `--event`, `hub trigger test` or `hub worker start --confirm-start`, the CLI checks that PM status reports `workCapabilities.version` equal to 1 and `workCapabilities.triggerEvents` equal to true. Never retry an event as an `--on` command. Changing between these sources requires a new rule.
-
-To disable internal events, restart a compatible daemon with `AGENT_HUB_DISABLE_TRIGGER_EVENTS=1`. Startup pauses enabled event rules. They remain available for inspection and removal. Clocks and external commands keep working. Clear the setting and restart before manually resuming rules. Removing rules leaves the schema version unchanged.
-
-Try `hub trigger test --event report --status done --serial 3` before saving a rule. The preview checks bounded history without executing scripts or delivering messages. Missing history can leave the result unknown. For a saved rule use `hub trigger test <id> --group-id <group>`. On edit, specifying `--event` replaces the full condition including filters, delivery and check command. Omit it to change just the name, limits or reminder text. Resuming a rule leaves events from the pause undelivered.
+### SQLite triggers and Project Manager rules
+- **SQLite triggers.** The ledger installs TypeScript-defined triggers such as step admission (`HOLDS_SLOT_SQL`) on each open. Before upgrading, `migrate()` drops all `code_*` triggers (`CODE_TRIGGER_PREFIX`) because SQLite blocks rebuilds of tables referenced in trigger bodies. Migration-defined triggers may read only tables that no earlier migration rebuilds.
+- **Rules and history.** The clock and external command runner reads `triggers` on startup and ledger changes. Internal conditions live in `trigger_events`. Each `trigger_event_runs` result identifies the rule, revision, event kind and source ID. Inspect it with `hub trigger show <id>`. Maintenance removes details after seven days even for idle or paused rules, retaining compact receipts for any remaining quota window.
+- **Independent reminders.** Each PM can queue 20 per rolling hour. The queue transaction records the original message ID once in `trigger_event_wakes`. Replacing a bundle, deleting a rule or archiving the PM preserves that reservation. Permanent PM deletion removes it.
+- **Preview and edit.** Use `hub trigger test --event report --status done --serial 3` or `hub trigger test <id> --group-id <group>` to check bounded history without running scripts or sending messages. Missing evidence can yield an unknown result. On edit, `--event` replaces all filters, delivery settings and the check command. Omit it to retain the condition.
+- **Compatibility and rollback.** The CLI requires `workCapabilities.version=1` and `workCapabilities.triggerEvents=true` for `--event`, `hub trigger test` and `hub worker start --confirm-start`. Never retry events as `--on`. Restart with `AGENT_HUB_DISABLE_TRIGGER_EVENTS=1` to pause internal rules while retaining inspection, deletion, clocks and external commands. Clear it and restart before resuming manually. Paused events stay undelivered and the schema stays upgraded.
 
 ### Cross-device Router config metadata (`router_sync_meta`)
 

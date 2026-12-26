@@ -104,14 +104,19 @@ it("shares one historical read per scope, filters first and returns the actual c
   const serial = add("chain", { kind: "report", serial: 2 });
   add("longer", { kind: "report", serial: 3 });
   report(start());
-  expect(run(serial)).toMatchObject({ status: "unknown", reason: "group_missing" });
-  expect(show(serial)).toMatchObject({ lastStatus: "skipped", lastError: null });
+  expect(run(serial)).toBeUndefined();
+  expect(show(serial)).toMatchObject({ lastStatus: null, lastError: null });
   const first = f.hub("worker.start", { ...job, requestId: "one", newGroup: "Plan" }).data.worker;
   const source = report(first.id);
   const other = f.hub("worker.start", { ...job, requestId: "two", groupId: first.taskGroup!.id }).data.worker;
   const next = report(other.id);
   expect(read).toHaveBeenCalledTimes(2);
   expect(text(next)).toContain(`Worker #${first.id}（消息 #${source}） → Worker #${other.id}（消息 #${next}）`);
+  const missing = f.hub("worker.start", { ...job, requestId: "three", groupId: first.taskGroup!.id }).data.worker;
+  f.db.run("DELETE FROM task_group_requests WHERE worker_id=?", missing.id);
+  report(missing.id);
+  expect(run(serial)).toMatchObject({ status: "unknown", reason: "dispatch_unverified" });
+  expect(show(serial)).toMatchObject({ lastStatus: "skipped", lastError: null });
 });
 
 it("isolates a late exception after binding without publishing a ghost reminder or wake", () => {

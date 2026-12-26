@@ -155,15 +155,19 @@ it.each(["scoped", "serial"])("counts only checked reports for a %s rule despite
     report("unrelated" + i);
     if (i === 0) {
       for (let j = 0; j < TRIGGER_EVENT_RUNS_MAX; j++) report("extra" + j);
+      expect(f.db.all("SELECT status, detail IS NOT NULL AS kept FROM trigger_event_runs WHERE trigger_id=?", rule.id))
+        .toEqual([{ status: "checking", kept: 1 }]);
+      overflowReceipts(rule, TRIGGER_EVENT_RUNS_MAX);
     }
     await setImmediate();
     expect(launch).toHaveBeenCalledTimes(i + 1);
     expect(triggerRow(f.db, rule.id)?.enabled).toBe(Number(i < 4));
   }
   const trial = f.hub("trigger.test", { event }).data;
-  const unknown = mode === "scoped" ? 0 : 5 + TRIGGER_EVENT_RUNS_MAX;
-  expect(trial).toMatchObject({ matched: mode === "scoped" ? 6 : 5, unknown });
-  expect(f.db.all("SELECT id FROM trigger_event_runs WHERE trigger_id=? AND status='unknown'", rule.id)).toHaveLength(unknown);
+  expect(trial).toMatchObject({ matched: mode === "scoped" ? 6 : 5, unknown: 0, complete: true });
+  expect(f.db.all("SELECT id FROM trigger_event_runs WHERE trigger_id=? AND status='unknown'", rule.id)).toHaveLength(0);
+  expect(f.db.get("SELECT count(*) failures, count(detail) details FROM trigger_event_runs WHERE trigger_id=? AND status='failed'", rule.id))
+    .toEqual({ failures: 5, details: 4 });
   expect(failures()).toHaveLength(2);
   expect(failures()[1]!.text).toContain("自动暂停");
 });

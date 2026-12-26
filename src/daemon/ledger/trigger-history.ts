@@ -30,7 +30,9 @@ const validStatus = (status: WorkerLineStatus | null | undefined): status is Wor
 
 function filter(rule: TriggerEvent, fact: HistoryFact): HistoryMatch {
   if (rule.kind !== fact.kind || (rule.roleId != null && rule.roleId !== fact.roleId)) return no;
-  if (rule.groupId != null && fact.groupId !== undefined && fact.groupId !== rule.groupId) return no;
+  const needsGroup = rule.groupId != null || rule.serial != null;
+  if (needsGroup && fact.groupId === null) return no;
+  if (rule.groupId != null && fact.groupId != null && fact.groupId !== rule.groupId) return no;
   if (fact.kind === "report" && fact.status === "unformatted") return no;
   if (fact.kind === "report" && !validStatus(fact.status)) return unknown("status_missing");
   if (rule.role && rule.roleId == null) return unknown("role_unresolved");
@@ -38,7 +40,7 @@ function filter(rule: TriggerEvent, fact: HistoryFact): HistoryMatch {
     if (fact.status == null) return unknown("status_missing");
     if (rule.status !== fact.status) return no;
   }
-  return rule.groupId != null && fact.groupId === undefined ? unknown("group_missing") : yes;
+  return needsGroup && fact.groupId === undefined ? unknown("group_missing") : yes;
 }
 
 function ordinary(row: HistoryRow): row is HistoryRow & { workerId: number; messageId: number; status: WorkerReportStatus } {
@@ -143,8 +145,9 @@ export function triggerHistory(db: Db, pmId: number, fact: HistoryFact, read = h
     if (fact.workerId == null || fact.messageId == null) return undefined;
     return worker ??= read("worker", fact.workerId, fact.messageId);
   }
-  function match(rule: TriggerEvent): HistoryMatch {
+  function match(rule: TriggerEvent, missing?: string): HistoryMatch {
     const simple = filter(rule, fact);
+    if (missing && simple.result !== "no_match") return unknown(missing);
     if (simple.result !== "match" || (!rule.nth && !rule.serial)) return simple;
     const key = [rule.nth ? "nth" : "serial", rule.roleId, rule.groupId, rule.status].join("/");
     let check = thresholds.get(key);
@@ -159,7 +162,6 @@ export function triggerHistory(db: Db, pmId: number, fact: HistoryFact, read = h
       const history = workerHistory();
       return history ? nth(rule, fact, history) : () => unknown("worker_history_missing");
     }
-    if (fact.groupId == null) return () => unknown("group_missing");
     if (worker && fact.kind === "report" && repeated(rule, fact, worker)) return () => no;
     const history = groupHistory();
     return history ? serial(rule, fact, history) : () => unknown("group_history_missing");

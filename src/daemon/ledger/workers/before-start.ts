@@ -44,12 +44,21 @@ function matchHistory(db: Db, scope: StartScope, rules: readonly TriggerEventRul
   });
 }
 
-function saveRuns(db: Db, p: Pending, runs: NewTriggerEventRun[]) {
+type StartRun = NewTriggerEventRun & { replaces?: number };
+
+function saveRuns(db: Db, p: Pending, runs: StartRun[]) {
   if (!runs.length) return;
   const changes = p.changes.length;
   try {
     db.transaction(() => {
-      const ids = runs.map(run => recordTriggerEventRunIn(db, run)).filter(id => id !== null);
+      const ids = runs.map(run => {
+        // A newly visible reminder needs one receipt dated from its first display.
+        const id = recordTriggerEventRunIn(db, run);
+        if (id !== null && run.replaces !== undefined) {
+          db.run("DELETE FROM trigger_event_runs WHERE id=? AND status='suppressed' AND counted_at IS NULL", run.replaces);
+        }
+        return id;
+      }).filter(id => id !== null);
       publishTriggerResultsIn(db, p, ids);
     });
   } catch (error) {
@@ -60,10 +69,10 @@ function saveRuns(db: Db, p: Pending, runs: NewTriggerEventRun[]) {
 }
 
 export class WorkerStartReminder extends LedgerRequestError {
-  private readonly runs: NewTriggerEventRun[];
+  private readonly runs: StartRun[];
   private readonly summary: string;
 
-  constructor(summary: string, detail: string, runs: NewTriggerEventRun[]) {
+  constructor(summary: string, detail: string, runs: StartRun[]) {
     super("conflict", detail ? summary + "\n" + detail : summary);
     this.summary = summary;
     this.runs = runs;
@@ -91,9 +100,10 @@ function evaluate(db: Db, match: BeforeWorkerStart | undefined, scope: StartScop
   const { pmId, groupId, requestId, now } = scope;
   const kind = "before-worker-start";
   const rules = activeTriggerEvents(db, pmId, kind, now);
-  const hits: { rule: TriggerEventRule; sourceId: string; evidence: string }[] = [];
-  const runs: NewTriggerEventRun[] = [];
-  if (!rules.length) return { hits, runs };
+  const facts: [number, number, string][] = [];
+  const visible: { rule: TriggerEventRule; evidence: string }[] = [];
+  const runs: StartRun[] = [];
+  if (!rules.length) return { facts, visible, runs };
   const matches = match ? match(scope, rules) : matchHistory(db, scope, rules);
   const results = new Map(matches.map(r => [r.triggerId, r]));
   for (const rule of rules) {
@@ -102,30 +112,36 @@ function evaluate(db: Db, match: BeforeWorkerStart | undefined, scope: StartScop
     const identity = JSON.stringify([scope.projectId, digest, scope.roleId, roleRevision, result.factsKey]);
     const sourceId = `${requestId}:${createHash("sha256").update(identity).digest("base64url")}`;
     const key = { pmId, triggerId: rule.id, revision: rule.revision, kind, sourceId, groupId } as const;
+    const show = visible.length < TRIGGER_EVENT_ATTACH_MAX;
     const prior = triggerEventRunId(db, key);
     if (prior !== null) {
       // The first response may have been lost and consumed the last available rate slot.
       if (!db.get("SELECT 1 FROM trigger_event_runs WHERE id=? AND status='sent'", prior)) continue;
     } else {
       const base = { ...key, delivery: kind, firedAt: now } as const;
+      // Omission must remain distinct from rate suppression after receipt details are pruned.
+      const omitted = { ...base, sourceId: sourceId + ":omitted" };
+      const previous = triggerEventRunId(db, omitted);
       if (result.result === "unknown") {
-        runs.push({ ...base, status: "unknown", reason: result.reason });
+        if (previous === null) runs.push({ ...base, status: "unknown", reason: result.reason });
         continue;
       }
-      if (triggerEventRateLimit(db, pmId, rule.id, false, now)) {
-        runs.push({ ...base, status: "suppressed", reason: "已达每小时提醒上限" });
+      if ((show || previous === null) && triggerEventRateLimit(db, pmId, rule.id, false, now)) {
+        if (previous === null) runs.push({ ...base, status: "suppressed", reason: "已达每小时提醒上限" });
         continue;
       }
-      runs.push({ ...base, status: "sent", reason: result.evidence });
+      if (show) runs.push({ ...base, status: "sent", reason: result.evidence, replaces: previous ?? undefined });
+      else if (previous === null) runs.push({ ...omitted, status: "suppressed", reason: "派工前提醒数量超限" });
     }
-    if (result.result === "match") hits.push({ rule, sourceId, evidence: result.evidence || `任务组 G${groupId}` });
+    if (result.result !== "match") continue;
+    facts.push([rule.id, rule.revision, sourceId]);
+    if (show) visible.push({ rule, evidence: result.evidence || `任务组 G${groupId}` });
   }
-  return { hits, runs };
+  return { facts, visible, runs };
 }
 
-function reminderText(hits: ReturnType<typeof evaluate>["hits"], summary: string, instructions: string) {
-  const visible = hits.slice(0, TRIGGER_EVENT_ATTACH_MAX);
-  const omitted = hits.length - visible.length;
+function reminderText({ visible, facts }: ReturnType<typeof evaluate>, summary: string, instructions: string) {
+  const omitted = facts.length - visible.length;
   const tail = omitted ? `另省略 ${omitted} 条提醒。\n${instructions}` : instructions;
   const available = TRIGGER_EVENT_ATTACH_MAX_CHARS - [...summary].length - [...tail].length - 1;
   const perRule = Math.floor(available / visible.length) - 2;
@@ -154,17 +170,16 @@ export function checkBeforeStart(
     if (token !== undefined) throw new LedgerRequestError("conflict", "尚未派出 Worker。无法核对原确认，请稍后重试。");
     return;
   }
-  const { hits, runs } = result;
-  if (!hits.length) {
+  const { facts, runs } = result;
+  if (!facts.length) {
     if (token === undefined) return saveRuns(w.db, p, runs);
     throw new WorkerStartReminder("尚未派出 Worker。原提醒已失效，请重新核对。",
       `仍需派工时保留 --request-id ${requestId} 和原参数，去掉 --confirm-start 再试。`, runs);
   }
-  const facts = hits.map(h => [h.rule.id, h.rule.revision, h.sourceId]);
   const sign = (at: number) => createHmac("sha256", secret)
     .update(JSON.stringify([at, scope.pmId, project.id, project.updated_at, facts])).digest("base64url");
   if (token !== undefined && confirmed(token, now, sign)) return saveRuns(w.db, p, runs);
   const summary = `尚未派出 Worker（G${groupId}，请求号 ${requestId}）。${token === undefined ? "" : "原确认已失效，请重新核对。"}`;
   const instructions = `确认继续时，在 ${WORKER_START_CONFIRM_TTL_MS / 60_000} 分钟内重跑原 ${HUB_COMMAND} worker start 命令，保留原参数和标准输入，以下两项各写一次：\n--request-id ${requestId} --confirm-start ${now}.${sign(now)}`;
-  throw new WorkerStartReminder(summary, reminderText(hits, summary, instructions), runs);
+  throw new WorkerStartReminder(summary, reminderText(result, summary, instructions), runs);
 }

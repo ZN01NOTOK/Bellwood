@@ -7,7 +7,7 @@ import { API_PATHS, type PresenceMessage } from "../../shared/index.ts";
 import { MESH_HTTP_HOST } from "../mesh/agent-fetch.ts";
 import { approveNode, loginNode, startTestRelay } from "../mesh/test-helpers.ts";
 import { createPresenceBoard, type PresenceBoard } from "../push/presence.ts";
-import { sleep, startTestDevice } from "./test-helpers.ts";
+import { startTestDevice } from "./test-helpers.ts";
 
 const SUB = { endpoint: "https://web.push.apple.com/abc", keys: { p256dh: "BPk-key_1", auth: "auth_1" } };
 const PRESENCE: PresenceMessage = { type: "presence", visible: true, deviceId: null, conversationId: 3 };
@@ -44,6 +44,14 @@ function openWs(url: string, headers: Record<string, string>, agent?: Agent) {
   return { socket, opened };
 }
 
+async function reportAndProbe(socket: WebSocket) {
+  const frames: string[] = [];
+  socket.on("message", (data) => frames.push(String(data)));
+  socket.send(JSON.stringify(PRESENCE));
+  socket.send(JSON.stringify({ type: "replay.probe", id: 1 }));
+  await expect.poll(() => frames).toContain(JSON.stringify({ type: "replay.ready", id: 1 }));
+}
+
 describe("组网入口来的设备不能用推送", () => {
   it("三个推送接口都 403 forbidden_peer，订阅不会被记下；本机浏览器照常", async () => {
     const { a, b, subscribed } = await pairedWithPush();
@@ -66,15 +74,14 @@ describe("组网入口来的设备不能用推送", () => {
     const { a, b, presence } = await pairedWithPush();
     const peer = openWs(`ws://${MESH_HTTP_HOST}${API_PATHS.ws}`, {}, a.mesh.dialer.agentFor(b.id));
     await peer.opened;
-    peer.socket.send(JSON.stringify(PRESENCE));
-    await sleep(100);
+    await reportAndProbe(peer.socket);
     expect(presence.foreground()).toBe(false);
     peer.socket.close();
 
     const browser = openWs(`ws://127.0.0.1:${b.port}${API_PATHS.ws}`, { cookie: b.cookie, origin: b.url });
     await browser.opened;
-    browser.socket.send(JSON.stringify(PRESENCE));
-    await expect.poll(() => presence.foreground()).toBe(true);
+    await reportAndProbe(browser.socket);
+    expect(presence.foreground()).toBe(true);
     browser.socket.close();
   });
 
@@ -83,8 +90,7 @@ describe("组网入口来的设备不能用推送", () => {
     const forwarded = openWs(`ws://127.0.0.1:${a.port}/d/${b.id}${API_PATHS.ws}`, { cookie: a.cookie, origin: a.url });
     await forwarded.opened;
     await expect.poll(() => b.ledger.listenerCount).toBe(1);
-    forwarded.socket.send(JSON.stringify(PRESENCE));
-    await sleep(100);
+    await reportAndProbe(forwarded.socket);
     expect(presence.foreground()).toBe(false);
     forwarded.socket.close();
   });

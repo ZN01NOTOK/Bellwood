@@ -5,6 +5,8 @@ import {
   WS_STALE_MS,
   WS_UPSTREAM_OPEN_TEXT,
   type Change,
+  type ReplayProbeMessage,
+  type ReplayReadyMessage,
   type SessionStreamDeltaMessage,
   type WsClientMessage,
   type WsServerMessage,
@@ -12,6 +14,7 @@ import {
 import { isChangeSequence, type ChangeCursor } from "../shared/change-stream.ts";
 import { REMOTE_FAST_RETRY, WAKE_COALESCE_MS } from "./limits.ts";
 import { startPresence } from "./presence.ts";
+import { checkPlaybackGap } from "./playback-recovery.ts";
 
 export type ConnectionStatus = "connecting" | "open" | "reconnecting";
 
@@ -19,6 +22,7 @@ export type ConnectionStatus = "connecting" | "open" | "reconnecting";
 export interface ChangeStreamConnection {
   readonly requestedCursor: ChangeCursor;
   readonly signal: AbortSignal;
+  probeReplay(id: number): void;
   /** Records proof that this socket reaches its device. Returns true only for the first proof on a live socket. */
   confirm(): boolean;
 }
@@ -56,6 +60,7 @@ export interface ChangeStreamHandlers {
   url(cursor: ChangeCursor): string;
   getCursor(): ChangeCursor;
   onMessage(message: WsServerMessage, connection: ChangeStreamConnection): void;
+  onReplayReady?(id: number): void;
   /** "open" means the device itself is confirmed, which for a remote device is later than the socket opening. */
   onStatus(status: ConnectionStatus, connection: ChangeStreamConnection | null): void;
   /** Set for a remote device, whose socket opens at this computer's proxy before the device is reached. */
@@ -76,7 +81,7 @@ export function reconnectDelay(attempt: number): number {
   return Math.min(BASE_DELAY_MS * 2 ** attempt, MAX_DELAY_MS);
 }
 
-export function parseServerMessage(data: unknown): WsServerMessage | null {
+export function parseServerMessage(data: unknown): WsServerMessage | ReplayReadyMessage | null {
   if (typeof data !== "string") return null;
   let value: unknown;
   try {
@@ -87,6 +92,10 @@ export function parseServerMessage(data: unknown): WsServerMessage | null {
   if (typeof value !== "object" || value === null) return null;
   const { type, seq } = value as { type?: unknown; seq?: unknown };
   if (type === "resync") return { type: "resync" };
+  if (type === "replay.ready") {
+    const id = (value as { id?: unknown }).id;
+    return isChangeSequence(id) && id > 0 ? { type, id } : null;
+  }
   if (type === "account.updated") return { type: "account.updated" };
   if (type === "terminal.changed") {
     const pmId = (value as { pmId?: unknown }).pmId;
@@ -172,6 +181,9 @@ export function openChangeStream(handlers: ChangeStreamHandlers): ChangeStream {
     const connection: ChangeStreamConnection = {
       requestedCursor,
       signal,
+      probeReplay: (id) => {
+        if (!signal.aborted && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "replay.probe", id } satisfies ReplayProbeMessage));
+      },
       confirm: () => {
         if (signal.aborted || confirmed) return false;
         confirmed = true;
@@ -196,8 +208,14 @@ export function openChangeStream(handlers: ChangeStreamHandlers): ChangeStream {
     };
     ws.onmessage = (ev) => {
       if (signal.aborted) return;
+      checkPlaybackGap();
+      if (signal.aborted) return;
       const proof = ev.data === WS_UPSTREAM_OPEN_TEXT;
       const message = proof || ev.data === WS_HEARTBEAT_TEXT ? null : parseServerMessage(ev.data);
+      if (message?.type === "replay.ready") {
+        if (confirmed) handlers.onReplayReady?.(message.id);
+        return;
+      }
       // The proxy sends its own heartbeats while the device is still unreached, so they must not prolong an unconfirmed socket.
       if (!confirmed && !proof && message === null) return;
       lastSeenAt = Date.now();

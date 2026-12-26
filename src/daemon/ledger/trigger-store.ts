@@ -1,5 +1,6 @@
 import type { PmId, TaskGraphId, WorkerId } from "../../shared/domain.ts";
 import { TRIGGERS_RETAIN_MS, TRIGGERS_RETAIN_PER_PM } from "../../shared/limits.ts";
+import type { TriggerEvent, TriggerEventKind, TriggerEventRule } from "../../shared/trigger-event.ts";
 import type { TriggerId, TriggerLastStatus, TriggerRecord, TriggerStatus } from "../../shared/trigger.ts";
 import { CODE_TRIGGER_PREFIX, type Db } from "../store/index.ts";
 import type { Pending } from "./context.ts";
@@ -8,6 +9,7 @@ import type { Pending } from "./context.ts";
 // armed clock must not outlive the write, so a late result of an older revision changes nothing.
 
 export interface TriggerDbRow {
+  event_json?: string | null;
   id: number;
   pm_id: number;
   revision: number;
@@ -31,8 +33,10 @@ export interface TriggerDbRow {
 }
 
 export function toTrigger(row: TriggerDbRow): TriggerRecord {
+  const event = row.event_json == null ? null : JSON.parse(row.event_json) as TriggerEvent;
   return {
     id: row.id, pmId: row.pm_id, name: row.name, command: row.command, body: row.body,
+    ...(event === null ? {} : { event, revision: row.revision, command: `[event: ${event.kind}]` }),
     enabled: row.enabled === 1, status: row.status as TriggerStatus, once: row.once === 1, maxPerHour: row.max_per_hour,
     expiresAt: row.expires_at, nextFireAt: row.next_fire_at, lastFireAt: row.last_fire_at,
     lastStatus: row.last_status as TriggerLastStatus | null, lastError: row.last_error, lastMessageId: row.last_message_id,
@@ -41,7 +45,7 @@ export function toTrigger(row: TriggerDbRow): TriggerRecord {
 }
 
 export function triggerRow(db: Db, id: TriggerId): TriggerDbRow | null {
-  return db.get<TriggerDbRow>("SELECT * FROM triggers WHERE id = ?", id) ?? null;
+  return db.get<TriggerDbRow>(`${TRIGGER_SELECT} WHERE t.id = ?`, id) ?? null;
 }
 
 const STOP = "revision = revision + 1, enabled = 0";
@@ -137,4 +141,25 @@ export function pruneTriggersIn(db: Db, p: Pending, now: number, maxRows: number
     p.changes.push({ type: "trigger.removed", data: { triggerId: id } });
   }
   return rows.length;
+}
+
+export const TRIGGER_SELECT = "SELECT t.*, e.event_json FROM triggers t LEFT JOIN trigger_events e ON e.trigger_id = t.id";
+
+export function saveTriggerEventIn(db: Db, id: TriggerId, event: TriggerEvent): void {
+  const { changes } = db.run(
+    `INSERT INTO trigger_events (trigger_id, event_json)
+     SELECT id, ? FROM triggers WHERE id = ? AND command = '' AND once = 0 AND worker_id IS NULL AND graph_id IS NULL
+     ON CONFLICT(trigger_id) DO UPDATE SET event_json = excluded.event_json`,
+    JSON.stringify(event), id,
+  );
+  if (!changes) throw new Error("Invalid event trigger");
+}
+
+export function activeTriggerEvents(db: Db, pmId: PmId, kind: TriggerEventKind, now: number): TriggerEventRule[] {
+  return db.all<TriggerDbRow>(
+    `${TRIGGER_SELECT} WHERE t.pm_id = ? AND t.enabled = 1 AND (t.expires_at IS NULL OR t.expires_at > ?)
+      AND json_extract(e.event_json, '$.kind') = ? AND NOT EXISTS (SELECT 1 FROM pm_archives WHERE pm_id = t.pm_id)
+      ORDER BY t.id`,
+    pmId, now, kind,
+  ).map((row) => toTrigger(row) as TriggerEventRule);
 }

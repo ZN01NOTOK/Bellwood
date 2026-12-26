@@ -1,3 +1,4 @@
+import type { TriggerEvent, TriggerEventRun } from "./trigger-event.ts";
 import { normalizeName, type MessageId, type PmId, type TaskGraphId, type WorkerId } from "./domain.ts";
 import { checkHubLimit, formatHubLimitViolations, HUB_LIMITS } from "./hub-limits.ts";
 import {
@@ -12,6 +13,8 @@ export type TriggerStatus = "active" | "completed" | "expired" | "failed" | "clo
 export type TriggerLastStatus = "sent" | "skipped" | "failed";
 
 export interface TriggerRecord {
+  event?: TriggerEvent;
+  revision?: number;
   id: TriggerId;
   pmId: PmId;
   name: string;
@@ -36,6 +39,7 @@ export interface TriggerRecord {
 export type TriggerRunState = "waiting" | "read" | "failed" | "cleaned";
 
 export interface TriggerRunSummary {
+  eventRun?: TriggerEventRun;
   /** Null when the run's message was removed by retention. */
   messageId: MessageId | null;
   firedAt: number;

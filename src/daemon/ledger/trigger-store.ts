@@ -80,6 +80,7 @@ DROP TRIGGER IF EXISTS ${CODE_TRIGGER_PREFIX}cancel_event_runs;
 CREATE TRIGGER ${CODE_TRIGGER_PREFIX}cancel_event_runs
 AFTER UPDATE OF revision ON triggers WHEN NEW.revision <> OLD.revision AND EXISTS (SELECT 1 FROM trigger_events WHERE trigger_id = OLD.id)
 BEGIN
+  UPDATE trigger_events SET check_failures = 0 WHERE trigger_id = NEW.id;
   UPDATE trigger_event_runs SET status = 'cancelled',
     detail = CASE WHEN detail IS NOT NULL THEN json_set(detail, '$.updatedAt', NEW.updated_at, '$.reason', 'rule_changed') END
     WHERE trigger_id = NEW.id AND revision = OLD.revision AND status IN ('checking', 'prepared');

@@ -1,7 +1,7 @@
 import { CHANGE_BUFFER_SIZE, type StateSnapshot } from "../shared/index.ts";
 import { changeCursorFromSnapshot, type ChangeCursor } from "../shared/change-stream.ts";
 import type { ChangeStreamConnection, RecoveryFrame } from "./connection.ts";
-import type { SnapshotArrivals } from "./playback-recovery.ts";
+import { applyChange, referencesUnknownConversation, type HubState } from "./state.ts";
 import { DEVICE_VERIFY_SPACING_MS } from "./limits.ts";
 
 const RESYNC_RETRY_MS = 3_000;
@@ -14,9 +14,20 @@ export interface RecoveryStart {
 }
 
 export interface StreamRecovery extends RecoveryStart {
-  arrivals: SnapshotArrivals | undefined;
+  received: number;
   connection: ChangeStreamConnection;
   done: Promise<void>;
+}
+
+// A failed replay must not publish a prefix before falling back to a snapshot.
+export function canReplay(state: HubState, frames: readonly RecoveryFrame[]): boolean {
+  if (!frames.some((frame) => frame.type === "message.created")) return true;
+  for (const frame of frames) {
+    if (frame.type === "session.stream" || frame.seq <= state.seq) continue;
+    if (referencesUnknownConversation(state, frame)) return false;
+    state = applyChange(state, frame);
+  }
+  return true;
 }
 
 /** Hints that a computer may be gone. Only its answer to a request made after the latest hint settles them. */

@@ -12,12 +12,12 @@ type Stamp = { replay: boolean };
 class Boundary {
   readonly listeners = new Set<Listener>();
   stamp = { replay: false };
-  trimmed: SnapshotArrivals | undefined;
+  observed: SnapshotArrivals | undefined;
   epoch = 0;
   recovering = false;
 
-  advance(): void {
-    this.trimmed = undefined;
+  advance(preserveArrivals = false): void {
+    if (!preserveArrivals) this.observed = undefined;
     this.stamp.replay = true;
     this.stamp = { replay: false };
     this.epoch++;
@@ -124,7 +124,7 @@ function sameReply(seen: ReplyIdentity, message: Message): boolean {
 export function replyReplayOf(store: object, seen: Message | undefined, reply: Message, first: Message | undefined): boolean | undefined {
   const boundary = boundaryOf(store);
   if (!seen) {
-    if (boundary.trimmed?.matches(reply)) return false;
+    if (boundary.observed?.matches(reply)) return false;
     return first && arrivals.has(first) && reply.id < first.id ? true : undefined;
   }
   if (seen.id !== reply.id || !sameReply(seen, reply)) return undefined;
@@ -132,51 +132,44 @@ export function replyReplayOf(store: object, seen: Message | undefined, reply: M
   return stamp && stamp !== boundary.stamp;
 }
 
-type Answer = { seq: number; stamp: Stamp } & ((ReplyIdentity & { id: number }) | { clientId: string; text: string });
+type Answer = { seq: number; replay: boolean } & ((ReplyIdentity & { id: number }) | { clientId: string; text: string });
 
-// A recovery may dispatch part of its queue or drop it entirely before installing the snapshot.
-export class SnapshotArrivals {
+class SnapshotArrivals {
   private readonly answers = new LRUCache<string, Answer>({
     max: CHANGE_BUFFER_SIZE,
     maxSize: SNAPSHOT_ARRIVAL_MAX_CHARS,
     sizeCalculation: (answer) => 1 + answer.text.length + ("clientId" in answer ? answer.clientId : answer.dedupeKey).length,
   });
-  private stamp: Stamp | undefined;
-  private latest: number;
+  private coveredThrough = 0;
 
-  constructor(seq: number) {
-    this.latest = seq;
-  }
-
-  observe(change: Change): void {
+  // The replacement subscription can repeat the original delivery on either side of its own ready frame.
+  classify(change: Change, replay: boolean, buffering: boolean): boolean {
     const { seq, data } = change;
-    if (seq <= this.latest) return;
-    this.latest = seq;
-    const stamp = arrivals.get(change);
-    if (!stamp) return;
-    this.stamp = stamp;
     if ("command" in data && data.command.plan?.reply) {
       const { id, clientId, plan } = data.command;
       const key = `command:${id}`;
       const seen = this.answers.peek(key);
-      if (seen && "clientId" in seen && seen.clientId === clientId && seen.text === plan.reply) return;
-      this.answers.set(key, { seq, stamp, clientId, text: plan.reply });
-    } else if (!stamp.replay && change.type === "message.created") {
+      if (seen && "clientId" in seen && seen.clientId === clientId && seen.text === plan.reply) {
+        if (!buffering) this.answers.delete(key);
+        return seen.replay;
+      }
+      if (buffering) this.answers.set(key, { seq, replay, clientId, text: plan.reply });
+    } else if (change.type === "message.created") {
       const { message } = change.data;
-      if (message.sender !== "agent" || message.kind !== "text") return;
+      if (message.sender !== "agent" || message.kind !== "text") return replay;
       const { id, conversationId, sessionId, dedupeKey, text } = message;
-      this.answers.set(`message:${id}`, { seq, stamp, id, conversationId, sessionId, dedupeKey, text });
+      const key = `message:${id}`;
+      const seen = this.answers.peek(key);
+      if (!buffering) this.answers.delete(key);
+      if (seen?.seq === seq && "conversationId" in seen && sameReply(seen, message)) return seen.replay;
+      if (buffering) this.answers.set(key, { seq, replay, id, conversationId, sessionId, dedupeKey, text });
     }
-  }
-
-  // Check before a planned resubscription retires this socket's stamp.
-  current(): SnapshotArrivals | undefined {
-    return this.stamp && !this.stamp.replay ? this : undefined;
+    return replay;
   }
 
   private covered(key: string, seq: number): Answer | undefined {
     const seen = this.answers.peek(key);
-    return seen && seen.stamp === this.stamp && seen.seq <= seq ? seen : undefined;
+    return seen && !seen.replay && seen.seq <= seq ? seen : undefined;
   }
 
   hasCommand(command: RouterCommandRecord, seq: number): boolean {
@@ -189,22 +182,24 @@ export class SnapshotArrivals {
     return seen && "conversationId" in seen && sameReply(seen, message) ? seen.seq : undefined;
   }
 
-  // Only replies cut off by the lower edge of this snapshot still need a lookup.
-  retainTrimmed(state: HubState): SnapshotArrivals | undefined {
-    for (const key of [...this.answers.keys()]) {
-      const seen = this.covered(key, state.seq);
-      if (seen && "conversationId" in seen) {
+  // Keep uncommitted deliveries for resubscription and live replies below the snapshot window for forward lookups.
+  settle(state: HubState, snapshot = false): SnapshotArrivals | undefined {
+    for (const [key, seen] of [...this.answers]) {
+      if (seen.seq > state.seq) continue;
+      if (!snapshot && seen.seq <= this.coveredThrough) continue;
+      if (snapshot && seen.seq > this.coveredThrough && !seen.replay && "conversationId" in seen) {
         const view = state.conversations[seen.conversationId];
         if (view?.hasMore && view.messages[0] && seen.id < view.messages[0].id) continue;
       }
       this.answers.delete(key);
     }
+    this.coveredThrough = state.seq;
     return this.answers.size ? this : undefined;
   }
 
   matches(reply: Message): boolean {
     const seen = this.answers.peek(`message:${reply.id}`);
-    return !!seen && "conversationId" in seen && sameReply(seen, reply);
+    return !!seen && !seen.replay && "conversationId" in seen && sameReply(seen, reply);
   }
 }
 
@@ -245,10 +240,10 @@ export class PlaybackRecovery {
     };
   }
 
-  private interrupt = (): void => {
+  private interrupt = (preserveArrivals = false): void => {
     this.boundary.recovering = true;
     this.probe();
-    this.boundary.advance();
+    this.boundary.advance(preserveArrivals);
     this.streams.markReplay();
   };
 
@@ -274,10 +269,11 @@ export class PlaybackRecovery {
     if (this.enabled && !this.boundary.recovering) this.interrupt();
   }
 
-  disconnected(): void {
+  disconnected(preserveArrivals = false): void {
+    if (!preserveArrivals) this.boundary.observed = undefined;
     if (!this.enabled || (!this.send && this.boundary.recovering)) return;
     this.send = undefined;
-    this.interrupt();
+    this.interrupt(preserveArrivals);
   }
 
   ready(id: number): void {
@@ -289,6 +285,16 @@ export class PlaybackRecovery {
 
   record(value: object, replay = this.boundary.recovering): void {
     if (this.enabled) arrivals.set(value, replay ? replayStamp : this.boundary.stamp);
+  }
+
+  committed(state: HubState): void {
+    this.boundary.observed = this.boundary.observed?.settle(state);
+  }
+
+  recordChange(change: Change, buffering: boolean): void {
+    if (!this.enabled) return;
+    if (buffering) this.boundary.observed ??= new SnapshotArrivals();
+    this.record(change, this.boundary.observed?.classify(change, this.boundary.recovering, buffering));
   }
 
   hydrate(sessions: readonly SessionState[], firstLocal: boolean): void {
@@ -318,7 +324,8 @@ export class PlaybackRecovery {
     if (delta.length < remaining.length) this.initialOffsets.set(this.streams.getSnapshot(conversationId), offset + delta.length);
   }
 
-  private recordSnapshot(next: HubState, applied: number, observed?: SnapshotArrivals): void {
+  private recordSnapshot(next: HubState, applied: number): void {
+    const observed = this.boundary.observed;
     for (const command of next.router.commands) this.record(command, !observed?.hasCommand(command, next.seq));
     for (const view of Object.values(next.conversations)) {
       for (const message of view.messages) {
@@ -327,11 +334,11 @@ export class PlaybackRecovery {
         if (seq !== undefined && seq > applied) this.streams.announce(message, true);
       }
     }
-    this.boundary.trimmed = observed?.retainTrimmed(next);
+    this.boundary.observed = observed?.settle(next, true);
     this.record(next, true);
   }
 
-  recordState(next: HubState, action: HubAction, applied: number, observed?: SnapshotArrivals): void {
+  recordState(next: HubState, action: HubAction, applied: number): void {
     if (!this.enabled) return;
     if (action.type === "change") {
       const replay = isPlaybackReplay(action.change);
@@ -339,7 +346,7 @@ export class PlaybackRecovery {
       if ("command" in data) this.record(data.command, replay);
       if ("message" in data) this.record(data.message, replay);
       this.record(next, replay);
-    } else if (action.type === "loaded") this.recordSnapshot(next, applied, observed);
+    } else if (action.type === "loaded") this.recordSnapshot(next, applied);
     else this.record(next);
   }
 
@@ -347,7 +354,7 @@ export class PlaybackRecovery {
     if (!this.unsubscribe) return;
     this.unsubscribe();
     this.unsubscribe = undefined;
-    this.boundary.trimmed = undefined;
+    this.boundary.observed = undefined;
     this.send = undefined;
     this.ready(this.id);
     this.boundary.recovering = false;

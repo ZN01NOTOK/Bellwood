@@ -329,6 +329,7 @@ it.each(["new boot", "another interruption"])("retires buffered live messages on
     visible(false);
     visible(true);
     ready(socket);
+    socket.push(message(11));
   }
   const snapshot = makeSnapshot({ seq: 11, conversations: [makeConvSnapshot([makeMessage({ id: 11 })])] });
   if (reason === "new boot") snapshot.bootId = OTHER_BOOT_ID;
@@ -504,4 +505,130 @@ it("marks snapshot replacements and pre-ack frames but leaves later changes live
   await vi.advanceTimersByTimeAsync(0);
   expect(hub.state.conversations[1]!.messages.map(isPlaybackReplay)).toEqual([true, true, false]);
   expect(live).toEqual([false, true]);
+});
+
+it.each([10, 11, 12, 13])("publishes no speculative prefix when an unknown conversation forces snapshot %i", async (seq) => {
+  const { hub, socket, resolve } = await open(REMOTE);
+  const notices: [number, boolean][] = [];
+  const installed: number[] = [];
+  hub.subscribe((state, before) => { if (state.seq !== before.seq) installed.push(state.seq); });
+  hub.streams.onMessage(1, (reply, live) => notices.push([reply.id, live]));
+  const other = makeMessage({ id: 12, conversationId: 2 });
+  ready(socket);
+  socket.push(message(11));
+  socket.push(messageChange(12, "message.created", other));
+  resolve(makeSnapshot({ seq, conversations: [
+    makeConvSnapshot(seq >= 11 ? [makeMessage({ id: 11 })] : []),
+    makeConvSnapshot(seq >= 12 ? [other] : [], { conversation: { id: 2 } }),
+  ] }));
+  await vi.advanceTimersByTimeAsync(0);
+  socket.push(message(11));
+  expect(installed).toEqual(seq < 12 ? [11, 12] : [seq]);
+  expect(notices).toEqual([[11, true]]);
+  expect(hub.state.conversations[1]!.messages.map(isPlaybackReplay)).toEqual([false]);
+  expect(hub.state.conversations[2]!.messages.map((m) => m.id)).toEqual([12]);
+  expect(hub.state.seq).toBe(Math.max(12, seq));
+});
+
+it("never rolls back an already committed full buffer on a later replay failure", async () => {
+  const { hub, socket, resolve } = await open(REMOTE);
+  const notices: number[] = [];
+  hub.streams.onMessage(1, (reply) => notices.push(reply.id));
+  ready(socket);
+  socket.push(message(11));
+  for (let i = 1; i < CHANGE_BUFFER_SIZE; i++) socket.push(sessionChange(11 + i, makeSession()));
+  socket.push(messageChange(11 + CHANGE_BUFFER_SIZE, "message.created", makeMessage({ id: 12, conversationId: 2 })));
+  expect(notices).toEqual([11]);
+  resolve(makeSnapshot());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(hub.state.seq).toBe(11 + CHANGE_BUFFER_SIZE);
+  expect(hub.state.conversations[1]!.messages.map((m) => m.id)).toEqual([11]);
+  expect(notices).toEqual([11]);
+});
+
+it.each([
+  ["live before stream", true, false, false],
+  ["live after stream", true, true, false],
+  ["backlog before stream", false, false, false],
+  ["backlog repeated after ready", false, true, true],
+] as const)("keeps first arrival on same-boot resubscription (%s)", async (_, live, streamFirst, readyFirst) => {
+  const { hub, socket, resolve } = await open(REMOTE);
+  const notices: [number, boolean][] = [];
+  hub.streams.onMessage(1, (reply, flag) => notices.push([reply.id, flag]));
+  const answer = changeOf(12, "router.command.updated", { command: {
+    ...command, status: "answered", plan: { intent: "answer", reply: "Done", actions: [] },
+  } });
+  const stream = { ...delta(1, "other"), conversationId: 3 };
+  socket.push({ type: "resync" });
+  if (live) ready(socket);
+  if (streamFirst) socket.push(stream);
+  socket.push(message(11));
+  socket.push(answer);
+  if (!streamFirst) socket.push(stream);
+  const snapshot = makeSnapshot();
+  snapshot.router.commands = [command];
+  resolve(snapshot);
+  await vi.advanceTimersByTimeAsync(0);
+  const next = FakeWebSocket.last;
+  expect(next).not.toBe(socket);
+  next.open();
+  if (readyFirst) ready(next);
+  next.push(message(11));
+  next.push(structuredClone(answer));
+  ready(next);
+  next.push(message(11));
+  next.push(message(13));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(notices).toEqual([[11, live], [13, true]]);
+  expect(hub.state.seq).toBe(13);
+  expect(hub.state.conversations[1]!.messages.map(isPlaybackReplay)).toEqual([!live, false]);
+  expect(hub.state.router.commands.map(isPlaybackReplay)).toEqual([!live]);
+});
+
+it.each(["same", "hidden", "restart", "replacement", "other device"])("limits pending arrivals to the same identity (%s)", async (path) => {
+  const { hub, socket, resolve } = await open();
+  socket.push({ type: "resync" });
+  ready(socket);
+  socket.push(message(11));
+  socket.push({ ...delta(1, "other"), conversationId: 3 });
+  resolve(makeSnapshot(path === "restart" ? { bootId: OTHER_BOOT_ID } : {}));
+  await vi.advanceTimersByTimeAsync(0);
+  const next = FakeWebSocket.last;
+  next.open();
+  if (path === "hidden") {
+    visible(false);
+    visible(true);
+  }
+  const other = path === "other device" ? await open(REMOTE) : undefined;
+  const target = other?.hub ?? hub;
+  const notices: boolean[] = [];
+  target.streams.onMessage(1, (_, live) => notices.push(live));
+  const reply = makeMessage(path === "replacement" ? { id: 11, sessionId: 2 } : { id: 11 });
+  (other?.socket ?? next).push(messageChange(11, "message.created", reply));
+  other?.resolve(makeSnapshot());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(notices).toEqual([path === "same"]);
+  expect(target.state.conversations[1]!.messages.map(isPlaybackReplay)).toEqual([path !== "same"]);
+});
+
+it.each([true, false])("uses the next verification snapshot even before redelivery (same boot %s)", async (sameBoot) => {
+  const { hub, socket, resolve } = await open(REMOTE);
+  const notices: number[] = [];
+  hub.streams.onMessage(1, (reply, live) => { if (live) notices.push(reply.id); });
+  socket.push({ type: "resync" });
+  ready(socket);
+  socket.push(message(11));
+  socket.push({ ...delta(1, "other"), conversationId: 3 });
+  resolve(makeSnapshot());
+  await vi.advanceTimersByTimeAsync(0);
+  const snapshot = makeSnapshot({ seq: 11, conversations: [makeConvSnapshot([makeMessage({ id: 11 })])] });
+  if (!sameBoot) snapshot.bootId = OTHER_BOOT_ID;
+  vi.mocked(hub.client.fetchState).mockResolvedValueOnce(snapshot);
+  const next = FakeWebSocket.last;
+  next.open();
+  await vi.advanceTimersByTimeAsync(0);
+  next.push(message(11));
+  expect(hub.state.seq).toBe(11);
+  expect(notices).toEqual(sameBoot ? [11] : []);
+  expect(hub.state.conversations[1]!.messages.map(isPlaybackReplay)).toEqual([!sameBoot]);
 });

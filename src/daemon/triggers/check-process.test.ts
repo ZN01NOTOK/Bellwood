@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sandboxAllowsNestedSandbox } from "../../../test/sandbox-probes.ts";
 import { TRIGGER_CHECK_TIMEOUT_MS } from "../../shared/limits.ts";
-import { osSandboxAvailable } from "../driver/write-scope.ts";
+import { osSandboxAvailable, win32MxcReadonlyAvailable } from "../driver/write-scope.ts";
 import * as platform from "../platform/index.ts";
 import * as ledger from "../process-ledger.ts";
 import { createCheckRunner } from "./check.ts";
@@ -197,3 +197,25 @@ it("treats an unavailable service or expired login as failure and keeps stderr p
   fakeScript("require('fs').readFileSync(0);console.error('login expired: private');process.exitCode = 1");
   expect(await createCheckLauncher(options)(job())).toEqual({ result: "failed", reason: "exit" });
 });
+
+it.runIf(process.platform === "win32" && win32MxcReadonlyAvailable())("pipes UTF-8 JSON through MXC and denies project writes", async () => {
+  const baseEnv = {
+    ...options.baseEnv, PATH: dirname(process.execPath), SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec,
+    USERPROFILE: root, ProgramFiles: root, "ProgramFiles(x86)": root,
+  };
+  writeFileSync(join(options.stateDir, "token"), "secret");
+  writeFileSync(join(cwd, "check.cjs"), `
+    const fs = require("node:fs");
+    const { version, event } = JSON.parse(fs.readFileSync(0, "utf8"));
+    if (version !== 1 || event.role !== "检查员" || event.messageId !== 2) process.exit(1);
+    if (process.env.HUB_TOKEN || process.env.OPENAI_API_KEY || process.env.CUSTOM_PASSWORD) process.exit(2);
+    try { fs.writeFileSync("forbidden", "write"); process.exit(3); } catch {}
+    try { fs.readFileSync("../data/state/token"); process.exit(4); } catch {}
+    fs.writeFileSync(require("node:path").join(process.env.TMPDIR, "ok"), "test");
+    console.log(JSON.stringify({result: "match", evidence: event.role}));
+  `);
+  const run = createCheckLauncher({ ...options, baseEnv, sandboxAvailable: undefined });
+  const input = job().input.replace("$(false)", "检查员");
+  expect(await run({ ...job(), input, command: "node check.cjs" })).toEqual({ result: "match", evidence: "检查员" });
+  expect(existsSync(join(cwd, "forbidden"))).toBe(false);
+}, TRIGGER_CHECK_TIMEOUT_MS + 5000);

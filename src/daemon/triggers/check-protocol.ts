@@ -22,13 +22,16 @@ const eventSchema = fact.extend({
 });
 const coverage = z.object({
   scope: z.enum(["group", "worker"]),
-  throughEventId: id,
+  throughEventId: id.nullable().default(null),
+  throughMessageId: id.nullable().default(null),
   complete: z.boolean(),
-});
+}).refine((history) => history.scope === "group"
+  ? history.throughEventId !== null
+  : history.throughEventId === null && history.throughMessageId !== null);
 
 export interface CheckFacts {
   event: z.infer<typeof eventSchema>;
-  history: (z.infer<typeof coverage> & { items: readonly z.infer<typeof fact>[] }) | null;
+  history: (z.input<typeof coverage> & { items: readonly z.infer<typeof fact>[] }) | null;
 }
 
 function publicUrl(raw: string | null): string | null {

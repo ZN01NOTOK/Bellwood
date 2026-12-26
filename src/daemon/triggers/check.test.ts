@@ -133,4 +133,47 @@ it("keeps registration order within one PM and isolates reversed completions", a
   await setImmediate();
   runner.finish.get(2)!();
   expect((await two).result.result).toBe("match");
+  expect(runner.runningIds().size).toBe(0);
+});
+
+it("keeps worker message and group event cutoffs distinct", () => {
+  const worker = { scope: "worker" as const, throughMessageId: event.messageId, throughEventId: null, complete: true, items: [] };
+  const group = { ...worker, scope: "group" as const, throughEventId: 456 };
+  expect(JSON.parse(checkInput({ event, history: { ...worker, throughEventId: undefined } })).history).toEqual(worker);
+  for (const history of [worker, group]) {
+    expect(JSON.parse(checkInput({ event, history })).history).toEqual(history);
+  }
+  expect(() => checkInput({ event, history: { ...worker, throughEventId: 456 } })).toThrow();
+  expect(() => checkInput({ event, history: { ...worker, throughMessageId: null } })).toThrow();
+  expect(() => checkInput({ event, history: { ...group, throughEventId: null } })).toThrow();
+});
+
+it("reports only reserved and active IDs through cancellation cleanup, returning independent snapshots", async () => {
+  const release = new Map<number, () => void>();
+  const runner = createCheckRunner({
+    current: () => rule,
+    run: (job) => new Promise((resolve) => {
+      job.signal.addEventListener("abort", () => release.set(job.id, () => resolve({ result: "cancelled" })));
+    }),
+  });
+  const first = runner.enqueue(key(1), facts);
+  const queued = runner.enqueue(key(2), facts);
+  const removed = runner.enqueue(key(3), facts);
+  expect(runner.runningIds()).toEqual(new Set([1]));
+  runner.runningIds().clear();
+  await setImmediate();
+  const cancel = runner.cancel((k) => k.triggerId !== 2);
+  expect((await removed).result.result).toBe("cancelled");
+  expect(runner.runningIds()).toEqual(new Set([1]));
+  release.get(1)!();
+  await cancel;
+  expect((await first).result.result).toBe("cancelled");
+  expect(runner.runningIds()).toEqual(new Set([2]));
+  await setImmediate();
+  const stopped = runner.stop();
+  expect(runner.runningIds()).toEqual(new Set([2]));
+  release.get(2)!();
+  await stopped;
+  expect((await queued).result.result).toBe("cancelled");
+  expect(runner.runningIds().size).toBe(0);
 });

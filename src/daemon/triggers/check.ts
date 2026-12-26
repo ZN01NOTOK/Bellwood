@@ -138,6 +138,7 @@ export function createCheckRunner(options: CheckOptions) {
 
   return {
     enqueue, cancel,
+    runningIds: () => new Set([...running.keys()].map(({ key }) => key.triggerId)),
     stop() {
       stopped = true;
       return cancel(() => true);

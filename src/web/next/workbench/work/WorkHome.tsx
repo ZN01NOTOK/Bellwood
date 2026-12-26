@@ -85,7 +85,8 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
           <ul>
             {active.map(graph => (
               <li key={graph.id} ref={rowRef(`active:${graph.id}`)}>
-                <ActiveGraph graph={graph} online={online} deviceName={deviceName} />
+                <ActiveGraph graph={graph} online={online} deviceName={deviceName}
+                  onOpen={access ? () => access.open({ view: "running", graphId: graph.id, title: graph.title }) : undefined} />
               </li>
             ))}
             {lines.map((line) => line.kind === "group" ? (

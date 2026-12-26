@@ -218,7 +218,7 @@ describe("Desktop Work and conversation decisions", () => {
     expect(needs).toHaveTextContent("现在上线");
     const progress = within(work()).getByRole("region", { name: "In progress" });
     expect(within(progress).getAllByRole("button", { name: /绑图的活|零散的活/ })).toHaveLength(2);
-    expect(within(progress).getAllByRole("button")).toHaveLength(3);
+    expect(within(progress).getAllByRole("button")).toHaveLength(4);
     expect(progress).toHaveTextContent("零散的活");
     await pointerClick(within(progress).getByRole("button", { name: /绑图的活/ }));
     expect(location.hash).toBe("#/w/30");

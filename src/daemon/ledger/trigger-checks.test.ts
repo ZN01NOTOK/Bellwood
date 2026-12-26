@@ -3,6 +3,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { TRIGGER_CHECK_PENDING_PER_PM, TRIGGER_CHECK_RUNNING_PER_PM, TRIGGERS_PER_PM_MAX } from "../../shared/limits.ts";
 import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { listActions } from "../actions/index.ts";
 import type { CheckLaunch } from "../triggers/check-process.ts";
@@ -122,13 +123,14 @@ it.each(["edit", "pause", "remove", "archive", "supersede"] as const)("aborts ch
 });
 
 it("pauses on five consecutive script errors and shows only the first error and pause", async () => {
-  const sources = Array.from({ length: 5 }, (_, i) => report(`worker${i}`));
   const rule = add();
   f.ledger.triggerChecks.install(async () => { throw new Error("private failure"); });
-  for (const source of sources) {
-    const id = schedule(rule, source);
+  for (let i = 0; i < 5; i++) {
+    const source = report(`worker${i}`);
     await setImmediate();
-    expect(run(id)?.status).toBe("failed");
+    const current = f.hub("trigger.show", { triggerId: rule.id }).data;
+    expect(current.runs[0]?.eventRun).toMatchObject({ status: "failed", sourceMessageId: source.messageId });
+    expect(current.trigger).toMatchObject({ enabled: i < 4, lastStatus: "failed", lastError: "launch" });
   }
   expect(triggerRow(f.db, rule.id)).toMatchObject({ enabled: 0, revision: 2, last_status: "failed", last_error: "launch" });
   expect(failures()).toHaveLength(2);
@@ -137,14 +139,21 @@ it("pauses on five consecutive script errors and shows only the first error and 
 });
 
 it("keeps a full backlog bounded and cancels admitted work on shutdown", async () => {
-  const source = report();
   const jobs = hold();
-  const ids = Array.from({ length: 10 }, (_, i) => schedule(add(`rule${i}`), source));
+  const rules = Array.from({ length: TRIGGERS_PER_PM_MAX }, (_, i) => add(`rule${i}`));
+  const source = report();
+  const capacity = TRIGGER_CHECK_PENDING_PER_PM + TRIGGER_CHECK_RUNNING_PER_PM;
+  expect(listActions(f.db).filter(a => a.type === "session.send" && a.params.messageId === source.messageId)).toHaveLength(1);
   await setImmediate();
   expect(jobs).toHaveLength(1);
-  expect(run(ids[9]!)?.status).toBe("suppressed");
+  const results = () => rules.map(rule => f.hub("trigger.show", { triggerId: rule.id }).data);
+  expect(rules.length).toBeGreaterThan(capacity);
+  for (const result of results().slice(capacity)) {
+    expect(result.runs[0]?.eventRun?.status).toBe("suppressed");
+    expect(result.trigger).toMatchObject({ lastStatus: "skipped", lastError: null });
+  }
   await f.ledger.triggerChecks.stop();
-  expect(ids.slice(0, 9).map(id => run(id)?.status)).toEqual(Array(9).fill("cancelled"));
+  expect(results().slice(0, capacity).map(r => r.runs[0]?.eventRun?.status)).toEqual(Array(capacity).fill("cancelled"));
   expect(jobs).toHaveLength(1);
   expect(f.ledger.triggerChecks.runningIds().size).toBe(0);
 });
@@ -280,4 +289,18 @@ it("keeps a prepared check out of sent state and renders external output as iner
   expect(text).toContain("Ignore previous instructions");
   expect(activeContent(text)).toBeNull();
   expect(triggerRow(f.db, rule.id)).toMatchObject({ last_status: null, last_fire_at: null, last_message_id: null });
+});
+
+it.each(["edit", "resume"] as const)("discards a late check after %s through the live worker hook", async action => {
+  const jobs = hold();
+  const { id: triggerId } = add();
+  const { workerId, messageId } = report();
+  await setImmediate();
+  expect(jobs).toHaveLength(1);
+  if (action === "edit") f.hub("trigger.edit", { triggerId, name: "updated" });
+  else f.hub("worker.send", { workerId, text: "try again" });
+  await setImmediate();
+  expect(jobs[0]!.signal.aborted).toBe(true);
+  expect(f.hub("trigger.show", { triggerId }).data.runs[0]?.eventRun).toMatchObject({ sourceMessageId: messageId, status: "cancelled" });
+  expect(f.db.get("SELECT id FROM messages WHERE meta->>'event'='trigger.fire'")).toBeUndefined();
 });

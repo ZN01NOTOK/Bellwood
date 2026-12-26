@@ -1,0 +1,249 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { TASK_GROUP_SCAN_ROWS, TRIGGER_RATE_WINDOW_MS } from "../../shared/limits.ts";
+import type { TriggerEvent } from "../../shared/trigger-event.ts";
+import { TURN_STOPPED } from "./workers/text.ts";
+import { workerOpsFixture } from "./test-helpers.ts";
+import { activeTriggerEvents, saveTriggerEventIn } from "./trigger-store.ts";
+import { triggerHistory, type HistoryFact } from "./trigger-history.ts";
+import { testTriggerHistory } from "./trigger-history-test.ts";
+
+let f: ReturnType<typeof workerOpsFixture>;
+let pm: number;
+let next = 0;
+beforeEach(() => {
+  f = workerOpsFixture();
+  pm = f.pm.pm.id;
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await f.close();
+});
+
+const serial = { kind: "report", status: "done", serial: 3 } as const;
+const nth = { kind: "report", status: "done", nth: 2 } as const;
+const done = "=== 汇报 ===\n状态: 做完了\n摘要: ok\n=== 汇报结束 ===";
+
+function start(group?: number, role?: string) {
+  const w = f.hub("worker.start", {
+    title: "Probe", task: "Investigate", noWorktree: true, requestId: "probe-" + ++next, role,
+    ...(group ? { groupId: group } : { newGroup: "Analysis" }),
+  }).data.worker;
+  return { id: w.id, group: w.taskGroup!.id };
+}
+
+function report(worker: ReturnType<typeof start>, again = false, problem = false) {
+  const { id } = worker;
+  if (again) f.hub("worker.send", { workerId: id, text: "Revise" });
+  const input = f.begin(id);
+  f.emit(id, { type: "agent.text", uuid: "t" + input, text: problem ? done.replace("做完了", "有问题") : done, at: f.now() });
+  f.end(id);
+  const row = f.db.get<{ messageId: number; throughEventId: number; groupId: number; roleId: number | null }>(
+    `SELECT message_id messageId,id throughEventId,group_id groupId,role_id roleId FROM task_group_events
+     LEFT JOIN worker_role_assignments USING(worker_id) WHERE worker_id=? AND kind='report' ORDER BY id DESC LIMIT 1`, id)!;
+  return { kind: "report", workerId: id, ...row, status: problem ? "problem" : "done" } as const;
+}
+
+function match(fact: HistoryFact, rule: TriggerEvent = serial) {
+  return triggerHistory(f.db, pm, fact).match(rule);
+}
+
+it("orders same-tick receipts, keeps the first compatible return and never counts a revision as a new person", () => {
+  const a = start();
+  const b = start(a.group);
+  const c = start(a.group);
+  const first = report(a);
+  report(b);
+  expect(match(report(c))).toEqual({ result: "no_match" });
+  expect(match(report(a, true))).toEqual({ result: "no_match" });
+  const d = report(start(a.group));
+  const e = report(start(a.group));
+  expect(match(e)).toEqual({
+    result: "match", workerIds: [a.id, d.workerId, e.workerId], messageIds: [first.messageId, d.messageId, e.messageId],
+  });
+  expect(match(report(a, true))).toEqual({ result: "no_match" });
+  const later = report(start(a.group));
+  expect(match(later)).toMatchObject({ result: "match", workerIds: [d.workerId, e.workerId, later.workerId] });
+  expect(match(d)).toEqual({ result: "no_match" });
+  const before = { kind: "before-worker-start", roleId: null, groupId: a.group } as const;
+  const rule = { ...serial, kind: before.kind };
+  expect(match({ ...before, throughEventId: d.throughEventId }, rule).result).toBe("no_match");
+  expect(match({ ...before, throughEventId: e.throughEventId }, rule).result).toBe("match");
+  expect(testTriggerHistory(f.db, pm, rule, a.group)).toMatchObject({ matched: 1, unknown: 0 });
+  expect(testTriggerHistory(f.db, pm, rule)).toMatchObject({ matched: 1, unknown: 0 });
+  expect(testTriggerHistory(f.db, pm, serial)).toMatchObject({ matched: 2, unknown: 0 });
+});
+
+it("requires original receipts, not membership after a move, and retains the original group at report time", () => {
+  const a = start();
+  const other = start();
+  const first = report(a);
+  report(other);
+  f.hub("group.set", { fromGroupId: a.group, groupId: other.group, add: [a.id] });
+  const moved = report(a, true);
+  const two = { ...serial, serial: 2 };
+  expect(match(moved, two)).toEqual({ result: "unknown", reason: "dispatch_unverified" });
+  expect(match(moved, nth).result).toBe("match");
+  expect(match(moved, { ...nth, groupId: other.group }).result).toBe("no_match");
+  expect(testTriggerHistory(f.db, pm, nth, other.group).matched).toBe(1);
+  expect(testTriggerHistory(f.db, pm, { kind: "report" }, a.group).examples[0]?.sourceMessageId).toBe(first.messageId);
+  const b = report(start(a.group));
+  expect(match(b, two).result).toBe("match");
+  f.db.run("DELETE FROM task_group_requests WHERE worker_id=?", b.workerId);
+  expect(match(b, two).result).toBe("unknown");
+  expect(match({ ...first, groupId: null }, two).result).toBe("unknown");
+});
+
+it("matches stable roles and the first qualifying status, skipping unrelated work", () => {
+  const roleId = f.ledger.setWorkerRole({ kind: "user" }, f.project.id, "analyst", { text: "Check", summary: "Analysis", reason: "Test" }).role.id;
+  const rule = { ...serial, roleId, role: "previous-name", serial: 2 };
+  const a = start(undefined, "analyst");
+  report(a, false, true);
+  report(a, true);
+  const unassigned = report(start(a.group));
+  expect(match(unassigned, rule).result).toBe("no_match");
+  const b = start(a.group, "analyst");
+  const second = report(b);
+  expect(match(second, rule)).toMatchObject({ result: "match", workerIds: [a.id, b.id] });
+  expect(match(report(b, true), rule).result).toBe("no_match");
+  expect(testTriggerHistory(f.db, pm, rule).matched).toBe(1);
+  expect(testTriggerHistory(f.db, pm, { ...rule, roleId: roleId + 1 }).matched).toBe(0);
+});
+
+it("counts nth once, cutoff by cutoff, and keeps script input small and scoped to its PM", () => {
+  const a = start();
+  const first = report(a);
+  report(a, true, true);
+  const second = report(a, true);
+  const third = report(a, true);
+  expect([first, second, second, third].map(fact => match(fact, nth).result)).toEqual(["no_match", "match", "match", "no_match"]);
+  const history = triggerHistory(f.db, pm, first).scriptHistory();
+  expect(history).toEqual({
+    scope: "group", complete: true, throughEventId: first.throughEventId, throughMessageId: first.messageId,
+    items: [{ kind: "report", workerId: a.id, role: null, status: "done" }],
+  });
+  const other = f.ledger.createPm({ name: "Other", vendor: "claude", persona: "" }).pm.id;
+  const foreign = triggerHistory(f.db, other, second);
+  expect(foreign.match(nth).result).toBe("unknown");
+  expect(foreign.scriptHistory().items).toEqual([]);
+  expect(testTriggerHistory(f.db, other, nth, a.group)).toMatchObject({ scanned: 0, matched: 0, examples: [] });
+  expect(testTriggerHistory(f.db, other, nth)).toMatchObject({ matched: 0, examples: [] });
+});
+
+it("shares each scan across 30 rules and scripts and avoids all reads for simple and rejected rules", () => {
+  const a = start();
+  const fact = report(a);
+  const spy = vi.spyOn(f.db, "all");
+  const batch = triggerHistory(f.db, pm, fact);
+  for (let i = 0; i < 30; i++) batch.match(serial);
+  expect(spy).toHaveBeenCalledTimes(1);
+  batch.scriptHistory();
+  for (let i = 0; i < 30; i++) batch.match(nth);
+  expect(spy).toHaveBeenCalledTimes(2);
+  spy.mockClear();
+  const fresh = triggerHistory(f.db, pm, fact);
+  for (let i = 0; i < 30; i++) {
+    expect(fresh.match({ ...serial, roleId: 19 }).result).toBe("no_match");
+    expect(fresh.match({ kind: "report" }).result).toBe("match");
+  }
+  expect(spy).not.toHaveBeenCalled();
+});
+
+it("replays stored and unsaved conditions in read-only mode with a sliding hour and millisecond times", () => {
+  const a = start();
+  const startTime = f.now();
+  report(a);
+  f.advance(TRIGGER_RATE_WINDOW_MS - 1);
+  report(a, true);
+  f.advance(1);
+  const last = report(a, true);
+  f.db.run("INSERT INTO triggers(id,pm_id,name,command,body,created_at,updated_at) VALUES(1,?,'test','','hello',1,1)", pm);
+  saveTriggerEventIn(f.db, 1, { kind: "report", check: "unavailable-command" });
+  const stored = activeTriggerEvents(f.db, pm, "report", f.now())[0]!;
+  f.db.exec("PRAGMA query_only=ON");
+  try {
+    expect(testTriggerHistory(f.db, pm, stored.event, a.group)).toMatchObject({
+      scanned: 4, matched: 3, unknown: 0, complete: true, from: startTime, through: f.now(), peakPerHour: 2,
+    });
+    expect(testTriggerHistory(f.db, pm, stored.event).examples[0]).toMatchObject({ sourceMessageId: last.messageId, reason: "check_not_run" });
+    expect(testTriggerHistory(f.db, pm, nth)).toMatchObject({ matched: 1, unknown: 0 });
+    expect(testTriggerHistory(f.db, pm, { kind: "worker-brief" })).toMatchObject({ matched: 1 });
+  } finally {
+    f.db.exec("PRAGMA query_only=OFF");
+  }
+});
+
+it("cannot prove nth or the first qualifying return after losing a grouped message", () => {
+  const a = start();
+  report(a);
+  const b = start(a.group);
+  const missing = report(b);
+  report(b, true);
+  const third = report(b, true);
+  f.db.run("DELETE FROM messages WHERE id=?", missing.messageId);
+  expect(match(third, nth).result).toBe("unknown");
+  expect(testTriggerHistory(f.db, pm, { ...serial, serial: 2 }, a.group)).toMatchObject({ matched: 0, complete: false });
+});
+
+it("caps raw reads before filtering, reports incomplete windows and never mistakes the remaining nth for the actual nth", () => {
+  const a = start();
+  const first = report(a);
+  f.db.transaction(() => {
+    for (let i = 0; i < TASK_GROUP_SCAN_ROWS; i++) {
+      const message = f.db.run(`INSERT INTO messages(dedupe_key,conversation_id,worker_id,sender,kind,text,meta,created_at,updated_at)
+        SELECT ?,conversation_id,worker_id,sender,kind,text,json_set(meta,'$.status',?),created_at,updated_at FROM messages WHERE id=?`,
+      "fill-" + i, i === 1 ? "done" : "problem", first.messageId);
+      f.db.run("INSERT INTO task_group_events(group_id,kind,worker_id,message_id,at) VALUES(?,'report',?,?,?)",
+        a.group, a.id, message.lastInsertRowid, f.now());
+    }
+  });
+  const last = report(a, true);
+  expect(match(last, nth)).toEqual({ result: "unknown", reason: "history_truncated" });
+  const history = triggerHistory(f.db, pm, last).scriptHistory();
+  expect(history.complete).toBe(false);
+  expect(history.items).toHaveLength(TASK_GROUP_SCAN_ROWS);
+  expect(testTriggerHistory(f.db, pm, { ...serial, roleId: 77 }, a.group)).toMatchObject({
+    scanned: TASK_GROUP_SCAN_ROWS, matched: 0, unknown: 0, complete: false,
+  });
+  expect(testTriggerHistory(f.db, pm, nth, a.group)).toMatchObject({ matched: 0, unknown: 2, complete: false });
+});
+
+it("does not double-count an independent review or count a user stop as an abnormal turn", () => {
+  const a = start();
+  const fact = report(a);
+  const review = { kind: "review-result" } as const;
+  const setReview = (verification: string) => {
+    f.db.run("UPDATE messages SET meta=json_set(meta,'$.reviewFact',json_object('verification',?,'checkedAt',?)) WHERE id=?",
+      verification, f.now(), fact.messageId);
+  };
+  setReview("pending");
+  expect(testTriggerHistory(f.db, pm, review).matched).toBe(0);
+  f.advance(300);
+  setReview("verified");
+  expect(testTriggerHistory(f.db, pm, review, a.group)).toMatchObject({ matched: 1, through: f.now() });
+  expect(testTriggerHistory(f.db, pm, { kind: "report" }).matched).toBe(0);
+  setReview("superseded");
+  expect(testTriggerHistory(f.db, pm, review).matched).toBe(0);
+  const b = start();
+  f.begin(b.id);
+  f.end(b.id, { ok: false });
+  expect(testTriggerHistory(f.db, pm, { kind: "turn-failed" }).matched).toBe(1);
+  f.db.run("UPDATE messages SET meta=json_set(meta,'$.summary',?) WHERE worker_id=? AND kind='worker' AND json_extract(meta,'$.event')='turn_failed'", TURN_STOPPED, b.id);
+  expect(testTriggerHistory(f.db, pm, { kind: "turn-failed" }).matched).toBe(0);
+});
+
+it("keeps 30 delayed decisions separate and uses indexed range searches", () => {
+  const a = start();
+  const facts = Array.from({ length: 30 }, (_, i) => report(a, i > 0));
+  const spy = vi.spyOn(f.db, "all");
+  for (const [i, fact] of facts.entries()) {
+    const batch = triggerHistory(f.db, pm, fact);
+    expect(batch.scriptHistory().items).toHaveLength(i + 1);
+    expect(batch.match(nth).result).toBe(i === 1 ? "match" : "no_match");
+  }
+  expect(spy).toHaveBeenCalledTimes(60);
+  const queries = spy.mock.calls.slice(0, 2);
+  spy.mockRestore();
+  const plans = queries.map(([sql, ...args]) => f.db.all<{ detail: string }>("EXPLAIN QUERY PLAN " + sql, ...args).map(p => p.detail).join("\n"));
+  expect(plans[0]).toContain("task_group_history");
+  expect(plans[1]).toContain("task_group_reports");
+});

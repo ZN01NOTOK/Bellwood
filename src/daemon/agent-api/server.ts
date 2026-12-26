@@ -1,3 +1,4 @@
+import { validateTriggerEvent } from "../../shared/trigger-event.ts";
 import { checkWorkerInput, groupIds, groupTarget, nameField, taskField, workerIdField, workerSchemas } from "../worker-input.ts";
 import { requireReviewMatch, resolveReviewTarget, verifyReviewRefs } from "../git/review-target.ts";
 import { dirname, resolve } from "node:path";
@@ -218,8 +219,10 @@ const BODY_SCHEMAS: Record<HubCommand, object> = {
   "trigger.add": {
     type: "object",
     additionalProperties: false,
-    required: ["name", "on", "body"],
+    required: ["name", "body"],
+    oneOf: [{ required: ["on"] }, { required: ["event"] }],
     properties: {
+      event: { type: "object" },
       name: nameField,
       on: { type: "string", minLength: 1 },
       body: taskField,
@@ -232,12 +235,17 @@ const BODY_SCHEMAS: Record<HubCommand, object> = {
   },
   "trigger.list": noArgs,
   "trigger.show": triggerIdOnly,
+  "trigger.test": {
+    type: "object", additionalProperties: false, oneOf: [{ required: ["triggerId"] }, { required: ["event"] }],
+    properties: { triggerId: workerIdField, event: { type: "object" }, groupId: workerIdField },
+  },
   "trigger.edit": {
     type: "object",
     additionalProperties: false,
     required: ["triggerId"],
-    anyOf: [{ required: ["name"] }, { required: ["on"] }, { required: ["body"] }, { required: ["maxPerHour"] }, { required: ["expiresMs"] }],
+    anyOf: [{ required: ["event"] }, { required: ["name"] }, { required: ["on"] }, { required: ["body"] }, { required: ["maxPerHour"] }, { required: ["expiresMs"] }],
     properties: {
+      event: { type: "object" },
       triggerId: workerIdField,
       name: nameField,
       on: { type: "string", minLength: 1 },
@@ -412,6 +420,11 @@ function checkFieldLimit(id: HubLimitId, value: string): void {
 }
 
 function checkFields(command: HubCommand, body: Record<string, unknown>): void {
+  if ((command === "trigger.add" || command === "trigger.edit" || command === "trigger.test") && body.event !== undefined) {
+    const result = validateTriggerEvent(body.event);
+    if (!result.ok) throw new HubError("invalid", result.error);
+    if (["on", "once", "workerId", "graphId"].some(key => key in body)) throw new HubError("invalid", "事件规则不能混用命令触发参数");
+  }
   for (const [field, id] of Object.entries(STRING_LIMITS[command] ?? {})) {
     const value = body[field];
     if (typeof value === "string") checkFieldLimit(id, value);

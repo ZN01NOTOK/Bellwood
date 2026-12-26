@@ -8,6 +8,7 @@ import { desktopPanePresentationOf, useDesktopShellFloor, useDesktopViewportFit 
 import { AreaRoot } from "../../ui/area.tsx";
 import { TargetIconButton } from "../../ui/button.tsx";
 import { Popover, PopoverTrigger, TargetPopoverContent } from "../../ui/popover.tsx";
+import { PanelActions } from "../../ui/panel.tsx";
 import { PanelLeftOpen } from "../../ui/target-icons.ts";
 import { TargetPane, TargetPaneGroup, TargetPaneHandle } from "../../ui/panes.tsx";
 import { useTerminalShortcut } from "../../use-project-terminal.ts";
@@ -34,7 +35,7 @@ function useColumnFocus(isCovered: boolean, isClosed: boolean) {
   const workButton = useRef<HTMLButtonElement>(null);
   const wasClosedHere = useRef(false);
   useLayoutEffect(() => {
-    if (isCovered && main.current?.contains(document.activeElement)) right.current?.querySelector("button")?.focus({ preventScroll: true });
+    if (isCovered && main.current?.contains(document.activeElement)) right.current?.querySelector<HTMLElement>('button:not([aria-haspopup="dialog"])')?.focus({ preventScroll: true });
   }, [isCovered]);
   useLayoutEffect(() => {
     if (!isClosed || !wasClosedHere.current) return;
@@ -69,7 +70,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const toggleTerminal = isTerminal ? closeColumn : column.openTerminal;
   const terminal = place.kind === "chat" ? column.terminal : null;
   useTerminalShortcut(toggleTerminal, !terminal?.online || !!model.navigation.nav.settings);
-  const floating = !showListColumn && showChatColumn;
+  const floating = !showListColumn;
   const list = useProjectNavigation(model, content, column.uncover, floating);
   const pm = content.active?.pm;
   const projects = <ProjectList model={model} shell={content} actions={list.actions} floating={floating} routerRef={list.routerRef} />;
@@ -104,7 +105,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
             {showListColumn && <TargetPaneHandle key="list-handle" label="Resize project list" line={false} onReset={() => reset("list")} />}
             <TargetPane key="project" id="project" minRem={chatRem + (isOpen ? panelRem : 0)}>
               <TargetPaneGroup id="project-columns">
-                <TargetPane key="chat" id="chat" minRem={chatRem} maxRem={isCovered ? 0 : undefined}>
+                <TargetPane key="chat" id="chat" leads={floating && !isCovered} headless={place.kind !== "none" && (place.kind !== "chat" || !content.active)} minRem={chatRem} maxRem={isCovered ? 0 : undefined}>
                   <div inert={isCovered} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
                     <div ref={main} className={isCovered ? "nw-covered flex min-h-0 flex-1 flex-col" : "relative flex min-h-0 min-w-0 flex-1 flex-col"}>
                       <MainColumn
@@ -114,7 +115,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                         pmId={pm?.id ?? null}
                         sideChats={sideChats}
                         onOpenWorker={column.openWorker}
-                        projects={toggle}
+                        projects={!isCovered && toggle}
                         onTitle={pm ? () => list.actions.info(model.current.key, pm.id) : undefined}
                         name={content.active?.name ?? null}
                         hasFiles={!!pm && pm.archivedAt == null && !!content.active?.folders.some(folder => folder.removedAt == null)}
@@ -136,28 +137,31 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                   <TargetPane
                     key="panel"
                     id="panel"
+                    leads={isCovered}
                     defaultRem={dragged.panel ?? columns.right}
                     minRem={panelRem}
                     maxRem={isCovered ? undefined : SHELL_PANEL_REM.max}
                     onCommit={(rem) => commit("panel", rem)}
                   >
                     <div ref={right} className="flex min-h-0 min-w-0 flex-1 flex-col">
-                      <RightColumn
-                        content={shown}
-                        sideChats={sideChats}
-                        start={column.sideChat.start}
-                        model={model}
-                        shell={content}
-                        terminal={column.terminal}
-                        files={column.files}
-                        onFilesLocation={column.remember}
-                        onBrowseFolder={column.openFiles}
-                        onOpenWorker={column.openWorker}
-                        onOpenMessage={showMessage}
-                        onOpenCard={showCard}
-                        onBack={column.canGoBack ? column.back : undefined}
-                        onClose={closeColumn}
-                      />
+                      <PanelActions value={isCovered && toggle}>
+                        <RightColumn
+                          content={shown}
+                          sideChats={sideChats}
+                          start={column.sideChat.start}
+                          model={model}
+                          shell={content}
+                          terminal={column.terminal}
+                          files={column.files}
+                          onFilesLocation={column.remember}
+                          onBrowseFolder={column.openFiles}
+                          onOpenWorker={column.openWorker}
+                          onOpenMessage={showMessage}
+                          onOpenCard={showCard}
+                          onBack={column.canGoBack ? column.back : undefined}
+                          onClose={closeColumn}
+                        />
+                      </PanelActions>
                     </div>
                   </TargetPane>
                 )}

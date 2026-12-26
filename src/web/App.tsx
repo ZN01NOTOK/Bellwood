@@ -17,7 +17,7 @@ import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import { WorkPanelToggle } from "./components/WorkPanel.tsx";
 import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
 import { useComputersDrafts, type ComputerRenameApi } from "./settings-drafts.ts";
-import { shellGateOf, type ShellGate } from "./shell-gate.ts";
+import { shellGateOf, SIGNED_OUT_TEST_ID, type ShellGate } from "./shell-gate.ts";
 import { Surface, SurfaceOutlet, SurfaceScope } from "./shell-surfaces.tsx";
 import { settingsBodies, WorkbenchSettings } from "./WorkbenchSettings.tsx";
 import { FullPage, WorkbenchSurfaces } from "./WorkbenchSurfaces.tsx";
@@ -26,7 +26,7 @@ import { DeviceReadsProvider, WaitingProvider } from "./data-view.ts";
 import { DeviceScope, FleetLooks } from "./device-scope.tsx";
 import { LOCAL_DEVICE, routeDeviceOf } from "./devices.ts";
 import { leaveNewDesktop, saveDesktopLook, useDesktopStart } from "./desktop-start.ts";
-import { useDesktopSwitch, useUnsentCheck } from "./desktop-switch.ts";
+import { useDesktopSwitch, useLongWait, useUnsentCheck } from "./desktop-switch.ts";
 import { ErrorBoundary } from "./error-boundary.ts";
 import { HEADER_ICON, HEADER_TOOL_CLASS, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
 import { mobileBack } from "./mobile/back.ts";
@@ -67,7 +67,7 @@ function sessionQuotaOf(state: HubState): ReturnType<typeof quotaUsage> {
 
 function gatePage(gate: ShellGate): React.ReactNode {
   if (gate.kind === "loading") return <FullPage busy title="Loading…" />;
-  if (gate.kind === "signed-out") return <FullPage testId="unauthenticated" title="Not signed in" lines={gate.lines} />;
+  if (gate.kind === "signed-out") return <FullPage testId={SIGNED_OUT_TEST_ID} title="Not signed in" lines={gate.lines} />;
   return (
     <FullPage
       title={gate.text}
@@ -479,17 +479,25 @@ function FirstRunProviderCheck({ client, onDone }: { client: HubClient; onDone: 
   return null;
 }
 
+const LeaveNext = () => <Button size="sm" onClick={leaveNewDesktop}>Back to current desktop</Button>;
+
+function NextLoading() {
+  return <div data-window-drag className="min-h-0 flex-1"><FullPage busy title="Loading…" action={useLongWait() && <LeaveNext />} /></div>;
+}
+
 function NextFailed() {
   const { problem, switchTo } = useDesktopSwitch();
   return (
-    <FullPage
-      title="The new desktop could not open"
-      lines={problem === null ? [] : [problem]}
-      action={<div className="flex gap-2">
-        <Button size="sm" onClick={leaveNewDesktop}>Back to current desktop</Button>
-        <Button size="sm" variant="ghost" onClick={() => switchTo("new")}>Try again</Button>
-      </div>}
-    />
+    <div data-window-drag className="min-h-0 flex-1">
+      <FullPage
+        title="The new desktop could not open"
+        lines={problem === null ? [] : [problem]}
+        action={<div className="flex gap-2">
+          <LeaveNext />
+          <Button size="sm" variant="ghost" onClick={() => switchTo("new")}>Try again</Button>
+        </div>}
+      />
+    </div>
   );
 }
 
@@ -505,7 +513,7 @@ function NextViews({ model, gate, load }: NewDesktopProps & { load: NonNullable<
   const { DesktopDiscard, DesktopGate, DesktopHost } = use(load());
   return (
     <UnsavedGuardProvider confirm={({ open, onKeep, onDiscard }) => <DesktopDiscard open={open} onKeep={onKeep} onDiscard={onDiscard} />}>
-      {gate ? <DesktopGate gate={gate} /> : model.content && <DesktopHost model={model} content={model.content} />}
+      {gate ? <div data-window-drag data-testid={gate.kind === "signed-out" ? SIGNED_OUT_TEST_ID : undefined} className="flex min-h-0 flex-1 flex-col"><DesktopGate gate={gate} /></div> : model.content && <DesktopHost model={model} content={model.content} />}
     </UnsavedGuardProvider>
   );
 }
@@ -513,9 +521,8 @@ function NextViews({ model, gate, load }: NewDesktopProps & { load: NonNullable<
 function NewDesktop({ model, gate }: NewDesktopProps) {
   return loadNext && (
     <div className="shell-surface flex h-full w-full min-w-0 flex-col overflow-hidden">
-      <div aria-hidden="true" data-window-drag className="window-controls-space shrink-0" />
       <ErrorBoundary onError={forgetNext} fallback={() => <UnsavedGuardProvider><NextFailed /></UnsavedGuardProvider>}>
-        <Suspense fallback={<FullPage busy title="Loading…" />}>
+        <Suspense fallback={<NextLoading />}>
           <NextViews model={model} gate={gate} load={loadNext} />
         </Suspense>
       </ErrorBoundary>

@@ -1,11 +1,14 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeviceInfo, StateSnapshot } from "../shared/index.ts";
 import type { ChatHostValue } from "./chat-host.tsx";
 import type { ShellContent } from "./components/WorkPanelShell.tsx";
-import type { DesktopViews, SettingsWindowProps } from "./next/views.tsx";
+import type { DesktopViews } from "./next/views.tsx";
 import type { FakeApi } from "./test-utils.ts";
+import { WAY_OUT_AFTER_MS } from "./limits.ts";
+import { SIGNED_OUT_TEST_ID } from "./shell-gate.ts";
 import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 
 const KEY = "agent-hub.desktopProgress.v1";
@@ -26,13 +29,18 @@ afterEach(() => {
   delete document.documentElement.dataset.startShell;
 });
 
+const DEFAULT_VIEWS: DesktopViews = {
+  workbench: ({ content }) => <button onClick={content.openSettings}>Settings</button>,
+  settings: ({ open, onClose }) => open && <div role="dialog" aria-label="Settings"><button onClick={onClose}>Close</button></div>,
+};
+
 interface Boot {
   hash?: string;
   /** What this window stored before it loaded. */
   stored?: "new" | null;
   mode?: string;
   size?: [number, number];
-  views?: DesktopViews;
+  views?: Partial<DesktopViews>;
   finished?: number;
   remote?: boolean;
   setup?: (api: FakeApi) => void;
@@ -51,7 +59,7 @@ async function boot({ hash = "#/c/1", stored = "new", mode = "desktop-progress",
     addEventListener: (_: string, cb: () => void) => listeners.add(cb),
     removeEventListener: (_: string, cb: () => void) => listeners.delete(cb),
   }));
-  vi.doMock("./next/views.tsx", () => ({ desktopViews: views }));
+  vi.doMock("./next/views.tsx", () => ({ desktopViews: { ...DEFAULT_VIEWS, ...views } }));
   const [{ App }, { startDesktop }, utils] = await Promise.all([import("./App.tsx"), import("./desktop-start.ts"), import("./test-utils.ts")]);
   const { FakeApi, installFakeWebSocket, makeConvSnapshot, makePm, makeProject, makeSnapshot } = utils;
   const api = new FakeApi(makeSnapshot({
@@ -98,7 +106,6 @@ describe("the way in", () => {
     expect(within(settings).getByRole("switch", { name: "Notifications" })).toBeInTheDocument();
     expect(within(settings).queryByRole("switch", { name: "New desktop" })).toBeNull();
     expect(shell()).toBe("desktop");
-    expect(screen.queryByRole("button", { name: BACK })).toBeNull();
   });
 
   it("is one switch in General that stores the choice at the same address", async () => {
@@ -120,66 +127,10 @@ describe("the way in", () => {
     expect(shell()).toBe("mobile");
     resize(1280, 844);
     expect(shell()).toBe("mobile");
-    expect(screen.queryByRole("button", { name: BACK })).toBeNull();
   });
 });
 
 describe("the new desktop", () => {
-  it("shows what is missing instead of the outgoing desktop, and starts nothing", async () => {
-    const { shell, writes } = await boot();
-    expect(await back()).toBeInTheDocument();
-    expect(screen.getByRole("main")).toHaveTextContent("Not ready yet");
-    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
-    expect(screen.queryByRole("searchbox")).toBeNull();
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(shell()).toBeNull();
-    expect(writes()).toEqual([]);
-  });
-
-  it("goes back through the stored choice", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const { user } = await boot();
-    await user.click(await back());
-    expect(sessionStorage.getItem(KEY)).toBeNull();
-  });
-
-  it("says why it stays when the choice cannot be stored", async () => {
-    const { user } = await boot();
-    const button = await back();
-    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new DOMException("denied", "SecurityError"); });
-    await user.click(button);
-    expect(await screen.findByRole("alert")).toHaveTextContent("This window can't save the choice, so nothing changed.");
-  });
-
-  it("covers an unfinished Settings address and closes back to the page below", async () => {
-    const { user } = await boot({ hash: "#/settings/providers", views: { workbench: () => <p>Chat</p> } });
-    const settings = await screen.findByRole("region", { name: "Settings" });
-    expect(settings).toHaveTextContent("Not ready yet");
-    await user.click(within(settings).getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(location.hash).not.toContain("settings"));
-    expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
-    expect(screen.getByRole("main")).toBeVisible();
-  });
-
-  it("opens in Settings while that is the only finished screen, once, with the values of the current desktop", async () => {
-    const seen: SettingsWindowProps[] = [];
-    const { user } = await boot({ views: { settings: (props) => {
-      seen.push(props);
-      return props.open && <div role="dialog" aria-label="Settings"><button onClick={props.onClose}>Close</button><button onClick={() => props.onSectionChange("providers")}>Providers</button></div>;
-    } } });
-    const settings = await screen.findByRole("dialog", { name: "Settings" });
-    expect(seen.at(-1)).toMatchObject({ open: true, device: "", devices: null, localServer: expect.anything(), notify: expect.anything(), rename: { rename: null }, relayDraft: { open: false } });
-    await user.click(within(settings).getByRole("button", { name: "Providers" }));
-    expect(location.hash).toBe("#/settings/providers");
-    expect(seen.at(-1)!.section).toBe("providers");
-    await user.click(within(settings).getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(location.hash).toBe("#/c/1"));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("main")).toHaveTextContent("Not ready yet");
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    expect(await screen.findByRole("dialog", { name: "Settings" })).toBeInTheDocument();
-  });
-
   it("keeps the main window, its draft and the chat values under Settings", async () => {
     const hosts: ChatHostValue[] = [];
     let content!: ShellContent;
@@ -189,8 +140,7 @@ describe("the new desktop", () => {
       return <textarea aria-label="Draft" />;
     };
     const { user } = await boot({ views: {
-      workbench: (props) => { content = props.content; return <Chat />; },
-      settings: ({ open, onClose }) => open && <div role="dialog" aria-label="Settings"><button onClick={onClose}>Close</button></div>,
+      workbench: (props) => { content = props.content; return <><Chat /><button onClick={content.openSettings}>Settings</button></>; },
     } });
     const draft = await screen.findByRole("textbox", { name: "Draft" });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -261,10 +211,53 @@ describe("before there is a workbench", () => {
     expect(await back()).toBeInTheDocument();
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
+
+  describe.each([["new", "new"], ["current", null]] as const)("on the %s desktop", (_, stored) => {
+    it.each([
+      ["signed out", 401, () => screen.findByText("Not signed in"), 1],
+      ["failed", 500, () => screen.findByRole("button", { name: /^(Try again|Retry)$/ }), 0],
+      ["loading", null, () => screen.findByRole(stored ? "img" : "status", stored ? { name: "Loading" } : {}), 0],
+    ] as const)("marks the page for the Mac app only when signed out: %s", async (_, status, shown, marks) => {
+      await boot({ stored, setup: (api) => { api.state = () => status === null ? new Promise(() => {}) : { status, body: { error: "x" } }; } });
+      expect(await shown()).toBeInTheDocument();
+      expect(screen.queryAllByTestId(SIGNED_OUT_TEST_ID)).toHaveLength(marks);
+    });
+  });
+
+  it("carries the mark that the Mac app looks for", () => {
+    const looked = [...readFileSync("apps/macos/MainWindowController.swift", "utf8").matchAll(/data-testid=\\?"([^"\\]+)/g)].map(([, id]) => id);
+    expect(looked).toEqual([SIGNED_OUT_TEST_ID, SIGNED_OUT_TEST_ID]);
+  });
+
+  it("goes back through the stored choice, or says why it stays", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { user } = await boot({ setup: (api) => { api.state = () => ({ status: 401, body: {} }); } });
+    const button = await back();
+    const remove = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new DOMException("denied", "SecurityError"); });
+    await user.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("This window can't save the choice, so nothing changed.");
+    remove.mockRestore();
+    await user.click(button);
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it("offers the way back from a load only once it takes long", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await boot({ setup: (api) => { api.state = () => new Promise(() => {}); } });
+      act(() => { vi.advanceTimersByTime(WAY_OUT_AFTER_MS - 1); });
+      expect(screen.getByRole("img", { name: "Loading" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: BACK })).toBeNull();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(screen.getByRole("button", { name: BACK })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("a new desktop that breaks", () => {
-  const broken: DesktopViews = { workbench: () => { throw new Error("broken view"); } };
+  const broken: Partial<DesktopViews> = { workbench: () => { throw new Error("broken view"); } };
   beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
 
   it("forgets the choice at once and goes back in this window without storage", async () => {
@@ -285,13 +278,4 @@ describe("a new desktop that breaks", () => {
     await user.click(await screen.findByRole("button", { name: "Try again" }));
     expect(sessionStorage.getItem(KEY)).toBe("new");
   });
-});
-
-it("connects a slot for every area with a finished screen", async () => {
-  vi.doUnmock("./next/views.tsx");
-  const [{ desktopViews }, settings, profile, chat, workbench] = await Promise.all([
-    import("./next/views.tsx"), import("./next/settings/screens.ts"), import("./next/profile/screens.ts"), import("./next/chat/screens.ts"), import("./next/workbench/screens.ts"),
-  ]);
-  expect(desktopViews.settings !== undefined).toBe(settings.screens.length > 0);
-  expect(desktopViews.workbench !== undefined).toBe([chat, profile, workbench].some(({ screens }) => screens.length > 0));
 });

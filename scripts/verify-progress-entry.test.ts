@@ -6,7 +6,7 @@ import { REPO_ROOT } from "./stage-runtime-common.ts";
 import { PROGRESS_ENTRY_MARKS, progressEntryFiles } from "./verify-progress-entry.ts";
 
 it("finds the way into the unfinished desktop in any built script, by words that the source still uses", () => {
-  const source = ["src/web/desktop-start.ts", "src/web/next/frame.tsx", "src/web/App.tsx"].map((file) => readFileSync(join(REPO_ROOT, file), "utf8")).join("\n");
+  const source = ["src/web/desktop-start.ts", "src/web/next/index.tsx", "src/web/App.tsx"].map((file) => readFileSync(join(REPO_ROOT, file), "utf8")).join("\n");
   for (const mark of PROGRESS_ENTRY_MARKS) expect(source).toContain(mark);
 
   const dist = mkdtempSync(join(tmpdir(), "bellwood-progress-entry-"));

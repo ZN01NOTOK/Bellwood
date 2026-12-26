@@ -18,8 +18,8 @@ const slots = vi.hoisted(() => {
 vi.mock("../views.tsx", async (load) => {
   const { desktopViews } = await load<typeof import("../views.tsx")>();
   const views: DesktopViews = {
-    workbench: (props) => <>{slots.edit && <Edit />}{desktopViews.workbench!(props)}</>,
-    settings: (props) => slots.settings ? desktopViews.settings!(props) : props.open && <div role="dialog" aria-label="Settings"><button onClick={props.onClose}>Close Settings</button></div>,
+    workbench: (props) => <>{slots.edit && <Edit />}{desktopViews.workbench(props)}</>,
+    settings: (props) => slots.settings ? desktopViews.settings(props) : props.open && <div role="dialog" aria-label="Settings"><button onClick={props.onClose}>Close Settings</button></div>,
   };
   return { desktopViews: views };
 });
@@ -207,6 +207,20 @@ it("moves the focus into the column that covers the conversation, and back when 
   expect(work()).toHaveFocus();
 });
 
+it.each([1280, 700, 580])("opens Settings from the projects at %i px while a column is open", async (width) => {
+  slots.settings = true;
+  const user = await open("#/w/90");
+  setWidth(width);
+  if (!projects()) await user.click(screen.getByRole("button", { name: "Open projects" }));
+  await user.click(within(projects()!).getByRole("button", { name: "Settings" }));
+  const settings = await screen.findByRole("dialog", { name: "Settings" });
+  expect(within(settings).getByRole("switch", { name: "New desktop" })).toBeChecked();
+  expect(location.hash).toBe("#/settings/scale");
+  await user.click(within(settings).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(side("#9 Fix the double charge")).toBeInTheDocument();
+});
+
 it("keeps both columns under Settings", async () => {
   const user = await open();
   await user.click(work());
@@ -271,7 +285,9 @@ it("leaves Router and a project that is gone without a side column", async () =>
   await waitFor(() => expect(screen.queryByRole("region", { name: "Billing" })).toBeNull());
   expect(screen.queryByRole("button", { name: "Work" })).toBeNull();
   act(() => { location.hash = "#/c/404"; });
-  expect(await screen.findByRole("alert")).toHaveTextContent("Project not available yet");
+  const missing = await screen.findByRole("alert");
+  expect(missing).toHaveTextContent("Project not available yet");
+  expect(missing.closest("[data-window-drag]")).not.toBeNull();
 });
 
 it("shares one column between Terminal and Work and keeps the terminal page under Settings", async () => {
@@ -582,4 +598,21 @@ it("gives the focus to the list when the window grew while the creation dialog w
   setWidth(700);
   await user.keyboard("{Escape}");
   await waitFor(() => expect(showList()).toHaveFocus());
+});
+
+it("gives the window controls room in the first column, and lets every header move the window", async () => {
+  const leading = () => [...document.querySelectorAll<HTMLElement>(".native-leading-pane [data-shell-header]")].map((header) => header.closest("section"));
+  const user = await open("#/w/90");
+  const worker = side("#9 Fix the double charge")!;
+  expect(projects()!.previousElementSibling).toHaveClass("window-controls-space");
+  expect(projects()!.previousElementSibling).toHaveAttribute("data-window-drag");
+  expect(leading()).toEqual([]);
+  for (const region of [chat(), worker]) expect(region.querySelector("header")).toHaveAttribute("data-window-drag");
+  setWidth(700);
+  expect(leading()).toEqual([chat()]);
+  await user.click(showList());
+  expect(projects()!.previousElementSibling).toBeNull();
+  await user.keyboard("{Escape}");
+  setWidth(580);
+  expect(leading()).toEqual([worker]);
 });

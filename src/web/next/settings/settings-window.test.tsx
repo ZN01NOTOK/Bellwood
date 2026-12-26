@@ -214,7 +214,7 @@ describe("General", () => {
   ] as const)("offers no switch while notifications are %s", async (permission, text) => {
     await openWindow({ notify: { ...granted, permission, enabled: false } });
     expect(within(row("Notify me when it’s my turn")).getByText(text)).toBeInTheDocument();
-    expect(within(settings()).queryByRole("switch")).toBeNull();
+    expect(within(row("Notify me when it’s my turn")).queryByRole("switch")).toBeNull();
   });
 });
 
@@ -277,12 +277,12 @@ describe("Version", () => {
   it("goes back from a running check to the control before it, round the window, and stays there", async () => {
     const { user, answer } = await checkFromKeyboard();
     const back = async () => { await user.tab({ shift: true }); return document.activeElement; };
-    expect(await back()).toBe(within(settings()).getByRole("switch"));
-    expect(await back()).toBe(within(settings()).getByRole("combobox", { name: "Theme" }));
+    expect(await back()).toBe(within(settings()).getByRole("switch", { name: "New desktop" }));
+    expect(await back()).toBe(within(settings()).getByRole("switch", { name: "Notify me when it’s my turn" }));
     await answer({ status: 200, body: upToDate });
     await pass(ANSWERED_NOTICE_MS);
     expect(refresh()).toBeInTheDocument();
-    expect(within(settings()).getByRole("combobox", { name: "Theme" })).toHaveFocus();
+    expect(within(settings()).getByRole("switch", { name: "Notify me when it’s my turn" })).toHaveFocus();
   });
 
   it("goes on with a check while another page is open, and tells there is a failure on the way back", async () => {

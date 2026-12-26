@@ -139,7 +139,7 @@ export const MessageList = memo(function MessageList({
     setSeeking(null);
     onCancelJump?.();
   }, [onCancelJump]);
-  const { ref, contentRef, following, away, disengage, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
+  const { ref, contentRef, following, away, disengage, scrollToBottom, loadOlder } = useStickToBottom({
     lastKey,
     streaming,
     onNavigate: cancelSeek,
@@ -208,7 +208,7 @@ export const MessageList = memo(function MessageList({
 
   return (
     <div className="relative flex h-full flex-col">
-      <div className="messages messages-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain" ref={ref} role="log" tabIndex={0} aria-label="Messages" onScroll={onScroll}>
+      <div className="messages messages-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain" ref={ref} role="log" tabIndex={0} aria-label="Messages">
         <div className="relative flex min-h-full flex-col pt-8 pb-12" ref={contentRef} style={{ overflowAnchor: streaming && !following ? "none" : undefined }} data-stream-follow={(streaming && following) || undefined}>
           {hasMore && (
             <button

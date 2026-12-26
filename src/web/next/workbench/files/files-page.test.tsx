@@ -375,6 +375,7 @@ describe("the text of a file", () => {
   const body = () => document.querySelector<HTMLElement>(".t-panel-body")!;
   const page = () => document.querySelector<HTMLElement>(".t-code-page")!;
   const scroll = (el: HTMLElement, top: number) => {
+    Object.defineProperty(el, "scrollHeight", { configurable: true, value: 1000 });
     fireEvent.wheel(el);
     el.scrollTop = top;
     fireEvent.scroll(el);
@@ -529,6 +530,7 @@ describe("a file from a conversation", () => {
     await screen.findByText("Read me");
     await press("Source");
     const code = screen.getByRole("group", { name: "README.md" });
+    Object.defineProperty(code, "scrollHeight", { configurable: true, value: 1000 });
     fireEvent.wheel(code);
     code.scrollTop = 80;
     fireEvent.scroll(code);

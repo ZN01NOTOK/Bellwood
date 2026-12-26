@@ -22,6 +22,8 @@ export const POPUP_SEARCH_MAX_CHARS = 128;
 // How long a question that was answered elsewhere keeps saying so.
 export const ANSWERED_NOTICE_MS = 2_000;
 export const TOAST_MS = 4_000;
+// A load that takes longer than this offers the way out of the new desktop. A normal one never shows it.
+export const WAY_OUT_AFTER_MS = 3_000;
 // Under the fade at the top of the conversation with Router.
 export const ROUTER_CARD_TOP_PX = 24;
 export const NEAR_BOTTOM_DISTANCE_PX = 80;

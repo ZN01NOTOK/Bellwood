@@ -1,6 +1,7 @@
 import { defaultRangeExtractor, measureElement, observeElementRect, useVirtualizer, type Range, type ReactVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { LOAD_OLDER_DISTANCE_PX } from "./limits.ts";
+import { whenSettled } from "./scroll-ends.ts";
 import { useRootRemPx } from "./shell-layout.ts";
 import type { OlderState } from "./state.ts";
 import type { MessageId } from "../shared/index.ts";
@@ -111,7 +112,8 @@ export function useVirtualRows({ scrollRef, listRef, count, getItemKey, followin
     const isRescaled = measuredRem.current !== remPx;
     measuredRem.current = remPx;
     // The virtualizer anchors prepended rows but not a change of the content above the list (the load-earlier button unmounting with the last page).
-    if (el && !isRescaled && marginRef.current !== null && margin !== marginRef.current && !isAtBottom(el)) el.scrollTop += margin - marginRef.current;
+    const moved = marginRef.current === null ? 0 : margin - marginRef.current;
+    if (el && !isRescaled && moved !== 0 && !isAtBottom(el)) whenSettled(el, () => { el.scrollTop += moved; });
     marginRef.current = margin;
     setScrollMargin(margin);
   }, [scrollRef, listRef, headLayoutKey, remPx]);

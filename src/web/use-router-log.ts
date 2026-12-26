@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
 import { ROUTER_CARD_TOP_PX } from "./limits.ts";
 import type { RouterStreamEntry } from "./router-stream.ts";
+import { whenSettled } from "./scroll-ends.ts";
 import { useStickToBottom } from "./useStickToBottom.ts";
 
 const stampOf = (entry: RouterStreamEntry | undefined): string =>
@@ -18,19 +19,13 @@ export function useRouterLog({ entries, ownCount, hasMore, isLoading, hasFailed,
 }) {
   const canLoadOlder = hasMore && !isLoading && !hasFailed;
   const headKey = entries[0]?.key ?? "empty";
-  const { ref, contentRef, away, disengage, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
+  const { ref, contentRef, away, disengage, scrollToBottom, loadOlder } = useStickToBottom({
     lastKey: stampOf(entries.at(-1)),
     ownCount,
     headKey,
     canLoadOlder,
     onLoadOlder: onLoadEarlier,
   });
-  useEffect(() => {
-    const log = ref.current;
-    if (!log) return;
-    log.addEventListener("scroll", onScroll, { passive: true });
-    return () => log.removeEventListener("scroll", onScroll);
-  }, [ref, onScroll]);
 
   // A page that does not fill the view can never be scrolled, so nothing else would ask for the one before it.
   const fill = useEffectEvent(() => {
@@ -43,7 +38,11 @@ export function useRouterLog({ entries, ownCount, hasMore, isLoading, hasFailed,
     const log = ref.current;
     if (!log) return;
     disengage();
-    log.scrollTop += part.getBoundingClientRect().top - log.getBoundingClientRect().top - ROUTER_CARD_TOP_PX;
+    whenSettled(log, () => {
+      // A part can go away before the bounce is over, and then it has no place to go to.
+      if (!part.isConnected) return;
+      log.scrollTop += part.getBoundingClientRect().top - log.getBoundingClientRect().top - ROUTER_CARD_TOP_PX;
+    });
   }, [ref, disengage]);
   return { logRef: ref, contentRef, away, toEnd: scrollToBottom, loadEarlier: loadOlder, show };
 }

@@ -13,7 +13,10 @@ export interface WorkAnchor {
   key: string;
   openGroup?: string;
   control: string;
+  /** How far below the top of the view the row is while the view rests. */
   offset: number;
+  /** Where the end of the list was, when the view stood past it in a bounce. */
+  end?: number;
   next?: string;
   prev?: string;
   /** The row was pressed while the list stood at its very top, so rows that came above it since may show. */

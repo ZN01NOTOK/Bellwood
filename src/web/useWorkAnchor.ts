@@ -1,7 +1,8 @@
 import { useCallback, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { WORK_PAGE_EDGE_PX } from "./limits.ts";
+import { isBouncing, restingTop } from "./scroll-ends.ts";
 import type { WorkResult } from "./useWorkPage.ts";
-import type { WorkAccess, WorkAnchor } from "./work-visit.ts";
+import type { WorkAccess, WorkAnchor, WorkVisit } from "./work-visit.ts";
 
 /** How a presentation reads a place off its rows and gives one the focus. */
 interface Ways {
@@ -19,17 +20,27 @@ function rowsIn(body: HTMLElement, live = false) {
 function remember(body: HTMLElement, target?: HTMLElement): WorkAnchor | undefined {
   if (target?.closest('[data-control="disclosure"]')) return;
   const rows = rowsIn(body);
-  const top = body.getBoundingClientRect().top;
+  const past = isBouncing(body) ? body.scrollTop - restingTop(body) : 0;
+  const top = body.getBoundingClientRect().top - past;
   const row = target?.closest<HTMLElement>("[data-work-row]") ?? rows.find(el => el.getBoundingClientRect().bottom > top);
   if (!row) return;
   const i = rows.indexOf(row);
   return { key: row.dataset.workRow!, control: target?.closest<HTMLElement>("[data-control]")?.dataset.control ?? (target ? "title" : ""),
     openGroup: row.closest<HTMLElement>("[data-open-group]")?.dataset.openGroup,
-    offset: row.getBoundingClientRect().top - top, next: rows[i + 1]?.dataset.workRow, prev: rows[i - 1]?.dataset.workRow };
+    offset: row.getBoundingClientRect().top - top, ...(past > 0 && { end: restingTop(body) }), next: rows[i + 1]?.dataset.workRow, prev: rows[i - 1]?.dataset.workRow };
 }
 
 function liveGroup(anchor?: WorkAnchor) {
   return !!anchor?.openGroup || anchor?.control === "details";
+}
+
+/** The anchor's row, or the closest one left, and where the view rests with it in its place. */
+function placeOf(body: HTMLElement, anchor: WorkAnchor | undefined, hasNewer: boolean) {
+  const rows = anchor ? rowsIn(body, liveGroup(anchor)) : [];
+  const row = anchor && [anchor.key, anchor.next, anchor.prev].map(key => rows.find(el => el.dataset.workRow === key)).find(Boolean);
+  const start = row ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
+  const atTop = !row || (anchor!.atTop && !hasNewer && start + row.offsetHeight <= body.clientHeight);
+  return { row, target: atTop ? 0 : start - anchor!.offset };
 }
 
 function focusRow(body: HTMLElement, row: Element | null | undefined, control: string) {
@@ -88,7 +99,9 @@ function seesStart(body: HTMLElement, start: string | undefined): boolean {
 
 function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | null, ready: boolean, list: WorkResult | undefined, ways: Ways, { start: first, order }: WorkRows = NO_ROWS) {
   const pending = useRef<"restore" | WorkAnchor | undefined>("restore");
-  const placed = useRef<WorkAccess["visit"]>(undefined);
+  const placed = useRef<WorkVisit>(undefined);
+  /** The visit whose place waits for the end of a bounce, which a write would break off. Its anchor stays as it is until then. */
+  const held = useRef<WorkVisit>(undefined);
   const visit = access?.visit;
   const version = [list?.version ?? access?.revision, order].join();
   useLayoutEffect(() => {
@@ -97,12 +110,16 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
   }, [version, visit]);
   function load(next: boolean) {
     if (!list?.canPage || !ref.current || list.failed || !(next ? list.more : list.newer)) return;
-    pending.current = ways.remember(ref.current);
+    pending.current = held.current ? visit?.anchor : ways.remember(ref.current);
     if (next) list.next();
     else list.previous();
   }
   useLayoutEffect(() => {
     const body = ref.current;
+    if (held.current && (held.current !== visit || !access?.visible)) {
+      if (held.current === visit) pending.current = "restore";
+      held.current = undefined;
+    }
     const request = pending.current;
     if (!body || !visit || !access?.visible || list?.loading || list?.placed === false || !request) return;
     const focus = request === "restore";
@@ -114,12 +131,18 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
     // Rows replaced later under a reader who is already here must not take the focus from another field.
     const mayFocus = placed.current !== visit || document.activeElement === null || document.activeElement === document.body;
     if (ready) placed.current = visit;
-    const rows = anchor ? rowsIn(body, live) : [];
-    const row = anchor && [anchor.key, anchor.next, anchor.prev].map(key => rows.find(el => el.dataset.workRow === key)).find(Boolean);
-    const start = row ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
-    const atTop = !row || (anchor!.atTop && !list?.newer && start + row.offsetHeight <= body.clientHeight);
-    const target = atTop ? 0 : start - anchor!.offset;
-    if (row) body.scrollTop = target;
+    const { row, target } = placeOf(body, anchor, !!list?.newer);
+    held.current = undefined;
+    if (row && isBouncing(body)) {
+      if (target !== (anchor!.end ?? restingTop(body))) {
+        held.current = visit;
+        visit.remember(anchor);
+      }
+    } else if (row && anchor!.end !== undefined && body.scrollTop > anchor!.end) {
+      // A new page moved the end away under the bounce, so the view stays where it got to and only follows its row.
+      if (target !== anchor!.end) body.scrollTop += target - anchor!.end;
+      visit.remember(ways.remember(body));
+    } else if (row && target !== body.scrollTop) body.scrollTop = target;
     const range = body.scrollHeight - body.clientHeight;
     // Too few rows below to put the reader's row back where it was, so the next page comes first.
     if (list?.more && list.canPage && !list.failed && body.clientHeight > 0 && (range < WORK_PAGE_EDGE_PX || target > range + 1)) {
@@ -129,7 +152,7 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
     }
     if (anchor) {
       if (focus && anchor.control && mayFocus) ways.focus(body, row, anchor.control);
-      if (live && !anchor.control && row?.dataset.workRow !== anchor.key) visit.remember(ways.remember(body));
+      if (live && !held.current && !anchor.control && row?.dataset.workRow !== anchor.key) visit.remember(ways.remember(body));
     }
     // The very top cannot be scrolled up, so nothing else would ask for the rows above it.
     if (ways.opensUp && ready && body.clientHeight > 0 && seesStart(body, first)) load(false);
@@ -138,14 +161,25 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
     cancel() {
       pending.current = undefined;
       placed.current = visit;
+      if (held.current && ref.current) visit?.remember(ways.remember(ref.current));
+      held.current = undefined;
     },
     clicked(body: HTMLElement, target: HTMLElement) {
       const place = ways.remember(body, target);
+      held.current = undefined;
       visit?.remember(place && ways.opensUp && body.scrollTop <= 0 ? { ...place, atTop: true } : place);
     },
     scrolled(body: HTMLElement) {
       if (!visit || pending.current === "restore") return;
-      visit.remember(ways.opensUp && body.scrollTop <= 0 && !list?.newer ? undefined : ways.remember(body));
+      const isOver = held.current && !isBouncing(body);
+      if (isOver) {
+        held.current = undefined;
+        const { row, target } = placeOf(body, visit.anchor, !!list?.newer);
+        if (row && target !== body.scrollTop) body.scrollTop = target;
+      }
+      if (!held.current) visit.remember(ways.opensUp && body.scrollTop <= 0 && !list?.newer ? undefined : ways.remember(body));
+      // A page asked for during the bounce must not move the view by the same change again.
+      if (isOver && pending.current) pending.current = visit.anchor;
       if (body.scrollHeight - body.scrollTop - body.clientHeight < WORK_PAGE_EDGE_PX) load(true);
       else if (seesStart(body, first)) load(false);
     },

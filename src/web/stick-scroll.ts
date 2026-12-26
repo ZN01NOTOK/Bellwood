@@ -1,4 +1,5 @@
 import { SCROLL_ROUNDING_PX } from "./limits.ts";
+import { restingTop, scrollRange } from "./scroll-ends.ts";
 
 export interface ScrollLayout {
   readonly scrollHeight: number;
@@ -19,6 +20,8 @@ export interface StickScrollInput extends ScrollLayout {
   readonly resumeOnClamp?: boolean;
   /** While a reply streams, any unexplained upward drift is the reader leaving; otherwise only a jump beyond the stick distance is. */
   readonly streaming?: boolean;
+  /** The view comes back from a bounce, which may end a little before an end that has moved on. */
+  readonly bouncing?: boolean;
 }
 
 export interface StickScrollState {
@@ -33,17 +36,21 @@ export interface CoalescedBottomScroller {
 }
 
 export function shouldDisengageStick(input: StickScrollInput): StickScrollState {
-  const maxTop = Math.max(0, input.scrollHeight - input.clientHeight);
-  const gap = maxTop - input.scrollTop;
+  const maxTop = scrollRange(input);
+  // A bounce past either end is no move of the reader, so only resting positions are compared.
+  const top = restingTop(input);
+  const gap = maxTop - top;
   const nearBottom = gap <= input.stickDistancePx;
   const prev = input.prevLayout ?? input;
-  const prevMax = Math.max(0, prev.scrollHeight - prev.clientHeight);
+  const prevMax = scrollRange(prev);
+  const prevTop = restingTop({ ...prev, scrollTop: input.prevScrollTop });
   // When the scroller or its content changes size the browser moves the offset itself (clamping, scroll anchoring), so only reader input counts as leaving.
   const layoutStable = prev.scrollHeight === input.scrollHeight && prev.clientHeight === input.clientHeight && prev.clientWidth === input.clientWidth;
   // Engines snap fractional offsets to device pixels, so a pinned offset can read 1px lower with nothing moved.
-  const drifted = layoutStable && input.scrollTop < input.prevScrollTop - SCROLL_ROUNDING_PX;
-  const movedUp = input.scrollTop < maxTop && (input.userScrolledUp || (drifted && (input.streaming === true || !nearBottom)));
-  const returning = nearBottom && input.scrollTop > input.prevScrollTop && (input.userScrolledDown || gap < prevMax - input.prevScrollTop);
+  const drifted = layoutStable && top < prevTop - SCROLL_ROUNDING_PX;
+  const movedUp = top < maxTop && ((input.userScrolledUp && top < prevTop) || (drifted && ((input.streaming === true && !input.bouncing) || !nearBottom)));
+  const pulledPastEnd = input.userScrolledDown && input.scrollTop > maxTop + SCROLL_ROUNDING_PX;
+  const returning = pulledPastEnd || (nearBottom && top > prevTop && (input.userScrolledDown || gap < prevMax - prevTop));
   // WebKit may finish a downward scroll by shrinking measured rows and clamping the offset backwards.
   const clamped = input.resumeOnClamp === true && !input.userScrolledUp && maxTop < prevMax && Math.abs(gap) <= SCROLL_ROUNDING_PX;
   const stick = !input.navigating && ((input.following ?? true) ? !movedUp : returning || clamped);

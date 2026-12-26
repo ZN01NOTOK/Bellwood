@@ -85,6 +85,7 @@ it("bounds table reads and restores both scroll axes", async () => {
   const region = () => screen.findByRole("group", { name: "records.csv" });
   const box = await region();
   expect(new Headers(fetcher.mock.calls[0]![1]?.headers).get("range")).toBe(`bytes=0-${MAX_PREVIEW_TEXT_BYTES - 1}`);
+  Object.defineProperty(box, "scrollHeight", { configurable: true, value: 1000 });
   fireEvent.wheel(box);
   box.scrollTop = 120;
   box.scrollLeft = 45;

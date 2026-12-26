@@ -246,7 +246,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   scrollArea: { target: ["useScrollArea"] },
   popover: { target: ["TargetPopoverContent", "TargetFloatHeading", "TargetFloatRow"], shared: ["Popover", "PopoverTrigger"], legacy: ["PopoverContent"] },
   menu: { target: ["Menu", "MenuItem", "MenuDownload", "MenuChoice", "MenuLine", "MenuBranches", "MenuBranch", "commandListProps", "moveCommand", "CommandList"] },
-  panel: { target: ["TargetPanel"], legacy: ["PanelHeader", "PanelBody", "PanelSection", "PanelSectionHeader", "PanelRow", "PanelState"] },
+  panel: { target: ["TargetPanel", "PanelActions"], legacy: ["PanelHeader", "PanelBody", "PanelSection", "PanelSectionHeader", "PanelRow", "PanelState"] },
   dialog: { target: ["TargetWindow"], legacy: ["Dialog", "ZOOM_DIALOG", "DialogClose", "DialogContent", "DialogBody", "DialogForm", "DialogFooter"] },
   confirm: { target: ["Confirm"] },
   form: { target: ["FormDialog", "FormLine", "FormSwitch"] },

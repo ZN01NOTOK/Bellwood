@@ -199,7 +199,7 @@ export const RouterStream = memo(function RouterStream({
   const headKey = entries[0]?.key ?? "empty";
 
   const topRef = useRef<HTMLDivElement>(null);
-  const { ref, contentRef, away, disengage, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
+  const { ref, contentRef, away, disengage, scrollToBottom, loadOlder } = useStickToBottom({
     lastKey,
     ownCount,
     headKey,
@@ -289,7 +289,6 @@ export const RouterStream = memo(function RouterStream({
       <div
         ref={ref}
         data-router-scroll=""
-        onScroll={onScroll}
         className="right-rail-scroll flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain"
       >
         {top != null && (

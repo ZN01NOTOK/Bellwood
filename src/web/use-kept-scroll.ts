@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import { restingTop } from "./scroll-ends.ts";
 
 /** Kept by the owner of a view and written in place, so that scrolling draws nothing. */
 export interface ScrollPosition {
@@ -36,7 +37,7 @@ export function useKeptScroll(viewRef: RefObject<HTMLElement | null>, position: 
     if (!view) return;
     const onScroll = () => {
       if (isPlacing.current) return;
-      position.top = view.scrollTop;
+      position.top = restingTop(view);
       position.left = view.scrollLeft;
     };
     const onMove = () => {

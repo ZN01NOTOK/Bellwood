@@ -1154,6 +1154,7 @@ describe("自动滚到底", () => {
     const ws = await boot();
     log().scrollTop = 580; // 离底部 20px
     fireEvent.scroll(log());
+    log().scrollTop = 600; // jsdom keeps the written 1000, where a browser stops at the end.
     mockLayout(1200, 400);
     push(ws, messageChange(11, "message.created", makeMessage({ id: 3 })));
     expect(log().scrollTop).toBe(1200);

@@ -9,9 +9,11 @@ import { toMessage } from "../rows.ts";
 import type { MessageDbRow, WorkerDbRow } from "../rows.ts";
 import { workerSession } from "./ctx.ts";
 import { directChatSummary } from "./direct-chat.ts";
+import { workerTriggerIn, type WorkerTriggerInput } from "./trigger-events.ts";
 import type { WorkersCtx } from "./types.ts";
 
 export type WorkerLine = {
+  trigger?: WorkerTriggerInput;
   reportMeta?: import("../../../shared/task-groups.ts").GroupReportMeta;
   event: Exclude<WorkerEvent, "user_message">;
   status: WorkerLineStatus | null;
@@ -82,6 +84,7 @@ export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line:
     }
   }
   p.changes.push({ type: "message.created", data: { message: toMessage(row) } });
+  if (line.trigger) workerTriggerIn(w, p, worker, row, line.trigger);
   if (pmSession !== null) w.enqueue(p, { type: "session.send", params: { sessionId: pmSession.id, messageId: row.id, source: "system" } });
   return row.id;
 }

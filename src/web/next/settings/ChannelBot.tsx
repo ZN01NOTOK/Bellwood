@@ -24,7 +24,7 @@ export function ChannelBot({ status, view, shown, account, actions, off }: {
 }) {
   const [confirm, ask] = useState(false);
   const [dissolve, setDissolve] = useState(false);
-  const name = status.botName || "Lark / Feishu";
+  const name = status.botName?.trim() || "Bot";
   const locked = actions.busy !== null || off;
   const { priority, hubOrder, bot } = view;
   const host = hubOrder?.find(row => row.isHub);

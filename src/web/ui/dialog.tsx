@@ -169,7 +169,7 @@ function goToLastControl(event: React.KeyboardEvent<HTMLElement>) {
 }
 
 /** Target look: a window over a scrim, or a sheet from the bottom on the phone. While locked, nothing closes it. */
-export function TargetWindow({ open, onClose, label, alert = false, width = "confirm", side, locked = false, firstFocus, onEscape, onOutside, onKeyDown, children }: {
+export function TargetWindow({ open, onClose, label, alert = false, width = "confirm", side, locked = false, firstFocus, fallbackFocus, onEscape, onOutside, onKeyDown, children }: {
   open: boolean;
   onClose: () => void;
   /** Its name for a screen reader. A window with a visible name renders it as well. */
@@ -182,6 +182,7 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
   locked?: boolean;
   /** What takes the focus first. Without it the first control does. */
   firstFocus?: () => HTMLElement | null | undefined;
+  fallbackFocus?: () => HTMLElement | null | undefined;
   /** Runs before Escape closes the window. Prevent the event to keep it open. */
   onEscape?: (event: KeyboardEvent) => void;
   /** Runs before a press outside closes the window. Prevent the event to keep it open. */
@@ -233,6 +234,7 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
             event.preventDefault();
             if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
             else if (log.current?.isConnected) log.current.focus({ preventScroll: true });
+            if (document.activeElement === document.body) fallbackFocus?.()?.focus({ preventScroll: true });
           }}
         >
           <DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>

@@ -2,6 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { createStore } from "zustand";
+import { DeviceReadsProvider } from "../data-view.ts";
+import { ChannelsPage } from "../next/settings/ChannelsPage.tsx";
 import type { AccountId, AccountStatusView, DeviceFingerprint, DeviceInfo, MeshDeviceView } from "../../shared/index.ts";
 import { createClient } from "../client.ts";
 import type { DeviceView } from "../devices.ts";
@@ -70,10 +73,11 @@ it("shows the channel mark and omits group avatars", async () => {
   expect(region("Group 9").querySelector("[data-look]")).toBeNull();
 });
 
-it("keeps only the channel heading when the bot has no name", async () => {
-  setup(() => Response.json({ ...app, botName: null, state: "connected" }));
+it("keeps only the desktop channel heading when the bot has no name", async () => {
+  desktopChannels(["Mac"], { "/api/feishu": () => Response.json({ ...connected, botName: null }) });
   await screen.findByText("Connected");
   expect(screen.getAllByText("Lark / Feishu")).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "More for Bot" })).toBeEnabled();
 });
 
 it("keeps the fallback name and counted disclosure on phones", async () => {
@@ -298,7 +302,7 @@ function account(over: Partial<Extract<AccountStatusView, { state: "signed_in" }
 
 type Route = (method: string, body: unknown) => Response | Promise<Response>;
 
-function setupFleet(devices: readonly DeviceView[], routes: Record<string, Route>, lookOf?: FleetLookOf) {
+function renderChannels(routes: Record<string, Route>, body: React.ReactElement) {
   const fetch = vi.fn(async (path: string, options: RequestInit = {}) => {
     const method = options.method ?? "GET";
     const route = routes[`${method} ${path}`] ?? routes[path];
@@ -306,11 +310,21 @@ function setupFleet(devices: readonly DeviceView[], routes: Record<string, Route
     return route(method, options.body ? JSON.parse(String(options.body)) : undefined);
   });
   vi.stubGlobal("fetch", fetch);
-  const body = <ChannelsSettings devices={devices} />;
   // Matches the app's query client, which surfaces a failed read at once instead of retrying.
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = render(<QueryClientProvider client={qc}>{lookOf ? <FleetLooks lookOf={lookOf}>{body}</FleetLooks> : body}</QueryClientProvider>);
+  const view = render(<QueryClientProvider client={qc}>{body}</QueryClientProvider>);
   return Object.assign(fetch, { unmount: view.unmount });
+}
+
+function setupFleet(devices: readonly DeviceView[], routes: Record<string, Route>, lookOf?: FleetLookOf) {
+  const body = <ChannelsSettings devices={devices} />;
+  return renderChannels(routes, lookOf ? <FleetLooks lookOf={lookOf}>{body}</FleetLooks> : body);
+}
+
+function desktopChannels(names: ["Mac"] | ["Mac", "Tokyo"], routes: Record<string, Route>) {
+  const computers = names.map(name => computer(name === "Mac" ? MAC : TOKYO, name, "linux", "online"));
+  const reads = createStore(() => new Map(computers.map(d => [d.key, { status: d.status, writable: true, lastOnlineAt: d.lastOnlineAt }])));
+  return renderChannels(routes, <DeviceReadsProvider value={reads}><ChannelsPage computers={computers} onClose={() => {}} /></DeviceReadsProvider>);
 }
 
 const connected = { ...app, state: "connected", ownerOpenId: "ou_owner", ownerName: "Alex" };
@@ -318,6 +332,51 @@ const computerLabels = (region: HTMLElement) =>
   Array.from(region.querySelectorAll<HTMLElement>("[data-slot='settings-row']")).map((r) => r.querySelector("label")?.textContent);
 
 describe("Channels across computers", () => {
+  it("shows a single desktop computer’s resync failure until a successful retry", async () => {
+    const resync = vi.fn().mockImplementationOnce(() => Response.json({ code: "internal" }, { status: 500 }))
+      .mockImplementation(() => Response.json(connected));
+    desktopChannels(["Mac"], { "/api/feishu": () => Response.json(connected), "POST /api/feishu/resync": resync });
+    const button = await screen.findByRole("button", { name: "Resync groups" });
+    await userEvent.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t save changes. Try again.");
+    await userEvent.click(button);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(resync).toHaveBeenCalledTimes(2);
+  });
+
+  it("searches desktop groups across computers and retains the failed computer until retry succeeds", async () => {
+    const user = userEvent.setup();
+    const local = { ...connected, hosting: true, chats: [group(1, "Billing Core"), ...Array.from({ length: 9 }, (_, i) => group(i + 2, "Other " + i))] };
+    const remote = { ...connected, hosting: false, chats: [group(1, "Billing Mobile")] };
+    let failed = true;
+    desktopChannels(["Mac", "Tokyo"], {
+      "/api/account": () => Response.json(account({ feishuHolder: MAC })),
+      "/api/feishu": () => Response.json(local),
+      [`/d/${TOKYO}/api/feishu`]: () => Response.json(remote),
+      "POST /api/feishu/resync": () => Response.json(local),
+      [`POST /d/${TOKYO}/api/feishu/resync`]: () => failed ? Response.json({ code: "internal" }, { status: 500 }) : Response.json(remote),
+    });
+    const search = await screen.findByLabelText("Search project groups");
+    await screen.findByText("Billing Mobile (Tokyo)");
+    await user.type(search, "billing");
+    expect(screen.getByText("Billing Core (Mac)")).toBeVisible();
+    expect(screen.getByText("Billing Mobile (Tokyo)")).toBeVisible();
+    expect(screen.queryByText("Other 0 (Mac)")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Resync groups" }));
+    const tokyo = screen.getByRole("group", { name: "Tokyo" });
+    const error = "Couldn’t save changes. Try again.";
+    await waitFor(() => expect(tokyo).toHaveAccessibleDescription(error));
+    await user.type(search, " core");
+    expect(screen.queryByText("Billing Mobile (Tokyo)")).toBeNull();
+    expect(screen.getByRole("alert")).toBeVisible();
+    await user.type(search, "x");
+    expect(screen.getByText("No matching project groups")).toBeVisible();
+    expect(tokyo).toHaveAccessibleDescription(error);
+    failed = false;
+    await user.click(within(tokyo).getByRole("button", { name: "Resync" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
   it("shows the active host, promotes another computer directly to host, and routes each group change to the computer that owns it", async () => {
     const user = userEvent.setup();
     let priority = [MAC, TOKYO];
@@ -573,7 +632,7 @@ describe("Channels across computers", () => {
       },
     );
     const groups = await screen.findByRole("region", { name: "Project groups" });
-    const toggle = await within(groups).findByRole("button", { name: "Show" });
+    const toggle = await within(groups).findByRole("button", { name: "Show 18" });
     expect(within(groups).getByText("18")).toBeVisible();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(within(groups).queryByRole("region", { name: "Billing Core" })).toBeNull();
@@ -591,10 +650,10 @@ describe("Channels across computers", () => {
     expect(within(groups).getByRole("status")).toHaveTextContent("No project groups match “nonexistent”.");
     await user.click(within(groups).getByRole("button", { name: "Show all" }));
     expect(search).toHaveValue("");
-    expect(within(groups).getByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(groups).getByRole("button", { name: "Show 18" })).toHaveAttribute("aria-expanded", "false");
 
     // Manual expand and collapse.
-    await user.click(within(groups).getByRole("button", { name: "Show" }));
+    await user.click(within(groups).getByRole("button", { name: "Show 18" }));
     expect(within(groups).getByRole("button", { name: "Hide" })).toHaveAttribute("aria-expanded", "true");
     expect(within(groups).getByRole("region", { name: "Mac Project 1" })).toBeVisible();
     await user.click(within(groups).getByRole("button", { name: "Hide" }));
@@ -695,7 +754,7 @@ describe("Channels across computers", () => {
       },
     );
     const groups = await screen.findByRole("region", { name: "Project groups" });
-    expect(await within(groups).findByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
+    expect(await within(groups).findByRole("button", { name: "Show 18" })).toHaveAttribute("aria-expanded", "false");
 
     // Collapsed auto-hide state still shows the failing computer's alert.
     await user.click(within(groups).getByRole("button", { name: "Resync all" }));
@@ -715,7 +774,7 @@ describe("Channels across computers", () => {
 
     // Expanding shows Tokyo's alert once inside its own section, without duplication.
     await user.click(within(groups).getByRole("button", { name: "Show all" }));
-    await user.click(within(groups).getByRole("button", { name: "Show" }));
+    await user.click(within(groups).getByRole("button", { name: "Show 18" }));
     expect(within(groups).getAllByRole("alert")).toHaveLength(1);
 
     // Collapsing again keeps the alert visible until a succeeding resync clears it.
@@ -738,7 +797,7 @@ describe("Channels across computers", () => {
       },
     );
     const groups = await screen.findByRole("region", { name: "Project groups" });
-    expect(await within(groups).findByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
+    expect(await within(groups).findByRole("button", { name: "Show 7" })).toHaveAttribute("aria-expanded", "false");
     await user.click(within(groups).getByRole("button", { name: "Resync groups" }));
     expect(await within(groups).findByRole("alert")).toHaveTextContent(/The request failed/);
   });

@@ -46,6 +46,7 @@ export function SettingsWindow(context: WindowProps) {
         onEscape={event => { if (back.current) { event.preventDefault(); back.current(); } }}
         width="settings"
         firstFocus={() => nav.current?.querySelector<HTMLElement>("[aria-current]")}
+        fallbackFocus={() => document.querySelector<HTMLElement>('button[aria-label="Settings"], button[aria-label="Open projects"]')}
         side={<div ref={nav}><SettingsNav section={current} managed={managed} onSectionChange={onSectionChange} /></div>}
       >
         <SettingsTargetScope computers={machines} device={context.device ?? ""} hold>

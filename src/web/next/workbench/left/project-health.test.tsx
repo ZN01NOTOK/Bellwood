@@ -90,15 +90,65 @@ it("retries a refused dismissal and only clears on the live acknowledgement", as
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("shows only the project’s providers and opens their settings", async () => {
+it.each([[1440, "Settings"], [600, "Open projects"]] as const)("opens the project’s providers and returns focus after recovery at %i", async (width, label) => {
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: width });
   const { push } = await open([codex, pi]);
   expect(alert()).toHaveTextContent(/Pi keeps failing on /);
   expect(alert()).not.toHaveTextContent("Codex");
-  await pointerClick(within(alert()).getByRole("button", { name: "Open Settings" }));
+  within(alert()).getByRole("button", { name: "Open Settings" }).focus();
+  await userEvent.keyboard("{Enter}");
   await screen.findByRole("dialog", { name: "Settings" });
   expect(location.hash).toBe("#/settings/providers");
   push(cleared(pi));
   expect(screen.queryByText(/Pi keeps failing/)).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.getByRole("button", { name: label })).toHaveFocus());
+});
+
+it("retries only refused providers and leaves new failures available", async () => {
+  const { api, push } = await open([codex, pi], "#/router");
+  api.dismissHealth = body => ({ status: body.vendor === "pi" ? 500 : 204 });
+  await pointerClick(dismiss());
+  await screen.findByRole("button", { name: "Try again" });
+  push({ ...pi, vendor: "claude", lastError: "spawn_failed: claude" });
+  await pointerClick(next());
+  expect(alert()).toHaveTextContent("Claude");
+  expect(within(alert()).getByRole("button", { name: "Open Settings" })).toBeEnabled();
+  expect(dismiss()).toBeEnabled();
+  await pointerClick(previous());
+  api.dismissHealth = () => ({ status: 204 });
+  await pointerClick(within(alert()).getByRole("button", { name: "Try again" }));
+  expect(calls(api)).toEqual([codex, pi, pi].map(({ module, vendor }) => ({ module, vendor })));
+  push(cleared(codex));
+  push(cleared(pi));
+  expect(alert()).toHaveTextContent("Claude");
+  expect(within(alert()).getByRole("button", { name: "Open Settings" })).toBeEnabled();
+  await pointerClick(dismiss());
+  expect(calls(api).at(-1)).toEqual({ module: "driver", vendor: "claude" });
+});
+
+it.each([204, 500])("remembers a hidden provider dismissal after HTTP %i", async status => {
+  const { api, push } = await open([codex, pi], "#/router");
+  let finish!: (reply: { status: number }) => void;
+  const request = new Promise<{ status: number }>(resolve => { finish = resolve; });
+  api.dismissHealth = body => body.vendor === "codex" && status === 500 ? request : { status: 204 };
+  await pointerClick(dismiss());
+  expect(calls(api)).toHaveLength(2);
+  await userEvent.click(screen.getByRole("button", { name: "Billing" }));
+  expect(alert()).toHaveTextContent("Pi keeps failing");
+  expect(dismiss()).toBeDisabled();
+  await act(async () => finish({ status }));
+  await userEvent.click(screen.getByRole("button", { name: "Router" }));
+  expect(alert()).toHaveTextContent("2 providers");
+  if (status === 204) {
+    expect(dismiss()).toBeDisabled();
+    push(cleared(codex));
+    push({ ...codex });
+    await pointerClick(dismiss());
+  } else {
+    await pointerClick(within(alert()).getByRole("button", { name: "Try again" }));
+  }
+  expect(calls(api)).toEqual([codex, pi, codex].map(({ module, vendor }) => ({ module, vendor })));
 });
 
 it("merges providers on Router and a press cannot move to a replacement group", async () => {
@@ -172,9 +222,16 @@ it("keeps dismissal and provider settings on the computer that reported the issu
   await pointerClick(dismiss());
   expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/health/dismiss")).map(([url]) => String(url)))
     .toEqual([`/d/${TOKYO}/api/state/health/dismiss`]);
+  const local = FakeWebSocket.instances.find(ws => !ws.url.includes(TOKYO))!;
+  const user = userEvent.setup();
+  act(() => local.push(healthChange(11, store)));
+  await user.click(screen.getByRole("button", { name: "Other" }));
+  expect(dismiss()).toBeEnabled();
+  act(() => local.push(healthChange(12, cleared(store))));
+  await user.click(screen.getByRole("button", { name: "First" }));
+  expect(dismiss()).toBeDisabled();
   act(() => remote.push(healthChange(12, cleared(store))));
   act(() => remote.push(healthChange(13, { ...codex, vendor: null })));
-  const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Other" }));
   expect(screen.queryByRole("alert")).toBeNull();
   await user.click(screen.getByRole("button", { name: "First" }));
@@ -215,6 +272,12 @@ it("keeps an offline warning readable without sending and forgets it on loss of 
   expect(alert()).toHaveTextContent("Codex isn’t installed on Tokyo");
   expect(within(alert()).queryByRole("button", { name: "Dismiss" })).toBeNull();
   expect(within(alert()).queryByRole("button", { name: "Open Settings" })).toBeNull();
+  const grouped = makeSnapshot({ health: [store, ...[codex, pi].map(entry => ({ ...entry, lastError: "unavailable" }))] });
+  const state = reducer(initialState, { type: "loaded", snapshot: grouped });
+  act(() => live.setState({ devices: [{ key: TOKYO, state } as DeviceView] }));
+  expect(within(alert()).getByRole("group", { name: "Codex: unavailable\nPi: unavailable" })).toHaveTextContent("2 providers");
+  expect(within(alert()).queryByRole("button", { name: "Dismiss" })).toBeNull();
+  act(() => live.setState({ devices: [{ key: TOKYO, state: initial } as DeviceView] }));
   rerender(view());
   act(() => reads.setState(new Map([[TOKYO, read(true)]]), true));
   await pointerClick(dismiss());

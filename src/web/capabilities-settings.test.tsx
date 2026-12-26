@@ -67,7 +67,7 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
     expect(Array.from(panel.querySelectorAll(".t-group-label"), r => r.textContent)).toEqual(["Shared", lead, other]);
     const shared = region(panel, "Shared");
     await user.click(within(shared).getByRole("button", { name: /^Skills/ }));
-    expect(enabled(shared).map(toggle => toggle.getAttribute("aria-label")).sort()).toEqual(["Skills", "linear", "node_repl", "playwright", "unslop", "verify"]);
+    expect(enabled(shared).map(toggle => toggle.getAttribute("aria-label")).sort((a, b) => (a ?? "").localeCompare(b ?? "", "en"))).toEqual(["linear", "node_repl", "playwright", "Skills", "unslop", "verify"]);
     expect(within(panel).queryByText(/Enforcement/)).not.toBeInTheDocument();
     expect(within(panel).queryByRole("region", { name: "MCP servers" })).not.toBeInTheDocument();
   });
@@ -385,7 +385,7 @@ describe("多设备 Router 提级与顶栏入口", () => {
     expect(settings.getByRole("combobox", { name: "Applies to" })).toHaveTextContent("Router");
   });
 
-  it("从 #/router 顶栏 Capabilities 浮层点 Open in Settings 直达 Settings → Capabilities (Router)，多设备隐藏 Computer/CLI sync 并绑定 Router Host、Hosted on 跳 Computers，且收 router.capabilities.updated 立即刷新", async () => {
+  it("从 #/router 顶栏 Capabilities 浮层点 Open in Settings 直达 Settings → Capabilities (Router)，多设备隐藏 Computer/CLI sync 并绑定 Router Host、Hosted on 跳 Channels，且收 router.capabilities.updated 立即刷新", async () => {
     const LOCAL_ID = "00000000-0000-4000-8000-000000000001";
     const TOKYO_ID = "00000000-0000-4000-8000-000000000002";
     const localApi = new FakeApi(snapshot());
@@ -491,7 +491,8 @@ describe("多设备 Router 提级与顶栏入口", () => {
 
       await choose(user, panel, "Router");
       await user.click(within(panel).getByRole("button", { name: /Hosted on/ }));
-      expect(within(dialog).getByRole("button", { name: "Computers" })).toHaveAttribute("aria-current", "true");
+      expect(within(dialog).getByRole("button", { name: "Channels" })).toHaveAttribute("aria-current", "true");
+      expect(await within(dialog).findByRole("combobox", { name: "Host computer" })).toBeEnabled();
     } finally {
       globalThis.fetch = origFetch;
     }

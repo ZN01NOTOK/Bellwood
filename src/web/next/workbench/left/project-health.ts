@@ -6,6 +6,7 @@ export interface HealthNotice {
   readonly entries: readonly HealthEntry[];
   readonly text: string;
   readonly providers: boolean;
+  readonly fresh?: boolean;
 }
 
 function providerText(entry: HealthEntry) {
@@ -16,7 +17,7 @@ function providerText(entry: HealthEntry) {
   return `${name} keeps failing`;
 }
 
-export function healthNotices(entries: readonly HealthEntry[], computer: string): HealthNotice[] {
+export function healthNotices(entries: readonly HealthEntry[], computer: string, attempts?: WeakMap<HealthEntry, "pending" | "failed">): HealthNotice[] {
   const providers: HealthEntry[] = [];
   const notices: HealthNotice[] = [];
   for (const entry of entries) {
@@ -32,9 +33,16 @@ export function healthNotices(entries: readonly HealthEntry[], computer: string)
       providers: entry.module === "driver" && (kind === "missing" || kind === "start" || kind === "auth"),
     });
   }
-  if (providers.length) {
-    const issue = providers.length === 1 ? providerText(providers[0]!) : `Can’t use ${providers.length} providers`;
-    notices.push({ entries: providers, text: `${issue} on ${computer}`, providers: true });
+  const add = (group: HealthEntry[], fresh = false) => {
+    if (!group.length) return;
+    const issue = group.length === 1 ? providerText(group[0]!) : `Can’t use ${group.length} providers`;
+    notices.push({ entries: group, text: `${issue} on ${computer}`, providers: true, fresh });
+  };
+  if (attempts && providers.some(entry => attempts.get(entry) === "failed")) {
+    add(providers.filter(entry => attempts.has(entry)));
+    add(providers.filter(entry => !attempts.has(entry)), true);
+  } else {
+    add(providers);
   }
   return notices;
 }

@@ -7,22 +7,6 @@ export interface PresenceBoard {
   viewing(device: DeviceId | null): ConversationId[];
 }
 
-export function parsePresence(data: unknown): PresenceMessage | null {
-  if (typeof data !== "string" || data.length > 1_000) return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(data);
-  } catch {
-    return null;
-  }
-  if (typeof value !== "object" || value === null) return null;
-  const { type, visible, deviceId, conversationId } = value as Record<string, unknown>;
-  if (type !== "presence" || typeof visible !== "boolean") return null;
-  if (deviceId !== null && typeof deviceId !== "string") return null;
-  if (conversationId !== null && !(typeof conversationId === "number" && Number.isSafeInteger(conversationId) && conversationId > 0)) return null;
-  return { type, visible, deviceId, conversationId };
-}
-
 export function createPresenceBoard(): PresenceBoard {
   const reports = new Map<object, { message: PresenceMessage; at: number }>();
   const fresh = () => {

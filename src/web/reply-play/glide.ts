@@ -110,11 +110,12 @@ export function useGlide(log: { readonly logRef: RefObject<HTMLElement | null>; 
   const before = useRef<Before | null>(null);
   const moving = useRef<(() => void)[]>([]);
   const was = last.current;
-  if (was.line !== stage.line || was.message !== stage.message || was.isPlaying !== stage.isPlaying || was.news !== stage.news || was.rev !== stage.rev) {
+  if (was.line !== stage.line || was.message !== stage.message || was.isPlaying !== stage.isPlaying || was.news !== stage.news || was.rev !== stage.rev || was.wasAway !== stage.wasAway) {
     last.current = stage;
     const isOver = (was.line !== null && was.line !== stage.line) || (was.isPlaying && was.message !== null && was.message !== stage.message) || (was.line !== null && was.news !== stage.news);
     // Only here is the page still as it was. The update that is being drawn follows at once.
-    before.current = isOver && was.rev === stage.rev && log.logRef.current ? look(log.logRef.current, log.place.current()) : null;
+    const recovering = stage.wasAway && !was.wasAway;
+    before.current = (isOver || recovering) && was.rev === stage.rev && log.logRef.current ? look(log.logRef.current, log.place.current()) : null;
   }
   useLayoutEffect(() => {
     const taken = before.current;

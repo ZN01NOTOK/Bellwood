@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_VENDOR, emptyRouterSlice } from "../../../../shared/index.ts";
@@ -10,8 +10,9 @@ import { OFFLINE_AFTER_MS } from "../../../devices.ts";
 import { keptCards } from "../../../kept-cards.ts";
 import { SETTLE_MS } from "../../../limits.ts";
 import { resetQueryClient } from "../../../query-client.ts";
+import { ReplyPlayer } from "../../../reply-play/player.ts";
 import { pointerClick } from "../../../test-pointer.ts";
-import { changeOf, FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot } from "../../../test-utils.ts";
+import { changeOf, FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeUserMessage } from "../../../test-utils.ts";
 
 const HERE = "00000000-0000-4000-8000-000000000001";
 const TOKYO = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
@@ -147,6 +148,33 @@ it("shows a reply at once that was there when the page opened", async () => {
   expect(log.getAllByRole("button", { name: "Copy" })).toHaveLength(1);
 });
 
+const resume = () => {
+  document.dispatchEvent(new Event("freeze"));
+  document.dispatchEvent(new Event("resume"));
+};
+const acknowledge = (ws: FakeWebSocket) => ws.push(JSON.stringify({ type: "replay.ready", id: 1 }));
+
+it("finishes the active run and skips arrivals before the acknowledgement, then plays the follow-up", async () => {
+  const turns = [1, 2, 3].map((id) => command({ id, clientId: String(id), status: "planning", plan: null }));
+  await open({ commands: turns });
+  const ws = FakeWebSocket.last;
+  const reply = (id: number) => ws.push(changeOf(10 + id, "router.command.updated", { command: command({
+    id, clientId: String(id), plan: { intent: "answer", reply: `Result ${id}`, actions: [], track: "B" },
+  }) }));
+  act(() => reply(1));
+  expect(page().getByText("Result 1").closest(".nc-playing")).not.toBeNull();
+  act(() => {
+    resume();
+    reply(2);
+    acknowledge(ws);
+    reply(3);
+  });
+  expect(page().getByText("Result 1").closest(".nc-playing")).toBeNull();
+  expect(page().getByText("Result 2").closest(".nc-playing")).toBeNull();
+  expect(page().getByText("Result 3").closest(".nc-playing")).not.toBeNull();
+  expect(page().getAllByText("Writing")).toHaveLength(1);
+});
+
 it("sends to Router, or straight to a project picked with @, which can be taken off again", async () => {
   const { api, user } = await open();
   await user.type(box(), "Who is free?{Enter}");
@@ -232,6 +260,33 @@ it("shows Auto, and saves nothing until something else is picked", async () => {
   expect(api.callsTo("PUT", /settings$/)).toHaveLength(0);
 });
 
+it("plays a fresh local answer while the Router host is still replaying the same message id", async () => {
+  const sent = command({ status: "dispatched", plan: null, dispatched: [
+    { deviceId: HERE, pmId: 1, conversationId: 1, messageId: 40, op: "pm.forward", ok: true },
+    { deviceId: TOKYO, pmId: 2, conversationId: 2, messageId: 40, op: "pm.forward", ok: true },
+  ] });
+  const remote = snapshotOf({ commands: [sent] }, 2, "Payments");
+  const request = (conversationId: number) => makeUserMessage({ id: 40, conversationId, status: "processing" });
+  const tokyo = new FakeApi({ ...remote, conversations: [{ ...remote.conversations[0]!, messages: [request(2)] }] });
+  await open({}, tokyo, waiting(request(1)));
+  await waitFor(() => expect(page().getAllByText("Working")).toHaveLength(2));
+  const local = FakeWebSocket.instances.find((ws) => !ws.url.includes(TOKYO))!;
+  const peer = FakeWebSocket.instances.find((ws) => ws.url.includes(TOKYO))!;
+  const reply = (ws: FakeWebSocket, conversationId: number, text: string) => {
+    ws.push(changeOf(11, "message.created", { message: makeMessage({ id: 41, conversationId, text }) }));
+    ws.push(changeOf(12, "message.updated", { message: makeUserMessage({ id: 40, conversationId, meta: { replyId: 41 } }) }));
+  };
+  act(() => {
+    resume();
+    acknowledge(local);
+    reply(local, 1, "Local reply");
+    reply(peer, 2, "Remote reply");
+    peer.push(JSON.stringify({ type: "replay.ready", id: 2 }));
+  });
+  expect(page().getByText("Local reply").closest(".nc-playing")).not.toBeNull();
+  expect(page().getByText("Remote reply").closest(".nc-playing")).toBeNull();
+});
+
 it("follows Router to another computer and says when that one is too old or away", async () => {
   const tokyo = new FakeApi(snapshotOf({ commands: [command({ inputText: "Asked in Tokyo" })] }, 2, "Payments"));
   const { user } = await openForPress({}, tokyo);
@@ -303,6 +358,87 @@ const listed = (...questions: Message[]) => (api: FakeApi) => {
   api.waitingCards = () => ({ status: 200, body: { cards, next: null, seq: 10, serverNow: Date.now() } });
 };
 const answersTo = (api: FakeApi, id: number) => api.callsTo("POST", new RegExp(`^/api/router/items/${itemOf(id)}/resolve$`));
+
+it.each(["mouse", "touch", "keys"])("holds a reply above a card during %s input", async (input) => {
+  const { api } = await open({}, undefined, waiting(ask(41, "Replay?", { options: ["Replay", "Skip"] })));
+  const button = await billing().findByRole("button", { name: /Skip$/ });
+  act(() => FakeWebSocket.last.push(changeOf(11, "router.command.created", { command: command({ status: "planning", plan: null }) })));
+  expect(page().getByText("Which project is busy?")).toBeInTheDocument();
+  if (input === "keys") {
+    fireEvent.keyDown(box(), { key: "Tab" });
+    act(() => button.focus());
+  } else if (input === "touch") fireEvent.pointerDown(button, { pointerType: "touch", pointerId: 2 });
+  else fireEvent.pointerOver(button, { pointerType: "mouse" });
+  act(() => {
+    resume();
+    FakeWebSocket.last.push(changeOf(12, "router.command.updated", { command: command() }));
+    acknowledge(FakeWebSocket.last);
+  });
+  expect(page().queryByText("busy")).toBeNull();
+  if (input === "keys") expect(button).toHaveFocus();
+  if (input === "keys") act(() => box().focus());
+  else if (input === "touch") {
+    fireEvent.pointerUp(button, { pointerType: "touch", pointerId: 2 });
+    expect(page().queryByText("busy")).toBeNull();
+  } else fireEvent.pointerMove(box(), { pointerType: "mouse" });
+  expect((await page().findByText("busy")).closest(".nc-playing")).toBeNull();
+  expect(answersTo(api, 41)).toHaveLength(0);
+});
+
+it.each(["live", "in window", "unseen", "replay", "changed", "interrupted"])("tracks a forwarded reply when a snapshot drops the waiting request (%s)", async (source) => {
+  const arrivals = vi.spyOn(ReplyPlayer.prototype, "arrive");
+  const sent = command({ status: "dispatched", plan: null, dispatched: [
+    { deviceId: "", pmId: 1, conversationId: 1, messageId: 40, op: "pm.forward", ok: true },
+  ] });
+  const snapshot = snapshotOf({ commands: [sent] });
+  const request = makeUserMessage({ id: 40, status: "processing" });
+  const reply = makeMessage({ id: 41, text: "Project result" });
+  const initial = { ...snapshot, conversations: [{ ...snapshot.conversations[0]!, messages: [request] }] };
+  const { api } = await open({}, undefined, (api) => { api.state = () => ({ status: 200, body: initial }); });
+  expect(page().getByText("Working")).toBeInTheDocument();
+  const messages = [makeMessage({ id: 42 })];
+  if (source === "in window") messages.unshift(reply);
+  api.state = () => ({ status: 200, body: { ...snapshot, seq: 12, conversations: [{ ...snapshot.conversations[0]!, messages, hasMore: true }] } });
+  const lookup = vi.fn(() => Response.json({ request: makeUserMessage({ id: 40, meta: { replyId: 41 } }), reply }));
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith("/api/messages/40/turn-reply")) return api.fetch(input, init);
+    if (source === "interrupted") resume();
+    return lookup();
+  });
+  const ws = FakeWebSocket.last;
+  act(() => {
+    ws.push({ type: "resync" });
+    if (source !== "replay") acknowledge(ws);
+    if (source !== "unseen") ws.push(changeOf(11, "message.created", { message: source === "changed" ? { ...reply, text: "Other" } : reply }));
+    if (source === "replay") acknowledge(ws);
+  });
+  await page().findByText("Project result");
+  expect(lookup).toHaveBeenCalledTimes(1);
+  expect(arrivals.mock.calls.filter(([, parts]) => parts.includes(reply.text))).toHaveLength(source === "live" || source === "in window" ? 1 : 0);
+});
+
+it.each([true, false])("keeps the source of an independently updated project reply while held (replay %s)", async (replay) => {
+  const request = makeUserMessage({ id: 40, status: "processing" });
+  await open({}, undefined, waiting(request, ask(41, "Replay?", { options: ["Replay", "Skip"] })));
+  const button = await billing().findByRole("button", { name: /Skip$/ });
+  const sent = command({ status: "dispatched", plan: null, dispatched: [
+    { deviceId: "", pmId: 1, conversationId: 1, messageId: 40, op: "pm.forward", ok: true },
+  ] });
+  const ws = FakeWebSocket.last;
+  act(() => ws.push(changeOf(11, "router.command.created", { command: sent })));
+  expect(page().getByText("Working")).toBeInTheDocument();
+  fireEvent.pointerOver(button, { pointerType: "mouse" });
+  act(() => {
+    resume();
+    if (!replay) acknowledge(ws);
+    ws.push(changeOf(12, "message.created", { message: makeMessage({ id: 42, text: "Project result" }) }));
+    if (replay) acknowledge(ws);
+    ws.push(changeOf(13, "message.updated", { message: makeUserMessage({ id: 40, meta: { replyId: 42 } }) }));
+  });
+  expect(page().queryByText("Project result")).toBeNull();
+  fireEvent.pointerMove(box(), { pointerType: "mouse" });
+  expect(page().getByText("Project result").closest(".nc-playing") === null).toBe(replay);
+});
 
 it("answers a question on its card, keeps it when that fails and sends the same answer again", async () => {
   const { api } = await openForPress({}, undefined, waiting(ask(41, "Replay the old callbacks?\n\nThey failed **last night**.", { options: ["Replay (Recommended)", "Skip"] }), ask(42, "Close the ticket?", { options: ["Yes", "No"] })));

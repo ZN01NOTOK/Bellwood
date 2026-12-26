@@ -4,6 +4,7 @@ import { isChartLanguage } from "../../../charts/registry.ts";
 import { chartTheme } from "../../../charts/theme.ts";
 import { useChart } from "../../../charts/useChart.ts";
 import { TargetCodeBlock } from "../../../components/CodeBlock.tsx";
+import { useSourceMark } from "../../../reply-play/lines.ts";
 import { useClient } from "../../../device-scope.tsx";
 import { TargetChart } from "../../../ui/chart.tsx";
 import { TargetProse } from "../../../ui/prose.tsx";
@@ -17,13 +18,14 @@ const NO_FILES: SentFile[] = [];
 const cardTheme = () => chartTheme({ surface: "--t-raised", line: "--t-hairline" });
 
 /** One chart of a reply. Its source opens under it. */
-export function ReplyChart({ language, source }: { language: string; source: string }) {
+export function ReplyChart({ language, source, sourceRange }: { language: string; source: string; sourceRange?: string | undefined }) {
   const [isSourceShown, setSourceShown] = useState(false);
   const host = useRef<HTMLDivElement>(null);
+  const mark = useSourceMark("source", sourceRange);
   const { theme, key, entry, loadFailed } = useChart(language, source, cardTheme, host, host);
   const isFailed = loadFailed || entry?.ok === false;
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2" ref={mark}>
       <TargetChart
         id={key}
         title={chartTitleOf(language, source)}
@@ -47,7 +49,7 @@ export function ReplyText({ text, files = NO_FILES, opens }: {
   const client = useClient();
   const plugins = useMemo(() => replyPlugins(files, client.url), [files, client]);
   const fence = useCallback(
-    ({ language, code, closed }: ProseFence) => (closed && isChartLanguage(language) ? <ReplyChart language={language} source={code} /> : null),
+    ({ language, code, closed, sourceRange }: ProseFence) => (closed && isChartLanguage(language) ? <ReplyChart language={language} source={code} sourceRange={sourceRange} /> : null),
     [],
   );
   return <TargetProse text={text} remarkPlugins={plugins} opens={opens} fence={fence} />;

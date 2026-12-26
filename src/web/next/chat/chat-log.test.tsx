@@ -9,6 +9,8 @@ import { agentTextOf, MESSAGE_PAGE_SIZE, sentFileUrl } from "../../../shared/ind
 import type { TurnSummary } from "../../../shared/turn.ts";
 import { cardAnswers } from "../../card-answers.ts";
 import { localClient } from "../../client.ts";
+import { startShell } from "../../desktop-start.ts";
+import { PlaybackRecovery } from "../../playback-recovery.ts";
 import { revokeReadScope } from "../../read-scope.ts";
 import { createLiveStreamStore } from "../../stream-store.ts";
 import { makeAttachment, makeConversation, makeMessage, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine } from "../../test-utils.ts";
@@ -53,6 +55,7 @@ beforeEach(() => {
     tops.set(this, Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)));
   });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (this.matches(".nc-pictures .t-image")) return paragraphRect(this.closest("p")!, 20);
     const row = this.closest<HTMLElement>("[data-index]");
     const top = row ? rowTop(row) - row.closest('[role="log"]')!.scrollTop : 0;
     return DOMRect.fromRect({ y: top, width: 680, height: row ? rowPx : VIEW_PX });
@@ -627,7 +630,155 @@ describe("the reader's place", () => {
   });
 });
 
+function paragraphRect(p: Element, width: number) {
+  const index = [...p.parentElement!.children].indexOf(p);
+  return DOMRect.fromRect({ y: p.getBoundingClientRect().top + 24 * index, width, height: 20 });
+}
+
+function revealedHeight(block: HTMLElement) {
+  const bands = [...block.style.maskSize.matchAll(/100% ([\d.]+)px/g)];
+  return bands.reduce((sum, band) => sum + Number(band[1]), 0);
+}
+
 describe("a reply that is being written", () => {
+  const file = { ...makeAttachment(), href: "/work/report.pdf", status: "saved" };
+  const link = `[Report](${file.href})`;
+  const pictures = "![One](https://example.org/a.png)\n\n![Two](https://example.org/b.png)";
+  const guide = "[Guide][g]";
+  const definition = "[g]: https://example.org";
+  const prefix = ["Already here", guide];
+  const withFile = ["Already here", link, guide];
+  it.each([
+    { name: "stream", old: prefix, stream: true },
+    { name: "message", old: prefix },
+    { name: "split definition", old: prefix, stream: true, split: true },
+    { name: "file", old: prefix, extra: link },
+    { name: "list", old: prefix, extra: `- ${link}` },
+    { name: "pictures", old: prefix, extra: pictures },
+    { name: "inline", old: prefix, extra: `See ${link}` },
+    { name: "earlier file", old: withFile },
+    { name: "already defined", old: [...withFile, definition] },
+    { name: "table", old: [guide, "| A |\n| - |\n| B |"] },
+    { name: "code", old: [guide, "```ts\nconst a = 1;\n```"] },
+  ])("keeps the reveal boundary across Markdown layout changes ($name)", async ({ old, stream, split, extra }) => {
+    const createRange = document.createRange.bind(document);
+    vi.spyOn(document, "createRange").mockImplementation(() => {
+      const range = createRange();
+      return Object.assign(range, {
+        getClientRects: () => {
+          const p = range.startContainer.parentElement!.closest("p, .t-table, .t-code")!;
+          return [paragraphRect(p, p.textContent.length * 10)];
+        },
+      });
+    });
+    const streams = createLiveStreamStore();
+    const input = makeUserMessage({ id: 1, text: "write" });
+    const turn = turnOf(1, [], { status: "running", outcome: null, endedAt: null, durationMs: null });
+    const session = makeSession({ status: "running", activity: "working", activeTurnId: turn.id });
+    const view = show(sourceOf([input], { streams, session, turns: [turn] }));
+    const event = { type: "session.stream", sessionId: 1, conversationId: 1 } as const;
+    const text = [...old, old.includes(definition) ? undefined : definition, extra, "Fresh paragraph."].filter(Boolean).join("\n\n") + "\n\n";
+    const at = split ? text.indexOf("https:") : old.join("\n\n").length + 2;
+    const earlier = old.includes(link);
+    const recover = () => {
+      streams.applyStreamEvent({ ...event, streamSeq: 1, mode: "reset", delta: text.slice(0, at) }, true);
+    };
+    if (earlier) {
+      act(recover);
+      expect(screen.getByText("Report")).toBeVisible();
+    }
+    await act(async () => {
+      if (!earlier) recover();
+      streams.applyStreamEvent({ ...event, streamSeq: 2, mode: "append", delta: text.slice(at) });
+      if (!stream) {
+        const reply = makeMessage({ id: 2, text, meta: { files: [file] } });
+        streams.announce(reply, true);
+        streams.clearConversation(1);
+        view.show(sourceOf([input, reply], { streams, turns: [turnOf(1, [2])] }));
+      }
+    });
+    const block = screen.getByText("Fresh paragraph.").closest<HTMLElement>(".nc-playing > div > div")!;
+    expect(within(block).getByRole("link", { name: "Guide" })).toHaveAttribute("href", "https://example.org");
+    if (extra === pictures) expect(block.querySelectorAll(".nc-pictures img")).toHaveLength(2);
+    if (extra?.startsWith("See ")) expect(block).toHaveTextContent("See Report");
+    else expect(block).not.toHaveTextContent("Report");
+    expect(revealedHeight(block)).toBe(46);
+  });
+
+  const downloads = `- ${link}\n`.repeat(4);
+  const more = "- Fresh\n- More";
+  it.each([
+    ["plain list", "- Kept\n", more, 22],
+    ["removed rows", `${downloads}- Kept\n`, more, 22],
+    ["removed last rows", `- Kept\n${downloads}`, more, 22],
+    ["later block", `Intro\n\n${downloads}- Kept\n`, more, 22],
+    ["footnote", "Intro\n\nKept\n\n", "Fresh\n\nMore[^a]\n\n[^a]: Note", 46],
+    ["existing footer", "Intro[^a]\n\n[^a]: Note\n\nKept\n\n", "Fresh\n\nMore", 46],
+  ] as const)("keeps the last surviving row visible and the new rows covered after saving (%s)", async (_, prefix, suffix, height) => {
+    const createRange = document.createRange.bind(document);
+    vi.spyOn(document, "createRange").mockImplementation(() => {
+      const range = createRange();
+      return Object.assign(range, {
+        getClientRects: () => {
+          const row = range.startContainer.parentElement!.closest("p, li, h2")!;
+          const rows = row.closest(".t-prose")!.querySelectorAll("p, li, h2");
+          return [DOMRect.fromRect({ y: row.getBoundingClientRect().top + 24 * [...rows].indexOf(row), width: 100, height: 20 })];
+        },
+      });
+    });
+    const streams = createLiveStreamStore();
+    const input = makeUserMessage({ id: 1, text: "write" });
+    const turn = turnOf(1, [], { status: "running", outcome: null, endedAt: null, durationMs: null });
+    const session = makeSession({ status: "running", activity: "working", activeTurnId: turn.id });
+    const view = show(sourceOf([input], { streams, session, turns: [turn] }));
+    act(() => streams.applyStreamEvent({ type: "session.stream", sessionId: 1, conversationId: 1, streamSeq: 1, mode: "reset", delta: prefix }, true));
+    expect(screen.getByText("Kept")).toBeVisible();
+    if (prefix.includes(link)) expect(screen.getAllByText("Report")).toHaveLength(4);
+    const reply = makeMessage({ id: 2, text: prefix + suffix, meta: { files: [file] } });
+    await act(async () => {
+      streams.announce(reply, true);
+      streams.clearConversation(1);
+      view.show(sourceOf([input, reply], { streams, turns: [turnOf(1, [2])] }));
+    });
+    const block = screen.getByText("Fresh").closest<HTMLElement>(".nc-playing > div > div")!;
+    expect(block).toHaveTextContent("Kept");
+    expect(block).not.toHaveTextContent("Report");
+    if (suffix.includes("[^a]")) expect(block).toHaveTextContent("Note");
+    expect(revealedHeight(block)).toBe(height);
+  });
+
+  it("lays out only the recovered prefix before a same-frame saved reply takes over", () => {
+    const createRange = document.createRange.bind(document);
+    vi.spyOn(document, "createRange").mockImplementation(() => Object.assign(createRange(), {
+      getClientRects: () => [DOMRect.fromRect({ width: 160, height: 20 })],
+    }));
+    startShell();
+    const streams = createLiveStreamStore();
+    const recovery = new PlaybackRecovery({}, streams);
+    recovery.start();
+    onTestFinished(() => {
+      recovery.dispose();
+      delete document.documentElement.dataset.startShell;
+    });
+    const input = makeUserMessage({ id: 1, text: "write" });
+    const turn = turnOf(1, [], { status: "running", outcome: null, endedAt: null, durationMs: null });
+    const session = makeSession({ status: "running", activity: "working", activeTurnId: turn.id });
+    const view = show(sourceOf([input], { streams, session, turns: [turn] }));
+    const reply = makeMessage({ id: 2, text: "Already here\n\nMore to come" });
+    act(() => {
+      streams.applyStreamEvent({ type: "session.stream", sessionId: 1, conversationId: 1, streamSeq: 1, mode: "reset", delta: "Already here\n\n" }, true);
+      streams.announce(reply, true);
+      streams.clearConversation(1);
+      view.show(sourceOf([input, reply], { streams, turns: [turnOf(1, [2])] }));
+    });
+    expect(screen.getAllByText("Already here")).toHaveLength(1);
+    expect(screen.getByText("Already here")).toBeVisible();
+    expect(screen.getByText("More to come")).not.toBeVisible();
+    act(() => recovery.resync());
+    expect(screen.getByText("More to come")).toBeVisible();
+    expect(screen.getByText(/^Worked for/)).toBeInTheDocument();
+  });
+
   it("grows as it comes and shows once when it is kept", async () => {
     const streams = createLiveStreamStore();
     const input = makeUserMessage({ id: 1, text: "write" });

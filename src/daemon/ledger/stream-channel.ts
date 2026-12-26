@@ -2,7 +2,8 @@ import { notifyLedgerListeners } from "./notify-listeners.ts";
 import { sanitizeAgentText } from "../../shared/agent-text.ts";
 import { MAX_ACTIVE_STREAM_BUFFERS, MAX_STREAMING_TEXT_CHARS, STREAMING_DELTA_COALESCE_MS, STREAMING_DELTA_MAX_CHARS_PER_FRAME } from "../../shared/limits.ts";
 import type { SessionStreamDeltaMessage } from "../../shared/api.ts";
-import type { ConversationId, SessionId, Unsubscribe } from "../../shared/domain.ts";
+import type { ConversationId, SessionId } from "../../shared/domain.ts";
+import type { StreamSubscription } from "../../shared/ledger.ts";
 
 export interface StreamDeltaInput {
   readonly sessionId: SessionId;
@@ -28,7 +29,7 @@ export interface StreamChannel {
 
   activeCount(): number;
 
-  subscribe(listener: (event: SessionStreamDeltaMessage) => void, replay?: boolean): Unsubscribe;
+  subscribe(listener: (event: SessionStreamDeltaMessage) => void, replay?: boolean): StreamSubscription;
 
   close(): void;
 }
@@ -50,6 +51,7 @@ export function createStreamChannel(options: StreamChannelOptions = {}): StreamC
   const buffers = new Map<SessionId, BufferState>();
   const listeners = new Set<(event: SessionStreamDeltaMessage) => void>();
   let seq = 0;
+  let pendingVersion = 0;
   let closed = false;
   function emit(event: SessionStreamDeltaMessage) {
     notifyLedgerListeners(listeners, event);
@@ -105,10 +107,12 @@ export function createStreamChannel(options: StreamChannelOptions = {}): StreamC
         state.sent = state.text.length;
         chunks(sessionId, conversationId, state.text.slice(start), start === 0, emit);
       };
-      if (state.timer !== undefined) return;
-      const delay = state.at + windowMs - now();
-      if (delay <= 0) flush();
-      else state.timer = setTimeout(flush, delay);
+      if (state.timer === undefined) {
+        const delay = state.at + windowMs - now();
+        if (delay <= 0) return flush();
+        state.timer = setTimeout(flush, delay);
+      }
+      pendingVersion++;
     },
     clear,
     previewOf: (id) => {
@@ -117,9 +121,39 @@ export function createStreamChannel(options: StreamChannelOptions = {}): StreamC
     },
     activeCount: () => buffers.size,
     subscribe(listener, replay) {
-      listeners.add(listener);
+      // Only this subscriber has seen these UTF-16 units of the next shared batch.
+      const ahead = new Map<SessionId, number>();
+      let version = 0;
+      function receive(event: SessionStreamDeltaMessage) {
+        if (!ahead.size) return listener(event);
+        const { sessionId, mode, delta } = event;
+        const skip = ahead.get(sessionId);
+        if (!skip) return listener(event);
+        if (mode === "append" && delta && skip > delta.length) {
+          ahead.set(sessionId, skip - delta.length);
+          return;
+        }
+        ahead.delete(sessionId);
+        if (mode !== "append") listener(event);
+        else if (delta && skip < delta.length) listener({ ...event, delta: delta.slice(skip) });
+      }
+      function flushPending() {
+        if (version === pendingVersion || !listeners.has(receive)) return;
+        version = pendingVersion;
+        for (const [id, buffer] of buffers) {
+          if (buffer.timer === undefined) continue;
+          const start = buffer.sent + (ahead.get(id) ?? 0);
+          if (start === buffer.text.length) continue;
+          ahead.set(id, buffer.text.length - buffer.sent);
+          chunks(id, buffer.conversationId, buffer.text.slice(start), false, listener);
+        }
+      }
+      listeners.add(receive);
       if (replay) for (const [id, buffer] of buffers) if (buffer.sent > 0) chunks(id, buffer.conversationId, buffer.text.slice(0, buffer.sent), true, listener);
-      return () => listeners.delete(listener);
+      return Object.assign(() => {
+        listeners.delete(receive);
+        ahead.clear();
+      }, { flushPending });
     },
     close() {
       closed = true;

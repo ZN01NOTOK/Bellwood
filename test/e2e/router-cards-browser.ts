@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
-import { askOf } from "../../src/shared/index.ts";
+import { API_PATHS, askOf, type WsServerMessage } from "../../src/shared/index.ts";
 import { seedScenario } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 
@@ -44,10 +44,30 @@ after(async () => {
 });
 
 interface Point { readonly x: number; readonly y: number }
-interface Setup { readonly latency?: number; readonly touch?: boolean }
+interface Setup { readonly latency?: number; readonly touch?: boolean; readonly watchReply?: boolean; readonly expectedRequests?: number }
+
+async function watchRouterReply(page: Page, id: number) {
+  await page.addInitScript(({ path, id, reply }) => {
+    globalThis.WebSocket = class extends WebSocket {
+      constructor(...args: ConstructorParameters<typeof WebSocket>) {
+        super(...args);
+        if (!(this instanceof globalThis.WebSocket) || new URL(this.url).pathname !== path) return;
+        // Register after the app's onmessage so a network frame alone cannot satisfy the hold.
+        this.addEventListener("open", () => {
+          this.addEventListener("message", (event) => {
+            const message = JSON.parse(event.data) as WsServerMessage;
+            if (message.type !== "router.command.updated") return;
+            const { command } = message.data;
+            if (command.id === id && command.status === "answered" && command.plan?.reply === reply) performance.mark("router-reply");
+          });
+        });
+      }
+    };
+  }, { path: API_PATHS.ws, id, reply: REPLY });
+}
 
 /** A Router page with three questions, on a real ledger of its own. */
-async function open({ latency = 80, touch = false }: Setup) {
+async function open({ latency = 80, touch = false, watchReply = false }: Setup) {
   const home = join(mkdtempSync(join(dir, "case-")), "home");
   cpSync(join(dir, "seed"), home, { recursive: true });
   let clock: number | null = null;
@@ -74,11 +94,13 @@ async function open({ latency = 80, touch = false }: Setup) {
   [BILLING, WEBSITE, NEWS].forEach((ask, i) => add(ask, start + i * 1000));
   const context = await browser.newContext({ viewport: { width: 1000, height: 1400 }, hasTouch: touch, locale: "en-US" });
   const page = await context.newPage();
+  if (watchReply) await watchRouterReply(page, asked.id);
   page.setDefaultTimeout(10_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  const net = { latency, failNext: false };
+  const net = { latency, failNext: false, requests: 0 };
   await page.route(/\/api\/(asks|router\/items)\/\d+\/(answer|resolve)$/, async (route) => {
+    net.requests++;
     const { failNext } = net;
     net.failNext = false;
     await sleep(net.latency);
@@ -116,6 +138,7 @@ function misclick(name: string, wanted: readonly string[], spared: readonly stri
       await body(desk);
       await sleep(1300);
       const got = desk.stored();
+      if (setup.expectedRequests !== undefined) assert.equal(desk.net.requests, setup.expectedRequests);
       if (spared && JSON.stringify(got) === JSON.stringify([...spared].sort())) t.diagnostic("no effect");
       else assert.deepEqual(got, [...wanted].sort());
     } finally {
@@ -221,6 +244,35 @@ void describe("a press on the waiting cards answers what was read, or nothing", 
       await press(before);
     }, { touch });
   }
+
+  misclick("a reply waits through touch release and the subsequent click", [WAITS], null, async ({ page, rest, reply, answersOf, net }) => {
+    const at = await rest("Website", 1);
+    const target = answersOf("Website").nth(1);
+    const before = await target.boundingBox();
+    const positions = await target.evaluateHandle((button) => {
+      const boxes: { x: number; y: number; width: number; height: number }[] = [];
+      // The document click handler can already expand the reply before the click reaches the button.
+      for (const type of ["pointerup", "click"]) {
+        button.ownerDocument.defaultView!.addEventListener(type, (event: Event) => {
+          if (!event.composedPath().includes(button)) return;
+          const { x, y, width, height } = button.getBoundingClientRect();
+          boxes.push({ x, y, width, height });
+        }, { capture: true, once: true });
+      }
+      return boxes;
+    });
+    const session = await page.context().newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+    reply();
+    await page.waitForFunction(() => performance.getEntriesByName("router-reply").length > 0);
+    await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+    assert.equal(net.requests, 0);
+    assert.deepEqual(await target.boundingBox(), before);
+    assert.equal(await page.getByText("Part 1").count(), 0);
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.getByText("Part 1").waitFor();
+    assert.deepEqual(await positions.jsonValue(), [before, before]);
+  }, { touch: true, watchReply: true, expectedRequests: 1 });
 
   misclick("Enter is held down and the next question has the same answers", [KEPT], null, async ({ page, add, answersOf, card }) => {
     add(ALIKE);

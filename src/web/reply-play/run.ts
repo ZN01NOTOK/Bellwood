@@ -3,6 +3,7 @@ import { REPLY_PLAY } from "../limits.ts";
 import type { Step } from "./cover.ts";
 import type { BlockShape, Columns } from "./lines.ts";
 import { settledLength } from "./settled.ts";
+import { sourcePositions } from "./source.ts";
 
 /** Names one reply to the player. Where messages of several computers stand together, their numbers alone would not do. */
 export type ReplyKey = MessageId | string;
@@ -29,8 +30,10 @@ export class Run {
   finished = false;
   /** Some of the message is not in `parts`, since it goes above text that already shows. */
   hasMore = false;
-  /** Its text was there before the reader came, so it does not play. */
-  isThere = false;
+  // Wire offsets include text omitted by the reader, such as a Worker report.
+  replayed = 0;
+  recoveredLength = 0;
+  needsPrefix = false;
   readonly firstAt: number;
   leftAt: number | null = null;
   peak = 0;
@@ -44,6 +47,7 @@ export class Run {
   /** The space that the page adds around the text at once, and which opens with its first line instead. */
   gap: { readonly el: HTMLElement; readonly px: number } | null = null;
   shapes: BlockShape[] = [];
+  private offsets = new Map<number, number>();
   /** The columns of the tables that began before the whole text was here, by block. */
   readonly columns = new Map<number, Columns>();
   version = 0;
@@ -67,12 +71,31 @@ export class Run {
 
   get text(): string { return this.parts.at(-1) ?? ""; }
   get hasShown(): boolean { return this.head > 0 || this.block > 0; }
+  // Measure the recovered prefix on its own even if React batches it with new text.
+  get drawLength(): number { return this.needsPrefix ? this.recoveredLength : this.settled; }
+
+  recover(): void {
+    if (!this.settled) return;
+    this.recoveredLength = this.settled;
+    this.needsPrefix = true;
+    this.changed();
+  }
+
+  prefixMeasured(): void {
+    if (!this.needsPrefix) return;
+    this.needsPrefix = false;
+    if (this.recoveredLength < this.settled) this.changed();
+  }
 
   put(parts: readonly string[], whole: boolean): void {
     this.parts = parts;
     this.whole ||= whole;
     const settled = this.whole ? this.text.length : Math.max(this.settled, settledLength(this.text));
     if (settled === this.settled && !whole) return;
+    if (this.hasShown && this.shapes.length) {
+      const { offsetAt } = sourcePositions(this.shapes, this.block);
+      this.offsets = new Map([this.head, ...this.trail.map(({ s }) => s)].map((s) => [s, offsetAt(s)]));
+    }
     this.settled = settled;
     this.changed();
   }
@@ -81,7 +104,34 @@ export class Run {
     this.settled = this.head = this.block = this.height = this.heightSpeed = this.peak = 0;
     this.trail = [];
     this.shapes = [];
+    this.offsets.clear();
     this.columns.clear();
+  }
+
+  measured(shapes: BlockShape[]): void {
+    this.remap(shapes);
+    this.shapes = shapes;
+    this.offsets.clear();
+  }
+
+  // A saved reply can resolve references, remove file links and merge pictures in the same layout.
+  private remap(shapes: BlockShape[]): void {
+    const joined = shapes.length === 1 && this.shapes.length > 1;
+    const target = joined ? 0 : this.block;
+    const shape = shapes[target];
+    const previous = this.shapes[target];
+    if (!shape || !previous) return;
+    const changed = joined || previous.sections.length !== shape.sections.length || previous.sections.some((old, i) => {
+      const next = shape.sections[i];
+      return old.start !== next?.start || old.end !== next.end || old.s0 !== next.s0 || old.s1 !== next.s1;
+    });
+    if (!changed) return;
+    const old = sourcePositions(this.shapes, this.block);
+    const next = sourcePositions(shapes, target);
+    const position = (s: number) => next.distanceAt(this.offsets.get(s) ?? old.offsetAt(s));
+    this.head = position(this.head);
+    this.trail = this.trail.map(({ t, s }) => ({ t, s: position(s) }));
+    this.block = target;
   }
 
   /** The text that is laid out and has not appeared, in em. */
@@ -132,11 +182,9 @@ export class Run {
   get firstLine(): number { return Math.min(this.shapes[0]?.lines[0]?.bottom ?? 0, this.shapes[0]?.height ?? 0); }
 
   /** Text that came while nobody looked is simply there. */
-  skip(em: number): void {
-    const isAll = em >= this.ready;
-    this.head += Math.min(em, this.ready);
+  skip(): void {
+    this.head += this.ready;
     this.trail = [];
-    if (isAll && this.whole) this.block = this.shapes.length;
     this.height = this.heightGoal;
     this.heightSpeed = 0;
   }

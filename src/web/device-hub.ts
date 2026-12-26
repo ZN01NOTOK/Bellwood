@@ -1,4 +1,5 @@
 import { createLiveStreamStore } from "./stream-store.ts";
+import { isPlaybackReplay, PlaybackRecovery } from "./playback-recovery.ts";
 import { modelsQueryKey, refreshDeviceModels } from "./models.tsx";
 import { invalidateProjectTerminal, projectTerminalKey } from "./terminal-model.ts";
 import { invalidateProjectFiles } from "./useProjectFiles.ts";
@@ -44,7 +45,7 @@ import { rereadActiveWork, resumeEmptyReads } from "./read-cache.ts";
 import { holdRead, onReadScopeRemoved, revokeReadScope, revokeReadScopes, scopeCovers, type ReadScope } from "./read-scope.ts";
 import { withReadTimes } from "./read-times.ts";
 import { conversationPmOf, conversationScopeOf, projectScopeOf, scopesCleanedUp, scopesEndedBy } from "./state-removal.ts";
-import { LossHints, holdFrame, requireCursor, waitForRecoveryRetry, type RecoveryStart, type StreamRecovery } from "./stream-recovery.ts";
+import { LossHints, canReplay, holdFrame, requireCursor, waitForRecoveryRetry, type RecoveryStart, type StreamRecovery } from "./stream-recovery.ts";
 import { uploadThenSend } from "./upload.ts";
 import { rereadWork } from "./work-refresh.ts";
 import { initialState, oldestMessageId, referencesUnknownConversation, reducer, workChangePm, type HubState, type PendingMessage } from "./state.ts";
@@ -65,6 +66,7 @@ function isDocumentHidden(): boolean {
 export class DeviceHub {
   readonly store: StoreApi<HubState> = createStore<HubState>(() => initialState);
   readonly streams = createLiveStreamStore();
+  private readonly playback = new PlaybackRecovery(this.store, this.streams);
   readonly link: LinkHistory = { lastOnlineAt: null, disconnectedAt: null };
   private cursor: ChangeCursor | null = null;
   private connection: ChangeStreamConnection | null = null;
@@ -150,7 +152,9 @@ export class DeviceHub {
       this.inFlightWorkerLookups.clear();
     }
     const before = this.state;
-    this.state = withReadTimes(before, reducer(before, action), action, Date.now());
+    const next = withReadTimes(before, reducer(before, action), action, Date.now());
+    if (next !== before) this.playback.recordState(next, action, before.seq);
+    this.state = next;
     if (this.state.phase !== "ready" && before.phase === "ready") this.stopStream();
     for (const id of this.rewindBarriers.keys()) {
       if (!this.state.conversations[id] || this.state.conversations[id]?.conversation.purgedAt !== undefined) this.rewindBarriers.delete(id);
@@ -305,6 +309,7 @@ export class DeviceHub {
   }
 
   private release(): void {
+    this.playback.dispose();
     this.lookupGeneration++;
     this.lastProjectChange.clear();
     this.streams.clearAll();
@@ -323,7 +328,7 @@ export class DeviceHub {
     this.stopStream();
   }
 
-  private applyChange(change: Change, isLive = false): void {
+  private applyChange(change: Change, isLive = this.playback.enabled): void {
     if (!this.cursor || change.seq <= this.cursor.seq) return;
     this.cursor = { bootId: this.cursor.bootId, seq: change.seq };
     if (change.type === "project.updated" && change.data.taskGroupsChanged) {
@@ -340,11 +345,11 @@ export class DeviceHub {
     if (change.type === "message.created") {
       const message = change.data.message;
       if (message.sender === "agent" && message.kind === "text") {
-        this.streams.announce(message, isLive);
+        this.streams.announce(message, isLive && !isPlaybackReplay(change));
         this.streams.clearConversation(message.conversationId, message.sessionId);
       }
     }
-    if (change.type === "session.status") this.streams.applyLegacySessionStatus(change.data.session);
+    if (change.type === "session.status") this.streams.applyLegacySessionStatus(change.data.session, isPlaybackReplay(change));
     if (change.type === "worker.ended") this.streams.clearConversation(change.data.conversationId);
     const workPm = workChangePm(this.state, change);
     revokeReadScopes(ended, () => this.dispatch({ type: "change", change }));
@@ -398,7 +403,7 @@ export class DeviceHub {
   private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor): void {
     const replacing = this.cursor !== null;
     this.streams.clearAll();
-    this.streams.hydrateFromSnapshot(snapshot.sessions);
+    this.playback.hydrate(snapshot.sessions, !replacing && !this.remote);
     this.cursor = cursor;
     revokeReadScopes(scopesEndedBy(snapshot, this.state, this.key), () => this.dispatch({ type: "loaded", snapshot }));
     if (!replacing) resumeEmptyReads(this.qc, this.key);
@@ -414,6 +419,7 @@ export class DeviceHub {
 
   private async load(): Promise<void> {
     if (!this.alive) return;
+    this.playback.start();
     clearTimeout(this.timer);
     this.loading?.abort();
     const request = new AbortController();
@@ -445,12 +451,16 @@ export class DeviceHub {
     if (held()) revokeReadScope(this.remote ? { kind: "device", device: this.key, refusal } : { kind: "session" });
   }
 
-  reload = (): Promise<void> => this.connection ? this.resync(this.connection) : this.load();
+  reload = (): Promise<void> => {
+    if (!this.recovery) this.playback.replace();
+    return this.connection ? this.resync(this.connection) : this.load();
+  };
 
   private resync(connection: ChangeStreamConnection, start: RecoveryStart = { buffered: [], replayFrom: null }): Promise<void> {
     if (this.recovery?.connection === connection) return this.recovery.done;
     const recovery: StreamRecovery = {
       ...start,
+      received: start.buffered?.findLast((frame) => frame.type !== "session.stream")?.seq ?? this.state.seq,
       connection,
       done: Promise.resolve().then(() => this.recoverSnapshot(recovery)),
     };
@@ -490,22 +500,29 @@ export class DeviceHub {
     this.link.lastOnlineAt = Date.now();
     this.recovery = null;
     if (plan.kind === "resume") {
-      if (this.replay(buffered ?? []) !== null) return this.markOpen();
+      if (this.replay(buffered ?? []) !== null) {
+        this.playback.committed(this.state);
+        return this.markOpen();
+      }
       plan = planSnapshotRecovery(connection, cursor, buffered);
     }
+    const sameBoot = cursor.bootId === connection.requestedCursor.bootId;
     const changes = plan.kind === "apply" && !this.streams.hasActiveDeltaStream() ? plan.changes : null;
-    if (changes === null) this.stopStream();
-    this.installSnapshot(snapshot, cursor);
-    if (changes === null) return this.openStream();
+    if (!changes) this.stopStream(sameBoot);
+    // A full buffer can already have committed changes beyond this snapshot.
+    if (!sameBoot || cursor.seq >= this.state.seq) this.installSnapshot(snapshot, cursor);
+    else if (!changes) this.streams.clearAll();
+    if (!changes) return this.openStream();
     for (const change of changes) this.applyChange(change);
+    this.playback.committed(this.state);
     this.markOpen();
   }
 
   /** Applies frames in the order they arrived and returns the sequence reached, or null at a change that only a full snapshot can place. */
   private replay = (frames: readonly RecoveryFrame[]): number | null => {
+    if (!canReplay(this.state, frames)) return null;
     for (const frame of frames) {
-      if (frame.type === "session.stream") this.streams.applyStreamEvent(frame);
-      else if (referencesUnknownConversation(this.state, frame)) return null;
+      if (frame.type === "session.stream") this.streams.applyStreamEvent(frame, isPlaybackReplay(frame));
       else this.applyChange(frame);
     }
     return this.cursor!.seq;
@@ -514,6 +531,11 @@ export class DeviceHub {
   private receive(message: WsServerMessage, connection: ChangeStreamConnection): void {
     this.link.lastOnlineAt = Date.now();
     const recovery = this.recovery?.connection === connection ? this.recovery : null;
+    if ("seq" in message) {
+      if (message.seq <= (recovery?.received ?? this.state.seq)) return;
+      if (recovery) recovery.received = message.seq;
+      this.playback.recordChange(message, recovery !== null);
+    } else this.playback.record(message);
     if (message.type === "account.updated") {
       if (!this.remote) {
         void invalidateAccount(this.qc);
@@ -531,8 +553,9 @@ export class DeviceHub {
       if (recovery !== null && recovery.replayFrom !== null) return holdFrame(recovery, message, this.replay);
       // Stream frames have no ledger cursor. A fresh subscription replays the current prefix.
       if (recovery !== null) recovery.buffered = null;
-      this.streams.applyStreamEvent(message);
+      this.playback.applyStreamEvent(message);
     } else if (message.type === "resync") {
+      this.playback.resync();
       if (recovery !== null) recovery.replayFrom = null;
       if (!this.remote) void invalidateAccount(this.qc);
       this.invalidateCachedTerminals();
@@ -543,6 +566,7 @@ export class DeviceHub {
     } else if (recovery !== null) {
       holdFrame(recovery, message, this.replay);
     } else if (referencesUnknownConversation(this.state, message)) {
+      this.playback.resync();
       void this.resync(connection, { buffered: [message], replayFrom: null });
     } else {
       this.applyChange(message, true);
@@ -557,7 +581,10 @@ export class DeviceHub {
       getCursor: () => this.cursor!,
       onStatus: (status, connection) => {
         if (connection !== null) return this.confirmed(connection);
-        if (status === "reconnecting") this.streams.clearAll();
+        if (status === "reconnecting") {
+          this.playback.disconnected();
+          this.streams.clearAll();
+        }
         this.connection = null;
         this.recovery = null;
         this.dispatch({ type: "connection", status });
@@ -566,6 +593,7 @@ export class DeviceHub {
         if (!this.proxyConfirms()) void this.probe(connection);
       } }),
       onMessage: (message, connection) => this.receive(message, connection),
+      onReplayReady: (id) => this.playback.ready(id),
     });
   }
 
@@ -588,6 +616,7 @@ export class DeviceHub {
 
   private confirmed(connection: ChangeStreamConnection, snapshot?: StateSnapshot): void {
     this.connection = connection;
+    this.playback.connected(connection.probeReplay, this.remote);
     this.recovery = null;
     this.link.lastOnlineAt = Date.now();
     // Reaching a remote device says nothing about the state on screen, which may predate a restart. Only its own snapshot settles that.
@@ -623,8 +652,9 @@ export class DeviceHub {
     }
   }
 
-  private stopStream(): void {
+  private stopStream(preserveArrivals = false): void {
     const { stream } = this;
+    if (stream) this.playback.disconnected(preserveArrivals);
     this.stream = null;
     this.connection = null;
     this.recovery = null;

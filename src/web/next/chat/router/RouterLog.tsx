@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
 import { useAllWaiting } from "../../../data-view.ts";
+import { onPlaybackRecovery } from "../../../playback-recovery.ts";
 import { ReplyPlayer } from "../../../reply-play/player.ts";
 import { useListHold, useSettledPress, useWhileFree } from "../../../use-list-hold.ts";
 import { useRouterEntries } from "../../../use-router-entries.ts";
@@ -27,7 +28,7 @@ export const RouterLog = memo(function RouterLog({ computerPms, wanted, acts, ..
   wanted: ShellContent["routerCard"];
   acts: RouterActs;
 }) {
-  const { hostKey, stream, pendingTurns } = source;
+  const { hostKey, pendingTurns } = source;
   const { entries: all, hasMore, anyError, anyFetching, loadEarlier, newDividerKey } = useRouterEntries({
     ...source,
     clientForDevice: acts.clientForDevice,
@@ -36,9 +37,16 @@ export const RouterLog = memo(function RouterLog({ computerPms, wanted, acts, ..
   const hold = useListHold(list, SLOT_ID);
   const { cards, complete, devices } = useAllWaiting();
   const { slots, turn } = useWaitingList(cards, hold);
-  // What is said meanwhile would push the cards, so it waits until the mouse has left them.
+  // What is said meanwhile would push the cards, so it waits until the reader is done with them.
   const entries = useWhileFree(all, hold.isStill);
   const [player] = useState(() => new ReplyPlayer(replyReader(false)));
+  useLayoutEffect(() => {
+    const unsubscribe = onPlaybackRecovery(null, player.recover);
+    return () => {
+      unsubscribe();
+      player.dispose();
+    };
+  }, [player]);
   // A reply that grows would push the cards under it away from the one who is about to press there.
   const pace = hold.isStill ? "still" : hold.isFree || slots.length === 0 ? "even" : "whole";
   useLayoutEffect(() => player.setPace(pace), [player, pace]);
@@ -48,7 +56,7 @@ export const RouterLog = memo(function RouterLog({ computerPms, wanted, acts, ..
   }, [player, waiting]);
   const log = useRouterLog({
     entries,
-    ownCount: stream.turns.length + waiting,
+    ownCount: waiting,
     hasMore,
     isLoading: anyFetching || hold.isStill,
     hasFailed: anyError,
@@ -80,7 +88,7 @@ export const RouterLog = memo(function RouterLog({ computerPms, wanted, acts, ..
             {hasMore && <LogHead older={anyFetching ? "loading" : anyError ? "error" : undefined} onRetry={onRetry} />}
             <div className="nc-parts">
               {entries.map((entry, i) => {
-                if (entry.kind === "turn") return <RouterTurn key={entry.key} entry={entry} host={hostKey} acts={acts} />;
+                if (entry.kind === "turn") return <RouterTurn key={entry.key} held={hold.isStill && entry.destinations.length > 0} entry={entry} host={hostKey} acts={acts} />;
                 const last = entries[i - 1];
                 const isFirst = last?.kind !== "briefing" || last.deviceKey !== entry.deviceKey || last.pmId !== entry.pmId;
                 return <RouterBriefing key={entry.key} entry={entry} isFirst={isFirst} isNew={entry.key === newDividerKey} acts={acts} />;

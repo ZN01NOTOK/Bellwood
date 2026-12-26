@@ -5,8 +5,21 @@ import { request, type IncomingHttpHeaders, type ServerResponse } from "node:htt
 import { gunzipSync, gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { API_PATHS, DEVICE_OFFLINE_REASON, DEVICE_OFFLINE_WS_CLOSE_CODE, WS_HEARTBEAT_TEXT, WS_UPSTREAM_OPEN_TEXT, type DeviceId, type StateSnapshot, type WsServerMessage } from "../../shared/index.ts";
+import {
+  API_PATHS,
+  DEVICE_OFFLINE_REASON,
+  DEVICE_OFFLINE_WS_CLOSE_CODE,
+  STREAMING_DELTA_MAX_CHARS_PER_FRAME,
+  WS_CLIENT_MESSAGE_MAX_CHARS,
+  WS_HEARTBEAT_TEXT,
+  WS_UPSTREAM_OPEN_TEXT,
+  type DeviceId,
+  type ReplayProbeMessage,
+  type StateSnapshot,
+} from "../../shared/index.ts";
 import { encodeChangeStreamQuery, type ChangeCursor } from "../../shared/change-stream.ts";
+import { createStreamChannel } from "../ledger/stream-channel.ts";
+import { FakeLedger } from "../ui-server/fake-ledger.ts";
 import { MESH_HTTP_HOST } from "../mesh/agent-fetch.ts";
 import { approveNode, loginNode, startTestMeshNode, startTestRelay, waitFor, type TestMeshNode } from "../mesh/test-helpers.ts";
 import { acceptsGzip, splitProxyUrl } from "./proxy.ts";
@@ -341,12 +354,12 @@ describe("WebSocket 转发", () => {
 
   function open(a: TestDevice, path: string, origin = a.url) {
     const socket = new WebSocket(`ws://127.0.0.1:${a.port}${path}`, { headers: { cookie: a.cookie, origin } });
-    const messages: WsServerMessage[] = [];
+    const messages: unknown[] = [];
     const frames: string[] = [];
     socket.on("message", (data) => {
       const text = String(data);
       frames.push(text);
-      if (text !== WS_UPSTREAM_OPEN_TEXT) messages.push(JSON.parse(text) as WsServerMessage);
+      if (text !== WS_UPSTREAM_OPEN_TEXT) messages.push(JSON.parse(text));
     });
     const closed = new Promise<{ code: number; reason: string }>((resolve) => socket.once("close", (code, reason) => resolve({ code, reason: reason.toString() })));
     const opened = new Promise<void>((resolve, reject) => {
@@ -359,6 +372,116 @@ describe("WebSocket 转发", () => {
     });
     return { socket, messages, frames, closed, opened };
   }
+
+  const probe = (id: number) => JSON.stringify({ type: "replay.probe", id } satisfies ReplayProbeMessage);
+
+  it("sends a coalescing tail before ready only to the probing socket", async () => {
+    const channel = createStreamChannel({ coalesceMs: 60_000 });
+    const ledger = { ...new FakeLedger().asLedger(), onStream: channel.subscribe };
+    const entry = await startTestDevice({ relay: await startTestRelay(), serverOptions: { ledger } });
+    const input = { sessionId: 10, conversationId: 1 };
+    channel.push({ ...input, delta: "first" });
+    channel.push({ ...input, delta: "pending" });
+    const ws = open(entry, API_PATHS.ws);
+    const legacy = open(entry, API_PATHS.ws);
+    try {
+      await Promise.all([ws.opened, legacy.opened]);
+      legacy.socket.send(probe(-1));
+      ws.socket.send(probe(7));
+      ws.socket.send(probe(7));
+      ws.socket.send(probe(8));
+      await expect.poll(() => ws.messages.at(-1)).toEqual({ type: "replay.ready", id: 8 });
+      channel.clear(10);
+      const clear = { type: "session.stream", ...input, mode: "clear" };
+      const first = { type: "session.stream", ...input, mode: "reset", delta: "first" };
+      await expect.poll(() => legacy.messages.at(-1)).toMatchObject(clear);
+      await expect.poll(() => ws.messages.at(-1)).toMatchObject(clear);
+      expect(legacy.messages).toMatchObject([first, clear]);
+      expect(ws.messages).toMatchObject([
+        first,
+        { type: "session.stream", ...input, mode: "append", delta: "pending" },
+        { type: "replay.ready", id: 7 },
+        { type: "replay.ready", id: 7 },
+        { type: "replay.ready", id: 8 },
+        clear,
+      ]);
+    } finally {
+      channel.close();
+      ws.socket.close();
+      legacy.socket.close();
+    }
+  });
+
+  it.each(["local", "LAN", "relay"])("orders replay probes after history and every stream frame via %s", async (route) => {
+    const { devices } = await startTestAccount(route === "local" ? 1 : 2, { lan: route !== "relay" });
+    const entry = devices[0]!;
+    const target = devices.at(-1)!;
+    const prefix = entry === target ? "" : `/d/${target.id}`;
+    const cursor = await snapshotCursor(entry, prefix);
+    const first = target.ledger.emitHealthChange("one");
+    const second = target.ledger.emitHealthChange("two");
+    const input = { sessionId: 10, conversationId: 1 };
+    const chunk = "a".repeat(STREAMING_DELTA_MAX_CHARS_PER_FRAME);
+    target.ledger.streams.push({ ...input, delta: chunk + "tail" });
+    const ws = open(entry, `${prefix}${API_PATHS.ws}${encodeChangeStreamQuery(cursor)}`);
+    try {
+      await ws.opened;
+      ws.socket.send(probe(7));
+      await expect.poll(() => ws.messages.length).toBe(5);
+      expect(ws.messages).toMatchObject([
+        first,
+        second,
+        { type: "session.stream", ...input, mode: "reset", delta: chunk },
+        { type: "session.stream", ...input, mode: "append", delta: "tail" },
+        { type: "replay.ready", id: 7 },
+      ]);
+      expect(target.ledger.currentSeq).toBe(second.seq);
+      const live = target.ledger.emitHealthChange(null);
+      ws.socket.send(probe(8));
+      await expect.poll(() => ws.messages.slice(5)).toEqual([live, { type: "replay.ready", id: 8 }]);
+    } finally {
+      ws.socket.close();
+    }
+  });
+
+  it("ignores malformed probes and replies only to the requesting socket", async () => {
+    const entry = await startTestDevice({ relay: await startTestRelay() });
+    const ws = open(entry, API_PATHS.ws);
+    const legacy = open(entry, API_PATHS.ws);
+    try {
+      await Promise.all([ws.opened, legacy.opened]);
+      ws.socket.send(Buffer.from(probe(1)));
+      for (const id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "2", null, true, [], {}, undefined]) {
+        ws.socket.send(JSON.stringify({ type: "replay.probe", id }));
+      }
+      for (const text of ["{", "null", "[]", " ".repeat(WS_CLIENT_MESSAGE_MAX_CHARS) + probe(3), '{"type":"replay.ready","id":4}']) ws.socket.send(text);
+      ws.socket.send(probe(Number.MAX_SAFE_INTEGER));
+      ws.socket.send(probe(1));
+      await expect.poll(() => ws.messages).toEqual([{ type: "replay.ready", id: Number.MAX_SAFE_INTEGER }, { type: "replay.ready", id: 1 }]);
+      const live = entry.ledger.emitHealthChange("after probes");
+      await expect.poll(() => legacy.messages).toEqual([live]);
+    } finally {
+      ws.socket.close();
+      legacy.socket.close();
+    }
+  });
+
+  it("forwards a replay probe to a legacy target without answering on its behalf", async () => {
+    const change = { type: "resync" };
+    const { a, peer } = await silentUpstream({}, (socket) => {
+      socket.on("message", (data) => {
+        if (String(data) === probe(9)) socket.send(JSON.stringify(change));
+      });
+    });
+    const ws = open(a, `/d/${peer.id}${API_PATHS.ws}`);
+    try {
+      await ws.opened;
+      ws.socket.send(probe(9));
+      await expect.poll(() => ws.frames).toEqual([WS_UPSTREAM_OPEN_TEXT, JSON.stringify(change)]);
+    } finally {
+      ws.socket.close();
+    }
+  });
 
   it("带 since 转发：先补齐，再收新变化；浏览器关了，对方那条也关", async () => {
     const [a, b] = await paired();

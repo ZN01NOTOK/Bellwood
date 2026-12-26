@@ -43,10 +43,10 @@ export function WaitingAnswer({ project, hold, name, computer, onTurn, onReply }
 }) {
   const { key, shown, end, cards } = project;
   const answer = useCardAnswer(shown.key);
-  // Words that come late would push the card that the mouse is on, and a card that is over still shows what it said.
+  // Words that come late would push the card that the reader is using, and a card that is over still shows what it said.
   const whole = useWhileFree(answer.detail, answer.detail === null || (hold.isStill && hold.at !== key));
   // The card before this one had the focus, and its buttons are gone.
-  const [takeFocus] = useState(!hold.isStill && hold.at === key);
+  const [takeFocus] = useState(!hold.byMouse && hold.at === key);
   const card = whole?.card ?? shown;
   const { text, answers, recommended } = viewOf(card);
   const isReady = whole?.status === "ready";

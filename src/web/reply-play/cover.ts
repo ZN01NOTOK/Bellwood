@@ -45,6 +45,8 @@ export function frontOf(trail: readonly Step[], now: number, start: number, head
 const stop = (alpha: number, x: number) => `rgb(0 0 0/${alpha.toFixed(3)}) ${x.toFixed(2)}px`;
 
 function stopsOf(line: Line, { seen, head, tail }: Front): string {
+  // A suffix may already share the last recovered line before the first fade frame.
+  if (head === tail) return `black ${pointOf(line, head)}px,transparent 0`;
   const points = new Set<number>(line.stretches.flatMap(({ s0, s1 }) => [s0, s1]));
   for (let i = 0; i <= SOFT_STOPS; i++) {
     const s = tail + ((head - tail) * i) / SOFT_STOPS;
@@ -58,7 +60,7 @@ const SOLID = "linear-gradient(black 0 0)";
 /** Covers what has not appeared yet. The text under it is already in its final place. */
 export function cover(el: HTMLElement, shape: BlockShape, front: Front): void {
   const { style } = el;
-  if (front.tail >= shape.length && front.head > 0) return uncover(el);
+  if (front.tail >= (shape.lines.at(-1)?.s1 ?? shape.length) && front.head > 0) return uncover(el);
   if (front.head <= 0) {
     style.visibility = "hidden";
     return;

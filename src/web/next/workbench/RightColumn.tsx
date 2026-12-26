@@ -68,6 +68,7 @@ export function RightColumn({ content, model, shell, sideChats, start, terminal,
       <WorkPage
         key={`${current.key}/${shell.activeId}`}
         workers={shell.railWorkers}
+        graphs={shell.active?.pm?.archivedAt == null ? shell.railGraphs : []}
         pmId={shell.active?.pm?.id}
         onNeedWorkers={shell.ensureWorkers}
         deviceName={projectDeviceLabel(current, fleet.devices)}

@@ -1,4 +1,5 @@
 import { memo } from "react";
+import type { TaskGraph } from "../../../../shared/index.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
 import { Empty } from "../../../ui/empty.tsx";
 import { TargetPanel } from "../../../ui/panel.tsx";
@@ -14,7 +15,8 @@ import { WorkerReports } from "./WorkerReports.tsx";
 import { ProjectWorkHome, WorkHome } from "./WorkHome.tsx";
 
 /** The right column while it shows Work. Which page of it is up to the visit, and every visit starts its page anew. */
-export const WorkPage = memo(function WorkPage({ workers, pmId, onOpenCard, onNeedWorkers, deviceName, onBack, onClose, onOpenWorker, onOpenMessage }: {
+export const WorkPage = memo(function WorkPage({ workers, graphs, pmId, onOpenCard, onNeedWorkers, deviceName, onBack, onClose, onOpenWorker, onOpenMessage }: {
+  graphs?: readonly TaskGraph[];
   /** Every Worker of the project at hand, finished or not. */
   workers: readonly WorkerEntry[];
   deviceName: string;
@@ -37,7 +39,7 @@ export const WorkPage = memo(function WorkPage({ workers, pmId, onOpenCard, onNe
   const { pageId, visit: { target } } = access;
   switch (target.view) {
     case "overview":
-      return <ProjectWorkHome key={pageId} onOpenCard={onOpenCard} pmId={access.pmId} deviceName={deviceName} access={access} workers={workers} onClose={onClose} onOpenWorker={onOpenWorker} />;
+      return <ProjectWorkHome key={pageId} graphs={graphs} onOpenCard={onOpenCard} pmId={access.pmId} deviceName={deviceName} access={access} workers={workers} onClose={onClose} onOpenWorker={onOpenWorker} />;
     case "history":
       return <DonePage key={pageId} liveWorkers={workers} access={access} deviceName={deviceName} onOpenWorker={onOpenWorker} onBack={onBack} onClose={onClose} />;
     case "graph":

@@ -59,6 +59,8 @@ export class WorkVisit {
   focusAction?: "menu" | "activity" | "reports";
 }
 export interface WorkAccess {
+  /** The computer only offers the cursor-based completed feed. */
+  completedOnly?: boolean;
   visit: WorkVisit;
   pageId: string;
   pmId: number;

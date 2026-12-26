@@ -165,11 +165,14 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
   const scope = JSON.stringify([device, pmId, state.snapshotRev]);
   const denied = deniedScope === scope;
   const online = reachable && !denied;
-  const enabled = !mobile && state.groupsEnabled && unsupported !== scope;
+  const enabled = !mobile;
+  const completedOnly = !state.groupsEnabled || unsupported === scope;
   const visit = useMemo<WorkVisit>(() => {
     const item = pageId ? visits.peek(pageId) : undefined;
-    return enabled && !denied && item?.device === device && item.pmId === pmId && item.work ? item.work : new WorkVisit({ view: "overview" });
-  }, [device, pmId, pageId, visits, enabled, denied]);
+    const saved = enabled && !denied && item?.device === device && item.pmId === pmId ? item.work : undefined;
+    if (saved && (!completedOnly || ["overview", "history", "graph"].includes(saved.target.view))) return saved;
+    return new WorkVisit({ view: "overview" });
+  }, [device, pmId, pageId, visits, enabled, denied, completedOnly]);
   useLayoutEffect(() => {
     if (!enabled || !pageId || !pmId || denied) return;
     visits.set(pageId, { ...visits.peek(pageId), device, pmId, work: visit });
@@ -179,7 +182,7 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
     const parent = { view: "conversation", id: pmConversationId, ...routeDeviceOf(device) } as const;
     const reset = () => visit.reset();
     return {
-      pageId, visit, pmId, pmConversationId, revision, online, denied, visible: !settings,
+      pageId, visit, pmId, pmConversationId, revision, online, denied, completedOnly, visible: !settings,
       reset,
       reveal() {
         const id = newClientId();
@@ -187,10 +190,10 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
         navigate(parent, false, undefined, id);
       },
       revoke(status) {
+        if (status === 501) return setUnsupported(scope);
         for (const item of visits.values()) if (item.device === device && item.pmId === pmId) delete item.work;
         reset();
-        if (status === 501) setUnsupported(scope);
-        else setDenied(scope);
+        setDenied(scope);
       },
       open(target) {
         if (denied) return;
@@ -206,5 +209,5 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
         navigate(parent, false, undefined, newClientId());
       },
     };
-  }, [device, enabled, online, pmId, pmConversationId, pageId, revision, settings, visit, visits, denied, scope, c.workTab, toggleRail, navigate, backToPreviousPage]);
+  }, [device, enabled, completedOnly, online, pmId, pmConversationId, pageId, revision, settings, visit, visits, denied, scope, c.workTab, toggleRail, navigate, backToPreviousPage]);
 }

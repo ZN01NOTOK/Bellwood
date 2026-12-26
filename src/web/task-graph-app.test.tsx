@@ -217,7 +217,8 @@ describe("Desktop Work and conversation decisions", () => {
     expect(needs).toHaveTextContent("要不要加日志");
     expect(needs).toHaveTextContent("现在上线");
     const progress = within(work()).getByRole("region", { name: "In progress" });
-    expect(within(progress).getAllByRole("button")).toHaveLength(2);
+    expect(within(progress).getAllByRole("button", { name: /绑图的活|零散的活/ })).toHaveLength(2);
+    expect(within(progress).getAllByRole("button")).toHaveLength(3);
     expect(progress).toHaveTextContent("零散的活");
     await pointerClick(within(progress).getByRole("button", { name: /绑图的活/ }));
     expect(location.hash).toBe("#/w/30");
@@ -252,15 +253,60 @@ describe("Desktop Work and conversation decisions", () => {
     expect(location.hash).toBe("#/c/1");
   });
 
-  it("leaves closed side chats out of recent work but lists them in Done", async () => {
+  it("retries cancellation of the active graph only after confirmation", async () => {
+    const user = userEvent.setup();
+    const { api, ws } = await desktop();
+    const cancel = api.cancelTaskGraph;
+    api.cancelTaskGraph = () => ({ status: 503, body: { error: "Busy" } });
+    const trigger = within(work()).getByRole("button", { name: "More actions for 发布流水线" });
+    await user.click(trigger);
+    await user.click(await screen.findByRole("menuitem", { name: /Cancel graph/ }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Cancel graph" });
+    expect(confirm).toHaveTextContent("发布流水线");
+    expect(api.callsTo("POST", CANCEL_PATH)).toHaveLength(0);
+    await pointerClick(within(confirm).getByRole("button", { name: "Cancel graph" }));
+    await within(confirm).findByRole("alert");
+    expect(api.callsTo("POST", CANCEL_PATH)).toHaveLength(1);
+    api.cancelTaskGraph = cancel;
+    await pointerClick(within(confirm).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(confirm).not.toBeInTheDocument());
+    expect(api.callsTo("POST", CANCEL_PATH)).toHaveLength(2);
+    act(() => ws.push(changeOf(11, "task_graph.updated", { graph: { ...graph(), status: "cancelled", completedAt: 4_000 } })));
+    await waitFor(() => expect(trigger).not.toBeInTheDocument());
+  });
+
+  it("withdraws graph cancellation while the computer cannot take writes", async () => {
+    const { ws, api } = await desktop();
+    const menu = () => screen.queryByRole("button", { name: "More actions for 发布流水线" });
+    await pointerClick(menu()!);
+    await pointerClick(await screen.findByRole("menuitem", { name: /Cancel graph/ }));
+    await screen.findByRole("alertdialog");
+    act(() => ws.drop());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(menu()).toBeNull();
+    expect(api.callsTo("POST", CANCEL_PATH)).toHaveLength(0);
+  });
+
+  it("returns focus to Work when the last graph ends during confirmation", async () => {
+    const { ws } = await desktop({ ...plainSnapshot("Billing"), projects: graphSnapshot().projects, activeTaskGraphs: [graph()] });
+    const button = screen.getByRole("button", { name: "Work" });
+    await pointerClick(within(work()).getByRole("button", { name: "More actions for 发布流水线" }));
+    await pointerClick(await screen.findByRole("menuitem", { name: /Cancel graph/ }));
+    await screen.findByRole("alertdialog");
+    act(() => ws.push(changeOf(11, "task_graph.updated", { graph: { ...graph(), status: "cancelled", completedAt: 4_000 } })));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it.each([true, false])("leaves closed side chats out of recent work but lists them in Done (idle %s)", async idle => {
     const server = new WorkWindowServer();
     server.before = query => {
       server.completed = query.window === "completed" ? [{
         kind: "worker", workerKind: "side_chat", workerId: 41, conversationId: 41, title: "Quick side question", outcome: "done", finishedAt: Date.now(), prUrl: null,
       }] : [];
     };
-    await desktop(graphSnapshot(), server);
-    await within(work()).findByText("Nothing finished yet");
+    await desktop(idle ? plainSnapshot("Billing") : graphSnapshot(), server);
+    await within(work()).findByText(idle ? "Nothing running" : "Nothing finished yet");
     expect(server.asked("recent")).toHaveLength(1);
     expect(server.asked("completed")).toHaveLength(0);
     expect(within(work()).queryByText(/Quick side question/)).toBeNull();

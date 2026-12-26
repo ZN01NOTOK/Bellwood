@@ -21,7 +21,9 @@ function lastFireText(trigger: TriggerRecord, now: number): string {
   if (trigger.lastStatus === null || trigger.lastFireAt === null) return "还没触发过";
   const status = {
     sent: "已发出",
-    skipped: "跳过（上一条还没处理完）",
+    unknown: "无法判断",
+    suppressed: "已抑制",
+    skipped: trigger.event ? "已跳过" : "跳过（上一条还没处理完）",
     failed: trigger.lastError === null ? "没跑成" : `没跑成（${trigger.lastError}）`,
   }[trigger.lastStatus];
   return `上次 ${scheduledTimeText(trigger.lastFireAt, now)} ${status}`;

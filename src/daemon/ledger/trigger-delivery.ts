@@ -39,7 +39,7 @@ function eligible(db: Db, item: TriggerEventReminder, now: number, wake: boolean
 }
 
 function heading(item: TriggerEventReminder) {
-  return `【触发器 #${item.triggerId} · ${item.name}】`;
+  return `【触发器 #${item.triggerId}，${item.name}】`;
 }
 
 function carrierMatches(db: Db, message: Message, item: TriggerEventReminder) {

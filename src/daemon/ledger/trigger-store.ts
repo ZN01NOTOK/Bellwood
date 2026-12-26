@@ -10,6 +10,7 @@ import type { Pending } from "./context.ts";
 // armed clock must not outlive the write, so a late result of an older revision changes nothing.
 
 export interface TriggerDbRow {
+  dispatch_status?: "unknown" | "suppressed" | null;
   event_json?: string | null;
   id: number;
   pm_id: number;
@@ -40,7 +41,7 @@ export function toTrigger(row: TriggerDbRow): TriggerRecord {
     ...(event === null ? {} : { event, revision: row.revision, command: `[event: ${event.kind}]` }),
     enabled: row.enabled === 1, status: row.status as TriggerStatus, once: row.once === 1, maxPerHour: row.max_per_hour,
     expiresAt: row.expires_at, nextFireAt: row.next_fire_at, lastFireAt: row.last_fire_at,
-    lastStatus: row.last_status as TriggerLastStatus | null, lastError: row.last_error, lastMessageId: row.last_message_id,
+    lastStatus: row.dispatch_status ?? row.last_status as TriggerLastStatus | null, lastError: row.last_error, lastMessageId: row.last_message_id,
     graphId: row.graph_id, workerId: row.worker_id, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
@@ -166,7 +167,12 @@ export function expireEventTriggersIn(db: Db, p: Pending, now: number, limit: nu
   return rows.length;
 }
 
-export const TRIGGER_SELECT = "SELECT t.*, e.event_json FROM triggers t LEFT JOIN trigger_events e ON e.trigger_id = t.id";
+// The legacy last_status column folds both synchronous dispatch outcomes into skipped.
+export const TRIGGER_SELECT = `SELECT t.*, e.event_json,
+  CASE WHEN t.last_status='skipped' AND e.event_json->>'$.kind'='before-worker-start' THEN (
+    SELECT CASE WHEN r.fired_at=t.last_fire_at AND r.status IN ('unknown','suppressed') THEN r.status END
+    FROM trigger_event_runs r WHERE r.trigger_id=t.id ORDER BY r.id DESC LIMIT 1
+  ) END dispatch_status FROM triggers t LEFT JOIN trigger_events e ON e.trigger_id = t.id`;
 
 export function saveTriggerEventIn(db: Db, id: TriggerId, event: TriggerEvent): void {
   const { changes } = db.run(

@@ -27,7 +27,7 @@ export interface TriggerRecord {
   expiresAt: number | null;
   nextFireAt: number | null;
   lastFireAt: number | null;
-  lastStatus: TriggerLastStatus | null;
+  lastStatus: TriggerLastStatus | "unknown" | "suppressed" | null;
   lastError: string | null;
   lastMessageId: MessageId | null;
   graphId: TaskGraphId | null;

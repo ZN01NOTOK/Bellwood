@@ -435,7 +435,7 @@ function dispatchIn(
     if (w.options.workerRoles === undefined) throw fail("invalid", "角色功能未启用");
     resolvedRole = w.options.workerRoles.resolveForDispatch(project.id, requestedRole);
   }
-  if (caller.role === "pm" && dispatchPlan?.confirmation) checkBeforeStart(w, project, resolvedRole, dispatchPlan.confirmation, args.confirmStart);
+  if (caller.role === "pm" && dispatchPlan?.confirmation) checkBeforeStart(w, p, project, resolvedRole, dispatchPlan.confirmation, args.confirmStart);
   const agent = resolveStartAgent(w, caller, args, bindTarget);
   const sandboxRequest = args.noOuterSandbox === true || bindTarget?.noOuterSandbox === true;
   let useDetachedReadonly = false;

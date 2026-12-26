@@ -615,7 +615,7 @@ export function createLedgerHubCommands(
         const code = error instanceof LedgerRequestError ? error.code : "internal";
         const message = error instanceof Error ? error.message : String(error);
         try {
-          write(() => recordHubCall(sessionId, command, args, false, code, error instanceof WorkerStartReminder ? error.auditIn(db) : message));
+          write(p => recordHubCall(sessionId, command, args, false, code, error instanceof WorkerStartReminder ? error.auditIn(db, p) : message));
         } catch (recordError) {
           console.error(`${LOG_PREFIX} 记 hub_calls 失败:`, recordError);
         }

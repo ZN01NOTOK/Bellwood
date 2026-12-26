@@ -169,12 +169,12 @@ describe("hub trigger against a running daemon", () => {
     expect(counts()).toEqual(saved);
     await call(["pause", "1"]);
     await call(["edit", "1", "--stdin"], "Second");
-    expect(ledger.snapshot().triggers[0]).toMatchObject({ enabled: false, body: "Second",
+    expect(ledger.snapshot().triggers?.[0]).toMatchObject({ enabled: false, body: "Second",
       event: { kind: "report", status: "done", serial: 3, wake: true } });
     await call(["edit", "1", "--event", "worker-brief"]);
-    const rule = ledger.snapshot().triggers[0]!;
-    expect(rule.enabled).toBe(false);
-    expect(rule.event).toEqual({ kind: "worker-brief" });
+    const rule = ledger.snapshot().triggers?.[0];
+    expect(rule?.enabled).toBe(false);
+    expect(rule?.event).toEqual({ kind: "worker-brief" });
     const shown = await call(["show", "1"]);
     expect(shown).toContain("Second");
     expect(shown).toContain("--event");

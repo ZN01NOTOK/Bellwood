@@ -11,6 +11,8 @@ import { recordTriggerEventRunIn, triggerEventRateLimit, triggerEventRunId, type
 import { activeTriggerEvents } from "../trigger-store.ts";
 import { triggerHistory } from "../trigger-history.ts";
 import type { WorkersCtx } from "./types.ts";
+import type { Pending } from "../context.ts";
+import { publishTriggerResultsIn } from "../trigger-event-summary.ts";
 
 interface StartScope {
   pmId: number;
@@ -42,13 +44,17 @@ function matchHistory(db: Db, scope: StartScope, rules: readonly TriggerEventRul
   });
 }
 
-function saveRuns(db: Db, runs: NewTriggerEventRun[]) {
+function saveRuns(db: Db, p: Pending, runs: NewTriggerEventRun[]) {
   if (!runs.length) return;
+  const changes = p.changes.length;
   try {
     db.transaction(() => {
-      for (const run of runs) recordTriggerEventRunIn(db, run);
+      const ids = runs.map(run => recordTriggerEventRunIn(db, run)).filter(id => id !== null);
+      publishTriggerResultsIn(db, p, ids);
     });
-  } catch {
+  } catch (error) {
+    p.changes.length = changes;
+    if (!db.inTransaction) throw error;
     console.error("Could not record before-worker-start trigger runs");
   }
 }
@@ -64,8 +70,8 @@ export class WorkerStartReminder extends LedgerRequestError {
   }
 
   // The rejected dispatch rolls back. Only the subsequent hub call audit commits.
-  auditIn(db: Db) {
-    saveRuns(db, this.runs);
+  auditIn(db: Db, p: Pending) {
+    saveRuns(db, p, this.runs);
     return this.summary;
   }
 }
@@ -133,7 +139,7 @@ function reminderText(hits: ReturnType<typeof evaluate>["hits"], summary: string
 }
 
 export function checkBeforeStart(
-  w: WorkersCtx, project: ProjectDbRow, role: ResolvedWorkerRole | null,
+  w: WorkersCtx, p: Pending, project: ProjectDbRow, role: ResolvedWorkerRole | null,
   request: { groupId: number; requestId: string; digest: string }, token?: string,
 ) {
   const now = w.now();
@@ -142,20 +148,22 @@ export function checkBeforeStart(
   let result: ReturnType<typeof evaluate>;
   try {
     result = w.db.transaction(() => evaluate(w.db, w.options.beforeWorkerStart, scope, digest, role?.revision));
-  } catch {
+  } catch (error) {
+    if (!w.db.inTransaction) throw error;
     (w.options.log ?? console.error)(`before-worker-start failed for PM #${scope.pmId} G${groupId} request ${requestId}`);
+    if (token !== undefined) throw new LedgerRequestError("conflict", "尚未派出 Worker。无法核对原确认，请稍后重试。");
     return;
   }
   const { hits, runs } = result;
   if (!hits.length) {
-    if (token === undefined) return saveRuns(w.db, runs);
+    if (token === undefined) return saveRuns(w.db, p, runs);
     throw new WorkerStartReminder("尚未派出 Worker。原提醒已失效，请重新核对。",
       `仍需派工时保留 --request-id ${requestId} 和原参数，去掉 --confirm-start 再试。`, runs);
   }
   const facts = hits.map(h => [h.rule.id, h.rule.revision, h.sourceId]);
   const sign = (at: number) => createHmac("sha256", secret)
     .update(JSON.stringify([at, scope.pmId, project.id, project.updated_at, facts])).digest("base64url");
-  if (token !== undefined && confirmed(token, now, sign)) return saveRuns(w.db, runs);
+  if (token !== undefined && confirmed(token, now, sign)) return saveRuns(w.db, p, runs);
   const summary = `尚未派出 Worker（G${groupId}，请求号 ${requestId}）。${token === undefined ? "" : "原确认已失效，请重新核对。"}`;
   const instructions = `确认继续时，在 ${WORKER_START_CONFIRM_TTL_MS / 60_000} 分钟内重跑原 ${HUB_COMMAND} worker start 命令，保留原参数和标准输入，以下两项各写一次：\n--request-id ${requestId} --confirm-start ${now}.${sign(now)}`;
   throw new WorkerStartReminder(summary, reminderText(hits, summary, instructions), runs);

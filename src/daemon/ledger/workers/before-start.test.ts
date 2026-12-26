@@ -118,6 +118,9 @@ it("skips unrelated starts and isolates matcher failures", async () => {
     f.db.run("UPDATE task_groups SET name='Unexpected'");
     throw new Error("broken matcher");
   });
+  const workers = f.db.all("SELECT id FROM workers");
+  expect(() => f.hub("worker.start", { ...args, confirmStart })).toThrow(/无法核对原确认/);
+  expect(f.db.all("SELECT id FROM workers")).toEqual(workers);
   expect(f.hub("worker.start", args).data.worker.taskGroup?.name).toBe("Research");
   expect(f.db.get("SELECT name FROM task_groups")).toEqual({ name: "Research" });
   expect(log).toHaveBeenCalledWith(expect.stringContaining("before-worker-start failed"));
@@ -161,4 +164,39 @@ it("requires a fresh decision when a second rule matches or one of the matched r
   expect(remaining).not.toBe(both);
   expect(f.hub("worker.start", { ...args, confirmStart: remaining }).data.dispatch?.replayed).toBe(false);
   for (const id of [15, 16]) expect(recentTriggerEventRuns(f.db, id, f.now())).toHaveLength(1);
+});
+
+it("publishes the same dispatch result in show, snapshots and live updates, including rejected starts", () => {
+  const updates: unknown[] = [];
+  f.ledger.onChange(c => { if (c.type === "trigger.updated") updates.push(c.data.trigger); });
+  const verify = (status: string) => {
+    const { trigger, runs } = f.hub("trigger.show", { triggerId: 15 }).data;
+    expect(runs[0]?.eventRun?.status).toBe(status);
+    const expected = { id: 15, lastStatus: status, lastFireAt: f.now(), lastError: null };
+    expect(trigger).toMatchObject(expected);
+    expect(f.ledger.snapshot().triggers).toMatchObject([expected]);
+    expect(updates.splice(0)).toMatchObject([expected]);
+  };
+  f.db.run("UPDATE triggers SET max_per_hour=1 WHERE id=15");
+  reminder();
+  verify("sent");
+  reminder();
+  expect(updates).toHaveLength(0);
+  f.hub("worker.start", { ...args, requestId: "second" });
+  verify("suppressed");
+  match.mockReturnValue([{ triggerId: 15, result: "unknown", factsKey: "M5", reason: "truncated" }]);
+  f.hub("worker.start", { ...args, requestId: "third" });
+  verify("unknown");
+});
+
+it("rejects an outstanding confirmation at the ledger boundary after rollback", () => {
+  const confirmStart = reminder();
+  vi.stubEnv("AGENT_HUB_DISABLE_TRIGGER_EVENTS", "1");
+  try {
+    expect(() => f.hub("worker.start", { ...args, confirmStart })).toThrow(/已失效/);
+    expect(f.db.all("SELECT id FROM workers")).toHaveLength(1);
+    expect(match).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

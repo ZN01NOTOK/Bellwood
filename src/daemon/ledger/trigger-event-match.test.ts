@@ -221,3 +221,31 @@ it("counts merged notifications once for the PM and individually for the matchin
     for (const id of ids) expect(run(id)?.status).toBe("sent");
   }
 });
+
+it("keeps the newest result when older fixed and script wakes arrive at the same timestamp", async () => {
+  const fixed = add("fixed", wake);
+  const check = add("script", { kind: "report", check: "inspect-private" });
+  f.ledger.triggerChecks.install(async () => ({ result: "match" }));
+  const capture = async () => {
+    report(start());
+    await new Promise<void>(resolve => setImmediate(resolve));
+    return [fixed, check].map(id => ({ id, messageId: run(id)!.messageId! }));
+  };
+  const older = await capture();
+  const newer = await capture();
+  for (const { messageId } of [...newer, ...older]) {
+    f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [messageId], at: f.now() });
+  }
+  for (const { id, messageId } of newer) {
+    expect(show(id)).toMatchObject({ lastMessageId: messageId, lastStatus: "sent" });
+    expect(recentTriggerEventRuns(f.db, id, f.now()).map(r => r.status)).toEqual(["sent", "sent"]);
+  }
+  const pending = await capture();
+  for (const { id, messageId } of pending) {
+    f.hub("trigger.pause", { triggerId: id });
+    expect(status(messageId)).toBe("stopped");
+    expect(run(id)?.status).toBe("cancelled");
+    expect(show(id)).toMatchObject({ enabled: false, lastMessageId: newer.find(item => item.id === id)!.messageId });
+  }
+  expect(JSON.stringify(f.db.all("SELECT text,meta FROM messages"))).not.toContain("inspect-private");
+});

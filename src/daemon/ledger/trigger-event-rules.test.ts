@@ -176,16 +176,27 @@ it("replays only owned reports and distinguishes missing evidence from zero matc
   const workerConversation = db.run("INSERT INTO conversations(kind,pm_id,title,created_at) VALUES('worker',?,'W',?)", pmId, now).lastInsertRowid;
   const workerId = db.run(`INSERT INTO workers(project_id,pm_id,pm_conversation_id,worker_conversation_id,title,task,workspace,status,created_at,updated_at)
     VALUES(?,?,?,?,'W','Task','main','open',?,?)`, project, pmId, conversation, workerConversation, now, now).lastInsertRowid;
-  const sourceMessageId = db.run(`INSERT INTO messages(conversation_id,worker_id,sender,kind,text,meta,dedupe_key,created_at,updated_at)
-    VALUES(?,?,'system','worker','report',?,'trial-report',?,?)`, conversation, workerId,
-    JSON.stringify({ event: "report", status: "done", taskGroupAtReport: null }), now, now).lastInsertRowid;
+  const report = (key: string, sessionId: number | null, triggerKind?: "report") => db.run(
+    `INSERT INTO messages(conversation_id,session_id,worker_id,sender,kind,text,meta,dedupe_key,created_at,updated_at)
+     VALUES(?,?,?,'system','worker','report',?,?,?,?)`, conversation, sessionId, workerId,
+    JSON.stringify({ event: "report", triggerKind, status: "done", taskGroupAtReport: null }), key, now, now).lastInsertRowid;
+  const sourceMessageId = report("notified", session, "report");
+  const silent = report("silent", null, "report");
   expect(hub("trigger.test", { event: { kind: "report", status: "done" } })).toMatchObject({
-    matched: 1, unknown: 0, peakPerHour: 1, examples: [{ workerId, sourceMessageId, result: "match" }],
+    matched: 2, unknown: 0, peakPerHour: 2, examples: [
+      { workerId, sourceId: String(silent), sourceMessageId: undefined, result: "match" },
+      { workerId, sourceId: String(sourceMessageId), sourceMessageId, result: "match" },
+    ],
   });
   expect(hub("trigger.test", { event: { kind: "report", status: "problem" } })).toMatchObject({ matched: 0, unknown: 0 });
-  expect(hub("trigger.test", { event: { kind: "report", serial: 2 } })).toMatchObject({ matched: 0, unknown: 1 });
+  expect(hub("trigger.test", { event: { kind: "report", serial: 2 } })).toMatchObject({ matched: 0, unknown: 2 });
+  const legacy = report("legacy", null);
+  const trial = hub("trigger.test", { event: { kind: "report" } });
+  expect(trial).toMatchObject({ matched: 2, unknown: 1, complete: false });
+  expect(trial.examples[0]).toMatchObject({ sourceId: String(legacy), result: "unknown", reason: "report_unconfirmed" });
   const other = ledger.createPm({ name: "other", persona: "" });
-  expect(ledger.hubCall(other.sessionId, "trigger.test", { event: { kind: "report" } }).data.matched).toBe(0);
+  expect(ledger.hubCall(other.sessionId, "trigger.test", { event: { kind: "report" } }).data)
+    .toMatchObject({ matched: 0, unknown: 0, examples: [] });
 });
 
 it("applies trial group overrides only inside the saved scope and current PM", () => {

@@ -6,7 +6,6 @@ import {
   SELF_RELOAD_UNSUPPORTED_MESSAGE,
   buildReadonlySandboxFallbackInfo,
   serverInfoForClient,
-  triggerForUi,
   type BrowserSessionsResponse,
   type DesktopWindowMinSizeResponse,
   type LoginLinkResponse,
@@ -15,6 +14,7 @@ import {
   type SelfReloadStatus,
   type StateSnapshot,
 } from "../../shared/index.ts";
+import { triggerForUi } from "../trigger-ui.ts";
 import { getWin32MxcSupportStatus } from "../driver/write-scope.ts";
 import { peerRoutes } from "../peers/index.ts";
 import {

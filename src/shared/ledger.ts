@@ -511,7 +511,7 @@ export interface Ledger extends LedgerHandoverWork {
   unarchivePm(pmId: PmId): Pm;
   purgeExpiredArchivedPms(nowMs?: number): PmId[];
   addTrigger(pmId: PmId, args: HubArgs<"trigger.add">): TriggerRecord;
-  setTriggerEnabled(triggerId: TriggerId, enabled: boolean): TriggerRecord;
+  setTriggerEnabled(triggerId: TriggerId, enabled: boolean, toggleVersion?: string): TriggerRecord;
   removeTrigger(triggerId: TriggerId): void;
   getMessage(id: MessageId): Message | null;
   turnReplyOf(messageId: MessageId): TurnReplyView | null;

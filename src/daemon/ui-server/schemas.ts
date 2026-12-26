@@ -197,7 +197,7 @@ export const dismissHealthBodySchema = z
 export const addTriggerBodySchema = z
   .object({ name: z.string(), body: z.string(), daily: z.string().optional(), everyMinutes: z.number().optional() })
   .strict();
-export const setTriggerEnabledBodySchema = z.object({ enabled: z.boolean() }).strict();
+export const setTriggerEnabledBodySchema = z.object({ enabled: z.boolean(), toggleVersion: z.hex().length(64).optional() }).strict();
 export const putMemoryFileBodySchema = z.object({ content: z.string(), createOnly: z.boolean().optional() }).strict();
 
 const memoryEnvEntrySchema = z.object({ key: z.string(), value: z.string() }).strict();

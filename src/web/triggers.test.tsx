@@ -171,23 +171,43 @@ describe("Triggers", () => {
   });
 
   it("locks the pending toggle and retries the same change on failure", async () => {
-    const { user, group } = await openProfile();
+    const { user, group } = await openProfile([makeTrigger({ revision: 1, toggleVersion: "first" })]);
     let release!: () => void;
     const pending = new Promise<void>(resolve => { release = resolve; });
     api.setTriggerEnabled = async () => {
       await pending;
-      return { status: 404, body: { error: "没有 #1 触发器" } };
+      return { status: 503, body: { error: "Unavailable" } };
     };
     const toggle = within(group).getByRole("switch", { name: "晨报" });
     await user.click(toggle);
     expect(toggle).toBeDisabled();
     release();
-    expect(await within(group).findByRole("alert")).toHaveTextContent("没有 #1 触发器");
+    expect(await within(group).findByRole("alert")).toHaveTextContent("Unavailable");
     expect(toggle).toBeEnabled();
     expect(toggle).toBeChecked();
     await settle();
     await pointerClick(button("Try again"));
-    expect(api.callsTo("PUT", /triggers/).map(c => c.body)).toEqual([{ enabled: false }, { enabled: false }]);
+    const request = { enabled: false, toggleVersion: "first" };
+    expect(api.callsTo("PUT", /triggers/).map(c => c.body)).toEqual([request, request]);
+    await screen.findByText("Try again");
+    act(() => ws.push(changeOf(11, "trigger.updated", { trigger: makeTrigger({ revision: 2, enabled: false, toggleVersion: "paused" }) })));
+    act(() => ws.push(changeOf(12, "trigger.updated", { trigger: makeTrigger({ revision: 3, toggleVersion: "resumed" }) })));
+    expect(screen.queryByText("Try again")).toBeNull();
+    await user.click(toggle);
+    expect(api.callsTo("PUT", /triggers/).at(-1)?.body).toEqual({ enabled: false, toggleVersion: "resumed" });
+  });
+
+  it("recovers a missed edit on conflict and waits for a fresh click", async () => {
+    const { user, group } = await openProfile([makeTrigger({ revision: 1, toggleVersion: "old" })]);
+    const edited = makeTrigger({ name: "Edited", revision: 1, toggleVersion: "new" });
+    api.state = () => ({ status: 200, body: makeSnapshot({ seq: 11, triggers: [edited] }) });
+    api.setTriggerEnabled = () => ({ status: 409, body: { code: "conflict", error: "Trigger changed" } });
+    await user.click(within(group).getByRole("switch"));
+    const current = await screen.findByRole("switch", { name: "Edited" });
+    expect(screen.queryByText("Try again")).toBeNull();
+    expect(api.callsTo("PUT", /triggers/)).toHaveLength(1);
+    await user.click(current);
+    expect(api.callsTo("PUT", /triggers/).at(-1)?.body).toEqual({ enabled: false, toggleVersion: "new" });
   });
 
   it("rejects a stray release and requires confirmation after cancel", async () => {

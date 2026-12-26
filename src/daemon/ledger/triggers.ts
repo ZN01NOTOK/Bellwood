@@ -11,6 +11,7 @@ import {
 } from "../../shared/trigger.ts";
 import { formatWin32MxcUnavailableMessage } from "../../shared/win32-mxc.ts";
 import { getWin32MxcSupportStatus } from "../driver/write-scope.ts";
+import { triggerToggleVersion } from "../trigger-ui.ts";
 import type { ActiveTrigger, TriggerChange } from "../triggers/runner.ts";
 import { assertHubLimitAmount, fail, type LedgerContext, type Pending } from "./context.ts";
 import type { LedgerMessages } from "./messages.ts";
@@ -248,23 +249,31 @@ export function createLedgerTriggers(
     return { text: `已修改触发器 #${trigger.id}“${trigger.name}”：${triggerSummaryText(trigger, t)}。${hint}${eventCheckNotice(trigger.event)}`, data: { trigger } };
   };
 
-  const pauseIn = (p: Pending, caller: Caller, args: HubArgs<"trigger.pause">): HubResult<"trigger.pause"> => {
+  const checkVersion = (row: TriggerDbRow, version?: string) => {
+    if (version !== undefined && version !== triggerToggleVersion(toTrigger(row))) {
+      throw fail("conflict", "This trigger changed. Check its current state before trying again.");
+    }
+  };
+
+  const pauseIn = (p: Pending, caller: Caller, args: HubArgs<"trigger.pause">, version?: string): HubResult<"trigger.pause"> => {
     persona.assertPmNotArchived(caller.pmId);
     const row = own(caller, args.triggerId);
     if (row.status !== "active") return { text: `触发器 #${row.id}“${row.name}”已经结束，不用暂停。`, data: { trigger: toTrigger(row) } };
     if (row.enabled === 1) {
+      checkVersion(row, version);
       db.run("UPDATE triggers SET enabled = 0, revision = revision + 1, updated_at = ? WHERE id = ?", now(), row.id);
       changedIn(p, row);
     }
     return { text: `触发器 #${row.id}“${row.name}”已暂停，恢复用 ${HUB_COMMAND} trigger resume ${row.id}。`, data: { trigger: toTrigger(triggerRow(db, row.id)!) } };
   };
 
-  const resumeIn = (p: Pending, caller: Caller, args: HubArgs<"trigger.resume">): HubResult<"trigger.resume"> => {
+  const resumeIn = (p: Pending, caller: Caller, args: HubArgs<"trigger.resume">, version?: string): HubResult<"trigger.resume"> => {
     persona.assertPmNotArchived(caller.pmId);
     const row = own(caller, args.triggerId);
     const t = now();
     if (row.event_json) resolveTriggerEvent(ctx, caller, undefined, toTrigger(row).event);
     if (row.enabled === 0) {
+      checkVersion(row, version);
       if (row.status === "closed" || !isLinkLive(ctx, row)) throw fail("conflict", `触发器 #${row.id} 关联的图或 Worker 已经结束，要再用请新建一个`);
       if (row.expires_at !== null && row.expires_at <= t) {
         throw fail("conflict", `触发器 #${row.id} 已经过期，先用 ${HUB_COMMAND} trigger edit ${row.id} --expires <时长> 给它新的有效期`);
@@ -324,8 +333,8 @@ export function createLedgerTriggers(
         if (db.get("SELECT 1 AS x FROM pms WHERE id = ?", pmId) === undefined) throw fail("not_found", `没有编号 ${pmId} 的项目经理`);
         return addIn(p, { pmId }, args).data.trigger;
       }),
-    setTriggerEnabled: (triggerId: TriggerId, enabled: boolean): TriggerRecord =>
-      write((p) => (enabled ? resumeIn : pauseIn)(p, owner(triggerId), { triggerId }).data.trigger),
+    setTriggerEnabled: (triggerId: TriggerId, enabled: boolean, version?: string): TriggerRecord =>
+      write((p) => (enabled ? resumeIn : pauseIn)(p, owner(triggerId), { triggerId }, version).data.trigger),
     removeTrigger: (triggerId: TriggerId): void => {
       write((p) => {
         removeIn(p, owner(triggerId), { triggerId });

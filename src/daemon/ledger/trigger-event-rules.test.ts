@@ -6,6 +6,7 @@ import type { HubArgs, HubCommand } from "../../shared/hub.ts";
 import type { TriggerEventInput } from "../../shared/trigger-event.ts";
 import type { Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
+import { triggerForUi } from "../trigger-ui.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
 import { recordTriggerEventRunIn, updateTriggerEventRunIn } from "./trigger-event-runs.ts";
 import { activeTriggerEvents } from "./trigger-store.ts";
@@ -47,6 +48,22 @@ const hub = <C extends HubCommand>(command: C, args: HubArgs<C>) => ledger.hubCa
 const add = (event: TriggerEventInput = { kind: "report" }) => hub("trigger.add", { name: "rule", event, body: "remind" }).trigger;
 const show = (triggerId: number) => hub("trigger.show", { triggerId });
 const actor = { kind: "user" } as const;
+
+it.each(["clock", "event"])("guards both directions of a %s switch without repeating a successful write", kind => {
+  const rule = kind === "event" ? add() : ledger.addTrigger(pmId, { name: "alarm", on: "hub clock --daily 09:00", body: "check" });
+  const toggle = (seen: typeof rule) => ledger.setTriggerEnabled(rule.id, !seen.enabled, triggerForUi(seen).toggleVersion);
+  const paused = toggle(rule);
+  expect(toggle(rule)).toEqual(paused);
+  const resumed = toggle(paused);
+  expect(toggle(paused)).toEqual(resumed);
+  expect(() => toggle(rule)).toThrow(/trigger changed/);
+  const again = toggle(resumed);
+  expect(() => toggle(paused)).toThrow(/trigger changed/);
+  expect(show(rule.id).trigger).toMatchObject({ enabled: false, revision: 4 });
+  const edited = hub("trigger.edit", { triggerId: rule.id, body: "edited" }).trigger;
+  expect(() => toggle(again)).toThrow(/trigger changed/);
+  expect(toggle(edited).enabled).toBe(true);
+});
 
 it("keeps commands distinct, increments only effective revisions and cancels obsolete checks", () => {
   const { id: triggerId } = add();

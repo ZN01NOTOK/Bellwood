@@ -147,11 +147,14 @@ export function insertReport(
   const evidence = parsed.kind === "ok" ? parsed.report : null;
   const commit = evidence?.verifiedCommit;
   const reportedCommit = commit && commit.length <= MAX_NODE_ARTIFACT_COMMIT_CHARS ? commit : null;
-  const taskGroupAtReport = graphHandling?.handled || graphHandling?.graphStep ? null : currentGroup(w.db, worker.id) ?? null;
+  const reportMeta = graphHandling?.handled || graphHandling?.graphStep ? { taskGroupAtReport: null } : {
+    taskGroupAtReport: currentGroup(w.db, worker.id) ?? null, turnMessageId, sourceMessageId: reportMessage?.id ?? null,
+    reportedVerdict: evidence?.verdict ?? null, reportedCommit,
+  };
   const trigger = (): WorkerTriggerInput | undefined => {
     if (!evidence || note !== null) return;
     const details = { status: evidence.status, prUrl, reportedCommit };
-    if (!review) return { kind: "report", ...details, groupId: taskGroupAtReport?.id };
+    if (!review) return { kind: "report", ...details, groupId: reportMeta.taskGroupAtReport?.id };
     if (!graphHandling?.handled || opts?.hasPendingFollowup || evidence.status !== "done" || evidence.deviation) return;
     // FAIL brakes the graph even when the report cannot be tied to the reviewed commit.
     if (reviewReportProblem(evidence, review) !== null) return;
@@ -159,17 +162,11 @@ export function insertReport(
       return { kind: "review-result", ...details, reportedVerdict: evidence.verdict };
     }
   };
-  const report = { ...line, trigger: trigger() };
+  const report = { ...line, reportMeta, trigger: trigger() };
   if (graphHandling?.handled !== true) {
     const deliver = note === null ? body : `${note}\n\n${body}`;
     const offGraphDone = status === "done" && graphHandling?.graphStep !== true;
-    insertLine(w, p, worker, {
-      ...report, deliver: offGraphDone ? `${deliver}\n\n${offGraphDoneTail(worker.id)}` : deliver,
-      reportMeta: graphHandling?.graphStep ? undefined : {
-        taskGroupAtReport, turnMessageId, sourceMessageId: reportMessage?.id ?? null,
-        reportedVerdict: evidence?.verdict ?? null, reportedCommit,
-      },
-    });
+    insertLine(w, p, worker, { ...report, deliver: offGraphDone ? `${deliver}\n\n${offGraphDoneTail(worker.id)}` : deliver });
     return;
   }
   if (graphHandling.outcome === "verify") {

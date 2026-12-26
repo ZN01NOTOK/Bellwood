@@ -80,17 +80,26 @@ it("cancels a wake on follow-up without touching another worker's wake", () => {
 });
 
 it("keeps the silent source id for an explicit wake, with no attachment or extra original send", () => {
+  const event = { kind: "report", serial: 2 } as const;
+  const serial = add("graph-serial", event);
   const attached = add("quiet"), independent = add("wake", wake);
   const graph = f.ledger.hubCall(f.pm.sessionId, "graph.create", {
     specJson: JSON.stringify({ title: "Plan", goal: "Check", steps: [{ key: "one", title: "One", brief: "Check" }] }),
   }, { workspace: { kind: "ok", isRepoWithCommit: false, hasUncommittedChanges: false } }).data.graph;
   const source = report(graph.nodes[0]!.activeWorkerId!);
+  expect(run(serial)).toBeUndefined();
+  expect(f.hub("trigger.test", { event }).data).toMatchObject({ unknown: 0, matched: 0, complete: true });
   expect(run(attached)).toMatchObject({ status: "cancelled", sourceMessageId: source, reason: "原流程未通知 PM" });
   expect(status(source)).toBeNull();
   expect(listActions(f.db).some(a => a.type === "session.send" && a.params.messageId === source)).toBe(false);
   const notice = run(independent)!.messageId!;
   expect(canDeliverSystemMessage(f.ledger, f.pm.sessionId, notice)).toBe(true);
   expect(text(notice)).toContain(`消息 #${source}`);
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.taskGroupAtReport') WHERE id=?", source);
+  expect(f.hub("trigger.test", { event }).data).toMatchObject({
+    unknown: 1, matched: 0, complete: false, examples: [{ sourceId: String(source), reason: "group_missing" }],
+  });
+  expect(run(serial)).toBeUndefined();
 });
 
 it("shares one historical read per scope, filters first and returns the actual chain", () => {
@@ -104,14 +113,19 @@ it("shares one historical read per scope, filters first and returns the actual c
   const serial = add("chain", { kind: "report", serial: 2 });
   add("longer", { kind: "report", serial: 3 });
   report(start());
-  expect(run(serial)).toMatchObject({ status: "unknown", reason: "group_missing" });
-  expect(show(serial)).toMatchObject({ lastStatus: "skipped", lastError: null });
+  expect(run(serial)).toBeUndefined();
+  expect(show(serial)).toMatchObject({ lastStatus: null, lastError: null });
   const first = f.hub("worker.start", { ...job, requestId: "one", newGroup: "Plan" }).data.worker;
   const source = report(first.id);
   const other = f.hub("worker.start", { ...job, requestId: "two", groupId: first.taskGroup!.id }).data.worker;
   const next = report(other.id);
   expect(read).toHaveBeenCalledTimes(2);
   expect(text(next)).toContain(`Worker #${first.id}（消息 #${source}） → Worker #${other.id}（消息 #${next}）`);
+  const missing = f.hub("worker.start", { ...job, requestId: "three", groupId: first.taskGroup!.id }).data.worker;
+  f.db.run("DELETE FROM task_group_requests WHERE worker_id=?", missing.id);
+  report(missing.id);
+  expect(run(serial)).toMatchObject({ status: "unknown", reason: "dispatch_unverified" });
+  expect(show(serial)).toMatchObject({ lastStatus: "skipped", lastError: null });
 });
 
 it("isolates a late exception after binding without publishing a ghost reminder or wake", () => {

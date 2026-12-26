@@ -90,7 +90,7 @@ it("requires original receipts, not membership after a move, and retains the ori
   expect(match(b, two).result).toBe("match");
   f.db.run("DELETE FROM task_group_requests WHERE worker_id=?", b.workerId);
   expect(match(b, two).result).toBe("unknown");
-  expect(match({ ...first, groupId: null }, two).result).toBe("unknown");
+  expect(match({ ...first, groupId: undefined }, two)).toEqual({ result: "unknown", reason: "group_missing" });
 });
 
 it("matches stable roles and the first qualifying status, skipping unrelated work", () => {
@@ -262,13 +262,15 @@ it("keeps verified reviews separate from silent ordinary reports and turn failur
   expect(testTriggerHistory(f.db, pm, failure, other.group)).toMatchObject({ matched: 0, unknown: 1 });
 });
 
-it("excludes known ungrouped facts from a named group but keeps missing evidence unknown", () => {
+it("excludes known ungrouped facts from group rules but keeps missing evidence unknown", () => {
   const { group } = start();
   const scoped = { kind: "report", groupId: group } as const;
   const fact = { kind: "report", roleId: null, status: "done" } as const;
-  expect(match(fact, scoped)).toEqual({ result: "unknown", reason: "group_missing" });
-  expect(match(fact, { ...scoped, status: "problem" })).toEqual({ result: "no_match" });
-  expect(match({ ...fact, groupId: null }, scoped)).toEqual({ result: "no_match" });
+  for (const rule of [scoped, serial, { ...serial, groupId: group }]) {
+    expect(match(fact, rule)).toEqual({ result: "unknown", reason: "group_missing" });
+    expect(match(fact, { ...rule, status: "problem" })).toEqual({ result: "no_match" });
+    expect(match({ ...fact, groupId: null }, rule)).toEqual({ result: "no_match" });
+  }
   const rules = (["worker-brief", "turn-failed"] as const).map(kind =>
     f.hub("trigger.add", { event: { kind, groupId: group }, name: kind, body: "Check" }).data.trigger.id);
   const w = f.hub("worker.start", { title: "Probe", task: "Check", noWorktree: true }).data.worker;

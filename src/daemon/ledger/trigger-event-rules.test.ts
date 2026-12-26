@@ -189,8 +189,13 @@ it("replays only owned reports and distinguishes missing evidence from zero matc
     ],
   });
   expect(hub("trigger.test", { event: { kind: "report", status: "problem" } })).toMatchObject({ matched: 0, unknown: 0 });
-  expect(hub("trigger.test", { event: { kind: "report", serial: 2 } })).toMatchObject({ matched: 0, unknown: 2 });
+  const serial = () => hub("trigger.test", { event: { kind: "report", serial: 2 } });
+  expect(serial()).toMatchObject({ matched: 0, unknown: 0, complete: true });
   const legacy = report("legacy", null);
+  expect(serial()).toMatchObject({ matched: 0, unknown: 0, complete: true });
+  db.run("UPDATE messages SET meta=json_remove(meta,'$.taskGroupAtReport') WHERE id=?", silent);
+  expect(serial()).toMatchObject({ matched: 0, unknown: 1, complete: false,
+    examples: [{ sourceId: String(silent), result: "unknown", reason: "group_missing" }] });
   const trial = hub("trigger.test", { event: { kind: "report" } });
   expect(trial).toMatchObject({ matched: 2, unknown: 1, complete: false });
   expect(trial.examples[0]).toMatchObject({ sourceId: String(legacy), result: "unknown", reason: "report_unconfirmed" });

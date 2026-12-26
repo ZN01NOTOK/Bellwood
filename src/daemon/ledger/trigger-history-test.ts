@@ -1,7 +1,7 @@
 import { TASK_GROUP_SCAN_ROWS, TRIGGER_RATE_WINDOW_MS, TRIGGER_TRIAL_CONTEXT_ROWS, TRIGGER_TRIAL_EXAMPLES } from "../../shared/limits.ts";
 import type { TriggerEvent, TriggerEventTestResult } from "../../shared/trigger-event.ts";
 import type { Db } from "../store/index.ts";
-import { historyReader, triggerHistory, type HistoryFact, type HistoryMatch, type HistoryReader } from "./trigger-history.ts";
+import { historyReader, triggerHistory, type HistoryFact, type HistoryReader } from "./trigger-history.ts";
 import { groupWindow, messageWindow, startWindow, type HistoryRow, type HistoryWindow } from "./trigger-history-read.ts";
 
 function sample(db: Db, pmId: number, rule: TriggerEvent) {
@@ -95,11 +95,9 @@ export function testTriggerHistory(db: Db, pmId: number, event: TriggerEvent, gr
     if (at != null) covered.push(at);
     const fact = candidate(event.kind, row);
     if (!fact) continue;
-    const reason = missingEvidence(fact, row);
     const rule = base.scope === "group" ? event : scoped;
     const check = triggerHistory(db, pmId, fact, reader.read);
-    const result = check.match(reason ? { ...rule, nth: undefined, serial: undefined } : rule);
-    const outcome: HistoryMatch = reason && result.result !== "no_match" ? { result: "unknown", reason } : result;
+    const outcome = check.match(rule, missingEvidence(fact, row));
     if (outcome.result === "no_match") continue;
     if (outcome.result === "unknown") unknown++;
     else times.push(at);

@@ -429,9 +429,17 @@ async function verifyUsageMeters(page: Page): Promise<void> {
       for (const theme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme: theme });
         await page.locator(`html[data-ui-theme="${theme}"]`).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-        const bar = await meter.boundingBox();
-        const fill = await meter.locator("span").boundingBox();
-        assert.ok(bar && fill && fill.width > 0 && Math.abs(fill.width - bar.width * used) < 1, theme + ": Usage meter shows the wrong fraction");
+        // The opening popover scales both widths, so compare them in the same frame.
+        const { bar, fill } = await meter.evaluate((el) => {
+          const track = el as unknown as Box & { querySelectorAll(selector: string): ArrayLike<Box> };
+          const spans = track.querySelectorAll("span");
+          return {
+            bar: track.getBoundingClientRect().width,
+            fill: spans.length === 1 ? spans[0]!.getBoundingClientRect().width : undefined,
+          };
+        });
+        assert.ok(bar > 0 && fill !== undefined && fill > 0 && Math.abs(fill - bar * used) < 1,
+          `${theme}: Usage meter shows the wrong fraction (expected ${used * 100}%, fill ${fill}px, track ${bar}px)`);
       }
       await page.keyboard.press("Escape");
       await popover.waitFor({ state: "hidden", timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });

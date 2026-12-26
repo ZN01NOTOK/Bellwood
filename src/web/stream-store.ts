@@ -8,6 +8,7 @@ export interface LiveStreamEntry {
   readonly streamSeq: number;
   readonly text: string;
   readonly active: boolean;
+  readonly replayLength?: number;
 }
 
 export interface LiveStreamStoreOptions {
@@ -16,11 +17,13 @@ export interface LiveStreamStoreOptions {
 }
 
 export interface LiveStreamStore {
-  applyStreamEvent(event: SessionStreamDeltaMessage): void;
+  applyStreamEvent(event: SessionStreamDeltaMessage, replay?: boolean): void;
 
-  hydrateFromSnapshot(sessions: readonly SessionState[]): void;
+  markReplay(): void;
 
-  applyLegacySessionStatus(session: SessionState): void;
+  hydrateFromSnapshot(sessions: readonly SessionState[], replay?: boolean): void;
+
+  applyLegacySessionStatus(session: SessionState, replay?: boolean): void;
 
   clearConversation(conversationId: ConversationId, sessionId?: SessionId | null): void;
 
@@ -59,9 +62,9 @@ export function createLiveStreamStore(options: LiveStreamStoreOptions = {}): Liv
       if (!group.size) groups.delete(id);
     };
   }
-  function put(id: ConversationId, sessionId: SessionId, streamSeq: number, text: string) {
+  function put(id: ConversationId, sessionId: SessionId, streamSeq: number, text: string, replay = false, reset = false) {
     const previous = entries.get(id);
-    if (previous?.sessionId === sessionId && previous.streamSeq === streamSeq && previous.text === text) return;
+    if (previous?.sessionId === sessionId && previous.streamSeq === streamSeq && previous.text === text && (!replay || !text || previous.replayLength === text.length)) return;
     if (!previous && entries.size >= (options.maxConversations ?? STREAM_STORE_MAX_CONVERSATIONS)) {
       const oldest = [...entries].find(([, entry]) => !entry.active)?.[0] ?? entries.keys().next().value!;
       entries.delete(oldest);
@@ -69,10 +72,12 @@ export function createLiveStreamStore(options: LiveStreamStoreOptions = {}): Liv
     }
     if (text.length > maxChars) text = Array.from(text).slice(0, maxChars).join("");
     entries.delete(id);
-    entries.set(id, { sessionId, streamSeq, text, active: text !== "" });
+    const kept = !reset && previous?.sessionId === sessionId && previous.replayLength && (streamSeq || text.startsWith(previous.text)) ? previous.replayLength : 0;
+    const replayLength = replay ? text.length : Math.min(kept, text.length);
+    entries.set(id, { sessionId, streamSeq, text, active: text !== "", ...(replayLength && { replayLength }) });
     notify(id);
   }
-  function legacy(session: SessionState) {
+  function legacy(session: SessionState, replay = false) {
     const id = session.conversationId;
     if (id === null) return;
     const prev = entries.get(id);
@@ -81,16 +86,23 @@ export function createLiveStreamStore(options: LiveStreamStoreOptions = {}): Liv
       if (session.status !== "running" || session.activity === "idle") put(id, session.sessionId, prev.streamSeq, "");
       return;
     }
-    if (session.streamingText || prev) put(id, session.sessionId, 0, session.streamingText ?? "");
+    if (session.streamingText || prev) put(id, session.sessionId, 0, session.streamingText ?? "", replay);
   }
   return {
-    applyStreamEvent({ conversationId: id, sessionId, streamSeq, delta, mode }) {
+    markReplay() {
+      for (const [id, entry] of [...entries]) {
+        if (!entry.active || entry.replayLength === entry.text.length) continue;
+        entries.set(id, { ...entry, replayLength: entry.text.length });
+        notify(id);
+      }
+    },
+    applyStreamEvent({ conversationId: id, sessionId, streamSeq, delta, mode }, replay) {
       const prev = entries.get(id);
       if (prev?.sessionId != null && (prev.sessionId > sessionId || (prev.sessionId === sessionId && streamSeq <= prev.streamSeq))) return;
       if (mode === "append" && (!prev?.active || prev.sessionId !== sessionId)) return;
-      put(id, sessionId, streamSeq, mode === "clear" ? "" : (mode === "append" ? prev!.text : "") + (delta ?? ""));
+      put(id, sessionId, streamSeq, mode === "clear" ? "" : (mode === "append" ? prev!.text : "") + (delta ?? ""), replay, mode !== "append");
     },
-    hydrateFromSnapshot: (sessions) => sessions.forEach(legacy),
+    hydrateFromSnapshot: (sessions, replay) => sessions.forEach((session) => legacy(session, replay)),
     applyLegacySessionStatus: legacy,
     clearConversation(id, sessionId) {
       const entry = entries.get(id);

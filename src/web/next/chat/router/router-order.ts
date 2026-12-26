@@ -28,7 +28,7 @@ export interface CardSlot {
 export interface Hold {
   /** Nobody is about to press anything in the list, so it may move. */
   readonly isFree: boolean;
-  /** A resting mouse is in the list. What would push a card down has to wait. */
+  /** Changes that would push a card down have to wait. */
   readonly isStill: boolean;
   /** The project whose card is under the pointer, or has the focus. */
   readonly at: string | null;

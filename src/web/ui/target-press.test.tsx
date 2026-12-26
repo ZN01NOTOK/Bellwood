@@ -118,6 +118,24 @@ describe("a question judges a press by where and when it began", () => {
     expect(answer).toHaveBeenCalledExactlyOnceWith("One minute");
   });
 
+  it("never lends a released touch to another finger, a bare mouse click or a replay", () => {
+    render(ask());
+    pass(LONG);
+    const primary = { pointerType: "touch", pointerId: 7 };
+    const other = { pointerType: "touch", pointerId: 9, isPrimary: false };
+    down(/One minute/, primary);
+    down(/One minute/, other);
+    fireEvent.pointerUp(button(/One minute/), other);
+    fireEvent.pointerUp(button(/One minute/), primary);
+    click(/One minute/, other);
+    click(/One minute/, mouse);
+    expect(answer).not.toHaveBeenCalled();
+    click(/One minute/, primary);
+    click(/One minute/, primary);
+    click(/One minute/, mouse);
+    expect(answer).toHaveBeenCalledExactlyOnceWith("One minute");
+  });
+
   it("takes a press that began after half a second, however long it lasts", () => {
     render(ask());
     pass(SETTLE_MS);

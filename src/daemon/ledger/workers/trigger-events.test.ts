@@ -185,20 +185,35 @@ it("only observes direct replies forwarded as reports and ignores side chats", (
   expect(facts).toHaveLength(3);
 });
 
-it("identifies silent graph reports without inventing a carrier", () => {
+function expectUngroupedGraphReport(fact: WorkerTriggerFact) {
+  const meta = f.ledger.getMessage(fact.messageId)!.meta;
+  expect(meta).toMatchObject({ taskGroupAtReport: null, triggerKind: fact.kind });
+  for (const key of ["turnMessageId", "sourceMessageId", "reportedVerdict", "reportedCommit", "reviewFact"]) {
+    expect(meta).not.toHaveProperty(key);
+  }
+  expect(f.db.all("SELECT id FROM task_group_events WHERE worker_id=?", fact.workerId)).toEqual([]);
+}
+
+it.each(["silent", "question", "waiting for user", "checkpoint"])("preserves graph report delivery and membership for %s", mode => {
   const graph = f.ledger.hubCall(f.pm.sessionId, "graph.create", {
-    specJson: JSON.stringify({ title: "Plan", goal: "Check", steps: [{ key: "one", title: "One", brief: "Check" }] }),
+    specJson: JSON.stringify({ title: "Plan", goal: "Check", steps: [{ key: "one", title: "One", brief: "Check", confirm: mode === "checkpoint" }] }),
   }, { workspace: { kind: "ok", isRepoWithCommit: false, hasUncommittedChanges: false } }).data.graph;
   const workerId = graph.nodes[0]!.activeWorkerId!;
-  reply(workerId, done());
+  if (mode === "waiting for user") f.hub("ask", { graphId: graph.id, node: "one", text: "Format?", options: ["CSV", "JSON"] });
+  reply(workerId, done(mode === "question" ? "问题: Format?" : `结论: PASS\n验证提交: ${sha}`));
+  if (mode === "waiting for user") expect(f.hub("graph.show", { graphId: graph.id }).data.graph.nodes[0]?.waitingFor).toBe("user");
   expect(facts).toMatchObject([{ kind: "worker-brief" }, { kind: "report", workerId, status: "done" }]);
   const report = facts[1]!;
+  const notify = mode === "question" || mode === "checkpoint";
+  const sourceMessageId = notify ? report.messageId : undefined;
   expect(report.messageId).toBe(Number(report.sourceId));
-  expect(report.sourceMessageId).toBeUndefined();
-  expect(f.ledger.getMessage(report.messageId)).toMatchObject({ status: null, sessionId: null });
-  expect(sends(report.messageId)).toEqual([]);
-  expect(replay("report")).toMatchObject({ matched: 1, examples: [{ sourceId: report.sourceId, sourceMessageId: undefined }] });
-  expect(replay("review-result").matched).toBe(0);
+  expect(report.sourceMessageId).toBe(sourceMessageId);
+  expect(f.ledger.getMessage(report.messageId)).toMatchObject(notify ? { sessionId: f.pm.sessionId } : { status: null, sessionId: null });
+  expect(sends(report.messageId)).toHaveLength(Number(notify));
+  expect(replay("report")).toMatchObject({ matched: 1, examples: [{ sourceId: report.sourceId, sourceMessageId }] });
+  expect(replay("review-result")).toMatchObject({ matched: 0, unknown: 0 });
+  expectUngroupedGraphReport(report);
+  expect(testTriggerHistory(f.db, f.pm.pm.id, { kind: "report", serial: 2 })).toMatchObject({ matched: 0, unknown: 0, complete: true });
 });
 
 const snapshot = { branch: "main", sha, local: sha, remote: null, pr: null, observedAt: 1 };
@@ -432,6 +447,8 @@ it.each(["PASS", "FAIL"] as const)("observes graph review %s at the graph's deci
   expect(facts.slice(1)).toMatchObject([{ kind: "review-result", reportedVerdict: verdict, reportedCommit: sha }]);
   const result = facts[1]!;
   expect(result.sourceMessageId).toBe(verdict === "PASS" ? undefined : result.messageId);
+  expect(sends(result.messageId)).toHaveLength(verdict === "PASS" ? 0 : 1);
+  expectUngroupedGraphReport(result);
   expect(replay("review-result")).toMatchObject({ matched: 1, unknown: 0, examples: [{ sourceId: result.sourceId }] });
   expect(replay("report").matched).toBe(0);
 });

@@ -80,17 +80,26 @@ it("cancels a wake on follow-up without touching another worker's wake", () => {
 });
 
 it("keeps the silent source id for an explicit wake, with no attachment or extra original send", () => {
+  const event = { kind: "report", serial: 2 } as const;
+  const serial = add("graph-serial", event);
   const attached = add("quiet"), independent = add("wake", wake);
   const graph = f.ledger.hubCall(f.pm.sessionId, "graph.create", {
     specJson: JSON.stringify({ title: "Plan", goal: "Check", steps: [{ key: "one", title: "One", brief: "Check" }] }),
   }, { workspace: { kind: "ok", isRepoWithCommit: false, hasUncommittedChanges: false } }).data.graph;
   const source = report(graph.nodes[0]!.activeWorkerId!);
+  expect(run(serial)).toBeUndefined();
+  expect(f.hub("trigger.test", { event }).data).toMatchObject({ unknown: 0, matched: 0, complete: true });
   expect(run(attached)).toMatchObject({ status: "cancelled", sourceMessageId: source, reason: "原流程未通知 PM" });
   expect(status(source)).toBeNull();
   expect(listActions(f.db).some(a => a.type === "session.send" && a.params.messageId === source)).toBe(false);
   const notice = run(independent)!.messageId!;
   expect(canDeliverSystemMessage(f.ledger, f.pm.sessionId, notice)).toBe(true);
   expect(text(notice)).toContain(`消息 #${source}`);
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.taskGroupAtReport') WHERE id=?", source);
+  expect(f.hub("trigger.test", { event }).data).toMatchObject({
+    unknown: 1, matched: 0, complete: false, examples: [{ sourceId: String(source), reason: "group_missing" }],
+  });
+  expect(run(serial)).toBeUndefined();
 });
 
 it("shares one historical read per scope, filters first and returns the actual chain", () => {

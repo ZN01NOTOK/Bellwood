@@ -39,6 +39,20 @@ async function openProfile(triggers = [makeTrigger()]) {
 }
 
 describe("触发器组", () => {
+  it("treats internal events as events even with a legacy command and next run", async () => {
+    const { user, group } = await openProfile([makeTrigger({
+      command: "[event: report]", event: { kind: "report", serial: 3, check: "private-check" },
+      lastStatus: "failed", lastError: "Timeout running private-check",
+    })]);
+    expect(group.innerHTML).not.toMatch(/Command of|private-check|Next /);
+    await user.click(within(group).getByText("Worker report"));
+    expect(group).toHaveTextContent("3+ sequential Workers");
+    expect(group).toHaveTextContent("Separate PM message");
+    expect(group).toHaveTextContent("Event trigger error");
+    expect(group).not.toHaveTextContent("Timeout running");
+    expect(group.innerHTML).not.toMatch(/private-check|\[event:/);
+  });
+
   it("每个触发器一行：名字，下面是来源和状态（各自一段，不用逗号拼）；只有失败才显示上次结果，悬停看原因", async () => {
     const { group } = await openProfile([
       makeTrigger({ id: 1, name: "晨报" }),

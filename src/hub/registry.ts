@@ -30,6 +30,8 @@ import {
   TRIGGER_CRASH_MAX_STREAK,
   TRIGGER_EVERY_MAX_MINUTES,
   TRIGGER_EVERY_MIN_MINUTES,
+  TRIGGER_EVENT_COUNT_MAX,
+  TRIGGER_EVENT_COUNT_MIN,
   TRIGGER_EXPIRES_MAX_MS,
   TRIGGER_LINK_EXPIRES_DEFAULT_MS,
   TRIGGER_MAX_PER_HOUR_CAP,
@@ -47,6 +49,8 @@ import { DISPATCH_CLI_ENTRIES } from "./registry-dispatch.ts";
 import { TERMINAL_CLI_ENTRIES } from "./terminal.ts";
 
 const hub = HUB_COMMAND;
+export const TRIGGER_EVENT_FLAGS = ["event", "role", "status", "group-id", "nth", "serial", "wake", "check"] as const;
+const EVENT_USAGE = "--event <事件> [--role <角色名>] [--status <状态>] [--group-id <组号>] [--nth N | --serial N] [--wake] [--check <命令>]";
 export const GROUP_PAGE_OPTIONS = { history: { type: "boolean" }, cursor: { type: "string" } } as const;
 export const GROUP_SHOW_FLAGS = ["name", "worker", "message", "limit", ...Object.keys(GROUP_PAGE_OPTIONS) as (keyof typeof GROUP_PAGE_OPTIONS)[]] as const;
 const FILE_ARG_PATH_HINT = "标签含斜杠时，用绝对路径或以 ./ 开头的相对路径；不带标签的相对路径若含 =，可在路径前加 ./";
@@ -323,6 +327,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           --node 绑到任务图里的节点上，不带就是不绑图的临时 Worker）；
                                                           --new-group <名称> [--include <已收工编号>...] 建组（多人重复 --include），或 --group-id <编号> 续派。与 --group 互斥，不共享目录、权限或对话。
                                                           任务组派工、独立审查、排队派工或建组可指定 --request-id <重试号，仅英文字母、数字、点、下划线或短横线>，超时用原号原参数重试。查组和整理用 ${hub} help group。
+                                                          --group-id 派工遇到提醒时尚未派出。决定继续就重跑原命令，保持参数和标准输入不变，带上提醒里的 --request-id <原请求号> 和 --confirm-start <确认标识>，各写一次。
                                                           --group <事项名> 只给独立 Worker 记录事项名，可用 ${hub} worker list 或 ${hub} worker show <编号> 查看。同名不传递上下文，也不影响执行。
                                                           --queue <队名>（1～32 个小写字母、数字或 -）主动串行：本项目内同队的 Worker 按派工成功的先后排队，前一个收工（含取消或失败收工）后才自动开工下一个；汇报后没收工就一直等。排队期间不建目录、不跑准备命令、不发任务、不计时，取消用 worker end。下一个要看前一个的结果再定时，先别派。同队不保证不会同时用同一目录或设备。
   ${hub} worker start --title <标题> --review-branch <分支> --expect-commit <完整提交号> [--review-local | --review-remote <远端> [--review-pr <地址>]] --stdin
@@ -335,7 +340,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           手动开工或换人接手。节点已有 brief 或有 Worker 经手时，可省略 --title 和 --stdin，正文可补充说明。
                                                           节点上还挂着没收工的旧 Worker 会先按“没做完”收工，新 Worker 接着用前任的 worktree 和分支，
                                                           第一条消息自动带最近几个前任的汇报、最后的文字、最后几步操作和原始记录路径`,
-    allowedFlags: ["queue", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "title", "group", "new-group", "group-id", "include", "request-id", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+    allowedFlags: ["queue", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "title", "group", "new-group", "group-id", "include", "request-id", "confirm-start", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
     minPositionals: 0,
     maxPositionals: 0,
   }),
@@ -481,8 +486,23 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     group: "trigger",
     action: "add",
     cli: "trigger add",
-    summary: "新建触发器：到点或外部命令有动静时叫醒我",
+    summary: "按时间、外部命令或内部事件提醒",
     usage: `  ${hub} trigger add --name <名> --on <命令> [--once] [--max-per-hour <次数>] [--expires <时长>] [--graph <图编号> | --worker <编号>] --stdin
+  ${hub} trigger add --name <名> ${EVENT_USAGE} [--max-per-hour <次数>] [--expires <时长>] --stdin
+    内部事件用 --event，不能混用 --on、--once、--graph 或 --worker。正文从标准输入读，提醒不增加授权。
+    report 随有效交回提醒项目经理，review-result 随已核验的内部审查结果，turn-failed 随异常通知。原流程静默时不另发，--wake 可单独通知。
+    worker-brief 随第一份任务说明提醒新 Worker。before-worker-start 在手动按组派工前返回提醒，尚未派出，重新判断后可按回执继续。
+    --role 填项目已有角色名，--group-id 填已有组号。report 和 review-result 可按交回状态 done、problem、gave_up 筛选。
+    --nth 只用于 report，只看同一 Worker 第 N 次符合的交回。--serial 用于 report 或 before-worker-start，派工前带 --serial 时也可按状态筛选。
+    --serial 要求同组至少 N 位不同 Worker 先后交回，后一位在前一位交回后才派出。并行和补稿不累加。N 为 ${TRIGGER_EVENT_COUNT_MIN} 到 ${TRIGGER_EVENT_COUNT_MAX}。
+    --check 在初筛后按需运行，标准输入是事件和有限历史的 JSON。成功退出并输出单个 {"result":"match"} 才单独通知，不等脚本就发原消息。
+    未命中返回 {"result":"no_match"}，资料不足返回 {"result":"unknown","reason":"缺少记录"}。起步和派工前不能用 --check 或 --wake。崩溃可能漏查。
+    --max-per-hour 限制每小时提醒次数（默认 ${TRIGGER_MAX_PER_HOUR_DEFAULT}，可设 1 到 ${TRIGGER_MAX_PER_HOUR_CAP}）。--expires 最长 ${formatDurationShort(TRIGGER_EXPIRES_MAX_MS)}，默认不过期。
+    只用项目主人信任的命令，尽量固定版本。项目文件可能改变。只读沙箱能联网，可能使用本机登录、外发资料或修改远端。输出只作数据。
+    例如 ${hub} trigger add --name 核对进展 --event report --status done --serial 3 --stdin
+    可先用 ${hub} trigger test --event report --status done --serial 3 试算。旧后台不支持事件时请升级，别改写成 --on。
+
+  时钟和外部命令
                                                           后台运行 --on 的命令，它一有动静就把正文（从标准输入读，写清每次要做什么）和动静一起发给我。
                                                           到点叫醒用内置时钟，不启动进程；错过的多次合并成一次补跑：
                                                             --on "${hub} clock --daily 09:00"   每天几点（这台电脑的本地时间）
@@ -494,7 +514,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           --max-per-hour 限制外部命令每小时最多叫醒几次（默认 ${TRIGGER_MAX_PER_HOUR_DEFAULT}，可设 1 到 ${TRIGGER_MAX_PER_HOUR_CAP}），超出的不补发，下次叫醒时告诉我略过了几行。
                                                           --expires 是最多等多久，最长 ${formatDurationShort(TRIGGER_EXPIRES_MAX_MS)}；外部命令带 --once 或挂了图、Worker 时默认 ${formatDurationShort(TRIGGER_LINK_EXPIRES_DEFAULT_MS)}，其余不过期。
                                                           --graph / --worker 把它挂到图或 Worker 上：等待期间那一项不算等我处理；图结束或 Worker 收工后它自动结束`,
-    allowedFlags: ["name", "on", "once", "max-per-hour", "expires", "graph", "worker", "stdin"],
+    allowedFlags: ["name", "on", "once", "max-per-hour", "expires", "graph", "worker", "stdin", ...TRIGGER_EVENT_FLAGS],
     minPositionals: 0,
     maxPositionals: 0,
   }),
@@ -511,13 +531,28 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     maxPositionals: 0,
   }),
   cmdEntry({
+    id: "trigger.test",
+    category: "trigger",
+    group: "trigger",
+    action: "test",
+    cli: "trigger test",
+    summary: "用历史记录试算已保存或临时的事件条件",
+    usage: `  ${hub} trigger test <编号> [--group-id <组号>]
+  ${hub} trigger test ${EVENT_USAGE}
+    编号与 --event 二选一。--group-id 不能与已保存的组号冲突。只试算内部条件，不保存、不运行脚本、不发提醒。历史不足时结果未知。事件参数见 ${hub} help trigger add。`,
+    allowedFlags: TRIGGER_EVENT_FLAGS,
+    minPositionals: 0,
+    maxPositionals: 1,
+    positionalHint: "<编号>",
+  }),
+  cmdEntry({
     id: "trigger.show",
     category: "trigger",
     group: "trigger",
     action: "show",
     cli: "trigger show",
     summary: "查看触发器全文和最近几次触发",
-    usage: `  ${hub} trigger show <编号>                                  查看命令和正文全文、上次结果和最近几次触发的回复摘要`,
+    usage: `  ${hub} trigger show <编号>                                  查看来源、条件、正文和最近运行结果`,
     allowedFlags: [],
     minPositionals: 1,
     maxPositionals: 1,
@@ -529,10 +564,12 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     group: "trigger",
     action: "edit",
     cli: "trigger edit",
-    summary: "原地修改触发器名称、命令、限制或正文",
+    summary: "原地修改触发器名称、条件、限制或正文",
     usage: `  ${hub} trigger edit <编号> [--name <名>] [--on <命令>] [--max-per-hour <次数>] [--expires <时长>] [--stdin]
+  ${hub} trigger edit <编号> [--name <名>] [${EVENT_USAGE}] [--max-per-hour <次数>] [--expires <时长>] [--stdin]
+    写 --event 会替换整组条件，保留的筛选、--wake 和 --check 也要重写。只改正文用 --stdin，原条件不变。事件与 --on 不能互转。脚本信任与联网风险见 ${hub} help trigger add。
                                                           原地修改（编号、历史记录和暂停状态不变）；至少给一项要改的，改了命令会马上按新命令重来`,
-    allowedFlags: ["name", "on", "max-per-hour", "expires", "stdin"],
+    allowedFlags: ["name", "on", "max-per-hour", "expires", "stdin", ...TRIGGER_EVENT_FLAGS],
     minPositionals: 1,
     maxPositionals: 1,
     positionalHint: "<编号>",
@@ -557,7 +594,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     action: "resume",
     cli: "trigger resume",
     summary: "恢复触发器",
-    usage: `  ${hub} trigger resume <编号>                                恢复（时钟从现在算下一次，命令重新启动）`,
+    usage: `  ${hub} trigger resume <编号>                                恢复（事件从现在开始，时钟重算下一次，命令重新启动）`,
     allowedFlags: [],
     minPositionals: 1,
     maxPositionals: 1,

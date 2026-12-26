@@ -1,7 +1,11 @@
+import type { BeforeWorkerStart } from "./workers/before-start.ts";
 import { retireObsolete, retireInterrupted } from "./workers/stale-input.ts";
 import { finishResourceRecovery, recoveringResources } from "./workers/resource-readiness.ts";
 import { prepareResources } from "./task-graphs/resource-recovery.ts";
-import { WORK_CAPABILITIES } from "../../shared/task-groups.ts";
+import { workCapabilities } from "./trigger-event-gate.ts";
+import { matchTriggerEventIn } from "./trigger-event-match.ts";
+import { publishTriggerResultsIn } from "./trigger-event-summary.ts";
+import { reconcileTriggerWakesIn } from "./trigger-wake-currency.ts";
 import { installResourceGuard } from "./workers/resources.ts";
 import { installGraphEvidence } from "./task-groups.ts";
 import { createPmDelivery } from "./pm-delivery.ts";
@@ -30,7 +34,6 @@ import type { LocalLink } from "../sent-files.ts";
 import { getAgentSession } from "../store/index.ts";
 import type { Db } from "../store/index.ts";
 import { createLedgerContext } from "./context.ts";
-import { fail } from "./context.ts";
 import type { LedgerContext, LedgerContextOptions, LedgerFiles, Pending } from "./context.ts";
 import { createResolveFolder, writeFileAtomic as defaultWriteFileAtomic } from "./files.ts";
 import { createLedgerHandover } from "./handover.ts";
@@ -41,6 +44,7 @@ import { createLedgerLoadedSkills } from "./loaded-skills.ts";
 import { createLedgerMessages } from "./messages.ts";
 import { createLedgerTurns, type SettledTurn } from "./turns.ts";
 import { createLedgerTurnTools } from "./turn-tools.ts";
+import { toolForHistory } from "./tool-summary.ts";
 import { createLedgerTurnResume } from "./turn-resume.ts";
 import { createLedgerFallback } from "./fallback.ts";
 import { createWorkerActivity } from "./worker-activity.ts";
@@ -57,6 +61,7 @@ import { PM_SELECT, toHealth, toPm, toProject, toProjectFolder } from "./rows.ts
 import type { HealthDbRow, PmDbRow, ProjectDbRow, ProjectFolderDbRow } from "./rows.ts";
 import { createLedgerRouter } from "./router.ts";
 import type { LedgerRouter } from "./router.ts";
+import { createTriggerChecks } from "./trigger-checks.ts";
 import { createLedgerTriggers, type TriggerRunnerLedger } from "./triggers.ts";
 import { installTriggerLinkClose } from "./trigger-store.ts";
 import { createLedgerSentFiles } from "./sent-files.ts";
@@ -125,6 +130,7 @@ export interface SqliteLedger extends Ledger {
   runMemoryAudit(nowMs?: number): number;
   /** What the trigger runner reads and settles; triggers belong to the PM, not to a session. */
   readonly triggers: TriggerRunnerLedger;
+  readonly triggerChecks: ReturnType<typeof createTriggerChecks>;
   /** Call before closing the database. Pending driver events are flushed in order without attachments, and later events are dropped. */
   close(): void;
 }
@@ -145,6 +151,7 @@ export interface LedgerOptions {
   osSandboxed?: LedgerContextOptions["osSandboxed"];
   readonlyKernelSandboxed?: LedgerContextOptions["readonlyKernelSandboxed"];
   workerPlatform?: NodeJS.Platform;
+  beforeWorkerStart?: BeforeWorkerStart;
   pmHomeRoot: string;
   sideChatHomeDir?: string;
   personasDir?: string;
@@ -203,6 +210,8 @@ function scopeDriverEvent(
   getMessage: (id: MessageId) => Message | null,
 ): Exclude<DriverEvent, TurnEndedEvent> | null {
   switch (event.type) {
+    case "agent.tool":
+      return toolForHistory(event);
     case "message.delivered":
     case "message.processing":
     case "message.cancelled":
@@ -533,6 +542,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     turns: () => turns,
     onHubChecklist: (p, session, event) => reminders.observe(p, session, event),
   });
+  ctx.beforeCommit = p => reconcileTriggerWakesIn(ctx, messages, p);
   const steps = createLedgerSteps(ctx);
   const tools = createLedgerTurnTools(ctx);
   const turns = createLedgerTurns(ctx, {
@@ -560,6 +570,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     assertRoleMemoryAccess: (roleId, mode) => workerRoles.assertRoleMemoryAccess(roleId, mode),
     onPurgeOwners: (pmId, roleIds) => { memoryEnv.deleteOwner({ kind: "pm", pmId }); for (const roleId of roleIds) memoryEnv.deleteOwner({ kind: "role", roleId }); },
   }, memoryStore, memoryEnv);
+  const triggerChecks = createTriggerChecks(ctx, persona, sessions, publishTriggerResultsIn);
   const workerRoles = createLedgerWorkerRoles(ctx, messages, persona, memoryStore, { onMemoryChanged, listEnvKeys: memoryEnv.listKeys });
   const projects = createLedgerProjects(ctx, sessions, messages, persona, files, (p, projectId) =>
     projectCatalog.markForcedIn(p, projectId, "project_created"),
@@ -581,7 +592,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   subscribe(ctx.commitListeners, () => { if (!recoveringResources(db)) taskGraphs.drainSlotsAfterCommit(); });
   const activityOf = createWorkerActivity(steps, turns, tools);
   const workers = createLedgerWorkers(ctx, sessions, messages, persona, projects, {
-    turns, workerRoles,
+    beforeWorkerStart: options.beforeWorkerStart,
+    turns, workerRoles, onTriggerEventIn: (p, fact) => matchTriggerEventIn(ctx, p, fact, triggerChecks.scheduleIn),
     worktreesDir: files.worktreesDir, sideChatHomeDir: files.sideChatHomeDir, platform: options.workerPlatform,
     ...(files.extraWorktreeRoots ? { extraWorktreeRoots: files.extraWorktreeRoots } : {}),
     taskGraphs, userBlockers,
@@ -628,7 +640,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (input.capabilities !== undefined) init(created.pm.id, input.capabilities);
       return { ...created, project };
     });
-
   const branches = createLedgerBranchSync(ctx, taskGraphs.publishBranchChange, closing.signal, options.worktreeBranchProbe);
   const pmDelivery = createPmDelivery(ctx, { roleMemoryDirOf: options.roleMemoryDirOf });
   const applyDriverEventNow = (sessionId: SessionId, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null) => {
@@ -638,7 +649,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (event.type === "agent.tool_preview" && isChecklistToolCall(event.name)) return;
       const session = getAgentSession(db, sessionId);
       if (session === null || session.status === "ended") return;
-      if (event.type === "agent.tool_preview") sessions.applyToolPreview(session, event);
+      if (event.type === "agent.tool_preview") sessions.applyToolPreview(session, toolForHistory(event));
       else if (session.role !== "assistant") sessions.applyStreamingDelta(session, event);
       return;
     }
@@ -653,6 +664,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       }
       if (scoped.type === "message.processing" || scoped.type === "turn.started" || scoped.type === "session.started") turns.afterDriverEvent(p, session, scoped);
       const exited = scoped.type === "session.exited" || scoped.type === "driver.error" ? turns.settleExit(p, session, scoped) : null;
+      const stopSource = exited?.turn.stopSource ?? (scoped.type === "session.exited" ? sessions.pendingStopSource(session.id) : null);
       if (session.role === "pm") pmDelivery.recordEventIn(session.id, scoped);
       const result = messages.applyEvent(p, session, scoped, textMeta);
       if (result === "blank_text") return;
@@ -664,7 +676,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       }
       if (result !== "duplicate_tool") reminders.observe(p, session, scoped);
       loadedSkills.afterDriverEvent(session, scoped);
-      workers.afterDriverEvent(p, session, scoped, exited?.turn.stopSource ?? null);
+      workers.afterDriverEvent(p, session, scoped, stopSource);
       handover.afterDriverEvent(p, session, scoped);
       if (scoped.type === "session.exited" || scoped.type === "driver.error") fallback.maybeFallbackIn(p, session.id, failedExitMessageIds(exited, scoped));
       triggers.afterDriverEvent(p, session, scoped);
@@ -712,7 +724,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       const activeTaskGraphs = taskGraphs.activeSnapshotGraphs();
       const { conversations, sessions } = snapshotQueries.snapshotConversations(activeTaskGraphs);
       return {
-        workCapabilities: { ...WORK_CAPABILITIES, windows: true }, seq: log.seq, pms: db.all<PmDbRow>(`${PM_SELECT} ORDER BY p.id`).map(toPm),
+        workCapabilities: { ...workCapabilities(), windows: true }, seq: log.seq, pms: db.all<PmDbRow>(`${PM_SELECT} ORDER BY p.id`).map(toPm),
         projects: db.all<ProjectDbRow>("SELECT * FROM projects WHERE status = 'active' ORDER BY id").map(toProject),
         folders: db.all<ProjectFolderDbRow>(
           `SELECT f.* FROM project_folders f JOIN projects p ON p.id = f.project_id
@@ -853,7 +865,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       closing.signal.aborted ? 0 : enqueueDueAgendaReminders(ctx, nowMs, (id) => sessions.liveOf(id).activity !== "idle" || (options.isSessionBusy?.(id) ?? false)),
     runMemoryAudit: (nowMs = ctx.now()) =>
       closing.signal.aborted ? 0 : runMemoryAuditTick({ db, memoryStore, reconcilePmMemoryIndex: persona.reconcilePmMemoryIndex, reconcileRoleMemoryIndex: workerRoles.reconcileRoleMemoryIndex }, nowMs),
-    triggers: triggers.runner, ...triggers.userApi,
+    triggerChecks, triggers: triggers.runner, ...triggers.userApi,
 
     getLaunchContext: launch.getLaunchContext,
     personaUpdate: persona.personaUpdate,
@@ -903,6 +915,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     cancelTaskGraph: taskGraphs.cancelGraph,
     clearVendorRateLimitRejections: sessions.clearVendorRateLimitRejections,
     close(): void {
+      void triggerChecks.stop();
       closing.abort(); ctx.workerExit?.stopLaunching(); stopSettlement.close(); driverEvents.close(); completions.close(); reminders.close(); workers.closeLifecycles();
     },
   };

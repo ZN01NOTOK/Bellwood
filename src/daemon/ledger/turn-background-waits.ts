@@ -3,7 +3,7 @@ import type { BackgroundChangedEvent, BackgroundTaskInfo } from "../../shared/dr
 import { MAX_BACKGROUND_TASKS_TRACKED, WORKER_BACKGROUND_REMIND_AT_MS, WORKER_BACKGROUND_WAKE_GRACE_MS, WORKER_PURGE_BATCH_ROWS } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { formatDurationShort } from "../../shared/schedule.ts";
-import type { TurnId } from "../../shared/turn.ts";
+import type { StopSource, TurnId } from "../../shared/turn.ts";
 import { isAgentVendor, vendorSpec } from "../../shared/vendors.ts";
 import { z } from "zod";
 import type { LedgerContext, Pending } from "./context.ts";
@@ -27,7 +27,8 @@ export interface BackgroundWaitRecord {
 export type WaitRelease =
   | { readonly kind: "continued" }
   | { readonly kind: "drained" }
-  | { readonly kind: "process_exited"; readonly reason: "interrupt" | "crash" | "startup_failed"; readonly failureReason: string }
+  | { readonly kind: "process_exited"; readonly reason: "interrupt"; readonly stopSource: StopSource | null }
+  | { readonly kind: "process_exited"; readonly reason: "crash" | "startup_failed"; readonly stopSource: StopSource | null; readonly failureReason: string }
   | { readonly kind: "process_exited"; readonly reason: "idle" }
   | { readonly kind: "restart" }
   | { readonly kind: "worker_ended" };

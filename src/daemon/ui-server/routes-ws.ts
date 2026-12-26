@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import { resolveChangeStreamRequest } from "../../shared/change-stream.ts";
-import { API_PATHS, WS_CLIENT_MESSAGE_MAX_CHARS, type ReplayProbeMessage, type ReplayReadyMessage, type WsClientMessage, type WsServerMessage } from "../../shared/index.ts";
+import { API_PATHS, triggerForUi, WS_CLIENT_MESSAGE_MAX_CHARS, type ReplayProbeMessage, type ReplayReadyMessage, type WsClientMessage, type WsServerMessage } from "../../shared/index.ts";
 import { keepAlive } from "../ws-keepalive.ts";
 import { peerOf, sessionOf, trackSocket, type UiCtx } from "./context.ts";
 
@@ -59,7 +59,11 @@ export function registerWsRoute(routes: FastifyInstance, c: UiCtx): void {
     const streamRequest = resolveChangeStreamRequest(new URL(req.url, "http://localhost").searchParams, c.instanceId);
     const isPeerSocket = peerOf(c, req) !== undefined;
     const send = (message: WsServerMessage | ReplayReadyMessage) => {
-      if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
+      if (socket.readyState !== socket.OPEN) return;
+      const outgoing = message.type === "trigger.updated"
+        ? { ...message, data: { trigger: triggerForUi(message.data.trigger) } }
+        : message;
+      socket.send(JSON.stringify(outgoing));
     };
     c.wsSenders.add(send);
     onceClosed(socket, () => c.wsSenders.delete(send));

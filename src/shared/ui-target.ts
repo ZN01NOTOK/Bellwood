@@ -9,7 +9,7 @@ const rem = (px: number): number => px / 16;
 const LIGHT = {
   lightbox: "#0c0c0c",
   ink: "#171717",
-  body: "#383838",
+  body: "#282828",
   soft: "#666666",
   disabled: "#8c8c8c",
   base: "#ffffff",
@@ -37,7 +37,7 @@ export type TargetColor = keyof typeof LIGHT;
 const DARK = {
   lightbox: "#0c0c0c",
   ink: "#efefef",
-  body: "#d9d9d9",
+  body: "#e4e4e4",
   soft: "#c0c0c0",
   disabled: "#909090",
   base: "#191919",

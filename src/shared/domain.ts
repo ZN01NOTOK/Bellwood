@@ -15,6 +15,7 @@ import type { PmNoticeSubject } from "./pm-notice.ts";
 import type { SandboxApprovalId, SandboxApprovalRef } from "./sandbox-approval.ts";
 import { APP_APPROVAL_RISK_LEVELS, type AppApprovalRef } from "./app-approval.ts";
 import type { TriggerId } from "./trigger.ts";
+import { internalFireKey, type InternalFire } from "./trigger-delivery.ts";
 import { HUB_LIMITS, checkHubLimit, formatHubLimitViolations } from "./hub-limits.ts";
 import type { TurnId } from "./turn.ts";
 import type { UserBlocker, UserBlockerId } from "./user-blockers.ts";
@@ -232,10 +233,9 @@ export function systemMessageDedupeKey(conversationId: ConversationId, meta: Sys
       case "handover.failed":
         return meta.handoverId !== undefined ? `h${meta.handoverId}` : `${meta.messageId}.${meta.attempt}`;
       case "trigger.created":
-      case "trigger.removed":
-        return meta.triggerId;
+      case "trigger.removed": return meta.triggerId;
       case "trigger.fire":
-        return `${meta.triggerId}:${meta.firedAt}`;
+        return meta.internal ? internalFireKey(meta.internal) : `${meta.triggerId}:${meta.firedAt}`;
       case "trigger.failed":
         return meta.messageId;
       case "driver.warning":
@@ -298,7 +298,7 @@ export type SystemMessageMeta =
   | { event: "trigger.created"; triggerId: TriggerId; name: string }
   | { event: "trigger.removed"; triggerId: TriggerId; name: string }
   /** `firedAt` is the planned slot for a clock and the delivery time for a command; `catchUp` is set only for clocks. */
-  | { event: "trigger.fire"; triggerId: TriggerId; name: string; firedAt: number; catchUp?: boolean }
+  | { event: "trigger.fire"; triggerId: TriggerId; name: string; firedAt: number; catchUp?: boolean; internal?: InternalFire }
   | { event: "trigger.failed"; triggerId: TriggerId; name: string; messageId: MessageId; rawReason?: string; vendor?: AgentVendor }
   | { event: "context.compacted"; sessionId: SessionId; uuid: string; trigger: string | null }
   | { event: "worker.max_time_exceeded"; workerId: WorkerId; workerConversationId: ConversationId; maxTimeMs: number; deadlineAt?: number }

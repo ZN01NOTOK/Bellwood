@@ -7,7 +7,6 @@ import type { LedgerMessages } from "./messages.ts";
 import type { LedgerSessions } from "./sessions.ts";
 import type { LedgerTurnBackgroundWaits } from "./turn-background-waits.ts";
 import type { LedgerTurns } from "./turns.ts";
-import { TURN_STOPPED } from "./workers/text.ts";
 
 export interface StopSettlementDeps {
   hasPendingDriverEvents(sessionId: SessionId): boolean;
@@ -96,7 +95,7 @@ export function settleStoppedSession(
       deps.workers.backgroundWaits.releaseIn(p, sessionId, {
         kind: "process_exited",
         reason: "interrupt",
-        failureReason: TURN_STOPPED,
+        stopSource: live.stopSource ?? null,
       });
     }
     const session = getAgentSession(ctx.db, sessionId);

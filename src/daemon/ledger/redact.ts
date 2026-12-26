@@ -13,6 +13,18 @@ const PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, REDACTED],
 ];
 
+// Tools report shell source before Hub parses argv. Every valid check requires both flags, in any order.
+export function containsTriggerCheck(text: string): boolean {
+  if (!text.includes("-")) return false;
+  const plain = text.replace(/[\\^`]\r?\n/g, "").replace(/["'`^]/g, "");
+  const words = plain.replaceAll("\\", "");
+  if (!/--check(?![\w-])/i.test(words)) return false;
+  if (/--event(?![\w-])/i.test(words)) return true;
+  // Protect incomplete Hub calls too, without requiring adjacent positional arguments.
+  return (/\bhub\b/i.test(plain) || /\bhub\b/i.test(words)) && /\btrigger(?![\w.])/i.test(words) && /\b(?:add|edit|test)\b/i.test(words);
+}
+
 export function redactSecrets(text: string): string {
+  if (containsTriggerCheck(text)) return REDACTED;
   return PATTERNS.reduce((acc, [pattern, replacement]) => acc.replace(pattern, replacement), text);
 }

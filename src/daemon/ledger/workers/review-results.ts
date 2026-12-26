@@ -11,6 +11,7 @@ import { currentGroup } from "../task-groups.ts";
 import { mainFolderOf, workerSession } from "./ctx.ts";
 import { insertLine } from "./lines.ts";
 import { reviewRequestOf, reviewStart } from "./review-start.ts";
+import { workerTriggerIn } from "./trigger-events.ts";
 import type { WorkersCtx } from "./types.ts";
 
 type ResultRow = { pm_message_id: number; evidence_json: string };
@@ -127,6 +128,12 @@ function publishReviewIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, id: num
     text, JSON.stringify({ ...meta, reviewFact: fact }), session?.id ?? null, session ? "queued" : null, w.now(), id);
   if (!updated) return;
   p.changes.push({ type: "message.updated", data: { message: toMessage(updated) } });
+  if (fact.verification === "verified") {
+    workerTriggerIn(w, p, worker, updated, {
+      kind: "review-result", status: "done", groupId: meta.taskGroupAtReport?.id, prUrl: meta.prUrl ?? null,
+      reportedCommit: meta.reportedCommit, reportedVerdict: meta.reportedVerdict,
+    });
+  }
   if (session) w.enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: id, source: "system" } });
 }
 

@@ -40,6 +40,6 @@ export function noticeUnresentShutdownTurnsIn(w: WorkersCtx, p: Pending, turns: 
     const turnId = turn?.id ?? null;
     if (messageId === null && turnId === null) continue;
     if (w.db.get("SELECT 1 FROM messages WHERE dedupe_key = ?", workerMessageDedupeKey(worker.id, "turn_failed", messageId, turnId))) continue;
-    insertTurnFailed(w, p, worker, messageId, [], SHUTDOWN_TURN_NOT_RESENT, undefined, turnId);
+    insertTurnFailed(w, p, worker, messageId, [], SHUTDOWN_TURN_NOT_RESENT, { turnId });
   }
 }

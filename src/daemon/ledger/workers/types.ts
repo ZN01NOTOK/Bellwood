@@ -1,9 +1,10 @@
+import type { TriggerEventSource } from "../../../shared/trigger-event.ts";
 import type { createWorkerAppApprovals } from "./app-approvals.ts";
 import type { AgentSessionRow, ConversationId, Message, MessageId, PmId, SessionId, WorkerId } from "../../../shared/domain.ts";
 import type { HubArgs, WorkerHubStatus, WorkerStartQueuedResult } from "../../../shared/hub.ts";
-import type { ReviewTarget, ReviewVerifyResult } from "../../../shared/review.ts";
+import type { ReviewTarget, ReviewVerdict, ReviewVerifyResult } from "../../../shared/review.ts";
 import type { UserBlocker } from "../../../shared/user-blockers.ts";
-import type { ParsedWorkerReport } from "../../../shared/worker.ts";
+import type { ParsedWorkerReport, WorkerReportStatus } from "../../../shared/worker.ts";
 import type { LedgerContext, Pending } from "../context.ts";
 import type { LedgerMessages } from "../messages.ts";
 import type { LedgerPersona } from "../persona.ts";
@@ -53,7 +54,24 @@ export interface LedgerWorkersTaskGraphHooks {
   workerGraphStatus: (workerId: WorkerId, sessionId: SessionId) => WorkerHubStatus["taskGraph"] | undefined;
 }
 
+export interface WorkerTriggerFact extends TriggerEventSource {
+  /** Silent reports retain their messageId for history but have no sourceMessageId for attachment. */
+  messageId: MessageId;
+  kind: Exclude<TriggerEventSource["kind"], "before-worker-start">;
+  pmId: PmId;
+  workerId: WorkerId;
+  roleId: number | null;
+  role?: string;
+  status?: WorkerReportStatus;
+  throughEventId?: number;
+  prUrl?: string | null;
+  reportedCommit?: string | null;
+  reportedVerdict?: ReviewVerdict | null;
+}
+
 export interface LedgerWorkersOptions {
+  /** Synchronous, isolated with its own savepoint. Stage all effects on the supplied Pending. */
+  onTriggerEventIn?(p: Pending, fact: WorkerTriggerFact): void;
   worktreesDir: string;
   sideChatHomeDir: string;
   platform?: NodeJS.Platform;

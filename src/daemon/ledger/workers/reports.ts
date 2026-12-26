@@ -19,8 +19,9 @@ import { shouldDeliverDirectChatReport } from "./direct-chat.ts";
 import { endWorkerIn } from "./lifecycle.ts";
 import { insertLine } from "./lines.ts";
 import { insertReviewReportIn } from "./review-results.ts";
-import { NO_REPLY_TEXT, TURN_STOPPED, backgroundKilledNote, toReportMessage } from "./text.ts";
+import { NO_REPLY_TEXT, backgroundKilledNote, toReportMessage } from "./text.ts";
 import { clearMaxTimeIn } from "./timers.ts";
+import type { WorkerTriggerInput } from "./trigger-events.ts";
 import type { ReportMessage, ReportMessageRow, WorkersCtx } from "./types.ts";
 
 export function insertTurnFailed(
@@ -30,31 +31,30 @@ export function insertTurnFailed(
   turnMessageId: MessageId | null,
   messageIds: MessageId[],
   reason: string,
-  detail?: string,
-  turnId: TurnId | null = null,
-  heldReply: ReportMessage | null = null,
+  options: { detail?: string; turnId?: TurnId | null; heldReply?: ReportMessage | null; stoppedByUser?: boolean } = {},
 ): void {
+  const { detail, turnId = null, heldReply = null, stoppedByUser = false } = options;
   const failureBody = detail ?? (
-    reason === TURN_STOPPED
+    stoppedByUser
       ? `用户亲手停了这一轮，它现在是停着的。用户没有明确说继续之前，不要用 ${HUB_COMMAND} worker send 叫醒它；先告诉用户它停了、现在是什么状态，由用户决定继续还是 ${HUB_COMMAND} worker end。`
       : `这一轮没做完：${reason}。要它接着做用 ${HUB_COMMAND} worker send ${worker.id} --stdin，不要了用 ${HUB_COMMAND} worker end ${worker.id}。`);
   const heldNote = heldReply === null || heldReply.text.trim() === "" ? ""
     : `\n\n【系统】它上一轮的回复当时因为后台命令还在跑被扣着，没交给你，原样附在下面：\n\n${heldReply.text}`;
   const detailBody = failureBody + heldNote;
   const vendor = workerSession(w, worker).vendor;
-  const blockedKind = reason === TURN_STOPPED || !isAgentVendor(vendor) ? null : userBlockerKindOfFailure(reason, vendor);
+  const line = {
+    event: "turn_failed" as const, status: null, summary: reason, turnMessageId, turnId,
+    trigger: stoppedByUser ? undefined : { kind: "turn-failed" as const },
+    ...(isAgentVendor(vendor) ? { vendor } : {}),
+  };
+  const blockedKind = stoppedByUser || !isAgentVendor(vendor) ? null : userBlockerKindOfFailure(reason, vendor);
   const { taskGraphs, userBlockers } = w.options;
   if (blockedKind !== null && userBlockers !== undefined && isAgentVendor(vendor)) {
     const blocker = userBlockers.raiseIn(p, blockedKind, vendor, worker.pm_conversation_id);
     userBlockers.attachWorkerIn(blocker.id, worker.id, messageIds);
     const graphNote = taskGraphs?.onWorkerUserBlockedIn(p, worker.id, blocker) ?? null;
     insertLine(w, p, worker, {
-      event: "turn_failed",
-      status: null,
-      summary: reason,
-      vendor,
-      turnMessageId,
-      ...(turnId !== null ? { turnId } : {}),
+      ...line,
       deliver: (graphNote ?? `Worker #${worker.id} 起不来：${userBlockedPmNote(blocker)}。`) + heldNote,
     });
     return;
@@ -62,11 +62,11 @@ export function insertTurnFailed(
   const graphDeliver =
     taskGraphs?.onWorkerFailedIn(p, worker.id, {
       clearActiveWorker: false,
-      reasonLabel: reason === TURN_STOPPED ? "用户亲手停了它" : `这一轮没做完（${reason}）`,
+      reasonLabel: stoppedByUser ? "用户亲手停了它" : `这一轮没做完（${reason}）`,
       detailBody,
-      stoppedByUser: reason === TURN_STOPPED,
+      stoppedByUser,
     }) ?? null;
-  insertLine(w, p, worker, { event: "turn_failed", status: null, summary: reason, ...(isAgentVendor(vendor) ? { vendor } : {}), turnMessageId, ...(turnId !== null ? { turnId } : {}), deliver: graphDeliver ?? detailBody });
+  insertLine(w, p, worker, { ...line, deliver: graphDeliver ?? detailBody });
 }
 
 export const onlyManualCompact = (w: WorkersCtx, session: AgentSessionRow, turnStart: number): boolean =>
@@ -129,10 +129,10 @@ export function insertReport(
   const status: WorkerLineStatus = parsed.kind === "ok" ? parsed.report.status : "unformatted";
   const summary = parsed.kind === "ok" ? parsed.report.summary : parsed.summary;
   const prUrl = parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : null;
-  const report = { event: "report" as const, status, summary, turnMessageId, ...(prUrl !== null ? { prUrl } : {}) };
+  const line = { event: "report" as const, status, summary, turnMessageId, ...(prUrl !== null ? { prUrl } : {}) };
   if (review?.independent) {
     return insertReviewReportIn(w, p, worker, {
-      ...report, prUrl, source: reportMessage?.id ?? null, parsed, body: note ? `${note}\n\n${body}` : body,
+      ...line, prUrl, source: reportMessage?.id ?? null, parsed, body: note ? `${note}\n\n${body}` : body,
       incomplete: !!note,
     });
   }
@@ -144,16 +144,29 @@ export function insertReport(
     note,
     { ...opts, reportMessage },
   );
+  const evidence = parsed.kind === "ok" ? parsed.report : null;
+  const commit = evidence?.verifiedCommit;
+  const reportedCommit = commit && commit.length <= MAX_NODE_ARTIFACT_COMMIT_CHARS ? commit : null;
+  const taskGroupAtReport = graphHandling?.handled || graphHandling?.graphStep ? null : currentGroup(w.db, worker.id) ?? null;
+  const trigger = (): WorkerTriggerInput | undefined => {
+    if (!evidence || note !== null) return;
+    const details = { status: evidence.status, prUrl, reportedCommit, reportedVerdict: evidence.verdict };
+    if (!review) return { kind: "report", ...details, groupId: taskGroupAtReport?.id };
+    if (!graphHandling?.handled || opts?.hasPendingFollowup || evidence.status !== "done" || evidence.deviation) return;
+    // Graph FAIL stops immediately, while PASS needs a successful branch check.
+    if (evidence.verdict === "FAIL" || (evidence.verdict === "PASS" && opts?.reviewVerified?.problems.length === 0)) {
+      return { kind: "review-result", ...details };
+    }
+  };
+  const report = { ...line, trigger: trigger() };
   if (graphHandling?.handled !== true) {
     const deliver = note === null ? body : `${note}\n\n${body}`;
     const offGraphDone = status === "done" && graphHandling?.graphStep !== true;
-    const evidence = parsed.kind === "ok" ? parsed.report : null;
-    const commit = evidence?.verifiedCommit;
     insertLine(w, p, worker, {
       ...report, deliver: offGraphDone ? `${deliver}\n\n${offGraphDoneTail(worker.id)}` : deliver,
       reportMeta: graphHandling?.graphStep ? undefined : {
-        taskGroupAtReport: currentGroup(w.db, worker.id) ?? null, turnMessageId, sourceMessageId: reportMessage?.id ?? null,
-        reportedVerdict: evidence?.verdict ?? null, reportedCommit: commit && commit.length <= MAX_NODE_ARTIFACT_COMMIT_CHARS ? commit : null,
+        taskGroupAtReport, turnMessageId, sourceMessageId: reportMessage?.id ?? null,
+        reportedVerdict: evidence?.verdict ?? null, reportedCommit,
       },
     });
     return;
@@ -181,7 +194,9 @@ export function insertReport(
 export const reportMessageOf = (w: WorkersCtx, id: MessageId | null): ReportMessage | null =>
   id === null ? null : toReportMessage(w.db.get<ReportMessageRow>("SELECT id, text, meta FROM messages WHERE id = ?", id));
 
-export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundWaitRecord, release: WaitRelease): void {
+export type WorkerWaitRelease = WaitRelease & { stoppedByUser?: boolean };
+
+export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundWaitRecord, release: WorkerWaitRelease): void {
   const session = getAgentSession(w.db, wait.sessionId);
   if (session?.workerId == null) return;
   const worker = workerRow(w, session.workerId);
@@ -199,7 +214,9 @@ export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundW
   ) !== undefined;
   if (release.kind !== "drained" && !pendingFollowup) clearMaxTimeIn(w, p, worker.worker_conversation_id);
   if (release.kind === "process_exited" && (release.reason === "interrupt" || release.reason === "crash" || release.reason === "startup_failed")) {
-    if (!wait.directChat) insertTurnFailed(w, p, worker, turnMessageId, [], release.failureReason, undefined, null, reportMessageOf(w, wait.draftMessageId));
+    if (!wait.directChat) insertTurnFailed(w, p, worker, turnMessageId, [], release.failureReason, {
+      stoppedByUser: release.stoppedByUser, heldReply: reportMessageOf(w, wait.draftMessageId),
+    });
     return;
   }
   const reply = reportMessageOf(w, wait.draftMessageId);

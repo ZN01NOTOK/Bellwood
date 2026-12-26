@@ -747,23 +747,24 @@ async function races(t: TestContext, browser: Browser, dir: string) {
     await route.fulfill({ json: state });
   });
   await reload();
-  await panel(page).getByRole("button", { name: /Export invoices/ }).waitFor();
   await readOldHistory(page, f.ids, "legacy-service");
   assert.ok(feeds.length > 0);
   assert.equal(calls.length, 0);
   await page.unroute("**/api/state");
   for (const status of [501, 400]) {
     await page.route(path, route => route.fulfill({ status, json: {} }));
-    await reload();
-    if (status === 501) await panel(page).getByText("Invoice export G" + f.ids.group).waitFor();
-    else await panel(page).getByText("Can’t load work").waitFor();
+    const [recent] = await Promise.all([page.waitForResponse("**/task-groups?*window=recent*"), reload()]);
+    assert.equal(recent.status(), status);
     assert.ok(calls.some(url => url.includes("window=recent")));
     if (status === 501) {
       const asked = [...calls];
       await readOldHistory(page, f.ids, "unsupported-service");
       assert.ok(feeds.length > 0);
       assert.deepEqual(calls, asked);
-    } else assert.equal(feeds.length, 0);
+    } else {
+      await panel(page).getByText("Can’t load work").waitFor();
+      assert.equal(feeds.length, 0);
+    }
     await page.unroute(path);
     if (status === 400) {
       await button(page, "Try again").click();
@@ -775,6 +776,9 @@ async function races(t: TestContext, browser: Browser, dir: string) {
 
 /** Reads what a computer without task windows keeps, and ends on Work, where the next reload has to start. */
 async function readOldHistory(page: Page, ids: Record<string, number>, name: string) {
+  await row(page, "worker:" + ids.b).getByText("Export invoices").waitFor();
+  await row(page, "worker:" + ids.c).getByText("Review CSV escaping").waitFor();
+  assert.equal(await row(page, "group:" + ids.group).count(), 0);
   assert.equal(await search(page).count(), 0);
   await done(page).click();
   await button(page, "Back").waitFor();

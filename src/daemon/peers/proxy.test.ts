@@ -18,6 +18,8 @@ import {
   type StateSnapshot,
 } from "../../shared/index.ts";
 import { encodeChangeStreamQuery, type ChangeCursor } from "../../shared/change-stream.ts";
+import { createStreamChannel } from "../ledger/stream-channel.ts";
+import { FakeLedger } from "../ui-server/fake-ledger.ts";
 import { MESH_HTTP_HOST } from "../mesh/agent-fetch.ts";
 import { approveNode, loginNode, startTestMeshNode, startTestRelay, waitFor, type TestMeshNode } from "../mesh/test-helpers.ts";
 import { acceptsGzip, splitProxyUrl } from "./proxy.ts";
@@ -372,6 +374,43 @@ describe("WebSocket 转发", () => {
   }
 
   const probe = (id: number) => JSON.stringify({ type: "replay.probe", id } satisfies ReplayProbeMessage);
+
+  it("sends a coalescing tail before ready only to the probing socket", async () => {
+    const channel = createStreamChannel({ coalesceMs: 60_000 });
+    const ledger = { ...new FakeLedger().asLedger(), onStream: channel.subscribe };
+    const entry = await startTestDevice({ relay: await startTestRelay(), serverOptions: { ledger } });
+    const input = { sessionId: 10, conversationId: 1 };
+    channel.push({ ...input, delta: "first" });
+    channel.push({ ...input, delta: "pending" });
+    const ws = open(entry, API_PATHS.ws);
+    const legacy = open(entry, API_PATHS.ws);
+    try {
+      await Promise.all([ws.opened, legacy.opened]);
+      legacy.socket.send(probe(-1));
+      ws.socket.send(probe(7));
+      ws.socket.send(probe(7));
+      ws.socket.send(probe(8));
+      await expect.poll(() => ws.messages.at(-1)).toEqual({ type: "replay.ready", id: 8 });
+      channel.clear(10);
+      const clear = { type: "session.stream", ...input, mode: "clear" };
+      const first = { type: "session.stream", ...input, mode: "reset", delta: "first" };
+      await expect.poll(() => legacy.messages.at(-1)).toMatchObject(clear);
+      await expect.poll(() => ws.messages.at(-1)).toMatchObject(clear);
+      expect(legacy.messages).toMatchObject([first, clear]);
+      expect(ws.messages).toMatchObject([
+        first,
+        { type: "session.stream", ...input, mode: "append", delta: "pending" },
+        { type: "replay.ready", id: 7 },
+        { type: "replay.ready", id: 7 },
+        { type: "replay.ready", id: 8 },
+        clear,
+      ]);
+    } finally {
+      channel.close();
+      ws.socket.close();
+      legacy.socket.close();
+    }
+  });
 
   it.each(["local", "LAN", "relay"])("orders replay probes after history and every stream frame via %s", async (route) => {
     const { devices } = await startTestAccount(route === "local" ? 1 : 2, { lan: route !== "relay" });

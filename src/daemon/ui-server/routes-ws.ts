@@ -30,12 +30,12 @@ function parseClientFrame(data: Buffer): WsClientMessage | ReplayProbeMessage | 
   return { type, visible, deviceId, conversationId };
 }
 
-function attachClientFrames(c: UiCtx, socket: WebSocket, req: FastifyRequest, send: (message: ReplayReadyMessage) => void): void {
+function attachClientFrames(c: UiCtx, socket: WebSocket, req: FastifyRequest, ready: (id: number) => void): void {
   const presence = sessionOf(c, req) === undefined ? undefined : c.opts.push?.presence;
   socket.on("message", (data: Buffer, isBinary: boolean) => {
     if (isBinary) return;
     const message = parseClientFrame(data);
-    if (message?.type === "replay.probe") send({ type: "replay.ready", id: message.id });
+    if (message?.type === "replay.probe") ready(message.id);
     if (message?.type === "presence") presence?.report(socket, message);
   });
   if (presence) onceClosed(socket, () => presence.remove(socket));
@@ -83,8 +83,11 @@ export function registerWsRoute(routes: FastifyInstance, c: UiCtx): void {
 
     if (streamRequest.kind === "resync") send({ type: "resync" });
     if (streamRequest.kind === "replay") catchUp(c, socket, req, streamRequest.since, send, unsubscribe);
-    onceClosed(socket, c.ledger.onStream(send, true));
-    // Queue history and the entire synchronous stream prefix before this socket can answer a probe.
-    attachClientFrames(c, socket, req, send);
+    const stream = c.ledger.onStream(send, true);
+    onceClosed(socket, stream);
+    attachClientFrames(c, socket, req, (id) => {
+      stream.flushPending();
+      send({ type: "replay.ready", id });
+    });
   });
 }

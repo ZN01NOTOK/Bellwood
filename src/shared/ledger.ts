@@ -146,6 +146,8 @@ export interface PostUserMessageResult {
 
 export type ChangesSince = { kind: "ok"; changes: Change[] } | { kind: "resync" };
 
+export type StreamSubscription = Unsubscribe & { flushPending(): void };
+
 export type LedgerActor = { kind: "user" } | { kind: "session"; sessionId: SessionId };
 
 export interface CreatePmInput {
@@ -361,7 +363,7 @@ export interface Ledger extends LedgerHandoverWork {
   completedWork(pmId: PmId, cursor: CompletedCursor | null, limit: number): CompletedWorkPage;
   currentChangeSeq(): number;
   changesSince(seq: number): ChangesSince;
-  onStream(listener: (event: SessionStreamDeltaMessage) => void, replay?: boolean): Unsubscribe;
+  onStream(listener: (event: SessionStreamDeltaMessage) => void, replay?: boolean): StreamSubscription;
   streamPreview(sessionId: SessionId): string | undefined;
   onChange(listener: (change: Change) => void): Unsubscribe;
 

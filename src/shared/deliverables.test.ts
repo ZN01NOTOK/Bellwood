@@ -110,9 +110,13 @@ describe("graphDeliverables", () => {
     expect(graphDeliverables([node(1, [plan]), node(2, [d("x.md")], true)])).toEqual([plan]);
   });
 
-  it("最多 DELIVERABLES_PER_REPORT_MAX 个", () => {
-    const nodes = Array.from({ length: 5 }, (_, i) => node(i, Array.from({ length: 4 }, (_, j) => d(`${i}-${j}.md`))));
-    expect(graphDeliverables(nodes)).toHaveLength(DELIVERABLES_PER_REPORT_MAX);
+  it("keeps the first DELIVERABLES_PER_REPORT_MAX files in step and file order", () => {
+    const filesByStep = Array.from({ length: 5 }, (_, i) => Array.from({ length: 4 }, (_, j) => d(`${i}-${j}.md`)));
+    const expected = filesByStep.flat().slice(0, DELIVERABLES_PER_REPORT_MAX);
+    const nodes = filesByStep.map((files, i) => node(i, files)).reverse();
+    const kept = graphDeliverables(nodes);
+    expect(kept).toHaveLength(DELIVERABLES_PER_REPORT_MAX);
+    expect(kept).toEqual(expected);
   });
 });
 

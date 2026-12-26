@@ -235,6 +235,7 @@ describe("conversation pictures", () => {
 
 describe("Copy", () => {
   const parts = [makeUserMessage({ id: 1, text: "fix  it\n/now" }), makeMessage({ id: 2, text: "Looking" }), makeToolMessage({ id: 3, text: "Bash: pnpm test", meta: { name: "Bash" } }), makeMessage({ id: 4, text: "**Fixed**\n\n- one" })];
+  const wholeReply = "Looking\n\n**Fixed**\n\n- one";
   const copies = () => screen.queryAllByRole("button", { name: "Copy" });
 
   const isBefore = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
@@ -255,7 +256,7 @@ describe("Copy", () => {
     expect(reply!.closest("[data-message-id]")).toHaveTextContent("Fixed");
     expect(reply!.closest(".t-reply")).toContainElement(screen.getByText("Looking"));
     await user.click(reply!);
-    expect(write.mock.calls).toEqual([["Looking\n\n**Fixed**\n\n- one"]]);
+    expect(write.mock.calls).toEqual([[wholeReply]]);
   });
 
   it("says that it failed and copies on the next press", async () => {
@@ -274,6 +275,7 @@ describe("Copy", () => {
       expect(button).toHaveAttribute("data-kept");
       await user.keyboard("{Enter}");
       expect(write).toHaveBeenCalledTimes(2);
+      expect(write).toHaveBeenNthCalledWith(2, wholeReply);
       expect(screen.queryByText("Couldn’t copy")).toBeNull();
       expect(button).toHaveAccessibleName("Copied");
       expect(button).toHaveAttribute("data-kept");

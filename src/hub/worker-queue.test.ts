@@ -46,12 +46,15 @@ it("sends a queued start only to a target that declares the queue, and checks th
       expect(requests.splice(0).map(r => r.path)).toEqual([hubPath("status")]);
     }
     status = JSON.stringify({ ok: true, data: { role: "pm", workCapabilities: { ...old, workerQueue: true } } });
-    expect((await call(startArgs("A", "--queue", "lab", "--request-id", "keep-1"))).code).toBe(HUB_EXIT.ok);
-    const sent = requests.splice(0);
-    expect(sent.map(r => r.path)).toEqual([hubPath("status"), hubPath("worker.start")]);
-    expect(JSON.parse(sent[1]!.body)).toMatchObject({ title: "A", queue: "lab", requestId: "keep-1", task: "Do work" });
-    expect((await call(startArgs("A", "--queue", "lab"))).code).toBe(HUB_EXIT.ok);
-    expect(JSON.parse(requests.splice(0)[1]!.body).requestId).toMatch(/^[0-9a-f-]{36}$/);
+    for (const { mode, flags, requestId } of [
+      { mode: "explicit request id", flags: ["--request-id", "keep-1"], requestId: "keep-1" },
+      { mode: "generated request id", flags: [], requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) },
+    ]) {
+      expect((await call(startArgs("A", "--queue", "lab", ...flags))).code, mode).toBe(HUB_EXIT.ok);
+      const sent = requests.splice(0);
+      expect(sent.map(r => r.path), mode).toEqual([hubPath("status"), hubPath("worker.start")]);
+      expect(JSON.parse(sent[1]!.body), mode).toMatchObject({ title: "A", queue: "lab", requestId, task: "Do work" });
+    }
     for (const flags of [["--queue", ""], ["--queue", "Lab"], ["--queue", "-x"], ["--queue", "a".repeat(33)], ["--queue", "a", "--queue", "b"],
       ["--queue", "a", "--slot", "lab"], ["--queue", "a", "--node", "n"], ["--queue", "a", "--no-outer-sandbox"], ["--queue", "a", "--new-group", "G", "--group", "x"]]) {
       expect((await call(startArgs("A", ...flags))).code, flags.join(" ")).toBe(HUB_EXIT.usage);

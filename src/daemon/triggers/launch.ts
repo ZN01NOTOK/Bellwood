@@ -35,6 +35,21 @@ function checkedCwd(cwd: string | null): string {
 }
 
 export function createTriggerLauncher(options: TriggerLaunchOptions) {
+  return createSandboxedLauncher(options, monitor);
+}
+
+const checkEnv = new Set([
+  "PATH", "PATHEXT", "HOME", "USERPROFILE", "SYSTEMROOT", "WINDIR", "PROGRAMFILES", "COMSPEC",
+  "APPDATA", "LOCALAPPDATA", "LANG", "LC_ALL", "LC_CTYPE", "SHELL", "XDG_CONFIG_HOME",
+]);
+
+type LaunchJob = Omit<TriggerJob, "onLine">;
+
+export function createSandboxedLauncher<Job extends LaunchJob, Result>(
+  options: TriggerLaunchOptions,
+  observe: (child: ChildProcess, detached: boolean, job: Job, platform: NodeJS.Platform) => Promise<Result>,
+  check?: { beforeSpawn(job: Job): void },
+) {
   const platform = options.platform ?? process.platform;
   const baseEnv = options.baseEnv ?? process.env;
   const wrap = { ...options.wrap, env: baseEnv };
@@ -45,30 +60,46 @@ export function createTriggerLauncher(options: TriggerLaunchOptions) {
     return new Error(formatWin32MxcUnavailableMessage(status, { suffix: "触发命令必须使用内核只读沙箱，未执行" }));
   }
 
-  return async (job: TriggerJob): Promise<TriggerExit> => {
+  return async (job: Job): Promise<Result> => {
     job.signal.throwIfAborted();
     const cwd = checkedCwd(job.cwd);
     if (!(options.sandboxAvailable?.() ?? kernelReadonlySandboxAvailable(platform, wrap))) throw unavailable();
     const tmpDir = mkdtempSync(join(realpathSync(tmpdir()), `bellwood-trigger-${job.id}-`));
     try {
-      const launch = await triggerSandboxLaunch(options, { command: job.command, cwd }, tmpDir);
+      const preparation = triggerSandboxLaunch(options, { command: job.command, cwd }, tmpDir);
+      const launch = await (check ? untilAborted(preparation, job.signal) : preparation);
       job.signal.throwIfAborted();
       if (launch === null) throw unavailable();
       const env = credentialFreeEnv(baseEnv);
       for (const key of Object.keys(env)) {
-        if (["TMPDIR", "TEMP", "TMP", ENV_SESSION_OWNER_TAG].includes(key.toUpperCase())) delete env[key];
+        const name = key.toUpperCase();
+        if (["TMPDIR", "TEMP", "TMP", ENV_SESSION_OWNER_TAG].includes(name) || (check && !checkEnv.has(name))) delete env[key];
       }
       const childEnv = {
         ...env, TMPDIR: tmpDir, TEMP: tmpDir, TMP: tmpDir,
         [ENV_SESSION_OWNER_TAG]: makeTriggerOwnerTag(job.id, options.tagNonce, baseEnv[ENV_SESSION_OWNER_TAG]),
       };
-      const { child, detached } = spawnOwnedProcess(launch.command, launch.args, { cwd, env: childEnv, stdio: ["ignore", "pipe", "pipe"] });
+      check?.beforeSpawn(job);
+      const { child, detached } = spawnOwnedProcess(launch.command, launch.args, { cwd, env: childEnv, stdio: [check ? "pipe" : "ignore", "pipe", "pipe"] });
       trackChild(child, `trigger:${job.id}`, { detached });
-      return await monitor(child, detached, job, platform);
+      return await observe(child, detached, job, platform);
     } finally {
       await removeTreeWithRetry(tmpDir, { repairPosixPermissions: true });
     }
   };
+}
+
+async function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<never>((_, fail) => { reject = fail; });
+  const abort = () => reject(signal.reason);
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    signal.throwIfAborted();
+    return await Promise.race([pending, promise]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
 }
 
 async function monitor(child: ChildProcess, detached: boolean, job: TriggerJob, platform: NodeJS.Platform): Promise<TriggerExit> {

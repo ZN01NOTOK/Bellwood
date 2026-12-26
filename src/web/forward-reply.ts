@@ -56,6 +56,7 @@ type Fetched = { outcome: "ok"; view: TurnReplyView; epoch: number; replay: bool
 export const forwardReplyQueryKey = (deviceKey: DeviceKey, messageId: MessageId) => ["router-forward-reply", deviceKey, messageId] as const;
 
 const isSettled = (data: Fetched | undefined) => data?.outcome === "ok" && SETTLED_STATUSES.has(data.view.request.status);
+const queuedLookups = new WeakSet<Promise<Fetched>>();
 
 export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStoreLookup, client: HubClient): ForwardReplyState {
   const messageId = dest.forwardMessageId!;
@@ -70,7 +71,6 @@ export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStore
   const ready = useSyncExternalStore(subscribe, () => store !== null && store.getState().phase === "ready");
   const needFetch = windowed === null && ready;
   const replayTrigger = useRef(false);
-  const started = useRef<{ epoch: number; queued: boolean } | null>(null);
 
   const { data } = useQuery(
     {
@@ -78,7 +78,6 @@ export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStore
       enabled: needFetch,
       queryFn: async (): Promise<Fetched> => {
         const epoch = playbackEpoch(store);
-        started.current = { epoch, queued: false };
         const replay = replayTrigger.current || playbackRecovering(store) || isPlaybackReplay(store?.getState());
         replayTrigger.current = false;
         try {
@@ -113,19 +112,18 @@ export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStore
       replayTrigger.current = isPlaybackReplay(state) || playbackRecovering(store);
       const query = qc.getQueryCache().find<Fetched>({ queryKey, exact: true });
       if (isSettled(query?.state.data)) return;
-      const lookup = started.current;
-      if (useDesktopStart.getState().mobile !== false || query?.state.fetchStatus !== "fetching" || lookup?.epoch !== playbackEpoch(store)) {
+      const lookup = query?.promise;
+      if (useDesktopStart.getState().mobile !== false || query?.state.fetchStatus !== "fetching" || !lookup) {
         void qc.invalidateQueries({ queryKey });
         return;
       }
-      // Verification can install multiple snapshots while the same lookup is still on the wire.
-      if (lookup.queued) return;
-      lookup.queued = true;
-      const active = { queryKey, exact: true, type: "active" } as const;
-      void qc.refetchQueries(active, { cancelRefetch: false }).then(() => {
-        if (started.current !== lookup || !query.isActive() || isSettled(query.state.data)) return;
-        void qc.refetchQueries(active, { cancelRefetch: false });
-      });
+      // Invalidation alone reuses an uncached first read, even across a reconnect.
+      if (queuedLookups.has(lookup)) return;
+      queuedLookups.add(lookup);
+      void lookup.then(() => {
+        if (!query.isActive() || isSettled(query.state.data)) return;
+        void qc.refetchQueries({ queryKey, exact: true, type: "active" }, { cancelRefetch: false });
+      }, () => {});
     });
   }, [needFetch, data, store, qc, deviceKey, messageId, conversationId]);
 

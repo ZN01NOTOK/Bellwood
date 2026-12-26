@@ -1,5 +1,5 @@
 // 总助时间流里转交回复的近窗选择器和补取钩子：归属只认消息编号和 replyId，本机和配对设备按设备键分开。
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { createStore, type StoreApi } from "zustand";
@@ -96,7 +96,16 @@ beforeEach(() => {
 });
 
 describe("useForwardReply", () => {
-  it.each([true, false])("shares a delayed lookup across snapshot and reopen signals (finished %s)", async (finished) => {
+  it.each([
+    { planned: true, cached: true, result: "done" },
+    { planned: true, cached: true, result: "waiting" },
+    { planned: false, cached: true, result: "waiting" },
+    { planned: false, cached: false, result: "done" },
+    { planned: false, cached: false, result: "waiting" },
+    { planned: false, cached: false, result: "timeout" },
+    { planned: false, cached: false, result: "unmount" },
+    { planned: false, cached: false, result: "remount" },
+  ])("shares a delayed lookup across snapshot and reopen signals ($planned, $cached, $result)", async ({ planned, cached, result: outcome }) => {
     const initial = useDesktopStart.getState();
     useDesktopStart.setState({ look: "new", mobile: false });
     const store = storeWith({ 1: view([]) });
@@ -105,23 +114,64 @@ describe("useForwardReply", () => {
     try {
       const waiting = { request: question(10, { status: "processing" }), reply: null };
       const done = { request: question(10, { meta: { replyId: 11 } }), reply: answer(11) };
-      let finish!: (view: TurnReplyView) => void;
-      const fetch = vi.fn<() => Promise<TurnReplyView>>().mockResolvedValueOnce(waiting)
-        .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; })).mockResolvedValue(done);
-      const { result } = render(dest(), () => store, clientOf(fetch));
-      await waitFor(() => expect(result.current.kind).toBe("waiting"));
-      recovery.disconnected(true);
+      let finish!: (value: TurnReplyView | Promise<TurnReplyView>) => void;
+      const pending = new Promise<TurnReplyView>((resolve) => { finish = resolve; });
+      const fetch = vi.fn<() => Promise<TurnReplyView>>();
+      if (cached) fetch.mockResolvedValueOnce(waiting);
+      fetch.mockReturnValueOnce(pending).mockResolvedValue(done);
+      const mount = () => render(dest(), () => store, clientOf(fetch));
+      const first = mount();
+      if (outcome === "remount") first.unmount();
+      const { result, unmount } = outcome === "remount" ? mount() : first;
+      if (cached) {
+        await waitFor(() => expect(result.current.kind).toBe("waiting"));
+        if (!planned) act(() => store.setState({ snapshotRev: 1 }));
+      }
+      const started = cached ? 2 : 1;
+      expect(fetch).toHaveBeenCalledTimes(planned ? 1 : started);
+      recovery.disconnected(planned);
       act(() => store.setState({ snapshotRev: 1, connection: "connecting" }));
       recovery.connected(() => {}, true);
       recovery.ready(1);
       act(() => store.setState({ snapshotRev: 2 }));
       act(() => store.setState({ connection: "open" }));
-      expect(fetch).toHaveBeenCalledTimes(2);
-      finish(finished ? done : waiting);
+      expect(fetch).toHaveBeenCalledTimes(started);
+      if (outcome === "unmount") unmount();
+      await act(async () => {
+        finish(outcome === "timeout" ? Promise.reject(apiError(0)) : outcome === "done" ? done : waiting);
+      });
+      if (outcome === "unmount") {
+        expect(fetch).toHaveBeenCalledTimes(started);
+        return;
+      }
       await waitFor(() => expect(result.current.kind).toBe("replied"));
-      expect(fetch).toHaveBeenCalledTimes(finished ? 2 : 3);
+      expect(fetch).toHaveBeenCalledTimes(outcome === "done" ? started : started + 1);
     } finally {
       recovery.dispose();
+      useDesktopStart.setState(initial, true);
+    }
+  });
+
+  it("lets a paused first read start once when back online and retry on the next snapshot", async () => {
+    const initial = useDesktopStart.getState();
+    useDesktopStart.setState({ look: "new", mobile: false });
+    onlineManager.setOnline(false);
+    try {
+      const store = storeWith({ 1: view([]) }, "reconnecting");
+      const fetch = vi.fn<() => Promise<TurnReplyView>>()
+        .mockResolvedValueOnce({ request: question(10, { status: "processing" }), reply: null })
+        .mockResolvedValue({ request: question(10, { meta: { replyId: 11 } }), reply: answer(11) });
+      const { result } = render(dest(), () => store, clientOf(fetch));
+      act(() => store.setState({ connection: "open", snapshotRev: 1 }));
+      expect(fetch).not.toHaveBeenCalled();
+      await act(async () => onlineManager.setOnline(true));
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(result.current.kind).toBe("waiting");
+      act(() => store.setState({ snapshotRev: 2 }));
+      await waitFor(() => expect(result.current.kind).toBe("replied"));
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      onlineManager.setOnline(true);
       useDesktopStart.setState(initial, true);
     }
   });

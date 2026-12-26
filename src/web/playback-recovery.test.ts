@@ -364,6 +364,42 @@ it("stops lifecycle tracking on fallback, disposal and the mobile shell", async 
   expect(playbackHidden()).toBe(false);
 });
 
+it("keeps the initial local snapshot visible through a split reset and plays only the unseen suffix", async () => {
+  const session = makeSession({ sessionId: 1, conversationId: 1, streamingText: "A🌲BC" });
+  const { hub, socket } = await open(null, makeSnapshot({ sessions: [session] }));
+  const read = () => hub.streams.getSnapshot(1);
+  const shown: string[] = [];
+  hub.streams.subscribe(1, () => shown.push(read().text));
+  socket.push(delta(1, "A"));
+  socket.push(delta(2, "🌲B"));
+  socket.push(delta(2, "duplicate"));
+  socket.push(delta(3, "C fresh"));
+  expect(shown.every((text) => text.startsWith("A🌲BC"))).toBe(true);
+  expect(read()).toMatchObject({ text: "A🌲BC fresh", replayLength: 5, streamSeq: 3 });
+  socket.push({ ...delta(4, "A"), mode: "reset" });
+  expect(read().text).toBe("A");
+  expect(read().replayLength).toBeUndefined();
+});
+
+it("keeps only the snapshot part of a longer first reset without waiting for an acknowledgement", async () => {
+  const session = makeSession({ sessionId: 1, conversationId: 1, streamingText: "ABC" });
+  const { hub, socket } = await open(null, makeSnapshot({ sessions: [session] }));
+  socket.push(delta(1, "ABC fresh"));
+  expect(ids(socket)).toEqual([]);
+  expect(hub.streams.getSnapshot(1)).toMatchObject({ text: "ABC fresh", replayLength: 3 });
+});
+
+it("does not carry the first prefix into replacement text or another session", async () => {
+  const session = makeSession({ sessionId: 1, conversationId: 1, streamingText: "ABC" });
+  const { hub, socket } = await open(null, makeSnapshot({ sessions: [session] }));
+  socket.push(delta(1, "A"));
+  socket.push(delta(2, " different"));
+  expect(hub.streams.getSnapshot(1).text).toBe("A different");
+  expect(hub.streams.getSnapshot(1).replayLength).toBeUndefined();
+  socket.push({ ...delta(1, "ABC"), sessionId: 2 });
+  expect(hub.streams.getSnapshot(1).replayLength).toBeUndefined();
+});
+
 it("keeps the replay prefix in legacy status updates only while the same session continues it", async () => {
   const session = makeSession({ sessionId: 1, conversationId: 1, streamingText: "first" });
   const { hub, socket } = await open(null, makeSnapshot({ sessions: [session] }));

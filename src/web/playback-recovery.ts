@@ -1,8 +1,8 @@
-import type { Change, Message, RouterCommandRecord } from "../shared/index.ts";
+import type { Change, Message, RouterCommandRecord, SessionState, SessionStreamDeltaMessage } from "../shared/index.ts";
 import { useDesktopStart } from "./desktop-start.ts";
 import { REPLY_PLAY, REPLAY_TIMEOUT_MS } from "./limits.ts";
 import type { HubAction, HubState } from "./state.ts";
-import type { LiveStreamStore } from "./stream-store.ts";
+import type { LiveStreamEntry, LiveStreamStore } from "./stream-store.ts";
 
 type Listener = () => void;
 
@@ -114,6 +114,7 @@ let activeDevices = 0;
 export class PlaybackRecovery {
   private readonly boundary: Boundary;
   private readonly streams: LiveStreamStore;
+  private readonly initialOffsets = new WeakMap<LiveStreamEntry, number>();
   private send: ((id: number) => void) | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private unsubscribe: Listener | undefined;
@@ -189,6 +190,33 @@ export class PlaybackRecovery {
 
   record(value: object, replay = this.boundary.recovering): void {
     if (this.enabled) arrivals.set(value, replay ? replayStamp : this.boundary.stamp);
+  }
+
+  hydrate(sessions: readonly SessionState[], firstLocal: boolean): void {
+    this.streams.hydrateFromSnapshot(sessions, this.enabled);
+    if (!firstLocal || !this.enabled) return;
+    for (const { conversationId, sessionId } of sessions) {
+      if (conversationId === null) continue;
+      const entry = this.streams.getSnapshot(conversationId);
+      if (entry.active && entry.sessionId === sessionId) this.initialOffsets.set(entry, 0);
+    }
+  }
+
+  applyStreamEvent(frame: SessionStreamDeltaMessage): void {
+    const { conversationId, sessionId, streamSeq, mode, delta } = frame;
+    const replay = isPlaybackReplay(frame);
+    const entry = this.streams.getSnapshot(conversationId);
+    const offset = this.enabled && entry.sessionId === sessionId ? this.initialOffsets.get(entry) : undefined;
+    if (offset === undefined || !delta || mode !== (offset === 0 ? "reset" : "append") || streamSeq <= entry.streamSeq) {
+      return this.streams.applyStreamEvent(frame, replay);
+    }
+    // The first subscription can repeat the visible snapshot across several frames.
+    const remaining = entry.text.slice(offset);
+    if (!remaining.startsWith(delta) && !delta.startsWith(remaining)) {
+      return this.streams.applyStreamEvent({ ...frame, mode: "reset", delta: entry.text.slice(0, offset) + delta }, replay);
+    }
+    this.streams.applyStreamEvent({ ...frame, mode: "append", delta: delta.slice(remaining.length) }, replay);
+    if (delta.length < remaining.length) this.initialOffsets.set(this.streams.getSnapshot(conversationId), offset + delta.length);
   }
 
   private recordSnapshot(next: HubState, covered: readonly Change[]): void {

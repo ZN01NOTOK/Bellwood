@@ -403,7 +403,7 @@ export class DeviceHub {
   private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor, covered?: readonly Change[]): void {
     const replacing = this.cursor !== null;
     this.streams.clearAll();
-    this.streams.hydrateFromSnapshot(snapshot.sessions, this.playback.enabled);
+    this.playback.hydrate(snapshot.sessions, !replacing && !this.remote);
     this.cursor = cursor;
     revokeReadScopes(scopesEndedBy(snapshot, this.state, this.key), () => this.dispatch({ type: "loaded", snapshot }, covered));
     if (!replacing) resumeEmptyReads(this.qc, this.key);
@@ -540,7 +540,7 @@ export class DeviceHub {
       if (recovery !== null && recovery.replayFrom !== null) return holdFrame(recovery, message, this.replay);
       // Stream frames have no ledger cursor. A fresh subscription replays the current prefix.
       if (recovery !== null) recovery.buffered = null;
-      this.streams.applyStreamEvent(message, isPlaybackReplay(message));
+      this.playback.applyStreamEvent(message);
     } else if (message.type === "resync") {
       this.playback.resync();
       if (recovery !== null) recovery.replayFrom = null;

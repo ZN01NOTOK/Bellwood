@@ -95,6 +95,8 @@ export function useVirtualRows({ scrollRef, listRef, count, getItemKey, followin
     scrollEndThreshold: following ? undefined : -1,
     initialOffset: startIndex < 0 ? Number.MAX_SAFE_INTEGER : startIndex * ROW_ESTIMATE_PX,
     directDomUpdates: direct,
+    // Reply playback resizes rows during layout. Direct positioning already updates their geometry before paint.
+    useFlushSync: !direct,
     initialRect: { width: 0, height: typeof window === "undefined" ? 0 : window.innerHeight },
     // A synchronous row resize can change its observed scroll container during the same delivery.
     useAnimationFrameWithResizeObserver: true,

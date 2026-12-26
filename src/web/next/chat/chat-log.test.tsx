@@ -641,6 +641,31 @@ function revealedHeight(block: HTMLElement) {
 }
 
 describe("a reply that is being written", () => {
+  it("fits the finished reply while mounting the next one without a nested flush", async () => {
+    rowPx = 60;
+    const footer = 27;
+    const errors = vi.spyOn(console, "error");
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      if (isLog(this)) return VIEW_PX;
+      return heightOf(this) + (this.dataset.index === "1" && this.querySelector('[data-work="done"]') ? footer : 0);
+    });
+    const streams = createLiveStreamStore();
+    const messages = talk(4);
+    const view = show(sourceOf(messages.slice(0, 1), { streams }));
+    const turns = [turnOf(1, [2]), turnOf(3, [4])];
+    for (const end of [2, 4]) {
+      act(() => {
+        streams.announce(messages[end - 1]!, true);
+        view.show(sourceOf(messages.slice(0, end), { streams, turns: turns.slice(0, end / 2) }));
+      });
+    }
+    expect(screen.getByText("answer 2")).toBeInTheDocument();
+    expect(screen.queryByText("answer 4")).toBeNull();
+    await screen.findByText("answer 4", undefined, { timeout: 4_000 });
+    expect(listOf(log()).style.height).toBe(`${rowPx * messages.length + footer}px`);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
   const file = { ...makeAttachment(), href: "/work/report.pdf", status: "saved" };
   const link = `[Report](${file.href})`;
   const pictures = "![One](https://example.org/a.png)\n\n![Two](https://example.org/b.png)";

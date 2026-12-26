@@ -132,17 +132,3 @@ export const Notices = memo(function Notices({
     </div>
   );
 });
-
-export function PinNotice({ notice, dismiss, inline = false }: { inline?: boolean; notice: { text: string; severity: "info" | "error" } | null; dismiss: () => void }) {
-  if (!notice) return null;
-  const error = notice.severity === "error";
-  return (
-    <div className={inline ? "shrink-0 py-2" : "pointer-events-none absolute inset-x-0 top-14 z-10 flex justify-center px-3"}>
-      <div className={cn(PILL, "pointer-events-auto", !inline && "shadow-lg")} role={error ? "alert" : "status"} data-severity={notice.severity}>
-        {error && <TriangleAlert className={cn(ICON, "text-danger")} aria-hidden="true" />}
-        <span className="min-w-0 break-words" title={notice.text}>{notice.text}</span>
-        <button type="button" className={PILL_DISMISS} aria-label="Dismiss" onClick={dismiss}><X className="size-4" /></button>
-      </div>
-    </div>
-  );
-}

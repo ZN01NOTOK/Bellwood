@@ -1,3 +1,4 @@
+import { WorkerStartReminder } from "./workers/before-start.ts";
 import { checkWorkerInput } from "../worker-input.ts";
 import { assertWorkCaller } from "./work-requests.ts";
 import { groupView } from "./task-group-view.ts";
@@ -72,6 +73,12 @@ const askArgsSchema = z.object({
 const fileArgsSchema = z.array(z.object({ label: z.string().nullable(), path: z.string() })).optional();
 
 const recordArgsSchema = z.record(z.string(), z.unknown());
+function auditArgs(command: string, args: unknown) {
+  const parsed = recordArgsSchema.safeParse(args);
+  if (!parsed.success) return {};
+  if (command === "worker.start") delete parsed.data.confirmStart;
+  return summarizeArgs(parsed.data);
+}
 
 function describeProject(card: ProjectCard | null): string {
   if (card === null) return `还没有项目。用户让你建项目时，用 ${HUB_COMMAND} project create --folder <主文件夹> 建。`;
@@ -580,12 +587,11 @@ export function createLedgerHubCommands(
   };
 
   const recordHubCall = (sessionId: SessionId, command: string, args: unknown, ok: boolean, errorCode: string | null, result: string) => {
-    const parsedArgs = recordArgsSchema.safeParse(args);
     db.run(
       "INSERT INTO hub_calls (session_id, command, args, ok, error_code, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       sessionId,
       command,
-      JSON.stringify(summarizeArgs(parsedArgs.success ? parsedArgs.data : {})),
+      JSON.stringify(auditArgs(command, args)),
       ok ? 1 : 0,
       errorCode,
       truncateField(result, HUB_CALL_RESULT_MAX_BYTES),
@@ -606,7 +612,7 @@ export function createLedgerHubCommands(
         const code = error instanceof LedgerRequestError ? error.code : "internal";
         const message = error instanceof Error ? error.message : String(error);
         try {
-          write(() => recordHubCall(sessionId, command, args, false, code, message));
+          write(() => recordHubCall(sessionId, command, args, false, code, error instanceof WorkerStartReminder ? error.auditIn(db) : message));
         } catch (recordError) {
           console.error(`${LOG_PREFIX} 记 hub_calls 失败:`, recordError);
         }

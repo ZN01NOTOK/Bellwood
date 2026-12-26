@@ -2,6 +2,7 @@ import { LedgerRequestError } from "../shared/ledger.ts";
 import { MAX_MODEL_CHARS, TASK_GROUP_BATCH_MAX, TASK_GROUP_REQUEST_MAX } from "../shared/limits.ts";
 import { WORKER_CAPABILITY_MODES } from "../shared/pm-capabilities.ts";
 import { AGENT_VENDORS } from "../shared/vendors.ts";
+import { startConfirmationError } from "../shared/task-group-input.ts";
 import { WORK_CAPABILITIES } from "../shared/task-groups.ts";
 import { missingProtections, workerProtections } from "../shared/worker-protection.ts";
 import { workerQueueConflict } from "../shared/worker-queue.ts";
@@ -22,6 +23,7 @@ export const workerSchemas = {
       task: taskField,
       group: nameField,
       ...groupTarget, include: groupIds,
+      confirmStart: nameField,
       role: nameField,
       vendor: { type: "string", minLength: 1, maxLength: MAX_MODEL_CHARS },
       model: { type: "string", minLength: 1 },
@@ -76,6 +78,11 @@ export function checkWorkerInput(command: HubCommand, args: unknown): void {
   const fields = workerSchemas[command as keyof typeof workerSchemas].properties;
   const extra = Object.keys(args).find(key => !Object.hasOwn(fields, key));
   if (extra !== undefined) throw new LedgerRequestError("invalid", `参数不对：多了 ${extra}`);
+  if (command === "worker.start") {
+    const { confirmStart, groupId, requestId } = args as Record<string, unknown>;
+    const error = startConfirmationError(confirmStart, groupId, requestId);
+    if (error) throw new LedgerRequestError("invalid", error);
+  }
   const required = workerProtections(command, args as Record<string, unknown>);
   if (typeof required === "string") throw new LedgerRequestError("invalid", required);
   const queueConflict = command === "worker.start" ? workerQueueConflict(args as Record<string, unknown>) : null;

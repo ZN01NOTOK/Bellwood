@@ -1,3 +1,4 @@
+import type { BeforeWorkerStart } from "./before-start.ts";
 import type { createWorkerAppApprovals } from "./app-approvals.ts";
 import type { AgentSessionRow, ConversationId, Message, MessageId, PmId, SessionId, WorkerId } from "../../../shared/domain.ts";
 import type { HubArgs, WorkerHubStatus, WorkerStartQueuedResult } from "../../../shared/hub.ts";
@@ -54,6 +55,7 @@ export interface LedgerWorkersTaskGraphHooks {
 }
 
 export interface LedgerWorkersOptions {
+  beforeWorkerStart?: BeforeWorkerStart;
   worktreesDir: string;
   sideChatHomeDir: string;
   platform?: NodeJS.Platform;

@@ -327,6 +327,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           --node 绑到任务图里的节点上，不带就是不绑图的临时 Worker）；
                                                           --new-group <名称> [--include <已收工编号>...] 建组（多人重复 --include），或 --group-id <编号> 续派。与 --group 互斥，不共享目录、权限或对话。
                                                           任务组派工、独立审查、排队派工或建组可指定 --request-id <重试号，仅英文字母、数字、点、下划线或短横线>，超时用原号原参数重试。查组和整理用 ${hub} help group。
+                                                          --group-id 派工遇到提醒时尚未派出。决定继续就重跑原命令，保持参数和标准输入不变，带上提醒里的 --request-id <原请求号> 和 --confirm-start <确认标识>，各写一次。
                                                           --group <事项名> 只给独立 Worker 记录事项名，可用 ${hub} worker list 或 ${hub} worker show <编号> 查看。同名不传递上下文，也不影响执行。
                                                           --queue <队名>（1～32 个小写字母、数字或 -）主动串行：本项目内同队的 Worker 按派工成功的先后排队，前一个收工（含取消或失败收工）后才自动开工下一个；汇报后没收工就一直等。排队期间不建目录、不跑准备命令、不发任务、不计时，取消用 worker end。下一个要看前一个的结果再定时，先别派。同队不保证不会同时用同一目录或设备。
   ${hub} worker start --title <标题> --review-branch <分支> --expect-commit <完整提交号> [--review-local | --review-remote <远端> [--review-pr <地址>]] --stdin
@@ -339,7 +340,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           手动开工或换人接手。节点已有 brief 或有 Worker 经手时，可省略 --title 和 --stdin，正文可补充说明。
                                                           节点上还挂着没收工的旧 Worker 会先按“没做完”收工，新 Worker 接着用前任的 worktree 和分支，
                                                           第一条消息自动带最近几个前任的汇报、最后的文字、最后几步操作和原始记录路径`,
-    allowedFlags: ["queue", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "title", "group", "new-group", "group-id", "include", "request-id", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+    allowedFlags: ["queue", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "title", "group", "new-group", "group-id", "include", "request-id", "confirm-start", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
     minPositionals: 0,
     maxPositionals: 0,
   }),

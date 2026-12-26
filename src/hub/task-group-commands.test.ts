@@ -3,6 +3,7 @@ import { LedgerRequestError } from "../shared/ledger.ts";
 import { Readable } from "node:stream";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { saveTriggerEventIn } from "../daemon/ledger/trigger-store.ts";
 import { workerOpsFixture } from "../daemon/ledger/test-helpers.ts";
 import { startAgentApi } from "../daemon/agent-api/server.ts";
 import { createSessionTokens } from "../daemon/agent-api/tokens.ts";
@@ -11,7 +12,11 @@ import { resolveHubPaths } from "../shared/paths.ts";
 import { runHub } from "./cli.ts";
 
 it("dispatches through an isolated CLI socket, reads evidence and rejects stale moves", async () => {
-  const f = workerOpsFixture();
+  const f = workerOpsFixture({ beforeWorkerStart: () => [
+    { triggerId: 15, result: "match", factsKey: "M1", evidence: "Worker #1" },
+  ] });
+  f.db.run("INSERT INTO triggers(id,pm_id,name,command,body,created_at,updated_at) VALUES(15,?,'check','','Check prior work',1,1)", f.pm.pm.id);
+  saveTriggerEventIn(f.db, 15, { kind: "before-worker-start" });
   const tokens = createSessionTokens();
   const api = await startAgentApi({
     ledger: f.ledger, tokens, runDir: join(f.root, "run"),
@@ -58,7 +63,17 @@ it("dispatches through an isolated CLI socket, reads evidence and rejects stale 
     expect(groupsAfterSecond).toEqual([id, expect.any(String)]);
     const second = groupsAfterSecond[1]!;
     expect(secondReceipt).toMatch(new RegExp(`^任务组 G${second} Export，请求号 `, "m"));
-    await call([...start, "--group-id", id]);
+    const next = [...start, "--group-id", id];
+    const reminder = await call(next, HUB_EXIT.rejected);
+    expect(reminder).toContain("尚未派出 Worker");
+    expect(reminder).toContain("Check prior work");
+    const flags = reminder.trim().split("\n").at(-1)!.split(" ");
+    expect(flags).toEqual(["--request-id", expect.stringMatching(/^[0-9a-f-]{36}$/), "--confirm-start", expect.any(String)]);
+    await call([...next, ...flags.slice(2)], HUB_EXIT.usage);
+    await call([...start, ...flags], HUB_EXIT.usage);
+    await call([...next, ...flags, ...flags.slice(2)], HUB_EXIT.usage);
+    expect(await call([...next, ...flags])).toContain(`请求号 ${flags[1]}`);
+    expect(await call([...next, ...flags.slice(0, 2)])).toContain("没有重复派工");
     expect(await call(["group", "show", "--name", "Export"])).toMatch(new RegExp(`^G${second} Export`, "m"));
     await call(["group", "set", id, "--name", "Release"]);
     expect(await call(["group", "show", "--name", "Export"])).toContain("旧名");

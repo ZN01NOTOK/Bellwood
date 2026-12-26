@@ -143,7 +143,7 @@ export function setGroupIn(w: WorkersCtx, p: Pending, pmId: number, raw: GroupEd
 
 export function prepareWorkStart(w: WorkersCtx, p: Pending, project: ProjectDbRow, args: HubArgs<"worker.start">) {
   const a = parseWorkStart(args);
-  const request = loadRequest(w.db, project.pm_id, "worker.start", { ...args, ...a });
+  const request = loadRequest(w.db, project.pm_id, "worker.start", { ...args, ...a, confirmStart: undefined });
   const included = a.include ?? [];
   if (request.prior) {
     const { worker_id: workerId, group_id: groupId } = request.prior;
@@ -162,7 +162,7 @@ export function prepareWorkStart(w: WorkersCtx, p: Pending, project: ProjectDbRo
   const plan: ChangePlan = { group, project, changed: [], request };
   organize(w, plan, included, false, true);
   return {
-    group,
+    group, confirmation: a.groupId === undefined ? undefined : { groupId: a.groupId, requestId: request.id, digest: request.digest },
     attach(workerId: number) {
       join(w.db, group, workerId, w.now());
       plan.changed.push(workerId);

@@ -1,3 +1,4 @@
+import type { BeforeWorkerStart } from "./workers/before-start.ts";
 import { retireObsolete, retireInterrupted } from "./workers/stale-input.ts";
 import { finishResourceRecovery, recoveringResources } from "./workers/resource-readiness.ts";
 import { prepareResources } from "./task-graphs/resource-recovery.ts";
@@ -145,6 +146,7 @@ export interface LedgerOptions {
   osSandboxed?: LedgerContextOptions["osSandboxed"];
   readonlyKernelSandboxed?: LedgerContextOptions["readonlyKernelSandboxed"];
   workerPlatform?: NodeJS.Platform;
+  beforeWorkerStart?: BeforeWorkerStart;
   pmHomeRoot: string;
   sideChatHomeDir?: string;
   personasDir?: string;
@@ -581,7 +583,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   subscribe(ctx.commitListeners, () => { if (!recoveringResources(db)) taskGraphs.drainSlotsAfterCommit(); });
   const activityOf = createWorkerActivity(steps, turns, tools);
   const workers = createLedgerWorkers(ctx, sessions, messages, persona, projects, {
-    turns, workerRoles,
+    turns, workerRoles, beforeWorkerStart: options.beforeWorkerStart,
     worktreesDir: files.worktreesDir, sideChatHomeDir: files.sideChatHomeDir, platform: options.workerPlatform,
     ...(files.extraWorktreeRoots ? { extraWorktreeRoots: files.extraWorktreeRoots } : {}),
     taskGraphs, userBlockers,

@@ -728,36 +728,68 @@ async function races(t: TestContext, browser: Browser, dir: string) {
   await page.getByText("Work isn’t available").waitFor();
   await shot(page, "revoked");
   assert.equal(await panel(page).getByText("Review CSV escaping").count(), 0);
+  assert.equal(await done(page).count(), 0);
   await page.unroute(path);
   const calls: string[] = [];
+  const feeds: string[] = [];
+  page.on("request", req => {
+    if (req.url().includes("/task-groups")) calls.push(req.url());
+    if (/\/completed(\?|$)/.test(req.url())) feeds.push(req.url());
+  });
+  const reload = async () => {
+    calls.length = feeds.length = 0;
+    await page.reload();
+  };
   await page.route("**/api/state", async route => {
     const response = await route.fetch();
     const state = await response.json();
     delete state.workCapabilities;
     await route.fulfill({ json: state });
   });
-  page.on("request", req => { if (req.url().includes("/task-groups")) calls.push(req.url()); });
-  await page.reload();
+  await reload();
   await panel(page).getByRole("button", { name: /Export invoices/ }).waitFor();
-  assert.equal(await search(page).count(), 0);
-  assert.equal(await done(page).count(), 0);
+  await readOldHistory(page, f.ids, "legacy-service");
+  assert.ok(feeds.length > 0);
   assert.equal(calls.length, 0);
-  await shot(page, "legacy-service");
   await page.unroute("**/api/state");
   for (const status of [501, 400]) {
-    calls.length = 0;
     await page.route(path, route => route.fulfill({ status, json: {} }));
-    await page.reload();
+    await reload();
     if (status === 501) await panel(page).getByText("Invoice export G" + f.ids.group).waitFor();
     else await panel(page).getByText("Can’t load work").waitFor();
     assert.ok(calls.some(url => url.includes("window=recent")));
+    if (status === 501) {
+      const asked = [...calls];
+      await readOldHistory(page, f.ids, "unsupported-service");
+      assert.ok(feeds.length > 0);
+      assert.deepEqual(calls, asked);
+    } else assert.equal(feeds.length, 0);
     await page.unroute(path);
     if (status === 400) {
       await button(page, "Try again").click();
       await done(page).click();
       await search(page).waitFor();
-    } else assert.equal(await done(page).count(), 0);
+    }
   }
+}
+
+/** Reads what a computer without task windows keeps, and ends on Work, where the next reload has to start. */
+async function readOldHistory(page: Page, ids: Record<string, number>, name: string) {
+  assert.equal(await search(page).count(), 0);
+  await done(page).click();
+  await button(page, "Back").waitFor();
+  const old = row(page, "worker:" + ids.c);
+  await old.getByText("Review CSV escaping").waitFor();
+  await row(page, "worker:" + ids.a).getByText("Investigate export").waitFor();
+  assert.equal(await row(page, "worker:" + ids.b).count(), 0);
+  assert.equal(await search(page).count(), 0);
+  await shot(page, name);
+  await old.click();
+  await page.waitForURL("**/#/w/" + ids.worker);
+  await back(page);
+  await focused(old);
+  await back(page);
+  await focused(done(page));
 }
 
 async function recover(t: TestContext, browser: Browser, dir: string, input: "keyboard" | "mouse") {

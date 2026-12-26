@@ -1,12 +1,13 @@
 import { memo, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
+import { hasDefinitions } from "../../../reply-play/run.ts";
 import type { Run, RunView } from "../../../reply-play/run.ts";
 import { splitMarkdownBlocks } from "../../../streaming-markdown.ts";
 import { useChatActs } from "./chat-acts.ts";
 
 /** Paragraphs that are done never draw again. A text with references is one block, since they may stand anywhere in it. */
 function blocksOf(text: string): readonly string[] {
-  if (/^ {0,3}\[[^\]\n]+\]:/m.test(text)) return [text];
+  if (hasDefinitions(text)) return [text];
   const { frozen, tail } = splitMarkdownBlocks(text);
   return tail.trim() === "" ? frozen : [...frozen, tail];
 }

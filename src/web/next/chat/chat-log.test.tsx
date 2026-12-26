@@ -630,6 +630,42 @@ describe("the reader's place", () => {
 });
 
 describe("a reply that is being written", () => {
+  it.each(["stream", "message", "split definition"])("covers fresh text after a late definition (%s)", (mode) => {
+    const createRange = document.createRange.bind(document);
+    vi.spyOn(document, "createRange").mockImplementation(() => {
+      const range = createRange();
+      return Object.assign(range, {
+        getClientRects: () => {
+          const p = range.startContainer.parentElement!.closest("p")!;
+          const index = [...p.parentElement!.children].indexOf(p);
+          return [DOMRect.fromRect({ y: p.getBoundingClientRect().top + 24 * index, width: p.textContent.length * 10, height: 20 })];
+        },
+      });
+    });
+    const streams = createLiveStreamStore();
+    const input = makeUserMessage({ id: 1, text: "write" });
+    const turn = turnOf(1, [], { status: "running", outcome: null, endedAt: null, durationMs: null });
+    const session = makeSession({ status: "running", activity: "working", activeTurnId: turn.id });
+    const view = show(sourceOf([input], { streams, session, turns: [turn] }));
+    const event = { type: "session.stream", sessionId: 1, conversationId: 1 } as const;
+    const text = "Already here\n\n[Guide][g]\n\n[g]: https://example.org\n\nFresh paragraph.\n\n";
+    const at = text.indexOf(mode === "split definition" ? "https:" : "[g]:");
+    act(() => {
+      streams.applyStreamEvent({ ...event, streamSeq: 1, mode: "reset", delta: text.slice(0, at) }, true);
+      streams.applyStreamEvent({ ...event, streamSeq: 2, mode: "append", delta: text.slice(at) });
+      if (mode === "message") {
+        const reply = makeMessage({ id: 2, text });
+        streams.announce(reply, true);
+        streams.clearConversation(1);
+        view.show(sourceOf([input, reply], { streams, turns: [turnOf(1, [2])] }));
+      }
+    });
+    const block = screen.getByText("Fresh paragraph.").closest<HTMLElement>(".nc-playing > div > div")!;
+    expect(within(block).getByRole("link", { name: "Guide" })).toHaveAttribute("href", "https://example.org");
+    const bands = block.style.maskSize.split(",").map((size) => parseFloat(size.trim().split(" ")[1]!));
+    expect(bands.reduce((sum, height) => sum + height, 0)).toBe(46);
+  });
+
   it("lays out only the recovered prefix before a same-frame saved reply takes over", () => {
     const createRange = document.createRange.bind(document);
     vi.spyOn(document, "createRange").mockImplementation(() => Object.assign(createRange(), {

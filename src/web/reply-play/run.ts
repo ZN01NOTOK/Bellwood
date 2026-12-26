@@ -1,4 +1,5 @@
 import type { MessageId, SessionId } from "../../shared/index.ts";
+import { markdownParser } from "../../shared/markdown.ts";
 import { REPLY_PLAY } from "../limits.ts";
 import type { Step } from "./cover.ts";
 import type { BlockShape, Columns } from "./lines.ts";
@@ -6,6 +7,8 @@ import { settledLength } from "./settled.ts";
 
 /** Names one reply to the player. Where messages of several computers stand together, their numbers alone would not do. */
 export type ReplyKey = MessageId | string;
+
+export const hasDefinitions = (text: string): boolean => /^ {0,3}\[[^\]\n]+\]:/m.test(text);
 
 /** The page elements that show one reply while it plays. */
 export interface RunView {
@@ -46,6 +49,7 @@ export class Run {
   /** The space that the page adds around the text at once, and which opens with its first line instead. */
   gap: { readonly el: HTMLElement; readonly px: number } | null = null;
   shapes: BlockShape[] = [];
+  private measuredLength = 0;
   /** The columns of the tables that began before the whole text was here, by block. */
   readonly columns = new Map<number, Columns>();
   version = 0;
@@ -98,7 +102,38 @@ export class Run {
     this.settled = this.head = this.block = this.height = this.heightSpeed = this.peak = 0;
     this.trail = [];
     this.shapes = [];
+    this.measuredLength = 0;
     this.columns.clear();
+  }
+
+  measured(shapes: BlockShape[]): void {
+    const extending = this.measuredLength > 0 && this.measuredLength === this.recoveredLength && this.drawLength > this.measuredLength;
+    if (shapes.length === 1 && (this.shapes.length > 1 || (extending && hasDefinitions(this.text)))) this.joinBlocks(shapes[0]!);
+    this.shapes = shapes;
+    this.measuredLength = this.drawLength;
+  }
+
+  // A reference definition can join all blocks and change the width of earlier links.
+  private joinBlocks(shape: BlockShape): void {
+    const passed = this.shapes.slice(0, this.block).reduce((count, block) => count + block.sections.length, 0);
+    const current = this.shapes[this.block]?.sections ?? [];
+    const source = this.text.slice(0, this.drawLength);
+    const nodes = markdownParser.parse(source).children.filter((node) => node.type !== "definition");
+    const fresh = nodes.filter((node) => (node.position?.start.offset ?? 0) >= this.measuredLength).length;
+    const count = Math.max(0, Math.min(nodes.length, shape.sections.length) - fresh);
+    const sections = shape.sections.slice(0, Math.min(count, passed + current.length));
+    const position = (s: number) => {
+      const index = current.findIndex((section) => s <= section.s1);
+      if (index < 0) return sections.at(-1)?.s1 ?? 0;
+      const before = current[index]!;
+      const after = sections[passed + index];
+      if (!after) return sections.at(-1)?.s1 ?? 0;
+      const closed = (nodes[passed + index]?.position?.end.offset ?? Infinity) <= this.measuredLength;
+      return closed && s >= before.s1 - 1e-3 ? after.s1 : Math.min(after.s1, after.s0 + s - before.s0);
+    };
+    this.head = position(this.head);
+    this.trail = this.trail.map(({ t, s }) => ({ t, s: position(s) }));
+    this.block = 0;
   }
 
   /** The text that is laid out and has not appeared, in em. */

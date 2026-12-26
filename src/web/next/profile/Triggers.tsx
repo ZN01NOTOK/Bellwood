@@ -1,9 +1,10 @@
 import { useState } from "react";
 import type { TriggerRecord } from "../../../shared/index.ts";
-import { MAX_TASK_BYTES, TRIGGERS_PER_PM_MAX, TRIGGER_EVERY_MAX_MINUTES, TRIGGER_EVERY_MIN_MINUTES, TRIGGER_NAME_MAX_CHARS, parseDailyTime, triggerClockOf, utf8Bytes } from "../../../shared/index.ts";
+import { MAX_TASK_BYTES, TRIGGERS_PER_PM_MAX, TRIGGER_EVERY_MAX_MINUTES, TRIGGER_EVERY_MIN_MINUTES, TRIGGER_NAME_MAX_CHARS, parseDailyTime, triggerClockOf, triggerErrorForUi, utf8Bytes } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { useClient } from "../../device-scope.tsx";
 import { formatTime, formatTriggerClock, nameError } from "../../format.ts";
+import { eventName, eventRows, hasTriggerCheck } from "../../trigger-display.ts";
 import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
 import { Confirm } from "../../ui/confirm.tsx";
 import { Empty } from "../../ui/empty.tsx";
@@ -20,7 +21,8 @@ import type { PageProps } from "./editing.ts";
 import { useAction } from "./editing.ts";
 import { AS_WRITTEN } from "./history-model.ts";
 
-function frequency(trigger: TriggerRecord) {
+function source(trigger: TriggerRecord) {
+  if (trigger.event) return eventName(trigger.event);
   const clock = triggerClockOf(trigger.command);
   if (!clock) return "Command";
   if (clock.kind === "daily") return "Daily at " + clock.time;
@@ -31,39 +33,47 @@ function frequency(trigger: TriggerRecord) {
   return formatTriggerClock(clock);
 }
 
+function summary(trigger: TriggerRecord) {
+  if (trigger.lastStatus !== "failed" && trigger.status !== "failed") return source(trigger);
+  return trigger.event ? `${eventName(trigger.event)} (failed)` : "Failed";
+}
+
 export function Triggers({ pmId, triggers, readOnly, onBack, onClose, bodyRef }: PageProps & { pmId: number; triggers: readonly TriggerRecord[] }) {
   const [adding, add] = useState(false);
   const [selected, open] = useState<number | null>(null);
   const [removing, remove] = useState(false);
-  const [intent, setIntent] = useState<{ id: number; enabled: boolean }>();
+  const [intent, setIntent] = useState<{ id: number; enabled: boolean; revision: number | undefined }>();
   const client = useClient();
   const action = useAction();
   const detail = triggers.find(t => t.id === selected);
   const full = triggers.filter(t => t.status === "active").length >= TRIGGERS_PER_PM_MAX;
-  const toggle = (id: number, enabled: boolean) => {
-    setIntent({ id, enabled });
+  const toggle = ({ id, revision, event }: TriggerRecord, enabled: boolean) => {
+    setIntent({ id, revision, enabled });
     void action.run(enabled ? "Couldn’t turn on trigger" : "Couldn’t turn off trigger", async () => {
       await client.putTriggerEnabled(id, enabled);
-    });
+    }, hasTriggerCheck(event));
   };
-  const retry = triggers.find(t => t.id === intent?.id);
+  const retry = triggers.find(t => t.id === intent?.id && t.revision === intent.revision && t.status !== "closed" && t.status !== "expired");
   const locked = readOnly || action.busy;
   const close = () => { remove(false); action.reset(); };
   if (detail) return (
     <TargetPanel title={detail.name} bodyRef={bodyRef} onClose={onClose} onBack={() => { close(); open(null); }}>
-      <TargetSettingsRow label="Schedule" value={frequency(detail)} />
-      <TargetSettingsRow label="Status" value={detail.enabled ? detail.status : "Paused"} />
-      {detail.nextFireAt !== null && <TargetSettingsRow label="Next run" value={formatTime(detail.nextFireAt)} />}
+      <TargetSettingsRow label={detail.event ? "Event" : "Schedule"} value={source(detail)} />
+      {eventRows(detail).map(({ label, value }) => (
+        <TargetSettingsRow key={label} label={label} value={value} />
+      ))}
+      <TargetSettingsRow label="Status" value={detail.status === "active" && !detail.enabled ? "Paused" : detail.status} />
+      {!detail.event && detail.nextFireAt !== null && <TargetSettingsRow label="Next run" value={formatTime(detail.nextFireAt)} />}
       {detail.lastFireAt !== null && <TargetSettingsRow label="Last run" value={formatTime(detail.lastFireAt)} />}
       <TargetSettingsRow label="Last result" value={detail.lastStatus ?? "No runs yet"} />
       <div className="px-3">
-        {detail.lastError && <TargetProse text={detail.lastError} remarkPlugins={AS_WRITTEN} />}
-        {!triggerClockOf(detail.command) && <><GroupTitle name="Command" /><TargetProse text={detail.command} remarkPlugins={AS_WRITTEN} /></>}
+        {detail.lastError && <TargetProse text={triggerErrorForUi(detail) ?? ""} remarkPlugins={AS_WRITTEN} />}
+        {!detail.event && !triggerClockOf(detail.command) && <><GroupTitle name="Command" /><TargetProse text={detail.command} remarkPlugins={AS_WRITTEN} /></>}
         {detail.body && <><GroupTitle name="Task" /><TargetProse text={detail.body} remarkPlugins={AS_WRITTEN} /></>}
         <TargetButton off={locked} onClick={() => remove(true)}>Delete</TargetButton>
       </div>
       <Confirm open={removing && !readOnly} id={String(detail.id)} verb="Delete" onClose={close} busy={action.busy} error={action.error}
-        onConfirm={() => void action.run("Couldn’t delete trigger", async () => { await client.deleteTrigger(detail.id); close(); open(null); })}>
+        onConfirm={() => void action.run("Couldn’t delete trigger", async () => { await client.deleteTrigger(detail.id); close(); open(null); }, hasTriggerCheck(detail.event))}>
         Delete {detail.name}?
       </Confirm>
     </TargetPanel>
@@ -72,13 +82,13 @@ export function Triggers({ pmId, triggers, readOnly, onBack, onClose, bodyRef }:
     <TargetPanel title="Triggers" bodyRef={bodyRef} onBack={onBack} onClose={onClose}
       actions={<TargetIconButton aria-label="New trigger" disabled={locked || full} onClick={() => add(true)}><Plus /></TargetIconButton>}
       strip={action.error && <Strip id="toggle" onDismiss={action.reset}
-        action={!locked && retry && intent && retry.enabled !== intent.enabled ? { label: "Try again", onClick: () => toggle(intent.id, intent.enabled) } : undefined}>{action.error}</Strip>}>
+        action={!locked && retry && intent && retry.enabled !== intent.enabled ? { label: "Try again", onClick: () => toggle(retry, intent.enabled) } : undefined}>{action.error}</Strip>}>
       {!triggers.length && <Empty>No triggers yet</Empty>}
       {triggers.map(t => (
-        <TargetSettingsRow acts key={t.id} label={t.name} value={t.lastStatus === "failed" || t.status === "failed" ? "Failed" : frequency(t)}
+        <TargetSettingsRow acts key={t.id} label={t.name} value={summary(t)}
           onOpen={() => { close(); open(t.id); }}
-          control={<TargetSwitch aria-label={t.name} disabled={locked || t.status === "closed" || t.status === "expired"}
-            checked={t.enabled && t.status === "active"} onCheckedChange={enabled => toggle(t.id, enabled)} />} />
+          control={<TargetSwitch aria-label={t.name} busy={action.busy && intent?.id === t.id} disabled={locked || t.status === "closed" || t.status === "expired"}
+            checked={t.enabled && t.status === "active"} onCheckedChange={enabled => toggle(t, enabled)} />} />
       ))}
       {adding && <NewTrigger pmId={pmId} locked={locked || full} onClose={() => add(false)} />}
     </TargetPanel>

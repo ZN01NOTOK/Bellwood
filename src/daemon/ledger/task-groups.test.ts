@@ -49,6 +49,7 @@ it("inherits only the original reply version for report summaries and original p
     const page = f.ledger.taskGroupPage(f.pm.pm.id, { groupId, workerId });
     if (page.kind !== "reports") throw Error("missing reports");
     const report = page.items[0]!;
+    expect(f.ledger.getMessage(report.messageId)?.meta?.referenceVersion).toBe(legacy ? undefined : 1);
     const original = f.ledger.taskGroupPage(f.pm.pm.id, { groupId, messageId: report.messageId });
     if (original.kind !== "original") throw Error("missing original");
     expect(report.referenceVersion).toBe(legacy ? undefined : 1);

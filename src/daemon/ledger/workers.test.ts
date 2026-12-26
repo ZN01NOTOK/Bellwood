@@ -688,9 +688,11 @@ describe("汇报回到项目经理", () => {
     const lines = workerLines().filter((m) => workerEventOf(m)?.event === "report");
     expect(lines).toHaveLength(1);
     const line = lines[0]!;
-    expect(workerEventOf(line)).toEqual({
+    const source = messagesIn(worker.workerConversationId).at(-1)!;
+    expect(source).toMatchObject({ sender: "agent", kind: "text", text, meta: { referenceVersion: 1 } });
+    expect(workerEventOf(line)).toStrictEqual({
       taskGroupAtReport: null, reportedCommit: null, reportedVerdict: null,
-      turnMessageId: taskMessage(worker).id, sourceMessageId: messagesIn(worker.workerConversationId).at(-1)!.id,
+      turnMessageId: taskMessage(worker).id, sourceMessageId: source.id, referenceVersion: 1,
       workerId: worker.id,
       workerConversationId: worker.workerConversationId,
       title: "修 X",
@@ -1455,6 +1457,8 @@ describe("审查后补的（PR #34）", () => {
     runTurn(worker, [second], null);
     const line = workerLines().at(-1)!;
     expect(workerEventOf(line)).toMatchObject({ event: "report", status: "unformatted", summary: "" });
+    expect(line.meta?.sourceMessageId).toBeNull();
+    expect(line.meta).not.toHaveProperty("referenceVersion");
     expect(line.text).not.toContain("第一轮的结论");
     expect(line.text).toContain("没有文字回复");
   });

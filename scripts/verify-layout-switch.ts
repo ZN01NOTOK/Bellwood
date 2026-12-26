@@ -476,7 +476,9 @@ async function automaticReload({ page, open, rounds, screenshot }: CaseContext) 
   const connected = stream as WebSocketRoute | null;
   assert.ok(connected, "the workbench did not subscribe to daemon changes");
   nextBoot = randomUUID();
-  await Promise.all([page.waitForEvent("load"), connected.send(JSON.stringify({ type: "resync" }))]);
+  const loaded = page.waitForEvent("load");
+  connected.send(JSON.stringify({ type: "resync" }));
+  await loaded;
   assert.equal(await input.inputValue(), ROUTER_DRAFT);
   await targetChip(page).waitFor();
   await screenshot("reloaded");

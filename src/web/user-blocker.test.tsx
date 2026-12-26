@@ -1,8 +1,8 @@
-// 要用户本人动手的事（docs/user-blockers-design.md）：被卡住的步骤显示 Waiting on you 和提醒卡（不是拍板卡、不是 Waiting on PM），
-// 对话里同一张卡；点 Done 调本机的重查接口；它不算总助的待决拍板。
+import { pointerClick } from "./test-pointer.ts";
+import { SETTLE_MS } from "./limits.ts";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { pendingDecisionsOf } from "../shared/decisions.ts";
 import type { StateSnapshot, TaskGraph, TaskNode } from "../shared/index.ts";
 import { App } from "./App.tsx";
@@ -72,74 +72,49 @@ async function boot(snap: StateSnapshot) {
   const api = new FakeApi(snap);
   api.install();
   installFakeWebSocket();
-  render(<App />);
+  await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
   return api;
 }
 
-const sidePanel = () => screen.getByRole("complementary", { name: "Work panel" });
-
+beforeAll(async () => { await import("./next/index.tsx"); });
 beforeEach(() => {
   localStorage.clear();
+  vi.useFakeTimers({ toFake: ["performance"] });
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1280 });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 describe("要用户动手的提醒卡", () => {
-  it("右栏里这一步只是一个步骤节点，不出提醒卡和拍板卡；点 Overview 色块让对话滚到那张提醒卡并高亮，不发请求", async () => {
-    const user = userEvent.setup();
-    const originalScrollIntoView = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = vi.fn();
-    try {
-      const api = await boot(snapshot());
-      await user.click(await within(await waitFor(sidePanel)).findByRole("button", { name: /^卡片修复, / }));
-      const graphs = within(sidePanel()).getByRole("region", { name: "卡片修复" });
-      expect(within(graphs).queryByTestId("peel-gate-card")).toBeNull();
-      expect(within(graphs).queryByTestId("user-blocker-card")).toBeNull();
-      expect(within(graphs).queryByText("Waiting on PM")).toBeNull();
-      expect(within(sidePanel()).queryByRole("region", { name: /^Needs You$/ })).toBeNull();
-
-      await user.click(within(graphs).getByRole("button", { name: "验收, waiting on you" }));
-      await waitFor(() => expect(document.querySelector('[data-message-id="120"]')).toHaveAttribute("data-highlighted", "true"));
-      expect(screen.queryByRole("dialog")).toBeNull();
-      expect(api.callsTo("POST", RECHECK_PATH)).toHaveLength(0);
-    } finally {
-      if (originalScrollIntoView === undefined) Reflect.deleteProperty(Element.prototype, "scrollIntoView");
-      else Element.prototype.scrollIntoView = originalScrollIntoView;
-    }
+  it("focuses the step from Work without treating it as a decision or rechecking it", async () => {
+    const api = await boot(snapshot());
+    const work = await screen.findByRole("region", { name: "Work" });
+    const needs = await within(work).findByRole("region", { name: "Needs you" });
+    expect(within(work).queryByRole("group", { name: "Permission" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Question" })).toBeNull();
+    const step = within(needs).getByRole("button", { name: /Antigravity/ });
+    expect(within(step).getByRole("img", { name: "Needs you" })).toBeInTheDocument();
+    await userEvent.click(step);
+    await waitFor(() => expect(screen.getByRole("group", { name: "Permission" })).toHaveFocus());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.callsTo("POST", RECHECK_PATH)).toHaveLength(0);
   });
 
-  it("点下方等待白卡同样让对话滚到那张提醒卡并高亮，不发请求", async () => {
-    const user = userEvent.setup();
-    const originalScrollIntoView = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = vi.fn();
-    try {
-      const api = await boot(snapshot());
-      await user.click(await within(await waitFor(sidePanel)).findByRole("button", { name: /^卡片修复, / }));
-      const graphs = within(sidePanel()).getByRole("region", { name: "卡片修复" });
-
-      await user.click(within(graphs).getByRole("button", { name: "验收 Waiting on you" }));
-      await waitFor(() => expect(document.querySelector('[data-message-id="120"]')).toHaveAttribute("data-highlighted", "true"));
-      expect(screen.queryByRole("dialog")).toBeNull();
-      expect(api.callsTo("POST", RECHECK_PATH)).toHaveLength(0);
-    } finally {
-      if (originalScrollIntoView === undefined) Reflect.deleteProperty(Element.prototype, "scrollIntoView");
-      else Element.prototype.scrollIntoView = originalScrollIntoView;
-    }
-  });
-
-  it("对话里那条消息是同一张卡，带 Done 按钮，不用绿色运行圆点", async () => {
-    const user = userEvent.setup();
+  it("shows the instruction in chat and checks once only when Done is pressed", async () => {
     const api = await boot(snapshot());
     const log = await screen.findByRole("log");
-    const card = within(log).getByTestId("user-blocker-card");
-    expect(card).toHaveTextContent("这台设备（东京）的 Antigravity 没登录");
-    expect(card.querySelector(".bg-status-active")).toBeNull();
-    expect(card.querySelector('[data-status="waiting"]')).not.toBeNull();
-    await user.click(within(card).getByRole("button", { name: "Done" }));
+    expect(log).toHaveTextContent("这台设备（东京）的 Antigravity 没登录");
+    const card = await screen.findByRole("group", { name: "Permission" });
+    expect(card).toHaveTextContent("Tell me when you’re done");
+    expect(card.querySelector('[data-mark="working"]')).toBeNull();
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+    await pointerClick(within(card).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(api.callsTo("POST", RECHECK_PATH)).toHaveLength(1));
   });
 

@@ -1,6 +1,8 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { pointerClick } from "./test-pointer.ts";
+import { SETTLE_MS, ROUTER_CARD_TOP_PX } from "./limits.ts";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   emptyRouterSlice, formatSandboxApprovalCardText, type AppApprovalSummary, type Message, type RouterDecisionItem, type StateSnapshot, type TaskGraph, type TaskNode, type WaitingCardRow, type WaitingCoverage,
 } from "../shared/index.ts";
@@ -51,25 +53,35 @@ async function boot(snap: StateSnapshot, setup: (api: FakeApi) => void = () => {
   setup(api);
   api.install();
   installFakeWebSocket();
-  render(<App />);
+  await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
   return { api, ws: FakeWebSocket.last };
 }
-const badge = () => screen.queryByTestId("rail-router-badge")?.textContent ?? null;
-const dot = () => screen.queryByTestId("work-panel-attention") !== null;
-/** A desktop may have it open from the start. */
+const projects = () => screen.getByRole("navigation", { name: "Projects" });
+const badge = () => within(projects()).getByRole("button", { name: /^Router/ }).querySelector(".t-badge")?.textContent ?? null;
+const dot = () => !!projects().querySelector('[data-needs-you] [aria-current="true"]');
+const project = (name: string) => within(projects()).getByText(name).closest("button")!;
 const showWork = async (user: ReturnType<typeof userEvent.setup>) => {
-  const closed = screen.queryByRole("button", { name: /^Show work panel/ });
-  if (closed) await user.click(closed);
+  if (!screen.queryByRole("region", { name: "Work" })) await user.click(await screen.findByRole("button", { name: "Work" }));
 };
-const project = (name: string) => within(screen.getByRole("region", { name: "Project managers" })).getAllByRole("button", { name: new RegExp(name) })[0]!;
+async function press(name: string) {
+  const button = await screen.findByRole("button", { name });
+  act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+  await pointerClick(button);
+}
 
+beforeAll(async () => { await import("./next/index.tsx"); });
 beforeEach(() => {
   localStorage.clear();
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1280 });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("one set of waiting cards on every screen", () => {
   it("counts all 52 cards of two projects although the snapshot lists only the newest 50", async () => {
@@ -97,42 +109,47 @@ describe("one set of waiting cards on every screen", () => {
     expect(dot()).toBe(true);
   });
 
-  it("opens a card without a message in Router, where an approval that cannot be granted offers only Deny", async () => {
+  it("opens a card without a message in the project, where an approval that cannot be granted offers only Deny", async () => {
     const user = userEvent.setup();
     await boot(snapshot({ pendingAppApprovals: [app] }), (fake) => { fake.waitingCards = () => ({ status: 200, body: { cards: [
       { origin: "app", approvalId: 7, askMessageId: null, question: "Let Computer Use control Calculator", createdAt: NOW, expiresAt: app.expiresAt, approval: app },
     ], next: null, seq: 10, serverNow: NOW } }); });
-    await user.click(await screen.findByRole("button", { name: /^Show work panel/ }));
+    await showWork(user);
     const needs = await screen.findByRole("region", { name: "Needs you" });
     await user.click(within(needs).getByRole("button"));
-    expect(window.location.hash).toMatch(/^#\/router/);
-    expect(await screen.findByRole("button", { name: /^Deny/ })).toBeEnabled();
+    expect(window.location.hash).toBe("#/c/1");
+    await waitFor(() => expect(screen.getByRole("group", { name: "Permission" })).toHaveFocus());
+    expect(await screen.findByRole("button", { name: /^Deny/ })).not.toHaveAttribute("aria-disabled", "true");
     expect(screen.queryByRole("button", { name: /^Allow/ })).toBeNull();
   });
 
-  it("shows the one card a notification names, among several and also when Router is folded", async () => {
+  it("shows the one card a notification names, among several and again after paging away", async () => {
     const user = userEvent.setup();
     localStorage.setItem(NOTIFY_ENABLED_KEY, "1");
     installFakeNotification("granted");
     vi.spyOn(window, "focus").mockImplementation(() => {});
-    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const rect = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.id.startsWith("waiting:") && this.getAttribute("aria-label") === "Search") return new DOMRect(0, 300, 400, 120);
+      return rect.call(this);
+    });
     const { ws } = await boot(snapshot({ router: router(item(1, 1), item(2, 2)), pendingAppApprovals: [app] }));
     act(() => ws.push(changeOf(11, "router.item.created", { item: item(2, 1, { askMessageId: null, question: "Without a message?" }) })));
     const router1 = FakeNotification.last;
     act(() => ws.push(changeOf(12, "router.item.created", { item: item(2, 9, { createdAt: NOW, updatedAt: NOW }) })));
     act(() => router1.onclick?.());
     expect(window.location.hash).toBe("#/router");
-    const named = () => screen.queryByRole("article", { name: "Without a message?" });
+    const named = () => screen.queryByText("Without a message?");
     await waitFor(() => expect(named()).toBeInTheDocument());
-    await waitFor(() => expect(scrolled).toHaveBeenCalled());
-    expect(scrolled.mock.contexts.at(-1)).toContainElement(named());
-    await user.click(screen.getByRole("button", { name: /Question 2\.9/ }));
-    await user.click(screen.getByRole("button", { name: /^Needs You/ }));
+    const log = screen.getByRole("log");
+    await waitFor(() => expect(log.scrollTop).toBe(300 - ROUTER_CARD_TOP_PX));
+    await press("Next question");
     expect(named()).toBeNull();
+    await user.click(project("Billing"));
     act(() => router1.onclick?.());
     await waitFor(() => expect(named()).toBeInTheDocument());
-    // It is shown once: another choice afterwards stands.
-    await user.click(screen.getByRole("button", { name: /Question 2\.9/ }));
+    await press("Next question");
     expect(named()).toBeNull();
   });
 
@@ -145,7 +162,7 @@ describe("one set of waiting cards on every screen", () => {
     act(() => ws.push(changeOf(11, "router.item.created", { item: asked })));
     act(() => ws.push(changeOf(12, "router.item.updated", { item: { ...asked, status: "resolved" } })));
     act(() => FakeNotification.last.onclick?.());
-    expect(await screen.findByRole("article", { name: "Question 2.2" })).toBeInTheDocument();
+    expect(await screen.findByText("Question 2.2")).toBeInTheDocument();
     expect(window.location.hash).toBe("#/router");
   });
 
@@ -167,7 +184,8 @@ describe("one set of waiting cards on every screen", () => {
       }],
     };
     await boot(snapshot({ activeTaskGraphs: [graph] }));
-    await screen.findByTestId("work-panel-attention").catch(() => null);
+    await screen.findByRole("navigation", { name: "Projects" });
+    expect(dot()).toBe(false);
     expect(badge()).toBeNull();
   });
 });
@@ -236,6 +254,7 @@ describe("waiting cards on a phone", () => {
 
 describe.each(["desktop", "phone"])("a sandbox approval of an older computer in Router on a %s", (shell) => {
   beforeEach(() => {
+    if (shell === "desktop") vi.useFakeTimers({ toFake: ["performance"] });
     if (shell === "phone") vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === MOBILE_SHELL_QUERY, media: query, addEventListener() {}, removeEventListener() {} }));
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -251,6 +270,27 @@ describe.each(["desktop", "phone"])("a sandbox approval of an older computer in 
     });
     await waitFor(() => expect(document.title).toMatch(/^\(1\)/));
     act(() => { window.location.hash = "#/router"; });
+    if (shell === "desktop") {
+      const failed = async () => {
+        await waitFor(() => expect(screen.getByText("Couldn’t load the whole request")).toBeInTheDocument());
+        expect(screen.queryAllByRole("button", { name: /^(Allow|Deny)$/ })).toHaveLength(0);
+        expect(screen.queryByText(/credentials/)).toBeNull();
+        expect(api.callsTo("POST", /sandbox-approvals/)).toHaveLength(0);
+      };
+      await failed();
+      const wrong = vi.fn(() => ({ status: 200, body: { messages: [request(9)], hasMore: false } }));
+      api.older = wrong;
+      await press("Try again");
+      await waitFor(() => expect(wrong).toHaveBeenCalled());
+      await failed();
+      api.older = () => ({ status: 200, body: { messages: [request(4)], hasMore: false } });
+      await press("Try again");
+      const permission = await screen.findByRole("group", { name: "Permission" });
+      for (const line of whole.split(/\n+/)) expect(await within(permission).findByText(line)).toBeInTheDocument();
+      await press("Allow");
+      await waitFor(() => expect(api.callsTo("POST", /sandbox-approvals\/4\//)).toHaveLength(1));
+      return;
+    }
     const card = () => screen.getByRole("article", { name: "Worker sandbox approval" });
     const choices = () => ["Reject", "Approve this run"].map((name) => within(card()).getByRole<HTMLButtonElement>("button", { name }));
     const reopen = async () => {
@@ -294,19 +334,51 @@ describe.each(["desktop", "phone"])("a sandbox approval of an older computer in 
     });
     await waitFor(() => expect(document.title).toMatch(/^\(2\)/));
     const go = (hash: string) => act(() => { window.location.hash = hash; });
-    const approve = () => screen.queryByRole("button", { name: "Approve this run" });
+    const approve = () => screen.queryByRole("button", { name: shell === "phone" ? "Approve this run" : "Allow" });
+    const showApproval = async () => {
+      if (shell === "desktop") {
+        await screen.findByText("Question 1.400");
+        await press("Next question");
+        await waitFor(() => expect(screen.getByRole("group", { name: "Permission" })).toHaveTextContent("credentials"));
+        expect(approve()).not.toHaveAttribute("aria-disabled", "true");
+      }
+    };
     if (last === "the chat") {
       go("#/router");
+      await showApproval();
       await waitFor(() => expect(approve()).toBeEnabled());
       go("#/c/1");
     }
     const open = end === "open";
     const meta = open ? {} : { answered: true, ...(end === "closed" && { closed: true }) };
     api.older = () => ({ status: 200, body: { messages: [request(meta)], hasMore: false } });
+    if (shell === "desktop") {
+      await screen.findByRole("button", { name: "Work" });
+      const log = screen.getByRole("log");
+      fireEvent.scroll(log);
+      await waitFor(() => expect(log).toHaveTextContent("credentials"));
+      await waitFor(() => expect(document.title).toMatch(open ? /^\(2\)/ : /^\(1\)/));
+      await showWork(user);
+      const worker = await within(await screen.findByRole("region", { name: "Work" })).findByRole("button", { name: /Totals/ });
+      expect(!!within(worker).queryByRole("img", { name: "Needs you" })).toBe(open);
+      go("#/router");
+      await screen.findByText("Question 1.400");
+      expect(badge()).toBe(open ? "2" : "1");
+      if (open) {
+        await showApproval();
+        await press("Allow");
+      } else {
+        expect(approve()).toBeNull();
+        expect(screen.queryByRole("button", { name: "Next question" })).toBeNull();
+      }
+      await waitFor(() => expect(api.callsTo("POST", /sandbox-approvals/)).toHaveLength(open ? 1 : 0));
+      return;
+    }
     await user.click(await screen.findByRole("button", { name: "Load earlier messages" }));
     expect(await screen.findByRole("article", { name: "Worker sandbox approval" })).toHaveTextContent("credentials");
     await waitFor(() => expect(document.title).toMatch(open ? /^\(2\)/ : /^\(1\)/));
-    await showWork(user);
+    const closed = screen.queryByRole("button", { name: /^Show work panel/ });
+    if (closed) await user.click(closed);
     await waitFor(() => expect(document.querySelector('[data-work-row^="worker:"] .work-item-row, [data-worker-status-source="row"] button')).toHaveAccessibleName(open ? /^Totals, waiting on you$/ : /^Totals, (?!waiting on you)/));
     go("#/router");
     expect(await screen.findByRole("article", { name: "Question 1.400" })).toBeInTheDocument();
@@ -317,7 +389,7 @@ describe.each(["desktop", "phone"])("a sandbox approval of an older computer in 
   });
 });
 
-describe("the Work dot", () => {
+describe("the selected project’s waiting mark", () => {
   const asked = snapshot({ router: router(item(1, 1)) });
   /** The computer answers a list request only when the test lets it. */
   const slow = (fake: FakeApi) => {

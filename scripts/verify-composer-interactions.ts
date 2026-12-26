@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
+import { mkdtempDisposableSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Locator, Page } from "playwright";
+import { API_PATHS, type CreatePmResponse } from "../src/shared/api.ts";
+import type { StateSnapshot } from "../src/shared/index.ts";
+import { waitUntil } from "../test/e2e/harness.ts";
+import { verifyMessagePaint } from "../test/e2e/message-paint.ts";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
-import { COMPOSER_MAX_HEIGHT_PX } from "../src/web/limits.ts";
 import { withVerifyTimeout, type VerifyStepContext } from "./verify-diagnostics.ts";
 
-const CHAT_COMPOSER_FRAME_SELECTOR = "#chat .composer-frame";
-const CHAT_COMPOSER_SELECTOR = '#chat .composer-frame textarea[aria-label="Message"]';
+const CHAT_COMPOSER_FRAME_SELECTOR = "#workbench #chat .t-box";
+export const COMPOSER_CHAT_TEXTAREA_SELECTOR = `${CHAT_COMPOSER_FRAME_SELECTOR} textarea[aria-label="Message"]`;
 const ACTION_TIMEOUT = { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS };
 
 interface BrowserTextarea {
@@ -18,20 +23,17 @@ interface BrowserTextarea {
   selectionStart: number;
   selectionEnd: number;
   ownerDocument: { activeElement: unknown; defaultView: { getComputedStyle(el: unknown): { getPropertyValue(name: string): string } } };
-  closest(selector: string): { getAttribute(name: string): string | null } | null;
 }
 
 const geometry = (box: Locator) => box.evaluate((node) => {
   const el = node as unknown as BrowserTextarea;
   const style = el.ownerDocument.defaultView.getComputedStyle(el);
   return {
-    multiline: el.closest(".composer-frame")?.getAttribute("data-multiline") === "true",
+    multiline: el.clientHeight > Math.ceil(Number.parseFloat(style.getPropertyValue("line-height"))),
     focused: el.ownerDocument.activeElement === el,
     caret: [el.selectionStart, el.selectionEnd],
     height: el.clientHeight,
     sizing: style.getPropertyValue("field-sizing"),
-    color: style.getPropertyValue("color"),
-    caretColor: style.getPropertyValue("caret-color"),
     fontSize: Number.parseFloat(style.getPropertyValue("font-size")),
     width: el.clientWidth,
     scrollHeight: el.scrollHeight,
@@ -84,7 +86,7 @@ async function verifyTextPaste(page: Page, box: Locator, singleHeight: number, e
     await page.waitForFunction(({ selector, expected }) => {
       const { document } = globalThis as unknown as { document: { querySelector(s: string): BrowserTextarea | null } };
       return document.querySelector(selector)?.value === expected;
-    }, { selector: CHAT_COMPOSER_SELECTOR, expected: text }, ACTION_TIMEOUT);
+    }, { selector: COMPOSER_CHAT_TEXTAREA_SELECTOR, expected: text }, ACTION_TIMEOUT);
   } else {
     const pasteAllowed = await box.evaluate((node, value) => {
       interface Transfer { setData(type: string, value: string): void }
@@ -102,7 +104,8 @@ async function verifyTextPaste(page: Page, box: Locator, singleHeight: number, e
   }
   assert.equal(await box.inputValue(ACTION_TIMEOUT), text);
   const tall = await geometry(box);
-  assert(tall.multiline && tall.height === COMPOSER_MAX_HEIGHT_PX && tall.scrollHeight > tall.height, "Pasted draft did not grow to the scrollable height limit");
+  const maxHeight = Math.round(page.viewportSize()!.height * 0.4);
+  assert(tall.multiline && tall.height === maxHeight && tall.scrollHeight > tall.height, "Pasted draft did not grow to the scrollable height limit");
   await box.press("ControlOrMeta+A", ACTION_TIMEOUT);
   await box.press("Backspace", ACTION_TIMEOUT);
   assert.equal(await box.inputValue(ACTION_TIMEOUT), "");
@@ -110,15 +113,32 @@ async function verifyTextPaste(page: Page, box: Locator, singleHeight: number, e
   console.log(`PASS ${engine}: paste reaches the height cap, scrolls, and clears back to one row`);
 }
 
-async function verifyPlaceholderRepaint(box: Locator, engine: string): Promise<void> {
-  await box.fill("One short line", ACTION_TIMEOUT);
-  const typed = await geometry(box);
-  await box.fill("", ACTION_TIMEOUT);
-  const empty = await geometry(box);
-  assert.equal(empty.multiline, false);
-  assert.notEqual(empty.color, typed.color, "Clearing a one-row draft did not restyle the textarea, so WebKit repaints only part of the placeholder");
-  assert.equal(empty.caretColor, typed.caretColor, "The caret changed color with the placeholder");
-  console.log(`PASS ${engine}: clearing a one-row draft restyles the textarea so the whole placeholder repaints`);
+export async function verifyPlaceholderRepaint(page: Page, engine: "Chromium" | "WebKit"): Promise<void> {
+  // Each engine posts a real message. A separate project keeps the smoke round trip and restart digest independent.
+  using folder = mkdtempDisposableSync(join(tmpdir(), "bellwood-paint-"));
+  const origin = new URL(page.url()).origin;
+  const response = await page.request.post(origin + API_PATHS.pms, {
+    headers: { origin }, data: { name: engine + " paint", persona: "", folder: folder.path },
+  });
+  assert.equal(response.status(), 201);
+  const { conversationId } = await response.json() as CreatePmResponse;
+  await page.goto(origin + "/#/c/" + conversationId, ACTION_TIMEOUT);
+  const box = page.locator(COMPOSER_CHAT_TEXTAREA_SELECTOR).and(page.getByPlaceholder("Message " + engine + " paint", { exact: true }));
+  await box.fill("History", ACTION_TIMEOUT);
+  await box.press("Enter", ACTION_TIMEOUT);
+  await page.locator("#chat [data-message-id]:has(.t-message-foot) .t-code").getByText("verified", { exact: true }).waitFor(ACTION_TIMEOUT);
+  await box.waitFor(ACTION_TIMEOUT);
+  await verifyMessagePaint(page);
+  await waitUntil(engine + " paint reply", async () => {
+    const state = await page.request.get(origin + API_PATHS.state, ACTION_TIMEOUT);
+    assert.equal(state.status(), 200);
+    const { conversations } = await state.json() as StateSnapshot;
+    const sent = conversations.find(c => c.conversation.id === conversationId)?.messages.filter(m => m.sender === "user");
+    if (!sent || sent.length < 2) return undefined;
+    assert.deepEqual(sent.map(m => m.text), ["History", "hi"]);
+    return sent.every(m => m.status === "replied") ? true : undefined;
+  }, VERIFY_SMOKE_STEP_TIMEOUT_MS);
+  console.log(`PASS ${engine}: full placeholder and stable caret after sending hi`);
 }
 
 async function verifyComposition(page: Page, box: Locator, singleHeight: number, engine: string, outDir: string): Promise<void> {
@@ -141,6 +161,7 @@ async function verifyComposition(page: Page, box: Locator, singleHeight: number,
   await box.dispatchEvent("compositionend", { bubbles: true, data: marked }, ACTION_TIMEOUT);
   const after = await geometry(box);
   assert(after.multiline && after.focused);
+  assert(after.height > during.height && after.scrollHeight <= after.height, "The confirmed text did not wrap or was clipped");
   assert.equal(await box.inputValue(ACTION_TIMEOUT), `草稿：${marked}`);
   assert.deepEqual(after.caret, [marked.length + 3, marked.length + 3]);
   await frame.screenshot({ path: join(outDir, `composer-${engine}-committed.png`), ...ACTION_TIMEOUT });
@@ -154,10 +175,9 @@ export async function verifyComposerInteractions(
   steps?: VerifyStepContext,
 ): Promise<void> {
   const inStep = <T>(name: string, fn: () => Promise<T>): Promise<T> => (steps ? steps.step(name, fn) : fn());
-  const box = page.locator(CHAT_COMPOSER_SELECTOR);
+  const box = page.locator(COMPOSER_CHAT_TEXTAREA_SELECTOR);
   await box.fill("One short line", ACTION_TIMEOUT);
   const { height } = await geometry(box);
-  await inStep(`${engine} placeholder repaint`, () => verifyPlaceholderRepaint(box, engine));
   await inStep(`${engine} soft wrap`, () => verifySoftWrap(page, box, height, engine, outDir));
   await inStep(`${engine} text paste`, () => verifyTextPaste(page, box, height, engine));
   await inStep(`${engine} composition`, () => verifyComposition(page, box, height, engine, outDir));
@@ -187,7 +207,7 @@ export async function verifyTouchSoftWrap(
     }, scale)),
   );
   assert(coarse && bodyFontSize < 16, "Composer touch check requires a coarse pointer and body text under 16px");
-  const box = page.locator(CHAT_COMPOSER_SELECTOR);
+  const box = page.locator(COMPOSER_CHAT_TEXTAREA_SELECTOR);
   await box.fill("One short line", ACTION_TIMEOUT);
   const { height, fontSize } = await geometry(box);
   assert.equal(fontSize, 16, "Composer touch check requires the textarea font floor");

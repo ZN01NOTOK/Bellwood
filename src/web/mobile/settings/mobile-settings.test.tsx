@@ -1,7 +1,4 @@
-// 手机端二级钻取设置页（docs/mobile-settings-design.md 第 2、3、4 节）：
-// 路由接入（列表齿轮 → #/settings → #/settings/<section>，逐级返回与深链接不死循环、跨断点切回桌面弹窗）、
-// 一级主页 0 次 HTTP 请求、7 个子页与底部 Drawer 的确认与表单流程、离开扫码页后轮询与倒计时清零。
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_VENDORS,
@@ -202,16 +199,21 @@ describe("App 路由接入（手机外壳）", () => {
     await waitFor(() => expect(location.hash).toBe("#/settings"));
   });
 
-  it("keeps the settings URL while showing its corresponding desktop tab", async () => {
+  it("keeps mobile settings on resize and restores the matching desktop section on reload", async () => {
     history.replaceState(null, "", "/#/settings/vendor-sync");
+    await import("../../next/index.tsx");
     const { media } = bootMobile();
     expect(await screen.findByRole("heading", { level: 1, name: "Vendor sync" })).toBeInTheDocument();
     act(() => {
       media.mobile = false;
       media.listeners.forEach((cb) => cb());
     });
-    const tablist = await screen.findByRole("tablist", { name: "Settings categories" });
-    expect(within(tablist).getByRole("tab", { name: "Providers" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("heading", { level: 1, name: "Vendor sync" })).toBeVisible();
+    expect(location.hash).toBe("#/settings/vendor-sync");
+    cleanup();
+    await act(async () => render(<App />));
+    const sections = await screen.findByRole("navigation", { name: "Settings sections" });
+    expect(within(sections).getByRole("button", { name: "Providers" })).toHaveAttribute("aria-current", "true");
     expect(location.hash).toBe("#/settings/vendor-sync");
   });
 });

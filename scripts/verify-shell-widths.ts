@@ -6,7 +6,8 @@ import type { Browser, Locator, Page } from "playwright";
 import { API_PATHS, type CreatePmResponse, type QuotaResponse } from "../src/shared/api.ts";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
 import type { WorkPage } from "../src/shared/task-groups.ts";
-import { RECENT_WORK_ROWS, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../src/web/limits.ts";
+import { UI_TARGET } from "../src/shared/ui-target.ts";
+import { RECENT_WORK_ROWS, SHELL_CHAT_MIN_REM, SHELL_GAP_PX, SHELL_LIST_REM, SHELL_PANEL_REM } from "../src/web/limits.ts";
 
 // Copies of UI_SCALES and UI_SCALE_KEY: src/web/ui-scale.ts needs the DOM lib, which scripts/ compile without.
 const SCALES = ["sm", "md", "lg", "xl"] as const;
@@ -32,6 +33,7 @@ interface ShellWidths {
 interface BrowserGlobal {
   document: {
     activeElement: {
+      textContent: string | null;
       matches(selector: string): boolean;
       getAttribute(name: string): string | null;
     } | null;
@@ -41,16 +43,10 @@ interface BrowserGlobal {
   };
   getComputedStyle(el: unknown, pseudoElt?: string | null): {
     fontSize: string;
-    fill: string;
     outlineStyle: string;
     outlineWidth: string;
     borderRadius: string;
     overflow: string;
-    backgroundColor: string;
-    pointerEvents: string;
-    left: string;
-    right: string;
-    bottom: string;
   };
   localStorage: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
   requestAnimationFrame(cb: () => void): void;
@@ -70,13 +66,13 @@ async function settledWidths(page: Page): Promise<ShellWidths> {
       await nextLayout();
       const width = (selector: string) => g.document.querySelector(selector)?.getBoundingClientRect().width ?? null;
       const m: ShellWidths = {
-        shell: g.document.querySelector("[data-shell]")?.getAttribute("data-shell") ?? null,
+        shell: g.document.documentElement.dataset.startShell ?? null,
         rootPx: Number.parseFloat(g.getComputedStyle(g.document.documentElement).fontSize),
         listPx: width('[data-panel][id="list"]'),
         chatPx: width('[data-panel][id="chat"]'),
-        panelPx: width('aside.work-panel'),
-        shellPx: width('[data-shell="desktop"]'),
-        layout: g.document.querySelector("aside.work-panel")?.getAttribute("data-layout") ?? null,
+        panelPx: width('#panel'),
+        shellPx: width('#workbench'),
+        layout: g.document.querySelector("#panel") ? (g.document.querySelector("#chat [inert]") ? "sheet" : "side") : null,
         scrollPx: g.document.documentElement.scrollWidth,
       };
       return JSON.stringify(m);
@@ -108,7 +104,7 @@ async function assertPanelCorners(panel: Locator): Promise<void> {
 }
 
 async function typeNarrowDraft(page: Page, label: string): Promise<void> {
-  const draft = page.locator("main.chat-main .composer-frame textarea");
+  const draft = page.locator("#chat .t-box textarea");
   await draft.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
   await draft.scrollIntoViewIfNeeded();
   const onTop = await draft.evaluate((el) => {
@@ -126,7 +122,7 @@ async function typeNarrowDraft(page: Page, label: string): Promise<void> {
 const HEADER_WIDTHS = [320, 375, 390, 600, 839];
 const CLICK_WIDTHS = { xl: [320, 375, 390], lg: [320, 390], md: [320], sm: [320] };
 const SMOKE_DELIVERY = { workerId: 1, conversationId: 1001, title: "Smoke delivery" };
-const HEADER_BUTTONS = [/^Side chat/, "Browse project files", /^(Show|Hide) work panel/];
+const HEADER_BUTTONS = ["Side chat", "Terminal", "Files", "Work"];
 
 interface HeaderProbe {
   header: Rect | null;
@@ -141,6 +137,7 @@ interface Rect {
 }
 
 interface HeaderDom {
+  textContent: string | null;
   querySelector(selector: string): HeaderDom | null;
   querySelectorAll(selector: string): Iterable<HeaderDom>;
   getAttribute(name: string): string | null;
@@ -155,9 +152,9 @@ function probeHeader(profileName: string): HeaderProbe {
   };
   const header = g.document.querySelector("#chat header");
   const controls = Array.from(header?.querySelectorAll("button") ?? [], (button, i) => {
-    const name = button.getAttribute("aria-label") ?? `button ${i}`;
+    const name = button.getAttribute("aria-label") ?? button.textContent?.trim() ?? `button ${i}`;
     const targets: Array<[string, HeaderDom | null]> = name === profileName
-      ? [["name", button.querySelector("h1")], ["chevron", button.querySelector(":scope > svg")]]
+      ? [["name", button.querySelector(".t-cut")], ["center", button]]
       : [["center", button]];
     const parts = targets.map(([part, el]) => {
       const box: Rect = el ? rect(el) : { x: 0, y: 0, width: 0, height: 0 };
@@ -170,12 +167,12 @@ function probeHeader(profileName: string): HeaderProbe {
 }
 
 async function assertHeaderHits(page: Page, pmName: string, label: string, width: number): Promise<void> {
-  const profileName = `View ${pmName}'s profile`;
+  const profileName = pmName;
   const { header, controls } = await page.evaluate(probeHeader, profileName);
   assert.ok(header, `${label}: the conversation header is missing`);
   const names = controls.map((c) => c.name);
   for (const expected of [profileName, ...HEADER_BUTTONS]) {
-    assert.ok(names.some((n) => typeof expected === "string" ? n === expected : expected.test(n)), `${label}: the header lacks ${String(expected)}`);
+    assert.ok(names.includes(expected), `${label}: the header lacks ${String(expected)}`);
   }
   for (const [i, a] of controls.entries()) {
     const right = a.box.x + a.box.width;
@@ -193,12 +190,12 @@ async function assertHeaderHits(page: Page, pmName: string, label: string, width
 }
 
 async function verifyMacHeader(page: Page, pmName: string): Promise<void> {
-  const listToggle = page.getByRole("button", { name: "Show project list" });
+  const listToggle = page.getByRole("button", { name: "Open projects" });
   await page.evaluate(() => {
     (globalThis as unknown as BrowserGlobal).document.documentElement.dataset.macosApp = "true";
   });
   try {
-    await page.getByRole("button", { name: /^Show work panel/ }).click();
+    await page.getByRole("button", { name: "Work", exact: true, pressed: false }).click();
     await page.setViewportSize({ width: 850, height: HEIGHT_PX });
     await settledWidths(page);
     await listToggle.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
@@ -206,20 +203,20 @@ async function verifyMacHeader(page: Page, pmName: string): Promise<void> {
     assert.ok(listBounds && listBounds.x >= 88, `Project list overlaps the native controls: ${JSON.stringify(listBounds)}`);
     await assertHeaderHits(page, pmName, "macOS side panel", 850);
     await listToggle.click();
-    const drawer = page.getByRole("dialog", { name: "Project list" });
+    const drawer = page.getByRole("dialog", { name: "Projects" });
     await drawer.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await page.keyboard.press("Escape");
     await drawer.waitFor({ state: "hidden", timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
 
     await page.setViewportSize({ width: 390, height: HEIGHT_PX });
     await settledWidths(page);
-    const panel = page.locator("aside.work-panel");
-    const panelBounds = await panel.boundingBox();
-    assert.ok(panelBounds && panelBounds.y >= 44, `Full-width Work panel has no titlebar clearance: ${JSON.stringify(panelBounds)}`);
-    await panel.getByRole("button", { name: "Close work panel" }).click();
+    const panel = page.locator("#panel");
+    const title = await panel.locator("header h2").boundingBox();
+    assert.ok(title && title.x >= 88, "Work title overlaps window controls");
+    await panel.getByRole("button", { name: "Close" }).click();
     const head = page.locator("#chat header");
     await head.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    assert.ok((await head.boundingBox())?.y === 44, "Compact chat has no titlebar clearance");
+    assert.ok(((await head.locator("h2").boundingBox())?.x ?? 0) >= 88, "Compact chat overlaps window controls");
     await assertHeaderHits(page, pmName, "macOS compact chat", 390);
   } finally {
     await page.evaluate(() => {
@@ -230,8 +227,8 @@ async function verifyMacHeader(page: Page, pmName: string): Promise<void> {
 
 async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmName: string, pmId: number): Promise<void> {
   const origin = new URL(page.url()).origin;
-  const profile = page.getByRole("button", { name: `View ${pmName}'s profile` });
-  await page.getByRole("button", { name: "Browse project files" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+  const profile = page.locator("#chat header").getByRole("button", { name: pmName, exact: true });
+  await page.getByRole("button", { name: "Files", exact: true }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
   for (const width of [...HEADER_WIDTHS, MIN_WIDTH[scale]]) {
     const label = `${scale} header at ${width}px`;
     await page.setViewportSize({ width, height: HEIGHT_PX });
@@ -241,13 +238,13 @@ async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmNa
     assert.ok(widths.scrollPx <= width, `${label}: page scrolls sideways (${widths.scrollPx}px)`);
     await assertHeaderHits(page, pmName, label, width);
     if (!CLICK_WIDTHS[scale].includes(width)) continue;
-    for (const [part, selector] of [["name", "h1"], ["chevron", ":scope > svg"]] as const) {
-      const box = await profile.locator(selector).boundingBox();
+    for (const part of ["name", "button"]) {
+      const box = await (part === "button" ? profile : profile.locator(".t-cut")).boundingBox();
       assert.ok(box, `${label}: the profile ${part} is hidden`);
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await page.waitForURL(`${origin}/#/pm/${pmId}`, { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-      await page.getByRole("complementary", { name: `${pmName}'s settings` }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-      await page.getByRole("button", { name: "Close profile" }).click();
+      await page.locator("#panel").getByRole("region", { name: pmName }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+      await page.locator("#panel").getByRole("button", { name: "Close" }).click();
       await profile.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     }
   }
@@ -320,7 +317,7 @@ async function assertUsable(controls: Locator, expected: readonly (string | RegE
 async function assertDelivery(scope: Locator, bounds: Rect, label: string): Promise<void> {
   const { workerId, title } = SMOKE_DELIVERY;
   const text = `#${workerId} ${title}`;
-  const row = scope.locator(`[data-work-row="worker:${workerId}"]`).getByRole("button");
+  const row = scope.getByRole("button").filter({ hasText: text });
   const heading = row.getByText(text, { exact: true });
   await heading.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
   await assertUsable(row.or(heading), [/^#\d+ /, text], bounds, label);
@@ -336,13 +333,13 @@ async function verifyWorkPanelWidths(page: Page, scale: typeof SCALES[number], o
   const readSaved = () => page.evaluate(() => (globalThis as unknown as BrowserGlobal).localStorage.getItem("agent-hub.paneWidths"));
 
   await page.setViewportSize({ width: 1800, height: HEIGHT_PX });
-  await page.locator('#chat header button[aria-label^="Show work panel"]').click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+  await page.locator('#chat header button[aria-label="Work"][aria-pressed="false"]').click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
   const grip = page.getByRole("separator", { name: "Resize side panel" });
   await grip.focus({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
   for (let i = 0; i < 6; i++) await grip.press("ArrowLeft");
   const initial = await settledWidths(page);
   const saved = await readSaved();
-  assert.ok(initial.panelPx !== null && initial.panelPx > SHELL_PANEL_REM.default * initial.rootPx, "Keyboard resize did not widen the work panel");
+  assert.ok(initial.panelPx !== null && initial.panelPx > UI_TARGET.rhythmRem.columns.right * initial.rootPx, "Keyboard resize did not widen the work panel");
   assert.ok(saved !== null, "Keyboard resize did not save a width");
 
   for (const width of [MIN_WIDTH[scale], 839, 640, 480, 375]) {
@@ -350,73 +347,50 @@ async function verifyWorkPanelWidths(page: Page, scale: typeof SCALES[number], o
     assert.equal(widths.shell, "desktop");
     assert.equal(widths.shellPx, width);
     assert.equal(widths.layout, width >= SIDE_WIDTH[scale] ? "side" : "sheet");
-    assert.equal(widths.chatPx !== null, widths.layout === "side");
-    assert.equal(widths.listPx !== null, width >= 49.5 * widths.rootPx + 1);
+    assert.equal((widths.chatPx ?? 0) > 0, widths.layout === "side");
+    assert.equal(widths.listPx !== null, width >= (SHELL_LIST_REM.min + SHELL_CHAT_MIN_REM + SHELL_PANEL_REM.min) * widths.rootPx + SHELL_GAP_PX);
     if (width === MIN_WIDTH[scale]) assertColumns(widths, scale);
     if (widths.layout === "side") {
       const chat = await page.locator("#chat").boundingBox();
-      const work = await page.locator("aside.work-panel").boundingBox();
+      const work = await page.locator("#panel").boundingBox();
       assert.ok(chat && work && chat.x + chat.width <= work.x + 0.5, "Chat overlaps the work panel");
       assert.ok(widths.chatPx !== null && widths.chatPx >= SHELL_CHAT_MIN_REM * widths.rootPx - 1);
       assert.ok(widths.panelPx !== null && widths.panelPx >= SHELL_PANEL_REM.min * widths.rootPx - 1);
     }
-    if (widths.layout === "sheet") await assertPanelCorners(page.locator(".shell-sheet"));
-    const panel = page.locator("aside.work-panel");
+    if (widths.layout === "sheet") await assertPanelCorners(page.locator("#project-columns"));
+    const panel = page.locator("#panel");
     const bounds = await panel.boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 0.5);
     const label = `${scale} at ${width}px`;
-    await assertUsable(panel.locator(".work-panel-header h2, .work-panel-header button"), ["Work", "Close work panel"], bounds, `${label} Work header`);
-    const recent = panel.getByRole("region", { name: "Recent", exact: true });
+    await assertUsable(panel.locator('header h2, header button:not([aria-label="Open projects"])'), ["Work", "Close"], bounds, `${label} Work header`);
+    const recent = panel.getByRole("region", { name: "Done", exact: true });
     await assertDelivery(recent, bounds, `${label} Recent delivery`);
-    const historyLink = recent.getByRole("button", { name: "View all history", exact: true });
-    await assertUsable(historyLink, ["View all history"], bounds, `${label} Recent`);
+    const historyLink = recent.getByRole("button", { name: "Done", exact: true });
+    await assertUsable(historyLink, ["Done"], bounds, `${label} Recent`);
     await historyLink.click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    await assertUsable(panel.locator(".work-panel-header h2, .work-panel-header button"), ["Back to work", "History", "Close work panel"], bounds, `${label} History header`);
+    await assertUsable(panel.locator('header h2, header button:not([aria-label="Open projects"])'), ["Back", "Done", "Close"], bounds, `${label} History header`);
     await assertDelivery(panel, bounds, `${label} History delivery`);
-    await panel.getByRole("button", { name: "Back to work", exact: true }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await panel.getByRole("button", { name: "Back", exact: true }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await historyLink.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await assertDelivery(recent, bounds, `${label} returned delivery`);
     if (widths.layout === "side") {
       const chatHeader = page.locator("#chat header").first();
       const header = await chatHeader.boundingBox();
       assert.ok(header, `${label}: the conversation header is hidden beside the work panel`);
-      await assertUsable(chatHeader.locator('button[aria-label="Browse project files"], button[aria-label^="View "]'),
-        [/^View .*'s profile$/, "Browse project files"], header, `${label} project resources beside the work panel`);
+      await assertUsable(chatHeader.locator('button[aria-label="Files"], h2 button'),
+        [/^Fern /, "Files"], header, `${label} project resources beside the work panel`);
     }
     if (width === MIN_WIDTH[scale] || (scale === "md" && [839, 640, 480].includes(width))) {
       await page.screenshot({ animations: "disabled", path: join(outDir, `desktop-${scale}-${width}.png`) });
     }
     if (scale === "md" && width === 640) {
-      await page.getByRole("button", { name: "Show project list" }).click();
-      const drawer = page.getByRole("dialog", { name: "Project list" });
-      await assertPanelCorners(drawer);
-      const drawerBox = (await drawer.boundingBox())!;
-      assert.equal(drawerBox.y, 0);
-      assert.equal(drawerBox.x, 0);
-      const scrim = await page.locator('[data-slot="dialog-overlay"]').evaluate((el) => {
-        const g = globalThis as unknown as BrowserGlobal;
-        const base = g.getComputedStyle(el);
-        const before = g.getComputedStyle(el, "::before");
-        return {
-          overlayBg: base.backgroundColor,
-          scrimBg: before.backgroundColor,
-          scrimPointerEvents: before.pointerEvents,
-          scrimLeft: Number.parseFloat(before.left),
-          scrimRight: before.right,
-          scrimBottom: before.bottom,
-          scrimRadius: before.borderRadius,
-        };
-      });
-      assert.equal(scrim.overlayBg, "rgba(0, 0, 0, 0)", `Drawer overlay must use a separate scrim, got ${scrim.overlayBg}`);
-      assert.equal(scrim.scrimBg, "rgba(28, 25, 23, 0.3)", `Drawer workspace scrim missing, got ${scrim.scrimBg}`);
-      assert.equal(scrim.scrimPointerEvents, "none");
-      assert.equal(scrim.scrimLeft, 0);
-      assert.equal(scrim.scrimRight, "0px");
-      assert.equal(scrim.scrimBottom, "0px");
-      assert.equal(scrim.scrimRadius, "0px");
-      await page.screenshot({ animations: "disabled", path: join(outDir, "desktop-md-839-list.png") });
-      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
-      await page.mouse.click(drawerBox.width + 10, 10);
+      await page.getByRole("button", { name: "Open projects" }).click();
+      const drawer = page.getByRole("dialog", { name: "Projects" });
+      await drawer.getByRole("navigation", { name: "Projects" }).waitFor();
+      const drawerBox = await drawer.boundingBox();
+      assert.ok(drawerBox && drawerBox.x >= 0 && drawerBox.x + drawerBox.width <= width);
+      await page.screenshot({ animations: "disabled", path: join(outDir, "desktop-md-640-list.png") });
+      await page.mouse.click(drawerBox.x < width / 2 ? width - 1 : 1, HEIGHT_PX - 1);
       await drawer.waitFor({ state: "hidden", timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     }
     if (scale === "md" && (width === 839 || width === 960)) {
@@ -435,33 +409,33 @@ async function verifyWorkPanelWidths(page: Page, scale: typeof SCALES[number], o
   assert.equal(await readSaved(), saved, "Resizing the window changed the saved pane widths");
 }
 
-async function verifyUsageTones(page: Page): Promise<void> {
+async function verifyUsageMeters(page: Page): Promise<void> {
   let utilization = 0;
   const quotaUrl = `**${API_PATHS.quota}*`;
   const resetsAt = Math.floor(Date.now() / 1000) + 3600;
   await page.route(quotaUrl, (route) => route.fulfill({ json: {
     groups: [{ vendor: "claude", id: "claude", windows: { five_hour: { utilization, resetsAt, status: "allowed" } } }],
   } satisfies QuotaResponse }));
-  const fills = { light: new Set<string>(), dark: new Set<string>() };
-  const button = page.locator("nav .hourglass-trigger");
+
+  const button = page.getByRole("button", { name: "Usage" });
   const popover = page.getByRole("dialog", { name: "Usage" });
   try {
-    for (const [used, tone] of [[0.5, "normal"], [0.85, "warning"], [1, "full"]] as const) {
+    for (const used of [0.5, 0.85, 1]) {
       utilization = used;
       await button.click();
       await popover.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-      const sand = page.locator(`[data-testid="rail-usage-icon"][data-tone="${tone}"] .hourglass-sand-bottom`);
-      await sand.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+      const meter = popover.locator(`[role="progressbar"][aria-valuenow="${used * 100}"]`);
+      await meter.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
       for (const theme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme: theme });
         await page.locator(`html[data-ui-theme="${theme}"]`).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-        fills[theme].add(await sand.evaluate((el) => (globalThis as unknown as BrowserGlobal).getComputedStyle(el).fill));
+        const bar = await meter.boundingBox();
+        const fill = await meter.locator("span").boundingBox();
+        assert.ok(bar && fill && fill.width > 0 && Math.abs(fill.width - bar.width * used) < 1, theme + ": Usage meter shows the wrong fraction");
       }
       await page.keyboard.press("Escape");
       await popover.waitFor({ state: "hidden", timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     }
-    assert.equal(fills.light.size, 3, "Light Usage indicator collapses distinct states to one color");
-    assert.equal(fills.dark.size, 3, "Dark Usage indicator collapses distinct states to one color");
   } finally {
     await page.unroute(quotaUrl);
     await page.emulateMedia({ colorScheme: null });
@@ -472,6 +446,7 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
   const context = await browser.newContext({ deviceScaleFactor: 2, viewport: { width: WIDE_PX, height: HEIGHT_PX } });
   try {
     const page = await context.newPage();
+    page.setDefaultTimeout(VERIFY_SMOKE_STEP_TIMEOUT_MS);
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(loginUrl);
@@ -486,7 +461,7 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
       }, { key: SCALE_KEY, value: scale });
       await page.reload();
       await page.locator("#root textarea").first().waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-      await page.locator("nav .project-row button").first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+      await page.locator("nav li button").first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
       await page.locator('[data-panel][id="list"]').waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
 
       for (const width of [MIN_WIDTH[scale], 839, 700, 480, 375]) {
@@ -506,7 +481,7 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
 
       await page.setViewportSize({ width: WIDE_PX, height: HEIGHT_PX });
       assertColumns(await settledWidths(page), `${scale} back at ${WIDE_PX}px`);
-      const draft = page.locator("#chat .composer-frame textarea");
+      const draft = page.locator("#chat .t-box textarea");
       assert.equal(await draft.inputValue(), DRAFT, `${scale} back at ${WIDE_PX}px: the draft typed in the narrow window is gone`);
       await draft.fill("");
 
@@ -518,9 +493,7 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
 
         // Keyboard Tab focus onto a standard Button renders a visible 2px solid focus outline.
         await page.setViewportSize({ width: WIDE_PX, height: HEIGHT_PX });
-        const search = page.locator('#list input[type="search"]');
-        await search.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-        await search.focus();
+        await page.locator("nav .t-group-toggle").first().focus();
         await page.keyboard.press("Shift+Tab");
         const ring = await page.evaluate(() => {
           const g = globalThis as unknown as BrowserGlobal;
@@ -528,7 +501,7 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
           if (!el) return null;
           const cs = g.getComputedStyle(el);
           return {
-            label: el.getAttribute("aria-label"),
+            label: el.textContent,
             focusVisible: el.matches(":focus-visible"),
             outlineStyle: cs.outlineStyle,
             outlineWidth: cs.outlineWidth,
@@ -540,7 +513,7 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
         );
       }
     }
-    await verifyUsageTones(page);
+    await verifyUsageMeters(page);
     assert.deepEqual(errors, [], `Shell width check hit page errors: ${errors.join("; ")}`);
   } finally {
     await context.close();

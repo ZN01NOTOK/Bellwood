@@ -2,31 +2,24 @@ import { useCallback, useLayoutEffect } from "react";
 import { ChatHost } from "../chat-host.tsx";
 import { localClient } from "../client.ts";
 import type { ShellContent, ShellModel } from "../components/WorkPanelShell.tsx";
-import { useDesktopSwitch, useLongWait } from "../desktop-switch.ts";
+import { useDesktopRetry, useLongWait } from "../desktop-retry.ts";
 import { useNativeWindowMinSizeSync } from "../desktop-window-bridge.ts";
 import { DeviceScope, FleetLooks } from "../device-scope.tsx";
 import { useComputersDrafts } from "../settings-drafts.ts";
 import type { ShellGate } from "../shell-gate.ts";
 import { nativeWindowMinSizePx, useDesktopShellFloor } from "../shell-layout.ts";
 import { TargetButton } from "../ui/button.tsx";
-import { Confirm } from "../ui/confirm.tsx";
 import { Empty, LoadFailed } from "../ui/empty.tsx";
 import { Loader } from "../ui/loader.tsx";
 import { Toast, ToastPlace } from "../ui/toast.tsx";
 import { useUnsavedGuard } from "../unsaved-guard.tsx";
-import type { DiscardQuestion } from "../unsaved-guard.tsx";
 import { dialogTabOf, sectionForDialogTab } from "../workbench-nav.ts";
 import { chatPlaceOf } from "./chat-place.ts";
 import { desktopViews } from "./views.tsx";
 import type { DesktopViews } from "./views.tsx";
 
-export function DesktopDiscard({ open, onKeep, onDiscard }: DiscardQuestion) {
-  return <Confirm id="unsaved" open={open} verb="Discard" out="Keep editing" onConfirm={onDiscard} onClose={onKeep}>Discard your changes?</Confirm>;
-}
-
-/** What the new desktop shows before there is a workbench to show. Settings cannot open here, so the way back stands under it. */
 export function DesktopGate({ gate }: { gate: ShellGate }) {
-  const { problem, switchTo, dismiss } = useDesktopSwitch();
+  const { problem, retry, dismiss } = useDesktopRetry();
   const isLoading = gate.kind === "loading";
   const isLong = useLongWait(isLoading);
   return (
@@ -36,9 +29,9 @@ export function DesktopGate({ gate }: { gate: ShellGate }) {
         {gate.kind === "signed-out" && <Empty>Not signed in{gate.lines.map((line) => <p key={line}>{line}</p>)}</Empty>}
         {gate.kind === "failed" && <LoadFailed onRetry={gate.retry}><span title={gate.tip}>{gate.text}</span>{gate.hint && <p>{gate.hint}</p>}</LoadFailed>}
       </main>
-      {(!isLoading || isLong) && (
+      {isLong && (
         <footer className="flex shrink-0 justify-center p-6">
-          <TargetButton onClick={() => switchTo("legacy")}>Back to current desktop</TargetButton>
+          <TargetButton onClick={retry}>Try again</TargetButton>
         </footer>
       )}
       {problem !== null && (

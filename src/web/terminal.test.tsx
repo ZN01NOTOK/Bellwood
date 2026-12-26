@@ -1,9 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ProjectFolder } from "../shared/index.ts";
 import { ProjectTerminalPane, ProjectTerminalTrigger } from "./components/ProjectTerminalPane.tsx";
-import { TERMINAL_PANE_KEY_STEP_PX } from "./limits.ts";
 import type { TerminalPaneState } from "./terminal-model.ts";
 
 const FOLDERS: readonly ProjectFolder[] = [
@@ -67,28 +66,18 @@ describe("ProjectTerminalTrigger (T1, T2)", () => {
   });
 });
 
-describe("ProjectTerminalPane desktop inline bottom pane and 390x844 mobile sheet (T1, T2, T3, T6, T12)", () => {
-  it("renders zero DOM when collapsed and renders an inline resizable warm-paper bottom pane (no modal dialog) when expanded on desktop", async () => {
+describe("ProjectTerminalPane on phones", () => {
+  it("mounts a full-screen sheet only when open and routes Clear, End and Hide separately", async () => {
     const user = userEvent.setup();
     const onHide = vi.fn();
     const onEnd = vi.fn();
     const onClear = vi.fn();
-    const onResizeHeightPx = vi.fn();
-    const onCommitHeightPx = vi.fn();
-    const onResetHeight = vi.fn();
 
     const { rerender, container } = render(
       <ProjectTerminalPane
         state={{ ...RUNNING_STATE, open: false }}
         folders={FOLDERS}
-        mobile={false}
-        heightPx={280}
-        minHeightPx={166}
-        maxHeightPx={520}
         outputLines={[]}
-        onResizeHeightPx={onResizeHeightPx}
-        onCommitHeightPx={onCommitHeightPx}
-        onResetHeight={onResetHeight}
         onHide={onHide}
         onEnd={onEnd}
         onRestart={vi.fn()}
@@ -104,14 +93,7 @@ describe("ProjectTerminalPane desktop inline bottom pane and 390x844 mobile shee
       <ProjectTerminalPane
         state={RUNNING_STATE}
         folders={FOLDERS}
-        mobile={false}
-        heightPx={280}
-        minHeightPx={166}
-        maxHeightPx={520}
         outputLines={["~/work/harborpay $ git status -sb", "## main...origin/main"]}
-        onResizeHeightPx={onResizeHeightPx}
-        onCommitHeightPx={onCommitHeightPx}
-        onResetHeight={onResetHeight}
         onHide={onHide}
         onEnd={onEnd}
         onRestart={vi.fn()}
@@ -122,15 +104,8 @@ describe("ProjectTerminalPane desktop inline bottom pane and 390x844 mobile shee
       />,
     );
 
-    expect(screen.queryByRole("dialog")).toBeNull();
-    const separator = screen.getByRole("separator", { name: "Resize terminal" });
-    expect(separator).toHaveAttribute("aria-orientation", "horizontal");
-    fireEvent.keyDown(separator, { key: "ArrowUp" });
-    expect(onCommitHeightPx).toHaveBeenCalledWith(280 + TERMINAL_PANE_KEY_STEP_PX);
-    fireEvent.keyDown(separator, { key: "ArrowDown" });
-    expect(onCommitHeightPx).toHaveBeenCalledWith(280 - TERMINAL_PANE_KEY_STEP_PX);
-    fireEvent.doubleClick(separator);
-    expect(onResetHeight).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog", { name: "Terminal" })).toHaveAttribute("data-fullscreen");
+    expect(screen.getByText(/git status -sb/)).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Clear" }));
     expect(onClear).toHaveBeenCalledTimes(1);
@@ -148,14 +123,7 @@ describe("ProjectTerminalPane desktop inline bottom pane and 390x844 mobile shee
       <ProjectTerminalPane
         state={EXITED_ERROR_STATE}
         folders={[FOLDERS[0]!]}
-        mobile={false}
-        heightPx={280}
-        minHeightPx={166}
-        maxHeightPx={520}
         outputLines={["exit 1"]}
-        onResizeHeightPx={vi.fn()}
-        onCommitHeightPx={vi.fn()}
-        onResetHeight={vi.fn()}
         onHide={vi.fn()}
         onEnd={vi.fn()}
         onRestart={onRestart}
@@ -181,14 +149,7 @@ describe("ProjectTerminalPane desktop inline bottom pane and 390x844 mobile shee
       <ProjectTerminalPane
         state={RUNNING_STATE}
         folders={[FOLDERS[0]!]}
-        mobile
-        heightPx={280}
-        minHeightPx={166}
-        maxHeightPx={520}
         outputLines={["$ "]}
-        onResizeHeightPx={vi.fn()}
-        onCommitHeightPx={vi.fn()}
-        onResetHeight={vi.fn()}
         onHide={vi.fn()}
         onEnd={vi.fn()}
         onRestart={vi.fn()}
@@ -206,6 +167,9 @@ describe("ProjectTerminalPane desktop inline bottom pane and 390x844 mobile shee
     expect(onInput).toHaveBeenLastCalledWith("\t");
     await user.click(screen.getByRole("button", { name: "Esc" }));
     expect(onInput).toHaveBeenLastCalledWith("\x1b");
+    await user.click(screen.getByRole("button", { name: "↑" }));
+    await user.click(screen.getByRole("button", { name: "↓" }));
+    expect(onInput.mock.calls).toEqual([["\x03"], ["\t"], ["\x1b"], ["\x1b[A"], ["\x1b[B"]]);
     await user.click(screen.getByRole("button", { name: "Clear" }));
     expect(onClear).toHaveBeenCalledTimes(1);
   });
@@ -221,14 +185,7 @@ describe("ProjectTerminalPane desktop inline bottom pane and 390x844 mobile shee
       <ProjectTerminalPane
         state={homeRunning}
         folders={[]}
-        mobile={false}
-        heightPx={280}
-        minHeightPx={166}
-        maxHeightPx={520}
         outputLines={["~ $ pwd", "/Users/alex"]}
-        onResizeHeightPx={vi.fn()}
-        onCommitHeightPx={vi.fn()}
-        onResetHeight={vi.fn()}
         onHide={vi.fn()}
         onEnd={vi.fn()}
         onRestart={vi.fn()}
@@ -246,14 +203,7 @@ describe("ProjectTerminalPane desktop inline bottom pane and 390x844 mobile shee
       <ProjectTerminalPane
         state={homeRunning}
         folders={[FOLDERS[0]!]}
-        mobile={false}
-        heightPx={280}
-        minHeightPx={166}
-        maxHeightPx={520}
         outputLines={["~ $ pwd"]}
-        onResizeHeightPx={vi.fn()}
-        onCommitHeightPx={vi.fn()}
-        onResetHeight={vi.fn()}
         onHide={vi.fn()}
         onEnd={vi.fn()}
         onRestart={vi.fn()}
@@ -269,14 +219,7 @@ describe("ProjectTerminalPane desktop inline bottom pane and 390x844 mobile shee
       <ProjectTerminalPane
         state={{ ...RUNNING_STATE, phase: "exited", status: "exited", closeReason: "folder_detached" }}
         folders={[]}
-        mobile={false}
-        heightPx={280}
-        minHeightPx={166}
-        maxHeightPx={520}
         outputLines={[]}
-        onResizeHeightPx={vi.fn()}
-        onCommitHeightPx={vi.fn()}
-        onResetHeight={vi.fn()}
         onHide={vi.fn()}
         onEnd={vi.fn()}
         onRestart={vi.fn()}

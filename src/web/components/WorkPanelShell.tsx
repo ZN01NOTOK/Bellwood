@@ -1,7 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { useHubQueryClient } from "../query-client.ts";
-import { webErrorText } from "../format.ts";
-import { useCallback, useContext } from "react";
+import { useCallback } from "react";
 import type * as React from "react";
 import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState, type TaskGraph, type WorkerId, type WorkerWorkspace } from "../../shared/index.ts";
 import { isDeviceWritable, isReadOnly, routeDeviceOf } from "../devices.ts";
@@ -17,20 +16,16 @@ import { findBoundTaskNode, resolveWorkerHeaderStatus, type BoundTaskNode } from
 import { PanelBody, PanelState } from "../ui/panel.tsx";
 import { InfoTab } from "./InfoTab.tsx";
 import { useWorkAccess } from "../work-visit.ts";
-import { useWorkPage } from "../useWorkPage.ts";
 import { WorkerFacts } from "./WorkerEvidence.tsx";
-import { activityFact } from "../worker-facts.ts";
-import { Button } from "../ui/button.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
 import { SideChatActionBar } from "./SideChatActionBar.tsx";
 import { WorkerDetailHeader, readonlyFallbackNoticeOf, workerMenuFactsOf } from "./WorkerDetail.tsx";
-import { WorkOverview } from "./WorkOverview.tsx";
 import { WorkPanel, WorkPanelDetailHeader, WorkPanelTabsSheet } from "./WorkPanel.tsx";
 
 export type ShellModel = ReturnType<typeof useShellModel>;
 export type ShellContent = NonNullable<ShellModel["content"]>;
 
-export function WorkerPane({
+function WorkerPane({
   model: { state, hub },
   content: c,
   mobile,
@@ -83,8 +78,7 @@ export function WorkerPane({
   );
 }
 
-export function WorkerHeaderSlot({
-  mobile,
+function WorkerHeaderSlot({
   title,
   workerId,
   meta,
@@ -101,11 +95,9 @@ export function WorkerHeaderSlot({
   readOnly,
   backLabel,
   onBack,
-  onClose,
   onStop,
   onEnd,
 }: {
-  mobile: boolean;
   title: string;
   workerId?: WorkerId | null | undefined;
   meta: WorkerEntry | undefined;
@@ -122,7 +114,6 @@ export function WorkerHeaderSlot({
   readOnly: boolean;
   backLabel: string;
   onBack: () => void;
-  onClose?: () => void;
   onStop: () => void;
   onEnd: () => void;
 }) {
@@ -130,10 +121,7 @@ export function WorkerHeaderSlot({
   const rawVendor = meta?.vendor ?? session?.vendor;
   const knownVendor = isAgentVendor(rawVendor);
   const catalog = useModelCatalog(knownVendor ? rawVendor : DEFAULT_AGENT_VENDOR);
-  const record = useContext(WorkerFacts);
-  const active = !mobile && !boundNode && !sideChatPm && meta && !ended ? activityFact(meta, record) : null;
-  const status = active?.activityUnknown ? null : active?.status ??
-    resolveWorkerHeaderStatus({ worker: meta, boundNode, graphStatus, session, ended });
+  const status = resolveWorkerHeaderStatus({ worker: meta, boundNode, graphStatus, session, ended });
   const running = !ended && !readOnly && (session?.status === "running" || session?.activity === "working" || session?.activity === "preparing");
   const isolation = workerReadonly ? readonlyFallbackNoticeOf(server.readonlySandbox, workerWorkspace) : null;
   const facts = workerMenuFactsOf({
@@ -153,13 +141,11 @@ export function WorkerHeaderSlot({
       workerId={workerId ?? meta?.workerId ?? null}
       title={title}
       status={status}
-      endedWithoutStep={ended && !boundNode}
       facts={facts}
       onStop={running ? onStop : null}
       onEnd={!sideChatPm && !ended && !readOnly ? onEnd : null}
       backLabel={backLabel}
       onBack={onBack}
-      {...(onClose !== undefined ? { onClose } : {})}
     />
   );
 }
@@ -205,7 +191,7 @@ interface WorkPanelShellProps {
   openFiles: (id?: number) => void;
   model: ShellModel;
   content: ShellContent;
-  layout: "side" | "sheet" | "page";
+  layout: "page";
   onBack: () => void;
   onCloseMobile: () => void;
   onSwitchMobileTab: (tab: Exclude<WorkPanelTab, "info">) => void;
@@ -222,23 +208,15 @@ export function PmWorkPanel({
   onOpenGraphWorker,
   openFiles,
 }: WorkPanelShellProps) {
-  const { navigate, current, route } = model;
+  const { current, route } = model;
   const { guard } = useUnsavedGuard();
-  const mobile = layout === "page";
   const pm = c.profile;
   const pmId = pm?.id ?? c.active?.pm?.id ?? null;
 
   function closePanel() {
     guard(() => {
-      if (mobile) {
-        if (pm === null) onCloseMobile();
-        else onBack();
-        return;
-      }
-      c.toggleRail(false);
-      if (route?.view === "conversation") return;
-      if (c.active === null) c.routerSummary.onSelect();
-      else navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
+      if (pm === null) onCloseMobile();
+      else onBack();
     });
   }
 
@@ -246,86 +224,38 @@ export function PmWorkPanel({
     guard(() => {
       if (next === "info") {
         if (pmId !== null && pm === null) c.openProfile(pmId);
-      } else if (mobile && pm !== null) {
+      } else if (pm !== null) {
         onSwitchMobileTab(next);
       } else {
         c.setWorkTab(next);
-        if (!mobile) {
-          c.toggleRail(true);
-          if (route?.view !== "conversation" && c.active !== null) {
-            navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
-          }
-        }
       }
     });
   }
 
-  const work = useWorkAccess();
-  const { openAsk: focusAsk, openWorkerConversation, toggleRail } = c;
+  const { openAsk: focusAsk, openWorkerConversation } = c;
   const openAsk = useCallback((id: number) => {
-    if (layout === "page") onCloseMobile();
-    if (layout === "sheet") {
-      if (work?.visit.target.view === "original") work.reveal?.();
-      toggleRail(false);
-    }
+    onCloseMobile();
     focusAsk(id);
-  }, [layout, onCloseMobile, toggleRail, focusAsk, work]);
-  const { open: openRouterCard } = c.routerCard;
-  const openRouter = useCallback((card: string) => guard(() => openRouterCard(card)), [guard, openRouterCard]);
+  }, [onCloseMobile, focusAsk]);
   const openWorker = useCallback(
     (id: number) => guard(() => {
-      if (!mobile) toggleRail(true);
       openWorkerConversation(id);
     }),
-    [guard, mobile, toggleRail, openWorkerConversation],
+    [guard, openWorkerConversation],
   );
 
   const page = c.profilePage;
   const routeKey = `${route ? routeHash(route) : ""}/${current.key}/${c.active?.id ?? ""}`;
   const readOnly = isReadOnly(current.status);
 
-  if (!mobile && pm === null) {
-    return (
-      <WorkOverview
-        layout={layout === "sheet" ? "sheet" : "side"}
-        pmId={pmId}
-        routeKey={routeKey}
-        graphs={c.railGraphs}
-        workers={c.railWorkers}
-        waiting={c.railWaiting}
-        readOnly={readOnly}
-        onClose={closePanel}
-        onOpenWorker={openWorker}
-        {...(onOpenGraphWorker !== undefined ? { onOpenGraphWorker } : {})}
-        onOpenAsk={openAsk}
-        onOpenRouter={openRouter}
-        onNeedWorkers={c.ensureWorkers}
-      />
-    );
-  }
-
-  // On desktop the profile replaces the work list only while it shows, so closing it brings back whatever the panel was.
-  const closeProfile = mobile ? closePanel : () => guard(() => {
-    if (c.active === null) c.routerSummary.onSelect();
-    else navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
-  });
   const info = pm === null ? undefined : {
     label: `${pm.name}'s settings`,
-    // Desktop and phone share this tree so a draft in the profile survives a window resize across the layouts.
-    body: renderInfoTab(model, c, pm, closeProfile, openFiles, openWorker, guard),
-    detailHeader: page === null ? (mobile ? undefined : (
-      <WorkPanelDetailHeader
-        title={<h1 className="type-panel-title truncate text-foreground">Profile</h1>}
-        backLabel="Back"
-        onClose={closeProfile}
-        closeLabel="Close profile"
-      />
-    )) : (
+    body: renderInfoTab(model, c, pm, closePanel, openFiles, openWorker, guard),
+    detailHeader: page === null ? undefined : (
       <WorkPanelDetailHeader
         title={<h1 className="type-panel-title truncate text-foreground">{infoPageTitle(page)}</h1>}
-        backLabel={mobile ? "Back to Info" : "Back to profile"}
+        backLabel="Back to Info"
         onBack={() => guard(() => c.openProfile(pm.id))}
-        {...(mobile ? {} : { onClose: closeProfile, closeLabel: "Close profile" })}
       />
     ),
   };
@@ -342,7 +272,7 @@ export function PmWorkPanel({
       asks={c.railAsks}
       onSelectTab={selectTab}
       onClose={closePanel}
-      {...(mobile ? { onBack: closePanel, backLabel: "Back to conversation" } : {})}
+      onBack={closePanel} backLabel="Back to conversation"
       onOpenWorker={openWorker}
       {...(onOpenGraphWorker !== undefined ? { onOpenGraphWorker } : {})}
       onOpenAsk={openAsk}
@@ -350,23 +280,6 @@ export function PmWorkPanel({
       info={info}
     />
   );
-}
-
-function workerBackLabel({ sideChat, mobile, origin, railOpen, pmName }: {
-  sideChat: boolean;
-  mobile: boolean;
-  origin: ShellModel["navigation"]["previousPage"];
-  railOpen: boolean;
-  pmName: string | null;
-}): string {
-  if (sideChat && (mobile || origin?.view === "worker")) return "Back to previous panel";
-  if (mobile) return "Back";
-  if (origin?.view === "router") return "Back to Router";
-  if (origin?.view === "worker") return "Back";
-  if (origin?.view === "files") return "Back to files";
-  if (origin?.view === "profile") return "Back to profile";
-  if (railOpen) return "Back to work";
-  return pmName === null ? "Back" : `Back to ${pmName}`;
 }
 
 export function WorkerWorkPanel({
@@ -382,8 +295,7 @@ export function WorkerWorkPanel({
   isCurrent: () => boolean;
   workerId: number;
 }) {
-  const { state, hub, current, navigate } = model;
-  const mobile = layout === "page";
+  const { state, hub, current } = model;
   const meta = c.railWorkers.find((w) => w.conversationId === workerId);
   const workerEntityId = meta?.workerId ?? c.workerView?.workerId ?? c.workerLine?.workerId ?? null;
   const bound = findBoundTaskNode(c.railGraphs, workerEntityId);
@@ -393,29 +305,19 @@ export function WorkerWorkPanel({
   const end = useMutation({ mutationFn: () => hub.client.postEndWorker(workerId) }, useHubQueryClient());
   const sideChat = (c.workerView?.workerKind ?? meta?.workerKind) === "side_chat";
   const access = useWorkAccess();
-  const lookup = useWorkPage(access, !mobile && workerEntityId && !sideChat && !bound ?
-    { window: "workers", search: "#" + workerEntityId } : null);
-  const worker = lookup.first?.kind === "workers" ? lookup.first.items.find(w => w.conversationId === workerId) : undefined;
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
-  // Back leaves the panel as it was before the Worker opened; Close also closes the work panel.
-  const origin = mobile ? null : model.navigation.previousPage;
   const parent = c.active?.pm && c.active.pm.archivedAt == null
     ? { view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) } as const : { view: "router" } as const;
   function exit() {
     if (!model.navigation.backToPreviousPage()) model.replace(parent);
   }
-  function close() {
-    c.toggleRail(false);
-    navigate(parent);
-  }
 
   return (
-    <WorkerFacts.Provider value={worker ?? (access && !bound && !sideChat ? null : undefined)}><WorkPanel
+    <WorkerFacts.Provider value={access && !bound && !sideChat ? null : undefined}><WorkPanel
       layout={layout}
       label={title}
       header={
         <WorkerHeaderSlot
-          mobile={mobile}
           title={title}
           workerId={workerEntityId}
           meta={meta}
@@ -430,27 +332,19 @@ export function WorkerWorkPanel({
           sideChatPm={sideChat ? c.workerPmEntry?.name ?? "PM" : undefined}
           workerReadonly={sideChat || c.workerLine?.readonly === true}
           readOnly={isReadOnly(current.status)}
-          backLabel={workerBackLabel({ sideChat, mobile, origin, railOpen: c.railOpen, pmName: c.workerPmEntry?.name ?? null })}
-          onBack={mobile && !sideChat ? onBack : exit}
-          {...(mobile ? {} : { onClose: close })}
+          backLabel={sideChat ? "Back to previous panel" : "Back"}
+          onBack={!sideChat ? onBack : exit}
           onStop={() => void hub.stop(workerId)}
           onEnd={() => end.mutate()}
         />
       }
     >
       <PanelBody mode="edge">
-        {!mobile && !ended && end.isError && (
-          <div role="alert" className="panel-col-pad py-2 type-row wrap-anywhere text-danger">Couldn’t end Worker. {webErrorText(end.error).text}</div>
-        )}
         {sideChat && !ended && !isReadOnly(current.status) && (
           <SideChatActionBar key={workerId} conversationId={workerId} pmName={c.workerPmEntry?.name ?? "PM"}
             onCloseWithoutSending={() => hub.client.postEndWorker(workerId)} onExited={() => { if (isCurrent()) exit(); }} />
         )}
-        <WorkerPane model={model} content={c} mobile={mobile} notices={notices} workerId={workerId}
-          top={lookup.failed && <div role="alert" className="flex items-center justify-between gap-2 py-2 type-row">
-            Couldn’t load Worker records
-            <Button variant="ghost" size="sm" onClick={lookup.retry}>Retry</Button>
-          </div>} />
+        <WorkerPane model={model} content={c} mobile notices={notices} workerId={workerId} />
       </PanelBody>
     </WorkPanel></WorkerFacts.Provider>
   );

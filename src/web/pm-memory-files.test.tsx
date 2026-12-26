@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   API_PATHS,
   MEMORY_MAX_FILES,
@@ -32,7 +32,12 @@ import {
   openFirstConversation,
 } from "./test-utils.ts";
 
+import { pointerClick } from "./test-pointer.ts";
+
+beforeAll(async () => { await import("./next/index.tsx"); });
+
 afterEach(() => {
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
   resetQueryClient();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -50,16 +55,22 @@ function singlePmSnapshot(): StateSnapshot {
 
 async function openProfile(api: FakeApi, snapshot: StateSnapshot) {
   const user = userEvent.setup();
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1280 });
   openFirstConversation(snapshot);
   api.install();
   installFakeWebSocket();
   render(<App />);
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
-  await user.click(await screen.findByRole("button", { name: "View 小林's profile" }));
-  const page = await screen.findByRole("complementary", { name: "小林's settings" });
-  const nav = await within(page).findByRole("navigation", { name: "Project manager settings pages" });
-  return { user, page, nav };
+  const chat = await screen.findByRole("log");
+  await user.click(within(chat.closest("section")!).getByRole("button", { name: /小林|demo/ }));
+  const row = await screen.findByRole("button", { name: /^Memory/ });
+  return { user, nav: row.closest("section")! };
+}
+
+async function editMemory() {
+  await pointerClick(await screen.findByRole("button", { name: "MEMORY.md" }));
+  return screen.findByRole("textbox", { name: "MEMORY.md" });
 }
 
 describe("Memory page lazy file loading, CRUD, and caps", () => {
@@ -113,57 +124,64 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
       return { status: 204 };
     };
 
-    const { user, page, nav } = await openProfile(api, snapshot);
+    const { user, nav } = await openProfile(api, snapshot);
 
-    const memoryRow = within(nav).getByRole("button", { name: /^Memory(?:,|$)/ });
+    const memoryRow = within(nav).getByRole("button", { name: /^Memory/ });
     const historyRow = within(nav).getByRole("button", { name: /^History/ });
     expect(within(nav).queryByRole("button", { name: /^Memory files/ })).toBeNull();
     expect(memoryRow.compareDocumentPosition(historyRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(api.callsTo("GET", /\/api\/memory\/pm:1\/files$/)).toHaveLength(0);
 
     await user.click(memoryRow);
-    const memoryGroup = await within(page).findByRole("region", { name: "Memory files" });
+    const memoryGroup = await screen.findByRole("region", { name: "Memory" });
     expect(await within(memoryGroup).findByText("architecture.md")).toBeInTheDocument();
     expect(api.callsTo("GET", /\/api\/memory\/pm:1\/files$/)).toHaveLength(1);
     expect(memoryGroup.textContent).not.toContain("·");
     expect(memoryGroup.textContent).not.toMatch(/\/\s*50|1\s*MB/);
 
-    await user.click(within(memoryGroup).getByRole("button", { name: "Edit architecture.md" }));
-    const editor = await within(memoryGroup).findByRole("textbox", { name: "architecture.md content" });
+    await user.click(within(memoryGroup).getByRole("button", { name: "architecture.md" }));
+    const editor = await screen.findByRole("textbox", { name: "architecture.md" });
     expect(editor).toHaveValue("# Architecture\nLayered daemon + web");
     expect(api.callsTo("GET", /\/api\/memory\/pm:1\/files\/architecture\.md$/)).toHaveLength(1);
-
     await user.clear(editor);
     await user.type(editor, "# Updated architecture");
-    await user.click(within(memoryGroup).getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.callsTo("PUT", /\/api\/memory\/pm:1\/files\/architecture\.md$/)).toHaveLength(1));
     expect(store.get("architecture.md")?.content).toBe("# Updated architecture");
 
-    await user.click(within(memoryGroup).getByRole("button", { name: "New" }));
-    const pathInput = within(memoryGroup).getByLabelText("File path");
-    await user.type(pathInput, "../escape.md");
-    expect(within(memoryGroup).getByRole("alert")).toBeInTheDocument();
-    expect(within(memoryGroup).getByRole("button", { name: "Save" })).toBeDisabled();
-
-    await user.clear(pathInput);
-    await user.type(pathInput, "MEMORY.md");
-    expect(within(memoryGroup).getByRole("alert")).toHaveTextContent(/MEMORY\.md/i);
-    expect(within(memoryGroup).getByRole("button", { name: "Save" })).toBeDisabled();
-
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(await screen.findByRole("button", { name: "New file" }));
+    const form = within(await screen.findByRole("dialog", { name: "New file" }));
+    const pathInput = form.getByLabelText("Name");
+    for (const path of ["../escape.md", "MEMORY.md"]) {
+      await user.clear(pathInput);
+      await user.type(pathInput, path);
+      expect(form.getByRole("alert")).toBeInTheDocument();
+      if (path === "MEMORY.md") expect(form.getByRole("alert")).toHaveTextContent(/MEMORY\.md/i);
+      const create = form.getByRole("button", { name: "Create" });
+      expect(create).toHaveAttribute("aria-disabled", "true");
+      await pointerClick(create);
+      expect(store.size).toBe(1);
+    }
     await user.clear(pathInput);
     await user.type(pathInput, "notes/conventions.md");
-    const contentInput = within(memoryGroup).getByRole("textbox", { name: "Content" });
+    await user.click(form.getByRole("button", { name: "Create" }));
+    const contentInput = await screen.findByRole("textbox", { name: "notes/conventions.md" });
     await user.type(contentInput, "# Conventions\nUse strict TypeScript");
-    await user.click(within(memoryGroup).getByRole("button", { name: "Save" }));
-    expect(await within(memoryGroup).findByText("conventions.md")).toBeInTheDocument();
-    expect(store.get("notes/conventions.md")?.content).toBe("# Conventions\nUse strict TypeScript");
-
-    await user.click(within(memoryGroup).getByRole("button", { name: "Delete architecture.md" }));
-    expect(within(memoryGroup).getByText("Referenced by Memory. Deleting breaks that [index] link.")).toBeInTheDocument();
-    expect(within(memoryGroup).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-    await user.click(within(memoryGroup).getByRole("button", { name: "Delete file" }));
-    await waitFor(() => expect(within(memoryGroup).queryByText("architecture.md")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(store.get("notes/conventions.md")?.content).toBe("# Conventions\nUse strict TypeScript"));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByText("notes/conventions.md")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "architecture.md" }));
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    const dialog = within(await screen.findByRole("alertdialog", { name: "Delete" }));
+    expect(dialog.getByText(/MEMORY\.md links to it/)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    expect(store.has("architecture.md")).toBe(true);
+    await pointerClick(dialog.getByRole("button", { name: "Delete" }));
+    await screen.findByText("notes/conventions.md");
     expect(store.has("architecture.md")).toBe(false);
+    expect(screen.queryByText("architecture.md")).toBeNull();
   });
 
   it("returns to the remounted Memory row after a keyboard discard", async () => {
@@ -171,19 +189,20 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     const api = new FakeApi(snapshot);
     api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId }) });
     api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
-    const { user, page, nav } = await openProfile(api, snapshot);
-    const memory = { name: /^Memory(?:,|$)/ };
+    const { user, nav } = await openProfile(api, snapshot);
+    const memory = { name: /^Memory/ };
     within(nav).getByRole("button", memory).focus();
     await user.keyboard("{Enter}");
-    const back = within(page).getByRole("button", { name: "Back to profile" });
+    const back = await screen.findByRole("button", { name: "Back" });
     expect(back).toHaveFocus();
-    await user.type(await within(page).findByRole("textbox", { name: "Memory" }), "draft");
-    back.focus();
+    await user.type(await editMemory(), "draft");
+    screen.getByRole("button", { name: "Back" }).focus();
     await user.keyboard("{Enter}");
-    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    const dialog = await screen.findByRole("alertdialog", { name: "Discard" });
     within(dialog).getByRole("button", { name: "Discard" }).focus();
     await user.keyboard("{Enter}");
-    const row = await within(page).findByRole("button", memory);
+    await user.click(await screen.findByRole("button", { name: "Back" }));
+    const row = await screen.findByRole("button", memory);
     await waitFor(() => expect(row).toHaveFocus());
   });
 
@@ -193,23 +212,23 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
     api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
 
-    const { user, page, nav } = await openProfile(api, snapshot);
-    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
-    const box = await within(page).findByRole("textbox", { name: "Memory" });
+    const { user, nav } = await openProfile(api, snapshot);
+    await user.click(within(nav).getByRole("button", { name: /^Memory/ }));
+    const box = await editMemory();
     await user.type(box, "\n- [[rule] Unsaved edit");
 
-    await user.click(within(page).getByRole("button", { name: "Back to profile" }));
-    const backDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
-    await user.click(within(backDialog).getByRole("button", { name: "Keep editing" }));
-    expect(within(page).getByRole("textbox", { name: "Memory" })).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    const backDialog = await screen.findByRole("alertdialog", { name: "Discard" });
+    await pointerClick(within(backDialog).getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByRole("textbox", { name: "MEMORY.md" })).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
 
-    await user.click(within(page).getByRole("button", { name: "Close profile" }));
-    const closeDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
-    await user.click(within(closeDialog).getByRole("button", { name: "Discard" }));
-    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Memory" })).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    const closeDialog = await screen.findByRole("alertdialog", { name: "Discard" });
+    await pointerClick(within(closeDialog).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "MEMORY.md" })).not.toBeInTheDocument());
   });
 
-  it("shows soft cap warning and disables New at 50 memory files", async () => {
+  it.each(["desktop", "mobile"])("disables New at 50 memory files on %s", async shell => {
     const snapshot = singlePmSnapshot();
     const api = new FakeApi(snapshot);
     api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] rule 1" }) });
@@ -221,13 +240,25 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     }));
     api.getMemoryTree = () => ({ status: 200, body: { items: fiftyFiles, totalBytes: fiftyFiles.length * 128 } });
 
-    const { user, page, nav } = await openProfile(api, snapshot);
-    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
-    const memoryGroup = await within(page).findByRole("region", { name: "Memory files" });
+    if (shell === "mobile") {
+      vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse"), addEventListener() {}, removeEventListener() {} }));
+      window.history.replaceState(null, "", "/#/pm/1/memory");
+      api.install();
+      installFakeWebSocket();
+      render(<App />);
+      const group = within(await screen.findByRole("region", { name: "Memory files" }));
+      expect(await group.findByText(`${MEMORY_MAX_FILES} max`)).toBeVisible();
+      expect(group.getByRole("button", { name: "New" })).toBeDisabled();
+      return;
+    }
+
+    const { user, nav } = await openProfile(api, snapshot);
+    await user.click(within(nav).getByRole("button", { name: /^Memory/ }));
+    const memoryGroup = await screen.findByRole("region", { name: "Memory" });
     expect(await within(memoryGroup).findByText("topic-1.md")).toBeInTheDocument();
     const newBtn = within(memoryGroup).getByRole("button", { name: /New/ });
     expect(newBtn).toBeDisabled();
-    expect(within(memoryGroup).getByText(`${MEMORY_MAX_FILES} max`)).toBeInTheDocument();
+    expect(within(memoryGroup).getAllByRole("button", { name: /^topic-/ })).toHaveLength(MEMORY_MAX_FILES);
     expect(memoryGroup.textContent).not.toContain("·");
   });
 
@@ -280,38 +311,42 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
     api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
 
-    const { user, page, nav } = await openProfile(api, snapshot);
+    const { user, nav } = await openProfile(api, snapshot);
     const creates = () => api.calls.filter(call => call.method === "POST" && call.path === API_PATHS.pmSideChats(pm.id));
     const chatInput = screen.getByRole("textbox", { name: "Message" });
     await user.type(chatInput, "Main only");
     const image = (name: string) => new File([name], name, { type: "image/png" });
     await user.upload(screen.getByLabelText("Choose files"), image("main.png"));
-    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
-    const memory = await within(page).findByRole("textbox", { name: "Memory" });
+    await user.click(within(nav).getByRole("button", { name: /^Memory/ }));
+    const memory = await editMemory();
     await user.type(memory, "\n- [[rule] Unsaved edit");
     expect(screen.queryByRole("button", { name: "Move draft to side chat" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Side chat" }));
-    const pane = within(await screen.findByRole("complementary", { name: "Side chat" }));
-    const side = pane.getByRole("textbox");
-    expect(side).toHaveValue("");
-    await user.type(side, "Side only");
-    await user.upload(pane.getByLabelText("Choose files"), image("side.png"));
-    if (choice !== "Cancel") {
-      await user.click(pane.getByRole("button", { name: "Send" }));
-      const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
-      expect(api.uploads).toHaveLength(0);
-      expect(creates()).toHaveLength(0);
-      await user.click(within(dialog).getByRole("button", { name: choice }));
-    }
-    if (choice === "Discard") {
-      await waitFor(() => expect(creates()).toHaveLength(1));
-      expect(api.uploads.map(upload => upload.name)).toEqual(["side.png"]);
-      expect(creates()[0]?.body).toEqual({ initialText: "Side only", attachmentIds: ["0000000000000001"], clientId: expect.any(String) });
+    const dialog = await screen.findByRole("alertdialog", { name: "Discard" });
+    expect(api.uploads).toHaveLength(0);
+    expect(creates()).toHaveLength(0);
+    await pointerClick(within(dialog).getByRole("button", { name: choice === "Keep editing" ? choice : "Discard" }));
+    if (choice === "Keep editing") {
+      expect(memory).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
+      expect(screen.queryByRole("region", { name: "Side chat" })).toBeNull();
     } else {
+      const pane = within(await screen.findByRole("region", { name: "Side chat" }));
+      const side = pane.getByRole("textbox");
+      expect(side).toHaveValue("");
+      await user.type(side, "Side only");
+      await user.upload(pane.getByLabelText("Choose files"), image("side.png"));
       expect(side).toHaveValue("Side only");
       expect(pane.getByRole("button", { name: "Remove side.png" })).toBeVisible();
-      await user.click(pane.getByRole("button", { name: "Back to profile" }));
-      expect(memory).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
+      if (choice === "Discard") {
+        await pointerClick(pane.getByRole("button", { name: "Send" }));
+        await waitFor(() => expect(creates()).toHaveLength(1));
+        expect(api.uploads.map(upload => upload.name)).toEqual(["side.png"]);
+        expect(creates()[0]?.body).toEqual({ initialText: "Side only", attachmentIds: ["0000000000000001"], clientId: expect.any(String) });
+      } else {
+        await pointerClick(pane.getByRole("button", { name: "Back" }));
+      }
+    }
+    if (choice !== "Discard") {
       expect(api.uploads).toHaveLength(0);
       expect(creates()).toHaveLength(0);
     }
@@ -395,7 +430,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
               <PmWorkPanel
                 model={model}
                 content={content}
-                layout="side"
+                layout="page"
                 onBack={vi.fn()}
                 onCloseMobile={vi.fn()}
                 onSwitchMobileTab={vi.fn()}
@@ -407,7 +442,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
       </QueryClientProvider>,
     );
 
-    const memoryRow = await screen.findByRole("button", { name: /^Memory(?:,|$)/ });
+    const memoryRow = await screen.findByRole("button", { name: /^Memory/ });
     await user.click(memoryRow);
     const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
     expect(openProfileSpy).not.toHaveBeenCalled();
@@ -457,19 +492,19 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
     api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
 
-    const { user, page, nav } = await openProfile(api, snapshot);
-    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
-    const memoryBox = await within(page).findByRole("textbox", { name: "Memory" });
+    const { user, nav } = await openProfile(api, snapshot);
+    await user.click(within(nav).getByRole("button", { name: /^Memory/ }));
+    const memoryBox = await editMemory();
     await user.type(memoryBox, "\n- [[rule] Unsaved edit");
 
-    await user.click(screen.getByRole("button", { name: "New project manager" }));
+    await user.click(screen.getByRole("button", { name: /^New project manager on / }));
     const newPmDialog = await screen.findByRole("dialog", { name: "New project manager" });
     await user.type(within(newPmDialog).getByLabelText("Name"), "新项目");
     await user.click(within(newPmDialog).getByRole("button", { name: "Create" }));
 
-    const discardDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    const discardDialog = await screen.findByRole("alertdialog", { name: "Discard" });
     expect(window.location.hash).toBe("#/pm/1/memory");
-    await user.click(within(discardDialog).getByRole("button", { name: "Keep editing" }));
+    await pointerClick(within(discardDialog).getByRole("button", { name: "Keep editing" }));
     expect(window.location.hash).toBe("#/pm/1/memory");
     expect(memoryBox).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
   });

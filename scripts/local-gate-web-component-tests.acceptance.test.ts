@@ -35,7 +35,6 @@ const SYNTHETIC_PROJECTS: readonly VitestProjectSpec[] = [
 
 const REAL_WEB_UPPER_PAIRS: readonly (readonly [string, readonly string[]])[] = [
   ["src/web/components/AgentStatus.tsx", ["src/web/agent-status.test.tsx"]],
-  ["src/web/components/BrowserSessions.tsx", ["src/web/browser-sessions.test.ts", "src/web/browser-sessions.test.tsx"]],
   ["src/web/components/CapabilitiesSettings.tsx", ["src/web/capabilities-settings.test.tsx"]],
   ["src/web/components/Deliverables.tsx", ["src/web/deliverables.test.tsx"]],
   ["src/web/components/FilePreview.tsx", ["src/web/file-preview.test.tsx"]],
@@ -130,7 +129,7 @@ describe("web component local-gate mapping acceptance scenarios (expected to fai
     expect(syntheticPlan.reasons.get("src/web/TurnProgress.test.tsx")?.some((r) => r.kind === "web-upper-test")).toBe(true);
   });
 
-  it("W3: normalizes stems and maps all 15 real src/web subdirectory components, case-mismatched co-located tests, and future components", async () => {
+  it("W3: normalizes stems and maps real src/web subdirectory components, case-mismatched co-located tests, and future components", async () => {
     expect(normalizeTestStem("TurnProgress")).toBe("turnprogress");
     expect(normalizeTestStem("turn-progress")).toBe("turnprogress");
     expect(normalizeTestStem("RouterWorkbench")).toBe("routerworkbench");
@@ -159,6 +158,10 @@ describe("web component local-gate mapping acceptance scenarios (expected to fai
       }
     }
 
+    expect(matchStemTestFiles("src/web/next/settings/ComputersPage.tsx", allTestFiles)).toContainEqual({
+      testFile: "src/web/next/settings/computers-page.test.tsx",
+      kind: "colocated-test",
+    });
     expect(matchStemTestFiles("src/web/components/ThreadCard.tsx", allTestFiles)).toContainEqual({
       testFile: "src/web/components/ThreadCard.test.tsx",
       kind: "colocated-test",

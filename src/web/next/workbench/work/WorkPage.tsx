@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { WorkerEntry } from "../../../selectors.ts";
 import { Empty } from "../../../ui/empty.tsx";
 import { TargetPanel } from "../../../ui/panel.tsx";
@@ -13,7 +14,7 @@ import { WorkerReports } from "./WorkerReports.tsx";
 import { ProjectWorkHome, WorkHome } from "./WorkHome.tsx";
 
 /** The right column while it shows Work. Which page of it is up to the visit, and every visit starts its page anew. */
-export function WorkPage({ workers, pmId, onOpenCard, onNeedWorkers, deviceName, onBack, onClose, onOpenWorker, onOpenMessage }: {
+export const WorkPage = memo(function WorkPage({ workers, pmId, onOpenCard, onNeedWorkers, deviceName, onBack, onClose, onOpenWorker, onOpenMessage }: {
   /** Every Worker of the project at hand, finished or not. */
   workers: readonly WorkerEntry[];
   deviceName: string;
@@ -38,7 +39,7 @@ export function WorkPage({ workers, pmId, onOpenCard, onNeedWorkers, deviceName,
     case "overview":
       return <ProjectWorkHome key={pageId} onOpenCard={onOpenCard} pmId={access.pmId} deviceName={deviceName} access={access} workers={workers} onClose={onClose} onOpenWorker={onOpenWorker} />;
     case "history":
-      return <DonePage key={pageId} access={access} deviceName={deviceName} onOpenWorker={onOpenWorker} onBack={onBack} onClose={onClose} />;
+      return <DonePage key={pageId} liveWorkers={workers} access={access} deviceName={deviceName} onOpenWorker={onOpenWorker} onBack={onBack} onClose={onClose} />;
     case "graph":
       return <GraphHistory key={pageId} access={access} item={target.item} workers={workers} onNeedWorkers={onNeedWorkers} onOpenWorker={onOpenWorker} onBack={onBack} onClose={onClose} />;
     case "group":
@@ -50,4 +51,4 @@ export function WorkPage({ workers, pmId, onOpenCard, onNeedWorkers, deviceName,
     case "original":
       return <ReportOriginal key={pageId} access={access} workers={workers} deviceName={deviceName} onBack={onBack} onClose={onClose} groupId={target.groupId} messageId={target.messageId} workerId={target.workerId} onOpenWorker={onOpenWorker} onOpenMessage={onOpenMessage} />;
   }
-}
+});

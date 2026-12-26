@@ -13,10 +13,10 @@ import { NATIVE_MULTILINE_SIZING, useComposerSoftWrap } from "../composer-layout
 import { byteLength, errorLine, errorTitle } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { COMPOSER_MAX_HEIGHT_PX } from "../limits.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import { formatBytes, readDropped, useNoticeAutoHide, type ComposerNotice, type DraftSlot, type StagedFiles } from "../upload.ts";
 import { Button } from "../ui/button.tsx";
 import { Loader as TargetLoader } from "../ui/loader.tsx";
+import { useScrollArea } from "../ui/scroll-area.ts";
 import { TruncatedText } from "../ui/truncated-text.tsx";
 import type { ButtonEvents } from "../use-press-guard.ts";
 import type { StopControl } from "../useStop.ts";
@@ -228,7 +228,6 @@ function ComposerAttachButton({ disabled, owner, onFiles }: { disabled: boolean;
 }
 
 function ComposerActions({
-  trailingAction,
   mobileMove,
   hasContent,
   disabled,
@@ -239,7 +238,6 @@ function ComposerActions({
   bounce,
   onSubmit,
 }: {
-  trailingAction: React.ReactNode;
   mobileMove: { pmBusy: boolean; openCount: number; move: () => void } | undefined;
   hasContent: boolean;
   disabled: boolean;
@@ -252,7 +250,6 @@ function ComposerActions({
 }) {
   return (
     <div className={ACTIONS_CLASS}>
-      {trailingAction}
       {mobileMove && (
         <BusyDraftSideChatButton
           visible={canMoveDraftToSideChat({ pmBusy: mobileMove.pmBusy, hasDraft: hasContent, archived: false, readOnly: disabled, openSideChatCount: mobileMove.openCount })}
@@ -276,32 +273,6 @@ function ComposerActions({
       )}
     </div>
   );
-}
-
-function useComposerTabFocus(ref: React.RefObject<HTMLTextAreaElement | null>) {
-  useEffect(() => {
-    const input = ref.current;
-    if (!input?.closest('[data-shell="desktop"]')) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const clear = () => input.removeAttribute("data-tab-focus");
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || !event.isTrusted || event.target === input || event.defaultPrevented) return;
-      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229) return;
-      // Textareas also match :focus-visible on click. Only follow this Tab's default focus transfer.
-      const onFocus = (focus: FocusEvent) => {
-        if (focus.target === input && focus.relatedTarget === event.target && !event.defaultPrevented) {
-          input.setAttribute("data-tab-focus", "");
-        }
-      };
-      document.addEventListener("focusin", onFocus, { once: true, capture: true, signal });
-      setTimeout(() => document.removeEventListener("focusin", onFocus, true));
-    };
-    window.addEventListener("keydown", onKeyDown, { signal });
-    input.addEventListener("blur", clear, { signal });
-    input.addEventListener("pointerdown", clear, { signal });
-    return () => controller.abort();
-  }, [ref]);
 }
 
 function useComposerGlobalEscape({
@@ -356,12 +327,10 @@ export interface ComposerLink {
 export const Composer = memo(function Composer({
   value,
   placeholder: placeholderProp,
-  recipient,
   staging,
   workerPick = null,
   onWorkerPick,
   leadingChip = null,
-  trailingAction = null,
   onSelectTarget,
   onManageProviders,
   stop: stopProp,
@@ -378,12 +347,10 @@ export const Composer = memo(function Composer({
 }: {
   value: string;
   placeholder: string;
-  recipient?: string;
   staging: StagedFiles;
   workerPick?: WorkerPick | null;
   onWorkerPick?: (pick: WorkerPick | null) => void;
   leadingChip?: React.ReactNode;
-  trailingAction?: React.ReactNode;
   onSelectTarget?: (targetKey: string, text: string) => void;
   onManageProviders?: () => void;
   disabled?: boolean;
@@ -403,7 +370,6 @@ export const Composer = memo(function Composer({
   const placeholder = readOnly ?? placeholderProp;
   const stop = readOnly === null ? stopProp : undefined;
   const ref = useRef<HTMLTextAreaElement>(null);
-  useComposerTabFocus(ref);
   const mirrorRef = useRef<HTMLDivElement>(null);
   const { files, busy, notice } = staging;
   useNoticeAutoHide(staging);
@@ -415,7 +381,6 @@ export const Composer = memo(function Composer({
   const blockingMessage = tooLong ? "Message too long" : showStop && stop.failed ? "Couldn't stop" : null;
   const status: ComposerNotice | null = blockingMessage ? { kind: "failed", message: blockingMessage } : notice;
   const uploading = busy && files.length > 0 && !status;
-  const mobile = useMobileShell();
   const [bounce, setBounce] = useState(false);
   const hadContent = useRef(hasContent);
   useEffect(() => {
@@ -577,7 +542,6 @@ export const Composer = memo(function Composer({
             ref={ref}
             rows={1}
             aria-label="Message"
-            aria-describedby={recipient && !disabled ? `${menuId}-recipient` : undefined}
             placeholder={placeholder}
             readOnly={busy}
             disabled={disabled}
@@ -625,18 +589,14 @@ export const Composer = memo(function Composer({
               submit();
             }}
           />
-          {(!uploading || mobile) && <ComposerAttachButton disabled={busy || disabled} owner={staging.owner} onFiles={staging.add} />}
+          <ComposerAttachButton disabled={busy || disabled} owner={staging.owner} onFiles={staging.add} />
           {uploading && (
-            <span role="status" className={cn("flex items-center text-minor text-muted-foreground", mobile ? STATUS_CLASS : "composer-upload col-start-1 row-start-2 pl-3")}>
+            <span role="status" className={cn("flex items-center text-minor text-muted-foreground", STATUS_CLASS)}>
               <StatusShimmer text="Uploading…" />
             </span>
           )}
-          {recipient && !disabled && (
-            <span id={`${menuId}-recipient`} title={recipient} className="composer-recipient type-meta col-start-2 row-start-2 hidden min-w-0 truncate px-2 text-muted-foreground">{recipient}</span>
-          )}
           {status && <ComposerStatus notice={status} hasFiles={files.length > 0} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <ComposerActions
-            trailingAction={trailingAction}
             mobileMove={mobileMove}
             hasContent={hasContent}
             disabled={disabled}
@@ -674,11 +634,12 @@ export function TargetMessageBox({ question, notice, attachments, editor, action
   /** Add files at the start, then the model and Send at the end. */
   actions: ReactNode;
 }) {
+  const files = useScrollArea<HTMLDivElement>();
   return (
     <div className="t-box">
       {question ?? notice}
       <div className="t-box-body" data-files={attachments ? "" : undefined}>
-        {attachments && <div className="t-box-files">{attachments}</div>}
+        {attachments && <div ref={files} className="t-box-files">{attachments}</div>}
         {editor}
         <div className="t-box-actions">{actions}</div>
       </div>

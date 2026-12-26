@@ -277,7 +277,9 @@ describe("DeviceHub.dismissHealth and authoritative health.updated flow", () => 
     }
   });
 
-  it("dismisses a health alert end-to-end inside App and shows a later failure again", async () => {
+  it("dismisses a health alert end-to-end inside the mobile conversation and shows a later failure again", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("pointer: coarse"), addEventListener() {}, removeEventListener() {} }));
     const user = userEvent.setup();
     const snapshot = makeSnapshot({
       pms: [makePm({ id: 1, name: "Pi PM", vendor: "pi" })],
@@ -313,6 +315,7 @@ describe("DeviceHub.dismissHealth and authoritative health.updated flow", () => 
       act(() => FakeWebSocket.last.open());
 
       const alert = await screen.findByRole("alert");
+      expect(alert.closest("[data-shell]")).toHaveAttribute("data-shell", "mobile");
       expect(alert).toHaveTextContent("Pi 没能启动");
       const dismissBtn = screen.getByRole("button", { name: "Dismiss Pi 没能启动" });
       await user.click(dismissBtn);

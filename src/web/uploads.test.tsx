@@ -1,8 +1,8 @@
 // 聊天框上传文件：回形针、拖放、粘贴、待发列表、发出后的缩略图、各种失败。接口和 WebSocket 都是假的（上传接口见 test-utils 的 FakeApi.upload）。
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
-import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_UPLOAD_BYTES, type StateSnapshot } from "../shared/index.ts";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { ATTACHMENTS_MISSING_MESSAGE, MAX_ATTACHMENTS_PER_MESSAGE, MAX_UPLOAD_BYTES, type StateSnapshot } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import {
   FakeApi,
@@ -18,8 +18,12 @@ import {
   openFirstConversation,
   type Reply,
 } from "./test-utils.ts";
-import { ATTACHMENTS_MISSING_MESSAGE } from "../shared/index.ts";
 
+import { pointerClick } from "./test-pointer.ts";
+import { SETTLE_MS } from "./limits.ts";
+
+beforeAll(async () => { await import("./next/index.tsx"); });
+afterEach(() => { vi.useRealTimers(); });
 let api: FakeApi;
 
 async function boot(snapshot: StateSnapshot = defaultSnapshot()) {
@@ -27,9 +31,10 @@ async function boot(snapshot: StateSnapshot = defaultSnapshot()) {
   api = new FakeApi(snapshot);
   api.install();
   installFakeWebSocket();
-  render(<App />);
+  await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
+  await screen.findByRole("textbox", { name: "Message" });
   return FakeWebSocket.last;
 }
 
@@ -50,7 +55,10 @@ const addFiles = () => screen.queryByRole("button", { name: "Add files" });
 const picker = () => screen.getByLabelText("Choose files") as HTMLInputElement;
 const log = () => screen.getByRole("log", { name: "Messages" });
 const pendingList = () => screen.queryByRole("list", { name: "Files to send" });
-const conversation = () => screen.getByRole("region", { name: "小林" });
+const conversation = () => within(screen.getByRole("region", { name: "小林" })).getByRole("log");
+const rows = () => log().querySelectorAll<HTMLElement>(".nc-row");
+const skipped = () => document.querySelector('.t-box [role="status"]');
+const pmBtn = (name: string) => within(screen.getByRole("navigation", { name: "Projects" })).getByRole("button", { name });
 
 function file(name: string, content = "内容", type = "text/plain"): File {
   return new File([content], name, { type });
@@ -77,7 +85,7 @@ describe("选文件（回形针）", () => {
     expect(list.getByText("报告.pdf")).toBeInTheDocument();
     expect(api.uploads).toHaveLength(0); // 点发送才上传
 
-    await user.click(sendButton());
+    await pointerClick(sendButton());
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(api.uploads.map((u) => u.name)).toEqual(["笔记.txt", "报告.pdf"]);
     expect(api.uploads.every((u) => u.contentType === "application/octet-stream")).toBe(true);
@@ -87,7 +95,7 @@ describe("选文件（回形针）", () => {
       attachmentIds: ["0000000000000001", "0000000000000002"],
     });
     // 马上显示：文字 + 两个文件名；输入框和待发列表清空
-    const mine = within(log()).getAllByRole("article").at(-1) as HTMLElement;
+    const mine = rows()[rows().length - 1]!;
     expect(mine).toHaveTextContent("看看这两个");
     expect(within(mine).getByText("笔记.txt")).toBeInTheDocument();
     expect(within(mine).getByText("报告.pdf")).toBeInTheDocument();
@@ -108,7 +116,7 @@ describe("选文件（回形针）", () => {
     const user = userEvent.setup();
     await boot();
     await user.upload(picker(), [file("image.png", "1", "image/png"), file("image.png", "2", "image/png")]);
-    expect(within(pendingList() as HTMLElement).getAllByText("image.png")).toHaveLength(2);
+    expect(within(pendingList() as HTMLElement).getAllByRole("img", { name: "image.png" })).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "Remove image.png" })).toHaveLength(2);
   });
 
@@ -116,7 +124,7 @@ describe("选文件（回形针）", () => {
     const user = userEvent.setup();
     await boot();
     await user.upload(picker(), [file("../../etc/passwd"), file("屏幕截图 2026-11-04.png", "x", "image/png")]);
-    await user.click(sendButton());
+    await pointerClick(sendButton());
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(api.uploads.map((u) => u.name)).toEqual(["../../etc/passwd", "屏幕截图 2026-11-04.png"]);
   });
@@ -148,10 +156,9 @@ describe("待发文件", () => {
     });
     await boot(snapshot);
     await user.upload(picker(), file("留着.txt"));
-    const pmBtn = (name: RegExp) => screen.getAllByRole("button", { name }).find((b) => !b.closest(".row-shortcuts"))!;
-    await user.click(pmBtn(/老马/));
+    await user.click(pmBtn("老马"));
     expect(pendingList()).toBeNull();
-    await user.click(pmBtn(/小林/));
+    await user.click(pmBtn("小林"));
     expect(within(pendingList() as HTMLElement).getByText("留着.txt")).toBeInTheDocument();
   });
 });
@@ -169,7 +176,7 @@ describe("拖放", () => {
     fireEvent.drop(area, dragData([file("拖来的.png", "x", "image/png"), file("拖来的.txt")]));
     expect(screen.queryByText("Drop to add files")).toBeNull();
     const list = within(pendingList() as HTMLElement);
-    expect(list.getByText("拖来的.png")).toBeInTheDocument();
+    expect(list.getByRole("img", { name: "拖来的.png" })).toBeInTheDocument();
     expect(list.getByText("拖来的.txt")).toBeInTheDocument();
   });
 
@@ -193,7 +200,7 @@ describe("拖放", () => {
     await boot();
     fireEvent.drop(conversation(), dragData([hugeFile("大.mov", MAX_UPLOAD_BYTES + 1)]));
     expect(pendingList()).toBeNull();
-    expect(screen.getByRole("alert")).toHaveTextContent("大.mov");
+    expect(skipped()).toHaveTextContent("大.mov");
   });
 });
 
@@ -202,7 +209,7 @@ describe("粘贴", () => {
     await boot();
     const shot = file("image.png", "png", "image/png");
     fireEvent.paste(box(), { clipboardData: { files: [shot], types: ["Files"], getData: () => "" } });
-    expect(within(pendingList() as HTMLElement).getByText("image.png")).toBeInTheDocument();
+    expect(within(pendingList() as HTMLElement).getByRole("img", { name: "image.png" })).toBeInTheDocument();
     expect(box()).toHaveValue("");
   });
 
@@ -229,49 +236,51 @@ describe("发出之后", () => {
         messageChange(11, "message.created", makeUserMessage({ id: 3, text: "给你", status: "queued", dedupeKey: `client:1:${clientId}`, meta: { attachments: [png, pdf] } })),
       ),
     );
-    const articles = within(log()).getAllByRole("article");
+    const articles = rows();
     expect(articles).toHaveLength(3);
-    const mine = articles.at(-1) as HTMLElement;
+    const mine = articles[2]!;
     const thumb = within(mine).getByRole("img", { name: "截图.png" });
     expect(thumb).toHaveAttribute("src", "/api/uploads/0000000000000001/%E6%88%AA%E5%9B%BE.png");
-    expect(within(mine).getByText("截图.png")).toBeInTheDocument();
+    expect(within(mine).getAllByRole("img")).toHaveLength(1);
     expect(within(mine).getByText("报告.pdf")).toBeInTheDocument();
     expect(within(mine).queryByRole("img", { name: "报告.pdf" })).toBeNull();
     // 点文件卡片打开预览窗：下载链接指向上传接口，在 Finder 中显示走附件接口
+    const serve = api.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("/api/uploads/0000000000000002/") ? Promise.resolve(new Response("%PDF-")) : serve(input, init));
     await user.click(within(mine).getByRole("button", { name: /报告\.pdf/ }));
-    const preview = screen.getByRole("complementary", { name: "报告.pdf" });
-    expect(preview.querySelector('iframe[title="报告.pdf"]')).toBeInTheDocument();
-    await user.click(within(preview).getByRole("button", { name: "Expand" }));
-    await user.click(within(screen.getByRole("dialog", { name: "报告.pdf" })).getByRole("button", { name: "File actions" }));
-    expect(screen.getByRole("link", { name: /Download/ })).toHaveAttribute(
+    const preview = await screen.findByRole("region", { name: "报告.pdf" });
+    expect(await within(preview).findByTitle("报告.pdf")).toBeInstanceOf(HTMLIFrameElement);
+    await user.click(within(preview).getByRole("button", { name: "More" }));
+    expect(await screen.findByRole("menuitem", { name: "Download" })).toHaveAttribute(
       "href",
       "/api/uploads/0000000000000002/%E6%8A%A5%E5%91%8A.pdf",
     );
-    expect(screen.getByRole("button", { name: /Show in Finder/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Show in Finder/ })).toBeInTheDocument();
   });
 
   it("刚发出还没收到服务端推回时，图片也先显示缩略图", async () => {
     const user = userEvent.setup();
     await boot();
     await user.upload(picker(), file("截图.png", "x", "image/png"));
-    await user.click(sendButton());
+    await pointerClick(sendButton());
     await waitFor(() => expect(posts()).toHaveLength(1));
-    const mine = within(log()).getAllByRole("article").at(-1) as HTMLElement;
+    const mine = rows()[rows().length - 1]!;
     expect(within(mine).getByRole("img", { name: "截图.png" })).toBeInTheDocument();
   });
 
   it("只有文件没有文字：发送按钮可点，消息里没有空的文字气泡，POST 的 text 是空串", async () => {
     const user = userEvent.setup();
     await boot();
-    expect(sendButton()).toBeDisabled();
+    expect(sendButton()).toHaveAttribute("aria-disabled", "true");
     await user.upload(picker(), file("只有它.txt"));
-    expect(sendButton()).toBeEnabled();
-    await user.click(sendButton());
+    expect(sendButton()).not.toHaveAttribute("aria-disabled", "true");
+    await pointerClick(sendButton());
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(sentBody()).toMatchObject({ text: "", attachmentIds: ["0000000000000001"] });
-    const mine = within(log()).getAllByRole("article").at(-1) as HTMLElement;
+    const mine = rows()[rows().length - 1]!;
     expect(within(mine).getByText("只有它.txt")).toBeInTheDocument();
-    expect(mine.querySelector("[data-bubble]")).toBeNull();
+    expect(mine.querySelector(".t-own")).toBeNull();
   });
 
   it("按 Enter 也能只发文件", async () => {
@@ -293,14 +302,16 @@ describe("发出之后", () => {
   });
 
   it("发送失败（消息接口出错）后点重试：同一个 clientId、同样的附件编号，不再重新上传", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
     const user = userEvent.setup();
     await boot();
     api.postMessage = () => ({ status: 500, body: { error: "出错了" } });
     await user.upload(picker(), file("a.txt"));
     await user.type(box(), "带文件{Enter}");
-    await waitFor(() => expect(within(log()).getByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument());
+    const retry = await screen.findByRole("button", { name: "Try again" });
     api.postMessage = () => ({ status: 200, body: { messageId: 9 } });
-    await user.click(screen.getByRole("button", { name: "Not sent. Click to resend" }));
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+    await pointerClick(retry);
     await waitFor(() => expect(posts()).toHaveLength(2));
     expect(sentBody(1)).toEqual(sentBody(0));
     expect(api.uploads).toHaveLength(1);
@@ -312,7 +323,7 @@ describe("检查文件", () => {
     const user = userEvent.setup();
     await boot();
     await user.upload(picker(), [hugeFile("录屏.mov", MAX_UPLOAD_BYTES + 1), file("小的.txt")]);
-    const alert = screen.getByRole("alert");
+    const alert = skipped();
     expect(alert).toHaveTextContent("录屏.mov");
     expect(alert).toHaveTextContent("over 100 MB");
     const list = within(pendingList() as HTMLElement);
@@ -324,7 +335,7 @@ describe("检查文件", () => {
     const user = userEvent.setup();
     await boot();
     await user.upload(picker(), hugeFile("刚好.bin", MAX_UPLOAD_BYTES));
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(skipped()).toBeNull();
     expect(within(pendingList() as HTMLElement).getByText("刚好.bin")).toBeInTheDocument();
   });
 
@@ -333,8 +344,8 @@ describe("检查文件", () => {
     await boot();
     await user.upload(picker(), new File([], "空.txt"));
     expect(pendingList()).toBeNull();
-    expect(screen.getByRole("alert")).toHaveTextContent("空.txt");
-    expect(screen.getByRole("alert")).toHaveTextContent("空");
+    expect(skipped()).toHaveTextContent("空.txt");
+    expect(skipped()).toHaveTextContent("空");
   });
 
   it(`一条消息最多 ${MAX_ATTACHMENTS_PER_MESSAGE} 个文件：多的不加入，中文提示`, async () => {
@@ -343,16 +354,16 @@ describe("检查文件", () => {
     const many = Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE + 2 }, (_, i) => file(`f${i}.txt`));
     await user.upload(picker(), many);
     expect(within(pendingList() as HTMLElement).getAllByRole("listitem")).toHaveLength(MAX_ATTACHMENTS_PER_MESSAGE);
-    expect(screen.getByRole("alert")).toHaveTextContent(`最多带 ${MAX_ATTACHMENTS_PER_MESSAGE} 个`);
+    expect(skipped()).toHaveTextContent(`最多带 ${MAX_ATTACHMENTS_PER_MESSAGE} 个`);
   });
 
   it("提示在下一次操作（去掉文件、再选文件）后消失", async () => {
     const user = userEvent.setup();
     await boot();
     await user.upload(picker(), hugeFile("大.bin", MAX_UPLOAD_BYTES + 1));
-    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(skipped()).toBeInTheDocument();
     await user.upload(picker(), file("ok.txt"));
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(skipped()).toBeNull();
   });
 });
 
@@ -364,30 +375,32 @@ describe("上传失败：消息不发出，提示可见，输入的文字和待�
     api.upload = reply;
     await user.type(box(), "这段话不能丢");
     await user.upload(picker(), [file("a.txt"), file("b.txt")]);
-    await user.click(sendButton());
+    await pointerClick(sendButton());
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(expected);
+    expect(alert).toHaveTextContent("Couldn’t upload a.txt");
+    expect(within(alert).getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(within(alert).getByText(/Couldn’t upload/)).toHaveAttribute("title", expect.stringContaining(expected));
     expect(posts()).toHaveLength(0);
     expect(box()).toHaveValue("这段话不能丢");
     expect(within(pendingList() as HTMLElement).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(log()).getAllByRole("article")).toHaveLength(2); // 没有多出临时消息
-    expect(sendButton()).toBeEnabled();
-    return { user, restore: () => (api.upload = original) };
+    expect(rows()).toHaveLength(2); // 没有多出临时消息
+    expect(sendButton()).not.toHaveAttribute("aria-disabled", "true");
+    return { restore: () => (api.upload = original) };
   }
 
   it("服务端出错（500）", async () => {
-    await failWith(() => ({ status: 500, body: { error: "internal_error" } }), "failed to upload");
+    await failWith(() => ({ status: 500, body: { error: "internal_error" } }), "internal_error");
   });
 
-  it("服务端说文件太大（413）：中文提示 100 MB，不是“1 MB”", async () => {
-    await failWith(() => ({ status: 413, body: { error: "Request body is too large" } }), "文件太大，单个文件最多 100 MB");
+  it("服务端说文件太大（413）：保留原始原因", async () => {
+    await failWith(() => ({ status: 413, body: { error: "Request body is too large" } }), "Request body is too large");
   });
 
   it("服务端拒绝（400，带中文原因）：原因原样显示", async () => {
     await failWith(() => ({ status: 400, body: { error: "文件是空的，没有内容可发", code: "invalid" } }), "文件是空的，没有内容可发");
   });
 
-  it("网络断了：说连不上，不是英文报错", async () => {
+  it("网络断了：显示上传失败，底层原因仅在提示中", async () => {
     const user = userEvent.setup();
     await boot();
     api.fetch.mockImplementation(async (input: RequestInfo | URL) => {
@@ -396,19 +409,23 @@ describe("上传失败：消息不发出，提示可见，输入的文字和待�
     });
     await user.type(box(), "文字在");
     await user.upload(picker(), file("a.txt"));
-    await user.click(sendButton());
+    await pointerClick(sendButton());
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("连不上");
+    expect(alert).toHaveTextContent("Couldn’t upload a.txt");
+    expect(within(alert).getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(within(alert).getByText(/Couldn’t upload/)).toHaveAttribute("title", "Failed to fetch");
     expect(alert).not.toHaveTextContent("Failed to fetch");
     expect(box()).toHaveValue("文字在");
     expect(pendingList()).not.toBeNull();
   });
 
-  it("失败后再点发送：重新上传、发出，成功后清空", async () => {
-    const { user, restore } = await failWith(() => ({ status: 500, body: { error: "x" } }), "failed to upload");
+  it.each(["Send", "Try again"])("失败后点 %s：重新上传、发出，成功后清空", async (action) => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const { restore } = await failWith(() => ({ status: 500, body: { error: "x" } }), "x");
     expect(addFiles()).toBeEnabled();
     restore();
-    await user.click(sendButton());
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+    await pointerClick(screen.getByRole("button", { name: action }));
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(sentBody().text).toBe("这段话不能丢");
     expect(sentBody().attachmentIds).toHaveLength(2);
@@ -423,7 +440,7 @@ describe("上传失败：消息不发出，提示可见，输入的文字和待�
     const ok = api.upload;
     api.upload = (name, f) => (name === "坏.txt" ? { status: 500, body: { error: "x" } } : ok(name, f));
     await user.upload(picker(), [file("好.txt"), file("坏.txt")]);
-    await user.click(sendButton());
+    await pointerClick(sendButton());
     await screen.findByRole("alert");
     expect(posts()).toHaveLength(0);
     expect(screen.getByRole("alert")).toHaveTextContent("坏.txt");
@@ -444,22 +461,24 @@ describe("上传过程中", () => {
     await user.type(box(), "慢慢传");
     await user.upload(picker(), file("photo.png", "png", "image/png"));
     expect(addFiles()).toBeEnabled();
-    await user.click(sendButton());
+    await pointerClick(sendButton());
     await waitFor(() => expect(api.uploads).toHaveLength(1));
-    expect(screen.getByText("Uploading…").closest('[role="status"]')).toBeVisible();
-    expect(addFiles()).toBeNull();
-    expect(sendButton()).toBeDisabled();
+    expect(within(pendingList()!).getByRole("img", { name: /Loading|Uploading/ })).toBeVisible();
+    expect(addFiles()).toBeDisabled();
+    expect(sendButton()).toHaveAttribute("aria-disabled", "true");
     expect(box()).toHaveValue("慢慢传");
     expect(box()).toHaveAttribute("readonly");
     await user.keyboard("{Enter}");
     expect(api.uploads).toHaveLength(1);
     // 传的时候不能再去掉或添加文件
-    expect(screen.getByRole("button", { name: "Remove photo.png" })).toBeDisabled();
+    const remove = screen.queryByRole("button", { name: "Remove photo.png" });
+    if (remove) await user.click(remove);
+    expect(within(pendingList()!).getAllByRole("listitem")).toHaveLength(1);
     finish();
     await waitFor(() => expect(posts()).toHaveLength(1));
     await waitFor(() => expect(box()).toHaveValue(""));
     expect(box()).not.toHaveAttribute("readonly");
-    expect(screen.queryByText("Uploading…")).toBeNull();
+    expect(pendingList()).toBeNull();
     expect(addFiles()).toBeEnabled();
   });
 });
@@ -519,30 +538,30 @@ describe("上传没完时切走对话再切回来", () => {
     const finish = slowUploads();
     await user.type(box(), "慢慢传");
     await user.upload(picker(), file("a.txt"));
-    await user.click(sendButton());
+    await pointerClick(sendButton());
     await waitFor(() => expect(api.uploads).toHaveLength(1));
 
-    const pmBtn = (name: RegExp) => screen.getAllByRole("button", { name }).find((b) => !b.closest(".row-shortcuts"))!;
-    await user.click(pmBtn(/老马/));
+    await user.click(pmBtn("老马"));
     await user.type(box(), "给老马的话");
-    expect(sendButton()).toBeEnabled();
-    await user.click(pmBtn(/小林/));
+    expect(sendButton()).not.toHaveAttribute("aria-disabled", "true");
+    await user.click(pmBtn("小林"));
 
-    expect(sendButton()).toBeDisabled();
+    expect(sendButton()).toHaveAttribute("aria-disabled", "true");
     expect(box()).toHaveAttribute("readonly");
     expect(box()).toHaveValue("慢慢传");
     await user.keyboard("{Enter}");
-    expect(screen.getByRole("button", { name: "Remove a.txt" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Remove a.txt" }));
+    expect(pendingList()).toHaveTextContent("a.txt");
     expect(api.uploads).toHaveLength(1);
 
     finish();
     await waitFor(() => expect(posts()).toHaveLength(1));
     await waitFor(() => expect(box()).toHaveValue(""));
-    expect(sendButton()).toBeDisabled(); // 没字没文件
+    expect(sendButton()).toHaveAttribute("aria-disabled", "true"); // 没字没文件
     expect(pendingList()).toBeNull();
     expect(api.uploads).toHaveLength(1);
     expect(posts()).toHaveLength(1);
-    await user.click(pmBtn(/老马/));
+    await user.click(pmBtn("老马"));
     expect(box()).toHaveValue("给老马的话");
   });
 
@@ -552,11 +571,10 @@ describe("上传没完时切走对话再切回来", () => {
     const finish = slowUploads();
     await user.type(box(), "第一句");
     await user.upload(picker(), file("a.txt"));
-    await user.click(sendButton());
+    await pointerClick(sendButton());
     await waitFor(() => expect(api.uploads).toHaveLength(1));
-    const pmBtn = (name: RegExp) => screen.getAllByRole("button", { name }).find((b) => !b.closest(".row-shortcuts"))!;
-    await user.click(pmBtn(/老马/));
-    await user.click(pmBtn(/小林/));
+    await user.click(pmBtn("老马"));
+    await user.click(pmBtn("小林"));
     fireEvent.change(box(), { target: { value: "第一句，后来补的" } }); // 程序改的（readonly 拦的是用户键盘）
     finish();
     await waitFor(() => expect(posts()).toHaveLength(1));
@@ -575,34 +593,30 @@ describe("上传没完时切走对话再切回来", () => {
     };
     await user.type(box(), "别丢");
     await user.upload(picker(), file("a.txt"));
-    await user.click(sendButton());
+    await pointerClick(sendButton());
     await waitFor(() => expect(api.uploads).toHaveLength(1));
-    const pmBtn = (name: RegExp) => screen.getAllByRole("button", { name }).find((b) => !b.closest(".row-shortcuts"))!;
-    await user.click(pmBtn(/老马/));
-    await user.click(pmBtn(/小林/));
+    await user.click(pmBtn("老马"));
+    await user.click(pmBtn("小林"));
     fail();
-    expect(await screen.findByRole("alert")).toHaveTextContent("failed to upload");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t upload a.txt");
     expect(box()).toHaveValue("别丢");
-    expect(sendButton()).toBeEnabled();
+    expect(sendButton()).not.toHaveAttribute("aria-disabled", "true");
     expect(within(pendingList() as HTMLElement).getByText("a.txt")).toBeInTheDocument();
     expect(posts()).toHaveLength(0);
   });
 });
 
 describe("发消息时文件已经不在", () => {
-  it("服务端回“文件找不到了”：左边红色感叹号只是标记（名字和 title 写“文件已不在，请重新添加”），不能点重发", async () => {
+  it("missing files require a new selection and cannot be resent", async () => {
     const user = userEvent.setup();
     await boot();
     api.postMessage = () => ({ status: 400, body: { error: ATTACHMENTS_MISSING_MESSAGE, code: "invalid" } });
     await user.upload(picker(), file("a.txt"));
     await user.type(box(), "带文件{Enter}");
-    const mine = await waitFor(() => {
-      const last = within(log()).getAllByRole("article").at(-1) as HTMLElement;
-      expect(within(last).getByRole("img", { name: "Not sent: Files are gone. Add them again" })).toBeInTheDocument();
-      return last;
-    });
-    expect(within(mine).queryByRole("button", { name: "Not sent. Click to resend" })).toBeNull();
-    expect(mine).toHaveTextContent("带文件");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not sent, a.txt was moved or deleted");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Choose again" })).toBeEnabled();
+    expect(log()).toHaveTextContent("带文件");
   });
 
   it("别的发送失败照旧有“重试”", async () => {
@@ -611,6 +625,6 @@ describe("发消息时文件已经不在", () => {
     api.postMessage = () => ({ status: 500, body: { error: "x" } });
     await user.upload(picker(), file("a.txt"));
     await user.type(box(), "带文件{Enter}");
-    expect(await screen.findByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 });

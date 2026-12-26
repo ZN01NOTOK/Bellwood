@@ -1,7 +1,6 @@
 import type * as React from "react";
 import type { WorkerId } from "../../shared/index.ts";
 import { cn } from "../lib/utils.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import { WORK_STATUS_GLYPHS, WorkStatusGlyph } from "../ui/status-glyphs.tsx";
 import type { WorkStatus } from "../work-status.ts";
 
@@ -23,24 +22,20 @@ export function glyphlessStatusData(status: WorkStatus, workerId?: WorkerId | nu
 
 export function WorkStatusIcon({
   status,
-  textOnly = false,
   workerId,
   statusSource,
   className,
 }: {
   status: WorkStatus | null;
-  textOnly?: boolean;
   workerId?: WorkerId | null | undefined;
   statusSource?: WorkStatusSource | undefined;
   className?: string;
 }): React.ReactElement | null {
-  const mobile = useMobileShell();
   if (status === null || WORK_STATUS_GLYPHS[status].shape === null) return null;
   const props = {
     "aria-hidden": true,
     ...workStatusData(status, workerId, statusSource),
     className: cn("work-status-icon", className),
   } as const;
-  if (!mobile && textOnly) return <span {...props} />;
   return <WorkStatusGlyph status={status} {...props} />;
 }

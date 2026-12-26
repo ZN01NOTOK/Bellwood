@@ -120,18 +120,8 @@ export const FeishuLogo = customStroke("FeishuLogo", () => [
   createElement("path", { key: "head", stroke: "none", fill: "#133c9a", d: "M9.1 13.4c2.8-1.4 4.7-4.7 7.8-5.7 2.3-.8 4.6-.7 6.7.4-1.8 2-2.3 4.7-4 6.4-1.5 1.6-3.3 2.1-5.4 1.5a30 30 0 0 1-5.1-2.6Z" }),
 ]);
 
-export const WorkGroupIcon: Icon = () =>
-  createElement("svg", { "aria-hidden": true, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-    strokeLinecap: "round", strokeLinejoin: "round", className: "work-group-icon size-4 shrink-0 text-muted-foreground", ...LINE_MARK },
-    createElement("g", { transform: "scale(1.5)" },
-      createElement("path", { d: "m8 1.5 6.5 3.4L8 8.3 1.5 4.9Zm-6.5 6L8 11l6.5-3.5m-13 3L8 14l6.5-3.5", strokeWidth: 1.5 })));
-
 const PIN_HEAD_PATH =
   "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z";
-
-/** Curved-bulb glass shared by the static usage icon and the rail's sand hourglass. */
-export const HOURGLASS_GLASS_PATH = "M5 3h14M5 21h14M7 3c0 3.6 2.2 6 5 9-2.8 3-5 5.4-5 9M17 3c0 3.6-2.2 6-5 9 2.8 3 5 5.4 5 9";
-export const Hourglass = customStroke("Hourglass", () => [createElement("path", { key: "glass", d: HOURGLASS_GLASS_PATH })]);
 
 export const Pin = smooth(LucidePin, "Pin");
 export const PinFilled = customStroke("PinFilled", () => [

@@ -1231,10 +1231,12 @@ describe("UI TypeScript contract and enforcement guards", () => {
   it("matches legacy appearance and escape routes by file, reachability, kind and snippet", () => {
     const baseline = JSON.parse(readFileSync(join(REPO_ROOT, "test/ui-legacy-baseline.json"), "utf8")) as Record<string, number>;
     const files = [...readUiFiles(REPO_ROOT)].filter(([path]) => /\.tsx?$/.test(path));
-    expect(evaluateTightBaseline(legacyFindings(files), baseline)).toEqual([]);
+    const hits = legacyFindings(files);
+    expect(hits.filter(({ check }) => check !== "legacy-renders" && !check.startsWith("legacy-mobile:"))).toEqual([]);
+    expect(evaluateTightBaseline(hits, baseline)).toEqual([]);
   });
 
-  const lookFindings = (...args: Parameters<typeof legacyFindings>) => legacyFindings(...args).filter(({ check }) => check !== "legacy-renders");
+  const lookFindings = (...args: Parameters<typeof legacyFindings>) => legacyFindings(...args).filter(({ check }) => !/^legacy-(?:(?:unknown|desktop):)?renders$/.test(check));
 
   it("charges the original TargetButton only until its implementation is activated in the registered file", () => {
     const file = UI_PARTS.button;
@@ -1291,11 +1293,14 @@ describe("UI TypeScript contract and enforcement guards", () => {
     const read = (path: string): [string, string] => [path, readFileSync(join(REPO_ROOT, path), "utf8")];
     const manifest = "src/web/pwa-manifest.ts";
     const desktop = "src/web/components/SettingsDialog.tsx";
-    const app: [string, string] = ["src/web/App.tsx", 'import "./components/SettingsDialog.tsx";'];
+    const app: [string, string] = ["src/web/App.tsx", 'import "./mobile/m.ts"; import("./next/index.tsx");'];
+    const entry: [string, string] = ["src/web/next/index.tsx", 'import "../components/SettingsDialog.tsx";'];
     const dialog: [string, string] = [desktop, 'export const D = <div className="bg-white" />;'];
-    const entries = [read("vite.config.ts"), read(manifest), app, dialog];
+    const entries = [read("vite.config.ts"), read(manifest), app, entry, dialog];
     const checks = (extra: [string, string][] = []) => lookFindings([...entries, ...extra]).map(({ check }) => check);
     expect(checks()).toEqual(['legacy-mobile:appearance:"#ffffff"', 'legacy-desktop:appearance:"bg-white"']);
+    expect(legacyFindings([app, entry, dialog])[0]?.check).toBe("legacy-desktop:renders");
+    expect(legacyFindings([["src/web/mobile/Unused.tsx", "export const D = <div />;"]])[0]?.check).toBe("legacy-unknown:renders");
     expect(lookFindings([dialog])[0]?.check).toMatch(/^legacy-unknown:/);
     expect(checks([["src/web/main.tsx", "import(path)"]])).toContain('legacy-unknown:appearance:"bg-white"');
     expect(checks([["src/web/main.tsx", 'export type { D } from "./components/SettingsDialog.tsx";']]))
@@ -1326,15 +1331,15 @@ describe("UI TypeScript contract and enforcement guards", () => {
   it("charges renamed factories, raw HTML and every new file that draws, but not data, hooks or providers", () => {
     const scan = (file: string, code: string) => legacyFindings([[file, code]]).map(({ check }) => check);
     expect(scan("src/web/a.ts", 'import { createElement as h } from "react"; export const A = () => h("p");'))
-      .toEqual(["legacy-renders", 'legacy-unknown:factory:h("p")']);
+      .toEqual(["legacy-unknown:renders", 'legacy-unknown:factory:h("p")']);
     expect(scan("src/web/a.ts", 'export const put = (el: Element) => { el.innerHTML = "x"; };')).toEqual(["legacy-unknown:html:el.innerHTML"]);
-    expect(scan("src/web/a.tsx", "export const A = () => <p>Hi</p>;")).toEqual(["legacy-renders"]);
+    expect(scan("src/web/a.tsx", "export const A = () => <p>Hi</p>;")).toEqual(["legacy-unknown:renders"]);
     expect(scan("src/web/a.tsx", 'import { createContext } from "react"; const C = createContext(0); export const P = ({ children }) => <C.Provider value={1}>{children}</C.Provider>; export const useC = () => 1;'))
       .toEqual([]);
     expect(scan("src/web/next/chat/A.tsx", 'export const A = () => <p className="bg-red-500">Hi</p>;')).toEqual([]);
   });
 
-  it("does not count what only the new desktop reaches as the phone's", () => {
+  it("does not count what only the desktop reaches as the phone's", () => {
     const app = (loaded: string) => lookFindings([
       ["src/web/App.tsx", `export const open = () => import("${loaded}");`],
       ["src/web/next/index.tsx", 'import { A } from "../a.tsx"; export const Desktop = A;'],
@@ -1362,11 +1367,11 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(evaluateTightBaseline(scan(""), baseline)).toHaveLength(2);
   });
 
-  it("keeps the migration exception and rule references in sync", () => {
-    const migration = TARGET_RULES.find((r) => r.id === "target:move-whole-screens")!.rule;
+  it("keeps the desktop boundary and rule references in sync", () => {
+    const boundary = TARGET_RULES.find((r) => r.id === "target:desktop-boundary")!.rule;
     const manual = readFileSync(join(REPO_ROOT, "docs/ui-standard.md"), "utf8");
-    expect(manual).toContain(migration);
-    expect(readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8")).toContain(migration);
+    expect(manual).toContain(boundary);
+    expect(readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8")).toContain(boundary);
     for (const id of ["target:few-states", "target:rows", "target:settings-rows", "target:buttons", "target:questions", "target:replies"]) {
       expect(manual).toContain(`\`${id}\``);
       expect(TARGET_RULES.some((r) => r.id === id)).toBe(true);

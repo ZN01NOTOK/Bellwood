@@ -56,8 +56,8 @@ const SANDBOX_POLICY_SUITES = [
   "src/vendors/pi/driver.test.ts",
 ];
 
-// The desktop migration checks and the registry they read.
-const UI_MIGRATION_SOURCES = [
+// The desktop and mobile checks and the registry they read.
+const UI_GUARD_SOURCES = [
   "src/shared/ui-target.ts",
   "test/ast-guard.ts",
   "test/ui-area-css.ts",
@@ -71,8 +71,8 @@ const UI_MIGRATION_SOURCES = [
 ];
 
 export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
-  { testFile: "test/ui-view-guard.test.ts", include: UI_MIGRATION_SOURCES },
-  { testFile: "scripts/ui-debt-check.test.ts", include: [...UI_MIGRATION_SOURCES, "test/ui-hig-guard.ts", "test/css-guard.ts"] },
+  { testFile: "test/ui-view-guard.test.ts", include: UI_GUARD_SOURCES },
+  { testFile: "scripts/ui-debt-check.test.ts", include: [...UI_GUARD_SOURCES, "test/ui-hig-guard.ts", "test/css-guard.ts"] },
   ...SANDBOX_POLICY_SUITES.map((testFile) => ({ testFile, include: SANDBOX_POLICY_SOURCES, exclude: ["**/*.test.ts"] })),
   { testFile: "src/daemon/driver/write-scope.test.ts", include: ["src/daemon/driver/data-dir-deny.ts"] },
   {
@@ -112,8 +112,8 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   },
   {
     testFile: "src/web/ui/ui-standard.test.tsx",
-    include: ["src/web/components/**/*.tsx", "src/web/ui/**/*.tsx"],
-    exclude: ["**/*.test.tsx"],
+    include: ["src/web/next/**", "src/web/mobile/**", "src/web/styles.css", "src/web/ui/target.css", "src/web/components/**/*.tsx", "src/web/ui/**/*.tsx"],
+    exclude: ["**/*.test.ts", "**/*.test.tsx"],
   },
   {
     testFile: "src/web/ui-contract.test.ts",
@@ -121,7 +121,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
       "AGENTS.md",
       "docs/ui-standard.md",
       "vite.config.ts",
-      ...UI_MIGRATION_SOURCES,
+      ...UI_GUARD_SOURCES,
       "test/ui-legacy-baseline.json",
       "src/web/**",
       "src/shared/ui-tokens.ts",

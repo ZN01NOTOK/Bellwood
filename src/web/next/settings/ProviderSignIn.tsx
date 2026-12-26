@@ -11,16 +11,18 @@ export function ProviderSignIn(props: Parameters<typeof useProviderSignIn>[0] & 
   const sign = useProviderSignIn(props);
   const { activeFlow: flow, selection, variants, submitting, linkCopy, codeCopy } = sign;
   const { targets, selectedMethod: method, targetId, variantId } = selection;
-  const locked = submitting || props.off || props.item.job?.phase === "running";
+  const verifying = props.item.authFlow?.phase === "verifying";
+  const locked = submitting || props.off || verifying || props.item.job?.phase === "running";
+  const cancel = <TargetButton off={props.off} onClick={() => void sign.handleCancelFlow()}>Cancel</TargetButton>;
   const device = sign.isDeviceCodeActive || method?.kind === "device_code";
   const key = method?.kind === "api_key";
   const url = device ? flow?.verificationUrl : flow?.authorizeUrl;
   const value = key ? sign.apiKey : sign.manualInput;
   const submit = key ? sign.handleSaveApiKey : sign.handleSubmitManual;
   const error = sign.displayedError ?? props.model.rowErrors[props.item.vendor];
-  const verifying = props.item.authFlow?.phase === "verifying";
-  const waiting = verifying ? "Verifying…" : device ? flow?.userCode ?? "Getting device code…" : "Waiting for your browser";
-  const enter = key || (flow && !device && flow.manualInput !== "none" && !verifying);
+  const writeLocked = locked || !!props.model.busyKey;
+  const waiting = device ? flow?.userCode ?? "Getting device code…" : "Waiting for your browser";
+  const enter = key || (flow && !device && flow.manualInput !== "none");
   return (
     <>
       {error && <Strip place="settings">{errorLine(error)}</Strip>}
@@ -34,14 +36,15 @@ export function ProviderSignIn(props: Parameters<typeof useProviderSignIn>[0] & 
           onValueChange={sign.handleMethodChange} />} />}
         {variants && <TargetSettingsRow label="Account type" control={<TargetSelect label="Account type" value={variantId ?? ""}
           options={variants.map(v => ({ value: v.id, label: v.label }))} disabled={locked || !!flow} onValueChange={selection.setVariantId} />} />}
-        {flow?.ownedByOtherClient ? <TargetSettingsRow label="Sign-in is open in another window" /> : (
+        {(verifying ? props.item.authFlow : flow)?.ownedByOtherClient ? <TargetSettingsRow label="Sign-in is open in another window" />
+          : verifying ? <TargetSettingsRow label="Verifying…" swap={{ busy: true, buttons: cancel }} /> : (
           <>
             {flow ? (
               <>
                 <TargetSettingsRow label={waiting} swap={{ busy: !flow.userCode, buttons: (
                   <>
                     {flow.userCode && <TargetButton onClick={() => codeCopy.copy(flow.userCode!)}>{codeCopy.copied ? "Copied" : "Copy code"}</TargetButton>}
-                    <TargetButton off={props.off} onClick={() => void sign.handleCancelFlow()}>Cancel</TargetButton>
+                    {cancel}
                   </>
                 ) }} />
                 {url && <TargetSettingsRow label={device ? "Open verification page" : "Open sign-in page"} onOpen={() => openExternalBrowserPage(url)}
@@ -53,16 +56,16 @@ export function ProviderSignIn(props: Parameters<typeof useProviderSignIn>[0] & 
             {enter && <TargetSettingsRow label={key ? method.label : "Or paste the code"} swap={{
               keepsLabel: true,
               field: <TargetField type={key ? "password" : "text"} aria-label={key ? method.label : "Paste code or redirect URL"}
-                placeholder={key ? method.placeholder : "Code or redirect URL"} value={value} disabled={locked}
+                placeholder={key ? method.placeholder : "Code or redirect URL"} value={value} disabled={writeLocked}
                 autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false}
                 onChange={e => (key ? sign.setApiKey : sign.setManualInput)(e.target.value)}
-                onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void submit(e); }} />,
-              buttons: <TargetButton off={locked || !value.trim()} busy={submitting} onClick={(event) => void submit(event)}>{key ? "Save" : "Submit"}</TargetButton>,
+                onKeyDown={e => { if (!writeLocked && e.key === "Enter" && !e.nativeEvent.isComposing) void submit(e); }} />,
+              buttons: <TargetButton off={writeLocked || !value.trim()} busy={submitting} onClick={(event) => void submit(event)}>{key ? "Save" : "Submit"}</TargetButton>,
             }} />}
           </>
         )}
       </div>
-      {!props.returnToAccount && !flow && (props.item.canUpdate || props.item.job?.kind === "update") && (
+      {!props.returnToAccount && !verifying && !flow && (props.item.canUpdate || props.item.job?.kind === "update") && (
         <div><ProviderJob named={false} item={props.item} model={props.model} off={submitting || props.off} /></div>
       )}
     </>

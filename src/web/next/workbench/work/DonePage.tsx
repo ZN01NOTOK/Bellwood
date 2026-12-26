@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MAX_WORKER_TITLE_CHARS, TASK_GROUP_PAGE_SIZE } from "../../../../shared/limits.ts";
 import { useWorkPage } from "../../../data-view.ts";
+import type { WorkerEntry } from "../../../selectors.ts";
 import { MINUTE_TICK_MS, WORK_SEARCH_DELAY_MS } from "../../../limits.ts";
 import { TargetButton, TargetIconButton } from "../../../ui/button.tsx";
 import { Empty } from "../../../ui/empty.tsx";
@@ -45,8 +46,9 @@ function useSearch({ visit, visible }: WorkAccess) {
 }
 
 
-export function DonePage({ access, deviceName, onOpenWorker, onBack, onClose }: {
+export function DonePage({ access, liveWorkers, deviceName, onOpenWorker, onBack, onClose }: {
   access: WorkAccess;
+  liveWorkers: readonly WorkerEntry[];
   deviceName: string;
   onOpenWorker: (id: number) => void;
   onBack: (() => void) | undefined;
@@ -60,6 +62,8 @@ export function DonePage({ access, deviceName, onOpenWorker, onBack, onClose }: 
     page.kind === "completed" ? [{ items: page.items, total: page.total ?? page.items.length, next: null }] : [])), [list.pages]);
   const matches = groups.pages.flatMap((page) => page.kind === "groups" ? page.items : []);
   const workers = list.pages.flatMap((page) => page.kind === "workers" ? page.items : []);
+  const searching = search !== "";
+  const live = useMemo(() => searching ? new Map(liveWorkers.map(worker => [worker.conversationId, worker])) : null, [searching, liveWorkers]);
   const lists = search ? [groups, list] : [list];
   const unread = lists.filter((one) => !one.first);
   const ready = unread.length === 0;
@@ -71,7 +75,7 @@ export function DonePage({ access, deviceName, onOpenWorker, onBack, onClose }: 
     if (!access.visit.anchor && bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [search, access.visit, bodyRef]);
   return (
-    <TargetPanel title="Done" bodyRef={bodyRef} onBack={onBack} onClose={onClose} strip={(
+    <TargetPanel title="Done" bodyRef={bodyRef} onBack={onBack} onClose={onClose} hasNotice={!!notice} strip={(
       <div>
         {notice && (
           <div ref={stripRef}>
@@ -114,7 +118,7 @@ export function DonePage({ access, deviceName, onOpenWorker, onBack, onClose }: 
         <section aria-label="Workers">
           <GroupTitle flush={!matches.length} name="Workers" />
           <ul>
-            {workers.map((worker) => <WorkerResult key={worker.workerId} worker={worker} today={today} markRow={rowRef(`worker:${worker.workerId}`)} onOpenWorker={onOpenWorker} />)}
+            {workers.map((worker) => <WorkerResult key={worker.workerId} worker={worker} live={live?.get(worker.conversationId)} today={today} markRow={rowRef(`worker:${worker.workerId}`)} onOpenWorker={onOpenWorker} />)}
           </ul>
         </section>
       )}

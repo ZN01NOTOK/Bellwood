@@ -1,5 +1,6 @@
 import { memo } from "react";
 import type { GroupCandidate, HistoryItem, WorkerMatch } from "../../../../shared/task-groups.ts";
+import type { WorkerEntry } from "../../../selectors.ts";
 import { Row } from "../../../ui/row.tsx";
 import type { WorkAccess } from "../../../work-visit.ts";
 import { clockOf, timeOrDay } from "./times.ts";
@@ -35,11 +36,12 @@ export const GroupMatch = memo(function GroupMatch({ group, markRow, open }: Pic
   );
 });
 
-export const WorkerResult = memo(function WorkerResult({ worker, today, markRow, onOpenWorker }: Omit<Actions, "open"> & {
+export const WorkerResult = memo(function WorkerResult({ worker, live, today, markRow, onOpenWorker }: Omit<Actions, "open"> & {
   worker: WorkerMatch;
+  live: WorkerEntry | undefined;
   today: number;
 }) {
-  const fact = worker.status === "ended" ? endedFact(worker, today) : activeFact(worker);
+  const fact = worker.status === "ended" ? endedFact(worker, today) : activeFact(worker, live);
   return (
     <li ref={markRow}>
       <Row name={workerName(worker.workerId, worker.title)} state={fact.state} end={fact.end || undefined}

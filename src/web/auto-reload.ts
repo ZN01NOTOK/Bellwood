@@ -7,6 +7,7 @@ import {
   type WorkerPick,
 } from "../shared/index.ts";
 import { fitsStart } from "./desktop-start.ts";
+import { holdsLeaving } from "./leave-checks.ts";
 import { ENDED_TARGET, storedOwner, type DraftOwner, type DraftOwners } from "./draft-owners.ts";
 import { byteLength } from "./format.ts";
 
@@ -216,7 +217,7 @@ export interface AutoReloadEnv {
   hasOpenDialog?: () => boolean;
   isUploading?: () => boolean;
   isComposing?: () => boolean;
-  saveDrafts?: () => void;
+  saveDrafts?: () => boolean;
   reload?: () => void;
   recheckMs?: number;
 }
@@ -230,12 +231,16 @@ function hasOpenDialog(): boolean {
   return typeof document !== "undefined" && document.querySelector(OPEN_DIALOG_SELECTOR) !== null;
 }
 
+export function canReloadAutomatically(): boolean {
+  return fitsStart() && !holdsLeaving("unsaved") && !holdsLeaving("files") && !holdsLeaving("reading") && !holdsLeaving("sending") && !holdsLeaving("sign-in");
+}
+
 export function createAutoReloader(env: AutoReloadEnv): AutoReloader {
   const recheckMs = env.recheckMs ?? AUTO_RELOAD_RECHECK_MS;
   const dialogOpen = env.hasOpenDialog ?? hasOpenDialog;
   const uploading = env.isUploading ?? (() => pendingUploads > 0);
   const isComposing = env.isComposing ?? (() => composing);
-  const save = env.saveDrafts ?? (() => saveDrafts());
+  const save = env.saveDrafts ?? saveEveryDraft;
   const reload = env.reload ?? (() => window.location.reload());
   let firstBootId: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -243,11 +248,10 @@ export function createAutoReloader(env: AutoReloadEnv): AutoReloader {
 
   const attempt = () => {
     timer = undefined;
-    if (!fitsStart() || env.isStreaming() || dialogOpen() || uploading() || isComposing()) {
+    if (!canReloadAutomatically() || env.isStreaming() || dialogOpen() || uploading() || isComposing() || !save()) {
       timer = setTimeout(attempt, recheckMs);
       return;
     }
-    save();
     reload();
   };
 

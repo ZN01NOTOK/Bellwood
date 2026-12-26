@@ -7,24 +7,6 @@
   width: min(max(14rem, var(--radix-select-trigger-width)), var(--radix-select-content-available-width));
   background-color: var(--preferences-menu);
 }
-.composer-field-menu.desktop-model-choices {
-  width: min(var(--radix-select-trigger-width), var(--radix-select-content-available-width));
-}
-.desktop-model-choices :is([role="option"], [role="radio"]):not(:disabled, [data-disabled]) {
-  color: var(--foreground-soft);
-}
-.desktop-model-choices [role="radio"]:not(:disabled, [data-disabled]) {
-  background-color: transparent;
-}
-.desktop-model-choices [role="option"][data-highlighted],
-.desktop-model-choices [role="radio"]:not(:disabled, [data-disabled]):hover,
-.desktop-model-choices .composer-provider-check {
-  color: var(--foreground);
-}
-.desktop-model-choices [role="radio"]:not(:disabled, [data-disabled]):hover {
-  background-color: var(--hover);
-}
-.desktop-model-choices [data-slot="select-item"] { padding-block: 0.375rem; }
 .composer-provider-list {
   container: composer-vendors / inline-size;
 }
@@ -52,127 +34,23 @@
   }
 }
 
-.composer-model-editor {
-  --composer-field-columns: minmax(4.5rem, 1fr) minmax(0, 12.5rem);
-}
-.composer-model-editor :is(.composer-provider-option, .composer-model-fields.touch-slot, [data-slot="settings-row"]) {
-  min-height: 2.5rem;
-}
-.composer-model-editor .composer-provider-option {
-  border-radius: var(--radius-pill);
-}
-.composer-model-fields,
-.composer-model-editor [data-slot="settings-row"] {
+.composer-model-fields {
   display: grid;
   grid-template-columns: var(--composer-field-columns);
   align-items: center;
   column-gap: 0.75rem;
 }
-.composer-model-editor [data-slot="settings-row"] {
-  width: 100%;
-  margin-inline: 0;
-  padding-inline: 0;
-}
-.composer-model-editor [data-slot="settings-row"] > :nth-child(2) {
-  justify-content: stretch;
-  width: 100%;
-  min-width: 0;
-}
-.composer-model-editor [data-slot="settings-row"] > :nth-child(3) {
-  grid-column: 1 / -1;
-}
-.composer-model-editor [data-slot="settings-row"]:has([data-slot="input"]) {
-  grid-template-columns: minmax(0, 1fr);
-}
-/* Desktop PM model editor only: Router's model editor shares these classes and keeps its capped field. */
-@media (pointer: fine), (min-width: 600px) and (min-height: 600px) {
-  .composer-pm-model-editor {
-    --composer-field-columns: 4rem minmax(0, 1fr);
-  }
-  .composer-pm-model-editor :is(.composer-model-fields, [data-slot="settings-row"]) {
-    column-gap: 0.5rem;
-  }
-}
-.composer-popover .composer-model-field,
-.composer-model-editor [data-slot="select-trigger"] {
+.composer-popover .composer-model-field {
   width: 100%;
   max-width: none;
   padding-inline: 0.75rem;
   background-color: var(--panel);
 }
-.composer-model-editor [data-slot="select-trigger"] {
-  background-color: var(--hover);
-}
-.composer-model-editor [data-slot="select-trigger"]:disabled {
-  background-color: var(--disabled);
-}
-.composer-model-editor :is(label, .info-select, .btn-primary, input, .composer-provider-option) {
-  font-size: var(--text-nav);
-  font-weight: 400;
-}
-.composer-model-editor label {
-  color: var(--foreground);
-}
-.composer-model-editor .info-detail {
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
-}
-@media (pointer: coarse) {
-  .composer-model-editor :is([data-slot="settings-row"], .composer-provider-option, .composer-model-fields, [data-slot="select-trigger"]) {
-    min-height: max(44px, 2.75rem);
-  }
-}
 .composer-popover .composer-model-field:hover:enabled,
 .composer-popover .composer-model-field[data-state="open"] {
   background-color: var(--hover);
 }
-.composer-model-editor [data-slot="select-trigger"]:hover:enabled,
-.composer-model-editor [data-slot="select-trigger"][data-state="open"] {
-  background-color: var(--hover-strong);
-}
-.composer-popover .composer-model-field:focus-visible,
-.composer-model-editor [data-slot="select-trigger"]:focus-visible {
+.composer-popover .composer-model-field:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
-}
-.composer-capability-body .info-toolbar {
-  padding-block: 0;
-  gap: 0.5rem;
-}
-.composer-capability-body [data-slot="search-field"],
-.composer-capability-body .info-toolbar-action {
-  border: 0;
-  border-radius: var(--radius-pill);
-  background-color: var(--panel);
-}
-.composer-capability-body .info-toolbar-action:hover:enabled {
-  background-color: var(--hover);
-}
-.composer-capability-body .info-sec {
-  margin: 0;
-  border: 0;
-}
-.composer-capability-body .info-card {
-  border: 0;
-  border-radius: var(--radius-card);
-  background-color: var(--panel);
-}
-.composer-capability-body .info-row {
-  width: 100%;
-  margin-inline: 0;
-  padding-inline: 0.5rem;
-}
-.composer-capability-body [data-capability-unit] {
-  padding-inline-end: 0.5rem;
-}
-.composer-capability-body .capability-children {
-  padding-inline-start: 0.75rem;
-}
-.composer-capability-body .capability-row .info-label,
-.composer-capability-body [data-capability-unit] .info-label {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.composer-capability-body .capability-kind-tag {
-  background-color: var(--popover);
 }

@@ -1,8 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { useStore } from "zustand";
-import { HUB_COMPOSER_COMMANDS } from "../../../../shared/index.ts";
+import { HUB_COMPOSER_COMMANDS, MAX_MESSAGE_BYTES } from "../../../../shared/index.ts";
 import { TargetMessageBox, TargetSendButton } from "../../../components/Composer.tsx";
+import { useComposerSoftWrap } from "../../../composer-layout.ts";
 import { conversationSource, useComposerSuggest } from "../../../composer-suggest.ts";
 import type { ComposerSource, MenuItem, MenuKind } from "../../../composer-suggest.ts";
 import { WORKER_COMMAND } from "../../../composer-trigger.ts";
@@ -69,6 +70,19 @@ function useRefusedWords(pending: readonly PendingMessage[], draft: DraftSlot, i
   }, [pending, draft, isReplying]);
 }
 
+function useInputRows(field: RefObject<HTMLTextAreaElement | null>, value: string) {
+  const isComposing = useRef(false);
+  const [heldSingle, setHeldSingle] = useState<boolean | null>(null);
+  const hasBreak = value.includes("\n");
+  const wraps = useComposerSoftWrap(field, hasBreak || heldSingle !== null ? "" : value.slice(0, MAX_MESSAGE_BYTES));
+  const single = heldSingle ?? !(hasBreak || wraps);
+  const composition = (active: boolean) => {
+    isComposing.current = active;
+    setHeldSingle(active ? single : null);
+  };
+  return { isComposing, single, composition };
+}
+
 export function InputEditor({ source, commands, router, onSend, sendError, outside = null, draft, staging, stop, canWrite, showModel, dropZone, hadFocus, onManageProviders }: {
   /** Without a view the conversation begins with the first message. */
   source: Omit<InputSource, "view" | "session" | "worker"> & { readonly view: InputSource["view"] | null; readonly draftPmId?: number };
@@ -101,7 +115,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const isComposing = useRef(false);
+  const { isComposing, single, composition } = useInputRows(field, value);
   const caret = useRef<number | null>(null);
   const caretBeforePick = useRef<number | null>(null);
   const isAllSelected = useRef(false);
@@ -297,6 +311,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
           <TargetTextarea
             ref={field}
             rows={1}
+            singleLine={single}
             aria-label="Message"
             placeholder={to.placeholder ?? placeholder}
             readOnly={isLocked}
@@ -319,9 +334,9 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
               setCursor(selectionStart);
               isAllSelected.current = all !== "" && selectionStart === 0 && selectionEnd === all.length;
             }}
-            onCompositionStart={() => { isComposing.current = true; }}
-            onCompositionEnd={() => { isComposing.current = false; }}
-            onBlur={() => { isComposing.current = false; }}
+            onCompositionStart={() => composition(true)}
+            onCompositionEnd={() => composition(false)}
+            onBlur={() => composition(false)}
             onPaste={(event) => {
               if (event.clipboardData.files.length === 0) return;
               event.preventDefault();

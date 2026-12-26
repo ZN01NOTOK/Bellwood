@@ -6,8 +6,9 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium, webkit, type Locator, type Page, type WebSocketRoute } from "playwright";
-import { bundledModelCatalog, emptyRouterSlice, type DeviceInfo, type ProviderStatusItem, type ProvidersStatusResponse, type RouterDecisionItem, type StateSnapshot } from "../src/shared/index.ts";
+import { WS_UPSTREAM_OPEN_TEXT, bundledModelCatalog, emptyRouterSlice, type DeviceInfo, type ProviderStatusItem, type ProvidersStatusResponse, type RouterDecisionItem, type StateSnapshot } from "../src/shared/index.ts";
 import { applyPatch, blockWrites } from "../test/ui-polish/patches.ts";
+import { SEED_DEVICES } from "../test/ui-polish/seed.ts";
 
 const engines = { chromium, webkit } as const;
 type Engine = keyof typeof engines;
@@ -30,7 +31,8 @@ interface Source {
 interface CaseContext {
   page: Page;
   open: (hash: string) => Promise<void>;
-  rounds: (check: (narrow: boolean) => Promise<void>) => Promise<void>;
+  phone: boolean;
+  rounds: (check: () => Promise<void>) => Promise<void>;
   screenshot: (step: string) => Promise<void>;
   requests: Array<{ path: string; body: unknown }>;
 }
@@ -43,7 +45,7 @@ interface LayoutSwitchOptions extends Source {
 }
 
 const ROUTER_DRAFT = "Review this project after resizing";
-const PERSONA_DRAFT = "Keep this draft behind Settings";
+const PERSONA_DRAFT = "- [rule] Keep this draft behind Settings";
 const LOCAL: DeviceInfo = { id: "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d", name: "Office Mac", platform: "darwin", self: true, online: true, link: "local", fingerprint: null };
 const REMOTE: DeviceInfo = { ...LOCAL, id: "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f", name: "Tokyo", self: false, link: "relay" };
 
@@ -53,7 +55,7 @@ function settings(page: Page) {
 
 async function enterSetting(page: Page, tab: string): Promise<void> {
   await page.getByRole("button", { name: /^Settings(?: \(attention needed\))?$/ }).click();
-  await settings(page).getByRole("tab", { name: tab, exact: true }).click();
+  await settings(page).getByRole("button", { name: tab, exact: true }).click();
 }
 
 async function remember(locator: Locator) {
@@ -64,59 +66,70 @@ async function remember(locator: Locator) {
   };
 }
 
-async function setRouterDraft(page: Page) {
+const targetChip = (page: Page, phone = false) => page.getByRole("button", { name: phone ? "Remove target agent-hub" : "To agent-hub", exact: true });
+
+async function setRouterDraft(page: Page, phone = false) {
   const composer = page.getByPlaceholder(/^Tell Router/);
   await composer.fill("@agent");
   await page.getByRole("option", { name: /agent-hub/ }).click();
   await composer.fill(ROUTER_DRAFT);
-  await page.getByRole("button", { name: "Remove target agent-hub" }).waitFor();
+  await targetChip(page, phone).waitFor();
   return composer;
 }
 
-async function routerTarget(ctx: CaseContext, sendNarrow = false) {
-  const { page, open, rounds, screenshot, requests } = ctx;
+async function routerTarget(ctx: CaseContext) {
+  const { phone, page, open, rounds, screenshot, requests } = ctx;
   await open("#/router");
-  const input = await setRouterDraft(page);
+  const input = await setRouterDraft(page, phone);
   const same = await remember(input);
   await rounds(async () => {
     assert.equal(await input.inputValue(), ROUTER_DRAFT);
-    await page.getByRole("button", { name: "Remove target agent-hub" }).waitFor();
+    await targetChip(page, phone).waitFor();
     await same();
   });
-  if (sendNarrow) await page.setViewportSize({ width: 675, height: 800 });
-  const sentRequest = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/api/router/commands"));
-  await input.press("Enter");
-  await sentRequest;
+
+  await Promise.all([
+    page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/api/router/commands")),
+    phone ? page.locator("[data-multiline]").filter({ has: input }).getByRole("button", { name: "Send", exact: true }).tap() : input.press("Enter"),
+  ]);
   const sent = requests.find((request) => request.path === "/api/router/commands")?.body;
-  assert.deepEqual(sent, { ...sent as object, text: ROUTER_DRAFT, target: { pmId: 1, projectId: 1 } });
+  assert.deepEqual(sent, { ...sent as object, text: ROUTER_DRAFT, target: { deviceId: SEED_DEVICES[0].id, pmId: 1, projectId: 1 } });
   await screenshot("sent");
 }
 
-async function personaBehind(ctx: CaseContext, closeNarrow = false) {
-  const { page, open, rounds, screenshot } = ctx;
+async function chooseRouter(page: Page) {
+  const choice = page.getByRole("combobox", { name: "Applies to" });
+  await choice.click();
+  await page.getByRole("option", { name: "Router", exact: true }).click();
+  return choice;
+}
+
+async function personaBehind(ctx: CaseContext) {
+  const { phone, page, open, rounds, screenshot } = ctx;
   await open("#/pm/1/persona");
-  const persona = page.getByRole("textbox", { name: "Memory", exact: true });
+  if (!phone) await page.getByRole("button", { name: "MEMORY.md", exact: true }).click();
+  const persona = page.getByRole("textbox", { name: phone ? "Memory" : "MEMORY.md", exact: true });
   const samePersona = await remember(persona);
   await persona.fill(PERSONA_DRAFT);
   await screenshot("persona");
-  await enterSetting(page, "Capabilities");
-  const choice = page.getByRole("radio", { name: "Router", exact: true });
-  await choice.click();
-  const sameChoice = await remember(choice);
-  await rounds(async () => {
-    assert.equal(new URL(page.url()).hash, "#/settings/capabilities");
-    assert.equal(await choice.getAttribute("aria-checked"), "true");
-    await sameChoice();
-  });
-  if (closeNarrow) {
-    await page.setViewportSize({ width: 675, height: 800 });
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.waitForURL(/#\/settings$/);
-    await page.goBack();
+  if (phone) {
+    await page.getByRole("button", { name: "Back to Info" }).tap();
+    const keep = page.getByRole("button", { name: "Keep editing" });
+    const same = await remember(keep);
+    await rounds(same);
+    await keep.tap();
   } else {
+    await enterSetting(page, "Capabilities");
+    const choice = await chooseRouter(page);
+    const sameChoice = await remember(choice);
+    await rounds(async () => {
+      assert.equal(new URL(page.url()).hash, "#/settings/capabilities");
+      assert.equal(await choice.innerText(), "Router");
+      await sameChoice();
+    });
     await settings(page).getByRole("button", { name: "Close", exact: true }).click();
   }
-  await page.locator('[role="dialog"][data-page]').waitFor({ state: "hidden" });
+  await persona.waitFor();
   await screenshot("returned");
   assert.equal(new URL(page.url()).hash, "#/pm/1/persona");
   assert.equal(await persona.inputValue(), PERSONA_DRAFT);
@@ -125,17 +138,18 @@ async function personaBehind(ctx: CaseContext, closeNarrow = false) {
 }
 
 async function installDevices(page: Page) {
+  await applyPatch(page, "resources-attention");
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [LOCAL, REMOTE] } }));
   await page.route(`**/d/${REMOTE.id}/api/state`, async (route) => {
     await route.fulfill({ response: await route.fetch({ url: new URL("/api/state", route.request().url()).href }) });
   });
-  await page.routeWebSocket(/\/d\/[^/]+\/api\/ws/, () => {});
+  await page.routeWebSocket(/\/d\/[^/]+\/api\/ws/, socket => socket.send(WS_UPSTREAM_OPEN_TEXT));
   await page.route("**/api/account", (route) => route.fulfill({ json: { state: "signed_out", lastError: null } }));
 }
 
-async function vendorSync({ page, open, rounds, requests, screenshot }: CaseContext, startNarrow = false) {
-  const hash = startNarrow ? "#/settings/vendor-sync" : "#/settings/providers";
-  const endpoint = startNarrow ? "/api/vendor-sync" : `/d/${REMOTE.id}/api/vendor-sync`;
+async function vendorSync({ phone, page, open, rounds, requests, screenshot }: CaseContext) {
+  const hash = phone ? "#/settings/vendor-sync" : "#/settings/capabilities";
+  const endpoint = phone ? "/api/vendor-sync" : `/d/${REMOTE.id}/api/vendor-sync`;
   const scans: string[] = [];
   await page.route(/\/api\/providers(?:\?|$)/, (route) => route.fulfill({ json: {
     platform: "darwin", gitInstalled: true, canInstallGit: false, gitJob: null, providers: [],
@@ -149,32 +163,32 @@ async function vendorSync({ page, open, rounds, requests, screenshot }: CaseCont
     backupId: "layout-switch", syncedMcpCount: 2, removedMcpCount: 0, linkedSkillCount: 1,
     unlinkedSkillCount: 0, preservedPrivateSkillCount: 0, updatedFiles: 1,
   } }));
-  if (startNarrow) await page.setViewportSize({ width: 675, height: 800 });
-  else await installDevices(page);
+  if (!phone) await installDevices(page);
   await open(hash);
-  if (!startNarrow) {
+  if (!phone) {
     await page.getByRole("combobox", { name: "Computer" }).click();
     await page.getByRole("option", { name: "Tokyo" }).click();
   }
-  await page.getByRole("button", { name: "Scan…" }).click();
+  await page.getByRole("button", { name: phone ? "Scan…" : /CLI config sync/ }).click();
   const excluded = page.getByRole("switch", { name: "frontend-rules" });
   const included = page.getByRole("switch", { name: "poteto-mode" });
   await excluded.click();
-  if (startNarrow) {
-    await screenshot("narrow-start");
-    await page.setViewportSize({ width: 900, height: 800 });
-  }
+  const beforeResize = [...scans];
   await rounds(async () => {
     await excluded.waitFor();
     assert.equal(await excluded.getAttribute("aria-checked"), "false");
     assert.equal(await included.getAttribute("aria-checked"), "true");
     assert.equal(new URL(page.url()).hash, hash);
   });
-  if (!startNarrow) await page.setViewportSize({ width: 675, height: 800 });
-  await page.getByRole("button", { name: "Sync", exact: true }).click();
-  await excluded.waitFor({ state: "hidden" });
+  assert.deepEqual(scans, beforeResize);
+  assert.deepEqual(scans.filter(path => path === endpoint + "/preview"), [endpoint + "/preview"]);
+  if (!phone) await page.setViewportSize({ width: 480, height: 800 });
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith(endpoint + (phone ? "/apply" : "/preview"))),
+    page.getByRole("button", { name: "Sync", exact: true }).click(),
+  ]);
+  if (phone) await excluded.waitFor({ state: "hidden" });
   await screenshot("applied");
-  assert.deepEqual(scans, [`${endpoint}/preview`]);
   const applies = requests.filter(({ path }) => path.endsWith("/vendor-sync/apply"));
   assert.equal(applies.length, 1);
   assert.equal(applies[0]?.path, `${endpoint}/apply`);
@@ -231,43 +245,42 @@ async function providerSignIn(ctx: CaseContext, method: "API key" | "Browser") {
   });
   await page.addInitScript(() => { (globalThis as unknown as BrowserGlobals).open = () => null; });
   await open("#/settings/providers");
-  await page.getByTestId("provider-row-claude").getByRole("button", { name: /Sign in/ }).click();
+  await settings(page).getByRole("button", { name: /Claude Code/ }).click();
   const detail = page.getByRole("region", { name: "Sign in to Claude Code" });
   let input: Locator;
   if (method === "API key") {
-    await detail.getByRole("tab", { name: method }).click();
-    input = detail.getByLabel("API key", { exact: true });
+    await detail.getByRole("combobox", { name: "Sign in with" }).click();
+    await page.getByRole("option", { name: method }).click();
+    input = detail.locator('input[type="password"]').and(detail.getByLabel("API key", { exact: true }));
   } else {
     await detail.getByRole("button", { name: "Continue in browser" }).click();
-    input = detail.getByPlaceholder("Paste code or redirect URL…");
+    input = detail.getByLabel("Paste code or redirect URL");
   }
   await input.fill("temporary-test-credential");
   const same = await remember(input);
   await rounds(async () => {
     assert.equal(await input.inputValue(), "temporary-test-credential");
-    assert.equal(await detail.getByRole("tab", { name: method }).getAttribute("aria-selected"), "true");
+    assert.equal(await detail.getByRole("combobox", { name: "Sign in with" }).innerText(), method);
     await same();
   });
   const cancellations = () => requests.filter((x) => x.path.endsWith("/auth/cancel"));
   assert.equal(cancellations().length, 0);
-  if (await detail.isVisible()) {
-    const cancelled = method === "Browser"
-      ? page.waitForRequest((request) => request.url().endsWith("/auth/cancel"))
-      : undefined;
-    const dismiss = detail.getByRole("button", { name: "Done", exact: true }).or(page.getByRole("button", { name: "Providers", exact: true }));
-    await dismiss.first().click();
-    await cancelled;
-  }
+  const cancelled = method === "Browser" ? page.waitForRequest(request => request.url().endsWith("/auth/cancel")) : undefined;
+  await Promise.all([cancelled, detail.getByRole("button", { name: "Back", exact: true }).click()]);
+  await detail.waitFor({ state: "hidden" });
   assert.equal(cancellations().length, method === "Browser" ? 1 : 0);
 }
 
 async function computerRename({ page, open, rounds }: CaseContext) {
   await installDevices(page);
   await open("#/settings/computers");
-  await page.getByRole("button", { name: "Rename Office Mac" }).click();
-  await page.getByRole("textbox", { name: "Device name" }).fill("Renamed Test Mac");
-  await rounds(async (narrow) => {
-    const input = page.getByRole("textbox", { name: narrow ? "Computer name" : "Device name" });
+  await settings(page).getByRole("button", { name: "More for Office Mac" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  const input = page.getByRole("textbox", { name: "Computer name" });
+  await input.fill("Renamed Test Mac");
+  const same = await remember(input);
+  await rounds(async () => {
+    await same();
     assert.equal(await input.inputValue(), "Renamed Test Mac");
   });
 }
@@ -311,15 +324,13 @@ async function routerTray({ page, open, rounds }: CaseContext, closeElsewhere = 
 }
 
 async function listSearch({ page, open, rounds }: CaseContext) {
-  await open("#/c/1");
+  await open("");
   const search = page.getByRole("searchbox", { name: "Search conversations" });
   await search.fill("小林");
-  await rounds(async (narrow) => {
-    if (narrow) {
-      assert.ok(!(await search.isVisible()));
-    } else {
-      assert.equal(await search.inputValue(), "小林");
-    }
+  const same = await remember(search);
+  await rounds(async () => {
+    await same();
+    assert.equal(await search.inputValue(), "小林");
   });
 }
 
@@ -329,18 +340,18 @@ async function pmSettings({ page, open, rounds }: CaseContext, section: string) 
   let input: Locator;
   switch (section) {
     case "memory":
-      await page.getByRole("button", { name: "Edit conventions.md" }).click();
-      input = page.getByRole("textbox", { name: "conventions.md content" });
+      await page.getByRole("button", { name: "conventions.md" }).click();
+      input = page.getByRole("textbox", { name: "conventions.md" });
       break;
     case "triggers":
-      await page.getByRole("button", { name: "New", exact: true }).click();
+      await page.getByRole("button", { name: "New trigger", exact: true }).click();
       input = page.getByRole("textbox", { name: "Task" });
       break;
     case "capabilities":
       input = page.getByRole("searchbox", { name: "Search capabilities" });
       break;
     default:
-      input = page.getByRole("textbox", { name: "Worktree setup", exact: true });
+      input = page.getByRole("textbox", { name: "Setup command", exact: true });
   }
   await input.fill("Unsaved PM settings draft");
   const same = await remember(input);
@@ -387,40 +398,38 @@ async function settingsChoice({ page, open, rounds }: CaseContext, choice: "reso
     await input.click();
     await page.getByRole("option", { name: "Tokyo" }).click();
   } else if (choice === "relay") {
-    await page.getByRole("button", { name: "Relay…" }).click();
+    await page.getByRole("button", { name: "Use my own relay" }).click();
     input = page.getByLabel("Relay URL");
     await input.fill("https://custom.example.test");
   } else {
-    input = page.getByRole("radio", { name: "Router", exact: true });
-    await input.click();
+    input = await chooseRouter(page);
   }
   const same = await remember(input);
   await rounds(async () => {
     if (choice === "resources") assert.equal((await input.innerText()).trim(), "Tokyo");
     else if (choice === "relay") assert.equal(await input.inputValue(), "https://custom.example.test");
-    else assert.equal(await input.getAttribute("aria-checked"), "true");
+    else assert.equal(await input.innerText(), "Router");
     await same();
   });
 }
 
 async function scaleSetting({ page, open, rounds, screenshot }: CaseContext) {
-  await page.setViewportSize({ width: 700, height: 800 });
   await open("#/c/1");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await settings(page).getByRole("radio", { name: "Large", exact: true }).click();
-  await page.getByRole("heading", { level: 1, name: "Interface scale", exact: true }).waitFor();
-  assert.equal(new URL(page.url()).hash, "#/settings/scale");
-  await screenshot("scale-triggered-switch");
-  await page.setViewportSize({ width: 900, height: 800 });
-  await rounds(async (narrow) => {
-    const area = narrow ? page.getByTestId("mobile-settings") : settings(page);
-    assert.equal(new URL(page.url()).hash, "#/settings/scale");
-    assert.equal(await area.getByRole("radio", { name: "Large", exact: true }).getAttribute("aria-checked"), "true");
+  const scale = settings(page).getByRole("combobox", { name: "Interface scale" });
+  await scale.click();
+  await page.getByRole("option", { name: "Large", exact: true }).click();
+  await page.locator('html[data-ui-scale="lg"]').waitFor();
+  const before = await page.evaluate(currentHistory);
+  await screenshot("large");
+  await rounds(async () => {
+    assert.deepEqual(await page.evaluate(currentHistory), before);
+    assert.equal(await scale.innerText(), "Large");
   });
 }
 
 async function composerDrafts({ page, open, rounds }: CaseContext, worker = false) {
-  const composer = worker ? page.getByRole("complementary", { name: "排查只读 Worker 超时", exact: true }) : page.getByRole("main");
+  const composer = page.getByRole("main");
   let hash = "#/c/1";
   if (worker) {
     await open("#/router");
@@ -442,7 +451,7 @@ async function composerDrafts({ page, open, rounds }: CaseContext, worker = fals
   await rounds(async () => {
     assert.equal(await input.inputValue(), "Draft with attachment");
     await composer.getByText("notes.txt", { exact: true }).waitFor();
-    if (!worker) await page.getByRole("button", { name: "Worker model: Claude Code Opus High" }).waitFor();
+    if (!worker) await page.getByRole("button", { name: "Workers: Claude Code Opus High" }).waitFor();
     await same();
   });
 }
@@ -466,12 +475,10 @@ async function automaticReload({ page, open, rounds, screenshot }: CaseContext) 
   await page.waitForLoadState("networkidle");
   const connected = stream as WebSocketRoute | null;
   assert.ok(connected, "the workbench did not subscribe to daemon changes");
-  const loaded = page.waitForEvent("load");
   nextBoot = randomUUID();
-  connected.send(JSON.stringify({ type: "resync" }));
-  await loaded;
+  await Promise.all([page.waitForEvent("load"), connected.send(JSON.stringify({ type: "resync" }))]);
   assert.equal(await input.inputValue(), ROUTER_DRAFT);
-  await page.getByRole("button", { name: "Remove target agent-hub" }).waitFor();
+  await targetChip(page).waitFor();
   await screenshot("reloaded");
 }
 
@@ -489,49 +496,51 @@ async function navigation({ page, open, rounds }: CaseContext) {
   await same();
 }
 
-const cases: Record<string, (context: CaseContext) => Promise<void>> = {
-  "router-target": routerTarget,
-  "router-target-mobile": (ctx) => routerTarget(ctx, true),
-  "persona-behind-settings": personaBehind,
-  "persona-back-mobile": (ctx) => personaBehind(ctx, true),
-  "router-tray": routerTray,
-  "router-closed-reply": (ctx) => routerTray(ctx, true),
-  "list-search": listSearch,
-  "pm-model": pmModel,
-  "pm-triggers": (ctx) => pmSettings(ctx, "triggers"),
-  "pm-memory": (ctx) => pmSettings(ctx, "memory"),
-  "pm-worktree": (ctx) => pmSettings(ctx, "worktree"),
-  "pm-capabilities": (ctx) => pmSettings(ctx, "capabilities"),
-  "settings-capabilities": (ctx) => settingsChoice(ctx, "capabilities"),
-  "settings-scale": scaleSetting,
-  "settings-resources": (ctx) => settingsChoice(ctx, "resources"),
-  "settings-relay": (ctx) => settingsChoice(ctx, "relay"),
-  "composer-drafts": composerDrafts,
-  "worker-drafts": (ctx) => composerDrafts(ctx, true),
-  "auto-reload": automaticReload,
-  navigation,
-  "provider-api-key": (ctx) => providerSignIn(ctx, "API key"),
-  "provider-browser-code": (ctx) => providerSignIn(ctx, "Browser"),
-  "vendor-sync-desktop": vendorSync,
-  "vendor-sync-mobile": (ctx) => vendorSync(ctx, true),
-  "computer-rename": computerRename,
+const cases: Record<string, readonly ["mobile" | "desktop", (context: CaseContext) => Promise<void>]> = {
+  "router-target": ["desktop", routerTarget],
+  "router-target-mobile": ["mobile", routerTarget],
+  "persona-behind-settings": ["desktop", personaBehind],
+  "persona-back-mobile": ["mobile", personaBehind],
+  "router-tray": ["mobile", routerTray],
+  "router-closed-reply": ["mobile", (ctx) => routerTray(ctx, true)],
+  "list-search": ["mobile", listSearch],
+  "pm-model": ["mobile", pmModel],
+  "pm-triggers": ["desktop", (ctx) => pmSettings(ctx, "triggers")],
+  "pm-memory": ["desktop", (ctx) => pmSettings(ctx, "memory")],
+  "pm-worktree": ["desktop", (ctx) => pmSettings(ctx, "worktree")],
+  "pm-capabilities": ["mobile", (ctx) => pmSettings(ctx, "capabilities")],
+  "settings-capabilities": ["desktop", (ctx) => settingsChoice(ctx, "capabilities")],
+  "settings-scale": ["desktop", scaleSetting],
+  "settings-resources": ["desktop", (ctx) => settingsChoice(ctx, "resources")],
+  "settings-relay": ["desktop", (ctx) => settingsChoice(ctx, "relay")],
+  "composer-drafts": ["desktop", composerDrafts],
+  "worker-drafts": ["desktop", (ctx) => composerDrafts(ctx, true)],
+  "auto-reload": ["desktop", automaticReload],
+  navigation: ["desktop", navigation],
+  "provider-api-key": ["desktop", (ctx) => providerSignIn(ctx, "API key")],
+  "provider-browser-code": ["desktop", (ctx) => providerSignIn(ctx, "Browser")],
+  "vendor-sync-desktop": ["desktop", vendorSync],
+  "vendor-sync-mobile": ["mobile", vendorSync],
+  "computer-rename": ["desktop", computerRename],
 };
 
 export async function verifyLayoutSwitch(options: LayoutSwitchOptions) {
   await mkdir(options.outDir, { recursive: true });
   const selected = options.scenarios.length === 0 ? Object.keys(cases) : options.scenarios;
-  for (const name of selected) if (!(name in cases)) throw new Error(`Unknown layout switch scenario: ${name}`);
+  for (const name of selected) if (!Object.hasOwn(cases, name)) throw new Error(`Unknown layout switch scenario: ${name}`);
   const results = [];
   for (const engine of options.engines) {
     const browser = await engines[engine].launch();
     try {
       for (const scenario of selected) {
-        const context = await browser.newContext({ viewport: { width: 900, height: 800 }, serviceWorkers: "block", reducedMotion: "reduce" });
+        const [shell, run] = cases[scenario]!;
+        const phone = shell === "mobile";
+        const widthAtStart = phone ? 390 : 1280;
+        const context = await browser.newContext({ viewport: { width: widthAtStart, height: 800 }, hasTouch: phone, isMobile: phone, serviceWorkers: "block", reducedMotion: "reduce" });
         const page = await context.newPage();
         page.setDefaultTimeout(4_000);
         await page.addInitScript(() => {
           localStorage.setItem("agent-hub.uiScale", "md");
-          localStorage.setItem("agent-hub.rightRail", "closed");
         });
         await blockWrites(page);
         const requests: CaseContext["requests"] = [];
@@ -550,18 +559,27 @@ export async function verifyLayoutSwitch(options: LayoutSwitchOptions) {
         };
         const start = await context.request.get(options.loginUrl, { maxRedirects: 0 });
         assert.equal(start.status(), 302);
-        const open = async (hash: string) => { await page.goto(`${options.origin}/${hash}`); };
+        const checkShell = async () => {
+          assert.equal(await page.locator("html").getAttribute("data-start-shell"), shell);
+          assert.equal(await page.locator('[data-shell="mobile"]').count(), phone ? 1 : 0);
+        };
+        const open = async (hash: string) => {
+          await page.goto(options.origin + "/" + hash);
+          await page.locator(phone ? '[data-shell="mobile"]' : 'html[data-start-shell="desktop"] main').first().waitFor();
+          await checkShell();
+        };
         const rounds: CaseContext["rounds"] = async (check) => {
-          await screenshot("wide-0");
-          for (const [index, width] of [675, 900, 675, 900].entries()) {
-            const narrow = width < 676;
-            for (const step of narrow ? [800, 700, width] : [700, 800, width]) {
+          await screenshot("start");
+          const other = phone ? 900 : 480;
+          for (const [index, width] of [other, widthAtStart, other, widthAtStart].entries()) {
+            const narrow = width === 480 || width === 390;
+            for (const step of narrow ? [800, 600, width] : [600, 800, width]) {
               await page.mouse.move(step - 2, 420);
               await page.setViewportSize({ width: step, height: 800 });
+              await checkShell();
             }
-            await page.locator(`[data-shell="${narrow ? "mobile" : "desktop"}"]`).waitFor();
             try {
-              await check(narrow);
+              await check();
             } catch (err) {
               failures.push(`width ${width}: ${err instanceof Error ? err.message : String(err)}`);
             }
@@ -569,14 +587,14 @@ export async function verifyLayoutSwitch(options: LayoutSwitchOptions) {
           }
         };
         try {
-          await cases[scenario]!({ page, open, rounds, screenshot, requests });
+          await run({ phone, page, open, rounds, screenshot, requests });
         } catch (err) {
           failures.push(err instanceof Error ? err.message : String(err));
           await screenshot("failure").catch(() => {});
         } finally {
           await context.close();
         }
-        const result = { engine, scenario, passed: failures.length === 0 && errors.length === 0, failures, errors, screenshots, requests };
+        const result = { engine, scenario, shell, passed: failures.length === 0 && errors.length === 0, failures, errors, screenshots, requests };
         results.push(result);
         process.stdout.write(`${JSON.stringify(result)}\n`);
       }

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountStatusView, DeviceInfo } from "../shared/index.ts";
@@ -6,30 +6,41 @@ import { App } from "./App.tsx";
 import { resetAutoReloadForTests } from "./auto-reload.ts";
 import { useChatHost } from "./chat-host.tsx";
 import { FileDropZone } from "./components/FileDropZone.tsx";
-import { startDesktop } from "./desktop-start.ts";
+import { startShell } from "./desktop-start.ts";
+import { useConversationFilePreview } from "./file-preview-host.tsx";
+import { useDesktopRetry } from "./desktop-retry.ts";
+import { UnsavedGuardProvider } from "./unsaved-guard.tsx";
+import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 import { SettingsWindow } from "./next/settings/index.tsx";
 import type { DesktopViews } from "./next/views.tsx";
 import { resetQueryClient } from "./query-client.ts";
 import { heldFolder } from "./test-folders.ts";
 import { pointerClick } from "./test-pointer.ts";
-import { FakeApi, FakeWebSocket, installFakeWebSocket, makeAttachment, makeConvSnapshot, makePm, makeProject, makeSnapshot, makeUserMessage, makeWorkerConversation } from "./test-utils.ts";
+import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "./test-utils.ts";
 import { readDropped } from "./upload.ts";
 
 const views = vi.hoisted(() => {
-  vi.stubEnv("MODE", "desktop-progress");
   return {} as DesktopViews;
 });
 vi.mock("./next/views.tsx", () => ({ desktopViews: views }));
+// The conversation is offscreen on a phone. Open its preview through the same host while the work panel owns the screen.
+vi.mock(import("./mobile/MobileShell.tsx"), async (original) => {
+  const { MobileShell } = await original();
+  return { MobileShell: (props) => {
+    const { openFile } = useConversationFilePreview();
+    return <><MobileShell {...props} /><button onClick={() => openFile({ name: "plan.txt", url: "/plan.txt", mime: "text/plain", size: 1, target: null })}>Preview plan.txt</button></>;
+  } };
+});
 
-const KEY = "agent-hub.desktopProgress.v1";
+const load = vi.fn();
+let retry: ReturnType<typeof useDesktopRetry>;
 const READING = "A folder is still being added. Try again when it is done.";
 const STAGED = "Send or remove the attached files first.";
 const MAC: DeviceInfo = { id: "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d", name: "Office Mac", platform: "darwin", self: true, online: true, link: "local", fingerprint: null };
 
 type User = ReturnType<typeof userEvent.setup>;
-type Look = "legacy" | "new";
+type Shell = "mobile" | "desktop";
 
-/** What the new desktop shows here: its own Settings, and the parts of today's desktop for the chat. */
 const shown: DesktopViews = {
   settings: (props) => (
     <SettingsWindow {...props} />
@@ -48,9 +59,6 @@ function Chat() {
 
 beforeEach(() => {
   sessionStorage.clear();
-  // jsdom loads nothing, and says so.
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("min-width"), media: query, addEventListener: () => {}, removeEventListener: () => {} }));
 });
 afterEach(() => {
   cleanup();
@@ -61,15 +69,16 @@ afterEach(() => {
   delete document.documentElement.dataset.startShell;
 });
 
-async function boot(look: Look, hash = "#/c/1", prepare?: (api: FakeApi) => void) {
-  if (look === "new") sessionStorage.setItem(KEY, "new");
+async function boot(shell: Shell, hash = "#/c/1", prepare?: (api: FakeApi) => void) {
+  load.mockClear();
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: shell === "mobile" ? query === MOBILE_SHELL_QUERY : query.includes("min-width"), media: query, addEventListener: () => {}, removeEventListener: () => {} }));
   Object.assign(views, shown);
   history.replaceState(null, "", `/${hash}`);
   const api = new FakeApi(makeSnapshot({
     pms: [makePm({ id: 1, name: "小林" })],
     projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
     conversations: [
-      makeConvSnapshot([makeUserMessage({ id: 1, conversationId: 1, meta: { attachments: [makeAttachment({ name: "plan.txt" })] } })], { conversation: { id: 1, pmId: 1, projectId: 10, title: "小林" } }),
+      makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "小林" } }),
       { ...makeConvSnapshot([], { workerId: 88, conversation: makeWorkerConversation({ id: 101, pmId: 1, projectId: 10, title: "Layout" }) }), workerKind: "side_chat" },
     ],
   }));
@@ -80,7 +89,8 @@ async function boot(look: Look, hash = "#/c/1", prepare?: (api: FakeApi) => void
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
     String(input).endsWith("/api/devices") ? Promise.resolve(Response.json({ devices: [MAC] })) : api.fetch(input, init));
   installFakeWebSocket();
-  startDesktop(1);
+  startShell();
+  renderHook(() => { retry = useDesktopRetry(load); }, { wrapper: UnsavedGuardProvider });
   await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).not.toHaveLength(0));
   act(() => FakeWebSocket.last.open());
@@ -88,102 +98,87 @@ async function boot(look: Look, hash = "#/c/1", prepare?: (api: FakeApi) => void
 }
 
 const press = async (user: User, name: string | RegExp) => user.click(await screen.findByRole("button", { name }));
-/** What the window has stored while it stays, and once it changes. */
-const same = (look: Look) => (look === "new" ? "new" : null);
-const other = (look: Look) => (look === "new" ? null : "new");
-const stored = () => sessionStorage.getItem(KEY);
-
-/** Presses the one way to the other desktop, from wherever it is. */
-async function go(user: User, look: Look) {
-  if (!screen.queryByRole("dialog", { name: "Settings" })) await press(user, "Settings");
-  await user.click(await screen.findByRole(look === "new" ? "button" : "tab", { name: "General" }));
-  await user.click(await screen.findByRole("switch", { name: "New desktop" }));
-}
+const go = () => act(() => retry.retry());
 
 interface Form {
   readonly hash?: string;
   readonly field: string;
   readonly text: string;
   readonly open?: (user: User) => Promise<void>;
-  /** What happens to the form between typing and switching. */
   readonly then?: (user: User) => Promise<void>;
 }
 const field = (name: string) => screen.findByLabelText<HTMLInputElement>(name, { selector: "input, textarea" });
 
-async function expectQuestion(look: Look, { hash, field: name, text, open, then }: Form) {
-  const user = await boot(look, hash);
+async function expectQuestion(shell: Shell, { hash, field: name, text, open, then }: Form) {
+  const user = await boot(shell, hash);
   await open?.(user);
   await user.clear(await field(name));
   await user.type(await field(name), text);
   await then?.(user);
   const answer = async (name: string) => {
-    await go(user, look);
-    const button = await screen.findByRole("button", { name });
-    expect(stored()).toBe(same(look));
+    if (shell === "desktop") { await press(user, "General"); await press(user, "Close"); }
+    else go();
+    const question = await screen.findByRole(shell === "mobile" ? "dialog" : "alertdialog");
+    const button = within(question).getByRole("button", { name });
+    expect(load).not.toHaveBeenCalled();
     await pointerClick(button);
   };
   await answer("Keep editing");
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Discard" })).toBeNull());
-  expect(stored()).toBe(same(look));
+  await waitFor(() => expect(screen.queryByRole(shell === "mobile" ? "dialog" : "alertdialog")).toBeNull());
+  expect(load).not.toHaveBeenCalled();
   await answer("Discard");
-  expect(stored()).toBe(other(look));
+  if (shell === "desktop") await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
+  else expect(load).toHaveBeenCalledTimes(1);
 }
 
-const WORDS = {
-  legacy: { name: "Device name", ownRelay: "Relay…", defaultRelay: "Default relay" },
-  new: { name: "Computer name", ownRelay: "Use my own relay", defaultRelay: "Use default" },
-} as const;
-const openComputers = async (user: User, look: Look) => {
+const openComputers = async (user: User) => {
   await press(user, "Settings");
-  if (look === "new") return press(user, "Computers");
-  const tab = screen.queryByRole("tab", { name: "Computers" });
-  if (tab) await user.click(tab);
+  await press(user, "Computers");
 };
-const openRename = async (user: User, look: Look) => {
-  await openComputers(user, look);
-  if (look === "legacy") return press(user, "Rename Office Mac");
+const openRename = async (user: User) => {
+  await openComputers(user);
   await press(user, "More for Office Mac");
   await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
 };
-const openRelay = async (user: User, look: Look) => {
-  await openComputers(user, look);
-  await press(user, WORDS[look].ownRelay);
+const openRelay = async (user: User) => {
+  await openComputers(user);
+  await press(user, "Use my own relay");
 };
-const computersOn = (look: Look): Record<string, Form> => {
-  const relay: Form = { field: "Relay URL", text: "https://relay.example.com", open: (user) => openRelay(user, look) };
+const computersOn = (): Record<string, Form> => {
+  const relay: Form = { field: "Relay URL", text: "https://relay.example.com", open: (user) => openRelay(user) };
   return {
-    "a computer's name": { field: WORDS[look].name, text: "Studio Mac", open: (user) => openRename(user, look) },
+    "a computer's name": { field: "Computer name", text: "Studio Mac", open: (user) => openRename(user) },
     "a relay address": relay,
-    "a relay address put away for the default one": { ...relay, then: (user) => press(user, WORDS[look].defaultRelay) },
+    "a relay address put away for the default one": { ...relay, then: (user) => press(user, "Use default") },
   };
 };
 
-describe.each(["legacy", "new"] as const)("computers on the %s desktop", (look) => {
-  it.each(Object.entries(computersOn(look)))("asks before it gives up %s", (_, form) => expectQuestion(look, form));
+describe("computers on the desktop", () => {
+  it.each(Object.entries(computersOn()))("asks before it gives up %s", (_, form) => expectQuestion("desktop", form));
 
   it("does not ask about a name that is the same, or an empty address", async () => {
-    const user = await boot(look);
-    await openRename(user, look);
-    await press(user, WORDS[look].ownRelay);
-    await go(user, look);
-    expect(stored()).toBe(other(look));
+    const user = await boot("desktop");
+    await openRename(user);
+    await press(user, "Use my own relay");
+    await press(user, "Close");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
   });
 
   it("does not ask once the name and the address were cancelled", async () => {
-    const user = await boot(look);
-    await openRename(user, look);
-    await user.type(await field(WORDS[look].name), "2");
+    const user = await boot("desktop");
+    await openRename(user);
+    await user.type(await field("Computer name"), "2");
     await press(user, "Cancel");
-    await press(user, WORDS[look].ownRelay);
+    await press(user, "Use my own relay");
     await user.type(await field("Relay URL"), "https://relay.example.com");
     await user.clear(await field("Relay URL"));
-    await go(user, look);
-    expect(stored()).toBe(other(look));
+    await press(user, "Close");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
   });
 });
 
 describe("Settings of the new desktop", () => {
-  const { "a computer's name": name, "a relay address": relay } = computersOn("new") as { "a computer's name": Form; "a relay address": Form };
+  const { "a computer's name": name, "a relay address": relay } = computersOn() as { "a computer's name": Form; "a relay address": Form };
   const ways: Record<string, (user: User) => unknown> = {
     "the cross": (user) => press(user, "Close"),
     "a press outside": (user) => user.click(document.querySelector(".t-scrim")!),
@@ -202,7 +197,7 @@ describe("Settings of the new desktop", () => {
   const settings = () => screen.queryByRole("dialog", { name: "Settings", hidden: true });
 
   it.each(cases)("asks when %s would give up %s", async (way, _, form) => {
-    const user = await boot("new");
+    const user = await boot("desktop");
     await form.open!(user);
     await user.clear(await field(form.field));
     await user.type(await field(form.field), form.text);
@@ -219,8 +214,8 @@ describe("Settings of the new desktop", () => {
   });
 
   it.each(Object.keys(ways))("closes with %s when nothing was typed", async (way) => {
-    const user = await boot("new");
-    await openRename(user, "new");
+    const user = await boot("desktop");
+    await openRename(user);
     await ways[way]!(user);
     await waitFor(() => expect(settings()).toBeNull());
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -228,7 +223,7 @@ describe("Settings of the new desktop", () => {
   });
 
   it("cancels only the name with Escape inside its field", async () => {
-    const user = await boot("new");
+    const user = await boot("desktop");
     await name.open!(user);
     await user.type(await field(name.field), "2");
     await user.keyboard("{Escape}");
@@ -238,33 +233,30 @@ describe("Settings of the new desktop", () => {
   });
 });
 
-describe.each(["legacy", "new"] as const)("a sign-in on the %s desktop of a single computer", (look) => {
+describe("a sign-in on a single computer", () => {
   const signingIn = (): AccountStatusView => ({ state: "signing_in", userCode: "ABCD-EFGH", verificationUri: "https://example.test/device", expiresAt: Date.now() + 60_000 });
-  const reason = async () => (await screen.findByRole("alert")).textContent;
 
   it.each(["answer", "event"])("stays until it has ended, though its page closed before it began, with the %s first", async (first) => {
     let account: AccountStatusView = { state: "signed_out", lastError: null };
     let answer!: () => void;
-    const user = await boot(look, undefined, (api) => {
+    const user = await boot("desktop", undefined, (api) => {
       api.account = () => ({ status: 200, body: account });
       api.accountLogin = () => new Promise((resolve) => { answer = () => resolve({ status: 200, body: account }); });
     });
     const tell = (next: AccountStatusView) => act(async () => { account = next; FakeWebSocket.last.push({ type: "account.updated" }); });
-    await openComputers(user, look);
+    await openComputers(user);
     await press(user, "Sign in with GitHub");
-    if (look === "new") await press(user, "Close");
-    await go(user, look);
-    expect(await reason()).toContain("Something is still being sent.");
+    await press(user, "Close");
+    go();
+    expect(retry.problem).toContain("Something is still being sent.");
     if (first === "event") await tell(signingIn());
     else account = signingIn();
     await act(async () => answer());
     if (first === "answer") await tell(account);
-    await go(user, look);
-    await waitFor(async () => expect(await reason()).toContain("Finish or cancel the sign-in first."));
-    expect(stored()).toBe(same(look));
+    await waitFor(() => { go(); expect(retry.problem).toContain("Finish or cancel the sign-in first."); });
+    expect(load).not.toHaveBeenCalled();
     await tell({ state: "signed_out", lastError: null });
-    await go(user, look);
-    await waitFor(() => expect(stored()).toBe(other(look)));
+    await waitFor(() => { go(); expect(load).toHaveBeenCalledTimes(1); });
   });
 });
 
@@ -276,7 +268,10 @@ const openInterval = async (user: User) => {
   await press(user, "New");
   await chooseIn(user, "Repeat", "Every");
 };
-const underPreview = (user: User) => press(user, /plan\.txt/);
+const underPreview = async (user: User) => {
+  await press(user, "Preview plan.txt");
+  await screen.findByRole("heading", { name: "plan.txt" });
+};
 const NEW_FILE: Form = { hash: "#/pm/1/memory", field: "File path", text: "notes/plan.md", open: (user) => press(user, "New") };
 const forms: Record<string, Form> = {
   "a new trigger": { hash: "#/pm/1/triggers", field: "Task", text: "Look at the build", open: (user) => press(user, "New") },
@@ -297,10 +292,10 @@ describe("the schedule of a new trigger that is not shown", () => {
     "a unit": { hash: "#/pm/1/triggers", field: "Interval", text: "1", open: openInterval, then: async (user) => { await chooseIn(user, "Unit", "minutes"); await daily(user); } },
     "a time": { hash: "#/pm/1/triggers", field: "Time", text: "10:30", open: (user) => press(user, "New"), then: (user) => chooseIn(user, "Repeat", "Every") },
   } satisfies Record<string, Form>;
-  it.each(Object.entries(change))("asks before it gives up %s", (_, form) => expectQuestion("legacy", form));
+  it.each(Object.entries(change))("asks before it gives up %s", (_, form) => expectQuestion("mobile", form));
 
   it("does not ask once everything is back to what it was", async () => {
-    const user = await boot("legacy", "#/pm/1/triggers");
+    const user = await boot("mobile", "#/pm/1/triggers");
     await openInterval(user);
     await user.clear(await field("Interval"));
     await user.type(await field("Interval"), "37");
@@ -309,48 +304,48 @@ describe("the schedule of a new trigger that is not shown", () => {
     await user.type(await field("Interval"), "1");
     await chooseIn(user, "Unit", "hours");
     await daily(user);
-    await go(user, "legacy");
-    expect(stored()).toBe("new");
+    go();
+    expect(load).toHaveBeenCalledTimes(1);
   });
 });
 
-describe("the work panel of the current desktop", () => {
-  it.each(Object.entries(forms))("asks before it gives up %s", (_, form) => expectQuestion("legacy", form));
+describe("the work panel of the phone", () => {
+  it.each(Object.entries(forms))("asks before it gives up %s", (_, form) => expectQuestion("mobile", form));
   it.each([["the memory", forms["the memory"]!], ["a new memory file", NEW_FILE], ["a new trigger", forms["a new trigger"]!]])("asks about %s also while a file covers it", (_, form) =>
-    expectQuestion("legacy", { ...form, then: underPreview }));
+    expectQuestion("mobile", { ...form, then: underPreview }));
 });
 
 const ways = {
   dropped: (dataTransfer: ReturnType<typeof heldFolder>["data"]) => fireEvent.drop(screen.getByLabelText("Message"), { dataTransfer }),
   pasted: (clipboardData: ReturnType<typeof heldFolder>["data"]) => fireEvent.paste(screen.getByLabelText("Message"), { clipboardData }),
 };
-describe.each(["legacy", "new"] as const)("a folder on the %s desktop", (look) => {
-  const stays = async (user: User, why: string) => {
-    await go(user, look);
-    expect(await screen.findByRole("alert")).toHaveTextContent(why);
-    expect(stored()).toBe(same(look));
+describe.each(["mobile", "desktop"] as const)("a folder on the %s shell", (shell) => {
+  const stays = (why: string) => {
+    go();
+    expect(retry.problem).toBe(why);
+    expect(load).not.toHaveBeenCalled();
   };
 
   it.each(Object.keys(ways) as (keyof typeof ways)[])("that was %s stays until it is read, and so do its files", async (way) => {
-    const user = await boot(look);
+    await boot(shell);
     await screen.findByLabelText("Message");
     const folder = heldFolder(["one.txt", "two.txt"]);
     ways[way](folder.data);
-    await stays(user, READING);
+    stays(READING);
     folder.give();
     await waitFor(() => expect(screen.getByText("one.txt")).toBeInTheDocument());
-    await stays(user, STAGED);
+    stays(STAGED);
   });
 
   it.each([["is empty", [], false], ["cannot be read", ["one.txt"], true]] as const)("that %s stays only until that is known", async (_, names, broken) => {
-    const user = await boot(look);
+    await boot(shell);
     await screen.findByLabelText("Message");
     const folder = heldFolder(names, { broken });
     ways.dropped(folder.data);
-    await stays(user, READING);
+    stays(READING);
     folder.give();
     await act(async () => {});
-    await go(user, look);
-    expect(stored()).toBe(other(look));
+    go();
+    expect(load).toHaveBeenCalledTimes(1);
   });
 });

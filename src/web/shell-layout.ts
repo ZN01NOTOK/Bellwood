@@ -2,15 +2,13 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import {
   DESKTOP_WINDOW_DPI_MARGIN_PX,
   DESKTOP_WINDOW_MIN_PX,
-  PROVIDERS_SPLIT_MIN_REM,
   SHELL_CHAT_MIN_REM,
   SHELL_GAP_PX,
   SHELL_LIST_REM,
   SHELL_PANEL_REM,
 } from "./limits.ts";
-import { useDesktopStart } from "./desktop-start.ts";
+import { mobileAtStart } from "./desktop-start.ts";
 import { DEFAULT_UI_SCALE, subscribeUiScale, UI_SCALE_ROOT_PX, type UiScale } from "./ui-scale.ts";
-import { MOBILE_SHELL_QUERY, useMediaQuery } from "./useMediaQuery.ts";
 
 // jsdom does not apply styles.css, so its computed root size stays at the browser default whatever the scale.
 const BROWSER_DEFAULT_PX = 16;
@@ -48,9 +46,7 @@ export function useRootRemPx(): number {
 }
 
 export function useMobileShell(): boolean {
-  const started = useDesktopStart((start) => start.mobile);
-  const now = useMediaQuery(MOBILE_SHELL_QUERY);
-  return started ?? now;
+  return useState(mobileAtStart)[0];
 }
 
 /** Active desktop column arrangement used to compute the minimum non-overlapping viewport width. */
@@ -78,12 +74,9 @@ export function useDesktopShellFloor(mode: DesktopShellMode): DesktopShellFloor 
 /** Discrete desktop viewport fit tier preventing horizontal overflow without switching to the touch-phone shell. */
 export type DesktopViewportFit = "all-columns" | "chat-panel" | "compact";
 
-/** Resolved desktop column and sheet presentation for a given viewport fit tier and WorkPanel open state. */
 export interface DesktopPanePresentation {
   readonly showListColumn: boolean;
-  readonly showListToggle: boolean;
   readonly showChatColumn: boolean;
-  readonly workPanelLayout: "side" | "sheet";
 }
 
 /** Native desktop minimum window size in logical pixels for the active interface scale. */
@@ -110,12 +103,9 @@ export function desktopPanePresentationOf(
   fit: DesktopViewportFit,
   panelOpen: boolean,
 ): DesktopPanePresentation {
-  const showListColumn = fit === "all-columns" || (fit === "chat-panel" && !panelOpen);
   return {
-    showListColumn,
-    showListToggle: !showListColumn,
+    showListColumn: fit === "all-columns" || (fit === "chat-panel" && !panelOpen),
     showChatColumn: fit !== "compact" || !panelOpen,
-    workPanelLayout: fit === "compact" ? "sheet" : "side",
   };
 }
 
@@ -127,11 +117,6 @@ function observeViewport(listener: () => void) {
   const observer = new ResizeObserver(listener);
   observer.observe(document.documentElement);
   return () => observer.disconnect();
-}
-
-export function providersSheetFitsSplit(sheetWidthPx: number, remPx: number): boolean {
-  if (!Number.isFinite(sheetWidthPx) || sheetWidthPx <= 0) return true;
-  return sheetWidthPx >= PROVIDERS_SPLIT_MIN_REM * safeRemPx(remPx);
 }
 
 export function useDesktopViewportFit(remPx: number): DesktopViewportFit {

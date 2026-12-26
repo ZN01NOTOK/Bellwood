@@ -85,7 +85,7 @@ interface StyleLike {
   visibility: string;
   overflowX: string;
   overflowY: string;
-  boxShadow: string;
+  outlineWidth: string;
   outlineOffset: string;
   borderTopLeftRadius: string;
   borderTopRightRadius: string;
@@ -99,7 +99,6 @@ interface StyleLike {
 
 interface ElementLike {
   parentElement: ElementLike | null;
-  className: string;
   disabled?: boolean;
   getBoundingClientRect(): DomRectLike;
   getAttribute(name: string): string | null;
@@ -116,11 +115,12 @@ interface PageCornerAudit {
   extraViolations: string[];
 }
 
-/**
- * Precondition: `page` is loaded on the Bellwood workbench with rendered card reply rows, event strips, or code blocks.
- * Postcondition: validates computed concentric inner-corner geometry on visible `.card-reply-row` elements (focus and invalid states), `.event-strip-trigger` elements (collapsed, expanded, first, and last positions), and `.md-code` toolbar buttons (negative inset outline-offset); throws an Error listing any geometry violations found.
- */
 export async function verifyCardCorners(page: Page): Promise<void> {
+  const copy = page.locator("#chat .t-code-head").getByRole("button", { name: "Copy", exact: true });
+  await copy.waitFor();
+  await copy.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
   const audit = await page.evaluate((): PageCornerAudit => {
     const g = globalThis as unknown as BrowserGlobal;
     const checks: ClippedCornerCheckInput[] = [];
@@ -185,36 +185,30 @@ export async function verifyCardCorners(page: Page): Promise<void> {
       });
     };
 
-    for (const [idx, row] of [...g.document.querySelectorAll(".card-reply-row")].entries()) {
+    for (const [idx, row] of [...g.document.querySelectorAll(".t-answer")].entries()) {
       if (!isVisible(row)) continue;
-      const label = `card-reply-row#${idx}`;
+      const label = `t-answer#${idx}`;
       inspectRow(row, label, true);
-      if (row.getAttribute("data-invalid") === "true") {
-        const shadow = g.getComputedStyle(row).boxShadow;
-        if (!shadow.includes("inset")) {
-          extraViolations.push(`${label}: invalid state missing inset box-shadow (got "${shadow}")`);
-        }
-      }
     }
 
-    for (const [idx, trigger] of [...g.document.querySelectorAll(".event-strip-trigger")].entries()) {
+    for (const [idx, trigger] of [...g.document.querySelectorAll("button.t-quiet")].entries()) {
       if (!isVisible(trigger) || trigger.disabled === true) continue;
-      const state = trigger.getAttribute("data-state") ?? "row";
-      inspectRow(trigger, `event-strip-trigger#${idx}(${state})`, true);
+      const state = trigger.getAttribute("aria-expanded") ?? "row";
+      inspectRow(trigger, `t-quiet#${idx}(${state})`, true);
     }
 
-    for (const [idx, btn] of [...g.document.querySelectorAll(".md-code .md-code-bar button")].entries()) {
+    for (const btn of g.document.querySelectorAll("#chat .t-code-head button")) {
       if (!isVisible(btn)) continue;
-      const st = g.getComputedStyle(btn);
-      const label = `md-code-bar-button#${idx}`;
-      if (btn.matches(":focus-visible")) {
-        const offset = parsePx(st.outlineOffset);
-        if (offset >= 0) {
-          extraViolations.push(`${label}: focus-visible outline-offset must be negative inside .md-code (got ${offset}px)`);
-        }
-      } else if (!btn.className.includes("focus-visible:outline-offset-[-")) {
-        extraViolations.push(`${label}: missing negative focus-visible:outline-offset utility inside .md-code`);
+      const clip = findClipContainer(btn);
+      if (!clip) throw new Error("Missing code block clip");
+      const r = btn.getBoundingClientRect();
+      const bounds = clip.getBoundingClientRect();
+      const style = g.getComputedStyle(btn);
+      const extent = parsePx(style.outlineWidth) + parsePx(style.outlineOffset);
+      if (!btn.matches(":focus-visible") || extent <= 0 || r.right + extent > bounds.right || r.top - extent < bounds.top) {
+        extraViolations.push("The code Copy button has a missing or clipped focus ring");
       }
+      inspectRow(btn, "code copy", true);
     }
 
     return { checks, extraViolations };

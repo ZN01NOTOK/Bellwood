@@ -74,7 +74,12 @@ describe("Settings stay on this computer while the sidebar shows another one", (
     const local = section === "providers" ? /^\/api\/providers$/ : /^\/api\/resources$/;
     await waitFor(() => expect(paths(api, "GET", local)).toHaveLength(1));
     expect(paths(api, "GET", new RegExp(`^/d/${TOKYO_ID}/`))).toEqual([]);
-    expect(screen.queryByRole("combobox", { name: "Computer" })).toBeNull();
+    if (section === "resources") {
+      expect(screen.queryByRole("combobox", { name: "Computer" })).toBeNull();
+      return;
+    }
+    await userEvent.click(screen.getByRole("combobox", { name: "Computer" }));
+    expect(await screen.findByRole("option", { name: "Tokyo" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("marks the Resources tab from this computer's cached scan", async () => {
@@ -83,7 +88,7 @@ describe("Settings stay on this computer while the sidebar shows another one", (
     const attention = { attentionCount: 1, held: [], totalDiskBytes: 0 } as unknown as ResourcesSnapshot;
     queryClient.setQueryData(RESOURCES_QUERY_KEY(""), attention);
     renderSettings("general", fleet("online"));
-    expect(await screen.findByTestId("resources-tab-attention")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Resources, 1 waiting for you" })).toBeInTheDocument();
   });
 
   it("opens Channels for the account instead of asking for the host computer", async () => {
@@ -93,8 +98,8 @@ describe("Settings stay on this computer while the sidebar shows another one", (
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
       String(input).endsWith("/api/feishu") ? Promise.resolve(Response.json(UNCONFIGURED)) : delegate(input, init));
     renderSettings("channels", fleet("online"));
-    const panel = await screen.findByRole("tabpanel", { name: "Channels" });
-    expect(await within(panel).findByText("Show QR code")).toBeVisible();
+    const panel = await screen.findByRole("region", { name: "Channels" });
+    expect(await within(panel).findByRole("button", { name: "Show QR code" })).toBeVisible();
     expect(within(panel).queryByText("Open Channels on the host computer.")).toBeNull();
   });
 
@@ -103,14 +108,15 @@ describe("Settings stay on this computer while the sidebar shows another one", (
     const api = new FakeApi(makeSnapshot({}));
     api.install();
     renderSettings("capabilities", fleet("online", readyState([makePm({ id: 7, name: "Tokyo project" })])));
-    const panel = await screen.findByRole("tabpanel", { name: "Capabilities" });
+    const panel = await screen.findByRole("region", { name: "Capabilities" });
     await waitFor(() => expect(paths(api, "GET", /^\/api\/defaults\/capabilities$/)).not.toHaveLength(0));
     await user.click(within(panel).getByRole("combobox", { name: "Computer" }));
     await user.click(await screen.findByRole("option", { name: "Tokyo" }));
     await waitFor(() => expect(paths(api, "GET", new RegExp(`^/d/${TOKYO_ID}/api/defaults/capabilities$`))).not.toHaveLength(0));
-    await user.click(within(panel).getByRole("tab", { name: "Project" }));
+    await user.click(screen.getByRole("combobox", { name: "Applies to" }));
+    await user.click(await screen.findByRole("option", { name: "Project" }));
     await waitFor(() => expect(paths(api, "GET", new RegExp(`^/d/${TOKYO_ID}/api/pms/7/capabilities$`))).not.toHaveLength(0));
-    expect(within(panel).getByRole("button", { name: "Project: Tokyo project" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveTextContent("Tokyo project");
     expect(paths(api, "GET", /^\/api\/pms\/7\/capabilities$/)).toEqual([]);
   });
 });

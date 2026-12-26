@@ -36,6 +36,7 @@ export function TerminalPage({ project, onBack, onClose }: {
     <TargetPanel
       title={title}
       mode="fill"
+      terminal
       onBack={onBack}
       onClose={onClose}
       titleMenu={options?.options.map((option) => (

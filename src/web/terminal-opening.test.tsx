@@ -5,6 +5,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Pm, OpenTerminalResponse, ProjectFolder } from "../shared/index.ts";
 import { ApiError, localClient } from "./client.ts";
 import { ConversationTerminal, ConversationTerminalSlot } from "./components/ConversationTerminal.tsx";
+import { TerminalPage } from "./next/workbench/terminal/TerminalPage.tsx";
+import { TerminalHistory } from "./next/workbench/terminal/terminal-history.ts";
+import { AreaRoot } from "./ui/area.tsx";
 import { DeviceHub } from "./device-hub.ts";
 import { queryGenerationOf, resetQueryClient } from "./query-client.ts";
 import { projectTerminalGenId, projectTerminalKey } from "./terminal-model.ts";
@@ -48,12 +51,39 @@ async function openPane(mobile: boolean) {
     close() {}
   });
   const terminal = { id: "first", pmId: 1, folderId: 2, folderName: "project", cwd: "/project", status: "running" } as OpenTerminalResponse["terminal"];
-  render(<ConversationTerminal pm={{ id: 1 } as Pm} folders={[{ id: 2, projectId: 3, path: "/project", isMain: true, addedAt: 0, removedAt: null }]}
-    readOnly={false} mobile={mobile}><ConversationTerminalSlot slot="trigger" /><ConversationTerminalSlot slot="pane" /></ConversationTerminal>);
+  const folders = [makeFolder({ id: 2, projectId: 3, path: "/project" })];
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Open terminal" }));
-  await screen.findByText("Connecting…");
-  return { user, input, async deliverHttp() {
+  const history = new TerminalHistory();
+  const desktop = () => {
+    const view = render(<AreaRoot area="workbench">
+      <TerminalPage project={{ device: "", pmId: 1, folders, online: true, history }} onBack={undefined} onClose={() => view.unmount()} />
+    </AreaRoot>);
+  };
+  if (mobile) {
+    render(renderTerminal(folders));
+    await user.click(screen.getByRole("button", { name: "Open terminal" }));
+    await screen.findByText("Connecting…");
+  } else {
+    desktop();
+    await waitFor(() => expect(localClient.openTerminal).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "End terminal" })).toBeDisabled();
+  }
+  await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus());
+  return { user, input, async reopen() {
+    await user.click(screen.getByRole("button", { name: mobile ? "Hide terminal" : "Close" }));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    if (mobile) await user.click(screen.getByRole("button", { name: "Open terminal" }));
+    else desktop();
+    await waitFor(() => expect(localClient.openTerminal).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus());
+  }, async retry() {
+    const previous = socket;
+    vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [terminal] });
+    await user.click(await screen.findByRole("button", { name: mobile ? "Retry" : "Try again" }));
+    await waitFor(() => expect(socket).not.toBe(previous));
+    await waitFor(() => expect(socket?.onmessage).toBeTypeOf("function"));
+  }, async deliverHttp() {
     await act(async () => resolveOpen({ terminal, reused: false }));
     await waitFor(() => expect(socket?.onmessage).toBeTypeOf("function"));
   }, async ready() {
@@ -82,11 +112,10 @@ it("keeps physical Escape in the focused touch terminal while attaching", async 
   expect(pane.input.join("")).toBe("\x1b");
 });
 
-it("discards the hidden pane's buffered input when its HTTP response arrives after reopening", async () => {
-  const pane = await openPane(false);
+it.each([false, true])("discards the hidden pane's buffered input when HTTP finishes after reopening (mobile=%s)", async (mobile) => {
+  const pane = await openPane(mobile);
   await pane.user.keyboard("old command{Enter}");
-  await pane.user.click(screen.getAllByRole("button", { name: "Hide terminal" })[0]!);
-  await pane.user.click(screen.getByRole("button", { name: "Open terminal" }));
+  await pane.reopen();
   await pane.user.keyboard("pwd");
   await pane.deliverHttp();
   await pane.ready();
@@ -94,8 +123,8 @@ it("discards the hidden pane's buffered input when its HTTP response arrives aft
   expect(pane.input.join("")).toBe("pwd\r");
 });
 
-it("rejects the whole pending batch when the shell cannot protect a multiline paste and retries without ending it", async () => {
-  const pane = await openPane(false);
+it.each([false, true])("rejects unsafe multiline paste and retries without ending the shell (mobile=%s)", async (mobile) => {
+  const pane = await openPane(mobile);
   const end = vi.spyOn(localClient, "endTerminal");
   await pane.deliverHttp();
   await pane.user.keyboard("p");
@@ -103,9 +132,9 @@ it("rejects the whole pending batch when the shell cannot protect a multiline pa
   await pane.user.keyboard("{Enter}");
   await pane.ready();
   expect(pane.input).toEqual([]);
-  await pane.user.click(await screen.findByRole("button", { name: "Retry" }));
+  await pane.retry();
   expect(end).not.toHaveBeenCalled();
-  await pane.deliverHttp();
+  expect(localClient.openTerminal).toHaveBeenCalledOnce();
   await pane.ready();
   await pane.user.keyboard("pwd{Enter}");
   expect(pane.input.join("")).toBe("pwd\r");
@@ -157,7 +186,7 @@ it("opens ~ for a folderless PM, switches to a hot-bound folder via End and swit
   vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [] });
 
   const ui = (folders: ProjectFolder[]) => (
-    <ConversationTerminal pm={{ id: 1 } as Pm} folders={folders} readOnly={false} mobile={false}>
+    <ConversationTerminal pm={{ id: 1 } as Pm} folders={folders} readOnly={false}>
       <ConversationTerminalSlot slot="trigger" />
       <ConversationTerminalSlot slot="pane" />
     </ConversationTerminal>
@@ -200,7 +229,7 @@ it("shows Home directory unavailable on 404 when opening ~ for a folderless PM",
   vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [] });
   vi.spyOn(localClient, "openTerminal").mockRejectedValue(new ApiError(404, { code: "not_found", text: "missing", raw: "" }));
   render(
-    <ConversationTerminal pm={{ id: 1 } as Pm} folders={[]} readOnly={false} mobile={false}>
+    <ConversationTerminal pm={{ id: 1 } as Pm} folders={[]} readOnly={false}>
       <ConversationTerminalSlot slot="trigger" />
       <ConversationTerminalSlot slot="pane" />
     </ConversationTerminal>,
@@ -237,7 +266,7 @@ function stubSocket() {
 
 function renderTerminal(folders: ProjectFolder[]) {
   return (
-    <ConversationTerminal pm={{ id: 1 } as Pm} folders={folders} readOnly={false} mobile={false}>
+    <ConversationTerminal pm={{ id: 1 } as Pm} folders={folders} readOnly={false}>
       <ConversationTerminalSlot slot="trigger" />
       <ConversationTerminalSlot slot="pane" />
     </ConversationTerminal>

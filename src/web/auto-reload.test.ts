@@ -157,9 +157,27 @@ describe("草稿存进 sessionStorage、刷新后认领回来", () => {
 });
 
 describe("刷新时机（createAutoReloader）", () => {
+  it("waits for every draft to fit and restores it after a restart", () => {
+    vi.useFakeTimers();
+    source({ router: { text: "Half written", target: null, pick: PICK } });
+    const reload = vi.fn();
+    const reloader = createAutoReloader({ isStreaming: () => false, reload, recheckMs: 100 });
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full"); });
+    reloader.observeBoot("first");
+    reloader.observeBoot("second");
+    vi.advanceTimersByTime(100);
+    expect(reload).not.toHaveBeenCalled();
+    full.mockRestore();
+    vi.advanceTimersByTime(100);
+    expect(reload).toHaveBeenCalledTimes(1);
+    reloader.dispose();
+    resetAutoReloadForTests();
+    expect(takeRestoredDraft("router")).toEqual({ text: "Half written", target: null, pick: PICK });
+  });
+
   it("第一次见到的 bootId 只记下；变了才刷新，刷新前先存草稿；只刷一次", () => {
     const order: string[] = [];
-    const reloader = createAutoReloader({ isStreaming: () => false, saveDrafts: () => order.push("save"), reload: () => order.push("reload") });
+    const reloader = createAutoReloader({ isStreaming: () => false, saveDrafts: () => { order.push("save"); return true; }, reload: () => order.push("reload") });
     reloader.observeBoot(undefined);
     reloader.observeBoot("boot-1");
     reloader.observeBoot("boot-1");
@@ -174,7 +192,7 @@ describe("刷新时机（createAutoReloader）", () => {
     installAutoReloadListeners();
     let streaming = true;
     const reload = vi.fn();
-    const reloader = createAutoReloader({ isStreaming: () => streaming, reload, saveDrafts: () => {}, recheckMs: 100 });
+    const reloader = createAutoReloader({ isStreaming: () => streaming, reload, saveDrafts: () => true, recheckMs: 100 });
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
     document.body.append(dialog);
@@ -204,13 +222,13 @@ describe("刷新时机（createAutoReloader）", () => {
     closed.setAttribute("role", "dialog");
     closed.dataset.state = "closed";
     document.body.append(closed);
-    const reloader = createAutoReloader({ isStreaming: () => false, reload, saveDrafts: () => {}, recheckMs: 100 });
+    const reloader = createAutoReloader({ isStreaming: () => false, reload, saveDrafts: () => true, recheckMs: 100 });
     reloader.observeBoot("a");
     reloader.observeBoot("b");
     expect(reload).toHaveBeenCalledTimes(1);
 
     const busy = vi.fn();
-    const r2 = createAutoReloader({ isStreaming: () => true, reload: busy, saveDrafts: () => {}, recheckMs: 100 });
+    const r2 = createAutoReloader({ isStreaming: () => true, reload: busy, saveDrafts: () => true, recheckMs: 100 });
     r2.observeBoot("a");
     r2.observeBoot("b");
     r2.dispose();
@@ -339,7 +357,7 @@ describe("入口本机 / 别的设备的守护进程重启", () => {
     installFakeWebSocket();
     let snapBoot = TEST_BOOT_ID;
     const reload = vi.fn();
-    const reloader = createAutoReloader({ isStreaming: () => false, reload, saveDrafts: () => {} });
+    const reloader = createAutoReloader({ isStreaming: () => false, reload, saveDrafts: () => true });
     const hub = new DeviceHub(
       "peer-device",
       fakeClient("/d/peer-device", () => makeSnapshot({ seq: 1, bootId: snapBoot })),

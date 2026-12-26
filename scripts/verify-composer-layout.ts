@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { webkit, type Page } from "playwright";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
 import { formatVerifyError, readVerifyError, withVerifyTimeout, type VerifyStepContext } from "./verify-diagnostics.ts";
-import { verifyComposerInteractions, verifyTouchSoftWrap } from "./verify-composer-interactions.ts";
+import { COMPOSER_CHAT_TEXTAREA_SELECTOR, verifyComposerInteractions, verifyPlaceholderRepaint, verifyTouchSoftWrap } from "./verify-composer-interactions.ts";
 
 export interface TimelineRecord {
   type: string;
@@ -40,7 +40,7 @@ export interface OpenComposerOptions {
   steps?: VerifyStepContext;
 }
 
-export const COMPOSER_CHAT_TEXTAREA_SELECTOR = '#chat .composer-frame textarea[aria-label="Message"]';
+export { COMPOSER_CHAT_TEXTAREA_SELECTOR };
 
 type TimelineMethod = "Timeline.enable" | "Timeline.start" | "Timeline.stop" | "Timeline.disable";
 
@@ -371,6 +371,7 @@ export async function verifyComposerLayout(
     writeFileSync(join(outDir, "composer-layout.txt"), `${lines.join("\n")}\n`);
     for (const line of lines) console.log(line);
     await inStep("verifyComposerInteractions", () => verifyComposerInteractions(page, "WebKit", outDir, steps));
+    await inStep("WebKit placeholder repaint", () => verifyPlaceholderRepaint(page, "WebKit"));
     await page.close();
 
     // Only Compact keeps body text under 16px, where the touch textarea's 16px font floor applies.

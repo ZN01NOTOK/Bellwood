@@ -101,7 +101,10 @@ describe("verify-composer-layout unchanged budget assertions regression", () => 
     expect(layoutSource).toContain("WebKit composer exceeded its layout budget");
     expect(layoutSource).toContain("verifyTouchSoftWrap");
 
-    expect(interactionsSource).toContain("COMPOSER_MAX_HEIGHT_PX");
+    expect(interactionsSource).toContain("tall.height === maxHeight && tall.scrollHeight > tall.height");
+    expect(interactionsSource).toContain("await verifyMessagePaint(page)");
+    expect(layoutSource).toContain('verifyPlaceholderRepaint(page, "WebKit")');
+    expect(readFileSync(join(import.meta.dirname, "verify-smoke.ts"), "utf8")).toContain('verifyPlaceholderRepaint(page, "Chromium")');
     expect(interactionsSource).toContain("assert.equal(fontSize, 16");
     expect(interactionsSource).toContain("compositionstart");
     expect(interactionsSource).toContain("compositionend");

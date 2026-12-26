@@ -5,6 +5,7 @@ import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { PlatformIcon } from "../components/DeviceBadges.tsx";
 import * as icons from "./icons.ts";
+import { Hourglass } from "./target-icons.ts";
 
 describe("图标出口", () => {
   it("线条图标都渲染成一个 24x24 平滑线条 <svg data-icon=\"line\">，没有 crispEdges、渐变和 <image>", () => {
@@ -35,13 +36,17 @@ describe("图标出口", () => {
   });
 
   it("provides the solid pin, the usage hourglass, the send arrow, more and user, and five device icons", () => {
+    const usage = render(createElement(Hourglass)).container.querySelector("svg");
+    expect(usage).toHaveAttribute("data-icon", "Hourglass");
+    expect(usage).toHaveAttribute("viewBox", "0 0 16 16");
+    expect(usage).toHaveAttribute("stroke-width", "1.5");
+
     const pinOutline = render(createElement(icons.Pin)).container.querySelector("svg")!;
     const pinFilled = render(createElement(icons.PinFilled)).container.querySelector("svg")!;
     expect(pinFilled.innerHTML).toContain('fill="currentColor"');
     expect(pinFilled.innerHTML).not.toBe(pinOutline.innerHTML);
 
     for (const [name, Icon] of [
-      ["Hourglass", icons.Hourglass],
       ["ArrowUp", icons.ArrowUp],
       ["MoreHorizontal", icons.MoreHorizontal],
       ["User", icons.User],

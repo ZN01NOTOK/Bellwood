@@ -41,7 +41,7 @@ function show(subject: WorkerSubject, locked = false) {
   }));
   const actions = {
     onStop: vi.fn((_id: number) => Promise.resolve()), onBack: vi.fn(), onClose: vi.fn(), onOpenWorker: vi.fn(),
-    sideChats: { chats, start: vi.fn(), blocked: null, isCurrent: vi.fn(() => true) },
+    sideChats: { chats, title: { current: null }, start: vi.fn(), blocked: null, isCurrent: vi.fn(() => true) },
   };
   const chat = vi.fn((notice: ChatNotice | null) => notice?.text ?? "Conversation");
   const draw = (over: Partial<ComponentProps<typeof WorkerPane>>) => (

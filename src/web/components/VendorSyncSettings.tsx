@@ -13,11 +13,19 @@ import {
   type VendorSyncConclusion,
   type VendorSyncDisplayBadge,
 } from "../vendor-sync-view.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { Switch } from "../ui/switch.tsx";
 import { InfoAction, ReadonlyValue, RowError, SettingsGroup } from "./SettingsList.tsx";
+
+function SyncSource({ label, path }: { label: string; path: string }) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span className="shrink-0 font-medium text-foreground">{label}</span>
+      <span className="min-w-0 max-w-full font-mono text-muted-foreground [overflow-wrap:anywhere]">{path}</span>
+    </div>
+  );
+}
 
 function VendorSyncProviderBreakdown({ entries }: { entries: readonly VendorSyncDisplayBadge[] }) {
   if (entries.length === 0) return null;
@@ -173,12 +181,7 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
                 onCheckedChange={(on) => toggleMcp(item.key, on)}
                 details={
                   <>
-                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="shrink-0 font-medium text-foreground">{item.transport}</span>
-                      <span className="min-w-0 max-w-full font-mono text-muted-foreground [overflow-wrap:anywhere]">
-                        {item.maskedTarget}
-                      </span>
-                    </div>
+                    <SyncSource label={item.transport} path={item.maskedTarget} />
                     {item.maskedAuth.length > 0 && (
                       <div className="min-w-0 font-mono text-muted-foreground [overflow-wrap:anywhere]">
                         {item.maskedAuth.join(", ")}
@@ -216,14 +219,7 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
                 onCheckedChange={(on) => toggleSkill(item.key, on)}
                 details={
                   <>
-                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="shrink-0 font-medium text-foreground">
-                        {item.scope === "global" ? "Global" : (item.projectLabel ?? "Project")}
-                      </span>
-                      <span className="min-w-0 max-w-full font-mono text-muted-foreground [overflow-wrap:anywhere]">
-                        {item.sourcePath}
-                      </span>
-                    </div>
+                    <SyncSource label={item.scope === "global" ? "Global" : (item.projectLabel ?? "Project")} path={item.sourcePath} />
                     <VendorSyncProviderBreakdown entries={skillSyncDisplayBadges(item, isChecked)} />
                   </>
                 }
@@ -258,11 +254,9 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
 export function VendorSyncDetailFooter({
   vendor,
   mobile,
-  drawer = false,
 }: {
   vendor: VendorSyncModel;
   mobile: boolean;
-  drawer?: boolean;
 }) {
   const { applying, applyError, hasPendingChanges } = vendor;
   if (mobile) {
@@ -277,7 +271,7 @@ export function VendorSyncDetailFooter({
     );
   }
   return (
-    <div className={drawer ? "vendor-sync-drawer-footer shrink-0 border-t border-border bg-settings-sheet px-5 py-3" : "settings-footer"}>
+    <div className="vendor-sync-drawer-footer shrink-0 border-t border-border bg-settings-sheet px-5 py-3">
       {applyError !== null && (
         <div className="pb-2">
           <RowError error={applyError} />
@@ -302,7 +296,6 @@ export function VendorSyncDrawer({
   vendor: VendorSyncModel;
   onClose: () => void;
 }) {
-  const mobile = useMobileShell();
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen || vendor.applying) return;
@@ -311,11 +304,11 @@ export function VendorSyncDrawer({
   };
 
   return (
-    <Dialog key={mobile ? "mobile" : "desktop"} open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         title="CLI config sync"
         headerActions={<VendorSyncRescanAction vendor={vendor} />}
-        className={cn("settings-ui vendor-sync-drawer top-0 right-0 bottom-0 left-auto max-h-none w-[min(32rem,calc(100%-4rem))] max-w-none translate-x-0 translate-y-0 gap-0 bg-settings-sheet p-0", !mobile && "settings-subsurface")}
+        className="settings-ui vendor-sync-drawer top-0 right-0 bottom-0 left-auto max-h-none w-[min(32rem,calc(100%-4rem))] max-w-none translate-x-0 translate-y-0 gap-0 bg-settings-sheet p-0"
         onEscapeKeyDown={(event) => {
           if (vendor.applying) event.preventDefault();
         }}
@@ -339,7 +332,7 @@ export function VendorSyncDrawer({
           )}
         </div>
         {vendor.preview !== null && (
-          <VendorSyncDetailFooter vendor={vendor} mobile={false} drawer />
+          <VendorSyncDetailFooter vendor={vendor} mobile={false} />
         )}
       </DialogContent>
     </Dialog>

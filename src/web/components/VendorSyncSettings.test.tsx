@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { SettingsDialogSection } from "../workbench-nav.ts";
-import { render, screen, within } from "@testing-library/react";
+import { waitFor, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { VendorSyncPreviewResponse } from "../../shared/index.ts";
@@ -68,7 +68,8 @@ function TestSettingsDialog() {
   return <SettingsDialogFixture open onOpenChange={() => {}} notify={notify} section={section} onSectionChange={setSection} />;
 }
 
-describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描预览、取消勾选跳过、执行同步与缓存失效）", () => {
+const back = () => userEvent.click(screen.getByRole("button", { name: "Back" }));
+describe("Desktop CLI config sync", () => {
   let api: FakeApi;
 
   beforeEach(() => {
@@ -77,21 +78,21 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     api.install();
   });
 
-  it("Providers 底部已移除重名 Capabilities 区块；Capabilities 顶部点 CLI config sync 打开二级抽屉，展示双行结论、展开技术细节、跳过未选项并失效 capabilities 缓存", async () => {
+  it("shows masked details, syncs selected items and invalidates the capabilities cache", async () => {
     const user = userEvent.setup();
     render(<TestSettingsDialog />);
-    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    await user.click(screen.getByRole("button", { name: "Providers" }));
     expect(screen.queryByRole("region", { name: "Capabilities" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Scan…" })).toBeNull();
 
-    await user.click(screen.getByRole("tab", { name: "Capabilities" }));
+    await user.click(screen.getByRole("button", { name: "Capabilities" }));
     const capsBefore = api.callsTo("GET", /^\/api\/defaults\/capabilities$/).length;
     const trigger = await screen.findByRole("button", { name: /CLI config sync/ });
     await user.click(trigger);
 
-    const drawer = await screen.findByRole("dialog", { name: "CLI config sync" });
-    expect(drawer).toHaveClass("settings-subsurface");
-    const rescanBtn = within(drawer).getByRole("button", { name: "Rescan" });
+    const drawer = await screen.findByRole("region", { name: "CLI config sync" });
+    expect(drawer).toHaveClass("t-panel");
+    const rescanBtn = within(drawer).getByRole("button", { name: "Refresh" });
     const closeBtn = within(drawer).getByRole("button", { name: "Close" });
     expect(rescanBtn).toBeVisible();
     expect(rescanBtn.compareDocumentPosition(closeBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -102,11 +103,10 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     expect(within(drawer).getByText("Add to Antigravity")).toBeVisible();
     expect(within(drawer).getByText("code-review")).toBeVisible();
     expect(within(drawer).getByText("Add to Claude Code")).toBeVisible();
-    expect(within(drawer).getByRole("region", { name: "Connectors" })).toBeVisible();
-    expect(within(drawer).getByText("slack")).toBeVisible();
-    expect(
-      within(drawer).getByText("Bound to provider cloud account; OAuth credentials cannot be synced across providers"),
-    ).toBeVisible();
+    expect(within(drawer).getByText("Connectors")).toBeVisible();
+    await user.click(within(drawer).getByRole("button", { name: /slack/ }));
+    expect(within(drawer).getByText(/Bound to provider cloud account/)).toBeVisible();
+    await user.click(within(drawer).getByRole("button", { name: /slack/ }));
     expect(within(drawer).queryByText("stdio")).toBeNull();
     expect(within(drawer).queryByText("Global")).toBeNull();
     expect(within(drawer).queryByText("npx -y @upstash/context7-mcp")).toBeNull();
@@ -115,28 +115,23 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     expect(drawer.textContent).not.toContain("·");
     expect(drawer.textContent).not.toContain("—");
 
-    const ctxExpand = within(drawer).getByRole("button", { name: /context7/ });
-    expect(ctxExpand).toHaveAttribute("aria-expanded", "false");
-    await user.click(ctxExpand);
-    expect(ctxExpand).toHaveAttribute("aria-expanded", "true");
-    expect(within(drawer).getByText("stdio")).toBeVisible();
-    expect(within(drawer).getByText("npx -y @upstash/context7-mcp")).toBeVisible();
-    expect(within(drawer).getByText("CONTEXT7_API_KEY=••••")).toBeVisible();
-    expect(within(drawer).getByText("Synced")).toBeVisible();
-    expect(within(drawer).getByText("Add")).toBeVisible();
-    await user.click(ctxExpand);
-    expect(ctxExpand).toHaveAttribute("aria-expanded", "false");
-    expect(within(drawer).queryByText("npx -y @upstash/context7-mcp")).toBeNull();
-
-    const linearSwitch = within(drawer).getByRole("switch", { name: "linear_sse" });
+    await user.click(within(drawer).getByRole("button", { name: /context7/ }));
+    const detail = screen.getByRole("region", { name: "context7" });
+    expect(detail).toHaveTextContent("stdio — npx -y @upstash/context7-mcp");
+    expect(detail).toHaveTextContent("CONTEXT7_API_KEY=••••");
+    expect(within(detail).getByText("Synced")).toBeVisible();
+    expect(within(detail).getByText("Add")).toBeVisible();
+    await back();
+    expect(detail).not.toBeInTheDocument();
+    const linearSwitch = screen.getByRole("switch", { name: "linear_sse" });
     expect(linearSwitch).toHaveAttribute("aria-checked", "true");
     await user.click(linearSwitch);
     expect(linearSwitch).toHaveAttribute("aria-checked", "false");
-    expect(within(drawer).getByRole("button", { name: /linear_sse/ })).toHaveAttribute("aria-expanded", "false");
-    expect(within(drawer).getByText("Not synced")).toBeVisible();
-    expect(within(drawer).queryByText("Will be removed on sync")).toBeNull();
+    expect(screen.getByRole("region", { name: "CLI config sync" })).toBeVisible();
+    expect(screen.getByText("Not synced")).toBeVisible();
+    expect(screen.queryByText("Will be removed on sync")).toBeNull();
 
-    await user.click(within(drawer).getByRole("button", { name: "Sync" }));
+    await user.click(screen.getByRole("button", { name: "Sync" }));
 
     const applyCalls = api.callsTo("POST", /\/api\/vendor-sync\/apply$/);
     expect(applyCalls).toHaveLength(1);
@@ -146,10 +141,11 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
       selectedSkillKeys: ["global:code-review"],
       removeSkillKeys: [],
     });
-    expect(api.callsTo("GET", /^\/api\/defaults\/capabilities$/).length).toBeGreaterThan(capsBefore);
+    await back();
+    await waitFor(() => expect(api.callsTo("GET", /^\/api\/defaults\/capabilities$/).length).toBeGreaterThan(capsBefore));
   });
 
-  it("空扫描结果展示空状态说明且 Sync 主按钮禁用；后台提交失败时保留勾选状态并在底部提示错误", async () => {
+  it("shows an empty preview and preserves choices when sync fails", async () => {
     const user = userEvent.setup();
     api.vendorSyncPreview = () => ({
       status: 200,
@@ -158,9 +154,9 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     const { unmount } = render(<SettingsDialogFixture open section="capabilities" onOpenChange={() => {}} notify={notify} />);
 
     await user.click(await screen.findByRole("button", { name: /CLI config sync/ }));
-    const emptyDrawer = await screen.findByRole("dialog", { name: "CLI config sync" });
-    expect(await within(emptyDrawer).findByText("No MCP servers, skills, or connectors found")).toBeVisible();
-    expect(within(emptyDrawer).getByRole("button", { name: "Sync" })).toBeDisabled();
+    const emptyDrawer = await screen.findByRole("region", { name: "CLI config sync" });
+    expect(await within(emptyDrawer).findByText("Everything is in sync")).toBeVisible();
+    expect(within(emptyDrawer).queryByRole("button", { name: "Sync" })).toBeNull();
     unmount();
 
     api.vendorSyncPreview = () => ({ status: 200, body: samplePreview });
@@ -168,7 +164,7 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     render(<SettingsDialogFixture open section="capabilities" onOpenChange={() => {}} notify={notify} />);
 
     await user.click(await screen.findByRole("button", { name: /CLI config sync/ }));
-    const drawer = await screen.findByRole("dialog", { name: "CLI config sync" });
+    const drawer = await screen.findByRole("region", { name: "CLI config sync" });
     const skillSwitch = await within(drawer).findByRole("switch", { name: "code-review" });
     await user.click(skillSwitch);
     expect(skillSwitch).toHaveAttribute("aria-checked", "false");
@@ -179,7 +175,7 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     expect(skillSwitch).toHaveAttribute("aria-checked", "false");
   });
 
-  it("别家应用自带的 MCP 默认关着展示柔和结论，展开可见来源原因与已持有状态，手动打开后更新为 Add 结论", async () => {
+  it("shows the owning app and enables changes only after opt-in", async () => {
     const user = userEvent.setup();
     api.vendorSyncPreview = () => ({
       status: 200,
@@ -213,7 +209,7 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
 
     render(<SettingsDialogFixture open section="capabilities" onOpenChange={() => {}} notify={notify} />);
     await user.click(await screen.findByRole("button", { name: /CLI config sync/ }));
-    const drawer = await screen.findByRole("dialog", { name: "CLI config sync" });
+    const drawer = await screen.findByRole("region", { name: "CLI config sync" });
 
     const sw = await within(drawer).findByRole("switch", { name: "node_repl" });
     expect(sw).toHaveAttribute("aria-checked", "false");
@@ -222,15 +218,19 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     expect(conclusion).not.toHaveClass("text-danger");
 
     await user.click(within(drawer).getByRole("button", { name: /node_repl/ }));
-    expect(within(drawer).getByText("From Codex, ChatGPT app")).toBeVisible();
-    expect(within(drawer).getByText("Runs from inside the ChatGPT app and may not work without it")).toBeVisible();
-    expect(within(drawer).getByText("Synced")).toBeVisible();
-    expect(within(drawer).queryByText("Add")).toBeNull();
-
-    await user.click(sw);
-    expect(sw).toHaveAttribute("aria-checked", "true");
-    expect(within(drawer).getByText("Add to Claude Code")).toBeVisible();
-    expect(within(drawer).getByText("Add")).toBeVisible();
+    const detail = screen.getByRole("region", { name: "node_repl" });
+    expect(detail).toHaveTextContent("Codex");
+    expect(detail).toHaveTextContent("Runs from inside the ChatGPT app and may not work without it");
+    expect(within(detail).getByText("Synced")).toBeVisible();
+    expect(within(detail).queryByText("Add")).toBeNull();
+    expect(within(detail).getByRole("group", { name: "Claude Code" })).toHaveTextContent("Not synced");
+    await back();
+    const enable = screen.getByRole("switch", { name: "node_repl" });
+    await user.click(enable);
+    expect(enable).toBeChecked();
+    expect(screen.getByText("Add to Claude Code")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /node_repl/ }));
+    expect(screen.getByText("Add")).toBeVisible();
   });
 
   it("skips both kinds without suggesting removal or hiding existing providers", async () => {
@@ -257,38 +257,39 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     });
     render(<SettingsDialogFixture open section="capabilities" onOpenChange={() => {}} notify={notify} />);
     await user.click(await screen.findByRole("button", { name: /CLI config sync/ }));
-    const drawer = await screen.findByRole("dialog", { name: "CLI config sync" });
+    const drawer = await screen.findByRole("region", { name: "CLI config sync" });
 
     expect(within(drawer).queryByRole("button", { name: "Cancel" })).toBeNull();
     expect(drawer.querySelector(".break-all")).toBeNull();
 
-    const mcpGroup = await within(drawer).findByRole("region", { name: "MCP servers" });
-    const ctxRow = within(mcpGroup).getByRole("switch", { name: "context7" }).closest("[data-slot='settings-row']") as HTMLElement;
-    await user.click(within(ctxRow).getByRole("switch", { name: "context7" }));
-    expect(within(ctxRow).getByText("Not synced")).toBeVisible();
-    await user.click(within(ctxRow).getByRole("button", { name: /context7/ }));
-    expect(within(ctxRow).getByText("Synced")).toBeVisible();
-    expect(within(ctxRow).queryByText("Add")).toBeNull();
-
-    const skillGroup = within(drawer).getByRole("region", { name: "Skills" });
-    const skillRow = within(skillGroup).getByRole("switch", { name: "code-review" }).closest("[data-slot='settings-row']") as HTMLElement;
-    await user.click(within(skillRow).getByRole("switch", { name: "code-review" }));
-    expect(within(skillRow).getByText("Not synced")).toBeVisible();
-    await user.click(within(skillRow).getByRole("button", { name: /code-review/ }));
-    expect(within(skillRow).getByText("Linked")).toBeVisible();
-    expect(within(skillRow).queryByText("Link")).toBeNull();
-    expect(within(skillRow).getByText("Native")).toBeVisible();
-    expect(within(skillRow).getByText("Private preserved")).toBeVisible();
-
-    await user.click(within(drawer).getByRole("button", { name: "Sync" }));
-    expect(api.callsTo("POST", /vendor-sync/)[0]?.body).toMatchObject({ removeMcpKeys: [], removeSkillKeys: [] });
+    for (const name of ["context7", "code-review"]) {
+      const row = await screen.findByRole("group", { name });
+      await user.click(within(row).getByRole("switch"));
+      expect(within(row).getByText("Not synced")).toBeVisible();
+      await user.click(within(row).getByRole("button"));
+      const detail = screen.getByRole("region", { name });
+      expect(within(detail).getByRole("group", { name: name === "context7" ? "Codex" : "Antigravity" })).toHaveTextContent("Not synced");
+      if (name === "context7") {
+        expect(within(detail).getByText("Synced")).toBeVisible();
+        expect(within(detail).queryByText("Add")).toBeNull();
+      } else {
+        expect(within(detail).getByText("Linked")).toBeVisible();
+        expect(within(detail).queryByText("Link")).toBeNull();
+        expect(within(detail).getByText("Reads it directly")).toBeVisible();
+        expect(within(detail).getByText("Private preserved")).toBeVisible();
+      }
+      await back();
+    }
+    await user.click(screen.getByRole("button", { name: "Sync" }));
+    expect(api.callsTo("POST", /vendor-sync/)[0]?.body).toEqual({
+      selectedMcpKeys: ["linear_sse"], selectedSkillKeys: [], removeMcpKeys: [], removeSkillKeys: [],
+    });
     expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/)).toHaveLength(1);
   });
 
-  it("blind-r2: wraps long URL/stdio/skill targets inside card bounds, disables Sync when all synced, aligns expanded highlight full-width, and scrolls into view", async () => {
+  it("shows full paths in details and offers Sync only for actual changes", async () => {
     const user = userEvent.setup();
-    const scrollSpy = vi.fn();
-    Element.prototype.scrollIntoView = scrollSpy;
+
     api.vendorSyncPreview = () => ({
       status: 200,
       body: {
@@ -343,54 +344,28 @@ describe("设置弹窗：Capabilities → CLI config sync 二级抽屉（扫描�
     });
     render(<SettingsDialogFixture open section="capabilities" onOpenChange={() => {}} notify={notify} />);
     await user.click(await screen.findByRole("button", { name: /CLI config sync/ }));
-    const drawer = await screen.findByRole("dialog", { name: "CLI config sync" });
+    const drawer = await screen.findByRole("region", { name: "CLI config sync" });
 
-    const syncBtn = await within(drawer).findByRole("button", { name: "Sync" });
-    expect(syncBtn).toBeDisabled();
+    await within(drawer).findByText("Everything is in sync");
+    const sync = () => within(drawer).queryByRole("button", { name: "Sync" });
+    expect(sync()).toBeNull();
 
     const datadogSwitch = within(drawer).getByRole("switch", { name: "enterprise-observability-datadog" });
     await user.click(datadogSwitch);
-    expect(syncBtn).toBeDisabled();
+    expect(sync()).toBeNull();
     await user.click(datadogSwitch);
-    expect(syncBtn).toBeDisabled();
+    expect(sync()).toBeNull();
 
     const hostBoundSwitch = within(drawer).getByRole("switch", { name: "node_repl" });
     await user.click(hostBoundSwitch);
-    expect(syncBtn).toBeEnabled();
+    expect(sync()).toBeEnabled();
     await user.click(hostBoundSwitch);
-    expect(syncBtn).toBeDisabled();
+    expect(sync()).toBeNull();
 
-    const datadogRow = datadogSwitch.closest("[data-slot='settings-row']") as HTMLElement;
-    const datadogTrigger = within(datadogRow).getByRole("button", { name: /enterprise-observability-datadog/ });
-    scrollSpy.mockClear();
-    await user.click(datadogTrigger);
-    expect(scrollSpy).toHaveBeenCalledTimes(1);
-    expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: "nearest" }));
-
-    const rowHead = datadogRow.firstElementChild as HTMLElement;
-    expect(rowHead).toHaveAttribute("data-expanded", "true");
-    expect(rowHead).toContainElement(datadogTrigger);
-    expect(rowHead).toContainElement(datadogSwitch);
-    expect(rowHead.className.split(/\s+/)).toContain("-mx-2");
-
-    const detailCard = document.getElementById(datadogTrigger.getAttribute("aria-controls") ?? "") as HTMLElement;
-    expect(detailCard).not.toBeNull();
-    expect(detailCard.className.split(/\s+/)).toEqual(expect.arrayContaining(["-mx-2", "min-w-0"]));
-
-    const urlSpan = within(detailCard).getByText("https://mcp.datadoghq.example.com/http/workspace/prod-us-east-1");
-    expect(urlSpan.className.split(/\s+/)).toEqual(expect.arrayContaining(["min-w-0", "max-w-full", "[overflow-wrap:anywhere]"]));
-    expect(urlSpan.className.split(/\s+/)).not.toContain("break-words");
-    expect(urlSpan.className.split(/\s+/)).not.toContain("break-all");
-
-    const skillTrigger = within(drawer).getByRole("button", { name: /shared-deploy-helper/ });
-    await user.click(skillTrigger);
-    const skillPath = within(drawer).getByText("/tmp/bw-b-1eLWbB/home/.agents/skills/shared-deploy-helper");
-    expect(skillPath.className.split(/\s+/)).toEqual(expect.arrayContaining(["min-w-0", "max-w-full", "[overflow-wrap:anywhere]"]));
-    expect(skillPath.className.split(/\s+/)).not.toContain("break-words");
-
-    scrollSpy.mockClear();
-    await user.click(datadogTrigger);
-    expect(rowHead).not.toHaveAttribute("data-expanded");
-    expect(scrollSpy).not.toHaveBeenCalled();
+    await user.click(within(drawer).getByRole("button", { name: /enterprise-observability-datadog/ }));
+    expect(screen.getByRole("region", { name: "enterprise-observability-datadog" })).toHaveTextContent("https://mcp.datadoghq.example.com/http/workspace/prod-us-east-1");
+    await back();
+    await user.click(screen.getByRole("button", { name: /shared-deploy-helper/ }));
+    expect(screen.getByRole("region", { name: "shared-deploy-helper" })).toHaveTextContent("/tmp/bw-b-1eLWbB/home/.agents/skills/shared-deploy-helper");
   });
 });

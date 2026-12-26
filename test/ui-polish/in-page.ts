@@ -58,7 +58,7 @@ export function measureInPage(options: { touch: boolean; allowedFontRemTiers?: r
     return style.visibility !== "hidden" && Number(style.opacity) > 0 && el.closest("[aria-hidden='true'], [inert]") === null;
   };
   /** 消息正文、代码块、图表里的字不算外壳，不量字号和拼接符号。 */
-  const content = (el: Element) => el.closest(".markdown, pre, code, svg, textarea, [contenteditable='true'], .vega-embed, [data-image-stage]") !== null;
+  const content = (el: Element) => el.closest(".markdown, .t-prose, pre, code, svg, textarea, [contenteditable='true'], .vega-embed, [data-image-stage]") !== null;
   const ownText = (el: Element) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
   const all = [...document.body.querySelectorAll("*")].filter(visible);
 
@@ -176,7 +176,7 @@ export function measureInPage(options: { touch: boolean; allowedFontRemTiers?: r
     const size = parseFloat(style.fontSize);
     const formField = el.matches("input, textarea, select") && size === 16;
     if (!formField && !tiers.some((t) => Math.abs(t - size) < 0.05)) {
-      hits.push({ check: "off-scale-font", rect: rectOf(el.getBoundingClientRect()), evidence: `${describe(el)} 字号 ${size}px（四档是 ${tiers.slice(0, 4).map((t) => t.toFixed(2)).join("、")}px）` });
+      hits.push({ check: "off-scale-font", rect: rectOf(el.getBoundingClientRect()), evidence: `${describe(el)} 字号 ${size}px（允许的字号为 ${tiers.map((t) => t.toFixed(2)).join("、")}px）` });
     }
     const text = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? "").join("");
     if (/\S\s*[·|]\s*\S/.test(text)) hits.push({ check: "dot-joined", rect: rectOf(el.getBoundingClientRect()), evidence: describe(el) });
@@ -327,10 +327,10 @@ export function collectStructureInPage(): { frames: FrameBox[]; edges: EdgeItem[
   }
 
   const COLUMNS = [
-    [".sidebar-list", "左栏"],
-    [".right-rail-scroll", "右栏"],
-    ["[role='tablist'][aria-orientation='vertical']", "设置分类"],
-    [".info-list", "设置内容"],
+    [".sidebar-list, nav[aria-label=Projects]", "左栏"],
+    [".right-rail-scroll, .t-panel[data-place=side] .t-panel-body", "右栏"],
+    ["[role='tablist'][aria-orientation='vertical'], nav[aria-label='Settings sections']", "设置分类"],
+    [".info-list, .t-panel[data-place=settings] .t-panel-body", "设置内容"],
   ] as const;
   const edges: EdgeItem[] = [];
   for (const [selector, column] of COLUMNS) {
@@ -340,7 +340,7 @@ export function collectStructureInPage(): { frames: FrameBox[]; edges: EdgeItem[
         const graphic = el.matches("svg, img, [data-slot='avatar']");
         // Avatars and icons are aria-hidden decoration, but they are what the eye lines a row up by.
         const drawn = graphic ? el.getBoundingClientRect().width >= 2 && getComputedStyle(el).visibility !== "hidden" : visible(el);
-        if (!drawn || el.closest(".markdown") !== null) continue;
+        if (!drawn || el.closest(".markdown, .t-prose") !== null) continue;
         let left: number | null = null;
         if (graphic) {
           if (el.parentElement?.closest("svg, [data-slot='avatar']")) continue;
@@ -358,9 +358,9 @@ export function collectStructureInPage(): { frames: FrameBox[]; edges: EdgeItem[
       }
     }
   }
-  const composers: ComposerBox[] = [...document.querySelectorAll(".composer-frame")].filter(visible).map((el) => {
+  const composers: ComposerBox[] = [...document.querySelectorAll(".composer-frame, .t-box")].filter(visible).map((el) => {
     const r = el.getBoundingClientRect();
-    return { label: describe(el).split(" “")[0]!, rect: { x: r.x, y: r.y, w: r.width, h: r.height }, resting: el.getAttribute("data-multiline") !== "true" };
+    return { label: describe(el).split(" “")[0]!, rect: { x: r.x, y: r.y, w: r.width, h: r.height }, resting: el.matches(".t-box") ? !el.querySelector("textarea")?.value.includes("\n") : el.getAttribute("data-multiline") !== "true" };
   });
   return { frames, edges, composers };
 }
@@ -443,7 +443,7 @@ export function collectHigGeometryInPage(): HigGeometryInPage {
     const style = getComputedStyle(el);
     return style.visibility !== "hidden" && Number(style.opacity) > 0 && el.closest("[aria-hidden='true'], [inert]") === null;
   };
-  const content = (el: Element) => el.closest(".markdown, pre, code, svg, textarea, [contenteditable='true'], .vega-embed") !== null;
+  const content = (el: Element) => el.closest(".markdown, .t-prose, pre, code, svg, textarea, [contenteditable='true'], .vega-embed") !== null;
   const ownText = (el: Element) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
   const OVERLAY = "[role='dialog'], [role='alertdialog'], [data-radix-popper-content-wrapper], [role='listbox'], [role='menu'], [data-vaul-drawer], .shell-sheet";
   const corners = [
@@ -523,7 +523,7 @@ export function collectHigGeometryInPage(): HigGeometryInPage {
   const firstContentLeft = (root: Element): { left: number; label: string } | null => {
     let best: { left: number; label: string; top: number } | null = null;
     for (const el of root.querySelectorAll("*")) {
-      if (el.closest(".markdown, [data-panel-state], .info-heading.justify-end") !== null) continue;
+      if (el.closest(".markdown, .t-prose, [data-panel-state], .info-heading.justify-end") !== null) continue;
       const graphic = el.matches("svg, img, [data-slot='avatar']");
       const field = el.matches("input, textarea");
       const drawn = graphic ? el.getBoundingClientRect().width >= 2 && getComputedStyle(el).visibility !== "hidden" : visible(el);
@@ -563,11 +563,11 @@ export function collectHigGeometryInPage(): HigGeometryInPage {
   };
 
   const headerKeylines: HeaderKeylinePairInPage[] = [];
-  for (const panel of document.querySelectorAll(".work-panel, [data-panel-root]")) {
+  for (const panel of document.querySelectorAll(".work-panel, [data-panel-root], .t-panel[data-place=side], .t-panel[data-place=settings]")) {
     if (!visible(panel)) continue;
     const header = panel.querySelector(":scope > header");
     const body =
-      [...panel.querySelectorAll("[data-panel-body], .right-rail-scroll, .info-list")].find(visible) ?? null;
+      [...panel.querySelectorAll("[data-panel-body], .t-panel-body, .right-rail-scroll, .info-list")].find(visible) ?? null;
     if (header === null || body === null || !visible(header) || !visible(body)) continue;
     const backBtn = header.querySelector("button[aria-label^='Back'] svg");
     const headStart =
@@ -657,37 +657,27 @@ export function applyMutationInPage(id: string): void {
     if (el === null) throw new Error(`弄坏 ${id}：找不到 ${selector}`);
     return el;
   };
-  const byText = (root: ParentNode, selector: string, text: string): HTMLElement => {
-    const el = [...root.querySelectorAll<HTMLElement>(selector)].find((e) => (e.textContent ?? "").includes(text));
-    if (el === undefined) throw new Error(`弄坏 ${id}：${selector} 里找不到“${text}”`);
-    return el;
-  };
-  const cardOf = (el: HTMLElement): HTMLElement => {
-    for (let p: HTMLElement | null = el; p !== null; p = p.parentElement) if (parseFloat(getComputedStyle(p).borderTopWidth) > 0 && p !== el) return p;
-    throw new Error(`弄坏 ${id}：找不到卡片`);
-  };
-  const rail = one('[aria-label="Work panel"]');
+  const rail = one('section[aria-label="Work"]');
   const log = one('[aria-label="Messages"]');
-  const nav = one('[aria-label="Studio Mac"]');
-  const pmRows = () => nav.querySelectorAll<HTMLElement>(".project-row > button");
-  // 拍板的选项只在对话里那张提问卡上（右栏里那一步是一行跳转，没有选项）
-  const askOptions = [...byText(log, '[role="group"][aria-label="Options"]', "60 秒").querySelectorAll<HTMLElement>("button")];
+  const nav = one('nav[aria-label="Projects"]');
+  const pmRows = () => nav.querySelectorAll<HTMLElement>("li .t-row-main");
+  const frame = one(".t-box");
+  const askOptions = [...one(".t-answers", frame).querySelectorAll<HTMLElement>("button")];
+  if (askOptions.length < 2) throw new Error("Expected two answers");
   switch (id) {
     case "clip-right": {
-      const option = askOptions[0]!;
-      cardOf(option).style.overflow = "hidden";
+      one(".t-answers", frame).style.overflow = "hidden";
       for (const b of askOptions) b.style.width = "calc(100% + 72px)";
       return;
     }
     case "covered-message": {
-      const frame = one("[data-multiline]");
       frame.style.transform = "translateY(-104px)";
       frame.style.position = "relative";
       frame.style.zIndex = "10";
       return;
     }
     case "low-contrast":
-      for (const el of log.querySelectorAll<HTMLElement>(".markdown, article")) el.style.color = "#cdcdcd";
+      for (const el of log.querySelectorAll<HTMLElement>(".t-prose, .t-own")) el.style.color = "#cdcdcd";
       return;
     case "misalign": {
       const row = pmRows()[2];
@@ -696,7 +686,8 @@ export function applyMutationInPage(id: string): void {
       return;
     }
     case "gradient-shadow": {
-      const send = one('[aria-label="Send"]');
+      const send = one(".t-send", frame);
+      send.removeAttribute("data-still");
       Object.assign(send.style, { backgroundImage: "linear-gradient(135deg, #4f46e5, #a855f7)", boxShadow: "0 8px 22px rgba(79, 70, 229, 0.55)", color: "#fff", opacity: "1" });
       return;
     }
@@ -712,8 +703,8 @@ export function applyMutationInPage(id: string): void {
     case "two-primaries": {
       // 提问卡的选项平时都是白底细边框；把头两个都涂成实心强调色
       const vars = getComputedStyle(log);
-      const fill = vars.getPropertyValue("--primary").trim();
-      const ink = vars.getPropertyValue("--primary-foreground").trim();
+      const fill = vars.getPropertyValue("--t-action").trim();
+      const ink = vars.getPropertyValue("--t-on-action").trim();
       for (const option of askOptions.slice(0, 2)) {
         Object.assign(option.style, { backgroundColor: fill, color: ink, borderColor: fill });
         for (const child of option.querySelectorAll<HTMLElement>("*")) Object.assign(child.style, { color: ink, backgroundColor: "transparent", borderColor: ink });
@@ -721,12 +712,11 @@ export function applyMutationInPage(id: string): void {
       return;
     }
     case "small-preview": {
-      const body = parseFloat(getComputedStyle(document.body).fontSize);
-      for (const row of pmRows()) for (const el of row.querySelectorAll<HTMLElement>("*")) if (parseFloat(getComputedStyle(el).fontSize) < body - 0.5) el.style.fontSize = "11px";
+      for (const row of pmRows()) one(".t-row-name", row).style.fontSize = "11px";
       return;
     }
     case "dot-suffix": {
-      const heading = one('main h1');
+      const heading = one("section[data-place=chat] h2");
       const extra = document.createElement("span");
       extra.textContent = " · agent-hub · Orchestrate · 3 Pieces";
       Object.assign(extra.style, { color: "#71717a", fontWeight: "400", fontSize: "0.84375rem", marginLeft: "6px" });
@@ -734,8 +724,7 @@ export function applyMutationInPage(id: string): void {
       return;
     }
     case "radius-mix": {
-      const options = byText(log, '[role="group"][aria-label="Options"]', "60 秒");
-      cardOf(options).style.borderRadius = "4px";
+      frame.style.borderRadius = "4px";
       return;
     }
     default:

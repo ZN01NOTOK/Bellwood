@@ -1,6 +1,9 @@
-// 网页：hub ask 发的“等你确定”（M5）：右栏里的那一组、展开全文和跳转、已回答（守护进程标的 meta.answered）就消失、左栏标签和标题数字、立刻弹通知。接口、WebSocket、Notification 都是假的。
+import { pointerClick } from "./test-pointer.ts";
+import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
+import { keptCards } from "./kept-cards.ts";
+import { SETTLE_MS } from "./limits.ts";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message, StateSnapshot, TaskGraph, TaskNode } from "../shared/index.ts";
 import { PRODUCT_NAME } from "../shared/names.ts";
 import { App } from "./App.tsx";
@@ -28,7 +31,6 @@ import {
 } from "./test-utils.ts";
 
 let api: FakeApi;
-let scrolled: Element[];
 let unmountApp: () => void;
 
 async function boot(snapshot: StateSnapshot) {
@@ -36,9 +38,10 @@ async function boot(snapshot: StateSnapshot) {
   api = new FakeApi(snapshot);
   api.install();
   installFakeWebSocket();
-  unmountApp = render(<App />).unmount;
+  await act(async () => { unmountApp = render(<App />).unmount; });
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
+  await screen.findByRole("log", { name: "Messages" });
   return FakeWebSocket.last;
 }
 
@@ -61,11 +64,16 @@ function twoPms(lin: Message[], ma: Message[] = [makeUserMessage({ id: 21, conve
 }
 
 const QUESTION = "用 **方案 A** 还是方案 B？\n\n- A：保留三栏\n- B：单栏信息流";
-const rail = () => screen.queryByRole("complementary", { name: "Work panel" });
-const toggleButton = () => screen.getByRole("button", { name: /(?:Show|Hide) work panel/ });
-const nav = () => screen.getByRole("region", { name: "Project managers" });
-const row = (name: string) => within(nav()).getAllByRole("button", { name: new RegExp(name) }).find((b) => !b.closest(".row-shortcuts"))!;
-const hasTag = (name: string) => within(row(name)).queryByText("Needs You") !== null;
+const rail = () => screen.queryByRole("region", { name: "Work" });
+const toggleButton = () => screen.getByRole("button", { name: "Work" });
+const nav = () => screen.getByRole("navigation", { name: "Projects" });
+const row = (name: string) => within(nav()).getByText(name).closest("button")!;
+const hasTag = (name: string) => within(row(name)).queryByRole("img", { name: "Needs you" }) !== null;
+async function foldQuestion() {
+  act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+  await pointerClick(screen.getByRole("button", { name: "Not now" }));
+}
+const question = () => screen.getByRole("group", { name: "Question" });
 const askedByOldMa = () => twoPms([makeUserMessage({ id: 1, text: "小林说话了", createdAt: 20_000 })], [ask({ id: 22, conversationId: 2, text: QUESTION, createdAt: 9_000 })]);
 const answered = (over: Partial<Message> & Pick<Message, "id">) => ask({ ...over, meta: { needsUser: true, answered: true } });
 
@@ -114,159 +122,141 @@ function twoPmsWithGate(lin: Message[], askId: number): StateSnapshot {
   };
 }
 
+beforeAll(async () => { await import("./next/index.tsx"); });
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   localStorage.clear();
+  keptCards.setState({ folded: {}, opened: null });
+  vi.useFakeTimers({ toFake: ["performance"] });
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1280 });
   installFakeNotification("granted");
   setForeground(false);
-  scrolled = [];
-  Element.prototype.scrollIntoView = function (this: Element) {
-    scrolled.push(this);
-  };
 });
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
   vi.restoreAllMocks();
   Reflect.deleteProperty(document, "visibilityState");
-  Reflect.deleteProperty(Element.prototype, "scrollIntoView");
 });
 
-describe("独立提问（对话卡与面板入口提醒点）", () => {
-  it("有独立提问时不自动展开工作面板，工作面板入口亮提醒点；回答后提醒点消失", async () => {
+describe("Project questions", () => {
+  it("marks the project until both answers arrive and keeps the Work toggle independent", async () => {
     await boot(twoPms([makeUserMessage({ id: 1, text: "普通的话" })]));
-    expect(rail()).not.toBeInTheDocument();
-    expect(toggleButton()).toHaveAccessibleName("Show work panel");
-    expect(screen.queryByTestId("work-panel-attention")).toBeNull();
+    expect(hasTag("小林")).toBe(false);
+    const wasOpen = toggleButton().getAttribute("aria-pressed");
     unmountApp();
 
     const ws = await boot(twoPms([ask({ id: 1, text: QUESTION }), ask({ id: 2, text: "再问一个" })]));
-    expect(await screen.findByTestId("work-panel-attention")).toHaveClass("in-[[data-shell=desktop]]:bg-attention");
-    expect(rail()).not.toBeInTheDocument();
-    expect(toggleButton()).toHaveAccessibleName("Show work panel (needs you)");
-    expect(document.querySelector('[data-message-id="1"] [data-ask-card]')).toBeInTheDocument();
-
-    fireEvent.click(toggleButton());
-    expect(rail()).toBeInTheDocument();
+    expect(hasTag("小林")).toBe(true);
+    expect(toggleButton()).toHaveAttribute("aria-pressed", wasOpen);
+    expect(question()).toHaveTextContent("1 / 2");
+    if (!rail()) fireEvent.click(toggleButton());
     expect(await within(rail()!).findByRole("region", { name: "Needs you" })).toBeInTheDocument();
     fireEvent.click(toggleButton());
+    expect(rail()).toBeNull();
 
     api.pendingCards = () => ({ status: 200, body: [{ askMessageId: 2, question: "再问一个", createdAt: 1 }] });
     act(() => ws.push(messageChange(12, "message.updated", answered({ id: 1, text: QUESTION }))));
-    expect(await screen.findByTestId("work-panel-attention")).toBeInTheDocument();
+    expect(hasTag("小林")).toBe(true);
     api.pendingCards = () => ({ status: 200, body: [] });
     act(() => ws.push(messageChange(13, "message.updated", answered({ id: 2, text: "再问一个" }))));
-    expect(toggleButton()).toHaveAccessibleName("Show work panel");
-    expect(screen.queryByTestId("work-panel-attention")).toBeNull();
+    await waitFor(() => expect(hasTag("小林")).toBe(false));
   });
 
-  it("对话顶部没有横条，也没有“知道了”按钮", async () => {
+  it("shows one question by the composer with no duplicate action or label in the message", async () => {
     await boot(twoPms([ask({ id: 1, text: QUESTION })]));
-    expect(screen.queryByRole("button", { name: "知道了" })).not.toBeInTheDocument();
-    expect(within(screen.getByRole("main")).queryByRole("button", { name: /Needs You/ })).not.toBeInTheDocument();
+    expect(question()).toHaveTextContent("方案 A");
+    expect(screen.queryByRole("button", { name: "知道了" })).toBeNull();
+    const log = screen.getByRole("log");
+    expect(log).toHaveTextContent("方案 A");
+    expect(within(log).queryByRole("group", { name: "Question" })).toBeNull();
+    expect(within(log).queryByText(/Needs you/i)).toBeNull();
   });
 
-  it("那条消息上不另挂“等你确定”标签", async () => {
-    await boot(twoPms([ask({ id: 1, text: QUESTION })]));
-    expect(within(document.querySelector('[data-message-id="1"]') as HTMLElement).queryByText("Needs You")).not.toBeInTheDocument();
+  it("keeps a reply with its project, rejects an early press and answers only the question shown", async () => {
+    const snapshot = twoPms([ask({ id: 1, text: "Release?" }), ask({ id: 2, text: "Deploy?" })]);
+    const deploy = snapshot.router.items.find((item) => item.kind === "decision" && item.askMessageId === 2)!;
+    await boot(snapshot);
+    const box = () => screen.getByRole("textbox", { name: "Message" });
+    const replies = () => api.callsTo("POST", /^\/api\/(?:asks\/\d+\/answer|router\/items\/\d+\/resolve|conversations\/\d+\/messages)$/);
+    fireEvent.change(box(), { target: { value: "After review" } });
+    fireEvent.click(row("老马"));
+    expect(box()).toHaveValue("");
+    fireEvent.click(row("小林"));
+    expect(box()).toHaveValue("After review");
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+    await pointerClick(within(question()).getByRole("button", { name: "Next question" }));
+    expect(question()).toHaveTextContent("Deploy?");
+    const reply = () => screen.getByRole("button", { name: "Reply" });
+    await pointerClick(reply());
+    expect(replies()).toHaveLength(0);
+    expect(box()).toHaveValue("After review");
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+    await pointerClick(reply());
+    await waitFor(() => expect(replies()).toMatchObject([{ path: `/api/router/items/${deploy.id}/resolve`, body: { optionIndex: null, note: "After review" } }]));
   });
 
   it("有新 Worker 消息和普通消息进来，以及在输入框发普通消息，提醒点仍在", async () => {
     const ws = await boot(twoPms([ask({ id: 1, text: QUESTION })]));
     act(() => ws.push(messageChange(11, "message.created", makeWorkerLine({ id: 2, line: { event: "report", status: "done", summary: "好了" } }))));
     act(() => ws.push(messageChange(12, "message.created", makeMessage({ id: 3, text: "Worker 说完了" }))));
-    expect(await screen.findByTestId("work-panel-attention")).toBeInTheDocument();
+    expect(hasTag("小林")).toBe(true);
+    await foldQuestion();
     const composer = screen.getByRole("textbox", { name: "Message" });
     fireEvent.change(composer, { target: { value: "用 A" } });
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
     fireEvent.keyDown(composer, { key: "Enter" });
     await waitFor(() => expect(api.calls.some((c) => c.path === "/api/conversations/1/messages")).toBe(true));
-    expect(await screen.findByTestId("work-panel-attention")).toBeInTheDocument();
+    expect(hasTag("小林")).toBe(true);
   });
 
   it("用户先发的消息不算：提问在用户消息之后，照样亮提醒点", async () => {
     await boot(twoPms([makeUserMessage({ id: 1, text: "帮我选" }), ask({ id: 2, text: QUESTION })]));
-    expect(await screen.findByTestId("work-panel-attention")).toBeInTheDocument();
+    expect(hasTag("小林")).toBe(true);
   });
 
   it("刷新页面、重启后：已回答的（包括老数据里点过“知道了”的）不再亮提醒点", async () => {
     setForeground(true);
     await boot(twoPms([answered({ id: 1, text: QUESTION }), ask({ id: 2, text: "老的", meta: { needsUser: true, dismissed: true } })]));
-    expect(rail()).not.toBeInTheDocument();
-    expect(screen.queryByTestId("work-panel-attention")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Question" })).toBeNull();
     expect(hasTag("小林")).toBe(false);
     expect(document.title).toBe(PRODUCT_NAME);
   });
 
-  it("点任务图的等人步骤：对话滚到那条消息并高亮；在 Worker 对话点返回后再点也能跳到那条", async () => {
+  it.each(["project", "Worker"])("opens a question once per request, including after visiting another %s", async (where) => {
     const snapshot = twoPmsWithGate([ask({ id: 1, text: QUESTION }), makeMessage({ id: 2, text: "中间的话" })], 1);
-    snapshot.conversations.push(makeConvSnapshot([makeMessage({ id: 40, conversationId: 30, text: "在干活" })], { conversation: makeWorkerConversation({ id: 30, pmId: 1, title: "修 X" }) }));
+    snapshot.conversations.push(makeConvSnapshot([makeMessage({ id: 40, conversationId: 30, text: "在干活" })], { workerId: 30, conversation: makeWorkerConversation({ id: 30, pmId: 1, title: "修 X" }) }));
     await boot(snapshot);
-    const step = within(await within(rail()!).findByRole("region", { name: "Needs you" })).getByRole("button", { name: /, waiting on you$/ });
-    fireEvent.click(step);
-    const target = document.querySelector('[data-message-id="1"]')!;
-    expect(scrolled).toEqual([target]);
-    expect(target).toHaveAttribute("data-highlighted", "true");
-
-    fireEvent.click(within(rail()!).getByRole("button", { name: /修 X/ }));
-    expect(screen.getByRole("complementary", { name: "修 X" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back to work" }));
-    const returned = await screen.findByRole("complementary", { name: "Work panel" });
-    const needs = await within(returned).findByRole("region", { name: "Needs you" });
-    fireEvent.click(within(needs).getByRole("button", { name: /, waiting on you$/ }));
-    expect(screen.queryByRole("complementary", { name: "修 X" })).not.toBeInTheDocument();
-    await waitFor(() => expect(document.querySelector('[data-message-id="1"]')).toHaveAttribute("data-highlighted", "true"));
-  });
-});
-
-describe("跳到提问只生效一次", () => {
-  const messageOne = () => document.querySelector('[data-message-id="1"]');
-  const gateStep = async () => within(await within(rail()!).findByRole("region", { name: "Needs you" })).getByRole("button", { name: /, waiting on you$/ });
-
-  it("点了等人步骤、切到别的对话再切回来：不再跳到那条提问，也没有高亮", async () => {
-    await boot(twoPmsWithGate([ask({ id: 1, text: QUESTION }), makeMessage({ id: 2, text: "后来的话" })], 1));
-    fireEvent.click(await gateStep());
-    expect(scrolled).toHaveLength(1);
-    fireEvent.click(row("老马"));
-    fireEvent.click(row("小林"));
-    await waitFor(() => expect(messageOne()).toBeInTheDocument());
-    expect(scrolled).toHaveLength(1);
-    expect(messageOne()).not.toHaveAttribute("data-highlighted", "true");
-  });
-
-  it("点了等人步骤、去 Worker 的对话再回来：不再跳", async () => {
-    const snapshot = twoPmsWithGate([ask({ id: 1, text: QUESTION })], 1);
-    snapshot.conversations.push(makeConvSnapshot([makeMessage({ id: 40, conversationId: 30, text: "在干活" })], { conversation: makeWorkerConversation({ id: 30, pmId: 1, title: "修 X" }) }));
-    await boot(snapshot);
-    const step = await gateStep();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    fireEvent.click(step);
-    expect(scrolled).toHaveLength(1);
-    expect(messageOne()).toHaveAttribute("data-highlighted", "true");
-    fireEvent.click(within(rail()!).getByRole("button", { name: /修 X/ }));
-    fireEvent.click(row("小林"));
-    expect(messageOne()).toBeInTheDocument();
-    expect(scrolled).toHaveLength(1);
-    act(() => void vi.advanceTimersByTime(2_000));
-    expect(messageOne()).not.toHaveAttribute("data-highlighted", "true");
-  });
-
-  it("再点同一个等人步骤照样跳、照样高亮", async () => {
-    await boot(twoPmsWithGate([ask({ id: 1, text: QUESTION })], 1));
-    fireEvent.click(await gateStep());
-    fireEvent.click(await gateStep());
-    fireEvent.click(await gateStep());
-    expect(scrolled).toHaveLength(3);
-    expect(messageOne()).toHaveAttribute("data-highlighted", "true");
+    const request = async () => {
+      if (!rail()) fireEvent.click(toggleButton());
+      const needs = await within(rail()!).findByRole("region", { name: "Needs you" });
+      fireEvent.click(within(needs).getByRole("button", { name: /方案 A/ }));
+      await waitFor(() => expect(question()).toHaveFocus());
+      await foldQuestion();
+      expect(screen.queryByRole("group", { name: "Question" })).toBeNull();
+    };
+    await request();
+    if (where === "project") {
+      fireEvent.click(row("老马"));
+      expect(row("老马")).toHaveAttribute("aria-current", "true");
+      fireEvent.click(row("小林"));
+    } else {
+      fireEvent.click(within(rail()!).getByRole("button", { name: /修 X/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+      await screen.findByRole("region", { name: "Work" });
+    }
+    expect(screen.queryByRole("group", { name: "Question" })).toBeNull();
+    await request();
+    await request();
   });
 });
 
 describe("左栏标签和标题数字", () => {
-  it("有提问的项目经理那一行只给读屏读出“Needs You”，列表上不画圆点也不写字；标题数字算上；守护进程标成已回答后都消失", async () => {
+  it("marks the waiting project and counts it in the title until answered", async () => {
     const ws = await boot(askedByOldMa());
     expect(hasTag("老马")).toBe(true);
-    expect(row("老马")).toHaveAccessibleName(/^老马\s+Needs You$/);
-    expect(within(row("老马")).getByText("Needs You")).toHaveClass("sr-only");
-    expect(within(row("老马")).queryByRole("img")).toBeNull();
+    expect(row("老马")).toHaveAccessibleName(/^Needs you\s*老马$/);
     expect(hasTag("小林")).toBe(false);
     expect(document.title).toBe(`(1) ${PRODUCT_NAME}`);
     // 老马还在干活（Worker 在跑也一样）：照样显示
@@ -292,12 +282,12 @@ describe("左栏标签和标题数字", () => {
     expect(document.title).toBe(`(1) ${PRODUCT_NAME}`);
   });
 
-  it("点那一行打开老马的对话，对话里有提问卡且工作面板开关带提醒点", async () => {
+  it("opens the marked project with its question", async () => {
     await boot(askedByOldMa());
-    expect(screen.queryByTestId("work-panel-attention")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Question" })).toBeNull();
     fireEvent.click(row("老马"));
-    expect(document.querySelector('[data-message-id="22"] [data-ask-card]')).toBeInTheDocument();
-    expect(await screen.findByTestId("work-panel-attention")).toBeInTheDocument();
+    expect(question()).toHaveTextContent("方案 A");
+    expect(hasTag("老马")).toBe(true);
   });
 });
 
@@ -312,7 +302,7 @@ describe("Notifications", () => {
     expect(FakeNotification.last.options.body).toBe(stripMarkdown(QUESTION));
     act(() => FakeNotification.last.onclick?.());
     expect(focus).toHaveBeenCalledOnce();
-    expect(row("老马")).toHaveAttribute("aria-current", "page");
+    expect(row("老马")).toHaveAttribute("aria-current", "true");
   });
 
   it("刚打开网页时已经有的提问不弹；同一条提问更新（比如被清掉）不再弹", async () => {
@@ -336,11 +326,13 @@ describe("Notifications", () => {
     const ws = await boot(twoPms([makeUserMessage({ id: 1, text: "小林说话了" })]));
     act(() => ws.push(messageChange(12, "message.created", ask({ id: 2, text: QUESTION, createdAt: Date.now() }))));
     expect(FakeNotification.instances).toHaveLength(0);
-    expect(document.querySelector('[data-message-id="2"] [data-ask-card]')).toBeInTheDocument();
+    expect(question()).toHaveTextContent("方案 A");
   });
 });
 
-describe("对话流里的 A/B/C/D 选项卡片", () => {
+describe("Mobile in-message AskCard", () => {
+  beforeEach(() => { vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === MOBILE_SHELL_QUERY, media: query, addEventListener() {}, removeEventListener() {} })); });
+
   it("带 meta.options 或 Markdown 列表（如 QUESTION）的 hub ask 渲染出 [data-ask-card] 与 A/B 选项按钮；普通提问照旧", async () => {
     await boot(
       twoPms([
@@ -475,8 +467,8 @@ describe("对话流里的 A/B/C/D 选项卡片", () => {
     expect(buttons[0]).toBeDisabled();
     expect(buttons[1]).toBeDisabled();
     expect(buttons[1]).toHaveAttribute("data-chosen");
-    expect(buttons[1]).toHaveAttribute("aria-description", "Selected");
-    expect(buttons[0]).not.toHaveAttribute("aria-description");
+    expect(buttons[1]!.querySelector("svg")).toBeInTheDocument();
+    expect(buttons[0]!.querySelector("svg")).toBeNull();
     expect(buttons[1]).toHaveClass("bg-chat-chosen");
     expect(buttons[0]).not.toHaveAttribute("data-chosen");
     for (const b of buttons) expect(b.className).not.toMatch(/btn-raised|tile-open|shadow/);
@@ -506,10 +498,12 @@ describe("对话流里的 A/B/C/D 选项卡片", () => {
     fireEvent.change(input1, { target: { value: "第 2 节边界条件还没写清楚" } });
     expect(input1.value).toBe("第 2 节边界条件还没写清楚");
 
-    fireEvent.click(row("老马"));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(within(await screen.findByRole("region", { name: "Project managers" })).getByText("老马").closest("button")!);
     await waitFor(() => expect(document.querySelector('[data-message-id="3"]')).toBeNull());
 
-    fireEvent.click(row("小林"));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(within(await screen.findByRole("region", { name: "Project managers" })).getByText("小林").closest("button")!);
     const restoredCard = await waitFor(() => {
       const el = document.querySelector('[data-message-id="3"] [data-ask-card]') as HTMLElement | null;
       expect(el).not.toBeNull();

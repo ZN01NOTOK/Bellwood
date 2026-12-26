@@ -16,13 +16,14 @@ function inOrder(providers: readonly ProviderStatusItem[]): readonly ProviderSta
   return providers.toSorted((a, b) => place(a) - place(b));
 }
 
-export function ProviderList({ computers, model, unknown, off, onOpen }: {
+export function ProviderList({ computers, model, unknown, off, onOpen, restoreFocus }: {
   computers: readonly SettingsComputer[];
   model: ProvidersSettingModel;
   /** Why there is no state of the providers. */
   unknown: "loading" | "failed" | undefined;
   off: boolean;
   onOpen: (vendor: AgentVendor, signin: boolean) => void;
+  restoreFocus: (vendor: AgentVendor, button: HTMLButtonElement) => void;
 }) {
   const fallback = useProviderFallback(model);
   const { status, deviceKey } = model;
@@ -44,6 +45,7 @@ export function ProviderList({ computers, model, unknown, off, onOpen }: {
           const signin = signedOut && !item.canSignOut && item.authMethods.length > 0;
           return item.installed && item.job?.phase !== "running"
             ? <TargetSettingsRow key={item.vendor} label={item.label} value={signedOut ? "Signed out" : undefined}
+                ref={button => { if (button) restoreFocus(item.vendor, button); }}
                 onOpen={() => onOpen(item.vendor, signin)} />
             : <ProviderJob key={item.vendor} item={item} model={model} off={off} />;
         })}

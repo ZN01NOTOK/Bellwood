@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { App } from "./App.tsx";
 import { DRAFTS_STORAGE_KEY, resetAutoReloadForTests, saveDrafts } from "./auto-reload.ts";
 import { ENDED_TARGET } from "./draft-owners.ts";
@@ -9,13 +9,15 @@ import { FIRST, OTHER, REPLACED, WORKER, fleet, paired, serve, type Project, typ
 import { OSAKA, SELF, TOKYO, device } from "./test-reads.ts";
 import { FakeWebSocket, installFakeWebSocket } from "./test-utils.ts";
 
+beforeAll(async () => { await import("./next/index.tsx"); });
+
 const TEXT = "typed before the reload";
 
 const TOOK_NUMBER: Project = { id: 2, createdAt: 20, name: "Replacement", conversation: 1 };
 
 const boxes = () => screen.queryAllByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const box = () => boxes().at(-1)!;
-const chip = () => screen.queryByRole("button", { name: /^Remove target/ })?.getAttribute("aria-label") ?? null;
+const chip = () => screen.queryByRole("button", { name: /^To / })?.textContent ?? null;
 const stored = () => sessionStorage.getItem(DRAFTS_STORAGE_KEY) ?? "";
 const online = () => act(async () => {
   for (const ws of FakeWebSocket.instances) if (ws.readyState === 0) ws.open();
@@ -41,7 +43,7 @@ async function open(world: World, hash: string, until: () => unknown = () => exp
   });
   observer.observe(document, { subtree: true, childList: true, attributes: true });
   onTestFinished(() => observer.disconnect());
-  render(<QueryClientProvider client={queryClient}><App /></QueryClientProvider>);
+  await act(async () => render(<QueryClientProvider client={queryClient}><App /></QueryClientProvider>));
   await waitFor(until);
   if (connect) await online();
 }
@@ -154,7 +156,7 @@ it("does not send a restored draft to another computer before that computer has 
 
   await online();
   expect(posts()).toEqual([]);
-  fireEvent.click(box().value === "" ? screen.getByRole("button", { name: /resend/ }) : screen.getAllByRole("button", { name: "Send" }).at(-1)!);
+  fireEvent.click(box().value === "" ? screen.getByRole("button", { name: "Try again" }) : screen.getAllByRole("button", { name: "Send" }).at(-1)!);
   await waitFor(() => expect(posts()).toEqual([`/d/${TOKYO}/api/conversations/1/messages`]));
 });
 
@@ -182,15 +184,15 @@ it.each([
 const toRouter = (target: string, targetOwner?: object) =>
   sessionStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({ drafts: [{ key: "router", text: TEXT, pick: null, target, savedAt: Date.now(), targetOwner }] }));
 const FOR_FIRST = { pmId: 1, pmCreatedAt: 10, conversationCreatedAt: 10 };
-const NEUTRAL = "Remove target Selected project";
+const NEUTRAL = "To Selected project";
 const commands = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => init?.method === "POST" && String(url).endsWith("/api/router/commands")).map(([, init]) => JSON.parse(String(init!.body)));
 
 it.each<[string, World, string, string]>([
-  ["stays when it is the same project", { local: [FIRST] }, "local:1", "Remove target First"],
+  ["stays when it is the same project", { local: [FIRST] }, "local:1", "To First"],
   ["leads nowhere, and the text stays, when the project is gone", { local: [OTHER] }, "local:1", NEUTRAL],
   ["leads nowhere, and the text stays, when the project was replaced", { local: [REPLACED] }, "local:1", NEUTRAL],
   ["leads nowhere, and the text stays, when its number belongs to another project", { local: [TOOK_NUMBER] }, "local:1", NEUTRAL],
-  ["stays when it is the same project on another computer", fleet(), `${TOKYO}:1`, "Remove target First"],
+  ["stays when it is the same project on another computer", fleet(), `${TOKYO}:1`, "To First on Tokyo"],
   ["leads nowhere, and the text stays, when that computer is no longer paired", fleet({ devices: [device(SELF), device(OSAKA)] }), `${TOKYO}:1`, NEUTRAL],
 ])("the project a Router message was addressed to %s", async (_what, world, target, label) => {
   toRouter(target, FOR_FIRST);
@@ -199,8 +201,8 @@ it.each<[string, World, string, string]>([
   await waitFor(() => expect([chip(), stored().includes(ENDED_TARGET)]).toEqual([label, ended]));
   expect(box()).toHaveValue(TEXT);
   // Only another computer, which answers later than this one, leaves a moment in which the target cannot be told.
-  const allowed = [label, ...(world.devices === undefined ? [] : [NEUTRAL])];
-  expect([...shown].filter((text) => text.startsWith("Remove target") && !allowed.includes(text))).toEqual([]);
+  const allowed = [label, ...(world.devices === undefined ? [] : [NEUTRAL, `${NEUTRAL} on Tokyo`])];
+  expect([...shown].filter((text) => text.startsWith("To") && !allowed.includes(text))).toEqual([]);
   expect(JSON.parse(storedAgain()).drafts).toMatchObject([{ key: "router", text: TEXT, target: ended ? ENDED_TARGET : target }]);
   if (!ended) return;
 
@@ -209,7 +211,7 @@ it.each<[string, World, string, string]>([
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByText(/isn't available right now/)).toBeInTheDocument();
   expect([chip(), box().value, commands()]).toEqual([NEUTRAL, TEXT, []]);
-  fireEvent.click(screen.getByRole("button", { name: NEUTRAL }));
+  fireEvent.click(screen.getByRole("button", { name: "Let Router pick the project" }));
   await online();
   expect([chip(), commands()]).toEqual([null, []]);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -221,15 +223,15 @@ it("names no project and sends nothing while the account behind a Router target 
   await open(fleet({ account: null }), "#/router");
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByText(/isn't available right now/)).toBeInTheDocument();
-  expect(chip()).toBe("Remove target Selected project");
+  expect(chip()).toBe("To Selected project on Tokyo");
   expect(JSON.parse(storedAgain()).drafts).toMatchObject([{ text: TEXT, target: `${TOKYO}:1`, targetOwner: { account: `acct_${"a".repeat(26)}` } }]);
 
   let answer = (_letter: string) => {};
   await open(fleet({ account: new Promise((resolve) => (answer = resolve)) }), "#/router");
-  expect(chip()).toBe("Remove target Selected project");
+  expect(chip()).toBe("To Selected project on Tokyo");
   await act(async () => answer("b"));
   await waitFor(() => expect(stored()).toContain(ENDED_TARGET));
-  expect([chip(), box().value]).toEqual(["Remove target Selected project", TEXT]);
+  expect([chip(), box().value]).toEqual(["To Selected project", TEXT]);
   expect([...shown].join()).not.toContain("First");
   expect(JSON.parse(stored()).drafts).toEqual([expect.objectContaining({ text: TEXT, target: ENDED_TARGET, owner: {}, targetOwner: {} })]);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));

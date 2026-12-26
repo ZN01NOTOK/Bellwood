@@ -3,7 +3,6 @@ import { systemNoticeText, workerEventOf, type ChecklistStatus, type Message, ty
 import { workerLineParts } from "../format.ts";
 import type { WorkStatus } from "../work-status.ts";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
-import { useMobileShell } from "../shell-layout.ts";
 import { cn } from "../lib/utils.ts";
 import { SECOND_TICK_MS } from "../limits.ts";
 import { formatDuration, workedFor } from "../step-labels.ts";
@@ -81,14 +80,14 @@ const CHECKLIST_WORK_STATUS = {
   cancelled: "cancelled",
 } satisfies Record<ChecklistStatus, WorkStatus>;
 
-export function ChecklistStatusIcon({ status, running = true }: { status: ChecklistStatus; running?: boolean }) {
+export function ChecklistStatusIcon({ status }: { status: ChecklistStatus; running?: boolean }) {
   const previous = useRef(status);
   const [draw, setDraw] = useState(false);
   useEffect(() => {
     setDraw(previous.current !== "completed" && status === "completed");
     previous.current = status;
   }, [status]);
-  return <WorkStatusIcon status={CHECKLIST_WORK_STATUS[status]} textOnly={!running && status !== "completed"}
+  return <WorkStatusIcon status={CHECKLIST_WORK_STATUS[status]}
     className={cn("turn-progress-icon rounded-full", draw && "draw-check")} />;
 }
 
@@ -104,16 +103,12 @@ export function ActionElapsed({ startedAt }: { startedAt: number }): React.React
 function ChecklistRow({ step, running, onOpenWorker }: { step: ChecklistStepView; running: boolean; onOpenWorker: MessageActions["onOpenWorker"] }) {
   const [open, setOpen] = useState(false);
   const { item, process } = step;
-  const mobile = useMobileShell();
-  const unfinished = !running && item.status === "in_progress";
-  const showState = !mobile && (item.status === "cancelled" || item.status === "pending" || unfinished);
-  const stateLabel = !mobile && unfinished ? "Unfinished" : STATUS_LABEL[item.status];
+  const stateLabel = STATUS_LABEL[item.status];
   const label = running && item.status === "in_progress" ? (item.activeTitle ?? item.title) : item.title;
   const tone = item.status === "in_progress" ? "font-semibold text-foreground" : item.status === "completed" ? "turn-progress-done" : "turn-progress-muted";
   const title = (
     <span className="min-w-0 [overflow-wrap:anywhere]">
       {label}<span className="sr-only">, {stateLabel}</span>
-      {showState && <span aria-hidden="true" className="ml-2 type-work-meta text-muted-foreground">{stateLabel}</span>}
     </span>
   );
   const expandable = !running && process.length > 0;
@@ -121,7 +116,7 @@ function ChecklistRow({ step, running, onOpenWorker }: { step: ChecklistStepView
     return (
       <li className="turn-progress-item" data-checklist-item={item.id} data-status={item.status}>
         <div className={cn("turn-progress-row", tone)}>
-          <ChecklistStatusIcon status={item.status} running={running} />
+          <ChecklistStatusIcon status={item.status} />
           {title}
         </div>
       </li>
@@ -136,7 +131,7 @@ function ChecklistRow({ step, running, onOpenWorker }: { step: ChecklistStepView
             tone,
           )}
         >
-          <ChecklistStatusIcon status={item.status} running={running} />
+          <ChecklistStatusIcon status={item.status} />
           {title}
           <ChevronRight
             className="mt-1 size-3 shrink-0 text-disabled-foreground transition-[color,transform] duration-200 group-hover/step:text-foreground group-data-[state=open]/step:rotate-90 motion-reduce:transition-none"
@@ -176,7 +171,7 @@ export const TurnProgress = memo(function TurnProgress({
 }: TurnProgressProps): React.ReactNode {
   const [actionOpen, setActionOpen] = useState(false);
   const [endedOpen, setEndedOpen] = useState(false);
-  const secondary = useMobileShell() ? "text-minor text-muted-foreground" : "type-prose text-muted-foreground";
+  const secondary = "text-minor text-muted-foreground";
   const view = resolveTurnProgressView({ progress, running, hasStatus: status !== null, workedForMs, showDuration });
   if (view.kind === "hidden") return null;
   if (view.kind === "running") {

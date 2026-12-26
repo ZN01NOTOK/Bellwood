@@ -1,52 +1,52 @@
-import { useEffect, type ComponentProps } from "react";
+import { useMemo } from "react";
+import { createStore } from "zustand";
 import { serverInfoFor } from "../../shared/index.ts";
 import { localClient } from "../client.ts";
 import { DeviceScope } from "../device-scope.tsx";
-import { LOCAL_DEVICE, type DeviceKey, type DeviceView } from "../devices.ts";
-import { useComputerRename, useRelayDraft } from "../settings-drafts.ts";
+import { LOCAL_DEVICE, type DeviceKey, type DeviceRead, type DeviceView } from "../devices.ts";
+import { SettingsWindow } from "../next/settings/index.tsx";
+import type { SettingsWindowProps } from "../next/views.tsx";
+import { DeviceReadsProvider } from "../read-view.ts";
+import { useComputersDrafts } from "../settings-drafts.ts";
 import { useStableComputerPms, useStableSettingsComputers } from "../shell-actions.ts";
-import { SurfaceScope } from "../shell-surfaces.tsx";
-import { sectionForDialogTab } from "../workbench-nav.ts";
-import { settingsBodies, WorkbenchSettings } from "../WorkbenchSettings.tsx";
-import { SettingsDialog } from "./SettingsDialog.tsx";
 
 const LOCAL_SERVER = serverInfoFor("darwin");
 const NO_DEVICES: readonly DeviceView[] = [];
 
-export function SettingsDialogFixture({ device = LOCAL_DEVICE, ...props }:
-  Omit<ComponentProps<typeof SettingsDialog>, "bodies" | "rename"> & { device?: DeviceKey }) {
-  const rename = useComputerRename();
-  const relayDraft = useRelayDraft();
-  const devices = props.devices ?? null;
+type Props = Pick<SettingsWindowProps, "open" | "notify"> &
+  Partial<Pick<SettingsWindowProps, "devices" | "section" | "onSectionChange" | "device">> & {
+    onOpenChange: (open: boolean) => void;
+  };
+
+export function SettingsDialogFixture({ device = LOCAL_DEVICE, devices = null, open, notify, section, onOpenChange, onSectionChange = () => {} }: Props) {
+  const { rename, relayDraft } = useComputersDrafts(open ? devices : null);
   const computers = useStableSettingsComputers(devices?.devices ?? NO_DEVICES);
   const computerPms = useStableComputerPms(devices?.devices ?? NO_DEVICES);
-  useEffect(() => {
-    if (!props.open) {
-      rename.finish();
-      relayDraft.reset();
+  const reads = useMemo(() => createStore(() => {
+    const map = new Map<DeviceKey, DeviceRead>([[LOCAL_DEVICE, { status: "online", writable: true, lastOnlineAt: null }]]);
+    for (const { key, status, lastOnlineAt } of devices?.devices ?? NO_DEVICES) {
+      map.set(key, { status, lastOnlineAt, writable: status === "online" });
     }
-  }, [props.open, rename, relayDraft]);
+    return map;
+  }), [devices]);
   return (
-    <SurfaceScope>
+    <DeviceReadsProvider value={reads}>
       <DeviceScope client={localClient} server={LOCAL_SERVER}>
-        <SettingsDialog {...props} bodies={settingsBodies} rename={rename} />
+        <SettingsWindow
+          open={open}
+          section={section}
+          notify={notify}
+          devices={devices}
+          device={device}
+          computers={computers}
+          computerPms={computerPms}
+          localServer={LOCAL_SERVER}
+          relayDraft={relayDraft}
+          rename={rename}
+          onSectionChange={onSectionChange}
+          onClose={() => onOpenChange(false)}
+        />
       </DeviceScope>
-      <WorkbenchSettings
-        mobile={false}
-        open={props.open}
-        section={props.section === undefined ? undefined : sectionForDialogTab(props.section, undefined, devices !== null)}
-        notify={props.notify}
-        devices={devices}
-        device={device}
-        computers={computers}
-        computerPms={computerPms}
-        localServer={LOCAL_SERVER}
-        relayDraft={relayDraft}
-        rename={rename}
-        onOpen={() => {}}
-        onBack={() => {}}
-        onClose={() => props.onOpenChange(false)}
-      />
-    </SurfaceScope>
+    </DeviceReadsProvider>
   );
 }

@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import * as shared from "../../shared/index.ts";
 import { App } from "../App.tsx";
 import * as composerSuggest from "../composer-suggest.ts";
-import * as stepLabels from "../step-labels.ts";
+import * as selectors from "../selectors.ts";
 import {
   FakeApi,
   FakeWebSocket,
@@ -20,9 +20,17 @@ import {
   messageChange,
   sessionChange,
 } from "../test-utils.ts";
-import { NOTICE_AUTO_HIDE_MS, type StagedFiles } from "../upload.ts";
+import { NOTICE_AUTO_HIDE_MS, uploadThenSend, type StagedFiles } from "../upload.ts";
 import { Composer } from "./Composer.tsx";
-import * as messagesModule from "./Messages.tsx";
+import * as messagesModule from "../markdown-files.ts";
+import { MessageBubble } from "./Messages.tsx";
+import { defaultLookOf } from "../../shared/slimes.ts";
+import { localClient } from "../client.ts";
+import { ErrorNotice } from "../format.ts";
+import { pointerClick } from "../test-pointer.ts";
+import { SETTLE_MS } from "../limits.ts";
+
+beforeAll(async () => { await import("../next/index.tsx"); });
 
 const staging = (over: Partial<StagedFiles> = {}): StagedFiles => ({
   owner: "o",
@@ -166,15 +174,14 @@ describe("Composer 布局", () => {
     }
   });
 
-  it("keeps the message caret, recipient description, and toolbar controls in the native tab order", async () => {
+  it("keeps the message caret and toolbar controls in the native tab order", async () => {
     const user = userEvent.setup();
     render(
-      <Composer value="Sample draft" placeholder="Message" recipient="PM: Sample project"
+      <Composer value="Sample draft" placeholder="Message"
         staging={staging()} onChange={() => {}} onSend={() => {}} />,
     );
     const input = screen.getByRole("textbox", { name: "Message" });
     expect(input).toHaveClass("caret-foreground");
-    expect(input).toHaveAccessibleDescription("PM: Sample project");
     await user.tab();
     expect(input).toHaveFocus();
     await user.tab();
@@ -231,7 +238,7 @@ describe("Composer 布局", () => {
     expect(box).toHaveAttribute("autocapitalize", "off");
   });
 
-  it("在 App 输入框打字以及后台 Worker 持续推事件时，不重渲染当前对话的 MessageList / TurnView / MessageBubble / Markdown", async () => {
+  it("keeps the chat still while typing and its input still during background Worker updates", async ({ onTestFinished }) => {
     const user = userEvent.setup();
     const snap = makeSnapshot({
       pms: [makePm({ id: 1, name: "小林" })],
@@ -255,25 +262,36 @@ describe("Composer 布局", () => {
     api.install();
     installFakeWebSocket();
     window.location.hash = "#/c/1";
-    const { unmount } = render(<App />);
+    const parseSpy = vi.spyOn(shared, "linkNodesOf");
+    const workedForSpy = vi.spyOn(selectors, "workedForMsOf");
+    const displayTextSpy = vi.spyOn(messagesModule, "displayText");
+    const attachmentsSpy = vi.spyOn(shared, "attachmentsOf");
+    const { unmount } = await act(async () => render(<App />));
+    onTestFinished(() => {
+      unmount();
+      window.location.hash = "";
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     act(() => FakeWebSocket.last.open());
     await screen.findByText("加粗回复");
 
-    const parseSpy = vi.spyOn(shared, "linkNodesOf");
-    const workedForSpy = vi.spyOn(stepLabels, "workedFor");
-    const displayTextSpy = vi.spyOn(messagesModule, "displayText");
-    const attachmentsSpy = vi.spyOn(shared, "attachmentsOf");
+    for (const spy of [parseSpy, workedForSpy, displayTextSpy, attachmentsSpy]) {
+      expect(spy).toHaveBeenCalled();
+      spy.mockClear();
+    }
 
     const box = screen.getByRole("textbox", { name: "Message" });
+    const suggestSpy = vi.spyOn(composerSuggest, "useComposerSuggest");
     await user.type(box, "正在输入一段长文字测试延迟");
+    expect(suggestSpy).toHaveBeenCalled();
+    suggestSpy.mockClear();
     expect(parseSpy).not.toHaveBeenCalled();
     expect(workedForSpy).not.toHaveBeenCalled();
     expect(displayTextSpy).not.toHaveBeenCalled();
     expect(attachmentsSpy).not.toHaveBeenCalled();
 
-    // 后台 Worker 推送会话状态与消息变化，不应触发当前打开的 PM 对话重渲染 MessageList / TurnView / MessageBubble / DraftComposer
-    const suggestSpy = vi.spyOn(composerSuggest, "useComposerSuggest");
     act(() => {
       FakeWebSocket.last.push(sessionChange(10, makeSession({ sessionId: 2, conversationId: 30, activity: "working", step: { type: "thinking" } })));
       FakeWebSocket.last.push(messageChange(11, "message.created", makeMessage({ id: 100, conversationId: 30, text: "worker step" })));
@@ -283,19 +301,55 @@ describe("Composer 布局", () => {
     expect(displayTextSpy).not.toHaveBeenCalled();
     expect(attachmentsSpy).not.toHaveBeenCalled();
     expect(suggestSpy).not.toHaveBeenCalled();
-
-    suggestSpy.mockRestore();
-    attachmentsSpy.mockRestore();
-    displayTextSpy.mockRestore();
-    workedForSpy.mockRestore();
-    parseSpy.mockRestore();
-    unmount();
-    window.location.hash = "";
-    vi.unstubAllGlobals();
   });
 });
 
 describe("Composer 提示条", () => {
+  it.each([
+    [413, "Request body is too large", "文件太大，单个文件最多 100 MB"],
+    [500, "internal_error", "failed to upload"],
+    [0, "Failed to fetch", "连不上"],
+  ] as const)("shows the localized upload failure in the mobile composer (%i)", async (status, error, expected) => {
+    const file = new File(["content"], "a.txt");
+    const send = vi.fn();
+    vi.stubGlobal("fetch", async () => {
+      if (!status) throw new TypeError(error);
+      return Response.json({ error }, { status });
+    });
+    try {
+      const failure = await uploadThenSend([file], { client: localClient, held: () => true }, send).catch((reason: unknown) => reason);
+      expect(send).not.toHaveBeenCalled();
+      expect(failure).toBeInstanceOf(ErrorNotice);
+      setup({ files: [{ key: "a", file }], notice: { message: (failure as ErrorNotice).info, kind: "failed" } });
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(expected);
+      expect(alert).not.toHaveTextContent(error);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the mobile Worker chip before the files with its own remove button", () => {
+    render(<Composer value="" placeholder="Message" staging={staging()} workerPick={{ vendor: "claude", model: null, effort: null }} onWorkerPick={vi.fn()} onChange={vi.fn()} onSend={vi.fn()} />);
+    const chip = screen.getByRole("button", { name: "Worker model: Claude Code" });
+    expect(chip.textContent).toBe("Claude Code");
+    expect(chip.getAttribute("title")).toBe("Claude Code");
+    expect(chip.querySelector("span[title]")).toHaveAttribute("title", "Claude Code");
+    expect(chip.querySelector("span[aria-label]")).toBeNull();
+    expect(chip.querySelector("img")).toHaveClass("size-4", "shrink-0");
+    const li = chip.closest("li")!;
+    // A chip is a flat paper fill with the chip radius: no outline inside the composer's frame.
+    expect(li).toHaveClass("rounded-xs", "bg-panel", "py-1", "pr-1", "pl-2", "text-minor");
+    expect(li.textContent).toBe("WorkersClaude Code");
+    expect(li.className).not.toMatch(/(?:^|\s)border(?:-|\s|$)/);
+    expect(li.parentElement).toHaveAccessibleName("Files to send");
+    expect(li.parentElement!.firstElementChild).toBe(li);
+    const remove = screen.getByRole("button", { name: "Remove" });
+    expect(remove).toHaveClass("touch-target", "size-6");
+    expect(remove.className).not.toMatch(/size-5|text-base|leading-none/);
+    expect(remove.querySelector("svg")).toHaveClass("size-3.5");
+  });
+
   it("加文件被拒（skipped）：输入框底部一行灰字，点 × 或打字立刻关闭，4 秒后自动消失", () => {
     vi.useFakeTimers();
     try {
@@ -404,6 +458,8 @@ describe("Composer 聚焦和 Enter（按主指针）", () => {
 
 describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", () => {
   afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     window.location.hash = "";
   });
@@ -436,7 +492,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
         sessions: [
           makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }),
           makeSession({ sessionId: 3, conversationId: 2, pmId: 2 }),
-          makeSession({ sessionId: 2, conversationId: 31 }),
+          makeSession({ sessionId: 2, conversationId: 31, status: "running", activity: "working" }),
         ],
       }),
     );
@@ -444,10 +500,10 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     api.models = () => ({ status: 200, body: { catalogs } });
     api.install();
     installFakeWebSocket();
-    render(<App />);
+    await act(async () => render(<App />));
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     act(() => FakeWebSocket.last.open());
-    const scope = hash?.startsWith("#/w/") ? await screen.findByRole("region", { name: /Worker / }) : await screen.findByRole("main");
+    const scope = hash?.startsWith("#/w/") ? await screen.findByRole("region", { name: "写文档" }) : await screen.findByRole("main");
     const box = (await within(scope).findByRole("textbox", { name: "Message" })) as HTMLTextAreaElement;
     return { api, box, user: userEvent.setup() };
   };
@@ -461,14 +517,14 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await user.keyboard("{Enter}");
     expect(box.value).toBe("/hub:worker ");
     await waitFor(() => expect(labels()).toEqual(["Claude Code", "Add provider…"]));
-    expect(screen.getByRole("listbox", { name: "Providers" })).toBeInTheDocument();
+    expect(screen.getByRole("listbox", { name: "Provider" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: /Antigravity/ })).toBeNull();
     expect(screen.queryByRole("option", { name: /Codex/ })).toBeNull();
 
     await user.keyboard("{Tab}");
     expect(box.value).toBe("/hub:worker claude ");
     expect(labels()).toEqual(["Default", "Opus"]);
-    expect(screen.getByRole("option", { name: /Default/ })).toHaveTextContent("Opus (default)");
+    expect(screen.getByRole("option", { name: "Default" })).toHaveAttribute("aria-selected", "true");
 
     await user.keyboard("{ArrowDown}{Enter}");
     expect(box.value).toBe("/hub:worker claude opus ");
@@ -478,7 +534,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await user.keyboard("{Enter}");
     expect(box.value).toBe("");
     expect(screen.queryByRole("listbox")).toBeNull();
-    expect(tag()).toHaveTextContent("OpusHigh");
+    expect(tag()).toHaveTextContent("Opus High");
     expect(posts(api)).toHaveLength(0);
   });
 
@@ -489,7 +545,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await user.click(addOpt);
     expect(box.value).toBe("");
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
-    expect(within(dialog).getByRole("tab", { name: "Providers" })).toHaveAttribute("aria-selected", "true");
+    expect(within(dialog).getByRole("button", { name: "Providers" })).toHaveAttribute("aria-current", "true");
   });
 
   /** 打完整命令，最后一级 Enter 选中。 */
@@ -498,10 +554,10 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await waitFor(() => expect(labels()).toEqual(["High"]));
     await user.keyboard("{Enter}");
   };
-  const tag = () => screen.getByRole("button", { name: /^Worker model/ });
-  const queryTag = () => screen.queryByRole("button", { name: /^Worker model/ });
+  const tag = () => screen.getByRole("button", { name: /^Workers:/ });
+  const queryTag = () => screen.queryByRole("button", { name: /^Workers:/ });
 
-  it("标签：带 Workers 前缀、品牌标志与右侧移除按钮；Default 的项不显示", async () => {
+  it("标签：带 Workers 前缀与右侧移除按钮；Default 的项不显示", async () => {
     const { box, user } = await boot();
     await user.type(box, "/hub:worker claude ");
     await waitFor(() => expect(labels()).toEqual(["Default", "Opus"]));
@@ -510,24 +566,9 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await user.keyboard("{Enter}");
     expect(box.value).toBe("");
     const chip = tag();
-    expect(chip).toHaveAccessibleName("Worker model: Claude Code");
-    expect(chip.textContent).toBe("Claude Code");
-    expect(chip.getAttribute("title")).toBe("Claude Code");
-    expect(chip.querySelector("span[title]")).toHaveAttribute("title", "Claude Code");
-    expect(chip.querySelector("span[aria-label]")).toBeNull();
-    expect(chip.querySelector("img")).toHaveClass("size-4", "shrink-0");
-    const li = chip.closest("li")!;
-    // A chip is a flat paper fill with the chip radius: no outline inside the composer's frame.
-    expect(li).toHaveClass("rounded-xs", "bg-panel", "py-1", "pr-1", "pl-2", "text-minor");
-    expect(li.textContent).toBe("WorkersClaude Code");
-    expect(li.className).not.toMatch(/(?:^|\s)border(?:-|\s|$)/);
-    expect(li.parentElement).toHaveAccessibleName("Files to send");
-    expect(li.parentElement!.firstElementChild).toBe(li);
-    const remove = screen.getByRole("button", { name: "Remove" });
-    expect(remove).toHaveClass("touch-target", "size-6");
-    expect(remove.className).not.toMatch(/size-5|text-base|leading-none/);
-    expect(remove.querySelector("svg")).toHaveClass("size-3.5");
-    expect(li.textContent).not.toContain("·");
+    expect(chip).toHaveAccessibleName("Workers: Claude Code");
+    expect(chip).toHaveTextContent(/^Workers: Claude Code$/);
+    expect(chip.nextElementSibling).toHaveAccessibleName("Remove the Worker model");
     expect(box).toHaveFocus();
   });
 
@@ -536,7 +577,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await pickHigh(user, box);
     await user.type(box, "修一下登录");
     expect(box.value).toBe("修一下登录");
-    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.click(screen.getByRole("button", { name: "Remove the Worker model" }));
     expect(queryTag()).toBeNull();
     expect(box.value).toBe("修一下登录");
   });
@@ -553,8 +594,8 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await waitFor(() => expect(labels()).toEqual(["Default", "Opus"]));
     await user.keyboard("{Enter}{Enter}"); // Default 模型、Default 档位
     expect(box.value).toBe("修一下登录");
-    expect(screen.getAllByRole("button", { name: /^Worker model/ })).toHaveLength(1);
-    expect(tag()).toHaveAccessibleName("Worker model: Claude Code");
+    expect(screen.getAllByRole("button", { name: /^Workers:/ })).toHaveLength(1);
+    expect(tag()).toHaveAccessibleName("Workers: Claude Code");
   });
 
   it("点标签重选到一半或按 Esc 后再点标签：清掉半截参数、重开厂商列表，选完原有文字和光标位置保留", async () => {
@@ -577,7 +618,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await user.keyboard("{Enter}{Enter}{Enter}");
     expect(box.value).toBe("修一下登录");
     expect(box.selectionStart).toBe(2);
-    expect(tag()).toHaveAccessibleName("Worker model: Claude Code");
+    expect(tag()).toHaveAccessibleName("Workers: Claude Code");
   });
 
   it("再打一次 /hub:worker 也是替换，一条消息最多一个标签", async () => {
@@ -586,9 +627,9 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     await user.type(box, "/hub:worker claude opus lo");
     await waitFor(() => expect(labels()).toEqual(["Low"]));
     await user.keyboard("{Enter}");
-    expect(screen.getAllByRole("button", { name: /^Worker model/ })).toHaveLength(1);
-    expect(tag()).toHaveAccessibleName("Worker model: Claude Code Opus Low");
-    expect(tag()).toHaveAttribute("title", "Claude Code Opus Low");
+    expect(screen.getAllByRole("button", { name: /^Workers:/ })).toHaveLength(1);
+    expect(tag()).toHaveAccessibleName("Workers: Claude Code Opus Low");
+    expect(tag()).toHaveTextContent("Workers: Claude Code Opus Low");
   });
 
   it("标签跟着草稿走：切到别的对话没有，切回来还在", async () => {
@@ -597,28 +638,23 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     act(() => {
       window.location.hash = "#/c/2";
     });
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Message 小王…"));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "What should 小王 work on first?"));
     expect(queryTag()).toBeNull();
     act(() => {
       window.location.hash = "#/c/1";
     });
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Message 小林…"));
-    expect(tag()).toHaveAccessibleName("Worker model: Claude Code Opus High");
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "What should 小林 work on first?"));
+    expect(tag()).toHaveAccessibleName("Workers: Claude Code Opus High");
   });
 
-  it("发送：请求体带 workerPick（Default 是 null），发出去后标签清掉；气泡上方是同样的只读标签", async () => {
+  it("发送：请求体带 workerPick（Default 是 null），发出去后标签清掉", async () => {
     const { api, box, user } = await boot();
     await pickHigh(user, box);
     await user.type(box, "修一下登录{Enter}");
     await waitFor(() => expect(posts(api)).toHaveLength(1));
     expect(posts(api)[0]!.body).toMatchObject({ text: "修一下登录", workerPick: { vendor: "claude", model: "opus", effort: "high" } });
     expect(queryTag()).toBeNull();
-    const sent = await screen.findByRole("group", { name: "Worker model" });
-    expect(sent).toHaveTextContent("OpusHigh");
-    expect(sent).toHaveAttribute("title", "Claude Code Opus High");
-    expect(sent.querySelector("span[title]")).toHaveAttribute("title", "Claude Code Opus High");
-    expect(sent.querySelector("span[aria-label]")).toBeNull();
-    expect(within(sent).queryByRole("button")).toBeNull();
+    expect(await within(screen.getByRole("log")).findByText("修一下登录")).toBeInTheDocument();
 
     // 下一条不带
     await user.type(box, "再来一条{Enter}");
@@ -636,15 +672,17 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     expect(posts(api)[0]!.body).toMatchObject({ workerPick: { vendor: "claude", model: null, effort: null } });
   });
 
-  it("Not sent: 点感叹号重发，带同一个 workerPick 和 clientId", async () => {
+  it("Not sent: 点击重发，带同一个 workerPick 和 clientId", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
     const { api, box, user } = await boot();
     api.postMessage = () => ({ status: 500, body: { error: "boom" } });
     await pickHigh(user, box);
     await user.type(box, "修一下登录{Enter}");
-    const retry = await screen.findByRole("button", { name: "Not sent. Click to resend" });
-    expect(screen.getByRole("group", { name: "Worker model" })).toHaveTextContent("OpusHigh");
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByRole("alert")).toHaveTextContent(/didn’t answer/);
     api.postMessage = () => ({ status: 200, body: { messageId: 9 } });
-    await user.click(retry);
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+    await pointerClick(retry);
     await waitFor(() => expect(posts(api)).toHaveLength(2));
     const [first, second] = posts(api).map((c) => c.body as shared.PostMessageRequest);
     expect(second!.workerPick).toEqual({ vendor: "claude", model: "opus", effort: "high" });
@@ -652,23 +690,26 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
   });
 
   it("请求超时（TimeoutError）后重发：不丢 workerPick 和 clientId", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
     const { api, box, user } = await boot();
     const baseFetch = api.fetch;
-    let failTimeout = true;
+    let timedOut: shared.PostMessageRequest | undefined;
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-      if (failTimeout && String(input).endsWith("/messages") && init?.method === "POST") {
+      if (!timedOut && String(input).endsWith("/messages") && init?.method === "POST") {
+        timedOut = JSON.parse(String(init.body));
         return Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
       }
       return baseFetch(input, init);
     });
     await pickHigh(user, box);
     await user.type(box, "超时测试{Enter}");
-    const retry = await screen.findByRole("button", { name: "Not sent. Click to resend" });
-    expect(screen.getByRole("group", { name: "Worker model" })).toHaveTextContent("OpusHigh");
-    failTimeout = false;
-    await user.click(retry);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByRole("alert")).toHaveTextContent(/didn’t answer/);
+    expect(timedOut?.clientId).toEqual(expect.any(String));
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+    await pointerClick(retry);
     await waitFor(() => expect(posts(api)).toHaveLength(1));
-    expect(posts(api)[0]!.body).toMatchObject({ text: "超时测试", workerPick: { vendor: "claude", model: "opus", effort: "high" } });
+    expect(posts(api)[0]!.body).toMatchObject({ clientId: timedOut!.clientId, text: "超时测试", workerPick: { vendor: "claude", model: "opus", effort: "high" } });
   });
 
   it("发送被拦（/ 开头、400）：文字留着，标签也留着", async () => {
@@ -683,21 +724,28 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
   });
 
   it("选标签、去掉标签不重画消息列表（标签 store 和文字、消息分开）", async () => {
-    const { box, user } = await boot("#/c/1", [makeUserMessage({ id: 1, text: "旧消息" }), makeMessage({ id: 2, text: "**加粗回复内容**" })]);
-    await screen.findAllByText("加粗回复内容");
     const attachmentsSpy = vi.spyOn(shared, "attachmentsOf");
     const displayTextSpy = vi.spyOn(messagesModule, "displayText");
+    const { box, user } = await boot("#/c/1", [makeUserMessage({ id: 1, text: "旧消息" }), makeMessage({ id: 2, text: "**加粗回复内容**" })]);
+    await screen.findAllByText("加粗回复内容");
+    expect(attachmentsSpy).toHaveBeenCalled();
+    expect(displayTextSpy).toHaveBeenCalled();
+    attachmentsSpy.mockClear();
+    displayTextSpy.mockClear();
     await pickHigh(user, box);
-    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await user.click(screen.getByRole("button", { name: "Remove the Worker model" }));
     expect(attachmentsSpy).not.toHaveBeenCalled();
     expect(displayTextSpy).not.toHaveBeenCalled();
   });
 
-  it("服务端的用户消息带 meta.workerPick：气泡上方只读标签（Default 的项不显示）；没带的没有", async () => {
-    await boot("#/c/1", [
+  it("手机消息中服务端的用户消息带 meta.workerPick：气泡上方只读标签（Default 的项不显示）；没带的没有", async () => {
+    const messages = [
       makeUserMessage({ id: 1, text: "派人做", meta: { workerPick: { vendor: "claude", model: null, effort: "high" } } }),
       makeUserMessage({ id: 2, text: "普通的" }),
-    ]);
+    ];
+    const identity = { name: "小林", look: defaultLookOf(1) };
+    const actions = { retry: {}, onOpenWorker: vi.fn(), onRetryMessage: vi.fn(), onRevertPersona: vi.fn() };
+    render(<>{messages.map(message => <MessageBubble key={message.id} message={message} identity={identity} head actions={actions} />)}</>);
     const chips = await screen.findAllByRole("group", { name: "Worker model" });
     expect(chips).toHaveLength(1);
     expect(chips[0]!.textContent).toBe("Claude CodeHigh");

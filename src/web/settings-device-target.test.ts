@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import type { DeviceInfo } from "../shared/index.ts";
 import { localClient } from "./client.ts";
 import type { DeviceView } from "./devices.ts";
-import { SettingsDeviceTargetProvider, selectableSettingsComputers, settingsComputerLabel, useSettingsDeviceTarget } from "./settings-device-target.ts";
+import { SettingsDeviceTargetContext, selectableSettingsComputers, settingsComputerLabel, useSettingsDeviceTarget } from "./settings-device-target.ts";
 import { useStableComputerPms, useStableSettingsComputers } from "./shell-actions.ts";
 import { initialState, type HubState } from "./state.ts";
 import { makePm } from "./test-utils.ts";
@@ -80,11 +80,11 @@ it("keeps Settings computers, projects and target stable across a pulse that cha
   expect(result.current.pms.get("")).toBe(morePms);
 });
 
-it("shares one selected computer across tabs inside SettingsDeviceTargetProvider", () => {
+it("shares one selected computer across tabs inside SettingsDeviceTargetContext", () => {
   const devices: readonly DeviceView[] = [mac, view(TOKYO, "Tokyo", "online")];
   function SharedScope({ children }: { children: ReactNode }) {
     const shared = useSettingsDeviceTarget(devices, TOKYO);
-    return createElement(SettingsDeviceTargetProvider, { value: shared }, children);
+    return createElement(SettingsDeviceTargetContext.Provider, { value: shared }, children);
   }
   const { result } = renderHook(
     () => ({

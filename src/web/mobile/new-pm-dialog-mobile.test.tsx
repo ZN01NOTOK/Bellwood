@@ -3,6 +3,8 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_AGENT_VENDOR, serverInfoFor } from "../../shared/index.ts";
 import { createClient } from "../client.ts";
+import { ModelCatalogProvider } from "../models.tsx";
+import { NewProject } from "../next/workbench/create/NewProject.tsx";
 import { NewPmDialog, type NewPmDevice } from "../components/NewPmDialog.tsx";
 import { LOCAL_DEVICE } from "../devices.ts";
 import { FakeApi, makeSnapshot } from "../test-utils.ts";
@@ -168,13 +170,10 @@ describe("NewPmDialog mobile full-screen & desktop parity", () => {
     const onCreated = vi.fn();
 
     render(
-      <NewPmDialog
-        open
-        devices={[makeLocalDevice(true)]}
-        defaultDevice={LOCAL_DEVICE}
-        onOpenChange={() => {}}
-        onCreated={onCreated}
-      />,
+      <ModelCatalogProvider>
+        <NewProject visible devices={[makeLocalDevice()]} defaultDevice={LOCAL_DEVICE}
+          onProviders={vi.fn()} onClose={vi.fn()} onCreated={onCreated} />
+      </ModelCatalogProvider>,
     );
 
     const dialog = screen.getByRole("dialog", { name: "New project manager" });
@@ -184,18 +183,20 @@ describe("NewPmDialog mobile full-screen & desktop parity", () => {
     await waitFor(() => expect(nameInput).toHaveFocus());
     expect(nameInput).toBeVisible();
 
-    const folderInput = within(dialog).getByRole("textbox", { name: "Main folder" });
+    await user.click(within(dialog).getByRole("button", { name: "Main folder" }));
+    const folderInput = await screen.findByRole("textbox", { name: "Folder path" });
     expect(folderInput).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: "Choose…" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Choose…" })).toBeVisible();
     expect(folderInput).toHaveAttribute("autocapitalize", "none");
     expect(folderInput).toHaveAttribute("autocorrect", "off");
     expect(folderInput).toHaveAttribute("spellcheck", "false");
 
+    await user.keyboard("{Escape}");
     const createBtn = within(dialog).getByRole("button", { name: "Create" });
-    expect(createBtn).toBeDisabled();
+    expect(createBtn).toHaveAttribute("aria-disabled", "true");
 
     await user.type(nameInput, "Desktop PM");
-    expect(createBtn).toBeEnabled();
+    await waitFor(() => expect(createBtn).not.toHaveAttribute("aria-disabled", "true"));
     await user.click(createBtn);
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(LOCAL_DEVICE, expect.any(Number)));
     expect(api.callsTo("POST", /^\/api\/pms$/).map(call => call.body)).toEqual([

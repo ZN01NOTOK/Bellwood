@@ -1,7 +1,9 @@
+import { SETTLE_MS } from "./limits.ts";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RouterDecisionItem, StateSnapshot, WaitingCardsPage } from "../shared/index.ts";
+import { pointerClick } from "./test-pointer.ts";
 import { App } from "./App.tsx";
 import {
   changeOf,
@@ -74,22 +76,27 @@ async function boot(snap: StateSnapshot) {
   });
   api.install();
   installFakeWebSocket();
-  render(<App />);
+  await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
   return api;
 }
 
 const rowsOf = (panel: HTMLElement) =>
-  within(within(panel).getByRole("region", { name: "Needs you" })).getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+  within(within(panel).getByRole("region", { name: "Needs you" })).getAllByRole("button").map((b) => b.textContent);
 
+beforeAll(async () => { await import("./next/index.tsx"); });
 beforeEach(() => {
   localStorage.clear();
+  vi.useFakeTimers({ toFake: ["performance"] });
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1280 });
   vi.spyOn(console, "error").mockImplementation(() => {});
   Element.prototype.scrollIntoView = vi.fn();
 });
 
 afterEach(() => {
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
+  vi.useRealTimers();
   vi.restoreAllMocks();
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
 });
@@ -98,52 +105,53 @@ describe("Needs you after a reload", () => {
   it("lists a still-pending PM question from outside the loaded chat once, finds it on click, and drops it once answered", async () => {
     const user = userEvent.setup();
     const api = await boot(snapshot());
-    await user.click(await screen.findByRole("button", { name: /^Show work panel/ }));
-    const panel = await screen.findByRole("complementary", { name: "Work panel" });
-    await waitFor(() => expect(rowsOf(panel)).toEqual(["Keep the old schedule?, waiting on you", "Ship it today?, waiting on you"]));
+    if (!screen.queryByRole("region", { name: "Work" })) await user.click(await screen.findByRole("button", { name: "Work" }));
+    const panel = await screen.findByRole("region", { name: "Work" });
+    await waitFor(() => expect(rowsOf(panel)).toEqual(["Keep the old schedule?", "Ship it today?"]));
 
-    await user.click(within(panel).getByRole("button", { name: "Keep the old schedule?, waiting on you" }));
+    await user.click(within(panel).getByRole("button", { name: /^Needs you\s*Keep the old schedule\?$/ }));
     await waitFor(() => expect(api.callsTo("GET", /^\/api\/conversations\/1\/messages$/).length).toBeGreaterThan(0));
-    await within(screen.getByRole("main")).findByText("Keep the old schedule?");
+    await within(screen.getByRole("log")).findByText("Keep the old schedule?");
 
     api.waitingCards = () => ({ status: 200, body: { ...listOf(loadedItem), seq: 51 } });
     act(() => {
       FakeWebSocket.last.push(messageChange(50, "message.updated", { ...oldAsk, meta: { needsUser: true, answered: true } }));
       FakeWebSocket.last.push(changeOf(51, "router.item.updated", { item: { ...oldItem, status: "resolved", updatedAt: 9_999 } }));
     });
-    await waitFor(() => expect(rowsOf(screen.getByRole("complementary", { name: "Work panel" }))).toEqual(["Ship it today?, waiting on you"]));
+    await waitFor(() => expect(rowsOf(screen.getByRole("region", { name: "Work" }))).toEqual(["Ship it today?"]));
   });
 
   it("drops a stored question answered elsewhere before its card was ever loaded", async () => {
     const user = userEvent.setup();
     const api = await boot(snapshot());
-    await user.click(await screen.findByRole("button", { name: /^Show work panel/ }));
-    const panel = await screen.findByRole("complementary", { name: "Work panel" });
+    if (!screen.queryByRole("region", { name: "Work" })) await user.click(await screen.findByRole("button", { name: "Work" }));
+    const panel = await screen.findByRole("region", { name: "Work" });
     await waitFor(() => expect(rowsOf(panel)).toHaveLength(2));
     api.waitingCards = () => ({ status: 200, body: { ...listOf(loadedItem), seq: 50 } });
     act(() => FakeWebSocket.last.push(changeOf(50, "router.item.updated", { item: { ...oldItem, status: "resolved", updatedAt: 9_999 } })));
-    await waitFor(() => expect(rowsOf(screen.getByRole("complementary", { name: "Work panel" }))).toEqual(["Ship it today?, waiting on you"]));
+    await waitFor(() => expect(rowsOf(screen.getByRole("region", { name: "Work" }))).toEqual(["Ship it today?"]));
   });
 
   it("keeps the other question through a failed ledger read, and a stale answer to the retry does not bring the answered one back", async () => {
     const user = userEvent.setup();
     const api = await boot(snapshot());
-    await user.click(await screen.findByRole("button", { name: /^Show work panel/ }));
-    const panel = await screen.findByRole("complementary", { name: "Work panel" });
+    if (!screen.queryByRole("region", { name: "Work" })) await user.click(await screen.findByRole("button", { name: "Work" }));
+    const panel = await screen.findByRole("region", { name: "Work" });
     await waitFor(() => expect(rowsOf(panel)).toHaveLength(2));
     api.waitingCards = () => ({ status: 503, body: { error: "Unavailable" } });
     act(() => FakeWebSocket.last.push(changeOf(50, "router.item.updated", { item: { ...oldItem, status: "resolved" } })));
-    const retry = await within(panel).findByRole("button", { name: "Retry" });
-    expect(rowsOf(panel)).toEqual(["Ship it today?, waiting on you"]);
+    const retry = await within(panel).findByRole("button", { name: "Try again" });
+    expect(rowsOf(panel)).toEqual(["Ship it today?"]);
     api.waitingCards = () => ({ status: 200, body: { ...listOf(oldItem, loadedItem), seq: 50 } });
-    await user.click(retry);
-    await waitFor(() => expect(within(panel).queryByRole("button", { name: "Retry" })).toBeNull());
-    expect(rowsOf(panel)).toEqual(["Ship it today?, waiting on you"]);
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+    await pointerClick(retry);
+    await waitFor(() => expect(within(panel).queryByRole("button", { name: "Try again" })).toBeNull());
+    expect(rowsOf(panel)).toEqual(["Ship it today?"]);
   });
 
   it("shows no stored question for an archived PM", async () => {
     const api = await boot(snapshot(true));
-    await waitFor(() => expect(within(screen.getByRole("main")).getByText("Ship it today?")).toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByRole("log")).getByText("Ship it today?")).toBeInTheDocument());
     expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
     expect(api.callsTo("GET", /pms\/1\/pending-cards$/)).toHaveLength(0);
   });

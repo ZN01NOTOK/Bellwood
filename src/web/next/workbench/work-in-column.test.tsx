@@ -4,14 +4,12 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { emptyRouterSlice, type Message, type RouterDecisionItem, type StateSnapshot } from "../../../shared/index.ts";
 import { WORK_CAPABILITIES, type WorkQuery } from "../../../shared/task-groups.ts";
 import { App } from "../../App.tsx";
+import * as rows from "../../ui/row.tsx";
 import { ApiError } from "../../client.ts";
-import { startDesktop } from "../../desktop-start.ts";
+import { startShell } from "../../desktop-start.ts";
 import { resetQueryClient } from "../../query-client.ts";
 import { crowd, conversationOf, reportOf, type WorkWindowServer } from "../../test-work-window.ts";
-import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation } from "../../test-utils.ts";
-import { screens } from "./screens.ts";
-
-vi.hoisted(() => vi.stubEnv("MODE", "desktop-progress"));
+import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSession, makeSnapshot, makeWorkerConversation, sessionChange } from "../../test-utils.ts";
 
 const REPORT = 5;
 
@@ -19,7 +17,6 @@ const REPORT = 5;
 beforeAll(async () => { await import("../index.tsx"); });
 beforeEach(() => {
   localStorage.clear();
-  sessionStorage.setItem("agent-hub.desktopProgress.v1", "new");
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => 1280 });
@@ -70,7 +67,7 @@ async function open(windows = true, over: Partial<StateSnapshot> = {}): Promise<
     }
   });
   installFakeWebSocket();
-  startDesktop(screens.length);
+  startShell();
   await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).not.toHaveLength(0));
   act(() => FakeWebSocket.last.open());
@@ -162,4 +159,37 @@ it("returns through a graph to Done, then reopens at Work after Close", async ()
   await user.click(work);
   expect(await page("Work")).toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "Search work history" })).toBeNull();
+});
+
+it("updates just the matching search result during a retry without rereading the lists", async () => {
+  const draw = vi.spyOn(rows, "Row");
+  const draws = () => draw.mock.calls.filter(([props]) => props.name === "#2 Task 2").length;
+  const session = (id: number) => makeSession({ sessionId: id, conversationId: conversationOf(id), pmId: 1 });
+  const { user, server } = await open(true, { sessions: [session(2), session(26)] });
+  const record = server.active.find(row => row.workerId === 2)!;
+  record.latestReport = reportOf(2, 11, { reportedVerdict: "FAIL" });
+  await user.click(within(await page("Work")).getByRole("button", { name: "Done" }));
+  const search = screen.getByRole("textbox", { name: "Search work history" });
+  await user.type(search, "#2{Enter}");
+  const result = await screen.findByRole("button", { name: /#2 Task 2.*Review failed/ });
+  const requests = [...server.log];
+  expect(server.asked("workers")).toHaveLength(1);
+  const retry = (seq: number, id: number) => act(() => FakeWebSocket.last.push(sessionChange(seq, {
+    ...session(id), status: "running", activity: "working",
+  })));
+  expect(draws()).toBeGreaterThan(0);
+  draw.mockClear();
+  retry(11, 26);
+  expect(draws()).toBe(0);
+  expect(result).toHaveTextContent("Review failed");
+  retry(12, 2);
+  expect(await within(result).findByLabelText("Working")).toBeVisible();
+  expect(draws()).toBe(1);
+  expect(result).not.toHaveTextContent("Review failed");
+  expect(search).toHaveFocus();
+  act(() => FakeWebSocket.last.push(sessionChange(13, session(2))));
+  expect(result).toHaveTextContent("Review failed");
+  expect(server.log).toEqual(requests);
+  await user.click(result);
+  expect(await page("#2 Task 2")).toBeVisible();
 });

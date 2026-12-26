@@ -7,12 +7,12 @@ import { resolveHubPaths } from "../../src/shared/paths.ts";
 import type { IsolatedDaemon } from "../ui-polish/seed.ts";
 
 // The UI and ledger run without an action dispatcher, so no Worker processes can start.
-export async function startSideChatServer(home: string, workerPlatform?: NodeJS.Platform, now?: () => number): Promise<IsolatedDaemon & { ledger: ReturnType<typeof createLedger> }> {
+export async function startSideChatServer(home: string, workerPlatform?: NodeJS.Platform, now?: () => number, deviceName?: () => string): Promise<IsolatedDaemon & { ledger: ReturnType<typeof createLedger> }> {
   const paths = resolveHubPaths({ [ENV_HOME]: home }, home);
   const { db } = openStore(paths);
   const ledger = createLedger(db, {
     dataHome: home, pmHomeRoot: paths.pmHomeDir, worktreesDir: paths.worktreesDir,
-    osSandboxed: () => true, readonlyKernelSandboxed: () => true, workerPlatform, ...(now ? { now } : {}),
+    osSandboxed: () => true, readonlyKernelSandboxed: () => true, workerPlatform, ...(deviceName ? { deviceName } : {}), ...(now ? { now } : {}),
   });
   const token = crypto.randomUUID();
   const ui = await startUiServer({

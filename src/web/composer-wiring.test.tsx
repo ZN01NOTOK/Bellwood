@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_PATHS } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import {
@@ -15,7 +15,10 @@ import {
   makeWorkerConversation,
   messageChange,
   openFirstConversation,
+  sessionChange,
 } from "./test-utils.ts";
+
+beforeAll(async () => { await import("./next/index.tsx"); });
 
 let api: FakeApi;
 
@@ -25,13 +28,13 @@ async function boot() {
   api = new FakeApi(snap);
   api.install();
   installFakeWebSocket();
-  render(<App />);
+  await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
   await screen.findByRole("textbox", { name: "Message" });
 }
 
-const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message", { selector: "textarea" });
 const BLOCKED = "/clear 会换掉对话的会话，请在资料页点“开新会话”";
 
 beforeEach(() => {
@@ -43,7 +46,7 @@ afterEach(() => {
 });
 
 describe("手打被拦的命令", () => {
-  it("原因显示在输入框底行，原文还在输入框里，没有留下待发的消息", async () => {
+  it("原因显示在输入框顶端，原文还在输入框里，没有留下待发的消息", async () => {
     const user = userEvent.setup();
     await boot();
     api.postMessage = () => ({ status: 400, body: { error: BLOCKED, code: "invalid" } });
@@ -51,8 +54,8 @@ describe("手打被拦的命令", () => {
     const reason = await screen.findByRole("alert");
     expect(reason).toHaveTextContent(BLOCKED);
     expect(box().value).toBe("/clear");
-    expect(box().closest(".composer-frame")).toContainElement(reason);
-    expect(reason).toHaveClass("row-start-2");
+    expect(box().closest(".t-box")).toContainElement(reason);
+    expect(reason.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText("/clear", { selector: "div,p,span" })).toBeNull();
     expect(box()).not.toHaveAttribute("readonly"); // 能接着改
   });
@@ -64,7 +67,7 @@ describe("手打被拦的命令", () => {
     await user.type(box(), "/clear{Enter}");
     const reason = await screen.findByRole("alert");
     expect(reason).toHaveTextContent("要找的东西不在了，刷新页面再试");
-    expect(reason).toHaveAttribute("title", "not_found");
+    expect(within(reason).getByText(/要找的东西/)).toHaveAttribute("title", "not_found");
     expect(reason).not.toHaveTextContent("not_found");
   });
 
@@ -95,9 +98,9 @@ describe("手打被拦的命令", () => {
     await boot();
     api.postMessage = () => ({ status: 500, body: { error: "boom" } });
     await user.type(box(), "/compact{Enter}");
-    expect(await screen.findByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(box().value).toBe("");
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(/didn’t answer/);
   });
 
   it("普通文字还是先清空再发（不等接口）", async () => {
@@ -115,7 +118,8 @@ describe("手打被拦的命令", () => {
 describe("打开对话时聚焦输入框：只在用鼠标的设备（pointer: fine）", () => {
   const pointer = (kind: "fine" | "coarse") =>
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === `(pointer: ${kind})`, addEventListener() {}, removeEventListener() {} }));
-  const open = async (hash: string, kind: "fine" | "coarse") => {
+  const working = makeSession({ sessionId: 2, conversationId: 31, status: "running", activity: "working" });
+  const open = async (hash: string, kind: "fine" | "coarse", worker = working) => {
     pointer(kind);
     window.location.hash = hash;
     api = new FakeApi(
@@ -125,18 +129,19 @@ describe("打开对话时聚焦输入框：只在用鼠标的设备（pointer: f
           makeConvSnapshot([], { conversation: { id: 1, pmId: 1, title: "小林" } }),
           makeConvSnapshot([], { conversation: makeWorkerConversation({ id: 31, title: "写文档" }) }),
         ],
-        sessions: [makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }), makeSession({ sessionId: 2, conversationId: 31 })],
+        sessions: [makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }), worker],
       }),
     );
     api.install();
     installFakeWebSocket();
-    render(<App />);
+    await act(async () => render(<App />));
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     act(() => FakeWebSocket.last.open());
-    await waitFor(() => expect(screen.getAllByRole("textbox", { name: "Message" }).length).toBeGreaterThan(0));
+    if (worker.activity === "idle") await screen.findByText("Waiting for 小林");
+    else await waitFor(() => expect(targetBox(hash)).toBeInTheDocument());
   };
   const targetBox = (hash: string) => {
-    const scope = hash.startsWith("#/w/") ? screen.getByRole("complementary", { name: "写文档" }) : screen.getByRole("main");
+    const scope = hash.startsWith("#/w/") ? screen.getByRole("region", { name: "写文档" }) : screen.getByRole("main");
     return within(scope).getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
   };
   afterEach(() => {
@@ -145,12 +150,47 @@ describe("打开对话时聚焦输入框：只在用鼠标的设备（pointer: f
 
   it.each([["#/c/1", "项目经理的对话"], ["#/w/31", "Piece 的对话"]])("%s（%s）：鼠标设备焦点在输入框", async (hash) => {
     await open(hash, "fine");
-    expect(targetBox(hash)).toHaveFocus();
+    await waitFor(() => expect(targetBox(hash)).toHaveFocus());
+    await userEvent.keyboard("first message{Enter}");
+    const destination = hash === "#/w/31" ? 31 : 1;
+    await waitFor(() => expect(api.callsTo("POST", /\/messages$/)).toMatchObject([
+      { path: `/api/conversations/${destination}/messages`, body: { text: "first message" } },
+    ]));
+  });
+
+  it("keeps typing in the project when a Worker opens while the project draft has focus", async () => {
+    const user = userEvent.setup();
+    await open("#/c/1", "fine");
+    const project = targetBox("#/c/1");
+    await user.type(project, "private");
+    window.location.hash = "#/w/31";
+    await waitFor(() => expect(targetBox("#/w/31")).toBeInTheDocument());
+    await user.keyboard(" draft");
+    expect(project).toHaveFocus();
+    expect(project).toHaveValue("private draft");
+    expect(targetBox("#/w/31")).toHaveValue("");
+    expect(api.callsTo("POST", /\/messages$/)).toEqual([]);
+  });
+
+  it("does not redirect keys to the project while waiting or take focus out of Settings when the Worker resumes", async () => {
+    const user = userEvent.setup();
+    await open("#/w/31", "fine", makeSession({ sessionId: 2, conversationId: 31 }));
+    await user.keyboard("for worker{Enter}");
+    expect(box()).toHaveValue("");
+    expect(api.callsTo("POST", /\/messages$/)).toEqual([]);
+    const worker = screen.getByRole("region", { name: "写文档" });
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    act(() => FakeWebSocket.last.push(sessionChange(11, working)));
+    expect(await within(worker).findByLabelText("Message", { selector: "textarea" })).toBeInTheDocument();
+    expect(dialog.contains(document.activeElement)).toBe(true);
   });
 
   it.each([["#/c/1", "项目经理的对话"], ["#/w/31", "Piece 的对话"]])("%s（%s）：触屏设备焦点不在输入框（不弹键盘）", async (hash) => {
     await open(hash, "coarse");
     expect(targetBox(hash)).not.toHaveFocus();
+    expect(document.activeElement).not.toBeInstanceOf(HTMLTextAreaElement);
   });
 });
 
@@ -169,14 +209,14 @@ describe("任何接口回 401：直接切到登录界面，不弹报错", () => 
 describe("发消息被后台拒绝（400 invalid）", () => {
   const REASON = "消息里有不能发的内容";
 
-  it("不管是不是 / 开头：左边红色感叹号只是标记（不能点，同一条重发也还是会被拦），原因在它的名字和 title 里", async () => {
+  it("不管是不是 / 开头：显示原因，不提供同一条消息的重试", async () => {
     const user = userEvent.setup();
     await boot();
     api.postMessage = () => ({ status: 400, body: { error: REASON, code: "invalid" } });
     await user.type(box(), "你好{Enter}");
-    expect(await screen.findByRole("img", { name: `Not sent: ${REASON}` })).toHaveAttribute("title", expect.stringContaining(REASON));
-    expect(screen.getByText("你好")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Not sent. Click to resend" })).toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent(`Not sent. ${REASON}`);
+    expect(within(screen.getByRole("log")).getByText("你好")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.queryByText("发送失败")).toBeNull();
     expect(api.callsTo("POST", /\/messages$/)).toHaveLength(1);
   });
@@ -186,8 +226,8 @@ describe("发消息被后台拒绝（400 invalid）", () => {
     await boot();
     api.postMessage = () => ({ status: 500, body: { error: "boom" } });
     await user.type(box(), "你好{Enter}");
-    expect(await screen.findByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(/didn’t answer/);
   });
 });
 

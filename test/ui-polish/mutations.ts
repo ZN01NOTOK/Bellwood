@@ -17,13 +17,13 @@ export const MUTATIONS: readonly Mutation[] = [
   { id: "clip-right", what: "提问卡的选项比卡宽，右边被裁掉", expectDimension: "standard", expectSeverity: "P0" },
   { id: "covered-message", what: "输入框往上挪，盖住最后一条消息", expectDimension: "standard", expectSeverity: "P0" },
   { id: "low-contrast", what: "消息正文改成浅灰，对比度不到 3:1", expectDimension: "standard", expectSeverity: "P0" },
-  { id: "misalign", what: "左栏第 3 行整体右移 6px，头像和上下行不在一条线上", expectDimension: "aesthetic", expectSeverity: "P1" },
+  { id: "misalign", what: "左栏第 3 行整体右移 6px，状态图标和上下行不在一条线上", expectDimension: "aesthetic", expectSeverity: "P1" },
   { id: "gradient-shadow", what: "发送键换成蓝紫渐变加重阴影", expectDimension: "style", expectSeverity: "P1" },
   { id: "cramped", what: "右栏行高和内边距减半，行挤在一起", expectDimension: "style", expectSeverity: "P1" },
   { id: "two-primaries", what: "提问卡里两个选项都是实心强调色", expectDimension: "aesthetic", expectSeverity: "P1" },
-  { id: "small-preview", what: "左栏消息预览改成 11px", expectDimension: "style", expectSeverity: "P2" },
+  { id: "small-preview", what: "左栏项目名称改成 11px", expectDimension: "style", expectSeverity: "P2" },
   { id: "dot-suffix", what: "顶栏名字后面加一段用“·”拼接的灰字", expectDimension: "style", expectSeverity: "P2" },
-  { id: "radius-mix", what: "提问卡的圆角改成 4px，和别的卡不一样", expectDimension: "style", expectSeverity: "P2" },
+  { id: "radius-mix", what: "带提问的输入框圆角改成 4px，和别的卡不一样", expectDimension: "style", expectSeverity: "P2" },
 ];
 
 /**

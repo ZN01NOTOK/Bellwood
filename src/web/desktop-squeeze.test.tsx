@@ -1,7 +1,7 @@
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
-import { PointerEventsCheckLevel, userEvent } from "@testing-library/user-event";
+import { userEvent } from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import {
   DESKTOP_WINDOW_MIN_PX,
@@ -19,6 +19,7 @@ import {
 } from "./shell-layout.ts";
 import {
   FakeApi,
+  FakeWebSocket,
   installFakeWebSocket,
   makeConvSnapshot,
   makePm,
@@ -31,6 +32,8 @@ import {
 import { computePaneLayout } from "./ui/panes.tsx";
 import { applyUiScale, DEFAULT_UI_SCALE, saveUiScale, UI_SCALE_KEY, UI_SCALE_ROOT_PX, UI_SCALES } from "./ui-scale.ts";
 import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
+
+beforeAll(async () => { await import("./next/index.tsx"); });
 
 function stubMediaViewport(initial: { width: number; height: number; coarse: boolean }) {
   const view = { ...initial };
@@ -67,12 +70,13 @@ function installShellResizeObserver(initialWidth: number) {
   vi.stubGlobal("ResizeObserver", MockResizeObserver);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     const separator = this.hasAttribute("data-separator");
-    const w = separator ? 4 : this.dataset.shell === "desktop" || this.dataset.group !== undefined ? width : 320;
+    const w = separator ? 4 : this === document.documentElement || this.dataset.group !== undefined ? width : 320;
     const left = separator ? width / 2 : 0;
     return { width: w, height: 742, top: 0, left, right: left + w, bottom: 742, x: left, y: 0, toJSON: () => ({}) };
   });
   return (nextWidth: number) => {
     width = nextWidth;
+    vi.stubGlobal("innerWidth", width);
     act(() => {
       for (const [observer, { cb, targets }] of [...observers]) {
         const entries = [...targets].map(target => {
@@ -187,82 +191,66 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     }
   });
 
-  it("keeps conversation visible side by side with WorkPanel at 1084px and 960px without stack overlay", async () => {
+  it("keeps chat and Work side by side at 1084px and 960px", async () => {
     localStorage.setItem("agent-hub.rightRail", "closed");
-    const user = userEvent.setup();
     const { resizeShell } = bootDesktopWorkbench(1084);
-    await screen.findByRole("button", { name: /Show work panel/ });
-    const main = await screen.findByRole("main");
-    expect(main).toBeVisible();
-
-    await user.click(screen.getByRole("button", { name: /Show work panel/ }));
-    const panel = await screen.findByRole("complementary", { name: "Work panel" });
-    expect(panel).toHaveAttribute("data-layout", "side");
-    expect(screen.getByRole("main")).toBe(main);
-    expect(screen.getByRole("main")).toBeVisible();
-
-    resizeShell(960);
-    expect(screen.getByRole("complementary", { name: "Work panel" })).toHaveAttribute("data-layout", "side");
-    expect(screen.getByRole("main")).toBeVisible();
+    const composer = await screen.findByRole("textbox", { name: "Message" });
+    await userEvent.click(screen.getByRole("button", { name: "Work" }));
+    const panel = await screen.findByRole("region", { name: "Work" });
+    for (const width of [1084, 960]) {
+      resizeShell(width);
+      expect(panel).toBeVisible();
+      expect(screen.getByRole("separator", { name: "Resize side panel" })).toBeVisible();
+      expect(composer).toBeVisible();
+      expect(composer.closest("[inert]")).toBeNull();
+    }
   });
 
-  it("supports two consecutive turns in the visible conversation while WorkPanel stays open side by side at 960px", async () => {
+  it("supports two consecutive turns while Work stays open at 960px", async () => {
     const user = userEvent.setup();
     const { api } = bootDesktopWorkbench(960);
-    const panel = await screen.findByRole("complementary", { name: "Work panel" });
-    expect(panel).toHaveAttribute("data-layout", "side");
-
-    const main = screen.getByRole("main");
-    const composer = within(main).getByRole("textbox", { name: "Message" });
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    act(() => FakeWebSocket.last.open());
+    const panel = await screen.findByRole("region", { name: "Work" });
+    const composer = screen.getByRole("textbox", { name: "Message" });
     await user.type(composer, "First squeezed turn{Enter}");
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/conversations\/1\/messages$/)).toHaveLength(1));
-
     await user.type(composer, "Second squeezed turn{Enter}");
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/conversations\/1\/messages$/)).toHaveLength(2));
-    expect(screen.getByRole("complementary", { name: "Work panel" })).toHaveAttribute("data-layout", "side");
-    expect(screen.getByRole("main")).toBeVisible();
+    expect(panel).toBeVisible();
+    expect(screen.getByRole("separator", { name: "Resize side panel" })).toBeVisible();
+    expect(composer).toBeVisible();
   });
 
-  it("clips the full-width work panel at its rounded shell and allows it to shrink vertically", async () => {
+  it("keeps Work in its own pane with the compact chat inert", async () => {
     bootDesktopWorkbench(580);
-    const panel = await screen.findByRole("complementary", { name: "Work panel" });
-    expect(panel).toHaveAttribute("data-layout", "sheet");
-    expect(panel.closest(".shell-sheet")).toHaveClass("min-h-0", "overflow-hidden");
+    const panel = await screen.findByRole("region", { name: "Work" });
+    expect(panel.closest("[data-panel]")).toHaveAttribute("id", "panel");
+    expect(panel.closest("[inert]")).toBeNull();
+    expect(document.querySelector("#chat [inert]")).toBeInTheDocument();
+    expect(screen.queryByRole("separator", { name: "Resize side panel" })).toBeNull();
   });
 
-  it("clips project list contents to the rounded drawer boundary", async () => {
+  it("opens Projects over Work and restores focus after Escape and an outside press", async () => {
     const user = userEvent.setup();
     bootDesktopWorkbench(700);
-    await user.click(await screen.findByRole("button", { name: "Show project list" }));
-    const drawer = await screen.findByRole("dialog", { name: "Project list" });
-    expect(drawer).toHaveClass("shell-group");
+    const toggle = await screen.findByRole("button", { name: "Open projects" });
+    for (const close of ["Escape", "outside"]) {
+      await user.click(toggle);
+      const projects = await screen.findByRole("dialog", { name: "Projects" });
+      expect(within(projects).getByRole("navigation", { name: "Projects" })).toBeVisible();
+      expect(within(projects).getByRole("button", { name: "增长平台manager" })).toBeVisible();
+      if (close === "Escape") await user.keyboard("{Escape}");
+      else await user.click(document.body);
+      await waitFor(() => expect(toggle).toHaveFocus());
+      expect(projects).not.toBeInTheDocument();
+    }
   });
 
-  it("dims the workspace behind the drawer and restores list-button focus after dismissal", async () => {
-    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
-    bootDesktopWorkbench(700);
-    const toggle = await screen.findByRole("button", { name: "Show project list" });
-    await user.click(toggle);
-    const drawer = await screen.findByRole("dialog", { name: "Project list" });
-    const overlay = document.querySelector('[data-slot="dialog-overlay"]')!;
-    expect(overlay).toHaveClass("inset-x-0", "top-0", "bottom-0", "bg-transparent", "drawer-scrim");
-    expect(overlay).not.toHaveClass("bg-[rgb(28_25_23_/_0.3)]");
-    expect(drawer).toHaveClass("inset-y-0", "left-0", "shadow-[var(--shadow-dialog)]");
-    const search = within(drawer).getByRole("searchbox", { name: "Search conversations" });
-    await user.type(search, "growth");
-    expect(drawer).toBeVisible();
-    expect(search).toHaveValue("growth");
-    await user.click(within(drawer).getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(toggle).toHaveFocus());
-    await user.click(toggle);
-    await user.click(document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!);
-    await waitFor(() => expect(toggle).toHaveFocus());
-  });
-
-  it("opens the sidebar drawer from Router at compact widths", async () => {
+  it("opens Projects from Router at compact widths", async () => {
     bootDesktopWorkbench(480, "#/router");
-    await userEvent.click(await screen.findByRole("button", { name: "Show project list" }));
-    expect(await screen.findByRole("dialog", { name: "Project list" })).toBeVisible();
+    await userEvent.click(await screen.findByRole("button", { name: "Open projects" }));
+    expect(await screen.findByRole("dialog", { name: "Projects" })).toBeVisible();
   });
 
   it("tolerates subpixel rounding shortfalls in computePaneLayout instead of aborting layout", () => {
@@ -280,11 +268,6 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     expect(totalPct).toBeCloseTo(100, 4);
   });
 
-  it("declares container-responsive WorkPanel header spacing in src/web/styles.css so narrow 18rem tabs never clip", () => {
-    const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\.work-panel\s*\{[^}]*container(?:-type)?:/);
-    expect(css).toMatch(/@container\s+work-panel\s*\(max-width:/);
-  });
 });
 
 describe("desktop side-by-side squeeze regression (unchanged rules)", () => {
@@ -297,7 +280,8 @@ describe("desktop side-by-side squeeze regression (unchanged rules)", () => {
     expect(result.current).toBe(true);
 
     resize(1024, 768, true);
-    expect(result.current).toBe(false);
+    expect(result.current).toBe(true);
+    expect(renderHook(() => useMobileShell()).result.current).toBe(false);
   });
 
   it("keeps a hairline divider and bounded pane widths", () => {

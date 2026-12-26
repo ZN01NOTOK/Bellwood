@@ -9,9 +9,7 @@ import { clickWorkspaceSettings } from "./verify-steps.ts";
 const SCALE_KEY = "agent-hub.uiScale";
 const WIDE_PX = 1280;
 const PHONE_PX = 390;
-/** Settings puts its categories on top below this width (`max-[719px]` in SettingsDialog.tsx). */
-const TOP_TABS_BELOW_PX = 720;
-const MATRIX_WIDTHS_PX = [DESKTOP_WINDOW_MIN_PX.width, 700] as const;
+const MATRIX_WIDTHS_PX = [WIDE_PX, DESKTOP_WINDOW_MIN_PX.width, 700] as const;
 const SETTINGS_CATEGORIES = ["General", "Providers", "Channels", "Capabilities", "Resources", "Computers", "Security & Access"] as const;
 const PHONE_PAGES = [
   ["scale", "Interface scale"],
@@ -84,36 +82,11 @@ export function focusMarkVisible(style: FocusStyle, field: boolean): boolean {
   });
 }
 
-interface BoxRect {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-  width: number;
-  height: number;
-}
-
-interface ProbeElement {
-  scrollWidth: number;
-  clientWidth: number;
-  scrollTop: number;
-  scrollHeight: number;
-  clientHeight: number;
-  getBoundingClientRect(): BoxRect;
-  querySelector(selector: string): ProbeElement | null;
-  querySelectorAll(selector: string): ArrayLike<ProbeElement>;
-  contains(other: unknown): boolean;
-  getAttribute(name: string): string | null;
-  textContent: string | null;
-}
-
 interface BrowserGlobal {
   document: {
     activeElement: (FocusElement & { closest(selector: string): unknown }) | null;
     documentElement: { scrollWidth: number; clientWidth: number };
-    querySelector(selector: string): ProbeElement | null;
-    querySelectorAll(selector: string): ArrayLike<ProbeElement>;
-    elementFromPoint(x: number, y: number): ProbeElement | null;
+    querySelectorAll(selector: string): ArrayLike<{ scrollWidth: number; clientWidth: number }>;
   };
   getComputedStyle(el: unknown): FocusStyle;
   localStorage: { setItem(key: string, value: string): void };
@@ -134,7 +107,7 @@ async function readStop(): Promise<RawStop> {
   // The field-focus line and ring fade in; reading mid-transition sees the transparent start.
   if (el !== null) await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined)));
   if (el === null) return { key: "", inside: false, name: "", role: "", field: false, focusVisible: false, outlineStyle: "", outlineWidth: "", outlineColor: "", boxShadow: "" };
-  const cs = g.getComputedStyle(el);
+  const cs = g.getComputedStyle(el.closest(".t-field") ?? el);
   const name = el.getAttribute("aria-label") ?? el.labels?.[0]?.textContent ?? el.getAttribute("placeholder") ?? (el.textContent ?? "").trim().slice(0, 60);
   const role = el.getAttribute("role") ?? el.tagName.toLowerCase();
   return {
@@ -206,7 +179,8 @@ function assertReaches(stops: readonly FocusStop[], expected: readonly string[],
 }
 
 export function assertNewPmStops(stops: readonly FocusStop[], folderPicker: boolean): void {
-  const expected = ["Name", "Main folder", ...(folderPicker ? ["Choose…"] : []), "More settings", "Provider", "Model", "Effort", "Memory", "Create"];
+  const expected = ["Name", "Memory", "Main folder", "Model", "Create", "Close"];
+  assertReaches(stops, ["Folder path", ...(folderPicker ? ["Choose…"] : [])], "Main folder");
   assertReaches(stops, expected, "New PM");
   assertRings(stops, "New PM");
 }
@@ -214,7 +188,7 @@ export function assertNewPmStops(stops: readonly FocusStop[], folderPicker: bool
 async function noSidewaysScroll(page: Page, label: string): Promise<void> {
   const over = await page.evaluate(() => {
     const g = globalThis as unknown as BrowserGlobal;
-    const scrollers = Array.from(g.document.querySelectorAll(".dialog-body-fade, main"));
+    const scrollers = Array.from(g.document.querySelectorAll(".dialog-body-fade, main, [role=dialog], [role=dialog] [data-scrolls], [role=dialog] .t-panel-body"));
     const page = g.document.documentElement;
     return [page, ...scrollers].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${el.scrollWidth}>${el.clientWidth}`);
   });
@@ -222,67 +196,17 @@ async function noSidewaysScroll(page: Page, label: string): Promise<void> {
 }
 
 async function noCloseOverlap(page: Page, label: string): Promise<void> {
-  const collisions = await page.evaluate(() => {
-    const g = globalThis as unknown as BrowserGlobal;
-    const panel = g.document.querySelector('[role="dialog"] [role="tabpanel"][data-state="active"]');
-    if (panel === null) return [];
-    const closeBtn = panel.querySelector('button[aria-label="Close"]');
-    const scroller = panel.querySelector(".settings-scroll");
-    const col = scroller?.querySelector(".settings-col") ?? null;
-    if (closeBtn === null || scroller === null || col === null) return [];
-    const closeRect = closeBtn.getBoundingClientRect();
-    const issues: string[] = [];
-    const colRect = col.getBoundingClientRect();
-    if (colRect.right > closeRect.left - 1) {
-      issues.push(`.settings-col right=${colRect.right.toFixed(1)} > Close left=${closeRect.left.toFixed(1)}`);
-    }
-    const prevScroll = scroller.scrollTop;
-    const clip = scroller.getBoundingClientRect();
-    const controls = Array.from(col.querySelectorAll('button, [role="switch"], [role="combobox"], input, a'));
-    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    for (const ctrl of controls) {
-      const r0 = ctrl.getBoundingClientRect();
-      if (r0.width < 4 || r0.height < 4) continue;
-      if (maxScroll > 0) {
-        const targetScroll = Math.min(maxScroll, Math.max(0, scroller.scrollTop + (r0.top - closeRect.top)));
-        scroller.scrollTop = targetScroll;
-      }
-      const r = ctrl.getBoundingClientRect();
-      const left = Math.max(r.left, clip.left);
-      const right = Math.min(r.right, clip.right);
-      const top = Math.max(r.top, clip.top);
-      const bottom = Math.min(r.bottom, clip.bottom);
-      if (right <= left || bottom <= top) continue;
-      const name = ctrl.getAttribute("aria-label") ?? (ctrl.textContent ?? "").trim().slice(0, 32);
-      if (right > closeRect.left && left < closeRect.right && top < closeRect.bottom && bottom > closeRect.top) {
-        issues.push(`${name}: right=${right.toFixed(1)} overlaps Close left=${closeRect.left.toFixed(1)}`);
-        continue;
-      }
-      const hit = g.document.elementFromPoint(Math.max((left + right) / 2, right - 2), (top + bottom) / 2);
-      if (hit !== null && (hit === closeBtn || closeBtn.contains(hit))) {
-        issues.push(`${name}: hit test intercepted by Close`);
-      }
-    }
-    scroller.scrollTop = prevScroll;
-    return issues;
-  });
-  assert.deepEqual(collisions, [], `${label}: Close overlaps or hijacks scrolled controls`);
-}
-
-type SettingsLayout = "side" | "top" | "phone";
-
-async function settingsLayout(page: Page): Promise<SettingsLayout> {
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  const phone = page.getByRole("heading", { name: "Settings", level: 1 });
-  await dialog.or(phone).first().waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-  if (!(await dialog.isVisible())) return "phone";
-  return (await dialog.locator("div[data-window-drag]", { hasText: /^Settings$/ }).isVisible()) ? "side" : "top";
+  const nav = await dialog.getByRole("navigation", { name: "Settings sections" }).boundingBox();
+  const body = await dialog.locator(".t-panel-body").boundingBox();
+  const close = dialog.getByRole("button", { name: "Close", exact: true });
+  const cross = await close.boundingBox();
+  assert.ok(nav && body && cross, label + ": missing navigation, content or Close");
+  assert.ok(nav.x + nav.width <= body.x + 0.5 && body.width > 0, label + ": categories overlap the page");
+  assert.ok(cross.y + cross.height <= body.y + 0.5, label + ": Close overlaps the scrolling content");
+  await close.click({ trial: true, timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
 }
 
-/**
- * Postcondition: at the Compact and XL scales, at 960px and 700px, Settings takes the layout its width and scale call for
- * (categories beside the sheet or on top) and every category fits horizontally.
- */
 async function verifySettingsWidths(page: Page, origin: string): Promise<void> {
   for (const scale of ["sm", "xl"] as const) {
     await page.evaluate(({ key, value }) => (globalThis as unknown as BrowserGlobal).localStorage.setItem(key, value), { key: SCALE_KEY, value: scale });
@@ -290,15 +214,16 @@ async function verifySettingsWidths(page: Page, origin: string): Promise<void> {
       const label = `${scale} at ${width}px`;
       await page.setViewportSize({ width, height: HEIGHT_PX });
       await page.goto(`${origin}/`);
-      const list = page.getByRole("button", { name: "Show project list" });
-      await list.or(page.getByRole("navigation", { name: "Workspace" })).first().waitFor();
+      const list = page.getByRole("button", { name: "Open projects" });
+      await list.or(page.getByRole("navigation", { name: "Projects" })).first().waitFor();
       if (await list.isVisible()) await list.click();
       await clickWorkspaceSettings(page);
-      const layout = await settingsLayout(page);
-      assert.equal(layout, width >= TOP_TABS_BELOW_PX ? "side" : "top", label);
+      const dialog = page.locator('[role="dialog"][data-area="settings"]');
+      await dialog.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+      assert.equal(await dialog.getByRole("switch", { name: "New desktop" }).count(), 0);
       for (const category of SETTINGS_CATEGORIES) {
-        await page.getByRole("tab", { name: category }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-        await page.getByRole("tabpanel", { name: category }).getByRole("heading", { name: category, level: 2, exact: true }).first().waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+        await dialog.getByRole("navigation").getByRole("button", { name: category, exact: true }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+        await dialog.getByRole("region", { name: category, exact: true }).getByRole("heading", { name: category, level: 2, exact: true }).first().waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
         await noSidewaysScroll(page, `${label} ${category}`);
         await noCloseOverlap(page, `${label} ${category}`);
       }
@@ -326,7 +251,7 @@ export async function verifySettingsKeyboard(browser: Browser, loginUrl: string,
         await phonePage.evaluate(({ key, value }) => (globalThis as unknown as BrowserGlobal).localStorage.setItem(key, value), { key: SCALE_KEY, value: scale });
         await phonePage.goto(`${origin}/#/settings`);
         await phonePage.reload();
-        assert.equal(await settingsLayout(phonePage), "phone");
+        await phonePage.locator('html[data-start-shell="mobile"]').getByRole("heading", { name: "Settings", level: 1 }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
         await noSidewaysScroll(phonePage, `${scale} phone Settings`);
         for (const [section, title] of PHONE_PAGES) {
           await phonePage.goto(`${origin}/#/settings/${section}`);
@@ -342,18 +267,41 @@ export async function verifySettingsKeyboard(browser: Browser, loginUrl: string,
     await page.setViewportSize({ width: WIDE_PX, height: HEIGHT_PX });
     await page.goto(`${origin}/`);
     await clickWorkspaceSettings(page);
-    await page.getByRole("tab", { name: "General" }).focus({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    assertRings(await walkFocus(page, "settings-general", shotDir), "Settings General");
+    await page.getByRole("button", { name: "General", exact: true }).focus({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    const general = await walkFocus(page, "settings-general", shotDir);
+    assertReaches(general, [...SETTINGS_CATEGORIES, "Close", "Interface scale", "Theme"], "Settings General");
+    assertRings(general, "Settings General");
     await page.keyboard.press("Escape");
     await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "detached", timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await page.getByRole("button", { name: "New project manager" }).first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     const dialog = page.getByRole("dialog", { name: "New project manager" });
     await dialog.getByRole("textbox", { name: "Name" }).fill("Keyboard check", { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    await dialog.getByRole("button", { name: "More settings" }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await dialog.getByRole("textbox", { name: "Memory" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     assert.ok(await dialog.getByRole("button", { name: "Create" }).isEnabled(), "New PM: Create stays disabled with a valid name");
     await dialog.getByRole("textbox", { name: "Name" }).focus();
-    assertNewPmStops(await walkFocus(page, "new-pm", shotDir), folderPicker);
+    const stops = await walkFocus(page, "new-pm", shotDir);
+    const folder = dialog.getByRole("button", { name: "Main folder" });
+    await folder.focus();
+    await folder.press("Enter");
+    const path = page.getByRole("textbox", { name: "Folder path" });
+    await path.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    stops.push(await readFocus(page));
+    if (folderPicker) {
+      await page.keyboard.press("Tab");
+      stops.push(await readFocus(page));
+    }
+    await page.keyboard.press("Escape");
+    await dialog.getByRole("button", { name: "Model", exact: true }).press("Enter");
+    const model = page.getByRole("dialog", { name: "Change model" });
+    await model.getByRole("menuitem", { name: /^Provider:/ }).focus({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    const rows = [await readFocus(page)];
+    for (const key of ["ArrowDown", "ArrowDown"]) {
+      await page.keyboard.press(key);
+      rows.push(await readFocus(page));
+    }
+    assert.deepEqual(rows.map((row) => row.name.split(":")[0]), ["Provider", "Model", "Effort"]);
+    assertRings(rows, "Model menu");
+    assertNewPmStops(stops, folderPicker);
     assert.deepEqual(errors, [], `Settings keyboard check hit page errors: ${errors.join("; ")}`);
   } finally {
     await context.close();

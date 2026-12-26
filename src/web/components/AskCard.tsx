@@ -11,7 +11,6 @@ import {
 } from "../../shared/index.ts";
 import { askDecisionDraftKey, clearDecisionDraft, getDecisionDraft, setDecisionDraft, useDecisionDraft } from "../decision-drafts.ts";
 import { useClient, useContentOwner } from "../device-scope.tsx";
-import { useMobileShell } from "../shell-layout.ts";
 import { errorLine, errorText, errorTitle } from "../format.ts";
 import { CardBody, CardNoteForm, UnsentDraftBanner } from "./Deliverables.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -37,7 +36,6 @@ export const AskCard = memo(function AskCard({
   canAnswer: boolean;
 }) {
   const client = useClient();
-  const mobile = useMobileShell();
   const gateRef = card.gateRef;
   const draftKey = askDecisionDraftKey(client.device, messageId);
   const draft = useDecisionDraft(draftKey);
@@ -56,7 +54,7 @@ export const AskCard = memo(function AskCard({
   const answerNote = card.answerNote ?? (arrived?.note || undefined);
   const answered = card.answered || arrived !== null;
   const disabled = answered || (gateRef === undefined && !canAnswer) || isLocked;
-  const pressRef = useAskPress(mobile && !disabled, messageId, card.options.length);
+  const pressRef = useAskPress(!disabled, messageId, card.options.length);
   const { title: cardTitle, body: cardBody } = useMemo(() => splitCardTitle(card.question), [card.question]);
   const showUnsentDraft =
     answered &&
@@ -96,7 +94,6 @@ export const AskCard = memo(function AskCard({
                 data-ask-option
                 disabled={disabled}
                 chosen={isChosen}
-                aria-description={!mobile && isChosen ? "Selected" : undefined}
                 recommended={isRecommended}
                 onClick={() => {
                   if (disabled) return;

@@ -4,7 +4,6 @@ import type { ConversationId, Message, MessageId, TaskGraphId, TaskNodeKey, Work
 import { cleanWorkerTitle } from "../format.ts";
 import { HEADER_ICON } from "../limits.ts";
 import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../selectors.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import { partitionActiveWorkers } from "../side-chat-selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronRight, X } from "../ui/icons.ts";
@@ -113,7 +112,6 @@ export const ActiveTab = memo(function ActiveTab({
   skipDisabled,
   readOnly = false,
 }: ActiveTabProps): React.ReactElement {
-  const desktop = !useMobileShell();
   const { sideChats, taskWorkers } = partitionActiveWorkers(work.workers);
   const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
 
@@ -160,15 +158,14 @@ export const ActiveTab = memo(function ActiveTab({
             {work.graphs.map((graph) => (
               <GraphCard
                 key={graph.id}
-                desktop={desktop}
                 graph={graph}
                 workerByKey={workerByKey}
                 openCardKey={openCard?.graphId === graph.id ? openCard.key : null}
                 readOnly={readOnly}
                 onActivateStep={handleActivateStep}
                 onOpenWorkerById={handleOpenWorkerById}
-                {...(!desktop && onSkipStep !== undefined ? { onSkipStep } : {})}
-                {...(!desktop && skipDisabled !== undefined ? { skipDisabled } : {})}
+                {...(onSkipStep !== undefined ? { onSkipStep } : {})}
+                {...(skipDisabled !== undefined ? { skipDisabled } : {})}
               />
             ))}
           </div>

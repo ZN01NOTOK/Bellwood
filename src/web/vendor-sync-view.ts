@@ -51,13 +51,17 @@ export function notSyncedText(changed: readonly string[], outdated: readonly str
   return `${subject} changed and ${many ? "weren’t synced. Check them, then turn them" : "wasn’t synced. Check it, then turn it"} on again.`;
 }
 
+export function isSyncAddition(kind: "mcp" | "skill", status: VendorSyncItemVendorStatus): boolean {
+  return kind === "skill" ? status === "will_link" : status === "will_add" || status === "mcp_remote";
+}
+
 export function mcpSyncConclusion(item: VendorSyncMcpPreviewItem, checked: boolean): VendorSyncConclusion {
   const cache = checked ? checkedMcpConclusionCache : uncheckedMcpConclusionCache;
   const cached = cache.get(item);
   if (cached !== undefined) return cached;
   let computed: VendorSyncConclusion;
   if (checked) {
-    const adding = item.vendors.filter((v) => v.status === "will_add" || v.status === "mcp_remote");
+    const adding = item.vendors.filter((v) => isSyncAddition("mcp", v.status));
     const different = item.vendors.filter(v => v.status === "kept").map(v => v.label);
     computed = {
       text: adding.length > 0 ? `Add to ${formatProviderTargets(adding.map((v) => v.label))}` : different.length ? "Different in " + formatProviderTargets(different) : "All synced",
@@ -83,7 +87,7 @@ export function skillSyncConclusion(item: VendorSyncSkillPreviewItem, checked: b
   if (cached !== undefined) return cached;
   let computed: VendorSyncConclusion;
   if (checked) {
-    const linking = item.vendors.filter((v) => v.status === "will_link");
+    const linking = item.vendors.filter((v) => isSyncAddition("skill", v.status));
     if (linking.length > 0) {
       computed = { text: `Add to ${formatProviderTargets(linking.map((v) => v.label))}`, tone: "muted" };
     } else {
@@ -107,7 +111,7 @@ export function visibleMcpVendorBadges(
   if (checked) return item.vendors;
   const cached = uncheckedHostBoundBadgesCache.get(item.vendors);
   if (cached !== undefined) return cached;
-  const filtered = item.vendors.filter((badge) => badge.status !== "will_add" && badge.status !== "mcp_remote");
+  const filtered = item.vendors.filter((badge) => !isSyncAddition("mcp", badge.status));
   uncheckedHostBoundBadgesCache.set(item.vendors, filtered);
   return filtered;
 }
@@ -136,13 +140,13 @@ export function skillSyncDisplayBadges(item: VendorSyncSkillPreviewItem, checked
   if (checked) return toNeutralDisplayBadges(item.vendors);
   const cached = linkedBadges.get(item);
   if (cached) return cached;
-  const badges = toNeutralDisplayBadges(item.vendors.filter(v => v.status !== "will_link"));
+  const badges = toNeutralDisplayBadges(item.vendors.filter(v => !isSyncAddition("skill", v.status)));
   linkedBadges.set(item, badges);
   return badges;
 }
 
 export function syncChangeCount(preview: VendorSyncPreviewResponse | null, mcp: ReadonlySet<string>, skills: ReadonlySet<string>): number {
   if (!preview) return 0;
-  return preview.mcpServers.filter(item => mcp.has(item.key) && item.vendors.some(v => v.status === "will_add" || v.status === "mcp_remote")).length
-    + preview.skills.filter(item => skills.has(item.key) && item.vendors.some(v => v.status === "will_link")).length;
+  return preview.mcpServers.filter(item => mcp.has(item.key) && item.vendors.some(v => isSyncAddition("mcp", v.status))).length
+    + preview.skills.filter(item => skills.has(item.key) && item.vendors.some(v => isSyncAddition("skill", v.status))).length;
 }

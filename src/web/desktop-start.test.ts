@@ -1,13 +1,12 @@
 import { renderHook, act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAutoReloader } from "./auto-reload.ts";
-import { fitsStart, leaveNewDesktop, saveDesktopLook, startDesktop, useDesktopStart } from "./desktop-start.ts";
+import { fitsStart, startShell } from "./desktop-start.ts";
 import { installPreloadRecovery, loadedOrReloading } from "./preload-recovery.ts";
 import { useMobileShell } from "./shell-layout.ts";
 import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 
 const KEY = "agent-hub.desktopProgress.v1";
-const FRESH = useDesktopStart.getState();
 const mark = () => document.documentElement.dataset.startShell;
 
 /** A touch window that answers the real query from its size. */
@@ -30,40 +29,17 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  useDesktopStart.setState(FRESH, true);
   delete document.documentElement.dataset.startShell;
 });
 
-describe("startDesktop", () => {
-  it("offers nothing and reads nothing while no screen is finished", () => {
-    touchWindow(1280, 800);
-    sessionStorage.setItem(KEY, "new");
-    const read = vi.spyOn(Storage.prototype, "getItem");
-    startDesktop(0);
+describe("startShell", () => {
+  it.each([null, "new", "legacy", "1"])("ignores a retired preference of %s even when storage is blocked", (stored) => {
+    touchWindow(390, 420, false);
+    if (stored) sessionStorage.setItem(KEY, stored);
+    const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("denied"); });
+    startShell();
     expect(read).not.toHaveBeenCalled();
-    expect(useDesktopStart.getState()).toEqual({ offered: false, look: "legacy", mobile: null });
-    startDesktop(1);
-    expect(read).toHaveBeenCalledWith(KEY);
-  });
-
-  it.each([[null, "legacy"], ["legacy", "legacy"], ["1", "legacy"], ["new", "new"]] as const)("reads the stored %s as %s", (stored, look) => {
-    touchWindow(1280, 800);
-    if (stored !== null) sessionStorage.setItem(KEY, stored);
-    localStorage.setItem("agent-hub.newLook", "new");
-    startDesktop(1);
-    localStorage.removeItem("agent-hub.newLook");
-    expect(useDesktopStart.getState()).toMatchObject({ offered: true, look });
-  });
-
-  it("follows the window with the current desktop, as before", () => {
-    const resize = touchWindow(1280, 800);
-    startDesktop(1);
-    const { result } = renderHook(() => useMobileShell());
-    expect([result.current, mark()]).toEqual([false, undefined]);
-    resize(1280, 420);
-    expect(result.current).toBe(true);
-    resize(1280, 800);
-    expect(result.current).toBe(false);
+    expect(mark()).toBe("desktop");
   });
 
   it.each([
@@ -74,8 +50,7 @@ describe("startDesktop", () => {
     ["a phone that turns", [390, 844], [[844, 390], [390, 844]], true],
   ] as const)("keeps the shell through %s with the new desktop", (_, [width, height], sizes, mobile) => {
     const resize = touchWindow(width, height);
-    sessionStorage.setItem(KEY, "new");
-    startDesktop(1);
+    startShell();
     const { result } = renderHook(() => useMobileShell());
     expect([result.current, mark()]).toEqual([mobile, mobile ? "mobile" : "desktop"]);
     for (const [nextWidth, nextHeight] of sizes) {
@@ -86,53 +61,18 @@ describe("startDesktop", () => {
 
   it("decides again from the size of the next load", () => {
     const resize = touchWindow(380, 840);
-    sessionStorage.setItem(KEY, "new");
-    startDesktop(1);
+    startShell();
     resize(900, 840);
-    expect(useDesktopStart.getState().mobile).toBe(true);
-    startDesktop(1);
-    expect(useDesktopStart.getState()).toEqual({ offered: true, look: "new", mobile: false });
-  });
-
-  it("never offers the switch to a page that opened on a phone, even once it is wide", () => {
-    const resize = touchWindow(390, 844);
-    startDesktop(1);
-    resize(1280, 844);
-    expect(useDesktopStart.getState().offered).toBe(false);
-  });
-});
-
-describe("the choice", () => {
-  it("is written, read back and removed", () => {
-    expect(saveDesktopLook("new")).toBe(true);
-    expect(sessionStorage.getItem(KEY)).toBe("new");
-    expect(saveDesktopLook("legacy")).toBe(true);
-    expect(sessionStorage.getItem(KEY)).toBeNull();
-  });
-
-  it("reports storage that throws or forgets", () => {
-    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {});
-    expect(saveDesktopLook("new")).toBe(false);
-    write.mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
-    expect(saveDesktopLook("new")).toBe(false);
-  });
-
-  it("goes back in this window without storage", () => {
-    touchWindow(1280, 800);
-    sessionStorage.setItem(KEY, "new");
-    startDesktop(1);
-    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new DOMException("denied", "SecurityError"); });
-    leaveNewDesktop();
-    expect(useDesktopStart.getState()).toEqual({ offered: true, look: "legacy", mobile: null });
-    expect(mark()).toBeUndefined();
+    expect(mark()).toBe("mobile");
+    startShell();
+    expect(mark()).toBe("desktop");
   });
 });
 
 describe("automatic loads", () => {
   const start = (width: number, height: number) => {
     const resize = touchWindow(width, height);
-    sessionStorage.setItem(KEY, "new");
-    startDesktop(1);
+    startShell();
     return resize;
   };
 
@@ -140,7 +80,7 @@ describe("automatic loads", () => {
     vi.useFakeTimers();
     const resize = start(1280, 800);
     const reload = vi.fn();
-    const reloader = createAutoReloader({ isStreaming: () => false, reload, saveDrafts: () => {}, recheckMs: 100 });
+    const reloader = createAutoReloader({ isStreaming: () => false, reload, saveDrafts: () => true, recheckMs: 100 });
     reloader.observeBoot("first");
     resize(1280, 420);
     expect(fitsStart()).toBe(false);

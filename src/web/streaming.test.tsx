@@ -1,17 +1,14 @@
-// 网页流式文字实时渲染与爆炸半径守卫测试：
-// 1. 首轮空轮次与多步轮次实时渲染 Markdown 流式文本；
-// 2. message.created 先于 session.status 到达时原子清掉 streamingText，绝不重影、不重播 .message-enter；
-// 3. 流式更新期间左栏、右栏、输入框、历史消息渲染次数严格为 0。
+import * as Viewer from "./next/workbench/files/FileView.tsx";
+import * as Chat from "./next/chat/ChatMessages.tsx";
+import { Turn, type TurnProps } from "./next/chat/messages/Turn.tsx";
 import { fireEvent, act, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StateSnapshot, WsServerMessage } from "../shared/index.ts";
+import * as Input from "./next/chat/box/InputEditor.tsx";
+import * as Projects from "./next/workbench/left/ProjectList.tsx";
+import * as Work from "./next/workbench/work/WorkHome.tsx";
 import { App } from "./App.tsx";
-import { WorkPanelFilePreview } from "./components/WorkPanelFilePreview.tsx";
-import * as ComposerMod from "./components/Composer.tsx";
-import * as ConversationMod from "./components/Conversation.tsx";
-import * as MessagesMod from "./components/Messages.tsx";
-import * as ActiveTabMod from "./components/ActiveTab.tsx";
-import * as ProjectListMod from "./components/ProjectList.tsx";
+
 import { applyChange, initialState, reducer, type HubState } from "./state.ts";
 import {
   FakeApi,
@@ -32,14 +29,32 @@ import {
   sessionChange,
 } from "./test-utils.ts";
 
+beforeAll(async () => { await import("./next/index.tsx"); });
+beforeEach(() => {
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1280 });
+  localStorage.clear();
+});
+afterEach(() => {
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
+  vi.restoreAllMocks();
+});
+
+function watchPanels() {
+  const composer = vi.spyOn(Input, "InputEditor");
+  const sidebar = vi.spyOn(Projects, "ProjectList");
+  const work = vi.spyOn(Work, "ProjectWorkHome");
+  return [composer, sidebar, work] as const;
+}
+
 async function bootApp(snapshot: StateSnapshot) {
   openFirstConversation(snapshot);
   const api = new FakeApi(snapshot);
   api.install();
   installFakeWebSocket();
-  const view = render(<App />);
+  const view = await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
+  await screen.findByRole("log");
   return { ws: FakeWebSocket.last, ...view };
 }
 
@@ -85,7 +100,7 @@ describe("网页流式文字渲染与无重影衔接", () => {
     expect(reducer(state, { type: "pendingRewind", clientId: "pending-1" }).sessions[0]?.streamingText).toBeUndefined();
   });
 
-  it("实时显示流式 Markdown，落库切换时零双份重影、零 .message-enter 重播，且多步工具后继续流式共用同一轮头像", async () => {
+  it.each(["session.stream", "session.status"])("streams Markdown once via %s and resumes in the same turn after tool use", async source => {
     const snapshot = makeSnapshot({
       pms: [makePm({ id: 1, name: "小林" })],
       conversations: [
@@ -113,63 +128,41 @@ describe("网页流式文字渲染与无重影衔接", () => {
 
     const { ws, container } = await bootApp(snapshot);
 
-    // 1. 第一段开场状态反馈流式进入（尚无本轮入库消息）
-    push(ws, sessionChange(20, makeSession({
-      sessionId: 10,
-      conversationId: 1,
-      pmId: 1,
-      status: "running",
-      activity: "working",
-      step: { type: "text" },
-      streamingText: "我先看看",
-    })));
-    expect(screen.getByText("我先看看")).toBeInTheDocument();
-    expect(container.querySelectorAll("[data-streaming='true']")).toHaveLength(1);
+    const stream = (seq: number, streamSeq: number, delta: string, previous = "") => {
+      push(ws, source === "session.stream"
+        ? { type: "session.stream", sessionId: 10, conversationId: 1, streamSeq, mode: previous ? "append" : "reset", delta }
+        : sessionChange(seq, makeSession({ ...snapshot.sessions[0]!, step: { type: "text" }, streamingText: previous + delta })));
+    };
+    stream(11, 1, "我先看看 ");
+    expect((await screen.findByText("我先看看")).closest(".nc-playing")).not.toBeNull();
+    stream(12, 2, "**驱动层**代码。", "我先看看 ");
+    expect((await screen.findByText("驱动层")).tagName).toBe("STRONG");
 
-    push(ws, sessionChange(21, makeSession({
-      sessionId: 10,
-      conversationId: 1,
-      pmId: 1,
-      status: "running",
-      activity: "working",
-      step: { type: "text" },
-      streamingText: "我先看看**驱动层**代码。",
-    })));
-    expect(screen.getByText("驱动层").tagName).toBe("STRONG");
-
-    // 2. 第一段入库：message.created 先到（session.status 后到），界面全程只有一份文字，无重影，且不加 .message-enter
-    push(ws, messageChange(22, "message.created", makeMessage({
+    push(ws, messageChange(13, "message.created", makeMessage({
       id: 4,
       conversationId: 1,
       sessionId: 10,
-      text: "我先看看**驱动层**代码。",
+      text: "我先看看 **驱动层**代码。",
     })));
-    expect(container.querySelectorAll("[data-streaming='true']")).toHaveLength(0);
+    expect(screen.getAllByText("驱动层").filter(node => !node.closest('[style*="display: none"]'))).toHaveLength(1);
+    await act(async () => {});
     expect(screen.getAllByText("驱动层")).toHaveLength(1);
-    const turns = container.querySelectorAll("[data-turn]");
-    expect(turns[turns.length - 1]!.classList.contains("message-enter")).toBe(false);
+    await waitFor(() => expect(container.querySelector(".nc-playing")).toBeNull());
+    expect(screen.getAllByText("驱动层")).toHaveLength(1);
+    expect(container.querySelector(".message-enter")).toBeNull();
 
-    // 3. 紧接着调工具 + 第二段长回复流式进入：挂在同一轮（头像总数仍然是历史 1 个 + 当前轮 1 个 = 2 个）
-    push(ws, messageChange(23, "message.created", makeToolMessage({
+    push(ws, messageChange(14, "message.created", makeToolMessage({
       id: 5,
       conversationId: 1,
       sessionId: 10,
       text: "Read: src/vendors/agy/driver.ts",
     })));
-    push(ws, sessionChange(24, makeSession({
-      sessionId: 10,
-      conversationId: 1,
-      pmId: 1,
-      status: "running",
-      activity: "working",
-      step: { type: "text" },
-      streamingText: "查清楚了，根因在流式增量没有透出。",
-    })));
-    expect(screen.getByText("查清楚了，根因在流式增量没有透出。")).toBeInTheDocument();
-    expect(container.querySelectorAll("[data-slot='agent-head']")).toHaveLength(0);
+    stream(15, 3, "查清楚了，根因在流式增量没有透出。 ");
+    const next = await screen.findByText("查清楚了，根因在流式增量没有透出。");
+    expect(next.closest(".nc-parts")).toContainElement(screen.getByText("驱动层"));
   });
 
-  it("爆炸半径隔离：连续流式更新期间 DraftComposer 与历史 TurnView 零重画，左栏与右栏 DOM 零变更", async () => {
+  it.each(["session.stream", "session.status"])("keeps historical turns and both columns still during eight %s events", async source => {
     const snapshot = makeSnapshot({
       pms: [makePm({ id: 1, name: "小林" })],
       projects: [makeProject({ pmId: 1, conversationId: 1 })],
@@ -191,50 +184,54 @@ describe("网页流式文字渲染与无重影衔接", () => {
       ],
     });
 
-    type MemoTarget = { type: (...args: unknown[]) => unknown };
-    const composerSpy = vi.spyOn(ComposerMod.DraftComposer as unknown as MemoTarget, "type");
-    const turnSpy = vi.spyOn(MessagesMod.TurnView as unknown as MemoTarget, "type");
-    const sidebarSpy = vi.spyOn(ProjectListMod.ProjectRow as unknown as MemoTarget, "type");
-    const rightRailSpy = vi.spyOn(ActiveTabMod.ActiveTab as unknown as MemoTarget, "type");
+    const panels = watchPanels();
+    const turnSpy = vi.spyOn(Turn as unknown as { type: (props: TurnProps) => unknown }, "type");
 
     const { ws } = await bootApp(snapshot);
     expect(screen.getByRole("button", { name: "Side chat" })).toBeInTheDocument();
-    composerSpy.mockClear();
-    turnSpy.mockClear();
-    sidebarSpy.mockClear();
-    rightRailSpy.mockClear();
+    for (const draw of panels) {
+      expect(draw).toHaveBeenCalled();
+      draw.mockClear();
+    }
 
-    const sidebarEl = screen.getByRole("region", { name: "Project managers" });
-    const sidebarMutations = vi.fn();
-    const obs = new MutationObserver(sidebarMutations);
+    const drawsHistory = () => turnSpy.mock.calls.filter(([props]) => props.turn.parts.some(message => message.id === 2));
+    expect(drawsHistory().length).toBeGreaterThan(0);
+    turnSpy.mockClear();
+    const sidebarEl = screen.getByRole("navigation", { name: "Projects" });
+    const work = screen.getByRole("region", { name: "Work" });
+    expect(within(work).getByRole("button", { name: /并行活/ })).toBeInTheDocument();
+    expect(within(work).getByLabelText("Working")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+    const columnMutations = vi.fn();
+    const obs = new MutationObserver(columnMutations);
     obs.observe(sidebarEl, { subtree: true, childList: true, attributes: true, characterData: true });
+    obs.observe(work, { subtree: true, childList: true, attributes: true, characterData: true });
 
     for (let i = 1; i <= 8; i++) {
-      push(ws, sessionChange(20 + i, makeSession({
-        sessionId: 10,
-        conversationId: 1,
-        pmId: 1,
-        status: "running",
-        activity: "working",
-        step: { type: "text" },
-        streamingText: "流式片段".repeat(i),
-      })));
+      push(ws, source === "session.stream"
+        ? { type: "session.stream", sessionId: 10, conversationId: 1, streamSeq: i, mode: i === 1 ? "reset" : "append", delta: "流式片段 " }
+        : sessionChange(20 + i, makeSession({ ...snapshot.sessions[0]!, streamingText: "流式片段 ".repeat(i) })));
     }
+    expect(await screen.findByText("流式片段 ".repeat(8).trim())).toBeInTheDocument();
+    for (const draw of panels) expect.soft(draw.mock.calls.length, draw.getMockName()).toBe(0);
+    expect.soft(drawsHistory()).toHaveLength(0);
+    expect(columnMutations).toHaveBeenCalledTimes(0);
+
+    push(ws, sessionChange(29, makeSession({ sessionId: 10, conversationId: 1, pmId: 1, activity: "idle" })));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
+    expect(panels[0]).toHaveBeenCalled();
+    expect(panels[1]).toHaveBeenCalled();
+    await waitFor(() => expect(columnMutations).toHaveBeenCalled());
+    columnMutations.mockClear();
+    push(ws, sessionChange(30, makeSession({ sessionId: 300, conversationId: 30, status: "running", activity: "idle" })));
+    await waitFor(() => expect(within(work).queryByLabelText("Working")).toBeNull());
+    expect(panels[2]).toHaveBeenCalled();
+    expect(columnMutations).toHaveBeenCalled();
     obs.disconnect();
-
-    expect(screen.getByText("流式片段".repeat(8))).toBeInTheDocument();
-    // 输入框、左栏、右栏全部 0 次重渲染
-    expect(composerSpy).toHaveBeenCalledTimes(0);
-    expect(sidebarSpy).toHaveBeenCalledTimes(0);
-    expect(rightRailSpy).toHaveBeenCalledTimes(0);
-    // 8 次流式帧里只重画底部活跃那一轮（每次 1 个 TurnView，历史第一答那轮 0 次）
-    expect(turnSpy).toHaveBeenCalledTimes(8);
-    expect(sidebarMutations).toHaveBeenCalledTimes(0);
-
-    composerSpy.mockRestore();
+    push(ws, messageChange(31, "message.updated", makeMessage({ id: 2, conversationId: 1, sessionId: 10, text: "Corrected answer" })));
+    expect(await screen.findByText("Corrected answer")).toBeInTheDocument();
+    expect(drawsHistory().length).toBeGreaterThan(0);
     turnSpy.mockRestore();
-    sidebarSpy.mockRestore();
-    rightRailSpy.mockRestore();
   });
 
   it.each(["active", "preview"])("preserves the composer, sidebar and %s panel during background Worker status updates", async (panel) => {
@@ -252,24 +249,23 @@ describe("网页流式文字渲染与无重影衔接", () => {
       ],
     });
 
-    type MemoTarget = { type: (...args: unknown[]) => unknown };
-    const composerSpy = vi.spyOn(ComposerMod.DraftComposer as unknown as MemoTarget, "type");
-    const convSpy = vi.spyOn(ConversationMod.Conversation as unknown as MemoTarget, "type");
-    const sidebarSpy = vi.spyOn(ProjectListMod.ProjectRow as unknown as MemoTarget, "type");
-    const rightRailSpy = vi.spyOn(ActiveTabMod.ActiveTab as unknown as MemoTarget, "type");
-
+    const panels = watchPanels();
+    const convSpy = vi.spyOn(Chat, "ChatMessages");
+    const viewerSpy = vi.spyOn(Viewer, "FileView");
     const { ws } = await bootApp(snapshot);
+    if (!screen.queryByRole("region", { name: "Work" })) fireEvent.click(screen.getByRole("button", { name: "Work" }));
     if (panel === "preview") {
-      fireEvent.click(within(screen.getByRole("list", { name: "Attachments" })).getByRole("button", { name: /notes\.md/ }));
-      await screen.findByRole("complementary", { name: "notes.md" });
+      fireEvent.click(screen.getByRole("button", { name: /notes\.md/ }));
+      await screen.findByRole("region", { name: "notes.md" });
+      expect(viewerSpy).toHaveBeenCalled();
+      viewerSpy.mockClear();
     }
-    const viewerSpy = vi.spyOn(WorkPanelFilePreview as unknown as MemoTarget, "type");
-    composerSpy.mockClear();
-    convSpy.mockClear();
-    sidebarSpy.mockClear();
-    rightRailSpy.mockClear();
+    for (const draw of [...panels, convSpy]) {
+      expect(draw).toHaveBeenCalled();
+      draw.mockClear();
+    }
 
-    const sidebarEl = screen.getByRole("region", { name: "Project managers" });
+    const sidebarEl = screen.getByRole("navigation", { name: "Projects" });
     const sidebarMutations = vi.fn();
     const obs = new MutationObserver(sidebarMutations);
     obs.observe(sidebarEl, { subtree: true, childList: true, attributes: true, characterData: true });
@@ -291,19 +287,9 @@ describe("网页流式文字渲染与无重影衔接", () => {
         ),
       );
     }
+    await act(async () => {});
     obs.disconnect();
 
-    expect(composerSpy).toHaveBeenCalledTimes(0);
-    expect(convSpy).toHaveBeenCalledTimes(0);
-    expect(viewerSpy).toHaveBeenCalledTimes(0);
-    viewerSpy.mockRestore();
-    expect(sidebarSpy).toHaveBeenCalledTimes(0);
-    expect(rightRailSpy).toHaveBeenCalledTimes(0);
-    expect(sidebarMutations).toHaveBeenCalledTimes(0);
-
-    composerSpy.mockRestore();
-    convSpy.mockRestore();
-    sidebarSpy.mockRestore();
-    rightRailSpy.mockRestore();
+    for (const draw of [...panels, convSpy, viewerSpy, sidebarMutations]) expect.soft(draw.mock.calls.length, draw.getMockName()).toBe(0);
   });
 });

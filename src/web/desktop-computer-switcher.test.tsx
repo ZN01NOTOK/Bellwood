@@ -1,13 +1,15 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeviceInfo, Message, StateSnapshot } from "../shared/index.ts";
+import "./next/index.tsx";
 import { App } from "./App.tsx";
 import { OFFLINE_AFTER_MS } from "./devices.ts";
 import {
   FakeApi,
   FakeWebSocket,
+  reachRemote,
   installFakeWebSocket,
   makeConvSnapshot,
   makeMessage,
@@ -126,11 +128,11 @@ function stubViewport(initial: { width: number; height: number; coarse: boolean 
     removeEventListener: (_: string, cb: () => void) => listeners.delete(cb),
     dispatchEvent: () => true,
   }));
-  const setViewport = (next: { width: number; height: number; coarse: boolean }) => {
+  const setViewport = async (next: { width: number; height: number; coarse: boolean }) => {
     state.width = next.width;
     state.height = next.height;
     state.coarse = next.coarse;
-    act(() => listeners.forEach((cb) => cb()));
+    await act(async () => listeners.forEach((cb) => cb()));
   };
   return { setViewport };
 }
@@ -142,18 +144,19 @@ async function bootApp(fleet: MultiDeviceFleet, viewport = { width: 1280, height
   const media = stubViewport(viewport);
   fleet.install();
   installFakeWebSocket();
-  const rendered = render(<App />);
+  await act(async () => render(<App />));
   await waitFor(() => expect(socketsFor("local").length).toBeGreaterThanOrEqual(1));
   act(() => socketsFor("local").at(-1)!.open());
   if (!fleet.remoteOffline && fleet.devices && fleet.devices.length > 1) {
     await waitFor(() => expect(socketsFor("remote").length).toBeGreaterThanOrEqual(1));
-    act(() => socketsFor("remote").at(-1)!.open());
+    await act(() => reachRemote(socketsFor("remote").at(-1)!));
   }
-  return { rendered, media };
+  if (!viewport.coarse) await screen.findByRole("navigation", { name: "Projects" });
+  return { media };
 }
 
-const workspaceRail = () => screen.getByRole("navigation", { name: "Workspace" });
-const railComputerButton = (name: string) => within(workspaceRail()).getByRole("button", { name: new RegExp(`^${name}(?:,|$)`) });
+const workspaceRail = () => screen.getByRole("navigation", { name: "Projects" });
+const railComputerButton = (name: string) => within(workspaceRail()).getByText(name).closest("button")!;
 const listSection = (computerName: string) => screen.getByRole("region", { name: computerName });
 
 beforeEach(() => {
@@ -179,17 +182,17 @@ describe("desktop computer switcher removal acceptance (new and changed behavior
     await user.click(railComputerButton("Mac"));
 
     const section = listSection("Mac");
-    const header = section.querySelector("header")!;
+    const header = section.querySelector<HTMLElement>(".t-group")!;
     const heading = within(header).getByRole("button", { name: "Mac" });
     expect(heading).toHaveAttribute("aria-expanded", "false");
     expect(within(header).queryByRole("button", { name: /Switch computer/ })).toBeNull();
-    expect(within(header).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Mac", "New project manager"]);
+    expect(within(header).getByRole("button", { name: "New project manager on Mac" })).toBeEnabled();
 
     await user.click(heading);
     expect(screen.queryByRole("dialog", { name: "Computers" })).toBeNull();
   });
 
-  it("truncates a long desktop computer name inside a plain heading beside the shrink-0 New PM button without switcher chrome", async () => {
+  it("truncates a long desktop computer name inside a plain heading beside the New PM button without switcher chrome", async () => {
     const user = userEvent.setup();
     const longName = "Yuxin Zhang's MacBook Pro";
     const fleet = new MultiDeviceFleet(
@@ -205,18 +208,19 @@ describe("desktop computer switcher removal acceptance (new and changed behavior
     await within(workspaceRail()).findByRole("button", { name: /^Tokyo Mini/ });
     await user.click(railComputerButton(longName));
 
-    const header = listSection(longName).querySelector("header")!;
+    const header = listSection(longName).querySelector<HTMLElement>(".t-group")!;
     const heading = within(header).getByText(longName);
+    expect(heading).toHaveClass("t-cut");
+    expect(heading).not.toHaveAttribute("title");
+    Object.defineProperty(heading, "scrollWidth", { value: 200 });
+    await user.hover(heading);
     expect(heading).toHaveAttribute("title", longName);
-    expect(heading).toHaveClass("min-w-0", "truncate");
-    expect(heading.parentElement).toHaveClass("flex", "min-w-0", "flex-1", "items-center");
-    expect(heading.parentElement).not.toHaveClass("-ml-1.5");
     expect(within(header).queryByRole("button", { name: /Switch computer/ })).toBeNull();
-    expect(within(header).getByRole("button", { name: "New project manager" })).toHaveClass("shrink-0");
+    expect(within(header).getByRole("button", { name: "New project manager on " + longName })).toBeEnabled();
     expect(header).not.toHaveAttribute("data-window-drag");
   });
 
-  it("closes an open touch-phone computer drawer when switching to desktop and keeps it closed on returning to touch phone", async () => {
+  it("keeps the drawer over a resize and clears it on fresh desktop and phone starts", async () => {
     const user = userEvent.setup();
     const ask = makeMessage({ id: 5, conversationId: 1, text: "Need approval", meta: { needsUser: true }, dedupeKey: "ask:1:5" });
     const fleet = new MultiDeviceFleet(
@@ -233,32 +237,33 @@ describe("desktop computer switcher removal acceptance (new and changed behavior
     await user.click(mobileTrigger);
     expect(await screen.findByRole("dialog", { name: "Computers" })).toBeInTheDocument();
 
-    media.setViewport({ width: 1280, height: 800, coarse: false });
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Computers" })).toBeNull());
-    await user.click(railComputerButton("Studio Mac"));
+    await media.setViewport({ width: 1280, height: 800, coarse: false });
+    expect(screen.getByRole("dialog", { name: "Computers" })).toBeVisible();
+    cleanup();
+    await bootApp(fleet);
+    expect(screen.queryByRole("dialog", { name: "Computers" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Studio Mac" }));
 
-    const desktopHeader = listSection("Studio Mac").querySelector("header")!;
+    const desktopHeader = listSection("Studio Mac").querySelector<HTMLElement>(".t-group")!;
     expect(within(desktopHeader).getByRole("button", { name: "Studio Mac" })).toBeInTheDocument();
     expect(within(desktopHeader).queryByRole("button", { name: /Switch computer/ })).toBeNull();
     expect(railComputerButton("Tokyo Mini")).toBeInTheDocument();
 
-    media.setViewport({ width: 390, height: 844, coarse: true });
+    cleanup();
     window.history.replaceState(null, "", "/");
-    act(() => {
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    });
+    await bootApp(fleet, { width: 390, height: 844, coarse: true });
     expect(await screen.findByRole("button", { name: "Switch computer (Studio Mac)" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Computers" })).toBeNull();
   });
 
-  it("restores a remote computer route after reload with a static desktop heading and highlighted sidebar tile", async () => {
+  it("restores a remote computer route after reload with a desktop group heading and highlighted sidebar tile", async () => {
     window.history.replaceState(null, "", `/#/d/${TOKYO_ID}/c/1`);
     const fleet = new MultiDeviceFleet(makeDeviceSnapshot("小林"), makeDeviceSnapshot("阿青"));
     await bootApp(fleet);
 
-    await waitFor(() => expect(screen.getByRole("main").querySelector("h1")?.textContent).toBe("阿青"));
-    expect(railComputerButton("阿青")).toHaveAttribute("aria-current", "page");
-    const header = listSection("东京").querySelector("header")!;
+    await waitFor(() => expect(screen.getByRole("main").querySelector('[data-place="chat"]')?.getAttribute("aria-label")).toBe("阿青"));
+    expect(railComputerButton("阿青")).toHaveAttribute("aria-current", "true");
+    const header = listSection("东京").querySelector<HTMLElement>(".t-group")!;
     expect(within(header).getByRole("button", { name: "东京" })).toBeInTheDocument();
     expect(within(header).queryByRole("button", { name: /Switch computer/ })).toBeNull();
   });
@@ -269,7 +274,7 @@ describe("desktop computer switcher removal acceptance (new and changed behavior
     await bootApp(fleet);
 
     await user.click(railComputerButton("Mac"));
-    const header = listSection("Mac").querySelector("header")!;
+    const header = listSection("Mac").querySelector<HTMLElement>(".t-group")!;
     expect(within(header).getByRole("button", { name: "Mac" })).toBeInTheDocument();
 
     fleet.devices = [DEFAULT_MAC, DEFAULT_TOKYO];
@@ -305,14 +310,14 @@ describe("desktop computer switcher removal regression (unchanged rules)", () =>
     await bootApp(new MultiDeviceFleet(makeDeviceSnapshot("小林"), makeDeviceSnapshot("阿青")));
     await user.click(railComputerButton("阿青"));
     await screen.findByRole("region", { name: "东京" });
-    await user.click(railComputerButton("Settings"));
+    await user.click(within(workspaceRail()).getByRole("button", { name: "Settings" }));
     await user.click(await screen.findByRole("combobox", { name: "Theme" }));
     await user.click(await screen.findByRole("option", { name: "Light" }));
     await user.keyboard("{Escape}");
     await user.click(railComputerButton("小林"));
     await screen.findByRole("region", { name: "Mac" });
     expect(document.documentElement.dataset.uiTheme).toBe("light");
-    await user.click(railComputerButton("Settings"));
+    await user.click(within(workspaceRail()).getByRole("button", { name: "Settings" }));
     const theme = await screen.findByRole("combobox", { name: "Theme" });
     expect(theme).toHaveTextContent("Light");
     await user.click(theme);
@@ -334,16 +339,16 @@ describe("desktop computer switcher removal regression (unchanged rules)", () =>
 
     await user.click(railComputerButton("阿青"));
     await waitFor(() => expect(window.location.hash).toBe(`#/d/${TOKYO_ID}/c/1`));
-    expect(screen.getByRole("main").querySelector("h1")?.textContent).toBe("阿青");
-    expect(railComputerButton("阿青")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("main").querySelector('[data-place="chat"]')?.getAttribute("aria-label")).toBe("阿青");
+    expect(railComputerButton("阿青")).toHaveAttribute("aria-current", "true");
 
     await user.click(railComputerButton("小林"));
     await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
-    expect(screen.getByRole("main").querySelector("h1")?.textContent).toBe("小林");
+    expect(screen.getByRole("main").querySelector('[data-place="chat"]')?.getAttribute("aria-label")).toBe("小林");
 
     await user.click(within(workspaceRail()).getByRole("button", { name: "Account" }));
     const settingsDialog = await screen.findByRole("dialog", { name: "Settings" });
-    expect(within(settingsDialog).getByRole("tab", { name: "Computers" })).toHaveAttribute("aria-selected", "true");
+    expect(within(settingsDialog).getByRole("button", { name: "Computers" })).toHaveAttribute("aria-current", "true");
   });
 
   it("keeps touch-phone ComputerSwitcher bottom drawer working for switching, offline viewing, back navigation, and Manage computers…", async () => {
@@ -403,7 +408,7 @@ describe("desktop computer switcher removal regression (unchanged rules)", () =>
     await bootApp(fleet);
 
     await user.click(railComputerButton("Mac"));
-    const heading = workspaceRail().querySelector("[data-window-drag]")!;
+    const heading = screen.getByRole("region", { name: "Router" }).querySelector("[data-window-drag]")!;
     act(() => {
       heading.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, detail: 1 }));
     });

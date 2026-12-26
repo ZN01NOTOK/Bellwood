@@ -9,7 +9,7 @@ import { ProjectList } from "./components/ProjectList.tsx";
 import { PmWorkPanel, WorkerWorkPanel, type ShellContent, type ShellModel } from "./components/WorkPanelShell.tsx";
 import { Notices } from "./components/Notices.tsx";
 import { RouterWorkbench } from "./components/RouterWorkbench.tsx";
-import { isDeviceWritable, isReadOnly, projectDeviceLabel } from "./devices.ts";
+import { isDeviceWritable, isReadOnly } from "./devices.ts";
 import { failingHealthForConversation, pendingOf, visibleSessionOf } from "./selectors.ts";
 import { railComputerKeyOrFallback } from "./shell-actions.ts";
 import { ROUTER_DRAFT_KEY } from "./shell-model.ts";
@@ -25,7 +25,7 @@ interface SurfaceChrome {
   panelToggle: ReactNode;
   toolbar: ReactNode;
   onSelectProject: ShellContent["select"];
-  panelLayout: "side" | "sheet" | "page";
+  panelLayout: "page";
   onBack: () => void;
   onWorkerBack: () => void;
   onCloseMobile: () => void;
@@ -36,7 +36,7 @@ interface SurfaceChrome {
 interface WorkbenchSurfacesProps {
   model: ShellModel;
   content: ShellContent;
-  mobile: boolean;
+  mobile: true;
   chrome: SurfaceChrome;
   sideChat: SideChatNavigation;
   onManageLocalProviders: () => void;
@@ -59,17 +59,17 @@ export function FullPage({
   testId?: string;
 }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center px-6 text-center" data-testid={testId}>
-      <div className="flex max-w-88 flex-col items-center gap-2">
+    <div className="flex h-full flex-col items-center justify-center px-6" data-testid={testId}>
+      <div className="flex max-w-88 flex-col items-center gap-2 text-center text-minor text-muted-foreground">
         {busy ? (
-          <StatusShimmer className="text-minor text-muted-foreground" text={title} />
+          <StatusShimmer text={title} />
         ) : (
-          <h1 title={titleTip} className="text-title leading-snug font-semibold">
+          <h1 title={titleTip} className="text-title text-foreground leading-snug font-semibold">
             {title}
           </h1>
         )}
         {lines.map((line) => (
-          <p key={line} className="text-minor leading-relaxed text-muted-foreground">
+          <p key={line} className="leading-relaxed">
             {line}
           </p>
         ))}
@@ -105,7 +105,7 @@ function ConversationPane({
 }: {
   model: ShellModel;
   content: ShellContent;
-  mobile: boolean;
+  mobile: true;
   sideChat: SideChatNavigation;
   leading?: React.ReactNode;
   panelToggle?: React.ReactNode;
@@ -144,11 +144,10 @@ function ConversationPane({
         key={c.keyOf(c.active.id)}
         onSideChatDraft={sideChat.open}
         sideChatActive={sideChat.draft !== null}
-        onMobileMove={mobile ? sideChat.move : undefined}
+        onMobileMove={sideChat.move}
         openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id) : undefined}
         onOpenSideChat={selectChat}
         entry={c.active}
-        deviceLabel={!mobile && c.pins.sidebar?.sharedNames.has(c.active.name) ? projectDeviceLabel(current, model.fleet.devices) : null}
         view={c.view}
         snapshotRev={state.snapshotRev}
         pending={pendingOf(state, c.active.id)}
@@ -171,7 +170,6 @@ function ConversationPane({
         onOpenProfile={openProfile}
         onManageProviders={onManageCurrentProviders}
         defaultFallback={state.fallback}
-        personaRev={c.active.pm ? (state.personaRev[c.active.pm.id] ?? 0) : 0}
         link={c.link}
       />
     );
@@ -217,8 +215,6 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
   const pmId = c.profile?.id ?? c.active?.pm?.id;
   const conversationKey = c.activeId === null ? current.key : c.keyOf(c.activeId);
   const panelKey = pmId === undefined ? null : `${current.key}:${pmId}`;
-  // Remount on departure to the desktop overview even if Activity defers rendering it.
-  const panelKind = mobile || c.profile ? "tabs" : "overview";
   const workerKey = c.openWorker === null ? null : c.keyOf(c.openWorker);
   const set = useMemo(
     () => surfaceSetOf({ nav, conversationKey, panelKey, workerKey }),
@@ -226,7 +222,6 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
   );
   const cancelDraft = () => {
     sideChat.discard();
-    if (!mobile) document.querySelector<HTMLButtonElement>(".side-chat-trigger")?.focus({ preventScroll: true });
   };
   const { openSettingsSection, openManageProviders, openNewPm, selectComputer, openDeviceConversation, openDeviceWorker } = c;
   const createOnCurrentComputer = useCallback(() => openNewPm(), [openNewPm]);
@@ -234,10 +229,6 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
   const openRouterProviders = useCallback(
     () => (routerHostKey === "" ? onManageLocalProviders() : openManageProviders(routerHostKey)),
     [routerHostKey, onManageLocalProviders, openManageProviders],
-  );
-  const openRouterCapabilities = useCallback(
-    () => openSettingsSection("capabilities", undefined, "router"),
-    [openSettingsSection],
   );
   const guardedOpenDeviceConversation = useCallback<ShellContent["openDeviceConversation"]>(
     (deviceKey, conversationId) => guard(() => openDeviceConversation(deviceKey, conversationId)),
@@ -254,7 +245,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
   }), [c.railComputers, guard, selectComputer, openSettingsSection]);
   return (
     <>
-      {mobile && <Surface id="list">
+      <Surface id="list">
         <ProjectList
           switcher={listSwitcher} search={c.projectSearch} onSearch={c.setProjectSearch}
           computer={listComputer}
@@ -266,7 +257,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
           onNewPm={createOnCurrentComputer}
           onTogglePin={c.togglePin}
         />
-      </Surface>}
+      </Surface>
       {set.router && (
         <Surface id="router">
           <RouterWorkbench
@@ -286,13 +277,12 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
             onOpenConversation={guardedOpenDeviceConversation}
             onOpenWorker={guardedOpenDeviceWorker}
             onManageProviders={openRouterProviders}
-            onOpenRouterCapabilities={openRouterCapabilities}
           />
         </Surface>
       )}
       {!c.routerActive && set.conversation !== null && (
         <Surface id="conversation" key={set.conversation}>
-          <main className={`chat-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${mobile ? "bg-background" : ""}`}>
+          <main className="chat-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
             <ConversationPane
               model={model}
               content={c}
@@ -308,14 +298,14 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
         </Surface>
       )}
       {!c.unresolvedProject && state.phase === "ready" && set.panel !== null && (
-        <Surface id="panel" key={`${set.panel}:${panelKind}`} keepActive={!!sideChat.draft && c.profile !== null}>
+        <Surface id="panel" key={set.panel} keepActive={!!sideChat.draft && c.profile !== null}>
           <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />
         </Surface>
       )}
       {!c.unresolvedProject && state.phase === "ready" && sideChat.draft && sideChat.staging && c.active && (
         <Surface id="draft" key={`draft:${set.panel}`}>
           <SideChatDraftPanel view={sideChat.draft} staging={sideChat.staging} backToPreview={sideChat.backToPreview} pmName={c.active.name} mobile={mobile} layout={chrome.panelLayout}
-            onBack={cancelDraft} onClose={mobile ? undefined : chrome.hidePanel} send={sideChat.send} link={c.link} />
+            onBack={cancelDraft} send={sideChat.send} link={c.link} />
         </Surface>
       )}
       {state.phase === "ready" && set.worker !== null && c.openWorker !== null && (

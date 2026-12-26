@@ -10,10 +10,11 @@ import { readLedgerFile } from "../src/daemon/process-ledger.ts";
 import { API_PATHS, DEFAULT_AGENT_VENDOR, ENV_HOME, ENV_PORT, ENV_SESSION_OWNER_TAG, VENDOR_LIST, type StateSnapshot } from "../src/shared/index.ts";
 import { VERIFY_SMOKE_BUDGET_MS, VERIFY_SMOKE_ERROR_DETAIL_MAX_CHARS, VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
 import { resolveHubPaths } from "../src/shared/paths.ts";
+import { UI_TARGET } from "../src/shared/ui-target.ts";
 import { AGY_FORCE_FILE_TOKEN_STORAGE_ENV } from "../src/vendors/agy/paths.ts";
 import { wrapScriptAsPlatformCli } from "../test/fake-cli-shim.ts";
 import { verifyCardCorners } from "./verify-card-corners.ts";
-import { verifyComposerInteractions } from "./verify-composer-interactions.ts";
+import { verifyComposerInteractions, verifyPlaceholderRepaint } from "./verify-composer-interactions.ts";
 import { COMPOSER_CHAT_TEXTAREA_SELECTOR, verifyComposerLayout } from "./verify-composer-layout.ts";
 import {
   createVerifyStepTracker,
@@ -25,7 +26,7 @@ import {
   type VerifyStepTracker,
 } from "./verify-diagnostics.ts";
 import { verifyProjectListHeader } from "./verify-list-header.ts";
-import { progressEntryFiles } from "./verify-progress-entry.ts";
+import { progressEntryFiles, verifyDesktopEntry } from "./verify-progress-entry.ts";
 import { verifyReadmeDiagrams } from "./verify-readme-diagrams.ts";
 import { verifySettingsKeyboard } from "./verify-settings-keyboard.ts";
 import { verifyShellWidths } from "./verify-shell-widths.ts";
@@ -79,6 +80,8 @@ function withTimeout<T>(what: string, promise: Promise<T>, ms = VERIFY_SMOKE_STE
 function daemonEnv(home: string, scratch: string): Record<string, string> {
   const userHome = join(scratch, "user-home");
   mkdirSync(userHome, { recursive: true });
+  const script = join(scratch, "reply.json");
+  writeFileSync(script, JSON.stringify({ defaultTurn: { steps: [{ text: "ok\n\n```text\nverified\n```" }] } }));
   const passthrough = ["PATH", "Path", "SystemRoot", "PATHEXT", "ComSpec", "TMPDIR", "TEMP", "TMP", ENV_SESSION_OWNER_TAG].flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!] as const]));
   return {
     ...Object.fromEntries(passthrough),
@@ -93,6 +96,7 @@ function daemonEnv(home: string, scratch: string): Record<string, string> {
     ),
     FAKE_CLAUDE_LOG: join(scratch, "fake-claude.log"),
     FAKE_CLAUDE_STATE: scratch,
+    FAKE_CLAUDE_SCRIPT: script,
   };
 }
 
@@ -185,7 +189,7 @@ async function stopDaemon(daemon: LaunchedDaemon, home: string): Promise<void> {
 
 async function verifySavedProjectListWidth(page: Page): Promise<void> {
   const openLocalList = async () => {
-    await page.getByRole("navigation", { name: "Workspace" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await page.getByRole("navigation", { name: "Projects" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
   };
   await openLocalList();
   const handle = page.getByRole("separator", { name: "Resize project list" });
@@ -217,7 +221,7 @@ async function verifySavedProjectListWidth(page: Page): Promise<void> {
   await waitForListWidth(25 * remPx, "等左栏拖到 25rem 上限");
 
   await handle.dblclick();
-  await waitForListWidth(16.25 * remPx, "等双击把手恢复 16.25rem 默认宽");
+  await waitForListWidth(UI_TARGET.rhythmRem.columns.left * remPx, "等双击把手恢复默认宽");
 
   const box2 = (await handle.boundingBox())!;
   await page.mouse.move(box2.x + box2.width / 2, box2.y + box2.height / 2);
@@ -225,7 +229,7 @@ async function verifySavedProjectListWidth(page: Page): Promise<void> {
   await page.mouse.move(box2.x + box2.width / 2 + 100, box2.y + box2.height / 2, { steps: 8 });
   await page.mouse.up();
   const draggedPx = (await listBoxWidth()) ?? 0;
-  if (draggedPx <= 16.25 * remPx + 20) throw new Error(`拖动后左栏未变宽：${draggedPx}px`);
+  if (draggedPx <= UI_TARGET.rhythmRem.columns.left * remPx + 20) throw new Error(`拖动后左栏未变宽：${draggedPx}px`);
 
   await page.reload();
   await openLocalList();
@@ -257,6 +261,7 @@ async function runChromiumChecks(
     await p.waitForURL(`${daemon.origin}/`, { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await p.locator("#root textarea").first().waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await p.waitForLoadState("networkidle", { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await verifyDesktopEntry(p);
     await verifySavedProjectListWidth(p);
     const rootText = (await p.locator("#root").innerText()).trim();
     if (rootText === "") throw new Error("工作台渲染出来是空的");
@@ -297,7 +302,8 @@ async function runChromiumChecks(
 
   const trip = await tracker.runPhase("发消息等假 claude 回复、截图", async () => {
     const result = await sendAndAwaitReply(page, { origin: daemon.origin, cookie, text: ROUND_TRIP_TEXT, timeoutMs: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    await page.screenshot({ path: join(outDir, SCREENSHOT) });
+    await page.locator("#chat [data-message-id]:has(.t-message-foot) .t-code").getByText("verified", { exact: true }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await page.screenshot({ path: join(outDir, SCREENSHOT), animations: "disabled" });
     if (pageErrors.length > 0) throw new Error(`发消息时页面报错 ${pageErrors.length} 条：\n${pageErrors.join("\n")}`);
     return result;
   });
@@ -305,6 +311,11 @@ async function runChromiumChecks(
   await tracker.runPhase("Work panel toggle: no focus mark on press, outline by keyboard", async () => {
     await verifyTabFocus(page);
     await verifyCardCorners(page);
+    if (pageErrors.length > 0) throw new Error(pageErrors.join("\n"));
+  });
+
+  await tracker.runPhase("Chromium placeholder repaint", async () => {
+    await verifyPlaceholderRepaint(page, "Chromium");
     if (pageErrors.length > 0) throw new Error(pageErrors.join("\n"));
   });
 
@@ -377,7 +388,7 @@ async function runOnce(outDir: string, checkComposer: boolean): Promise<RunResul
       const build = spawnSync(process.execPath, [VITE_BIN, "build", "--logLevel", "error"], { cwd: REPO_ROOT, encoding: "utf8" });
       if (build.status !== 0) throw new Error(`构建网页失败（退出码 ${build.status}）：${build.stderr}`);
       const leaks = progressEntryFiles(join(REPO_ROOT, "dist/web"));
-      if (leaks.length > 0) throw new Error(`普通构建带了未完成新桌面的入口：${leaks.join("、")}`);
+      if (leaks.length > 0) throw new Error(`普通构建仍包含桌面切换入口：${leaks.join("、")}`);
     });
 
     daemon = await tracker.runPhase("起守护进程", () => launchDaemon(home, scratch));

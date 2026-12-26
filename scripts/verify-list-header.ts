@@ -48,18 +48,18 @@ async function measureListHeader(page: Page, computerName: string, switchable: b
       const escaped = name.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
       const section = g.document.querySelector(`section[aria-label="${escaped}"]`);
       if (section === null) throw new Error(`ProjectList section not found for "${name}"`);
-      const header = section.querySelector("header");
+      const header = section.querySelector(isSwitchable ? "header" : ".t-group");
       if (header === null) throw new Error("ProjectList header not found");
-      const plus = header.querySelector('button[aria-label="New project manager"]');
+      const plus = header.querySelector(isSwitchable ? 'button[aria-label="New project manager"]' : 'button[aria-label^="New project manager on "]');
       const trigger = isSwitchable
         ? header.querySelector(`button[aria-label="Switch computer (${escaped})"]`)
         : header.querySelector("button[aria-expanded]");
       if (plus === null || trigger === null) {
         throw new Error(`Missing header control: trigger=${trigger !== null}, plus=${plus !== null}`);
       }
-      const label = trigger.querySelector("span");
+      const label = trigger.querySelector(isSwitchable ? "span" : ".t-cut");
       if (label === null) throw new Error("Missing computer name label");
-      const chevron = trigger.querySelector(isSwitchable ? "svg" : "[data-device-chevron]");
+      const chevron = trigger.querySelector(isSwitchable ? "svg" : ".t-group-turn svg");
       const box = (el: BrowserElement): Box => {
         const r = el.getBoundingClientRect();
         return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
@@ -82,7 +82,9 @@ async function measureListHeader(page: Page, computerName: string, switchable: b
 }
 
 function assertHeaderGeometry(label: string, m: HeaderMeasurement, switchable: boolean): void {
-  const gap = m.plus.left - m.trigger.right;
+  const chevron = m.chevron;
+  assert.ok(chevron !== null, `${label}: ChevronDown not found`);
+  const gap = m.plus.left - (switchable ? m.trigger.right : chevron.right);
   assert.ok(m.trigger.left >= m.header.left - 0.5, `${label}: trigger left (${m.trigger.left}) overflows header (${m.header.left})`);
   assert.ok(m.trigger.right <= m.header.right + 0.5, `${label}: trigger right (${m.trigger.right}) overflows header (${m.header.right})`);
   assert.ok(gap >= MIN_HEADER_GAP_PX, `${label}: trigger overlaps or crowds New PM button (gap=${gap.toFixed(1)}px)`);
@@ -93,15 +95,9 @@ function assertHeaderGeometry(label: string, m: HeaderMeasurement, switchable: b
     m.label.scrollWidth > m.label.clientWidth + 1,
     `${label}: long computer name did not truncate (scrollWidth=${m.label.scrollWidth}, clientWidth=${m.label.clientWidth})`,
   );
-  // Fail closed: a missing chevron means the locator hook is gone, not that the check can be skipped.
-  const chevron = m.chevron;
-  assert.ok(chevron !== null, `${label}: ChevronDown not found (desktop headers must carry data-device-chevron)`);
   assert.ok(chevron.width >= 10 && chevron.height >= 10, `${label}: ChevronDown collapsed (${chevron.width}x${chevron.height})`);
-  if (switchable) {
-    assert.ok(chevron.left >= m.label.right - 0.5, `${label}: ChevronDown overlaps computer name text`);
-  } else {
-    assert.ok(chevron.right <= m.label.left + 0.5, `${label}: ChevronDown overlaps computer name text`);
-  }
+  assert.ok(chevron.left >= m.label.right - 0.5, `${label}: ChevronDown overlaps computer name text`);
+  assert.ok(m.trigger.right <= m.plus.left + 0.5, `${label}: controls overlap`);
   assert.ok(chevron.right <= m.trigger.right + 0.5, `${label}: ChevronDown overflows trigger (${chevron.right} > ${m.trigger.right})`);
   assert.ok(chevron.right < m.plus.left, `${label}: ChevronDown overlaps New PM button`);
 }

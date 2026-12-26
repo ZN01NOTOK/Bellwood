@@ -1,8 +1,7 @@
 import type { LiveStreamStore } from "../stream-store.ts";
-import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { effectiveFallback, HUB_COMPOSER_COMMANDS, type ConversationId, type FallbackChoice, type MessageId, type PmId, type WorkerPick } from "../../shared/index.ts";
 import { errorText, type ErrorLike } from "../format.ts";
-import { cn } from "../lib/utils.ts";
 import { visibleMessages, type ConversationEntry } from "../selectors.ts";
 import type { ConversationView, OlderState, PendingMessage } from "../state.ts";
 import type { SessionState } from "../../shared/index.ts";
@@ -23,7 +22,6 @@ import { ConversationTerminal, ConversationTerminalSlot } from "./ConversationTe
 import { FileDropZone } from "./FileDropZone.tsx";
 import { MessageList } from "./MessageList.tsx";
 import type { MessageActions } from "./Messages.tsx";
-import { PmModelSwitcher } from "./PmModelSwitcher.tsx";
 import { inputSpent } from "../retry-rules.ts";
 import type { ResumeContext } from "./RetryMenu.tsx";
 import { RowError } from "./SettingsList.tsx";
@@ -66,51 +64,26 @@ function ArchivedBanner({ pmId, archivedAt }: { pmId: PmId; archivedAt: number }
   );
 }
 
-function ProjectProfileButton({ name, mobile, onOpen }: { name: string; mobile: boolean; onOpen: () => void }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  const hintId = useId();
-  const [inspecting, setInspecting] = useState(false);
-  const [clipped, setClipped] = useState(false);
-  const showHint = !mobile && inspecting && clipped;
-  useLayoutEffect(() => {
-    const label = heading.current;
-    if (!inspecting || !label) return;
-    const measure = () => setClipped(label.scrollWidth > label.clientWidth);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(label);
-    return () => observer.disconnect();
-  }, [inspecting, name]);
-  return <>
+function ConversationTitle({ name }: { name: string }) {
+  return <h1 title={name} className="min-w-0 truncate text-title leading-snug font-semibold text-foreground">{name}</h1>;
+}
+
+function ProjectProfileButton({ name, onOpen }: { name: string; onOpen: () => void }) {
+  return (
     <button
       type="button"
       aria-label={`View ${name}'s profile`}
-      aria-describedby={showHint ? hintId : undefined}
-      className={cn(
-        "-ml-1.5 flex min-w-0 max-w-full cursor-pointer items-center pr-2 pl-1.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus",
-        mobile ? "touch-slot h-11 gap-2.5" : "chat-head-profile h-8 gap-2",
-      )}
+      className="-ml-1.5 flex min-w-0 max-w-full cursor-pointer items-center pr-2 pl-1.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus touch-slot h-11 gap-2.5"
       onClick={onOpen}
-      onFocus={(event) => setInspecting(!mobile && event.currentTarget.matches(":focus-visible"))}
-      onBlur={() => setInspecting(false)}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !showHint) return;
-        event.preventDefault();
-        event.stopPropagation();
-        setInspecting(false);
-      }}
     >
-      <h1 ref={heading} title={name} className="min-w-0 truncate text-title leading-snug font-semibold text-foreground">{name}</h1>
+      <ConversationTitle name={name} />
       <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
     </button>
-    {showHint && <span id={hintId} role="tooltip" className="chat-head-name-hint">{name}</span>}
-  </>;
+  );
 }
 
 export const Conversation = memo(function Conversation({
   entry,
-  deviceLabel,
   view,
   snapshotRev,
   pending,
@@ -119,8 +92,7 @@ export const Conversation = memo(function Conversation({
   older,
   draft,
   staging,
-  mobile = false,
-  autoFocus = !mobile,
+  autoFocus = false,
   leading,
   panelToggle,
   toolbar,
@@ -143,10 +115,8 @@ export const Conversation = memo(function Conversation({
   onOpenProfile,
   onManageProviders,
   defaultFallback,
-  personaRev = 0,
 }: {
   entry: ConversationEntry;
-  deviceLabel?: string | null;
   view: ConversationView;
   snapshotRev?: number;
   pending: PendingMessage[];
@@ -180,7 +150,6 @@ export const Conversation = memo(function Conversation({
   onManageProviders?: () => void;
   /** This computer's Fallback, which a PM set to Default follows. */
   defaultFallback?: FallbackChoice;
-  personaRev?: number;
 }) {
   const id = view.conversation.id;
   const streamSource = useMemo(() => streams && id !== undefined ? { id, store: streams } : undefined, [streams, id]);
@@ -201,21 +170,14 @@ export const Conversation = memo(function Conversation({
   const client = useClient();
   const isPm = view.conversation.kind === "pm";
   const source = useMemo(() => conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined), [id, client, isPm]);
-  const jump = useAskHistory(view, focus, !mobile && isPm, onFocusDone, snapshotRev);
+  const jump = useAskHistory(view, focus, false, onFocusDone, snapshotRev);
   const displayed = jump.history ?? view;
   const detached = jump.history?.joined === false;
   const messages = useMemo(() => visibleMessages(displayed.messages), [displayed.messages]);
   const archived = entry.pm?.archivedAt != null;
   const readOnly = !!link?.readOnly || !!link?.waiting;
   const sideChatPm = isPm && !archived ? entry.pm?.id ?? null : null;
-  const modelSwitcher = useMemo(
-    () =>
-      !mobile && isPm && !archived && !readOnly && entry.pm !== null ? (
-        <PmModelSwitcher pm={entry.pm} rev={personaRev} onManageProviders={onManageProviders} />
-      ) : null,
-    [mobile, isPm, archived, readOnly, entry.pm, personaRev, onManageProviders],
-  );
-  const { move, busy, error } = useMobileDraftMove(onMobileMove, { device: readDevice(client.device), pmId: view.conversation.pmId, conversationId: id }, draft, staging);
+  const { move, busy, error, moving } = useMobileDraftMove(onMobileMove, { device: readDevice(client.device), pmId: view.conversation.pmId, conversationId: id }, draft, staging);
   const composerSideChat = useMemo(() => !move || sideChatPm === null ? undefined : { pmBusy: stop.busy, openCount: openSideChats.length, move },
     [move, sideChatPm, stop.busy, openSideChats.length]);
   const turnsRef = useRef(view.turns);
@@ -238,48 +200,35 @@ export const Conversation = memo(function Conversation({
   const handleLoadOlder = useCallback(() => onLoadOlder(id), [onLoadOlder, id]);
   const returnToLive = jump.anchor !== null || jump.waiting ? jump.reset : undefined;
   const handleSend = useCallback((text: string, files: File[]) => {
+    if (moving()) return;
     returnToLive?.();
     return onSend(id, text, files);
-  }, [onSend, id, returnToLive]);
+  }, [onSend, id, returnToLive, moving]);
   const statusNode = useAgentStatusNode(session);
   const headerTools = <>
-    {sideChatPm !== null && <SideChatHeaderButton active={sideChatActive} disabled={readOnly} busy={mobile && busy} openChats={openSideChats} onOpenChat={onOpenSideChat} onStartSideChat={onSideChatDraft} />}
+    {sideChatPm !== null && <SideChatHeaderButton active={sideChatActive} disabled={readOnly} busy={busy} openChats={openSideChats} onOpenChat={onOpenSideChat} onStartSideChat={onSideChatDraft} />}
     <ConversationTerminalSlot slot="trigger" />
     {toolbar}
   </>;
   return (
-    <ConversationTerminal pm={isPm ? entry.pm : null} folders={entry.folders} readOnly={readOnly} mobile={mobile}>
+    <ConversationTerminal pm={isPm ? entry.pm : null} folders={entry.folders} readOnly={readOnly}>
     <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" aria-label={entry.name} onFiles={staging.add}>
       <header
         data-window-drag
         data-shell-header
-        className={
-          mobile
-            ? "flex min-h-14 min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 overflow-hidden border-b border-border pt-[var(--safe-top)] pr-[var(--header-gutter-end)] pb-1 pl-[var(--header-gutter-start)]"
-            : "chat-head min-w-0 shrink-0 overflow-hidden pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
-        }
+        className="flex min-h-14 min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 overflow-hidden border-b border-border pt-[var(--safe-top)] pr-[var(--header-gutter-end)] pb-1 pl-[var(--header-gutter-start)]"
       >
-        <div className={cn("flex min-w-0 items-center gap-2", mobile ? "grow basis-32" : "chat-head-lead")}>
+        <div className="flex min-w-0 items-center gap-2 grow basis-32">
           {leading}
           {entry.pm ? (
-            <ProjectProfileButton name={entry.name} mobile={mobile} onOpen={() => entry.pm && onOpenProfile(entry.pm.id)} />
+            <ProjectProfileButton name={entry.name} onOpen={() => entry.pm && onOpenProfile(entry.pm.id)} />
           ) : (
-            <div className={cn("flex min-w-0 items-center", mobile ? "gap-2.5" : "gap-2")}>
-              <h1 title={entry.name} className="min-w-0 truncate text-title leading-snug font-semibold text-foreground">
-                {entry.name}
-              </h1>
+            <div className="flex min-w-0 items-center gap-2.5">
+              <ConversationTitle name={entry.name} />
             </div>
           )}
-          {deviceLabel && <span className="max-w-[45%] truncate type-meta text-muted-foreground" title={deviceLabel}>{deviceLabel}</span>}
         </div>
-        {mobile ? (
-          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">{headerTools}{panelToggle}</div>
-        ) : (
-          <>
-            <div className="chat-head-tools">{headerTools}</div>
-            {panelToggle !== undefined && <div className="chat-head-toggle">{panelToggle}</div>}
-          </>
-        )}
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">{headerTools}{panelToggle}</div>
       </header>
       {top}
       {notices}
@@ -319,14 +268,13 @@ export const Conversation = memo(function Conversation({
             sending={busy}
             autoFocus={autoFocus}
             draft={draft}
-            recipient={!mobile && isPm ? `PM: ${entry.name}` : undefined}
-            placeholder={mobile ? "Message…" : `Message ${entry.name}…`}
+
+            placeholder="Message…"
             staging={staging}
             stop={stop}
             onRewind={onRewind ? handleRewind : undefined}
             link={link}
             source={source}
-            trailingAction={modelSwitcher}
             onManageProviders={onManageProviders}
             onSend={handleSend}
           />

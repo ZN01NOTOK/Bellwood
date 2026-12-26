@@ -1,5 +1,6 @@
 // 设备清单拉不到时不清空别的设备：只有 404 才当只有本机；别的错误保留旧清单、按退避重试；第一次就拉不到先显示本机并提示。
-import { render, screen, waitFor } from "@testing-library/react";
+import "./next/index.tsx";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeviceInfo } from "../shared/index.ts";
 import { App } from "./App.tsx";
@@ -112,11 +113,12 @@ describe("设备清单拉不到", () => {
     store.dispose();
   });
 
-  it("界面：第一次就拉不到时显示“暂时看不到其他设备 Retrying…”，拉到后消失", async () => {
+  it("界面：首次失败时提示重试，恢复后显示设备", async () => {
     installFetch([500, [mac]]);
-    render(<App />);
-    expect(await screen.findByText("Can't see other devices right now")).toBeInTheDocument();
-    expect(screen.getByText("Retrying…")).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByText("Can't see other devices right now")).toBeNull(), { timeout: 3000 });
+    await act(async () => render(<App />));
+    expect(await screen.findByText("Can’t load your projects")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    await screen.findByRole("region", { name: "Mac" }, { timeout: 3000 });
+    await waitFor(() => expect(screen.queryByText("Can’t load your projects")).toBeNull(), { timeout: 3000 });
   });
 });

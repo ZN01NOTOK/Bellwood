@@ -1,7 +1,7 @@
-import { render } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { render, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import { useResolvedTheme } from "../ui-theme.ts";
-import { BusyIcon, WORK_STATUS_GLYPHS } from "../ui/status-glyphs.tsx";
+import { BusyIcon, StateMark, useStatusWordShown, WORK_STATUS_GLYPHS } from "../ui/status-glyphs.tsx";
 import { WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
@@ -18,11 +18,9 @@ const INK: Partial<Record<WorkStatus, string>> = {
   cancelled: "var(--graph-failed-ink)",
 };
 
-const stubPhone = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse") }));
 
 describe("WorkStatusIcon", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
     useResolvedTheme.setState("light");
   });
 
@@ -61,23 +59,21 @@ describe("WorkStatusIcon", () => {
     expect(pending.querySelector("circle")).toHaveAttribute("stroke-dasharray", "2.3 2.4");
   });
 
-  it("draws the same glyph on phone and desktop", () => {
-    for (const status of STATUSES) {
-      const desktop = render(<WorkStatusIcon status={status} />);
-      const desktopMarkup = desktop.container.innerHTML;
-      desktop.unmount();
-      stubPhone();
-      const phone = render(<WorkStatusIcon status={status} />);
-      expect(phone.container.innerHTML, status).toBe(desktopMarkup);
-      phone.unmount();
-      vi.unstubAllGlobals();
-    }
+  it("keeps phone status words beside ambiguous or missing marks", () => {
+    const { result } = renderHook(useStatusWordShown);
+    expect(STATUSES.filter(result.current).sort()).toEqual(["cancelled", "failed", "flagged", "waiting", "waiting_pm"]);
+    expect(result.current(null)).toBe(false);
   });
 
-  it("renders only the status word on desktop text-only rows", () => {
-    const { container } = render(<WorkStatusIcon status="done" textOnly />);
-    expect(container.querySelector("svg")).toBeNull();
-    expect(container.firstElementChild).toHaveAttribute("data-work-status", "done");
+  it.each([
+    ["working", "Working"], ["waiting", "Waiting"], ["needsYou", "Needs you"],
+    ["done", "Done"], ["notDone", "Not done"], ["error", "Error"],
+  ] as const)("gives the desktop %s mark its accessible name and moves only working dots", (state, label) => {
+    const { getByRole } = render(<StateMark state={state} />);
+    const mark = getByRole("img", { name: label });
+    expect(mark).toHaveAttribute("data-mark", state);
+    expect(mark.querySelectorAll(".t-mark-dot")).toHaveLength(state === "working" ? 3 : 0);
+    if (state === "waiting" || state === "needsYou") expect(mark.querySelectorAll("circle")).toHaveLength(3);
   });
 
   it("uses the running glyph as the busy spinner at the default 16px size", () => {

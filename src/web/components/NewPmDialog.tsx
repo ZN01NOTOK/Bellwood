@@ -7,12 +7,11 @@ import { DeviceScope } from "../device-scope.tsx";
 import type { DeviceKey } from "../devices.ts";
 import { errorLine, errorTitle, type ErrorLike } from "../format.ts";
 import { canCreateOn, useNewPmDevice, useNewPmDraft, type NewPmDevice } from "../new-pm-draft.ts";
-import { cn } from "../lib/utils.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import { DiscardConfirmDialog } from "../unsaved-guard.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogForm } from "../ui/dialog.tsx";
 import { Input, Textarea } from "../ui/input.tsx";
+import { cn } from "../lib/utils.ts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { CollapsibleGroup, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { AgentRows } from "./AgentRows.tsx";
@@ -26,15 +25,25 @@ function discardMessage(submitted: ReturnType<typeof useNewPmDraft>["submitted"]
   return "Switching devices will discard your unsaved changes.";
 }
 
+function FormNotice({ error, children }: { error?: ErrorLike; children?: ReactNode }) {
+  return (
+    <p
+      role={error ? "alert" : "status"}
+      title={error ? errorTitle(error) : undefined}
+      className={cn("text-minor px-4 pb-2", error ? "text-danger [overflow-wrap:anywhere]" : "flex items-center gap-2 text-foreground")}
+    >
+      {error ? errorLine(error) : children}
+    </p>
+  );
+}
+
 function NewPmForm({
-  mobile,
   renderDeviceRow,
   switchConfirmation,
   canWrite,
   onCreated,
   onManageProviders,
 }: {
-  mobile: boolean;
   renderDeviceRow: (confirmSwitch: boolean) => ReactNode;
   switchConfirmation: { onKeep: () => void; onDiscard: () => void } | null;
   canWrite: () => boolean;
@@ -45,21 +54,20 @@ function NewPmForm({
     name, setName, folder, setFolder, persona, setPersona, agent, setAgent,
     dirty, protectEdits, submitted, locked, nameProblem, personaTooLong, providerNotice, writable, canSubmit,
     pickFolder, picking, pickError, canPick, submit, error,
-  } = useNewPmDraft({ mobile, switching: switchConfirmation !== null, canWrite, onCreated });
+  } = useNewPmDraft({ mobile: true, switching: switchConfirmation !== null, canWrite, onCreated });
 
   return (
-    <DialogForm className={mobile ? "gap-0" : "settings-ui"} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      <DialogBody className={mobile ? "mx-0 my-0 px-4 py-4" : "mb-0 scroll-py-1 pb-1"}>
+    <DialogForm className="gap-0" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      <DialogBody className="mx-0 my-0 px-4 py-4">
         <div className="info-list grid grid-cols-1">
-          <div className={mobile ? "flex items-center gap-3 pb-3" : "pb-2"}>
+          <div className="flex items-center gap-3 pb-3">
             <div className="min-w-0 flex-1">
               <Input
                 aria-label="Name"
                 placeholder="Name"
                 value={name}
-                autoFocus={!mobile}
+                autoFocus={false}
                 autoComplete="off"
-                className={mobile ? "h-8 w-full text-minor" : "h-10 px-4 text-body"}
                 aria-invalid={nameProblem !== null}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -68,9 +76,9 @@ function NewPmForm({
           </div>
           <SettingsGroup label="Project manager">
             {renderDeviceRow(protectEdits)}
-            <SettingsRow label="Main folder" stacked={mobile} error={pickError}>
+            <SettingsRow label="Main folder" stacked error={pickError}>
               {(id) => (
-                <div className={cn("flex items-center", mobile ? "min-w-0 flex-1 gap-4.5" : "new-pm-field gap-2")}>
+                <div className="flex items-center min-w-0 flex-1 gap-4.5">
                   <Input
                     id={id}
                     value={folder}
@@ -79,7 +87,7 @@ function NewPmForm({
                     autoCorrect="off"
                     spellCheck={false}
                     placeholder="Optional"
-                    className={cn("min-w-0 flex-1", mobile ? "h-7.5 text-minor" : "text-nav")}
+                    className="min-w-0 flex-1 h-7.5"
                     onChange={(e) => setFolder(e.target.value)}
                   />
                   {canPick && (
@@ -97,7 +105,7 @@ function NewPmForm({
                   value={agent}
                   onChange={setAgent}
                   disabled={locked}
-                  stacked={mobile}
+                  stacked
                   {...(onManageProviders !== undefined ? { onManageProviders } : {})}
                 />
               </section>
@@ -106,10 +114,8 @@ function NewPmForm({
                 placeholder="Memory"
                 rows={3}
                 aria-invalid={personaTooLong}
-                className={cn("mt-2 max-h-[60vh]", mobile ? "min-h-20 font-mono text-minor placeholder:font-sans" : "block px-4 py-3 text-body leading-6")}
+                className="mt-2 max-h-[60vh] min-h-20 font-mono text-minor placeholder:font-sans"
                 value={persona}
-                // WebKit can reveal just the caret and leave the last lines behind the footer.
-                onFocus={mobile ? undefined : (event) => event.currentTarget.scrollIntoView?.({ block: "nearest" })}
                 onChange={(e) => setPersona(e.target.value)}
               />
               {personaTooLong && <RowError>Memory is too long</RowError>}
@@ -118,7 +124,7 @@ function NewPmForm({
         </div>
       </DialogBody>
       {providerNotice !== null && (
-        <p role="status" className={cn("flex items-center gap-2 text-minor text-foreground", mobile && "px-4 pb-2")}>
+        <FormNotice>
           <TriangleAlert className="size-4 shrink-0 text-warn-foreground" aria-hidden="true" />
           <span className="min-w-0 flex-1">{providerNotice}</span>
           {onManageProviders !== undefined && (
@@ -126,20 +132,16 @@ function NewPmForm({
               Manage providers…
             </InfoAction>
           )}
-        </p>
+        </FormNotice>
       )}
-      {error && (
-        <p role="alert" title={errorTitle(error)} className={cn("text-minor text-danger [overflow-wrap:anywhere]", mobile ? "px-4 pb-2" : "max-h-24 shrink-0 overflow-y-auto")}>
-          {errorLine(error)}
-        </p>
-      )}
-      <DialogFooter className={mobile ? "border-t border-border bg-panel px-4 py-3" : undefined}>
+      {error && <FormNotice error={error} />}
+      <DialogFooter className={cn("border-t border-border bg-panel px-4 py-3", submitted?.created && "text-minor wrap-anywhere")}>
         {submitted?.created ? (
-          <p role="status" className="flex-1 text-minor wrap-anywhere">
+          <p role="status" className="flex-1">
             Created “{submitted.name.trim()}”.{dirty && " Copy your unsent changes before closing."}
           </p>
         ) : (
-          <Button type="submit" disabled={!canSubmit} className={mobile ? "h-11 w-full" : "min-w-20 text-nav"}>
+          <Button type="submit" disabled={!canSubmit} className="h-11 w-full">
             {locked ? <StatusShimmer text="Creating…" /> : "Create"}
           </Button>
         )}
@@ -166,25 +168,17 @@ export function NewPmDialog({
   onCreated: (device: DeviceKey, conversationId: ConversationId) => void;
   onManageProviders?: (device: DeviceKey) => void;
 }) {
-  const mobile = useMobileShell();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title="New project manager"
-        fullScreen={mobile}
-        className={mobile ? undefined : "new-pm settings-subsurface"}
-        onKeyDownCapture={mobile ? undefined : (event) => {
-          // React capture follows portaled menus. Typing in a field alone is not keyboard navigation.
-          if (event.key !== "Tab" && event.target instanceof Element && event.target.matches("input, textarea")) return;
-          event.currentTarget.setAttribute("data-keyboard-focus", "");
-        }}
-        onPointerDownCapture={mobile ? undefined : (event) => event.currentTarget.removeAttribute("data-keyboard-focus")}
-        onOpenAutoFocus={mobile ? (e) => e.preventDefault() : undefined}
+        fullScreen
+
+        onOpenAutoFocus={(e) => e.preventDefault()}
       >
         {open && (
           <DevicePicker
             key={defaultDevice}
-            mobile={mobile}
             devices={devices}
             defaultDevice={defaultDevice}
             onCreated={onCreated}
@@ -197,13 +191,11 @@ export function NewPmDialog({
 }
 
 function DevicePicker({
-  mobile,
   devices,
   defaultDevice,
   onCreated,
   onManageProviders,
 }: {
-  mobile: boolean;
   devices: readonly NewPmDevice[];
   defaultDevice: DeviceKey;
   onCreated: (device: DeviceKey, conversationId: ConversationId) => void;
@@ -222,7 +214,7 @@ function DevicePicker({
       <SettingsRow label="Device">
         {(id) => (
           <Select value={device.key} onValueChange={confirmSwitch ? setPendingDevice : setKey}>
-            <SelectTrigger ref={trigger} id={id} aria-label="Device" variant="plain" title={mobile ? undefined : device.name}>
+            <SelectTrigger ref={trigger} id={id} aria-label="Device" variant="plain" >
               <SelectValue />
             </SelectTrigger>
             <SelectContent onKeyDown={(event) => {
@@ -243,7 +235,6 @@ function DevicePicker({
     <DeviceScope client={device.client} server={device.server}>
       <NewPmForm
         key={device.key}
-        mobile={mobile}
         renderDeviceRow={renderDeviceRow}
         switchConfirmation={pendingDevice === null ? null : {
           onKeep: () => setPendingDevice(null),

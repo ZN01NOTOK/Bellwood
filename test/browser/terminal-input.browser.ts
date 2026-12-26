@@ -22,8 +22,8 @@ before(async () => {
     data: { name: "Terminal input", persona: "Test", folder: app.sampleProjectDir },
   });
   assert.equal(response.ok(), true, await response.text());
-  const { pmId } = await response.json();
-  conversation = app.origin + "/#/pm/" + pmId;
+  const { conversationId } = await response.json();
+  conversation = app.origin + "/#/c/" + conversationId;
   await page.close();
 });
 
@@ -52,19 +52,19 @@ function signal() {
 
 async function openSlowTerminal(page: Page) {
   const loaded = signal();
-  await page.route(/\/TerminalSurface-[^/]+\.js$/, async (route) => {
+  await page.route(/\/terminal-screen-[^/]+\.js$/, async (route) => {
     await loaded.promise;
     await route.continue();
   });
-  await page.locator("[data-terminal-trigger]").click();
-  await page.locator('[data-terminal-surface] textarea:focus').waitFor();
+  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await page.locator('[data-terminal-surface] textarea.t-terminal-input:focus').waitFor();
   return loaded.resolve;
 }
 
 void it("updates an open terminal when the system theme changes", async (t) => {
   const page = await openPage();
   t.after(() => page.close());
-  await page.locator("[data-terminal-trigger]").click();
+  await page.getByRole("button", { name: "Terminal", exact: true }).click();
   const viewport = page.locator("[data-terminal-surface] .xterm-scrollable-element");
   await viewport.waitFor();
   const handle = await viewport.elementHandle();
@@ -72,7 +72,7 @@ void it("updates an open terminal when the system theme changes", async (t) => {
   for (const colorScheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme });
     await page.locator(`html[data-ui-theme="${colorScheme}"]`).waitFor();
-    const color = colorScheme === "dark" ? "rgb(33, 33, 33)" : "rgb(255, 255, 255)";
+    const color = colorScheme === "dark" ? "rgb(25, 25, 25)" : "rgb(255, 255, 255)";
     assert.ok((await handle.getAttribute("style"))?.includes(`background-color: ${color}`));
     assert.ok(await handle.isVisible());
   }
@@ -82,16 +82,42 @@ void it("keeps Clear and End as separate targets on touch tablets", async (t) =>
   const page = await openPage(true);
   t.after(() => page.close());
   await page.setViewportSize({ width: 1024, height: 768 });
-  await page.locator("[data-terminal-trigger]").tap();
-  const pane = page.locator("[data-terminal-pane]");
-  await pane.getByRole("button", { name: "End", exact: true }).waitFor();
-  for (const name of ["Clear", "End", "Hide terminal"]) {
+  await page.getByRole("button", { name: "Terminal", exact: true }).tap();
+  const pane = page.locator('section[data-place="side"]:has([data-terminal-surface])');
+  await pane.locator('button[aria-label="End terminal"]:enabled').waitFor();
+  const failures: Record<string, string[]> = {};
+  for (const name of ["Clear terminal", "End terminal", "Close"]) {
     const button = pane.getByRole("button", { name, exact: true });
     await button.scrollIntoViewIfNeeded();
     const box = await button.boundingBox();
-    assert.ok(box && box.width >= 44 && box.height >= 44, name);
+    assert.ok(box);
     await button.tap({ trial: true, position: { x: box.width - 1, y: box.height / 2 } });
+    const misses = await button.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const missed: string[] = [];
+      for (const dx of [-21.5, 0, 21.5]) for (const dy of [-21.5, 0, 21.5]) {
+        const hit = el.ownerDocument.elementFromPoint(rect.x + rect.width / 2 + dx, rect.y + rect.height / 2 + dy);
+        if (!el.contains(hit)) missed.push([dx, dy, hit?.getAttribute("aria-label") ?? hit?.tagName].join("/"));
+      }
+      return missed;
+    });
+    if (misses.length) failures[name] = misses;
   }
+  assert.deepEqual(failures, {}, "Each action must own a 44px touch target");
+  const taps = await pane.evaluateHandle(el => {
+    const names: string[] = [];
+    el.addEventListener("click", (event: { target: typeof el; stopPropagation(): void }) => {
+      event.stopPropagation();
+      names.push(event.target.closest("button")?.getAttribute("aria-label") ?? "miss");
+    }, true);
+    return names;
+  });
+  for (const [name, dx] of [["Clear terminal", 21], ["End terminal", -21], ["End terminal", 21], ["Close", -21]] as const) {
+    const box = await pane.getByRole("button", { name, exact: true }).boundingBox();
+    assert.ok(box);
+    await page.touchscreen.tap(box.x + box.width / 2 + dx, box.y + box.height / 2);
+  }
+  assert.deepEqual(await taps.jsonValue(), ["Clear terminal", "End terminal", "End terminal", "Close"]);
 });
 
 void it("keeps chat editing in the composer when the terminal module arrives", async (t) => {
@@ -107,11 +133,11 @@ void it("keeps chat editing in the composer when the terminal module arrives", a
     });
   });
   const load = await openSlowTerminal(page);
-  const chat = page.getByRole("textbox", { name: "Message", exact: true }).last();
+  const chat = page.getByRole("textbox", { name: "Message", exact: true });
   await chat.click();
   await page.keyboard.type("chat ");
   load();
-  await page.getByRole("button", { name: "End", exact: true }).waitFor();
+  await page.locator('button[aria-label="End terminal"]:enabled').waitFor();
   await page.keyboard.type("draft");
   assert.deepEqual({ draft: await chat.inputValue(), wire }, { draft: "chat draft", wire: "" });
 });
@@ -130,7 +156,7 @@ void it("preserves clipboard boundaries across module loading and the ready fram
       socket.send(raw);
     });
   });
-  await warm.locator("[data-terminal-trigger]").click();
+  await warm.getByRole("button", { name: "Terminal", exact: true }).click();
   await prompt.promise;
   await warm.close();
 
@@ -183,5 +209,5 @@ void it("preserves clipboard boundaries across module loading and the ready fram
   assert.ok(!output.includes(cwdLine));
   await page.keyboard.press("Enter");
   await executed.promise;
-  await page.getByRole("button", { name: "End", exact: true }).click();
+  await page.getByRole("button", { name: "End terminal", exact: true }).click();
 });

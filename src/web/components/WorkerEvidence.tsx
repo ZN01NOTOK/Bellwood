@@ -34,7 +34,7 @@ export function WorkerEvidence({ worker, draft, staging, ended }: {
   const taskGroup = worker?.taskGroup;
   const latestReport = worker?.latestReport;
   if (!ended && !(taskGroup && latestReport)) return null;
-  return <div className="type-row rounded-panel bg-panel px-4 py-2 in-[[data-shell=desktop]]:mb-2">
+  return <div className="type-row rounded-panel bg-panel px-4 py-2">
     {ended && <Unsent draft={draft} staging={staging} />}
     <div className="flex items-center justify-between gap-2">
       <div role="status" className="min-w-0">

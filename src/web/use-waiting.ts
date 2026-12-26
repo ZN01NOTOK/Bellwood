@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo } from "react";
 import { useStore, type StoreApi } from "zustand";
@@ -43,12 +44,16 @@ function useWatched(source: WaitingSource, device: DeviceKey, pmId: PmId | null)
 }
 
 function useLive<T>(source: WaitingSource, device: DeviceKey, pmId: PmId | null, data: T, error: unknown, retry: () => void): ReadSource<T> {
-  const state = useStore(source, ({ devices }) => devices.find(({ key }) => key === device)?.state ?? initialState);
-  const { phase, loadError, readAt } = state;
+  const { phase, loadError, snapshot } = useStore(source, useShallow(({ devices }) => {
+    const state = devices.find(({ key }) => key === device)?.state ?? initialState;
+    return { phase: state.phase, loadError: state.loadError, snapshot: state.readAt?.snapshot };
+  }));
   return useMemo(() => {
+    // A Worker pulse advances the project clock without refreshing its waiting list.
+    const readAt = snapshot === undefined ? undefined : source.getState().devices.find(({ key }) => key === device)?.state.readAt;
     const live = hubSource({ phase, readAt, ...(loadError && { loadError }) }, pmId, data, retry);
     return { ...live, error: live.error ?? error ?? null };
-  }, [phase, loadError, readAt, pmId, data, error, retry]);
+  }, [source, device, phase, loadError, snapshot, pmId, data, error, retry]);
 }
 
 /**

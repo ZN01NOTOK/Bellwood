@@ -6,7 +6,7 @@ import {
   buildUiGraph, DESKTOP_ENTRY, drawnBy, isComponent, isPartFile, NEXT_DIR, originOf, partFileOf, partKeyOf, partStatus, patternNames, resolveFrom, walkRuntime,
   type Origin, type UiGraph, type UiModule,
 } from "./ui-graph.ts";
-import { namesTaken, originsOf } from "./ui-module-uses.ts";
+import { indexOf, namesTaken, originsOf } from "./ui-module-uses.ts";
 import { contentOf, settingsRowIssue, shown } from "./ui-settings-row-guard.ts";
 import { branchesOf, finalValues, functionOf, propsOf, resultsOf, staticScope, stringsOf, UNREAD, type SpreadHelper, type StaticProp, type StaticScope } from "./ui-static-value.ts";
 
@@ -28,9 +28,6 @@ type Area = keyof typeof UI_AREAS;
 type Report = (at: AstNode | number, rule: ViewRule, detail: string) => void;
 
 const APP = "src/web/App.tsx";
-/** Counts the finished screens before anything is drawn, from lists that hold nothing but names. */
-const START = "src/web/main.tsx";
-const isScreenList = (file: string): boolean => Object.values(UI_AREAS).some(({ dir }) => file === `${dir}/screens.ts`);
 const CLASS_HELPER = "src/web/lib/utils.ts";
 const LOGIC_PACKAGES = /^(?:react|zustand(?:\/.+)?|@tanstack\/react-(?:query|virtual)|lru-cache)$/;
 const REACT_NAMES = /^(?:use(?:[A-Z]\w*)?|memo|Fragment|Suspense|createContext|startTransition)$/;
@@ -454,12 +451,41 @@ function newPartOf(graph: UiGraph, { file, name, external }: Origin): string | n
   return exports.find((exported) => /^(?:target|pending)$/.test(partStatus(graph, { file, name: exported }))) ?? null;
 }
 
-/** The outgoing desktop and mobile share parts with the new desktop only when both sides may use them. Old exports of a part file count as outgoing code too. */
+// Recovery must render before the desktop chunk loads. Every path to it must start in the desktop branch.
+function desktopBootstrap(module: UiModule, at: AstNode): boolean {
+  const { parents, references } = indexOf(module);
+  const inside = (name: string, node: AstNode) => {
+    const fn = module.decls.get(name);
+    return fn && fn.start <= node.start && node.end <= fn.end;
+  };
+  const privateView = (name: string, allowed: (ref: AstNode) => boolean) => {
+    const fn = module.decls.get(name);
+    if (!fn || fn.type !== "FunctionDeclaration" || parents.get(fn)?.type !== "Program") return false;
+    const uses = references.get(name)?.filter((ref) => ref !== fn.id) ?? [];
+    return uses.length > 0 && uses.every((ref) => ref.type === "JSXIdentifier" && allowed(ref));
+  };
+  if (!inside("Desktop", at) && !["DesktopRecovery", "NextViews"].some((name) =>
+    inside(name, at) && privateView(name, (ref) => !!inside("Desktop", ref)))) return false;
+  return privateView("Desktop", (ref) => {
+    const tag = parents.get(ref);
+    const element = tag && parents.get(tag);
+    const branch = element && parents.get(element);
+    if (!branch || branch.type !== "ConditionalExpression" || branch.consequent !== element || !inside("App", branch)) return false;
+    const test = branch.test as AstNode;
+    return test.type === "UnaryExpression" && test.operator === "!" && (test.argument as AstNode).name === "mobile";
+  });
+}
+
+/** Mobile and shared code may not depend on desktop-only parts, even within a mixed file. */
 function checkOutgoing(graph: UiGraph, module: UiModule, report: Report): void {
   const { file, decls, exports } = module;
   const stop = (at: AstNode | number, origins: readonly Origin[]): void => {
     const name = origins.map((origin) => newPartOf(graph, origin)).find((found) => found !== null);
-    if (name) report(at, "outgoing", `${name} belongs to the new desktop; the outgoing desktop and mobile keep their own look`);
+    if (file === APP && typeof at !== "number" && desktopBootstrap(module, at)) {
+      if (origins.some((origin) => partStatus(graph, origin) === "legacy")) report(at, "entry", "mobile parts cannot render in the desktop shell");
+      if (name && at.type === "JSXIdentifier" && /^(?:Loader|LoadFailed|Confirm)$/.test(name) && origins.length === 1 && partStatus(graph, origins[0]!) === "target") return;
+    }
+    if (name) report(at, "outgoing", `${name} is a desktop part and cannot be used by mobile or shared code`);
   };
   const check = (root: AstNode): void => namesTaken(graph, module, root).forEach((use) => stop(use.at, originsOf(graph, use)));
   if (!isPartFile(file)) return check(module.program);
@@ -485,8 +511,8 @@ function checkOutside(graph: UiGraph, module: UiModule, report: Report): void {
   const { file } = module;
   const isPart = isPartFile(file);
   const edge = (from: string, at: number, dynamic: boolean): void => {
-    const isAllowed = dynamic ? file === APP && from === DESKTOP_ENTRY : file === START && isScreenList(from);
-    if (from.startsWith(NEXT_DIR) && !isAllowed) report(at, "entry", `only ${APP} loads the new desktop, on demand and through ${DESKTOP_ENTRY}`);
+    const isAllowed = dynamic && file === APP && from === DESKTOP_ENTRY;
+    if (from.startsWith(NEXT_DIR) && !isAllowed) report(at, "entry", `only ${APP} loads the desktop, on demand and through ${DESKTOP_ENTRY}`);
     else if (file.startsWith("src/web/") && /\.tsx?$/.test(from) && !graph.modules.has(from)) report(at, "test-code", `${from} is not production code`);
   };
   checkOutgoing(graph, module, report);
@@ -501,7 +527,8 @@ function checkOutside(graph: UiGraph, module: UiModule, report: Report): void {
   walkRuntime(module.program, (node) => {
     if (node.type === "ImportExpression") {
       const path = staticStringValue(node.source);
-      if (path?.startsWith(".")) edge(resolveFrom(file, path), node.start, true);
+      if (path === null && file.startsWith("src/web/")) report(node, "entry", "use a static module path");
+      else if (path?.startsWith(".")) edge(resolveFrom(file, path), node.start, true);
     } else if (node.type === "MemberExpression" && memberPropertyName(node) === "glob" && (node.object as AstNode).type === "MetaProperty") report(node, "entry", "import.meta.glob hides what it loads");
     const text = node.type === "Literal" && typeof node.value === "string" ? node.value : node.type === "TemplateElement" ? (node.value as { raw: string }).raw : "";
     if (!isPart && file.startsWith("src/web/") && /(?:^|\s)(?:t|n[spcw])-[a-z][\w-]*(?:\s|$)|--t-[a-z]|data-(?:look|area)\b/.test(text)) {
@@ -523,7 +550,7 @@ function checkParts(graph: UiGraph, report: (file: string) => Report): void {
   }
 }
 
-/** Checks every web source against the target rules: new views, their layout, and what may connect them to the outgoing code. */
+/** Checks every web source against the target rules: desktop views, their layout and the boundary with mobile. */
 export function checkUiViews(files: ReadonlyMap<string, string>, owners?: UiGraph["owners"]): ViewIssue[] {
   const graph = buildUiGraph(files, owners);
   const issues: ViewIssue[] = [];
@@ -540,6 +567,8 @@ export function checkUiViews(files: ReadonlyMap<string, string>, owners?: UiGrap
   }
   for (const [file, source] of files) {
     const report = reportIn(file);
+    const retired = /desktop-progress|agent-hub\.desktopProgress|Back to current desktop|["']New desktop["']/.exec(source);
+    if (retired) report(retired.index, "entry", "every build must open the same desktop");
     const module = graph.modules.get(file);
     const area = areaOf(file);
     if (!file.startsWith(NEXT_DIR)) {

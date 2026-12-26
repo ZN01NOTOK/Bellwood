@@ -1,5 +1,6 @@
-import { useImperativeHandle, useLayoutEffect, useState } from "react";
+import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import type { AgentVendor } from "../../../shared/index.ts";
 import type { DeviceKey } from "../../devices.ts";
 import { errorLine } from "../../format.ts";
 import { useOwnedAuthCancellation } from "../../provider-sign-in.ts";
@@ -25,6 +26,14 @@ export function ProvidersPage({ device, computers, onClose, escape }: {
   const { deviceKey, status, refreshing } = model;
   const { writable } = useDeviceRead(deviceKey);
   const { sheet, close, open, getCurrent, setMode } = useProviderSheet();
+  const previous = useRef(sheet);
+  useLayoutEffect(() => { previous.current = sheet; }, [sheet]);
+  const restoreFocus = (vendor: AgentVendor, button: HTMLButtonElement) => {
+    const from = previous.current;
+    if (sheet || from?.deviceKey !== deviceKey || from.vendor !== vendor) return;
+    const active = document.activeElement;
+    if (active === document.body || active === button.closest('[role="dialog"]')) button.focus();
+  };
   const item = sheet?.deviceKey === deviceKey ? status?.providers.find(p => p.vendor === sheet.vendor) : undefined;
   const cancel = useOwnedAuthCancellation(sheet?.mode === "signin", item, deviceKey, model.cleanupAuth);
   const [failure, setFailure] = useState<{ key: DeviceKey; text: string } | null>(null);
@@ -69,7 +78,7 @@ export function ProvidersPage({ device, computers, onClose, escape }: {
       ) : (
         <ProviderAccount item={item} model={model} off={!writable} onSwitch={() => setMode("signin", true, sheet)} onDone={() => close(sheet)} />
       ) : (
-        <ProviderList computers={computers} model={model} unknown={unknown} off={!writable}
+        <ProviderList computers={computers} model={model} unknown={unknown} off={!writable} restoreFocus={restoreFocus}
           onOpen={(vendor, signin) => open(signin ? { vendor, deviceKey, mode: "signin", returnToAccount: false } : { vendor, deviceKey, mode: "account" })} />
       )}
     </TargetPanel>

@@ -18,6 +18,7 @@ export function SecurityPage({ onClose }: { onClose: () => void }) {
   const model = useBrowserSessions({ pollWhileActive: qr.polling });
   const { sessions, loadError, allError, rowErrors, busy, confirmingSelf, confirmingAll, setConfirmingSelf, setConfirmingAll, refresh } = model;
   const now = useNow(MINUTE_TICK_MS);
+  if (confirmingAll && loadError !== null) setConfirmingAll(false);
   const error = (sessions && loadError) ?? qr.error ?? allError ?? Object.values(rowErrors)[0];
   return (
     <TargetPanel place="settings" title="Security & Access" onClose={onClose}
@@ -35,7 +36,7 @@ export function SecurityPage({ onClose }: { onClose: () => void }) {
       </div>
       <div>
         <GroupTitle name="Signed-in browsers" action={
-          <TargetButton size="small" busy={busy === "all"} off={busy !== null}
+          <TargetButton size="small" busy={busy === "all"} off={busy !== null || sessions === null || loadError !== null}
             onBlur={() => setConfirmingAll(false)}
             onClick={() => confirmingAll ? model.signOutAll() : setConfirmingAll(true)}>
             {confirmingAll ? "Sign out all?" : "Sign out all"}

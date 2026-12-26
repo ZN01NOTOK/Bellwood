@@ -22,8 +22,7 @@ export const POPUP_SEARCH_MAX_CHARS = 128;
 // How long a question that was answered elsewhere keeps saying so.
 export const ANSWERED_NOTICE_MS = 2_000;
 export const TOAST_MS = 4_000;
-// A load that takes longer than this offers the way out of the new desktop. A normal one never shows it.
-export const WAY_OUT_AFTER_MS = 3_000;
+export const DESKTOP_RETRY_AFTER_MS = 3_000;
 // Under the fade at the top of the conversation with Router.
 export const ROUTER_CARD_TOP_PX = 24;
 export const NEAR_BOTTOM_DISTANCE_PX = 80;
@@ -166,7 +165,6 @@ export const PROJECT_FILES_STALE_MS = 10_000;
 export const PROJECT_FILES_EXPANDED_MAX = 200;
 // Folders read at once, well below what a computer answers at a time, so a large tree never runs into its limit.
 export const PROJECT_FILES_READS_MAX = 6;
-export const PROVIDERS_SPLIT_MIN_REM = 48;
 export const PROVIDER_AUTH_FLOW_TRACK_MAX = 64;
 export const MEMORY_AUDIT_CACHE_MAX = 32;
 export const MEMORY_TREE_AUDIT_CACHE_MAX = 16;
@@ -182,7 +180,6 @@ export const LIGHTBOX_CLICK_SLOP_PX = 4;
 export const LIGHTBOX_PAN_STEP_PX = 48;
 export const WORK_SEARCH_DELAY_MS = 200;
 export const WORK_PAGE_EDGE_PX = 160;
-export const WORK_GROUP_PREVIEW = 3;
 // One project event often brings several changes; a list on screen is read once for all of them.
 export const WORK_REREAD_DELAY_MS = 16;
 export const WORK_REREAD_MAX_WAIT_MS = 2_000;

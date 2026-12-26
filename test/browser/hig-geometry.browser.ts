@@ -4,8 +4,11 @@ import { resolve } from "node:path";
 import { after, before, it } from "node:test";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { API_PATHS } from "../../src/shared/api.ts";
+import { UI_TARGET } from "../../src/shared/ui-target.ts";
 import { SPACE_REM, UI_SCALE_ROOT_PX } from "../../src/shared/ui-tokens.ts";
 import { authCookieForContext, startWorkbench } from "../e2e/workbench-browser.ts";
+import { guardedClick } from "../ui-polish/screen-actions.ts";
+import { desktopSpec } from "../ui-polish/scan-spec.ts";
 import { runMachineChecks } from "../ui-polish/checks.ts";
 import { inPage } from "../ui-polish/in-page-api.ts";
 import { seedScenario, workerReport } from "../ui-polish/seed.ts";
@@ -20,7 +23,7 @@ import {
 const STYLES_CSS = readFileSync(resolve(import.meta.dirname, "../../src/web/styles.css"), "utf8").replace(
   /^@import\s+["']tailwindcss["'];\s*$/m,
   "",
-);
+).replace('@import "./ui/target.css";', readFileSync(resolve(import.meta.dirname, "../../src/web/ui/target.css"), "utf8"));
 
 let browser: Browser;
 
@@ -75,11 +78,11 @@ void it("keeps project list labels and group icons still while hovering a pinned
   const { pmId } = await workbench.client.createPm({ name: "Pinned example", persona: "" });
   assert.ok((await workbench.client.putJson(API_PATHS.pmPin(pmId), { pinned: true })).ok);
   const page = await workbench.openPage();
-  const list = page.locator("nav[aria-label=Workspace]");
-  const label = list.locator('[aria-label="Pinned"] .project-identity > span');
+  const list = page.locator("nav[aria-label=Projects]");
+  const label = list.locator('[aria-label="Pinned"] .t-row-name');
   const box = await label.boundingBox();
   assert.ok(box);
-  const landmarks = list.locator('[aria-label="Project managers"] header svg, .project-identity > span');
+  const landmarks = list.locator('.t-group svg, .t-row-name');
   const sample = () => landmarks.evaluateAll(elements => elements.map(el => {
     const icon = el as unknown as { getBoundingClientRect(): { x: number; y: number }; getAnimations(): unknown[] };
     const { x, y } = icon.getBoundingClientRect();
@@ -91,11 +94,16 @@ void it("keeps project list labels and group icons still while hovering a pinned
   for (const y of [box.y + box.height / 2, box.y + box.height - 0.9]) {
     await page.mouse.move(box.x + box.width + 60, y);
     await page.mouse.move(box.x + box.width / 2, y);
-    assert.ok(await list.locator('[aria-label="Pinned"] .project-identity > span:hover').isVisible());
+    assert.ok(await list.locator('[aria-label="Pinned"] .t-row-name:hover').isVisible());
     assert.ok(await list.getByRole("button", { name: "Unpin Pinned example" }).isVisible());
     assert.deepEqual(await sample(), before);
   }
 });
+
+async function openWork(page: Page) {
+  const work = page.getByRole("button", { name: "Work", exact: true });
+  if (await work.getAttribute("aria-pressed") !== "true") await work.click();
+}
 
 async function checkRowHover(page: Page, row: Locator) {
   await page.mouse.move(0, 0);
@@ -130,10 +138,11 @@ void it("applies desktop project and Work row fills on the first frame of pointe
       s.pm("other", "Other", s.repo("other"));
       const pm = s.pm("owner", "Owner", s.repo("owner"));
       hash = "#/c/" + pm.conversationId;
-      for (const title of ["Summary", "First check", "Second check"]) {
-        const { worker } = s.ledger.hubCall(pm.sessionId, "worker.start", {
-          title, task: "Inspect", noWorktree: true, ...(title === "Summary" ? {} : { group: "Checks" }),
-        }).data;
+      const job = { task: "Inspect", noWorktree: true };
+      const summary = s.ledger.hubCall(pm.sessionId, "worker.start", { ...job, title: "Summary" }).data.worker;
+      const first = s.ledger.hubCall(pm.sessionId, "worker.start", { ...job, title: "First check", newGroup: "Checks", requestId: "first" }).data.worker;
+      const second = s.ledger.hubCall(pm.sessionId, "worker.start", { ...job, title: "Second check", groupId: first.taskGroup!.id, requestId: "second" }).data.worker;
+      for (const worker of [summary, first, second]) {
         s.ledger.hubCall(pm.sessionId, "worker.end", { workerId: worker.id });
       }
       s.ledger.hubCall(pm.sessionId, "ask", { text: "Proceed?", options: ["Yes", "No"] });
@@ -141,31 +150,33 @@ void it("applies desktop project and Work row fills on the first frame of pointe
   } });
   t.after(() => workbench.close());
   const page = await workbench.openPage({ hash });
-  await page.getByRole("button", { name: "Show work panel" }).click();
-  await checkRowHover(page, page.locator(".project-row:not(.row-selected)"));
-  await checkRowHover(page, page.locator(".work-item-row"));
+  await openWork(page);
+  const side = page.locator('section[data-place="side"]');
+  const rows = side.locator("button.t-row-main");
+  const row = (text: string) => rows.filter({ hasText: text });
+  await checkRowHover(page, page.getByRole("navigation").locator("button.t-row-main").filter({ hasText: "Other" }));
+  await checkRowHover(page, row("Proceed?"));
   for (const view of ["Recent", "History"]) {
     if (view === "History") {
-      await page.getByRole("button", { name: "View all history" }).click();
-      await page.getByRole("heading", { name: "History" }).waitFor();
+      await side.getByRole("button", { name: "Done", exact: true }).click();
+      await side.getByRole("textbox", { name: "Search work history" }).waitFor();
     }
     await t.test(view, async () => {
-      const rows = page.locator(".work-completed-row, [data-panel-row]").filter({ visible: true });
-      await checkRowHover(page, rows.filter({ hasText: "Summary" }));
-      const group = rows.filter({ hasText: "Checks" });
-      const fill = await checkRowHover(page, group);
-      const toggle = group.getByRole("button");
-      await toggle.click();
-      await checkRowHover(page, rows.filter({ hasText: "First check" }));
-      assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-      assert.equal(await group.evaluate(el => el.ownerDocument.defaultView.getComputedStyle(el).backgroundColor), fill);
-      await toggle.click();
-      assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+      await checkRowHover(page, row("Summary"));
+      await checkRowHover(page, row("First check"));
+      await checkRowHover(page, row("Second check"));
     });
   }
+  await side.getByRole("textbox", { name: "Search work history" }).fill("Checks");
+  const group = row("Checks G");
+  const fill = await checkRowHover(page, group);
+  await group.click();
+  await checkRowHover(page, row("First check"));
+  await side.getByRole("button", { name: "Back", exact: true }).click();
+  assert.equal(await checkRowHover(page, group), fill);
 });
 
-void it("insets the desktop report title and chevron equally and keeps the phone dot flush", async (t) => {
+void it("keeps the report status and trailing detail aligned and the phone dot flush", async (t) => {
   let hash = "";
   const workbench = await startWorkbench({ async seed({ home, dir }) {
     await seedScenario({ home, projectsDir: resolve(dir, "projects"), scenario(s) {
@@ -179,13 +190,14 @@ void it("insets the desktop report title and chevron equally and keeps the phone
     const page = await workbench.browser.newPage({ hasTouch: mobile, viewport: { width: mobile ? 390 : 1440, height: 844 } });
     await page.context().addCookies([authCookieForContext(workbench.origin, workbench.client.cookie)]);
     await page.goto(workbench.origin + "/" + hash);
-    const row = page.locator("article[data-worker-report] > button[data-bubble]");
-    const inset = SPACE_REM.px14 * UI_SCALE_ROOT_PX.md;
+    const row = mobile ? page.locator("article[data-worker-report] > button[data-bubble]")
+      : page.getByRole("log").locator("button.t-row-main").filter({ hasText: "Check layout" });
+    const inset = (mobile ? SPACE_REM.px14 : UI_TARGET.rhythmRem.row.padX) * UI_SCALE_ROOT_PX.md;
     const measure = () => row.evaluate((button, phone) => {
       const bounds = button.getBoundingClientRect();
-      const leading = button.querySelector(phone ? "[data-dot]" : '[title="Check layout"]')!.getBoundingClientRect();
-      const arrow = button.querySelector(":scope > svg:last-child")!.getBoundingClientRect();
-      return [leading.left - bounds.left, bounds.right - arrow.right];
+      const leading = button.querySelector(phone ? "[data-dot]" : ".t-slot")!.getBoundingClientRect();
+      const end = button.querySelector(phone ? ":scope > svg:last-child" : ".t-row-end")!.getBoundingClientRect();
+      return [leading.left - bounds.left, bounds.right - end.right];
     }, mobile);
     assert.deepEqual(await measure(), [mobile ? 0 : inset, inset]);
     if (mobile) continue;
@@ -193,7 +205,7 @@ void it("insets the desktop report title and chevron equally and keeps the phone
     await row.hover();
     assert.deepEqual(await measure(), [inset, inset]);
     await row.click();
-    await page.locator(".work-panel [data-worker-report]").filter({ hasText: "Blocked" }).waitFor();
+    await page.locator('section[data-place="side"]').getByText("Blocked", { exact: true }).waitFor();
     await page.mouse.move(0, 0);
     assert.deepEqual(await measure(), [inset, inset]);
   }
@@ -201,11 +213,8 @@ void it("insets the desktop report title and chevron equally and keeps the phone
 
 function dividerLine(divider: Locator) {
   return divider.evaluate(el => {
-    const { getComputedStyle } = globalThis as unknown as {
-      getComputedStyle(element: unknown, pseudo: string): { width: string; backgroundColor: string };
-    };
-    const style = getComputedStyle(el, "::after");
-    return { width: style.width, color: style.backgroundColor };
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
+    return { width: style.width, color: style.backgroundColor, outline: style.outlineStyle };
   });
 }
 
@@ -214,15 +223,18 @@ void it("tracks divider hover, retained focus and dragging across the full resiz
   t.after(() => workbench.close());
   const { conversationId } = await workbench.client.createPm({ name: "Dividers", persona: "" });
   const page = await workbench.openPage({ hash: "#/c/" + conversationId, viewport: { width: 1440, height: 900 } });
-  await page.getByRole("button", { name: "Show work panel" }).click();
-  const joint = page.locator('[data-seam="joint"]');
-  const gap = page.locator('[data-seam="gap"]');
+  await openWork(page);
+  const joint = page.getByRole("separator", { name: "Resize project list" });
+  const gap = page.getByRole("separator", { name: "Resize side panel" });
   await gap.waitFor();
   const away = () => page.mouse.move(720, 450);
   await away();
-  const rest = await dividerLine(joint);
-  assert.equal(rest.color, "rgba(0, 0, 0, 0)");
+  assert.equal((await dividerLine(joint)).color, "rgb(255, 255, 255)");
+  assert.equal((await dividerLine(gap)).color, "rgb(235, 235, 235)");
+  const missingHover: string[] = [];
   for (const [divider, other] of [[joint, gap], [gap, joint]] as const) {
+    const rest = await dividerLine(divider);
+    const otherRest = await dividerLine(other);
     const box = await divider.boundingBox();
     assert.ok(box);
     const y = box.y + box.height / 2;
@@ -237,8 +249,8 @@ void it("tracks divider hover, retained focus and dragging across the full resiz
     await divider.click();
     await away();
     assert.ok(await divider.and(page.locator(":focus:not(:focus-visible)")).isVisible());
-    assert.deepEqual(await dividerLine(other), rest);
-    assert.deepEqual(await line(), hover, "pointer focus persists off the divider");
+    assert.deepEqual(await dividerLine(other), otherRest);
+    assert.deepEqual(await line(), rest, "only keyboard focus paints the outline");
     await page.mouse.click(720, y);
     assert.deepEqual(await line(), rest);
 
@@ -256,7 +268,9 @@ void it("tracks divider hover, retained focus and dragging across the full resiz
       await page.mouse.move(x + offset, y);
       const cursor = await page.evaluate<string>("getComputedStyle(document.documentElement).cursor");
       assert.equal(cursor === "ew-resize", inside, label + " cursor");
-      assert.deepEqual(await line(), hover, label + " with focus");
+      const retained = await line();
+      if (inside && retained.color !== hover.color) missingHover.push(label);
+      else assert.deepEqual(retained, inside ? hover : rest, label + " with focus");
       await page.mouse.down();
       await page.mouse.move(x + offset + delta, y, { steps: 3 });
       const moved = await divider.boundingBox();
@@ -266,7 +280,8 @@ void it("tracks divider hover, retained focus and dragging across the full resiz
         const drag = await line();
         assert.equal(drag.width, "1px");
         assert.notEqual(drag.color, rest.color);
-        assert.notEqual(drag.color, hover.color);
+        assert.equal(drag.color, hover.color);
+        assert.equal(await divider.getAttribute("data-separator"), "active");
       }
       await page.mouse.up();
       if (inside) assert.deepEqual(await line(), rest, label + " on release");
@@ -280,10 +295,17 @@ void it("tracks divider hover, retained focus and dragging across the full resiz
     await page.keyboard.press("Tab");
     await page.keyboard.press("Shift+Tab");
     const keyboard = await line();
-    assert.equal(keyboard.width, "2px");
+    assert.equal(keyboard.width, "1px");
+    assert.equal(keyboard.outline, "solid");
+    assert.equal((await focusStyle(divider)).outline, "1px solid");
     assert.notEqual(keyboard.color, hover.color);
+    await divider.hover();
+    assert.deepEqual(await line(), keyboard, "hover must preserve keyboard focus");
+    await away();
+    assert.deepEqual(await line(), keyboard);
     await page.keyboard.press("Tab");
   }
+  assert.deepEqual(missingHover, [], "Re-entering a focused divider should show the resize target");
 });
 
 void it("keeps the PM name and every touch action visible on a narrow phone at XL", async (t) => {
@@ -344,53 +366,36 @@ async function checkFrameRing(frame: Locator) {
   assert.equal((await focusStyle(frame)).edges.outline, "none");
 }
 
-function focusColors(page: Page) {
-  return page.evaluate<{ resting: string; focused: string; highlight: string }>(`(() => {
-    const probe = document.querySelector(".composer-frame").appendChild(document.createElement("span"));
-    probe.style.cssText = "position: absolute; background: var(--composer-surface); outline-color: Highlight";
-    const css = getComputedStyle(probe);
-    const resting = css.backgroundColor;
-    const highlight = css.outlineColor;
-    probe.style.backgroundColor = "var(--hover-strong)";
-    const focused = css.backgroundColor;
-    probe.remove();
-    return { resting, focused, highlight };
-  })()`);
-}
-
 async function checkDesktopFocus(page: Page) {
-  const frame = page.locator('[data-shell="desktop"] .composer-frame');
+  const frame = page.locator('section[data-place="chat"] .t-box');
   const input = frame.locator("textarea");
+  const add = frame.getByRole("button", { name: "Add files" });
   for (const colorScheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme });
     await page.locator(`html[data-ui-theme="${colorScheme}"]`).waitFor();
-    await checkFrameRing(page.locator(".card-reply-row"));
-    const colors = await focusColors(page);
+    const spec = desktopSpec("md", colorScheme, false);
     await input.focus();
     const scripted = await focusStyle(frame);
-    const plain = { outline: "none", border: "0px", shadow: "none" };
-    assert.deepEqual(scripted.edges, plain);
-    assert.equal(scripted.fill, colors.focused);
+    assert.equal(scripted.fill, spec.raised);
+    assert.ok(scripted.edges.shadow.startsWith(spec.edge + " 0px 0px 0px 1px"));
     await page.keyboard.press("Shift+Tab");
     assert.equal(await frame.locator("textarea:focus").count(), 0);
     const resting = await focusStyle(frame);
-    assert.equal(resting.fill, colors.resting);
-    assert.deepEqual(resting.edges, plain);
+    assert.ok(resting.edges.shadow.startsWith(spec.rim + " 0px 0px 0px 1px"));
     const bounds = await frame.boundingBox();
     await page.keyboard.press("Tab");
     assert.ok(await frame.locator("textarea:focus-visible").isVisible());
     const focused = await focusStyle(frame);
-    assert.notEqual(focused.fill, resting.fill, colorScheme + " composer focus must change the fill");
-    assert.equal(focused.fill, colors.focused);
-    assert.equal(focused.outline, "2px solid");
-    assert.equal(focused.offset, "2px");
-    assert.equal(focused.color, colorScheme === "dark" ? "rgb(146, 146, 146)" : "rgb(120, 120, 120)");
+    assert.deepEqual(focused, scripted);
     assert.deepEqual(await frame.boundingBox(), bounds);
-    assert.deepEqual((await focusStyle(input)).edges, plain);
     await page.keyboard.type("draft");
     assert.deepEqual(await focusStyle(frame), focused);
     await page.keyboard.press("Tab");
-    assert.equal(await frame.locator("textarea:focus").count(), 0);
+    assert.ok(await add.and(page.locator(":focus-visible")).isVisible());
+    const ring = await focusStyle(add);
+    assert.equal(ring.outline, "2px solid");
+    assert.equal(ring.color, spec.focus);
+    assert.equal(ring.offset, "2px");
     assert.deepEqual(await focusStyle(frame), resting);
     await page.keyboard.press("Shift+Tab");
     assert.ok(await frame.locator("textarea:focus").isVisible());
@@ -406,94 +411,107 @@ async function checkDesktopFocus(page: Page) {
     await input.click();
     assert.deepEqual(await focusStyle(frame), scripted);
   }
+}
 
+void it("shows keyboard focus on the message field in forced colors", async (t) => {
+  const workbench = await startWorkbench();
+  t.after(() => workbench.close());
+  const { conversationId } = await workbench.client.createPm({ name: "Contrast", persona: "" });
+  const page = await workbench.openPage({ hash: "#/c/" + conversationId });
+  const frame = page.locator(".t-box");
+  const input = frame.locator("textarea");
   await page.emulateMedia({ forcedColors: "active" });
   await input.focus();
   await page.keyboard.press("Shift+Tab");
-  assert.equal((await focusStyle(input)).edges.outline, "none");
   await page.keyboard.press("Tab");
   assert.ok(await frame.locator("textarea:focus-visible").isVisible());
   const forced = await focusStyle(input);
-  assert.equal((await focusStyle(frame)).edges.outline, "none");
   assert.equal(forced.outline, "2px solid");
   assert.equal(forced.offset, "-2px");
-  assert.equal(forced.color, (await focusColors(page)).highlight);
-}
+  const highlight = await input.evaluate(el => {
+    const probe = el.ownerDocument.createElement("span");
+    el.ownerDocument.body.appendChild(probe);
+    probe.style.outlineColor = "Highlight";
+    const color = el.ownerDocument.defaultView.getComputedStyle(probe).outlineColor;
+    probe.remove();
+    return color;
+  });
+  assert.equal(forced.color, highlight);
+});
 
 void it("keeps Send reachable with ten attachments and a long draft at XL", async (t) => {
   const workbench = await startWorkbench();
   t.after(() => workbench.close());
   const { conversationId } = await workbench.client.createPm({ name: "Attachments", persona: "" });
   const page = await workbench.openPage({ hash: "#/c/" + conversationId, uiScale: "xl", viewport: { width: 960, height: 560 } });
-  const frame = page.locator(".composer-frame");
+  const frame = page.locator(".t-box");
   await frame.locator("textarea").fill("line\n".repeat(18) + "end");
   const files = Array.from({ length: 10 }, (_, i) => ({ name: `sprint-report-revision-${i}.txt`, mimeType: "text/plain", buffer: Buffer.from("example") }));
   await page.locator('input[type="file"]').first().setInputFiles(files);
   const remove = frame.getByRole("button", { name: /^Remove sprint/ });
   await remove.nth(9).waitFor();
   const send = frame.getByRole("button", { name: "Send", exact: true });
+  const unreachable: number[] = [];
   for (const width of [960, 1120]) {
     await page.setViewportSize({ width, height: 560 });
     const box = await send.boundingBox();
-    assert.ok(box && box.y >= 0 && box.y + box.height <= 560);
+    assert.ok(box);
+    if (box.y < 0 || box.y + box.height > 560) {
+      unreachable.push(width);
+      continue;
+    }
     await send.click({ trial: true });
   }
+  assert.deepEqual(unreachable, [], "Send must stay inside the 560px viewport");
   await remove.last().click();
   assert.equal(await remove.count(), 9);
 });
 
 void it("keeps wrapping decision options aligned and shows focus on the reply and composer", async (t) => {
-  const workbench = await startWorkbench();
+  let hash = "";
+  const workbench = await startWorkbench({ async seed({ home, dir }) {
+    await seedScenario({ home, projectsDir: resolve(dir, "projects"), scenario(s) {
+      const pm = s.pm("owner", "Wrapping options", s.repo("owner"));
+      hash = "#/c/" + pm.conversationId;
+      s.ledger.hubCall(pm.sessionId, "ask", {
+        text: "Select a retry policy", options: ["Keep retrying until the connection recovers. ".repeat(4), "Stop"],
+      });
+    } });
+  } });
   t.after(() => workbench.close());
-  const { conversationId } = await workbench.client.createPm({ name: "Wrapping options", persona: "" });
-  const page = await workbench.openPage({ hash: "#/c/" + conversationId, viewport: { width: 960, height: 560 } });
-  const withOptions = (target: Page) => target.route("**/api/state*", async route => {
-    const response = await route.fetch();
-    const state = await response.json();
-    const view = state.conversations.find((c: { conversation: { id: number } }) => c.conversation.id === conversationId);
-    view.messages.push({
-      id: 950001, conversationId, sessionId: null, workerId: null, sender: "agent", kind: "text",
-      text: "Select a retry policy", meta: { needsUser: true, options: ["Keep retrying until the connection recovers. ".repeat(5), "Stop"] },
-      collapsed: false, dedupeKey: "ask:" + conversationId + ":950001", status: null, failureReason: null,
-      createdAt: Date.now(), updatedAt: Date.now(),
+  await t.test("Desktop", async () => {
+    const page = await workbench.openPage({ hash, viewport: { width: 960, height: 560 } });
+    const option = page.locator(".t-answer").first();
+    await option.waitFor({ timeout: 5000 });
+    const geometry = await option.evaluate(el => {
+      const css = el.ownerDocument.defaultView.getComputedStyle(el);
+      const marker = el.querySelector(".t-answer-letter").getBoundingClientRect();
+      const box = el.closest(".t-box");
+      const reply = box.querySelector("textarea").getBoundingClientRect();
+      const question = box.querySelector(".t-question-text").getBoundingClientRect();
+      const send = box.querySelector('[aria-label="Reply"]').getBoundingClientRect();
+      const button = el.getBoundingClientRect();
+      return { height: button.height, radius: css.borderRadius, padding: css.paddingLeft,
+        text: question.left - reply.left, left: marker.left - reply.left, right: send.right };
     });
-    await route.fulfill({ response, json: state });
-  });
-  await withOptions(page);
-  await page.reload();
-  const option = page.locator("[data-ask-option]").first();
-  await option.waitFor({ timeout: 5000 });
-  const geometry = await option.evaluate(el => {
-    type Box = { getBoundingClientRect(): { left: number; right: number; height: number } };
-    const { document, getComputedStyle } = globalThis as unknown as {
-      document: { querySelector(selector: string): Box | null };
-      getComputedStyle(element: unknown): { borderRadius: string; paddingLeft: string };
-    };
-    const css = getComputedStyle(el);
-    const button = el as unknown as Box & { firstElementChild: Box };
-    const marker = button.firstElementChild.getBoundingClientRect();
-    const reply = document.querySelector("[data-card-reply] textarea")!.getBoundingClientRect();
-    const input = document.querySelector(".composer-frame textarea")!;
-    const start = input.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(input).paddingLeft);
-    const send = document.querySelector('[data-card-reply] [aria-label="Send"]')!.getBoundingClientRect();
-    const composer = document.querySelector('.composer-frame [aria-label="Send"]')!.getBoundingClientRect();
-    return { height: button.getBoundingClientRect().height, radius: css.borderRadius, padding: css.paddingLeft,
-      text: start - reply.left, left: marker.left - reply.left, right: send.right - composer.right };
-  });
-  assert.ok(geometry.height > 44);
-  assert.equal(geometry.radius, "16px");
-  assert.equal(geometry.padding, "16px");
-  assert.ok(Math.abs(geometry.text) <= 1 && Math.abs(geometry.left) <= 1 && Math.abs(geometry.right) <= 1, JSON.stringify(geometry));
+    assert.ok(geometry.height > 44);
+    assert.equal(geometry.radius, "14px");
+    assert.equal(geometry.padding, "12px");
+    assert.ok(Math.abs(geometry.text) <= 1 && Math.abs(geometry.left) <= 1, JSON.stringify(geometry));
 
-  await checkDesktopFocus(page);
-  await page.emulateMedia({ forcedColors: "none" });
-  await page.locator('nav[aria-label="Workspace"]').getByRole("button", { name: /Router/ }).click();
-  await page.getByRole("log", { name: "Router timeline" }).waitFor();
-  const router = page.locator(".composer-frame");
-  await router.locator("textarea:focus").waitFor();
-  await page.keyboard.type("draft");
-  assert.equal(await router.locator("textarea").inputValue(), "draft");
-  assert.equal((await focusStyle(router)).edges.outline, "none");
+    await checkDesktopFocus(page);
+    await guardedClick(page.getByRole("button", { name: "Not now", exact: true }));
+    const send = await page.getByRole("button", { name: "Send", exact: true }).boundingBox();
+    assert.ok(send && Math.abs(send.x + send.width - geometry.right) <= 1);
+    await checkDesktopFocus(page);
+    await page.locator('nav[aria-label="Projects"]').getByRole("button", { name: /Router/ }).click();
+    await page.getByRole("region", { name: "Router", exact: true }).getByRole("log").waitFor();
+    const router = page.locator(".t-box");
+    await router.locator("textarea:focus").waitFor();
+    await page.keyboard.type("draft");
+    assert.equal(await router.locator("textarea").inputValue(), "draft");
+    assert.equal((await focusStyle(router)).edges.outline, "none");
+  });
 
   for (const scale of ["md", "sm"]) {
     const phone = await workbench.browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
@@ -502,8 +520,7 @@ void it("keeps wrapping decision options aligned and shows focus on the reply an
       const { localStorage } = globalThis as unknown as { localStorage: { setItem(key: string, value: string): void } };
       localStorage.setItem("agent-hub.uiScale", value);
     }, scale);
-    await withOptions(phone);
-    await phone.goto(workbench.origin + "/#/c/" + conversationId);
+    await phone.goto(workbench.origin + "/" + hash);
     const stop = phone.locator("[data-ask-option]").filter({ hasText: "Stop" });
     await stop.scrollIntoViewIfNeeded();
     const box = await stop.boundingBox();
@@ -603,85 +620,31 @@ void it("reports zero HIG findings on compliant real DOM and catches all 5 viola
   assert.ok(rules.has("machine:status-icon-sync"), "expected machine:status-icon-sync");
 });
 
-void it("steps down panel header and scroll body padding from 1.25rem to 1rem inside narrow <= 22rem .work-panel containers", async (t) => {
-  const context = await browser.newContext({ viewport: { width: 960, height: 640 } });
-  const page = await context.newPage();
-  t.after(() => context.close());
-
-  const html = `<!doctype html><html><head><style>
+void it("keeps the settings header and scroll body aligned at wide and narrow panel widths", async (t) => {
+  const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
+  t.after(() => page.close());
+  await page.setContent(`<!doctype html><style>
     ${STYLES_CSS}
-    html { font-size: 16px; }
+    html { font-size: 16px; --font-ui: system-ui; }
     body { margin: 0; }
-    .work-panel { display: flex; flex-direction: column; }
-    [data-panel-header="tabs"] {
-      height: var(--header-height);
-      padding-left: var(--header-pad-start);
-      padding-right: var(--header-pad-icon-edge);
-      display: flex;
-      align-items: center;
-    }
-  </style></head><body>
-    <aside id="panel" class="work-panel" aria-label="Work panel" style="width: 400px;">
-      <header data-panel-header="tabs" class="work-panel-header"><span>Active</span></header>
-      <div data-panel-body="scroll" class="right-rail-scroll"><p>Task Graph</p></div>
-    </aside>
-  </body></html>`;
-
-  await page.setContent(html);
-
-  interface MinimalStyle {
-    paddingLeft: string;
-    paddingRight: string;
-    width: string;
+  </style>
+  <section class="t-panel" data-place="settings" aria-label="General">
+    <header class="t-panel-head"><span>General</span></header>
+    <div class="t-panel-body" data-mode="scroll">
+      <div class="t-set"><div class="t-set-row"><div class="t-set-main"><span>Theme</span></div></div></div>
+    </div>
+  </section>`);
+  for (const width of [400, 300]) {
+    await page.locator(".t-panel").evaluate((el, size) => { el.style.width = size + "px"; }, width);
+    const padding = await page.locator(".t-panel-head, .t-panel-body, .t-set-main").evaluateAll(elements => elements.map(el => {
+      const css = el.ownerDocument.defaultView.getComputedStyle(el);
+      return [css.paddingLeft, css.paddingRight];
+    }));
+    assert.deepEqual(padding, [["28px", "20px"], ["16px", "16px"], ["12px", "12px"]]);
+    const snapshot = await page.evaluate(inPage.collectHigGeometryInPage);
+    assert.equal(snapshot.headerKeylines.length, 1);
+    assert.deepEqual(headerKeylineSyncHits(snapshot.headerKeylines), []);
   }
-  interface MinimalElement {
-    style: MinimalStyle;
-  }
-  interface MinimalDom {
-    document: {
-      querySelector(selector: string): MinimalElement | null;
-      getElementById(id: string): MinimalElement | null;
-    };
-    getComputedStyle(el: MinimalElement): MinimalStyle;
-  }
-
-  const measure = () =>
-    page.evaluate(() => {
-      const dom = globalThis as unknown as MinimalDom;
-      const header = dom.document.querySelector("[data-panel-header]")!;
-      const body = dom.document.querySelector('[data-panel-body="scroll"]')!;
-      const hs = dom.getComputedStyle(header);
-      const bs = dom.getComputedStyle(body);
-      return {
-        headerPaddingLeft: hs.paddingLeft,
-        headerPaddingRight: hs.paddingRight,
-        bodyPaddingLeft: bs.paddingLeft,
-        bodyPaddingRight: bs.paddingRight,
-      };
-    });
-
-  assert.deepEqual(await measure(), {
-    headerPaddingLeft: "20px",
-    headerPaddingRight: "12px",
-    bodyPaddingLeft: "20px",
-    bodyPaddingRight: "20px",
-  });
-  const wideSnap = await page.evaluate(inPage.collectHigGeometryInPage);
-  assert.deepEqual(headerKeylineSyncHits(wideSnap.headerKeylines), []);
-
-  await page.evaluate(() => {
-    const dom = globalThis as unknown as MinimalDom;
-    dom.document.getElementById("panel")!.style.width = "300px";
-  });
-
-  assert.deepEqual(await measure(), {
-    headerPaddingLeft: "16px",
-    headerPaddingRight: "8px",
-    bodyPaddingLeft: "16px",
-    bodyPaddingRight: "16px",
-  });
-  const narrowSnap = await page.evaluate(inPage.collectHigGeometryInPage);
-  assert.deepEqual(headerKeylineSyncHits(narrowSnap.headerKeylines), []);
 });
 
 void it("catches concentric-radius violations on resting ghost buttons and verifies PanelHeader buttons across md and xl", async (t) => {
@@ -712,27 +675,26 @@ void it("catches concentric-radius violations on resting ghost buttons and verif
   );
 
   for (const [scale, rootPx, radiusCss, shouldFail] of [
-    ["md", 16, "var(--radius-xs)", false],
-    ["xl", 19, "var(--radius-xs)", false],
-    ["md", 16, "var(--radius-panel)", true],
-    ["xl", 19, "var(--radius-panel)", true],
+    ["md", 16, "12px", false],
+    ["xl", 19, "9.75px", false],
+    ["md", 16, "4px", true],
+    ["xl", 19, "4px", true],
   ] as const) {
     const headerHtml = `<!doctype html><html data-ui-scale="${scale}"><head><style>
       ${STYLES_CSS}
-      :root { --radius-xs: 4px; --radius-sm: 8px; --radius-panel: 12px; }
       body { margin: 0; background: #fff; }
       .work-panel {
         width: 300px;
-        border-radius: ${shouldFail ? "var(--radius-panel)" : "0"};
+        border-radius: var(--t-radius-window);
         overflow: hidden;
-        background: var(--background);
+        background: var(--t-base);
         display: flex;
         flex-direction: column;
       }
       header {
-        height: var(--header-height);
-        padding-left: var(--header-pad-icon-edge);
-        padding-right: var(--header-pad-icon-edge);
+        height: var(--t-header-height);
+        padding-left: var(--t-header-pad-end);
+        padding-right: var(--t-header-pad-end);
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -748,8 +710,8 @@ void it("catches concentric-radius violations on resting ghost buttons and verif
         align-items: center;
         justify-content: center;
       }
-      .hdr-btn:hover { background: var(--hover); }
-      .hdr-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+      .hdr-btn:hover { background: var(--t-hover); }
+      .hdr-btn:focus-visible { outline: 2px solid var(--t-ink); outline-offset: 1px; }
     </style></head><body>
       <aside class="work-panel" aria-label="Work panel">
         <header data-panel-header="detail">
@@ -775,10 +737,10 @@ void it("catches concentric-radius violations on resting ghost buttons and verif
       };
     });
     assert.ok(Math.abs(actual.rootPx - rootPx) < 0.05, `scale ${scale}: expected root ${rootPx}px, got ${actual.rootPx}px`);
-    assert.equal(actual.panelRadius, shouldFail ? "12px" : "0px");
+    assert.equal(actual.panelRadius, "24px");
 
     const restingSnap = await page.evaluate(inPage.collectHigGeometryInPage);
-    if (shouldFail) assert.ok(restingSnap.radiiPairs.length >= 2, `scale ${scale}: expected corner-coupled header button pairs`);
+    assert.ok(restingSnap.radiiPairs.length >= 2, `scale ${scale}: expected corner-coupled header button pairs`);
     const restingHits = concentricRadiusHits(restingSnap.radiiPairs);
     if (shouldFail) {
       assert.ok(restingHits.length > 0, `expected concentric-radius failure for ${scale} with ${radiusCss}`);
@@ -935,17 +897,16 @@ void it("checks desktop roles in the workbench and locates regressions despite l
   const results = await runDesktopScan(browser, jobs, async (page, { id, theme }) => {
     if (theme === "light") return;
     await page.addStyleTag({ content: `
-      aside [data-multiline] { border-radius: 12px !important }
-      aside button[aria-label="Send"] { border-radius: 4px !important }
-      [role=dialog] textarea[aria-label="Memory"] { border-radius: 9999px !important }
-      input[aria-label="Name"]:focus { outline: 4px solid black !important }
-      input[placeholder="Optional"]:focus { outline: none !important }
-      [role=dialog] input[aria-invalid]:not([aria-label]):focus { outline: none !important }
+      section[data-place="side"] .t-box { border-radius: 12px !important }
+      section[data-place="side"] button[aria-label="Send"] { border-radius: 4px !important }
+      [role=dialog] .t-form-row > textarea { border-radius: 9999px !important }
+      .t-form-row > .t-input:focus-visible, button[aria-label="Main folder"]:focus-visible,
+      :root:not([data-input="pointer"]) .t-field:has([aria-label="Model name"]:focus) { outline: none !important }
       [role=switch][aria-checked=true] { background: black !important }
-      main .markdown p { font: 400 13.5px/20px system-ui !important }
+      main .t-prose p { font: 400 13.5px/20px system-ui !important }
     ` });
-    if (id === "pm") await page.getByRole("searchbox").evaluate(el => el.remove());
-    if (id === "memory") await page.addStyleTag({ content: "textarea { padding-left: 0 !important; padding-block: 0 !important }" });
+    if (id === "pm") await page.getByRole("button", { name: "Work", exact: true }).evaluate(el => el.remove());
+    if (id === "memory") await page.addStyleTag({ content: "textarea { clip-path: inset(0 0 0 50%) !important }" });
   });
   const clean = results.filter(r => r.theme === "light");
   const broken = results.filter(r => r.theme === "dark");
@@ -954,16 +915,17 @@ void it("checks desktop roles in the workbench and locates regressions despite l
   for (const property of ["first line", "last line"]) assert.ok(memory.issues.some(i => i.property === property && i.actual.startsWith("clipped")), property);
   const hits = broken.flatMap(result => result.issues.map(issue => [result.id, issue.control, issue.property, issue.actual, issue.expected]));
   for (const expected of [
-    ["worker", "Worker frame", "radius", "12px", "28px"],
+    ["worker", "Worker frame", "radius", "12px", "26px"],
     ["worker", "Worker Send", "radius", "4px", "9999px"],
-    ["new-pm", "Memory", "radius", "9999px", "12px"],
-    ["new-pm", "Name", "outline", "4px solid rgb(0, 0, 0)", "none"],
-    ["new-pm", "Main folder", "outline", "none", "2px solid rgb(146, 146, 146)"],
-    ["new-pm", "Model name", "outline", "none", "2px solid rgb(146, 146, 146)"],
-    ["settings", "Notifications", "fill", "rgb(0, 0, 0)", "rgb(56, 131, 250)"],
-    ["settings", "Also delete branch", "fill", "rgb(0, 0, 0)", "rgb(56, 131, 250)"],
-    ["pm", "Markdown paragraph", "fontSize", "13.5px", "15px"],
-    ["pm", "Search conversations", "coverage", "missing", "visible"],
+    ["new-pm", "Memory", "radius", "9999px", "0px"],
+    ["new-pm", "Name", "outline", "none", "2px solid rgb(239, 239, 239)"],
+    ["new-pm", "Memory", "outline", "none", "2px solid rgb(239, 239, 239)"],
+    ["new-pm", "Main folder", "outline", "none", "2px solid rgb(239, 239, 239)"],
+    ["new-pm", "Model field", "outline", "none", "2px solid rgb(239, 239, 239)"],
+    ["settings", "Notifications", "fill", "rgb(0, 0, 0)", "rgb(36, 104, 212)"],
+    ["settings", "Also delete branch", "fill", "rgb(0, 0, 0)", "rgb(36, 104, 212)"],
+    ["pm", "Markdown paragraph", "fontSize", "13.5px", "14px"],
+    ["pm", "Work", "coverage", "missing", "visible"],
   ]) assert.ok(hits.some(hit => JSON.stringify(hit) === JSON.stringify(expected)), JSON.stringify({ expected, hits }));
   assert.deepEqual(clean.flatMap(result => result.issues), []);
 });
@@ -974,7 +936,7 @@ void it("distinguishes a resource dialog entrance from a transparent branch swit
   const results = await runDesktopScan(browser, scanPlan(["settings"], false), async (page, { theme }) => {
     await page.addStyleTag({ content: `
       @keyframes enter-confirmation { from { opacity: 0 } to { opacity: 1 } }
-      [role=dialog]:has([aria-label^="Also delete branch"]) { animation: enter-confirmation 600ms step-end !important }
+      [role=alertdialog]:has([aria-label^="Also delete branch"]) { animation: enter-confirmation 600ms step-end !important }
       ${theme === "dark" ? '[aria-label^="Also delete branch"][aria-checked=false] { opacity: 0 }' : ""}
     ` });
   });
@@ -986,20 +948,23 @@ void it("distinguishes a resource dialog entrance from a transparent branch swit
 void it("requires painted pending indicators and keyboard outlines even when control styles and semantics pass", async () => {
   const { runDesktopScan } = await import("../ui-polish/scan.ts");
   const { scanPlan } = await import("../ui-polish/scan-spec.ts");
-  const jobs = scanPlan(["profile", "new-pm", "pm"], false).filter(job => !job.touch);
-  jobs.push({ ...jobs.find(job => job.id === "profile" && job.theme === "dark")!, scale: "md" });
+  const jobs = scanPlan(["new-pm", "pm"], false).filter(job => !job.touch);
+  jobs.push({ ...jobs.find(job => job.id === "pm" && job.theme === "dark")!, scale: "md" });
   const results = await runDesktopScan(browser, jobs, async (page, { id, scale, theme }) => {
     const clip = theme === "light" ? "-4px" : "0";
     const spinner = theme === "light" ? "clip-path: inset(0)" : scale === "md" ? "width: 0; height: 0" : "clip-path: inset(50%)";
-    if (id === "profile") await page.addStyleTag({ content: `[role=switch][aria-busy=true] .loading-ring { ${spinner} }` });
-    if (id === "new-pm") await page.addStyleTag({ content: `[role=dialog] input[aria-invalid]:not([aria-label]):focus { clip-path: inset(${clip}) }` });
-    if (id === "pm") await page.addStyleTag({ content: `main [data-multiline] { clip-path: inset(${clip} -4px -4px) }` });
+    if (id === "new-pm") await page.addStyleTag({ content: `.t-field:has([aria-label="Model name"]:focus) { clip-path: inset(${theme === "light" ? "-4px" : "3px"}) }` });
+    if (id === "pm") await page.addStyleTag({ content: `
+      .t-box .t-loader { ${spinner} }
+      .t-box [aria-label="Add files"] { clip-path: inset(${clip} -4px -4px) }
+    ` });
   });
   const hits = results.flatMap(r => r.issues.map(i => [r.id, r.theme, r.scale, i.state, i.control, i.property, i.actual]));
   assert.deepEqual(hits, [
-    ["profile", "dark", "xl", "pending request", "每日抓取报告 enabled", "spinner", "no visible stroke"],
-    ["new-pm", "dark", "xl", "Tab to Model, Enter, End, Enter", "Model name", "outline paint", "missing top, right, bottom, left"],
-    ["pm", "dark", "xl", "PM keyboard", "PM frame", "outline paint", "missing top"],
-    ["profile", "dark", "md", "pending request", "每日抓取报告 enabled", "spinner", "empty"],
+    ["new-pm", "dark", "xl", "Keyboard to Model, Enter, End, Enter", "Model field", "outline paint", "missing top, right, bottom, left"],
+    ["pm", "dark", "xl", "PM keyboard", "PM Add files", "outline paint", "missing top"],
+    ["pm", "dark", "xl", "attach file and send", "Upload status", "spinner", "no visible stroke"],
+    ["pm", "dark", "md", "PM keyboard", "PM Add files", "outline paint", "missing top"],
+    ["pm", "dark", "md", "attach file and send", "Upload status", "coverage", "hidden"],
   ]);
 });

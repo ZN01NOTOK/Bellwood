@@ -7,22 +7,14 @@ import { buildUiGraph, DESKTOP_ENTRY, drawsItself, isPartFile, NEXT_DIR, REACT_F
 import type { HigGuardHit } from "./ui-hig-guard.ts";
 
 const APP = "src/web/App.tsx";
-// Only these App imports belong exclusively to the desktop branches. Other paths to them still count.
-const desktopEdges = new Set([
-  "./components/Sidebar.tsx",
-  "./components/SidebarFooter.tsx",
-  "./components/SettingsDialog.tsx",
-  "./ui/resizable.tsx",
-]);
 
-function runtimeImports(file: string, mod: ReturnType<typeof parseSync>["module"], desktop: Set<string>): Set<string> {
+function runtimeImports(file: string, mod: ReturnType<typeof parseSync>["module"]): Set<string> {
   const imports = new Set<string>();
   for (const { entries, moduleRequest: { value } } of mod.staticImports) {
     if (entries.length && entries.every((entry) => entry.isType)) continue;
     if (!value.startsWith(".")) continue;
     const path = posix.join(posix.dirname(file), value);
-    if (file === APP && desktopEdges.has(value)) desktop.add(path);
-    else imports.add(path);
+    imports.add(path);
   }
   for (const { entries } of mod.staticExports) {
     for (const entry of entries) {
@@ -46,7 +38,7 @@ export function targetImplementations(file: string, program: Program, owners: ty
   const key = (Object.keys(UI_PARTS) as (keyof typeof UI_PARTS)[]).find((part) => UI_PARTS[part] === file);
   const active = key && owners[key].target;
   if (!active?.length) return [];
-  // A file without old exports holds nothing of the outgoing look, so its helpers belong to its target exports.
+  // A file without old exports holds nothing of the mobile look, so its helpers belong to its target exports.
   if (!owners[key!].legacy?.length) return [program as unknown as Node];
   const implementations: Node[] = [];
   for (const statement of program.body) {
@@ -116,7 +108,7 @@ function findings(file: string, source: string, program: Program, module: Return
       if (path === null) unresolvedImport = true;
       if (path?.startsWith(".")) {
         const loaded = posix.join(posix.dirname(file), path);
-        // The new desktop never runs on a phone, so what only it reaches is not the phone's either.
+        // The desktop never runs on a phone, so what only it reaches is not the phone's either.
         (file === APP && loaded === DESKTOP_ENTRY ? desktop : imports).add(loaded);
       }
       if (node.source.type !== "Literal") record("dynamic-import", node);
@@ -135,8 +127,7 @@ export function legacyFindings(sources: Iterable<[string, string]>, owners = UI_
   const graph = buildUiGraph(new Map(sources), owners);
   for (const parsed of graph.modules.values()) {
     const { file, source } = parsed;
-    if (file.startsWith("src/web/mobile/")) mobile.add(file);
-    const dependencies = runtimeImports(file, parsed.module, desktop);
+    const dependencies = runtimeImports(file, parsed.module);
     edges.set(file, dependencies);
     const found = findings(file, source, parsed.program as unknown as Program, parsed.module, owners, dependencies, desktop);
     if (found.unresolvedImport) unresolved.add(file);
@@ -149,8 +140,9 @@ export function legacyFindings(sources: Iterable<[string, string]>, owners = UI_
   followImports(mobile, edges);
   if ([...unresolved].some((file) => mobile.has(file))) desktop.clear();
   else followImports(desktop, edges);
-  return [...renderers, ...hits.map((hit): HigGuardHit => {
+  return [...renderers, ...hits].map((hit): HigGuardHit => {
     const scope = mobile.has(hit.file) ? "mobile" : desktop.has(hit.file) ? "desktop" : "unknown";
+    if ("check" in hit) return { ...hit, check: scope === "mobile" ? "legacy-renders" : `legacy-${scope}:renders` };
     return { ...hit, check: `legacy-${scope}:${hit.detail}` };
-  })];
+  });
 }

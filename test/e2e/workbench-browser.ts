@@ -58,7 +58,7 @@ const VITE_BIN = join(REPO_ROOT, "node_modules", "vite", "bin", "vite.js");
 const DEFAULT_DESKTOP_VIEWPORT = { width: 1440, height: 900 } as const;
 const DEFAULT_DEVICE_SCALE_FACTOR = 2;
 const DEFAULT_READY_TIMEOUT_MS = 15_000;
-const WORKBENCH_READY_SELECTOR = 'nav[aria-label="Workspace"]';
+const WORKBENCH_READY_SELECTOR = 'nav[aria-label="Projects"], button[aria-label="Open projects"]';
 // Local copies: src/web/ui-scale.ts and src/web/pane-widths.ts require the DOM lib excluded from tsconfig.json.
 const UI_SCALE_KEY = "agent-hub.uiScale";
 const PANE_WIDTHS_KEY = "agent-hub.paneWidths";

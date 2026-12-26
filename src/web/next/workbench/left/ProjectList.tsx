@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Ref } from "react";
-import type { ShellContent, ShellModel } from "../../../components/WorkPanelShell.tsx";
+import type { ReactNode, Ref } from "react";
+import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
 import { useAllWaiting } from "../../../data-view.ts";
 import { conversationKey, isReadOnly } from "../../../devices.ts";
 import type { SidebarRow } from "../../../sidebar.ts";
@@ -12,8 +12,6 @@ import { GroupTitle, Row } from "../../../ui/row.tsx";
 import { useScrollArea } from "../../../ui/scroll-area.ts";
 import { Strip } from "../../../ui/strip.tsx";
 import { Archive, Bell, Monitor, Pin, Plus } from "../../../ui/target-icons.ts";
-import { Footer } from "./Footer.tsx";
-import { ProjectNotice } from "./ProjectNotice.tsx";
 import { ProjectRow } from "./ProjectRow.tsx";
 
 export interface ListActions {
@@ -25,14 +23,19 @@ export interface ListActions {
   account: () => void;
 }
 
-export function ProjectList({ model, shell, actions, floating, routerRef }: {
-  model: ShellModel;
-  shell: ShellContent;
+export function ProjectList({ sidebar, router, selected, togglePin, listFailed, refreshFleet, actions, floating, routerRef, children }: {
+  sidebar: NonNullable<ShellContent["pins"]["sidebar"]>;
+  router: ShellContent["routerSummary"];
+  selected: ShellContent["sidebarActiveRef"];
+  togglePin: ShellContent["togglePin"];
+  listFailed: boolean;
+  refreshFleet: ShellContent["refreshFleet"];
+  children: ReactNode;
   actions: ListActions;
   floating: boolean;
   routerRef: Ref<HTMLButtonElement>;
 }) {
-  const { groups, pinned, archived, sharedNames } = shell.pins.sidebar!;
+  const { groups, pinned, archived, sharedNames } = sidebar;
   const { ref, register, heading } = useProjectPins(groups);
   const scroll = useScrollArea<HTMLDivElement>(undefined, "list");
   const { cards, complete } = useAllWaiting();
@@ -43,7 +46,6 @@ export function ProjectList({ model, shell, actions, floating, routerRef }: {
     const keys = new Set(groups.map(group => group.key));
     setExpanded(prev => [...prev.keys()].every(key => keys.has(key)) ? prev : new Map([...prev].filter(([key]) => keys.has(key))));
   }, [groups]);
-  const { routerSummary: router, sidebarActiveRef: selected } = shell;
   const active = ({ key, entry }: SidebarRow) => !router.active && selected?.device === key && selected.id === entry.id;
   const row = (item: SidebarRow) => (
     <ProjectRow
@@ -56,7 +58,7 @@ export function ProjectList({ model, shell, actions, floating, routerRef }: {
       register={register}
       onPick={actions.pick}
       onInfo={actions.info}
-      onPin={shell.togglePin}
+      onPin={togglePin}
     />
   );
   return (
@@ -66,9 +68,9 @@ export function ProjectList({ model, shell, actions, floating, routerRef }: {
           end={complete && router.pendingCount > 0 ? <Badge count={router.pendingCount} /> : undefined} />
       </div>
       <div ref={scroll} className="flex-auto">
-        {model.fleet.listFailed && (groups.some(group => group.snapshot)
-          ? <Strip id="projects" action={{ label: "Try again", onClick: shell.refreshFleet }}>Can’t load your projects</Strip>
-          : <LoadFailed onRetry={shell.refreshFleet}>Can’t load your projects</LoadFailed>)}
+        {listFailed && (groups.some(group => group.snapshot)
+          ? <Strip id="projects" action={{ label: "Try again", onClick: refreshFleet }}>Can’t load your projects</Strip>
+          : <LoadFailed onRetry={refreshFleet}>Can’t load your projects</LoadFailed>)}
         {pinned.length > 0 && <section aria-label="Pinned"><GroupTitle small name="Pinned" icon={Pin} /><ul>{pinned.map(row)}</ul></section>}
         {groups.map(group => {
           const offline = isReadOnly(group.status);
@@ -94,8 +96,7 @@ export function ProjectList({ model, shell, actions, floating, routerRef }: {
           </section>
         )}
       </div>
-      <Footer key={model.current.key} model={model} shell={shell} actions={actions} />
-      {floating && shell.pins.notice && <ProjectNotice shell={shell} />}
+      {children}
     </nav>
   );
 }

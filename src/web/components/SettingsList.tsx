@@ -1,56 +1,16 @@
-import { ArrowLeft, ChevronDown } from "../ui/icons.ts";
+import { ChevronDown } from "../ui/icons.ts";
 import { FileText as TargetFileText, Check as TargetCheck, ChevronDown as TargetChevronDown, ChevronRight as TargetChevronRight, ChevronUp as TargetChevronUp, Copy as TargetCopy, RefreshCw as TargetReset } from "../ui/target-icons.ts";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { errorLine, errorTitle, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { COPIED_RESET_MS } from "../limits.ts";
-import { Button, TargetButton, TargetIconButton } from "../ui/button.tsx";
+import { TargetButton, TargetIconButton } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Loader as TargetLoader } from "../ui/loader.tsx";
 import { TruncatedText } from "../ui/truncated-text.tsx";
 import { usePressGuard } from "../use-press-guard.ts";
 
 export const INFO_ROW = "info-row min-h-8 pointer-coarse:min-h-11";
-
-export const SETTINGS_CLOSE = "settings-close";
-
-function showOverflowTitle({ currentTarget }: React.MouseEvent<HTMLElement>) {
-  if (currentTarget.scrollWidth > currentTarget.clientWidth) currentTarget.title = currentTarget.textContent ?? "";
-  else currentTarget.removeAttribute("title");
-}
-
-export function SettingsPageHeader({
-  title, meta, back, close, children,
-}: {
-  title: string;
-  meta?: ReactNode;
-  back?: { label: string; onClick: () => void } | null;
-  close: ReactNode;
-  children?: ReactNode;
-}) {
-  return (
-    <header data-window-drag className="settings-topbar">
-      <div className="settings-topbar-lead">
-        {back && (
-          <Button type="button" data-no-drag variant="ghost" size="icon" className="-ml-2 shrink-0" aria-label={back.label} onClick={back.onClick}>
-            <ArrowLeft strokeWidth={1.75} aria-hidden="true" />
-          </Button>
-        )}
-        <div className="flex min-w-0 flex-1 items-baseline gap-3">
-          <h2
-            className="type-page-title min-w-0 truncate text-foreground"
-            onMouseEnter={showOverflowTitle}
-          >
-            {title}
-          </h2>
-          {meta}
-        </div>
-        {children}
-      </div>
-      {close}
-    </header>
-  );
-}
 
 export function SettingsGroup({
   title,
@@ -162,9 +122,6 @@ export function SettingsRow({
     <label
       htmlFor={id}
       title={label}
-      onMouseEnter={(event) => {
-        if (event.currentTarget.closest(".settings-workspace, .composer-model-editor")) showOverflowTitle(event);
-      }}
       className="info-label type-row truncate text-foreground"
     >
       {label}
@@ -259,6 +216,7 @@ interface TargetRowName {
 
 type TargetSettingsRowProps = TargetRowName & (
   | {
+      ref?: ComponentProps<"button">["ref"];
       /** One muted text, or a Loader while something installs. */
       value?: ReactNode;
       /** Copies or resets what this row holds. Return true, or a promise of it, to show a check once it is done. */

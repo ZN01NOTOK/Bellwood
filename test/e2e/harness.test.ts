@@ -221,7 +221,7 @@ describe("workbench-browser helpers", () => {
       const page = await wb.openPage({ viewport: { width: 1280, height: 800 }, uiScale: "lg", paneWidths: { list: 20 } });
       expect(await page.evaluate(() => (globalThis as unknown as { document: { documentElement: { dataset: Record<string, string> } } }).document.documentElement.dataset.uiScale)).toBe("lg");
       const shots = await wb.captureDesktopShots(
-        [{ name: "home" }, { name: "rail", selector: 'nav[aria-label="Workspace"]' }],
+        [{ name: "home" }, { name: "rail", selector: 'nav[aria-label="Projects"]' }],
         shotsDir,
       );
       expect(shots.map((s) => s.name)).toEqual(["home", "rail"]);

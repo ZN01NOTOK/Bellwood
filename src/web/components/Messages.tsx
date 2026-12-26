@@ -28,7 +28,6 @@ import { describeFailure } from "../../shared/errors.ts";
 import { errorLine, errorTitle, formatTime, workerLineParts } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { workedForMsOf, type TurnItem } from "../selectors.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import type { PendingMessage, RetryPhase } from "../state.ts";
 import { describeSystemEvent, type EventIconName } from "../system-events.ts";
 import { turnProgress } from "../turn-progress.ts";
@@ -485,13 +484,11 @@ function wakeupTag({ source, subject, ref }: Extract<SystemMessageMeta, { event:
 }
 
 function WakeupNotice({ text, tag, inTurn }: { text: string; tag: string; inTurn: boolean }) {
-  const mobile = useMobileShell();
   const match = /^【([^】]*)】\s*([\s\S]*)$/.exec(text);
   const title = match?.[1] ?? text;
-  const repeatsSource = !mobile && tag === "Router" && /^Router(?:\s|$)/u.test(title);
   const body = (match?.[2] ?? "").trim();
   return (
-    <CollapsibleEvent icon={Bell} tag={repeatsSource ? null : tag} text={title} event="pm.wakeup" className={inTurn ? "" : "mt-2"}>
+    <CollapsibleEvent icon={Bell} tag={tag} text={title} event="pm.wakeup" className={inTurn ? "" : "mt-2"}>
       {body === "" ? null : <p className="whitespace-pre-wrap">{body}</p>}
     </CollapsibleEvent>
   );

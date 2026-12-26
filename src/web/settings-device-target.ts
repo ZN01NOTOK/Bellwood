@@ -15,9 +15,7 @@ export interface SettingsDeviceTarget {
   readonly selectDevice: (key: DeviceKey) => void;
 }
 
-const SettingsDeviceTargetContext = createContext<SettingsDeviceTarget | null>(null);
-
-export const SettingsDeviceTargetProvider = SettingsDeviceTargetContext.Provider;
+export const SettingsDeviceTargetContext = createContext<SettingsDeviceTarget | null>(null);
 
 const NO_COMPUTERS: readonly SettingsComputer[] = [];
 const selectableCache = new WeakMap<readonly SettingsComputer[], readonly SettingsComputer[]>();
@@ -42,7 +40,7 @@ export function selectableSettingsComputers(devices: readonly SettingsComputer[]
   return result;
 }
 
-/** Shares the open Settings sheet's Computer selection when inside SettingsDeviceTargetProvider, or holds local state standalone. */
+/** Shares the open Settings sheet's Computer selection when inside SettingsTargetScope, or holds local state standalone. */
 export function useSettingsDeviceTarget(devices: readonly SettingsComputer[] | null | undefined, initialDeviceKey: DeviceKey = LOCAL_DEVICE, { hold = false }: { hold?: boolean } = {}): SettingsDeviceTarget {
   const shared = useContext(SettingsDeviceTargetContext);
   const selectableComputers = selectableSettingsComputers(devices);

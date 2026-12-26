@@ -3,7 +3,6 @@ import { Component, type ReactNode } from "react";
 interface ErrorBoundaryProps {
   readonly children: ReactNode;
   readonly fallback: () => ReactNode;
-  readonly onError: () => void;
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, { readonly failed: boolean }> {
@@ -11,10 +10,6 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { readonly fail
 
   static getDerivedStateFromError(): { failed: boolean } {
     return { failed: true };
-  }
-
-  override componentDidCatch(): void {
-    this.props.onError();
   }
 
   override render(): ReactNode {

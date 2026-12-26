@@ -24,9 +24,7 @@ import {
 import type { WorkerEntry } from "../selectors.ts";
 import { readRootRemPx } from "../shell-layout.ts";
 import { subscribeUiScale } from "../ui-scale.ts";
-import { showStepUserCard } from "../work-panel-model.ts";
 import { graphSlotQueueOf, WORK_STATUS_LABEL, WORK_STATUS_META } from "../work-status.ts";
-import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { GraphStepRow } from "./GraphStepRow.tsx";
 
 const EMPTY_WORKERS: ReadonlyMap<WorkerId, WorkerEntry> = new Map();
@@ -69,7 +67,6 @@ function ensurePointerDownTracker(): void {
 
 export interface GraphCanvasProps {
   flow: GraphFlow;
-  desktop: boolean;
   graph?: TaskGraph;
   workerByKey?: ReadonlyMap<WorkerId, WorkerEntry>;
   selectedKey?: TaskNodeKey | null;
@@ -176,7 +173,6 @@ function OverviewTooltip({
 
 export const GraphCanvas = memo(function GraphCanvas({
   flow,
-  desktop,
   graph,
   workerByKey = EMPTY_WORKERS,
   selectedKey = null,
@@ -193,7 +189,6 @@ export const GraphCanvas = memo(function GraphCanvas({
     rect: DOMRect;
     stageRect: DOMRect | null;
   } | null>(null);
-  const [focusedKey, setFocusedKey] = useState<TaskNodeKey | null>(null);
   const [spotlightKey, setSpotlightKey] = useState<TaskNodeKey | null>(null);
   const mountGuardRef = useRef<{ x: number; y: number } | null>(null);
   const { width: stageWidth, remPx } = useStageMetrics(stageEl);
@@ -218,10 +213,10 @@ export const GraphCanvas = memo(function GraphCanvas({
     () => (graph === undefined ? null : new Map(graph.nodes.map((n) => [n.key, n]))),
     [graph],
   );
-  const stageH = useMemo(() => overviewHeightPxOf(flow, remPx, desktop), [flow, remPx, desktop]);
+  const stageH = useMemo(() => overviewHeightPxOf(flow, remPx), [flow, remPx]);
   const padPx = Math.round(GRAPH_FLOW_REM.minimapPad * remPx);
-  const mm = useMemo(() => overviewGeometryOf(flow, stageWidth, stageH, padPx, remPx, desktop), [flow, stageWidth, stageH, padPx, remPx, desktop]);
-  const hoverKey = tooltip?.key ?? spotlightKey ?? focusedKey;
+  const mm = useMemo(() => overviewGeometryOf(flow, stageWidth, stageH, padPx, remPx), [flow, stageWidth, stageH, padPx, remPx]);
+  const hoverKey = tooltip?.key ?? spotlightKey;
   const focusKey = hoverKey ?? selectedKey;
   const causal = useMemo(() => causalSetsOf(flow, focusKey), [flow, focusKey]);
   const orderedEdges = useMemo(() => orderOverviewEdges(mm.edges, causal), [mm.edges, causal]);
@@ -251,13 +246,12 @@ export const GraphCanvas = memo(function GraphCanvas({
 
   useEffect(() => {
     clearHover();
-    setFocusedKey(null);
-  }, [desktop, selectedKey, graph?.id, clearHover]);
+  }, [selectedKey, graph?.id, clearHover]);
 
   useEffect(() => {
-    if (tooltip === null && spotlightKey === null && focusedKey === null) return;
+    if (tooltip === null && spotlightKey === null) return;
     const onScroll = () => clearHover();
-    const onPointerDown = () => { clearHover(); setFocusedKey(null); };
+    const onPointerDown = clearHover;
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") onPointerDown();
     };
@@ -269,7 +263,7 @@ export const GraphCanvas = memo(function GraphCanvas({
       window.removeEventListener("pointerdown", onPointerDown, { capture: true });
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [tooltip, spotlightKey, focusedKey, clearHover]);
+  }, [tooltip, spotlightKey, clearHover]);
 
   const handleOverviewEnter = useCallback(
     (key: TaskNodeKey, ev: React.PointerEvent<HTMLElement>) => {
@@ -291,11 +285,6 @@ export const GraphCanvas = memo(function GraphCanvas({
 
   const handleOverviewFocus = useCallback(
     (key: TaskNodeKey, el: HTMLElement) => {
-      if (desktop) {
-        clearHover();
-        setFocusedKey(key);
-        return;
-      }
       setSpotlightKey(null);
       setTooltip({
         key,
@@ -303,7 +292,7 @@ export const GraphCanvas = memo(function GraphCanvas({
         stageRect: stageEl?.getBoundingClientRect() ?? null,
       });
     },
-    [clearHover, stageEl, desktop],
+    [stageEl],
   );
 
   const handleActivateStep = useCallback(
@@ -322,7 +311,7 @@ export const GraphCanvas = memo(function GraphCanvas({
     [clearHover, onOpenWorkerById],
   );
 
-  const inspectedKey = tooltip?.key ?? focusedKey;
+  const inspectedKey = tooltip?.key ?? null;
   const hoveredStep = inspectedKey === null ? null : flow.byKey.get(inspectedKey);
   const panelElement = box?.closest<HTMLElement>("aside.work-panel") ?? null;
   const interactive = onSelectStep !== undefined;
@@ -332,7 +321,6 @@ export const GraphCanvas = memo(function GraphCanvas({
     <div
       ref={setBox}
       data-graph-canvas
-      data-desktop-graph={desktop || undefined}
       className="work-graph-paper"
     >
       <div role="group" aria-label="Overview" data-minimap-bar>
@@ -377,9 +365,6 @@ export const GraphCanvas = memo(function GraphCanvas({
               backgroundColor: node.fill,
             };
             if (interactive) {
-              const step = nodeByKey?.get(node.key);
-              const disabled = desktop && step !== undefined && graph !== undefined &&
-                !showStepUserCard(step, graph.status) && resolveBoundWorker(step, workerByKey).workerId === null;
               return (
                 <button
                   key={node.key}
@@ -389,16 +374,15 @@ export const GraphCanvas = memo(function GraphCanvas({
                   data-selected={selected ? "true" : undefined}
                   data-causal={role}
                   aria-label={label}
-                  aria-disabled={disabled || undefined}
-                  className={disabled ? "work-minimap-node" : "work-minimap-node work-minimap-node-interactive"}
+                  className="work-minimap-node work-minimap-node-interactive"
                   style={style}
                   onPointerEnter={(ev) => handleOverviewEnter(node.key, ev)}
                   onPointerLeave={clearHover}
                   onFocus={(ev) => {
                     if (ev.currentTarget.matches(":focus-visible")) handleOverviewFocus(node.key, ev.currentTarget);
                   }}
-                  onBlur={() => { clearHover(); setFocusedKey(null); }}
-                  onClick={disabled ? undefined : () => handleActivateStep(node.key)}
+                  onBlur={clearHover}
+                  onClick={() => handleActivateStep(node.key)}
                 />
               );
             }
@@ -417,16 +401,11 @@ export const GraphCanvas = memo(function GraphCanvas({
                 onFocus={(ev) => {
                   if (ev.currentTarget.matches(":focus-visible")) handleOverviewFocus(node.key, ev.currentTarget);
                 }}
-                onBlur={() => { clearHover(); setFocusedKey(null); }}
+                onBlur={clearHover}
               />
             );
           })}
         </div>
-        {desktop && hoveredStep != null && (
-          <div role="tooltip" className="work-overview-caption" data-overview-tooltip={hoveredStep.key}>
-            {WORK_STATUS_META[hoveredStep.status].detailLabel}: {hoveredStep.title}
-          </div>
-        )}
       </div>
 
       {hasCards && (
@@ -452,7 +431,7 @@ export const GraphCanvas = memo(function GraphCanvas({
         </div>
       )}
 
-      {!desktop && hoveredStep != null && tooltip !== null && (
+      {hoveredStep != null && tooltip !== null && (
         <OverviewTooltip
           step={hoveredStep}
           anchorRect={tooltip.rect}

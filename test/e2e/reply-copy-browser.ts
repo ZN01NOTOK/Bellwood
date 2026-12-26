@@ -39,7 +39,6 @@ after(async () => {
 async function open(t: TestContext, place: string, hasTouch = false): Promise<Page> {
   const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, hasTouch, locale: "en-US" });
   t.after(() => context.close());
-  await context.addInitScript(() => { sessionStorage.setItem("agent-hub.desktopProgress.v1", "new"); });
   const page = await context.newPage();
   await page.goto(server.loginUrl);
   await page.goto(`${server.origin}/#/${place}`);

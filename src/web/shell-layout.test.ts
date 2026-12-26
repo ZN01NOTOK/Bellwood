@@ -17,18 +17,14 @@ describe("readRootRemPx", () => {
 });
 
 describe("desktopPanePresentationOf", () => {
-  it("keeps every column at full width and folds the project list behind its toggle when the panel opens at chat-panel width", () => {
-    expect(desktopPanePresentationOf("all-columns", true)).toEqual({
-      showListColumn: true,
-      showListToggle: false,
-      showChatColumn: true,
-      workPanelLayout: "side",
-    });
-    expect(desktopPanePresentationOf("chat-panel", true)).toEqual({
-      showListColumn: false,
-      showListToggle: true,
-      showChatColumn: true,
-      workPanelLayout: "side",
-    });
+  it.each([
+    ["all-columns", false, true, true],
+    ["all-columns", true, true, true],
+    ["chat-panel", false, true, true],
+    ["chat-panel", true, false, true],
+    ["compact", false, false, true],
+    ["compact", true, false, false],
+  ] as const)("%s with panel open=%s shows list=%s and chat=%s", (fit, open, showListColumn, showChatColumn) => {
+    expect(desktopPanePresentationOf(fit, open)).toEqual({ showListColumn, showChatColumn });
   });
 });

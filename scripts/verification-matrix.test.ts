@@ -546,16 +546,20 @@ describe("new behavior: verification matrix and packaged Feishu quick start (exp
 });
 
 describe("regression: unchanged Feishu runtime, Settings UI, and CI workflow facts (expected to pass before and after implementation)", () => {
-  it("R1: backend exposes /api/feishu/* routes and desktop SettingsDialog exposes Channels alongside the core categories", () => {
+  it("R1: backend exposes /api/feishu/* routes and desktop Settings exposes Channels alongside the core categories", () => {
     const routes = readFileSync(join(REPO_ROOT, "src", "daemon", "ui-server", "routes-integrations.ts"), "utf8");
     expect(routes).toContain("API_PATHS.feishuRegistration");
     expect(routes).toContain("API_PATHS.feishuCredentials");
     expect(routes).toContain("API_PATHS.feishuDisconnect");
 
-    const settings = readFileSync(join(REPO_ROOT, "src", "web", "components", "SettingsDialog.tsx"), "utf8");
-    for (const section of ['id: "general"', 'id: "providers"', 'id: "channels"', 'id: "capabilities"', 'id: "resources"', 'id: "computers"', 'id: "security"']) {
-      expect(settings).toContain(section);
+    const settings = join(REPO_ROOT, "src", "web", "next", "settings");
+    const sections = readFileSync(join(settings, "sections.ts"), "utf8");
+    const pages = readFileSync(join(settings, "index.tsx"), "utf8");
+    for (const section of ["general", "providers", "channels", "capabilities", "resources", "computers", "security"]) {
+      expect(sections).toContain(`${section}: "`);
+      expect(pages).toContain(`${section}: `);
     }
+    expect(pages).toContain("channels: <ChannelsPage");
   });
 
   it("R2: packaged macOS and Windows runtime staging bundles src/feishu and qrcode-generator inside daemon/", () => {

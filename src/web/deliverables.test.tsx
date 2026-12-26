@@ -1,9 +1,9 @@
-// 交付物在四处的显示：对话里的提问卡（AskCard）、右栏 Needs You 和果皮轨门禁卡、总助拍板卡、总助简报（components/Deliverables.tsx）。
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   API_PATHS,
+  pendingDecisionsOf,
   emptyRouterSlice,
   FILE_EXPIRED_TEXT,
   sentFileMime,
@@ -18,6 +18,11 @@ import {
   type TaskNode,
 } from "../shared/index.ts";
 import { App } from "./App.tsx";
+import { AgentText } from "./components/Messages.tsx";
+import { RouterDecisionCard } from "./components/RouterDecisionCard.tsx";
+import { defaultLookOf } from "../shared/slimes.ts";
+import { pointerClick } from "./test-pointer.ts";
+import { SETTLE_MS } from "./limits.ts";
 import { createClient } from "./client.ts";
 import { ActiveTab } from "./components/ActiveTab.tsx";
 import { DeliverableFiles } from "./components/Deliverables.tsx";
@@ -32,11 +37,21 @@ import {
   installFakeWebSocket,
   makeConvSnapshot,
   makeMessage,
+  makeWaitingCard,
   makePm,
   makeProject,
   makeSnapshot,
+  messageChange,
   openFirstConversation,
 } from "./test-utils.ts";
+
+beforeAll(async () => { await import("./next/index.tsx"); });
+
+async function press(name: string | RegExp) {
+  const button = await screen.findByRole("button", { name });
+  act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+  await pointerClick(button);
+}
 
 const LOCAL_ID = "00000000-0000-4000-8000-000000000001";
 const TOKYO_ID = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
@@ -71,6 +86,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -209,11 +225,14 @@ async function bootApp(snapshot: StateSnapshot) {
   installFakeNotification("default");
   const api = new FakeApi(snapshot);
   api.install();
-  render(<App />);
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).startsWith(API_PATHS.sentFile(plan.id, plan.name)) ? Promise.resolve(new Response("# Project plan")) : api.fetch(input, init));
+  await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
   act(() => {
     for (const ws of FakeWebSocket.instances) if (ws.readyState === 0) ws.open();
   });
+  await screen.findByRole("log", { name: "Messages" });
   return api;
 }
 
@@ -263,9 +282,7 @@ describe("拍板卡与简报正文完整展开且文件嵌在相关段落旁", (
       text: "确认两块改动\n\n1. 架构见 plan.md。\n2. 效果见 desktop.png。\n\n还有一份通用附件。",
       meta: { needsUser: true, options: ["通过", "打回"], deliverables: [plan, shot, verdict] },
     });
-    const snapshot = makeSnapshot({ conversations: [makeConvSnapshot([ask])] });
-    openFirstConversation(snapshot);
-    await bootApp(snapshot);
+    render(<AgentText message={ask} highlighted={false} canAnswer />);
     const card = await waitFor(() => {
       const el = document.querySelector<HTMLElement>("[data-ask-card]");
       expect(el).not.toBeNull();
@@ -292,9 +309,7 @@ describe("各处入口", () => {
       text: "方案好了，请验收\n\n补充说明",
       meta: { needsUser: true, options: ["通过", "打回"], deliverables: [plan, shot] },
     });
-    const snapshot = makeSnapshot({ conversations: [makeConvSnapshot([ask])] });
-    openFirstConversation(snapshot);
-    await bootApp(snapshot);
+    render(<AgentText message={ask} highlighted={false} canAnswer />);
     const card = await waitFor(() => {
       const el = document.querySelector<HTMLElement>("[data-ask-card]");
       expect(el).not.toBeNull();
@@ -315,9 +330,7 @@ describe("各处入口", () => {
       text: `请确认步骤「实现」的结果\n\n${CHECKPOINT_TEXT}`,
       meta: { needsUser: true, options: ["通过", "打回"], deliverables: [plan, shot] },
     });
-    const snapshot = makeSnapshot({ conversations: [makeConvSnapshot([ask])] });
-    openFirstConversation(snapshot);
-    await bootApp(snapshot);
+    render(<AgentText message={ask} highlighted={false} canAnswer />);
     const card = await waitFor(() => {
       const el = document.querySelector<HTMLElement>("[data-ask-card]");
       expect(el).not.toBeNull();
@@ -332,9 +345,7 @@ describe("各处入口", () => {
       text: `请看[方案](${plan.href})再拍板`,
       meta: { needsUser: true, options: ["通过", "打回"], deliverables: [plan] },
     });
-    const snapshot = makeSnapshot({ conversations: [makeConvSnapshot([ask])] });
-    openFirstConversation(snapshot);
-    await bootApp(snapshot);
+    render(<AgentText message={ask} highlighted={false} canAnswer />);
     const card = await waitFor(() => {
       const el = document.querySelector<HTMLElement>("[data-ask-card]");
       expect(el).not.toBeNull();
@@ -347,88 +358,89 @@ describe("各处入口", () => {
   });
 
   describe("带文件的提问卡什么时候了结", () => {
-    const cardOf = (id: number) => document.querySelector<HTMLElement>(`[data-message-id="${id}"] [data-ask-card]`)!;
-    const optionsOf = (card: HTMLElement) => within(card).getAllByRole("button").filter((b) => b.hasAttribute("data-ask-option"));
-    async function expectPlanOpens(card: HTMLElement) {
-      const files = card.querySelector<HTMLElement>("[data-deliverables]")!;
-      await user.click(within(files).getByRole("button", { name: "方案" }));
-      const panel = await screen.findByRole("complementary", { name: plan.name });
-      await user.click(within(panel).getByRole("button", { name: "Expand" }));
-      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    const question = () => screen.getByRole("group", { name: "Question" });
+    const log = () => screen.getByRole("log", { name: "Messages" });
+    async function open(...messages: Message[]) {
+      vi.useFakeTimers({ toFake: ["performance"] });
+      const snapshot = makeSnapshot({ conversations: [makeConvSnapshot(messages)] });
+      openFirstConversation(snapshot);
+      const api = await bootApp(snapshot);
+      await within(log()).findByRole("button", { name: plan.name });
+      const answers = (id: number) => {
+        const item = snapshot.router?.items.find(row => row.kind === "decision" && row.askMessageId === id);
+        expect(item).toBeDefined();
+        return api.callsTo("POST", new RegExp(`^/api/router/items/${item!.id}/resolve$`));
+      };
+      return { api, answers };
+    }
+    async function expectPlanOpens() {
+      await user.click(within(log()).getByRole("button", { name: plan.name }));
+      const panel = await screen.findByRole("region", { name: plan.name });
+      expect(await within(panel).findByText("Project plan")).toBeVisible();
+    }
+    const withPlan = (id: number) => askMessage({ id, text: "方案好了，请验收", meta: { needsUser: true, options: ["通过", "打回"], deliverables: [plan, shot] } });
+    async function expectPlanPending() {
+      const card = within(await screen.findByRole("group", { name: "Question" }));
+      for (const name of [/通过/, /打回/]) {
+        const button = await card.findByRole("button", { name });
+        expect(button).toBeEnabled();
+        expect(button).not.toHaveAttribute("aria-disabled", "true");
+      }
     }
 
-    it("用户在输入框发一条普通消息：卡还在等，文件行还能点开", async () => {
-      const ask = askMessage({ id: 60, text: "方案好了，请验收", meta: { needsUser: true, options: ["通过", "打回"], deliverables: [plan] } });
-      const snapshot = makeSnapshot({ conversations: [makeConvSnapshot([ask])] });
-      openFirstConversation(snapshot);
-      const api = await bootApp(snapshot);
-      await waitFor(() => expect(cardOf(60)).not.toBeNull());
+    it("keeps the question and its files when a normal message is sent", async () => {
+      const { api, answers } = await open(withPlan(60));
+      expect(within(question()).getByRole("button", { name: /通过/ })).not.toHaveAttribute("aria-disabled", "true");
+      await press("Not now");
       const composer = screen.getByRole("textbox", { name: "Message" });
       fireEvent.change(composer, { target: { value: "先看看再说" } });
-      fireEvent.keyDown(composer, { key: "Enter" });
-      await waitFor(() => expect(api.calls.some((c) => c.path === "/api/conversations/1/messages")).toBe(true));
-      for (const b of optionsOf(cardOf(60))) expect(b).not.toBeDisabled();
-      await expectPlanOpens(cardOf(60));
+      await press("Send");
+      await waitFor(() => expect(api.callsTo("POST", /\/conversations\/1\/messages$/)).toHaveLength(1));
+      expect(answers(60)).toEqual([]);
+      if (!screen.queryByRole("region", { name: "Work" })) await user.click(screen.getByRole("button", { name: "Work" }));
+      const work = await screen.findByRole("region", { name: "Work" });
+      await user.click(await within(work).findByRole("button", { name: /方案好了/ }));
+      await expectPlanPending();
+      await expectPlanOpens();
     });
 
-    it("两张卡答掉一张：另一张带文件的卡还在等，文件行还能点开", async () => {
-      const withFiles = askMessage({ id: 61, text: "方案好了，请验收", meta: { needsUser: true, options: ["通过", "打回"], deliverables: [plan, shot] } });
+    it("answers only the second question and keeps the first one's files", async () => {
       const other = askMessage({ id: 62, text: "用 A 还是 B？", meta: { needsUser: true, options: ["A", "B"] } });
-      const snapshot = makeSnapshot({ conversations: [makeConvSnapshot([withFiles, other])] });
-      openFirstConversation(snapshot);
-      const api = await bootApp(snapshot);
-      await waitFor(() => expect(cardOf(62)).not.toBeNull());
-      await user.click(optionsOf(cardOf(62))[1]!);
-      await waitFor(() => expect(api.calls.filter((c) => c.path === "/api/asks/62/answer")).toHaveLength(1));
-      expect(api.calls.filter((c) => c.path === "/api/asks/61/answer")).toEqual([]);
-      for (const b of optionsOf(cardOf(61))) expect(b).not.toBeDisabled();
-      expect(within(cardOf(61).querySelector<HTMLElement>("[data-deliverables]")!).getByRole("img", { name: "桌面截图" })).toBeInTheDocument();
-      await expectPlanOpens(cardOf(61));
+      const { answers } = await open(withPlan(61), other);
+      expect(question()).toHaveTextContent("方案好了");
+      await press("Next question");
+      await press(/B$/);
+      await waitFor(() => expect(answers(62)).toMatchObject([{ body: { optionIndex: 1 } }]));
+      expect(answers(61)).toEqual([]);
+      await expectPlanPending();
+      expect(within(log()).getByRole("img", { name: shot.name })).toBeInTheDocument();
+      await expectPlanOpens();
     });
 
-    it("同一个对话里还挂着 Waiting on you 提醒卡：提醒卡能点 Done，带文件的卡照样在等、文件能点开", async () => {
+    it("rechecks the blocker without answering the question or losing its files", async () => {
       const blocker = askMessage({ id: 64, text: "这台设备的 Antigravity 没登录", meta: { needsUser: true, blockerRef: { blockerId: 5 } } });
-      const withFiles = askMessage({ id: 65, text: "方案好了，请验收", meta: { needsUser: true, options: ["通过", "打回"], deliverables: [plan, shot] } });
-      const snapshot = makeSnapshot({ conversations: [makeConvSnapshot([blocker, withFiles])] });
-      openFirstConversation(snapshot);
-      const api = await bootApp(snapshot);
-      await waitFor(() => expect(cardOf(65)).not.toBeNull());
-      const reminder = document.querySelector<HTMLElement>('[data-message-id="64"] [data-testid="user-blocker-card"]')!;
-      expect(reminder.querySelector("[data-ask-card]")).toBeNull();
-      expect(within(reminder).getByText("Waiting on you")).toBeInTheDocument();
-      await user.click(within(reminder).getByRole("button", { name: "Done" }));
-      await waitFor(() => expect(api.calls.filter((c) => c.path === "/api/user-blockers/5/recheck")).toHaveLength(1));
-      expect(api.calls.filter((c) => c.path === "/api/asks/65/answer")).toEqual([]);
-      for (const b of optionsOf(cardOf(65))) expect(b).not.toBeDisabled();
-      await expectPlanOpens(cardOf(65));
+      const { api, answers } = await open(blocker, withPlan(65));
+      expect(within(log()).getByText(blocker.text)).toBeInTheDocument();
+      await press("Done");
+      await waitFor(() => expect(api.callsTo("POST", /\/user-blockers\/5\/recheck$/)).toHaveLength(1));
+      expect(answers(65)).toEqual([]);
+      act(() => FakeWebSocket.last.push(messageChange(11, "message.updated", { ...blocker, meta: { ...blocker.meta, answered: true } })));
+      await expectPlanPending();
+      await expectPlanOpens();
     });
 
-    it("了结后的卡：文件行在上，回答那一行、Closed 在下，文件照样能点开", async () => {
-      const answeredCard = askMessage({
-        id: 63,
-        text: "方案好了，请验收",
-        meta: { needsUser: true, answered: true, options: ["通过", "打回"], chosenOption: "通过", answerNote: "看过了", deliverables: [plan] },
-      });
-      const closedCard = askMessage({ id: 64, text: "截图对吗？", meta: { needsUser: true, answered: true, closed: true, deliverables: [shot] } });
-      const snapshot = makeSnapshot({ conversations: [makeConvSnapshot([answeredCard, closedCard])] });
-      openFirstConversation(snapshot);
-      await bootApp(snapshot);
-      await waitFor(() => expect(cardOf(64)).not.toBeNull());
-
-      const answered = cardOf(63);
-      const files = answered.querySelector<HTMLElement>("[data-deliverables]")!;
-      const answer = answered.querySelector<HTMLElement>("[data-ask-answer]")!;
-      expect(answer).toHaveTextContent("看过了");
-      expect(files.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(within(answered).queryByText("Closed")).toBeNull();
-
-      const closed = cardOf(64);
-      const closedFiles = closed.querySelector<HTMLElement>("[data-deliverables]")!;
-      const closedMark = within(closed).getByText("Closed");
-      expect(within(closedFiles).getByRole("img", { name: "桌面截图" })).toBeInTheDocument();
-      expect(closedFiles.compareDocumentPosition(closedMark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(within(closed).queryByRole("textbox")).toBeNull();
-      await expectPlanOpens(answered);
+    it("keeps files above answers and closure notices after the question ends", async () => {
+      await open(
+        askMessage({ id: 63, text: "方案好了，请验收", meta: { needsUser: true, answered: true, options: ["通过", "打回"], chosenOption: "通过", answerNote: "看过了", deliverables: [plan] } }),
+        askMessage({ id: 64, text: "截图对吗？", meta: { needsUser: true, answered: true, closed: true, deliverables: [shot] } }),
+      );
+      const entries = within(log());
+      const answer = entries.getByText(/看过了/);
+      expect(entries.getByRole("button", { name: plan.name }).compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const closed = entries.getByText("Question closed");
+      expect(entries.getByRole("img", { name: shot.name }).compareDocumentPosition(closed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.queryByRole("group", { name: "Question" })).toBeNull();
+      await expectPlanOpens();
     });
   });
 
@@ -447,16 +459,16 @@ describe("各处入口", () => {
     expect(document.querySelector("[data-deliverables]")).toBeNull();
     expect(screen.queryByText(/做完了/)).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: /^交付物, 实现, Waiting on you$/ }));
+    await user.click(within(screen.getByRole("region", { name: "交付物" })).getByRole("button", { name: "实现 Waiting on you" }));
     expect(onOpenAsk).toHaveBeenCalledExactlyOnceWith(77);
     expect(screen.queryByTestId("peel-gate-card")).toBeNull();
     expect(document.querySelector("[data-step-inspector]")).toBeNull();
 
     rerender(renderActiveGraph(graph, [], onOpenAsk));
-    await user.click(screen.getByRole("button", { name: /^交付物, 实现, Waiting on you$/ }));
+    await user.click(within(screen.getByRole("region", { name: "交付物" })).getByRole("button", { name: "实现 Waiting on you" }));
     expect(onOpenAsk).toHaveBeenCalledOnce();
     expect(screen.getByTestId("peel-gate-card")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^交付物, 实现, Waiting on you$/ }));
+    await user.click(within(screen.getByRole("region", { name: "交付物" })).getByRole("button", { name: "实现 Waiting on you" }));
     expect(screen.queryByTestId("peel-gate-card")).toBeNull();
   });
 
@@ -585,93 +597,94 @@ describe("各处入口", () => {
     }
 
     async function openRouter() {
-      render(<App />);
-      await screen.findByRole("heading", { level: 1, name: "Router" });
+      vi.useFakeTimers({ toFake: ["performance"] });
+      await act(async () => render(<App />));
+      await screen.findByRole("region", { name: "Router" });
       act(() => {
         for (const ws of FakeWebSocket.instances) if (ws.readyState === 0) ws.open();
       });
     }
+    const card = () => screen.findByRole("group", { name: "Question" });
+    const briefing = async () => (await screen.findByRole("button", { name: "PR #333" })).closest("section")!;
+    const file = (root: HTMLElement, name: string) => within(root).getByRole("button", { name });
+    function expectLongBody(root: HTMLElement) {
+      const lead = within(root).getByText(/做完了/);
+      const details = within(root).getByText(/交棒要点/);
+      expect(within(root).getByText(/22f68fed/)).toBeVisible();
+      expect(lead.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(details.compareDocumentPosition(file(root, plan.name)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(within(root).queryByRole("button", { name: /Show (more|less)/ })).toBeNull();
+    }
 
-    it("总助拍板卡：门禁步骤列出该步交付物，独立待决项列出 router 条目上的", async () => {
+    it("shows the files of each question when paging between a decision and a gate", async () => {
       const item = decisionItem({ deliverables: [verdict] });
       installFleet(snapshotWith({ router: { ...emptyRouterSlice(), items: [item] }, activeTaskGraphs: [gateGraph()] }));
       await openRouter();
-      const tray = await screen.findByRole("region", { name: "Needs You" });
-      const itemCard = await within(tray).findByRole("article", { name: "方案标准改好了，请验收" });
-      expect(within(itemCard.querySelector<HTMLElement>("[data-deliverables]")!).getByRole("button", { name: "验收结论" })).toBeInTheDocument();
-      await user.click(within(tray).getByRole("button", { name: /请确认步骤「实现」的结果/ }));
-      const gateCard = await within(tray).findByRole("article", { name: "请确认步骤「实现」的结果" });
-      expect(within(gateCard.querySelector<HTMLElement>("[data-deliverables]")!).getByRole("button", { name: "录屏" })).toBeInTheDocument();
+      const first = await card();
+      const gateFirst = first.textContent!.includes("请确认步骤");
+      const check = (root: HTMLElement, gate: boolean) => {
+        expect(root).toHaveTextContent(gate ? "请确认步骤「实现」的结果" : item.question);
+        expect(file(root, gate ? rec.name : verdict.name)).toBeVisible();
+        if (!gate) expect(within(root).queryByText(rec.name)).toBeNull();
+      };
+      check(first, gateFirst);
+      await press("Next question");
+      check(await card(), !gateFirst);
     });
 
-    it("总助拍板卡、简报：正文里写了交付物的同一个本机链接，链接能点开预览且下方不重复列", async () => {
+    it("offers one file card per local reference in the question and the briefing", async () => {
       const item = decisionItem({ context: `请看[方案](${plan.href})`, deliverables: [plan] });
       const report = reportItem({ summary: `做完了，结论见[验收结论](${verdict.href})`, deliverables: [verdict] });
       installFleet(snapshotWith({ router: { ...emptyRouterSlice(), items: [item, report] } }));
       await openRouter();
-      const tray = await screen.findByRole("region", { name: "Needs You" });
-      const card = await within(tray).findByRole("article", { name: "方案标准改好了，请验收" });
-      expectBodyFileLinks(card, ["方案"]);
-      expect(card.querySelector("[data-deliverables]")).toBeNull();
-      const briefing = await waitFor(() => {
-        const el = document.querySelector<HTMLElement>("[data-router-briefing]");
-        expect(el).not.toBeNull();
-        return el!;
-      });
-      expectBodyFileLinks(briefing, ["验收结论"]);
-      expect(briefing.querySelector("[data-deliverables]")).toBeNull();
+      for (const [root, copy] of [[await card(), plan], [await briefing(), verdict]] as const) {
+        expect(root).toHaveTextContent(copy.label);
+        expect(file(root, copy.name)).toBeEnabled();
+        expect(root.querySelector(`a[href="${copy.href}"]`)).toBeNull();
+      }
     });
 
-    it("总助简报：deliverables 与 PR 链接直接展示，不折叠", async () => {
+    it("shows report files and opens the linked PR", async () => {
+      const browser = vi.spyOn(window, "open").mockReturnValue(null);
       installFleet(snapshotWith({ router: { ...emptyRouterSlice(), items: [reportItem({ deliverables: [plan, rec] })] } }));
       await openRouter();
-      const briefing = await waitFor(() => {
-        const el = document.querySelector<HTMLElement>("[data-router-briefing]");
-        expect(el).not.toBeNull();
-        return el!;
-      });
-      const files = briefing.querySelector<HTMLElement>("[data-deliverables]")!;
-      expect(within(files).getByRole("button", { name: "方案" })).toBeInTheDocument();
-      expect(within(files).getByRole("button", { name: "录屏" })).toBeInTheDocument();
-      expect(within(briefing).getByRole("link", { name: /PR #333/ })).toBeInTheDocument();
-      expect(within(briefing).queryByRole("button", { name: /Show (more|less)/ })).toBeNull();
+      const report = await briefing();
+      expect(file(report, plan.name)).toBeVisible();
+      expect(file(report, rec.name)).toBeVisible();
+      await user.click(file(report, "PR #333"));
+      expect(browser).toHaveBeenCalledWith("https://github.com/o/r/pull/333", "_blank", "noopener");
     });
 
-    it("总助拍板卡：长正文完整展示，downstream step waiting 直接显示在下方", async () => {
+    it("keeps the whole checkpoint before the files, with the downstream count on mobile", async () => {
       const graph = gateGraph();
       graph.nodes[0] = { ...graph.nodes[0]!, gateSummaryMd: CHECKPOINT_TEXT };
       graph.nodes.push(makeNode({ key: "verify", title: "验收" }));
       graph.edges.push({ fromKey: "impl", toKey: "verify" });
-      installFleet(snapshotWith({ activeTaskGraphs: [graph] }));
+      const snapshot = snapshotWith({ activeTaskGraphs: [graph] });
+      const entry = {
+        card: makeWaitingCard(), decision: pendingDecisionsOf(snapshot)[0]!, deviceId: "local", deviceKey: "", deviceName: "Local", self: true, online: true, look: defaultLookOf(1),
+      };
+      const mobile = render(<RouterDecisionCard entry={entry} multiDevice={false} busy={false} error={null} onNoteFocus={vi.fn()} onNoteChange={vi.fn()} onSubmit={vi.fn()} onOpenConversation={vi.fn()} />);
+      expectFullBodyThenTrailingFiles(screen.getByRole("article"));
+      expect(screen.getByText("1 downstream step waiting")).toBeVisible();
+      mobile.unmount();
+      installFleet(snapshot);
       await openRouter();
-      const tray = await screen.findByRole("region", { name: "Needs You" });
-      const card = await within(tray).findByRole("article", { name: "请确认步骤「实现」的结果" });
-      expectFullBodyThenTrailingFiles(card);
-      expect(within(card).getByText("1 downstream step waiting")).toBeInTheDocument();
+      expectLongBody(await card());
     });
 
-    it("总助简报：长正文与链接直接展示，不折叠", async () => {
+    it("shows the full briefing before the files and PR", async () => {
       installFleet(snapshotWith({ router: { ...emptyRouterSlice(), items: [reportItem({ summary: CHECKPOINT_TEXT, deliverables: [plan, rec] })] } }));
       await openRouter();
-      const briefing = await waitFor(() => {
-        const el = document.querySelector<HTMLElement>("[data-router-briefing]");
-        expect(el).not.toBeNull();
-        return el!;
-      });
-      expectFullBodyThenTrailingFiles(briefing);
-      expect(within(briefing).getByRole("link", { name: /PR #333/ })).toBeInTheDocument();
+      expectLongBody(await briefing());
     });
 
-    it("总助简报：单行摘要与 PR 链接直接显示，不出 Show more", async () => {
-      installFleet(snapshotWith({ router: { ...emptyRouterSlice(), items: [reportItem({ summary: "任务图 #22 做完了", deliverables: [plan] })] } }));
+    it("shows one-line summaries with the PR without folding", async () => {
+      installFleet(snapshotWith({ router: { ...emptyRouterSlice(), items: [reportItem({ deliverables: [plan] })] } }));
       await openRouter();
-      const briefing = await waitFor(() => {
-        const el = document.querySelector<HTMLElement>("[data-router-briefing]");
-        expect(el).not.toBeNull();
-        return el!;
-      });
-      expect(within(briefing).getByRole("link", { name: /PR #333/ })).toBeInTheDocument();
-      expect(within(briefing).queryByRole("button", { name: /Show (more|less)/ })).toBeNull();
+      const report = await briefing();
+      expect(report).toHaveTextContent("任务图 #22 做完了");
+      expect(within(report).queryByRole("button", { name: /Show (more|less)/ })).toBeNull();
     });
 
     it("别的设备的拍板卡，缩略图地址走那台设备的代理", async () => {
@@ -684,18 +697,18 @@ describe("各处入口", () => {
       });
       installFleet(local, tokyo);
       await openRouter();
-      const tray = await screen.findByRole("region", { name: "Needs You" });
-      const img = await within(tray).findByRole("img", { name: "桌面截图" });
+      const img = await within(await card()).findByRole("img", { name: shot.name });
       expect(img).toHaveAttribute("src", `/d/${TOKYO_ID}${API_PATHS.sentFile(shot.id, shot.name)}`);
     });
 
-    it("老条目（没有 deliverables 字段）照原样显示，不报错", async () => {
+    it("shows older decisions and reports without file cards", async () => {
       installFleet(snapshotWith({ router: { ...emptyRouterSlice(), items: [decisionItem(), reportItem()] } }));
       await openRouter();
-      const tray = await screen.findByRole("region", { name: "Needs You" });
-      await within(tray).findByRole("article", { name: "方案标准改好了，请验收" });
-      expect(document.querySelector("[data-deliverables]")).toBeNull();
-      expect(document.querySelector("[data-router-briefing]")).not.toBeNull();
+      const question = await card();
+      const report = await briefing();
+      expect(question).toHaveTextContent("方案标准改好了，请验收");
+      expect(report).toHaveTextContent("任务图 #22 做完了");
+      for (const root of [question, report]) expect(root.querySelector(".t-file, img")).toBeNull();
     });
   });
 });

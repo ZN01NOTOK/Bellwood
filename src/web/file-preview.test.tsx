@@ -61,20 +61,18 @@ async function openFileActions() {
 const NEGATIVE_MARGIN = /(?:^|\s)-m[lxy]?-/;
 
 describe("Work panel reader", () => {
-  it.each(["side", "page"] as const)("puts the view toggle and Copy in the filename header as icon buttons in %s layout", async layout => {
-    render(<WorkPanelReader layout={layout} file={file("README.md")} onClose={vi.fn()} onBack={vi.fn()} />);
+  it("puts the view toggle and Copy in the mobile filename header as icon buttons", async () => {
+    render(<WorkPanelReader layout="page" file={file("README.md")} onClose={vi.fn()} onBack={vi.fn()} />);
     const header = screen.getByRole("heading", { name: "README.md" }).closest("header")!;
     await user.click(await within(header).findByRole("button", { name: "Show source" }));
     const order = within(header).getAllByRole("button").map(b => b.getAttribute("aria-label"));
-    const expected = layout === "side" ? ["Back", "Show preview", "Copy", "File actions", "Expand", "Close work panel"] : ["Back", "Show preview", "Copy", "File actions"];
-    expect(order).toEqual(expected);
+    expect(order).toEqual(["Back", "Show preview", "Copy", "File actions"]);
     for (const name of ["Show preview", "Copy"]) {
       const button = within(header).getByRole("button", { name });
       expect(button).toHaveAttribute("title", name);
       expect(button.textContent).toBe("");
       expect(button.querySelector("svg")).toHaveClass(HEADER_ICON.className);
     }
-    if (layout === "side") expect(within(header).getByRole("button", { name: "Expand" }).querySelector("svg")).toHaveClass(HEADER_ICON.className);
   });
 
   it.each([
@@ -83,7 +81,7 @@ describe("Work panel reader", () => {
     { name: "shot.png", body: "" },
   ])("leaves no bar between the header and the content when there is no status ($name)", async ({ name, body }) => {
     textBody = body;
-    render(<WorkPanelReader layout="side" file={file(name)} onClose={vi.fn()} />);
+    render(<WorkPanelReader layout="page" file={file(name)} onClose={vi.fn()} />);
     const panel = screen.getByRole("complementary", { name });
     if (!name.endsWith(".png")) await within(panel).findByRole("button", { name: "Copy" });
     expect(panel.querySelector("[data-file-subbar]")).toBeNull();
@@ -95,7 +93,7 @@ describe("Work panel reader", () => {
 
   it("centers the Markdown column and fades only text views at the scroll edge", async () => {
     textBody = "# Heading\n\nBody";
-    render(<WorkPanelReader layout="side" file={file("README.md")} onClose={vi.fn()} />);
+    render(<WorkPanelReader layout="page" file={file("README.md")} onClose={vi.fn()} />);
     const column = (await screen.findByRole("heading", { level: 1, name: "Heading" })).closest("[data-preview-markdown]")!;
     expect(column).toHaveClass("mx-auto", "w-full", "max-w-[46rem]");
     expect(column.parentElement).toHaveAttribute("data-file-scroll");
@@ -106,7 +104,7 @@ describe("Work panel reader", () => {
 
   it("keeps CSV's sticky header in an unmasked scroll box and shows the row count as a status line", async () => {
     textBody = "a,b\n1,2";
-    render(<WorkPanelReader layout="side" file={file("t.csv")} onClose={vi.fn()} />);
+    render(<WorkPanelReader layout="page" file={file("t.csv")} onClose={vi.fn()} />);
     const table = await screen.findByRole("table");
     const scroller = table.closest("[data-file-scroll]")!;
     expect(scroller).not.toHaveClass("page-fade");
@@ -117,10 +115,9 @@ describe("Work panel reader", () => {
     expect(status.nextElementSibling).toBe(scroller);
   });
 
-  it("expands into a dialog whose header carries the same icon controls beside Close", async () => {
+  it("keeps the standalone preview dialog toolbar beside Close", async () => {
     textBody = "# Heading\n\nBody";
-    render(<WorkPanelReader layout="side" file={file("README.md")} onClose={vi.fn()} />);
-    await user.click(await screen.findByRole("button", { name: "Expand" }));
+    show(file("README.md"));
     const dialog = screen.getByRole("dialog", { name: "README.md" });
     await within(dialog).findByRole("heading", { level: 1, name: "Heading" });
     const toolbar = dialog.querySelector("[data-file-toolbar]")!;
@@ -136,7 +133,7 @@ describe("Work panel reader", () => {
   });
 
   it("presents downloads and local file actions as compact left-aligned menu items", async () => {
-    render(<WorkPanelReader layout="side" file={file("shot.png")} onClose={vi.fn()} />);
+    render(<WorkPanelReader layout="page" file={file("shot.png")} onClose={vi.fn()} />);
     await openFileActions();
     for (const action of [
       screen.getByRole("link", { name: "Download" }),

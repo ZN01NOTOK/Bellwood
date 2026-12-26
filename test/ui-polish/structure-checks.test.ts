@@ -198,6 +198,15 @@ describe("HIG geometry checks (unit)", () => {
     expect(bad[0]!.check).toBe("header-button-uniformity");
   });
 
+  it("checks desktop and phone text against their own roles", () => {
+    const message = { label: "message", rect, fontSize: 14, fontWeight: 500, lineHeight: 21, isFormField: false, isBadge: false };
+    expect(typeRoleComboHits([message], 16, true)).toEqual([]);
+    expect(typeRoleComboHits([{ ...message, fontWeight: 400 }], 16, true)).toHaveLength(1);
+    const phone = { ...message, fontSize: 15, fontWeight: 400, lineHeight: 24.375 };
+    expect(typeRoleComboHits([phone], 16)).toEqual([]);
+    expect(typeRoleComboHits([phone], 16, true)).toHaveLength(1);
+  });
+
   it("type-role-combo accepts all TYPE_ROLES combinations at 17.5px root and flags ad-hoc triples", () => {
     const rootPx = 17.5;
     expect(

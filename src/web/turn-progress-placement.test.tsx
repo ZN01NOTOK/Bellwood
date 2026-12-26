@@ -18,7 +18,6 @@ import { AgentStatus } from "./components/AgentStatus.tsx";
 import { ForwardReply } from "./components/ForwardReply.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { TurnView, type MessageActions } from "./components/Messages.tsx";
-import { QuotaPopover } from "./components/QuotaPopover.tsx";
 import { RouterTurnRow } from "./components/RouterTurnRow.tsx";
 import { TurnProgress } from "./components/TurnProgress.tsx";
 import { WorkerConversation } from "./components/WorkerConversation.tsx";
@@ -26,7 +25,7 @@ import { DeviceScope, FleetDeviceScopes, FleetLooks } from "./device-scope.tsx";
 import type { DeviceStoreLookup } from "./forward-reply.ts";
 import { SECOND_TICK_MS } from "./limits.ts";
 import type { RouterTurnEntry } from "./router-stream.ts";
-import { groupMessages, type QuotaVendor, type WorkerOutcome } from "./selectors.ts";
+import { groupMessages, type WorkerOutcome } from "./selectors.ts";
 import { applyTurnUpdate, initialState, type HubState } from "./state.ts";
 import {
   makeConversation,
@@ -463,7 +462,7 @@ describe("TurnProgress below reply text: new and changed behavior", () => {
     expect(container.querySelector("[data-action-elapsed]")).toHaveTextContent("29s");
   });
 
-  it("S8: error retry, rate-limit wait, interrupted checklist, WorkerFailureStrip, and QuotaPopover stay cleanly below text", async () => {
+  it("S8: error retry, rate-limit wait, interrupted checklist, and WorkerFailureStrip stay cleanly below text", async () => {
     const user = userEvent.setup();
     const partialTurn = {
       work: [makeToolMessage({ id: 2, text: "Bash: pnpm test" })],
@@ -566,22 +565,6 @@ describe("TurnProgress below reply text: new and changed behavior", () => {
     const workerFailure = workerView.container.querySelector("[data-worker-failure='turn_failed']") as HTMLElement;
     expect(isFollowing(workerReply, workerProgress)).toBe(true);
     expect(isFollowing(workerProgress, workerFailure)).toBe(true);
-
-    const quota: QuotaVendor[] = [
-      {
-        id: "provider-a",
-        name: "Provider Alpha",
-        exhausted: true,
-        windows: [{ key: "five_hour", short: "5h", percent: 100, resetsAt: 1_900_000_000, warning: true }],
-      },
-    ];
-    const quotaView = render(
-      <DeviceScope client={createClient(null)} server={TEST_SERVER}>
-        <QuotaPopover quota={quota} />
-      </DeviceScope>,
-    );
-    await user.click(within(quotaView.container).getByRole("button", { name: "Usage limit reached" }));
-    expect(await screen.findByRole("dialog", { name: "Usage" })).toBeVisible();
   });
 
   it("S9: resolveTurnProgressView resolves all four variants cleanly and prevents empty running shells or hidden active checklists", () => {

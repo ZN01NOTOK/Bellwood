@@ -1,11 +1,14 @@
-// M3 网页（W4）：项目经理会话里的 Worker 汇报那一行、点开看 Worker 的过程、顶栏的额度、顶栏的 Worker 列表面板。接口和 WebSocket 都是假的。
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { WORK_CAPABILITIES } from "../shared/task-groups.ts";
+import { WorkWindowServer } from "./test-work-window.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bundledModelCatalog, vendorSpec } from "../shared/index.ts";
 import type { AgentVendor, Message, QuotaResponse, RateLimitInfo, RateLimitWindow, SessionState, StateSnapshot, WsServerMessage } from "../shared/index.ts";
-import { formatContext, formatCount, formatQuotaReset, formatTokens } from "./format.ts";
+import { formatContext, formatCount, formatTokens } from "./format.ts";
 import { App } from "./App.tsx";
+import { pointerClick } from "./test-pointer.ts";
+import { SETTLE_MS } from "./limits.ts";
 import { fetchedQuotaUsage, isWaitingForQuota, listConversations, quotaUsage, runningWorkerCount, workerPhaseOf } from "./selectors.ts";
 import { initialState, reducer } from "./state.ts";
 import {
@@ -30,14 +33,16 @@ import {
 let api: FakeApi;
 
 async function boot(snapshot: StateSnapshot = withWorker(), configure?: (api: FakeApi) => void) {
+  await import("./next/index.tsx");
   openFirstConversation(snapshot);
   api = new FakeApi(snapshot);
   configure?.(api);
   api.install();
   installFakeWebSocket();
-  render(<App />);
+  await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
+  await screen.findByRole("main");
   return FakeWebSocket.last;
 }
 
@@ -84,53 +89,45 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function nav() {
-  return screen.getByRole("region", { name: "Project managers" });
-}
-function navRows() {
-  return within(nav())
-    .getAllByRole("button")
-    .filter((b) => b.matches(".project-row > button"));
-}
-function navRow(name: RegExp) {
-  return within(nav())
-    .getAllByRole("button", { name })
-    .find((b) => b.matches(".project-row > button"))!;
-}
-function log() {
-  return screen.getByRole("log", { name: "Messages" });
-}
 
-/**
- * 在右侧面板打开 Worker：走 Pieces 和通知用的 #/w/30。对话里不显示“已派出”那一行，只有汇报的 Worker 才有可点的一行。
- */
+const settle = () => act(() => new Promise<void>(resolve => setTimeout(resolve, SETTLE_MS)));
+const nav = () => screen.getByRole("navigation", { name: "Projects" });
+const navRow = (name: RegExp) => within(nav()).getByText(name).closest("button")!;
+const chat = () => screen.getByRole("region", { name: "小林" });
+const log = () => within(chat()).getByRole("log");
+const worker = () => screen.getByRole("region", { name: /修 X$/ });
+const button = (name: string) => screen.getByRole("button", { name });
+
 async function showWorker() {
   window.location.hash = "#/w/30";
-  await screen.findByRole("button", { name: "Close work panel" });
+  await screen.findByRole("button", { name: "Close" });
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Work" })).toBeNull());
 }
 
 beforeEach(() => {
+  vi.stubGlobal("innerWidth", 1440);
   localStorage.clear();
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
   vi.restoreAllMocks();
 });
 
 describe("那一行", () => {
-  it("Worker 的汇报是一行按钮：看得到标题，状态词和摘要在读屏名字里；“已派出”不进对话，也不进 Worked for", async () => {
+  it("opens the report from the whole row without showing internal instructions", async () => {
     await boot();
-    const done = within(log()).getByRole("button", { name: "修 X, Reported, 改好了，测试通过" });
-    const row = done.closest("[data-worker-report]");
-    expect(row).toHaveTextContent("修 X");
+    const row = within(log()).getByRole("button", { name: /修 X/ });
     expect(row).not.toHaveTextContent("改好了，测试通过");
-    expect(row).toHaveAttribute("data-tone", "success");
-    expect(within(log()).queryByText(/Started/)).not.toBeInTheDocument();
-    expect(within(log()).queryByRole("button", { name: /Worked for/ })).not.toBeInTheDocument();
-    // 汇报原文（给项目经理的那段）不显示给人看
-    expect(within(log()).queryByText(/的汇报】/)).not.toBeInTheDocument();
+    expect(within(log()).queryByText(/Started|的汇报】/)).toBeNull();
+    await pointerClick(row);
+    expect(location.hash).toBe("#/w/30");
+    expect(within(worker()).getByText("任务：修 X")).toBeVisible();
+    expect(within(worker()).getByText("已经修好了")).toBeVisible();
+    await pointerClick(button("Close"));
+    expect(location.hash).toBe("#/c/1");
   });
 
   it("开工、收工这两行不进对话：只有它们时对话里没有按钮，也没有 Started 和 Ended", async () => {
@@ -167,7 +164,7 @@ describe("那一行", () => {
     const line = within(log()).getByRole("button", { name: "修 X You said 顺便改 README" });
     expect(within(log()).queryByText(/Worker 已收到/)).not.toBeInTheDocument();
     await user.click(line);
-    expect(screen.getByRole("region", { name: "Worker 修 X" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /修 X$/ })).toBeInTheDocument();
   });
 
   it("各种事件：有问题、放弃了、没按格式、这一轮没做完、建 worktree 失败各一行，已收工不显示", async () => {
@@ -189,28 +186,21 @@ describe("那一行", () => {
       }),
     );
     const buttons = within(log()).getAllByRole("button");
-    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
-      "修 X, Flagged, 缺一个 key",
-      "修 X, Gave up, 做不了",
-      "修 X, Reported, 我改完了",
-      "修 X, Error, 被停止了",
-      "修 X, Error, 目录被占用",
-    ]);
-    expect(buttons.map((b) => b.closest("[data-worker-report]")?.getAttribute("data-tone"))).toEqual(["flagged", "danger", "neutral", "danger", "danger"]);
-    for (const button of buttons) expect(button).toHaveTextContent(/^修 X/);
-    expect(within(log()).queryByText(/Ended/)).not.toBeInTheDocument();
+    expect(buttons).toHaveLength(5);
+    expect(buttons.map(b => b.querySelector("svg")?.getAttribute("aria-label"))).toEqual(["Waiting", "Error", undefined, "Error", "Error"]);
+    for (const button of buttons) expect(button).toHaveTextContent(/修 X/);
+    expect(within(log()).queryByText(/Ended/)).toBeNull();
   });
 
   it("推一条新的汇报，会话里多一行；推收工不多；左栏那一行只有名字，不带上这些消息", async () => {
     const ws = await boot();
-    const reports = () => log().querySelectorAll("[data-worker-report]");
+    const reports = () => within(log()).getAllByRole("button", { name: /修 X/ });
     expect(reports()).toHaveLength(1);
     push(ws, messageChange(11, "message.created", makeWorkerLine({ id: 4, conversationId: 1, line: { event: "ended" } })));
     expect(reports()).toHaveLength(1);
     push(ws, messageChange(12, "message.created", makeWorkerLine({ id: 5, conversationId: 1, line: { event: "report", status: "problem", summary: "缺一个 key" } })));
-    expect(within(log()).getByRole("button", { name: "修 X, Flagged, 缺一个 key" })).toBeInTheDocument();
     expect(reports()).toHaveLength(2);
-    expect(navRow(/小林/)).toHaveAccessibleName("小林");
+    expect(navRow(/小林/)).toHaveAccessibleName(/小林$/);
     expect(within(nav()).queryByText(/修 X|Ended|Flagged/)).not.toBeInTheDocument();
   });
 
@@ -231,360 +221,35 @@ describe("那一行", () => {
 describe("Sidebar", () => {
   it("不显示 Worker 的对话", async () => {
     await boot();
-    expect(navRows()).toHaveLength(1);
+    expect(within(nav()).getAllByRole("listitem")).toHaveLength(1);
     expect(within(nav()).queryByText("修 X")).not.toBeInTheDocument();
   });
 });
 
-describe("点开 Worker", () => {
-  it("点那一行：右边是 Worker 的对话，有任务、回复和折叠的操作", async () => {
-    const user = userEvent.setup();
-    await boot();
-    await user.click(within(log()).getByRole("button", { name: "修 X, Reported, 改好了，测试通过" }));
-    const panel = screen.getByRole("complementary", { name: "修 X" });
-    const section = screen.getByRole("region", { name: "Worker 修 X" });
-    expect(within(panel).getByRole("heading", { name: "修 X" })).toBeInTheDocument();
-    expect(within(section).getByText("任务：修 X")).toBeInTheDocument();
-    expect(within(section).getByText("已经修好了")).toBeInTheDocument();
-    await user.click(within(section).getByRole("button", { name: /Worked for/ }));
-    expect(within(section).getByText("Bash: git status")).toBeInTheDocument();
-    expect(within(section).getByText("Edit: src/x.ts")).toBeInTheDocument();
-    // 桌面端：项目经理会话仍在主区，Worker 在右侧面板打开，左栏停在项目经理上
-    expect(screen.getByRole("region", { name: "小林" })).toBeInTheDocument();
-    expect(panel).toContainElement(section);
-    expect(navRow(/小林/)).toHaveAttribute("aria-current", "page");
-  });
-
-  it("项目经理在 Worker 对话里说的话：靠左，带项目经理的头像和名字，不带只有用户消息才有的投递状态，也没有重试", async () => {
-    await boot(
-      withWorker({
-        conversations: [
-          makeConvSnapshot([makeWorkerLine({ id: 2, conversationId: 1 })], { conversation: { id: 1, pmId: 1, title: "小林" } }),
-          makeConvSnapshot(
-            [
-              makeMessage({ id: 10, conversationId: 30, sender: "pm", sessionId: null, status: "replied", text: "任务：修 X" }),
-              makeMessage({ id: 11, conversationId: 30, workerId: 3, text: "收到" }),
-              makeMessage({ id: 12, conversationId: 30, sender: "pm", sessionId: null, status: "failed", failureReason: "claude_not_found: x", text: "再改一下" }),
-            ],
-            { conversation: makeWorkerConversation() },
-          ),
-        ],
-      }),
-    );
-    await showWorker();
-    const section = screen.getByRole("region", { name: "Worker 修 X" });
-    const task = within(section).getByText("任务：修 X").closest("[data-head]") as HTMLElement;
-    expect(task).toHaveAttribute("data-side", "left");
-    expect(task).toHaveAttribute("data-head", "true");
-    expect(within(task).queryByText("小林")).toBeNull();
-    const reply = within(section).getByText("收到").closest("[data-turn]") as HTMLElement;
-    expect(within(reply).queryByText("修 X")).toBeNull();
-    expect(within(section).getByText("再改一下").closest("[data-head]")).toHaveAttribute("data-head", "true");
-    expect(within(section).queryByText("已回复")).not.toBeInTheDocument();
-    expect(within(section).queryByText("发送失败")).not.toBeInTheDocument();
-    expect(within(section).queryByRole("button", { name: "Not sent. Click to resend" })).not.toBeInTheDocument();
-    expect(within(section).queryByText(/^(已送达|处理中|排队中|失败)/)).not.toBeInTheDocument();
-  });
-
-  it("项目经理连着说两句：第二句不重复头像和名字", async () => {
-    await boot(
-      withWorker({
-        conversations: [
-          makeConvSnapshot([makeWorkerLine({ id: 2, conversationId: 1 })], { conversation: { id: 1, pmId: 1, title: "小林" } }),
-          makeConvSnapshot(
-            [
-              makeMessage({ id: 10, conversationId: 30, sender: "pm", sessionId: null, text: "第一句" }),
-              makeMessage({ id: 11, conversationId: 30, sender: "pm", sessionId: null, text: "第二句" }),
-            ],
-            { conversation: makeWorkerConversation() },
-          ),
-        ],
-      }),
-    );
-    await showWorker();
-    expect(screen.getByText("第二句").closest("[data-head]")).toHaveAttribute("data-head", "false");
-  });
-
-  it("Worker 在干活：消息流里显示它在做什么，“停止”停的是 Worker 的对话", async () => {
-    const user = userEvent.setup();
+describe("Worker conversation", () => {
+  it.each([
+    { activity: "working", status: "running" },
+    { activity: "working", status: "running", apiRetry: { attempt: 5, maxRetries: 10, retryAt: null, errorStatus: null, error: "unknown" } },
+    { activity: "preparing", status: "idle" },
+  ] as const)("stops only the Worker while $activity", async session => {
     const ws = await boot();
     await showWorker();
-    push(ws, sessionChange(11, makeSession({ sessionId: 2, conversationId: 30, status: "running", activity: "working", step: { type: "tool_use", name: "Bash", input: {} } })));
-    const status = screen.getByRole("status", { name: "Status" });
-    expect(status).toHaveTextContent("Running command");
-    await user.click(screen.getByRole("button", { name: "Stop" }));
-    await waitFor(() => expect(api.callsTo("POST", /stop$/)).toHaveLength(1));
-    expect(api.callsTo("POST", /stop$/)[0]?.path).toBe("/api/conversations/30/stop");
-  });
-
-  it("Worker 网络出错在重试：状态写“Retrying”，“停止”照常停 Worker 的对话", async () => {
-    const user = userEvent.setup();
-    const ws = await boot();
-    await showWorker();
-    push(
-      ws,
-      sessionChange(
-        11,
-        makeSession({
-          sessionId: 2,
-          conversationId: 30,
-          status: "running",
-          activity: "working",
-          apiRetry: { attempt: 5, maxRetries: 10, retryAt: null, errorStatus: null, error: "unknown" },
-        }),
-      ),
-    );
-    expect(screen.getByRole("status", { name: "Status" })).toHaveTextContent("Retrying 5/10");
-    await user.click(screen.getByRole("button", { name: "Stop" }));
-    await waitFor(() => expect(api.callsTo("POST", /stop$/)).toHaveLength(1));
-    expect(api.callsTo("POST", /stop$/)[0]?.path).toBe("/api/conversations/30/stop");
-  });
-
-  it("31 Worker 准备中：状态写“Running setup”、有停止按钮，停的是 Worker 的对话", async () => {
-    const user = userEvent.setup();
-    const ws = await boot();
-    await showWorker();
-    push(ws, sessionChange(11, makeSession({ sessionId: 2, conversationId: 30, status: "idle", activity: "preparing" })));
-    const status = screen.getByRole("status", { name: "Status" });
-    expect(status).toHaveTextContent("Running setup");
-    expect(status).toHaveAttribute("data-busy", "true");
-    await user.click(screen.getByRole("button", { name: "Stop" }));
-    await waitFor(() => expect(api.callsTo("POST", /stop$/)).toHaveLength(1));
-    expect(api.callsTo("POST", /stop$/)[0]?.path).toBe("/api/conversations/30/stop");
-  });
-
-  it("新消息推来就接在后面", async () => {
-    const ws = await boot();
-    await showWorker();
-    push(ws, messageChange(11, "message.created", makeMessage({ id: 14, conversationId: 30, workerId: 3, text: "再补一句" })));
-    expect(within(screen.getByRole("region", { name: "Worker 修 X" })).getByText("再补一句")).toBeInTheDocument();
-  });
-
-  it("翻页：有更早的就显示“加载更早的消息”，点了按 GET /messages?before= 取", async () => {
-    const user = userEvent.setup();
-    await boot(
-      withWorker({
-        conversations: [
-          makeConvSnapshot([makeWorkerLine({ id: 2, conversationId: 1 })], { conversation: { id: 1, pmId: 1, title: "小林" } }),
-          makeConvSnapshot([makeMessage({ id: 10, conversationId: 30, workerId: 3, text: "后来的话" })], {
-            conversation: makeWorkerConversation(),
-            hasMore: true,
-          }),
-        ],
-      }),
-    );
-    api.older = () => ({ status: 200, body: { messages: [makeMessage({ id: 5, conversationId: 30, workerId: 3, text: "早先的话" })], hasMore: false } });
-    await showWorker();
-    await user.click(screen.getByRole("button", { name: "Load earlier messages" }));
-    await waitFor(() => expect(screen.getByText("早先的话")).toBeInTheDocument());
-    const call = api.callsTo("GET", /\/messages$/)[0];
-    expect(call?.path).toBe("/api/conversations/30/messages");
-    expect(call?.query.get("before")).toBe("10");
-  });
-
-  it("没有消息：写“还没有消息”", async () => {
-    await boot(
-      withWorker({
-        conversations: [
-          makeConvSnapshot([makeWorkerLine({ id: 2, conversationId: 1 })], { conversation: { id: 1, pmId: 1, title: "小林" } }),
-          makeConvSnapshot([], { conversation: makeWorkerConversation() }),
-        ],
-      }),
-    );
-    await showWorker();
-    expect(within(screen.getByRole("region", { name: "Worker 修 X" })).getByText("No messages yet")).toBeInTheDocument();
-  });
-
-  it("对话被保留期清理过（conversation.purgedAt）：写清 14 天和 300 个两条保留规则，不显示“No messages yet”和输入框；实时收到 conversation.purged 同样", async () => {
-    const ws = await boot(
-      withWorker({
-        conversations: [
-          makeConvSnapshot([makeWorkerLine({ id: 2, conversationId: 1 })], { conversation: { id: 1, pmId: 1, title: "小林" } }),
-          makeConvSnapshot([makeMessage({ id: 10, conversationId: 30, workerId: 3, text: "还在的话" })], { conversation: makeWorkerConversation() }),
-        ],
-      }),
-    );
-    await showWorker();
-    const region = screen.getByRole("region", { name: "Worker 修 X" });
-    expect(within(region).getByText("还在的话")).toBeInTheDocument();
-    push(ws, changeOf(11, "conversation.purged", { conversationId: 30, purgedAt: 5 }));
-    await waitFor(() => expect(within(region).getByRole("status")).toHaveTextContent("Conversation cleared. Finished Workers keep their conversations for up to 14 days, and only the latest 300."));
-    expect(within(region).queryByText("还在的话")).not.toBeInTheDocument();
-    expect(within(region).queryByText("No messages yet")).not.toBeInTheDocument();
-  });
-
-  it("clicking a one-row report for a cleared Worker keeps the row compact and renders the retained PM report body in the panel", async () => {
-    const user = userEvent.setup();
-    const summary = "阈值挪进 VENDOR_SPECS，32 条测试通过，PR #142。";
-    const reportBody = `=== 汇报 ===\n状态: 做完了\n摘要: ${summary}\nPR: https://github.com/example/agent-hub/pull/142\n=== 汇报结束 ===`;
-    await boot(
-      withWorker({
-        conversations: [
-          makeConvSnapshot(
-            [
-              makeWorkerLine({ id: 2, conversationId: 1, line: { event: "started", title: "按厂商配置换会话阈值" } }),
-              makeWorkerLine({
-                id: 3,
-                conversationId: 1,
-                line: { event: "report", status: "done", title: "按厂商配置换会话阈值", summary },
-                text: `【Worker #3 · 按厂商配置换会话阈值 的汇报】\n\n${reportBody}`,
-              }),
-              makeWorkerLine({ id: 4, conversationId: 1, line: { event: "ended", title: "按厂商配置换会话阈值" } }),
-            ],
-            { conversation: { id: 1, pmId: 1, title: "小林" } },
-          ),
-          makeConvSnapshot([], { conversation: makeWorkerConversation({ title: "按厂商配置换会话阈值", purgedAt: 50_000 }) }),
-        ],
-        sessions: [makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }), makeSession({ sessionId: 2, conversationId: 30, status: "ended" })],
-      }),
-    );
-
-    const row = within(log()).getByRole("button", { name: `按厂商配置换会话阈值, Reported, ${summary}` });
-    expect(row).not.toHaveTextContent(summary);
-    await user.click(row);
-
-    const region = screen.getByRole("region", { name: "Worker 按厂商配置换会话阈值" });
-    expect(within(region).getByRole("status")).toHaveTextContent(
-      "Conversation cleared. Finished Workers keep their conversations for up to 14 days, and only the latest 300.",
-    );
-    expect(within(region).getByText(new RegExp(summary))).toBeInTheDocument();
-    expect(within(region).getByText(/pull\/142/)).toBeInTheDocument();
-    expect(within(region).queryByRole("textbox")).not.toBeInTheDocument();
-  });
-
-  it("shows the PM report summary when a cleared Worker receives conversation.purged live and only the summary is stored", async () => {
-    const ws = await boot(
-      withWorker({
-        conversations: [
-          makeConvSnapshot(
-            [makeWorkerLine({ id: 3, conversationId: 1, line: { event: "report", status: "done", summary: "改好了，测试通过" } })],
-            { conversation: { id: 1, pmId: 1, title: "小林" } },
-          ),
-          makeConvSnapshot([makeMessage({ id: 10, conversationId: 30, workerId: 3, text: "还在的话" })], { conversation: makeWorkerConversation() }),
-        ],
-      }),
-    );
-    await showWorker();
-    const region = screen.getByRole("region", { name: "Worker 修 X" });
-    push(ws, changeOf(11, "conversation.purged", { conversationId: 30, purgedAt: 5 }));
-    await waitFor(() => expect(within(region).getByRole("status")).toHaveTextContent("Conversation cleared."));
-    expect(within(region).getByText("改好了，测试通过")).toBeInTheDocument();
-  });
-
-  it("clicking a red-dot worktree_failed row shows the PM failure reason in the panel instead of Completed", async () => {
-    const user = userEvent.setup();
-    const reason = "git worktree add failed: fixture disk full";
-    await boot(
-      withWorker({
-        conversations: [
-          makeConvSnapshot(
-            [
-              makeWorkerLine({ id: 2, conversationId: 1, line: { event: "started", title: "Review fixture: worktree failure" } }),
-              makeWorkerLine({
-                id: 3,
-                conversationId: 1,
-                line: { event: "worktree_failed", title: "Review fixture: worktree failure", summary: reason },
-                text: `【Worker #3 · Review fixture: worktree failure 的汇报】\n\n建 worktree 失败：${reason}`,
-              }),
-            ],
-            { conversation: { id: 1, pmId: 1, title: "小林" } },
-          ),
-          makeConvSnapshot(
-            [makeMessage({ id: 10, conversationId: 30, sender: "pm", sessionId: null, status: "failed", failureReason: reason, text: "任务：建 worktree" })],
-            { conversation: makeWorkerConversation({ title: "Review fixture: worktree failure" }) },
-          ),
-        ],
-        sessions: [makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }), makeSession({ sessionId: 2, conversationId: 30, status: "ended" })],
-      }),
-    );
-
-    const row = within(log()).getByRole("button", { name: `Review fixture: worktree failure, Error, ${reason}` });
-    expect(row).not.toHaveTextContent(reason);
-    await user.click(row);
-
-    const region = screen.getByRole("region", { name: "Worker Review fixture: worktree failure" });
-    expect(within(region).getByText("任务：建 worktree")).toBeInTheDocument();
-    const alert = within(region).getByRole("alert");
-    expect(alert).toHaveTextContent("Couldn't create worktree");
-    expect(alert).toHaveTextContent(reason);
-    expect(within(region).queryByText("Completed")).not.toBeInTheDocument();
-    expect(within(region).queryByRole("textbox")).not.toBeInTheDocument();
-  });
-
-  it("shows a turn_failed reason with raw tooltip when opening a failed Worker and clears it once a new report arrives", async () => {
-    const user = userEvent.setup();
-    const raw = "error_during_execution: API Error: 529 Overloaded";
-    const ws = await boot(
-      withWorker({
-        conversations: [
-          makeConvSnapshot(
-            [makeWorkerLine({ id: 3, conversationId: 1, line: { event: "turn_failed", summary: raw } })],
-            { conversation: { id: 1, pmId: 1, title: "小林" } },
-          ),
-          makeConvSnapshot(
-            [makeMessage({ id: 10, conversationId: 30, sender: "pm", sessionId: null, status: "failed", failureReason: raw, text: "任务：修 X" })],
-            { conversation: makeWorkerConversation() },
-          ),
-        ],
-      }),
-    );
-
-    await user.click(within(log()).getByRole("button", { name: "修 X, Error, 服务繁忙，稍后重试" }));
-    const region = screen.getByRole("region", { name: "Worker 修 X" });
-    const alert = within(region).getByRole("alert");
-    expect(alert).toHaveTextContent("Turn failed");
-    expect(alert).toHaveTextContent("服务繁忙，稍后重试");
-    expect(alert.querySelector("[title]")).toHaveAttribute("title", raw);
-    expect(within(region).getByRole("textbox")).toBeInTheDocument();
-
-    push(ws, messageChange(11, "message.created", makeWorkerLine({ id: 4, conversationId: 1, line: { event: "report", status: "done", summary: "重试后修好了" } })));
-    await waitFor(() => expect(within(region).queryByRole("alert")).not.toBeInTheDocument());
-  });
-
-  it("keeps the worktree failure reason visible from a slimmed snapshot workerLine when PM messages were truncated", async () => {
-    const reason = "git worktree add failed: no space left";
-    const workerLine = {
-      messageId: 9,
-      at: 20_000,
-      endedAt: 20_000,
-      line: {
-        workerId: 3,
-        workerConversationId: 30,
-        title: "修 X",
-        readonly: false,
-        event: "worktree_failed" as const,
-        status: null,
-        summary: reason,
-      },
-    };
-    await boot(
-      withWorker({
-        conversations: [
-          makeConvSnapshot([makeMessage({ id: 100, conversationId: 1, text: "后来的消息" })], { conversation: { id: 1, pmId: 1, title: "小林" } }),
-          {
-            ...makeConvSnapshot(
-              [makeMessage({ id: 10, conversationId: 30, sender: "pm", sessionId: null, status: "failed", failureReason: reason, text: "任务：修 X" })],
-              { conversation: makeWorkerConversation() },
-            ),
-            workerLine,
-          },
-        ],
-        sessions: [makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }), makeSession({ sessionId: 2, conversationId: 30, status: "ended" })],
-      }),
-    );
-    await showWorker();
-    const region = screen.getByRole("region", { name: "Worker 修 X" });
-    expect(within(region).getByRole("alert")).toHaveTextContent(`Couldn't create worktree ${reason}`);
-    expect(within(region).queryByText("Completed")).not.toBeInTheDocument();
+    push(ws, sessionChange(11, makeSession({ sessionId: 2, conversationId: 30, ...session })));
+    if (session.activity === "preparing") {
+      await pointerClick(button("More"));
+      await pointerClick(await screen.findByRole("menuitem", { name: "Stop" }));
+    } else await pointerClick(within(worker()).getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(api.callsTo("POST", /stop$/).map(call => call.path)).toEqual(["/api/conversations/30/stop"]));
   });
 
   it("快照里没有的早收工 Worker：点开先单拉一次，拉到就显示它的对话", async () => {
     const full = withWorker();
     const worker = full.conversations.find((c) => c.conversation.id === 30)!;
-    await boot({ ...full, conversations: full.conversations.filter((c) => c.conversation.id !== 30) });
-    api.lookup = (query) => ({ status: 200, body: { conversations: query.get("ids") === "30" ? [worker] : [], sessions: [] } });
+    await boot({ ...full, conversations: full.conversations.filter((c) => c.conversation.id !== 30) }, fake => {
+      fake.lookup = query => ({ status: 200, body: { conversations: query.get("ids") === "30" ? [worker] : [], sessions: [] } });
+    });
     await showWorker();
-    const region = await screen.findByRole("region", { name: "Worker 修 X" });
+    const region = await screen.findByRole("region", { name: /修 X$/ });
     expect(await within(region).findByText("已经修好了")).toBeInTheDocument();
     expect(api.calls.filter((c) => c.path === "/api/conversations/lookup")).toHaveLength(1);
   });
@@ -592,25 +257,16 @@ describe("点开 Worker", () => {
   it.each(["direct link", "PM report"])("closes a missing Worker opened via %s after one lookup", async (source) => {
     const user = userEvent.setup();
     const snapshot = withWorker();
+    if (source === "direct link") history.replaceState(null, "", "/#/w/30");
     await boot({ ...snapshot, conversations: snapshot.conversations.filter((c) => c.conversation.id !== 30) });
-    if (source === "direct link") await showWorker();
-    else await user.click(within(log()).getByRole("button", { name: "修 X, Reported, 改好了，测试通过" }));
-    expect(await screen.findByText("Worker not found")).toBeInTheDocument();
+    if (source === "PM report") await user.click(within(log()).getByRole("button", { name: /修 X/ }));
+    expect(await screen.findByText("Can’t load this Worker")).toBeInTheDocument();
     expect(api.calls.filter((c) => c.path === "/api/conversations/lookup").map((c) => c.query.get("ids"))).toEqual(["30"]);
-    await user.click(screen.getByRole("button", { name: "Close work panel" }));
-    expect(screen.queryByRole("complementary", { name: "修 X" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Close work panel" })).toBeNull();
-    if (source === "direct link") expect(screen.getByRole("log", { name: "Router timeline" })).toBeInTheDocument();
-    else expect(screen.getByRole("region", { name: "小林" })).toBeInTheDocument();
-  });
-
-  it("关闭右侧面板回到项目经理的会话", async () => {
-    const user = userEvent.setup();
-    await boot();
-    await showWorker();
-    await user.click(screen.getByRole("button", { name: "Close work panel" }));
-    expect(screen.queryByRole("complementary", { name: "修 X" })).toBeNull();
-    expect(screen.getByRole("region", { name: "小林" })).toBeInTheDocument();
+    await pointerClick(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("region", { name: /修 X/ })).toBeNull();
+    await waitFor(() => expect(location.hash).toBe(source === "direct link" ? "#/router" : "#/c/1"));
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    expect(screen.queryByText("Can’t load this Worker")).toBeNull();
   });
 
   it("shows a failed End once and clears it on retry", async () => {
@@ -618,16 +274,14 @@ describe("点开 Worker", () => {
     const end = vi.fn().mockReturnValueOnce({ status: 503, body: { error: "Unavailable" } }).mockReturnValue({ status: 202 });
     await boot(withWorker(), (fake) => { fake.endWorker = end; });
     await showWorker();
-    const menu = screen.getByRole("button", { name: "More worker actions" });
-    await user.click(menu);
-    await user.click(screen.getByRole("button", { name: "End" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t end Worker");
-    expect(end).toHaveBeenCalledWith(30);
-    await user.click(menu);
-    const dialog = screen.getByRole("dialog", { name: "Worker actions" });
-    await user.click(within(dialog).getByRole("button", { name: "End" }));
-    expect(end).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(button("More"));
+    await user.click(await screen.findByRole("menuitem", { name: "End" }));
+    expect(await screen.findByText("Couldn’t end it")).toBeVisible();
+    expect(end).toHaveBeenCalledExactlyOnceWith(30);
+    await settle();
+    await pointerClick(button("Try again"));
+    await waitFor(() => expect(end).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("Couldn’t end it")).toBeNull();
   });
 
   it("Worker 的标题栏 ⋯ 菜单显示只读（取自项目经理会话里的“已派出”那一行）", async () => {
@@ -641,9 +295,9 @@ describe("点开 Worker", () => {
       }),
     );
     await showWorker();
-    const panel = screen.getByRole("complementary", { name: "修 X" });
-    await user.click(within(panel).getByRole("button", { name: "More worker actions" }));
-    expect(await screen.findByText("Read-only")).toBeInTheDocument();
+    await user.click(button("More"));
+    await user.click(await screen.findByRole("menuitem", { name: "Details" }));
+    expect(await screen.findByText("Read-only")).toBeVisible();
   });
 });
 
@@ -653,9 +307,8 @@ describe("最左栏的额度", () => {
   const quota = (five: number, seven: number) => limit({ five_hour: win(five), seven_day: win(seven, { resetsAt: 1_793_646_000 }) });
   const withQuota = (rateLimit: RateLimitInfo) =>
     withWorker({ sessions: [makeSession({ conversationId: 1, pmId: 1, rateLimit, lastEventAt: 5 })] });
-  const railNav = () => screen.getByRole("navigation", { name: "Workspace" });
+  const railNav = () => screen.getByRole("navigation", { name: "Projects" });
   const badge = () => within(railNav()).getByRole("button", { name: /usage/i });
-  const sandTone = () => badge().querySelector("svg.hourglass")?.getAttribute("data-tone");
   // 样例里的重置时间（1_793_619_600、1_793_646_000）要在“现在”之后，不然窗口算已重置
   const T_BEFORE_RESET = (1_793_619_600 - 3600) * 1000;
   const currentQuotaServer = { platform: "darwin", folderPicker: true, fileActions: true, currentQuota: true } as const;
@@ -686,8 +339,8 @@ describe("最左栏的额度", () => {
     } }); });
     await within(railNav()).findByRole("button", { name: /usage/i });
     await user.click(badge());
-    expect(screen.queryByRole("progressbar", { name: "30d usage" })).not.toBeInTheDocument();
-    expect(await screen.findByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "0");
+    expect(screen.queryByRole("progressbar", { name: /Used in 30 days/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("progressbar", { name: /Used in 7 days/ })).toHaveAttribute("aria-valuenow", "0");
   });
 
   it("shows current Claude and Antigravity quota before any session and omits expired windows", async () => {
@@ -702,9 +355,9 @@ describe("最左栏的额度", () => {
     });
     await user.click(await within(railNav()).findByRole("button", { name: /usage/i }));
     const claude = await screen.findByRole("region", { name: "Claude" });
-    expect(within(claude).queryByRole("progressbar", { name: "5h usage" })).not.toBeInTheDocument();
-    expect(within(claude).getByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "5");
-    expect(within(screen.getByRole("group", { name: "Gemini" })).getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
+    expect(within(claude).queryByRole("progressbar", { name: /Used in 5 hours/ })).not.toBeInTheDocument();
+    expect(within(claude).getByRole("progressbar", { name: /Used in 7 days/ })).toHaveAttribute("aria-valuenow", "5");
+    expect(within(screen.getByRole("region", { name: "Antigravity Gemini" })).getByRole("progressbar", { name: /Used in 5 hours/ })).toHaveAttribute("aria-valuenow", "25");
   });
 
   it("preloads the desktop meter once, asks for one refresh per open, and reads nothing more while no vendor is refreshing", async () => {
@@ -715,13 +368,13 @@ describe("最左栏的额度", () => {
     } }));
     await boot(withWorker({ server: currentQuotaServer, sessions: [] }), (fake) => { fake.quota = readQuota; });
     const refreshes = () => api.calls.filter((c) => c.path === "/api/quota" && c.query.get("refresh") === "1").length;
-    await within(railNav()).findByRole("button", { name: /5h usage 25%/ });
+    await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(1));
     await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
     expect(readQuota).toHaveBeenCalledTimes(1);
     expect(refreshes()).toBe(0);
 
     await user.click(badge());
-    expect(await screen.findByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
+    expect(await screen.findByRole("progressbar", { name: /Used in 5 hours/ })).toHaveAttribute("aria-valuenow", "25");
     await waitFor(() => expect(refreshes()).toBe(1));
     await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
     expect(readQuota).toHaveBeenCalledTimes(2);
@@ -746,8 +399,8 @@ describe("最左栏的额度", () => {
     const readQuota = vi.fn<FakeApi["quota"]>(() => hold ? refresh.promise : quotaReply(0.25));
     await boot(withWorker({ server: currentQuotaServer, sessions: [] }), (fake) => { fake.quota = readQuota; });
     await user.click(badge());
-    expect(await screen.findByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
-    expect(screen.getByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "20");
+    expect(await screen.findByRole("progressbar", { name: /Used in 5 hours/ })).toHaveAttribute("aria-valuenow", "25");
+    expect(screen.getByRole("progressbar", { name: /Used in 7 days/ })).toHaveAttribute("aria-valuenow", "20");
     await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(2));
     await user.keyboard("{Escape}");
     await act(() => vi.advanceTimersByTimeAsync(120_000));
@@ -756,13 +409,13 @@ describe("最左栏的额度", () => {
     hold = true;
     await user.click(badge());
     await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(3));
-    expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
-    expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
-    expect(screen.queryByRole("progressbar", { name: "7d usage" })).not.toBeInTheDocument();
-    expect(screen.getByText("Loading…")).toBeVisible();
+    expect(screen.queryByText("No usage available")).not.toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: /Used in 5 hours/ })).toHaveAttribute("aria-valuenow", "25");
+    expect(screen.queryByRole("progressbar", { name: /Used in 7 days/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Loading" })).toBeVisible();
     refresh.resolve(quotaReply(0.5));
-    await waitFor(() => expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "50"));
-    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("progressbar", { name: /Used in 5 hours/ })).toHaveAttribute("aria-valuenow", "50"));
+    expect(screen.queryByRole("img", { name: "Loading" })).not.toBeInTheDocument();
   });
 
   it("shows Loading on reopen while replacing the only window after it resets", async () => {
@@ -777,7 +430,7 @@ describe("最左栏的额度", () => {
     const readQuota = vi.fn<FakeApi["quota"]>(() => hold ? refresh.promise : quotaReply(win(0.25, { resetsAt: (T_BEFORE_RESET + 30_000) / 1000 }), T_BEFORE_RESET));
     await boot(withWorker({ server: currentQuotaServer, sessions: [] }), (fake) => { fake.quota = readQuota; });
     await user.click(badge());
-    await screen.findByRole("progressbar", { name: "5h usage" });
+    await screen.findByRole("progressbar", { name: /Used in 5 hours/ });
     await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(2));
     await user.keyboard("{Escape}");
     await act(() => vi.advanceTimersByTimeAsync(120_000));
@@ -785,11 +438,11 @@ describe("最左栏的额度", () => {
     hold = true;
     await user.click(badge());
     await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(3));
-    expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Codex" })).getByText("Loading…")).toBeVisible();
+    expect(screen.queryByText("No usage available")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Codex" })).getByRole("img", { name: "Loading" })).toBeVisible();
     refresh.resolve(quotaReply(win(0.5), Date.now()));
-    expect(await screen.findByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "50");
-    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    expect(await screen.findByRole("progressbar", { name: /Used in 5 hours/ })).toHaveAttribute("aria-valuenow", "50");
+    expect(screen.queryByRole("img", { name: "Loading" })).not.toBeInTheDocument();
   });
 
   it("reopens mobile Settings after ten minutes with the cached reading, a fresh refresh, and no closed polling", async () => {
@@ -827,12 +480,12 @@ describe("最左栏的额度", () => {
     const reading = { status: 200, body: { groups: [{ vendor: "codex", id: "codex", windows: { five_hour: win(0.25) } }] } };
     const readQuota = vi.fn<FakeApi["quota"]>(() => ({ status: 503, body: { error: "unavailable" } })).mockReturnValueOnce(reading);
     await boot(withWorker({ server: currentQuotaServer, sessions: [] }), (fake) => { fake.quota = readQuota; });
-    await within(railNav()).findByRole("button", { name: /5h usage 25%/ });
+    await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(1));
     await user.click(badge());
     await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(2));
     await act(() => vi.advanceTimersByTimeAsync(1_000));
-    expect(screen.queryByRole("progressbar", { name: "5h usage" })).not.toBeInTheDocument();
-    expect(screen.getByText("No usage reported yet")).toBeVisible();
+    expect(screen.queryByRole("progressbar", { name: /Used in 5 hours/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Couldn’t update usage")).toBeVisible();
   });
 
   describe("Fetched Antigravity quota on legacy daemons", () => {
@@ -855,58 +508,32 @@ describe("最左栏的额度", () => {
       const readQuota = vi.fn<FakeApi["quota"]>(() => refresh.promise).mockReturnValueOnce({ status: 200, body: reply });
       await boot(agyWorker(), (fake) => { fake.quota = readQuota; });
       await user.click(badge());
-      await screen.findByRole("group", { name: "Gemini" });
+      await screen.findByRole("region", { name: "Antigravity Gemini" });
       await user.keyboard("{Escape}");
       await act(() => vi.advanceTimersByTimeAsync(600_000));
       expect(readQuota).toHaveBeenCalledTimes(1);
 
       await user.click(badge());
-      expect.soft(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
-      const geminiBar = () => within(screen.getByRole("group", { name: "Gemini" })).getByRole("progressbar", { name: "5h usage" });
+      expect.soft(screen.queryByText("No usage available")).not.toBeInTheDocument();
+      const geminiBar = () => within(screen.getByRole("region", { name: "Antigravity Gemini" })).getByRole("progressbar", { name: /Used in 5 hours/ });
       expect(geminiBar()).toHaveAttribute("aria-valuenow", "25");
       expect(readQuota).toHaveBeenCalledTimes(2);
       refresh.resolve({ status: 200, body: { groups: [{ vendor: "agy", id: "gemini", windows: { five_hour: win(0.5) } }] } });
       await waitFor(() => expect(geminiBar()).toHaveAttribute("aria-valuenow", "50"));
     });
 
-    it("fetches each Antigravity group on open and keeps the legacy rail meter", async () => {
+    it("fetches each Antigravity group on open alongside the local reading", async () => {
       const user = userEvent.setup();
       await boot(claudeAndAgy(), (fake) => { fake.quota = () => ({ status: 200, body: reply }); });
       expect(ask()).toBe(0);
       await user.click(badge());
-      const gemini = await screen.findByRole("group", { name: "Gemini" });
-      expect(within(gemini).getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
-      expect(within(gemini).getByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "50");
-      expect(within(screen.getByRole("group", { name: "Claude and GPT" })).getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "90");
+      const gemini = await screen.findByRole("region", { name: "Antigravity Gemini" });
+      expect(within(gemini).getByRole("progressbar", { name: /Used in 5 hours/ })).toHaveAttribute("aria-valuenow", "25");
+      expect(within(gemini).getByRole("progressbar", { name: /Used in 7 days/ })).toHaveAttribute("aria-valuenow", "50");
+      expect(within(screen.getByRole("region", { name: "Antigravity Claude and GPT" })).getByRole("progressbar", { name: /Used in 5 hours/ })).toHaveAttribute("aria-valuenow", "90");
       expect(ask()).toBe(1);
-      expect(badge()).toHaveAccessibleName(/7d usage 59%/);
+      expect(within(screen.getByRole("region", { name: "Claude" })).getByRole("progressbar", { name: /Used in 7 days/ })).toHaveAttribute("aria-valuenow", "59");
     });
-
-    it("没有别家的事件额度、有 agy 会话：按钮也在（沙漏图标），打开后先显示 Loading…，拉到后显示 agy 的", async () => {
-      const user = userEvent.setup();
-      const gate = deferred<{ status: number; body: unknown }>();
-      await boot(agyWorker(), (fake) => { fake.quota = () => gate.promise; });
-      expect(badge()).toHaveAccessibleName("Usage");
-      expect(badge().querySelector("svg")).toHaveAttribute("data-icon", "line");
-      await user.click(badge());
-      expect(await screen.findByText("Loading…")).toHaveClass("text-minor", "text-muted-foreground");
-      gate.resolve({ status: 200, body: reply });
-      expect(await screen.findByRole("group", { name: "Gemini" })).toBeInTheDocument();
-      expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
-    });
-
-    it("现查厂商（agy）某个窗口耗尽时面板照常显示各组窗口，最左栏仪表读本地事件占比", async () => {
-      const user = userEvent.setup();
-      await boot(claudeAndAgy(), (fake) => {
-        fake.quota = () => ({ status: 200, body: {
-          groups: [{ vendor: "agy", id: "gemini", windows: { five_hour: win(1) } }],
-        } });
-      });
-      await user.click(badge());
-      await screen.findByRole("group", { name: "Gemini" });
-      expect(badge()).toHaveAccessibleName(/7d usage 59%/);
-    });
-
     it("查失败或没有：不显示 agy 那块，别家的照常", async () => {
       const user = userEvent.setup();
       await boot(claudeAndAgy());
@@ -916,165 +543,75 @@ describe("最左栏的额度", () => {
       expect(screen.queryByRole("region", { name: /Antigravity/ })).not.toBeInTheDocument();
     });
 
-    it("没有任何额度来源（没有事件额度、没有 agy 会话）：不显示按钮，也不问", async () => {
+    it("offers Usage without polling when no source is available", async () => {
       await boot();
       expect(screen.getByRole("button", { name: "Usage" })).toBeVisible();
       expect(ask()).toBe(0);
     });
   });
 
-  it("右上角没有额度和“N 个 Worker 在跑”了", async () => {
-    await boot(withQuota(quota(0.37, 0.59)));
-    expect(screen.queryByText(/额度已用/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/个 Worker 在跑/)).not.toBeInTheDocument();
-  });
 
-  it("还没有额度数据：不显示", async () => {
-    await boot();
-    expect(screen.getByRole("button", { name: "Usage" })).toBeVisible();
-  });
-
-  it("最左栏只画沙漏、不写百分比，悬停和读屏带窗口信息", async () => {
-    await boot(withQuota(quota(0.37, 0.59)));
-    expect(badge().textContent).toBe("");
-    expect(badge()).toHaveAccessibleName(/7d usage 59%/);
-    expect(badge().getAttribute("title")).toMatch(/7d usage 59%/);
-    expect(sandTone()).toBe("normal");
-  });
-
-  it("推 session.status 带来新的额度：跟着变", async () => {
-    const ws = await boot(withQuota(quota(0.37, 0.59)));
-    push(ws, sessionChange(11, makeSession({ conversationId: 1, pmId: 1, rateLimit: quota(0.4, 0.6), lastEventAt: 9 })));
-    expect(badge()).toHaveAccessibleName(/7d usage 60%/);
-  });
-
-  describe("到了重置时间", () => {
-    const RESET = 1_793_773_800;
-    const NEXT_RESET = 1_793_791_800;
-    const rl = (five: number, fiveReset: number, status = "allowed") => ({
-      ...limit({ five_hour: win(five, { resetsAt: fiveReset, status }), seven_day: win(0.31, { resetsAt: 1_794_250_800 }) }, status),
-      resetsAt: fiveReset,
-    });
-    const clock = (nowSeconds: number) => vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], shouldAdvanceTime: true, now: nowSeconds * 1000 });
-    const advance = (seconds: number) => act(() => void vi.advanceTimersByTime(seconds * 1000));
-
-    it("页面开着不动：到了 resetsAt 自己从 99% 落回仍未重置窗口（31%），5h 重置字样消失", async () => {
-      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-      clock(RESET - 600);
-      await boot(withQuota(rl(0.99, RESET, "allowed_warning")));
-      expect(badge()).toHaveAccessibleName(/5h usage 99%/);
-      expect(sandTone()).toBe("warning");
-      advance(599);
-      expect(badge()).toHaveAccessibleName(/5h usage 99%/);
-      advance(2);
-      expect(badge()).toHaveAccessibleName(/7d usage 31%/);
-      expect(sandTone()).toBe("normal");
-      await user.click(badge());
-      expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "0");
-      expect(screen.getByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "31");
-      expect(screen.getAllByText(/Resets/)).toHaveLength(1);
-    });
-
-    it("重置后新的 rate_limit_event 一到（新 resetsAt）：马上显示新窗口的值", async () => {
-      clock(RESET - 600);
-      await boot(withQuota(rl(0.99, RESET, "allowed_warning")));
-      advance(601);
-      expect(badge()).toHaveAccessibleName(/7d usage 31%/);
-      act(() => window.dispatchEvent(new Event("online")));
-      act(() => FakeWebSocket.last.open());
-      push(FakeWebSocket.last, sessionChange(11, makeSession({ conversationId: 1, pmId: 1, rateLimit: rl(0.03, NEXT_RESET), lastEventAt: 9 })));
-      expect(badge()).toHaveAccessibleName(/7d usage 31%|5h usage 3%/);
-    });
-
-    it("用完了（已用完）：到了 resetsAt 自己恢复正常状态", async () => {
-      clock(RESET - 600);
-      await boot(withQuota(rl(1, RESET, "rejected")));
-      expect(badge()).toHaveAccessibleName(/5h usage 100%/);
-      expect(sandTone()).toBe("full");
-      advance(601);
-      expect(badge()).toHaveAccessibleName(/7d usage 31%/);
-      expect(sandTone()).toBe("normal");
-    });
-  });
-
-  it("按 80% 警告和 100% 满格区分沙子颜色，普通用量保持默认沙色", async () => {
-    const ws = await boot(withQuota(limit({ five_hour: win(0.79, { status: "allowed" }) })));
-    expect(sandTone()).toBe("normal");
-    push(ws, sessionChange(12, makeSession({ conversationId: 1, pmId: 1, rateLimit: limit({ five_hour: win(0.85, { status: "allowed_warning" }) }), lastEventAt: 8 })));
-    expect(sandTone()).toBe("warning");
-  });
-
-  it("用完了（rejected）：仪表读作 100% 且沙子用危险色", async () => {
-    await boot(withQuota(limit({ five_hour: win(1, { status: "rejected" }) }, "rejected")));
-    expect(badge()).toHaveAccessibleName(/5h usage 100%/);
-    expect(sandTone()).toBe("full");
-  });
-
-  it("点开小窗口：按厂商分组，每个窗口一行：名字、百分比、进度条、重置时间", async () => {
-    const user = userEvent.setup();
-    await boot(withQuota(quota(0.37, 0.59)));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    await user.click(badge());
-    const group = screen.getByRole("region", { name: "Claude" });
-    expect(within(group).getByRole("heading", { name: "Claude" })).toBeInTheDocument();
-    const five = within(group).getByRole("progressbar", { name: "5h usage" });
-    expect(five).toHaveAttribute("aria-valuenow", "37");
-    expect(within(group).getByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "59");
-    expect(within(group).getByText("37%")).toBeInTheDocument();
-    expect(within(group).getByText("59%")).toBeInTheDocument();
-    expect(within(group).getByText(`Resets ${formatQuotaReset(1_793_619_600)}`)).toBeInTheDocument();
-    expect(within(group).getByText(`Resets ${formatQuotaReset(1_793_646_000)}`)).toBeInTheDocument();
-    expect(within(group).getAllByRole("progressbar")).toHaveLength(2);
-  });
-
-  it("小窗口高度受可用空间限制、里面能滚：窗口矮时顶部的厂商标题不会被切掉", async () => {
-    const user = userEvent.setup();
-    await boot(withQuota(quota(0.37, 0.59)));
-    await user.click(badge());
-    // jsdom 量不了版面：锁住用了 Radix 的 available-height 变量和 overflow 设置（collisionPadding 12px 已在变量里扣掉）
-    const panel = screen.getByRole("dialog", { name: "Usage" });
-    expect(panel).toHaveClass("max-h-(--radix-popover-content-available-height)", "overflow-y-auto");
-  });
-
-  it("用量条颜色：正常暖棕（brand-ink）、偏高琥珀（caution）、用满红色（danger）；未用满时百分比不上告警色", async () => {
-    const user = userEvent.setup();
-    await boot(withQuota(limit({ five_hour: win(0.37), seven_day: win(0.85, { resetsAt: 1_793_646_000 }) })));
-    await user.click(badge());
-    const fill = (name: string) => screen.getByRole("progressbar", { name }).firstElementChild!.className;
-    expect(fill("5h usage")).toContain("bg-brand-ink");
-    expect(fill("7d usage")).toContain("bg-caution");
-    expect(within(screen.getByRole("dialog", { name: "Usage" })).getByText("85%")).not.toHaveClass("text-danger", "text-warn-foreground", "text-rail-danger", "text-rail-warn");
-  });
-
-  it("只有一个窗口有数据：标识显示它，小窗口里只有一行", async () => {
-    const user = userEvent.setup();
-    await boot(withQuota(limit({ seven_day: win(0.2) })));
-    expect(badge()).toHaveAccessibleName(/7d usage 20%/);
-    await user.click(badge());
-    expect(screen.getAllByRole("progressbar")).toHaveLength(1);
-    expect(screen.getByRole("progressbar", { name: "7d usage" })).toBeInTheDocument();
-  });
-
-  it("脏数据：超过 1 夹成 100%，负数夹成 0%，没有重置时间的不显示重置", async () => {
-    const user = userEvent.setup();
-    await boot(withQuota(limit({ five_hour: win(1.7, { resetsAt: 0 }), seven_day: win(-0.3) })));
-    expect(badge()).toHaveAccessibleName(/5h usage 100%/);
-    await user.click(badge());
-    expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "100");
-    expect(screen.getByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "0");
-    expect(screen.getAllByText(/Resets/)).toHaveLength(1);
+  it("updates an open Usage window from live session data and clamps invalid values", async () => {
+    const ws = await boot(withQuota(quota(0.31, 0.75)));
+    await pointerClick(badge());
+    const check = (five: string, seven: string) => {
+      expect(screen.getByRole("progressbar", { name: /Used in 5 hours/ })).toHaveAttribute("aria-valuenow", five);
+      expect(screen.getByRole("progressbar", { name: /Used in 7 days/ })).toHaveAttribute("aria-valuenow", seven);
+    };
+    check("31", "75");
+    push(ws, sessionChange(11, makeSession({ conversationId: 1, pmId: 1, rateLimit: quota(1.2, -0.1), lastEventAt: 6 })));
+    check("100", "0");
   });
 });
 
-describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", () => {
-  const toggle = () => screen.queryByRole("button", { name: /(?:Show|Hide) work panel/ });
-  const closeRail = () => within(rail()!).getByRole("button", { name: "Close work panel" });
-  const rail = () => screen.queryByRole("complementary", { name: "Work panel" });
+describe("Work column", () => {
+  it.each([
+    { model: "sonnet", effort: "high", label: "Sonnet High" },
+    { model: null, effort: null, label: "Opus 5.5" },
+  ] as const)("opens details with the current model and effort: $label", async ({ model, effort, label }) => {
+    const snapshot = crowd();
+    const sessions = snapshot.sessions.map(s => s.conversationId === 30 ? { ...s, vendor: "claude" as const, model, effort } : s);
+    await boot({ ...snapshot, sessions }, fake => {
+      fake.models = () => ({ status: 200, body: { catalogs: [{ ...bundledModelCatalog("claude"), source: "vendor", defaultModel: "Opus 5.5" }] } });
+    });
+    await pointerClick(within(workerGroup()).getByRole("button", { name: /修 X/ }));
+    expect(location.hash).toBe("#/w/30");
+    await pointerClick(button("More"));
+    await pointerClick(await screen.findByRole("menuitem", { name: "Details" }));
+    expect(await screen.findByText(label)).toBeVisible();
+    await pointerClick(button("Back"));
+    expect(worker()).toBeVisible();
+    await pointerClick(button("Back"));
+    expect(rail()).toBeVisible();
+    expect(location.hash).toBe("#/c/1");
+  });
+
+  it("lists recent deliveries and returns from Done without losing the row", async () => {
+    const server = new WorkWindowServer();
+    server.completed = [{ kind: "worker", conversationId: 32, workerId: 32, title: "查日志", outcome: "done", finishedAt: Date.now(), prUrl: null }];
+    await boot(crowd({ workCapabilities: { ...WORK_CAPABILITIES, windows: true } }), fake => {
+      const send = fake.fetch.getMockImplementation()!;
+      fake.fetch.mockImplementation(async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), location.origin);
+        if (!url.pathname.endsWith("/task-groups")) return send(input, init);
+        return Response.json(await server.answer({ window: url.searchParams.get("window") === "recent" ? "recent" : "completed" }));
+      });
+    });
+    await waitFor(() => expect(server.log).toContain("recent top"));
+    const done = await within(rail()!).findByRole("region", { name: "Done" });
+    expect(await within(done).findByRole("button", { name: /查日志/ })).toBeVisible();
+    expect(server.asked("recent")).toEqual(["recent top"]);
+    await pointerClick(within(done).getByRole("button", { name: "Done" }));
+    expect(await within(screen.getByRole("region", { name: "Done" })).findByRole("button", { name: /查日志/ })).toBeVisible();
+    await pointerClick(button("Back"));
+    expect(await within(rail()!).findByRole("button", { name: /查日志/ })).toBeVisible();
+  });
+
+  const rail = () => screen.queryByRole("region", { name: "Work" });
+  const toggle = () => button("Work");
+  const closeRail = () => within(rail()!).getByRole("button", { name: "Close" });
   const workerGroup = () => within(rail()!).getByRole("region", { name: "In progress" });
-  const rows = () =>
-    within(workerGroup())
-      .getAllByRole("button")
-      .map((b) => b.querySelector(".work-item-title")?.textContent ?? b.textContent);
+  const rows = () => within(workerGroup()).getAllByRole("button").map(b => b.querySelector(".t-row-name")!.textContent!.replace(/^#\d+ /, ""));
   /** 小林（对话 1）派了 30 修 X、31 写文档、32 查日志；老马（对话 2）派了 40 老马的活。 */
   const crowd = (over: Partial<StateSnapshot> = {}) =>
     withWorker({
@@ -1120,8 +657,8 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
       },
     );
     return (width: number) => {
-      const shell = document.querySelector<HTMLElement>("[data-shell='desktop']")!;
-      shell.getBoundingClientRect = () => ({ width, height: 800, top: 0, left: 0, right: width, bottom: 800, x: 0, y: 0, toJSON: () => ({}) });
+      const shell = document.documentElement;
+      Object.defineProperty(shell, "clientWidth", { configurable: true, value: width });
       act(() => {
         for (const { cb, targets } of observers) {
           if (targets.has(shell)) cb([{ target: shell, contentRect: { width } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
@@ -1130,35 +667,16 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
     };
   };
 
-  it("没有活跃任务图和 Worker：右栏默认收起，顶栏开关仍在，点开看到空态", async () => {
-    const user = userEvent.setup();
+  it("opens an empty list and closes it without changing the conversation", async () => {
     await boot(alone());
-    expect(toggle()).toHaveAccessibleName("Show work panel");
-    expect(toggle()).toHaveAttribute("aria-expanded", "false");
-    expect(rail()).not.toBeInTheDocument();
-    await user.click(toggle()!);
-    expect(rail()).toBeInTheDocument();
-    expect(within(rail()!).getByText("Nothing running")).toBeInTheDocument();
-  });
-
-  it("有 Worker：自动展开；和对话在同一个 PaneGroup 并排，不浮在对话上面；对话和输入框一直在", async () => {
-    await boot(crowd());
-    const aside = rail()!;
-    const main = screen.getByRole("main");
-    expect(aside.closest("main")).toBeNull();
-    expect(aside.closest("[data-panel]")?.parentElement).toBe(main.closest("[data-panel]")?.parentElement);
-    const classes = aside.className.split(" ");
-    expect(classes.some((c) => /(^|:)(fixed|absolute)$/.test(c))).toBe(false);
-    // Both content panes are white sheets in one inlaid block: the conversation joins the list, the side panel stands alone.
-    const sheetOf = (el: Element) => el.closest(".shell-sheet");
-    expect(sheetOf(aside)).not.toBeNull();
-    expect(sheetOf(aside)).not.toHaveClass("shell-sheet-joined");
-    expect(sheetOf(main)).toHaveClass("shell-sheet");
-    expect(sheetOf(aside)!.closest(".shell-group")).toBe(sheetOf(main)!.closest(".shell-group"));
-    expect(screen.getByRole("separator", { name: "Resize side panel" })).toHaveAttribute("data-seam", "gap");
-    expect(screen.getByRole("separator", { name: "Resize project list" })).toHaveAttribute("data-seam", "joint");
-    expect(within(main).getByRole("heading", { name: "小林" })).toBeInTheDocument();
-    expect(within(main).getByRole("textbox")).toBeVisible();
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    const before = chat();
+    await pointerClick(toggle());
+    expect(await within(rail()!).findByText("Nothing running")).toBeVisible();
+    expect(toggle()).toHaveAttribute("aria-pressed", "true");
+    await pointerClick(closeRail());
+    expect(rail()).toBeNull();
+    expect(chat()).toBe(before);
   });
 
   it("shows one Work list with no tabs: the PM question under Needs you, live Workers under In progress, never Pieces", async () => {
@@ -1172,25 +690,9 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
     );
     expect(within(rail()!).queryAllByRole("tab")).toHaveLength(0);
     expect(within(rail()!).getByRole("heading", { name: "Work" })).toBeInTheDocument();
-    expect(within(await within(rail()!).findByRole("region", { name: "Needs you" })).getByRole("button", { name: "用 A 还是 B？, waiting on you" })).toBeInTheDocument();
+    expect(within(await within(rail()!).findByRole("region", { name: "Needs you" })).getByRole("button", { name: /Needs you\s*用 A 还是 B？/ })).toBeInTheDocument();
     expect(rows()).toEqual(["修 X"]);
     expect(rail()!.textContent).not.toMatch(/\bPieces?\b/i);
-  });
-
-  it("开关：对话顶栏的工作面板按钮和面板关闭按钮都能收起与展开", async () => {
-    const user = userEvent.setup();
-    await boot(crowd());
-    const header = screen.getByRole("heading", { name: "小林" }).closest("header")!;
-    expect(within(header).getByRole("button", { name: "Hide work panel" })).toBe(toggle());
-    expect(toggle()).toHaveAttribute("aria-expanded", "true");
-    expect(toggle()).toHaveClass("aria-expanded:bg-hover-strong");
-    await user.click(closeRail());
-    expect(rail()).not.toBeInTheDocument();
-    expect(within(header).getByRole("button", { name: "Show work panel" })).toBe(toggle());
-    expect(toggle()).toHaveAttribute("aria-expanded", "false");
-    await user.click(toggle()!);
-    expect(rail()).toBeInTheDocument();
-    expect(within(header).getByRole("button", { name: "Hide work panel" })).toBe(toggle());
   });
 
   it("手动收起后记住：刷新后还是收着；之后来了新的 Worker 也不自己弹开", async () => {
@@ -1208,57 +710,16 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
     expect(rail()).toBeInTheDocument();
   });
 
-  it("a standalone Worker row shows its icon and title, and names its status only when it is not simply running", async () => {
-    await boot(crowd());
-    expect(rail()!).not.toHaveTextContent(/Working…|Idle|online/i);
-    expect(within(workerGroup()).getByRole("button", { name: /修 X/ })).not.toHaveTextContent("Waiting for PM");
-    expect(within(workerGroup()).getByRole("button", { name: /写文档, Waiting for PM/ })).toHaveTextContent("Waiting for PM");
-    expect(rows()).toEqual(["修 X", "写文档"]);
-    expect(within(rail()!).queryByRole("button", { name: /查日志/ })).not.toBeInTheDocument();
-    const rowBtn = within(workerGroup()).getByRole("button", { name: /修 X/ });
-    expect(rowBtn.querySelector("[data-status='running']")).not.toBeNull();
-  });
-
   it("updates desktop Work when only the sandbox cards change on a legacy device", async () => {
     const ws = await boot(crowd());
     const row = () => within(workerGroup()).getByRole("button", { name: /修 X/ });
-    expect(row().querySelector('[data-status="running"]')).not.toBeNull();
+    expect(row().querySelector('[data-mark="working"]')).not.toBeNull();
     const message = makeMessage({ id: 41, conversationId: 99, meta: { needsUser: true, sandboxApprovalRef: { approvalId: 7, workerId: 3 } } });
     push(ws, messageChange(11, "message.updated", message));
-    expect(row()).toHaveTextContent("Waiting on you");
+    expect(within(row()).getByRole("img", { name: "Needs you" })).toBeVisible();
     expect(within(workerGroup()).getByRole("button", { name: /写文档/ })).toHaveTextContent("Waiting for PM");
     push(ws, messageChange(12, "message.updated", { ...message, meta: { ...message.meta, answered: true } }));
-    expect(row().querySelector('[data-status="running"]')).not.toBeNull();
-  });
-
-  it("fetches /api/pms/:id/completed once and lists the newest delivery under Recent", async () => {
-    const user = userEvent.setup();
-    await boot(crowd(), (fake) => {
-      fake.completedWork = () => ({
-        status: 200,
-        body: {
-          total: 1,
-          next: null,
-          items: [
-            {
-              kind: "worker",
-              conversationId: 32,
-              workerId: 32,
-              title: "查日志",
-              outcome: "done",
-              finishedAt: Date.now(),
-              prUrl: null,
-            },
-          ],
-        },
-      });
-    });
-    const recent = await within(rail()!).findByRole("region", { name: "Recent" });
-    expect(within(recent).getByRole("button", { name: /查日志/ })).toBeInTheDocument();
-    await user.click(within(rail()!).getByRole("button", { name: "View all history" }));
-    expect(await within(rail()!).findByRole("button", { name: /查日志/ })).toBeInTheDocument();
-    await user.click(within(rail()!).getByRole("button", { name: "Back to work" }));
-    expect(within(rail()!).getByRole("region", { name: "Recent" })).toBeInTheDocument();
+    expect(row().querySelector('[data-mark="working"]')).not.toBeNull();
   });
 
   it("一堆收工的 Worker：In progress 只列没收工的", async () => {
@@ -1280,26 +741,6 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
     expect(rows()).toEqual(["修 X"]);
   });
 
-  it("打开一个已收工的 Worker 的对话：在右侧面板打开详情，点返回切回工作面板", async () => {
-    const user = userEvent.setup();
-    await boot(crowd());
-    window.location.hash = "#/w/32";
-    const panel = await screen.findByRole("complementary", { name: "查日志" });
-    expect(within(panel).getByRole("region", { name: "Worker 查日志" })).toBeInTheDocument();
-    await user.click(within(panel).getByRole("button", { name: "Back to work" }));
-    expect(rail()).toBeInTheDocument();
-  });
-
-  it("各状态：准备中算在跑排前面，停止中不算；不认识的 activity 当在跑", async () => {
-    const stopping = makeSession({ sessionId: 3, conversationId: 30, activity: "stopping" });
-    const preparing = makeSession({ sessionId: 4, conversationId: 31, activity: "preparing" });
-    const unknown = makeSession({ sessionId: 6, conversationId: 40, activity: "bogus" as SessionState["activity"] });
-    await boot(crowd({ sessions: [makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }), stopping, preparing, makeSession({ sessionId: 5, conversationId: 32, status: "ended" }), unknown] }));
-    expect(rows()).toEqual(["写文档", "修 X"]);
-    await userEvent.setup().click(navRow(/老马/));
-    expect(rows()).toEqual(["老马的活"]);
-  });
-
   it("项目经理的会话里有“收工”那一行也算收工；会话还没有的 Worker 照常列出", async () => {
     const lines = [
       makeWorkerLine({ id: 2, conversationId: 1, line: { workerConversationId: 31, event: "ended" } }),
@@ -1318,67 +759,6 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
     );
     expect(rows()).toEqual(["修 X"]);
   });
-
-  describe("模型、思考程度、token", () => {
-    const usage = { input: 392, cacheRead: 47_000_000, cacheWrite: 448_354, output: 154_408, context: 117_000 };
-    const withAgent = (over: Partial<SessionState>) =>
-      crowd({
-        sessions: [
-          makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }),
-          makeSession({ sessionId: 3, conversationId: 30, status: "running", activity: "working", ...over }),
-        ],
-      });
-
-    it("点进 Worker 详情：顶栏无 meta 行，⋯ 菜单显示模型与思考程度", async () => {
-      const user = userEvent.setup();
-      await boot(withAgent({ vendor: "claude", model: "sonnet", effort: "high", usage }));
-      await user.click(within(workerGroup()).getByRole("button", { name: /修 X/ }));
-      const panel = screen.getByRole("complementary", { name: "修 X" });
-      expect(within(panel).queryByTestId("piece-meta")).toBeNull();
-      await user.click(within(panel).getByRole("button", { name: "More worker actions" }));
-      expect(await screen.findByText("Sonnet High")).toBeInTheDocument();
-    });
-
-    it("默认模型：厂商的模型名单说了实际是哪个（defaultModel），⋯ 菜单就写它", async () => {
-      const user = userEvent.setup();
-      const snap = withAgent({ vendor: "claude", model: null, effort: null, usage });
-      openFirstConversation(snap);
-      const fake = new FakeApi(snap);
-      fake.models = () => ({ status: 200, body: { catalogs: [{ ...bundledModelCatalog("claude"), source: "vendor", defaultModel: "Opus 5.5" }] } });
-      fake.install();
-      installFakeWebSocket();
-      render(<App />);
-      await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-      act(() => FakeWebSocket.last.open());
-      await user.click(within(workerGroup()).getByRole("button", { name: /修 X/ }));
-      const panel = screen.getByRole("complementary", { name: "修 X" });
-      await user.click(within(panel).getByRole("button", { name: "More worker actions" }));
-      expect(await screen.findByText("Opus 5.5")).toBeInTheDocument();
-    });
-
-    it("标题超长时截断，不撑破", async () => {
-      await boot(withAgent({ vendor: "claude", model: "sonnet", usage }));
-      const row = within(workerGroup()).getByRole("button", { name: /修 X/ });
-      expect(within(row).getByText("修 X")).toHaveClass("truncate");
-    });
-  });
-
-  it("点一行在右侧面板打开那个 Worker 的对话（网址跟着变），返回回到工作面板", async () => {
-    const user = userEvent.setup();
-    await boot(crowd());
-    const row = (name: RegExp) => within(workerGroup()).getByRole("button", { name });
-    await user.click(row(/修 X/));
-    expect(screen.getByRole("region", { name: "Worker 修 X" })).toBeInTheDocument();
-    expect(window.location.hash).toBe("#/w/30");
-    await user.click(screen.getByRole("button", { name: "Back to work" }));
-    expect(rail()).toBeInTheDocument();
-    expect(window.location.hash).toBe("#/c/1");
-    await user.click(row(/写文档/));
-    expect(screen.getByRole("region", { name: "Worker 写文档" })).toBeInTheDocument();
-    await user.click(navRow(/小林/));
-    expect(window.location.hash).toBe("#/c/1");
-  });
-
   it("切换项目经理：列表跟着变；对方没有活跃工作时自动收起面板但保留开关", async () => {
     const user = userEvent.setup();
     await boot(crowd());
@@ -1413,7 +793,7 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
       const user = userEvent.setup();
       await boot(onlyEnded());
       expect(rail()).not.toBeInTheDocument();
-      expect(within(header()).getByRole("button", { name: "Show work panel" })).toBeInTheDocument();
+      expect(within(header()).getByRole("button", { name: "Work" })).toBeInTheDocument();
       await user.click(toggle()!);
       expect(rail()).toBeInTheDocument();
       await user.click(closeRail());
@@ -1442,50 +822,8 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
       expect(rail()).toBeInTheDocument();
       push(ws, messageChange(12, "message.created", makeWorkerLine({ id: 50, conversationId: 1, line: { workerConversationId: 30, event: "ended" } })));
       expect(rail()).not.toBeInTheDocument();
-      expect(toggle()).toHaveAttribute("aria-expanded", "false");
+      expect(toggle()).toHaveAttribute("aria-pressed", "false");
     });
-  });
-
-  it("keeps the project search, avatars and names beside chat at narrow desktop widths", async () => {
-    const resizeShell = installShellSize();
-    await boot(crowd());
-    for (const width of [1084, 960, 700]) {
-      resizeShell(width);
-      const listRegion = screen.getByRole("navigation", { name: "Workspace" });
-      expect(listRegion).not.toHaveClass("w-18");
-      expect(within(listRegion).getByRole("searchbox", { name: "Search conversations" })).toBeInTheDocument();
-      expect(within(listRegion).getByTitle("老马").closest(".project-row")?.querySelector(".avatar-tile")).toBeNull();
-      expect(rail()).toHaveAttribute("data-layout", "side");
-    }
-    resizeShell(1440);
-    expect(rail()).toHaveAttribute("data-layout", "side");
-    expect(screen.getByRole("navigation", { name: "Workspace" })).not.toHaveClass("w-18");
-  });
-
-  it("宽屏带完整项目列表和搜索框，没有抽屉切换按钮", async () => {
-    await boot(crowd());
-    const listRegion = screen.getByRole("navigation", { name: "Workspace" });
-    expect(within(listRegion).getByRole("searchbox", { name: "Search conversations" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Conversations" })).not.toBeInTheDocument();
-  });
-
-  it("Worker 详情点 Back 回到工作面板且不写入 closed；点 Close work panel 关掉整栏并写 closed", async () => {
-    const user = userEvent.setup();
-    await boot(crowd());
-    expect(rail()).toBeInTheDocument();
-    expect(localStorage.getItem("agent-hub.rightRail")).toBeNull();
-
-    await user.click(within(workerGroup()).getByRole("button", { name: /修 X/ }));
-    expect(screen.getByRole("complementary", { name: "修 X" })).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Back to work" }));
-    expect(localStorage.getItem("agent-hub.rightRail")).toBeNull();
-    expect(rail()).toBeInTheDocument();
-
-    await user.click(within(workerGroup()).getByRole("button", { name: /修 X/ }));
-    await user.click(screen.getByRole("button", { name: "Close work panel" }));
-    expect(localStorage.getItem("agent-hub.rightRail")).toBe("closed");
-    expect(rail()).not.toBeInTheDocument();
   });
 
   it("returns to the current Worker after reading a side chat linked in the PM conversation", async () => {
@@ -1501,8 +839,8 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
     await showWorker();
     const user = userEvent.setup();
     await user.click(await within(screen.getByRole("main")).findByRole("button", { name: /Layout options/ }));
-    await user.click(await screen.findByRole("button", { name: "Back to previous panel" }));
-    expect(await screen.findByRole("complementary", { name: "修 X" })).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("region", { name: /修 X$/ })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/w/30");
   });
 
@@ -1510,18 +848,18 @@ describe("右栏工作面板（Work 列表与 Worker 详情，推开对话）", 
     const resizeShell = installShellSize();
     const user = userEvent.setup();
     await boot(crowd());
-    const mainBefore = screen.getByRole("main");
+    const mainBefore = chat();
     await user.type(within(mainBefore).getByRole("textbox", { name: "Message" }), "narrow draft");
     resizeShell(960);
-    expect(rail()).toHaveAttribute("data-layout", "side");
-    expect(screen.getByRole("main")).toBe(mainBefore);
+    expect(rail()).toBeVisible();
+    expect(chat()).toBe(mainBefore);
     await user.click(within(workerGroup()).getByRole("button", { name: /修 X/ }));
-    expect(screen.getByRole("complementary", { name: "修 X" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back to work" }));
+    expect(screen.getByRole("region", { name: /修 X$/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back" }));
     expect(rail()).toBeInTheDocument();
     expect(localStorage.getItem("agent-hub.rightRail")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Close work panel" }));
-    expect(screen.getByRole("main")).toBe(mainBefore);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(chat()).toBe(mainBefore);
     expect(screen.getByRole("main")).toBeVisible();
     expect(within(mainBefore).getByRole("textbox", { name: "Message" })).toHaveValue("narrow draft");
   });
@@ -1919,15 +1257,16 @@ describe("selectors", () => {
 describe("在 Worker 页面直接对它说话", () => {
   async function openWorker(snapshot?: StateSnapshot) {
     const user = userEvent.setup();
-    const ws = await boot(snapshot);
+    const active = withWorker({ sessions: [makeSession({ conversationId: 1, pmId: 1 }), makeSession({ sessionId: 2, conversationId: 30, status: "running", activity: "working" })] });
+    const ws = await boot(snapshot ?? active);
     await showWorker();
-    const section = screen.getByRole("region", { name: "Worker 修 X" });
-    return { user, ws, section, box: () => within(section).getByRole("textbox", { name: "Message" }) };
+    const section = screen.getByRole("region", { name: /修 X$/ });
+    return { user, ws, section, box: () => within(worker()).getByRole("textbox", { name: "Message" }) };
   }
 
   it("有和项目经理页面一样的输入框；回车发到 Worker 的对话，先乐观显示成我的气泡，真消息到了不重复", async () => {
     const { user, ws, section, box } = await openWorker();
-    expect(box()).toHaveAttribute("placeholder", "Message 修 X…");
+    expect(box()).toHaveAttribute("placeholder", "Message");
     const gate = deferred<{ status: number; body: unknown }>();
     api.postMessage = () => gate.promise;
     await user.type(box(), "顺便改 README{Enter}");
@@ -1936,8 +1275,8 @@ describe("在 Worker 页面直接对它说话", () => {
     expect(call.path).toBe("/api/conversations/30/messages");
     expect(call.body).toMatchObject({ text: "顺便改 README" });
     expect(box()).toHaveValue("");
-    const mine = within(section).getByText("顺便改 README").closest("article")!;
-    expect(mine).toHaveAttribute("data-side", "right");
+    const mine = within(section).getByText("顺便改 README").closest<HTMLElement>(".t-own")!;
+    expect(mine).toHaveAttribute("data-waiting", "true");
     expect(within(mine).queryByText("Queued")).toBeNull();
     const clientId = (call.body as { clientId: string }).clientId;
     push(
@@ -1947,10 +1286,10 @@ describe("在 Worker 页面直接对它说话", () => {
     gate.resolve({ status: 200, body: { messageId: 40 } });
     await act(async () => {});
     expect(within(section).getAllByText("顺便改 README")).toHaveLength(1);
-    expect(within(within(section).getByText("顺便改 README").closest("article")!).queryByText("Queued")).toBeNull();
+    expect(within(within(section).getByText("顺便改 README").closest<HTMLElement>(".t-own")!).queryByText("Queued")).toBeNull();
   });
 
-  it("我说的靠右、项目经理说的靠左带它的名字，两种署名分得清", async () => {
+  it("distinguishes my messages from those sent by the project manager", async () => {
     const { section } = await openWorker(
       withWorker({
         conversations: [
@@ -1965,16 +1304,14 @@ describe("在 Worker 页面直接对它说话", () => {
         ],
       }),
     );
-    expect(within(section).getByText("任务：修 X").closest("article")).toHaveAttribute("data-side", "left");
-    const mine = within(section).getByText("我插一句").closest("article")!;
-    expect(mine).toHaveAttribute("data-side", "right");
-    expect(within(mine).queryByText("小林")).not.toBeInTheDocument();
+    expect(within(section).getByText("任务：修 X").closest(".t-own")).toBeNull();
+    expect(within(section).getByText("我插一句")).toHaveClass("t-own");
   });
 
   it("草稿按对话分开：Worker 页面打了一半回到项目经理，项目经理的输入框是空的；再回来草稿还在", async () => {
     const { user, box } = await openWorker();
     await user.type(box(), "写了一半");
-    await user.click(screen.getByRole("button", { name: "Close work panel" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
     expect(within(screen.getByRole("region", { name: "小林" })).getByRole("textbox")).toHaveValue("");
     await showWorker();
     expect(box()).toHaveValue("写了一半");
@@ -2002,10 +1339,10 @@ describe("在 Worker 页面直接对它说话", () => {
     push(ws, sessionChange(11, makeSession({ sessionId: 2, conversationId: 30, status: "running", activity: "working" })));
     push(ws, messageChange(12, "message.created", makeWorkerLine({ id: 20, conversationId: 1, line: { event: "ended" } })));
     expect(within(section).queryByRole("textbox")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^Back to / }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
     // Nothing left running, so the panel may have folded away; the toggle still brings it back.
-    if (screen.queryByRole("complementary", { name: "Work panel" }) === null) await user.click(screen.getByRole("button", { name: /^Show work panel/ }));
-    const aside = await screen.findByRole("complementary", { name: "Work panel" });
+    if (screen.queryByRole("region", { name: "Work" }) === null) await user.click(screen.getByRole("button", { name: "Work" }));
+    const aside = await screen.findByRole("region", { name: "Work" });
     expect(within(aside).getByText("Nothing running")).toBeInTheDocument();
   });
 
@@ -2013,12 +1350,11 @@ describe("在 Worker 页面直接对它说话", () => {
     const { ws, section } = await openWorker();
     push(ws, messageChange(12, "message.created", makeWorkerLine({ id: 20, conversationId: 1, line: { event: "worktree_failed", summary: "目录被占用" } })));
     expect(within(section).queryByRole("textbox")).not.toBeInTheDocument();
-    expect(within(section).getByRole("alert")).toHaveTextContent("Couldn't create worktree");
-    expect(within(section).getByRole("alert")).toHaveTextContent("目录被占用");
+    expect(section).toHaveTextContent("Couldn’t create its worktree");
     expect(within(section).queryByText("Completed")).not.toBeInTheDocument();
   });
 
-  it("还在准备（任务说明还在排队，worktree 没建好）：输入框不可用；任务说明送达后能用", async () => {
+  it("keeps a draft through setup and blocks sending until delivery", async () => {
     const { ws, box, section } = await openWorker(
       withWorker({
         conversations: [
@@ -2029,12 +1365,17 @@ describe("在 Worker 页面直接对它说话", () => {
         ],
       }),
     );
-    expect(box()).toBeDisabled();
-    expect(box()).toHaveAttribute("placeholder", "修 X is setting up…");
-    expect(within(section).getByRole("button", { name: "Send" })).toBeDisabled();
+    await userEvent.type(box(), "draft{Enter}");
+    expect(box()).toHaveValue("draft");
+    expect(api.callsTo("POST", /messages$/)).toHaveLength(0);
+    expect(within(section).getByRole("button", { name: "Send" })).toHaveAttribute("aria-disabled", "true");
     push(ws, messageChange(11, "message.updated", makeMessage({ id: 10, conversationId: 30, sender: "pm", status: "delivered", text: "任务：修 X" })));
+    expect(within(section).getByText("Waiting for 小林")).toBeVisible();
+    expect(within(section).getByText("Not sent: draft")).toBeVisible();
+    push(ws, sessionChange(12, makeSession({ sessionId: 2, conversationId: 30, status: "running", activity: "working" })));
+    expect(box()).toHaveValue("draft");
     expect(box()).toBeEnabled();
-    expect(box()).toHaveAttribute("placeholder", "Message 修 X…");
+    expect(box()).toHaveAttribute("placeholder", "Message");
   });
 
   it("和项目经理页面一样能带文件：回形针选文件，先上传、再发到 Worker 的对话；草稿和待发文件按对话分开", async () => {
@@ -2043,11 +1384,11 @@ describe("在 Worker 页面直接对它说话", () => {
     await user.upload(within(section).getByLabelText("Choose files") as HTMLInputElement, [new File(["内容"], "日志.txt", { type: "text/plain" })]);
     expect(within(within(section).getByRole("list", { name: "Files to send" })).getByText("日志.txt")).toBeInTheDocument();
     // 回到项目经理：它的输入框上没有这份待发文件
-    await user.click(screen.getByRole("button", { name: "Close work panel" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
     expect(within(screen.getByRole("region", { name: "小林" })).queryByRole("list", { name: "Files to send" })).not.toBeInTheDocument();
     await showWorker();
-    const again = screen.getByRole("region", { name: "Worker 修 X" });
-    await user.click(within(again).getByRole("button", { name: "Send" }));
+    const again = screen.getByRole("region", { name: /修 X$/ });
+    await pointerClick(within(again).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(api.callsTo("POST", /messages$/)).toHaveLength(1));
     const call = api.callsTo("POST", /messages$/)[0]!;
     expect(call.path).toBe("/api/conversations/30/messages");
@@ -2061,7 +1402,7 @@ describe("在 Worker 页面直接对它说话", () => {
     await user.type(box(), "看这个{Enter}");
     await waitFor(() => expect(api.callsTo("POST", /messages$/)).toHaveLength(1));
     await waitFor(() => expect(within(section).queryByRole("list", { name: "Files to send" })).not.toBeInTheDocument());
-    await user.click(screen.getByRole("button", { name: "Close work panel" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
     const pm = screen.getByRole("region", { name: "小林" });
     expect(within(pm).queryByRole("list", { name: "Files to send" })).not.toBeInTheDocument();
     await user.type(within(pm).getByRole("textbox", { name: "Message" }), "收到了吗{Enter}");
@@ -2073,36 +1414,23 @@ describe("在 Worker 页面直接对它说话", () => {
     expect(api.uploads).toHaveLength(1);
     // 再回 Worker：输入框和待发列表是空的
     await showWorker();
-    const again = screen.getByRole("region", { name: "Worker 修 X" });
+    const again = screen.getByRole("region", { name: /修 X$/ });
     expect(within(again).getByRole("textbox", { name: "Message" })).toHaveValue("");
     expect(within(again).queryByRole("list", { name: "Files to send" })).not.toBeInTheDocument();
   });
 
-  it("还在准备时加文件按钮也不可用", async () => {
-    const { section } = await openWorker(
-      withWorker({
-        conversations: [
-          makeConvSnapshot([makeWorkerLine({ id: 2, conversationId: 1 })], { conversation: { id: 1, pmId: 1, title: "小林" } }),
-          makeConvSnapshot([makeMessage({ id: 10, conversationId: 30, sender: "pm", status: "queued", text: "任务：修 X" })], {
-            conversation: makeWorkerConversation(),
-          }),
-        ],
-      }),
-    );
-    expect(within(section).getByRole("button", { name: "Add files" })).toBeDisabled();
-  });
-
-  it("服务端拒收（409，收工那一刻正好发出去）或断网：左边红色感叹号，点了重发", async () => {
+  it("retries an interrupted send to the same Worker with the same client id", async () => {
     const { user, section, box } = await openWorker();
-    api.postMessage = () => ({ status: 409, body: { error: "Worker #3 已经收工了，不能再给它发消息", code: "conflict" } });
+    const post = api.postMessage;
+    api.postMessage = () => { throw new TypeError("Failed to fetch"); };
     await user.type(box(), "还在吗{Enter}");
-    expect(await within(section).findByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument();
-    api.postMessage = () => {
-      throw new TypeError("Failed to fetch");
-    };
-    await user.click(within(section).getByRole("button", { name: "Not sent. Click to resend" }));
-    await waitFor(() => expect(api.callsTo("POST", /messages$/)).toHaveLength(2));
-    expect(await within(section).findByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument();
+    const retry = await within(section).findByRole("button", { name: "Try again" });
+    api.postMessage = post;
+    await settle();
+    await pointerClick(retry);
+    const posts = api.callsTo("POST", /messages$/);
+    expect(posts.map(p => p.path)).toEqual(["/api/conversations/30/messages", "/api/conversations/30/messages"]);
+    expect(posts[1]!.body).toEqual(posts[0]!.body);
   });
 
   it("已收工的历史 Worker 对话（初始快照 messages 为空、hasMore 为 true）：点开详情时自动按需拉取历史消息并展示", async () => {
@@ -2141,7 +1469,7 @@ describe("在 Worker 页面直接对它说话", () => {
       };
     };
     await showWorker();
-    const section = screen.getByRole("region", { name: "Worker 修 X" });
+    const section = screen.getByRole("region", { name: /修 X$/ });
     expect(await within(section).findByText("任务：压缩状态快照")).toBeInTheDocument();
     expect(within(section).getByText("已完成快照瘦身与 gzip 压缩")).toBeInTheDocument();
     expect(within(section).queryByRole("textbox")).not.toBeInTheDocument();

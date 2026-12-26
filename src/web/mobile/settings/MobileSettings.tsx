@@ -1,7 +1,6 @@
 import { Activity, memo, type ReactNode } from "react";
 import { ArrowLeftRight, Bell, Blocks, Cable, Download, MessageSquare, Monitor, QrCode, Server, Smartphone, Type } from "../../ui/icons.ts";
 import { BusyIcon } from "../../ui/status-glyphs.tsx";
-import type { SettingsBodies } from "../../components/SettingsDialog.tsx";
 import type { ComputerRenameApi } from "../../settings-drafts.ts";
 import { SettingsGroup } from "../../components/SettingsList.tsx";
 import { UpdateSettings } from "../../components/UpdateSettings.tsx";
@@ -31,6 +30,8 @@ import { SettingsNavRow } from "./SettingsNavRow.tsx";
 import { SettingsPage } from "./SettingsPage.tsx";
 import { SignInPage } from "./SignInPage.tsx";
 import { VendorSyncFooter, VendorSyncPage } from "./VendorSyncPage.tsx";
+
+export type SettingsBodies = Record<"channels" | "capabilities" | "resources" | "account" | "providers", ReactNode>;
 
 export interface MobileSettingsProps {
   section: SettingsSection | undefined;

@@ -1,9 +1,9 @@
-import { useMemo } from "react";
+import { use, useMemo } from "react";
 import type { ReactNode, Ref } from "react";
 import { TargetIconButton } from "../../ui/button.tsx";
 import { LoadFailed } from "../../ui/empty.tsx";
 import { Loader } from "../../ui/loader.tsx";
-import { TargetPanel } from "../../ui/panel.tsx";
+import { PanelNotice, TargetPanel } from "../../ui/panel.tsx";
 import { Folder, MessageSquare, PanelRight, Terminal } from "../../ui/target-icons.ts";
 import type { ChatPlace } from "../chat-place.ts";
 import { ProjectChat } from "../chat/index.tsx";
@@ -11,10 +11,11 @@ import type { SideChats } from "./worker/side-chats.ts";
 import { useChatFile } from "./worker/use-chat-file.ts";
 
 /** Router, or the conversation that the address names, under the name of its project. */
-export function MainColumn({ place, router, routerActions, name, projects, onTitle, pmId, sideChats, onOpenWorker, terminal, hasFiles, isFilesShown, onToggleFiles, isWorkShown, focus, onFocusDone, onToggleWork, workButton }: {
+export function MainColumn({ place, autoFocus, router, routerActions, name, projects, onTitle, pmId, sideChats, onOpenWorker, terminal, hasFiles, isFilesShown, onToggleFiles, isWorkShown, focus, onFocusDone, onToggleWork, workButton }: {
   projects: ReactNode;
   onTitle: (() => void) | undefined;
   place: ChatPlace;
+  autoFocus: boolean;
   /** What stands here while the address names no project. */
   router: ReactNode;
   routerActions: ReactNode;
@@ -38,7 +39,8 @@ export function MainColumn({ place, router, routerActions, name, projects, onTit
   if (place.kind === "none") return <TargetPanel place="chat" mode="fill" title="Router" actions={<>{projects}{routerActions}</>}>{router}</TargetPanel>;
   if (place.kind !== "chat" || name === null) {
     const body = place.kind === "failed" ? <LoadFailed>{place.text}</LoadFailed> : <Loader size="page" />;
-    return projects ? <TargetPanel place="chat" mode="fill" title="Projects" actions={projects}>{body}</TargetPanel> : body;
+    const fallback = use(PanelNotice);
+    return projects ? <TargetPanel place="chat" mode="fill" title="Projects" actions={projects}>{body}</TargetPanel> : <>{!fallback?.side && fallback?.notice}{body}</>;
   }
   return (
     <TargetPanel
@@ -50,7 +52,7 @@ export function MainColumn({ place, router, routerActions, name, projects, onTit
         <>
           {projects}
           {sideChats.available && (
-            <TargetIconButton aria-label="Side chat" aria-pressed={sideChats.isShown} disabled={sideChats.isOff} onClick={sideChats.toggle}>
+            <TargetIconButton ref={sideChats.header} aria-label="Side chat" aria-pressed={sideChats.isShown} disabled={sideChats.isOff} onClick={sideChats.toggle}>
               <MessageSquare />
             </TargetIconButton>
           )}
@@ -60,7 +62,7 @@ export function MainColumn({ place, router, routerActions, name, projects, onTit
         </>
       }
     >
-      <ProjectChat target={place.target} focus={asked} onFocusDone={onFocusDone} onOpenWorker={onOpenWorker} onOpenFile={openFile} />
+      <ProjectChat target={place.target} autoFocus={autoFocus} focus={asked} onFocusDone={onFocusDone} onOpenWorker={onOpenWorker} onOpenFile={openFile} />
     </TargetPanel>
   );
 }

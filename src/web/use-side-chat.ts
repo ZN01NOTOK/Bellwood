@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { createStore, useStore } from "zustand";
 import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
 import { useWorkPanelPreview, type FilePreviewHostApi } from "./file-preview-host.tsx";
 import { errorText, newClientId } from "./format.ts";
@@ -31,7 +32,7 @@ const NO_TARGET: ReadTarget = { device: null };
 
 interface Attempt {
   readonly text: string;
-  readonly files: File[];
+  readonly files: WeakRef<File>[];
   readonly id: string;
   /** False once its project ended. The next one can have the same number and so keep this screen, but none of this. */
   readonly held: () => boolean;
@@ -39,46 +40,64 @@ interface Attempt {
   readonly failure?: SendFailure;
 }
 
-export function useSideChatSend(send: SideChatSend | undefined, { device, pmId, conversationId }: ReadTarget, visit: SideChatDraftView | null = null) {
-  const latest = useRef<Attempt | null>(null);
-  const [shown, setShown] = useState<Attempt | null>(null);
-  // A reader can cover the draft, but discarding it must release its files and invalidate any late result.
+const createAttempt = () => createStore<Attempt | null>(() => null);
+type Attempts = ReturnType<typeof createAttempt>;
+
+// An empty text slot can be collected between visits even while its files are still staged.
+const moves = new WeakMap<DraftSlot | File, { owner: string; attempts: Attempts }>();
+
+function draftMoves(draft: DraftSlot, { owner, files }: StagedFiles) {
+  const keys = [draft, ...files.map(item => item.file)];
+  const entry = keys.map(key => moves.get(key)).find(value => value?.owner === owner) ?? { owner, attempts: createAttempt() };
+  for (const key of keys) moves.set(key, entry);
+  return entry.attempts;
+}
+
+function currentAttempt(attempt: Attempt | null, visit: SideChatDraftView | null) {
+  return attempt?.held() && attempt.visit === visit ? attempt : null;
+}
+
+export function useSideChatSend(send: SideChatSend | undefined, owner: ReadTarget, visit: SideChatDraftView | null = null) {
+  const [attempts] = useState(createAttempt);
   useEffect(() => {
-    if (latest.current && latest.current.visit !== visit) {
-      latest.current = null;
-      setShown(null);
-    }
-  }, [visit]);
+    if (attempts.getState()?.visit !== visit) attempts.setState(null);
+  }, [attempts, visit]);
+  return useSubmission(send, owner, attempts, visit);
+}
+
+function useSubmission(send: SideChatSend | undefined, { device, pmId, conversationId }: ReadTarget, attempts: Attempts, visit: SideChatDraftView | null) {
+  const current = currentAttempt(useStore(attempts), visit);
   const submit = useCallback(async (text: string, files: File[]) => {
-    const previous = latest.current?.held() && latest.current.visit === visit ? latest.current : null;
+    const previous = currentAttempt(attempts.getState(), visit);
     if (!send || (previous && previous.failure === undefined)) return false;
-    const id = previous?.text === text && files.length === previous.files.length && files.every((file, i) => file === previous.files[i])
+    const id = previous?.text === text && files.length === previous.files.length && files.every((file, i) => file === previous.files[i]?.deref())
       ? previous.id : newClientId();
-    const own: Attempt = { text, files, id, held: holdRead({ device, pmId, conversationId }), visit };
+    const own: Attempt = { text, files: files.map(file => new WeakRef(file)), id, held: holdRead({ device, pmId, conversationId }), visit };
     const settle = (attempt: Attempt | null) => {
-      if (latest.current !== own) return;
-      latest.current = attempt;
-      setShown(attempt);
+      if (attempts.getState() === own) attempts.setState(attempt, true);
     };
-    latest.current = own;
-    setShown(own);
+    attempts.setState(own, true);
     try {
       await send(text, files, id);
       settle(null);
-      return true;
+      return own.held();
     } catch (cause) {
       settle(own.held() ? { ...own, failure: { cause } } : null);
       return false;
     }
-  }, [send, device, pmId, conversationId, visit]);
-  const current = shown?.held() && shown.visit === visit ? shown : null;
+  }, [send, device, pmId, conversationId, visit, attempts]);
   const failure = current?.failure ?? null;
   return { submit, busy: current !== null && failure === null, error: failure === null ? "" : errorText(failure.cause).text, failure };
 }
 
 export function useMobileDraftMove(send: SideChatSend | undefined, owner: ReadTarget, draft: DraftSlot, staging: StagedFiles) {
   const { guard } = useUnsavedGuard();
-  const { submit, busy, error } = useSideChatSend(send, owner);
+  const attempts = draftMoves(draft, staging);
+  const { submit, busy, error } = useSubmission(send, owner, attempts, null);
+  const moving = useCallback(() => {
+    const attempt = currentAttempt(attempts.getState(), null);
+    return attempt !== null && !attempt.failure;
+  }, [attempts]);
   const move = useMemo(() => {
     if (!send) return undefined;
     const transfer = async () => {
@@ -97,7 +116,7 @@ export function useMobileDraftMove(send: SideChatSend | undefined, owner: ReadTa
     };
     return () => guard(() => { void transfer(); });
   }, [send, submit, draft, staging, guard]);
-  return { move, busy, error };
+  return { move, busy, error, moving };
 }
 
 export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelOpen: boolean, preview: FilePreviewHostApi) {

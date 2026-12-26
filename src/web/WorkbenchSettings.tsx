@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
 import type { Pm, ServerInfo } from "../shared/index.ts";
 import { localClient, type HubClient } from "./client.ts";
 import { AccountSettings } from "./components/AccountSettings.tsx";
@@ -7,20 +7,20 @@ import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.t
 import { ChannelsSettings } from "./components/ChannelsSettings.tsx";
 import { ProvidersSettings, type ProvidersHostSession } from "./components/ProvidersSettings.tsx";
 import { ResourcesSettings } from "./components/ResourcesSettings.tsx";
-import type { SettingsBodies } from "./components/SettingsDialog.tsx";
 import { DeviceScope } from "./device-scope.tsx";
 import type { DeviceKey } from "./devices.ts";
-import { MobileSettings, type MobileSettingsProps } from "./mobile/settings/MobileSettings.tsx";
+import { MobileSettings, type MobileSettingsProps, type SettingsBodies } from "./mobile/settings/MobileSettings.tsx";
 import { useHubQueryClient } from "./query-client.ts";
 import { useFetchedQuota } from "./quota.ts";
 import type { RouterHost } from "./router-host.ts";
-import { SettingsDeviceTargetProvider, useSettingsDeviceTarget, type SettingsComputer } from "./settings-device-target.ts";
+import type { SettingsComputer } from "./settings-device-target.ts";
+import { SettingsTargetScope } from "./settings-target-scope.tsx";
 import { useProviderSheet, type ProviderSheetApi, type RelayDraftApi } from "./settings-drafts.ts";
 import { useProvidersSetting, useVendorSyncSetting, type ProvidersSettingModel, type VendorSyncModel } from "./settings-model.ts";
 import { Surface, SurfaceOutlet } from "./shell-surfaces.tsx";
 import { settingsSurfacesOf } from "./surface-set.ts";
 
-export const settingsBodies = {
+const settingsBodies = {
   channels: <SurfaceOutlet id="settings:channels" />,
   capabilities: <SurfaceOutlet id="settings:capabilities" />,
   resources: <SurfaceOutlet id="settings:resources" />,
@@ -45,19 +45,6 @@ type SettingsProps = Omit<MobileSettingsProps, "bodies" | "vendor"> & {
   onClose?: () => void;
 };
 
-function SettingsTargetScope({
-  computers,
-  device,
-  children,
-}: {
-  computers: readonly SettingsComputer[];
-  device: DeviceKey;
-  children: ReactNode;
-}) {
-  const target = useSettingsDeviceTarget(computers, device);
-  return <SettingsDeviceTargetProvider value={target}>{children}</SettingsDeviceTargetProvider>;
-}
-
 export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open = true, quotaReady = false, localServer, ...props }: SettingsProps & {
   mobile: boolean;
   open?: boolean;
@@ -65,7 +52,7 @@ export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open 
   // Keep this computer's usage query subscribed while phone Settings are closed so reopening keeps the cached reading.
   const current = localServer.currentQuota === true;
   const { rows } = useFetchedQuota(useHubQueryClient(), localClient, {
-    enabled: mobile && current && quotaReady && open && props.section === undefined,
+    enabled: current && quotaReady && open && props.section === undefined,
     current,
   });
   if (!open) return null;
@@ -73,7 +60,7 @@ export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open 
   return (
     <DeviceScope client={localClient} server={localServer}>
       <SettingsTargetScope computers={props.computers} device={props.device}>
-        <WorkbenchSettingsSurfaces {...props} mobile={mobile} quota={mobile && current ? rows : props.quota} />
+        <WorkbenchSettingsSurfaces {...props} mobile={mobile} quota={current ? rows : props.quota} />
       </SettingsTargetScope>
     </DeviceScope>
   );
@@ -127,7 +114,7 @@ function ProvidersSurface({
 function WorkbenchSettingsSurfaces({ mobile, device, capabilityScope, routerHost, clientForDevice, computers, computerPms, relayDraft, onClose, ...props }: Omit<SettingsProps, "localServer" | "quotaReady"> & { mobile: boolean }) {
   const vendorSyncPage = props.section === "vendor-sync";
   const selectionPage = vendorSyncPage ? "vendor-sync" : "providers";
-  const showProviders = props.section === "providers" || (!mobile && vendorSyncPage);
+  const showProviders = props.section === "providers";
   const surfaces = settingsSurfacesOf(props.section, props.devices !== null);
   const providerSheet = useProviderSheet();
   const providers = useProvidersSetting({
@@ -139,7 +126,7 @@ function WorkbenchSettingsSurfaces({ mobile, device, capabilityScope, routerHost
   const cancelActiveSignInRef = useRef<(() => void) | null>(null);
   const closePreviewRef = useRef(vendor.closePreview);
   closePreviewRef.current = vendor.closePreview;
-  const wasMobileVendorSyncRef = useRef(mobile && vendorSyncPage);
+  const wasMobileVendorSyncRef = useRef(vendorSyncPage);
   const prevPreviewRef = useRef(vendor.preview);
 
   const closeProviderForVendorSync = useCallback(() => {
@@ -166,15 +153,15 @@ function WorkbenchSettingsSurfaces({ mobile, device, capabilityScope, routerHost
   );
 
   useEffect(() => {
-    if (mobile && !showProviders) {
+    if (!showProviders) {
       providerSheet.close();
     }
-    const onMobileVendorSync = mobile && vendorSyncPage;
-    if (wasMobileVendorSyncRef.current && !onMobileVendorSync && mobile) {
+
+    if (wasMobileVendorSyncRef.current && !vendorSyncPage) {
       closePreviewRef.current();
     }
-    wasMobileVendorSyncRef.current = onMobileVendorSync;
-  }, [mobile, providerSheet, showProviders, vendorSyncPage]);
+    wasMobileVendorSyncRef.current = vendorSyncPage;
+  }, [providerSheet, showProviders, vendorSyncPage]);
 
   return (
     <>
@@ -205,11 +192,9 @@ function WorkbenchSettingsSurfaces({ mobile, device, capabilityScope, routerHost
           onClose={onClose}
         />
       )}
-      {mobile && (
-        <Surface id="settings:mobile">
-          <MobileSettings {...props} bodies={settingsBodies} vendor={vendor} />
-        </Surface>
-      )}
+      <Surface id="settings:mobile">
+        <MobileSettings {...props} bodies={settingsBodies} vendor={vendor} />
+      </Surface>
     </>
   );
 }

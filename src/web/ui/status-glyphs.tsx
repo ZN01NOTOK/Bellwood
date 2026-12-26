@@ -1,7 +1,5 @@
-import { useMemo } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import type { WorkStatus } from "../work-status.ts";
 
 // The only definition of work-status glyphs and the busy spinner; every surface renders through these.
@@ -22,35 +20,29 @@ export interface WorkStatusGlyphSpec {
   readonly ink: string;
   /** Null for a status shown by its word alone. */
   readonly shape: GlyphShape | null;
-  /** Whether the status word sits beside the glyph on desktop. */
-  readonly label: boolean;
   /** Whether the status word sits beside the glyph on phone; set where the shared glyph alone cannot tell statuses apart. */
   readonly phoneLabel: boolean;
   readonly spin?: boolean;
 }
 
 export const WORK_STATUS_GLYPHS: Readonly<Record<WorkStatus, WorkStatusGlyphSpec>> = {
-  done: { ink: GREEN, shape: "check", label: false, phoneLabel: false },
-  running: { ink: GREEN, shape: "arc", label: false, phoneLabel: false, spin: true },
-  waiting: { ink: BLUE, shape: "clock", label: false, phoneLabel: true },
-  waiting_pm: { ink: PURPLE, shape: "clock", label: false, phoneLabel: true },
-  flagged: { ink: PURPLE, shape: null, label: true, phoneLabel: true },
-  pending: { ink: GREY, shape: "dashed", label: true, phoneLabel: false },
-  skipped: { ink: GREY, shape: "skip", label: true, phoneLabel: false },
-  failed: { ink: RED, shape: "slash", label: true, phoneLabel: true },
-  cancelled: { ink: RED, shape: "slash", label: true, phoneLabel: true },
+  done: { ink: GREEN, shape: "check", phoneLabel: false },
+  running: { ink: GREEN, shape: "arc", phoneLabel: false, spin: true },
+  waiting: { ink: BLUE, shape: "clock", phoneLabel: true },
+  waiting_pm: { ink: PURPLE, shape: "clock", phoneLabel: true },
+  flagged: { ink: PURPLE, shape: null, phoneLabel: true },
+  pending: { ink: GREY, shape: "dashed", phoneLabel: false },
+  skipped: { ink: GREY, shape: "skip", phoneLabel: false },
+  failed: { ink: RED, shape: "slash", phoneLabel: true },
+  cancelled: { ink: RED, shape: "slash", phoneLabel: true },
 };
 
-export type StatusWordPolicy = (status: WorkStatus | null, textOnly?: boolean) => boolean;
+export type StatusWordPolicy = (status: WorkStatus | null) => boolean;
 
-/** The one place that decides whether a status word is visible; callers never read the shell themselves. */
+const showStatusWord: StatusWordPolicy = (status) => status !== null && WORK_STATUS_GLYPHS[status].phoneLabel;
+
 export function useStatusWordShown(): StatusWordPolicy {
-  const mobile = useMobileShell();
-  return useMemo<StatusWordPolicy>(() => (status, textOnly = false) => {
-    if (status === null) return false;
-    const spec = WORK_STATUS_GLYPHS[status];
-    return mobile ? spec.phoneLabel : textOnly || spec.label;
-  }, [mobile]);
+  return showStatusWord;
 }
 
 function ShapeMarks({ shape }: { shape: GlyphShape }): React.ReactElement {

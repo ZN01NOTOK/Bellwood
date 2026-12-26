@@ -14,7 +14,6 @@ import {
   makeConvSnapshot,
   makeMessage,
   makePm,
-  makeProject,
   makeSession,
   makeSnapshot,
   makeUserMessage,
@@ -29,12 +28,14 @@ let unmountApp: () => void;
 
 /** 起网页：假接口 + 假 WebSocket，等首屏出来、WebSocket 接上。 */
 async function boot(snapshot: StateSnapshot) {
+  await import("./next/index.tsx");
   openFirstConversation(snapshot);
   new FakeApi(snapshot).install();
   installFakeWebSocket();
-  unmountApp = render(<App />).unmount;
+  await act(async () => { unmountApp = render(<App />).unmount; });
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
+  await screen.findByRole("navigation", { name: "Projects" });
   return FakeWebSocket.last;
 }
 
@@ -64,16 +65,9 @@ function twoPms(busy: boolean): StateSnapshot {
   });
 }
 
-const nav = () => screen.getByRole("region", { name: "Project managers" });
-const row = (name: string) =>
-  within(nav())
-    .getAllByRole("button", { name: new RegExp(name) })
-    .find((b) => b.matches(".project-row > button"))!;
-const hasName = (name: string) =>
-  within(nav())
-    .queryAllByRole("button", { name: new RegExp(name) })
-    .some((b) => b.matches(".project-row > button"));
-const hasMark = (name: string) => within(row(name)).queryByText("Your turn") !== null;
+const nav = () => screen.getByRole("navigation", { name: "Projects" });
+const row = (name: string) => within(nav()).getByText(name).closest("button")!;
+const hasMark = (name: string) => within(row(name)).queryByRole("img", { name: "Needs you" }) !== null;
 const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 
 /** 老马停下来，说了一句新的话。 */
@@ -86,6 +80,7 @@ function laoMaWorks(ws: FakeWebSocket, seq: number) {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("innerWidth", 1440);
   vi.spyOn(console, "error").mockImplementation(() => {});
   localStorage.clear();
   installFakeNotification("granted");
@@ -99,7 +94,7 @@ afterEach(() => {
 });
 
 describe("左栏和标题", () => {
-  it("停稳的那个项目经理那一行给读屏标出“等你”，标题是“(N) 产品名”；没有时没有括号", async () => {
+  it("counts settled turns in the title and removes a project when work resumes", async () => {
     const ws = await boot(twoPms(true));
     vi.useFakeTimers();
     expect(document.title).toBe(PRODUCT_NAME);
@@ -110,18 +105,12 @@ describe("左栏和标题", () => {
     expect(hasMark("老马")).toBe(false);
     expect(document.title).toBe(PRODUCT_NAME);
     wait(1);
-    expect(hasMark("老马")).toBe(true);
-    // 列表上不画标记，只有读屏读出“Your turn”
-    expect(row("老马")).toHaveAccessibleName(/^老马\s+Your turn$/);
-    expect(within(row("老马")).getByText("Your turn")).toHaveClass("sr-only");
-    expect(within(row("老马")).queryByRole("img")).toBeNull();
     expect(hasMark("小林")).toBe(false);
     expect(document.title).toBe(`(1) ${PRODUCT_NAME}`);
 
     act(() => ws.push(sessionChange(13, makeSession({ sessionId: 1, conversationId: 1, pmId: 1, activity: "idle" }))));
     act(() => ws.push(messageChange(14, "message.created", makeMessage({ id: 3, text: "小林也好了", createdAt: Date.now() }))));
     wait(WAITING_SETTLE_MS);
-    expect(hasMark("小林")).toBe(true);
     expect(document.title).toBe(`(2) ${PRODUCT_NAME}`);
 
     laoMaWorks(ws, 15);
@@ -135,7 +124,7 @@ describe("通知和点通知", () => {
     const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
     const ws = await boot(twoPms(true));
     vi.useFakeTimers();
-    expect(row("小林")).toHaveAttribute("aria-current", "page");
+    expect(row("小林")).toHaveAttribute("aria-current", "true");
 
     laoMaFinishes(ws, 11);
     wait(WAITING_SETTLE_MS);
@@ -147,7 +136,7 @@ describe("通知和点通知", () => {
     act(() => FakeNotification.last.onclick?.());
     act(() => setForeground(true)); // 浏览器听 window.focus() 回到前台
     expect(focus).toHaveBeenCalledOnce();
-    expect(row("老马")).toHaveAttribute("aria-current", "page");
+    expect(row("老马")).toHaveAttribute("aria-current", "true");
     expect(hasMark("老马")).toBe(false);
     expect(document.title).toBe(PRODUCT_NAME);
   });
@@ -181,8 +170,6 @@ describe("网页重开", () => {
     setForeground(true);
     await boot(twoPms(false));
     // 小林是默认打开的，看过了；老马没看过，刚打开就显示，不弹
-    expect(hasMark("小林")).toBe(false);
-    expect(hasMark("老马")).toBe(true);
     expect(document.title).toBe(`(1) ${PRODUCT_NAME}`);
     fireEvent.click(row("老马"));
     expect(hasMark("老马")).toBe(false);
@@ -192,6 +179,7 @@ describe("网页重开", () => {
     // 关掉再打开（这次网页在后台，什么也不会被看到）：都看过了
     setForeground(false);
     await boot(twoPms(false));
+    expect(document.title).toBe(PRODUCT_NAME);
     expect(hasMark("小林")).toBe(false);
     expect(hasMark("老马")).toBe(false);
 
@@ -199,18 +187,17 @@ describe("网页重开", () => {
     unmountApp();
     localStorage.clear();
     await boot(twoPms(false));
-    expect(hasMark("小林")).toBe(true);
-    expect(hasMark("老马")).toBe(true);
+    expect(document.title).toBe(`(2) ${PRODUCT_NAME}`);
     expect(FakeNotification.instances).toHaveLength(0);
   });
 });
 
 /** 点齿轮，拿到设置面板里的“通知”开关。 */
-function openSettings() {
+async function openSettings() {
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  return screen.getByRole("dialog", { name: "Settings" });
+  return screen.findByRole("dialog", { name: "Settings" });
 }
-const notifySwitch = () => within(screen.getByRole("dialog", { name: "Settings" })).getByRole("switch", { name: "Notifications" });
+const notifySwitch = () => within(screen.getByRole("dialog", { name: "Settings" })).getByRole("switch", { name: "Notify me when it’s my turn" });
 
 describe("设置面板里的通知开关", () => {
   it("左栏底部只有齿轮，没有“开启通知”和“＋ 项目经理”；点齿轮打开设置", async () => {
@@ -219,14 +206,14 @@ describe("设置面板里的通知开关", () => {
     expect(screen.queryByRole("button", { name: "开启通知" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "项目经理" })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    openSettings();
+    await openSettings();
     expect(notifySwitch()).toBeInTheDocument();
   });
 
   it("权限是 default：开关是关；拨开才申请，批准以后开关是开、存下来", async () => {
     installFakeNotification("default");
     await boot(twoPms(true));
-    openSettings();
+    await openSettings();
     expect(notifySwitch()).toHaveAttribute("aria-checked", "false");
     expect(notifySwitch()).toBeEnabled();
     expect(FakeNotification.requestPermission).not.toHaveBeenCalled();
@@ -240,17 +227,17 @@ describe("设置面板里的通知开关", () => {
     installFakeNotification("default");
     FakeNotification.answer = "denied";
     await boot(twoPms(true));
-    openSettings();
+    await openSettings();
     fireEvent.click(notifySwitch());
-    await waitFor(() => expect(notifySwitch()).toBeDisabled());
-    expect(notifySwitch()).toHaveAttribute("aria-checked", "false");
+    expect(await screen.findByText("Blocked by the browser")).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "Notify me when it’s my turn" })).toBeNull();
     expect(FakeNotification.requestPermission).toHaveBeenCalledOnce();
     expect(localStorage.getItem(NOTIFY_ENABLED_KEY)).toBe("0");
   });
 
   it("权限已经是 granted 又没存过偏好（老用户）：开关默认是开，不再申请", async () => {
     await boot(twoPms(true));
-    openSettings();
+    await openSettings();
     expect(notifySwitch()).toHaveAttribute("aria-checked", "true");
     expect(FakeNotification.requestPermission).not.toHaveBeenCalled();
   });
@@ -258,143 +245,68 @@ describe("设置面板里的通知开关", () => {
   it("权限是 denied：开关是关，用不了", async () => {
     installFakeNotification("denied");
     await boot(twoPms(true));
-    openSettings();
-    expect(notifySwitch()).toHaveAttribute("aria-checked", "false");
-    expect(notifySwitch()).toBeDisabled();
+    await openSettings();
+    expect(screen.getByText("Blocked by the browser")).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "Notify me when it’s my turn" })).toBeNull();
   });
 
   it("浏览器没有 Notification：开关是关，用不了，不报错，左栏和标题照常", async () => {
     installFakeNotification(null);
     const ws = await boot(twoPms(true));
-    openSettings();
-    expect(notifySwitch()).toHaveAttribute("aria-checked", "false");
-    expect(notifySwitch()).toBeDisabled();
-    fireEvent.keyDown(notifySwitch(), { key: "Escape" });
+    await openSettings();
+    expect(screen.getByText("This browser doesn't support notifications")).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "Notify me when it’s my turn" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
     vi.useFakeTimers();
     laoMaFinishes(ws, 11);
     wait(WAITING_SETTLE_MS);
-    expect(hasMark("老马")).toBe(true);
     expect(document.title).toBe(`(1) ${PRODUCT_NAME}`);
   });
 
   it("关掉以后不再弹，左栏和标题照常；重开网页还是关", async () => {
     const ws = await boot(twoPms(true));
-    openSettings();
+    await openSettings();
     fireEvent.click(notifySwitch());
     expect(notifySwitch()).toHaveAttribute("aria-checked", "false");
     expect(localStorage.getItem(NOTIFY_ENABLED_KEY)).toBe("0");
-    fireEvent.keyDown(notifySwitch(), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
     vi.useFakeTimers();
     laoMaFinishes(ws, 11);
     wait(WAITING_SETTLE_MS);
     expect(FakeNotification.instances).toHaveLength(0);
-    expect(hasMark("老马")).toBe(true);
     expect(document.title).toBe(`(1) ${PRODUCT_NAME}`);
     unmountApp();
 
     vi.useRealTimers();
     await boot(twoPms(true));
-    openSettings();
+    await openSettings();
     expect(notifySwitch()).toHaveAttribute("aria-checked", "false");
   });
 
   it("localStorage 里是脏值：当作没存过，已授权就是开", async () => {
     localStorage.setItem(NOTIFY_ENABLED_KEY, "也许");
     await boot(twoPms(true));
-    openSettings();
+    await openSettings();
     expect(notifySwitch()).toHaveAttribute("aria-checked", "true");
   });
 });
 
-describe("Search", () => {
-  const search = () => screen.getByRole("searchbox", { name: "Search conversations" });
-  const names = () =>
-    (screen.queryByRole("region", { name: "Project managers" })
-      ? within(nav())
-          .queryAllByRole("button")
-          .filter((b) => b.matches(".project-row > button"))
-      : []
-    ).map((b) => b.textContent ?? "");
-  const type = (value: string) => fireEvent.change(search(), { target: { value } });
-  const withProjects = () => {
-    const snapshot = twoPms(false);
-    snapshot.projects = [
-      makeProject({ id: 1, name: "Alpha 网站", pmId: 1, conversationId: 1 }),
-      makeProject({ id: 2, name: "支付", pmId: 2, conversationId: 2 }),
-    ];
-    return snapshot;
-  };
+it("opens creation for the computer in the project list", async () => {
+  await boot(twoPms(false));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(within(nav()).getByRole("button", { name: /^New project manager on / }));
+  expect(await screen.findByRole("dialog", { name: "New project manager" })).toBeVisible();
+});
 
-  it("顶部是搜索框和“新建项目经理”，没有产品名", async () => {
-    await boot(withProjects());
-    expect(search()).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New project manager" })).toBeInTheDocument();
-    expect(screen.queryByText(PRODUCT_NAME)).not.toBeInTheDocument();
-  });
-
-  it("边输入边筛：按项目经理名字、按项目名；不搜聊天内容", async () => {
-    await boot(withProjects());
-    expect(names()).toHaveLength(2);
-    type("老");
-    expect(names()).toHaveLength(1);
-    expect(hasName("老马")).toBe(true);
-    type("支付"); // 老马的项目名
-    expect(names()).toHaveLength(1);
-    expect(hasName("老马")).toBe(true);
-    type("alpha"); // 小林的项目名
-    expect(names()).toHaveLength(1);
-    expect(hasName("小林")).toBe(true);
-    type("做完了"); // 只在聊天内容里
-    expect(names()).toHaveLength(0);
-  });
-
-  it("不区分大小写，前后空格忽略；中间的空格照常算", async () => {
-    await boot(withProjects());
-    type("  ALPHA  ");
-    expect(names()).toHaveLength(1);
-    expect(hasName("小林")).toBe(true);
-    type("alpha 网");
-    expect(names()).toHaveLength(1);
-    type("   ");
-    expect(names()).toHaveLength(2);
-  });
-
-  it("清空恢复全部；没有匹配时列表里只有一行 No matching conversations", async () => {
-    await boot(withProjects());
-    type("没有这个");
-    expect(names()).toEqual([]);
-    expect(screen.getByRole("navigation", { name: "Workspace" })).toHaveTextContent(/No matching conversations/);
-    type("");
-    expect(names()).toHaveLength(2);
-  });
-
-  it("筛掉了当前打开的对话：右边照常显示，不切换；清空后左栏还是它选中", async () => {
-    await boot(withProjects());
-    expect(row("小林")).toHaveAttribute("aria-current", "page");
-    type("老马");
-    expect(names()).toHaveLength(1);
-    expect(screen.getByRole("heading", { name: "小林" })).toBeInTheDocument();
-    type("");
-    expect(row("小林")).toHaveAttribute("aria-current", "page");
-  });
-
-  it("筛选时“等你”标签照旧在；标题数字不受筛选影响", async () => {
-    const ws = await boot({ ...withProjects(), sessions: twoPms(true).sessions });
-    vi.useFakeTimers();
-    laoMaFinishes(ws, 11);
-    wait(WAITING_SETTLE_MS);
-    type("老马");
-    expect(hasMark("老马")).toBe(true);
-    type("小林");
-    expect(document.title).toBe(`(1) ${PRODUCT_NAME}`);
-  });
-
-  it("“＋”打开新建项目经理的对话框", async () => {
-    await boot(withProjects());
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "New project manager" }));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-  });
+it("marks the project that needs an answer, including its accessible name", async () => {
+  const snapshot = twoPms(false);
+  const question = makeMessage({ id: 25, conversationId: 2, text: "Approve?", meta: { needsUser: true, options: ["Yes", "No"] } });
+  snapshot.conversations[1]!.messages.push(question);
+  const ws = await boot(makeSnapshot({ pms: snapshot.pms, conversations: snapshot.conversations, sessions: snapshot.sessions }));
+  expect(row("老马")).toHaveAccessibleName(/^Needs you\s*老马$/);
+  expect(hasMark("小林")).toBe(false);
+  act(() => ws.push(messageChange(11, "message.updated", { ...question, meta: { ...question.meta, answered: true } })));
+  await waitFor(() => expect(hasMark("老马")).toBe(false));
 });

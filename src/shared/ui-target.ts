@@ -178,7 +178,6 @@ export const UI_PARTS = {
   tabs: "src/web/ui/tabs.tsx",
   row: "src/web/ui/row.tsx",
   collapsible: "src/web/ui/collapsible.tsx",
-  resizable: "src/web/ui/resizable.tsx",
   panes: "src/web/ui/panes.tsx",
   scrollArea: "src/web/ui/scroll-area.ts",
   popover: "src/web/ui/popover.tsx",
@@ -241,18 +240,17 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   tabs: { pending: ["TargetTabs"], legacy: ["Tabs", "TabsList", "TabsContent", "TabsTrigger"] },
   row: { target: ["Row", "FailedRow", "GroupTitle", "TargetFileCard", "QuietLine", "StepLines", "ChecklistRow"] },
   collapsible: { target: ["TargetCollapsible"], shared: ["Collapsible", "CollapsibleTrigger", "CollapsibleContent"] },
-  resizable: { legacy: ["PaneGroup", "Pane", "PaneHandle"] },
   panes: { target: ["TargetPaneGroup", "TargetPane", "TargetPaneHandle"], shared: ["PaneGroupContext", "usePaneGroup", "usePane", "computePaneLayout"] },
   scrollArea: { target: ["useScrollArea"] },
   popover: { target: ["TargetPopoverContent", "TargetFloatHeading", "TargetFloatRow"], shared: ["Popover", "PopoverTrigger"], legacy: ["PopoverContent"] },
   menu: { target: ["Menu", "MenuItem", "MenuDownload", "MenuChoice", "MenuLine", "MenuBranches", "MenuBranch", "commandListProps", "moveCommand", "CommandList"] },
-  panel: { target: ["TargetPanel", "PanelActions"], legacy: ["PanelHeader", "PanelBody", "PanelSection", "PanelSectionHeader", "PanelRow", "PanelState"] },
+  panel: { target: ["TargetPanel", "PanelActions", "PanelNotice"], legacy: ["PanelHeader", "PanelBody", "PanelSection", "PanelSectionHeader", "PanelRow", "PanelState"] },
   dialog: { target: ["TargetWindow"], legacy: ["Dialog", "ZOOM_DIALOG", "DialogClose", "DialogContent", "DialogBody", "DialogForm", "DialogFooter"] },
   confirm: { target: ["Confirm"] },
   form: { target: ["FormDialog", "FormLine", "FormSwitch"] },
   drawer: { pending: ["TargetDrawer"], legacy: ["Drawer", "DrawerTrigger", "DrawerClose", "DrawerTitle", "DrawerContent"] },
-  strip: { target: ["Strip", "PermissionStrip", "PermissionButtons"] },
-  toast: { target: ["ToastPlace", "Toast"] },
+  strip: { target: ["Strip", "PageTurner", "PermissionStrip", "PermissionButtons"] },
+  toast: { target: ["ToastPlace", "Toast", "HeaderNotice"] },
   question: { target: ["Question", "PermissionCard"] },
   empty: { target: ["Empty", "LoadFailed", "Unread", "EndBar"] },
   fileContent: { target: ["TargetCsv", "TargetInlineFile"] },
@@ -264,7 +262,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   qrImage: { target: ["TargetQrImage"] },
   settingsRow: {
     target: ["TargetSettingsRow"],
-    legacy: ["INFO_ROW", "SETTINGS_CLOSE", "SettingsPageHeader", "SettingsGroup", "CollapsibleGroup", "SettingsRow", "InfoAction", "ReadonlyValue", "RowError"],
+    legacy: ["INFO_ROW", "SettingsGroup", "CollapsibleGroup", "SettingsRow", "InfoAction", "ReadonlyValue", "RowError"],
   },
   messageBox: { target: ["TargetMessageBox", "TargetSendButton", "TargetModelButton"], legacy: ["Composer", "DraftComposer"] },
   codeBlock: {
@@ -313,8 +311,8 @@ export const TARGET_RULES = [
     retires: [],
   },
   {
-    id: "target:move-whole-screens",
-    rule: "The desktop UI migration may keep one rollback path behind a single release gate through the first stable release with the new desktop as default. Switch the entire desktop, including Settings, together. Limit changes to the outgoing desktop to fixes and the temporary migration entry. Only the private progress build may expose completed screens before the full switch. Every available action must pass failure and retry checks. Remove the gate and desktop-only code, styles, tests and rules before the next release, or revert the default and document the blocking failure. Retain only verified mobile dependencies and shared behavior. Mobile keeps its existing presentation. New desktop views must use the registered target exports in ui-target.ts. No view may mix presentations or increase the legacy baseline.",
+    id: "target:desktop-boundary",
+    rule: "Every build uses the same desktop, including Settings. Desktop views use only registered target and shared exports in ui-target.ts. Keep mobile appearance and behavior intact. Retain legacy UI only for verified mobile and shared dependencies. Never mix presentations or increase UI debt. Check failure and retry for every action.",
     never: ["Both looks on one screen"],
     retires: [],
   },
@@ -434,7 +432,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:phone",
-    rule: "Mobile retains its current presentation throughout the desktop migration. The phoneRow measurement and following references are inactive for this migration. The phone uses the same text size. A window rises from the bottom and its main button takes the full width. A button that does not fit after a sentence moves to the next line.",
+    rule: "Keep the existing phone layout and interactions. Desktop parts and measurements do not apply to phone screens.",
     never: ["Smaller text to make a line fit"],
     retires: [],
   },
@@ -446,7 +444,7 @@ export const TARGET_RULES = [
   },
 ] as const satisfies readonly TargetRule[];
 
-/** The desktop is moved in four areas. Each one owns its folder, its views and the layout classes with its prefix. */
+/** The desktop has four areas. Each one owns its folder, its views and the layout classes with its prefix. */
 export const UI_AREAS = {
   settings: { dir: "src/web/next/settings", prefix: "ns-" },
   profile: { dir: "src/web/next/profile", prefix: "np-" },

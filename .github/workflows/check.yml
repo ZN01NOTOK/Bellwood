@@ -71,7 +71,7 @@ jobs:
         if: matrix.shard == '1/4'
         run: pnpm lint
 
-      - name: Compare old UI with the base
+      - name: Compare UI debt with the base
         if: matrix.shard == '1/4'
         run: node scripts/ui-debt-check.ts --base HEAD^1
 

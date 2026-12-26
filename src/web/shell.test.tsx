@@ -1,12 +1,9 @@
-// 网页外壳（docs/ui-standard.md 第 6、16 条）：每个对话的网址、刷新回到原来那个、前进后退，打开对话时焦点进输入框，
-// 左栏的在忙、行高一致，左下角的按钮，“重连中”提示条。接口、WebSocket 都是假的。
 import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StateSnapshot, WsServerMessage } from "../shared/index.ts";
 import { App } from "./App.tsx";
-import { formatTime } from "./format.ts";
 import { parseRoute, routeHash } from "./route.ts";
 import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 import {
@@ -24,15 +21,24 @@ import {
   sessionChange,
 } from "./test-utils.ts";
 
-async function boot(snapshot: StateSnapshot = three(), { keepEmptyHash = false }: { keepEmptyHash?: boolean } = {}) {
+beforeAll(async () => { await import("./next/index.tsx"); });
+
+async function boot(snapshot: StateSnapshot = three(), { keepEmptyHash = false, managed = false }: { keepEmptyHash?: boolean; managed?: boolean } = {}) {
   if (!keepEmptyHash && (window.location.hash === "" || window.location.hash === "#")) {
     window.history.replaceState(null, "", "/#/c/1");
   }
-  new FakeApi(snapshot).install();
+  const api = new FakeApi(snapshot);
+  api.install();
+  if (managed) {
+    const local = { id: "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d", name: "Office Mac", platform: "darwin", self: true, online: true, link: "local", fingerprint: null };
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => new URL(String(input), location.href).pathname === "/api/devices"
+      ? Promise.resolve(Response.json({ devices: [local] })) : api.fetch(input, init));
+  }
   installFakeWebSocket();
-  render(<App />);
+  await act(async () => { render(<App />); });
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
+  await screen.findByRole("navigation", { name: "Projects" });
   return FakeWebSocket.last;
 }
 
@@ -46,7 +52,7 @@ function three(): StateSnapshot {
       makeConvSnapshot([makeUserMessage({ id: 1, conversationId: 1, text: "小林你好", createdAt: 30_000 })], { conversation: { id: 1, pmId: 1, title: "小林" } }),
       makeConvSnapshot([makeMessage({ id: 2, conversationId: 2, text: "老马在", createdAt: 20_000 })], { conversation: { id: 2, pmId: 2, title: "老马" } }),
       makeConvSnapshot([], { conversation: { id: 3, pmId: 3, title: "新来的", createdAt: 1_000 } }),
-      makeConvSnapshot([makeMessage({ id: 40, conversationId: 30, text: "在干活" })], { conversation: makeWorkerConversation({ id: 30, pmId: 1, title: "修 X" }) }),
+      makeConvSnapshot([makeMessage({ id: 40, conversationId: 30, text: "在干活" })], { workerId: 3, conversation: makeWorkerConversation({ id: 30, pmId: 1, title: "修 X" }) }),
     ],
     sessions: [
       makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }),
@@ -56,15 +62,17 @@ function three(): StateSnapshot {
   });
 }
 
-const nav = () => screen.getByRole("region", { name: "Project managers" });
-const row = (name: string) => within(nav()).getAllByRole("button", { name: new RegExp(name) }).find((b) => !b.closest(".row-shortcuts"))!;
-const title = () => screen.getByRole("main").querySelector("h1")?.textContent;
+const nav = () => screen.getByRole("navigation", { name: "Projects" });
+const row = (name: string) => within(nav()).getByRole("button", { name });
+const title = () => document.querySelector('[data-place="chat"] h2')?.textContent;
+const profile = () => within(screen.getByRole("region", { name: "小林" })).getByRole("button", { name: "小林" });
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("URL", () => {
@@ -90,23 +98,23 @@ describe("URL", () => {
     window.history.replaceState(null, "", "/#/c/2");
     await boot();
     expect(title()).toBe("老马");
-    expect(row("老马")).toHaveAttribute("aria-current", "page");
+    expect(row("老马")).toHaveAttribute("aria-current", "true");
   });
 
   it("刷新：Worker 的对话、资料页也回到原来那个", async () => {
     window.history.replaceState(null, "", "/#/w/30");
     await boot();
-    const panel = screen.getByRole("complementary", { name: "修 X" });
-    expect(within(panel).getByRole("region", { name: "Worker 修 X" })).toBeInTheDocument();
+    const panel = await screen.findByRole("region", { name: /#3 修 X/ });
+    expect(within(panel).getByText("在干活")).toBeInTheDocument();
     // 对话与左栏仍停在派它的项目经理上
     expect(title()).toBe("小林");
-    expect(row("小林")).toHaveAttribute("aria-current", "page");
+    expect(row("小林")).toHaveAttribute("aria-current", "true");
   });
 
   it("keeps an unresolved desktop link without selecting another recipient", async () => {
     window.history.replaceState(null, "", "/#/c/999");
     await boot();
-    expect(title()).toBe("Project not available yet");
+    expect(screen.getByRole("alert")).toHaveTextContent("Project not available yet");
     expect(location.hash).toBe("#/c/999");
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
     expect(screen.queryByLabelText("Choose files")).toBeNull();
@@ -132,7 +140,7 @@ describe("URL", () => {
   it("点顶栏名称打开资料页：网址是 #/pm/<编号>", async () => {
     const user = userEvent.setup();
     await boot();
-    await user.click(screen.getByRole("button", { name: "View 小林\'s profile" }));
+    await user.click(profile());
     expect(window.location.hash).toBe("#/pm/1");
   });
 });
@@ -141,60 +149,30 @@ describe("焦点", () => {
   it("打开、切换对话时焦点在输入框里", async () => {
     const user = userEvent.setup();
     await boot();
-    await waitFor(() => expect(screen.getByPlaceholderText("Message 小林…")).toHaveFocus());
+    await waitFor(() => expect(screen.getByPlaceholderText("Message 小林")).toHaveFocus());
     await user.click(row("老马"));
-    expect(screen.getByPlaceholderText("Message 老马…")).toHaveFocus();
+    expect(screen.getByPlaceholderText("Message 老马")).toHaveFocus();
   });
 });
 
-describe("ProjectList", () => {
-  it("indents only project names under the desktop sidebar headings", async () => {
-    const snapshot = three();
-    snapshot.pms[0]!.pinnedAt = 1;
-    snapshot.pms[2]!.archivedAt = Date.now();
-    await boot(snapshot);
-    const sidebar = within(screen.getByRole("navigation", { name: "Workspace" }));
-    expect(sidebar.getByText("Pinned")).toHaveClass("font-medium", "text-muted-foreground");
-    expect(sidebar.getByText("Archived")).toHaveClass("font-medium", "text-muted-foreground");
-    expect(nav().querySelector("header span[title]")).toHaveClass("font-medium", "text-muted-foreground", "truncate");
-    await userEvent.click(sidebar.getByRole("button", { name: "Archived" }));
+describe("Projects", () => {
+  it("marks the selected project and keeps names separate from message previews", async () => {
+    await boot();
+    expect(row("小林")).toHaveAttribute("aria-current", "true");
+    expect(row("老马")).not.toHaveAttribute("aria-current");
     for (const name of ["小林", "老马", "新来的"]) {
-      expect(sidebar.getByText(name)).toHaveClass("ml-2", "text-minor", "truncate");
+      expect(row(name)).toHaveTextContent(name);
+      expect(row(name).closest("li")).toHaveTextContent(new RegExp(`^${name}$`));
+      expect(row(name).closest("[data-scrolls]")).toHaveAttribute("data-scrolls", "list");
     }
+    expect(nav()).not.toHaveTextContent("小林你好");
+    expect(nav()).not.toHaveTextContent("老马在");
   });
 
-  it("选中的对话：胶囊选中底带柔影，没有描边，选中的名字用深色", async () => {
-    await boot();
-    const activeRow = row("小林").closest(".project-row")!;
-    const idleRow = row("老马").closest(".project-row")!;
-    expect(row("小林")).toHaveAttribute("aria-current", "page");
-    expect(activeRow).toHaveClass("row-selected", "rounded-pill");
-    expect(idleRow).toHaveClass("hover:bg-list-hover", "rounded-pill");
-    expect(idleRow.className).not.toMatch(/row-selected|tile-selected|border-select-line|bg-background|bg-jelly/);
-    expect(within(row("小林")).getByText("小林")).toHaveClass("text-list-ink");
-  });
-
-  it("项目经理在忙：行里不另加标记，也不显示时间", async () => {
-    const ws = await boot();
-    expect(within(row("老马")).queryByText(formatTime(20_000))).not.toBeInTheDocument();
-    push(ws, sessionChange(11, makeSession({ sessionId: 2, conversationId: 2, pmId: 2, status: "running", activity: "working" })));
-    expect(within(row("老马")).queryByText(/Working/)).not.toBeInTheDocument();
-  });
-
-  it("每行只显示项目名：有消息和没消息的行一样高，都不显示最近消息", async () => {
-    await boot();
-    const empty = row("新来的");
-    const withMessage = row("小林");
-    expect(within(withMessage).queryByText("小林你好")).not.toBeInTheDocument();
-    expect(empty.closest(".project-row")).toHaveClass("h-9");
-    expect(withMessage.closest(".project-row")).toHaveClass("h-9");
-    expect(empty).toHaveTextContent("新来的");
-  });
-
-  it("额度、设置与账号常驻最左栏 Sidebar，切到资料页也不搬家；新建在项目列表顶栏", async () => {
+  it("keeps the project actions and quota reading available when opening a profile", async () => {
     const user = userEvent.setup();
-    const ws = await boot();
-    const rail = screen.getByRole("navigation", { name: "Workspace" });
+    const ws = await boot(three(), { managed: true });
+    const rail = nav();
     const settingsBtn = within(rail).getByRole("button", { name: "Settings" });
     expect(settingsBtn).toBeInTheDocument();
     expect(within(rail).getByRole("button", { name: "Account" })).toBeInTheDocument();
@@ -215,38 +193,22 @@ describe("ProjectList", () => {
         }),
       ),
     );
-    const quotaBtn = within(rail).getByRole("button", { name: /5h usage 37%/ });
-    expect(quotaBtn).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New project manager" })).toHaveClass("rounded-full");
-
-    await user.click(screen.getByRole("button", { name: "View 小林's profile" }));
-    expect(within(rail).getByRole("button", { name: /5h usage 37%/ })).toBe(quotaBtn);
+    const usage = within(rail).getByRole("button", { name: "Usage" });
+    expect(within(rail).getByRole("button", { name: /^New project manager on / })).toBeVisible();
+    await user.click(profile());
+    expect(within(rail).getByRole("button", { name: "Usage" })).toBe(usage);
+    await user.click(usage);
+    expect(await screen.findByRole("progressbar", { name: /^Used in 5 hours/ })).toHaveAttribute("aria-valuenow", "37");
+    await user.keyboard("{Escape}");
     await user.click(settingsBtn);
-    expect(screen.getByRole("dialog", { name: "Settings" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Settings" })).toBeVisible();
   });
 
-  it("左栏列表区带 page-fade 顶部边缘渐隐与横向/滚动链锁定", async () => {
-    const css = readFileSync("src/web/styles.css", "utf8");
-    const block = css.match(/(?:^|\n)(?:[^}]*,\s*)?\.page-fade(?:,\s*\.[\w-]+)*\s*\{([^}]*)\}/)?.[1] ?? "";
-    const gradient = "linear-gradient(to bottom, transparent, #000 var(--fade-top, 0px), #000 calc(100% - var(--fade-bottom, 0px)), transparent)";
-    expect(css).toMatch(/\n\.page-fade\s*\{\s*--fade-top:\s*1rem;\s*\}/);
-    expect(block).toContain(`-webkit-mask-image: ${gradient};`);
-    expect(block).toContain(`mask-image: ${gradient};`);
-
-    await boot();
-    expect(nav().closest(".page-fade")).toHaveClass("page-fade", "overflow-y-auto", "overflow-x-hidden", "overscroll-y-contain");
-  });
-});
-
-describe("提示条", () => {
-  it("“Reconnecting…”：没有阴影和描边，靠左放在对话列里", async () => {
+  it("shows a reconnecting notice in the conversation", async () => {
     const ws = await boot();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     act(() => ws.drop());
-    const pill = screen.getByText("Reconnecting…").parentElement!;
-    expect(pill.className).not.toMatch(/shadow|ring-/);
-    expect(pill.parentElement).toHaveClass("chat-column", "items-start");
-    vi.useRealTimers();
+    expect(within(document.getElementById("chat")!).getByText("Reconnecting")).toBeVisible();
   });
 });
 
@@ -295,37 +257,6 @@ describe("对话列的宽度（docs/ui-standard.md 第 8 条，照 t3code）", (
     expect(css).not.toMatch(/\[data-router-quick\]\s*\{[^}]*--text-body/);
   });
 
-  it("主区套 chat-main；顶栏不跟着列居中：标题在左上、按钮在右上，边距是顶栏自己的 gutter；底部输入框外层向上叠盖 26px 避免顶部圆角外侧水平硬切", async () => {
-    await boot();
-    const main = screen.getByRole("main");
-    expect(main).toHaveClass("chat-main", "min-w-0", "overflow-hidden");
-    const header = screen.getByRole("heading", { level: 1, name: "小林" }).closest("header")!;
-    expect(header).toHaveClass("min-w-0", "overflow-hidden");
-    expect(within(header).getByRole("button", { name: "View 小林's profile" })).toHaveClass("min-w-0", "max-w-full");
-    expect(header.className).toContain("pl-[var(--header-gutter-start)]");
-    expect(header.className).toContain("pr-[var(--header-gutter-end)]");
-    expect(header.className).not.toContain("chat-left");
-
-    const convComposerCol = screen.getByPlaceholderText("Message 小林…").closest(".chat-column")!;
-    expect(convComposerCol).toHaveClass("-mt-6.5", "relative", "z-10", "pointer-events-none", "*:pointer-events-auto");
-
-    act(() => {
-      window.history.replaceState(null, "", "/#/w/30");
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    });
-    const workerPanel = screen.getByRole("complementary", { name: "修 X" });
-    expect(workerPanel).toBeInTheDocument();
-    expect(within(workerPanel).getByRole("heading", { level: 1, name: "修 X" })).toBeInTheDocument();
-    const workerComposerCol = screen.getByPlaceholderText("Message 修 X…").closest(".chat-column")!;
-    expect(workerComposerCol).toHaveClass("-mt-6", "relative", "z-10", "pointer-events-none", "*:pointer-events-auto");
-
-    act(() => {
-      window.history.replaceState(null, "", "/#/router");
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    });
-    const routerHeader = screen.getByRole("heading", { level: 1, name: "Router" }).closest("header")!;
-    expect(routerHeader).toHaveClass("min-w-0", "overflow-hidden");
-  });
 });
 
 describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () => {
@@ -340,30 +271,19 @@ describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () 
     const user = userEvent.setup();
     await boot();
 
-    const shell = document.querySelector<HTMLElement>("[data-shell='desktop']")!;
-    const topBar = shell.querySelector<HTMLElement>(".window-controls-space")!;
-    expect(shell.firstElementChild!.contains(topBar)).toBe(true);
+    const topBar = document.querySelector(".window-controls-space")!;
     expect(topBar).toHaveAttribute("data-window-drag");
-    const rail = screen.getByRole("navigation", { name: "Workspace" });
-    expect(rail.className).not.toMatch(/traffic-lights/);
-    expect(rail.querySelector("[data-window-drag]")).not.toBeNull();
-
-    const convHeader = screen.getByRole("heading", { level: 1, name: "小林" }).closest("header")!;
-    expect(convHeader).toHaveAttribute("data-window-drag");
-    expect(convHeader.className).toContain("pr-[var(--header-gutter-end)]");
-
-    // 切到资料侧栏检查顶栏
-    await user.click(screen.getByRole("button", { name: "View 小林's profile" }));
-    const profilePanel = screen.getByRole("complementary", { name: "小林's settings" });
-    const profileHeader = profilePanel.querySelector("header")!;
-    expect(profileHeader).toHaveAttribute("data-window-drag");
-
-    // 切到 Worker 侧栏检查顶栏
+    expect(topBar.nextElementSibling).toBe(nav());
+    expect(profile().closest("header")).toHaveAttribute("data-window-drag");
+    await user.click(profile());
+    const profilePanel = screen.getAllByRole("region", { name: "小林" }).at(-1)!;
+    expect(profilePanel.closest("#panel")).toBeInTheDocument();
+    expect(profilePanel.querySelector("header")).toHaveAttribute("data-window-drag");
     act(() => {
       window.history.replaceState(null, "", "/#/w/30");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    const workerPanel = screen.getByRole("complementary", { name: "修 X" });
+    const workerPanel = await screen.findByRole("region", { name: /#3 修 X/ });
     expect(workerPanel.querySelector("header")).toHaveAttribute("data-window-drag");
   });
 
@@ -411,7 +331,7 @@ describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () 
     };
 
     await boot();
-    const convHeader = screen.getByRole("heading", { level: 1, name: "小林" }).closest("header")!;
+    const convHeader = screen.getByRole("heading", { level: 2, name: "小林" }).closest("header")!;
 
     // 单击顶栏标题/空白区域 -> 触发拖拽（doubleClick: false）
     act(() => {
@@ -433,11 +353,10 @@ describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () 
     });
     expect(postWindowDrag).toHaveBeenCalledTimes(2);
 
-    // 点击顶栏里的头像按钮、左栏里的搜索输入框或新建按钮 -> 不触发拖拽
-    const avatarBtn = screen.getByRole("button", { name: "View 小林's profile" });
-    const searchInput = screen.getByRole("searchbox", { name: "Search conversations" });
-    const newPmBtn = screen.getByRole("button", { name: "New project manager" });
-    for (const interactive of [avatarBtn, searchInput, newPmBtn]) {
+    const avatarBtn = profile();
+    const input = screen.getByRole("textbox", { name: "Message" });
+    const newPmBtn = screen.getByRole("button", { name: /^New project manager on /  });
+    for (const interactive of [avatarBtn, input, newPmBtn]) {
       act(() => {
         interactive.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, detail: 1 }));
       });
@@ -452,12 +371,10 @@ describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () 
     await boot();
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const settings = await screen.findByRole("dialog", { name: "Settings" });
-    expect(document.querySelector("[data-slot='dialog-overlay']")).toHaveClass("top-0");
-    expect(document.querySelector("[data-slot='dialog-overlay']")).not.toHaveClass("inset-0");
     // Radix starts listening for outside presses one tick after the page mounts.
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
-    const topBar = document.querySelector(".settings-scrim [data-window-drag]")!;
+    const topBar = settings.querySelector("[data-window-drag]")!;
     for (const detail of [1, 2]) {
       act(() => {
         fireEvent.pointerDown(topBar, { button: 0, pointerType: "mouse" });
@@ -493,66 +410,4 @@ describe("视口与滚动容器锁定（docs/ui-standard.md 第 19 条）", () =
     expect(value(messagesBlock, "overscroll-behavior-y")).toBe("contain");
   });
 
-  it("主滚动区（消息区、左栏、右栏、资料页、弹窗）统一带 overflow-x-hidden 与 overscroll-y-contain", async () => {
-    const user = userEvent.setup();
-    await boot();
-
-    const messageLog = screen.getByRole("log", { name: "Messages" });
-    expect(messageLog).toHaveClass("overflow-y-auto", "overflow-x-hidden", "overscroll-y-contain");
-
-    const listScroller = nav().closest(".page-fade") as HTMLElement;
-    expect(listScroller).toHaveClass("overflow-y-auto", "overflow-x-hidden", "overscroll-y-contain");
-
-    const rightRail = screen.getByRole("complementary", { name: "Work panel" });
-    const rightRailScroller = rightRail.querySelector(".overflow-y-auto") as HTMLElement;
-    expect(rightRailScroller).toHaveClass("overflow-x-hidden", "overscroll-y-contain");
-
-    await user.click(screen.getByRole("button", { name: "New project manager" }));
-    const dialog = screen.getByRole("dialog", { name: "New project manager" });
-    const dialogBody = dialog.querySelector('[data-slot="dialog-body"]') as HTMLElement;
-    expect(dialogBody).toHaveClass("overflow-y-auto", "overflow-x-hidden", "overscroll-y-contain");
-    await user.click(within(dialog).getByRole("button", { name: "Close" }));
-
-    await user.click(screen.getByRole("button", { name: "View 小林's profile" }));
-    const profileRegion = screen.getByRole("complementary", { name: "小林's settings" });
-    const profileScroller = profileRegion.querySelector(".overflow-y-auto") as HTMLElement;
-    expect(profileScroller).toHaveClass("overflow-x-hidden", "overscroll-y-contain");
-  });
-
-  it("窄窗口下项目列表保留搜索框和名字", async () => {
-    const observers: Array<{ obs: ResizeObserver; cb: ResizeObserverCallback; targets: Element[] }> = [];
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        private rec: { obs: ResizeObserver; cb: ResizeObserverCallback; targets: Element[] };
-        constructor(cb: ResizeObserverCallback) {
-          this.rec = { obs: this as unknown as ResizeObserver, cb, targets: [] };
-          observers.push(this.rec);
-        }
-        observe(el: Element) {
-          this.rec.targets.push(el);
-        }
-        disconnect() {
-          this.rec.targets = [];
-        }
-        unobserve(el: Element) {
-          this.rec.targets = this.rec.targets.filter((t) => t !== el);
-        }
-      },
-    );
-    await boot();
-    const shell = document.querySelector<HTMLElement>("[data-shell='desktop']")!;
-    shell.getBoundingClientRect = () => ({ width: 1040, height: 800, top: 0, left: 0, right: 1040, bottom: 800, x: 0, y: 0, toJSON: () => ({}) });
-    act(() => {
-      for (const { obs, cb, targets } of observers) {
-        if (targets.includes(shell)) cb([{ target: shell, contentRect: { width: 1040 } } as unknown as ResizeObserverEntry], obs);
-      }
-    });
-    const listRegion = screen.getByRole("region", { name: "This computer" });
-    expect(listRegion).not.toHaveClass("w-18");
-    expect(screen.getByRole("searchbox", { name: "Search conversations" })).toBeInTheDocument();
-    expect(within(listRegion).getByTitle("小林")).toHaveTextContent("小林");
-    expect(within(listRegion).getByRole("button", { name: "New project manager" })).toBeInTheDocument();
-    expect(within(screen.getByRole("navigation", { name: "Workspace" })).getByRole("button", { name: "Settings" })).toBeInTheDocument();
-  });
 });

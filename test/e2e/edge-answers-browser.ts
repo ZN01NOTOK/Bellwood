@@ -8,6 +8,8 @@ import { chromium, type Browser, type Page } from "playwright";
 import { APP_APPROVAL_SETTLED_LABELS, askOf } from "../../src/shared/index.ts";
 import { COMPUTER_USE, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY } from "../sandbox-approval-fixture.ts";
 import { seedScenario } from "../ui-polish/seed.ts";
+import { waitUntil } from "./harness.ts";
+import { verifyMessagePaint } from "./message-paint.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 
 const SETTLE_MS = 500;
@@ -88,7 +90,6 @@ function project(name = `Billing ${++projects}`): Project {
 async function open(t: TestContext, { conversationId }: Pick<Project, "conversationId">, { viewport = WIDE, theme = "light" as "light" | "dark" } = {}) {
   const context = await browser.newContext({ viewport, colorScheme: theme, deviceScaleFactor: 2 });
   t.after(() => context.close());
-  await context.addInitScript(() => sessionStorage.setItem("agent-hub.desktopProgress.v1", "new"));
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -102,6 +103,18 @@ async function open(t: TestContext, { conversationId }: Pick<Project, "conversat
   await page.getByRole("textbox", { name: "Message" }).waitFor();
   return { page, posts, answers: () => posts.filter((path) => /\/(?:resolve|decide|recheck|answer)$/.test(path)) };
 }
+
+void it("repaints the full placeholder after sending a short message", async (t) => {
+  const own = project("agent-hub");
+  own.say("Ready.");
+  const { page } = await open(t, own);
+  await page.getByText("Ready.", { exact: true }).waitFor();
+  await verifyMessagePaint(page);
+  await waitUntil("short message in the project ledger", () => {
+    const chat = server.ledger.snapshot().conversations.find(view => view.conversation.id === own.conversationId);
+    return chat?.messages.find(message => message.sender === "user" && message.text === "hi");
+  });
+});
 
 const question = (page: Page) => page.getByRole("group", { name: "Question" });
 const permission = (page: Page) => page.getByRole("group", { name: "Permission" });

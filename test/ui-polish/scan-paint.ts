@@ -14,8 +14,8 @@ function crop(page: Page, box: Box, margin: number) {
   return { x, y, width: right - x, height: bottom - y };
 }
 
-export async function outlinePaint(page: Page, box: Box, color: string) {
-  const clip = crop(page, box, 4);
+export async function outlinePaint(page: Page, box: Box, color: string, inside: boolean) {
+  const clip = crop(page, box, inside ? 0 : 4);
   if (!clip) return "outside viewport";
   const png = await page.screenshot({ clip });
   const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -26,29 +26,28 @@ export async function outlinePaint(page: Page, box: Box, color: string) {
   const { left, top, width, height } = box;
   const cx = left + width / 2;
   const cy = top + height / 2;
-  // Sample the middle of the 2px stroke and the 2px gap, clear of rounded corners.
+  // Inset outlines share the hairline. Outside outlines leave a clear gap.
   const sides = {
     top: (d: number) => pixel(cx, top - d),
     right: (d: number) => pixel(left + width + d, cy),
     bottom: (d: number) => pixel(cx, top + height + d),
     left: (d: number) => pixel(left - d, cy),
   };
-  const missing = Object.entries(sides).filter(([, sample]) => sample(3) !== color || sample(1) === color);
+  const missing = Object.entries(sides).filter(([, sample]) => inside ? sample(-1) !== color : sample(3) !== color || sample(1) === color);
   return missing.length ? "missing " + missing.map(([side]) => side).join(", ") : "visible";
 }
 
-export async function spinnerPaint(track: Locator, box: Box) {
-  const spinner = track.locator(".loading-ring");
+export async function spinnerPaint(spinner: Locator, box: Box) {
   if (await spinner.count() !== 1) return "missing or ambiguous";
   const bounds = await spinner.boundingBox();
   if (!bounds?.width || !bounds.height) return "empty";
-  const page = track.page();
+  const page = spinner.page();
   const clip = crop(page, box, 0);
   if (!clip) return "outside viewport";
   // Only pixels contributed by this indicator count, even over a contrasting thumb.
   const pixels = async (style?: string) => sharp(await page.screenshot({ clip, style })).removeAlpha().raw().toBuffer();
   const actual = await pixels();
-  const hidden = await pixels("[role=switch] .loading-ring { opacity: 0 !important }");
+  const hidden = await pixels(".t-box .t-loader { opacity: 0 !important }");
   let changed = 0;
   for (let i = 0; i < actual.length; i += 3) {
     if ([0, 1, 2].some(c => Math.abs(actual[i + c]! - hidden[i + c]!) > 16)) changed++;

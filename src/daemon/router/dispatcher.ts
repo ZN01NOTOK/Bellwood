@@ -11,7 +11,7 @@ import {
   ROUTER_MAX_CONCURRENT_TRACK_B,
   ROUTER_PEER_DISPATCH_TIMEOUT_MS,
   ROUTER_PROJECT_SHOW_PER_TURN_MAX,
-  ROUTER_REPLY_MAX_CHARS,
+  type WorkReferenceSources,
   ROUTER_SESSION_CLEANUP_GRACE_MS,
   ROUTER_TRACK_B_QUEUE_MAX,
   turnFailureReason,
@@ -48,6 +48,7 @@ import {
   type PromptReceiptAction,
   type PromptRecentReceipt,
 } from "./prompt.ts";
+import { routerReply, storedRouterReply } from "./reply.ts";
 import { planBaseOf, planBaseOfRequest, type PlanBase } from "./plan-base.ts";
 import type { RouterSandboxGuard } from "./sandbox.ts";
 import type { RouterTurnResult, RouterTurnRunner } from "./single-turn.ts";
@@ -334,17 +335,6 @@ function buildRecentReceipts(records: readonly RouterCommandRecord[]): PromptRec
   return out;
 }
 
-/** Join agent text with blank lines because Markdown merges single newlines; truncation is flagged with replyTruncated instead of a silent ellipsis. */
-function cleanReply(chunks: readonly string[]): Pick<RouterAgentPlan, "reply" | "replyTruncated"> {
-  const joined = chunks
-    .map((c) => c.trim())
-    .filter((c) => c !== "")
-    .join("\n\n");
-  const chars = [...joined];
-  if (chars.length <= ROUTER_REPLY_MAX_CHARS) return { reply: joined };
-  return { reply: chars.slice(0, ROUTER_REPLY_MAX_CHARS).join(""), replyTruncated: true };
-}
-
 function agentTimeoutMessage(timeoutMs: number): string {
   const minutes = timeoutMs / 60_000;
   const span = minutes >= 1 ? `${Math.round(minutes)} 分钟` : `${Math.max(1, Math.round(timeoutMs / 1000))} 秒`;
@@ -377,7 +367,8 @@ type TrackBParams = {
 
 function promptDevicesOf(fleet: ReadonlyArray<{ port: RouterTargetPort; result: DigestFetchResult }>): PromptDeviceDigest[] {
   return fleet.map(({ port, result }) => ({
-    deviceId: port.isLocal ? "self" : port.deviceId,
+    deviceId: port.deviceId,
+    local: port.isLocal,
     deviceName: port.deviceName,
     online: result.online,
     ...(result.stale ? { stale: true } : {}),
@@ -386,6 +377,7 @@ function promptDevicesOf(fleet: ReadonlyArray<{ port: RouterTargetPort; result: 
     pms: (result.digest?.pms ?? []).map((pm) => ({
       pmId: pm.pmId,
       pmName: pm.name,
+      pmCreatedAt: pm.pmCreatedAt,
       ...(pm.conversationId !== undefined ? { conversationId: pm.conversationId } : {}),
       activity: pm.activity,
       project: pm.project
@@ -414,17 +406,18 @@ function trackBTurnText(
   ledger: SqliteLedger,
   params: TrackBParams,
   fleet: ReadonlyArray<{ port: RouterTargetPort; result: DigestFetchResult }>,
-): string {
+) {
   const recentRecords = ledger
     .listRouterCommands(undefined, ROUTER_RECENT_RECEIPTS_CONTEXT + 1)
     .commands.filter((c) => c.id !== params.commandId)
     .slice(0, ROUTER_RECENT_RECEIPTS_CONTEXT);
-  const digestPrompt = formatFleetDigestForPrompt(promptDevicesOf(fleet), buildRecentReceipts(recentRecords), ROUTER_FLEET_DIGEST_MAX_BYTES);
+  const { text: digestPrompt, referenceSources } = formatFleetDigestForPrompt(promptDevicesOf(fleet), buildRecentReceipts(recentRecords), ROUTER_FLEET_DIGEST_MAX_BYTES);
   const attachmentNote =
     params.attachmentIds.length > 0
       ? `\n\n# 用户随附文件（共 ${params.attachmentIds.length} 个）\n已上传附件编号：${params.attachmentIds.join("、")}（调用 \`hub dispatch ... --verbatim\` 时守护进程会自动将附件随原文一并投递，无需手动处理路径）。`
       : "";
-  return `${digestPrompt}${attachmentNote}\n\n# 当前用户指令\n<user_command>\n${params.rawText}\n</user_command>`;
+  const turnText = `${digestPrompt}${attachmentNote}\n\n# 当前用户指令\n<user_command>\n${params.rawText}\n</user_command>`;
+  return { turnText, referenceSources };
 }
 
 type TrackBTurn = { result: RouterTurnResult; state: ActiveTrackBState; abortReason: string };
@@ -440,6 +433,7 @@ function recordTrackBOutcome(
   params: TrackBParams,
   resolved: ResolvedRouterModel,
   turn: TrackBTurn,
+  referenceSources: WorkReferenceSources,
   agentTimeoutMs: number,
 ): RouterCommandRecord {
   const { result, state, abortReason } = turn;
@@ -450,7 +444,7 @@ function recordTrackBOutcome(
       ? { ok: false, error: abortReason || "总助规划被打断，可点击重试" }
       : { ok: false, error: result.error, ...(result.errorRaw === undefined ? {} : { errorRaw: result.errorRaw }) };
   const durationMs = Math.max(0, Date.now() - params.startedAt);
-  const replyPart = cleanReply([result.ok ? result.text : result.partialText]);
+  const replyPart = routerReply(result.ok ? result.text : result.partialText, referenceSources);
 
   const pending = ledger.routerCommandDeliveries.list(params.commandId);
   const dispatchedCount = ledger.getRouterCommand(params.commandId)?.dispatched?.length ?? 0;
@@ -459,6 +453,7 @@ function recordTrackBOutcome(
       ? state.deliveryFailure ?? { error: "总助投递尚未完成，可点击重试" }
       : null;
     return ledger.updateRouterCommand(params.commandId, {
+      expectedRetryId: params.planBase.retryId ?? null,
       status: failure === null ? "dispatched" : "failed",
       error: failure?.error ?? null,
       durationMs,
@@ -479,6 +474,7 @@ function recordTrackBOutcome(
   if (!turnOutcome.ok) {
     const errMsg = timedOut ? agentTimeoutMessage(agentTimeoutMs) : (turnOutcome.error ?? "总助单轮规划失败");
     return ledger.updateRouterCommand(params.commandId, {
+      expectedRetryId: params.planBase.retryId ?? null,
       status: "failed",
       error: errMsg,
       durationMs,
@@ -498,13 +494,14 @@ function recordTrackBOutcome(
 
   const finalAnswer = replyPart.reply || "当前指令未触发分派操作，请补充目标项目或设备信息。";
   return ledger.updateRouterCommand(params.commandId, {
+    expectedRetryId: params.planBase.retryId ?? null,
     status: "answered",
     error: null,
     durationMs,
     plan: {
       intent: "answer",
+      ...replyPart,
       reply: finalAnswer,
-      ...(replyPart.replyTruncated ? { replyTruncated: true } : {}),
       actions: [{ type: "answer", markdown: finalAnswer }],
       track: "B",
       ...params.planBase,
@@ -633,6 +630,7 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
       failure = failureOf(error);
     }
     return ledger.updateRouterCommand(params.commandId, {
+      expectedRetryId: params.planBase.retryId ?? null,
       model: null,
       effort: null,
       status: failure === null ? "dispatched" : "failed",
@@ -693,7 +691,7 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
         },
       });
     } finally {
-      activeStates.delete(params.commandId);
+      if (activeStates.get(params.commandId) === state) activeStates.delete(params.commandId);
       // Late successes and failures are still recorded in the receipt.
       if (state.inflight.size > 0) {
         await within(Promise.allSettled([...state.inflight]), ROUTER_PEER_DISPATCH_TIMEOUT_MS);
@@ -710,6 +708,7 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
       // The command row already exists, so mark it failed (retryable) instead of leaving it in planning.
       const failure = failureOf(err);
       return ledger.updateRouterCommand(params.commandId, {
+        expectedRetryId: params.planBase.retryId ?? null,
         status: "failed",
         error: failure.error,
         durationMs: Math.max(0, Date.now() - params.startedAt),
@@ -738,6 +737,7 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
       });
       if (!resolved.ok) {
         return ledger.updateRouterCommand(params.commandId, {
+          expectedRetryId: params.planBase.retryId ?? null,
           status: "failed",
           error: resolved.message,
           durationMs: Math.max(0, Date.now() - params.startedAt),
@@ -755,13 +755,14 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
       }
 
       ledger.updateRouterCommand(params.commandId, {
+        expectedRetryId: params.planBase.retryId ?? null,
         vendor: resolved.vendor,
         model: resolved.model,
         effort: resolved.effort,
         status: "planning",
       });
 
-      const turnText = trackBTurnText(ledger, params, fleet);
+      const { turnText, referenceSources } = trackBTurnText(ledger, params, fleet);
       let turn = await runTrackBTurn(params, resolved, turnText);
       if (
         !closed &&
@@ -780,6 +781,7 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
           if (fallback.ok && fallback.vendor !== resolved.vendor) {
             resolved = fallback;
             ledger.updateRouterCommand(params.commandId, {
+              expectedRetryId: params.planBase.retryId ?? null,
               vendor: resolved.vendor,
               model: resolved.model,
               effort: resolved.effort,
@@ -789,7 +791,7 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
           }
         }
       }
-      return recordTrackBOutcome(ledger, params, resolved, turn, agentTimeoutMs);
+      return recordTrackBOutcome(ledger, params, resolved, turn, referenceSources, agentTimeoutMs);
     } finally {
       releaseSlot();
     }
@@ -818,6 +820,7 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
       } catch (err) {
         const failure = failureOf(err);
         return ledger.updateRouterCommand(params.commandId, {
+          expectedRetryId: params.planBase.retryId ?? null,
           model: null,
           effort: null,
           status: "failed",
@@ -862,6 +865,7 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
       }
       if (atRes.kind === "error") {
         return ledger.updateRouterCommand(params.commandId, {
+          expectedRetryId: params.planBase.retryId ?? null,
           model: null,
           effort: null,
           status: "failed",
@@ -1149,13 +1153,13 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
     const status = failures.length === 0 ? "dispatched" : "failed";
     const rawErrors = failures.flatMap((failure) => failure.errorRaw ?? []);
     return ledger.updateRouterCommand(command.id, {
+      expectedRetryId: planBase.retryId ?? null,
       status,
       error: failures.length === 0 ? null : failures.map((failure) => failure.error).join("；"),
       durationMs: Math.max(0, Date.now() - startedAt),
       plan: {
         intent: "dispatch",
-        reply: command.plan?.reply ?? "",
-        ...(command.plan?.replyTruncated ? { replyTruncated: true } : {}),
+        ...storedRouterReply(command.plan),
         actions: [],
         track: command.plan?.track ?? "B",
         ...planBase,

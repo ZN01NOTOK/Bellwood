@@ -1,3 +1,4 @@
+import type { WorkReferenceVersion } from "../../../shared/work-references.ts";
 import type { ReviewVerifyParams } from "../../../shared/actions.ts";
 import type { AgentSessionRow, WorkerLineStatus, WorkerMessageMeta } from "../../../shared/domain.ts";
 import { MAX_NODE_ARTIFACT_COMMIT_CHARS } from "../../../shared/limits.ts";
@@ -49,6 +50,7 @@ function invalidReason(parsed: ParsedWorkerReport, sha: string, incomplete: bool
 
 export function insertReviewReportIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, input: {
   turnMessageId: number; source: number | null; status: WorkerLineStatus; summary: string; prUrl: string | null;
+  referenceVersion?: WorkReferenceVersion;
   parsed: ParsedWorkerReport; body: string; incomplete: boolean;
 }) {
   const { db } = w;
@@ -68,7 +70,7 @@ export function insertReviewReportIn(w: WorkersCtx, p: Pending, worker: WorkerDb
   const pmMessageId = insertLine(w, p, worker, {
     event: "report", turnMessageId, status, summary, prUrl,
     deliver: `${reviewFactText(fact, verdict)}\n\n${body}`, wakePm: !!reason,
-    reportMeta: { taskGroupAtReport: group, turnMessageId, sourceMessageId: source, reportedCommit, reportedVerdict: verdict, reviewFact: fact },
+    reportMeta: { referenceVersion: input.referenceVersion, taskGroupAtReport: group, turnMessageId, sourceMessageId: source, reportedCommit, reportedVerdict: verdict, reviewFact: fact },
   });
   if (pmMessageId === undefined) return;
   const evidence: ReviewEvidence = {

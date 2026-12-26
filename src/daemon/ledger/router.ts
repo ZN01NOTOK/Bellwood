@@ -1,3 +1,4 @@
+import { WORK_REFERENCE_VERSION } from "../../shared/work-references.ts";
 import { systemWakeupKey } from "./system-wakeups.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -105,6 +106,8 @@ interface RouterItemDbRow {
   context: string | null;
   options_json: string | null;
   summary: string | null;
+  reference_version?: number | null;
+  pm_created_at?: number | null;
   deliverables_json?: string | null;
   links_json: string | null;
   resolution_json: string | null;
@@ -164,7 +167,8 @@ const routerReportSchema = z.object({
     .optional(),
 });
 
-const ITEM_SELECT = `SELECT router_items.*, router_item_deliverables.deliverables_json FROM router_items
+const ITEM_SELECT = `SELECT router_items.*, router_item_deliverables.deliverables_json, r.reference_version, r.pm_created_at FROM router_items
+  LEFT JOIN router_report_references r ON r.item_id = router_items.id
   LEFT JOIN router_item_deliverables ON router_item_deliverables.item_id = router_items.id`;
 
 function routerItemRow(db: Db, id: RouterItemId): RouterItemDbRow | undefined {
@@ -212,6 +216,8 @@ function toRouterItem(row: RouterItemDbRow): RouterItem {
   return {
     id: row.id,
     kind: "report",
+    ...(row.reference_version === WORK_REFERENCE_VERSION && row.pm_created_at != null && row.project_id !== null
+      ? { referenceVersion: WORK_REFERENCE_VERSION, pmCreatedAt: row.pm_created_at } : {}),
     status: row.status as RouterReportStatus,
     pmId: row.pm_id,
     projectId: row.project_id,
@@ -445,6 +451,10 @@ export function createLedgerRouter(
       t,
       t,
     )!;
+    if (project?.conversation_id === conversationId) {
+      db.run("INSERT INTO router_report_references (item_id, reference_version, pm_created_at) SELECT ?, ?, created_at FROM pms WHERE id=?",
+        row.id, WORK_REFERENCE_VERSION, caller.pmId);
+    }
     const item = withDeliverablesIn(row.id, deliverables);
     p.changes.push({ type: "router.item.created", data: { item } });
     appendAuditIn("pm", "router.report", caller.pmId, row.id);
@@ -785,6 +795,7 @@ export function createLedgerRouter(
 
     return {
       pmId: pm.id,
+      pmCreatedAt: pm.created_at,
       name: pm.name,
       vendor: pm.vendor as AgentVendor,
       model: pm.default_model,
@@ -887,6 +898,7 @@ export function createLedgerRouter(
   const updateCommand = (
     id: RouterCommandId,
     patch: {
+      expectedRetryId?: string | null;
       vendor?: AgentVendor;
       model?: string | null;
       effort?: string | null;
@@ -903,6 +915,10 @@ export function createLedgerRouter(
     write((p) => {
       const existing = db.get<RouterCommandDbRow>("SELECT * FROM router_commands WHERE id = ?", id);
       if (existing === undefined) throw fail("not_found", `没有编号 ${id} 的总助指令`);
+      if (patch.expectedRetryId !== undefined &&
+          (existing.status !== "planning" || (parseStoredRouterPlan(existing.plan_json)?.retryId ?? null) !== patch.expectedRetryId)) {
+        throw fail("conflict", "总助指令已不属于当前这轮重试");
+      }
       const t = now();
       const row = db.get<RouterCommandDbRow>(
         `UPDATE router_commands SET
@@ -1092,6 +1108,7 @@ export function createLedgerRouter(
 
   const resolveLocalPmOrProject = (query: { pmId?: PmId; projectId?: ProjectId }): {
     pmId: PmId;
+    pmCreatedAt: number;
     pmName: string;
     vendor: AgentVendor;
     conversationId: ConversationId;
@@ -1126,6 +1143,7 @@ export function createLedgerRouter(
     const card = projRow === null ? null : projectCard(projRow);
     return {
       pmId: pm.id,
+      pmCreatedAt: pm.created_at,
       pmName: pm.name,
       vendor: pm.vendor as AgentVendor,
       conversationId: conv.id,

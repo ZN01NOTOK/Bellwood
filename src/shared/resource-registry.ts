@@ -291,6 +291,7 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
   table("worker_role_assignments", "retained_metadata", "src/daemon/ledger/workers/create.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
   table("router_items", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", ROUTER_ITEM_LIMITS),
   table("router_item_deliverables", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", ROUTER_ITEM_LIMITS),
+  table("router_report_references", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", ROUTER_ITEM_LIMITS),
   table("router_commands", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", [
     limit("ROUTER_COMMANDS_RETENTION_DAYS", ROUTER_COMMANDS_RETENTION_DAYS, "days"),
     limit("ROUTER_COMMANDS_RETENTION_MAX", ROUTER_COMMANDS_RETENTION_MAX, "rows"),

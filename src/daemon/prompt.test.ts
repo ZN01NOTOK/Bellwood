@@ -16,6 +16,7 @@ import {
   WORKER_ROLE_CATALOG_MAX_BYTES,
   applyCapabilitiesPatch,
   defaultCapabilityPolicy,
+  parseWorkerReport,
   utf8Bytes,
   vendorSpec,
   workerReportHeader,
@@ -1029,5 +1030,35 @@ describe("统一系统提示词第 3 段：运行环境与沙箱边界矩阵", (
       runtime: { sandbox, capabilities: deriveCapabilitiesBoundary({ mode: "none" }) },
     });
     expect(claudeNone).toContain("本次未挂载任何外部 MCP");
+  });
+});
+
+it("scopes work references to project prose without changing commands or fixed report fields", () => {
+  const seats = [projectContext(), workerContext(), workerContext({ readonly: true }), workerContext({ kind: "side_chat", readonly: true })];
+  for (const ctx of seats) {
+    const seat = agentSeatOf(ctx, TEST_MEMORY_DIR);
+    for (const vendor of AGENT_VENDORS) {
+      const prompt = buildSystemPrompt(seat, vendor, { cwd: dir });
+      const prefix = prefixBefore(prompt, WORKSPACE_HEADING);
+      const [before, note] = prefix.split("# 工作引用");
+      expect(before?.trimEnd().endsWith(renderHubManual(seat.kind, vendor).trimEnd())).toBe(true);
+      expect(note).toContain("[[Worker #19 修复重复扣款]]");
+      expect(note).toContain("[[G12 支付修复]]");
+      expect(note).toContain("本项目");
+      expect(note).toContain("举例、代码");
+      expect(note).not.toContain("[[P");
+      expect(note).not.toContain("hub ");
+      if (seat.kind === "worker" || seat.kind === "worker_readonly") {
+        expect(note).toContain("汇报正文和摘要");
+        expect(prompt).toContain(WORKER_REPORT_FORMAT);
+      } else {
+        expect(note?.includes("简报")).toBe(seat.kind === "pm");
+        expect(note).not.toContain("汇报");
+      }
+    }
+  }
+  const report = WORKER_REPORT_FORMAT.replace("做完了 | 有问题 | 放弃了", "做完了").replace("一两句概括结果", "[[G12 支付修复]]");
+  expect(parseWorkerReport("[[Worker #19 修复重复扣款]]\n\n" + report)).toMatchObject({
+    kind: "ok", report: { status: "done", body: "[[Worker #19 修复重复扣款]]", summary: "[[G12 支付修复]]" },
   });
 });

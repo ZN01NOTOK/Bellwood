@@ -1,3 +1,5 @@
+import { ReferenceOwner } from "../../reference-text.ts";
+import { OpenReference } from "../../use-work-reference.ts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useMemo } from "react";
@@ -446,4 +448,17 @@ describe("a side chat before its first message", () => {
     await flush();
     expect(openWorkerConversation).toHaveBeenCalledExactlyOnceWith(88, true);
   });
+});
+
+it.each(["task", "side_chat"] as const)("opens a versioned reply from a %s and leaves old markers alone", kind => {
+  const open = vi.fn();
+  const project = { deviceId: "00000000-0000-4000-8000-000000000001", pmId: 1, pmCreatedAt: 1, projectId: 1 };
+  const message = { conversationId: WORKER, sessionId: 9, text: "Read [[G12 Invoices]]" };
+  const messages = [task, makeMessage({ ...message, id: 3 }), makeMessage({ ...message, id: 4, meta: { referenceVersion: 1 } })];
+  show(<OpenReference value={open}><ReferenceOwner value={{ selfId: project.deviceId, project }}>
+    {kind === "task" ? <WorkerChat target={target} /> : <SideChat target={target} />}
+  </ReferenceOwner></OpenReference>, stateOf({ kind, messages }));
+  expect(screen.getByText(message.text)).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "G12 Invoices" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith({ kind: "group", id: 12, source: { ...project, device: "" } });
 });

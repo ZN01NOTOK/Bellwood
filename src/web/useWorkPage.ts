@@ -61,6 +61,10 @@ function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null, whole
   const reader = useMemo<Reader | null>(() => {
     if (!access || !wanted || access.completedOnly) return null;
     const read: ReadWorkPage = async (at, signal) => {
+      if (!at.cursor && !at.around && wanted.window === "members" && wanted.section === "active") {
+        const first = access.visit.takeFirstMembers();
+        if (first && isAnswerTo(first, wanted, access)) return first;
+      }
       const page = await client.fetchWorkPage(access.pmId, { ...wanted, ...at }, signal);
       if (!isAnswerTo(page, wanted, access)) throw new Error("Unexpected work page");
       return page;

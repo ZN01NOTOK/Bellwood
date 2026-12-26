@@ -1,3 +1,6 @@
+import { ROUTER_ENTRY_ID } from "../../../use-router-place.ts";
+import { useReportedSource } from "../../../reference-text.ts";
+import type { WorkReferenceContext } from "../../../../shared/work-references.ts";
 import { memo, useCallback, useMemo } from "react";
 import { sanitizeAgentText } from "../../../../shared/index.ts";
 import type { RouterCommandRecord } from "../../../../shared/index.ts";
@@ -55,10 +58,11 @@ export function SentTo({ to, acts }: { to: RouterTurnDestination; acts: RouterAc
 }
 
 /** What Router said. It appears evenly if it came while the reader waited for it. */
-export function RouterReply({ playKey, text }: { playKey: ReplyKey; text: string }) {
+export function RouterReply({ playKey, text, context }: { playKey: ReplyKey; text: string; context?: WorkReferenceContext }) {
   const run = useRun(playKey, [text]);
-  const draw = useCallback((part: string) => <ReplyText text={part} />, []);
-  return run ? <Revealed run={run} isMessage draw={draw} /> : <ReplyText text={text} />;
+  const active = run && run.parts.join("") !== text ? undefined : context;
+  const draw = useCallback((part: string) => <ReplyText context={active} text={part} />, [active]);
+  return run ? <Revealed run={run} isMessage draw={draw} /> : <ReplyText context={context} text={text} />;
 }
 
 /** Stands close under a reply: that it is still being written, then its Copy in the same place. */
@@ -71,6 +75,7 @@ export function ProjectReply({ to, acts, held }: { held: boolean; to: RouterTurn
   const latest = useForwardReply(to, acts.storeForDevice, acts.clientForDevice(to.deviceKey));
   const state = useWhileFree(latest, held);
   const reply = "reply" in state ? state.reply : null;
+  const source = useReportedSource(to.deviceKey, { ...to, createdAt: reply?.createdAt ?? 0 });
   const playKey = `${to.deviceKey}:${reply?.id}`;
   const awaited = state.kind === "unknown" ? null : state.kind === "waiting";
   const isPlaying = useArrival(playKey, reply && replyPartsOf(reply, false).join("\n\n"), awaited, reply, state.replay);
@@ -85,7 +90,7 @@ export function ProjectReply({ to, acts, held }: { held: boolean; to: RouterTurn
         <DeviceScopeOf deviceKey={to.deviceKey}>
           <EntryActs device={to.deviceKey} pmId={to.pmId} conversationId={to.conversationId}>
             <TargetReply><div className="nc-parts">
-              <Said message={state.reply} playKey={playKey} foot={<ReplyEnd copy={state.reply.text} isPlaying={false} />} />
+              <Said referenceSource={reply?.conversationId === to.conversationId ? source : null} message={state.reply} playKey={playKey} foot={<ReplyEnd copy={state.reply.text} isPlaying={false} />} />
               {isPlaying && <div className="nc-near"><ReplyEnd copy="" isPlaying /></div>}
             </div></TargetReply>
           </EntryActs>
@@ -120,18 +125,20 @@ export const RouterTurn = memo(function RouterTurn({ entry, host, acts, held }: 
   const status = retryPending ? "planning" : entry.status;
   const plan = command?.plan ?? null;
   const reply = sanitizeAgentText(plan?.reply ?? "");
+  const context = useMemo(() => status === "planning" || !plan?.referenceVersion ? undefined
+    : { referenceVersion: plan.referenceVersion, referenceSources: plan.referenceSources }, [status, plan]);
   const hasReply = reply.trim() !== "" && !(plan?.track === "A" && status === "dispatched");
   const playKey = `router:${command?.id}`;
   const isPlaying = useArrival(playKey, hasReply ? reply : null, status === "planning", command);
   const hasEnd = hasReply && (isPlaying || (status !== "planning" && status !== "failed"));
   return (
     <EntryActs device={host} pmId={null} uploads>
-      <div className="nc-parts">
+      <div className="nc-parts" id={ROUTER_ENTRY_ID + entry.key}>
         <Asked entry={entry} />
         {destinations.length > 0 && <div className="nc-workers">{destinations.map((to) => <SentTo key={to.key} to={to} acts={acts} />)}</div>}
         {(hasReply || plan?.replyTruncated === true) && (
           <TargetReply><div className="nc-parts">
-            {hasReply && <RouterReply playKey={playKey} text={reply} />}
+            {hasReply && <RouterReply context={context} playKey={playKey} text={reply} />}
             {plan?.replyTruncated === true && <QuietLine>Only the start of this reply was kept</QuietLine>}
             {hasEnd && <div className="nc-near"><ReplyEnd copy={reply} isPlaying={isPlaying} /></div>}
           </div></TargetReply>

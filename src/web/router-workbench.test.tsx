@@ -1872,7 +1872,8 @@ describe("时间流：简报、已读、贴底和历史", () => {
       projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
       conversations: [
         makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "小林" } }),
-        makeConvSnapshot([], { conversation: { id: 30, kind: "worker", pmId: 1, projectId: 10, title: "修缓存" } }),
+        makeConvSnapshot([], { workerId: 7, conversation: { id: 30, kind: "worker", pmId: 1, projectId: 10, title: "Other task" } }),
+        makeConvSnapshot([], { workerId: 30, conversation: { id: 90, kind: "worker", pmId: 1, projectId: 10, title: "修缓存" } }),
       ],
       router: { ...emptyRouterSlice(), items: [unread2, unread1, read] },
     });
@@ -1932,9 +1933,8 @@ describe("时间流：简报、已读、贴底和历史", () => {
     expect(dividers()).toHaveLength(1);
     expect(archiveCalls(tokyoApi!)).toHaveLength(1);
 
-    // 链接和名字都能跳
     await user.click(within(briefings()[1]!).getByRole("button", { name: "Piece #30" }));
-    expect(window.location.hash).toBe("#/w/30");
+    expect(window.location.hash).toBe("#/w/90");
     await user.click(within(screen.getByRole("navigation", { name: "Projects" })).getByRole("button", { name: /Router/ }));
     // 离开再回来：都读过了，分隔线没了
     await waitFor(() => expect(within(timeline()).queryByText("New")).toBeNull());

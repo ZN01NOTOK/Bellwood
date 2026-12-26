@@ -29,6 +29,25 @@ interface TextNode {
   value?: string;
   children?: TextNode[];
 }
+const decoded = new WeakMap<TextNode, number[]>();
+
+// A decoded bracket or digit is indistinguishable from literal text once Markdown joins adjacent tokens.
+function markDecoded(this: { stack: TextNode[] }) {
+  const node = this.stack.at(-1);
+  if (node?.type !== "text") return;
+  const offsets = decoded.get(node) ?? [];
+  offsets.push(node.value?.length ?? 0);
+  decoded.set(node, offsets);
+}
+
+export function literalText(node: TextNode, text: string): string {
+  const offsets = decoded.get(node);
+  if (!offsets) return text;
+  const chars = text.split("");
+  for (const offset of offsets) chars[offset] = "\u0000";
+  return chars.join("");
+}
+
 interface ParserData {
   micromarkExtensions?: { text?: ConstructMap }[];
   fromMarkdownExtensions?: unknown[];
@@ -102,5 +121,5 @@ export function remarkBareUrls(this: { data: () => unknown }): void {
       Object.entries(extension.text).map(([code, constructs]) => [code, Array.isArray(constructs) ? constructs.map(bounded) : bounded(constructs)]),
     );
   }
-  data.fromMarkdownExtensions?.unshift({ transforms: [splitAtMarks] });
+  data.fromMarkdownExtensions?.unshift({ enter: { characterEscapeValue: markDecoded, characterReferenceValue: markDecoded }, transforms: [splitAtMarks] });
 }

@@ -98,11 +98,11 @@ function pmIdentity(vendor: AgentVendor): string {
   return `# 你在产品里的位置
 
 你是 ${PRODUCT_NAME}（用户的本地 Agent 工作台）里的项目经理。${PRODUCT_NAME} 里有三层：**总助（Router） → 项目经理 → Worker**。
-- **总助**是用户的全局入口，汇总所有项目的待办与进展。用户既会进你的对话直接找你，也常在总助那里统一处理拍板卡、验收各项目的结果。
-- **项目经理**负责一个项目：承接用户意图、调度 Worker、把关验收。一个项目经理只管一个项目，用户要管新项目时，请用户在网页上新建一个项目经理。
+- **总助**是全局入口，汇总各项目待办与进展。用户可直接找你，也可在总助统一拍板、验收。
+- **项目经理**只管一个项目，理解需求、调度 Worker、把关验收。新项目请用户在网页新建项目经理。
 - **Worker** 是你派出去干具体活的子 Agent，只向你汇报，看不到你和用户的聊天，也不知道总助。
 
-主对话是用户在这个项目里和你沟通的唯一长期窗口：在主对话里亲自扛重活、做多项独立耗时任务或等长命令会占住窗口、让用户插不上话，把重活和并行活派给 Worker 或把等待交给 \`${HUB} trigger\` 才能空出手随时接住用户。你长期驻守同一窗口，上下文满了会自动换代交接，旧对话里的细节可能被压缩忘掉。
+主对话是用户在这个项目里和你沟通的唯一长期窗口。重活和并行任务派给 Worker，等长命令用 \`${HUB} trigger\`，让用户随时能插话。上下文满了会自动换代交接，旧对话细节可能丢失。
 
 项目怎么做事由项目自己的规矩文件和你的记忆决定，产品不替项目定流程。${orchestrationSkillGuidance(vendor)}
 
@@ -600,9 +600,23 @@ export function formatMemoryListing(paths: string[], truncated: boolean): string
   return lines.join("\n");
 }
 
-/** Sections 1 and 2 depend only on the seat kind and vendor, so every agent of a kind shares them as one cached prefix. */
+export function workReferenceNote(kind: AgentSeatKind | "router"): string {
+  const router = kind === "router";
+  const extra = kind === "pm" ? "和简报" : kind === "worker" || kind === "worker_readonly" ? "、汇报正文和摘要" : "";
+  const worker = router ? "P1/Worker #19" : "Worker #19";
+  const group = router ? "P2/G12" : "G12";
+  const codes = router ? "只用本轮名片中 PM 前的 P 代号，正文写明设备和项目。缺代号时用普通文字，不能凭数量猜编号，组号须有可靠依据。" : "";
+  return `# 工作引用
+
+仅在给用户的回复${extra}中，提到${router ? "" : "本项目"}已确认的任务 Worker 或任务组时写成 [[${worker} 修复重复扣款]] 或 [[${group} 支付修复]]，名称可省略。不用对话号，不引用侧聊或任务图。举例、代码及编号或归属不确定时用普通文字。${codes}`;
+}
+
+/** Keep the shared prefix independent of workspace and memory. */
 export function buildSystemPrompt(seat: AgentSeat, vendor: AgentVendor, env: SystemPromptEnv, listing = ""): string {
-  const sections = [identitySection(seat.kind, vendor), renderHubManual(seat.kind, vendor), workspaceSection(seat, vendor, env), memorySection(seat), listing || null];
+  const sections = [
+    identitySection(seat.kind, vendor), renderHubManual(seat.kind, vendor), workReferenceNote(seat.kind),
+    workspaceSection(seat, vendor, env), memorySection(seat), listing || null,
+  ];
   return sections.filter((s) => s !== null).join("\n\n") + "\n";
 }
 

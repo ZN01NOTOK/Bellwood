@@ -1,3 +1,4 @@
+import { useProjectText, useReferenceText } from "../../../reference-text.ts";
 import { useEffect } from "react";
 import type { GroupReport } from "../../../../shared/task-groups.ts";
 import { unwrapWorkerReportText } from "../../../../shared/worker.ts";
@@ -58,6 +59,7 @@ export function ReportOriginal({ access, groupId, messageId, workerId, workers, 
   const today = localMidnight(useNow(MINUTE_TICK_MS));
   const parts = list.pages.flatMap((page) => (page.kind === "original" ? page.items : []));
   const report = isFilling ? undefined : parts[0];
+  const references = useReferenceText(useProjectText(list.newer ? undefined : report?.referenceVersion, report?.createdAt ?? 0));
   const { bodyRef, rowRef, textRef } = useWorkPlace(access, report !== undefined, list);
   // The parts are cut anywhere, so they are one text again before anything reads them as Markdown.
   const written = parts.map((part) => part.text).join("");
@@ -79,7 +81,7 @@ export function ReportOriginal({ access, groupId, messageId, workerId, workers, 
         </div>
       )}
       {report && <MoreFailed list={list} side="previous" />}
-      {report && <div ref={textRef} className="px-3 pt-3"><TargetProse text={text} remarkPlugins={REPORT_PLUGINS} /></div>}
+      {report && <div ref={textRef} className="px-3 pt-3"><TargetProse references={references} text={text} remarkPlugins={REPORT_PLUGINS} /></div>}
       {report && <MoreFailed list={list} side="next" />}
     </TargetPanel>
   );

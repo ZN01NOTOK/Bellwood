@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { bundledModelCatalog, vendorSpec } from "../../shared/index.ts";
+import { ROUTER_REPLY_MAX_CHARS, bundledModelCatalog, vendorSpec } from "../../shared/index.ts";
 import { workerOpsFixture } from "../ledger/test-helpers.ts";
 import { createRouterDispatcher, type RouterDispatcher } from "./dispatcher.ts";
 import { createRouterSandboxGuard } from "./sandbox.ts";
@@ -18,13 +18,17 @@ function fixture() {
   const targetCalls: RouterTargetOp[] = [];
   const h = {
     turns: 0,
+    deviceId: "00000000-0000-0000-0000-000000000001",
+    reply: "Sent",
+    partial: "",
+    timeout: false,
     recipients: [first.pm.id],
     failPlanning: false,
     loseTargetResponse: false,
   };
 
   function openDispatcher() {
-    const localPort = createLocalTargetPort({ deviceId: "device", deviceName: "Device", ledger: f.ledger });
+    const localPort = createLocalTargetPort({ deviceId: h.deviceId, deviceName: "Device", ledger: f.ledger });
     const registry = createRouterTargetRegistry({
       localPort: {
         ...localPort,
@@ -53,15 +57,16 @@ function fixture() {
         const sessionId = ++h.turns;
         const end = request.onSession?.(sessionId);
         try {
+          if (h.timeout) return { ok: false, reason: "timeout", error: "Timeout", partialText: h.partial, durationMs: 1 };
           const commandId = sandboxGuard.commandOf(sessionId);
           if (commandId === null || h.failPlanning) throw new Error("Planning interrupted");
           const outcomes = await Promise.allSettled(h.recipients.map((pmId) =>
             dispatcher.handleAgentDispatch(sessionId, commandId, { op: "pm", device: "self", pmId, verbatim: true }),
           ));
           if (outcomes.some((outcome) => outcome.status === "rejected")) throw new Error("Dispatch interrupted");
-          return { ok: true, text: "Sent", usage: null, durationMs: 1 };
+          return { ok: true, text: h.reply, usage: null, durationMs: 1 };
         } catch (error) {
-          return { ok: false, reason: "error", error: String(error), partialText: "", durationMs: 1 };
+          return { ok: false, reason: "error", error: String(error), partialText: h.partial, durationMs: 1 };
         } finally {
           end?.();
         }
@@ -108,9 +113,41 @@ describe("Router delivery recovery", () => {
     f.h.failPlanning = false;
     f.h.recipients = [f.second.pm.id];
     const result = await dispatcher.retryCommand(failed.id, firstRetry);
-    expect(result).toMatchObject({ status: "dispatched", dispatched: [{ pmId: f.second.pm.id }] });
+    expect(result).toMatchObject({ status: "dispatched", dispatched: [{ pmId: f.second.pm.id, pmCreatedAt: f.second.pm.createdAt }] });
     expect(f.h.turns).toBe(2);
     expect(f.messages()).toMatchObject([{ conversationId: f.second.conversation.id, text: "Send this" }]);
+  });
+
+  it("ties regenerated answers to their own cards, rejecting an older outcome after a retry", async () => {
+    const f = setup();
+    f.h.timeout = true;
+    f.h.partial = "[[P1/G12]] [[P2/G";
+    const first = await f.openDispatcher().submitCommand({ clientId: "regen", text: "status" });
+    expect(first.plan?.referenceSources?.P1?.deviceId).toBe(f.h.deviceId);
+    f.h.timeout = false;
+    f.h.recipients = [];
+    f.h.deviceId = "00000000-0000-0000-0000-000000000002";
+    f.h.reply = "[[P1/Worker #19]]";
+    const second = await f.openDispatcher().retryCommand(first.id, firstRetry);
+    expect(second.plan).toMatchObject({ reply: f.h.reply, referenceSources: { P1: { deviceId: f.h.deviceId } } });
+    expect(() => f.ledger.updateRouterCommand(first.id, { expectedRetryId: null, status: "failed", plan: first.plan })).toThrow(/重试/);
+    expect(f.ledger.getRouterCommand(first.id)?.plan).toEqual(second.plan);
+    expect(f.ledger.snapshot().router.commands[0]?.plan).toEqual(second.plan);
+    expect(f.ledger.listRouterCommands().commands[0]?.plan).toEqual(second.plan);
+  });
+
+  it("resumes a failed delivery without changing the truncated reply or its source", async () => {
+    const f = setup();
+    f.h.partial = "[[P1/G12]]" + "x".repeat(ROUTER_REPLY_MAX_CHARS);
+    f.failReceiptWrites();
+    const failed = await f.openDispatcher().submitCommand({ clientId: "resume", text: "send" });
+    expect(failed.plan).toMatchObject({ replyTruncated: true, referenceVersion: 1, referenceSources: { P1: { deviceId: f.h.deviceId } } });
+    f.restoreReceiptWrites();
+    f.h.deviceId = "00000000-0000-0000-0000-000000000002";
+    const resumed = await f.openDispatcher().retryCommand(failed.id, firstRetry);
+    expect(resumed.status).toBe("dispatched");
+    expect(resumed.plan).toMatchObject({ reply: failed.plan!.reply, replyTruncated: true, referenceVersion: 1, referenceSources: failed.plan!.referenceSources });
+    expect(f.h.turns).toBe(1);
   });
 
   it.each(["planned", "direct"])("finishes only the receipt after a %s delivery has committed", async (track) => {

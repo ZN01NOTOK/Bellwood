@@ -143,6 +143,7 @@ export type RouterTargetOp = z.infer<typeof routerTargetOpSchema>;
 export type RouterTargetOpResult =
   | {
       kind: "pm.forward";
+      pmCreatedAt?: number;
       pmId: PmId;
       pmName: string;
       projectId: ProjectId | null;
@@ -329,6 +330,7 @@ export function createLocalTargetPort(options: LocalTargetPortOptions): RouterTa
             }
             return {
               kind: "pm.forward",
+              pmCreatedAt: target.pmCreatedAt,
               pmId: target.pmId,
               pmName: target.pmName,
               projectId: target.projectId,

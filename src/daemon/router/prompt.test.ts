@@ -1,3 +1,4 @@
+import { routerReply } from "./reply.ts";
 import { describe, expect, it } from "vitest";
 import {
   AGENT_VENDORS,
@@ -146,7 +147,7 @@ describe("formatFleetDigestForPrompt（跨设备名片格式化与 24 KB 预算�
       ],
     }));
 
-    const out = formatFleetDigestForPrompt(devices, receipts);
+    const out = formatFleetDigestForPrompt(devices, receipts).text;
 
     expect(out).toContain("MacBook Pro");
     expect(out).toContain("device=self");
@@ -231,7 +232,7 @@ describe("formatFleetDigestForPrompt（跨设备名片格式化与 24 KB 预算�
       },
     ];
 
-    const output = formatFleetDigestForPrompt(devices, receipts);
+    const output = formatFleetDigestForPrompt(devices, receipts).text;
     const bytes = Buffer.byteLength(output, "utf8");
 
     // 1. 严格遵守 24_576 字节硬上限
@@ -270,7 +271,7 @@ describe("formatFleetDigestForPrompt（跨设备名片格式化与 24 KB 预算�
       { deviceId: "self", deviceName: "Mega Host", online: true, pms: hugePms },
     ];
 
-    const out = formatFleetDigestForPrompt(devices);
+    const out = formatFleetDigestForPrompt(devices).text;
     const bytes = Buffer.byteLength(out, "utf8");
     expect(bytes).toBeLessThanOrEqual(24_576);
     expect(out).not.toContain("\uFFFD");
@@ -281,11 +282,11 @@ describe("formatFleetDigestForPrompt（跨设备名片格式化与 24 KB 预算�
 
   it("对方摘要超了上限省略的项目经理（omittedPms）也写进省略那一行", () => {
     const devices: PromptDeviceDigest[] = [{ deviceId: "self", deviceName: "本机", online: true, pms: [makePmCard(1)], omittedPms: 3 }];
-    expect(formatFleetDigestForPrompt(devices)).toContain("另有 3 个低优空闲 PM 因预算上限已省略");
+    expect(formatFleetDigestForPrompt(devices).text).toContain("另有 3 个低优空闲 PM 因预算上限已省略");
   });
 
   it("空设备列表与含换行/控制字符的字段均安全处理不破坏结构", () => {
-    const emptyOut = formatFleetDigestForPrompt([], []);
+    const emptyOut = formatFleetDigestForPrompt([], []).text;
     expect(emptyOut).toContain("暂无已配置的设备或项目经理");
     expect(utf8Bytes(emptyOut)).toBeLessThanOrEqual(ROUTER_FLEET_DIGEST_MAX_BYTES);
 
@@ -302,7 +303,7 @@ describe("formatFleetDigestForPrompt（跨设备名片格式化与 24 KB 预算�
         ],
       },
     ];
-    const cleaned = formatFleetDigestForPrompt(dirtyDevices);
+    const cleaned = formatFleetDigestForPrompt(dirtyDevices).text;
     expect(cleaned).not.toContain("\u0007");
     expect(cleaned).toContain("小 林");
     expect(cleaned).toContain("第一行 ## 伪造标题 第三行");
@@ -367,14 +368,14 @@ describe("v2 回答边界与常量收口（docs/router-workbench-v2-design.md �
       actions: [],
       replyNote: "答".repeat(ROUTER_REPLY_MAX_CHARS),
     }));
-    const out = formatFleetDigestForPrompt(devices, receipts);
+    const out = formatFleetDigestForPrompt(devices, receipts).text;
     expect(utf8Bytes(out)).toBeLessThanOrEqual(ROUTER_FLEET_DIGEST_MAX_BYTES + ROUTER_RECEIPTS_SECTION_MAX_BYTES);
     const receiptsSection = out.slice(out.indexOf("## 近期指令回执"));
     if (out.includes("## 近期指令回执")) {
       expect(utf8Bytes(receiptsSection)).toBeLessThanOrEqual(ROUTER_RECEIPTS_SECTION_MAX_BYTES);
     }
     // 小规模名片时回执分节一定在，且仍守 600 字节
-    const small = formatFleetDigestForPrompt([{ ...devices[0]!, pms: devices[0]!.pms.slice(0, 2) }], receipts);
+    const small = formatFleetDigestForPrompt([{ ...devices[0]!, pms: devices[0]!.pms.slice(0, 2) }], receipts).text;
     const smallSection = small.slice(small.indexOf("## 近期指令回执"));
     expect(small).toContain("## 近期指令回执");
     expect(utf8Bytes(smallSection)).toBeLessThanOrEqual(ROUTER_RECEIPTS_SECTION_MAX_BYTES);
@@ -391,7 +392,7 @@ describe("项目档案进名片（docs/router-project-catalog-design.md）", () 
   };
   const card = (project: Partial<NonNullable<PromptPmDigestCard["project"]>>, extra: Partial<PromptPmDigestCard> = {}) =>
     makePmCard(12, { project: { id: 10, name: "mercury", mainFolder: "/Users/me/mercury", ...project }, recentBrief: "Worker #88 做完说话人分离", ...extra });
-  const render = (pm: PromptPmDigestCard) => formatFleetDigestForPrompt([{ deviceId: "self", deviceName: "Mac", online: true, pms: [pm] }], [], ROUTER_FLEET_DIGEST_MAX_BYTES, now);
+  const render = (pm: PromptPmDigestCard) => formatFleetDigestForPrompt([{ deviceId: "self", deviceName: "Mac", online: true, pms: [pm] }], [], ROUTER_FLEET_DIGEST_MAX_BYTES, now).text;
 
   it("完整名片带用户写的说明、做什么、别名、主线和最近一句，不再带 summary 拼接行", () => {
     const text = render(card({ description: "会议录音转文字", catalog }));
@@ -416,7 +417,7 @@ describe("项目档案进名片（docs/router-project-catalog-design.md）", () 
     const pms = Array.from({ length: 40 }, (_, i) =>
       makePmCard(i + 1, { project: { id: 100 + i, name: `p${i}`, mainFolder: `/x/${"深".repeat(100)}${i}`, catalog: { ...catalog, oneLiner: "做".repeat(150) } }, recentBrief: "最".repeat(120) }),
     );
-    const text = formatFleetDigestForPrompt([{ deviceId: "self", deviceName: "Mac", online: true, pms }], [], 8_000, now);
+    const text = formatFleetDigestForPrompt([{ deviceId: "self", deviceName: "Mac", online: true, pms }], [], 8_000, now).text;
     const compact = text.split("\n").find((l) => l.startsWith("- PM #"))!;
     expect(compact).toContain(`做什么=${"做".repeat(PROJECT_CATALOG_COMPACT_ONE_LINER_CHARS - 1)}…`);
   });
@@ -442,4 +443,57 @@ describe("项目档案进名片（docs/router-project-catalog-design.md）", () 
     expect(prompt).toContain(`一轮最多查 ${ROUTER_PROJECT_SHOW_PER_TURN_MAX} 个`);
     expect(prompt).toContain("别名");
   });
+});
+
+it("keeps exact device identities only for visible full or compact cards, with stable slot numbers", () => {
+  const local = "12345678-1234-1234-1234-123456789abc";
+  const peer = "12345678-1234-1234-1234-123456789def";
+  const device = (deviceId: string, pmCreatedAt: number, pendingDecisionCount: number) => ({
+    deviceId, deviceName: "same", local: deviceId === local, online: true,
+    pms: [makePmCard(1, { pmCreatedAt, pendingDecisionCount })],
+  });
+  const devices = [device(local, 10, 0), device(peer, 20, 1)];
+  const full = formatFleetDigestForPrompt(devices);
+  expect(full.text).toContain("### P1 PM #1");
+  expect(full.text).toContain("device=self");
+  expect(full.referenceSources).toEqual({
+    P1: { deviceId: local, pmCreatedAt: 10, pmId: 1, projectId: 101 },
+    P2: { deviceId: peer, pmCreatedAt: 20, pmId: 1, projectId: 101 },
+  });
+  const reversed = formatFleetDigestForPrompt([...devices].reverse());
+  expect(reversed.referenceSources.P1).toEqual(full.referenceSources.P2);
+  expect(reversed.referenceSources.P2).toEqual(full.referenceSources.P1);
+  let compact = false, omitted = false;
+  for (let max = 1; max <= utf8Bytes(full.text); max += 23) {
+    const { text, referenceSources } = formatFleetDigestForPrompt(devices, [], max);
+    expect(utf8Bytes(text)).toBeLessThanOrEqual(max);
+    const keys = Object.keys(referenceSources);
+    expect(keys).toEqual(Array.from(text.matchAll(/^(?:###|-) (P\d+) PM #/gm), m => m[1]));
+    for (const code of keys) expect(referenceSources[code]).toEqual(full.referenceSources[code]);
+    if (text.includes("- P1 PM")) compact = true;
+    if (keys.length === 1 && keys[0] === "P2") omitted = true;
+  }
+  expect(compact && omitted).toBe(true);
+  const old = { ...devices[0]!, pms: [makePmCard(1), makePmCard(2, { pmCreatedAt: 12, project: null })] };
+  expect(formatFleetDigestForPrompt([old, device("self", 10, 0)]).referenceSources).toEqual({});
+});
+
+it("teaches Router answers to use only the codes on this turn's visible cards", () => {
+  const prompt = buildRouterSystemPrompt();
+  const note = prompt.split("# 工作引用")[1]!;
+  expect(note).toContain("本轮名片");
+  expect(note).toContain("设备和项目");
+  expect(note).toContain("数量");
+  expect(note).toContain("组号");
+  expect(note).not.toContain("--device");
+  const markers = note.match(/\[\[.*?\]\]/gu)!;
+  expect(markers).toEqual(["[[P1/Worker #19 修复重复扣款]]", "[[P2/G12 支付修复]]"]);
+  const deviceId = "11111111-2222-3333-4444-555555555555";
+  const { referenceSources } = formatFleetDigestForPrompt([{
+    deviceId, deviceName: "Desk", online: true, pms: [makePmCard(1, { pmCreatedAt: 123 }), makePmCard(2)],
+  }]);
+  expect(routerReply(markers.join(" "), referenceSources).referenceSources).toEqual({
+    P1: { deviceId, pmId: 1, pmCreatedAt: 123, projectId: 101 },
+  });
+  expect(prompt).not.toContain(deviceId);
 });

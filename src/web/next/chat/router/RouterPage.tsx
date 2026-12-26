@@ -13,13 +13,14 @@ import { RouterBox } from "./RouterBox.tsx";
 import { RouterLog } from "./RouterLog.tsx";
 
 export interface RouterPageProps {
+  readonly pageId?: string;
   readonly content: ShellContent;
   readonly devices: readonly DeviceView[];
   readonly selfId: string | null;
 }
 
 /** The conversation with Router, for every project on every computer. */
-export function RouterPage({ content, devices, selfId }: RouterPageProps) {
+export function RouterPage({ pageId, content, devices, selfId }: RouterPageProps) {
   const { routerView: view, routerHost, clientForDevice, storeForDevice, openDeviceConversation, openDeviceWorker, openManageProviders } = content;
   const draft = content.drafts.of(ROUTER_DRAFT_KEY);
   const staging = content.staging.of(ROUTER_DRAFT_KEY);
@@ -49,6 +50,7 @@ export function RouterPage({ content, devices, selfId }: RouterPageProps) {
           <div ref={zone} className="nc-chat">
             {isReady ? (
               <RouterLog
+                pageId={pageId}
                 key={host.key}
                 hostKey={host.key}
                 stream={stream}

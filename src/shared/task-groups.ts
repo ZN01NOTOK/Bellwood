@@ -1,3 +1,4 @@
+import type { WorkReferenceVersion } from "./work-references.ts";
 import type { SessionActivity, WorkerLineStatus, WorkerStatus } from "./domain.ts";
 import type { ReviewVerdict } from "./review.ts";
 
@@ -52,6 +53,7 @@ export interface GroupReceipt {
   requestId?: string;
 }
 export type GroupReportMeta = {
+  referenceVersion?: WorkReferenceVersion;
   reviewFact?: import("./review.ts").ReviewFact;
   taskGroupAtReport?: TaskGroup | null;
   turnMessageId?: number | null;

@@ -27,6 +27,7 @@
     "test:router-cards-browser": "vite build && node test/e2e/router-cards-browser.ts",
     "test:reply-copy-browser": "vite build && node --test test/e2e/reply-copy-browser.ts",
     "test:work-browser": "vite build && node test/e2e/work-browser.ts",
+    "test:reference-browser": "vite build && node test/e2e/reference-browser.ts",
     "test:work-pages-browser": "node --test test/browser/work-pages.browser.ts",
     "test:model-picker-browser": "node --test test/browser/model-picker.browser.ts",
     "verify": "node scripts/verify-smoke.ts",

@@ -38,6 +38,16 @@ If two open PRs claim the same version, the `migration-claims` check fails on th
 - **Preview and edit.** Use `hub trigger test --event report --status done --serial 3` or `hub trigger test <id> --group-id <group>` to check bounded history without running scripts or sending messages. Missing evidence can yield an unknown result. On edit, `--event` replaces all filters, delivery settings and the check command. Omit it to retain the condition.
 - **Compatibility and rollback.** The CLI requires `workCapabilities.version=1` and `workCapabilities.triggerEvents=true` for `--event`, `hub trigger test` and `hub worker start --confirm-start`. Never retry events as `--on`. Restart with `AGENT_HUB_DISABLE_TRIGGER_EVENTS=1` to pause internal rules while retaining inspection, deletion, clocks and external commands. Clear it and restart before resuming manually. Paused events stay undelivered and the schema stays upgraded.
 
+### Work references in saved replies
+
+New project replies carry `meta.referenceVersion = 1`. The same field follows the source message into Worker reports and original report pages. A forwarded reply reads the original Agent message. User inputs, relayed task briefs, projectless chats and old messages have no reference semantics. Never infer a version from literal text such as `[[Worker #19]]` or `[[G12]]`.
+
+New project briefings store the version and PM creation time in `router_report_references` (migration 0087). The row belongs to one Router item and cascades on deletion. History pages and snapshots read it with the item. Upgrade leaves prior rows and their structured links intact. A `worker:19` link identifies Worker 19, while `#/w/19` identifies conversation 19. Never use one identifier as a fallback for the other.
+
+Router answers keep `referenceVersion` and the used subset of `referenceSources` alongside `plan.reply` in `router_commands.plan_json`. Each code in a marker such as `[[P1/G12]]` belongs to that answer. The mapping records the actual device ID, PM ID, PM creation time and project ID from the cards supplied for that run. Missing identity or version leaves text inert. Redelivery retains the original answer and its truncation flag. Regeneration replaces the answer and its mapping together. An older client can still read the Markdown.
+
+Validate the record's originating device, PM creation time and project against current access before opening a target. A saved source grants no permissions. To roll back presentation, stop emitting and interpreting references while retaining metadata and the upgraded schema. Never lower the ledger version.
+
 ### Cross-device Router config metadata (`router_sync_meta`)
 
 `router_sync_meta` (`0073_router_sync_meta.sql`, bounded to at most 2 rows: `settings` and `capabilities`) stores monotonic Lamport `(rev, writer)` causal stamps for cross-device Router configuration sync (`src/daemon/ledger/router-sync-meta.ts`). On first read/write after upgrade, domains with existing non-default data initialize to `(1, selfDeviceId)` while default/empty domains initialize to `(0, "")` so unconfigured computers never overwrite configured peers; subsequent local edits increment `rev` atomically inside the SQLite write transaction.

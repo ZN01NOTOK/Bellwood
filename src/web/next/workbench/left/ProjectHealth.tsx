@@ -18,6 +18,7 @@ interface Props {
   conversationId: ConversationId | null | undefined;
   openProviders: (device: DeviceKey) => void;
   pin?: NoticeItem | null;
+  reference?: NoticeItem | null;
   reconnecting?: boolean;
   covered?: boolean;
   children: ReactNode;
@@ -80,8 +81,10 @@ export function ProjectHealth(props: Props) {
   const offline = isReadOnly(read.status);
 
   if (pin?.kind === "error") items.unshift({ ...pin, topic: "pin" });
+  const reference = props.reference;
+  if (reference?.kind === "error") items.unshift({ ...reference, topic: "reference" });
   const pages = usePages(items, JSON.stringify([props.hub.key, props.conversationId]));
-  const passing: NoticeItem | null = pin?.kind === "done" ? pin : reconnecting && !(offline && items.length)
+  const passing: NoticeItem | null = reference?.kind === "busy" ? reference : pin?.kind === "done" ? pin : reconnecting && !(offline && items.length)
     ? { id: "reconnecting", kind: "busy", children: "Reconnecting" } : null;
   const notice = passing || items.length ? (
     <HeaderNotice items={passing ? [passing] : items} pages={passing ? undefined : pages} side={covered} />
@@ -91,7 +94,7 @@ export function ProjectHealth(props: Props) {
 
 function usePages(items: Page[], scope: string) {
   const [seen, setSeen] = useState({ scope, topic: "", index: 0, pin: "" });
-  const pin = items[0]?.topic === "pin" ? items[0].id : "";
+  const pin = items[0]?.topic === "pin" || items[0]?.topic === "reference" ? items[0].id : "";
   const held = items.findIndex(item => item.topic === seen.topic);
   const index = scope !== seen.scope || (pin && pin !== seen.pin) ? 0
     : held >= 0 ? held : Math.max(0, Math.min(seen.index, items.length - 1));

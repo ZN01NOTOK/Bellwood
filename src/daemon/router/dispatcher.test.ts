@@ -1502,7 +1502,7 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
         selfDeviceId: () => "dev-local",
         getPort: (id: string) => (id === "self" || id === "dev-local" ? localPort : null),
         listPorts: () => [localPort],
-        listAllDigests: async () => [{ port: localPort, result: await localPort.getDigest() }],
+        listAllDigests: async () => [{ port: { ...localPort, deviceId: "00000000-0000-0000-0000-000000000001" }, result: await localPort.getDigest() }],
       },
       models: {
         list: async () => [AVAILABLE_CLAUDE_CATALOG, { ...bundledModelCatalog("codex"), availability: "available" }],
@@ -1528,11 +1528,14 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
           });
           return;
         }
-        emit({ type: "agent.text", uuid: "fb-ok", text: "切到备用厂商回答成功", at: Date.now() });
+        emit({ type: "agent.text", uuid: "fb-ok", text: "切到备用厂商回答成功 [[P1/G12]]", at: Date.now() });
         emit({ type: "turn.ended", ok: true, interrupted: false, messageIds: input.messageIds, durationMs: 4, at: Date.now() });
       };
       const cmdCold = await fallbackDispatcher.submitCommand({ clientId: "fb-cold-1", text: "帮我看一下所有项目近况" });
       expect(seenVendors).toEqual(["claude", "codex"]);
+      expect(driver.sent[0]!.input.text).toContain("P1 PM");
+      expect(driver.sent[1]!.input.text).toBe(driver.sent[0]!.input.text);
+      expect(cmdCold.plan?.referenceSources?.P1?.deviceId).toBe("00000000-0000-0000-0000-000000000001");
       expect(cmdCold.status).toBe("answered");
       expect(cmdCold.vendor).toBe("codex");
       expect(cmdCold.plan?.reply).toContain("切到备用厂商回答成功");

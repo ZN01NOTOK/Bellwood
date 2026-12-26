@@ -1,3 +1,5 @@
+import { remarkBareUrls } from "../../shared/bare-url.ts";
+import { processWorkReferences, type WorkReference, type WorkReferenceContext, type MdNode } from "../../shared/index.ts";
 import { createContext, isValidElement, memo, useContext, useMemo } from "react";
 import type * as React from "react";
 import ReactMarkdown, { type Options } from "react-markdown";
@@ -25,6 +27,7 @@ export interface ProseTarget {
 }
 
 interface ProseHandlers {
+  references?: { context: WorkReferenceContext; open: (target: WorkReference) => void };
   /** Draws a fenced block its own way, such as a chart. Null leaves it a code block. */
   fence?: ((block: ProseFence) => React.ReactNode) | undefined;
   /** Opens a link or a picture inside the app. Without an answer a link opens in a new tab. */
@@ -35,8 +38,9 @@ const ProseContext = createContext<ProseHandlers>({});
 
 type SourceProps = { "data-source"?: string };
 
-function ProseLink({ href = "", children, "data-source": range }: React.ComponentProps<"a"> & SourceProps) {
-  const open = useContext(ProseContext).opens?.({ kind: "link", url: href, alt: "" });
+function ProseLink({ href = "", children, workReference, "data-source": range }: React.ComponentProps<"a"> & SourceProps & { workReference?: WorkReference }) {
+  const { references, opens } = useContext(ProseContext);
+  const open = workReference && references ? () => references.open(workReference) : opens?.({ kind: "link", url: href, alt: "" });
   if (open) return <button type="button" className="t-link" data-source={range} onClick={open}>{children}</button>;
   // A file that is gone and an address that is not safe both arrive empty, and only their words are left.
   if (href === "") return range ? <span data-source={range}>{children}</span> : <>{children}</>;
@@ -68,13 +72,23 @@ function ProsePre({ children }: React.ComponentProps<"pre">) {
 const PARTS = { a: ProseLink, img: ProseImage, table: ProseTable, pre: ProsePre };
 
 /** Markdown in the message text. Headings keep their level and have the size of the text. */
-export const TargetProse = memo(function TargetProse({ text, remarkPlugins, fence, opens }: ProseHandlers & {
+export const TargetProse = memo(function TargetProse({ text, remarkPlugins, fence, opens, references }: ProseHandlers & {
   text: string;
   /** How the owner reads Markdown. Keep the list itself between renders. */
   remarkPlugins?: Options["remarkPlugins"];
 }) {
-  const handlers = useMemo(() => ({ fence, opens }), [fence, opens]);
-  const content = useMemo(() => <ReactMarkdown remarkPlugins={remarkPlugins} components={PARTS}>{text}</ReactMarkdown>, [text, remarkPlugins]);
+  const handlers = useMemo(() => ({ fence, opens, references }), [fence, opens, references]);
+  const content = useMemo(() => {
+    const work = () => (tree: unknown) => {
+      if (!references) return;
+      processWorkReferences(tree as MdNode, references.context, (workReference, markerLength) => ({
+        type: "link", url: "", data: { markerLength, hProperties: { workReference } }, children: [{ type: "text", value: workReference.label }],
+      }), text);
+    };
+    const plugins = references ? [...(remarkPlugins ?? [])] : remarkPlugins;
+    if (references && plugins) plugins.splice(plugins.indexOf(remarkBareUrls) + 1, 0, work);
+    return <ReactMarkdown remarkPlugins={plugins} components={PARTS}>{text}</ReactMarkdown>;
+  }, [text, remarkPlugins, references]);
   return <ProseContext value={handlers}><div className="t-prose">{content}</div></ProseContext>;
 });
 

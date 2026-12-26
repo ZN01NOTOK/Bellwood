@@ -152,7 +152,7 @@ describe("explicit worker queue", () => {
     expect(trace(b.data.worker.id)).toEqual(idle);
   });
 
-  it("groups a queued Worker like any start, keeps the legacy label, and moving groups does not reorder", () => {
+  it("groups a queued Worker like any start, keeps the legacy label, and preserves order on rename", () => {
     const ia = start(job("A")).data.worker.id;
     const b = start(job("B", { newGroup: "Lab work" }));
     expect(b.data.worker.taskGroup).toMatchObject({ name: "Lab work" });
@@ -167,9 +167,37 @@ describe("explicit worker queue", () => {
     expect(c.data.worker.workerGroup).toBe("legacy");
     expect(() => start(job("D", { newGroup: "X", group: "legacy" }))).toThrow(/--group/);
     f.ledger.hubCall(f.pm.sessionId, "group.set", { groupId: b.data.worker.taskGroup!.id, name: "Renamed" });
+    expect(f.hub("group.show", { groupId: b.data.worker.taskGroup!.id }).data).toMatchObject({
+      group: { name: "Renamed" }, items: [{ workerId: b.data.worker.id, queued: true }],
+    });
     f.ledger.hubCall(f.pm.sessionId, "worker.end", { workerId: ia });
     expect(trace(b.data.worker.id)).toEqual(launched);
     expect(trace(c.data.worker.id)).toEqual(idle);
+  });
+
+  it("moves a waiting Worker into the head's group without changing queue order", () => {
+    const a = start(job("A", { newGroup: "Destination" })).data.worker;
+    const b = start(job("B", { newGroup: "Source" })).data.worker;
+    const c = start(job("C")).data.worker;
+    const groupId = a.taskGroup!.id;
+    const fromGroupId = b.taskGroup!.id;
+    expect(f.hub("group.show", { groupId }).data.items).toMatchObject([{ workerId: a.id }]);
+    expect(f.hub("group.show", { groupId: fromGroupId }).data.items).toMatchObject([{ workerId: b.id, queued: true }]);
+    f.hub("group.set", { groupId, add: [b.id], fromGroupId });
+    expect(f.hub("group.show", { groupId: fromGroupId }).data.items).toEqual([]);
+    const members = f.hub("group.show", { groupId }).data.items;
+    expect(members).toHaveLength(2);
+    expect(members).toContainEqual(expect.objectContaining({ workerId: a.id }));
+    expect(members).toContainEqual(expect.objectContaining({ workerId: b.id, queued: true, preparing: false }));
+    for (const [workerId, ahead] of [[b.id, 1], [c.id, 2]] as const) {
+      expect(f.hub("worker.show", { workerId }).data.queue).toEqual({
+        name: "lab", waiting: true, headWorkerId: a.id, ahead, blocked: null,
+      });
+      expect(trace(workerId)).toEqual(idle);
+    }
+    f.hub("worker.end", { workerId: a.id });
+    expect(trace(b.id)).toEqual(launched);
+    expect(trace(c.id)).toEqual(idle);
   });
 
   it("closes the whole queue on archive without starting anyone", () => {
@@ -187,8 +215,11 @@ describe("explicit worker queue", () => {
     const action = f.db.get<{ id: number; dedupe_key: string; params: string }>("SELECT id, dedupe_key, params FROM actions WHERE type='worktree.create' AND json_extract(params,'$.workerId')=?", ia)!;
     f.ledger.onActionFailed({ id: action.id, type: "worktree.create", dedupeKey: action.dedupe_key, params: JSON.parse(action.params), status: "running",
       attempts: 3, nextAttemptAt: 0, lastError: null, createdAt: 0, updatedAt: 0 }, "disk full");
+    expect(f.db.get("SELECT status FROM workers WHERE id=?", ia)).toEqual({ status: "ended" });
     expect(trace(ib)).toEqual(launched);
-    f.ledger.endWorkerConversation(f.db.get<{ c: number }>("SELECT worker_conversation_id c FROM workers WHERE id=?", ib)!.c);
+    expect(trace(ic)).toEqual(idle);
+    expect(f.hub("worker.show", { workerId: ic }).data.queue).toMatchObject({ waiting: true, headWorkerId: ib, ahead: 1 });
+    f.ledger.endWorkerConversation(workerConversation(ib));
     expect(trace(ic)).toEqual(launched);
   });
 

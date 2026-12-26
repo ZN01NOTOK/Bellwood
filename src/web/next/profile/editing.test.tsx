@@ -153,6 +153,66 @@ it("shows trigger validation and request failures inside the form and preserves 
   expect(screen.getByLabelText("Task")).toHaveValue("check logs");
 });
 
+it("shows event details in read-only mode without interpreting the command or exposing a check", async () => {
+  const trigger = makeTrigger({
+    name: "Follow up", revision: 2, enabled: false, status: "failed",
+    event: { kind: "report", role: "builder", status: "gave_up", groupId: 7, nth: 4, check: "private-check" },
+    lastError: "Timeout running private-check", lastStatus: "failed", lastFireAt: 5000,
+  });
+  const view = render(<Triggers {...props} readOnly pmId={1} triggers={[trigger]} />);
+  expect(screen.getByText("Worker report (failed)")).toBeVisible();
+  expect(screen.getByRole("switch")).toBeDisabled();
+  await userEvent.click(screen.getByText(trigger.name));
+  expect(view.container.innerHTML).not.toMatch(/private-check|Next run|Schedule|Command|Paused/);
+  for (const text of ["Worker report", "builder", "Gave up", "#7", "Report 4 per Worker", "Script check", "Separate PM message", "Last run", "Last result"]) {
+    expect(screen.getByText(text)).toBeVisible();
+  }
+  expect(screen.getByText(/Timeout running/)).toBeVisible();
+  expect(await button("Delete")).toHaveAttribute("aria-disabled", "true");
+});
+
+it.each([
+  ["worker-brief", "Worker brief", "With the first brief"],
+  ["report", "Worker report", "With the report"],
+  ["turn-failed", "Turn failure", "With the failure notice"],
+  ["review-result", "Review result", "With the result"],
+  ["before-worker-start", "Before dispatch", "Ask PM before dispatch"],
+] as const)("identifies %s in the list and details", async (kind, source, delivery) => {
+  const trigger = makeTrigger({ name: "Reminder", command: `[event: ${kind}]`, event: { kind }, body: "" });
+  render(<Triggers {...props} pmId={1} triggers={[trigger]} />);
+  expect(screen.getByText(source)).toBeVisible();
+  await userEvent.click(screen.getByText(trigger.name));
+  expect(screen.getByText(source)).toBeVisible();
+  expect(screen.getByText(delivery)).toBeVisible();
+  expect(screen.getByText("No runs yet")).toBeVisible();
+  expect(screen.queryByText(/Command|Schedule|Next run|\[event:|Task/)).toBeNull();
+});
+
+it("retries only the same event revision and confirms a failed deletion again", async () => {
+  const trigger = makeTrigger({ id: 97, revision: 4, event: { kind: "turn-failed", wake: true } });
+  const toggle = vi.spyOn(api, "setTriggerEnabled").mockReturnValueOnce(failed).mockReturnValueOnce(failed);
+  const remove = vi.spyOn(api, "removeTrigger").mockReturnValueOnce(failed);
+  const page = (revision: number) => <Triggers {...props} pmId={1} triggers={[{ ...trigger, revision }]} />;
+  const view = render(page(4));
+  await userEvent.click(screen.getByRole("switch"));
+  await button("Try again");
+  await settle();
+  await pointerClick(await button("Try again"));
+  expect(toggle.mock.calls).toEqual([[97, false], [97, false]]);
+  await button("Try again");
+  view.rerender(page(5));
+  expect(screen.queryByText("Try again")).toBeNull();
+  await userEvent.click(screen.getByText(trigger.name));
+  expect(screen.getByText("Separate PM message")).toBeVisible();
+  await click("Delete");
+  await settle();
+  await pointerClick(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);
+  await button("Try again");
+  await settle();
+  await pointerClick(await button("Try again"));
+  expect(remove.mock.calls).toEqual([[97], [97]]);
+});
+
 it("pauses and deletes a trigger by id", async () => {
   const pause = vi.spyOn(api, "setTriggerEnabled");
   const remove = vi.spyOn(api, "removeTrigger");

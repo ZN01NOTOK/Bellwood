@@ -17,6 +17,7 @@ import { useClient } from "../device-scope.tsx";
 import { errorText, formatTriggerClock, nameError, type ErrorLike } from "../format.ts";
 import { useLeaveCheck } from "../leave-checks.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
+import { eventDetails, eventName, triggerError } from "../trigger-display.ts";
 import { Button } from "../ui/button.tsx";
 import { Input, Textarea } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
@@ -35,12 +36,13 @@ function TriggerState({ trigger }: { trigger: TriggerRecord }) {
   if (trigger.status !== "active") {
     const failed = trigger.status === "failed";
     return (
-      <span className={cn(failed && "text-danger")} title={failed ? (trigger.lastError ?? undefined) : undefined}>
+      <span className={cn(failed && "text-danger")} title={failed ? (triggerError(trigger) ?? undefined) : undefined}>
         {ENDED_TEXT[trigger.status]}
       </span>
     );
   }
   if (!trigger.enabled) return <span>Paused</span>;
+  if (trigger.event) return null;
   if (trigger.nextFireAt !== null) return <span><NextRun at={trigger.nextFireAt} /></span>;
   return <span>{trigger.once ? "Waiting for a result" : "Waiting for events"}</span>;
 }
@@ -58,15 +60,21 @@ function TriggerItem({ trigger, disabled }: { trigger: TriggerRecord; disabled: 
     try {
       await call();
     } catch (err) {
-      setError(errorText(err));
+      setError(trigger.event?.check ? "Couldn’t update trigger" : errorText(err));
     } finally {
       setBusy(false);
     }
   };
   const locked = busy || disabled;
-  const clock = triggerClockOf(trigger.command);
+  const clock = trigger.event ? null : triggerClockOf(trigger.command);
+  const source = trigger.event ? eventName(trigger.event) : "Command";
   // The daemon refuses to resume these two: the link is gone, or the PM must set a new expiry first.
   const spent = trigger.status === "closed" || trigger.status === "expired";
+  const details = clock === null && showCommand && (
+    <pre id={commandId} className="type-code mb-2 max-h-40 overflow-auto rounded-sm bg-muted px-3 py-2 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
+      {trigger.event ? eventDetails(trigger) : trigger.command}
+    </pre>
+  );
   return (
     <>
       <SettingsRow
@@ -78,12 +86,12 @@ function TriggerItem({ trigger, disabled }: { trigger: TriggerRecord; disabled: 
               <button
                 type="button"
                 className="touch-target inline-flex items-center rounded-sm hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                aria-label={`Command of ${trigger.name}`}
+                aria-label={`${source} of ${trigger.name}`}
                 aria-expanded={showCommand}
                 aria-controls={commandId}
                 onClick={() => setShowCommand((open) => !open)}
               >
-                Command
+                {source}
                 <ChevronDown className={cn("size-4 transition-transform motion-reduce:transition-none", showCommand && "rotate-180")} aria-hidden="true" />
               </button>
             ) : (
@@ -91,7 +99,7 @@ function TriggerItem({ trigger, disabled }: { trigger: TriggerRecord; disabled: 
             )}
             <TriggerState trigger={trigger} />
             {trigger.status === "active" && trigger.lastStatus === "failed" && (
-              <span className="text-danger" title={trigger.lastError ?? undefined}>
+              <span className="text-danger" title={triggerError(trigger) ?? undefined}>
                 Last run failed
               </span>
             )}
@@ -126,11 +134,7 @@ function TriggerItem({ trigger, disabled }: { trigger: TriggerRecord; disabled: 
           )
         }
       </SettingsRow>
-      {clock === null && showCommand && (
-        <pre id={commandId} className="type-code mb-2 max-h-40 overflow-auto rounded-sm bg-muted px-3 py-2 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
-          {trigger.command}
-        </pre>
-      )}
+      {trigger.event && details ? <div>{details}</div> : details}
     </>
   );
 }

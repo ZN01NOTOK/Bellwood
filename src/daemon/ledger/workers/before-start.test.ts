@@ -1,0 +1,121 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { WORKER_START_CONFIRM_TTL_MS } from "../../../shared/limits.ts";
+import { workerOpsFixture } from "../test-helpers.ts";
+import { WorkerStartReminder, type BeforeWorkerStart } from "./before-start.ts";
+
+const job = { title: "Investigate", task: "Read the records", noWorktree: true };
+const hit = { triggerId: 15, revision: 2, factsKey: "M3", text: "Check prior work", evidence: "#1 #2 #3" };
+let f: ReturnType<typeof workerOpsFixture>;
+let args: typeof job & { groupId: number; requestId: string };
+const match = vi.fn<BeforeWorkerStart>();
+const log = vi.fn();
+
+beforeEach(() => {
+  match.mockReset().mockReturnValue([hit]);
+  log.mockClear();
+  f = workerOpsFixture({ beforeWorkerStart: match, log });
+  const seed = f.hub("worker.start", { ...job, newGroup: "Research", requestId: "seed" });
+  args = { ...job, groupId: seed.data.dispatch!.groupId, requestId: "retry" };
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await f.close();
+});
+
+function reminder(extra = {}) {
+  try {
+    f.hub("worker.start", { ...args, ...extra });
+  } catch (error) {
+    if (!(error instanceof WorkerStartReminder)) throw error;
+    expect(error.message).toContain("尚未派出 Worker");
+    expect(error.message).toContain("触发器 #15：Check prior work\n依据：#1 #2 #3");
+    expect(error.message).toMatch(/--request-id [\w.-]+ --confirm-start [\w.-]+$/);
+    return error.message.split("--confirm-start ").at(-1)!;
+  }
+  throw new Error("Unexpected dispatch");
+}
+
+it("stops before writes and admits one concurrent confirmation, replaying even without a token", async () => {
+  const post = f.api();
+  const writes = vi.spyOn(f.db, "run");
+  const counts = () => ["workers", "actions", "agent_sessions", "task_groups", "task_group_events", "task_group_requests", "messages"]
+    .map(table => f.db.get<{ n: number }>(`SELECT count(*) n FROM ${table}`)!.n);
+  const before = counts();
+  const confirmStart = reminder();
+  expect(reminder()).toBe(confirmStart);
+  expect(counts()).toEqual(before);
+  const mutations = () => writes.mock.calls.map(([sql]) => sql).filter(s => /INSERT|DELETE|UPDATE/i.test(s) && !s.includes("hub_calls"));
+  expect(mutations()).toEqual([]);
+  const send = () => post("worker.start", { ...args, confirmStart });
+  const replies = await Promise.all([send(), send()]);
+  const dispatches = replies.map(r => r.json().data.dispatch);
+  expect(dispatches.map(d => d.replayed)).toEqual(expect.arrayContaining([false, true]));
+  expect(dispatches[0].workerId).toBe(dispatches[1].workerId);
+  expect(mutations().filter(s => /INSERT INTO workers\b/i.test(s))).toHaveLength(1);
+  expect(counts().map((n, i) => n - before[i]!)).toEqual([1, expect.any(Number), 1, 0, 1, 1, expect.any(Number)]);
+  expect(f.db.all("SELECT id FROM actions WHERE type='session.start'")).toHaveLength(2);
+  expect(match).toHaveBeenCalledTimes(3);
+  f.advance(WORKER_START_CONFIRM_TTL_MS);
+  match.mockReturnValue([]);
+  expect((await send()).json().data.dispatch.replayed).toBe(true);
+  expect(f.hub("worker.start", args).data.worker.id).toBe(dispatches[0].workerId);
+  expect(() => f.hub("worker.start", { ...args, task: "Changed" })).toThrow(/request-id/);
+  expect(match).toHaveBeenCalledTimes(3);
+  expect(JSON.stringify(f.db.all("SELECT args,result FROM hub_calls"))).not.toContain(confirmStart);
+});
+
+it("binds the request, role, rule revision and fresh evidence even with identical text", () => {
+  const role = "reader";
+  const setRole = (summary: string) => f.hub("role.set", { name: role, summary, text: "- [rule] Read", reason: "Test" });
+  setRole("Read records");
+  const confirmStart = reminder({ role });
+  expect(match).toHaveBeenCalledWith({
+    pmId: f.pm.pm.id, projectId: f.project.id, groupId: args.groupId, roleId: expect.any(Number), requestId: args.requestId, now: f.now(),
+  });
+  for (const change of [{ task: "New" }, { requestId: "other" }, { queue: "lab" }]) {
+    expect(reminder({ role, confirmStart, ...change })).not.toBe(confirmStart);
+  }
+  match.mockReturnValue([{ ...hit, revision: 3 }]);
+  expect(reminder({ role, confirmStart })).not.toBe(confirmStart);
+  match.mockReturnValue([{ ...hit, factsKey: "M4" }]);
+  expect(reminder({ role, confirmStart })).not.toBe(confirmStart);
+  match.mockReturnValue([hit]);
+  setRole("Read new records");
+  expect(reminder({ role, confirmStart })).not.toBe(confirmStart);
+  match.mockReturnValue([]);
+  expect(() => f.hub("worker.start", { ...args, role, confirmStart })).toThrow(/原提醒已失效/);
+  expect(f.hub("worker.start", { ...args, role }).data.dispatch?.replayed).toBe(false);
+});
+
+it("rejects tampering, expiry, unauthorized callers and newly restricted turns", () => {
+  const confirmStart = reminder();
+  reminder({ confirmStart: confirmStart.slice(0, -1) + (confirmStart.endsWith("A") ? "B" : "A") });
+  f.advance(WORKER_START_CONFIRM_TTL_MS);
+  const retry = { ...args, confirmStart: reminder({ confirmStart }) };
+  const workerId = f.hub("worker.list", {}).data.workers[0]!.id;
+  expect(() => f.ledger.hubCall(f.sessionOf(workerId), "worker.start", retry)).toThrow(/Worker/);
+  const origin = { kind: "feishu", openId: "ou_guest1", name: "guest", role: "guest", mode: "shared", guestTier: "collaborator", context: [] };
+  f.db.run(`INSERT INTO messages(conversation_id,session_id,sender,kind,text,meta,dedupe_key,status,created_at,updated_at)
+    VALUES(?,?,'user','text','group',?,'guest','processing',1,1)`, f.pm.conversation.id, f.pm.sessionId, JSON.stringify({ origin }));
+  expect(() => f.hub("worker.start", retry)).toThrow(/访客/);
+  expect(match).toHaveBeenCalledTimes(3);
+  expect(f.db.all("SELECT id FROM workers")).toHaveLength(1);
+});
+
+it("skips unrelated starts and isolates matcher failures", async () => {
+  const post = f.api();
+  f.hub("worker.start", job);
+  f.hub("worker.start", { ...job, group: String(args.groupId) });
+  const confirmStart = "1." + "x".repeat(43);
+  for (const body of [{ ...job, confirmStart }, { ...args, requestId: undefined, confirmStart }, { ...args, confirmStart: "bad" }]) {
+    expect((await post("worker.start", body)).json()).toMatchObject({ ok: false });
+  }
+  expect(match).not.toHaveBeenCalled();
+  match.mockImplementation(() => {
+    f.db.run("UPDATE task_groups SET name='Unexpected'");
+    throw new Error("broken matcher");
+  });
+  expect(f.hub("worker.start", args).data.worker.taskGroup?.name).toBe("Research");
+  expect(f.db.get("SELECT name FROM task_groups")).toEqual({ name: "Research" });
+  expect(log).toHaveBeenCalledWith(expect.stringContaining("before-worker-start failed"));
+});

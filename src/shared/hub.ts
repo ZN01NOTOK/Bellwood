@@ -200,6 +200,7 @@ export interface HubArgsMap {
   "group.set": GroupEdit;
   "group.show": GroupQuery;
   "worker.start": GroupStart & StartProtection & {
+    confirmStart?: string;
     queue?: string;
     group?: string;
     title?: string;

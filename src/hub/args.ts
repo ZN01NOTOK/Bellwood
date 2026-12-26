@@ -37,6 +37,7 @@ export type Options = {
   "new-group"?: string;
   "group-id"?: string;
   "request-id"?: string;
+  "confirm-start"?: string;
   "review-branch"?: string;
   "expect-commit"?: string;
   "review-local"?: boolean;
@@ -134,6 +135,7 @@ export const HUB_ARG_OPTIONS = {
   "new-group": { type: "string" },
   "group-id": { type: "string" },
   "request-id": { type: "string" },
+  "confirm-start": { type: "string" },
   "review-branch": { type: "string" },
   "expect-commit": { type: "string" },
   "review-local": { type: "boolean" },

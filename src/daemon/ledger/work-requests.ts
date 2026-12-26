@@ -30,7 +30,7 @@ export function loadRequest<C extends WorkCommand>(db: Db, pmId: number, command
   const prior = priorReceipt(db, pmId, id);
   if (prior && prior.digest !== digest) throw fail("conflict", "同一 --request-id 已用于不同请求");
   return {
-    id, prior,
+    id, prior, digest,
     commit(groupId: number | null, workerId: number | null) {
       db.run("INSERT INTO task_group_requests(pm_id,request_id,digest,group_id,worker_id) VALUES(?,?,?,?,?)",
         pmId, id, digest, groupId, workerId);

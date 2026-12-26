@@ -15,6 +15,7 @@ export type TriggerLastStatus = "sent" | "skipped" | "failed";
 export interface TriggerRecord {
   event?: TriggerEvent & { hasCheck?: true };
   revision?: number;
+  toggleVersion?: string;
   id: TriggerId;
   pmId: PmId;
   name: string;
@@ -55,14 +56,6 @@ export function triggerErrorForUi({ event, lastError }: TriggerRecord): string |
     if (lastError === code || lastError === text) return text;
   }
   return "Event trigger error";
-}
-
-// Project only at the browser boundary. The ledger and PM must retain the executable rule.
-export function triggerForUi(trigger: TriggerRecord): TriggerRecord {
-  if (!trigger.event) return trigger;
-  const { check, ...event } = trigger.event;
-  if (check) event.hasCheck = true;
-  return { ...trigger, event, lastError: triggerErrorForUi(trigger) };
 }
 
 export type TriggerRunState = "waiting" | "read" | "failed" | "cleaned";

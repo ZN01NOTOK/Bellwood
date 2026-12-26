@@ -428,6 +428,7 @@ export interface AddTriggerRequest {
 }
 
 export interface SetTriggerEnabledRequest {
+  toggleVersion?: string;
   enabled: boolean;
 }
 

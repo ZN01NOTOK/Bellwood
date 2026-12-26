@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { WebSocket } from "ws";
 import { resolveChangeStreamRequest } from "../../shared/change-stream.ts";
-import { API_PATHS, triggerForUi, WS_CLIENT_MESSAGE_MAX_CHARS, type ReplayProbeMessage, type ReplayReadyMessage, type WsClientMessage, type WsServerMessage } from "../../shared/index.ts";
+import { API_PATHS, WS_CLIENT_MESSAGE_MAX_CHARS, type ReplayProbeMessage, type ReplayReadyMessage, type WsClientMessage, type WsServerMessage } from "../../shared/index.ts";
+import { triggerForUi } from "../trigger-ui.ts";
 import { keepAlive } from "../ws-keepalive.ts";
 import { peerOf, sessionOf, trackSocket, type UiCtx } from "./context.ts";
 

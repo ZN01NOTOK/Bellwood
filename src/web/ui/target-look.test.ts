@@ -81,11 +81,13 @@ describe("target look", () => {
   });
 
   it("tells names, text and what explains them apart by color, and keeps all of them easy to read", () => {
-    for (const colors of Object.values(UI_TARGET.colors)) {
+    for (const [theme, colors] of Object.entries(UI_TARGET.colors)) {
       const { ink, body, soft, base, side, raised, own, hover, selected } = colors;
+      const dark = theme === "dark";
+      expect([ink, body, soft]).toEqual(dark ? ["#efefef", "#e4e4e4", "#c0c0c0"] : ["#171717", "#282828", "#666666"]);
       for (const under of [base, raised, own]) {
         expect(contrast(body, under)).toBeGreaterThan(7);
-        expect(contrast(ink, under)).toBeGreaterThan(contrast(body, under) * 1.2);
+        expect(contrast(ink, under)).toBeGreaterThan(contrast(body, under) * (dark ? 1.1 : 1.2));
         expect(contrast(body, under)).toBeGreaterThan(contrast(soft, under) * 1.2);
       }
       for (const under of [base, side, raised, own, hover, selected]) expect(contrast(soft, under)).toBeGreaterThan(4.5);

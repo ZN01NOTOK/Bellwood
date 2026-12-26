@@ -184,6 +184,20 @@ it("cannot prove nth or the first qualifying return after losing a grouped messa
   expect(testTriggerHistory(f.db, pm, { ...serial, serial: 2 }, a.group)).toMatchObject({ matched: 0, complete: false });
 });
 
+it("does not treat a legacy completion with unknown eligibility as an accepted report", () => {
+  const a = start();
+  report(a);
+  const b = start(a.group);
+  const first = report(b);
+  const revision = report(b, true);
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.triggerKind') WHERE id=?", first.messageId);
+  const h = triggerHistory(f.db, pm, revision);
+  expect(h.match(nth).result).toBe("unknown");
+  expect(h.match({ ...serial, serial: 2 }).result).toBe("unknown");
+  expect(h.scriptHistory()).toMatchObject({ complete: false });
+  expect(testTriggerHistory(f.db, pm, { kind: "report" }, a.group)).toMatchObject({ matched: 2, unknown: 1 });
+});
+
 it("caps raw reads before filtering, reports incomplete windows and never mistakes the remaining nth for the actual nth", () => {
   const a = start();
   const first = report(a);
@@ -242,6 +256,9 @@ it("keeps verified reviews separate from silent ordinary reports and turn failur
   setReview("superseded");
   expect(testTriggerHistory(f.db, pm, review).matched).toBe(0);
   f.hub("group.set", { fromGroupId: a.group, groupId: other.group, add: [b.id] });
+  expect(testTriggerHistory(f.db, pm, failure, a.group)).toMatchObject({ matched: 1, unknown: 0 });
+  expect(testTriggerHistory(f.db, pm, failure, other.group)).toMatchObject({ matched: 0, unknown: 0 });
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.triggerKind','$.triggerGroupId') WHERE kind='worker' AND json_extract(meta,'$.event')='turn_failed'");
   expect(testTriggerHistory(f.db, pm, failure, other.group)).toMatchObject({ matched: 0, unknown: 1 });
 });
 
@@ -257,7 +274,24 @@ it("separates vendor text from actual stops, including after loss of the origina
   f.end(w.id, { ok: false, interrupted: true });
   expect(testTriggerHistory(f.db, pm, event)).toMatchObject({ matched: 1, unknown: 0 });
   f.db.run("DELETE FROM turn_inputs");
+  expect(testTriggerHistory(f.db, pm, event)).toMatchObject({ matched: 1, unknown: 0 });
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.triggerKind','$.triggerGroupId') WHERE kind='worker' AND json_extract(meta,'$.event')='turn_failed'");
   expect(testTriggerHistory(f.db, pm, event)).toMatchObject({ matched: 0, unknown: 2 });
+});
+
+it("distinguishes manual existing-group dispatches from new groups without configured rules", () => {
+  const a = start();
+  const b = start(a.group);
+  const other = start();
+  const before = { kind: "before-worker-start" } as const;
+  expect(testTriggerHistory(f.db, pm, before)).toMatchObject({ matched: 1, unknown: 0, examples: [{ workerId: b.id }] });
+  expect(testTriggerHistory(f.db, pm, before, other.group)).toMatchObject({ matched: 0, unknown: 0 });
+  f.hub("group.set", { fromGroupId: a.group, groupId: other.group, add: [b.id] });
+  const brief = { kind: "worker-brief" } as const;
+  expect(testTriggerHistory(f.db, pm, brief, a.group)).toMatchObject({ matched: 2, unknown: 0 });
+  f.db.run("UPDATE messages SET meta=NULL WHERE id=?", f.messageOf(b.id));
+  expect(testTriggerHistory(f.db, pm, brief, a.group)).toMatchObject({ matched: 1, unknown: 1 });
+  expect(testTriggerHistory(f.db, pm, before, a.group)).toMatchObject({ matched: 0, unknown: 1 });
 });
 
 it("keeps ungrouped PM reports through actual Worker conversation retention", () => {

@@ -5,6 +5,9 @@ import type { Db } from "../store/index.ts";
 export interface HistoryRow {
   at: number;
   briefAt?: number | null;
+  briefGroupId?: number | null;
+  explicitGroupStart?: number | null;
+  waiting?: number;
   eventId: number | null;
   action: string | null;
   dispatch: number | null;
@@ -40,19 +43,32 @@ const original = `e.kind='joined' AND e.message_id IS NULL AND e.other_group_id 
   AND e.group_id=(SELECT group_id FROM task_group_requests INDEXED BY task_group_requests_worker
     WHERE worker_id=w.id AND pm_id=w.pm_id ORDER BY rowid LIMIT 1)`;
 const dispatch = `CASE WHEN ${original} THEN e.id END dispatch`;
+const brief = `LEFT JOIN messages b ON b.dedupe_key='pm:worker:'||w.id||':task' AND b.sender='pm'
+  AND b.worker_id=w.id AND b.conversation_id=w.worker_conversation_id
+  LEFT JOIN worker_queue_entries q ON q.worker_id=w.id`;
+const explicit = `json_extract(CASE WHEN json_valid(b.meta) THEN b.meta ELSE q.pending_start END,'$.explicitGroupStart') explicitGroupStart`;
 
 // An unbroken original membership proves the group even for notices without a report receipt.
-const failureGroup = `CASE WHEN json_extract(m.meta,'$.event')='turn_failed' THEN (
+const failureGroup = `CASE WHEN json_type(m.meta,'$.triggerGroupId') IS NOT NULL THEN (
+  SELECT id FROM task_groups WHERE id=json_extract(m.meta,'$.triggerGroupId') AND pm_id=w.pm_id
+) WHEN json_extract(m.meta,'$.event')='turn_failed' THEN (
   SELECT e.group_id FROM task_group_events e JOIN task_groups tg ON tg.id=e.group_id AND tg.pm_id=w.pm_id
   WHERE e.worker_id=w.id AND e.left_id IS NULL AND ${original}
 ) ELSE g.id END`;
 
 const report = `m.id messageId,json_extract(m.meta,'$.status') status,
-  coalesce(json_extract(m.meta,'$.reviewFact.verification'),CASE WHEN w.review_json IS NOT NULL THEN 'unconfirmed' END) verification`;
+  coalesce(json_extract(m.meta,'$.reviewFact.verification'),CASE
+    WHEN json_extract(m.meta,'$.triggerKind')='report' THEN NULL
+    WHEN json_extract(m.meta,'$.triggerKind')='review-result' THEN 'graph-result'
+    WHEN json_type(m.meta,'$.triggerKind')='null' THEN 'excluded'
+    WHEN w.review_json IS NOT NULL THEN 'unconfirmed'
+    WHEN json_extract(m.meta,'$.event')='report' THEN 'report-unconfirmed' END) verification`;
 const message = `${report},m.session_id IS NULL silent,json_extract(m.meta,'$.event') event,json_extract(m.meta,'$.reviewFact.checkedAt') checkedAt`;
 
 // Vendor errors can have the same wording as a user stop. Only a unique turn proves the source.
-const stopped = `CASE WHEN json_extract(m.meta,'$.event')='turn_failed' THEN (
+const stopped = `CASE WHEN json_extract(m.meta,'$.triggerKind')='turn-failed' THEN 0
+  WHEN json_type(m.meta,'$.triggerKind')='null' THEN 1
+  WHEN json_extract(m.meta,'$.event')='turn_failed' THEN (
   SELECT CASE WHEN count(*)=1 THEN coalesce(max(userStop),-1) ELSE -1 END FROM (
     SELECT CASE WHEN t.conversation_id=w.worker_conversation_id AND t.outcome IN ('failed','interrupted','empty_recovery')
       THEN t.stop_source IS 'user' OR i.stop_source IS 'user' END userStop
@@ -69,13 +85,14 @@ function windowOf(rows: HistoryRow[]): HistoryWindow {
   return { rows, truncated: !!first && first.id !== first.firstId };
 }
 
-export function groupWindow(db: Db, pmId: number, groupId: number, through: number) {
+export function groupWindow(db: Db, pmId: number, groupId: number, through: number, starts = false) {
   return windowOf(db.all<HistoryRow>(`SELECT e.id,e.id eventId,e.kind action,e.at,g.id groupId,1 groupKnown,
     (SELECT min(id) FROM task_group_events WHERE group_id=?) firstId,
-    ${role},${dispatch},${message},0 stopped
+    ${role},${dispatch},${message},0 stopped ${starts ? "," + explicit : ""}
     FROM task_groups g JOIN task_group_events e ON e.group_id=g.id
     LEFT JOIN workers w ON w.id=e.worker_id AND w.pm_id=g.pm_id AND w.kind='task'
     ${roles}
+    ${starts ? brief : ""}
     LEFT JOIN messages m ON e.kind='report' AND m.id=e.message_id AND m.worker_id=w.id
       AND m.conversation_id=w.pm_conversation_id AND m.sender='system' AND m.kind='worker'
       AND json_valid(m.meta) AND json_extract(m.meta,'$.taskGroupAtReport.id')=g.id
@@ -128,12 +145,15 @@ export function startWindow(db: Db, pmId: number) {
   )
   SELECT s.id,(SELECT min(id) FROM workers WHERE pm_id=?) firstId,w.created_at at,
     e.id eventId,e.kind action,g.id groupId,0 groupKnown,${dispatch},${role},
-    m.id messageId,m.created_at briefAt,NULL event,NULL status,NULL verification,NULL checkedAt,0 stopped
+    b.id messageId,b.created_at briefAt,NULL event,NULL status,NULL verification,NULL checkedAt,0 stopped,
+    ${explicit},q.pending_start IS NOT NULL waiting,
+    CASE WHEN json_type(CASE WHEN json_valid(b.meta) THEN b.meta END,'$.triggerGroupId') IS NOT NULL THEN
+      (SELECT id FROM task_groups WHERE id=json_extract(b.meta,'$.triggerGroupId') AND pm_id=w.pm_id)
+      WHEN e.left_id IS NULL AND ${original} THEN g.id END briefGroupId
     FROM recent s LEFT JOIN workers w ON w.id=s.id AND w.kind='task'
     ${roles}
     LEFT JOIN task_group_events e ON e.id=(SELECT id FROM task_group_events WHERE worker_id=w.id ORDER BY id LIMIT 1)
     LEFT JOIN task_groups g ON g.id=e.group_id AND g.pm_id=w.pm_id
-    LEFT JOIN messages m ON m.dedupe_key='pm:worker:'||w.id||':task' AND m.sender='pm'
-      AND m.worker_id=w.id AND m.conversation_id=w.worker_conversation_id
+    ${brief}
     ORDER BY s.id DESC`, pmId, TASK_GROUP_SCAN_ROWS, pmId));
 }

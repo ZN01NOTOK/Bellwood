@@ -291,9 +291,13 @@ export async function verifySettingsKeyboard(browser: Browser, loginUrl: string,
       stops.push(await readFocus(page));
     }
     await page.keyboard.press("Escape");
-    await dialog.getByRole("button", { name: "Model", exact: true }).press("Enter");
+    const focused = page.locator(":focus");
+    await folder.and(focused).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await page.keyboard.press("Tab");
+    await dialog.getByRole("button", { name: "Model", exact: true }).and(focused).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await page.keyboard.press("Enter");
     const model = page.getByRole("dialog", { name: "Change model" });
-    await model.getByRole("menuitem", { name: /^Provider:/ }).focus({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await model.getByRole("menuitem", { name: /^Provider:/ }).and(focused).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     const rows = [await readFocus(page)];
     for (const key of ["ArrowDown", "ArrowDown"]) {
       await page.keyboard.press(key);

@@ -1,3 +1,4 @@
+import { registerGraphTests } from "./work-graphs-browser.ts";
 import { registerGroupTests } from "./work-groups-browser.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -1095,3 +1096,4 @@ void it("keeps the latest reading position inside a tall message when earlier hi
   }
 });
 registerGroupTests(() => browser, dir);
+registerGraphTests(() => browser, dir);

@@ -11,6 +11,7 @@ import { GroupActivity } from "./GroupActivity.tsx";
 import { GroupMembers } from "./GroupMembers.tsx";
 import type { OpenCard } from "./needs-you.ts";
 import { ReportOriginal } from "./ReportOriginal.tsx";
+import { RunningGraph } from "./RunningGraph.tsx";
 import { WorkerReports } from "./WorkerReports.tsx";
 import { ProjectWorkHome, WorkHome } from "./WorkHome.tsx";
 
@@ -44,6 +45,9 @@ export const WorkPage = memo(function WorkPage({ workers, graphs, pmId, onOpenCa
       return <DonePage key={pageId} liveWorkers={workers} access={access} deviceName={deviceName} onOpenWorker={onOpenWorker} onBack={onBack} onClose={onClose} />;
     case "graph":
       return <GraphHistory key={pageId} access={access} item={target.item} workers={workers} onNeedWorkers={onNeedWorkers} onOpenWorker={onOpenWorker} onBack={onBack} onClose={onClose} />;
+    case "running":
+    case "step":
+      return <RunningGraph key={pageId} target={target} graphs={graphs ?? []} access={access} workers={workers} deviceName={deviceName} onOpenCard={onOpenCard} onNeedWorkers={onNeedWorkers} onOpenWorker={onOpenWorker} onBack={onBack} onClose={onClose} />;
     case "group":
       return <GroupMembers key={pageId} access={access} workers={workers} deviceName={deviceName} onBack={onBack} onClose={onClose} groupId={target.groupId} onOpenWorker={onOpenWorker} />;
     case "activity":

@@ -170,7 +170,7 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
   const visit = useMemo<WorkVisit>(() => {
     const item = pageId ? visits.peek(pageId) : undefined;
     const saved = enabled && !denied && item?.device === device && item.pmId === pmId ? item.work : undefined;
-    if (saved && (!completedOnly || ["overview", "history", "graph"].includes(saved.target.view))) return saved;
+    if (saved && (!completedOnly || ["overview", "history", "graph", "running", "step"].includes(saved.target.view))) return saved;
     return new WorkVisit({ view: "overview" });
   }, [device, pmId, pageId, visits, enabled, denied, completedOnly]);
   useLayoutEffect(() => {

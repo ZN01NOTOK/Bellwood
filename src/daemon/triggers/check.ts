@@ -1,26 +1,15 @@
+import type { TriggerEventKey, TriggerEventRule } from "../../shared/trigger-event.ts";
 import {
-  TRIGGER_CHECK_PENDING, TRIGGER_CHECK_PENDING_PER_PM, TRIGGER_CHECK_RUNNING, TRIGGER_CHECK_RUNNING_PER_PM,
+  TRIGGER_CHECK_PENDING, TRIGGER_CHECK_PENDING_PER_PM, TRIGGER_CHECK_RUNNING, TRIGGER_CHECK_RUNNING_PER_PM, TRIGGER_EVENT_SOURCE_MAX_CHARS,
 } from "../../shared/limits.ts";
 import { checkInput, type CheckFacts, type CheckResult } from "./check-protocol.ts";
 import type { CheckLaunch } from "./check-process.ts";
 
-export interface CheckKey {
-  id: number;
-  pmId: number;
-  revision: number;
-  sourceId: string;
-}
-
-interface CheckRule {
-  revision: number;
-  command: string;
-  cwd: string | null;
-  expiresAt: number | null;
-}
+type CheckRule = Pick<TriggerEventRule, "revision" | "expiresAt"> & { command: string; cwd: string | null };
 
 interface CheckOptions {
   /** Return null unless the PM, active rule, source and permission are still valid. */
-  current(key: Readonly<CheckKey>): CheckRule | null;
+  current(key: Readonly<TriggerEventKey>): CheckRule | null;
   run(job: CheckLaunch): Promise<CheckResult>;
 }
 
@@ -31,7 +20,7 @@ export interface CheckOutcome {
 }
 
 interface Entry {
-  key: CheckKey;
+  key: TriggerEventKey;
   input: string;
   queued: number;
   resolve(outcome: CheckOutcome): void;
@@ -48,7 +37,7 @@ export function createCheckRunner(options: CheckOptions) {
   let waiting = 0;
   let stopped = false;
 
-  function current(key: CheckKey) {
+  function current(key: TriggerEventKey) {
     const rule = options.current(key);
     if (!rule || rule.revision !== key.revision || (rule.expiresAt !== null && !(rule.expiresAt > Date.now()))) return null;
     return rule;
@@ -64,7 +53,7 @@ export function createCheckRunner(options: CheckOptions) {
       const next = current(key);
       return next?.cwd === cwd && next.command === command;
     };
-    const result = await options.run({ id: key.id, command, cwd, input, signal, current: valid });
+    const result = await options.run({ id: key.triggerId, command, cwd, input, signal, current: valid });
     if (signal.aborted) return { result: "cancelled" };
     return valid() ? result : { result: "stale" };
   }
@@ -103,27 +92,31 @@ export function createCheckRunner(options: CheckOptions) {
     }
   }
 
-  function enqueue(key: CheckKey, facts: CheckFacts): Promise<CheckOutcome> {
+  function enqueue(key: TriggerEventKey, facts: CheckFacts): Promise<CheckOutcome> {
     const immediate = (result: CheckResult) => Promise.resolve({ result, waitMs: 0, runtimeMs: 0 });
     if (stopped) return immediate({ result: "cancelled" });
-    const { id, pmId, revision, sourceId } = key;
+    const { triggerId, pmId, revision, sourceId, kind, workerId, sourceMessageId, groupId } = key;
     const queue = pending.get(pmId) ?? [];
     if (waiting >= TRIGGER_CHECK_PENDING || queue.length >= TRIGGER_CHECK_PENDING_PER_PM) return immediate({ result: "overloaded" });
     let input: string;
     try {
+      const { event } = facts;
+      if (!sourceId || sourceId.length > TRIGGER_EVENT_SOURCE_MAX_CHARS || kind !== event.kind
+        || (workerId !== undefined && workerId !== event.workerId) || (groupId !== undefined && groupId !== event.groupId)
+        || (sourceMessageId !== undefined && sourceMessageId !== event.messageId)) return immediate({ result: "failed", reason: "input" });
       input = checkInput(facts);
     } catch {
       return immediate({ result: "failed", reason: "input" });
     }
     return new Promise((resolve) => {
-      queue.push({ key: { id, pmId, revision, sourceId }, input, queued: performance.now(), resolve });
+      queue.push({ key: { triggerId, pmId, revision, sourceId, kind, workerId, sourceMessageId, groupId }, input, queued: performance.now(), resolve });
       pending.set(pmId, queue);
       waiting++;
       dispatch();
     });
   }
 
-  async function cancel(matches: (key: Readonly<CheckKey>) => boolean) {
+  async function cancel(matches: (key: Readonly<TriggerEventKey>) => boolean) {
     for (const [pmId, queue] of pending) {
       const kept = queue.filter((entry) => {
         if (!matches(entry.key)) return true;

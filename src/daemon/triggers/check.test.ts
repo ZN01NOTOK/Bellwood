@@ -10,28 +10,31 @@ const event = {
   prUrl: "https://example.test/pr/841?token=secret#private", reportedCommit: null,
 } as const;
 const facts: CheckFacts = { event, history: null };
-const key = (id: number, pmId = 1) => ({ id, pmId, revision: 1, sourceId: "report:12345" });
+const key = (id: number, pmId = 1) => ({ triggerId: id, kind: "report" as const, pmId, revision: 1, sourceId: "report:12345" });
 const rule = { command: "check", cwd: "/project", revision: 1, expiresAt: null };
 
 it("projects a versioned snapshot, strips private fields and keeps the newest bounded history", () => {
   const privateEvent = { ...event, body: "private", toJSON: () => "secret" };
   const items = Array.from({ length: 201 }, (_, i) => ({
-    ...privateEvent, workerId: i + 1, role: "\u0001".repeat(40), kind: "review-result" as const, status: "problem" as const,
+    ...privateEvent, workerId: Number.MAX_SAFE_INTEGER - 200 + i, role: "\u0001".repeat(40), kind: "review-result" as const, status: "problem" as const,
   }));
-  const input = checkInput({ event: privateEvent, history: { scope: "group", complete: true, throughEventId: 456, items } });
+  const prUrl = "https://example.test/pr/" + "8".repeat(1900);
+  const history = { scope: "group" as const, complete: true, throughEventId: 456, items };
+  const input = checkInput({ event: { ...privateEvent, prUrl: prUrl + "?token=secret" }, history });
+  expect(JSON.parse(checkInput({ event: privateEvent, history })).history.items.length).toBe(200);
   expect(Buffer.byteLength(input)).toBeLessThanOrEqual(TRIGGER_CHECK_INPUT_BYTES);
   expect(input).not.toMatch(/secret|private|body/);
   const parsed = JSON.parse(input);
-  expect(parsed).toMatchObject({ version: 1, event: { ...event, prUrl: "https://example.test/pr/841" }, history: { complete: false, throughEventId: 456 } });
-  expect(parsed.history.items.length).toBeLessThanOrEqual(200);
-  expect(parsed.history.items.at(-1).workerId).toBe(201);
+  expect(parsed).toMatchObject({ version: 1, event: { ...event, prUrl }, history: { complete: false, throughEventId: 456 } });
+  expect(parsed.history.items.length).toBeLessThan(200);
+  expect(parsed.history.items.at(-1).workerId).toBe(Number.MAX_SAFE_INTEGER);
   expect(parsed.history.items[0]).not.toHaveProperty("prUrl");
   expect(checkInput({ ...facts, event: { ...event, prUrl: "https://user:secret@example.test/" } })).not.toContain("secret");
 });
 
 it.each([
   "", "{}", "null", "1", '{"result":"match"}\nextra', '{"result":"match"}\n{"result":"no_match"}',
-  '{"result":"match","command":"do"}', '{"result":"unknown"}', '{"result":"no_match","evidence":"x"}',
+  '{"result":"match","command":"do"}', '{"result":"unknown","reason":42}', '{"result":"no_match","evidence":"x"}',
   '{"result":"no_match","result":"match"}', '{"result":"match","evidence":"a\\nb"}',
 ])("rejects incomplete, ambiguous or extra output %s", (raw) => {
   expect(checkOutput(Buffer.from(raw)).result).toBe("failed");
@@ -100,4 +103,34 @@ it("rechecks expiration and survives a lookup failure without leaking a slot", a
   const jobs = [1, 2].map((id) => runner.enqueue(key(id), facts));
   expect((await Promise.all(jobs)).map((r) => r.result.result)).toEqual(["failed", "stale"]);
   expect(run).not.toHaveBeenCalled();
+});
+
+it("rejects mismatched source facts without passing them to a script", async () => {
+  const runner = fixture();
+  for (const mismatch of [{ sourceMessageId: 42 }, { workerId: 42 }, { groupId: 42 }, { kind: "worker-brief" as const }]) {
+    expect((await runner.enqueue({ ...key(1), ...mismatch }, facts)).result).toEqual({ result: "failed", reason: "input" });
+  }
+  expect(runner.run).not.toHaveBeenCalled();
+});
+
+it("accepts exactly 4 KiB and rejects even one more byte", () => {
+  const text = '{"result":"unknown"}'.padEnd(4096);
+  expect(checkOutput(Buffer.from(text))).toEqual({ result: "unknown" });
+  expect(checkOutput(Buffer.from(text + " "))).toEqual({ result: "failed", reason: "overflow" });
+});
+
+it("keeps registration order within one PM and isolates reversed completions", async () => {
+  const runner = fixture();
+  const one = runner.enqueue(key(1), facts);
+  const two = runner.enqueue(key(2), facts);
+  const three = runner.enqueue(key(3, 2), facts);
+  await setImmediate();
+  runner.finish.get(3)!();
+  expect((await three).result.result).toBe("match");
+  expect(runner.finish.has(2)).toBe(false);
+  await runner.cancel((k) => k.triggerId === 1);
+  expect((await one).result.result).toBe("cancelled");
+  await setImmediate();
+  runner.finish.get(2)!();
+  expect((await two).result.result).toBe("match");
 });

@@ -1,7 +1,8 @@
+import type { TriggerCheckResult } from "../../shared/trigger-event.ts";
 import { z } from "zod";
 import {
   MAX_NAME_CHARS, MAX_NODE_ARTIFACT_COMMIT_CHARS, REVIEW_PR_URL_MAX_CHARS, TASK_GROUP_SCAN_ROWS,
-  TRIGGER_CHECK_INPUT_BYTES, TRIGGER_CHECK_OUTPUT_BYTES,
+  TRIGGER_CHECK_INPUT_BYTES, TRIGGER_CHECK_OUTPUT_BYTES, TRIGGER_EVENT_REASON_MAX_CHARS,
 } from "../../shared/limits.ts";
 import { REVIEW_VERDICTS } from "../../shared/review.ts";
 import { WORKER_REPORT_STATUSES } from "../../shared/worker.ts";
@@ -60,14 +61,14 @@ export function checkInput(facts: CheckFacts): string {
   return input;
 }
 
-const detail = z.string().trim().min(1).regex(/^[^\p{Cc}\u2028\u2029]+$/u);
+const detail = z.string().trim().min(1).max(TRIGGER_EVENT_REASON_MAX_CHARS).regex(/^[^\p{Cc}\u2028\u2029]+$/u);
 const output = z.discriminatedUnion("result", [
   z.strictObject({ result: z.literal("match"), evidence: detail.optional() }),
   z.strictObject({ result: z.literal("no_match") }),
-  z.strictObject({ result: z.literal("unknown"), reason: detail }),
+  z.strictObject({ result: z.literal("unknown"), reason: detail.optional() }),
 ]);
 
-export type CheckResult = z.infer<typeof output> | {
+export type CheckResult = TriggerCheckResult | {
   result: "failed";
   reason: "input" | "launch" | "exit" | "empty" | "invalid" | "overflow" | "io" | "timeout" | "validation";
 } | { result: "cancelled" | "stale" | "overloaded" };

@@ -7,6 +7,7 @@ import { TRIGGER_CHECK_TIMEOUT_MS } from "../../shared/limits.ts";
 import { osSandboxAvailable } from "../driver/write-scope.ts";
 import * as platform from "../platform/index.ts";
 import * as ledger from "../process-ledger.ts";
+import { createCheckRunner } from "./check.ts";
 import { createCheckLauncher, type CheckLaunch } from "./check-process.ts";
 import { checkInput } from "./check-protocol.ts";
 import * as sandbox from "./sandbox.ts";
@@ -165,4 +166,34 @@ it.runIf(posix)("enforces kernel read-only boundaries with JSON stdin", async ()
   `;
   expect(await createCheckLauncher({ ...options, sandboxAvailable: undefined })({ ...job(), command })).toEqual({ result: "match" });
   expect(existsSync(join(cwd, "forbidden"))).toBe(false);
+});
+
+it("awaits real child cleanup on shutdown and never returns a late match", async () => {
+  const wrapper = fakeScript(`
+    const fs = require('fs');
+    fs.readFileSync(0);
+    console.log('{"result":"match"}');
+    fs.writeFileSync("running", String(process.pid));
+    setTimeout(() => process.exit(1), 30000);
+  `);
+  const runner = createCheckRunner({
+    current: () => ({ revision: 1, command: "check", cwd, expiresAt: null }),
+    run: createCheckLauncher(options),
+  });
+  const result = runner.enqueue({ triggerId: 7, pmId: 1, kind: "report", sourceId: "2", revision: 1 }, JSON.parse(job().input));
+  const file = join(cwd, "running");
+  try {
+    await vi.waitFor(() => expect(existsSync(file)).toBe(true));
+  } finally {
+    await runner.stop();
+  }
+  expect((await result).result).toEqual({ result: "cancelled" });
+  expect(existsSync(wrapper.mock.calls[0]![2])).toBe(false);
+  const pid = Number(readFileSync(file, "utf8"));
+  expect(() => process.kill(pid, 0)).toThrow();
+});
+
+it("treats an unavailable service or expired login as failure and keeps stderr private", async () => {
+  fakeScript("require('fs').readFileSync(0);console.error('login expired: private');process.exitCode = 1");
+  expect(await createCheckLauncher(options)(job())).toEqual({ result: "failed", reason: "exit" });
 });

@@ -1,7 +1,9 @@
+import { triggerEventsEnabled } from "./trigger-event-gate.ts";
 import { HUB_HELP_ONLY_COMMANDS } from "../../shared/hub.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { formatDurationShort, scheduledTimeText } from "../../shared/schedule.ts";
 import { triggerClockOf, triggerSourceLabel, type TriggerRecord, type TriggerRunState, type TriggerRunSummary } from "../../shared/trigger.ts";
+import type { TriggerEvent, TriggerEventRunStatus } from "../../shared/trigger-event.ts";
 
 const LIST_FINISHED_MAX = 10;
 
@@ -14,6 +16,8 @@ function stateText(trigger: TriggerRecord, now: number): string {
 }
 
 function lastFireText(trigger: TriggerRecord, now: number): string {
+  if (trigger.event && trigger.lastError) return trigger.lastError;
+  if (trigger.event && trigger.lastFireAt === null) return `运行记录见 ${HUB_COMMAND} trigger show ${trigger.id}`;
   if (trigger.lastStatus === null || trigger.lastFireAt === null) return "还没触发过";
   const status = {
     sent: "已发出",
@@ -35,10 +39,25 @@ function traits(trigger: TriggerRecord, now: number): string[] {
 }
 
 export function triggerSummaryText(trigger: TriggerRecord, now: number): string {
-  return [triggerSourceLabel(trigger.command), stateText(trigger, now), ...traits(trigger, now)].join("，");
+  const source = trigger.event ? eventText(trigger.event) : triggerSourceLabel(trigger.command);
+  return [source, stateText(trigger, now), ...traits(trigger, now)].join("，");
+}
+
+function eventText(event: TriggerEvent): string {
+  const { kind, role, roleId, status, groupId, nth, serial, check, wake } = event;
+  const delivery = kind === "worker-brief" ? "随首次任务说明交给 Worker"
+    : kind === "before-worker-start" ? "派工前返回给项目经理"
+    : check || wake ? "单独通知项目经理" : "随原通知交给项目经理";
+  return [`内部事件 ${kind}`, role && `角色 ${role} (#${roleId})`, groupId && `组 #${groupId}`, status,
+    nth && `同一 Worker 第 ${nth} 次`, serial && `同组先后派出 ${serial} 人`, check && "脚本检查", delivery].filter(Boolean).join("，");
+}
+
+export function eventCheckNotice(event?: TriggerEvent): string {
+  return event?.check ? "\n检查命令可读取有限的事件和历史资料，在项目主目录的只读沙箱中运行，能联网并可能使用本机登录权限。只使用可信命令，脚本文件可能变化。系统中断时可能漏查。" : "";
 }
 
 export function triggerReceiptText(trigger: TriggerRecord, now: number): string {
+  if (trigger.event) return `已建触发器 #${trigger.id}“${trigger.name}”：${triggerSummaryText(trigger, now)}。${eventCheckNotice(trigger.event)}\n${HUB_HELP_ONLY_COMMANDS["trigger.test"]}`;
   const clock = triggerClockOf(trigger.command);
   const what = clock !== null
     ? "到点会把任务说明发到你的对话里"
@@ -59,7 +78,7 @@ export function triggerListText(triggers: readonly TriggerRecord[], now: number)
   return [
     ...(open.length === 0 ? ["没有进行中的触发器。"] : ["你的触发器：", ...open.map((trigger) => listLine(trigger, now))]),
     ...(finished.length === 0 ? [] : [`最近结束的（共 ${finished.length} 个）：`, ...finished.slice(0, LIST_FINISHED_MAX).map((trigger) => listLine(trigger, now))]),
-    HUB_HELP_ONLY_COMMANDS["trigger.show"], HUB_HELP_ONLY_COMMANDS["trigger.edit"],
+    HUB_HELP_ONLY_COMMANDS["trigger.show"], HUB_HELP_ONLY_COMMANDS["trigger.edit"], ...(triggerEventsEnabled() ? [HUB_HELP_ONLY_COMMANDS["trigger.test"]] : []),
   ].join("\n");
 }
 
@@ -70,16 +89,27 @@ const RUN_STATE_TEXT: Record<TriggerRunState, string> = {
   cleaned: "这次触发的记录已清理",
 };
 
+const EVENT_STATES: Record<TriggerEventRunStatus, string> = {
+  checking: "检查中", prepared: "已准备", sent: "已发送", no_match: "未命中", unknown: "无法判断",
+  suppressed: "已抑制", cancelled: "已撤销", failed: "执行失败",
+};
+
 function runText(run: TriggerRunSummary, now: number): string {
   const message = run.messageId === null ? "" : `，消息 #${run.messageId}`;
   const preview = run.replyPreview === null ? "" : `\n  回复：${run.replyPreview}`;
+  if (run.eventRun) {
+    const { kind, sourceId, status, reason, durationMs, workerId, revision } = run.eventRun;
+    return [`- ${scheduledTimeText(run.firedAt, now)}`, `${kind} #${sourceId}`, workerId && `Worker #${workerId}`, `规则版本 ${revision}`,
+      EVENT_STATES[status], reason, durationMs != null && `${durationMs} ms`].filter(Boolean).join("，") + message + (preview || "，回复未知");
+  }
   return `- ${scheduledTimeText(run.firedAt, now)}，${RUN_STATE_TEXT[run.state]}${message}${preview}`;
 }
 
 export function triggerShowText(trigger: TriggerRecord, runs: readonly TriggerRunSummary[], now: number): string {
   return [
     `触发器 #${trigger.id}「${trigger.name}」，${triggerSummaryText(trigger, now)}`,
-    lastFireText(trigger, now),
+    ...(!trigger.event || trigger.lastError ? [lastFireText(trigger, now)] : []),
+    ...(trigger.event?.check ? [`--check ${trigger.event.check}${eventCheckNotice(trigger.event)}`] : []),
     "",
     "任务说明：",
     trigger.body,

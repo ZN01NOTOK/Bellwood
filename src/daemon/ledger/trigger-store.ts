@@ -1,3 +1,4 @@
+import { triggerEventsEnabled } from "./trigger-event-gate.ts";
 import type { PmId, TaskGraphId, WorkerId } from "../../shared/domain.ts";
 import { TRIGGERS_RETAIN_MS, TRIGGERS_RETAIN_PER_PM } from "../../shared/limits.ts";
 import type { TriggerEvent, TriggerEventKind, TriggerEventRule } from "../../shared/trigger-event.ts";
@@ -73,6 +74,14 @@ CREATE TRIGGER ${CODE_TRIGGER_PREFIX}triggers_pause_with_pm
 AFTER INSERT ON pm_archives
 BEGIN
   UPDATE triggers SET ${STOP}, updated_at = NEW.archived_at WHERE pm_id = NEW.pm_id AND enabled = 1;
+END;
+DROP TRIGGER IF EXISTS ${CODE_TRIGGER_PREFIX}cancel_event_runs;
+CREATE TRIGGER ${CODE_TRIGGER_PREFIX}cancel_event_runs
+AFTER UPDATE OF revision ON triggers WHEN NEW.revision <> OLD.revision AND EXISTS (SELECT 1 FROM trigger_events WHERE trigger_id = OLD.id)
+BEGIN
+  UPDATE trigger_event_runs SET status = 'cancelled',
+    detail = CASE WHEN detail IS NOT NULL THEN json_set(detail, '$.updatedAt', NEW.updated_at, '$.reason', 'rule_changed') END
+    WHERE trigger_id = NEW.id AND revision = OLD.revision AND status IN ('checking', 'prepared');
 END;`);
 }
 
@@ -127,6 +136,8 @@ export function isTriggerFireCurrent(db: Db, triggerId: TriggerId): boolean {
  * `TRIGGERS_RETAIN_PER_PM` of their PM. Paused and failed standing rules stay, as does one whose message is still unread.
  */
 export function pruneTriggersIn(db: Db, p: Pending, now: number, maxRows: number): number {
+  const expired = expireEventTriggersIn(db, p, now, maxRows);
+  maxRows -= expired;
   const rows = db.all<{ id: number }>(
     `SELECT t.id FROM (
        SELECT id, last_message_id, updated_at, row_number() OVER (PARTITION BY pm_id ORDER BY updated_at DESC, id DESC) AS recency
@@ -140,6 +151,18 @@ export function pruneTriggersIn(db: Db, p: Pending, now: number, maxRows: number
     db.run("DELETE FROM triggers WHERE id = ?", id);
     p.changes.push({ type: "trigger.removed", data: { triggerId: id } });
   }
+  return expired + rows.length;
+}
+
+export function expireEventTriggersIn(db: Db, p: Pending, now: number, limit: number, pmId?: PmId): number {
+  const rows = db.all<{ id: number }>(
+    `UPDATE triggers SET ${STOP}, status = 'expired', updated_at = ?
+      WHERE id IN (SELECT t.id FROM triggers t JOIN trigger_events e ON e.trigger_id = t.id
+        WHERE t.status = 'active' AND t.expires_at <= ? AND (? IS NULL OR t.pm_id = ?) LIMIT ?)
+      RETURNING id`,
+    now, now, pmId ?? null, pmId ?? null, limit,
+  );
+  for (const { id } of rows) p.changes.push({ type: "trigger.updated", data: { trigger: toTrigger(triggerRow(db, id)!) } });
   return rows.length;
 }
 
@@ -156,6 +179,7 @@ export function saveTriggerEventIn(db: Db, id: TriggerId, event: TriggerEvent): 
 }
 
 export function activeTriggerEvents(db: Db, pmId: PmId, kind: TriggerEventKind, now: number): TriggerEventRule[] {
+  if (!triggerEventsEnabled()) return [];
   return db.all<TriggerDbRow>(
     `${TRIGGER_SELECT} WHERE t.pm_id = ? AND t.enabled = 1 AND (t.expires_at IS NULL OR t.expires_at > ?)
       AND json_extract(e.event_json, '$.kind') = ? AND NOT EXISTS (SELECT 1 FROM pm_archives WHERE pm_id = t.pm_id)

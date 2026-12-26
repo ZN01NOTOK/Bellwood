@@ -208,6 +208,7 @@ export function feishuDeliveryPrefixes(origin: FeishuMessageOrigin): string[] {
 }
 
 const OWNER_ONLY_HUB_COMMANDS: readonly HubCommand[] = [
+  "trigger.test",
   "group.set", "group.show",
   "project.create",
   "project.attach",

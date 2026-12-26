@@ -10,6 +10,7 @@ import { TargetImage } from "./image.tsx";
 export interface ProseFence {
   language: string;
   code: string;
+  sourceRange?: string | undefined;
   /** False while the reply is still writing it. */
   closed: boolean;
 }
@@ -48,16 +49,17 @@ function ProseImage({ src, alt = "", [SENT_FILE_ATTR]: index, "data-size": size 
   return <TargetImage src={url} alt={alt} {...(size ? { size } : {})} {...(open ? { onOpen: open } : {})} />;
 }
 
-function ProseTable({ children }: React.ComponentProps<"table">) {
-  return <div className="t-table"><table>{children}</table></div>;
+function ProseTable({ children, "data-source": range }: React.ComponentProps<"table"> & { "data-source"?: string }) {
+  return <div className="t-table" data-source={range}><table>{children}</table></div>;
 }
 
 function ProsePre({ children }: React.ComponentProps<"pre">) {
   const { fence } = useContext(ProseContext);
-  const props = isValidElement<{ className?: string; children?: React.ReactNode; [CHART_CLOSED_ATTR]?: string }>(children) ? children.props : {};
+  const props = isValidElement<{ className?: string; children?: React.ReactNode; [CHART_CLOSED_ATTR]?: string; "data-source"?: string }>(children) ? children.props : {};
   const language = languageOf(props.className);
   const code = codeSource(props.children);
-  return fence?.({ language, code, closed: props[CHART_CLOSED_ATTR] === "true" }) ?? <TargetCodeBlock code={code} language={language} />;
+  const sourceRange = props["data-source"];
+  return fence?.({ language, code, sourceRange, closed: props[CHART_CLOSED_ATTR] === "true" }) ?? <TargetCodeBlock code={code} language={language} sourceRange={sourceRange} />;
 }
 
 // These stay the same objects, so that a reply that grows keeps its pictures and charts.

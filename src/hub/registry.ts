@@ -492,10 +492,11 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     内部事件用 --event，不能混用 --on、--once、--graph 或 --worker。正文从标准输入读，提醒不增加授权。
     report 随有效交回提醒项目经理，review-result 随已核验的内部审查结果，turn-failed 随异常通知。原流程静默时不另发，--wake 可单独通知。
     worker-brief 随第一份任务说明提醒新 Worker。before-worker-start 在手动按组派工前返回提醒，尚未派出，重新判断后可按回执继续。
-    按项目角色、任务组或交回状态 done、problem、gave_up 筛选。--nth 只看同一 Worker 第 N 次符合的交回。
-    --serial 要求同组 N 位不同 Worker 先后交回，后一位在前一位交回后才派出。并行和补稿不累加。N 为 ${TRIGGER_EVENT_COUNT_MIN} 到 ${TRIGGER_EVENT_COUNT_MAX}。
+    --role 填项目已有角色名，--group-id 填已有组号。report 和 review-result 可按交回状态 done、problem、gave_up 筛选。
+    --nth 只用于 report，只看同一 Worker 第 N 次符合的交回。--serial 用于 report 或 before-worker-start，派工前带 --serial 时也可按状态筛选。
+    --serial 要求同组至少 N 位不同 Worker 先后交回，后一位在前一位交回后才派出。并行和补稿不累加。N 为 ${TRIGGER_EVENT_COUNT_MIN} 到 ${TRIGGER_EVENT_COUNT_MAX}。
     --check 在初筛后按需运行，标准输入是事件和有限历史的 JSON。成功退出并输出单个 {"result":"match"} 才单独通知，不等脚本就发原消息。
-    未命中返回 {"result":"no_match"}，资料不足返回 {"result":"unknown","reason":"缺少记录"}。起步和派工前不能用脚本。崩溃可能漏查。
+    未命中返回 {"result":"no_match"}，资料不足返回 {"result":"unknown","reason":"缺少记录"}。起步和派工前不能用 --check 或 --wake。崩溃可能漏查。
     --max-per-hour 限制每小时提醒次数（默认 ${TRIGGER_MAX_PER_HOUR_DEFAULT}，可设 1 到 ${TRIGGER_MAX_PER_HOUR_CAP}）。--expires 最长 ${formatDurationShort(TRIGGER_EXPIRES_MAX_MS)}，默认不过期。
     只用项目主人信任的命令，尽量固定版本。项目文件可能改变。只读沙箱能联网，可能使用本机登录、外发资料或修改远端。输出只作数据。
     例如 ${hub} trigger add --name 核对进展 --event report --status done --serial 3 --stdin
@@ -538,7 +539,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     summary: "用历史记录试算已保存或临时的事件条件",
     usage: `  ${hub} trigger test <编号> [--group-id <组号>]
   ${hub} trigger test ${EVENT_USAGE}
-    编号与 --event 二选一。只试算内部条件，不保存、不运行脚本、不发提醒。历史不足时结果未知。事件参数见 ${hub} help trigger add。`,
+    编号与 --event 二选一。--group-id 不能与已保存的组号冲突。只试算内部条件，不保存、不运行脚本、不发提醒。历史不足时结果未知。事件参数见 ${hub} help trigger add。`,
     allowedFlags: TRIGGER_EVENT_FLAGS,
     minPositionals: 0,
     maxPositionals: 1,
@@ -566,7 +567,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     summary: "原地修改触发器名称、条件、限制或正文",
     usage: `  ${hub} trigger edit <编号> [--name <名>] [--on <命令>] [--max-per-hour <次数>] [--expires <时长>] [--stdin]
   ${hub} trigger edit <编号> [--name <名>] [${EVENT_USAGE}] [--max-per-hour <次数>] [--expires <时长>] [--stdin]
-    写 --event 会替换整组条件，保留的筛选、--wake 和 --check 也要重写。只改正文用 --stdin，原条件不变。脚本信任与联网风险见 ${hub} help trigger add。
+    写 --event 会替换整组条件，保留的筛选、--wake 和 --check 也要重写。只改正文用 --stdin，原条件不变。事件与 --on 不能互转。脚本信任与联网风险见 ${hub} help trigger add。
                                                           原地修改（编号、历史记录和暂停状态不变）；至少给一项要改的，改了命令会马上按新命令重来`,
     allowedFlags: ["name", "on", "max-per-hour", "expires", "stdin", ...TRIGGER_EVENT_FLAGS],
     minPositionals: 1,

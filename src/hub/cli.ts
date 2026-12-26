@@ -75,7 +75,7 @@ async function probeWorkCapabilities(io: HubIo, target: HubEndpointTarget, token
 
 function capabilityRefusal(required: Protection[], capabilities: WorkCapabilities | undefined, needs: { triggerEvents: boolean; queue: boolean }): string | null {
   if (needs.triggerEvents && (capabilities?.version !== 1 || capabilities.triggerEvents !== true)) {
-    return "目标设备不支持内部事件触发器，请升级后重试。未发送操作请求。\n";
+    return "目标设备不支持内部事件触发器或已停用此功能，请检查后台设置或升级后重试。未发送操作请求。\n";
   }
   if (needs.queue && (capabilities?.version !== 1 || capabilities.workerQueue !== true)) {
     return "目标设备不支持排队派工，请升级后重试。未发送操作请求。\n";

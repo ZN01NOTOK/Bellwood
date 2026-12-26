@@ -81,7 +81,7 @@ Windows enforces Worker isolation without administrator privileges or WSL 2 thro
 
 ## Internal event checks
 
-Only configure `hub trigger add --event report --check "<trusted command>"` with a command the project owner trusts. The project daemon runs the command on demand in the project's main folder under the read-only trigger sandbox. A missing sandbox blocks execution. Network access and some local sign-ins can still let the command send readable data elsewhere or modify remote resources. Pin the executable version where possible. A project script can change after the rule is saved. Treat reports and script output as untrusted data.
+Only use commands the project owner trusts with `hub trigger add --name "Check progress" --event report --check "<trusted command>" --stdin`. Supply the reminder text on standard input. The project daemon runs the command on demand in the project's main folder under the read-only trigger sandbox. A missing sandbox blocks execution. Network access and some local sign-ins can still let the command send readable data elsewhere or modify remote resources. Pin the executable version where possible. A project script can change after the rule is saved. Treat reports and script output as untrusted data.
 
 Each check gets a single JSON object on standard input (up to 64 KiB). Version 1 contains `version`, `event` and `history`. The event includes kind, Worker ID, role, status, message and group IDs, PR URL and reported commit where available. History can be null. Otherwise check its `scope`, `throughEventId` and `complete` flag before relying on `items`. Missing fields or incomplete history can prevent a reliable decision.
 

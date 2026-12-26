@@ -164,21 +164,42 @@ describe("上传并发", () => {
     expect(peak).toBe(UPLOAD_CLIENT_CONCURRENCY);
   });
 
-  it("有一个失败后不再开始新的上传", async () => {
+  it("有一个失败后不再开始新的上传，等其余在途请求结束再报错且不发送", async () => {
+    const files = Array.from({ length: 10 }, (_, i) => file(`f${i}.txt`));
+    const firstBatch = ["f0.txt", "f1.txt", "f2.txt"];
     const started: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        const name = new URL(url, "http://x").searchParams.get("name")!;
-        started.push(name);
-        await new Promise((r) => setTimeout(r, 5));
-        if (name === "f0.txt") return new Response(JSON.stringify({ error: "x" }), { status: 500 });
-        return new Response(JSON.stringify({ id: name, name, path: name, size: 1, mime: "x" }), { status: 200 });
-      }),
-    );
-    await expect(upload(Array.from({ length: 10 }, (_, i) => file(`f${i}.txt`)))).rejects.toThrow("f0.txt");
-    await new Promise((r) => setTimeout(r, 50));
-    expect(started.length).toBeLessThan(10);
+    const reply: ((response: Response) => void)[] = [];
+    const responses = firstBatch.map(() => new Promise<Response>((resolve) => reply.push(resolve)));
+    const success = (name: string) => Response.json({ id: name, name, path: name, size: 1, mime: "x" });
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      const name = new URL(url, "http://x").searchParams.get("name")!;
+      started.push(name);
+      return responses.shift() ?? Promise.resolve(success(name));
+    }));
+    const send = vi.fn();
+    const result = uploadThenSend(files, { client: localClient, held: () => true }, send);
+    const settled = vi.fn();
+    void result.then(settled, settled);
+
+    // Let each response's promise chain drain before releasing the next one.
+    const checkpoint = async () => {
+      await new Promise((resolve) => setTimeout(resolve));
+      return { started: [...started], settled: settled.mock.calls.length };
+    };
+    const initial = [...started];
+    reply[0]!(Response.json({ error: "x" }, { status: 500 }));
+    const afterFailure = await checkpoint();
+    reply[1]!(success("f1.txt"));
+    const afterSecond = await checkpoint();
+    reply[2]!(success("f2.txt"));
+    const final = await checkpoint();
+
+    expect(initial).toEqual(firstBatch);
+    expect(afterFailure).toEqual({ started: firstBatch, settled: 0 });
+    expect(afterSecond).toEqual({ started: firstBatch, settled: 0 });
+    expect(final).toEqual({ started: firstBatch, settled: 1 });
+    await expect(result).rejects.toThrow("\"f0.txt\" failed to upload: 出错了（500）");
+    expect(send).not.toHaveBeenCalled();
   });
 });
 

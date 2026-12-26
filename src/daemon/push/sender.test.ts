@@ -1,19 +1,21 @@
-// 联机 P4：发推送（假推送服务）。只推标题；推送服务回 404 / 410 就删订阅。
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PUSH_RETRY_DELAY_MS, PUSH_TTL_SECONDS } from "../../shared/index.ts";
+import { PUSH_RETRY_DELAY_MS, PUSH_SEND_TIMEOUT_MS, PUSH_TTL_SECONDS } from "../../shared/index.ts";
 import { createPushSender, type SendPush } from "./sender.ts";
-import { createSubscriptionStore, type SubscriptionStore } from "./subscriptions.ts";
+import { createSubscriptionStore, type PushSubscriptionRecord, type SubscriptionStore } from "./subscriptions.ts";
+
+const subA = { endpoint: "https://web.push.apple.com/a", keys: { p256dh: "pa", auth: "aa" } };
+const subB = { endpoint: "https://fcm.googleapis.com/b", keys: { p256dh: "pb", auth: "ab" } };
 
 let dir: string;
 let store: SubscriptionStore;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "hub-push-"));
   store = createSubscriptionStore(join(dir, "subs.json"));
-  store.add({ endpoint: "https://web.push.apple.com/a", keys: { p256dh: "pa", auth: "aa" } });
-  store.add({ endpoint: "https://fcm.googleapis.com/b", keys: { p256dh: "pb", auth: "ab" } });
+  store.add(structuredClone(subA));
+  store.add(structuredClone(subB));
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -23,27 +25,45 @@ afterEach(() => {
 const vapid = { publicKey: "PUB", privateKey: "PRIV" };
 const payload = { title: "东京 · 小林：等你确定", url: "/#/c/1", tag: "dev:ask-pm-1" };
 
+function expectDeliveries(calls: Parameters<SendPush>[], ...expected: PushSubscriptionRecord[]) {
+  expect(calls).toHaveLength(expected.length);
+  for (const subscription of expected) {
+    const { endpoint } = subscription;
+    const matches = calls.filter(([sent]) => sent.endpoint === endpoint);
+    expect(matches, endpoint).toHaveLength(1);
+    const [sent, body, options] = matches[0]!;
+    expect(sent, endpoint).toEqual(subscription);
+    expect(JSON.parse(body), endpoint).toEqual(payload);
+    expect(options, endpoint).toMatchObject({
+      TTL: PUSH_TTL_SECONDS,
+      urgency: "high",
+      timeout: PUSH_SEND_TIMEOUT_MS,
+      vapidDetails: { publicKey: "PUB", privateKey: "PRIV", subject: expect.stringMatching(/^(mailto:|https:\/\/)/) },
+    });
+  }
+}
+
 describe("createPushSender", () => {
   it("每条订阅推一次：内容只有标题、网址、tag；带 VAPID 和 TTL", async () => {
     const send = vi.fn<SendPush>(async () => undefined);
-    await createPushSender({ store, vapid, send }).send(payload);
-    expect(send).toHaveBeenCalledTimes(2);
-    const [subscription, body, options] = send.mock.calls[0]!;
-    expect(subscription).toEqual({ endpoint: "https://web.push.apple.com/a", keys: { p256dh: "pa", auth: "aa" } });
-    expect(JSON.parse(body)).toEqual(payload);
-    expect(options).toMatchObject({ TTL: PUSH_TTL_SECONDS, urgency: "high", vapidDetails: { publicKey: "PUB", privateKey: "PRIV" } });
-    expect(options.vapidDetails.subject).toMatch(/^(mailto:|https:\/\/)/);
+    await createPushSender({ store, vapid, send }).send({ ...payload });
+    expectDeliveries(send.mock.calls, subA, subB);
   });
 
-  it("推送服务回 410 / 404：订阅失效，删掉；别的错误留着，不影响其他订阅", async () => {
+  it.each([404, 410])("推送服务回 %i：只删除失效订阅，只重试另一条回 500 的订阅", async (statusCode) => {
+    vi.useFakeTimers();
     const log = vi.fn();
     const send = vi.fn<SendPush>(async (subscription) => {
-      if (subscription.endpoint.includes("apple")) throw Object.assign(new Error("Gone"), { statusCode: 410 });
+      if (subscription.endpoint === subA.endpoint) throw Object.assign(new Error(statusCode === 410 ? "Gone" : "Not Found"), { statusCode });
       throw Object.assign(new Error("boom"), { statusCode: 500 });
     });
-    await createPushSender({ store, vapid, send, log }).send(payload);
-    expect(store.list().map((s) => s.endpoint)).toEqual(["https://fcm.googleapis.com/b"]);
+    await createPushSender({ store, vapid, send, log }).send({ ...payload });
+    expectDeliveries(send.mock.calls, subA, subB);
+    expect(store.list()).toEqual([subB]);
     expect(log).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(PUSH_RETRY_DELAY_MS * 2);
+    expectDeliveries(send.mock.calls.slice(2), subB);
+    expect(store.list()).toEqual([subB]);
   });
 
   describe("临时失败（网络错误、5xx、429）：隔 PUSH_RETRY_DELAY_MS 重试一次，只一次", () => {
@@ -59,17 +79,15 @@ describe("createPushSender", () => {
         vi.useFakeTimers();
         const log = vi.fn();
         const send = vi.fn<SendPush>(async (subscription) => {
-          if (subscription.endpoint.includes("apple")) throw error;
+          if (subscription.endpoint === subA.endpoint) throw error;
         });
         const sender = createPushSender({ store, vapid, send, log });
-        await sender.send(payload);
-        expect(send).toHaveBeenCalledTimes(2);
+        await sender.send({ ...payload });
+        expectDeliveries(send.mock.calls, subA, subB);
         await vi.advanceTimersByTimeAsync(PUSH_RETRY_DELAY_MS - 1);
         expect(send).toHaveBeenCalledTimes(2);
         await vi.advanceTimersByTimeAsync(1);
-        expect(send).toHaveBeenCalledTimes(3);
-        expect(send.mock.calls[2]![0].endpoint).toBe("https://web.push.apple.com/a");
-        expect(JSON.parse(send.mock.calls[2]![1])).toEqual(payload);
+        expectDeliveries(send.mock.calls.slice(2), subA);
         await vi.advanceTimersByTimeAsync(PUSH_RETRY_DELAY_MS * 5);
         expect(send).toHaveBeenCalledTimes(3);
         expect(store.list()).toHaveLength(2);
@@ -78,31 +96,57 @@ describe("createPushSender", () => {
       });
     }
 
-    it("重试成功就没事了；重试时回 410：删订阅；重试前用户已经退订：不再发", async () => {
+    it("502 后重试成功：保留两条订阅，不再重试", async () => {
+      vi.useFakeTimers();
+      let failed = false;
+      const send = vi.fn<SendPush>(async ({ endpoint }) => {
+        if (endpoint === subA.endpoint && !failed) {
+          failed = true;
+          throw Object.assign(new Error("boom"), { statusCode: 502 });
+        }
+      });
+      const sender = createPushSender({ store, vapid, send });
+      await sender.send({ ...payload });
+      expectDeliveries(send.mock.calls, subA, subB);
+      await vi.advanceTimersByTimeAsync(PUSH_RETRY_DELAY_MS - 1);
+      expect(send).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expectDeliveries(send.mock.calls.slice(2), subA);
+      await vi.advanceTimersByTimeAsync(PUSH_RETRY_DELAY_MS * 5);
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(store.list()).toHaveLength(2);
+      expect(store.list()).toEqual(expect.arrayContaining([subA, subB]));
+      sender.close();
+    });
+
+    it("重试时回 410：删订阅；重试前用户已经退订：不再发", async () => {
       vi.useFakeTimers();
       const flaky = Object.assign(new Error("boom"), { statusCode: 502 });
       let calls = 0;
       const send = vi.fn<SendPush>(async (subscription) => {
-        if (!subscription.endpoint.includes("apple")) return;
+        if (subscription.endpoint !== subA.endpoint) return;
         if (++calls === 1) throw flaky;
         if (calls === 2) throw Object.assign(new Error("Gone"), { statusCode: 410 });
       });
       const sender = createPushSender({ store, vapid, send });
-      await sender.send(payload);
+      await sender.send({ ...payload });
+      expectDeliveries(send.mock.calls, subA, subB);
       await vi.advanceTimersByTimeAsync(PUSH_RETRY_DELAY_MS);
-      expect(store.list().map((s) => s.endpoint)).toEqual(["https://fcm.googleapis.com/b"]);
+      expectDeliveries(send.mock.calls.slice(2), subA);
+      expect(store.list()).toEqual([subB]);
 
-      store.add({ endpoint: "https://web.push.apple.com/a", keys: { p256dh: "pa", auth: "aa" } });
+      store.add(structuredClone(subA));
       calls = 0;
       send.mockClear();
-      await sender.send(payload);
-      store.remove("https://web.push.apple.com/a");
+      await sender.send({ ...payload });
+      expectDeliveries(send.mock.calls, subA, subB);
+      store.remove(subA.endpoint);
       await vi.advanceTimersByTimeAsync(PUSH_RETRY_DELAY_MS);
-      expect(send.mock.calls.filter(([s]) => s.endpoint.includes("apple"))).toHaveLength(1);
+      expect(send).toHaveBeenCalledTimes(2);
       sender.close();
     });
 
-    it("别的 4xx（400、401、403）：不重试；404 / 410：删订阅，不重试", async () => {
+    it("别的 4xx（400、401、403）：不重试，保留订阅", async () => {
       vi.useFakeTimers();
       for (const statusCode of [400, 401, 403]) {
         const send = vi.fn<SendPush>(async () => {
@@ -129,8 +173,8 @@ describe("createPushSender", () => {
   });
 
   it("没有订阅：什么都不发", async () => {
-    store.remove("https://web.push.apple.com/a");
-    store.remove("https://fcm.googleapis.com/b");
+    store.remove(subA.endpoint);
+    store.remove(subB.endpoint);
     const send = vi.fn<SendPush>(async () => undefined);
     await createPushSender({ store, vapid, send }).send(payload);
     expect(send).not.toHaveBeenCalled();

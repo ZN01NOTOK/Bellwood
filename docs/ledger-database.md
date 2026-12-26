@@ -39,7 +39,7 @@ A trigger whose condition is defined in TypeScript, such as the step slot admiss
 
 The `triggers` table holds the Project Managers' `hub trigger` rules. The clock and external command runner reads its rules at startup and on ledger changes. Internal rules store structured conditions in `trigger_events`. Their bounded `trigger_event_runs` history identifies a result by rule, revision, event kind and source ID. Use `hub trigger show <id>` to inspect the rule and its recent results.
 
-For event writes and `hub trigger test`, require PM status with `workCapabilities.version` equal to 1 and `triggerEvents` equal to true. Never retry an event as an `--on` command. Use a compatible daemon to pause rules after an upgrade. Removing them leaves the schema version unchanged.
+For event writes, `hub trigger test` and `worker start --confirm-start`, require PM status with `workCapabilities.version` equal to 1 and `triggerEvents` equal to true. Never retry an event as an `--on` command. Use a compatible daemon to pause rules after an upgrade. Removing them leaves the schema version unchanged.
 
 Try `hub trigger test --event report --status done --serial 3` before saving a rule. The preview checks bounded history without executing scripts or delivering messages. Missing history can leave the result unknown. For a saved rule use `hub trigger test <id> --group-id <group>`. On edit, specifying `--event` replaces the full condition including filters, delivery and check command. Omit it to change just the name, limits or reminder text. Resuming a rule leaves events from the pause undelivered.
 

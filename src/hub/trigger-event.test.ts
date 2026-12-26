@@ -7,14 +7,17 @@ import { TRIGGER_COMMAND_MAX_CHARS } from "../shared/limits.ts";
 import { UsageError } from "./args.ts";
 import { runHub } from "./cli.ts";
 import { parseCommand } from "./parse.ts";
+import { renderHelpIndex, renderScopedHelp, HUB_CLI_REGISTRY } from "./registry.ts";
 
 const add = ["add", "--name", "Check", "--stdin"];
 const report = ["--event", "report"];
 
-it("probes the target PM before event writes and previews, with no command fallback", async () => {
+const pm = (workCapabilities?: unknown, role = "pm") => JSON.stringify({ ok: true, data: { role, workCapabilities } });
+const supported = { version: 1, triggerEvents: true };
+const probe = [hubPath("status"), {}];
+
+async function fakeDaemon() {
   const requests: unknown[] = [];
-  const pm = (workCapabilities?: unknown) => JSON.stringify({ ok: true, data: { role: "pm", workCapabilities } });
-  const supported = { version: 1, triggerEvents: true };
   let status = pm();
   let httpStatus = 200;
   const server = createServer((req, res) => {
@@ -28,38 +31,72 @@ it("probes the target PM before event writes and previews, with no command fallb
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const env = { [ENV_HUB_TOKEN]: "test", [ENV_HUB_SOCK]: "tcp://127.0.0.1:" + (server.address() as AddressInfo).port };
-  const call = async (...args: string[]) => {
+  const call = async (argv: string[], response: string, http = 200) => {
+    status = response;
+    httpStatus = http;
     let error = "";
-    const code = await runHub({ env, argv: ["trigger", ...args], cwd: process.cwd(), stdin: () => Readable.from(["Read"]),
+    const code = await runHub({ env, argv, cwd: process.cwd(), stdin: () => Readable.from(["Read"]),
       stdout: { write: () => {} }, stderr: { write: s => { error += s; } } });
     return { code, error, sent: requests.splice(0) };
   };
-  const probe = [hubPath("status"), {}];
-  try {
-    for (const on of ["listen", "hub clock --daily 09:00"]) {
-      expect(await call(...add, "--on", on)).toMatchObject({ code: HUB_EXIT.ok, sent: [[hubPath("trigger.add"), { name: "Check", on, body: "Read" }]] });
+  return { call, close: () => new Promise<void>(resolve => server.close(() => resolve())) };
+}
+
+it("checks confirmations, queueing and protections in one probe without probing ordinary starts", async ({ onTestFinished }) => {
+  const daemon = await fakeDaemon();
+  onTestFinished(daemon.close);
+  const start = ["worker", "start", "--title", "Check", "--stdin", "--group-id", "7", "--request-id", "keep"];
+  const confirmStart = "1." + "a".repeat(43);
+  const confirmed = [...start, "--confirm-start", confirmStart];
+  const path = hubPath("worker.start");
+  const body = { title: "Check", groupId: 7, requestId: "keep", task: "Read" };
+  expect((await daemon.call(start, pm())).sent).toEqual([[path, body]]);
+  for (const [flags, extra] of [
+    [[], {}],
+    [["--queue", "lab"], { workerQueue: true }],
+    [["--review-branch", "main", "--expect-commit", "a".repeat(40)], { review: true }],
+  ] as const) {
+    const args = [...confirmed, ...flags];
+    expect(await daemon.call(args, pm({ ...supported, ...extra }))).toMatchObject({
+      code: HUB_EXIT.ok, sent: [probe, [path, { ...body, confirmStart }]],
+    });
+    for (const triggerEvents of [undefined, false, "true"]) {
+      expect(await daemon.call(args, pm({ version: 1, ...extra, triggerEvents }))).toMatchObject({ code: HUB_EXIT.rejected, sent: [probe] });
     }
-    expect((await call("edit", "7", "--stdin")).sent).toEqual([[hubPath("trigger.edit"), { triggerId: 7, body: "Read" }]]);
-    expect((await call(...add, "--on", "listen", ...report)).sent).toEqual([]);
-    status = pm(supported);
-    for (const [argv, path, payload] of [
-      [[...add, ...report], "trigger.add", { name: "Check", event: { kind: "report" }, body: "Read" }],
-      [["edit", "3", ...report], "trigger.edit", { triggerId: 3, event: { kind: "report" } }],
-      [["test", "3", "--group-id", "9"], "trigger.test", { triggerId: 3, groupId: 9 }],
-      [["test", ...report, "--check", "inspect"], "trigger.test", { event: { kind: "report", check: "inspect" } }],
-    ] as const) {
-      status = pm(supported);
-      expect(await call(...argv)).toEqual({ code: HUB_EXIT.ok, error: "", sent: [probe, [hubPath(path), payload]] });
-      for (status of [pm(), pm({ version: 1 }), pm({ version: 2, triggerEvents: true }), pm({ version: 1, triggerEvents: "true" }),
-        pm({ version: 1, triggerEvents: false }), pm(supported).replace('"pm"', '"worker"'), "{"]) {
-        expect(await call(...argv)).toEqual({ code: HUB_EXIT.rejected, error: expect.stringContaining("升级"), sent: [probe] });
-      }
+    if (flags.length) expect(await daemon.call(args, pm(supported))).toMatchObject({ code: HUB_EXIT.rejected, sent: [probe] });
+  }
+});
+
+it("probes the target PM before event writes and previews, with no command fallback", async ({ onTestFinished }) => {
+  const daemon = await fakeDaemon();
+  onTestFinished(daemon.close);
+  const call = (...args: string[]) => daemon.call(["trigger", ...args], pm());
+  for (const on of ["listen", "hub clock --daily 09:00"]) {
+    expect(await call(...add, "--on", on)).toMatchObject({ code: HUB_EXIT.ok, sent: [[hubPath("trigger.add"), { name: "Check", on, body: "Read" }]] });
+  }
+  expect((await call("edit", "7", "--stdin")).sent).toEqual([[hubPath("trigger.edit"), { triggerId: 7, body: "Read" }]]);
+  expect((await call(...add, "--on", "listen", ...report)).sent).toEqual([]);
+  for (const [argv, path, payload] of [
+    [[...add, ...report], "trigger.add", { name: "Check", event: { kind: "report" }, body: "Read" }],
+    [["edit", "3", ...report], "trigger.edit", { triggerId: 3, event: { kind: "report" } }],
+    [["test", "3", "--group-id", "9"], "trigger.test", { triggerId: 3, groupId: 9 }],
+    [["test", ...report, "--check", "inspect"], "trigger.test", { event: { kind: "report", check: "inspect" } }],
+  ] as const) {
+    const args = ["trigger", ...argv];
+    expect(await daemon.call(args, pm(supported))).toEqual({ code: HUB_EXIT.ok, error: "", sent: [probe, [hubPath(path), payload]] });
+    for (const status of [pm(), pm({ version: 1 }), pm({ version: 2, triggerEvents: true }), pm({ version: 1, triggerEvents: "true" }),
+      pm({ version: 1, triggerEvents: false }), pm(supported, "worker"), "{"]) {
+      expect(await daemon.call(args, status)).toEqual({ code: HUB_EXIT.rejected, error: expect.stringContaining("升级"), sent: [probe] });
     }
-    status = pm(supported);
-    httpStatus = 500;
-    expect(await call(...add, ...report)).toMatchObject({ code: HUB_EXIT.rejected, sent: [probe] });
-  } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+  expect(await daemon.call(["trigger", ...add, ...report], pm(supported), 500)).toMatchObject({ code: HUB_EXIT.rejected, sent: [probe] });
+});
+
+it("explains replacement, dry runs and the network boundary in trigger help", () => {
+  expect(renderHelpIndex()).toContain("trigger test");
+  const help = renderScopedHelp(HUB_CLI_REGISTRY.filter(entry => entry.group === "trigger"));
+  for (const phrase of ["--event report", "--serial", "--nth", "--check", "只读沙箱能联网", "项目主人信任", "替换整组条件", "不运行脚本"]) {
+    expect(help).toContain(phrase);
   }
 });
 

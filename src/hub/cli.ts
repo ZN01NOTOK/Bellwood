@@ -72,12 +72,12 @@ async function probeWorkCapabilities(io: HubIo, target: HubEndpointTarget, token
   return {};
 }
 
-function capabilityRefusal(required: Protection[], capabilities: WorkCapabilities | undefined, triggerEvents: boolean): string | null {
-  if (triggerEvents) {
-    return capabilities?.version === 1 && capabilities.triggerEvents === true ? null : "目标设备不支持内部事件触发器，请升级后重试。未发送操作请求。\n";
+function capabilityRefusal(required: Protection[], capabilities: WorkCapabilities | undefined, needs: { triggerEvents: boolean; queue: boolean }): string | null {
+  if (needs.triggerEvents && (capabilities?.version !== 1 || capabilities.triggerEvents !== true)) {
+    return "目标设备不支持内部事件触发器，请升级后重试。未发送操作请求。\n";
   }
-  if (!required.length) {
-    return capabilities?.version === 1 && capabilities.workerQueue === true ? null : "目标设备不支持排队派工，请升级后重试。未发送操作请求。\n";
+  if (needs.queue && (capabilities?.version !== 1 || capabilities.workerQueue !== true)) {
+    return "目标设备不支持排队派工，请升级后重试。未发送操作请求。\n";
   }
   const missing = missingProtections(required, capabilities);
   return missing.length
@@ -141,11 +141,14 @@ export async function runHub(io: HubIo): Promise<number> {
     return usage(`${ENV_HUB_SOCK} 不是合法的本机守护进程地址（只允许本机 socket / 命名管道或 tcp://127.0.0.1:<端口>）`, false);
   }
 
-  const triggerEvents = parsed.command === "trigger.test" || parsed.body.event !== undefined;
-  if (required.length || parsed.body.queue !== undefined || triggerEvents) {
+  const triggerEvents = parsed.command === "trigger.test" ||
+    ((parsed.command === "trigger.add" || parsed.command === "trigger.edit") && parsed.body.event !== undefined) ||
+    (parsed.command === "worker.start" && parsed.body.confirmStart !== undefined);
+  const queue = parsed.body.queue !== undefined;
+  if (required.length || queue || triggerEvents) {
     const probed = await probeWorkCapabilities(io, endpointTarget, token);
     if (typeof probed === "number") return probed;
-    const refusal = capabilityRefusal(required, probed.capabilities, triggerEvents);
+    const refusal = capabilityRefusal(required, probed.capabilities, { triggerEvents, queue });
     if (refusal !== null) {
       io.stderr.write(refusal);
       return HUB_EXIT.rejected;

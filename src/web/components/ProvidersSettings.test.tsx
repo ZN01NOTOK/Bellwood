@@ -1,4 +1,3 @@
-// 桌面端 Settings → Providers 一键安装、更新、界面内直接登录、多设备切换与首次 0 家自动引导单测。
 import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -12,10 +11,13 @@ import {
   type ProviderStatusItem,
   type ProvidersStatusResponse,
 } from "../../shared/index.ts";
+import { SETTLE_MS } from "../limits.ts";
+import { pointerClick } from "../test-pointer.ts";
 import { App } from "../App.tsx";
 import type { DeviceView } from "../devices.ts";
 import type { NotifySettings } from "../notify.ts";
-import { resetQueryClient } from "../query-client.ts";
+import { PROVIDERS_QUERY_KEY } from "../provider-auth-flow.ts";
+import { queryClient, resetQueryClient } from "../query-client.ts";
 import type { DeviceSettings } from "../settings-model.ts";
 import { PROVIDERS_GUIDED_KEY } from "../shell-model.ts";
 import { initialState } from "../state.ts";
@@ -213,41 +215,40 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mockSheetResize(initialWidth: number) {
-  const observers = new Map<ResizeObserver, { cb: ResizeObserverCallback; targets: Set<Element> }>();
-  let currentWidth = initialWidth;
-  class MockResizeObserver implements ResizeObserver {
-    private targets = new Set<Element>();
-    constructor(cb: ResizeObserverCallback) {
-      observers.set(this, { cb, targets: this.targets });
-    }
-    observe(target: Element) {
-      this.targets.add(target);
-      observers.get(this)?.cb(
-        [{ target, contentRect: { width: currentWidth } } as unknown as ResizeObserverEntry],
-        this,
-      );
-    }
-    unobserve(target: Element) {
-      this.targets.delete(target);
-    }
-    disconnect() {
-      this.targets.clear();
-      observers.delete(this);
-    }
-  }
-  vi.stubGlobal("ResizeObserver", MockResizeObserver);
-  return (nextWidth: number) => {
-    currentWidth = nextWidth;
-    act(() => {
-      for (const [obs, rec] of observers) {
-        for (const target of rec.targets) {
-          rec.cb([{ target, contentRect: { width: nextWidth } } as unknown as ResizeObserverEntry], obs);
-        }
-      }
-    });
-  };
+async function backToProviders(user: ReturnType<typeof userEvent.setup>) {
+  if (screen.queryByRole("region", { name: /^Sign in to / })) await user.click(screen.getByRole("button", { name: "Back" }));
+  if (!screen.queryByRole("region", { name: "Providers" })) await user.click(screen.getByRole("button", { name: "Back" }));
 }
+
+async function providerButton(vendor: ProviderStatusItem["vendor"]) {
+  return waitFor(() => within(screen.getByRole("group", { name: vendorLabel(vendor) })).getByRole("button"));
+}
+
+async function openProvider(user: ReturnType<typeof userEvent.setup>, vendor: ProviderStatusItem["vendor"]) {
+  await backToProviders(user);
+  await user.click(await providerButton(vendor));
+}
+
+async function switchProviderAccount(user: ReturnType<typeof userEvent.setup>) {
+  const trigger = await screen.findByRole("button", { name: "Switch account" });
+  expect(trigger).not.toHaveAttribute("aria-disabled", "true");
+  await user.click(trigger);
+}
+
+async function answer(name: string) {
+  const question = screen.getByRole("group", { name: /^(Sign out of|Remove ).*\?$/ });
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, SETTLE_MS)));
+  await pointerClick(within(question).getByRole("button", { name }));
+}
+
+async function selectMethod(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole("combobox", { name: "Sign in with" }));
+  await user.click(await screen.findByRole("option", { name }));
+}
+
+const remoteKey = PROVIDERS_QUERY_KEY(TOKYO_ID);
+const remoteAccount = () => queryClient.getQueryData<ProvidersStatusResponse>(remoteKey)?.providers[0]?.accountSummary;
+const refreshRemote = () => act(async () => { await queryClient.invalidateQueries({ queryKey: remoteKey }); });
 
 describe("remote sign-in synchronization", () => {
   async function prepareFlow({ switchAccount = false, deviceCode = false, starting = false, prior = "", legacy = false } = {}) {
@@ -282,37 +283,36 @@ describe("remote sign-in synchronization", () => {
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     const devices = { devices: [makeDeviceView(macInfo), makeDeviceView(tokyoInfo)], onChanged: vi.fn() };
     render(<SettingsDialogFixture open section="providers" device={TOKYO_ID} onOpenChange={() => {}} notify={notify} devices={devices} />);
-    const row = await screen.findByTestId(`provider-row-${item.vendor}`);
-    await user.click(within(row).getByRole("button"));
-    if (switchAccount) await user.click(await screen.findByRole("button", { name: "Switch account" }));
+    await user.click(await screen.findByRole("button", { name: new RegExp(item.label) }));
+    if (switchAccount) await switchProviderAccount(user);
     const pane = await screen.findByRole("region", { name: `Sign in to ${item.label}` });
-    if (!switchAccount && !deviceCode) await user.click(within(pane).getByRole("tab", { name: "Browser" }));
+    if (!switchAccount && !deviceCode) await selectMethod(user, "Browser");
     const poll = async (next: ProviderStatusItem["authFlow"]) => {
       item = { ...item, availability: "available", accountSummary: "ready@example.test", authFlow: next };
       await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS + 50));
-      await within(row).findByText("ready@example.test");
+      expect(remoteAccount()).toBe("ready@example.test");
     };
     const refreshVersion = async () => {
       item = { ...item, version: "new-version" };
-      await user.click(screen.getByRole("button", { name: "Refresh" }));
+      await refreshRemote();
     };
-    return { api, user, pane, poll, flow, open, vendor: item.vendor, update, row, refreshVersion };
+    return { api, user, pane, poll, flow, open, vendor: item.vendor, update, refreshVersion };
   }
 
   async function openFlow(options: Parameters<typeof prepareFlow>[0] = {}) {
     const setup = await prepareFlow(options);
     const { pane, user } = setup;
     await user.click(within(pane).getByRole("button", { name: options.deviceCode ? "Get device code" : "Open sign-in page" }));
-    await within(pane).findByText(options.deviceCode ? "ABCD" : "Waiting for browser…");
+    await within(pane).findByText(options.deviceCode ? "ABCD" : "Waiting for your browser");
     return setup;
   }
 
   it.each(["same", "unrelated", "other client"])("finishes a switch after changing methods only for the displayed verification (%s)", async (result) => {
     const { api, user, pane, flow, update, poll } = await openFlow({ switchAccount: true });
     api.providerAuthCancel = () => update({ ...flow, phase: "verifying" });
-    await user.click(within(pane).getByRole("tab", { name: "Device code" }));
+    await selectMethod(user, "Device code");
     expect(await within(pane).findByText("Verifying…")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await refreshRemote();
     expect(within(pane).getByText("Verifying…")).toBeVisible();
     await poll({ ...flow, phase: "succeeded", flowId: result === "unrelated" ? "old" : flow.flowId, ownedByOtherClient: result === "other client" });
     expect(api.callsTo("POST", /auth\/start$/)).toHaveLength(1);
@@ -330,7 +330,7 @@ describe("remote sign-in synchronization", () => {
   ] as const)("serializes reopened starts through cleanup (%s, %s)", async (scenario, phase) => {
     const switchAccount = scenario === "account" || scenario === "empty account" || scenario === "succeeded";
     const legacy = scenario === "legacy" || scenario === "read error";
-    const { api, user, row, flow, open, update, poll, refreshVersion } = await prepareFlow({ switchAccount, prior: legacy ? "cancelled" : scenario, legacy });
+    const { api, user, vendor, flow, open, update, poll, refreshVersion } = await prepareFlow({ switchAccount, prior: legacy ? "cancelled" : scenario, legacy });
     const first = deferred<void>();
     const cleanup = deferred<void>();
     const next = switchAccount ? { ...flow, flowId: "next", authorizeUrl: "https://example.test/next" }
@@ -348,10 +348,10 @@ describe("remote sign-in synchronization", () => {
       return response;
     };
     await user.click(screen.getByRole("button", { name: "Open sign-in page" }));
-    if (!switchAccount) await user.click(screen.getByRole("button", { name: "Done" }));
-    await user.click(within(row).getByRole("button"));
-    if (switchAccount) await user.click(await screen.findByRole("button", { name: "Switch account" }));
-    if (switchAccount && scenario !== "account") await user.click(screen.getByRole("tab", { name: "Device code" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await openProvider(user, vendor);
+    if (switchAccount) await switchProviderAccount(user);
+    if (switchAccount && scenario !== "account") await selectMethod(user, "Device code");
     await user.click(await screen.findByRole("button", { name: scenario === "account" ? "Open sign-in page" : "Get device code" }));
     expect(starts).toBe(1);
     if (scenario === "refreshed" || scenario === "empty account") update(null, 1);
@@ -361,7 +361,7 @@ describe("remote sign-in synchronization", () => {
     expect(starts).toBe(1);
     if (scenario === "expired" || scenario === "cleared" || scenario === "replacement") {
       update(scenario === "replacement" ? next : scenario === "expired" ? { ...flow, phase: "expired" } : null, 4);
-      await user.click(screen.getByRole("button", { name: "Refresh" }));
+      await refreshRemote();
     }
     const read = deferred<void>();
     const status = api.providersStatus;
@@ -405,7 +405,7 @@ describe("remote sign-in synchronization", () => {
     };
     await user.click(within(pane).getByRole("button", { name: "Open sign-in page" }));
     update({ ...flow, phase: "succeeded" }, 4);
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await refreshRemote();
     expect(pane).toBeVisible();
     await act(async () => start.resolve());
     expect(await screen.findByRole("button", { name: "Switch account" })).toBeVisible();
@@ -431,7 +431,7 @@ describe("remote sign-in synchronization", () => {
       await start.promise;
       return update({ ...flow, flowId: "next", methodId: "device_code", phase: "waiting_device_code", userCode: "NEXT" }, seq(5));
     };
-    await user.click(within(pane).getByRole("tab", { name: "Device code" }));
+    await selectMethod(user, "Device code");
     await user.click(within(pane).getByRole("button", { name: "Get device code" }));
     for (const gate of order === "before" ? [pending, start] : [start, pending]) await act(async () => gate.resolve());
     await act(() => vi.advanceTimersByTimeAsync(50));
@@ -443,7 +443,7 @@ describe("remote sign-in synchronization", () => {
     await poll({ ...flow, phase: "verifying" });
     expect(within(pane).getByText("Verifying…")).toBeVisible();
     expect(within(pane).queryByRole("textbox")).toBeNull();
-    expect(within(pane).queryByText(/Copy|Open|ABCD|Waiting/)).toBeNull();
+    expect.soft(within(pane).queryAllByText(/Copy|Open|ABCD|Waiting/)).toEqual([]);
     expect(within(pane).getByRole("button", { name: "Cancel" })).toBeEnabled();
     await poll({ ...flow, phase: "succeeded" });
     expect(pane).not.toBeInTheDocument();
@@ -462,7 +462,7 @@ describe("remote sign-in synchronization", () => {
   });
 
   it.each(["failed", "expired"] as const)("offers retry after %s until a refresh confirms external sign-in", async (phase) => {
-    const { api, user, pane, flow, update, vendor } = await openFlow();
+    const { api, pane, flow, update } = await openFlow();
     const terminal = { ...flow, phase, error: "Sign-in interrupted", authorizeUrl: null };
     const { body } = update(terminal);
     await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS + 50));
@@ -472,8 +472,8 @@ describe("remote sign-in synchronization", () => {
       status: 200,
       body: { ...makeMixedProviders(), providers: [{ ...body, availability: "available", accountSummary: "ready@example.test" }] },
     });
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
-    await within(screen.getByTestId(`provider-row-${vendor}`)).findByText("ready@example.test");
+    await refreshRemote();
+    expect(remoteAccount()).toBe("ready@example.test");
     expect(pane).not.toBeInTheDocument();
     expect(api.callsTo("POST", /auth\/cancel$/)).toHaveLength(0);
   });
@@ -498,7 +498,7 @@ describe("remote sign-in synchronization", () => {
   });
 
   it("keeps a remote verification visible when leaving during submit and reopening before cleanup returns", async () => {
-    const { api, user, pane, poll, flow, vendor, update, open } = await openFlow({ switchAccount: true });
+    const { api, user, pane, poll, flow, update, open } = await openFlow({ switchAccount: true });
     const submit = deferred<void>();
     const cleanup = deferred<void>();
     const verifying = { ...flow, phase: "verifying" as const };
@@ -515,10 +515,12 @@ describe("remote sign-in synchronization", () => {
     await user.type(within(pane).getByRole("textbox"), "callback");
     await user.click(within(pane).getByRole("button", { name: "Submit" }));
     expect(api.callsTo("POST", /auth\/submit$/)).toHaveLength(1);
-    expect(within(pane).getByText("Waiting for browser…")).toBeVisible();
-    await user.click(within(screen.getByTestId(`provider-row-${vendor}`)).getByRole("button"));
-    await user.click(await screen.findByRole("button", { name: "Switch account" }));
-    expect(screen.getByText("Waiting for browser…")).toBeVisible();
+    expect(within(pane).getByText("Waiting for your browser")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Sign out" })).toHaveAttribute("aria-disabled", "true");
+    await switchProviderAccount(user);
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(screen.getByText("Waiting for your browser")).toBeVisible();
     expect(open).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "Open sign-in page" }));
     expect(api.callsTo("POST", /auth\/start$/)).toHaveLength(1);
@@ -547,12 +549,11 @@ describe("remote sign-in synchronization", () => {
       await cleanup.promise;
       return response;
     };
-    await user.click(within(pane).getByRole("button", { name: "Done" }));
+    await user.click(within(pane).getByRole("button", { name: "Back" }));
     await poll(null);
     await act(async () => { cleanup.resolve(); });
-    const row = screen.getByTestId(`provider-row-${vendor}`);
-    await user.click(within(row).getByRole("button"));
-    expect(row).toHaveTextContent("ready@example.test");
+    await user.click(screen.getByRole("button", { name: vendorLabel(vendor) }));
+    expect(screen.getByText("ready@example.test")).toBeVisible();
     expect(screen.queryByText("Verifying…")).toBeNull();
   });
 
@@ -578,24 +579,38 @@ describe("remote sign-in synchronization", () => {
       authFlow: change.startsWith("cancel") ? waiting : null,
     };
     api.providersStatus = () => ({ status: 200, body: { ...makeMixedProviders(), providers: [newer] } });
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await refreshRemote();
     if (newer.authFlow) await user.click(await within(pane).findByRole("button", { name: "Cancel" }));
     await act(async () => { start.resolve(); });
-    expect(screen.queryByText("stale@example.test")).toBeNull();
+    expect(remoteAccount()).not.toBe("stale@example.test");
     expect(await within(pane).findByRole("button", { name: "Open sign-in page" })).toBeEnabled();
-    expect(within(pane).queryByText("Waiting for browser…")).toBeNull();
+    expect(within(pane).queryByText("Waiting for your browser")).toBeNull();
     expect(open).toHaveBeenCalledTimes(1);
-    if (change === "account") expect(screen.getByText("new@example.test")).toBeVisible();
+    if (change === "account") expect(remoteAccount()).toBe("new@example.test");
   });
 
   it("conditionally cleans up a starting flow and never retries an old daemon rejection", async () => {
     const { api, user, pane, flow } = await openFlow({ starting: true });
     api.providerAuthCancel = () => ({ status: 400, body: { error: "Unknown key onlyIfWaiting" } });
-    await user.click(within(pane).getByRole("tab", { name: "Device code" }));
-    await user.click(within(pane).getByRole("tab", { name: "Browser" }));
+    await selectMethod(user, "Device code");
+    await selectMethod(user, "Browser");
     expect(within(pane).getByRole("button", { name: "Cancel" })).toBeEnabled();
     expect(api.callsTo("POST", /auth\/cancel$/).map((c) => c.body)).toEqual([{ flowId: flow.flowId, onlyIfWaiting: true }]);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("never exposes a different window's verification as a local sign-in action", async () => {
+    const { api, pane, user, flow, update, open } = await openFlow({ switchAccount: true });
+    await selectMethod(user, "API key");
+    const before = api.callsTo("POST", /auth\/cancel$/).length;
+    expect(before).toBe(1);
+    update({ ...flow, flowId: "other", phase: "verifying", ownedByOtherClient: true });
+    await refreshRemote();
+    expect(within(pane).getByText("Sign-in is open in another window")).toBeVisible();
+    expect(within(pane).queryByRole("button", { name: /Cancel|Save|Open|Copy/ })).toBeNull();
+    await user.click(within(pane).getByRole("button", { name: "Back" }));
+    expect(api.callsTo("POST", /auth\/cancel$/)).toHaveLength(before);
+    expect(open).toHaveBeenCalledTimes(1);
   });
 
   it("keeps explicit cancellation available during verification", async () => {
@@ -609,8 +624,9 @@ describe("remote sign-in synchronization", () => {
     const { api, pane, poll, flow, user } = await openFlow();
     await poll({ ...flow, phase: "verifying" });
     expect(within(pane).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    await user.click(within(pane).getByRole("button", { name: "Back" }));
     await user.click(screen.getByRole("combobox", { name: "Computer" }));
-    await user.click(await screen.findByRole("option", { name: "This computer" }));
+    await user.click(await screen.findByRole("option", { name: "Mac" }));
     expect(pane).not.toBeInTheDocument();
     expect(api.callsTo("POST", /auth\/cancel$/)).toHaveLength(0);
   });
@@ -624,8 +640,8 @@ describe("remote sign-in synchronization", () => {
       status: 200,
       body: { ...mixed, providers: [{ ...mixed.providers[2]!, availability: "available", accountSummary: "ready@example.test" }] },
     });
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
-    await screen.findByText("ready@example.test");
+    await refreshRemote();
+    expect(remoteAccount()).toBe("ready@example.test");
     expect(pane).not.toBeInTheDocument();
     expect(api.callsTo("POST", /auth\/cancel$/)).toHaveLength(1);
   });
@@ -637,13 +653,12 @@ describe("remote sign-in synchronization", () => {
     api.providerAuthCancel = () => ({ status: 200, body: { ...ready, authFlow: { ...flow, phase: "verifying" } } });
     await poll(flow);
     expect(pane).not.toBeInTheDocument();
-    const row = screen.getByTestId(`provider-row-${vendor}`);
-    await user.click(within(row).getByRole("button", { name: /Account/ }));
-    await user.click(await screen.findByRole("button", { name: "Switch account" }));
+    await user.click(screen.getByRole("button", { name: vendorLabel(vendor) }));
+    await switchProviderAccount(user);
     expect(await screen.findByText("Verifying…")).toBeVisible();
     api.providersStatus = () => ({ status: 200, body: { ...mixed, providers: [{ ...ready, authFlow: flow }] } });
     await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS + 50));
-    expect(await screen.findByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+    expect(await screen.findByPlaceholderText("Code or redirect URL")).toBeVisible();
   });
 
   it("closes without cancelling another client", async () => {
@@ -661,41 +676,35 @@ describe("remote sign-in synchronization", () => {
     await poll({ ...flow, phase: "failed", error: "Login failed" });
     expect(within(pane).getByText("Login failed")).toBeVisible();
     await user.click(within(pane).getByRole("button", { name: "Open sign-in page" }));
-    expect(await within(pane).findByText("Waiting for browser…")).toBeVisible();
+    expect(await within(pane).findByText("Waiting for your browser")).toBeVisible();
   });
 });
 
-describe("桌面端 Settings → Providers", () => {
-  it("6 家统一渲染 3 种状态（绿点 Account… / 琥珀点 Sign in… / 灰点 Install），底部无重名 Capabilities/Vendor sync，零 · 拼接", async () => {
+describe("Desktop Providers settings", () => {
+  it("distinguishes installed, signed-out and missing providers", async () => {
     const api = new FakeApi(makeSnapshot({}));
     const mixed = makeMixedProviders();
     api.providersStatus = () => ({ status: 200, body: mixed });
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    await within(panel).findByText("alice@example.com");
+    await providerButton(AGENT_VENDORS[0]);
 
-    expect(panel.textContent).not.toContain("·");
-    expect(within(panel).queryByRole("region", { name: "Capabilities" })).toBeNull();
-    expect(within(panel).queryByRole("button", { name: "Scan…" })).toBeNull();
-    expect(within(panel).queryByRole("region", { name: "Environment" })).toBeNull();
-    expect(within(panel).queryByRole("combobox", { name: "Computer" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Providers" }).textContent).not.toContain("·");
+    expect(screen.queryByRole("region", { name: "Capabilities" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Scan…" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Environment" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Computer" })).toBeNull();
 
-    const row0 = within(panel).getByTestId(`provider-row-${AGENT_VENDORS[0]}`);
-    expect(row0.querySelector("[data-tone='ready']")).not.toBeNull();
-    expect(within(row0).getByRole("button", { name: /Account/ })).toBeVisible();
-
-    const row1 = within(panel).getByTestId(`provider-row-${AGENT_VENDORS[1]}`);
-    expect(row1.querySelector("[data-tone='caution']")).not.toBeNull();
-    expect(within(row1).getByRole("button", { name: /Sign in/ })).toBeVisible();
-
-    const row4 = within(panel).getByTestId(`provider-row-${AGENT_VENDORS[4]}`);
-    expect(row4.querySelector("[data-tone='muted']")).not.toBeNull();
-    expect(within(row4).getByRole("button", { name: /Install/ })).toBeVisible();
+    for (const item of mixed.providers) expect(screen.getByRole("group", { name: item.label })).toBeVisible();
+    expect(await providerButton(AGENT_VENDORS[0])).not.toHaveTextContent("Signed out");
+    expect(await providerButton(AGENT_VENDORS[1])).toHaveTextContent("Signed out");
+    expect(await providerButton(AGENT_VENDORS[4])).toHaveAccessibleName("Install " + vendorLabel(AGENT_VENDORS[4]));
+    await userEvent.click(await providerButton(AGENT_VENDORS[0]));
+    expect(screen.getByText("alice@example.com")).toBeVisible();
   });
 
-  it("一键 Install → 轮询进度 → 失败时折叠日志按需展开脱敏输出 → Retry 装完自动联动刷新 models 缓存并停止轮询", async () => {
+  it("polls installation, reveals failure logs on demand, retries and refreshes models on completion", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = new FakeApi(makeSnapshot({}));
     let currentStatus = makeMixedProviders();
@@ -727,20 +736,17 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const row = await screen.findByTestId(`provider-row-${targetVendor}`);
+    await providerButton(targetVendor);
+    const row = screen.getByRole("group", { name: vendorLabel(targetVendor) });
 
-    // 初始静止态不轮询
     await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS * 3));
     expect(api.callsTo("GET", /^\/api\/providers$/)).toHaveLength(1);
 
-    // 点击 Install 进入进行中并开启轮询
     fireEvent.click(within(row).getByRole("button", { name: /Install/ }));
     expect(await within(row).findByText("Downloading archive…")).toBeVisible();
-    // 进行中的状态只在左边写一遍（流光的进度词），右边不再放一个不能点的 Installing… 胶囊
     expect(within(row).queryByRole("button", { name: "Installing…" })).toBeNull();
     expect(within(row).getByRole("button", { name: new RegExp(`Cancel ${vendorLabel(targetVendor)}`) })).toBeVisible();
 
-    // 模拟任务失败：默认收起日志，点 Show log 才展开
     currentStatus = {
       ...currentStatus,
       providers: currentStatus.providers.map((p) =>
@@ -763,19 +769,17 @@ describe("桌面端 Settings → Providers", () => {
       ),
     };
     await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS + 50));
-    // 行下只写一句人话，进程的原始报错放悬停提示
-    const failure = await within(row).findByRole("alert");
-    expect(failure).toHaveTextContent(/^Install failed$/);
-    expect(failure).toHaveAttribute("title", "Download failed: network timeout");
-    expect(within(row).queryByTestId("provider-job-log")).toBeNull();
-
-    fireEvent.click(within(row).getByRole("button", { name: /Show log/ }));
-    expect(within(row).getByTestId("provider-job-log")).toHaveTextContent("curl: (28) Connection timed out");
-    fireEvent.click(within(row).getByRole("button", { name: /Hide log/ }));
-    expect(within(row).queryByTestId("provider-job-log")).toBeNull();
-
-    // 点击 Retry 重新安装并成功完成 → 自动联动刷新 /api/models 且停止轮询
-    fireEvent.click(within(row).getByRole("button", { name: /Retry/ }));
+    const failure = await screen.findByRole("alert");
+    expect(failure).toHaveTextContent("Couldn’t install " + vendorLabel(targetVendor));
+    const log = /curl: \(28\) Connection timed out/;
+    expect(screen.queryByText(log)).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Install log" });
+    fireEvent.click(toggle);
+    expect(screen.getByText(log)).toBeVisible();
+    fireEvent.click(toggle);
+    expect(screen.queryByText(log)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS));
+    await pointerClick(within(failure).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(within(row).getByRole("button", { name: new RegExp(`Cancel ${vendorLabel(targetVendor)}`) })).toBeVisible());
     currentStatus = {
       ...currentStatus,
@@ -803,7 +807,7 @@ describe("桌面端 Settings → Providers", () => {
       ),
     };
     await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS + 50));
-    expect(await within(row).findByRole("button", { name: /Sign in/ })).toBeVisible();
+    expect(await providerButton(targetVendor)).toHaveTextContent("Signed out");
     await waitFor(() => expect(api.callsTo("GET", /^\/api\/models$/)).toHaveLength(1));
 
     const providerGetCountAfterDone = api.callsTo("GET", /^\/api\/providers$/).length;
@@ -811,7 +815,7 @@ describe("桌面端 Settings → Providers", () => {
     expect(api.callsTo("GET", /^\/api\/providers$/)).toHaveLength(providerGetCountAfterDone);
   });
 
-  it("多设备 Computer 切换至远端 Tokyo：自动走 /d/<tokyo>/api/providers/*，远端默认选中 Device code，也支持 Browser 回环回调粘贴与多子模型商 API Key", async () => {
+  it("routes remote sign-in, browser callbacks and model provider keys to Tokyo", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     let mixed = makeMixedProviders();
@@ -849,45 +853,40 @@ describe("桌面端 Settings → Providers", () => {
         devices={devices}
       />,
     );
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
     await waitFor(() =>
       expect(api.callsTo("GET", new RegExp(`^/d/${TOKYO_ID}/api/providers$`))).toHaveLength(1),
     );
-    const computerSelect = within(panel).getByRole("combobox", { name: "Computer" });
+    const computerSelect = screen.getByRole("combobox", { name: "Computer" });
     expect(computerSelect).toHaveTextContent("Tokyo");
 
-    // 1. 远端打开 preferDeviceCodeWhenRemote 的厂商（v2）→ 默认选中 Device code（页内分栏，无嵌套弹窗）
     const v2 = AGENT_VENDORS[2]!;
-    await user.click(within(within(panel).getByTestId(`provider-row-${v2}`)).getByRole("button", { name: /Sign in/ }));
+    await openProvider(user, v2);
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    let detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v2)}` });
-    const methodGroup = within(detail).getByRole("tablist", { name: "Sign-in method" });
-    expect(within(methodGroup).getByRole("tab", { name: "Device code" })).toHaveAttribute("aria-selected", "true");
+    let detail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v2)}` });
+    expect(within(detail).getByRole("combobox", { name: "Sign in with" })).toHaveTextContent("Device code");
 
     await user.click(within(detail).getByRole("button", { name: "Get device code" }));
-    expect(await within(detail).findByTestId("device-user-code")).toHaveTextContent("WXYZ-5678");
+    expect(await within(detail).findByText("WXYZ-5678")).toBeVisible();
     expect(within(detail).getByRole("button", { name: "Open verification page" })).toBeVisible();
     expect(api.callsTo("POST", new RegExp(`^/d/${TOKYO_ID}/api/providers/${v2}/auth/start$`))[0]!.body).toEqual({
       methodId: "device_code",
       remoteHint: true,
     });
 
-    // 2. 切到 Browser 方式 → 远端常驻粘贴回环回调 URL 输入框，粘贴提交后自动完成收起详情栏且底栏无重复 Back
-    await user.click(within(methodGroup).getByRole("tab", { name: "Browser" }));
+    await selectMethod(user, "Browser");
     await user.click(within(detail).getByRole("button", { name: "Open sign-in page" }));
-    const pasteInput = await within(detail).findByPlaceholderText("Paste code or redirect URL…");
+    const pasteInput = await within(detail).findByPlaceholderText("Code or redirect URL");
     await user.type(pasteInput, "http://127.0.0.1:54321/auth/callback?code=ok_code&state=st1");
-    expect(within(detail).queryByRole("button", { name: "Back" })).toBeNull();
+    expect(within(detail).getByRole("button", { name: "Back" })).toBeVisible();
     await user.click(within(detail).getByRole("button", { name: "Submit" }));
     await waitFor(() =>
       expect(api.callsTo("POST", new RegExp(`^/d/${TOKYO_ID}/api/providers/${v2}/auth/submit$`))).toHaveLength(1),
     );
-    await waitFor(() => expect(within(panel).queryByRole("region", { name: `Sign in to ${vendorLabel(v2)}` })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: `Sign in to ${vendorLabel(v2)}` })).toBeNull());
 
-    // 3. 多子模型商聚合厂商（v3）→ Model provider 下拉切换子目标并保存 API Key
     const v3 = AGENT_VENDORS[3]!;
-    await user.click(within(within(panel).getByTestId(`provider-row-${v3}`)).getByRole("button", { name: /Sign in/ }));
-    detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v3)}` });
+    await openProvider(user, v3);
+    detail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v3)}` });
     const subSelect = within(detail).getByRole("combobox", { name: "Model provider" });
     await user.click(subSelect);
     const subListbox = await screen.findByRole("listbox");
@@ -904,10 +903,10 @@ describe("桌面端 Settings → Providers", () => {
         apiKey: "sk-live-secret-key",
       }),
     );
-    await waitFor(() => expect(within(panel).queryByRole("region", { name: `Sign in to ${vendorLabel(v3)}` })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: `Sign in to ${vendorLabel(v3)}` })).toBeNull());
   });
 
-  it("Account… 管理窗：支持一键 Update 与 Sign out；Windows 缺 Git 时展示临时 Environment 安装框", async () => {
+  it("offers Git installation on Windows, account updates and confirmed sign-out", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const winMissingGit: ProvidersStatusResponse = {
@@ -920,47 +919,41 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    const envRegion = await within(panel).findByRole("region", { name: "Environment" });
+    const envRegion = await screen.findByRole("group", { name: "Git" });
     expect(within(envRegion).getByText("Git")).toBeVisible();
     await user.click(within(envRegion).getByRole("button", { name: "Install" }));
     expect(api.callsTo("POST", /^\/api\/providers\/environment\/git\/install$/)).toHaveLength(1);
 
-    // 重新渲染测试页内 Account 分栏：无框选中态 + 行内 Sign out 二次确认与取消 + 确认后退出
     api.providersStatus = () => ({ status: 200, body: makeMixedProviders() });
     resetQueryClient();
     const { unmount } = render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
     unmount();
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel2 = await screen.findByRole("tabpanel", { name: "Providers" });
+
     const v0 = AGENT_VENDORS[0]!;
-    const rowBtn = within(within(panel2).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ });
-    await user.click(rowBtn);
-    expect(rowBtn).toHaveAttribute("data-selected", "true");
-    expect(rowBtn.className).not.toContain("tile-open");
+    await openProvider(user, v0);
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    const accountPane = await within(panel2).findByRole("region", { name: vendorLabel(v0) });
+    const accountPane = await screen.findByRole("region", { name: vendorLabel(v0) });
     expect(within(accountPane).getByText("Account")).toBeVisible();
     expect(within(accountPane).getByText("alice@example.com")).toBeVisible();
-    expect(within(accountPane).getByText("CLI version")).toBeVisible();
+    expect(within(accountPane).getByText("Version")).toBeVisible();
     expect(within(accountPane).getByRole("button", { name: "Update" })).toBeVisible();
     expect(within(accountPane).getByRole("button", { name: "Switch account" })).toBeVisible();
-    expect(within(accountPane).getByRole("button", { name: "Done" })).toBeVisible();
+    expect(within(accountPane).getByRole("button", { name: "Back" })).toBeVisible();
     const signOutTrigger = within(accountPane).getByRole("button", { name: "Sign out" });
-    expect(signOutTrigger).toHaveClass("info-action", "info-action-danger");
-    expect(signOutTrigger).not.toHaveClass("info-row");
+    expect(signOutTrigger).toHaveClass("t-set-main");
     await user.click(signOutTrigger);
     expect(within(accountPane).getByText(`Sign out of ${vendorLabel(v0)}?`)).toBeVisible();
-    await user.click(within(accountPane).getByRole("button", { name: "Cancel" }));
+    await answer("Cancel");
     expect(within(accountPane).queryByText(`Sign out of ${vendorLabel(v0)}?`)).toBeNull();
     expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/logout$`))).toHaveLength(0);
     await user.click(within(accountPane).getByRole("button", { name: "Sign out" }));
-    await user.click(within(accountPane).getByRole("button", { name: "Sign out" }));
+    await answer("Sign out");
     await waitFor(() => expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/logout$`))).toHaveLength(1));
-    await waitFor(() => expect(within(panel2).queryByRole("region", { name: vendorLabel(v0) })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: vendorLabel(v0) })).toBeNull());
   });
 
-  it("桌面首次打开 0 家可用时（守护进程已建好默认 PM）自动弹出 Settings → Providers，并支持从 NewPmDialog 点 Add provider… 跳转", async () => {
+  it("guides a fresh desktop with no providers and reopens Providers from new project setup", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot());
     api.models = () => ({
@@ -976,28 +969,28 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
     installFakeWebSocket();
 
-    render(<App />);
-    const tablist = await screen.findByRole("tablist", { name: "Settings categories" });
-    expect(within(tablist).getByRole("tab", { name: "Providers" })).toHaveAttribute("aria-selected", "true");
+    await import("../next/index.tsx");
+    await act(async () => { render(<App />); });
+    const navigation = await screen.findByRole("navigation", { name: "Settings sections" });
+    expect(within(navigation).getByRole("button", { name: "Providers" })).toHaveAttribute("aria-current", "true");
     expect(localStorage.getItem(PROVIDERS_GUIDED_KEY)).toBe("1");
 
-    // 关掉设置弹窗，在单机常驻的本机格子切出工作区，打开 New project manager：0 家可用时自动展开 More settings，厂商下拉末尾带 Add provider…
     await user.click(screen.getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByRole("tablist", { name: "Settings categories" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull());
 
-    act(() => FakeWebSocket.last.open());
-    await user.click(screen.getByRole("button", { name: "New project manager" }));
+    await act(async () => { FakeWebSocket.last.open(); });
+    await user.click(await screen.findByRole("button", { name: /^New project manager on / }));
     const newPmDialog = await screen.findByRole("dialog", { name: "New project manager" });
-    const providerSelect = await within(newPmDialog).findByRole("combobox", { name: "Provider" });
-    await user.click(providerSelect);
-    await user.click(await screen.findByRole("option", { name: "Add provider…" }));
+    const settings = await within(newPmDialog).findByRole("button", { name: "Settings" });
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, SETTLE_MS)));
+    await pointerClick(settings);
 
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New project manager" })).toBeNull());
-    const reopenedTablist = await screen.findByRole("tablist", { name: "Settings categories" });
-    expect(within(reopenedTablist).getByRole("tab", { name: "Providers" })).toHaveAttribute("aria-selected", "true");
+    const reopenedNavigation = await screen.findByRole("navigation", { name: "Settings sections" });
+    expect(within(reopenedNavigation).getByRole("button", { name: "Providers" })).toHaveAttribute("aria-current", "true");
   });
 
-  it("冷启动 availability 为 unknown 且无本地身份摘要时：显示琥珀点 Not signed in 与 Sign in…，绝不假装绿点已登录", async () => {
+  it("offers sign-in for unknown availability without a local account", async () => {
     const coldUnknown = makeMixedProviders();
     const [v0] = AGENT_VENDORS;
     const body: ProvidersStatusResponse = {
@@ -1019,15 +1012,14 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    const row = await within(panel).findByTestId(`provider-row-${v0}`);
-    expect(row.querySelector("[data-tone='caution']")).not.toBeNull();
-    expect(within(row).getByText("Not signed in")).toBeInTheDocument();
-    expect(within(row).getByRole("button", { name: `Sign in to ${vendorLabel(v0!)}` })).toBeInTheDocument();
-    expect(within(row).queryByRole("button", { name: `Account for ${vendorLabel(v0!)}` })).toBeNull();
+    const button = await providerButton(v0!);
+    expect(button).toHaveTextContent("Signed out");
+    await userEvent.click(button);
+    expect(screen.getByRole("region", { name: "Sign in to " + vendorLabel(v0!) })).toBeVisible();
+    expect(screen.queryByText("Account")).toBeNull();
   });
 
-  it("keeps Show log when an install fails after the executable is already in place", async () => {
+  it("keeps the install log when an install fails after the executable is already in place", async () => {
     const mixed = makeMixedProviders();
     const v1 = AGENT_VENDORS[1]!;
     const body: ProvidersStatusResponse = {
@@ -1055,45 +1047,33 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    const row = await within(panel).findByTestId(`provider-row-${v1}`);
-    expect(within(row).getByRole("alert")).toHaveTextContent(/^Install failed$/);
-    expect(within(row).getByRole("button", { name: `Sign in to ${vendorLabel(v1)}` })).toBeInTheDocument();
-    expect(within(row).queryByRole("button", { name: new RegExp(`Retry ${vendorLabel(v1)}`) })).toBeNull();
-    fireEvent.click(within(row).getByRole("button", { name: `Show log for ${vendorLabel(v1)}` }));
-    const jobLog = within(row).getByTestId("provider-job-log");
-    expect(jobLog).toHaveTextContent("Error during cleanup");
-    expect(jobLog.className).toContain("break-words");
-    expect(jobLog.className).not.toContain("break-all");
+    const button = await providerButton(v1);
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t install " + vendorLabel(v1));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await userEvent.click(button);
+    expect(screen.getByRole("region", { name: "Sign in to " + vendorLabel(v1) })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Install log" }));
+    expect(screen.getByText(/Error during cleanup/)).toBeVisible();
   });
 
-  it("puts each sign-in form inside the panel its method tab controls and renders Account type as an inline select", async () => {
+  it("changes the sign-in form and account type with the selectors", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     api.providersStatus = () => ({ status: 200, body: makeMixedProviders() });
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
     const v1 = AGENT_VENDORS[1]!;
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    const detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
-    const controlled = (tab: HTMLElement) => {
-      const target = document.getElementById(tab.getAttribute("aria-controls") ?? "");
-      expect(target).toHaveAttribute("role", "tabpanel");
-      expect(target).toHaveAttribute("aria-labelledby", tab.id);
-      return target!;
-    };
-    const methods = within(detail).getByRole("tablist", { name: "Sign-in method" });
-    const methodPanel = controlled(within(methods).getByRole("tab", { selected: true }));
-    expect(within(methodPanel).queryByRole("tablist")).toBeNull();
-    const accountType = within(methodPanel).getByRole("combobox", { name: "Account type" });
+    await openProvider(user, v1);
+    const detail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    const accountType = within(detail).getByRole("combobox", { name: "Account type" });
     expect(accountType).toHaveTextContent("Personal Google");
     await user.click(accountType);
     await user.click(await screen.findByRole("option", { name: "Gemini Enterprise" }));
     expect(accountType).toHaveTextContent("Gemini Enterprise");
-    await user.click(within(methods).getByRole("tab", { name: "API key" }));
-    expect(within(controlled(within(methods).getByRole("tab", { selected: true }))).getByPlaceholderText("AIza...")).toBeInTheDocument();
+    await selectMethod(user, "API key");
+    expect(within(detail).getByPlaceholderText("AIza...")).toBeVisible();
+    expect(accountType).not.toBeInTheDocument();
   });
 
   it("shows a signed-out provider as signed out when it has a saved key", async () => {
@@ -1110,10 +1090,10 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const row = await screen.findByTestId(`provider-row-${vendor}`);
-    expect(row.querySelector("[data-tone='caution']")).not.toBeNull();
-    expect(within(row).getByText("Not signed in")).toBeInTheDocument();
-    expect(within(row).getByRole("button", { name: `Account for ${vendorLabel(vendor)}` })).toBeInTheDocument();
+    const button = await providerButton(vendor);
+    expect(button).toHaveTextContent("Signed out");
+    await userEvent.click(button);
+    expect(screen.getByText("Account")).toBeVisible();
   });
 
   it("keeps the account pane open and displays the readable error when sign-out fails", async () => {
@@ -1127,16 +1107,15 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
     const v0 = AGENT_VENDORS[0]!;
-    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-    const accountPane = await within(panel).findByRole("region", { name: vendorLabel(v0) });
+    await openProvider(user, v0);
+    const accountPane = await screen.findByRole("region", { name: vendorLabel(v0) });
     await user.click(within(accountPane).getByRole("button", { name: "Sign out" }));
-    await user.click(within(accountPane).getByRole("button", { name: "Sign out" }));
+    await answer("Sign out");
 
     const alert = await within(accountPane).findByRole("alert");
     expect(alert).toHaveTextContent("Antigravity sign-out failed: Method not found");
-    expect(within(panel).getByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+    expect(screen.getByRole("region", { name: vendorLabel(v0) })).toBeVisible();
   });
 
   it("keeps the account pane open with an error if sign-out returns a provider that is still signed in", async () => {
@@ -1149,15 +1128,14 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-    const accountPane = await within(panel).findByRole("region", { name: vendorLabel(v0) });
+    await openProvider(user, v0);
+    const accountPane = await screen.findByRole("region", { name: vendorLabel(v0) });
     await user.click(within(accountPane).getByRole("button", { name: "Sign out" }));
-    await user.click(within(accountPane).getByRole("button", { name: "Sign out" }));
+    await answer("Sign out");
 
     const alert = await within(accountPane).findByRole("alert");
     expect(alert).toHaveTextContent(/still signed in/i);
-    expect(within(panel).getByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+    expect(screen.getByRole("region", { name: vendorLabel(v0) })).toBeVisible();
   });
 
   it("auto-opens the authorize page once in remote mode when clicking Open sign-in page, including when the URL arrives via poll", async () => {
@@ -1203,11 +1181,10 @@ describe("桌面端 Settings → Providers", () => {
         devices={devices}
       />,
     );
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
     await waitFor(() => expect(api.callsTo("GET", new RegExp(`^/d/${TOKYO_ID}/api/providers$`))).toHaveLength(1));
 
-    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    const detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await openProvider(user, v1);
+    const detail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
     await user.click(within(detail).getByRole("button", { name: "Open sign-in page" }));
     expect(openSpy).toHaveBeenCalledExactlyOnceWith(
       "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback",
@@ -1216,8 +1193,8 @@ describe("桌面端 Settings → Providers", () => {
     );
 
     openSpy.mockClear();
-    await user.click(within(detail).getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(within(panel).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+    await user.click(within(detail).getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
 
     mixed = makeMixedProviders();
     api.providerAuthStart = (vendor, body) => {
@@ -1240,8 +1217,8 @@ describe("桌面端 Settings → Providers", () => {
       return { status: 200, body: starting };
     };
 
-    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    const detail2 = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await openProvider(user, v1);
+    const detail2 = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
     await user.click(within(detail2).getByRole("button", { name: "Open sign-in page" }));
     expect(openSpy).not.toHaveBeenCalled();
 
@@ -1270,7 +1247,7 @@ describe("桌面端 Settings → Providers", () => {
     );
   });
 
-  it("renders DeviceCodePanel when a browser_oauth flow transitions to waiting_device_code", async () => {
+  it("shows a device code when a browser_oauth flow transitions to waiting_device_code", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     let mixed = makeMixedProviders();
@@ -1312,26 +1289,25 @@ describe("桌面端 Settings → Providers", () => {
         devices={devices}
       />,
     );
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
     await waitFor(() => expect(api.callsTo("GET", new RegExp(`^/d/${TOKYO_ID}/api/providers$`))).toHaveLength(1));
 
-    await user.click(within(within(panel).getByTestId(`provider-row-${v3}`)).getByRole("button", { name: /Sign in/ }));
-    const detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v3)}` });
+    await openProvider(user, v3);
+    const detail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v3)}` });
 
     await user.click(within(detail).getByRole("combobox", { name: "Model provider" }));
     await user.click(await screen.findByRole("option", { name: "OpenAI Codex (Configured)" }));
-    const methods = within(detail).getByRole("tablist", { name: "Sign-in method" });
-    await user.click(within(methods).getByRole("tab", { name: "Browser" }));
+
+    await selectMethod(user, "Browser");
     await user.click(within(detail).getByRole("button", { name: "Open sign-in page" }));
 
-    expect(await within(detail).findByTestId("device-user-code")).toHaveTextContent("EXI1-C76YA");
+    expect(await within(detail).findByText("EXI1-C76YA")).toBeVisible();
     expect(within(detail).getByRole("button", { name: "Copy code" })).toBeVisible();
     expect(within(detail).getByRole("button", { name: "Open verification page" })).toBeVisible();
-    expect(within(detail).queryByPlaceholderText("Paste code or redirect URL…")).toBeNull();
+    expect(within(detail).queryByPlaceholderText("Code or redirect URL")).toBeNull();
     expect(openSpy).not.toHaveBeenCalled();
   });
 
-  it("supports multi-target Add… in header, inline Remove confirmation, Switch account back navigation, and layered Escape", async () => {
+  it("supports multi-target Add in the header, inline Remove confirmation, Switch account back navigation, and layered Escape", async () => {
     const user = userEvent.setup();
     const onOpenChange = vi.fn();
     const api = new FakeApi(makeSnapshot({}));
@@ -1385,47 +1361,46 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={onOpenChange} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
 
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v3}`)).getByRole("button", { name: /Account/ }));
-    const multiPane = await within(panel).findByRole("region", { name: vendorLabel(v3) });
-    const targetsGroup = within(multiPane).getByRole("region", { name: "Model providers" });
-    expect(within(targetsGroup).getByText("2 configured")).toBeVisible();
-    expect(within(targetsGroup).getByRole("button", { name: "Add…" })).toBeVisible();
+    await openProvider(user, v3);
+    const multiPane = await screen.findByRole("region", { name: vendorLabel(v3) });
+    expect(within(multiPane).getByText("Model providers")).toBeVisible();
+    expect(within(multiPane).getAllByRole("button", { name: /^Remove / })).toHaveLength(2);
+    expect(within(multiPane).getByRole("button", { name: "Add" })).toBeVisible();
     expect(within(multiPane).queryByRole("button", { name: "Switch account" })).toBeNull();
 
-    await user.click(within(targetsGroup).getByRole("button", { name: "Remove DeepSeek" }));
-    expect(within(targetsGroup).getByRole("button", { name: "Cancel" })).toBeVisible();
-    await user.click(within(targetsGroup).getByRole("button", { name: "Confirm remove DeepSeek" }));
+    await user.click(within(multiPane).getByRole("button", { name: "Remove DeepSeek" }));
+    expect(within(multiPane).getByRole("button", { name: "Cancel" })).toBeVisible();
+    await answer("Remove");
     await waitFor(() =>
       expect(api.callsTo("POST", new RegExp(`^/api/providers/${v3}/auth/logout$`))[0]!.body).toEqual({ targetId: "deepseek" }),
     );
-    expect(await within(targetsGroup).findByText("1 configured")).toBeVisible();
+    expect(within(multiPane).getAllByRole("button", { name: /^Remove / })).toHaveLength(1);
 
-    await user.click(within(targetsGroup).getByRole("button", { name: "Add…" }));
-    const addPane = await within(panel).findByRole("region", { name: `Add to ${vendorLabel(v3)}` });
-    await user.click(within(addPane).getByRole("button", { name: vendorLabel(v3) }));
-    expect(await within(panel).findByRole("region", { name: vendorLabel(v3) })).toBeVisible();
+    await user.click(within(multiPane).getByRole("button", { name: "Add" }));
+    const addPane = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v3)}` });
+    await user.click(within(addPane).getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("region", { name: vendorLabel(v3) })).toBeVisible();
 
-    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-    const singlePane = await within(panel).findByRole("region", { name: vendorLabel(v0) });
+    await openProvider(user, v0);
+    const singlePane = await screen.findByRole("region", { name: vendorLabel(v0) });
     await user.click(within(singlePane).getByRole("button", { name: "Sign out" }));
     expect(within(singlePane).getByText(`Sign out of ${vendorLabel(v0)}?`)).toBeVisible();
 
     await user.keyboard("{Escape}");
     expect(within(singlePane).queryByText(`Sign out of ${vendorLabel(v0)}?`)).toBeNull();
-    expect(within(panel).getByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+    expect(screen.getByRole("region", { name: vendorLabel(v0) })).toBeVisible();
     expect(onOpenChange).not.toHaveBeenCalled();
 
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(within(panel).queryByRole("region", { name: vendorLabel(v0) })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: vendorLabel(v0) })).toBeNull());
     expect(onOpenChange).not.toHaveBeenCalled();
 
     await user.keyboard("{Escape}");
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("cancels an active owned sign-in flow when clicking the same master row or switching computers", async () => {
+  it("cancels an active owned sign-in flow when returning to the account or switching computers", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const v0 = AGENT_VENDORS[0]!;
@@ -1465,25 +1440,23 @@ describe("桌面端 Settings → Providers", () => {
       onChanged: vi.fn(),
     };
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} devices={devices} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    const rowBtn = within(await within(panel).findByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ });
-
-    await user.click(rowBtn);
-    await user.click(within(await within(panel).findByRole("region", { name: vendorLabel(v0) })).getByRole("button", { name: "Switch account" }));
-    const signIn = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
+    await openProvider(user, v0);
+    await user.click(within(await screen.findByRole("region", { name: vendorLabel(v0) })).getByRole("button", { name: "Switch account" }));
+    const signIn = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
     await user.click(within(signIn).getByRole("button", { name: "Continue in browser" }));
-    await within(signIn).findByPlaceholderText("Paste code or redirect URL…");
+    await within(signIn).findByPlaceholderText("Code or redirect URL");
 
-    await user.click(rowBtn);
-    expect(await within(panel).findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
     await waitFor(() => expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/cancel$`))).toHaveLength(1));
 
-    await user.click(within(within(panel).getByRole("region", { name: vendorLabel(v0) })).getByRole("button", { name: "Switch account" }));
-    const signIn2 = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
+    await user.click(within(screen.getByRole("region", { name: vendorLabel(v0) })).getByRole("button", { name: "Switch account" }));
+    const signIn2 = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
     await user.click(within(signIn2).getByRole("button", { name: "Continue in browser" }));
-    await within(signIn2).findByPlaceholderText("Paste code or redirect URL…");
+    await within(signIn2).findByPlaceholderText("Code or redirect URL");
 
-    await user.click(within(panel).getByRole("combobox", { name: "Computer" }));
+    await backToProviders(user);
+    await user.click(screen.getByRole("combobox", { name: "Computer" }));
     await user.click(await screen.findByRole("option", { name: "Tokyo" }));
     expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/cancel$`)).map((c) => c.body)).toEqual([
       { flowId: "flow-cancel-1", onlyIfWaiting: true },
@@ -1491,19 +1464,7 @@ describe("桌面端 Settings → Providers", () => {
     ]);
   });
 
-  it("degrades to full-sheet drill-down below 48rem sheet width, keeps update progress inline, and restores trigger focus on close", async () => {
-    class NarrowSheetObserver implements ResizeObserver {
-      private cb: ResizeObserverCallback;
-      constructor(cb: ResizeObserverCallback) {
-        this.cb = cb;
-      }
-      observe(target: Element) {
-        this.cb([{ target, contentRect: { width: 640 } } as unknown as ResizeObserverEntry], this);
-      }
-      unobserve() {}
-      disconnect() {}
-    }
-    vi.stubGlobal("ResizeObserver", NarrowSheetObserver);
+  it("keeps update progress inline and restores focus after Escape", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const v0 = AGENT_VENDORS[0]!;
@@ -1529,69 +1490,26 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
+    await openProvider(user, v0);
 
-    expect(panel.querySelector("[data-providers-sheet]")).toHaveAttribute("data-layout", "drill");
-    expect(within(panel).getByRole("button", { name: "Providers" })).toBeVisible();
-    const accountPane = within(panel).getByRole("region", { name: vendorLabel(v0) });
+    expect(screen.getByRole("button", { name: "Back" })).toBeVisible();
+    const accountPane = screen.getByRole("region", { name: vendorLabel(v0) });
     await user.click(within(accountPane).getByRole("button", { name: "Update" }));
     expect(await within(accountPane).findByText("Updating CLI…")).toBeVisible();
-    await user.click(within(accountPane).getByRole("button", { name: "Show log" }));
-    expect(within(accountPane).getByTestId("provider-job-log")).toHaveTextContent("Fetching release tarball");
-
-    await user.click(within(panel).getByRole("button", { name: "Providers" }));
-    expect(within(panel).queryByRole("region", { name: vendorLabel(v0) })).toBeNull();
+    expect(within(accountPane).getByRole("button", { name: "Cancel " + vendorLabel(v0) })).toBeVisible();
+    await backToProviders(user);
+    expect(screen.queryByRole("region", { name: vendorLabel(v0) })).toBeNull();
 
     const v1 = AGENT_VENDORS[1]!;
-    const v1Btn = within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ });
+    const v1Btn = await providerButton(v1);
     await user.click(v1Btn);
-    expect(within(panel).getByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
+    expect(screen.getByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(within(panel).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
-    expect(document.activeElement).toBe(v1Btn);
+    await waitFor(() => expect(screen.queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+    expect(await providerButton(v1)).toHaveFocus();
   });
 
-  it("switches between split and drill-down by the Providers sheet width in rem across interface scales", async () => {
-    const resizeSheet = mockSheetResize(800);
-    document.documentElement.dataset.uiScale = "sm";
-    const user = userEvent.setup();
-    const api = new FakeApi(makeSnapshot({}));
-    api.providersStatus = () => ({ status: 200, body: makeMixedProviders() });
-    api.install();
-
-    try {
-      render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-      const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-      const sheetEl = panel.querySelector("[data-providers-sheet]")!;
-      const v0 = AGENT_VENDORS[0]!;
-      await user.click(within(await within(panel).findByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-
-      expect(sheetEl).toHaveAttribute("data-layout", "split");
-      expect(within(panel).getByRole("button", { name: "Done" })).toBeVisible();
-      const pane = within(panel).getByRole("region", { name: vendorLabel(v0) });
-      await user.click(within(pane).getByRole("button", { name: "Sign out" }));
-      const prompt = within(pane).getByText(`Sign out of ${vendorLabel(v0)}?`);
-
-      act(() => {
-        document.documentElement.dataset.uiScale = "xl";
-      });
-      await waitFor(() => expect(sheetEl).toHaveAttribute("data-layout", "drill"));
-      expect(within(panel).getByRole("button", { name: "Providers" })).toBeVisible();
-      expect(within(panel).getByRole("region", { name: vendorLabel(v0) })).toBe(pane);
-      expect(pane).toContainElement(prompt);
-
-      resizeSheet(1004);
-      await waitFor(() => expect(sheetEl).toHaveAttribute("data-layout", "split"));
-      expect(within(panel).getByRole("button", { name: "Done" })).toBeVisible();
-      expect(within(panel).getByRole("region", { name: vendorLabel(v0) })).toBe(pane);
-      expect(pane).toContainElement(prompt);
-    } finally {
-      delete document.documentElement.dataset.uiScale;
-    }
-  });
-
-  it("preserves Update and the split navigation controls beside long labels", async () => {
+  it("preserves update and cancellation beside long labels", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const v0 = AGENT_VENDORS[0]!;
@@ -1622,37 +1540,20 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-    const accountPane = await within(panel).findByRole("region", { name: vendorLabel(v0) });
+    await openProvider(user, v0);
+    const accountPane = await screen.findByRole("region", { name: vendorLabel(v0) });
 
     const versionEl = within(accountPane).getByText(longVersion);
-    expect(versionEl).toHaveAttribute("title", longVersion);
-    expect(versionEl.className).toContain("min-w-0");
-    expect(versionEl.className).toContain("truncate");
-    expect(versionEl.className).not.toContain("shrink-0");
-
+    expect(versionEl).toHaveClass("t-set-value");
     const updateBtn = within(accountPane).getByRole("button", { name: "Update" });
-    expect(updateBtn.className).toContain("shrink-0");
+    expect(updateBtn).toBeVisible();
 
     await user.click(updateBtn);
     const progressEl = await within(accountPane).findByText("Downloading release archive…");
-    const runningRow = progressEl.closest(".info-row")!;
-    expect(runningRow.className).toContain("flex-wrap");
-    const cancelBtn = within(runningRow as HTMLElement).getByRole("button", { name: "Cancel" });
-    expect(cancelBtn.parentElement!.className).toContain("ml-auto");
-    expect(cancelBtn.parentElement!.className).toContain("shrink-0");
-    expect(within(runningRow as HTMLElement).getByRole("button", { name: "Show log" })).toBeVisible();
-
-    await user.click(within(accountPane).getByRole("button", { name: "Switch account" }));
-    const signInPane = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
-    const backBtn = within(signInPane).getByRole("button", { name: vendorLabel(v0) });
-    const titleHeading = within(signInPane).getByRole("heading", { name: "Sign in" });
-    const doneBtn = within(signInPane).getByRole("button", { name: "Done" });
-    expect(backBtn).toHaveClass("size-8", "shrink-0");
-    expect(backBtn).not.toHaveAttribute("title");
-    expect(titleHeading).toHaveClass("type-page-title", "truncate");
-    expect(doneBtn.className).toContain("shrink-0");
+    const runningRow = screen.getByRole("group", { name: "Version" });
+    expect(runningRow).toContainElement(progressEl);
+    expect(within(runningRow).getByRole("button", { name: "Cancel " + vendorLabel(v0) })).toBeVisible();
+    expect(within(accountPane).getByRole("button", { name: "Switch account" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("ignores stale async sign-out, target-remove, API key, OAuth submit, and OAuth start completions after switching providers or computers", async () => {
@@ -1764,14 +1665,13 @@ describe("桌面端 Settings → Providers", () => {
       onChanged: vi.fn(),
     };
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} devices={devices} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
 
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-    let pane = await within(panel).findByRole("region", { name: vendorLabel(v0) });
+    await openProvider(user, v0);
+    let pane = await screen.findByRole("region", { name: vendorLabel(v0) });
     await user.click(within(pane).getByRole("button", { name: "Sign out" }));
-    await user.click(within(pane).getByRole("button", { name: "Sign out" }));
-    await user.click(within(within(panel).getByTestId(`provider-row-${v2}`)).getByRole("button", { name: /Account/ }));
-    expect(await within(panel).findByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    await answer("Sign out");
+    await openProvider(user, v2);
+    expect(await screen.findByRole("region", { name: vendorLabel(v2) })).toBeVisible();
     await act(async () => {
       logoutGate1.resolve({
         status: 200,
@@ -1779,14 +1679,14 @@ describe("桌面端 Settings → Providers", () => {
       });
       await logoutGate1.promise;
     });
-    expect(within(panel).getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    expect(screen.getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
 
-    await user.click(within(within(panel).getByTestId(`provider-row-${v3}`)).getByRole("button", { name: /Account/ }));
-    pane = await within(panel).findByRole("region", { name: vendorLabel(v3) });
+    await openProvider(user, v3);
+    pane = await screen.findByRole("region", { name: vendorLabel(v3) });
     await user.click(within(pane).getByRole("button", { name: "Remove DeepSeek" }));
-    await user.click(within(pane).getByRole("button", { name: "Confirm remove DeepSeek" }));
-    await user.click(within(within(panel).getByTestId(`provider-row-${v2}`)).getByRole("button", { name: /Account/ }));
-    expect(await within(panel).findByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    await answer("Remove");
+    await openProvider(user, v2);
+    expect(await screen.findByRole("region", { name: vendorLabel(v2) })).toBeVisible();
     await act(async () => {
       removeTargetGate.resolve({
         status: 200,
@@ -1794,15 +1694,15 @@ describe("桌面端 Settings → Providers", () => {
       });
       await removeTargetGate.promise;
     });
-    expect(within(panel).getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    expect(screen.getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
 
-    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    let signInPane = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
-    await user.click(within(signInPane).getByRole("tab", { name: "API key" }));
+    await openProvider(user, v1);
+    let signInPane = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await selectMethod(user, "API key");
     await user.type(within(signInPane).getByPlaceholderText("AIza..."), "AIza-test");
     await user.click(within(signInPane).getByRole("button", { name: "Save" }));
-    await user.click(within(within(panel).getByTestId(`provider-row-${v2}`)).getByRole("button", { name: /Account/ }));
-    expect(await within(panel).findByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    await openProvider(user, v2);
+    expect(await screen.findByRole("region", { name: vendorLabel(v2) })).toBeVisible();
     await act(async () => {
       apiKeyGate.resolve({
         status: 200,
@@ -1810,15 +1710,15 @@ describe("桌面端 Settings → Providers", () => {
       });
       await apiKeyGate.promise;
     });
-    expect(within(panel).getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    expect(screen.getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
 
-    await user.click(within(within(panel).getByRole("region", { name: vendorLabel(v2) })).getByRole("button", { name: "Switch account" }));
-    signInPane = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v2)}` });
-    await user.click(within(signInPane).getByRole("tab", { name: "API key" }));
+    await user.click(within(screen.getByRole("region", { name: vendorLabel(v2) })).getByRole("button", { name: "Switch account" }));
+    signInPane = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v2)}` });
+    await selectMethod(user, "API key");
     await user.type(within(signInPane).getByPlaceholderText("sk-..."), "sk-switch");
     await user.click(within(signInPane).getByRole("button", { name: "Save" }));
-    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Sign in/ }));
-    expect(await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` })).toBeVisible();
+    await openProvider(user, v0);
+    expect(await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` })).toBeVisible();
     await act(async () => {
       switchApiKeyGate.resolve({
         status: 200,
@@ -1826,15 +1726,15 @@ describe("桌面端 Settings → Providers", () => {
       });
       await switchApiKeyGate.promise;
     });
-    expect(within(panel).getByRole("region", { name: `Sign in to ${vendorLabel(v0)}` })).toBeVisible();
+    expect(screen.getByRole("region", { name: `Sign in to ${vendorLabel(v0)}` })).toBeVisible();
 
-    signInPane = within(panel).getByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
+    signInPane = screen.getByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
     await user.click(within(signInPane).getByRole("button", { name: "Continue in browser" }));
-    const paste = await within(signInPane).findByPlaceholderText("Paste code or redirect URL…");
+    const paste = await within(signInPane).findByPlaceholderText("Code or redirect URL");
     await user.type(paste, "auth-code-123");
     await user.click(within(signInPane).getByRole("button", { name: "Submit" }));
-    await user.click(within(within(panel).getByTestId(`provider-row-${v2}`)).getByRole("button", { name: /Account/ }));
-    expect(await within(panel).findByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    await openProvider(user, v2);
+    expect(await screen.findByRole("region", { name: vendorLabel(v2) })).toBeVisible();
     await act(async () => {
       submitGate.resolve({
         status: 200,
@@ -1859,14 +1759,14 @@ describe("桌面端 Settings → Providers", () => {
       });
       await submitGate.promise;
     });
-    expect(within(panel).getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    expect(screen.getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
 
-    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-    await user.click(within(within(panel).getByRole("region", { name: vendorLabel(v0) })).getByRole("button", { name: "Switch account" }));
-    signInPane = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
+    await openProvider(user, v0);
+    await user.click(within(screen.getByRole("region", { name: vendorLabel(v0) })).getByRole("button", { name: "Switch account" }));
+    signInPane = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
     await user.click(within(signInPane).getByRole("button", { name: "Continue in browser" }));
-    await user.click(within(within(panel).getByTestId(`provider-row-${v2}`)).getByRole("button", { name: /Account/ }));
-    expect(await within(panel).findByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    await openProvider(user, v2);
+    expect(await screen.findByRole("region", { name: vendorLabel(v2) })).toBeVisible();
     await act(async () => {
       startSuccessGate.resolve({
         status: 200,
@@ -1891,14 +1791,14 @@ describe("桌面端 Settings → Providers", () => {
       });
       await startSuccessGate.promise;
     });
-    expect(within(panel).getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    expect(screen.getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
 
     openSpy.mockClear();
-    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-    await user.click(within(within(panel).getByRole("region", { name: vendorLabel(v0) })).getByRole("button", { name: "Switch account" }));
-    signInPane = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
+    await openProvider(user, v0);
+    await user.click(within(screen.getByRole("region", { name: vendorLabel(v0) })).getByRole("button", { name: "Switch account" }));
+    signInPane = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
     await user.click(within(signInPane).getByRole("button", { name: "Continue in browser" }));
-    await user.click(within(within(panel).getByTestId(`provider-row-${v2}`)).getByRole("button", { name: /Account/ }));
+    await openProvider(user, v2);
     await act(async () => {
       startBrowserGate.resolve({
         status: 200,
@@ -1921,15 +1821,16 @@ describe("桌面端 Settings → Providers", () => {
       await startBrowserGate.promise;
     });
     expect(openSpy).not.toHaveBeenCalled();
-    expect(within(panel).getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    expect(screen.getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
 
-    pane = within(panel).getByRole("region", { name: vendorLabel(v2) });
+    pane = screen.getByRole("region", { name: vendorLabel(v2) });
     await user.click(within(pane).getByRole("button", { name: "Sign out" }));
-    await user.click(within(pane).getByRole("button", { name: "Sign out" }));
-    await user.click(within(panel).getByRole("combobox", { name: "Computer" }));
+    await answer("Sign out");
+    await backToProviders(user);
+    await user.click(screen.getByRole("combobox", { name: "Computer" }));
     await user.click(await screen.findByRole("option", { name: "Tokyo" }));
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v2}`)).getByRole("button", { name: /Account/ }));
-    expect(await within(panel).findByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    await openProvider(user, v2);
+    expect(await screen.findByRole("region", { name: vendorLabel(v2) })).toBeVisible();
     await act(async () => {
       crossDeviceLogoutGate.resolve({
         status: 200,
@@ -1937,7 +1838,7 @@ describe("桌面端 Settings → Providers", () => {
       });
       await crossDeviceLogoutGate.promise;
     });
-    expect(within(panel).getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
+    expect(screen.getByRole("region", { name: vendorLabel(v2) })).toBeVisible();
   });
 
   it("cancels in-flight and active OAuth flows without opening the browser after leaving Providers or closing Settings", async () => {
@@ -2004,9 +1905,9 @@ describe("桌面端 Settings → Providers", () => {
 
     render(<Harness />);
     const startBrowserSignIn = async () => {
-      const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-      await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-      const detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+      const panel = await screen.findByRole("dialog", { name: "Settings" });
+      await openProvider(user, v1);
+      const detail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
       await user.click(within(detail).getByRole("button", { name: "Continue in browser" }));
       return { panel, detail };
     };
@@ -2014,8 +1915,8 @@ describe("桌面端 Settings → Providers", () => {
       api.callsTo("POST", new RegExp(`^/api/providers/${v1}/auth/cancel$`)).map((call) => call.body);
 
     await startBrowserSignIn();
-    await user.click(screen.getByRole("tab", { name: "General" }));
-    await screen.findByRole("tabpanel", { name: "General" });
+    await user.click(screen.getByRole("button", { name: "General" }));
+    await screen.findByRole("region", { name: "General" });
     await act(async () => {
       gates[0]!.resolve({ status: 200, body: makeFlowItem("flow-leave-tab", "https://example.test/leave-tab") });
       await gates[0]!.promise;
@@ -2023,9 +1924,9 @@ describe("桌面端 Settings → Providers", () => {
     expect(openSpy).not.toHaveBeenCalled();
     await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-leave-tab", onlyIfWaiting: true }));
 
-    await user.click(screen.getByRole("tab", { name: "Providers" }));
-    const { panel: panel2 } = await startBrowserSignIn();
-    await user.click(within(panel2).getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Providers" }));
+    await startBrowserSignIn();
+    await user.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
     await act(async () => {
       gates[1]!.resolve({ status: 200, body: makeFlowItem("flow-close-x", "https://example.test/close-x") });
@@ -2053,9 +1954,9 @@ describe("桌面端 Settings → Providers", () => {
       setDialogSection("providers");
     });
     await startBrowserSignIn();
-    await user.click(screen.getByRole("tab", { name: "General" }));
-    await user.click(screen.getByRole("tab", { name: "Providers" }));
-    await screen.findByRole("tabpanel", { name: "Providers" });
+    await user.click(screen.getByRole("button", { name: "General" }));
+    await user.click(screen.getByRole("button", { name: "Providers" }));
+    await screen.findByRole("region", { name: "Providers" });
     await act(async () => {
       gates[3]!.resolve({ status: 200, body: makeFlowItem("flow-reopen", "https://example.test/reopen") });
       await gates[3]!.promise;
@@ -2064,7 +1965,7 @@ describe("桌面端 Settings → Providers", () => {
     await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-reopen", onlyIfWaiting: true }));
 
     const { detail: detail5 } = await startBrowserSignIn();
-    await user.click(within(detail5).getByRole("tab", { name: "API key" }));
+    await selectMethod(user, "API key");
     await act(async () => {
       gates[4]!.resolve({ status: 200, body: makeFlowItem("flow-method-switch", "https://example.test/method-switch") });
       await gates[4]!.promise;
@@ -2072,11 +1973,11 @@ describe("桌面端 Settings → Providers", () => {
     expect(openSpy).not.toHaveBeenCalled();
     await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-method-switch", onlyIfWaiting: true }));
 
-    await user.click(within(detail5).getByRole("tab", { name: "Google Account" }));
+    await selectMethod(user, "Google Account");
     await user.click(within(detail5).getByRole("button", { name: "Continue in browser" }));
-    await within(detail5).findByPlaceholderText("Paste code or redirect URL…");
+    await within(detail5).findByPlaceholderText("Code or redirect URL");
     expect(openSpy).toHaveBeenCalledTimes(1);
-    await user.click(screen.getByRole("tab", { name: "General" }));
+    await user.click(screen.getByRole("button", { name: "General" }));
     await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-active-leave", onlyIfWaiting: true }));
   });
 
@@ -2130,20 +2031,19 @@ describe("桌面端 Settings → Providers", () => {
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
     const cancelBodiesFor = (vendor: (typeof AGENT_VENDORS)[number]) =>
       api.callsTo("POST", new RegExp(`^/api/providers/${vendor}/auth/cancel$`)).map((call) => call.body);
 
     const openV1SignIn = async () => {
-      await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-      return within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+      await openProvider(user, v1);
+      return screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
     };
 
     const first = await openV1SignIn();
     await user.click(within(first).getByRole("button", { name: "Continue in browser" }));
-    await user.click(within(first).getByRole("button", { name: "Done" }));
+    await user.click(within(first).getByRole("button", { name: "Back" }));
     const reopenedApiKey = await openV1SignIn();
-    await user.click(within(reopenedApiKey).getByRole("tab", { name: "API key" }));
+    await selectMethod(user, "API key");
     await act(async () => {
       gateDirectApiKey.resolve({
         status: 200,
@@ -2153,12 +2053,12 @@ describe("桌面端 Settings → Providers", () => {
     });
     expect(openSpy).not.toHaveBeenCalled();
     await waitFor(() => expect(cancelBodiesFor(v1)).toContainEqual({ flowId: "flow-direct-reopen-apikey", onlyIfWaiting: true }));
-    expect(within(reopenedApiKey).getByRole("tab", { name: "API key" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("combobox", { name: "Sign in with" })).toHaveTextContent("API key");
 
-    await user.click(within(reopenedApiKey).getByRole("button", { name: "Done" }));
+    await user.click(within(reopenedApiKey).getByRole("button", { name: "Back" }));
     const second = await openV1SignIn();
     await user.click(within(second).getByRole("button", { name: "Continue in browser" }));
-    await user.click(within(second).getByRole("button", { name: "Done" }));
+    await user.click(within(second).getByRole("button", { name: "Back" }));
     const reopenedBrowser = await openV1SignIn();
     await act(async () => {
       gateDirectBrowser.resolve({
@@ -2176,20 +2076,24 @@ describe("桌面端 Settings → Providers", () => {
       ...status,
       providers: status.providers.map((p) => (p.vendor === v1 ? makeFlowItem(v1, "flow-fresh-browser", "succeeded", null) : p)),
     };
-    await user.click(within(panel).getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(within(panel).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: PROVIDERS_QUERY_KEY("") }); });
+    await waitFor(() => expect(screen.queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
 
     openSpy.mockClear();
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-    const accountPane = await within(panel).findByRole("region", { name: vendorLabel(v0) });
+    await openProvider(user, v0);
+    const accountPane = await screen.findByRole("region", { name: vendorLabel(v0) });
     await user.click(within(accountPane).getByRole("button", { name: "Switch account" }));
-    const switchPane1 = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
+    const switchPane1 = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
     await user.click(within(switchPane1).getByRole("button", { name: "Continue in browser" }));
-    await user.click(within(switchPane1).getByRole("button", { name: vendorLabel(v0) }));
-    const accountAgain = await within(panel).findByRole("region", { name: vendorLabel(v0) });
-    await user.click(within(accountAgain).getByRole("button", { name: "Switch account" }));
-    const switchPane2 = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
-    await user.click(within(switchPane2).getByRole("tab", { name: "API key" }));
+    await user.click(within(switchPane1).getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+    await switchProviderAccount(user);
+    const switchPane2 = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
+    await selectMethod(user, "API key");
+    const keyField = within(switchPane2).getByPlaceholderText("sk-ant-...");
+    expect(keyField).toBeDisabled();
+    await user.click(within(switchPane2).getByRole("button", { name: "Save" }));
+    expect(api.callsTo("POST", /auth\/api-key$/)).toHaveLength(0);
     await act(async () => {
       gateSwitchAccount.resolve({
         status: 200,
@@ -2199,24 +2103,25 @@ describe("桌面端 Settings → Providers", () => {
     });
     expect(openSpy).not.toHaveBeenCalled();
     await waitFor(() => expect(cancelBodiesFor(v0)).toContainEqual({ flowId: "flow-switch-back-reopen", onlyIfWaiting: true }));
-    expect(within(switchPane2).getByRole("tab", { name: "API key" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("combobox", { name: "Sign in with" })).toHaveTextContent("API key");
 
+    await waitFor(() => expect(keyField).toBeEnabled());
     const stale = deferred<{ status: number; body: ProviderStatusItem }>();
     api.providerAuthStart = () => stale.promise;
-    await user.click(within(switchPane2).getByRole("tab", { name: "Browser" }));
+    await selectMethod(user, "Browser");
     await user.click(within(switchPane2).getByRole("button", { name: "Continue in browser" }));
-    await user.click(within(switchPane2).getByRole("button", { name: vendorLabel(v0) }));
-    await user.click(await within(panel).findByRole("button", { name: "Switch account" }));
+    await user.click(within(switchPane2).getByRole("button", { name: "Back" }));
+    await switchProviderAccount(user);
     const fresh = makeFlowItem(v0, "replacement", "waiting_browser", null);
     status = { ...status, providers: status.providers.map((p) => p.vendor === v0 ? { ...fresh, authFlow: { ...fresh.authFlow!, phase: "verifying" } } : p) };
-    await user.click(within(panel).getByRole("button", { name: "Refresh" }));
-    expect(await within(panel).findByText("Verifying…")).toBeVisible();
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: PROVIDERS_QUERY_KEY("") }); });
+    expect(await screen.findByText("Verifying…")).toBeVisible();
     api.providerAuthCancel = () => ({ status: 404, body: { error: "Active sign-in session not found" } });
     await act(async () => {
       stale.resolve({ status: 200, body: makeFlowItem(v0, "replaced", "waiting_browser", null) });
     });
     await waitFor(() => expect(cancelBodiesFor(v0)).toContainEqual({ flowId: "replaced", onlyIfWaiting: true }));
-    expect(within(panel).getByText("Verifying…")).toBeVisible();
+    expect(screen.getByText("Verifying…")).toBeVisible();
   });
 
   it("cancels abandoned in-flight OAuth starts across vendor or computer round-trips and ignores stale completions on reopened sheets", async () => {
@@ -2280,18 +2185,17 @@ describe("桌面端 Settings → Providers", () => {
       onChanged: vi.fn(),
     };
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} devices={devices} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
     const localCancelBodies = () =>
       api.callsTo("POST", new RegExp(`^/api/providers/${v1}/auth/cancel$`)).map((call) => call.body);
 
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    const v1Pane = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await openProvider(user, v1);
+    const v1Pane = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
     await user.click(within(v1Pane).getByRole("button", { name: "Continue in browser" }));
-    await user.click(within(within(panel).getByTestId(`provider-row-${v2}`)).getByRole("button", { name: /Sign in/ }));
-    expect(await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v2)}` })).toBeVisible();
-    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    const v1Reopened = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
-    await user.click(within(v1Reopened).getByRole("tab", { name: "API key" }));
+    await openProvider(user, v2);
+    expect(await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v2)}` })).toBeVisible();
+    await openProvider(user, v1);
+    const v1Reopened = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await selectMethod(user, "API key");
     await act(async () => {
       gateVendorRoundTrip.resolve({
         status: 200,
@@ -2302,17 +2206,18 @@ describe("桌面端 Settings → Providers", () => {
     expect(openSpy).not.toHaveBeenCalled();
     await waitFor(() => expect(localCancelBodies()).toContainEqual({ flowId: "flow-vendor-roundtrip", onlyIfWaiting: true }));
 
-    await user.click(within(v1Reopened).getByRole("tab", { name: "Google Account" }));
+    await selectMethod(user, "Google Account");
     await user.click(within(v1Reopened).getByRole("button", { name: "Continue in browser" }));
-    await user.click(within(panel).getByRole("combobox", { name: "Computer" }));
+    await backToProviders(user);
+    await user.click(screen.getByRole("combobox", { name: "Computer" }));
     await user.click(await screen.findByRole("option", { name: "Tokyo" }));
-    await waitFor(() => expect(within(panel).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
-    await user.click(within(panel).getByRole("combobox", { name: "Computer" }));
-    await user.click(await screen.findByRole("option", { name: "This computer" }));
-    expect(within(panel).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull();
-    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    const v1AfterComputer = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
-    await user.click(within(v1AfterComputer).getByRole("tab", { name: "API key" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+    await user.click(screen.getByRole("combobox", { name: "Computer" }));
+    await user.click(await screen.findByRole("option", { name: "Mac" }));
+    expect(screen.queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull();
+    await openProvider(user, v1);
+    const v1AfterComputer = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await selectMethod(user, "API key");
     await act(async () => {
       gateComputerRoundTrip.resolve({
         status: 200,
@@ -2326,9 +2231,9 @@ describe("桌面端 Settings → Providers", () => {
 
     await user.type(within(v1AfterComputer).getByPlaceholderText("AIza..."), "AIza-stale");
     await user.click(within(v1AfterComputer).getByRole("button", { name: "Save" }));
-    await user.click(within(v1AfterComputer).getByRole("button", { name: "Done" }));
-    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    expect(await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
+    await user.click(within(v1AfterComputer).getByRole("button", { name: "Back" }));
+    await openProvider(user, v1);
+    expect(await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
     await act(async () => {
       gateStaleApiKey.resolve({
         status: 200,
@@ -2336,15 +2241,15 @@ describe("桌面端 Settings → Providers", () => {
       });
       await gateStaleApiKey.promise;
     });
-    expect(within(panel).getByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
+    expect(screen.getByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
 
-    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-    const v0Account = await within(panel).findByRole("region", { name: vendorLabel(v0) });
+    await openProvider(user, v0);
+    const v0Account = await screen.findByRole("region", { name: vendorLabel(v0) });
     await user.click(within(v0Account).getByRole("button", { name: "Sign out" }));
-    await user.click(within(v0Account).getByRole("button", { name: "Sign out" }));
-    await user.click(within(v0Account).getByRole("button", { name: "Done" }));
-    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-    expect(await within(panel).findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+    await answer("Sign out");
+    await user.click(within(v0Account).getByRole("button", { name: "Back" }));
+    await openProvider(user, v0);
+    expect(await screen.findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
     await act(async () => {
       gateStaleLogout.resolve({
         status: 200,
@@ -2352,14 +2257,14 @@ describe("桌面端 Settings → Providers", () => {
       });
       await gateStaleLogout.promise;
     });
-    expect(within(panel).getByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+    expect(screen.getByRole("region", { name: vendorLabel(v0) })).toBeVisible();
 
-    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Account/ }));
-    await user.click(within(await within(panel).findByRole("region", { name: vendorLabel(v1) })).getByRole("button", { name: "Switch account" }));
-    const v1BeforeSwitch = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await openProvider(user, v1);
+    await user.click(within(await screen.findByRole("region", { name: vendorLabel(v1) })).getByRole("button", { name: "Switch account" }));
+    const v1BeforeSwitch = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
     await user.click(within(v1BeforeSwitch).getByRole("button", { name: "Continue in browser" }));
-    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Sign in/ }));
-    expect(await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` })).toBeVisible();
+    await openProvider(user, v0);
+    expect(await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` })).toBeVisible();
     await act(async () => {
       gateVendorSyncInterrupt.resolve({
         status: 200,
@@ -2371,7 +2276,7 @@ describe("桌面端 Settings → Providers", () => {
     await waitFor(() => expect(localCancelBodies()).toContainEqual({ flowId: "flow-vendor-sync-interrupt", onlyIfWaiting: true }));
   });
 
-  it("P1-1: Device code tab primary button says Get device code initially and after cancelling", async () => {
+  it("Device code primary button says Get device code initially and after cancelling", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     let mixed = makeMixedProviders();
@@ -2394,22 +2299,21 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v2}`)).getByRole("button", { name: /Sign in/ }));
-    const detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v2)}` });
+    await openProvider(user, v2);
+    const detail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v2)}` });
 
-    await user.click(within(detail).getByRole("tab", { name: "Device code" }));
+    await selectMethod(user, "Device code");
     expect(within(detail).getByRole("button", { name: "Get device code" })).toBeVisible();
     expect(within(detail).queryByRole("button", { name: "Continue in browser" })).toBeNull();
 
     await user.click(within(detail).getByRole("button", { name: "Get device code" }));
-    expect(await within(detail).findByTestId("device-user-code")).toBeVisible();
+    expect(await within(detail).findByRole("button", { name: "Copy code" })).toBeVisible();
     await user.click(within(detail).getByRole("button", { name: "Cancel" }));
     expect(await within(detail).findByRole("button", { name: "Get device code" })).toBeVisible();
     expect(within(detail).queryByRole("button", { name: "Continue in browser" })).toBeNull();
   });
 
-  it("P1-5: narrow desktop left-nav Providers click resets drill-down and cancels active sign-in", async () => {
+  it("Back cancels active sign-in and an incomplete press does not change the page", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     let mixed = makeMixedProviders();
@@ -2424,12 +2328,6 @@ describe("桌面端 Settings → Providers", () => {
     api.providersStatus = () => ({ status: 200, body: mixed });
     api.install();
     vi.spyOn(window, "open").mockImplementation(() => null);
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.hasAttribute("data-providers-sheet")) {
-        return { width: 680, height: 700, top: 0, left: 0, bottom: 700, right: 680, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-      }
-      return { width: 0, height: 0, top: 0, left: 0, bottom: 0, right: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-    });
 
     const devices: DeviceSettings = {
       devices: [makeDeviceView(macInfo), makeDeviceView(tokyoInfo)],
@@ -2451,32 +2349,32 @@ describe("桌面端 Settings → Providers", () => {
     }
 
     render(<StatefulSettings />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    const signInDetail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await openProvider(user, v1);
+    const signInDetail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
     await user.click(within(signInDetail).getByRole("button", { name: "Continue in browser" }));
-    expect(await within(signInDetail).findByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+    expect(await within(signInDetail).findByPlaceholderText("Code or redirect URL")).toBeVisible();
 
-    await user.click(screen.getByRole("tab", { name: "Providers" }));
-    await waitFor(() => expect(within(panel).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
     await waitFor(() => expect(api.callsTo("POST", new RegExp(`^/api/providers/${v1}/auth/cancel$`))).toHaveLength(1));
 
-    await user.click(screen.getByRole("tab", { name: "Computers" }));
-    expect(await screen.findByRole("tabpanel", { name: "Computers" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Computers" }));
+    expect(await screen.findByRole("region", { name: "Computers" })).toBeVisible();
 
-    const providersTab = screen.getByRole("tab", { name: "Providers" });
+    const providersTab = screen.getByRole("button", { name: "Providers" });
     fireEvent.mouseDown(providersTab);
     fireEvent.mouseUp(document.body);
-    const providersAgain = await screen.findByRole("tabpanel", { name: "Providers" });
-    expect(await within(providersAgain).findByTestId(`provider-row-${v1}`)).toBeVisible();
+    expect(screen.getByRole("region", { name: "Computers" })).toBeVisible();
+    await user.click(providersTab);
+    expect(await providerButton(v1)).toBeVisible();
 
-    await user.click(within(within(providersAgain).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    expect(await within(providersAgain).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
-    fireEvent.click(providersTab);
-    await waitFor(() => expect(within(providersAgain).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+    await openProvider(user, v1);
+    expect(await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
   });
 
-  it("blind-r2 P1-5: preserves open Provider detail, Computers rename and custom Relay across Settings tab switches, and clears them when Settings closes", async () => {
+  it("keeps Computers drafts across section changes and clears them on close", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const v0 = AGENT_VENDORS[0]!;
@@ -2507,111 +2405,39 @@ describe("桌面端 Settings → Providers", () => {
     }
 
     render(<StatefulSettings />);
-    const providersPanel = await screen.findByRole("tabpanel", { name: "Providers" });
-    await user.click(within(await within(providersPanel).findByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-    expect(await within(providersPanel).findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+    await openProvider(user, v0);
+    expect(await screen.findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
 
-    await user.click(screen.getByRole("tab", { name: "Computers" }));
-    const computersPanel = await screen.findByRole("tabpanel", { name: "Computers" });
-    await user.click(await within(computersPanel).findByRole("button", { name: "Relay…" }));
+    await user.click(screen.getByRole("button", { name: "Computers" }));
+    const computersPanel = await screen.findByRole("region", { name: "Computers" });
+    await user.click(await within(computersPanel).findByRole("button", { name: "Use my own relay" }));
     await user.type(within(computersPanel).getByLabelText("Relay URL"), "https://relay.draft.test");
-    await user.click(within(computersPanel).getByRole("button", { name: `Rename ${macInfo.name}` }));
-    const renameInput = within(computersPanel).getByRole("textbox", { name: "Device name" });
+    await user.click(within(computersPanel).getByRole("button", { name: "More for Mac" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const renameInput = within(computersPanel).getByRole("textbox", { name: "Computer name" });
     await user.clear(renameInput);
     await user.type(renameInput, "Studio MacBook");
 
-    await user.click(screen.getByRole("tab", { name: "Providers" }));
-    const providersBack = await screen.findByRole("tabpanel", { name: "Providers" });
-    expect(await within(providersBack).findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Providers" }));
+    expect(await providerButton(v0)).toBeVisible();
 
-    await user.click(screen.getByRole("tab", { name: "Computers" }));
-    const computersBack = await screen.findByRole("tabpanel", { name: "Computers" });
-    expect(within(computersBack).getByRole("textbox", { name: "Device name" })).toHaveValue("Studio MacBook");
+    await user.click(screen.getByRole("button", { name: "Computers" }));
+    const computersBack = await screen.findByRole("region", { name: "Computers" });
+    expect(within(computersBack).getByRole("textbox", { name: "Computer name" })).toHaveValue("Studio MacBook");
     expect(within(computersBack).getByLabelText("Relay URL")).toHaveValue("https://relay.draft.test");
 
     act(() => setDialogOpen(false));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
     act(() => setDialogOpen(true));
 
-    await user.click(await screen.findByRole("tab", { name: "Providers" }));
-    const providersFresh = await screen.findByRole("tabpanel", { name: "Providers" });
-    expect(within(providersFresh).queryByRole("region", { name: vendorLabel(v0) })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Providers" }));
+    expect(await providerButton(v0)).toBeVisible();
+    expect(screen.queryByRole("region", { name: vendorLabel(v0) })).toBeNull();
 
-    await user.click(screen.getByRole("tab", { name: "Computers" }));
-    const computersFresh = await screen.findByRole("tabpanel", { name: "Computers" });
-    expect(within(computersFresh).queryByRole("textbox", { name: "Device name" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Computers" }));
+    const computersFresh = await screen.findByRole("region", { name: "Computers" });
+    expect(within(computersFresh).queryByRole("textbox", { name: "Computer name" })).toBeNull();
     expect(within(computersFresh).queryByLabelText("Relay URL")).toBeNull();
-  });
-
-  it("keeps drill navigation compact, labels sign-in tabs and wraps narrow provider and computer rows", async () => {
-    const user = userEvent.setup();
-    const api = new FakeApi(makeSnapshot({}));
-    const v2 = AGENT_VENDORS[2]!;
-    api.providersStatus = () => ({ status: 200, body: makeMixedProviders() });
-    api.install();
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.hasAttribute("data-providers-sheet")) {
-        return { width: 300, height: 700, top: 0, left: 0, bottom: 700, right: 300, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-      }
-      return { width: 0, height: 0, top: 0, left: 0, bottom: 0, right: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-    });
-
-    const devices: DeviceSettings = {
-      devices: [makeDeviceView(macInfo)],
-      onChanged: vi.fn(),
-    };
-
-    function StatefulSettings() {
-      const [section, setSection] = useState<SettingsDialogSection>("providers");
-      return (
-        <SettingsDialogFixture
-          open
-          section={section}
-          onSectionChange={setSection}
-          onOpenChange={() => {}}
-          notify={notify}
-          devices={devices}
-        />
-      );
-    }
-
-    render(<StatefulSettings />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    const row = await within(panel).findByTestId(`provider-row-${v2}`);
-    const rowTrigger = within(row).getByRole("button", { name: /Sign in/ });
-    expect(rowTrigger.className.split(/\s+/)).toContain("provider-item-row");
-    expect(rowTrigger.querySelector(".provider-item-lead")).not.toBeNull();
-    expect(rowTrigger.querySelector(".provider-item-val")).not.toBeNull();
-    expect(rowTrigger.querySelector(".provider-item-end")).not.toBeNull();
-
-    await user.click(rowTrigger);
-    const header = panel.querySelector("header") as HTMLElement;
-    expect(header.className.split(/\s+/)).toContain("settings-topbar");
-    const backBtn = within(header).getByRole("button", { name: "Providers" });
-    expect(backBtn).toHaveAttribute("aria-label", "Providers");
-    expect(backBtn).not.toHaveAttribute("title");
-    expect(backBtn).toHaveClass("size-8");
-    expect(header).toHaveTextContent(`Sign in to ${vendorLabel(v2)}`);
-    expect(header).not.toHaveTextContent("Providers");
-
-    const methods = within(panel).getByRole("tablist", { name: "Sign-in method" });
-    expect(methods.closest('[data-slot="settings-row"]')).toHaveTextContent("Sign-in method");
-    for (const tab of within(methods).getAllByRole("tab")) {
-      expect(tab).not.toHaveAttribute("title");
-      expect(tab.className.split(/\s+/)).toEqual(expect.arrayContaining(["shrink-0", "whitespace-nowrap"]));
-      expect(tab.querySelector(".truncate")).toBeNull();
-    }
-
-    await user.click(screen.getByRole("tab", { name: "Computers" }));
-    const computersPanel = await screen.findByRole("tabpanel", { name: "Computers" });
-    await user.click(within(computersPanel).getByRole("button", { name: `Rename ${macInfo.name}` }));
-    const renameInput = within(computersPanel).getByRole("textbox", { name: "Device name" });
-    const renameRow = renameInput.parentElement as HTMLElement;
-    expect(renameRow.className.split(/\s+/)).toContain("flex-wrap");
-    expect(renameInput.className.split(/\s+/)).toEqual(expect.arrayContaining(["basis-48", "grow", "min-w-0", "max-w-full"]));
-    const cancelBtn = within(renameRow).getByRole("button", { name: "Cancel" });
-    const saveBtn = within(renameRow).getByRole("button", { name: "Save" });
-    expect(cancelBtn.compareDocumentPosition(saveBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("P1-6: surfaces specific English 400 API-key errors and English unknown-computer error without Chinese fallback", async () => {
@@ -2636,11 +2462,10 @@ describe("桌面端 Settings → Providers", () => {
       onChanged: vi.fn(),
     };
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} devices={devices} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
 
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    const detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
-    await user.click(within(detail).getByRole("tab", { name: "API key" }));
+    await openProvider(user, v1);
+    const detail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await selectMethod(user, "API key");
     const input = within(detail).getByLabelText("API key", { selector: "input" });
     await user.type(input, "bad");
     await user.click(within(detail).getByRole("button", { name: "Save" }));
@@ -2653,14 +2478,15 @@ describe("桌面端 Settings → Providers", () => {
     expect(alert2).toHaveTextContent("DeepSeek rejected the API key");
     expect(alert2.textContent).not.toMatch(/[\u4e00-\u9fff]/);
 
-    await user.click(within(panel).getByRole("combobox", { name: "Computer" }));
+    await backToProviders(user);
+    await user.click(screen.getByRole("combobox", { name: "Computer" }));
     await user.click(await screen.findByRole("option", { name: "Tokyo" }));
-    const computerAlert = await within(panel).findByRole("alert");
+    const computerAlert = await screen.findByRole("alert");
     expect(computerAlert).toHaveTextContent(/Computer not found/i);
     expect(computerAlert.textContent).not.toMatch(/[\u4e00-\u9fff]/);
   });
 
-  it("P2-1 & P2-5 & zero middle dot: Pi Add defaults to first unconfigured target with Add title, Remove confirm puts Remove left of Cancel, and strips U+00B7 in accountSummary", async () => {
+  it("defaults Add to an unconfigured target, puts Cancel before Remove and normalizes account summaries", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const v0 = AGENT_VENDORS[0]!;
@@ -2700,34 +2526,27 @@ describe("桌面端 Settings → Providers", () => {
     api.install();
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
 
-    const v0Row = await within(panel).findByTestId(`provider-row-${v0}`);
-    expect(v0Row.textContent).toContain("alex.chen@acme-studio.dev");
-    expect(v0Row.textContent).toContain("Max");
-    expect(v0Row.textContent).not.toContain("\u00b7");
-    await user.click(within(v0Row).getByRole("button", { name: /Account/ }));
-    const v0Pane = await within(panel).findByRole("region", { name: vendorLabel(v0) });
+    await openProvider(user, v0);
+    const v0Pane = await screen.findByRole("region", { name: vendorLabel(v0) });
     expect(v0Pane.textContent).toContain("alex.chen@acme-studio.dev");
     expect(v0Pane.textContent).toContain("Max");
-    expect(v0Pane.textContent).not.toContain("\u00b7");
+    expect.soft(v0Pane.textContent).not.toContain("\u00b7");
     for (const el of v0Pane.querySelectorAll("[title]")) {
-      expect(el.getAttribute("title")).not.toContain("\u00b7");
+      expect.soft(el.getAttribute("title")).not.toContain("\u00b7");
     }
 
-    await user.click(within(within(panel).getByTestId(`provider-row-${v3}`)).getByRole("button", { name: /Account/ }));
-    const multiPane = await within(panel).findByRole("region", { name: vendorLabel(v3) });
-    const targetsGroup = within(multiPane).getByRole("region", { name: "Model providers" });
+    await openProvider(user, v3);
+    const multiPane = await screen.findByRole("region", { name: vendorLabel(v3) });
 
-    await user.click(within(targetsGroup).getByRole("button", { name: "Remove DeepSeek" }));
-    const confirmRemove = within(targetsGroup).getByRole("button", { name: "Confirm remove DeepSeek" });
-    const cancelRemove = within(targetsGroup).getByRole("button", { name: "Cancel" });
-    expect(confirmRemove.compareDocumentPosition(cancelRemove) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    await user.click(within(targetsGroup).getByRole("button", { name: "Add…" }));
-    const addPane = await within(panel).findByRole("region", { name: `Add to ${vendorLabel(v3)}` });
-    expect(within(addPane).getByRole("heading", { name: "Add" })).toBeVisible();
-    expect(within(addPane).queryByRole("heading", { name: "Sign in" })).toBeNull();
+    await user.click(within(multiPane).getByRole("button", { name: "Remove DeepSeek" }));
+    const confirmRemove = within(multiPane).getByRole("button", { name: "Remove" });
+    const cancelRemove = within(multiPane).getByRole("button", { name: "Cancel" });
+    expect(cancelRemove.compareDocumentPosition(confirmRemove) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await answer("Cancel");
+    await user.click(within(multiPane).getByRole("button", { name: "Add" }));
+    const addPane = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v3)}` });
+    expect(within(addPane).getByRole("heading", { name: "Sign in to " + vendorLabel(v3) })).toBeVisible();
     expect(within(addPane).getByRole("combobox", { name: "Model provider" })).toHaveTextContent("Google");
   });
 
@@ -2768,20 +2587,19 @@ describe("桌面端 Settings → Providers", () => {
     }
 
     render(<StatefulSettings />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    const detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await openProvider(user, v1);
+    const detail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
     await user.click(within(detail).getByRole("button", { name: "Continue in browser" }));
-    expect(await within(detail).findByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+    expect(await within(detail).findByPlaceholderText("Code or redirect URL")).toBeVisible();
     expect(openSpy).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole("tab", { name: "Computers" }));
-    expect(await screen.findByRole("tabpanel", { name: "Computers" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Computers" }));
+    expect(await screen.findByRole("region", { name: "Computers" })).toBeVisible();
     await waitFor(() => expect(api.callsTo("POST", new RegExp(`^/api/providers/${v1}/auth/cancel$`))).toHaveLength(1));
 
-    await user.click(screen.getByRole("tab", { name: "Providers" }));
-    const panelBack = await screen.findByRole("tabpanel", { name: "Providers" });
-    const detailBack = await within(panelBack).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await user.click(screen.getByRole("button", { name: "Providers" }));
+    await openProvider(user, v1);
+    const detailBack = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
     expect(openSpy).toHaveBeenCalledTimes(1);
     expect(await within(detailBack).findByRole("button", { name: "Cancel" })).toBeEnabled();
 
@@ -2798,7 +2616,7 @@ describe("桌面端 Settings → Providers", () => {
     expect(openSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("in-flight OAuth cancelAuth never triggers a second window.open after Done and immediate reopen, and stale cancel does not clobber a newer flow", async () => {
+  it("in-flight OAuth cancelAuth never triggers a second window.open after Back and immediate reopen, and stale cancel does not clobber a newer flow", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     let mixed = makeMixedProviders();
@@ -2832,27 +2650,26 @@ describe("桌面端 Settings → Providers", () => {
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    const detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await openProvider(user, v1);
+    const detail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
     await user.click(within(detail).getByRole("button", { name: "Continue in browser" }));
-    expect(await within(detail).findByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+    expect(await within(detail).findByPlaceholderText("Code or redirect URL")).toBeVisible();
     expect(openSpy).toHaveBeenCalledTimes(1);
 
-    await user.click(within(detail).getByRole("button", { name: "Done" }));
+    await user.click(within(detail).getByRole("button", { name: "Back" }));
     await waitFor(() => expect(api.callsTo("POST", new RegExp(`^/api/providers/${v1}/auth/cancel$`))).toHaveLength(1));
 
-    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    const reopened = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await openProvider(user, v1);
+    const reopened = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
     expect(openSpy).toHaveBeenCalledTimes(1);
     expect(within(reopened).getByRole("button", { name: "Cancel" })).toBeEnabled();
     const staleCleared: ProviderStatusItem = { ...mixed.providers.find((p) => p.vendor === v1)!, authFlow: null };
     mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === v1 ? staleCleared : p)) };
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: PROVIDERS_QUERY_KEY("") }); });
     expect(await within(reopened).findByRole("button", { name: "Continue in browser" })).toBeVisible();
 
     await user.click(within(reopened).getByRole("button", { name: "Continue in browser" }));
-    expect(await within(reopened).findByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+    expect(await within(reopened).findByPlaceholderText("Code or redirect URL")).toBeVisible();
     expect(openSpy).toHaveBeenCalledTimes(2);
     expect(openSpy).toHaveBeenLastCalledWith("https://example.test/oauth-2", "_blank", "noopener,noreferrer");
 
@@ -2860,7 +2677,7 @@ describe("桌面端 Settings → Providers", () => {
       gateCancel.resolve({ status: 200, body: staleCleared });
       await gateCancel.promise;
     });
-    expect(within(reopened).getByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+    expect(within(reopened).getByPlaceholderText("Code or redirect URL")).toBeVisible();
     expect(openSpy).toHaveBeenCalledTimes(2);
   });
 
@@ -2912,33 +2729,32 @@ describe("桌面端 Settings → Providers", () => {
     }
 
     render(<StatefulSettings />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
-    expect(await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
+    await openProvider(user, v1);
+    expect(await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
 
-    await user.click(screen.getByRole("tab", { name: "Computers" }));
-    expect(await screen.findByRole("tabpanel", { name: "Computers" })).toBeVisible();
-    await user.click(screen.getByRole("tab", { name: "Providers" }));
-    const panelAfterSignInRemount = await screen.findByRole("tabpanel", { name: "Providers" });
-    const signInDetail = await within(panelAfterSignInRemount).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
-    await user.click(within(signInDetail).getByRole("tab", { name: "API key" }));
+    await user.click(screen.getByRole("button", { name: "Computers" }));
+    expect(await screen.findByRole("region", { name: "Computers" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Providers" }));
+    await openProvider(user, v1);
+    const signInDetail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await selectMethod(user, "API key");
     await user.type(within(signInDetail).getByPlaceholderText("AIza..."), "AIza-ok");
     await user.click(within(signInDetail).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(within(panelAfterSignInRemount).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
-    const v1Button = within(within(panelAfterSignInRemount).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Account/ });
-    expect(document.activeElement).toBe(v1Button);
+    await waitFor(() => expect(screen.queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+    const v1Button = await providerButton(v1);
+    expect.soft(v1Button).toHaveFocus();
 
-    await user.click(within(within(panelAfterSignInRemount).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
-    expect(await within(panelAfterSignInRemount).findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
-    await user.click(screen.getByRole("tab", { name: "Computers" }));
-    expect(await screen.findByRole("tabpanel", { name: "Computers" })).toBeVisible();
-    await user.click(screen.getByRole("tab", { name: "Providers" }));
-    const panelAfterAccountRemount = await screen.findByRole("tabpanel", { name: "Providers" });
-    const accountDetail = await within(panelAfterAccountRemount).findByRole("region", { name: vendorLabel(v0) });
+    await openProvider(user, v0);
+    expect(await screen.findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Computers" }));
+    expect(await screen.findByRole("region", { name: "Computers" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Providers" }));
+    await openProvider(user, v0);
+    const accountDetail = await screen.findByRole("region", { name: vendorLabel(v0) });
     await user.click(within(accountDetail).getByRole("button", { name: "Sign out" }));
-    await user.click(within(accountDetail).getByRole("button", { name: "Sign out" }));
-    await waitFor(() => expect(within(panelAfterAccountRemount).queryByRole("region", { name: vendorLabel(v0) })).toBeNull());
-    const v0Button = within(within(panelAfterAccountRemount).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Sign in/ });
-    expect(document.activeElement).toBe(v0Button);
+    await answer("Sign out");
+    await waitFor(() => expect(screen.queryByRole("region", { name: vendorLabel(v0) })).toBeNull());
+    const v0Button = await providerButton(v0);
+    expect(v0Button).toHaveFocus();
   });
 });

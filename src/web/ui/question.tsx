@@ -6,14 +6,8 @@ import { useTakeFocus } from "../use-take-focus.ts";
 import { TargetIconButton } from "./button.tsx";
 import { Loader } from "./loader.tsx";
 import { useScrollArea } from "./scroll-area.ts";
-import { PermissionButtons, Strip, type PermissionAnswers, type StripAction } from "./strip.tsx";
-import { Check, ChevronLeft, ChevronRight, X } from "./target-icons.ts";
-
-interface Pages {
-  at: number;
-  of: number;
-  onGo: (at: number) => void;
-}
+import { PageTurner, type Pages, PermissionButtons, Strip, type PermissionAnswers, type StripAction } from "./strip.tsx";
+import { Check, ChevronRight, X } from "./target-icons.ts";
 
 interface FailureProps {
   /** Why the answer did not arrive. It takes the place of the question until you try again or close it. */
@@ -159,19 +153,6 @@ function Failure({ root, id, card, error, onRetry, link, onDismissError }: Failu
     <div ref={root} tabIndex={-1} className="t-question-failed" data-card={card || undefined}>
       <Strip id={id} {...(action ? { action } : {})} {...(onDismissError ? { onDismiss: onDismissError } : {})}>{error}</Strip>
     </div>
-  );
-}
-
-function PageTurner({ subject, pages }: { subject: string; pages: Pages | undefined }) {
-  // Where a page button goes can change while the question stays, and that must not hold up its answers.
-  const page = usePressGuard(JSON.stringify([subject, pages?.at, pages?.of]));
-  if (!pages || pages.of <= 1) return null;
-  return (
-    <span className="t-question-pages">
-      <TargetIconButton quiet aria-label="Previous question" disabled={pages.at <= 1} {...page("previous", () => pages.onGo(pages.at - 1))}><ChevronLeft /></TargetIconButton>
-      {`${pages.at} / ${pages.of}`}
-      <TargetIconButton quiet aria-label="Next question" disabled={pages.at >= pages.of} {...page("next", () => pages.onGo(pages.at + 1))}><ChevronRight /></TargetIconButton>
-    </span>
   );
 }
 

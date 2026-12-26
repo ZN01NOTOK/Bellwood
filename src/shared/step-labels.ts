@@ -155,7 +155,6 @@ export function toolAction(name: string): ToolAction | undefined {
 }
 
 export type ToolCategory = "read" | "search" | "command" | "edit" | "web" | "other";
-export const TOOL_CATEGORIES: readonly ToolCategory[] = ["read", "search", "command", "edit", "web", "other"];
 
 const ACTION_CATEGORY: Readonly<Record<ToolAction, ToolCategory>> = {
   command: "command",

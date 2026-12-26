@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { pointerClick } from "./test-pointer.ts";
 import { describe, expect, it } from "vitest";
 import { MAX_SETUP_COMMAND_BYTES, type StateSnapshot } from "../shared/index.ts";
 import { App } from "./App.tsx";
@@ -17,84 +18,67 @@ function snapshot({ setupCommand = SAVED as string | null, archivedAt = null as 
 }
 
 async function boot(options: Parameters<typeof snapshot>[0] = {}, hash = "/#/pm/1/worktree") {
+  await import("./next/index.tsx");
   window.history.replaceState(null, "", hash);
   const api = new FakeApi(snapshot(options));
   api.install();
   installFakeWebSocket();
-  render(<App />);
+  await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
-  const page = await screen.findByRole("complementary", { name: "小林's settings" });
-  if (hash.endsWith("/worktree")) {
-    const group = await within(page).findByRole("region", { name: "Worktree setup" });
-    const box = within(group).getByRole("textbox", { name: "Worktree setup" });
-    return { api, user: userEvent.setup(), page, group, box, ws: FakeWebSocket.last };
-  }
-  const nav = await within(page).findByRole("navigation", { name: "Project manager settings pages" });
   const user = userEvent.setup();
-  await user.click(within(nav).getByRole("button", { name: /Worktree setup/ }));
-  const group = await within(page).findByRole("region", { name: "Worktree setup" });
-  const box = within(group).getByRole("textbox", { name: "Worktree setup" });
-  return { api, user, page, group, box, ws: FakeWebSocket.last };
+  if (!hash.endsWith("/worktree")) {
+    const folder = await screen.findByRole("group", { name: "Folder" });
+    const setup = screen.getByRole("group", { name: "Worktree setup" });
+    expect(folder.compareDocumentPosition(setup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(within(setup).getByRole("button"));
+  }
+  const group = await screen.findByRole("region", { name: "Worktree setup" });
+  const box = await within(group).findByRole("textbox", { name: "Setup command" });
+  return { api, user, group, box, ws: FakeWebSocket.last };
 }
 
 const button = (group: HTMLElement, name: string) => within(group).queryByRole("button", { name });
 
 describe("资料页 → Worktree setup：准备命令查看、编辑、清空", () => {
-  it("从摘要页 Folders 下方的入口打开；已存的多行命令原样显示（等宽），旁边只有 Clear，没改时没有 Save", async () => {
-    window.history.replaceState(null, "", "/#/pm/1");
-    const api = new FakeApi(snapshot());
-    api.install();
-    installFakeWebSocket();
-    render(<App />);
-    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-    act(() => FakeWebSocket.last.open());
-    const page = await screen.findByRole("complementary", { name: "小林's settings" });
-    const nav = await within(page).findByRole("navigation", { name: "Project manager settings pages" });
-    const folders = within(nav).getByRole("button", { name: /^Folders/ });
-    const worktree = within(nav).getByRole("button", { name: /^Worktree setup/ });
-    expect(folders.compareDocumentPosition(worktree) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await userEvent.setup().click(worktree);
-    const group = await within(page).findByRole("region", { name: "Worktree setup" });
-    const box = within(group).getByRole("textbox", { name: "Worktree setup" });
+  it("opens the saved multiline command from the profile with no pending edit", async () => {
+    const { group, box } = await boot({}, "/#/pm/1");
     expect(box).toHaveValue(SAVED);
-    expect(box).toHaveClass("type-code");
-    expect(button(group, "Clear")).toBeInTheDocument();
-    expect(button(group, "Save")).not.toBeInTheDocument();
+    expect(button(group, "Cancel")).toHaveAttribute("aria-disabled", "true");
+    expect(button(group, "Save")).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("没有准备命令：占位 No setup command，也没有 Clear", async () => {
+  it("shows the placeholder for a missing command", async () => {
     const { group, box } = await boot({ setupCommand: null });
     expect(box).toHaveValue("");
-    expect(box).toHaveAttribute("placeholder", "No setup command");
+    expect(box).toHaveAttribute("placeholder", "Setup command");
     expect(button(group, "Clear")).not.toBeInTheDocument();
   });
 
-  it("改了出现 Cancel 和 Save；Save 原样发多行命令，回应到了就收起按钮，project.updated 回声到了也不变", async () => {
+  it("saves multiline text unchanged and accepts the project.updated echo", async () => {
     const { api, user, group, box, ws } = await boot();
     await user.type(box, "{Enter}cp ../.env .env");
     const next = `${SAVED}\ncp ../.env .env`;
-    expect(button(group, "Cancel")).toBeInTheDocument();
-    await user.click(button(group, "Save")!);
+    expect(button(group, "Cancel")).not.toHaveAttribute("aria-disabled");
+    await pointerClick(button(group, "Save")!);
     await waitFor(() => expect(api.callsTo("PUT", /^\/api\/projects\/1\/setup-command$/).map((c) => c.body)).toEqual([{ command: next }]));
-    await waitFor(() => expect(button(group, "Save")).not.toBeInTheDocument());
+    await waitFor(() => expect(button(group, "Save")).toHaveAttribute("aria-disabled", "true"));
     expect(box).toHaveValue(next);
     act(() => ws.push(changeOf(20, "project.updated", { project: makeProject({ id: 1, name: "foo", pmId: 1, conversationId: 1, setupCommand: next, updatedAt: 2_000 }) })));
     expect(box).toHaveValue(next);
-    expect(button(group, "Clear")).toBeInTheDocument();
   });
 
-  it("Clear 只清空草稿，按 Save 才发 command: null；全是空白也按清空发", async () => {
+  it("清空 只清空草稿，按 Save 才发 command: null；全是空白也按清空发", async () => {
     const { api, user, group, box } = await boot();
-    await user.click(button(group, "Clear")!);
+    await user.clear(box);
     expect(box).toHaveValue("");
     expect(api.callsTo("PUT", /setup-command$/)).toHaveLength(0);
-    await user.click(button(group, "Save")!);
+    await pointerClick(button(group, "Save")!);
     await waitFor(() => expect(api.callsTo("PUT", /setup-command$/).map((c) => c.body)).toEqual([{ command: null }]));
     await waitFor(() => expect(box).toHaveValue(""));
     expect(button(group, "Clear")).not.toBeInTheDocument();
     await user.type(box, "   ");
-    await user.click(button(group, "Save")!);
+    await pointerClick(button(group, "Save")!);
     await waitFor(() => expect(api.callsTo("PUT", /setup-command$/).map((c) => c.body)).toEqual([{ command: null }, { command: null }]));
   });
 
@@ -102,23 +86,22 @@ describe("资料页 → Worktree setup：准备命令查看、编辑、清空", 
     const { user, group, box } = await boot();
     await user.clear(box);
     await user.type(box, "make deps");
-    await user.click(button(group, "Cancel")!);
+    await pointerClick(button(group, "Cancel")!);
     expect(box).toHaveValue(SAVED);
-    expect(button(group, "Save")).not.toBeInTheDocument();
+    expect(button(group, "Save")).toHaveAttribute("aria-disabled", "true");
   });
 
   it("超过 16 KB 或带 NUL：写清原因，Save 不能点，不发请求", async () => {
     const { api, group, box } = await boot();
     fireEvent.change(box, { target: { value: "x".repeat(MAX_SETUP_COMMAND_BYTES + 1) } });
     expect(within(group).getByRole("alert")).toHaveTextContent("Setup command must be 16 KB or less");
-    expect(box).toHaveAttribute("aria-invalid", "true");
-    expect(button(group, "Save")).toBeDisabled();
+    expect(button(group, "Save")).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(box, { target: { value: "make\0deps" } });
     expect(within(group).getByRole("alert")).toHaveTextContent("Setup command can't contain NUL characters");
-    expect(button(group, "Save")).toBeDisabled();
+    expect(button(group, "Save")).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(box, { target: { value: "x".repeat(MAX_SETUP_COMMAND_BYTES) } });
     expect(within(group).queryByRole("alert")).not.toBeInTheDocument();
-    expect(button(group, "Save")).toBeEnabled();
+    expect(button(group, "Save")).not.toHaveAttribute("aria-disabled");
     expect(api.callsTo("PUT", /setup-command$/)).toHaveLength(0);
   });
 
@@ -126,7 +109,7 @@ describe("资料页 → Worktree setup：准备命令查看、编辑、清空", 
     const { api, user, group, box } = await boot();
     api.putSetupCommand = () => ({ status: 400, body: { code: "invalid", error: "准备命令不能超过 16384 字节" } });
     await user.type(box, " && pnpm test");
-    await user.click(button(group, "Save")!);
+    await pointerClick(button(group, "Save")!);
     expect(await within(group).findByRole("alert")).toHaveTextContent("准备命令不能超过 16384 字节");
     expect(box).toHaveValue(`${SAVED} && pnpm test`);
     await user.type(box, "!");
@@ -138,7 +121,7 @@ describe("资料页 → Worktree setup：准备命令查看、编辑、清空", 
     await user.type(box, " --verbose");
     act(() => ws.push(changeOf(20, "project.updated", { project: makeProject({ id: 1, name: "foo", pmId: 1, conversationId: 1, setupCommand: "bun install", updatedAt: 3_000 }) })));
     expect(box).toHaveValue(`${SAVED} --verbose`);
-    await user.click(button(group, "Cancel")!);
+    await pointerClick(button(group, "Cancel")!);
     expect(box).toHaveValue("bun install");
   });
 

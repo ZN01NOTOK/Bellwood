@@ -57,7 +57,7 @@ function replyOf(parts: readonly Message[]): { readonly lastId: MessageId; reado
 /** One piece of work: how long it took once it is over, what the agent said, what came in meanwhile, and what runs now. */
 export const Turn = memo(function Turn({ turn, summary, live, playing, hasReports }: TurnProps) {
   const { player } = useChatActs();
-  const isWriting = useSyncExternalStore(player.subscribe, () => player.snapshot().live !== null) && live !== null;
+  const isWriting = useSyncExternalStore(player.subscribe, () => live !== null && player.snapshot().live !== null);
   const workedForMs = workedForMsOf(turn);
   const isTracked = turn.turnId !== null;
   const isRunning = live !== null || playing !== null || (isTracked && workedForMs === null);

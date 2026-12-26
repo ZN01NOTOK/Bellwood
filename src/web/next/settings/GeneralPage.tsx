@@ -2,7 +2,6 @@ import { useRef } from "react";
 import type { UiTheme } from "../../../shared/ui-tokens.ts";
 import { UI_THEME_LABELS, UI_THEMES } from "../../../shared/ui-tokens.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
-import { useDesktopSwitch } from "../../desktop-switch.ts";
 import type { NotifySettings } from "../../notify.ts";
 import { NOTIFY_BLOCKED, useUiScaleSetting } from "../../settings-model.ts";
 import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
@@ -20,12 +19,10 @@ import { useKeptFocus } from "./version-check.ts";
 
 const THEMES = UI_THEMES.map((value) => ({ value, label: UI_THEME_LABELS[value] }));
 const NOTIFY = "Notify me when it’s my turn";
-const DESKTOP = "New desktop";
 
 export function GeneralPage({ notify, versionCheck, onClose }: { notify: NotifySettings; versionCheck: VersionCheck; onClose: () => void }) {
   const { scale, options, setScale } = useUiScaleSetting();
   const theme = useUiTheme();
-  const { problem, switchTo } = useDesktopSwitch();
   const { version, fromSource, offer, checking, upToDate, failure, check, dismiss } = versionCheck;
   const dismissed = useDismissedUpdate();
   const visit = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
@@ -60,11 +57,6 @@ export function GeneralPage({ notify, versionCheck, onClose }: { notify: NotifyS
           label={NOTIFY}
           value={blocked}
           control={blocked === undefined ? <TargetSwitch aria-label={NOTIFY} checked={notify.enabled} onCheckedChange={(on) => void notify.setEnabled(on)} /> : null}
-        />
-        <TargetSettingsRow
-          label={DESKTOP}
-          error={problem}
-          control={<TargetSwitch aria-label={DESKTOP} checked onCheckedChange={() => switchTo("legacy")} />}
         />
         <TargetSettingsRow
           label="Version"

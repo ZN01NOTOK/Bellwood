@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import { resetAutoReloadForTests } from "./auto-reload.ts";
 import { holdsLeaving } from "./leave-checks.ts";
@@ -12,6 +12,7 @@ import { FakeWebSocket, installFakeWebSocket, makeAttachment } from "./test-util
 
 /** Names of the files whose upload has started, over every world served. */
 let uploaded: string[];
+beforeAll(async () => { await import("./next/index.tsx"); });
 
 const all = <T extends Element>(selector: string) => [...document.querySelectorAll<T>(selector)];
 const last = <T extends Element>(selector: string) => all<T>(selector).at(-1)!;
@@ -19,7 +20,7 @@ const composer = () => last<HTMLTextAreaElement>('textarea[aria-label="Message"]
 const input = () => last<HTMLInputElement>('input[aria-label="Choose files"]');
 const press = (label: string) => fireEvent.click(last(`button[aria-label="${label}"]`));
 const staged = () => all('button[aria-label^="Remove "][aria-label$=".txt"]').map((button) => button.getAttribute("aria-label")!.slice("Remove ".length));
-const errors = () => all('[role="alert"]').map((alert) => alert.textContent);
+const errors = () => all('[role="alert"], .t-box [role="status"]').map((alert) => alert.textContent);
 const show = (text: string) => fireEvent.click(all("button").find((button) => button.textContent?.includes(text))!);
 
 const serveFiles = (world: World) => serve(world, (name) => {
@@ -29,7 +30,7 @@ const serveFiles = (world: World) => serve(world, (name) => {
 async function open(world: World, hash: string) {
   window.history.replaceState(null, "", `/${hash}`);
   serveFiles(world);
-  render(<QueryClientProvider client={queryClient}><App /></QueryClientProvider>);
+  await act(async () => render(<QueryClientProvider client={queryClient}><App /></QueryClientProvider>));
   await waitFor(() => expect(composer()).toBeEnabled());
   await settle();
 }
@@ -200,7 +201,7 @@ it.each(WAYS)("files %s for a side chat go with it when it is closed unsent", as
   await open(here(FIRST), "#/c/1");
   await openSideChat();
   const give = ways[way]("old.txt");
-  fireEvent.click(last('button[aria-label^="Back to"]'));
+  press("Back");
   await settle();
   expect(held()).toEqual([]);
   await openSideChat();

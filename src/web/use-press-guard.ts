@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import type * as React from "react";
 import { MAX_PENDING_POINTERS, SETTLE_MS } from "./limits.ts";
+import { trackTouchClick } from "./touch-click.ts";
 
 interface Press {
   readonly action: string;
@@ -11,6 +12,8 @@ export type ButtonEvents = Pick<React.DOMAttributes<HTMLButtonElement>, "onPoint
 
 function pointerPresses() {
   const pending = new Map<number, Press>();
+  const taps = new WeakMap<MouseEvent, Press>();
+  let stopTouch: (() => void) | undefined;
   // Some browsers send a MouseEvent without a pointerId after pointerup.
   let fallback: number | undefined;
   function cancel(id: number) {
@@ -19,7 +22,17 @@ function pointerPresses() {
   }
   return {
     cancel,
-    begin(id: number, press: Press) {
+    dispose: () => stopTouch?.(),
+    begin(event: PointerEvent, press: Press) {
+      const id = event.pointerId;
+      stopTouch?.();
+      if (event.isTrusted && event.pointerType === "touch") {
+        stopTouch = trackTouchClick(event, (click) => {
+          if (pending.get(id) !== press) return;
+          cancel(id);
+          taps.set(click, press);
+        });
+      }
       pending.delete(id);
       fallback = pending.size === 0 ? id : undefined;
       // Releasing outside the control can leave a down without a click or cancel.
@@ -30,6 +43,11 @@ function pointerPresses() {
       fallback = id;
     },
     take(event: MouseEvent) {
+      const tap = taps.get(event);
+      if (tap) {
+        taps.delete(event);
+        return event.isTrusted ? tap : undefined;
+      }
       const id = "pointerId" in event && typeof event.pointerId === "number" ? event.pointerId : fallback;
       if (id === undefined) return;
       const press = pending.get(id);
@@ -56,12 +74,13 @@ export function usePressGuard(subject: string, settle = SETTLE_MS): (action: str
   useLayoutEffect(() => {
     pointers.current = null;
     if (key.current) key.current = { ...key.current, counts: false };
+    return () => pointers.current?.dispose();
   }, [subject]);
   return (action, run, open = true) => ({
     onPointerDown: (event) => {
       const active = pointers.current ??= pointerPresses();
       if (event.button !== 0 || (event.pointerType === "touch" && !event.isPrimary)) active.cancel(event.pointerId);
-      else active.begin(event.pointerId, { action, counts: open && settledAt(event) });
+      else active.begin(event.nativeEvent, { action, counts: open && settledAt(event) });
     },
     onPointerUp: (event) => pointers.current?.release(event.pointerId),
     onPointerCancel: (event) => pointers.current?.cancel(event.pointerId),

@@ -138,6 +138,7 @@ async function captureRawA11yTree(page: Page): Promise<RawA11yNode | null> {
         if (tag === "aside") return "complementary";
         if (tag === "dialog") return "dialog";
         if (tag === "article") return "article";
+        if (tag === "p") return "paragraph";
         if (tag === "h1" || tag === "h2" || tag === "h3" || tag === "h4") return "heading";
         return "generic";
       };

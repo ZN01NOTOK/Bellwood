@@ -175,6 +175,7 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
         <div className="t-model-name">
           <TargetField
             ref={field}
+            autoFocus={edit?.model?.modelChoice === CUSTOM_MODEL}
             aria-label="Model name"
             value={picked.customModel}
             disabled={locked}
@@ -267,7 +268,6 @@ function ModelAndEffort({ draft, catalog, locked, field, onChange }: {
           if (!toField.current) return;
           toField.current = false;
           event.preventDefault();
-          field.current?.focus();
         }}
       >
         {isCatalogLoading(catalog) ? <div className="t-model-wait"><Loader size="page" label="Loading models" /></div> : models.map(({ id, name, title }) => (
@@ -278,6 +278,8 @@ function ModelAndEffort({ draft, catalog, locked, field, onChange }: {
             checked={id === draft.modelChoice}
             onSelect={() => {
               toField.current = id === CUSTOM_MODEL;
+              // autoFocus handles mount. Reselecting Custom keeps the same input.
+              if (toField.current) field.current?.focus();
               onChange({ model: { modelChoice: id, customModel: id === CUSTOM_MODEL ? draft.customModel : "" } });
             }}
           />

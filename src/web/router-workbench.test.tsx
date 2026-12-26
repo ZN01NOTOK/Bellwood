@@ -1,7 +1,8 @@
-// Router 工作台 v2（docs/ui-standard.md 第 21 条、docs/router-workbench-v2-design.md）：待拍板托盘 + 指令与简报时间流的端到端行为与守卫测试。
+import { pointerClick } from "./test-pointer.ts";
+import { SETTLE_MS } from "./limits.ts";
 import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createElement } from "react";
+import { createElement, useLayoutEffect } from "react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -60,25 +61,26 @@ import {
   sessionChange,
 } from "./test-utils.ts";
 
-// 渲染次数守卫（第 5.3 节）：时间流组件每画一次调一次 useStickToBottom；每个回合、每条简报每画一次就会重新调一次这里的 Markdown（不是 memo）。
-const renders = vi.hoisted(() => ({ stream: 0, markdown: [] as string[] }));
-vi.mock("./useStickToBottom.ts", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("./useStickToBottom.ts")>();
+// React can restart rendering when the held list changes. Only committed renders run layout effects.
+const renders = vi.hoisted(() => ({ attempts: 0, commits: 0, markdown: [] as string[] }));
+vi.mock("./use-router-log.ts", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("./use-router-log.ts")>();
   return {
     ...mod,
-    useStickToBottom: (...args: Parameters<typeof mod.useStickToBottom>) => {
-      renders.stream++;
-      return mod.useStickToBottom(...args);
+    useRouterLog: (...args: Parameters<typeof mod.useRouterLog>) => {
+      renders.attempts++;
+      useLayoutEffect(() => { renders.commits++; });
+      return mod.useRouterLog(...args);
     },
   };
 });
-vi.mock("./components/Markdown.tsx", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("./components/Markdown.tsx")>();
+vi.mock("./next/chat/messages/Reply.tsx", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("./next/chat/messages/Reply.tsx")>();
   return {
     ...mod,
-    Markdown: (props: Parameters<typeof mod.Markdown>[0]) => {
+    ReplyText: (props: Parameters<typeof mod.ReplyText>[0]) => {
       renders.markdown.push(props.text);
-      return createElement(mod.Markdown, props);
+      return createElement(mod.ReplyText, props);
     },
   };
 });
@@ -268,32 +270,55 @@ function localSocket(): FakeWebSocket {
   return ws;
 }
 
+async function pressSettled(button: HTMLElement) {
+  act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+  await pointerClick(button);
+}
+
 async function openRouter() {
-  const view = renderWithQuery(<App />);
-  await screen.findByRole("heading", { level: 1, name: "Router" });
+  const view = await act(async () => renderWithQuery(<App />));
+  await screen.findByRole("region", { name: "Router" });
   act(openSockets);
   return view;
 }
 
-const timeline = () => screen.getByRole("log", { name: "Router timeline" });
-/** 时间流里的回合（一条指令一个）。 */
-const turns = () => [...timeline().querySelectorAll<HTMLElement>("[data-router-turn]")];
+async function openMobileRouter() {
+  installViewport("mobile");
+  history.replaceState(null, "", "/#/router");
+  const view = renderWithQuery(<App />);
+  await screen.findByRole("heading", { level: 1, name: "Router" });
+  expect(screen.getByRole("navigation", { name: "Mobile navigation" })).toBeInTheDocument();
+  act(openSockets);
+  return view;
+}
+
+const timeline = () => within(screen.getByRole("region", { name: "Router" })).getByRole("log");
+const entries = () => [...timeline().querySelectorAll<HTMLElement>(".nc-column > .nc-parts > .nc-parts")];
+const turns = () => entries().filter((entry) => entry.querySelector(".t-own"));
 const turnOf = (text: string) => {
-  const turn = turns().find((t) => t.querySelector("[data-bubble]")?.textContent === text);
+  const turn = turns().find((t) => t.querySelector(".t-own")?.textContent === text);
   if (!turn) throw new Error(`时间流里没有这条指令：${text}`);
   return turn;
 };
 
+beforeAll(async () => { await import("./next/index.tsx"); });
 beforeEach(() => {
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1280 });
   resetQueryClient();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   installViewport("wide");
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+    return this.classList.contains("nc-scroll") ? 1200 : 0;
+  });
+
   installFakeWebSocket();
   installFakeNotification("default");
 });
 
 afterEach(() => {
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -314,49 +339,36 @@ describe("Router 第 2 波：路由与默认落地页", () => {
     tokyoApi!.state = () => pending.then(state);
     const user = userEvent.setup();
     await openRouter();
-    const trigger = await screen.findByRole("button", { name: "Router capabilities" });
-    await within(trigger.closest("header")!).findByText("Connecting…");
+    const trigger = await screen.findByRole("button", { name: "Capabilities" });
+    expect(screen.queryByRole("log")).toBeNull();
     trigger.focus();
     await user.keyboard("{Enter}");
-    const popover = within(await screen.findByRole("dialog", { name: "Router capabilities" }));
+    const popover = within(await screen.findByRole("dialog", { name: "Capabilities" }));
     const action = () => popover.getByRole("button", { name: "Open in Settings" });
     await waitFor(() => expect(action()).toHaveFocus());
     expect(tokyoApi!.callsTo("GET", /^\/api\/router\/capabilities$/)).toHaveLength(0);
     connect();
-    await popover.findByRole("searchbox", { name: "Search capabilities" });
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
     act(openSockets);
+    await popover.findByRole("switch", { name: "design" });
     expect(tokyoApi!.callsTo("GET", /^\/api\/router\/capabilities$/)).toHaveLength(1);
     expect(action()).toHaveFocus();
     await user.keyboard("{Enter}");
-    const settings = within(await screen.findByRole("dialog", { name: "Settings" }));
-    expect(settings.getByRole("tab", { name: "Router" })).toHaveAttribute("aria-selected", "true");
-    expect(await settings.findByText("Hosted on Tokyo")).toBeVisible();
+    await waitFor(() => expect(location.hash).toBe("#/settings/capabilities"));
+    expect(await screen.findByText("Tokyo", { selector: ".t-set-value" })).toBeVisible();
   });
 
-  it("电脑外壳空 hash 展示 Router，网址不变，呈现纯白碳黑中性调、无右栏，全空时居中展示 All clear、不渲染 Needs You 托盘", async () => {
-    const { localApi } = installFleet({});
-    const beforeLen = window.history.length;
-    const { container } = renderWithQuery(<App />);
-    await waitFor(() => expect(localApi.callsTo("GET", /^\/api\/state$/).length).toBeGreaterThan(0));
-    act(openSockets);
-
-    expect(await screen.findByRole("heading", { level: 1, name: "Router" })).toBeInTheDocument();
-    expect(window.location.hash).toBe("");
-    expect(window.history.length).toBe(beforeLen);
-
-    // 什么都没有：没有气泡、没有右栏；没有待拍板项时托盘整块不渲染，不留标题
-    expect(container.querySelector("[class*='bubble-']")).toBeNull();
-    expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
-    expect(screen.queryByText("Needs You")).toBeNull();
-    expect(screen.queryByRole("region", { name: "Needs You" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Load earlier" })).toBeNull();
-
-    // 空态：All clear
-    const main = container.querySelector("main")!;
-    const allClear = within(main).getByText("All clear");
-    expect(allClear).toBeInTheDocument();
-    const emptyAvatar = allClear.parentElement?.querySelector("[data-slot='router-avatar']");
-    expect(emptyAvatar).toBeNull();
+  it("opens an empty Router on desktop without adding a history entry or a Work column", async () => {
+    installFleet({});
+    const beforeLen = history.length;
+    await openRouter();
+    expect(location.hash).toBe("");
+    expect(history.length).toBe(beforeLen);
+    expect(screen.queryByRole("region", { name: "Work" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Waiting for you" })).toBeNull();
+    expect(turns()).toHaveLength(0);
+    expect(timeline().querySelector(".nc-head")).toBeNull();
+    expect(within(timeline()).getByText("All clear")).toBeInTheDocument();
   });
 
   it("手机外壳空 hash 保持列表页首页（底栏 TabBar 挂 Router 入口且不带激活态），点击进入 #/router，点 Projects 退回列表页", async () => {
@@ -385,8 +397,9 @@ describe("Router 第 2 波：路由与默认落地页", () => {
   });
 });
 
-describe("最左栏嫩芽铃入口与项目列表去重", () => {
-  it("Sidebar 渲染 置顶铃铛 与跨机等待徽标，列表不再重复渲染 Needs You 分组", async () => {
+describe("Desktop Router across computers", () => {
+  it("counts both projects once and accepts the remote gate only after its buttons settle", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
     const localSnap = makeSnapshot({
       pms: [makePm({ id: 1, name: "小林" })],
       projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
@@ -438,29 +451,32 @@ describe("最左栏嫩芽铃入口与项目列表去重", () => {
       activeTaskGraphs: [tokyoGate],
     });
 
-    const { localApi } = installFleet({ local: localSnap, tokyo: tokyoSnap });
+    const { localApi, tokyoApi } = installFleet({ local: localSnap, tokyo: tokyoSnap });
     localApi.resources = () => ({ status: 200, body: { attentionCount: 1, held: [], totalDiskBytes: 0 } });
-    renderWithQuery(<App />);
-    await waitFor(() => expect(localApi.callsTo("GET", /^\/api\/state$/).length).toBeGreaterThan(0));
-    act(openSockets);
-
-    const rail = await screen.findByRole("navigation", { name: "Workspace" });
-    const routerBtn = await within(rail).findByRole("button", { name: /Router/ });
-    expect(routerBtn).toHaveAttribute("aria-current", "page");
-    expect(routerBtn.querySelector("[data-slot='router-avatar']")).toBeNull();
-    expect(routerBtn.className).not.toContain("jelly");
-    await waitFor(() => expect(screen.getByTestId("rail-router-badge")).toHaveTextContent("2"));
-    expect(routerBtn.querySelector("span.rounded-full")).toHaveClass("bg-attention");
-    const settings = await within(rail).findByRole("button", { name: "Settings (1 to review)" });
-    expect(settings.querySelector("span")).toHaveClass("bg-attention");
-
-    await userEvent.click(within(rail).getByRole("button", { name: /MacBook/ }));
-    const projectsRegion = await screen.findByRole("region", { name: "Project managers" });
-    expect(within(projectsRegion).queryByRole("region", { name: "Needs You" })).toBeNull();
+    await openRouter();
+    const rail = screen.getByRole("navigation", { name: "Projects" });
+    const routerBtn = within(rail).getByRole("button", { name: /Router/ });
+    expect(routerBtn).toHaveAttribute("aria-current", "true");
+    await waitFor(() => expect(routerBtn.querySelector(".t-badge")).toHaveTextContent("2"));
+    expect(within(rail).queryByRole("region", { name: /Needs you/i })).toBeNull();
+    expect(await within(rail).findAllByRole("img", { name: "Needs you" })).toHaveLength(2);
+    const waiting = await screen.findByRole("group", { name: "Waiting for you" });
+    expect(within(waiting).getByText("本机拍板问题")).toBeInTheDocument();
+    const remote = within(waiting).getByRole("region", { name: "阿青" });
+    expect(remote).toHaveTextContent("Tokyo 要灰度吗？");
+    const choose = await within(remote).findByRole("button", { name: /全量/ });
+    const answers = () => tokyoApi!.callsTo("POST", /^\/api\/task-graphs\/5\/nodes\/gate-tokyo\/decide$/);
+    await pointerClick(choose);
+    expect(answers()).toHaveLength(0);
+    await pressSettled(choose);
+    await waitFor(() => expect(answers()).toMatchObject([{ body: { choice: "全量" } }]));
+    expect(localApi.callsTo("POST", /decide$|resolve$/)).toHaveLength(0);
   });
 });
 
-describe("Needs You 托盘", () => {
+describe("Mobile Needs You tray", () => {
+  const timeline = () => screen.getByRole("log", { name: "Router timeline" });
+  const turnOf = (text: string) => within(timeline()).getByText(text).closest("[data-router-turn]");
   it("shows one sandbox approval for a waiting graph step and no generic decision", async () => {
     const approval = {
       ...SANDBOX_APPROVAL, conversationId: 1, status: "pending", decidedBy: null, decisionClientId: null, decidedAt: null,
@@ -482,7 +498,7 @@ describe("Needs You 托盘", () => {
       activeTaskGraphs: [graph],
       pendingSandboxApprovals: [approval],
     }) });
-    await openRouter();
+    await openMobileRouter();
     const tray = await screen.findByRole("region", { name: "Needs You" });
     expect(within(tray).getAllByRole("article")).toHaveLength(1);
     expect(within(tray).getByRole("article", { name: "Worker sandbox approval" })).toBeInTheDocument();
@@ -490,14 +506,6 @@ describe("Needs You 托盘", () => {
   });
 
   it("第一张完整展开、其余收成一行；三合一拍板、失败回滚保留草稿、拍掉一张下一张自动展开、点一行换它展开、离线设备灰态禁用，不用拼接符", async () => {
-    const measure = new WeakMap<Element, () => void>();
-    class ResizeProbe extends ResizeObserver {
-      constructor(callback: ResizeObserverCallback) {
-        super(callback);
-        this.observe = (target) => measure.set(target, () => callback([], this));
-      }
-    }
-    vi.spyOn(globalThis, "ResizeObserver").mockImplementation(ResizeProbe);
     const now = Date.now();
     const d1 = makeDecisionItem({ id: 101, question: "接口节流窗口设多少？", options: ["(Recommended) 70ms", "150ms"], createdAt: now - 60_000 });
     const d2 = makeDecisionItem({ id: 102, question: "是否同步更新文档？", options: ["立即更新", "下轮再补"], createdAt: now - 120_000 });
@@ -529,7 +537,7 @@ describe("Needs You 托盘", () => {
     };
 
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
 
     const tray = await screen.findByRole("region", { name: "Needs You" });
     await waitFor(() => expect(within(tray).getByText("远端离线时的待决卡")).toBeInTheDocument());
@@ -556,17 +564,7 @@ describe("Needs You 托盘", () => {
     const questions = ["是否同步更新文档？", "保留多少天历史？", "远端离线时的待决卡"];
     const labels = rows.map((row, index) => within(row).getByText(questions[index]!));
     expect(labels.map((label) => label.textContent)).toEqual(questions);
-    const resize = (width: number) => act(() => {
-      for (const label of labels) {
-        Object.defineProperty(label, "scrollWidth", { value: 160, configurable: true });
-        Object.defineProperty(label, "clientWidth", { value: width, configurable: true });
-        measure.get(label)!();
-      }
-    });
-    resize(120);
     expect(labels.map((label) => label.getAttribute("title"))).toEqual(questions);
-    resize(160);
-    for (const row of rows) expect(row.querySelector("[title]")).toBeNull();
     expect(rows[0]).toHaveClass("min-h-11");
     expect(rows[0]!.querySelector(".truncate")).toHaveTextContent("是否同步更新文档？");
     expect(within(tray).queryByRole("button", { name: "Show more" })).toBeNull();
@@ -670,7 +668,7 @@ describe("Needs You 托盘", () => {
 
     const { localApi, tokyoApi } = installFleet({ tokyo: tokyoSnap, tokyoOnline: true });
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
 
     const tray = await screen.findByRole("region", { name: "Needs You" });
     const card1 = await waitFor(() => within(tray).getByText("请确认步骤「架构方案」的结果").closest("article")!);
@@ -748,7 +746,7 @@ describe("Needs You 托盘", () => {
     });
     const { localApi } = installFleet({ local: localSnap });
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
 
     const tray = await screen.findByRole("region", { name: "Needs You" });
     const card1 = within(tray).getByText("小林：缓存层用什么？").closest("article")!;
@@ -820,7 +818,7 @@ describe("Needs You 托盘", () => {
     });
     const { localApi } = installFleet({ local: localSnap });
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
 
     const tray = await screen.findByRole("region", { name: "Needs You" });
     const card1 = within(tray).getByText("小林：现在发版吗？").closest("article")!;
@@ -883,7 +881,7 @@ describe("Needs You 托盘", () => {
     });
     installFleet({ local: localSnap });
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
 
     const tray = await screen.findByRole("region", { name: "Needs You" });
     const card = within(tray).getByText("确认 API 版本").closest("article")!;
@@ -914,7 +912,7 @@ describe("Needs You 托盘", () => {
         releaseResolve = () => resolve(answeredItem(decisions[0]!, body));
       });
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
 
     const tray = await screen.findByRole("region", { name: "Needs You" });
     expect(tray.querySelectorAll("article")).toHaveLength(1);
@@ -977,7 +975,7 @@ describe("Needs You 托盘", () => {
     });
     installFleet({ local: localSnap });
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
     const tray = await screen.findByRole("region", { name: "Needs You" });
 
     // 托盘本身不画横贯主区的线：线在对话列宽的内层；与时间流共享单一纵向滚动，无内部嵌套裁剪
@@ -1021,7 +1019,6 @@ describe("Needs You 托盘", () => {
   });
 
   it("手机外壳下取消 45dvh 内部裁剪，让待决卡与时间流共享单一纵向滚动并完整展示全部选项与回复框", async () => {
-    installViewport("mobile");
     window.history.replaceState(null, "", "#/router");
     const now = Date.now();
     const decisions = [
@@ -1041,7 +1038,7 @@ describe("Needs You 托盘", () => {
       router: { ...emptyRouterSlice(), items: decisions, commands: [makeCommandRecord()] },
     });
     installFleet({ local: localSnap });
-    await openRouter();
+    await openMobileRouter();
 
     const tray = await screen.findByRole("region", { name: "Needs You" });
     expect(tray.querySelector("[class*='max-h-[45dvh]']")).toBeNull();
@@ -1110,7 +1107,7 @@ describe("Needs You 托盘", () => {
     });
     const { localApi } = installFleet({ local: localSnap });
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
 
     const tray = await screen.findByRole("region", { name: "Needs You" });
     const scroller = document.querySelector<HTMLElement>("[data-router-scroll]")!;
@@ -1177,7 +1174,7 @@ describe("Needs You 托盘", () => {
       router: { ...emptyRouterSlice(), items: [decision], commands },
     });
     installFleet({ local: localSnap });
-    await openRouter();
+    await openMobileRouter();
 
     const tray = await screen.findByRole("region", { name: "Needs You" });
     const scroller = document.querySelector<HTMLElement>("[data-router-scroll]")!;
@@ -1241,15 +1238,8 @@ describe("时间流：指令回合", () => {
     await openRouter();
 
     const turn = await waitFor(() => turnOf("现在谁在干活？"));
-    // 用户说的话：靠右的气泡，和项目经理对话里的用户气泡同一套
-    const bubble = turn.querySelector("[data-bubble]")!;
-    expect(bubble.className).toContain("bg-bubble-me");
-    expect(bubble).toHaveClass("rounded-bubble");
-    expect(bubble.closest("[data-side='right']")).not.toBeNull();
-    // 总助的结果：嫩芽铃头像 + Router，Markdown 全文
-    expect(within(turn).getByText("Router")).toBeInTheDocument();
-    expect(turn.querySelector("[data-slot='router-avatar']")).toBeNull();
-    const reply = turn.querySelector(".markdown")!;
+    expect(turn.querySelector(".t-own")).toHaveTextContent("现在谁在干活？");
+    const reply = turn.querySelector(".t-prose")!;
     expect(reply.querySelector("strong")).toHaveTextContent("本机（MacBook）");
     expect(reply.textContent).not.toContain("**");
     expect(reply.querySelector("li")).toHaveTextContent("小林（agent-hub）：空闲");
@@ -1260,8 +1250,8 @@ describe("时间流：指令回合", () => {
     // 回合没有外框和底色
     expect(turn.className).not.toMatch(/border|bg-sidebar|rounded-/);
 
-    expect(within(turnOf("把所有项目的状态都列出来")).getByText("Reply truncated")).toHaveClass("text-muted-foreground");
-    expect(within(turn).queryByText("Reply truncated")).toBeNull();
+    expect(within(turnOf("把所有项目的状态都列出来")).getByText("Only the start of this reply was kept")).toBeInTheDocument();
+    expect(within(turn).queryByText("Only the start of this reply was kept")).toBeNull();
 
     // 通知式的家务都没了
     for (const name of ["Dismiss", "Done", "Archive all", "Close", "Retry"]) expect(screen.queryByRole("button", { name })).toBeNull();
@@ -1307,19 +1297,16 @@ describe("时间流：指令回合", () => {
     installFleet({ local: localSnap, tokyo: tokyoSnap });
     const user = userEvent.setup();
     await openRouter();
-    const backToRouter = () => user.click(within(screen.getByRole("navigation", { name: "Workspace" })).getByRole("button", { name: /Router/ }));
+    const backToRouter = () => user.click(within(screen.getByRole("navigation", { name: "Projects" })).getByRole("button", { name: /Router/ }));
 
     // 按时间从上到下
-    await waitFor(() => expect(turns().map((t) => t.querySelector("[data-bubble]")!.textContent)).toEqual(["让小林检查一下缓存上限", "开个 Piece 查慢测", "让阿青回滚"]));
+    await waitFor(() => expect(turns().map((t) => t.querySelector(".t-own")!.textContent)).toEqual(["让小林检查一下缓存上限", "开个 Piece 查慢测", "让阿青回滚"]));
 
     // 项目经理：整行是一个按钮，名字、项目名、设备名用间距隔开，不用拼接符
     const pmTurn = turnOf("让小林检查一下缓存上限");
     const pmRow = within(pmTurn).getByRole("button", { name: /小林/ });
-    expect(pmRow).toHaveTextContent("agent-hub");
     expect(pmRow).toHaveTextContent("MacBook");
     expect(pmRow.textContent).not.toMatch(/[·|/]/);
-    expect(pmRow.className).toContain("pointer-coarse:min-h-11");
-    expect(pmRow.className).toContain("hover:bg-hover");
     // 轨道 A 成功：回执那句话和去向行重复，不画；也就没有复制键
     expect(within(pmTurn).queryByText(/已转给本机/)).toBeNull();
     expect(within(pmTurn).queryByRole("button", { name: "Copy" })).toBeNull();
@@ -1329,7 +1316,7 @@ describe("时间流：指令回合", () => {
 
     // Piece：果瓣头像、标题、状态词；没投出去的目标不画行；轨道 B 的补充说明照常是 Markdown
     const pieceTurn = turnOf("开个 Piece 查慢测");
-    const rows = within(pieceTurn).getAllByRole("button").filter((b) => b.hasAttribute("data-destination"));
+    const rows = within(pieceTurn).getAllByRole("button").filter((b) => b.closest(".nc-workers"));
     expect(rows).toHaveLength(1);
     expect(rows[0]).toHaveTextContent("排查 vitest 慢测");
     expect(rows[0]).toHaveTextContent("Started");
@@ -1361,7 +1348,7 @@ describe("时间流：指令回合", () => {
       clientId: "c-partial",
       inputText: "两个项目都说一声",
       status: "failed",
-      error: "还有没交代到的请重新发一条",
+      error: "Router didn’t reach everyone",
       plan: { intent: "dispatch", reply: "", actions: [], track: "B" },
       createdAt: now - 10_000,
     });
@@ -1380,41 +1367,39 @@ describe("时间流：指令回合", () => {
     await openRouter();
 
     const turn = await waitFor(() => turnOf("把刚才那个停掉"));
-    expect(turn).toHaveAttribute("data-status", "failed");
-    const reason = within(turn).getByText("总助这次没能完成，请重试");
-    expect(reason).toHaveAttribute("title", "session_ended: session 512 has been ended");
-    expect(reason.className).toContain("text-minor");
-    expect(turn.querySelector("svg.text-danger")).not.toBeNull();
+    expect(within(turn).getByText("Router couldn’t finish this")).toBeInTheDocument();
+    fireEvent.click(within(turn).getByRole("button", { name: "Router couldn’t finish this" }));
+    expect(turn).toHaveTextContent("session_ended: session 512 has been ended");
     expect(within(turn).queryByRole("button", { name: "Dismiss" })).toBeNull();
 
     // 已成功的去向行照常；这种情况不给 Retry
     const partialTurn = turnOf("两个项目都说一声");
     expect(within(partialTurn).getByRole("button", { name: /小林/ })).toBeInTheDocument();
-    expect(within(partialTurn).getByText("还有没交代到的请重新发一条")).toBeInTheDocument();
-    expect(within(partialTurn).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(partialTurn).getByText("Router didn’t reach everyone")).toBeInTheDocument();
+    expect(within(partialTurn).queryByRole("button", { name: "Try again" })).toBeNull();
 
-    const retry = within(turn).getByRole("button", { name: "Retry" });
+    const retry = within(turn).getByRole("button", { name: "Try again" });
     act(() => {
       fireEvent.click(retry);
       fireEvent.click(retry);
     });
     await waitFor(() => expect(localApi.callsTo("POST", /^\/api\/router\/commands\/350\/retry$/)).toHaveLength(1));
-    expect(within(turn).getByText("Working…")).toHaveClass("status-shimmer");
-    expect(within(turn).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(turn).getByText("Working")).toBeInTheDocument();
+    expect(within(turn).queryByRole("button", { name: "Try again" })).toBeNull();
     expect(turns()).toHaveLength(2);
 
     // 重试请求本身失败（规划器正忙）：就地报错，还能再点
     await act(async () => settleRetry!({ status: 409, body: { error: "规划器正忙，稍后再试", code: "conflict" } }));
     expect(await within(turn).findByText(/规划器正忙，稍后再试/)).toBeInTheDocument();
-    expect(within(turn).getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(within(turn).getByRole("button", { name: "Try again" })).toBeEnabled();
 
     // 再点一次成功：服务端把这一行改回 planning，再改成 answered，同一个回合原地更新
-    fireEvent.click(within(turn).getByRole("button", { name: "Retry" }));
+    fireEvent.click(within(turn).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(localApi.callsTo("POST", /^\/api\/router\/commands\/350\/retry$/)).toHaveLength(2));
     await act(async () => settleRetry!({ status: 200, body: { command: { ...failed, status: "planning", error: null } } }));
-    expect(within(turn).getByText("Working…")).toBeInTheDocument();
+    expect(within(turn).getByText("Working")).toBeInTheDocument();
     act(() => localSocket().push(changeOf(11, "router.command.updated", { command: { ...failed, status: "planning", error: null, updatedAt: now } })));
-    expect(within(turn).getByText("Working…")).toBeInTheDocument();
+    expect(within(turn).getByText("Working")).toBeInTheDocument();
     act(() =>
       localSocket().push(
         changeOf(12, "router.command.updated", {
@@ -1423,7 +1408,7 @@ describe("时间流：指令回合", () => {
       ),
     );
     expect(await within(turn).findByText("已经停掉了。")).toBeInTheDocument();
-    expect(within(turn).queryByText("Working…")).toBeNull();
+    expect(within(turn).queryByText("Working")).toBeNull();
     expect(turns()).toHaveLength(2);
   });
 
@@ -1444,7 +1429,7 @@ describe("时间流：指令回合", () => {
     await openRouter();
     const commandCalls = () => localApi.callsTo("POST", /^\/api\/router\/commands$/);
 
-    const input = screen.getByPlaceholderText("Tell Router, or type @ to pick a project…");
+    const input = screen.getByPlaceholderText("Tell Router");
 
     // 1. 输入 @ 唤起跨设备候选菜单，选中远端 tokyo-core：指令经入口本机的 /api/router/commands 落库，带显式目标
     await user.type(input, "@tokyo");
@@ -1452,20 +1437,20 @@ describe("时间流：指令回合", () => {
     await user.type(input, "把健康检查间隔改成 10 秒{Enter}");
     await waitFor(() => expect(commandCalls()).toHaveLength(1));
     expect(commandCalls()[0]?.body).toMatchObject({ text: "把健康检查间隔改成 10 秒", target: { deviceId: TOKYO_ID, pmId: 2, projectId: 20 } });
-    expect((commandCalls()[0]?.body as { clientId: string }).clientId).not.toBe("");
+    expect((commandCalls()[0]!.body as { clientId: string }).clientId).not.toBe("");
     expect(tokyoApi!.callsTo("POST", /^\/api\/conversations\/2\/messages$/)).toHaveLength(0);
     // 时间流里立刻有自己的气泡；服务端确认后是 Working…
     const sent = await waitFor(() => turnOf("把健康检查间隔改成 10 秒"));
-    expect(await within(sent).findByText("Working…")).toHaveClass("status-shimmer");
+    expect(await within(sent).findByText("Working")).toBeInTheDocument();
     // 目标胶囊用完就收起
-    expect(screen.queryByRole("button", { name: /Remove target/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Let Router pick the project" })).toBeNull();
 
     // 2. 本机目标也显式携带真实 DeviceId（确保远端 Router Host 不会误判为 Host 自身）
     await user.type(input, "@agent");
     await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /agent-hub/ }));
     await user.type(input, "跑一遍全量测试{Enter}");
     await waitFor(() => expect(commandCalls()).toHaveLength(2));
-    expect((commandCalls()[1]?.body as { target: unknown }).target).toEqual({
+    expect((commandCalls()[1]!.body as { target: unknown }).target).toEqual({
       deviceId: "00000000-0000-4000-8000-000000000001",
       pmId: 1,
       projectId: 10,
@@ -1476,16 +1461,16 @@ describe("时间流：指令回合", () => {
     await waitFor(() => expect(commandCalls()).toHaveLength(3));
     expect(commandCalls()[2]?.body).toMatchObject({ text: "帮我看看哪台机器在忙" });
     expect(commandCalls()[2]?.body).not.toHaveProperty("target");
-    expect(turns().map((t) => t.querySelector("[data-bubble]")!.textContent)).toEqual(["把健康检查间隔改成 10 秒", "跑一遍全量测试", "帮我看看哪台机器在忙"]);
+    expect(turns().map((t) => t.querySelector(".t-own")!.textContent)).toEqual(["把健康检查间隔改成 10 秒", "跑一遍全量测试", "帮我看看哪台机器在忙"]);
 
     // 4. 在 Router 输入草稿后切去具体 PM 对话再切回 Router，草稿不丢失
     await user.type(input, "未发完的跨项目想法");
-    const railNav = () => screen.getByRole("navigation", { name: "Workspace" });
+    const railNav = () => screen.getByRole("navigation", { name: "Projects" });
     act(() => {
       window.history.pushState(null, "", "/#/c/1");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    expect(await screen.findByRole("heading", { level: 1, name: "小林" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "小林" })).toBeInTheDocument();
     await user.click(within(railNav()).getByRole("button", { name: /Router/ }));
     expect(await screen.findByDisplayValue("未发完的跨项目想法")).toBeInTheDocument();
   });
@@ -1493,16 +1478,17 @@ describe("时间流：指令回合", () => {
   it("没确认的发送放在 react-query 的 mutation 缓存里：切到别的对话再回来还在；发送中不写状态字，没发出去是气泡左边的红色感叹号，点了用同一个 clientId 重发", async () => {
     const { localApi } = installFleet({});
     const user = userEvent.setup();
+    vi.useFakeTimers({ toFake: ["performance"] });
     await openRouter();
-    const railNav = () => screen.getByRole("navigation", { name: "Workspace" });
+    const railNav = () => screen.getByRole("navigation", { name: "Projects" });
     const leaveAndComeBack = async () => {
       act(() => {
         window.history.pushState(null, "", "/#/c/1");
         window.dispatchEvent(new PopStateEvent("popstate"));
       });
-      expect(await screen.findByRole("heading", { level: 1, name: "小林" })).toBeInTheDocument();
+      expect(await screen.findByRole("region", { name: "小林" })).toBeInTheDocument();
       await user.click(within(railNav()).getByRole("button", { name: /Router/ }));
-      await screen.findByRole("heading", { level: 1, name: "Router" });
+      await screen.findByRole("region", { name: "Router" });
     };
     const commandCalls = () => localApi.callsTo("POST", /^\/api\/router\/commands$/);
     const planning = (clientId: string, text: string, id: number): RouterCommandRecord =>
@@ -1514,39 +1500,39 @@ describe("时间流：指令回合", () => {
       new Promise((resolve) => {
         release = () => resolve({ status: 200, body: { command: planning(body.clientId, body.text, 801) } });
       });
-    const input = () => screen.getByPlaceholderText("Tell Router, or type @ to pick a project…");
+    const input = () => screen.getByPlaceholderText("Tell Router");
     await user.type(input(), "在途的指令{Enter}");
     await waitFor(() => expect(commandCalls()).toHaveLength(1));
     let turn = turnOf("在途的指令");
-    expect(turn).toHaveAttribute("data-status", "sending");
-    expect(within(turn).queryByText("Working…")).toBeNull();
-    expect(turn.querySelector("[data-unsent]")).toBeNull();
+    expect(turn.querySelector(".t-own")).toHaveAttribute("data-waiting");
+    expect(within(turn).queryByText("Working")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(within(timeline()).queryByText("All clear")).toBeNull();
 
     await leaveAndComeBack();
     turn = turnOf("在途的指令");
-    expect(turn).toHaveAttribute("data-status", "sending");
+    expect(turn.querySelector(".t-own")).toHaveAttribute("data-waiting");
     await act(async () => release!());
-    expect(await within(turnOf("在途的指令")).findByText("Working…")).toBeInTheDocument();
+    expect(await within(turnOf("在途的指令")).findByText("Working")).toBeInTheDocument();
 
     // 没发出去：红色感叹号，切走再回来还在
     localApi.postRouterCommand = () => ({ status: 503, body: { error: "守护进程暂时不可用", code: "unavailable" } });
     await user.type(input(), "发不出去的指令{Enter}");
     await waitFor(() => expect(commandCalls()).toHaveLength(2));
     const failedClientId = (commandCalls()[1]!.body as { clientId: string }).clientId;
-    expect(await within(turnOf("发不出去的指令")).findByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
     // 文字不退回输入框（发送被拦才留在输入框里）
     expect(input()).toHaveValue("");
     await leaveAndComeBack();
-    const unsent = within(turnOf("发不出去的指令")).getByRole("button", { name: "Not sent. Click to resend" });
+    const unsent = screen.getByRole("button", { name: "Try again" });
 
     // 重发：同一个 clientId（router_commands.client_id 唯一，服务端命中就返回已有记录）
     localApi.postRouterCommand = (body) => ({ status: 200, body: { command: planning(body.clientId, body.text, 802) } });
-    await user.click(unsent);
+    await pressSettled(unsent);
     await waitFor(() => expect(commandCalls()).toHaveLength(3));
     expect((commandCalls()[2]!.body as { clientId: string }).clientId).toBe(failedClientId);
-    await waitFor(() => expect(turnOf("发不出去的指令").querySelector("[data-unsent]")).toBeNull());
-    expect(turns().filter((t) => t.querySelector("[data-bubble]")?.textContent === "发不出去的指令")).toHaveLength(1);
+    await waitFor(() => expect(turnOf("发不出去的指令").querySelector("[data-waiting]")).toBeNull());
+    expect(turns().filter((t) => t.querySelector(".t-own")?.textContent === "发不出去的指令")).toHaveLength(1);
 
     // 服务端的行到了近窗：以它为准，同一个回合原地更新，不多出一个
     act(() =>
@@ -1556,12 +1542,13 @@ describe("时间流：指令回合", () => {
         }),
       ),
     );
-    expect(await within(turnOf("发不出去的指令")).findByText("收到。")).toBeInTheDocument();
-    expect(turns().filter((t) => t.querySelector("[data-bubble]")?.textContent === "发不出去的指令")).toHaveLength(1);
+    expect(await screen.findByText("收到。")).toBeInTheDocument();
+    expect(turns().filter((t) => t.querySelector(".t-own")?.textContent === "发不出去的指令")).toHaveLength(1);
   });
 });
 
 describe("a Router message for a project on another computer", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["performance"] }); });
   const tokyoSnap = () =>
     makeSnapshot({
       pms: [makePm({ id: 2, name: "Aqing" })],
@@ -1569,9 +1556,12 @@ describe("a Router message for a project on another computer", () => {
       conversations: [makeConvSnapshot([], { conversation: { id: 2, pmId: 2, projectId: 20, title: "Aqing" } })],
     });
   const target = { deviceId: TOKYO_ID, pmId: 2, projectId: 20 };
-  const input = () => screen.getByPlaceholderText("Tell Router, or type @ to pick a project…");
-  const chip = () => screen.queryByRole("button", { name: /Remove target/ });
-  const unsent = (text: string) => within(turnOf(text)).findByRole("button", { name: "Not sent. Click to resend" });
+  const input = () => screen.getByPlaceholderText("Tell Router");
+  const chip = () => screen.queryByRole("button", { name: "Let Router pick the project" });
+  const unsent = async (text: string) => {
+    await waitFor(() => expect(turnOf(text).querySelector(".t-own")).toHaveAttribute("data-waiting"));
+    return screen.findByRole("button", { name: "Try again" });
+  };
 
   /** Starts the page the way a reload does, with the project already picked. */
   function restoreDraft(): void {
@@ -1603,7 +1593,7 @@ describe("a Router message for a project on another computer", () => {
     await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /tokyo-core/ }));
     await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["demo"], "spec.txt", { type: "text/plain" }));
     await user.type(input(), "deploy this");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await pressSettled(screen.getByRole("button", { name: "Send" }));
 
     const finishCheck = hold(tokyoApi!, "GET", "/api/state");
     act(() => FakeWebSocket.instances.findLast((ws) => ws.url.includes(TOKYO_ID))!.push({ type: "resync" }));
@@ -1611,14 +1601,14 @@ describe("a Router message for a project on another computer", () => {
     const resend = await unsent("deploy this");
     expect(within(turnOf("deploy this")).getByText("spec.txt")).toBeInTheDocument();
     expect([commands().length, uploads().length]).toEqual([0, 1]);
-    await user.click(resend);
+    await pressSettled(resend);
     await unsent("deploy this");
     expect(commands()).toHaveLength(0);
 
     await act(async () => finishCheck());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(commands()).toHaveLength(0);
-    await user.click(await unsent("deploy this"));
+    await pressSettled(await unsent("deploy this"));
     await waitFor(() => expect(commands()).toHaveLength(1));
     expect(commands()[0]!.body).toMatchObject({ text: "deploy this", target, attachmentIds: [expect.any(String)] });
     expect(uploads()).toHaveLength(1);
@@ -1626,22 +1616,21 @@ describe("a Router message for a project on another computer", () => {
 
   it("is not sent to Router instead when its project is not loaded, and goes to that project once it is", async () => {
     const { localApi, tokyoApi } = installFleet({ tokyo: tokyoSnap() });
-    const user = userEvent.setup();
     const finishLoading = hold(tokyoApi!, "GET", "/api/state");
     restoreDraft();
     await openRouter();
     const commands = () => localApi.callsTo("POST", /^\/api\/router\/commands$/);
     expect(input()).toHaveValue("deploy this");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await pressSettled(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText(/isn't available right now/)).toBeInTheDocument();
     expect(input()).toHaveValue("deploy this");
     expect([commands().length, chip() !== null]).toEqual([0, true]);
 
     await act(async () => finishLoading());
-    await waitFor(() => expect(chip()).toHaveAccessibleName("Remove target tokyo-core"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^To tokyo-core/ })).toBeInTheDocument());
     act(openSockets);
     await waitFor(() => expect(FakeWebSocket.instances.filter((ws) => ws.url.includes(TOKYO_ID))).toHaveLength(1));
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await pressSettled(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(commands()).toHaveLength(1));
     expect(commands()[0]!.body).toMatchObject({ text: "deploy this", target });
     expect(chip()).toBeNull();
@@ -1653,8 +1642,8 @@ describe("a Router message for a project on another computer", () => {
     hold(tokyoApi!, "GET", "/api/state");
     restoreDraft();
     await openRouter();
-    await user.click(screen.getByRole("button", { name: "Remove target Selected project" }));
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(screen.getByRole("button", { name: "Let Router pick the project" }));
+    await pressSettled(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(localApi.callsTo("POST", /^\/api\/router\/commands$/)).toHaveLength(1));
     expect(localApi.callsTo("POST", /^\/api\/router\/commands$/)[0]!.body).not.toHaveProperty("target");
   });
@@ -1681,14 +1670,14 @@ describe("a Router message for a project on another computer", () => {
       const { tokyoApi, user, commands } = await openWithTarget();
       await user.type(input(), "deploy this");
       await replaceProject(tokyoApi);
-      expect(chip()).toHaveAccessibleName("Remove target Selected project");
-      await user.click(screen.getByRole("button", { name: "Send" }));
+      expect(screen.getByRole("button", { name: /^To Selected project/ })).toBeInTheDocument();
+      await pressSettled(screen.getByRole("button", { name: "Send" }));
       expect(await screen.findByText(/isn't available right now/)).toBeInTheDocument();
       expect([input(), chip()]).toEqual([expect.objectContaining({ value: "deploy this" }), expect.anything()]);
       await user.click(chip()!);
       await settle();
       expect(commands()).toEqual([]);
-      await user.click(screen.getByRole("button", { name: "Send" }));
+      await pressSettled(screen.getByRole("button", { name: "Send" }));
       await waitFor(() => expect(commands()).toEqual([{ clientId: expect.any(String), text: "deploy this" }]));
     });
 
@@ -1700,7 +1689,7 @@ describe("a Router message for a project on another computer", () => {
       await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /agent-hub/ }));
       await settle();
       expect(commands()).toEqual([]);
-      await user.click(screen.getByRole("button", { name: "Send" }));
+      await pressSettled(screen.getByRole("button", { name: "Send" }));
       await waitFor(() => expect(commands()).toMatchObject([{ text: "deploy this", target: { pmId: 1, projectId: 10 } }]));
     });
 
@@ -1709,13 +1698,13 @@ describe("a Router message for a project on another computer", () => {
       const finishUpload = hold(localApi, "POST", "/api/uploads");
       await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["demo"], "spec.txt", { type: "text/plain" }));
       await user.type(input(), "deploy this");
-      await user.click(screen.getByRole("button", { name: "Send" }));
+      await pressSettled(screen.getByRole("button", { name: "Send" }));
       await replaceProject(tokyoApi);
       await act(async () => finishUpload());
-      expect(await screen.findByText(/isn't available right now/)).toBeInTheDocument();
+      expect(await screen.findByText("Couldn’t upload spec.txt")).toHaveAttribute("title", expect.stringContaining("isn't available right now"));
       expect(input()).toHaveValue("deploy this");
       expect(screen.getByRole("button", { name: "Remove spec.txt" })).toBeInTheDocument();
-      expect(chip()).toHaveAccessibleName("Remove target Selected project");
+      expect(screen.getByRole("button", { name: /^To Selected project/ })).toBeInTheDocument();
       expect(commands()).toEqual([]);
     });
 
@@ -1725,12 +1714,13 @@ describe("a Router message for a project on another computer", () => {
       await user.type(input(), "deploy this{Enter}");
       await unsent("deploy this");
       expect(commands()).toMatchObject([{ target }]);
-      await user.click(await unsent("deploy this"));
+      await pressSettled(await unsent("deploy this"));
       await waitFor(() => expect(commands()).toHaveLength(2));
       await replaceProject(tokyoApi);
-      await user.click(await unsent("deploy this"));
+      await pressSettled(await unsent("deploy this"));
       await settle();
-      expect(await unsent("deploy this")).toHaveAttribute("title", expect.stringContaining("isn't available right now"));
+      expect(await screen.findByText(/isn't available right now/)).toBeInTheDocument();
+      expect(input()).toHaveValue("deploy this");
       expect(commands()).toHaveLength(2);
     });
   });
@@ -1746,8 +1736,8 @@ describe("a Router message for a project on another computer", () => {
     act(() => localSocket().push(changeOf(11, "pm.removed", { pmId: 1 })));
     await act(async () => finish());
     localApi.postRouterCommand = (body) => ({ status: 200, body: { command: makeCommandRecord({ id: 9, clientId: body.clientId, inputText: body.text }) } });
-    await user.click(await unsent("how is it going"));
-    await waitFor(() => expect(turnOf("how is it going").querySelector("[data-unsent]")).toBeNull());
+    await pressSettled(await unsent("how is it going"));
+    await waitFor(() => expect(turnOf("how is it going").querySelector("[data-waiting]")).toBeNull());
   });
 });
 
@@ -1764,7 +1754,7 @@ describe("时间流：转交回复", () => {
       conversations: [makeConvSnapshot(messages, { conversation: { id: conversationId, pmId, projectId: pmId * 10, title: name } })],
       router,
     });
-  const replyUnder = (text: string) => within(turnOf(text)).getByText(/./, { selector: "[data-forward-reply] [data-message-id] p" });
+  const replyUnder = (text: string) => within(turnOf(text)).getByText(/./, { selector: "section .t-prose p" });
 
   it("同一个项目经理先后收到两条相近的转交：各自回合下只出现自己那一轮的回复，直发给项目经理的话和别的轮次不串进来", async () => {
     const now = Date.now();
@@ -1811,10 +1801,11 @@ describe("时间流：转交回复", () => {
 
     // 本机项目经理流式打字、又来了无关的新消息：已画的两条回复一次也不重画
     const before = renders.markdown.filter((t) => t.includes("项目经理的回答")).length;
+    expect(before).toBeGreaterThan(0);
     act(() => localSocket().push(messageChange(40, "message.created", makeMessage({ id: 120, text: "无关的新消息" }))));
     expect(renders.markdown.filter((t) => t.includes("项目经理的回答")).length - before).toBe(0);
 
-    const head = within(turnOf("东京的问题")).getAllByRole("button", { name: /阿青/ }).find((b) => !b.hasAttribute("data-destination"))!;
+    const head = within(turnOf("东京的问题")).getAllByRole("button", { name: /阿青/ }).find((b) => !b.closest(".nc-workers"))!;
     await user.click(head);
     expect(window.location.hash).toBe(`#/d/${TOKYO_ID}/c/2`);
   });
@@ -1832,7 +1823,7 @@ describe("时间流：转交回复", () => {
     await openRouter();
     await waitFor(() => expect(turns()).toHaveLength(1));
     const turn = turnOf("飞书接入做到哪里了");
-    expect(await within(turn).findByText("Stopped")).toBeInTheDocument();
+    expect(await within(turn).findByText("It stopped")).toBeInTheDocument();
     expect(turn.textContent).not.toContain("我查一下");
     expect(turn.textContent).not.toContain("总助测试正常");
   });
@@ -1850,14 +1841,14 @@ describe("时间流：转交回复", () => {
     installFleet({ local: pmSnapshot(1, "小林", 1, [asked], { ...emptyRouterSlice(), commands }) });
     await openRouter();
     await waitFor(() => expect(turns()).toHaveLength(1));
-    expect(await within(turnOf("还在处理的问题")).findByText("Working…")).toBeInTheDocument();
+    expect(await within(turnOf("还在处理的问题")).findByText("Working")).toBeInTheDocument();
 
     act(() => {
       localSocket().push(messageChange(41, "message.created", makeMessage({ id: 89, text: "答完了" })));
       localSocket().push(messageChange(42, "message.updated", { ...asked, status: "replied", meta: { replyId: 89 } }));
     });
     expect(await within(turnOf("还在处理的问题")).findByText("答完了")).toBeInTheDocument();
-    expect(within(turnOf("还在处理的问题")).queryByText("Working…")).toBeNull();
+    expect(within(turnOf("还在处理的问题")).queryByText("Working")).toBeNull();
   });
 });
 
@@ -1896,8 +1887,8 @@ describe("时间流：简报、已读、贴底和历史", () => {
     await openRouter();
     const archiveCalls = (api: FakeApi) => api.callsTo("POST", /^\/api\/router\/reports\/archive-all$/);
 
-    const briefings = () => [...timeline().querySelectorAll<HTMLElement>("[data-router-briefing]")];
-    await waitFor(() => expect(briefings().map((b) => b.querySelector(".markdown")!.textContent)).toEqual(["旧简报：上周已经看过", "PR #398 已合并，回归全绿", "第二条未读", "Tokyo 部署完成"]));
+    const briefings = () => entries().filter((entry) => entry.querySelector(":scope > section"));
+    await waitFor(() => expect(briefings().map((b) => b.querySelector(".t-prose")!.textContent)).toEqual(["旧简报：上周已经看过", "PR #398 已合并，回归全绿", "第二条未读", "Tokyo 部署完成"]));
 
     // 没有容器、没有 Done
     expect(briefings()[1]!.className).not.toMatch(/border|bg-sidebar|bg-background|rounded-/);
@@ -1905,24 +1896,16 @@ describe("时间流：简报、已读、贴底和历史", () => {
     expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Archive all" })).toBeNull();
 
-    // 同一个项目经理连着三条：只有第一条带头像和名字；换了项目经理（另一台设备）重新带，后面是项目名、设备名
-    expect(within(timeline()).getAllByRole("button", { name: "小林" })).toHaveLength(1);
-    expect(briefings()[0]!.querySelector("[data-slot='agent-head']")).not.toBeNull();
-    expect(briefings()[1]!.querySelector("[data-slot='agent-head']")).toBeNull();
-    const tokyoHead = briefings()[3]!.querySelector("[data-slot='agent-head']")!;
-    expect(tokyoHead).toHaveTextContent("阿青");
-    expect(tokyoHead).toHaveTextContent("tokyo-svc");
+    expect(within(briefings()[0]!).getByRole("button", { name: /小林/ })).toBeInTheDocument();
+    expect(within(briefings()[1]!).getByRole("button", { name: /小林/ })).toBeInTheDocument();
+    expect(within(briefings()[2]!).queryByRole("button", { name: /小林/ })).toBeNull();
+    const tokyoHead = within(briefings()[3]!).getByRole("button", { name: /阿青/ });
     expect(tokyoHead).toHaveTextContent("Tokyo");
     expect(tokyoHead.textContent).not.toMatch(/[·|/]/);
-
-    // 链接行直接展示在正文下，不再折叠到 Show more。外链是蓝色行内链接（不带图标，不用胶囊）；worker:N 可点；文件路径没有可预览的副本，画成普通文字
-    expect(within(briefings()[1]!).queryByRole("button", { name: "Show more" })).toBeNull();
-    const external = within(briefings()[1]!).getByRole("link", { name: /PR #398/ });
-    expect(external).toHaveAttribute("href", "https://github.com/example/agent-hub/pull/398");
-    expect(external).toHaveAttribute("target", "_blank");
-    expect(external.className).not.toMatch(/rounded-full|bg-sidebar/);
-    expect(external.querySelector("svg")).toBeNull();
-    expect(external).toHaveClass("text-link");
+    const external = within(briefings()[1]!).getByRole("button", { name: /PR #398/ });
+    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    await user.click(external);
+    expect(opened).toHaveBeenCalledWith("https://github.com/example/agent-hub/pull/398", "_blank", "noopener");
     const fileLabel = within(briefings()[1]!).getByText("回归报告");
     expect(fileLabel.closest("a, button")).toBeNull();
 
@@ -1931,15 +1914,15 @@ describe("时间流：简报、已读、贴底和历史", () => {
     act(openSockets);
     await waitFor(() => expect(archiveCalls(tokyoApi!)).toHaveLength(1));
     // New 分隔线在最早一条未读上面
-    const dividers = () => [...timeline().querySelectorAll("[data-new-divider]")];
+    const dividers = () => within(timeline()).queryAllByText("New");
     expect(dividers()).toHaveLength(1);
     expect(dividers()[0]).toHaveTextContent("New");
-    expect(dividers()[0]!.closest("[data-stream-entry]")).toContainElement(briefings()[1]!);
+    expect(dividers()[0]!.closest(".nc-parts")).toContainElement(briefings()[1]!);
 
     // 标成已读之后：简报留在时间流里，分隔线不动，也不重复发请求
     act(() => localSocket().push(changeOf(11, "router.reports.archived_all", { archivedIds: [202, 203], updatedAt: now })));
     expect(briefings()).toHaveLength(4);
-    expect(dividers()[0]!.closest("[data-stream-entry]")).toContainElement(briefings()[1]!);
+    expect(dividers()[0]!.closest(".nc-parts")).toContainElement(briefings()[1]!);
     expect(archiveCalls(localApi)).toHaveLength(1);
 
     // 工作台开着时进来的新简报：直接出现在底部并标已读，不再多画分隔线
@@ -1952,10 +1935,10 @@ describe("时间流：简报、已读、贴底和历史", () => {
     // 链接和名字都能跳
     await user.click(within(briefings()[1]!).getByRole("button", { name: "Piece #30" }));
     expect(window.location.hash).toBe("#/w/30");
-    await user.click(within(screen.getByRole("navigation", { name: "Workspace" })).getByRole("button", { name: /Router/ }));
+    await user.click(within(screen.getByRole("navigation", { name: "Projects" })).getByRole("button", { name: /Router/ }));
     // 离开再回来：都读过了，分隔线没了
-    await waitFor(() => expect(timeline().querySelector("[data-new-divider]")).toBeNull());
-    await user.click(within(timeline()).getByRole("button", { name: "阿青" }));
+    await waitFor(() => expect(within(timeline()).queryByText("New")).toBeNull());
+    await user.click(within(timeline()).getByRole("button", { name: /阿青/ }));
     expect(window.location.hash).toBe(`#/d/${TOKYO_ID}/c/2`);
   });
 
@@ -1973,7 +1956,7 @@ describe("时间流：简报、已读、贴底和历史", () => {
     await openRouter();
     await waitFor(() => expect(turns()).toHaveLength(6));
 
-    const scroller = document.querySelector<HTMLElement>("[data-router-scroll]")!;
+    const scroller = timeline();
     const box = fakeLayout(scroller, { scrollHeight: 2_000, clientHeight: 400 });
     scroller.scrollTop = 1_600;
     fireEvent.scroll(scroller);
@@ -1983,7 +1966,7 @@ describe("时间流：简报、已读、贴底和历史", () => {
     expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeInTheDocument();
 
     box.scrollHeight = 2_200;
-    await user.type(screen.getByPlaceholderText("Tell Router, or type @ to pick a project…"), "我自己发的{Enter}");
+    await user.type(screen.getByPlaceholderText("Tell Router"), "我自己发的{Enter}");
     await waitFor(() => expect(turnOf("我自己发的")).toBeInTheDocument());
     await waitFor(() => expect(scroller.scrollTop).toBe(1_800));
     expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
@@ -2037,7 +2020,8 @@ describe("时间流：简报、已读、贴底和历史", () => {
     expect(itemCalls()).toHaveLength(0);
     expect(within(timeline()).queryByText("一小时前的简报")).toBeNull();
 
-    await user.click(within(timeline()).getByRole("button", { name: "Load earlier" }));
+    timeline().scrollTop = 0;
+    fireEvent.scroll(timeline());
     await waitFor(() => expect(commandPageCalls).toHaveLength(1));
     expect(commandPageCalls[0]!.get("cursor")).toBe(`${commands[9]!.createdAt}:${commands[9]!.id}`);
     expect(commandPageCalls[0]!.get("limit")).toBe(String(ROUTER_STREAM_PAGE_SIZE));
@@ -2048,7 +2032,7 @@ describe("时间流：简报、已读、贴底和历史", () => {
 
     // 指令翻到头了；简报那一页失败：不缓存空页，原地可重试
     expect(await within(timeline()).findByText("更早的失败指令")).toBeInTheDocument();
-    const retryLoad = await within(timeline()).findByRole("button", { name: "Couldn't load. Click to retry" });
+    const retryLoad = await within(timeline()).findByRole("button", { name: "Try again" });
     await user.click(retryLoad);
     await waitFor(() => expect(itemCalls()).toHaveLength(2));
     expect(commandPageCalls).toHaveLength(1);
@@ -2056,17 +2040,17 @@ describe("时间流：简报、已读、贴底和历史", () => {
     expect(within(timeline()).queryByText("早就拍过板的问题")).toBeNull();
 
     // 全部按时间从上到下排
-    const order = [...timeline().querySelectorAll<HTMLElement>("[data-stream-entry]")].map(
-      (e) => e.querySelector("[data-bubble]")?.textContent ?? e.querySelector(".markdown")?.textContent,
+    const order = entries().map(
+      (e) => e.querySelector(".t-own")?.textContent ?? e.querySelector(".t-prose")?.textContent,
     );
     expect(order.slice(0, 5)).toEqual(["三小时前的简报", "两小时前的指令", "一小时前的简报", "更早的失败指令", "近窗指令 9"]);
     expect(order.at(-1)).toBe("近窗指令 0");
 
     // 翻历史翻出来的失败回合只显示原因，不能重试；都翻到头了就不再出 Load earlier
     const historyFailed = turnOf("更早的失败指令");
-    expect(within(historyFailed).getByText("模型响应超时，请稍后重试")).toBeInTheDocument();
-    expect(within(historyFailed).queryByRole("button", { name: "Retry" })).toBeNull();
-    expect(within(timeline()).queryByRole("button", { name: /Load earlier|Couldn't load/ })).toBeNull();
+    expect(within(historyFailed).getByText("Router couldn’t finish this")).toBeInTheDocument();
+    expect(within(historyFailed).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(timeline().querySelector(".nc-head")).toBeNull();
   });
 
   it("长回答把指令快照截到不满 10 条（字节上限）时照样能 Load earlier；附件按 plan.attachments 画在气泡下面", async () => {
@@ -2094,18 +2078,18 @@ describe("时间流：简报、已读、贴底和历史", () => {
       local: localSnap,
       commandsPage: () => ({ commands: [older], nextCursor: null, hasMore: false }),
     });
-    const user = userEvent.setup();
     await openRouter();
     await waitFor(() => expect(turns()).toHaveLength(2));
     expect(within(turnOf("带附件的一条")).getByText("spec.pdf")).toBeInTheDocument();
 
-    await user.click(within(timeline()).getByRole("button", { name: "Load earlier" }));
+    timeline().scrollTop = 0;
+    fireEvent.scroll(timeline());
     await waitFor(() => expect(commandPageCalls).toHaveLength(1));
     expect(commandPageCalls[0]!.get("cursor")).toBe(`${commands[1]!.createdAt}:${commands[1]!.id}`);
     expect(await within(timeline()).findByText("被字节上限挤出快照的指令")).toBeInTheDocument();
     expect(turns()[0]).toBe(turnOf("被字节上限挤出快照的指令"));
     // 服务端说到头了：不再出 Load earlier
-    expect(within(timeline()).queryByRole("button", { name: /Load earlier|Couldn't load/ })).toBeNull();
+    expect(timeline().querySelector(".nc-head")).toBeNull();
   });
 
   it("按字节截断的快照（一类被截断、另一类未截断）：水位线挡住更早简报，Load earlier 只翻被截断的一类，翻页不插进已显示记录中间且整个时间流按时间排序", async () => {
@@ -2185,13 +2169,12 @@ describe("时间流：简报、已读、贴底和历史", () => {
       local: localSnap,
       commandsPage: () => ({ commands: truncatedCommands, nextCursor: null, hasMore: false }),
     });
-    const user = userEvent.setup();
     await openRouter();
     await waitFor(() => expect(turns()).toHaveLength(2));
 
     const entryLabels = () =>
-      [...timeline().querySelectorAll<HTMLElement>("[data-stream-entry]")].map(
-        (e) => e.querySelector("[data-bubble]")?.textContent ?? e.querySelector(".markdown")?.textContent,
+      entries().map(
+        (e) => e.querySelector(".t-own")?.textContent ?? e.querySelector(".t-prose")?.textContent,
       );
     const itemCalls = () => localApi.callsTo("GET", /^\/api\/router\/items$/);
 
@@ -2199,7 +2182,8 @@ describe("时间流：简报、已读、贴底和历史", () => {
     const shownBefore = entryLabels();
     expect(shownBefore).toEqual(["两分钟前的长指令", "九十秒前的简报", "一分钟前的长指令"]);
 
-    await user.click(within(timeline()).getByRole("button", { name: "Load earlier" }));
+    timeline().scrollTop = 0;
+    fireEvent.scroll(timeline());
     await waitFor(() => expect(commandPageCalls).toHaveLength(1));
     await waitFor(() => expect(within(timeline()).getByText("五分钟前的指令")).toBeInTheDocument());
 
@@ -2218,7 +2202,7 @@ describe("时间流：简报、已读、贴底和历史", () => {
     expect(shownAfter).toEqual(expectedChronological);
     // 2) 简报没有被截断：不发简报翻页请求；两类都没有更早记录了，翻页结束
     expect(itemCalls()).toHaveLength(0);
-    expect(within(timeline()).queryByRole("button", { name: /Load earlier|Couldn't load/ })).toBeNull();
+    expect(timeline().querySelector(".nc-head")).toBeNull();
   });
 
   it("按字节截断的快照（简报被截断、指令未截断，及两类都未截断）：对称翻简报不翻指令，两类都没有更早时不出 Load earlier", async () => {
@@ -2264,13 +2248,12 @@ describe("时间流：简报、已读、贴底和历史", () => {
       status: 200,
       body: { items: truncatedBriefings, nextCursor: null, hasMore: false },
     });
-    const user = userEvent.setup();
     const { unmount } = await openRouter();
     await waitFor(() => expect(turns()).toHaveLength(1));
 
     const entryPrefix = () =>
-      [...timeline().querySelectorAll<HTMLElement>("[data-stream-entry]")].map((e) => {
-        const text = e.querySelector("[data-bubble]")?.textContent ?? e.querySelector(".markdown")?.textContent ?? "";
+      entries().map((e) => {
+        const text = e.querySelector(".t-own")?.textContent ?? e.querySelector(".t-prose")?.textContent ?? "";
         return text.slice(0, 8);
       });
     const itemCalls = () => localApi.callsTo("GET", /^\/api\/router\/items$/);
@@ -2278,7 +2261,8 @@ describe("时间流：简报、已读、贴底和历史", () => {
     // 首屏：比最老简报 -120s 更早的「四分钟前的指令」先被简报水位线拦住
     expect(entryPrefix()).toEqual(["两分钟前的长简报", "九十秒前的指令", "一分钟前的长简报"]);
 
-    await user.click(within(timeline()).getByRole("button", { name: "Load earlier" }));
+    timeline().scrollTop = 0;
+    fireEvent.scroll(timeline());
     await waitFor(() => expect(itemCalls()).toHaveLength(1));
     expect(commandPageCalls).toHaveLength(0);
     await waitFor(() => expect(within(timeline()).getByText("五分钟前的简报")).toBeInTheDocument());
@@ -2291,7 +2275,7 @@ describe("时间流：简报、已读、贴底和历史", () => {
       "九十秒前的指令",
       "一分钟前的长简报",
     ]);
-    expect(within(timeline()).queryByRole("button", { name: /Load earlier|Couldn't load/ })).toBeNull();
+    expect(timeline().querySelector(".nc-head")).toBeNull();
     unmount();
     resetQueryClient();
 
@@ -2313,7 +2297,7 @@ describe("时间流：简报、已读、贴底和历史", () => {
     await openRouter();
     await waitFor(() => expect(turns()).toHaveLength(2));
     expect(within(timeline()).getByText("五分钟前的简报")).toBeInTheDocument();
-    expect(within(timeline()).queryByRole("button", { name: "Load earlier" })).toBeNull();
+    expect(timeline().querySelector(".nc-head")).toBeNull();
   });
 
   it("标已读失败：不因为别的流更新（指令变了、项目经理改了）重发，页面重新可见或来了新简报才再试", async () => {
@@ -2436,32 +2420,38 @@ describe("时间流：简报、已读、贴底和历史", () => {
     expect(localApi.callsTo("POST", /^\/api\/router\/reports\/archive-all$/)).toHaveLength(1);
   });
 
-  it("渲染次数守卫（第 5.3 节）：100 次无关的流式更新期间时间流 0 次重画；更新一条指令时只有那一个回合重画一次", async () => {
+  it("renders no part of the Router log on 100 unrelated streaming updates and only the changed reply on a command update", async () => {
+    const initial = renders.commits;
+    const start = renders.markdown.length;
     const now = Date.now();
     const commands = Array.from({ length: 5 }, (_, i) =>
       makeCommandRecord({ id: 600 + i, clientId: `r-${i}`, inputText: `指令 ${i}`, status: "answered", plan: { intent: "answer", reply: `回答 ${i}`, actions: [], track: "B" }, dispatched: null, createdAt: now - (i + 1) * 60_000 }),
     );
     const briefings = Array.from({ length: 3 }, (_, i) => makeReportItem({ id: 220 + i, status: "archived", summary: `简报 ${i}`, links: [], createdAt: now - (i + 1) * 90_000 }));
+    const decision = makeDecisionItem({ createdAt: now });
     const localSnap = makeSnapshot({
       pms: [makePm({ id: 1, name: "小林" })],
       projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
       conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "小林" } })],
-      router: { ...emptyRouterSlice(), items: [makeDecisionItem({ createdAt: now }), ...briefings], commands },
+      router: { ...emptyRouterSlice(), items: [decision, ...briefings], commands },
     });
     installFleet({ local: localSnap });
     await openRouter();
     await waitFor(() => expect(turns()).toHaveLength(5));
-    await screen.findByRole("region", { name: "Needs You" });
+    await screen.findByRole("group", { name: "Waiting for you" });
 
     const session = makeSession({ sessionId: 9, conversationId: 1, pmId: 1, status: "running", activity: "working", step: { type: "text" }, streamingText: "片段" });
-    act(() => localSocket().push(sessionChange(11, session)));
-    const streamBefore = renders.stream;
+    await act(async () => localSocket().push(sessionChange(11, session)));
+    expect(renders.commits).toBeGreaterThan(initial);
+    expect(renders.markdown.slice(start)).toEqual(expect.arrayContaining(["回答 2", "简报 1", decision.context]));
+    const { attempts, commits } = renders;
     const markdownBefore = renders.markdown.length;
     for (let i = 0; i < 100; i++) act(() => localSocket().push(sessionChange(12 + i, { ...session, streamingText: `片段 ${i}` })));
-    expect(renders.stream - streamBefore).toBe(0);
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(renders.attempts - attempts).toBe(0);
+    expect(renders.commits - commits).toBe(0);
     expect(renders.markdown.length - markdownBefore).toBe(0);
 
-    // 一个回合的结果变了：只重画它
     act(() =>
       localSocket().push(
         changeOf(200, "router.command.updated", { command: { ...commands[2]!, plan: { intent: "answer", reply: "改过的回答", actions: [], track: "B" }, updatedAt: now } }),
@@ -2469,7 +2459,12 @@ describe("时间流：简报、已读、贴底和历史", () => {
     );
     expect(await within(timeline()).findByText("改过的回答")).toBeInTheDocument();
     expect(renders.markdown.slice(markdownBefore)).toEqual(["改过的回答"]);
-    expect(renders.stream - streamBefore).toBe(1);
+    expect(renders.attempts).toBeGreaterThan(attempts);
+    expect(renders.commits - commits).toBe(1);
+
+    act(() => localSocket().push(changeOf(201, "router.item.updated", { item: { ...decision, context: "Updated details", updatedAt: now + 1 } })));
+    expect(await within(timeline()).findByText("Updated details")).toBeInTheDocument();
+    expect(renders.markdown.slice(markdownBefore)).toEqual(["改过的回答", "Updated details"]);
   });
 });
 
@@ -2643,168 +2638,94 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     };
   }
 
-  it("desktop picker shows model controls for explicit providers and rolls back failed changes", async () => {
-    const { catalogs, firstSpec, secondSpec, signedOutSpec, altModelId, altModelLabel, altEffort } = buildTestCatalogs();
-    const firstCat = catalogs.find((c) => c.vendor === firstSpec.id)!;
-    const secondCat = catalogs.find((c) => c.vendor === secondSpec.id)!;
-    const firstPresetShort = modelShortLabel(firstSpec.id, firstSpec.models.routerDefault.model, firstCat);
-    const secondPresetShort = modelShortLabel(secondSpec.id, secondSpec.models.routerDefault.model, secondCat);
-
+  const button = (name: string | RegExp) => screen.getByRole("button", { name });
+  const branch = (name: string) => screen.getByRole("menuitem", { name: new RegExp("^" + name + ":") });
+  const openPicker = async () => {
+    await pointerClick(button(/^Model:/));
+    return screen.findByRole("dialog", { name: "Change model" });
+  };
+  const pick = async (name: string, value: string) => {
+    await pointerClick(branch(name));
+    await pointerClick(screen.getByRole("menuitemradio", { name: value }));
+  };
+  async function desktopPicker() {
+    const data = buildTestCatalogs();
     const { localApi } = installFleet({});
-    localApi.models = () => ({ status: 200, body: { catalogs } });
-
-    const user = userEvent.setup();
+    localApi.models = () => ({ status: 200, body: { catalogs: data.catalogs } });
     await openRouter();
-    const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
+    expect(button("Model: Auto")).toHaveTextContent("Auto");
+    const puts = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/).map(({ body }) => body as Omit<RouterSettings, "updatedAt">);
+    return { ...data, localApi, puts };
+  }
 
-    // 1. 默认 vendor === null：显示 Auto + 第一家可用厂商的 routerDefault 短名，无 · 拼接，按钮为 ghost 无胶囊实底
-    const trigger = await screen.findByRole("button", { name: new RegExp(`Router model: Auto ${firstPresetShort}`) });
-    expect(trigger).toHaveTextContent("Auto");
-    expect(trigger).toHaveTextContent(firstPresetShort);
-    expect(trigger.textContent).not.toMatch(/[·|/]/);
-    expect(trigger.className).not.toContain("bg-muted");
+  it("saves provider, model and effort together, retries a failed reset and opens Providers", async () => {
+    const { localApi, puts, catalogs, secondSpec, signedOutSpec, altModelId, altModelLabel, altEffort } = await desktopPicker();
+    const catalog = catalogs.find((c) => c.vendor === secondSpec.id)!;
+    await openPicker();
+    await pointerClick(branch("Provider"));
+    expect(screen.getByRole("menuitemradio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
+    await pointerClick(screen.getByRole("menuitemradio", { name: new RegExp(signedOutSpec.label) }));
+    expect(button("Sign in")).toBeInTheDocument();
+    expect(button("Save")).toHaveAttribute("aria-disabled", "true");
+    await pick("Provider", secondSpec.label);
+    await pick("Model", altModelLabel);
+    await pick("Effort", effortLabel(altEffort, secondSpec.id, catalog));
+    expect(puts()).toEqual([]);
+    await pointerClick(button("Save"));
+    const saved = { vendor: secondSpec.id, model: altModelId, effort: altEffort };
+    await waitFor(() => expect(puts()).toEqual([saved]));
+    expect(button(/^Model:/)).toHaveTextContent(altModelLabel);
 
-    // 2. 点开桌面端 Popover：Auto 选中，只列可用厂商；未登录与未安装厂商都不出现
-    await user.click(trigger);
-    const popover = await screen.findByRole("dialog", { name: "Router model" });
-    expect(popover).toHaveAttribute("data-slot", "popover-content");
-    expect(popover.textContent).not.toMatch(/[·|/]/);
-
-    const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
-    // Keep a stable default width, but let the panel shrink below 280px when the viewport needs it.
-    expect(popover).toHaveClass("w-88", "min-w-0", "max-w-(--radix-popover-content-available-width)");
-    expect(within(popover).queryByRole("heading")).toBeNull();
-    expect(group).not.toHaveClass("bg-panel");
-    expect(group).toHaveClass("grid-cols-1", "desktop-model-choices");
-    expect(group.parentElement).toHaveClass("grid-cols-1");
-    expect(within(group).getByRole("radio", { name: new RegExp(`Auto.*${firstPresetShort}`) })).toHaveAttribute("aria-checked", "true");
-    expect(within(group).queryByRole("radio", { name: new RegExp(signedOutSpec.label) })).toBeNull();
-    for (const spec of VENDOR_LIST) {
-      if (spec.id !== firstSpec.id && spec.id !== secondSpec.id) {
-        expect(within(group).queryByRole("radio", { name: new RegExp(spec.label) })).toBeNull();
-      }
-    }
-    expect(within(popover).queryByRole("combobox", { name: "Model" })).toBeNull();
-
-    await user.click(within(group).getByRole("radio", { name: new RegExp(secondSpec.label) }));
-    await waitFor(() => expect(putCalls()).toHaveLength(1));
-    expect(putCalls()[0]!.body).toEqual({
-      vendor: secondSpec.id,
-      model: secondSpec.models.routerDefault.model,
-      effort: secondSpec.models.routerDefault.effort,
-    });
-    expect(screen.getByRole("button", { name: new RegExp(`Router model: ${secondSpec.label} ${secondPresetShort}`) })).toBeInTheDocument();
-
-    expect(within(popover).queryByRole("button", { name: /Model & effort/ })).toBeNull();
-    expect(within(popover).getByRole("combobox", { name: "Model" })).toBeVisible();
-    const pickOption = async (name: string, label: RegExp | string) => {
-      await user.click(within(popover).getByRole("combobox", { name }));
-      expect(await screen.findByRole("listbox")).toHaveClass("desktop-model-choices");
-      await user.click(await screen.findByRole("option", { name: label }));
-    };
-    await pickOption("Model", altModelLabel);
-    await waitFor(() => expect(putCalls()).toHaveLength(2));
-    expect(putCalls()[1]!.body).toMatchObject({
-      vendor: secondSpec.id,
-      model: altModelId,
-    });
-    expect(screen.getByRole("button", { name: new RegExp(`Router model: ${secondSpec.label} ${altModelLabel}`) })).toBeInTheDocument();
-
-    await pickOption("Effort", effortLabel(altEffort, secondSpec.id, secondCat));
-    await waitFor(() => expect(putCalls()).toHaveLength(3));
-    expect(putCalls()[2]!.body).toEqual({
-      vendor: secondSpec.id,
-      model: altModelId,
-      effort: altEffort,
-    });
-
-    // 5. 保存失败回滚并在浮层内显示中文报错，不崩溃
-    act(() =>
-      localSocket().push(
-        changeOf(50, "router.settings.updated", {
-          settings: { vendor: secondSpec.id, model: altModelId, effort: altEffort, updatedAt: 5_000 },
-        }),
-      ),
-    );
+    act(() => localSocket().push(changeOf(11, "router.settings.updated", { settings: { ...saved, updatedAt: 5_000 } })));
+    const good = localApi.putRouterSettings;
     localApi.putRouterSettings = () => ({ status: 500, body: { error: "数据库写入繁忙", code: "internal" } });
-    await user.click(within(group).getByRole("radio", { name: /^Auto/ }));
-    expect(await within(popover).findByRole("alert")).toHaveTextContent("数据库写入繁忙");
-    expect(within(group).getByRole("radio", { name: new RegExp(secondSpec.label) })).toHaveAttribute("aria-checked", "true");
-
-    // 6. 恢复正常后一键切回 Auto：清空自定义偏好（vendor/model/effort 全为 null）
-    localApi.putRouterSettings = (body) => ({
-      status: 200,
-      body: { settings: { vendor: body.vendor, model: body.model, effort: body.effort, updatedAt: 6_000 } },
-    });
-    await user.click(within(group).getByRole("radio", { name: /^Auto/ }));
-    await waitFor(() => expect(putCalls()).toHaveLength(5));
-    expect(putCalls()[4]!.body).toEqual({ vendor: null, model: null, effort: null });
-    expect(screen.getByRole("button", { name: new RegExp(`Router model: Auto ${firstPresetShort}`) })).toBeInTheDocument();
-
-    await user.click(within(popover).getByRole("button", { name: "Add provider…" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Router model" })).toBeNull());
-    const settingsDialog = await screen.findByRole("dialog", { name: "Settings" });
-    expect(within(settingsDialog).getByRole("tab", { name: "Providers" })).toHaveAttribute("aria-selected", "true");
+    const picker = await openPicker();
+    await pick("Provider", "Auto");
+    await pointerClick(button("Save"));
+    expect(await within(picker).findByRole("alert")).toHaveTextContent("数据库写入繁忙");
+    expect(button(/^Model:/)).toHaveTextContent(altModelLabel);
+    expect(branch("Provider")).toHaveAccessibleName("Provider: " + secondSpec.label);
+    localApi.putRouterSettings = good;
+    await pick("Provider", "Auto");
+    await pointerClick(button("Save"));
+    await waitFor(() => expect(button("Model: Auto")).toBeInTheDocument());
+    const auto = { vendor: null, model: null, effort: null };
+    expect(puts()).toEqual([saved, auto, auto]);
+    await openPicker();
+    await pointerClick(branch("Provider"));
+    await pointerClick(screen.getByRole("menuitem", { name: "Manage providers" }));
+    await waitFor(() => expect(location.hash).toBe("#/settings/providers"));
+    expect(screen.queryByRole("dialog", { name: "Change model" })).toBeNull();
   });
 
-  it("连着改两次：前一次的回声在第二次请求还没回来时到达，界面不闪回前一次的值；确认后别处的改动照常跟进", async () => {
-    const { catalogs, firstSpec, secondSpec, altModelId, altModelLabel } = buildTestCatalogs();
-    const firstCat = catalogs.find((c) => c.vendor === firstSpec.id)!;
-    const secondCat = catalogs.find((c) => c.vendor === secondSpec.id)!;
-    const firstPresetShort = modelShortLabel(firstSpec.id, firstSpec.models.routerDefault.model, firstCat);
-    const secondPresetShort = modelShortLabel(secondSpec.id, secondSpec.models.routerDefault.model, secondCat);
-    const preset = { vendor: secondSpec.id, ...secondSpec.models.routerDefault };
-
-    const { localApi } = installFleet({});
-    localApi.models = () => ({ status: 200, body: { catalogs } });
-    // 每次保存都挂起，由测试决定什么时候回
+  it("keeps a newer setting when an earlier echo arrives, then follows an external change", async () => {
+    const { localApi, puts, secondSpec, altModelId, altModelLabel } = await desktopPicker();
     const replies: ((updatedAt: number) => void)[] = [];
-    localApi.putRouterSettings = (body) =>
-      new Promise((resolve) => {
-        replies.push((updatedAt) => resolve({ status: 200, body: { settings: { ...body, updatedAt } } }));
-      });
-
-    const user = userEvent.setup();
-    await openRouter();
-    await user.click(await screen.findByRole("button", { name: new RegExp(`Router model: Auto ${firstPresetShort}`) }));
-    const popover = await screen.findByRole("dialog", { name: "Router model" });
-    const presetTrigger = () => screen.queryByRole("button", { name: new RegExp(`Router model: ${secondSpec.label} ${secondPresetShort}$`) });
-    const altTrigger = () => screen.queryByRole("button", { name: new RegExp(`Router model: ${secondSpec.label} ${altModelLabel}$`) });
-
-    // 第一次：选厂商，请求没回来就先显示
-    await user.click(within(popover).getByRole("radio", { name: new RegExp(secondSpec.label) }));
+    localApi.putRouterSettings = (body) => new Promise((resolve) => {
+      replies.push((updatedAt) => resolve({ status: 200, body: { settings: { ...body, updatedAt } } }));
+    });
+    await openPicker();
+    await pick("Provider", secondSpec.label);
+    await pointerClick(button("Save"));
     await waitFor(() => expect(replies).toHaveLength(1));
-    expect(presetTrigger()).toBeInTheDocument();
     await act(async () => replies[0]!(1_000));
-
-    // 第二次：换模型，请求挂着时第一次的回声才到
-    await user.click(within(popover).getByRole("combobox", { name: "Model" }));
-    await user.click(await screen.findByRole("option", { name: altModelLabel }));
+    expect(puts()[0]).toMatchObject({ vendor: secondSpec.id });
+    await openPicker();
+    await pick("Model", altModelLabel);
+    await pointerClick(button("Save"));
     await waitFor(() => expect(replies).toHaveLength(2));
-    expect(altTrigger()).toBeInTheDocument();
-    act(() => localSocket().push(changeOf(60, "router.settings.updated", { settings: { ...preset, updatedAt: 1_000 } })));
-    expect(altTrigger()).toBeInTheDocument();
-    expect(within(popover).getByRole("combobox", { name: "Model" })).toHaveTextContent(altModelLabel);
-
-    // 第二次确认、回声到达：一直是第二次的值
+    expect(puts()[1]).toMatchObject({ vendor: secondSpec.id, model: altModelId });
+    act(() => localSocket().push(changeOf(60, "router.settings.updated", { settings: { ...puts()[0]!, updatedAt: 1_000 } })));
+    expect(branch("Model")).toHaveAccessibleName("Model: " + altModelLabel);
     await act(async () => replies[1]!(2_000));
-    expect(altTrigger()).toBeInTheDocument();
-    const saved = localApi.callsTo("PUT", /^\/api\/router\/settings$/)[1]!.body as Omit<RouterSettings, "updatedAt">;
-    expect(saved).toMatchObject({ vendor: secondSpec.id, model: altModelId });
-    act(() => localSocket().push(changeOf(61, "router.settings.updated", { settings: { ...saved, updatedAt: 2_000 } })));
-    expect(altTrigger()).toBeInTheDocument();
-
-    // 之后别的浏览器改回 Auto：照常跟进，不被旧的乐观值压住
-    act(() =>
-      localSocket().push(changeOf(62, "router.settings.updated", { settings: { vendor: null, model: null, effort: null, updatedAt: 3_000 } })),
-    );
-    expect(screen.getByRole("button", { name: new RegExp(`Router model: Auto ${firstPresetShort}`) })).toBeInTheDocument();
-    expect(within(popover).getByRole("radio", { name: /^Auto/ })).toHaveAttribute("aria-checked", "true");
+    expect(button(/^Model:/)).toHaveTextContent(altModelLabel);
+    act(() => localSocket().push(changeOf(61, "router.settings.updated", { settings: { ...puts()[1]!, updatedAt: 2_000 } })));
+    expect(button(/^Model:/)).toHaveTextContent(altModelLabel);
+    act(() => localSocket().push(changeOf(62, "router.settings.updated", { settings: { vendor: null, model: null, effort: null, updatedAt: 3_000 } })));
+    expect(button("Model: Auto")).toBeInTheDocument();
   });
 
   it("手机端底部 Drawer 与窄窗防溢出守卫：顶栏按优先级优雅收起前缀绝不溢出，点击弹出 Drawer 并可跳转 #/settings/providers", async () => {
-    installViewport("mobile");
-    window.history.replaceState(null, "", "#/router");
     const { catalogs, firstSpec, secondSpec } = buildTestCatalogs();
     const firstCat = catalogs.find((c) => c.vendor === firstSpec.id)!;
     const secondCat = catalogs.find((c) => c.vendor === secondSpec.id)!;
@@ -2815,7 +2736,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     localApi.models = () => ({ status: 200, body: { catalogs } });
 
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
     const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
 
     // 窄窗防溢出结构校验：header 带 min-w-0 overflow-hidden justify-between，左侧组 min-w-0 flex-1（h1 shrink-0），右侧模型按钮受视口宽度约束，长名称只截断文本
@@ -2954,7 +2875,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     window.history.replaceState(null, "", "/#/router");
     installFakeWebSocket();
     const user = userEvent.setup();
-    render(<App />);
+    await act(async () => render(<App />));
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
     act(() => {
       for (const ws of FakeWebSocket.instances) ws.open();
@@ -2962,16 +2883,15 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
 
     // 1. Hosted on Tokyo: loads Tokyo's command history with a clean top bar (no Hosted on / Connecting subtitle).
     expect(await screen.findByText("来自东京主控的历史指令")).toBeVisible();
-    const routerHeader = screen.getByRole("heading", { level: 1, name: "Router" }).closest("header")!;
-    expect(within(routerHeader).queryByText(/Hosted on|Connecting/)).toBeNull();
+    const routerHeader = screen.getByRole("region", { name: "Router" });
+    expect(within(routerHeader).queryByText(/Hosted on|Reconnecting/)).toBeNull();
 
-    // 1b. When the remote host drops into reconnecting, the top bar shows Connecting… until it recovers.
     const tokyoWs = FakeWebSocket.instances.find((ws) => ws.url.includes(TOKYO_ID))!;
     const wsBeforeDrop = FakeWebSocket.instances.length;
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       act(() => tokyoWs.drop());
-      expect(within(routerHeader).getByText("Connecting…")).toBeVisible();
+      expect(within(routerHeader).getByText("Reconnecting to Tokyo")).toBeVisible();
       act(() => void vi.advanceTimersByTime(1_000));
     } finally {
       vi.useRealTimers();
@@ -2982,21 +2902,25 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
         if (ws.readyState === 0) ws.open();
       }
     });
-    await waitFor(() => expect(within(routerHeader).queryByText("Connecting…")).toBeNull());
+    await waitFor(() => expect(within(routerHeader).queryByText("Reconnecting to Tokyo")).toBeNull());
 
     // 2. Legacy remote host returning 403 forbidden_peer shows upgrade banner.
+    vi.useFakeTimers({ toFake: ["performance"] });
     rejectTokyoCommand = true;
     const composer = screen.getByRole("textbox");
     await user.type(composer, "测试旧版宿主{Enter}");
+    await screen.findByText(/^Not sent/);
+    await pressSettled(button("Dismiss"));
     expect(await screen.findByText("Update Bellwood on Tokyo to share Router")).toBeVisible();
 
     // 3. Upload started on Tokyo, then host switches to MacBook before upload finishes -> draft & staged file are preserved, no command sent to MacBook!
     rejectTokyoCommand = false;
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(["demo"], "spec.txt", { type: "text/plain" });
+    await user.clear(composer);
     await user.upload(fileInput, file);
     await user.type(composer, "带附件的指令");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await pressSettled(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(tokyoUploadCalls).toHaveLength(1));
 
     // Switch host to LOCAL_ID while upload to Tokyo is in flight.
@@ -3035,7 +2959,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     localApi.models = () => ({ status: 200, body: { catalogs } });
 
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
     const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
 
     const trigger = await screen.findByRole("button", { name: new RegExp(`Router model: Auto ${availablePresetShort}`) });
@@ -3051,13 +2975,12 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
       model: unknownSpec.models.routerDefault.model,
       effort: unknownSpec.models.routerDefault.effort,
     });
-    const updatedTrigger = screen.getByRole("button", {
-      name: new RegExp(`Router model: ${unknownSpec.label} ${unknownPresetShort}`),
-    });
-    expect(updatedTrigger).toHaveTextContent(unknownSpec.label);
-    expect(updatedTrigger).toHaveTextContent(unknownPresetShort);
+    expect(trigger).toHaveAccessibleName(new RegExp(`Router model: ${unknownSpec.label} ${unknownPresetShort}`));
+    expect(trigger).toHaveTextContent(unknownSpec.label);
+    expect(trigger).toHaveTextContent(unknownPresetShort);
     expect(within(group).getByRole("radio", { name: new RegExp(unknownSpec.label) })).toHaveAttribute("aria-checked", "true");
     expect(within(group).getByRole("radio", { name: new RegExp(availableSpec.label) })).toHaveAttribute("aria-checked", "false");
+    await user.click(within(popover).getByRole("button", { name: /Model & effort/ }));
     expect(within(popover).getByRole("combobox", { name: "Model" })).toBeInTheDocument();
   });
 
@@ -3092,7 +3015,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     localApi.models = () => ({ status: 200, body: { catalogs } });
 
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
     const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
 
     const trigger = await screen.findByRole("button", { name: new RegExp(`Router model: Auto ${availablePresetShort}`) });
@@ -3147,9 +3070,8 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     localApi.models = () => ({ status: 200, body: { catalogs: noFallbackCatalogs } });
 
     const user = userEvent.setup();
-    await openRouter();
-    await screen.findByRole("dialog", { name: "Settings" });
-    await user.keyboard("{Escape}");
+    await openMobileRouter();
+    expect(window.location.hash).toBe("#/router");
     const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
 
     const trigger = await screen.findByRole("button", { name: `Router model: ${signedOutSpec.label} Not signed in` });
@@ -3163,7 +3085,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     await user.click(within(group).getByRole("radio", { name: /^Auto/ }));
     await waitFor(() => expect(putCalls()).toHaveLength(1));
     expect(putCalls()[0]!.body).toEqual({ vendor: null, model: null, effort: null });
-    expect(screen.getByRole("button", { name: "Router model: Auto" })).toBeInTheDocument();
+    expect(trigger).toHaveAccessibleName("Router model: Auto");
   });
 
   function settledUnknownCatalogs(): {
@@ -3209,7 +3131,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     localApi.models = () => ({ status: 200, body: { catalogs } });
 
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
     const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
 
     const trigger = await screen.findByRole("button", { name: `Router model: ${signedOutSpec.label} Not signed in` });
@@ -3235,9 +3157,10 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
       effort: unknownSpec.models.routerDefault.effort,
     });
     expect(
-      screen.getByRole("button", { name: new RegExp(`Router model: ${unknownSpec.label} ${unknownPresetShort}`) }),
-    ).toBeInTheDocument();
+      trigger,
+    ).toHaveAccessibleName(new RegExp(`Router model: ${unknownSpec.label} ${unknownPresetShort}`));
     expect(within(group).getByRole("radio", { name: new RegExp(unknownSpec.label) })).toHaveAttribute("aria-checked", "true");
+    await user.click(within(popover).getByRole("button", { name: /Model & effort/ }));
     expect(within(popover).getByRole("combobox", { name: "Model" })).toBeInTheDocument();
   });
 
@@ -3247,7 +3170,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     localApi.models = () => ({ status: 200, body: { catalogs } });
 
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
 
     const unknownRow = new RegExp(`${unknownSpec.label}.*${unknownPresetShort}`);
     const trigger = await screen.findByRole("button", { name: "Router model: Auto" });
@@ -3255,7 +3178,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     const popover = await screen.findByRole("dialog", { name: "Router model" });
     const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
     await within(group).findByRole("radio", { name: unknownRow });
-    expect(screen.getByRole("button", { name: "Router model: Auto" })).toHaveAttribute("title", "Auto");
+    expect(trigger).toHaveAttribute("title", "Auto");
     expect(within(group).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
     expect(within(group).getByRole("radio", { name: unknownRow })).toBeEnabled();
   });
@@ -3267,7 +3190,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     localApi.models = () => ({ status: 200, body: { catalogs } });
 
     const user = userEvent.setup();
-    await openRouter();
+    await openMobileRouter();
     const putCalls = () => localApi.callsTo("PUT", /^\/api\/router\/settings$/);
 
     const unknownRow = new RegExp(`${unknownSpec.label}.*${unknownPresetShort}`);
@@ -3276,7 +3199,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
     const popover = await screen.findByRole("dialog", { name: "Router model" });
     const group = within(popover).getByRole("radiogroup", { name: "Router provider" });
     const unknownRadio = await within(group).findByRole("radio", { name: unknownRow });
-    expect(screen.getByRole("button", { name: "Router model: Auto" })).toHaveAttribute("title", "Auto");
+    expect(trigger).toHaveAttribute("title", "Auto");
     expect(within(group).getByRole("radio", { name: "Auto" })).toHaveAttribute("aria-checked", "true");
     expect(unknownRadio).toBeEnabled();
 
@@ -3288,7 +3211,7 @@ describe("顶栏模型选择入口（RouterModelPicker）", () => {
       effort: unknownSpec.models.routerDefault.effort,
     });
     expect(
-      screen.getByRole("button", { name: new RegExp(`Router model: ${unknownSpec.label} ${unknownPresetShort}`) }),
-    ).toBeInTheDocument();
+      trigger,
+    ).toHaveAccessibleName(new RegExp(`Router model: ${unknownSpec.label} ${unknownPresetShort}`));
   });
 });

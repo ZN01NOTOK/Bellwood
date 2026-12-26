@@ -52,15 +52,15 @@ describe("desktop scan startup", () => {
 describe("desktop design decisions", () => {
   it("pins the approved reading roles and geometry independently of token changes", () => {
     expect(desktopSpec("md", "light", false)).toMatchObject({
-      root: 16, body: 15, draft: 15, code: 14, secondary: 13.5, metadata: 12, weight: 400,
-      markdownLeading: 1.65, bubbleLeading: 1.625, action: 32, shell: 28, field: 12, dialog: 20, pill: 9999,
-      focus: "rgb(120, 120, 120)", on: "rgb(56, 131, 250)", off: "rgb(138, 138, 138)",
+      root: 16, body: 14, draft: 14, code: 13, fieldText: 13, weight: 500,
+      messageLine: 21, codeLine: 20, action: 36, shell: 26, field: 0, dialog: 24, pill: 9999,
+      focus: "rgb(23, 23, 23)", on: "rgb(36, 104, 212)", off: "rgb(194, 194, 194)",
     });
     expect(desktopSpec("xl", "dark", false)).toMatchObject({
-      root: 19, body: 17.8125, draft: 17.8125, code: 16.625, action: 38,
-      focus: "rgb(146, 146, 146)", on: "rgb(56, 131, 250)", off: "rgb(112, 112, 112)",
+      root: 19, body: 16.625, draft: 16.625, code: 15.4375, action: 42.75,
+      focus: "rgb(239, 239, 239)", on: "rgb(36, 104, 212)", off: "rgb(102, 102, 102)",
     });
-    expect(desktopSpec("md", "light", true)).toMatchObject({ draft: 16, body: 15, target: 44 });
+    expect(desktopSpec("md", "light", true)).toMatchObject({ draft: 16, body: 14, target: 32, fieldText: 16 });
   });
 
   it("requires both themes, desktop sizes, scales and actual scenes", () => {

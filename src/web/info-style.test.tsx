@@ -9,6 +9,7 @@ import { serverInfoFor, type BrowserSessionInfo, type HeldResourceItem, type Res
 import { App } from "./App.tsx";
 import { capabilityProjectOptions } from "./capabilities-model.ts";
 import { createClient } from "./client.ts";
+import { CapabilitiesSettings } from "./components/CapabilitiesSettings.tsx";
 import { CapabilityScopeSwitch } from "./components/CapabilityScopeSwitch.tsx";
 import { InfoTabs } from "./components/InfoTabs.tsx";
 import { NewPmDialog } from "./components/NewPmDialog.tsx";
@@ -98,53 +99,46 @@ describe("T2 SettingsGroup draws no box anywhere", () => {
     expectNoBoxInside(group);
   });
 
-  it("uses .info-card containers on the Settings page without nested utility boxes inside cards", () => {
+  it("keeps General controls inside unboxed settings rows", () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="general" />);
-    const panel = screen.getByRole("tabpanel", { name: "General" });
-    const groups = within(panel).getAllByRole("region");
+    const panel = screen.getByRole("region", { name: "General" });
+    const groups = within(panel).getAllByRole("group");
     expect(groups.length).toBeGreaterThan(0);
     for (const group of groups) {
-      expect(group).toHaveClass("info-sec");
-      for (const card of group.querySelectorAll<HTMLElement>(".info-card")) expectNoBoxInside(card);
+      expect(group).toHaveClass("t-set-row");
+      expectNoBoxInside(group);
     }
   });
 });
 
 describe("T3 Settings categories share a quietly styled rail", () => {
-  it("uses the shared category row with controlled sizing and a focus outline", () => {
+  it("uses the shared category row and focuses the current section", () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="general" />);
-    const tabs = within(screen.getByRole("tablist", { name: "Settings categories" })).getAllByRole("tab");
+    const rail = screen.getByRole("navigation", { name: "Settings sections" });
+    const tabs = within(rail).getAllByRole("button");
     expect(tabs.length).toBeGreaterThan(0);
-    for (const tab of tabs) {
-      expect(tab).toHaveClass("settings-cat", "type-row", "focus-visible:outline-2");
-      expect(tab).not.toHaveClass("text-body");
-      expect(tab).not.toHaveClass("h-6.5");
-    }
+    for (const tab of tabs) expect(tab).toHaveClass("t-row-main");
+    expect(within(rail).getByRole("button", { name: "General" })).toHaveFocus();
   });
 });
 
-describe("T4 row actions are text actions", () => {
-  const expectTextAction = (button: HTMLElement) => {
-    expect(button).toHaveClass("info-action");
-    expect(button).not.toHaveClass("btn-raised");
-  };
-
+describe("T4 Settings icon actions", () => {
   it("Check for updates", async () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="general" />);
-    expectTextAction(await screen.findByRole("button", { name: "Check for updates" }));
+    expect(await screen.findByRole("button", { name: "Check for updates" })).toHaveClass("t-icon-button");
   });
 
   it("Refresh on Providers", async () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="providers" />);
-    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
-    expectTextAction(await within(panel).findByRole("button", { name: "Refresh" }));
+    const panel = await screen.findByRole("region", { name: "Providers" });
+    expect(await within(panel).findByRole("button", { name: "Refresh" })).toHaveClass("t-icon-button");
   });
 
-  it("Show QR code and Sign out on Security & Access", async () => {
+  it("Sign-in and browser menu on Security & Access", async () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="security" />);
-    const panel = screen.getByRole("tabpanel", { name: "Security & Access" });
-    expectTextAction(within(panel).getByRole("button", { name: "Show QR code" }));
-    expectTextAction(await within(panel).findByRole("button", { name: "Sign out Android Chrome" }));
+    const panel = screen.getByRole("region", { name: "Security & Access" });
+    expect(within(panel).getByRole("button", { name: "Sign in on another device" })).toBeVisible();
+    expect(await within(panel).findByRole("button", { name: "More for Android Chrome" })).toHaveClass("t-icon-button");
   });
 });
 
@@ -170,22 +164,23 @@ describe("T5 New PM dialog", () => {
 });
 
 describe("T6 Capabilities scope", () => {
-  it("is a tablist, not a radio group", async () => {
+  it("offers the available scopes in one selector", async () => {
     window.history.replaceState(null, "", "/#/router");
     api = new FakeApi(makeSnapshot({ pms: [makePm({ id: 1, name: "Lin" })], conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, title: "pm-1" } })] }));
     api.install();
     installFakeWebSocket();
     const user = userEvent.setup();
-    render(<App />);
+    await import("./next/index.tsx");
+    await act(async () => { render(<App />); });
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-    act(() => FakeWebSocket.last.open());
+    await act(async () => { FakeWebSocket.last.open(); });
     await user.click(await screen.findByRole("button", { name: "Settings" }));
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
-    await user.click(within(dialog).getByRole("tab", { name: "Capabilities" }));
-    const panel = within(dialog).getByRole("tabpanel", { name: "Capabilities" });
-    const scope = await within(panel).findByRole("tablist", { name: "Scope" });
-    expect(within(scope).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Router", "Project defaults", "Project"]);
-    expect(within(panel).queryByRole("radiogroup", { name: "Scope" })).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Capabilities" }));
+    const panel = within(dialog).getByRole("region", { name: "Capabilities" });
+    const scope = within(panel).getByRole("combobox", { name: "Applies to" });
+    await user.click(scope);
+    expect(screen.getAllByRole("option").map(t => t.textContent)).toEqual(["Project defaults", "Router", "Project"]);
   });
 });
 
@@ -218,12 +213,12 @@ describe("T7 Resources expand rows", () => {
     attentionCount: 0,
   };
 
-  it("indents Storage breakdown and Kept under a single group", async () => {
+  it("indents phone Storage breakdown and Kept under a single group", async () => {
     api.resources = () => ({ status: 200, body: snapshot });
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
-        <ResourcesSettings active />
+        <ResourcesSettings mobile />
       </QueryClientProvider>,
     );
     const breakdown = await screen.findByRole("region", { name: "Storage breakdown" });
@@ -240,13 +235,14 @@ describe("T7 Resources expand rows", () => {
 });
 
 describe("T8 full-page states sit on the window frame", () => {
-  it("renders the signed-out page inside .shell-surface on a .shell-sheet", async () => {
+  it("renders the signed-out status inside the main window", async () => {
     api.state = () => ({ status: 401, body: { error: "unauthorized" } });
     installFakeWebSocket();
-    render(<App />);
-    const heading = await screen.findByRole("heading", { name: "Not signed in" });
-    expect(heading.closest(".shell-sheet")).not.toBeNull();
-    expect(heading.closest(".shell-surface")).not.toBeNull();
+    await import("./next/index.tsx");
+    await act(async () => { render(<App />); });
+    const message = await screen.findByText("Not signed in");
+    expect(message.closest("[role=status]")).toHaveClass("t-empty");
+    expect(screen.getByRole("main")).toContainElement(message);
   });
 });
 
@@ -286,8 +282,8 @@ describe("view switch tabs control a real panel", () => {
     expectWiredToPanel(screen.getByRole("tab", { name: "Second" }));
   });
 
-  it("wires every Capabilities scope tab to the panel that shows its capabilities", async () => {
-    render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="capabilities" />);
+  it("wires every phone Capabilities scope tab to the panel that shows its capabilities", async () => {
+    render(<CapabilitiesSettings />);
     const scope = await screen.findByRole("tablist", { name: "Scope" });
     const panel = expectWiredToPanel(within(scope).getByRole("tab", { selected: true }));
     expect(panel).toContainElement(await screen.findByRole("searchbox", { name: "Search capabilities" }));
@@ -356,7 +352,7 @@ describe("keyboard focus on row controls", () => {
 
   it("keeps the Settings category panel out of the Tab order", () => {
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={null} section="general" />);
-    expect(screen.getByRole("tabpanel", { name: "General" })).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("region", { name: "General" })).toHaveProperty("tabIndex", -1);
   });
 });
 

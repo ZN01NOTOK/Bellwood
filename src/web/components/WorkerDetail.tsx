@@ -17,7 +17,6 @@ import { formatModelSummary } from "./InfoTab.tsx";
 import { WorkPanelDetailHeader } from "./WorkPanel.tsx";
 import { glyphlessStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 import { useStatusWordShown } from "../ui/status-glyphs.tsx";
-import { useMobileShell } from "../shell-layout.ts";
 
 const menuRow = "flex h-8 min-h-8 pointer-coarse:min-h-11 w-full cursor-pointer items-center rounded-pill px-3 text-left type-control transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus";
 
@@ -63,7 +62,6 @@ export interface WorkerDetailHeaderProps {
   sideChat?: boolean;
   renameConversationId?: number;
   status: WorkStatus | null;
-  endedWithoutStep?: boolean;
   facts: WorkerMenuFacts;
   /** Null hides Stop (nothing running). */
   onStop: (() => void) | null;
@@ -138,7 +136,6 @@ export function WorkerDetailHeader({
   sideChat,
   renameConversationId,
   status,
-  endedWithoutStep,
   facts,
   onStop,
   onEnd,
@@ -151,18 +148,13 @@ export function WorkerDetailHeader({
   const worker = useContext(WorkerFacts);
   const access = useWorkAccess();
   const group = worker?.taskGroup;
-  const mobile = useMobileShell();
   const wordShown = useStatusWordShown();
-  const ended = !mobile && (endedWithoutStep === true || worker?.status === "ended" || (worker === null && status === "done"));
-  const result = reportStatus(worker?.latestReport, worker?.failure, ended ? "ended" : undefined);
-  const outcome = ended || (status === "waiting_pm" && result !== null);
+  const result = reportStatus(worker?.latestReport, worker?.failure);
+  const outcome = status === "waiting_pm" && result !== null;
   const display = outcome ? result : status;
   const label = outcome ? sideChat ? "Side chat ended" : reportLabel(worker?.latestReport, worker?.failure)
     : status === null ? "Active" : WORK_STATUS_META[status].detailLabel;
-  const textOnly = ended && display !== "done";
-  // An ended Worker without a verified result gets its word as plain text: no status, no mark.
-  const plainEndedWord = outcome && result === null;
-  const showLabel = plainEndedWord || wordShown(display, textOnly);
+  const showLabel = wordShown(display);
   const menu = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (access?.visit.focusAction === "menu" && access.visible && menu.current) {
@@ -182,7 +174,7 @@ export function WorkerDetailHeader({
           data-worker-id={workerId != null ? String(workerId) : undefined}
           data-worker-status-source={workerId != null ? "header" : undefined}
         >
-          {display !== null && <WorkStatusIcon status={display} textOnly={textOnly} workerId={workerId} statusSource="header" />}
+          {display !== null && <WorkStatusIcon status={display} workerId={workerId} statusSource="header" />}
           {group && <span className="type-row shrink-0 tabular-nums">#{worker.workerId}</span>}
           <h1 title={title} className="type-panel-title min-w-0 truncate text-foreground">
             {title}
@@ -223,7 +215,7 @@ export function WorkerDetailHeader({
             </PopoverTrigger>
             <PopoverContent variant="menu" align="end" className="w-60 p-0"
               {...(sideChat && { role: "group" })}
-              aria-label={sideChat ? "Side chat actions" : mobile ? undefined : "Worker actions"}
+              aria-label={sideChat ? "Side chat actions" : undefined}
             >
               {hasFacts && (
                 <dl className="type-meta grid grid-cols-1 gap-2 px-3 py-3">

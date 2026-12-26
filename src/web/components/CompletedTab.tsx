@@ -7,10 +7,9 @@ import { cleanWorkerTitle, errorLine, errorText, errorTitle } from "../format.ts
 import { completedFlowOf } from "../graph-flow.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronDown, ChevronRight, WorkGroupIcon } from "../ui/icons.ts";
+import { ChevronDown, ChevronRight } from "../ui/icons.ts";
 import { PanelBody, PanelState } from "../ui/panel.tsx";
 import type { CompletedWorkQuery } from "../useCompletedWork.ts";
 import { useNow } from "../useNow.ts";
@@ -21,8 +20,7 @@ import { completedWorkStatusOf, WORK_STATUS_META } from "../work-status.ts";
 import { useStatusWordShown } from "../ui/status-glyphs.tsx";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { GraphCanvas } from "./GraphCanvas.tsx";
-import { GraphStepRow } from "./GraphStepRow.tsx";
-import { glyphlessStatusData, workStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
+import { glyphlessStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 const EMPTY_WORKERS: readonly WorkerEntry[] = [];
 
@@ -49,17 +47,8 @@ const UNSIZED_VIEWPORT_ROWS = 200;
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
-export function DayLabel({ dayStart }: { dayStart: number }) {
+function DayLabel({ dayStart }: { dayStart: number }) {
   return completedDayLabel(dayStart, useNow(MINUTE_TICK_MS));
-}
-
-/** Clock time today; otherwise the day, since Recent mixes days without day headers. */
-export function FinishedLabel({ finishedAt }: { finishedAt: number }) {
-  const now = useNow(MINUTE_TICK_MS);
-  const day = new Date(finishedAt);
-  const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-  const label = completedDayLabel(dayStart, now);
-  return label === "Today" ? formatClockTime(finishedAt) : label;
 }
 
 export function formatClockTime(ms: number): string {
@@ -81,9 +70,8 @@ function estimateRowHeight(row: FlatRow): number {
   return 36;
 }
 
-export const CompletedItemRow = memo(function CompletedItemRow({
+const CompletedItemRow = memo(function CompletedItemRow({
   item,
-  desktop,
   isExpanded,
   workerByKey,
   onToggleGraph,
@@ -92,7 +80,6 @@ export const CompletedItemRow = memo(function CompletedItemRow({
   nested = false,
 }: {
   item: CompletedWorkItem;
-  desktop: boolean;
   isExpanded: boolean;
   workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
   onToggleGraph: (key: string) => void;
@@ -104,13 +91,9 @@ export const CompletedItemRow = memo(function CompletedItemRow({
   const key = completedKeyOf(item);
   const status = completedWorkStatusOf(item);
   const cancelled = status === "cancelled";
-  const closedChat = desktop && item.kind === "worker" && item.workerKind === "side_chat";
-  // Legacy Worker outcomes omit the review verdict, even for a failed review reported as done.
-  const reported = desktop && item.kind === "worker" && !closedChat && !cancelled;
   const wordShown = useStatusWordShown();
-  const statusText = closedChat ? "Side chat ended" : reported ? "Reported done" : desktop && cancelled ? "Cancelled" : null;
   const displayTitle = item.kind === "worker" ? cleanWorkerTitle(item.title) : item.title;
-  const title = <span className={cn(statusText ? "type-work-title" : "type-row", "min-w-0 flex-1 truncate text-left",
+  const title = <span className={cn("type-row", "min-w-0 flex-1 truncate text-left",
     cancelled ? "work-completed-title-cancelled" : "work-completed-title")} title={item.title}>{displayTitle}</span>;
   const prLabel = prLabelOf(item.prUrl);
   const expandedFlow = useMemo(
@@ -134,7 +117,6 @@ export const CompletedItemRow = memo(function CompletedItemRow({
     [expandedGraph, onActivateStep],
   );
 
-  const single = desktop && expandedFlow?.steps.length === 1 ? expandedFlow.steps[0] : undefined;
   const rowWorkerId = item.kind === "worker" ? item.workerId : null;
   return (
     <div>
@@ -145,7 +127,7 @@ export const CompletedItemRow = memo(function CompletedItemRow({
         data-cancelled={cancelled || undefined}
         data-expanded={isExpanded || undefined}
         data-nested={nested || undefined}
-        className={cn("work-completed-row pointer-coarse:min-h-11", statusText ? "min-h-10" : "h-8")}
+        className="work-completed-row pointer-coarse:min-h-11 h-8"
         onClick={(event) => {
           if ((event.target as Element).closest("a, button") !== null) return;
           handleActivate();
@@ -154,17 +136,13 @@ export const CompletedItemRow = memo(function CompletedItemRow({
         <button
           type="button"
           aria-expanded={item.kind === "graph" ? isExpanded : undefined}
-          aria-label={`${displayTitle}, ${closedChat ? "side chat ended" : status}`}
-          aria-description={reported ? "Reported outcome only" : undefined}
+          aria-label={`${displayTitle}, ${status}`}
           title={item.title}
           onClick={handleActivate}
           className="work-completed-trigger"
         >
-          {!statusText && <WorkStatusIcon status={status} workerId={rowWorkerId} statusSource="completed-row" />}
-          {statusText ? <span className="work-record-text ml-6 flex min-w-0 flex-1 flex-col text-left">
-            {title}
-            <span className="type-work-meta text-muted-foreground" {...(!closedChat && workStatusData(status, rowWorkerId, "completed-row"))}>{statusText}</span>
-          </span> : <>{title}{wordShown(status) && <span className="type-meta shrink-0 text-muted-foreground" {...glyphlessStatusData(status, rowWorkerId, "completed-row")}>{WORK_STATUS_META[status].detailLabel}</span>}</>}
+          <WorkStatusIcon status={status} workerId={rowWorkerId} statusSource="completed-row" />
+          {title}{wordShown(status) && <span className="type-meta shrink-0 text-muted-foreground" {...glyphlessStatusData(status, rowWorkerId, "completed-row")}>{WORK_STATUS_META[status].detailLabel}</span>}
         </button>
         {prLabel !== null && item.prUrl !== null && (
           <a
@@ -176,11 +154,9 @@ export const CompletedItemRow = memo(function CompletedItemRow({
             {prLabel}
           </a>
         )}
-        {!desktop && (
-          <time dateTime={new Date(item.finishedAt).toISOString()} className="work-completed-time type-meta shrink-0 tabular-nums">
-            {formatClockTime(item.finishedAt)}
-          </time>
-        )}
+        <time dateTime={new Date(item.finishedAt).toISOString()} className="work-completed-time type-meta shrink-0 tabular-nums">
+          {formatClockTime(item.finishedAt)}
+        </time>
         {item.kind === "graph" ? (
           <ChevronDown
             data-completed-disclosure
@@ -193,22 +169,12 @@ export const CompletedItemRow = memo(function CompletedItemRow({
       </div>
       {expandedFlow !== null && expandedGraph !== null && (
         <div className="work-completed-exp">
-          {single !== undefined ? (
-            <GraphStepRow
-              key={single.key}
-              summary={{ title: single.title }} step={single} node={expandedGraph.nodes[0]!}
-              graphStatus={expandedGraph.status} workerByKey={workerByKey}
-              triggerWait={null} onActivateStep={handleSelectStep} skipDisabled={false}
-            />
-          ) : (
-            <GraphCanvas
-              desktop={desktop}
-              flow={expandedFlow}
-              graph={expandedGraph}
-              workerByKey={workerByKey}
-              onSelectStep={handleSelectStep}
-            />
-          )}
+          <GraphCanvas
+            flow={expandedFlow}
+            graph={expandedGraph}
+            workerByKey={workerByKey}
+            onSelectStep={handleSelectStep}
+          />
         </div>
       )}
     </div>
@@ -216,28 +182,22 @@ export const CompletedItemRow = memo(function CompletedItemRow({
 });
 
 export const CompletedGroupRow = memo(function CompletedGroupRow({
-  desktop,
-  partial,
   groupKey,
   name,
   items,
   finishedAt,
   isExpanded,
   onToggle,
-  dayTime = false,
 }: {
-  desktop: boolean;
-  partial: boolean;
   groupKey: string;
   name: string;
   items: readonly CompletedWorkItem[];
   finishedAt: number;
   isExpanded: boolean;
   onToggle: (key: string) => void;
-  dayTime?: boolean;
 }) {
   const cancelled = items.every((item) => item.outcome === "cancelled");
-  const count = `${items.length} Workers${desktop && partial ? " shown" : ""}`;
+  const count = `${items.length} Workers`;
   const label = `${name}, ${count}`;
   return (
     <div data-completed-key={groupKey} data-expanded={isExpanded || undefined} className="work-completed-row h-8 pointer-coarse:min-h-11"
@@ -247,14 +207,14 @@ export const CompletedGroupRow = memo(function CompletedGroupRow({
       }}
     >
       <button type="button" aria-expanded={isExpanded} aria-label={label} title={name} onClick={() => onToggle(groupKey)} className="work-completed-trigger">
-        {desktop ? <WorkGroupIcon /> : <WorkStatusIcon status={cancelled ? "cancelled" : "done"} statusSource="completed-row" />}
+        <WorkStatusIcon status={cancelled ? "cancelled" : "done"} statusSource="completed-row" />
         <span className={cn("type-row min-w-0 flex-1 truncate text-left", cancelled ? "work-completed-title-cancelled" : "work-completed-title")} title={name}>
           {name}
         </span>
       </button>
       <span className="work-completed-time type-meta shrink-0 tabular-nums">{count}</span>
       <time dateTime={new Date(finishedAt).toISOString()} className="work-completed-time type-meta shrink-0 tabular-nums">
-        {dayTime ? <FinishedLabel finishedAt={finishedAt} /> : formatClockTime(finishedAt)}
+        {formatClockTime(finishedAt)}
       </time>
       <ChevronDown
         data-completed-disclosure
@@ -273,7 +233,6 @@ export const CompletedTab = memo(function CompletedTab({
   onNeedWorkers,
   routeKey,
 }: CompletedTabProps): React.ReactElement {
-  const desktop = !useMobileShell();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [unsized, setUnsized] = useState(false);
@@ -417,7 +376,7 @@ export const CompletedTab = memo(function CompletedTab({
   const nextErrorInfo = query.error !== null ? errorText(query.error) : null;
 
   return (
-    <PanelBody mode="virtual" className={desktop ? "work-list" : undefined} ref={scrollRef} onScroll={handleScroll}>
+    <PanelBody mode="virtual" ref={scrollRef} onScroll={handleScroll}>
       <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
         {virtualItems.map((virtualRow) => {
           const row = rows[virtualRow.index]!;
@@ -436,11 +395,10 @@ export const CompletedTab = memo(function CompletedTab({
                 </div>
               )}
               {row.kind === "group" && (
-                <CompletedGroupRow desktop={desktop} partial={query.hasMore} groupKey={row.key} name={row.name} items={row.items} finishedAt={row.finishedAt} isExpanded={row.isExpanded} onToggle={toggleGraph} />
+                <CompletedGroupRow groupKey={row.key} name={row.name} items={row.items} finishedAt={row.finishedAt} isExpanded={row.isExpanded} onToggle={toggleGraph} />
               )}
               {row.kind === "item" && (
                 <CompletedItemRow
-                  desktop={desktop}
                   item={row.item}
                   isExpanded={row.isExpanded}
                   nested={row.nested === true}

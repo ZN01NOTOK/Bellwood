@@ -408,10 +408,10 @@ describe(".github/workflows", () => {
     }
   });
 
-  it("compare the old UI with the base commit in check.yml, with limits that a PR cannot loosen without a review stamp", () => {
+  it("compare UI debt with the base commit in check.yml, with limits that a PR cannot loosen without a review stamp", () => {
     const steps = workflow("check.yml").jobs.check!.steps ?? [];
     const step = steps.find(({ run }) => run?.includes("ui-debt-check"));
-    expect(step).toEqual({ name: "Compare old UI with the base", if: "matrix.shard == '1/4'", run: "node scripts/ui-debt-check.ts --base HEAD^1" });
+    expect(step).toEqual({ name: "Compare UI debt with the base", if: "matrix.shard == '1/4'", run: "node scripts/ui-debt-check.ts --base HEAD^1" });
     expect(steps.find(({ uses }) => uses?.startsWith("actions/checkout@"))?.with).toEqual({ "fetch-depth": 2 });
     const globs = parseStampPaths(readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8"));
     const files = ["test/ui-legacy-baseline.json", "src/shared/ui-target.ts", ...runtimeImportClosure(["scripts/ui-debt-check.ts", "test/ui-legacy-guard.ts", "test/ui-view-guard.ts"])];
@@ -483,13 +483,23 @@ describe(".github/workflows", () => {
     }
   });
 
-  it("only ever build the normal web app, so no release or installer can hold the unfinished desktop", () => {
+  it("use one production build for releases, installers and browser tests", () => {
     const { scripts } = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
     expect([scripts.build, scripts.prestart]).toEqual(["vite build", "vite build"]);
+    expect(JSON.stringify(scripts)).not.toContain("desktop-progress");
+    for (const [name, command] of Object.entries(scripts)) {
+      if (name.endsWith("-browser") && (command.includes("vite build") || command.includes("test/e2e/"))) expect(command, name).toMatch(/^vite build && node /);
+    }
     const builders = [".github/workflows", "scripts"].flatMap((dir) => readdirSync(join(REPO_ROOT, dir)).map((file) => join(dir, file)))
       .filter((file) => /\.(?:yml|sh|ps1|ts)$/.test(file) && file !== join("scripts", "ci-workflows.test.ts"));
     expect(builders.length).toBeGreaterThan(20);
-    expect(builders.filter((file) => readFileSync(join(REPO_ROOT, file), "utf8").includes("desktop-progress"))).toEqual([]);
+    const mentions = builders.sort().flatMap(file => readFileSync(join(REPO_ROOT, file), "utf8")
+      .split(/\r?\n/).filter(line => line.includes("desktop-progress")).map(line => [file, line.trim()]));
+    const markers = '["desktop-progress", "agent-hub.desktopProgress.v1", "Back to current desktop"]';
+    expect(mentions).toEqual([
+      [join("scripts", "verify-progress-entry.test.ts"), `for (const mark of ${markers}) {`],
+      [join("scripts", "verify-progress-entry.ts"), `const PROGRESS_ENTRY_MARKS = ${markers};`],
+    ]);
   });
 
   it("run the release version check when SECURITY.md changes", () => {

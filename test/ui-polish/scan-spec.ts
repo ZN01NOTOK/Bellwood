@@ -1,4 +1,5 @@
-import { DARK_COLORS, RADII_PX, SOLID_COLOR_TOKENS, TYPE_ROLES, TYPE_SCALE_REM, UI_SCALE_ROOT_PX } from "../../src/shared/ui-tokens.ts";
+import { UI_TARGET } from "../../src/shared/ui-target.ts";
+import { UI_SCALE_ROOT_PX } from "../../src/shared/ui-tokens.ts";
 
 export const screens = {
   pm: "chat.normal", worker: "worker.normal", "side-chat": "chat.normal", router: "router.normal",
@@ -43,15 +44,18 @@ function rgb(hex: string) {
 
 export function desktopSpec(scale: Job["scale"], theme: Job["theme"], touch: boolean) {
   const root = UI_SCALE_ROOT_PX[scale];
-  const body = root * TYPE_SCALE_REM[TYPE_ROLES.prose.tier];
-  const colors = theme === "light" ? SOLID_COLOR_TOKENS : DARK_COLORS;
+  const { typeRem, rhythmRem, radiiPx, colors } = UI_TARGET;
+  const body = root * typeRem.message.size;
+  const palette = colors[theme];
   return {
-    root, body, draft: touch ? Math.max(16, body) : body, code: root * TYPE_SCALE_REM.nav,
-    secondary: root * TYPE_SCALE_REM.minor, metadata: root * TYPE_SCALE_REM.xs,
-    weight: TYPE_ROLES.prose.weight, markdownLeading: 1.65, bubbleLeading: TYPE_ROLES.prose.lineHeight,
-    action: 2 * root, target: touch ? Math.max(44, 2 * root) : 2 * root,
-    shell: RADII_PX.shell, field: RADII_PX.panel, dialog: RADII_PX.menu, pill: RADII_PX.pill,
-    bubble: RADII_PX.bubble, focus: rgb(colors["--composer-line-focus"]), on: rgb(colors["--preferences-switch"]),
-    off: rgb(colors["--preferences-switch-off"]), focusFill: rgb(colors["--slot-hover"]), composerFocus: rgb(colors["--hover-strong"]),
+    root, body, draft: touch ? Math.max(16, body) : body, code: root * typeRem.code.size,
+    fieldText: touch ? Math.max(16, body) : root * typeRem.text.size,
+    weight: typeRem.message.weight, messageLine: root * typeRem.message.line, codeLine: root * typeRem.code.line,
+    action: root * rhythmRem.iconButton.large, target: root * rhythmRem.chip.height,
+    shell: radiiPx.messageBox, field: 0, dialog: radiiPx.window, pill: radiiPx.pill,
+    bubble: radiiPx.ownMessage, focus: rgb(palette.ink), on: rgb(palette.action), off: rgb(palette.edge),
+    raised: rgb(palette.raised), edge: rgb(palette.edge), rim: rgb(palette.rim),
+    switchWidth: root * rhythmRem.switch.width, switchHeight: root * rhythmRem.switch.height,
+    labelWidth: root * rhythmRem.form.label,
   };
 }

@@ -1,29 +1,25 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { WORK_CAPABILITIES, type GroupReport, type HistoryItem, type WorkPage } from "../shared/task-groups.ts";
 import { createClient, type HubClient } from "./client.ts";
-import { ThreadCard } from "./components/ThreadCard.tsx";
+import { overFact } from "./next/workbench/work/work-rows.ts";
 import { CompletedGroupRow } from "./components/CompletedTab.tsx";
-import { GroupRow } from "./components/WorkOverviewRows.tsx";
-import { workerEventOf } from "../shared/domain.ts";
+import { reportOf } from "./test-work-window.ts";
 import { DeviceScope } from "./device-scope.tsx";
 import { workersOf } from "./selectors.ts";
 import { applyChange, initialState, reducer } from "./state.ts";
 import { changeOf, makeConvSnapshot, makeMessage, makePm, makeSession, makeSnapshot, makeWorkerLine } from "./test-utils.ts";
 import { workItemsOf } from "./work-overview-model.ts";
 import { useWorkPage } from "./useWorkPage.ts";
-import { WorkContext, WorkVisit, type WorkAccess } from "./work-visit.ts";
+import { WorkVisit, type WorkAccess } from "./work-visit.ts";
 import { activityFact, groupSummary, reportLabel, reportStatus, sourceLabel } from "./worker-facts.ts";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it("keeps an earlier failed review distinct from a successful turn in the original PM card", () => {
-  const line = workerEventOf(makeWorkerLine({ id: 5, line: {
-    event: "report", status: "done", taskGroupAtReport: null, reportedVerdict: "FAIL",
-  } }))!;
-  render(<ThreadCard line={line} open={false} onOpen={vi.fn()} />);
-  expect(screen.getByRole("article").dataset.tone).toBe("danger");
-  expect(screen.getByRole("button").getAttribute("aria-label")).toContain("Reported review failure");
+it("keeps a failed review distinct from a successful turn on Done", () => {
+  const report = reportOf(3, 5, { reportedVerdict: "FAIL" });
+  expect(overFact(report, undefined, "done", "12:00")).toEqual({ state: "error", end: "Review failed" });
+  expect(overFact(reportOf(3, 6), undefined, "done", "12:00")).toEqual({ state: "done", end: "12:00" });
 });
 
 const taskGroup = { id: 12, name: "Review" };
@@ -123,54 +119,18 @@ it("keeps failures, unverified reviews and bare endings separate from reported s
   expect(withReport({ status: "unformatted" })).toBeNull();
 });
 
-it("qualifies partial legacy history counts and keeps the phone group unchanged", () => {
+it("keeps the phone history count and group status", () => {
   const item: HistoryItem = { kind: "worker", conversationId: 3, workerId: 2, title: "Export", finishedAt: 10, outcome: "done", prUrl: null };
-  const group = (desktop: boolean) => <CompletedGroupRow desktop={desktop} partial groupKey="checks" name="Checks"
+  const group = <CompletedGroupRow groupKey="checks" name="Checks"
     items={[item, { ...item, conversationId: 4, workerId: 3, outcome: "cancelled" }]} finishedAt={10} isExpanded={false} onToggle={vi.fn()} />;
-  const { rerender } = render(group(false));
+  render(group);
   expect(screen.getByRole("button", { name: "Checks, 2 Workers" }).querySelector('[data-status="done"]')).not.toBeNull();
-  rerender(group(true));
-  const row = screen.getByRole("button", { name: "Checks, 2 Workers shown" });
-  expect(row.querySelector(".work-group-icon")).not.toBeNull();
-  expect(row.querySelector("[data-status]")).toBeNull();
 });
 
 function access(pmId: number, online = true): WorkAccess {
   return { pageId: "same", pmId, pmConversationId: 3, online, denied: false, revision: "1", visible: true,
     visit: new WorkVisit({ view: "history" }), open: vi.fn(), back: vi.fn(), reset: vi.fn(), revoke: vi.fn() };
 }
-
-it("separates live group disclosure, Worker navigation and group details", () => {
-  const scope = access(1);
-  scope.visit.reset();
-  const openWorker = vi.fn();
-  const [item] = workItemsOf([], workersOf(reviewState("stable"), 1));
-  if (item?.kind !== "group") throw new Error("Expected a live group");
-  const view = (group: typeof item) => <WorkContext.Provider value={scope}>
-    <ul><GroupRow item={group} onOpenWorker={openWorker} /></ul>
-  </WorkContext.Provider>;
-  const { container, rerender } = render(view(item));
-  const toggle = screen.getByRole("button", { expanded: false });
-  const details = screen.getByRole("button", { name: "View group details for Review G12" });
-  expect(container.querySelector("button button, [data-nested]")).toBeNull();
-  fireEvent.click(toggle.querySelector(".work-item-lead svg")!);
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
-  expect(container.querySelectorAll("[data-nested]")).toHaveLength(3);
-  expect(container.querySelector('svg[data-status="waiting_pm"]')).toHaveAttribute("stroke", "var(--graph-pm-ink)");
-  expect(container.querySelector('svg[data-status="failed"]')).toHaveAttribute("stroke", "var(--graph-failed-ink)");
-  expect(container).toHaveTextContent("Failed");
-  rerender(view({ ...item, workers: item.workers.map(w => w.activityUnknown ? w : { ...w, activity: "working" }) }));
-  expect(container.querySelectorAll('svg[data-status="running"].loading-ring')).toHaveLength(2);
-  expect(container.querySelector('[data-worker-id="5"] .work-status-icon')).toBeNull();
-  fireEvent.click(container.querySelector('[data-nested] button')!);
-  expect(openWorker).toHaveBeenCalledWith(item.workers[0]!.conversationId);
-  expect(scope.open).not.toHaveBeenCalled();
-  fireEvent.click(details);
-  expect(scope.open).toHaveBeenCalledExactlyOnceWith({ view: "group", groupId: 12 });
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
-  fireEvent.click(toggle.querySelector(".work-item-title")!);
-  expect(container.querySelector("[data-nested]")).toBeNull();
-});
 
 function List({ scope }: { scope: WorkAccess }) {
   const list = useWorkPage(scope, { window: "groups", search: "Export" });

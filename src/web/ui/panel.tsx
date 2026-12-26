@@ -299,17 +299,22 @@ type PanelTitlePress =
 
 /** What comes first among the icon buttons of every panel inside, whichever page it shows. */
 export const PanelActions = createContext<ReactNode>(null);
+export const PanelNotice = createContext<{ side: boolean; notice: ReactNode } | null>(null);
 
 /** Target look: a column or a page with its name at the top. The body scrolls, unless the caller fills it. */
-export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", mode = "scroll", onBack, backLabel = "Back", onClose, closeLabel = "Close", actions, strip, foot, bodyRef, children }: {
+export function TargetPanel({ title, onTitle, titleMenu, titleMenuRef, state, place = "side", mode = "scroll", terminal, onBack, backKey, backLabel = "Back", onClose, closeLabel = "Close", actions, strip, hasNotice = !!strip, foot, bodyRef, children }: {
   title: string;
+  titleMenuRef?: Ref<HTMLButtonElement>;
   /** The state of the Worker that the panel is about. */
   state?: TargetState;
   /** side is a column beside the conversation, chat is the conversation, and settings is a page of the Settings window. */
   place?: "side" | "chat" | "settings";
   /** scroll has padding of its own, virtual scrolls a list that measures itself, and fill neither scrolls nor pads. */
   mode?: "scroll" | "virtual" | "fill";
+  terminal?: boolean;
   onBack?: () => void;
+  /** A dialog must not restore focus to a different page's Back button. */
+  backKey?: string;
   backLabel?: string;
   onClose?: () => void;
   closeLabel?: string;
@@ -317,6 +322,7 @@ export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", 
   actions?: ReactNode;
   /** The error or the news of this panel, right under its header. */
   strip?: ReactNode;
+  hasNotice?: boolean;
   /** What stays at the bottom, such as a message box. */
   foot?: ReactNode;
   /** The element that scrolls. */
@@ -325,14 +331,15 @@ export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", 
 } & PanelTitlePress) {
   const scroll = useScrollArea(bodyRef, "list");
   const first = use(PanelActions);
+  const fallback = use(PanelNotice);
   const name = <>{state && <StateMark state={state} />}<TruncatedText>{title}</TruncatedText></>;
   return (
     <section aria-label={title} className="t-panel" data-place={place}>
-      <header data-window-drag data-shell-header className="t-panel-head" data-back={onBack ? "" : undefined}>
-        {onBack && <TargetIconButton aria-label={backLabel} onClick={onBack}><TargetArrowLeft /></TargetIconButton>}
+      <header data-window-drag data-shell-header className="t-panel-head" data-back={onBack ? "" : undefined} data-terminal={terminal || undefined}>
+        {onBack && <TargetIconButton key={backKey} aria-label={backLabel} onClick={onBack}><TargetArrowLeft /></TargetIconButton>}
         <h2 className="t-panel-title">
           {titleMenu ? (
-            <Menu align="end" trigger={<button type="button" className="t-panel-press">{name}<TargetChevronDown /></button>}>{titleMenu}</Menu>
+            <Menu align="end" trigger={<button ref={titleMenuRef} type="button" className="t-panel-press">{name}<TargetChevronDown /></button>}>{titleMenu}</Menu>
           ) : onTitle ? (
             <button type="button" className="t-panel-press" onClick={onTitle}>{name}</button>
           ) : name}
@@ -341,6 +348,7 @@ export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", 
         {actions}
         {onClose && <TargetIconButton quiet aria-label={closeLabel} onClick={onClose}><TargetX /></TargetIconButton>}
       </header>
+      {!hasNotice && fallback && place === (fallback.side ? "side" : "chat") && fallback.notice}
       {strip}
       <div ref={mode === "fill" ? bodyRef : scroll} className="t-panel-body" data-mode={mode}>{children}</div>
       {foot && <div className="t-panel-foot">{foot}</div>}

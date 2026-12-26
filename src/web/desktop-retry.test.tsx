@@ -5,8 +5,7 @@ import { AUTO_RELOAD_MAX_DRAFT_BYTES, AUTO_RELOAD_MAX_DRAFTS } from "../shared/i
 import { DRAFTS_STORAGE_KEY, resetAutoReloadForTests, takeRestoredDraft } from "./auto-reload.ts";
 import { localClient } from "./client.ts";
 import { setDecisionDraft } from "./decision-drafts.ts";
-import type { DesktopLook } from "./desktop-start.ts";
-import { useDesktopSwitch, useUnsentCheck } from "./desktop-switch.ts";
+import { useDesktopRetry, useUnsentCheck } from "./desktop-retry.ts";
 import type { DeviceView } from "./devices.ts";
 import { registerLeaveCheck } from "./leave-checks.ts";
 import { ACCOUNT_QUERY_KEY, queryClient } from "./query-client.ts";
@@ -28,15 +27,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function Switch({ load, look = "new", isDirty = false, devices = NO_DEVICES }: { load: () => void; look?: DesktopLook; isDirty?: boolean; devices?: DeviceView[] }) {
-  const { problem, switchTo } = useDesktopSwitch(load);
+function Retry({ load, isDirty = false, devices = NO_DEVICES }: { load: () => void; isDirty?: boolean; devices?: DeviceView[] }) {
+  const { problem, retry } = useDesktopRetry(load);
   staging = useStagingStore<string>();
   drafts = useDraftStore<string>();
   useRegisterUnsaved(isDirty);
   useUnsentCheck(devices);
   return (
     <>
-      <button onClick={() => switchTo(look)}>Go</button>
+      <button onClick={retry}>Go</button>
       <button onClick={() => staging.of("a").add([new File(["x"], "x.txt")])}>Attach</button>
       <button onClick={() => staging.of("a").remove(staging.of("a").files[0]!.key)}>Detach</button>
       <p role="alert">{problem}</p>
@@ -44,16 +43,16 @@ function Switch({ load, look = "new", isDirty = false, devices = NO_DEVICES }: {
   );
 }
 
-function boot(props: Partial<Parameters<typeof Switch>[0]> = {}) {
+function boot(props: Partial<Parameters<typeof Retry>[0]> = {}) {
   const load = vi.fn();
-  const view = render(<UnsavedGuardProvider><Switch load={load} {...props} /></UnsavedGuardProvider>);
+  const view = render(<UnsavedGuardProvider><Retry load={load} {...props} /></UnsavedGuardProvider>);
   const press = (name: string) => userEvent.click(screen.getByRole("button", { name }));
   return { ...view, load, press, problem: () => screen.getByRole("alert", { hidden: true }).textContent };
 }
 
-it("writes the choice, then loads once", async () => {
+it("loads once without writing a desktop preference", async () => {
   const { load, press, problem } = boot();
-  load.mockImplementation(() => expect(sessionStorage.getItem(KEY)).toBe("new"));
+  load.mockImplementation(() => expect(sessionStorage.getItem(KEY)).toBeNull());
   await press("Go");
   expect(load).toHaveBeenCalledTimes(1);
   expect(problem()).toBe("");
@@ -104,7 +103,7 @@ it("waits for staged files, which no load brings back", async () => {
   expect(load).toHaveBeenCalledTimes(1);
 });
 
-describe.each([["new", null], ["legacy", "new"]] as const)("a folder that is still read, on the way to %s", (look, before) => {
+describe("a folder that is still being read", () => {
   const READING = "A folder is still being added. Try again when it is done.";
   type Read = Awaited<Exclude<IncomingFiles, File[]>>;
   const hand = (key: string) => {
@@ -115,21 +114,20 @@ describe.each([["new", null], ["legacy", "new"]] as const)("a folder that is sti
     act(() => staging.of(key).add(read));
     return settle;
   };
-  beforeEach(() => { if (before !== null) sessionStorage.setItem(KEY, before); });
 
   it("waits for the last one, and goes when none held anything", async () => {
-    const { load, press, problem } = boot({ look });
+    const { load, press, problem } = boot();
     const [first, second] = [hand("a"), hand("b")];
     await first.done([]);
     await press("Go");
-    expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem()]).toEqual([0, before, READING]);
+    expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem()]).toEqual([0, null, READING]);
     await second.fail();
     await press("Go");
     expect([load.mock.calls.length, problem()]).toEqual([1, ""]);
   });
 
   it("goes once the conversation it was for ended, which takes nothing in later", async () => {
-    const { load, press, problem } = boot({ look });
+    const { load, press, problem } = boot();
     const ended = hand("a");
     const kept = hand("b");
     act(() => staging.retain((key) => key === "b"));
@@ -145,11 +143,11 @@ describe.each([["new", null], ["legacy", "new"]] as const)("a folder that is sti
   });
 
   it("stays after Discard when it was handed over while the question was open", async () => {
-    const { load, press, problem } = boot({ look, isDirty: true });
+    const { load, press, problem } = boot({ isDirty: true });
     await press("Go");
     const late = hand("a");
     await press("Discard");
-    expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem()]).toEqual([0, before, READING]);
+    expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem()]).toEqual([0, null, READING]);
     await late.done([new File(["x"], "late.txt")]);
     await press("Go");
     expect([load.mock.calls.length, problem()]).toEqual([0, "Send or remove the attached files first."]);
@@ -183,13 +181,6 @@ it("looks again for a write that began while it asked", async () => {
   expect(load).not.toHaveBeenCalled();
 });
 
-it("stays and says why when the choice does not stick", async () => {
-  const { load, press, problem } = boot();
-  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
-  await press("Go");
-  expect(problem()).toBe("This window can't save the choice, so nothing changed.");
-  expect(load).not.toHaveBeenCalled();
-});
 
 it("lets the browser go without a second question once the user answered", () => {
   boot({ isDirty: true });
@@ -222,7 +213,6 @@ describe("what is typed in a composer", () => {
     return writes;
   };
   const asks = () => screen.queryByRole("dialog") !== null;
-  /** Leaves room for the choice, and for no draft. */
   const fill = () => {
     for (let size = 6_000_000; size > 0; size -= 256) {
       try {
@@ -237,11 +227,10 @@ describe("what is typed in a composer", () => {
     return keys.map((key) => takeRestoredDraft(key)?.text ?? null);
   };
 
-  describe.each([["new", null], ["legacy", "new"]] as const)("on the way to %s", (look, before) => {
-    beforeEach(() => { if (before !== null) sessionStorage.setItem(KEY, before); });
+  describe("reloading", () => {
 
     it("is there on the page that loads", async () => {
-      const { load, press } = boot({ look });
+      const { load, press } = boot();
       type("1", LONG);
       await press("Go");
       expect([load.mock.calls.length, afterLoad("1")[0] === LONG]).toEqual([1, true]);
@@ -250,45 +239,44 @@ describe("what is typed in a composer", () => {
     it.each([
       ["is full", fill, () => sessionStorage.removeItem("filler")],
       ["refuses drafts only", () => refuse(DRAFTS_STORAGE_KEY), () => vi.restoreAllMocks()],
-    ] as const)("stays with the text and the choice while storage %s, and goes once it does not", async (_, block, free) => {
-      const { load, press, problem } = boot({ look });
+    ] as const)("stays with the text while storage %s, and goes once it does not", async (_, block, free) => {
+      const { load, press, problem } = boot();
       type("1", LONG);
       block();
       await press("Go");
-      expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem(), drafts.of("1").get() === LONG]).toEqual([0, before, TOO_MUCH, true]);
+      expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem(), drafts.of("1").get() === LONG]).toEqual([0, null, TOO_MUCH, true]);
       free();
       await press("Go");
       expect([load.mock.calls.length, problem(), afterLoad("1")[0] === LONG]).toEqual([1, "", true]);
     });
   });
 
-  describe.each([["new", null], ["legacy", "new"]] as const)("with an unsaved form on the way to %s", (look, before) => {
-    beforeEach(() => { if (before !== null) sessionStorage.setItem(KEY, before); });
+  describe("with an unsaved form", () => {
 
     it("never goes on the press that was refused, and the next one asks", async () => {
-      const { load, press, problem } = boot({ look, isDirty: true });
+      const { load, press, problem } = boot({ isDirty: true });
       type("1", LONG);
       const writes = watchWrites(1);
       await press("Go");
-      expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem(), asks(), writes]).toEqual([0, before, TOO_MUCH, false, [DRAFTS_STORAGE_KEY]]);
+      expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem(), asks(), writes]).toEqual([0, null, TOO_MUCH, false, [DRAFTS_STORAGE_KEY]]);
       await press("Go");
-      expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem(), asks()]).toEqual([0, before, "", true]);
+      expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem(), asks()]).toEqual([0, null, "", true]);
       await press("Discard");
       expect([load.mock.calls, afterLoad("1")[0] === LONG]).toEqual([[[true]], true]);
     });
 
     it("looks at the drafts again after the answer, and asks again after a refusal", async () => {
-      const { load, press, problem } = boot({ look, isDirty: true });
+      const { load, press, problem } = boot({ isDirty: true });
       type("1", LONG);
       await press("Go");
       const refused = refuse(DRAFTS_STORAGE_KEY);
       await press("Discard");
-      expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem(), drafts.of("1").get() === LONG]).toEqual([0, before, TOO_MUCH, true]);
+      expect([load.mock.calls.length, sessionStorage.getItem(KEY), problem(), drafts.of("1").get() === LONG]).toEqual([0, null, TOO_MUCH, true]);
       refused.mockRestore();
       await press("Go");
       expect([load.mock.calls.length, asks()]).toEqual([0, true]);
       await press("Keep editing");
-      expect([load.mock.calls.length, sessionStorage.getItem(KEY), asks()]).toEqual([0, before, false]);
+      expect([load.mock.calls.length, sessionStorage.getItem(KEY), asks()]).toEqual([0, null, false]);
     });
   });
 
@@ -307,7 +295,7 @@ describe("what is typed in a composer", () => {
     const writes = watchWrites();
     await quiet.press("Go");
     // Nothing was asked, so the browser keeps its own question.
-    expect([writes, quiet.load.mock.calls]).toEqual([[DRAFTS_STORAGE_KEY, KEY], [[false]]]);
+    expect([writes, quiet.load.mock.calls]).toEqual([[DRAFTS_STORAGE_KEY], [[false]]]);
     quiet.unmount();
     const asked = boot({ isDirty: true });
     type("1", "Typed");
@@ -315,7 +303,7 @@ describe("what is typed in a composer", () => {
     await asked.press("Go");
     expect(writes).toEqual([DRAFTS_STORAGE_KEY]);
     await asked.press("Discard");
-    expect([writes, asked.load.mock.calls]).toEqual([[DRAFTS_STORAGE_KEY, DRAFTS_STORAGE_KEY, KEY], [[true]]]);
+    expect([writes, asked.load.mock.calls]).toEqual([[DRAFTS_STORAGE_KEY, DRAFTS_STORAGE_KEY], [[true]]]);
   });
 
   it("stays while there are more drafts than a page takes back, and goes with all of the rest", async () => {
@@ -355,17 +343,6 @@ describe("what is typed in a composer", () => {
     refuse(DRAFTS_STORAGE_KEY);
     await press("Go");
     expect([load.mock.calls.length, problem(), drafts.of("1").get()]).toEqual([0, TOO_MUCH, "Later"]);
-  });
-
-  it("stays on screen when only the choice does not stick, and is not lost to a later try", async () => {
-    const { load, press, problem } = boot();
-    type("1", LONG);
-    const refused = refuse(KEY);
-    await press("Go");
-    expect([load.mock.calls.length, problem(), drafts.of("1").get() === LONG]).toEqual([0, "This window can't save the choice, so nothing changed.", true]);
-    refused.mockRestore();
-    await press("Go");
-    expect([load.mock.calls.length, afterLoad("1")[0] === LONG]).toEqual([1, true]);
   });
 
   it("says so before it asks about other edits", async () => {

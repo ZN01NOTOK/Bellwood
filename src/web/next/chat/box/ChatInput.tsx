@@ -1,6 +1,6 @@
-import { useMemo, useRef } from "react";
+import { memo, useMemo, useRef } from "react";
 import type { RefObject } from "react";
-import type { Pm, SessionState } from "../../../../shared/index.ts";
+import type { Pm } from "../../../../shared/index.ts";
 import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
 import { useDeviceRead, useWorkerNow } from "../../../data-view.ts";
 import type { DeviceHub } from "../../../device-hub.ts";
@@ -10,6 +10,7 @@ import type { WorkerOutcome, WorkerPhase } from "../../../selectors.ts";
 import type { ConversationView, PendingMessage } from "../../../state.ts";
 import type { DraftSlot, StagedFiles } from "../../../upload.ts";
 import { useNow } from "../../../useNow.ts";
+import type { StopSession } from "../../../useStop.ts";
 import { useStop } from "../../../useStop.ts";
 import { ClosedInput } from "./ClosedInput.tsx";
 import { closedOf } from "./closed.ts";
@@ -21,7 +22,7 @@ import { InputEditor } from "./InputEditor.tsx";
 /** What the message box needs to know about its conversation. */
 export interface InputSource {
   readonly view: ConversationView;
-  readonly session: SessionState | null;
+  readonly session: StopSession | null;
   readonly pending: readonly PendingMessage[];
   /** The project manager of the project, for a Worker too. */
   readonly pm: Pm | null;
@@ -92,6 +93,6 @@ export function InputVisit({ device, source, commands, draft, staging, place = "
 }
 
 /** The message box of a conversation, as wide as the place it is given. What is typed and staged lives in `draft` and `staging`, never here. */
-export function ChatInput({ device, source, commands, draft, staging, place, autoFocus, dropZone, onManageProviders, notice, onOpenReports }: ChatInputProps) {
+export const ChatInput = memo(function ChatInput({ device, source, commands, draft, staging, place, autoFocus, dropZone, onManageProviders, notice, onOpenReports }: ChatInputProps) {
   return <InputVisit key={`${device}:${source.view.conversation.id}`} device={device} source={source} commands={commands} draft={draft} staging={staging} place={place} autoFocus={autoFocus} dropZone={dropZone} onManageProviders={onManageProviders} notice={notice} onOpenReports={onOpenReports} />;
-}
+});

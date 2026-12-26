@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
 import { useAllWaiting } from "../../../data-view.ts";
-import type { DeviceView } from "../../../devices.ts";
 import { onPlaybackRecovery } from "../../../playback-recovery.ts";
 import { ReplyPlayer } from "../../../reply-play/player.ts";
 import { useListHold, useSettledPress, useWhileFree } from "../../../use-list-hold.ts";
-import type { RouterChat } from "../../../use-router-chat.ts";
 import { useRouterEntries } from "../../../use-router-entries.ts";
+import type { RouterEntriesInput } from "../../../use-router-entries.ts";
 import { useRouterLog, useShownCards } from "../../../use-router-log.ts";
 import { TargetIconButton } from "../../../ui/button.tsx";
+import { Empty } from "../../../ui/empty.tsx";
 import { useScrollArea } from "../../../ui/scroll-area.ts";
 import { ChevronDown } from "../../../ui/target-icons.ts";
 import { LogHead } from "../ChatLog.tsx";
@@ -23,28 +22,21 @@ import { useWaitingList } from "./use-waiting-list.ts";
 import { WaitingCards } from "./WaitingCards.tsx";
 
 /** The conversation with Router, what the projects reported to it, and at the end what waits for an answer. Showing a report counts as reading it. */
-export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
-  chat: RouterChat;
-  devices: readonly DeviceView[];
+export const RouterLog = memo(function RouterLog({ computerPms, wanted, acts, ...source }: Omit<RouterEntriesInput, "clientForDevice"> & {
+  computerPms: ShellContent["computerPms"];
   /** The card that a notification was about. */
   wanted: ShellContent["routerCard"];
-  selfId: string | null;
   acts: RouterActs;
-  /** What stands in the middle while there is nothing to read. */
-  empty: ReactNode;
 }) {
-  const { host, stream, commands, markForbiddenPeer } = chat;
+  const { hostKey, pendingTurns } = source;
   const { entries: all, hasMore, anyError, anyFetching, loadEarlier, newDividerKey } = useRouterEntries({
-    stream,
-    hostKey: host.key,
-    selfId: selfId ?? undefined,
-    pendingTurns: commands.pendingTurns,
+    ...source,
     clientForDevice: acts.clientForDevice,
-    onForbiddenPeer: markForbiddenPeer,
   });
   const list = useRef<HTMLDivElement>(null);
   const hold = useListHold(list, SLOT_ID);
-  const { slots, turn } = useWaitingList(useAllWaiting().cards, hold);
+  const { cards, complete, devices } = useAllWaiting();
+  const { slots, turn } = useWaitingList(cards, hold);
   // What is said meanwhile would push the cards, so it waits until the reader is done with them.
   const entries = useWhileFree(all, hold.isStill);
   const [player] = useState(() => new ReplyPlayer(replyReader(false)));
@@ -58,7 +50,7 @@ export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
   // A reply that grows would push the cards under it away from the one who is about to press there.
   const pace = hold.isStill ? "still" : hold.isFree || slots.length === 0 ? "even" : "whole";
   useLayoutEffect(() => player.setPace(pace), [player, pace]);
-  const waiting = commands.pendingTurns.length;
+  const waiting = pendingTurns.length;
   useEffect(() => {
     if (waiting > 0) player.hurry();
   }, [player, waiting]);
@@ -85,7 +77,7 @@ export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
   });
   const scroll = useScrollArea(log.logRef);
   const [opened] = useState(createOpened);
-  const shared = useMemo(() => ({ device: host.key, opened, player }), [host.key, opened, player]);
+  const shared = useMemo(() => ({ device: hostKey, opened, player }), [hostKey, opened, player]);
   const { loadEarlier: retry } = log;
   const onRetry = useCallback(() => retry(), [retry]);
   return (
@@ -96,14 +88,14 @@ export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
             {hasMore && <LogHead older={anyFetching ? "loading" : anyError ? "error" : undefined} onRetry={onRetry} />}
             <div className="nc-parts">
               {entries.map((entry, i) => {
-                if (entry.kind === "turn") return <RouterTurn key={entry.key} held={hold.isStill && entry.destinations.length > 0} entry={entry} host={host.key} acts={acts} />;
+                if (entry.kind === "turn") return <RouterTurn key={entry.key} held={hold.isStill && entry.destinations.length > 0} entry={entry} host={hostKey} acts={acts} />;
                 const last = entries[i - 1];
                 const isFirst = last?.kind !== "briefing" || last.deviceKey !== entry.deviceKey || last.pmId !== entry.pmId;
                 return <RouterBriefing key={entry.key} entry={entry} isFirst={isFirst} isNew={entry.key === newDividerKey} acts={acts} />;
               })}
-              {slots.length > 0 && <WaitingCards slots={slots} hold={hold} listRef={list} devices={devices} onTurn={turn} acts={acts} />}
+              {slots.length > 0 && <WaitingCards slots={slots} hold={hold} listRef={list} devices={devices} computerPms={computerPms} onTurn={turn} acts={acts} />}
             </div>
-            {entries.length === 0 && slots.length === 0 && !hasMore && <div className="nc-middle">{empty}</div>}
+            {entries.length === 0 && slots.length === 0 && !hasMore && <div className="nc-middle"><Empty>{complete ? "All clear" : "No messages yet"}</Empty></div>}
             <div className="nc-end" />
           </div>
         </div>
@@ -111,4 +103,4 @@ export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
       </div>
     </ChatActsContext.Provider>
   );
-}
+});

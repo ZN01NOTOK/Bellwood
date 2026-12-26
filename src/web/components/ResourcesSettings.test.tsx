@@ -3,8 +3,11 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { DeviceInfo, HeldResourceItem, ResourceCleanupResponse, ResourceDecisionResponse, ResourcesSnapshot } from "../../shared/index.ts";
-import { LOCAL_DEVICE } from "../devices.ts";
 import type { SettingsComputer } from "../settings-device-target.ts";
+import { LOCAL_DEVICE } from "../devices.ts";
+import { initialState } from "../state.ts";
+import { pointerClick } from "../test-pointer.ts";
+import { SETTLE_MS } from "../limits.ts";
 import { queryClient } from "../query-client.ts";
 import { manageReads } from "../read-cache.ts";
 import { revokeReadScope } from "../read-scope.ts";
@@ -54,13 +57,19 @@ function makeResources(held: HeldResourceItem[] = [HELD_WORKTREE]): ResourcesSna
   };
 }
 
-function renderPanel(mobile = false) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={qc}>
-      <ResourcesSettings active mobile={mobile} />
-    </QueryClientProvider>,
-  );
+const notify = { permission: "granted" as const, enabled: false, setEnabled: async () => {} };
+const panel = <SettingsDialogFixture open section="resources" onOpenChange={() => {}} notify={notify} />;
+const renderPanel = () => render(panel);
+const settle = () => act(() => new Promise<void>(resolve => setTimeout(resolve, SETTLE_MS)));
+
+async function reviewItem(name = HELD_WORKTREE.label) {
+  const row = await screen.findByRole("group", { name });
+  await userEvent.click(within(row).getByRole("button"));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog).toHaveTextContent(name);
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await settle();
+  return dialog;
 }
 
 afterEach(() => {
@@ -70,32 +79,7 @@ afterEach(() => {
 });
 
 describe("ResourcesSettings", () => {
-  it("renders plain-language storage overview rows and humanized storage breakdown", async () => {
-    const user = userEvent.setup();
-    const api = new FakeApi(makeSnapshot({}));
-    api.resources = () => ({ status: 200, body: makeResources([]) });
-    api.install();
-    renderPanel();
-
-    const overview = await screen.findByRole("region", { name: "Summary" });
-    expect(overview.querySelector("dl")).toBeInTheDocument();
-    expect(within(overview).getAllByRole("term")).toHaveLength(4);
-    expect(screen.getByText("No resources need review.")).toBeVisible();
-    expect(within(overview).getByText("Chat & app data")).toBeVisible();
-    expect(within(overview).getByText("Files & workspaces")).toBeVisible();
-    expect(within(overview).getByText("Worker workspaces")).toBeVisible();
-    expect(within(overview).getByText("Background processes")).toBeVisible();
-    expect(within(overview).queryByText("2 running")).toBeNull();
-    expect(within(overview).getByText("3 ready to clean")).toBeVisible();
-
-    const breakdown = screen.getByRole("region", { name: "Storage breakdown" });
-    await user.click(within(breakdown).getByRole("button", { name: /Storage breakdown/ }));
-    expect(within(breakdown).getByText("Worker workspaces")).toBeVisible();
-    expect(within(breakdown).getByText("Chat messages")).toBeVisible();
-    expect(within(breakdown).getByText("12,000 records")).toBeVisible();
-  });
-
-  it("groups the storage breakdown into Folders then Database, each largest first, with sizes on the total's column", async () => {
+  it("groups the phone storage breakdown into Folders then Database, each largest first, with sizes on the total's column", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const base = makeResources([]);
@@ -114,10 +98,16 @@ describe("ResourcesSettings", () => {
       },
     });
     api.install();
-    renderPanel();
+    render(<ResourcesSettings mobile />);
 
     const breakdown = await screen.findByRole("region", { name: "Storage breakdown" });
+    const summary = screen.getByRole("region", { name: "Summary" });
+    for (const name of ["Chat & app data", "Files & workspaces", "Worker workspaces", "Background processes"]) {
+      expect(within(summary).getByRole("group", { name })).toBeVisible();
+    }
+    expect(screen.queryByRole("region", { name: "Needs review" })).toBeNull();
     await user.click(within(breakdown).getByRole("button", { name: /Storage breakdown/ }));
+    expect(within(breakdown).getByText("12,000 records")).toBeVisible();
     const order = [...breakdown.querySelectorAll("h3, [data-slot=settings-row] label")].map((el) => el.textContent);
     expect(order[0]).toBe("Folders");
     expect(order.indexOf("Worker workspaces")).toBeLessThan(order.indexOf("Delivered files"));
@@ -127,7 +117,24 @@ describe("ResourcesSettings", () => {
     expect(sizes).toEqual(["12 MB", "4.0 MB", "11 MB", "9.0 MB"]);
   });
 
-  it("shows only the leftover count under the Background processes stat tile", async () => {
+  it("orders folders and the database by size and labels the empty review queue", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    const base = makeResources([]);
+    api.resources = () => ({ status: 200, body: { ...base, directories: [...base.directories].reverse() } });
+    api.install();
+    renderPanel();
+    const database = await screen.findByRole("group", { name: "Database" });
+    const workspaces = screen.getByRole("group", { name: "Worker workspaces" });
+    const delivered = screen.getByRole("group", { name: "Delivered files" });
+    expect(database.compareDocumentPosition(workspaces) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(workspaces.compareDocumentPosition(delivered) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(database).toHaveTextContent("19 MB");
+    expect(workspaces).toHaveTextContent("12 MB");
+    expect(delivered).toHaveTextContent("4.0 MB");
+    expect(screen.getByRole("group", { name: "Needs review" })).toHaveTextContent("None");
+  });
+
+  it("shows only the leftover count under the phone Background processes tile", async () => {
     const api = new FakeApi(makeSnapshot({}));
     const withLeaked: ResourcesSnapshot = {
       ...makeResources([]),
@@ -135,7 +142,7 @@ describe("ResourcesSettings", () => {
     };
     api.resources = () => ({ status: 200, body: withLeaked });
     api.install();
-    renderPanel();
+    render(<ResourcesSettings mobile />);
 
     const tile = await screen.findByRole("group", { name: "Background processes" });
     expect(within(tile).getByText("2")).toBeVisible();
@@ -149,18 +156,15 @@ describe("ResourcesSettings", () => {
     api.install();
     renderPanel();
 
-    const review = await screen.findByRole("region", { name: "Needs review" });
-    expect(within(review).getByText("#42 Fix auth flow")).toBeVisible();
-    expect(within(review).getByText("Unsaved file edits")).toBeVisible();
-    const item = within(review).getByRole("group", { name: HELD_WORKTREE.label });
-    expect(within(item).getByText(HELD_WORKTREE.worktreePath)).toBeVisible();
-    expect(within(item).getByText("src/auth.ts src/auth.test.ts")).toBeVisible();
-    expect(within(item).getByRole("button", { name: "Delete…" })).toHaveAccessibleDescription(HELD_WORKTREE.worktreePath);
-    expect(within(review).getByRole("button", { name: "Keep" })).toBeVisible();
-    expect(within(review).getByRole("button", { name: "Delete…" })).toBeVisible();
+    const dialog = await reviewItem();
+    expect(dialog).toHaveTextContent("Unsaved file edits");
+    expect(dialog).toHaveTextContent(HELD_WORKTREE.worktreePath);
+    expect(dialog).toHaveTextContent("src/auth.ts, src/auth.test.ts");
+    expect(within(dialog).getByRole("button", { name: "Keep" })).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Delete" })).toBeVisible();
   });
 
-  it("leads with pending targets while the held workspace count still includes kept branches", async () => {
+  it("leads with pending targets and counts kept branches separately", async () => {
     const kept: HeldResourceItem = {
       kind: "git_branch", targetKey: "1:topic", branch: "topic", label: "topic", reason: "unmerged_ended_branch", keptAt: 1,
       repoFolder: "/repo", projectId: 1, projectName: "bellwood", commitsAhead: 2, workerId: 31, bytes: null, detectedAt: 1, samplePaths: [],
@@ -171,15 +175,11 @@ describe("ResourcesSettings", () => {
     api.install();
     renderPanel();
 
-    const review = await screen.findByRole("region", { name: "Needs review" });
-    const summary = screen.getByRole("region", { name: "Summary" });
-    expect(review.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(review).getByRole("heading")).toHaveTextContent("Needs review(1)");
-    expect(within(review).queryByText("topic")).toBeNull();
-    const workspaces = within(summary).getByRole("group", { name: "Worker workspaces" });
-    expect(within(workspaces).getByText("6")).toBeVisible();
-    expect(within(workspaces).getByText("2 pending or kept")).toBeVisible();
-    expect(within(summary).queryByText(/to review/)).toBeNull();
+    const review = await screen.findByRole("group", { name: HELD_WORKTREE.label });
+    const storage = screen.getByText("Storage");
+    expect(review.compareDocumentPosition(storage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText("topic")).toBeNull();
+    expect(screen.getByRole("button", { name: /Kept/ })).toHaveTextContent("1");
   });
 
   it("distinguishes visible pending items from the uncapped count when a scan is truncated", async () => {
@@ -188,9 +188,9 @@ describe("ResourcesSettings", () => {
     api.install();
     renderPanel();
 
-    const review = await screen.findByRole("region", { name: "Needs review" });
-    expect(within(review).getByText("Showing 1 of 9 pending items.")).toBeVisible();
-    expect(within(review).getAllByRole("button", { name: "Delete…" })).toHaveLength(1);
+    const review = await screen.findByRole("group", { name: "Pending items shown" });
+    expect(review).toHaveTextContent("1 of 9");
+    expect(screen.getAllByRole("group", { name: HELD_WORKTREE.label })).toHaveLength(1);
   });
 
   it("retains the summary-first tiles and standard confirmation surface on the phone", async () => {
@@ -198,11 +198,13 @@ describe("ResourcesSettings", () => {
     const api = new FakeApi(makeSnapshot({}));
     api.resources = () => ({ status: 200, body: makeResources([HELD_WORKTREE]) });
     api.install();
-    renderPanel(true);
+    render(<ResourcesSettings mobile />);
 
     const review = await screen.findByRole("region", { name: "Needs review" });
     const summary = screen.getByRole("region", { name: "Summary" });
     expect(summary.compareDocumentPosition(review) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(summary).getAllByRole("group")).toHaveLength(4);
+    expect(within(summary).getByText("3 ready to clean")).toBeVisible();
     expect(summary.querySelector(".settings-grid")).toHaveAttribute("data-kind", "stats");
     expect(within(review).getByText("src/auth.ts, src/auth.test.ts")).toBeVisible();
     await user.click(within(review).getByRole("button", { name: "Delete…" }));
@@ -210,7 +212,6 @@ describe("ResourcesSettings", () => {
   });
 
   it("opens a destructive confirmation dialog before executing Delete", async () => {
-    const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     let current = makeResources([HELD_WORKTREE]);
     const decisionBodies: unknown[] = [];
@@ -223,21 +224,16 @@ describe("ResourcesSettings", () => {
     api.install();
     renderPanel();
 
-    const review = await screen.findByRole("region", { name: "Needs review" });
-    await user.click(within(review).getByRole("button", { name: "Delete…" }));
+    const dialog = await reviewItem();
     expect(decisionBodies).toEqual([]);
-
-    const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
-    expect(dialog).toHaveClass("settings-subsurface");
-    await user.click(within(dialog).getByRole("switch", { name: "Also delete branch hub/42-fix-auth" }));
-    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await pointerClick(within(dialog).getByRole("switch", { name: "Also delete branch hub/42-fix-auth" }));
+    await pointerClick(within(dialog).getByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(decisionBodies).toEqual([{ kind: "worktree", targetKey: "42", action: "discard", deleteBranch: true }]));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Needs review" })).toBeNull());
+    await waitFor(() => expect(screen.queryByText(HELD_WORKTREE.label)).toBeNull());
   });
 
   it("keeps branch and process confirmations on their own objects", async () => {
-    const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const branch: HeldResourceItem = {
       kind: "git_branch", targetKey: "1:topic", branch: "topic", label: "topic", reason: "unmerged_ended_branch", keptAt: null,
@@ -251,24 +247,20 @@ describe("ResourcesSettings", () => {
     api.install();
     renderPanel();
 
-    for (const [item, action, title, target] of [
-      [branch, "Delete…", "Delete branch?", "topic (/Users/dev/second repo)"],
-      [process, "Stop…", "Stop process?", "PID 42 watch fixtures"],
+    for (const [item, title, target] of [
+      [branch, "Delete branch?", "topic (/Users/dev/second repo)"],
+      [process, "Stop process?", "PID 42 watch fixtures"],
     ] as const) {
-      const row = await screen.findByRole("group", { name: item.label });
-      const button = within(row).getByRole("button", { name: action });
-      expect(button).toHaveAccessibleDescription(target);
-      await user.click(button);
-      const dialog = await screen.findByRole("dialog", { name: title });
-      expect(within(dialog).getByText(target)).toBeVisible();
+      const dialog = await reviewItem(item.label);
+      expect(dialog).toHaveTextContent(title);
+      expect(dialog).toHaveTextContent(target);
       expect(within(dialog).queryByRole("switch")).toBeNull();
-      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await pointerClick(within(dialog).getByRole("button", { name: "Cancel" }));
     }
     expect(api.callsTo("POST", /resources\/decision/)).toHaveLength(0);
   });
 
   it("does not carry the branch-deletion opt-in from a completed confirmation to another workspace", async () => {
-    const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     const next = { ...HELD_WORKTREE, targetKey: "43", label: "#43 Next", branch: "next", worktreePath: "/Users/dev/work/43" };
     let current = makeResources([HELD_WORKTREE, next]);
@@ -281,25 +273,20 @@ describe("ResourcesSettings", () => {
     };
     api.install();
     renderPanel();
+    const dialog = await reviewItem();
+    expect(dialog).toHaveTextContent(HELD_WORKTREE.worktreePath);
+    await pointerClick(within(dialog).getByRole("switch"));
+    await pointerClick(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 
-    const first = await screen.findByRole("group", { name: HELD_WORKTREE.label });
-    await user.click(within(first).getByRole("button", { name: "Delete…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
-    expect(within(dialog).getByText(HELD_WORKTREE.worktreePath)).toBeVisible();
-    await user.click(within(dialog).getByRole("switch"));
-    await user.click(within(dialog).getByRole("button", { name: /^Delete$/ }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-    await user.click(within(screen.getByRole("group", { name: next.label })).getByRole("button", { name: "Delete…" }));
-    const second = await screen.findByRole("dialog", { name: "Delete workspace?" });
-    expect(within(second).getByText(next.worktreePath)).toBeVisible();
+    const second = await reviewItem(next.label);
+    expect(second).toHaveTextContent(next.worktreePath);
     expect(within(second).getByRole("switch")).not.toBeChecked();
-    await user.click(within(second).getByRole("button", { name: "Cancel" }));
+    await pointerClick(within(second).getByRole("button", { name: "Cancel" }));
     expect(decisions).toEqual([{ kind: "worktree", targetKey: "42", action: "discard", deleteBranch: true }]);
   });
 
   it("closes the Delete confirmation when its project is removed, and keeps it through a failed refresh", async () => {
-    const user = userEvent.setup();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     onTestFinished(manageReads(qc));
     const api = new FakeApi(makeSnapshot({}));
@@ -307,18 +294,17 @@ describe("ResourcesSettings", () => {
     let status = 200;
     api.resources = () => (status === 200 ? { status, body: makeResources(held) } : { status, body: { error: "busy" } });
     api.install();
-    render(<QueryClientProvider client={qc}><ResourcesSettings active /></QueryClientProvider>);
-    await user.click(await screen.findByRole("button", { name: /^Delete/u }));
-    expect((await screen.findByRole("dialog")).textContent).toContain("Fix auth flow");
+    render(<QueryClientProvider client={qc}>{panel}</QueryClientProvider>);
+    expect(await reviewItem()).toHaveTextContent("Fix auth flow");
 
     status = 503;
     await act(() => qc.refetchQueries({ queryKey: RESOURCES_QUERY_KEY(LOCAL_DEVICE) }));
-    expect(screen.getByRole("dialog").textContent).toContain("Fix auth flow");
+    expect(screen.getByRole("alertdialog").textContent).toContain("Fix auth flow");
 
     status = 200;
     held = [];
     act(() => revokeReadScope({ kind: "project", device: LOCAL_DEVICE, pmId: 1, projectIds: [1], conversationIds: [] }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(document.body.textContent).not.toContain("Fix auth flow");
   });
 
@@ -341,15 +327,19 @@ describe("ResourcesSettings", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const panel = (status: SettingsComputer["status"]) => (
       <QueryClientProvider client={qc}>
-        <ResourcesSettings active devices={[mac, tokyo(status)]} defaultDeviceKey={tokyoId} />
+        <SettingsDialogFixture open section="resources" device={tokyoId} onOpenChange={() => {}} notify={notify}
+          devices={{ devices: [mac, tokyo(status)].map(d => ({ ...d, state: initialState, lastOnlineAt: null })), onChanged: vi.fn() }} />
       </QueryClientProvider>
     );
     const { rerender } = render(panel("online"));
-    await user.click(within(await screen.findByRole("region", { name: "Needs review" })).getByRole("button", { name: "Delete…" }));
-    expect(await screen.findByRole("dialog", { name: "Delete workspace?" })).toBeVisible();
+    expect(await reviewItem()).toBeVisible();
 
     rerender(panel("offline"));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete workspace?" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.queryByText("#7 Local task")).toBeNull();
+    rerender(panel("online"));
+    await user.click(screen.getByRole("combobox", { name: "Computer" }));
+    await user.click(await screen.findByRole("option", { name: "Mac" }));
     expect(await screen.findByText("#7 Local task")).toBeVisible();
     expect(decisions).toEqual([]);
   });
@@ -366,16 +356,12 @@ describe("ResourcesSettings", () => {
     api.install();
     renderPanel();
 
-    const review = await screen.findByRole("region", { name: "Needs review" });
-    await user.click(within(review).getByRole("button", { name: "Keep" }));
-
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Needs review" })).toBeNull());
-    const keptRegion = await screen.findByRole("region", { name: "Kept" });
-    const trigger = within(keptRegion).getByRole("button", { name: /Kept/ });
+    await pointerClick(within(await reviewItem()).getByRole("button", { name: "Keep" }));
+    const trigger = await screen.findByRole("button", { name: /Kept/ });
     expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(HELD_WORKTREE.label)).toBeNull();
     await user.click(trigger);
-    expect(within(keptRegion).getByText("#42 Fix auth flow")).toBeVisible();
-    expect(within(keptRegion).getByRole("button", { name: "Allow cleanup" })).toBeVisible();
+    expect(within(await reviewItem()).getByRole("button", { name: "Unkeep" })).toBeVisible();
   });
 
   it("triggers Refresh and Clean up and shows inline errors when a request fails", async () => {
@@ -402,7 +388,8 @@ describe("ResourcesSettings", () => {
     api.install();
     renderPanel();
 
-    const overview = await screen.findByRole("region", { name: "Summary" });
+    await screen.findByText("Database");
+    const overview = screen.getByRole("region", { name: "Resources" });
     await user.click(within(overview).getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(api.callsTo("GET", /^\/api\/resources$/)).toHaveLength(2));
     expect(api.callsTo("GET", /^\/api\/resources$/)[1]?.query.get("refresh")).toBe("1");
@@ -415,22 +402,21 @@ describe("ResourcesSettings", () => {
     expect(await screen.findByRole("alert")).toBeVisible();
   });
 
-  it("keeps the Resources attention color when the tab is selected", () => {
+  it("keeps the pending count visible on the selected Resources row", () => {
     const api = new FakeApi(makeSnapshot({}));
     api.resources = () => ({ status: 200, body: makeResources([HELD_WORKTREE]) });
     api.install();
     queryClient.setQueryData(RESOURCES_QUERY_KEY(LOCAL_DEVICE), makeResources([HELD_WORKTREE]));
-    const notify = { permission: "granted" as const, enabled: false, setEnabled: async () => {} };
 
     const { rerender } = render(
       <SettingsDialogFixture open section="general" onOpenChange={() => {}} notify={notify} />,
     );
-    const fills = () => [...screen.getByTestId("resources-tab-attention").classList].filter(c => c.includes("bg-"));
-    expect(fills()).toEqual(["bg-attention"]);
+    const badge = () => screen.getByRole("button", { name: "Resources, 1 waiting for you" }).querySelector(".t-badge");
+    expect(badge()).toHaveTextContent("1");
 
     rerender(
       <SettingsDialogFixture open section="resources" onOpenChange={() => {}} notify={notify} />,
     );
-    expect(fills()).toEqual(["bg-attention"]);
+    expect(badge()).toHaveTextContent("1");
   });
 });

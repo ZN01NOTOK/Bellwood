@@ -1,6 +1,7 @@
 import { act, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyRouterSlice, type RouterDecisionItem, type TaskGraph } from "../shared/index.ts";
+import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 import { App } from "./App.tsx";
 import { StepUserActionCard } from "./components/GraphActions.tsx";
 import { getDecisionDraft } from "./decision-drafts.ts";
@@ -43,7 +44,8 @@ it.each([
   ["a conversation", "#/c/1", "[data-message-id='3']", "ask:local:3"],
   ["a Worker's conversation", "#/w/30", "[data-message-id='33']", "ask:local:33"],
   ["the Router", "#/router", "article", "item:local:101"],
-])("keeps an answer typed in %s with the project it belongs to", async (_where, hash, card, key) => {
+])("keeps a mobile card answer typed in %s with the project it belongs to", async (_where, hash, card, key) => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === MOBILE_SHELL_QUERY, media: query, addEventListener() {}, removeEventListener() {} }));
   window.history.replaceState(null, "", `/${hash}`);
   new FakeApi(makeSnapshot({
     pms: [makePm({ id: 1 }), makePm({ id: 2 })],
@@ -60,6 +62,7 @@ it.each([
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
   await type(card);
+  expect(document.querySelector(card)?.closest('[data-shell="mobile"]')).not.toBeNull();
   expectOwnedByProject1(key);
 });
 

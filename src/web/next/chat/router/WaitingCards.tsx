@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type { ReactNode, Ref } from "react";
+import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
 import { useCardAnswer } from "../../../data-view.ts";
+import type { DeviceCards } from "../../../data-view.ts";
 import { DeviceScopeOf, useClient } from "../../../device-scope.tsx";
-import type { DeviceView } from "../../../devices.ts";
 import { formatTime } from "../../../format.ts";
 import { useKeptHeight, useWhileFree } from "../../../use-list-hold.ts";
 import type { ListHold } from "../../../use-list-hold.ts";
@@ -50,7 +51,10 @@ export function WaitingAnswer({ project, hold, name, computer, onTurn, onReply }
   const { text, answers, recommended } = viewOf(card);
   const isReady = whole?.status === "ready";
   const client = useClient();
-  const files = useMemo(() => handedFilesOf(filesWith(card), client.url), [card, client]);
+  const details = useMemo(() => {
+    const files = handedFilesOf(filesWith(card), client.url);
+    return card.context || files.length > 0 ? <AskDetails card={card} files={files} /> : undefined;
+  }, [card, client]);
   const isUnread = end === null && whole?.status === "error";
   const isSent = answer.phase === "sending" || answer.phase === "checking";
   const chosen = answerIn(card, end?.reply ?? (isSent ? answer.reply : null));
@@ -85,7 +89,7 @@ export function WaitingAnswer({ project, hold, name, computer, onTurn, onReply }
       place="card"
       id={shown.key}
       text={text}
-      details={!isReady && end === null ? <Loader /> : card.context || files.length > 0 ? <AskDetails card={card} files={files} /> : undefined}
+      details={!isReady && end === null ? <Loader /> : details}
       answers={isReady || end !== null ? answers : []}
       recommended={recommended}
       off={!answer.writable || isSent}
@@ -132,15 +136,16 @@ export function WaitingSlot({ project, hold, name, computer, end, onTurn, acts }
 }
 
 /** What waits for an answer in every project, one card for each. */
-export function WaitingCards({ slots, hold, listRef, devices, onTurn, acts }: {
+export const WaitingCards = memo(function WaitingCards({ slots, hold, listRef, devices, computerPms, onTurn, acts }: {
   slots: readonly CardSlot[];
   hold: ListHold;
   listRef: Ref<HTMLDivElement>;
-  devices: readonly DeviceView[];
+  devices: readonly DeviceCards[];
+  computerPms: ShellContent["computerPms"];
   onTurn: (cardKey: string) => void;
   acts: RouterActs;
 }): ReactNode {
-  const names = slots.map((slot) => slotNameOf(slot, devices));
+  const names = slots.map((slot) => slotNameOf(slot, devices, computerPms));
   return (
     <div ref={listRef} role="group" aria-label="Waiting for you" className="nc-parts">
       {slots.map((slot, i) => {
@@ -151,4 +156,4 @@ export function WaitingCards({ slots, hold, listRef, devices, onTurn, acts }: {
       })}
     </div>
   );
-}
+});

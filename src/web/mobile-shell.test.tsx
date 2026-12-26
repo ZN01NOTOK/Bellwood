@@ -128,7 +128,23 @@ it("手机断点切换保留当前会话与输入框草稿", async () => {
 });
 
 it("retains the desktop conversation and draft when a narrow mouse window widens and shrinks", async () => {
+  await import("./next/index.tsx");
   const view = { width: 400, listeners: new Set<() => void>() };
+  vi.stubGlobal("ResizeObserver", class extends ResizeObserver {
+    private readonly notify: () => void;
+    constructor(callback: ResizeObserverCallback) {
+      super(callback);
+      this.notify = () => callback([], this);
+    }
+    override observe(target: Element) {
+      if (target === document.documentElement) view.listeners.add(this.notify);
+      else super.observe(target);
+    }
+    override disconnect() {
+      view.listeners.delete(this.notify);
+      super.disconnect();
+    }
+  });
   const mouseWindow = (query: string) => ({
     get matches() {
       const max = /^\(max-width: (\d+)px\)$/.exec(query);
@@ -137,22 +153,23 @@ it("retains the desktop conversation and draft when a narrow mouse window widens
     addEventListener: (_: string, cb: () => void) => view.listeners.add(cb),
     removeEventListener: (_: string, cb: () => void) => view.listeners.delete(cb),
   });
+  vi.stubGlobal("innerWidth", view.width);
   history.replaceState(null, "", "/#/c/1");
   const { container } = boot(undefined, mouseWindow);
-  const resize = (width: number) => act(() => { view.width = width; view.listeners.forEach((cb) => cb()); });
+  const resize = (width: number) => act(() => { view.width = width; vi.stubGlobal("innerWidth", width); [...view.listeners].forEach((cb) => cb()); window.dispatchEvent(new Event("resize")); });
   const box = await screen.findByRole("textbox", { name: "Message" });
-  expect(container.querySelector("[data-shell]")).toHaveAttribute("data-shell", "desktop");
+  expect(container.querySelector('[data-area="workbench"]')).toHaveAttribute("data-look", "new");
   expect(location.hash).toBe("#/c/1");
   fireEvent.change(box, { target: { value: "窄窗口草稿" } });
 
   resize(1280);
-  expect(container.querySelector("[data-shell]")).toHaveAttribute("data-shell", "desktop");
-  expect(screen.getByRole("region", { name: "This computer" })).toBeInTheDocument();
+  expect(container.querySelector('[data-area="workbench"]')).toHaveAttribute("data-look", "new");
+  expect(screen.getByRole("navigation", { name: "Projects" })).toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("窄窗口草稿");
   resize(676);
-  expect(container.querySelector("[data-shell]")).toHaveAttribute("data-shell", "desktop");
+  expect(container.querySelector('[data-area="workbench"]')).toHaveAttribute("data-look", "new");
   resize(675);
-  expect(container.querySelector("[data-shell]")).toHaveAttribute("data-shell", "desktop");
+  expect(container.querySelector('[data-area="workbench"]')).toHaveAttribute("data-look", "new");
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("窄窗口草稿");
 });
 

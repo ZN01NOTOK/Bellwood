@@ -1,8 +1,9 @@
+import { pointerClick } from "./test-pointer.ts";
 import { WS_HEARTBEAT_TEXT } from "../shared/api.ts";
 import { WS_HEARTBEAT_MS } from "../shared/limits.ts";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   bundledModelCatalog,
   type ModelCatalog,
@@ -97,11 +98,13 @@ async function bootApp(configure?: (api: FakeApi) => void): Promise<FakeApi> {
   configure?.(api);
   api.install();
   installFakeWebSocket();
-  render(<App />);
+  await act(async () => { render(<App />); });
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
   return api;
 }
+
+beforeAll(async () => { await import("./next/index.tsx"); });
 
 beforeEach(() => {
   resetQueryClient();
@@ -132,34 +135,33 @@ describe("Codex catalog and quota stale-reopen and wide/narrow acceptance (S9, S
     });
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "New project manager" }));
-    const dialog = screen.getByRole("dialog", { name: "New project manager" });
-    await user.click(within(dialog).getByRole("button", { name: "More settings" }));
-    const group = within(dialog).getByRole("region", { name: "Model" });
-    const provider = await within(group).findByRole("combobox", { name: "Provider" });
-    await waitFor(() => expect(provider).toHaveTextContent("Codex"));
-
-    const model = within(group).getByRole("combobox", { name: "Model" });
-    await user.click(model);
-    await waitFor(() => expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toContain("GPT-6.1-Sol"));
-    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).not.toContain("GPT-6.2-Sol");
+    await user.click(await screen.findByRole("button", { name: /^New project manager on / }));
+    await user.click(await screen.findByRole("button", { name: "Model" }));
+    const models = () => screen.findByRole("menuitem", { name: /^Model: / });
+    await pointerClick(await models());
+    await waitFor(() => expect(screen.getAllByRole("menuitemradio").map((o) => o.textContent)).toContain("GPT-6.1-Sol"));
+    expect(screen.getAllByRole("menuitemradio").map((o) => o.textContent)).not.toContain("GPT-6.2-Sol");
     await user.keyboard("{Escape}");
+    const picker = screen.getByRole("dialog", { name: "Change model" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(picker).not.toBeInTheDocument());
 
     now += MODEL_CATALOG_REVALIDATE_MS + 1;
-    await user.click(model);
+    await user.click(screen.getByRole("button", { name: "Model" }));
+    await pointerClick(await models());
     await waitFor(() => expect(modelCalls).toBe(2));
     // While the refresh response is held in flight, cached models stay visible without flickering to empty.
-    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toContain("GPT-6.1-Sol");
+    expect(screen.getAllByRole("menuitemradio").map((o) => o.textContent)).toContain("GPT-6.1-Sol");
 
     heldRefresh.resolve({ status: 200, body: { catalogs: [CODEX_LIVE_CATALOG] } });
     await waitFor(() => {
-      const labels = within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent);
+      const labels = screen.getAllByRole("menuitemradio").map((o) => o.textContent);
       expect(labels).toContain("GPT-6.2-Sol");
       expect(labels).toContain("GPT-6.2-Astra");
     });
   });
 
-  it("reopens desktop QuotaPopover while its refresh is held without empty flicker, then updates from 100% to 0% (S9, S14 wide)", async () => {
+  it("reopens desktop Usage while its refresh is held without empty flicker, then updates from 100% to 0% (S9, S14 wide)", async () => {
     vi.useFakeTimers({
       toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
       shouldAdvanceTime: true,
@@ -176,11 +178,11 @@ describe("Codex catalog and quota stale-reopen and wide/narrow acceptance (S9, S
     const refreshCalls = () => api.calls.filter((c) => c.path === "/api/quota" && c.query.get("refresh") === "1").length;
 
     const user = userEvent.setup();
-    const rail = screen.getByRole("navigation", { name: "Workspace" });
+    const rail = await screen.findByRole("navigation", { name: "Projects" });
     const usageButton = () => within(rail).getByRole("button", { name: /usage/i });
 
     await user.click(await within(rail).findByRole("button", { name: /usage/i }));
-    expect(await screen.findByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "100");
+    expect(await screen.findByRole("progressbar", { name: /^Used in 7 days/ })).toHaveAttribute("aria-valuenow", "100");
     await waitFor(() => expect(refreshCalls()).toBe(1));
     await user.keyboard("{Escape}");
 
@@ -191,11 +193,11 @@ describe("Codex catalog and quota stale-reopen and wide/narrow acceptance (S9, S
     hold = true;
     await user.click(usageButton());
     await waitFor(() => expect(refreshCalls()).toBe(2));
-    expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
-    expect(screen.getByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "100");
+    expect(screen.queryByText("No usage available")).not.toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: /^Used in 7 days/ })).toHaveAttribute("aria-valuenow", "100");
 
     heldQuota.resolve({ status: 200, body: codexQuotaBody(0, "allowed") });
-    await waitFor(() => expect(screen.getByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "0"));
+    await waitFor(() => expect(screen.getByRole("progressbar", { name: /^Used in 7 days/ })).toHaveAttribute("aria-valuenow", "0"));
   });
 
   it("renders refreshed 0% Codex quota and GPT-6.2-Sol / GPT-6.2-Astra consistently in narrow mobile Settings (S14 narrow)", async () => {

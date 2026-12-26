@@ -1,9 +1,11 @@
-// W4 网页：按 m1-plan 第 4 节“W4 网页”的测试表写，接口和 WebSocket 都是假的。
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_MESSAGE_BYTES, type Message, type StateSnapshot, type WsServerMessage } from "../shared/index.ts";
 import { App } from "./App.tsx";
+import { startShell } from "./desktop-start.ts";
+import { SETTLE_MS } from "./limits.ts";
+import { pointerClick } from "./test-pointer.ts";
 import {
   FakeApi,
   FakeWebSocket,
@@ -32,9 +34,11 @@ async function boot(snapshot: StateSnapshot = defaultSnapshot()) {
   api = new FakeApi(snapshot);
   api.install();
   installFakeWebSocket();
+  startShell();
   unmountApp = render(<App />).unmount;
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
+  await screen.findByRole("log", { name: "Messages" });
   return FakeWebSocket.last;
 }
 
@@ -66,6 +70,19 @@ function syncScrollPosition() {
   fireEvent.scroll(log());
 }
 
+function desktopMessages() {
+  return Array.from(log().querySelectorAll<HTMLElement>(".t-own, .t-prose"));
+}
+
+function projects() {
+  return screen.getByRole("navigation", { name: "Projects" });
+}
+
+function mobileViewport() {
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 390 });
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("pointer: coarse"), media: query, addEventListener() {}, removeEventListener() {} }));
+}
+
 function bubbles() {
   return within(log()).getAllByRole("article");
 }
@@ -87,11 +104,16 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+beforeAll(async () => { await import("./next/index.tsx"); });
+
 beforeEach(() => {
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1280 });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
-  afterEach(() => {
+afterEach(() => {
+  delete document.documentElement.dataset.startShell;
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -99,26 +121,26 @@ beforeEach(() => {
 });
 
 describe("首屏", () => {
-  it("左栏每个项目经理一行，只有名字不带最后一条消息；点开看到消息，用户的靠右，agent 的靠左带名字", async () => {
+  it("左栏每个项目经理一行，只有名字不带最后一条消息；点开看到消息，用户的靠右，agent 的靠左不重复名字", async () => {
     const user = userEvent.setup();
     await boot();
-    const nav = screen.getByRole("region", { name: "Project managers" });
-    const item = within(nav).getAllByRole("button", { name: /小林/ }).find((b) => b.matches(".project-row > button"))!;
+    const item = within(projects()).getByRole("button", { name: "小林" });
     expect(item).toHaveTextContent("小林");
     expect(item).not.toHaveTextContent("我在，有什么要做的？");
     await user.click(item);
-    const [mine, theirs] = bubbles() as [HTMLElement, HTMLElement];
+    const [mine, theirs] = desktopMessages() as [HTMLElement, HTMLElement];
     expect(mine).toHaveTextContent("你好");
-    expect(mine).toHaveAttribute("data-side", "right");
+    expect(mine).toHaveClass("t-own");
     expect(theirs).toHaveTextContent("我在，有什么要做的？");
-    expect(theirs).toHaveAttribute("data-side", "left");
-    expect(within(theirs.closest("[data-turn]") as HTMLElement).queryByText("小林")).toBeNull();
+    expect(theirs).toHaveClass("t-prose");
+    expect(within(log()).queryByText("小林")).toBeNull();
   });
 
   it("没有对话：桌面首页落在 Router，不出“项目不可用”占位", async () => {
     await boot(makeSnapshot({ pms: [], conversations: [] }));
     expect(window.location.hash).toBe("");
-    expect(await screen.findByText("All clear")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Router" })).toContainElement(log());
+    expect(log()).toHaveTextContent("No messages yet");
     expect(screen.queryByText("Project not available yet")).toBeNull();
   });
 
@@ -137,29 +159,30 @@ describe("首屏", () => {
     };
     api.install();
     installFakeWebSocket();
+    startShell();
     render(<App />);
-    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: "Loading" })).toBeInTheDocument();
     gate.resolve();
-    await screen.findByRole("heading", { level: 1, name: "Router" });
-    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    await screen.findByRole("region", { name: "Router" });
+    expect(screen.queryByRole("img", { name: "Loading" })).not.toBeInTheDocument();
   });
 
   it("拉不到数据（服务没开）：显示错误和重试，重试成功后进入首屏", async () => {
-    const user = userEvent.setup();
     api = new FakeApi(defaultSnapshot());
     api.state = () => {
       throw new TypeError("Failed to fetch");
     };
     api.install();
     installFakeWebSocket();
+    startShell();
     render(<App />);
     expect(await screen.findByText("连不上守护进程")).toBeInTheDocument();
     expect(screen.getByText("看守护进程有没有在跑")).toBeInTheDocument();
     expect(screen.getByText("连不上守护进程")).toHaveAttribute("title", "Failed to fetch");
     expect(FakeWebSocket.instances).toHaveLength(0);
     api.state = () => ({ status: 200, body: defaultSnapshot() });
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    await screen.findByRole("heading", { level: 1, name: "Router" });
+    await pointerClick(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("region", { name: "Router" });
     expect(screen.queryByText("连不上守护进程")).not.toBeInTheDocument();
   });
 
@@ -168,9 +191,10 @@ describe("首屏", () => {
     api.state = () => ({ status: 500, body: { error: "boom" } });
     api.install();
     installFakeWebSocket();
+    startShell();
     render(<App />);
     expect(await screen.findByText("出错了（500）")).toHaveAttribute("title", "boom"); // 英文原文只在悬停的 title 里
-    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 });
 
@@ -180,8 +204,9 @@ describe("没登录", () => {
     api.state = () => ({ status: 401, body: { error: "unauthorized" } });
     api.install();
     installFakeWebSocket();
+    startShell();
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Not signed in" })).toBeInTheDocument();
+    expect(await screen.findByText("Not signed in")).toBeInTheDocument();
     expect(screen.getByText("On a computer, open the sign-in link printed in the terminal at startup")).toBeInTheDocument();
     expect(screen.getByText("On a phone, scan the code under Settings → Security & Access → Sign in on another device on a signed-in computer")).toBeInTheDocument();
     expect(FakeWebSocket.instances).toHaveLength(0);
@@ -190,7 +215,7 @@ describe("没登录", () => {
 });
 
 describe("Send", () => {
-  it("输入文字按 Enter：POST 带新的 clientId；消息马上出现，标“Queued”", async () => {
+  it("输入文字按 Enter：POST 带新的 clientId；消息马上出现，等待确认", async () => {
     const user = userEvent.setup();
     await boot();
     const gate = deferred<{ status: number; body: unknown }>();
@@ -200,9 +225,9 @@ describe("Send", () => {
     const call = api.callsTo("POST", /messages$/)[0];
     expect(call?.path).toBe("/api/conversations/1/messages");
     expect(call?.body).toEqual({ clientId: expect.stringMatching(/\S{8,}/), text: "帮我看看进度" });
-    const mine = bubbles().at(-1);
+    const mine = desktopMessages().at(-1);
     expect(mine).toHaveTextContent("帮我看看进度");
-    expect(mine).toHaveAttribute("data-side", "right");
+    expect(mine).toHaveAttribute("data-waiting", "true");
     expect(within(mine as HTMLElement).queryByText("Queued")).toBeNull();
     expect(box()).toHaveValue("");
     gate.resolve({ status: 200, body: { messageId: 3 } });
@@ -237,18 +262,20 @@ describe("Send", () => {
   it("空白文字不发送，发送按钮不可点", async () => {
     const user = userEvent.setup();
     await boot();
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("aria-disabled", "true");
     await user.type(box(), "   {Enter}");
+    await pointerClick(screen.getByRole("button", { name: "Send" }));
     expect(api.callsTo("POST", /messages$/)).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("超过 100 KB：不发送，提示太长", async () => {
     await boot();
     fireEvent.change(box(), { target: { value: "字".repeat(Math.ceil(MAX_MESSAGE_BYTES / 3) + 1) } });
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-    expect(screen.getByText("Message too long")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("This message is too long")).toBeInTheDocument();
     fireEvent.keyDown(box(), { key: "Enter" });
+    await pointerClick(screen.getByRole("button", { name: "Send" }));
     expect(api.callsTo("POST", /messages$/)).toHaveLength(0);
   });
 
@@ -256,7 +283,7 @@ describe("Send", () => {
     const user = userEvent.setup();
     await boot();
     await user.type(box(), "你好呀");
-    await user.click(screen.getByRole("button", { name: "Send" }));
+    await pointerClick(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(api.callsTo("POST", /messages$/)).toHaveLength(1));
   });
 
@@ -266,7 +293,7 @@ describe("Send", () => {
     await user.type(box(), "你好呀{Enter}");
     await waitFor(() => expect(api.callsTo("POST", /messages$/)).toHaveLength(1));
     const clientId = (api.callsTo("POST", /messages$/)[0]?.body as { clientId: string }).clientId;
-    expect(bubbles()).toHaveLength(3);
+    expect(desktopMessages()).toHaveLength(3);
     push(
       ws,
       messageChange(
@@ -275,8 +302,9 @@ describe("Send", () => {
         makeUserMessage({ id: 3, text: "你好呀", status: "queued", dedupeKey: `client:1:${clientId}` }),
       ),
     );
-    expect(bubbles()).toHaveLength(3);
-    expect(within(bubbles()[2] as HTMLElement).queryByText("Queued")).toBeNull();
+    expect(desktopMessages()).toHaveLength(3);
+    expect(desktopMessages()[2]).not.toHaveAttribute("data-waiting");
+    expect(within(desktopMessages()[2] as HTMLElement).queryByText("Queued")).toBeNull();
   });
 
   it("真消息先于 POST 响应到达，也不重复", async () => {
@@ -297,7 +325,7 @@ describe("Send", () => {
     );
     gate.resolve({ status: 200, body: { messageId: 3 } });
     await act(async () => {});
-    expect(bubbles()).toHaveLength(3);
+    expect(desktopMessages()).toHaveLength(3);
   });
 
   it("WebSocket 已确认接收，随后 HTTP 回执失败也不能恢复红色发送失败标记", async () => {
@@ -311,26 +339,34 @@ describe("Send", () => {
     push(ws, messageChange(11, "message.created", makeUserMessage({ id: 3, text: "已接收的消息", status: "queued", dedupeKey: `client:1:${clientId}` })));
     gate.resolve({ status: 500, body: { error: "response lost" } });
     await act(async () => {});
-    expect(screen.queryByRole("button", { name: "Not sent. Click to resend" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Not sent/)).toBeNull();
     expect(api.callsTo("POST", /messages$/)).toHaveLength(1);
-    expect(bubbles()).toHaveLength(3);
+    expect(desktopMessages()).toHaveLength(3);
   });
 
-  it("发送失败（500）：标“发送失败”有“重试”；重试用同一个 clientId，成功后恢复“Queued”", async () => {
+  it("发送失败（500）：标“发送失败”有“重试”；重试用同一个 clientId，成功后取消重试提示", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
     const user = userEvent.setup();
-    await boot();
+    const ws = await boot();
     api.postMessage = () => ({ status: 500, body: { error: "boom" } });
     await user.type(box(), "你好呀{Enter}");
-    expect(await screen.findByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument();
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    await pointerClick(retry);
+    expect(api.callsTo("POST", /messages$/)).toHaveLength(1);
     api.postMessage = () => ({ status: 200, body: { messageId: 3 } });
-    await user.click(screen.getByRole("button", { name: "Not sent. Click to resend" }));
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+    await pointerClick(retry);
     await waitFor(() => expect(api.callsTo("POST", /messages$/)).toHaveLength(2));
     const [first, second] = api.callsTo("POST", /messages$/);
-    expect((second?.body as { clientId: string }).clientId).toBe((first?.body as { clientId: string }).clientId);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Not sent. Click to resend" })).not.toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: "Not sent. Click to resend" })).not.toBeInTheDocument();
-    expect(bubbles()).toHaveLength(3);
-    expect(within(bubbles()[2] as HTMLElement).queryByText("Queued")).toBeNull();
+    const { clientId } = first!.body as { clientId: string };
+    expect(second!.body).toMatchObject({ clientId });
+    expect(retry).toHaveAttribute("aria-busy", "true");
+    push(ws, messageChange(11, "message.created", makeUserMessage({ id: 3, text: "你好呀", status: "queued", dedupeKey: `client:1:${clientId}` })));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument());
+    expect(screen.queryByText(/^Not sent/)).toBeNull();
+    expect(desktopMessages()).toHaveLength(3);
+    expect(within(desktopMessages()[2] as HTMLElement).queryByText("Queued")).toBeNull();
   });
 
   it("发送时网络断了：同样标“发送失败”，可以重试", async () => {
@@ -340,19 +376,22 @@ describe("Send", () => {
       throw new TypeError("Failed to fetch");
     };
     await user.type(box(), "你好呀{Enter}");
-    expect(await screen.findByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByText(/^Not sent/)).toBeInTheDocument();
   });
 
   it("重试再失败：仍然停在“发送失败”", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
     const user = userEvent.setup();
     await boot();
     api.postMessage = () => ({ status: 500, body: { error: "boom" } });
     await user.type(box(), "你好呀{Enter}");
-    await user.click(await screen.findByRole("button", { name: "Not sent. Click to resend" }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+    await pointerClick(retry);
     await waitFor(() => expect(api.callsTo("POST", /messages$/)).toHaveLength(2));
-    expect(await screen.findByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument();
-    expect(bubbles()).toHaveLength(3);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).not.toHaveAttribute("aria-busy", "true"));
+    expect(desktopMessages()).toHaveLength(3);
   });
 
   it("对话不存在（404）：标“发送失败”", async () => {
@@ -360,7 +399,8 @@ describe("Send", () => {
     await boot();
     api.postMessage = () => ({ status: 404, body: { error: "conversation not found" } });
     await user.type(box(), "你好呀{Enter}");
-    expect(await screen.findByRole("button", { name: "Not sent. Click to resend" })).toBeInTheDocument();
+    expect(await screen.findByText(/^Not sent/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
   it("每个对话各自保留没发出去的草稿", async () => {
@@ -377,15 +417,45 @@ describe("Send", () => {
       }),
     );
     await user.type(box(), "写到一半");
-    const nav = screen.getByRole("region", { name: "Project managers" });
-    await user.click(within(nav).getAllByRole("button", { name: /阿周/ }).find((b) => b.matches(".project-row > button"))!);
+    const nav = projects();
+    await user.click(within(nav).getByRole("button", { name: "阿周" }));
     expect(box()).toHaveValue("");
-    await user.click(within(nav).getAllByRole("button", { name: /小林/ }).find((b) => b.matches(".project-row > button"))!);
+    await user.click(within(nav).getByRole("button", { name: "小林" }));
     expect(box()).toHaveValue("写到一半");
   });
 });
 
-describe("消息状态", () => {
+function pushSystemFailures(ws: FakeWebSocket) {
+  push(
+    ws,
+    messageChange(
+      12,
+      "message.created",
+      makeMessage({
+        id: 4,
+        sender: "system",
+        text: "触发器没跑成：日报：Claude 服务繁忙，稍后重试",
+        meta: { event: "trigger.failed", triggerId: 1, name: "日报", messageId: 9, rawReason: 'API Error: 529 {"type":"overloaded_error"}' },
+      }),
+    ),
+  );
+  push(
+    ws,
+    messageChange(
+      13,
+      "message.created",
+      makeMessage({
+        id: 5,
+        sender: "system",
+        text: "交接没写成，没换会话：Claude 服务繁忙，稍后重试",
+        meta: { event: "handover.failed", handoverId: 2, attempt: 1, rawReason: 'API Error: 529 {"type":"overloaded_error"}' },
+      }),
+    ),
+  );
+}
+
+describe("Mobile 消息状态", () => {
+  beforeEach(mobileViewport);
   it("message.updated：同一条消息的标记跟着变（Queued → 送达后不再显示），不多出新消息", async () => {
     const ws = await boot(
       makeSnapshot({
@@ -450,32 +520,7 @@ describe("消息状态", () => {
     expect(notice!.parentElement).not.toHaveClass("bg-panel");
     expect(notice!.parentElement!.className).not.toMatch(/(^|\s)border(-|\s|$)/);
 
-    push(
-      ws,
-      messageChange(
-        12,
-        "message.created",
-        makeMessage({
-          id: 4,
-          sender: "system",
-          text: "触发器没跑成：日报：Claude 服务繁忙，稍后重试",
-          meta: { event: "trigger.failed", triggerId: 1, name: "日报", messageId: 9, rawReason: 'API Error: 529 {"type":"overloaded_error"}' },
-        }),
-      ),
-    );
-    push(
-      ws,
-      messageChange(
-        13,
-        "message.created",
-        makeMessage({
-          id: 5,
-          sender: "system",
-          text: "交接没写成，没换会话：Claude 服务繁忙，稍后重试",
-          meta: { event: "handover.failed", handoverId: 2, attempt: 1, rawReason: 'API Error: 529 {"type":"overloaded_error"}' },
-        }),
-      ),
-    );
+    pushSystemFailures(ws);
     expect(within(log()).getByText('Trigger "日报" failed: 服务繁忙，稍后重试').closest("[data-notice]")).toHaveAttribute(
       "title",
       'API Error: 529 {"type":"overloaded_error"}',
@@ -485,7 +530,9 @@ describe("消息状态", () => {
       'API Error: 529 {"type":"overloaded_error"}',
     );
   });
+});
 
+describe("Project activity", () => {
   it("别的对话的消息不出现在当前对话，但把那个项目经理顶到左栏最上面", async () => {
     const ws = await boot(
       makeSnapshot({
@@ -500,8 +547,8 @@ describe("消息状态", () => {
         ],
       }),
     );
-    const nav = screen.getByRole("region", { name: "Project managers" });
-    const names = () => within(nav).getAllByRole("button").filter((b) => b.matches(".project-row > button")).map((b) => b.textContent);
+    const nav = projects();
+    const names = () => within(nav).getAllByRole("listitem").map((row) => row.textContent);
     expect(names()).toEqual([expect.stringContaining("小林"), expect.stringContaining("阿周")]);
     push(ws, messageChange(11, "message.created", makeMessage({ id: 3, conversationId: 2, text: "阿周的新消息", createdAt: 10_000 })));
     expect(within(log()).queryByText("阿周的新消息")).not.toBeInTheDocument();
@@ -510,7 +557,8 @@ describe("消息状态", () => {
   });
 });
 
-describe("操作折叠", () => {
+describe("Mobile 操作折叠", () => {
+  beforeEach(mobileViewport);
   it("一轮里推 3 个工具调用：合成一行“Worked for …”，点开看到 3 条", async () => {
     const user = userEvent.setup();
     const ws = await boot();
@@ -548,7 +596,8 @@ describe("操作折叠", () => {
   });
 });
 
-describe("消息流里的状态和输入框里的停止", () => {
+describe("Mobile 消息流里的状态和输入框里的停止", () => {
+  beforeEach(mobileViewport);
   it("推 session.status 为运行中：消息流里有状态，输入框的发送键变停止，点“停止”发出 POST /stop", async () => {
     const user = userEvent.setup();
     const ws = await boot();
@@ -661,13 +710,15 @@ describe("消息流里的状态和输入框里的停止", () => {
   });
 });
 
-describe("网络出错重试", () => {
-  const retrying = (attempt: number, over: Partial<NonNullable<ReturnType<typeof makeSession>["apiRetry"]>> = {}) =>
-    makeSession({
-      status: "running",
-      activity: "working",
-      apiRetry: { attempt, maxRetries: 10, retryAt: Date.now() + 30_000, errorStatus: null, error: "unknown", ...over },
-    });
+const retrying = (attempt: number, over: Partial<NonNullable<ReturnType<typeof makeSession>["apiRetry"]>> = {}) =>
+  makeSession({
+    status: "running",
+    activity: "working",
+    apiRetry: { attempt, maxRetries: 10, retryAt: Date.now() + 30_000, errorStatus: null, error: "unknown", ...over },
+  });
+
+describe("Mobile 网络出错重试", () => {
+  beforeEach(mobileViewport);
   const statusLine = () => screen.getByRole("status", { name: "Status" });
 
   it("session.status 带重试信息：状态行写“Retrying 3/10”和倒计时，停止照常能点", async () => {
@@ -739,7 +790,8 @@ describe("网络出错重试", () => {
   });
 });
 
-describe("等额度", () => {
+describe("Mobile 等额度", () => {
+  beforeEach(mobileViewport);
   it("额度状态不是 allowed：状态写“Usage limit reached”", async () => {
     const ws = await boot();
     push(
@@ -799,21 +851,22 @@ describe("等额度", () => {
     );
     expect(screen.getByRole("status", { name: "Status" })).toHaveTextContent(/^Usage limit reached, resets /);
 
-    await user.type(box(), "继续{Enter}");
+    await user.type(box(), "继续");
+    await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(api.callsTo("POST", /messages$/)).toHaveLength(1));
     expect(screen.queryByText(/Usage limit reached/)).not.toBeInTheDocument();
   });
 });
 
 describe("断线重连", () => {
-  it("WebSocket 断开显示“Reconnecting…”；重连带上最后的 seq；补齐后没有重复消息", async () => {
+  it("WebSocket 断开显示“Reconnecting”；重连带上最后的 seq；补齐后没有重复消息", async () => {
     const ws = await boot();
     expect(ws.since).toBe(`${TEST_BOOT_ID}:10`);
     push(ws, messageChange(11, "message.created", makeMessage({ id: 3, text: "第三条" })));
     push(ws, messageChange(12, "message.created", makeMessage({ id: 4, text: "第四条" })));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     act(() => ws.drop());
-    expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Reconnecting");
     expect(FakeWebSocket.instances).toHaveLength(1);
     act(() => {
       vi.advanceTimersByTime(30_000);
@@ -822,15 +875,16 @@ describe("断线重连", () => {
     expect(FakeWebSocket.instances).toHaveLength(2);
     const next = FakeWebSocket.last;
     expect(next.since).toBe(`${TEST_BOOT_ID}:12`);
-    expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Reconnecting");
     act(() => next.open());
-    expect(screen.queryByText("Reconnecting…")).not.toBeInTheDocument();
+    expect(screen.queryAllByText("Reconnecting")).toHaveLength(0);
     // 补齐：服务端重发 12（已经有了）再给新的 13
     push(next, messageChange(12, "message.created", makeMessage({ id: 4, text: "第四条" })));
     push(next, messageChange(13, "message.created", makeMessage({ id: 5, text: "第五条" })));
+    await findInLog("第五条");
     expect(within(log()).getAllByText("第四条")).toHaveLength(1);
     expect(within(log()).getAllByText("第五条")).toHaveLength(1);
-    expect(bubbles()).toHaveLength(5);
+    expect(desktopMessages()).toHaveLength(5);
   });
 
   it("重连一直连不上：继续重试，间隔变长但有上限", async () => {
@@ -844,7 +898,7 @@ describe("断线重连", () => {
       act(() => FakeWebSocket.last.drop());
     }
     expect(FakeWebSocket.instances.length).toBeGreaterThanOrEqual(9);
-    expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Reconnecting");
     // 间隔有上限：再等 10 秒一定有新的连接
     const before = FakeWebSocket.instances.length;
     act(() => {
@@ -904,7 +958,7 @@ describe("补不齐", () => {
     await findInLog("新来的回复");
     expect(api.callsTo("GET", /state$/)).toHaveLength(2);
     expect(within(log()).queryByText("我在，有什么要做的？")).not.toBeInTheDocument();
-    expect(bubbles()).toHaveLength(2);
+    expect(desktopMessages()).toHaveLength(2);
   });
 
   it("resync 之后收到的变化 seq 以新快照为准：旧的丢掉，新的接上", async () => {
@@ -939,13 +993,13 @@ describe("补不齐", () => {
     expect(within(log()).getAllByText("已经包含在快照里")).toHaveLength(1);
   });
 
-  it("resync 时拉快照失败：显示“Reconnecting…”，之后重试成功恢复", async () => {
+  it("resync 时拉快照失败：显示“Reconnecting”，之后重试成功恢复", async () => {
     const ws = await boot();
     api.state = () => ({ status: 500, body: { error: "boom" } });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     push(ws, { type: "resync" });
     await act(async () => {});
-    expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Reconnecting");
     api.state = () => ({
       status: 200,
       body: makeSnapshot({ seq: 60, conversations: [makeConvSnapshot([makeMessage({ id: 8, text: "恢复了" })])] }),
@@ -955,7 +1009,7 @@ describe("补不齐", () => {
     });
     vi.useRealTimers();
     await findInLog("恢复了");
-    expect(screen.queryByText("Reconnecting…")).not.toBeInTheDocument();
+    expect(screen.queryAllByText("Reconnecting")).toHaveLength(0);
   });
 
   it("resync 时 /api/state 返回 401：提示重新打开链接", async () => {
@@ -979,19 +1033,19 @@ describe("补不齐", () => {
       }),
     });
     push(ws, messageChange(11, "message.created", makeMessage({ id: 9, conversationId: 2 })));
-    const nav = screen.getByRole("region", { name: "Project managers" });
-    await waitFor(() => expect(within(nav).getAllByRole("button", { name: /阿周/ }).find((b) => b.matches(".project-row > button"))).toBeDefined());
+    expect(await within(projects()).findByRole("button", { name: "阿周" })).toBeInTheDocument();
   });
 
   it("忽略坏的 WebSocket 消息", async () => {
     const ws = await boot();
     act(() => ws.push("不是 JSON"));
     act(() => ws.push(JSON.stringify({ type: "什么都不是" })));
-    expect(bubbles()).toHaveLength(2);
+    expect(desktopMessages()).toHaveLength(2);
   });
 });
 
-describe("health", () => {
+describe("Mobile health", () => {
+  beforeEach(mobileViewport);
   it("快照里带着找不到 claude：界面显示", async () => {
     await boot(
       makeSnapshot({
@@ -1048,21 +1102,22 @@ describe("health", () => {
   });
 });
 
-describe("往上滚加载更早的消息", () => {
-  function pagedSnapshot() {
-    return makeSnapshot({
-      conversations: [
-        makeConvSnapshot([makeMessage({ id: 101, text: "第 101 条" }), makeMessage({ id: 102, text: "第 102 条" })], {
-          hasMore: true,
-        }),
-      ],
-    });
-  }
-  const older = (ids: number[], hasMore: boolean) => ({
-    status: 200,
-    body: { messages: ids.map((id) => makeMessage({ id, text: `第 ${id} 条` })), hasMore },
+function pagedSnapshot() {
+  return makeSnapshot({
+    conversations: [
+      makeConvSnapshot([makeMessage({ id: 101, text: "第 101 条" }), makeMessage({ id: 102, text: "第 102 条" })], {
+        hasMore: true,
+      }),
+    ],
   });
+}
+const older = (ids: number[], hasMore: boolean) => ({
+  status: 200,
+  body: { messages: ids.map((id) => makeMessage({ id, text: `第 ${id} 条` })), hasMore },
+});
 
+describe("Mobile 往上滚加载更早的消息", () => {
+  beforeEach(mobileViewport);
   it("滚到顶：带 before=最早一条的编号请求，更早的消息接在前面，顺序对", async () => {
     await boot(pagedSnapshot());
     api.older = () => older([99, 100], false);
@@ -1137,12 +1192,13 @@ describe("往上滚加载更早的消息", () => {
   });
 });
 
-describe("自动滚到底", () => {
-  function mockLayout(scrollHeight: number, clientHeight: number) {
-    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => scrollHeight);
-    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => clientHeight);
-  }
+function mockLayout(scrollHeight: number, clientHeight: number) {
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => scrollHeight);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => clientHeight);
+}
 
+describe("Mobile 自动滚到底", () => {
+  beforeEach(mobileViewport);
   it("打开对话时滚到底", async () => {
     mockLayout(1000, 400);
     await boot();
@@ -1182,7 +1238,8 @@ describe("自动滚到底", () => {
     log().scrollTop = 100;
     fireEvent.scroll(log());
     mockLayout(1100, 400);
-    await user.type(box(), "我发一条{Enter}");
+    await user.type(box(), "我发一条");
+    await user.click(screen.getByRole("button", { name: "Send" }));
     expect(log().scrollTop).toBe(1100);
   });
 });
@@ -1203,8 +1260,7 @@ describe("多个对话", () => {
         ],
       }),
     );
-    const nav = screen.getByRole("region", { name: "Project managers" });
-    const items = within(nav).getAllByRole("button").filter((b) => b.matches(".project-row > button"));
+    const items = within(projects()).getAllByRole("button", { name: /^(小林|阿周)$/ });
     expect(items[0]).toHaveTextContent("阿周");
     expect(items[1]).toHaveTextContent("小林");
     expect(within(log()).getByText("阿周的消息")).toBeInTheDocument();
@@ -1220,7 +1276,115 @@ describe("多个对话", () => {
         conversations: [makeConvSnapshot([], { conversation: { id: 3, kind: "assistant", pmId: null, title: "总助" } })],
       }),
     );
-    const nav = screen.getByRole("region", { name: "Project managers" });
-    expect(within(nav).getAllByRole("button").find((b) => b.matches(".project-row > button"))!).toHaveTextContent("总助");
+    expect(within(projects()).getByRole("button", { name: "总助" })).toBeInTheDocument();
+  });
+});
+
+describe("Desktop conversation", () => {
+  it("keeps the raw trigger and handover errors on their respective notices", async () => {
+    const ws = await boot();
+    push(ws, messageChange(11, "message.created", makeMessage({ id: 3, sender: "system", text: "Created" })));
+    pushSystemFailures(ws);
+    const raw = 'API Error: 529 {"type":"overloaded_error"}';
+    for (const text of ['Trigger "日报" failed: 服务繁忙，稍后重试', "Session handover failed: 服务繁忙，稍后重试"]) {
+      expect(within(log()).getByText(text).closest("[data-message-id]")).toHaveAttribute("title", raw);
+    }
+    expect(log()).not.toHaveTextContent(raw);
+  });
+
+  it("counts down the latest model retry, stops once and clears the line on idle", async () => {
+    const ws = await boot();
+    const stop = deferred<{ status: number }>();
+    api.stop = () => stop.promise;
+    push(ws, sessionChange(11, retrying(1)));
+    expect(log()).toHaveTextContent(/Reconnecting in \d+s/);
+    push(ws, sessionChange(12, retrying(2, { retryAt: null })));
+    expect(log()).toHaveTextContent("Reconnecting");
+    expect(log()).not.toHaveTextContent("Reconnecting in");
+    await pointerClick(screen.getByRole("button", { name: "Stop" }));
+    await pointerClick(screen.getByRole("button", { name: "Stopping" }));
+    expect(api.callsTo("POST", /stop$/).map(call => call.path)).toEqual(["/api/conversations/1/stop"]);
+    stop.resolve({ status: 202 });
+    push(ws, sessionChange(13, { ...retrying(2), activity: "stopping" }));
+    expect(log()).toHaveTextContent("Stopping");
+    expect(log()).not.toHaveTextContent("Reconnecting");
+    push(ws, sessionChange(14, makeSession()));
+    expect(log()).not.toHaveTextContent("Stopping");
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+  });
+
+  it("shows the usage wait at rest and clears it on a new message", async () => {
+    const rateLimit = { status: "rejected", resetsAt: Math.floor(Date.now() / 1000) + 3600, windows: {} } as const;
+    const ws = await boot(makeSnapshot({ sessions: [makeSession({ rateLimit })] }));
+    expect(log()).toHaveTextContent(/Usage limit reached, resets /);
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    await userEvent.type(box(), "Continue{Enter}");
+    await waitFor(() => expect(api.callsTo("POST", /messages$/)).toHaveLength(1));
+    expect(log()).not.toHaveTextContent("Usage limit reached");
+    push(ws, sessionChange(11, makeSession({ status: "running", activity: "working", rateLimit })));
+    expect(log()).toHaveTextContent("Usage limit reached");
+    push(ws, sessionChange(12, makeSession({ status: "running", activity: "working", rateLimit: { ...rateLimit, status: "allowed" } })));
+    expect(log()).not.toHaveTextContent("Usage limit reached");
+    expect(log()).toHaveTextContent("Working");
+  });
+
+  it("retries an undelivered message by id when the model gives up", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const ws = await boot();
+    const message = makeUserMessage({ id: 3, text: "Check the logs", status: "processing" });
+    push(ws, messageChange(11, "message.created", message));
+    push(ws, sessionChange(12, retrying(10)));
+    expect(log()).toHaveTextContent("Reconnecting");
+    const failureReason = "Connection refused";
+    push(ws, messageChange(13, "message.updated", { ...message, status: "failed", failureReason }));
+    push(ws, sessionChange(14, makeSession()));
+    expect(log()).not.toHaveTextContent("Reconnecting");
+    expect(screen.getByText("Not sent")).toHaveAttribute("title", failureReason);
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+    await pointerClick(screen.getByRole("button", { name: "Try again" }));
+    expect(api.callsTo("POST", /retry$/).map(call => call.path)).toEqual(["/api/messages/3/retry"]);
+    push(ws, messageChange(15, "message.updated", { ...message, status: "delivered" }));
+    expect(screen.queryByText("Not sent")).toBeNull();
+    expect(within(log()).getAllByText(message.text)).toHaveLength(1);
+  });
+
+  it("requests one earlier page at a time and retries from the same oldest message", async () => {
+    mockLayout(1000, 400);
+    await boot(pagedSnapshot());
+    const page = deferred<{ status: number; body: unknown }>();
+    api.older = () => page.promise;
+    const requests = () => api.callsTo("GET", /messages$/).map(call => [call.path, call.query.get("before")]);
+    const first = ["/api/conversations/1/messages", "101"];
+    fireEvent.scroll(log(), { target: { scrollTop: 0 } });
+    fireEvent.scroll(log());
+    expect(requests()).toEqual([first]);
+    page.resolve({ status: 500, body: { error: "unavailable" } });
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(log()).toHaveTextContent("Couldn’t load earlier messages");
+    api.older = () => older([99, 100], false);
+    await pointerClick(retry);
+    await findInLog("第 99 条");
+    expect(desktopMessages().map(row => row.textContent)).toEqual(["第 99 条", "第 100 条", "第 101 条", "第 102 条"]);
+    fireEvent.scroll(log());
+    expect(requests()).toEqual([first, first]);
+  });
+
+  it("follows new messages near the end, holds history and returns for a local send", async () => {
+    mockLayout(1000, 400);
+    const ws = await boot();
+    fireEvent.scroll(log(), { target: { scrollTop: 580 } });
+    log().scrollTop = 600;
+    mockLayout(1200, 400);
+    push(ws, messageChange(11, "message.created", makeMessage({ id: 3, text: "First" })));
+    expect(log().scrollTop).toBe(1200);
+    syncScrollPosition();
+    fireEvent.scroll(log(), { target: { scrollTop: 100 } });
+    mockLayout(1400, 400);
+    push(ws, messageChange(12, "message.created", makeMessage({ id: 4, text: "Second" })));
+    await findInLog("Second");
+    expect(log().scrollTop).toBe(100);
+    expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeInTheDocument();
+    await userEvent.type(box(), "Continue{Enter}");
+    expect(log().scrollTop).toBe(1400);
   });
 });

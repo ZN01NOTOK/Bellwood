@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useFeishuChannels } from "../../channels-model.ts";
 import { errorLine } from "../../format.ts";
 import { SECOND_TICK_MS } from "../../limits.ts";
@@ -18,7 +18,7 @@ import { ChannelBot } from "./ChannelBot.tsx";
 import { ChannelGroups } from "./ChannelGroups.tsx";
 import { ChannelSetup } from "./ChannelSetup.tsx";
 
-export function ChannelsPage({ computers, onClose }: { computers: readonly SettingsComputer[]; onClose: () => void }) {
+export const ChannelsPage = memo(function ChannelsPage({ computers, onClose }: { computers: readonly SettingsComputer[]; onClose: () => void }) {
   const account = useAccount({ enabled: computers.length > 1 });
   const { view, shown, display, fetching, actions } = useFeishuChannels(computers, account.status, { keep: true });
   const { writable } = useDeviceRead("");
@@ -92,4 +92,4 @@ export function ChannelsPage({ computers, onClose }: { computers: readonly Setti
       )}
     </TargetPanel>
   );
-}
+});

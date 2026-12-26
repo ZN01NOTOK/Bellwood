@@ -14,8 +14,9 @@ import { pendingOf } from "./pending.ts";
 import { RouterModel } from "./RouterModel.tsx";
 
 /** The message box of Router. What is typed goes to the computer that Router runs on, which can change while it is written. */
-export function RouterBox({ chat, draft, staging, dropZone, onManageProviders }: {
+export function RouterBox({ chat, autoFocus, draft, staging, dropZone, onManageProviders }: {
   chat: RouterChat;
+  autoFocus: boolean;
   draft: DraftSlot;
   staging: StagedFiles;
   dropZone: RefObject<HTMLElement | null>;
@@ -25,7 +26,7 @@ export function RouterBox({ chat, draft, staging, dropZone, onManageProviders }:
   const read = useDeviceRead(host.key);
   const now = useNow(MINUTE_TICK_MS);
   const stop = useStop(null, null);
-  const hadFocus = useRef(true);
+  const hadFocus = useRef(autoFocus);
   const pending = useMemo(() => commands.pendingTurns.filter((turn) => turn.command === null).map(pendingOf), [commands.pendingTurns]);
   const canWrite = !host.resolving && read.writable;
   const closed = host.resolving ? null : closedOf({ computer: host.name, device: read, project: "", archivedAt: null, worker: null, now });

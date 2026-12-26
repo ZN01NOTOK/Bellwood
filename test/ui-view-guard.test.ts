@@ -886,7 +886,7 @@ describe("the layout file of an area", () => {
   });
 });
 
-describe("what connects old and new code", () => {
+describe("desktop and mobile boundaries", () => {
   const entry = { "src/web/next/index.tsx": 'import { lazy, Suspense } from "react"; const Chat = lazy(() => import("./chat/index.tsx")); export const Desktop = () => <div data-look="new" data-area="chat"><Suspense><Chat /></Suspense></div>;' };
   const chat = { [`${CHAT}/index.tsx`]: "export const ready = true;" };
 
@@ -901,14 +901,32 @@ describe("what connects old and new code", () => {
     expect(from("src/web/helper.ts", 'export const all = import.meta.glob("./next/**");')).toEqual(["helper.ts entry"]);
   });
 
-  it("lets only the start file count the finished screens, from the plain lists", () => {
+  it("keeps desktop registries out of startup and phone code", () => {
     const from = (file: string, code: string) => check({ ...entry, ...chat, [file]: code });
-    expect(from("src/web/main.tsx", 'import { screens } from "./next/chat/screens.ts"; export const n = screens.length;')).toEqual([]);
+    expect(from("src/web/main.tsx", 'import { screens } from "./next/chat/screens.ts"; export const n = screens.length;')).toEqual(["main.tsx entry"]);
     expect(from("src/web/App.tsx", 'import { screens } from "./next/chat/screens.ts"; export const n = screens.length;')).toEqual(["App.tsx entry"]);
     expect(from("src/web/mobile/Page.tsx", 'export { screens } from "../next/chat/screens.ts";')).toEqual(["mobile/Page.tsx entry"]);
     expect(from("src/web/main.tsx", 'import { Chat } from "./next/chat/index.tsx"; export const App = Chat;')).toEqual(["main.tsx entry"]);
     expect(from("src/web/main.tsx", 'export const open = () => import("./next/index.tsx");')).toEqual(["main.tsx entry"]);
     expect(from("src/web/main.tsx", 'export const open = () => import("./next/chat/screens.ts");')).toEqual(["main.tsx entry"]);
+  });
+
+  it("keeps recovery parts inside the desktop branch, including before the entry loads", () => {
+    const shell = `import { Loader } from "./ui/loader.tsx";
+      import { Button, TargetButton } from "./ui/button.tsx";
+      function DesktopRecovery() { return <Loader />; }
+      function Desktop() { return <DesktopRecovery />; }
+      export function App() { return !mobile ? <Desktop /> : <Button />; }`;
+    const scan = (source: string) => check({ "src/web/App.tsx": source });
+    expect(scan(shell)).toEqual([]);
+    for (const code of [shell.replace("!mobile", "mobile"), shell.replace("<Button />", "<DesktopRecovery />"),
+      shell.replace("<Loader />", "<TargetButton />"), shell + "export { Desktop };", shell.replace("<Button />", "<Loader />")]) {
+      expect(scan(code), code).toContain("App.tsx outgoing");
+    }
+    expect(scan(shell.replace("<Loader />", "<Button />"))).toContain("App.tsx entry");
+    for (const code of ['import(path)', 'const mode = "desktop-progress"', 'sessionStorage.getItem("agent-hub.desktopProgress.v1")']) {
+      expect(scan(code), code).toContain("App.tsx entry");
+    }
   });
 
   it("lets only the entry load areas and set their scope", () => {
@@ -938,7 +956,7 @@ describe("what connects old and new code", () => {
     ["on demand", 'export const RowTest = async () => { const { TargetButton } = await import("../ui/button.tsx"); return <TargetButton />; };'],
     ["on demand in a callback", 'import { lazy } from "react"; export const RowTest = lazy(() => import("../ui/button.tsx").then((ui) => ({ default: ui.TargetButton })));'],
     ["while it is pending", 'import { TargetTextarea } from "../ui/input.tsx"; export const RowTest = () => <TargetTextarea />;'],
-  ])("keeps a target part out of the outgoing desktop and mobile when it is taken %s", (_name, code, extra) => {
+  ])("keeps a target part out of mobile and shared code when it is taken %s", (_name, code, extra) => {
     for (const dir of ["mobile", "components"]) expect(outgoing(dir, code, extra), dir).toEqual([`${dir}/RowTest.tsx outgoing`]);
   });
 
@@ -957,7 +975,7 @@ describe("what connects old and new code", () => {
     ["types", 'import type { TargetButton } from "../ui/button.tsx"; import { type TargetIconButton } from "../ui/button.tsx"; type A = typeof TargetButton | typeof TargetIconButton | import("../ui/button.tsx").Props; export const RowTest = (props: A) => null;'],
     ["a namespace for its types", 'import * as ui from "../ui/button.tsx"; export const RowTest = (props: typeof ui.TargetButton) => null;'],
     ["a namespace without target parts", 'import * as data from "../data.ts"; export const RowTest = () => String(data);'],
-  ])("lets the outgoing desktop and mobile use %s", (_name, code, extra) => {
+  ])("lets mobile and shared code use %s", (_name, code, extra) => {
     for (const dir of ["mobile", "components"]) expect(outgoing(dir, code, extra), dir).toEqual([]);
   });
 

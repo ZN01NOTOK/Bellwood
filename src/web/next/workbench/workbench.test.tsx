@@ -3,18 +3,14 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App.tsx";
 import { localClient } from "../../client.ts";
-import { startDesktop } from "../../desktop-start.ts";
+import { startShell } from "../../desktop-start.ts";
 import { resetQueryClient } from "../../query-client.ts";
 import { pointerClick } from "../../test-pointer.ts";
 import { changeOf, FakeApi, FakeWebSocket, TEST_BOOT_ID, installFakeWebSocket, makeConvSnapshot, makeFolder, makeMessage, makePm, makeProject, makeSnapshot, makeWorkerConversation, type Reply } from "../../test-utils.ts";
 import { useRegisterUnsaved } from "../../unsaved-guard.tsx";
 import type { DesktopViews } from "../views.tsx";
-import { screens } from "./screens.ts";
 
-const slots = vi.hoisted(() => {
-  vi.stubEnv("MODE", "desktop-progress");
-  return { edit: false, settings: false };
-});
+const slots = vi.hoisted(() => ({ edit: false, settings: false }));
 vi.mock("../views.tsx", async (load) => {
   const { desktopViews } = await load<typeof import("../views.tsx")>();
   const views: DesktopViews = {
@@ -36,7 +32,6 @@ beforeEach(() => {
   slots.edit = false;
   slots.settings = false;
   localStorage.clear();
-  sessionStorage.setItem("agent-hub.desktopProgress.v1", "new");
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
   const observers = new Set<() => void>();
   vi.stubGlobal("ResizeObserver", class {
@@ -78,7 +73,7 @@ async function open(hash = "#/c/1", workerEnded = true, setup?: (api: FakeApi) =
   setup?.(api);
   api.install();
   installFakeWebSocket();
-  startDesktop(screens.length);
+  startShell();
   await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).not.toHaveLength(0));
   act(() => FakeWebSocket.last.open());
@@ -214,7 +209,8 @@ it.each([1280, 700, 580])("opens Settings from the projects at %i px while a col
   if (!projects()) await user.click(screen.getByRole("button", { name: "Open projects" }));
   await user.click(within(projects()!).getByRole("button", { name: "Settings" }));
   const settings = await screen.findByRole("dialog", { name: "Settings" });
-  expect(within(settings).getByRole("switch", { name: "New desktop" })).toBeChecked();
+  expect(within(settings).getByRole("combobox", { name: "Interface scale" })).toBeEnabled();
+  expect(within(settings).queryByRole("switch", { name: "New desktop" })).toBeNull();
   expect(location.hash).toBe("#/settings/scale");
   await user.click(within(settings).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -497,6 +493,7 @@ it("guards a side chat over a Worker and returns to that Worker with the origina
   await user.click(within(draft).getByRole("button", { name: "Back" }));
   await answer("Discard");
   expect(await screen.findByRole("region", { name: "#9 Fix the double charge" })).toBeInTheDocument();
+  await waitFor(() => expect(start()).toHaveFocus());
   expect(within(chat()).getByRole("log")).toBe(log);
   expect(location.hash).toBe("#/w/90");
 });

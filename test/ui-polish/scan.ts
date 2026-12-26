@@ -28,6 +28,7 @@ async function sample(browser: Browser, backend: Backend, job: Job, dir: string,
   page.on("pageerror", error => errors.push(error.message));
   const p = probe(page, result, dir);
   try {
+    if (id === "worker") await applyPatch(page, "workers-busy");
     if (id === "settings") {
       await applyPatch(page, "resources-attention");
       // Headless Chromium denies notifications even with context permissions.
@@ -45,7 +46,7 @@ async function sample(browser: Browser, backend: Backend, job: Job, dir: string,
       return [el.dataset.uiTheme, el.dataset.uiScale, win.innerWidth, win.innerHeight, win.matchMedia("(pointer: coarse)").matches];
     });
     await p.check("Desktop", "coverage", actual.join("/"), [theme, scale, width, height, touch].join("/"));
-    await p.check("Desktop shell", "coverage", await page.locator('[data-shell="desktop"]').first().isVisible(), true);
+    await p.check("Desktop shell", "coverage", await page.locator('html[data-start-shell="desktop"] [data-area="workbench"]').first().isVisible(), true);
     await p.inspect("Root", root, { fontSize: p.spec.root + "px" });
     await measureScene(p, id);
     if (Object.keys(result.states).length === 1) await p.check(screens[id], "coverage", "environment only", "measured scene");

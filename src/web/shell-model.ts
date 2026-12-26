@@ -39,7 +39,7 @@ import { totalRunningWorkers } from "../shared/reminders.ts";
 import { openCard } from "./kept-cards.ts";
 import { useDeviceReminders, type ConversationRef, type NoticedCard } from "./notify.ts";
 import { useAccount } from "./settings-model.ts";
-import { useDraftStore, useStagingStore } from "./upload.ts";
+import { draftRevision, useDraftStore, useStagingStore } from "./upload.ts";
 import { mobileBack } from "./mobile/back.ts";
 import type { InfoPage, SettingsSection } from "./route.ts";
 import { useWorkbenchNav } from "./workbench-nav.ts";
@@ -369,22 +369,19 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       const key = keyOf(id);
       const slot = drafts.of(key);
       const pick = slot.getPick();
-      if (files.length === 0 && text.startsWith("/")) {
-        return hub.sendChecked(id, text, pick).then(() => {
-          slot.clearIfMatch(text);
-          slot.clearPickIfMatch(pick);
-        });
-      }
-      if (files.length === 0) {
+      if (files.length === 0 && !text.startsWith("/")) {
         slot.set("");
         slot.setPick(null);
         hub.send(id, text, pick);
         return;
       }
-      return hub.sendWithFiles(id, text, files, pick).then(() => {
-        slot.clearIfMatch(text);
+      const revision = draftRevision(slot);
+      const staged = staging.of(key);
+      const pending = files.length ? hub.sendWithFiles(id, text, files, pick) : hub.sendChecked(id, text, pick);
+      return pending.then(() => {
+        if (draftRevision(slot) === revision) slot.clearIfMatch(text);
         slot.clearPickIfMatch(pick);
-        staging.of(key).removeSent(files);
+        if (files.length) staged.removeSent(files);
       });
     },
     [keyOf, drafts, hub, staging],

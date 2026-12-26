@@ -1,13 +1,12 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { terminalTargetOf, type ListTerminalsResponse, type Pm, type ProjectFolder } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { guardedQueryFn, useHubQueryClient } from "../query-client.ts";
-import { readRootRemPx } from "../shell-layout.ts";
 import {
-  clampTerminalPaneHeightPx, invalidateProjectTerminal, isTerminalEligible,
-  projectTerminalGenId, projectTerminalKey, readTerminalPaneHeightRem, resolveNextTerminalTarget,
-  TERMINAL_HEIGHT_STORAGE_KEY, terminalTriggerStateOf,
+  invalidateProjectTerminal, isTerminalEligible,
+  projectTerminalGenId, projectTerminalKey, resolveNextTerminalTarget,
+  terminalTriggerStateOf,
 } from "../terminal-model.ts";
 import { ProjectTerminalPane, ProjectTerminalTrigger } from "./ProjectTerminalPane.tsx";
 import { TERMINAL_STATUS_REFRESH_MS } from "../limits.ts";
@@ -23,14 +22,14 @@ export function ConversationTerminalSlot({ slot }: { slot: keyof Context }) {
   return useContext(Placement)[slot];
 }
 
-type Props = { pm: Pm | null; folders: ProjectFolder[]; readOnly: boolean; mobile: boolean; children: ReactNode };
+type Props = { pm: Pm | null; folders: ProjectFolder[]; readOnly: boolean; children: ReactNode };
 
 export function ConversationTerminal(props: Props) {
   return isTerminalEligible({ ...props, routerActive: false }) && props.pm
     ? <TerminalController {...props} pm={props.pm} /> : props.children;
 }
 
-function TerminalController({ pm, folders, readOnly, mobile, children }: Props & { pm: Pm }) {
+function TerminalController({ pm, folders, readOnly, children }: Props & { pm: Pm }) {
   const client = useClient();
   const qc = useHubQueryClient();
   const input = useRef<TerminalInput | null>(null);
@@ -43,10 +42,6 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
     if (focusOnMount.current) handle?.focus();
   }, []);
   const scope = useRef<HTMLDivElement>(null);
-  const [bodyHeight, setBodyHeight] = useState(0);
-  const [rem, setRem] = useState(readRootRemPx);
-  const [preferred, setPreferred] = useState<number | null>(null);
-  const [dragged, setDragged] = useState(false);
   const { state, dispatch, buffer, pendingFolder, setPendingFolder, open, restartTarget, end } = useProjectTerminal({
     pmId: pm.id, folders, onRequest(requestSeq) {
       focusOnMount.current = true;
@@ -78,60 +73,18 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
   const toggle = () => {
     if (readOnly) return;
     if (state.open) return hide();
-    let saved: number | null = null;
-    try { saved = readTerminalPaneHeightRem(window.localStorage); } catch {}
-    setPreferred(saved);
-    setDragged(saved !== null);
     const target = running
       ? terminalTargetOf(running)
       : resolveNextTerminalTarget(folders, state.target);
     void open(target, running?.id ?? state.terminalId ?? undefined);
   };
   useTerminalShortcut(toggle, readOnly);
-  useLayoutEffect(() => {
-    if (mobile || !state.open) return;
-    const chat = scope.current?.closest(".chat-text");
-    const header = chat?.querySelector("header");
-    if (!chat || !header) return;
-    const viewport = chat.closest<HTMLElement>(".desktop-viewport");
-    const initialScroll = viewport?.scrollLeft ?? 0;
-    let adjusted = initialScroll;
-    const measure = () => {
-      setBodyHeight(chat.getBoundingClientRect().bottom - header.getBoundingClientRect().bottom);
-      setRem(readRootRemPx());
-      const panel = viewport?.querySelector('[data-panel][id="panel"]');
-      if (viewport && panel) {
-        const overflow = panel.getBoundingClientRect().right - viewport.getBoundingClientRect().right;
-        if (overflow > 0 && chat.getBoundingClientRect().width + panel.getBoundingClientRect().width <= viewport.clientWidth) {
-          viewport.scrollLeft += overflow;
-          adjusted = viewport.scrollLeft;
-        }
-      }
-    };
-    measure();
-    const resize = new ResizeObserver(measure);
-    resize.observe(chat);
-    resize.observe(header);
-    if (viewport) resize.observe(viewport);
-    return () => {
-      resize.disconnect();
-      if (viewport && viewport.scrollLeft === adjusted) viewport.scrollLeft = initialScroll;
-    };
-  }, [mobile, state.open]);
-  const height = clampTerminalPaneHeightPx({ preferredRem: preferred, bodyHeightPx: bodyHeight, remPx: rem, dragged });
-  const changeHeight = (px: number, commit: boolean) => {
-    setDragged(true);
-    setPreferred(px / rem);
-    if (commit) try { localStorage.setItem(TERMINAL_HEIGHT_STORAGE_KEY, String(px / rem)); } catch {}
-  };
   const sendInput = (data: string) => {
     buffer.current?.send(data);
     input.current?.focus();
   };
   const pane = state.open && <div ref={scope} className="contents">
-    <ProjectTerminalPane state={state} folders={folders} mobile={mobile} {...height}
-      onResizeHeightPx={(px) => changeHeight(px, false)} onCommitHeightPx={(px) => changeHeight(px, true)}
-      onResetHeight={() => { setPreferred(null); setDragged(false); try { localStorage.removeItem(TERMINAL_HEIGHT_STORAGE_KEY); } catch {} }}
+    <ProjectTerminalPane state={state} folders={folders}
       onHide={hide} onSelectFolder={(id) => {
         if (state.status === "running") setPendingFolder(id);
         else void open({ kind: "folder", folderId: id });

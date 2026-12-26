@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { PRODUCT_NAME, type UpdateAvailable } from "../../shared/index.ts";
 import { cn } from "../lib/utils.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { Download, ExternalLink } from "../ui/icons.ts";
 import { BusyIcon } from "../ui/status-glyphs.tsx";
@@ -14,7 +13,6 @@ import {
   useDismissedUpdate,
   useUpdateStatus,
 } from "../update-model.ts";
-import { INLINE_LINK_CLASS } from "./Deliverables.tsx";
 import { INFO_ROW, InfoAction, ReadonlyValue, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
 const INLINE_ACTION = "info-action touch-target";
@@ -28,9 +26,6 @@ function InlineLink({ href, children }: { href: string; children: ReactNode }) {
 }
 
 function ReleaseNotes({ href }: { href: string }) {
-  if (!useMobileShell()) {
-    return <a className={INLINE_LINK_CLASS} href={href} target="_blank" rel="noreferrer">Release notes</a>;
-  }
   return (
     <InlineLink href={href}>
       Release notes

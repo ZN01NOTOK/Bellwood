@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "../../shared/index.ts";
-import { useDesktopStart } from "../desktop-start.ts";
+import { startShell } from "../desktop-start.ts";
 import { REPLY_PLAY } from "../limits.ts";
 import { PlaybackRecovery } from "../playback-recovery.ts";
 import { createLiveStreamStore } from "../stream-store.ts";
@@ -168,8 +168,7 @@ describe("the player of one conversation", () => {
   });
 
   it("ends the queue on the first draw after JavaScript was paused and stops listening on exit", () => {
-    const initial = useDesktopStart.getState();
-    useDesktopStart.setState({ look: "new", mobile: false });
+    startShell();
     const streams = createLiveStreamStore();
     const recovery = new PlaybackRecovery({}, streams);
     const player = new ReplyPlayer(reader);
@@ -188,7 +187,7 @@ describe("the player of one conversation", () => {
     } finally {
       leave();
       recovery.dispose();
-      useDesktopStart.setState(initial, true);
+      delete document.documentElement.dataset.startShell;
     }
   });
 

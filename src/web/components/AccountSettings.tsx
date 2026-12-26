@@ -7,11 +7,10 @@ import { platformLabel } from "../devices.ts";
 import { cn } from "../lib/utils.ts";
 import { useAccount } from "../settings-model.ts";
 import type { RelayDraftApi } from "../settings-drafts.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { PlatformIcon } from "./DeviceBadges.tsx";
-import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
+import { InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
 const RELAY_TEXT: Readonly<Record<RelayConnectionState, string>> = {
   connecting: "Connecting to relay…",
@@ -101,7 +100,6 @@ function ApprovalRow({ account, approval, joining }: { account: Account; approva
 }
 
 function SignInRow({ account, lastError, draft }: { account: Account; lastError: string | null; draft?: RelayDraftApi }) {
-  const mobile = useMobileShell();
   const [localUrl, setLocalUrl] = useState("");
   const [localCustom, setLocalCustom] = useState(false);
   const custom = draft ? draft.open : localCustom;
@@ -119,7 +117,7 @@ function SignInRow({ account, lastError, draft }: { account: Account; lastError:
   };
 
   const actions = (
-    <span className={cn("info-actions py-0.5 pointer-coarse:gap-y-2.5", mobile ? "justify-end" : "w-full justify-between")}>
+    <span className="info-actions py-0.5 pointer-coarse:gap-y-2.5 justify-end">
       <InfoAction aria-expanded={custom} onClick={() => setCustom(!custom)}>
         {custom ? "Default relay" : "Relay…"}
       </InfoAction>
@@ -138,14 +136,7 @@ function SignInRow({ account, lastError, draft }: { account: Account; lastError:
         submitSignIn();
       }}
     >
-      {mobile ? (
-        <SettingsRow label="GitHub" error={!custom ? signInError : null}>{() => actions}</SettingsRow>
-      ) : (
-        <>
-          <div className={INFO_ROW}>{actions}</div>
-          {!custom && signInError && <RowError error={signInError} />}
-        </>
-      )}
+      <SettingsRow label="GitHub" error={!custom ? signInError : null}>{() => actions}</SettingsRow>
       {custom && (
         <div className="grid grid-cols-1 gap-3 pt-2 pb-1">
           <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">

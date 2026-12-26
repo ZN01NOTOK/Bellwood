@@ -29,8 +29,10 @@ export interface StopControl {
   onStop: () => void;
 }
 
+export type StopSession = Pick<SessionState, "activity" | "conversationId" | "sessionId" | "activeTurnId" | "stopId" | "settledStopId">;
+
 export function useStop(
-  session: SessionState | null,
+  session: StopSession | null,
   requestStop: (() => Promise<StopRequestResult>) | null,
   queued = false,
 ): StopControl {

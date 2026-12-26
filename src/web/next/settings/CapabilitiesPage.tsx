@@ -41,7 +41,7 @@ export function CapabilitiesPage({ context, onClose, back }: { back?: RefObject<
           onValueChange={id => pick({ device: target.deviceKey, pmId: Number(id) })} />
       } />}
       {router && host?.multiDevice && <TargetSettingsRow label="Hosted on" value={host.name}
-        {...(context.devices && context.onSectionChange ? { onOpen: () => context.onSectionChange?.("computers") } : {})} />}
+        {...(context.onSectionChange ? { onOpen: () => context.onSectionChange?.("channels") } : {})} />}
     </CapabilityPanel>
   );
 }

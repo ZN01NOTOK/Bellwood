@@ -1,16 +1,18 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import { ProjectTerminalTrigger } from "./components/ProjectTerminalPane.tsx";
 import { WorkPanelDetailHeader } from "./components/WorkPanel.tsx";
 import { SideChatHeaderButton } from "./components/SideChatTriggers.tsx";
 import { WorkerDetailHeader } from "./components/WorkerDetail.tsx";
-import { HEADER_ICON, HEADER_TOOL_CLASS, SHELL_CHAT_MIN_REM } from "./limits.ts";
+import { HEADER_ICON } from "./limits.ts";
 import { FakeApi, installFakeWebSocket, makeConvSnapshot, makeFolder, makePm, makeProject, makeSnapshot } from "./test-utils.ts";
 
+beforeAll(async () => { await import("./next/index.tsx"); });
+
 afterEach(() => {
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -18,6 +20,7 @@ afterEach(() => {
 function boot(coarse: boolean, opts: { withProject?: boolean; archived?: boolean } = {}) {
   const { withProject = true, archived = false } = opts;
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: coarse && query.includes("coarse"), addEventListener() {}, removeEventListener() {} }));
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: coarse ? 390 : 1280 });
   history.replaceState(null, "", "/#/c/1");
   const project = withProject ? { projects: [makeProject({ id: 1, pmId: 1, conversationId: 1 })], folders: [makeFolder({ projectId: 1 })] } : {};
   new FakeApi(makeSnapshot({ ...project, pms: [makePm({ id: 1, name: "Fern", archivedAt: archived ? 1 : null })], conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, title: "Fern" } })] })).install();
@@ -26,53 +29,41 @@ function boot(coarse: boolean, opts: { withProject?: boolean; archived?: boolean
 }
 
 describe("conversation header slots", () => {
-  it("keeps the work panel toggle in its own slot beside the tools on desktop", async () => {
-    boot(false);
-    const toggle = await screen.findByRole("button", { name: "Show work panel" });
-    const header = toggle.closest("header");
-    expect(header).toHaveClass("chat-head");
-    expect(toggle.closest(".chat-head-toggle")).not.toBeNull();
-    expect(toggle.closest(".chat-head-tools")).toBeNull();
-    const tools = header?.querySelector(".chat-head-tools");
-    expect(tools).not.toBeNull();
-    for (const name of ["Side chat", "Browse project files"]) expect(within(tools as HTMLElement).getByRole("button", { name })).toBeInTheDocument();
+  it.each([
+    [{}, ["Side chat", "Terminal", "Files", "Work"]],
+    [{ withProject: false }, ["Side chat", "Terminal", "Work"]],
+    [{ withProject: false, archived: true }, ["Work"]],
+  ] as const)("orders the available desktop actions for %j", async (opts, names) => {
+    boot(false, opts);
+    const work = await screen.findByRole("button", { name: "Work" });
+    const header = work.closest("header")!;
+    expect(within(header).getAllByRole("button").filter(button => button.hasAttribute("aria-pressed"))
+      .map(button => button.getAttribute("aria-label"))).toEqual(names);
+    expect(work).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(work);
+    expect(work).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("region", { name: "Work" })).toBeVisible();
   });
 
-  it.each([false, true])("reveals an overflowing project name only on desktop keyboard focus (mobile: %s)", async (mobile) => {
-    boot(mobile);
+  it("gives only clipped project names a desktop title", async () => {
+    boot(false);
+    const title = within(await screen.findByRole("heading", { name: "Fern" })).getByText("Fern");
+    let width = 40;
+    Object.defineProperties(title, { clientWidth: { get: () => width }, scrollWidth: { get: () => 80 } });
+    fireEvent.pointerEnter(title);
+    expect(title).toHaveAttribute("title", "Fern");
+    width = 80;
+    fireEvent.pointerEnter(title);
+    expect(title).not.toHaveAttribute("title");
+  });
+
+  it("keeps the mobile profile free of desktop tooltips even when clipped", async () => {
+    boot(true);
     const profile = await screen.findByRole("button", { name: "View Fern's profile" });
     const title = within(profile).getByRole("heading", { name: "Fern" });
-    let width = 80;
-    Object.defineProperties(title, { clientWidth: { get: () => width }, scrollWidth: { get: () => 80 } });
+    Object.defineProperties(title, { clientWidth: { value: 40 }, scrollWidth: { value: 80 } });
     act(() => profile.focus());
     expect(screen.queryByRole("tooltip")).toBeNull();
-    act(() => profile.blur());
-    width = 40;
-    act(() => profile.focus());
-    if (mobile) {
-      expect(screen.queryByRole("tooltip")).toBeNull();
-      return;
-    }
-    expect(screen.getByRole("tooltip")).toHaveTextContent("Fern");
-    expect(profile).toHaveAccessibleDescription("Fern");
-    fireEvent.keyDown(profile, { key: "Escape" });
-    expect(screen.queryByRole("tooltip")).toBeNull();
-    expect(profile).toHaveFocus();
-  });
-
-  it("leaves the tools slot empty when an archived conversation has no tools, so the compact grid adds no second row", async () => {
-    boot(false, { withProject: false, archived: true });
-    const toggle = await screen.findByRole("button", { name: "Show work panel" });
-    expect(toggle.closest("header")?.querySelector(".chat-head-tools")).toBeEmptyDOMElement();
-  });
-
-  it("shows Side chat and Open terminal and hides Browse project files for an unarchived PM with no project", async () => {
-    boot(false, { withProject: false });
-    const toggle = await screen.findByRole("button", { name: "Show work panel" });
-    const tools = toggle.closest("header")?.querySelector(".chat-head-tools") as HTMLElement;
-    expect(within(tools).getByRole("button", { name: "Side chat" })).toBeInTheDocument();
-    expect(within(tools).getByRole("button", { name: "Open terminal" })).toBeInTheDocument();
-    expect(within(tools).queryByRole("button", { name: "Browse project files" })).toBeNull();
   });
 
   it("keeps the mobile header actions in order with the toggle last", async () => {
@@ -123,14 +114,11 @@ describe("header line icons", () => {
 
   it("gives the three header tools one color, height, and hover recipe", async () => {
     boot(false);
-    const state = { visible: true, label: "Open terminal", expanded: false, disabled: false, runningDot: false } as const;
-    const { unmount } = render(<ProjectTerminalTrigger state={state} onToggle={() => {}} />);
-    const terminal = screen.getByRole("button", { name: "Open terminal" });
-    unmount();
-    const side = await screen.findByRole("button", { name: "Side chat" });
-    const files = await screen.findByRole("button", { name: "Browse project files" });
-    for (const button of [side, terminal, files]) for (const name of HEADER_TOOL_CLASS.split(" ")) expect(button).toHaveClass(name);
-    for (const button of [side, terminal, files]) expect(button).toHaveClass("size-8", "rounded-full");
+    const tools = await Promise.all(["Side chat", "Terminal", "Files"].map(name => screen.findByRole("button", { name })));
+    for (const button of tools) {
+      expect(button.className).toBe(tools[0]!.className);
+      expect(icon(button)).toBeInTheDocument();
+    }
   });
 
   it("draws the work panel Close and Worker detail menu at the same level", () => {
@@ -154,53 +142,4 @@ describe("header line icons", () => {
       expect(icon(button)).toHaveAttribute("stroke-width", String(HEADER_ICON.strokeWidth));
     }
   });
-});
-
-function stripCssComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, "");
-}
-
-function extractAtRuleBodies(css: string, prelude: string): string[] {
-  const clean = stripCssComments(css);
-  const escaped = prelude.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
-  const matcher = new RegExp(`(?:^|[}{;\\s])${escaped}\\s*\\{`, "g");
-  const bodies: string[] = [];
-  for (const match of clean.matchAll(matcher)) {
-    const open = match.index + match[0].length - 1;
-    let depth = 0;
-    let quote: string | null = null;
-    for (let i = open; i < clean.length; i++) {
-      const ch = clean[i];
-      if (quote) {
-        if (ch === "\\") i++;
-        else if (ch === quote) quote = null;
-        continue;
-      }
-      if (ch === '"' || ch === "'") quote = ch;
-      else if (ch === "{") depth++;
-      else if (ch === "}" && --depth === 0) {
-        bodies.push(clean.slice(open + 1, i));
-        break;
-      }
-    }
-  }
-  return bodies;
-}
-
-describe("conversation header container query", () => {
-  it("switches .chat-head to a two-row grid below 17rem so desktop 3-column headers stay single-row", () => {
-    const css = readFileSync("src/web/styles.css", "utf8");
-    const clean = stripCssComments(css);
-    expect(clean).toMatch(/(?:^|[}{;\s])\.chat-main\s*\{[^}]*container:\s*chat\s*\/\s*inline-size/);
-    const wrapRem = 17;
-    expect(wrapRem).toBeLessThan(SHELL_CHAT_MIN_REM);
-    const compactBlocks = extractAtRuleBodies(css, `@container chat (max-width: ${wrapRem}rem)`);
-    expect(
-      compactBlocks.some((body) =>
-        /(?:^|[}{;\s])\.chat-head(?![-\w])[^{}]*\{[^}]*grid-template-areas:\s*"lead toggle"\s*"tools tools"/.test(body),
-      ),
-    ).toBe(true);
-    expect(clean).toMatch(/(?:^|[}{;\s])\.chat-head-tools:empty\s*\{\s*display:\s*none/);
-  });
-
 });

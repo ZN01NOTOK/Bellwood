@@ -284,8 +284,10 @@ export function useStagingStore<K extends string | number>() {
           if (current.busy) return;
           change((s) => ({ ...s, files: s.files.filter((f) => f.key !== fileKey), notice: null }));
         },
-        removeSent: sent => change(s => s.files.some(f => sent.includes(f.file))
-          ? { ...s, files: s.files.filter(f => !sent.includes(f.file)) } : s),
+        removeSent: sent => {
+          const keys = new Set(slot.files.filter(item => sent.includes(item.file)).map(item => item.key));
+          change(s => s.files.some(f => keys.has(f.key)) ? { ...s, files: s.files.filter(f => !keys.has(f.key)) } : s);
+        },
         dismissNotice: () => {
           if ((slots.get(key) ?? EMPTY_SLOT).notice === null) return;
           change((s) => ({ ...s, notice: null }));
@@ -358,6 +360,9 @@ export interface DraftSlot {
   restore: (text: string, workerPick: WorkerPick | null) => void;
 }
 
+const revisions = new WeakMap<DraftSlot, number>();
+export const draftRevision = (draft: DraftSlot) => revisions.get(draft) ?? 0;
+
 interface DraftEntry {
   slot: DraftSlot;
   gc: () => void;
@@ -410,7 +415,10 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
       else gc();
     };
     const set = (value: string) => {
-      if (store.getState() !== value) store.setState(value, true);
+      if (store.getState() !== value) {
+        revisions.set(slot, draftRevision(slot) + 1);
+        store.setState(value, true);
+      }
       keepIf(value !== "");
     };
     const setPick = (next: WorkerPick | null) => {

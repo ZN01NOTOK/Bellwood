@@ -1,7 +1,9 @@
-import type { MessageId } from "../../../../shared/index.ts";
+import type { MessageId, TaskNode } from "../../../../shared/index.ts";
 import { endsAccess, useStepsForYou, useWaiting } from "../../../data-view.ts";
 import type { ReadView } from "../../../data-view.ts";
 import { useClient } from "../../../device-scope.tsx";
+import { waitingRowOf } from "../../../work-overview-model.ts";
+import { showStepUserCard } from "../../../work-panel-model.ts";
 import type { RefreshSource } from "./refresh-notice.ts";
 
 /** Opens a card on the message box of its project, and the message that asked when there is one. */
@@ -34,6 +36,11 @@ export function useNeedsYou(pmId: number, openCard?: OpenCard) {
     if (!view.error || !view.retry || (view === steps && view.error.cause === cards.error?.cause)) continue;
     refresh.push({ failure: "check", view, restart: view.retry, checking: false });
   }
-  return { lines, count, denied, online, refresh, loading: sources.some((source) => source.firstRead),
+  /** What a step of a running graph waits for you to answer or do. */
+  const lineOf = (node: TaskNode): Need | undefined => {
+    const row = showStepUserCard(node, "active") ? waitingRowOf({ cards: cards.data ?? [], steps: steps.data ?? [] }, node) : undefined;
+    return row && lines.find(({ key }) => key === row.key);
+  };
+  return { lines, lineOf, count, denied, online, refresh, loading: sources.some((source) => source.firstRead),
     unread: cards.data === undefined && steps.data === undefined };
 }

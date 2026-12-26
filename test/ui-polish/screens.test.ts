@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { JUDGE_MAX_CONCURRENT, VIEWPORTS } from "./limits.ts";
 import { PATCH_NAMES } from "./patches.ts";
+import { PHONE_STEPS } from "./phone-steps.ts";
 import { SCREEN_AREAS, SCREEN_INVENTORY, SCREEN_STEPS, batchShots, expandShots, inventoryMarkdown, judgeWaves, type ScreenSpec, type Shot } from "./screens.ts";
 
 const fake = (id: string, viewports: ScreenSpec["viewports"] = ["desktop"]): ScreenSpec => ({
@@ -33,6 +34,18 @@ describe("界面清单", () => {
     expect(missing).toEqual([]);
     const extra = Object.keys(SCREEN_STEPS).filter((id) => !SCREEN_INVENTORY.some((s) => s.id === id));
     expect(extra).toEqual([]);
+  });
+
+  it("uses phone navigation for shared scenes and keeps the same crop contract", () => {
+    for (const [id, steps] of Object.entries(PHONE_STEPS)) {
+      const spec = SCREEN_INVENTORY.find(s => s.id === id);
+      expect(spec?.viewports, id).toContain("mobile");
+      expect(steps.filter(step => "crop" in step).length, id).toBe(spec?.focus === undefined ? 0 : 1);
+      for (const step of steps) if ("patch" in step) expect(PATCH_NAMES).toContain(step.patch);
+    }
+    for (const { id, viewports } of SCREEN_INVENTORY) {
+      if (id !== "shell.signed-out" && viewports.includes("mobile") && viewports.length > 1) expect(PHONE_STEPS[id], id).toBeDefined();
+    }
   });
 
   it("到达步骤里引的补丁名都在 PATCH_NAMES 里", () => {

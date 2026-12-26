@@ -3,7 +3,7 @@
 // 多次连按幂等、草稿保护、Agent 半截步骤保留，以及项目经理与 Worker 对话、全部 6 家厂商一致生效。
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_MESSAGE_BYTES, VENDOR_LIST, type StateSnapshot, type WorkerPick, type WsServerMessage } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import { Popover, PopoverContent } from "./ui/popover.tsx";
@@ -16,6 +16,8 @@ import {
   makeConvSnapshot,
   makeMessage,
   makePm,
+  makeFolder,
+  makeProject,
   makeSession,
   makeSnapshot,
   makeToolMessage,
@@ -27,6 +29,8 @@ import {
   sessionChange,
 } from "./test-utils.ts";
 
+beforeAll(async () => { await import("./next/index.tsx"); });
+
 let api: FakeApi;
 let unmountApp: (() => void) | undefined;
 
@@ -37,7 +41,7 @@ async function boot(snapshot: StateSnapshot = defaultSnapshot()) {
   api = new FakeApi(snapshot);
   api.install();
   installFakeWebSocket();
-  unmountApp = render(<App />).unmount;
+  unmountApp = (await act(async () => render(<App />))).unmount;
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
   await screen.findByRole("log", { name: "Messages" });
@@ -156,9 +160,9 @@ describe("按键冲突优先级守卫（不误触）", () => {
     expect(api.callsTo("POST", /\/stop$/)).toHaveLength(0);
   });
 
-  it("弹窗（Dialog）打开或焦点在左栏搜索框时，按 Esc 只处理弹层/搜索框，绝不误暂停或回退底层对话", async () => {
+  it("弹窗（Dialog）打开或焦点在文件搜索框时，按 Esc 只处理弹层/搜索框，绝不误暂停或回退底层对话", async () => {
     const user = userEvent.setup();
-    const ws = await boot();
+    const ws = await boot({ ...defaultSnapshot(), projects: [makeProject({ conversationId: 1 })], folders: [makeFolder(), makeFolder({ id: 2, path: "/work/bar", isMain: false })] });
     push(ws, messageChange(11, "message.created", makeUserMessage({ id: 3, text: "正在跑的请求", status: "processing", createdAt: 7_000 })));
     push(ws, sessionChange(12, makeSession({ status: "running", activity: "working" })));
 
@@ -169,12 +173,12 @@ describe("按键冲突优先级守卫（不误触）", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(api.callsTo("POST", /\/stop$/)).toHaveLength(0);
 
-    // 聚焦左栏搜索框（两个以上对话时出现搜索框）
-    push(ws, { seq: 13, type: "pm.created", data: { pm: makePm({ id: 2, name: "老马" }) } });
-    push(ws, { seq: 14, type: "conversation.created", data: { conversation: { id: 2, kind: "pm", pmId: 2, projectId: null, title: "老马", createdAt: 8_000 } } });
-    const search = await screen.findByRole("searchbox");
+    await user.click(await screen.findByRole("button", { name: "Files" }));
+    const search = await screen.findByRole("textbox", { name: "Search files" });
     await user.click(search);
+    expect(search).toHaveFocus();
     await user.keyboard("{Escape}");
+    expect(api.callsTo("POST", /\/rewind$/)).toHaveLength(0);
     expect(api.callsTo("POST", /\/stop$/)).toHaveLength(0);
   });
 });
@@ -218,8 +222,8 @@ describe("第二次 Esc 回退内容到输入框", () => {
     expect(document.activeElement).toBe(box());
     expect(box().selectionStart).toBe("把鉴权逻辑抽成中间件".length);
     expect(box().selectionEnd).toBe("把鉴权逻辑抽成中间件".length);
-    expect(screen.getByRole("button", { name: /^Worker model:/ })).toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Worker model" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Workers: Codex .*High/ })).toBeInTheDocument();
+    expect(within(log()).queryByText(/^Workers:/)).not.toBeInTheDocument();
     expect(within(log()).queryByText("把鉴权逻辑抽成中间件")).not.toBeInTheDocument();
     await waitFor(() => expect(api.callsTo("POST", /\/conversations\/1\/rewind$/)).toHaveLength(1));
   });
@@ -284,7 +288,7 @@ describe("第二次 Esc 回退内容到输入框", () => {
 
   it("幂等性：回退一次后继续连按第 3、4、5 次 Esc，不会重复塞入，也绝不会翻出更早的历史消息", async () => {
     const user = userEvent.setup();
-    const ws = await boot(
+    await boot(
       makeSnapshot({
         pms: [makePm({ id: 1, name: "小林" })],
         conversations: [
@@ -331,7 +335,7 @@ describe("第二次 Esc 回退内容到输入框", () => {
     expect(within(log()).queryByText("帮我重构登录页")).not.toBeInTheDocument();
 
     // Agent 之前那轮（id=2）和被打断这一轮的工具步骤（id=4）分成独立的两个 turn，不混进上一轮
-    expect(log().querySelectorAll("[data-turn]")).toHaveLength(2);
+    expect(log().querySelectorAll(".t-reply")).toHaveLength(2);
   });
 
   it("带已上传附件的消息：文字回退进输入框，附件卡片变淡留在消息流不丢失；纯附件无文字消息不回退", async () => {
@@ -391,7 +395,7 @@ describe("交叉审查回归", () => {
 describe("跨项目经理（6 家厂商）与 Worker 对话一致生效", () => {
   it.each(VENDOR_LIST.map((v) => v.id))("项目经理使用厂商 %s 时 Esc 暂停与二次 Esc 回退一致生效", async (vendor) => {
     const user = userEvent.setup();
-    const ws = await boot(
+    await boot(
       makeSnapshot({
         pms: [makePm({ id: 1, name: "小林", vendor })],
         conversations: [
@@ -412,7 +416,7 @@ describe("跨项目经理（6 家厂商）与 Worker 对话一致生效", () => 
 
   it("Worker（Piece）对话里给 Worker 发消息后：第一次 Esc 暂停 Worker，第二次 Esc 回退到 Worker 输入框，不影响项目经理草稿", async () => {
     const user = userEvent.setup();
-    const ws = await boot(
+    await boot(
       makeSnapshot({
         pms: [makePm({ id: 1, name: "小林" })],
         conversations: [
@@ -438,7 +442,8 @@ describe("跨项目经理（6 家厂商）与 Worker 对话一致生效", () => 
     // 先在项目经理输入框留一句草稿，再点进 Worker 对话
     await user.type(box(), "给项目经理留的话");
     await user.click(within(log()).getByRole("button", { name: /修表格/ }));
-    const workerBox = await screen.findByPlaceholderText("Message 修表格…") as HTMLTextAreaElement;
+    const worker = await screen.findByRole("region", { name: /修表格/ });
+    const workerBox = await within(worker).findByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 
     // 在 Worker 对话按第一次 Esc 暂停，按第二次 Esc 回退到 Worker 输入框
     await user.keyboard("{Escape}");
@@ -450,7 +455,7 @@ describe("跨项目经理（6 家厂商）与 Worker 对话一致生效", () => 
     await waitFor(() => expect(api.callsTo("POST", /\/conversations\/30\/rewind$/)).toHaveLength(1));
 
     // 关闭 Worker 侧栏回到项目经理对话，项目经理自己的草稿完好无损
-    await user.click(screen.getByRole("button", { name: "Close work panel" }));
+    await user.click(within(worker).getByRole("button", { name: "Back" }));
     expect(box().value).toBe("给项目经理留的话");
   });
 });

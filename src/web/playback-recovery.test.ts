@@ -2,17 +2,18 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CHANGE_BUFFER_SIZE, DEFAULT_AGENT_VENDOR, WS_STALE_MS, type RouterCommandRecord, type StateSnapshot } from "../shared/index.ts";
 import { createClient } from "./client.ts";
 import { parseServerMessage, reconnectDelay } from "./connection.ts";
-import { useDesktopStart } from "./desktop-start.ts";
+import { startShell } from "./desktop-start.ts";
 import { DeviceHub } from "./device-hub.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { forwardReplyOf } from "./forward-reply.ts";
 import { REPLAY_TIMEOUT_MS } from "./limits.ts";
-import { checkPlaybackGap, isPlaybackReplay, onPlaybackRecovery, playbackEpoch, playbackHidden, playbackRecovering, replyReplayOf } from "./playback-recovery.ts";
+import { checkPlaybackGap, isPlaybackReplay, onPlaybackRecovery, playbackEpoch, playbackHidden, PlaybackRecovery, playbackRecovering, replyReplayOf } from "./playback-recovery.ts";
 import { ReplyPlayer } from "./reply-play/player.ts";
+import { createLiveStreamStore } from "./stream-store.ts";
 import { changeOf, FakeWebSocket, makeConvSnapshot, makeMessage, makeSession, makeSnapshot, makeUserMessage, messageChange, OTHER_BOOT_ID, sessionChange } from "./test-utils.ts";
+import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 
 const REMOTE = "0f0e0d0c-0b0a-4908-8706-050403020100";
-const initial = useDesktopStart.getState();
 const hubs: DeviceHub[] = [];
 const probes = new Map<FakeWebSocket, number[]>();
 
@@ -55,14 +56,14 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("WebSocket", Socket);
   visible(true);
-  useDesktopStart.setState({ look: "new", mobile: false, offered: true });
+  startShell();
 });
 
 afterEach(() => {
   for (const hub of hubs.splice(0)) hub.dispose();
   FakeWebSocket.reset();
   probes.clear();
-  useDesktopStart.setState(initial, true);
+  delete document.documentElement.dataset.startShell;
   Reflect.deleteProperty(document, "visibilityState");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -424,26 +425,63 @@ it("never proves an upstream or extends a quiet socket with a replay control fra
   expect(proxy.closedByClient).toBe(true);
 });
 
-it("stops lifecycle tracking on fallback, disposal and the mobile shell", async () => {
+it("stops probing a disposed device and keeps the phone shell through a resize", async () => {
   const { hub, socket } = await open();
   visible(false);
   visible(true);
   expect(ids(socket)).toEqual([1]);
-  useDesktopStart.setState(initial);
+  hub.dispose();
   expect(playbackRecovering(hub.store)).toBe(false);
-  const legacy = await open();
-  useDesktopStart.setState({ look: "new", mobile: true });
-  const mobile = await open();
+  let narrow = true;
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: narrow && query === MOBILE_SHELL_QUERY }));
+  startShell();
+  narrow = false;
+  const mobile = await open(REMOTE);
   visible(false);
   visible(true);
   expect(ids(socket)).toEqual([1]);
-  expect(ids(legacy.socket)).toEqual([]);
   expect(ids(mobile.socket)).toEqual([]);
-  useDesktopStart.setState({ look: "new", mobile: false });
-  const active = await open();
+  mobile.hub.dispose();
+  startShell();
+  narrow = true;
+  const active = await open(REMOTE);
+  expect(ids(active.socket)).toEqual([1]);
   active.hub.dispose();
   visible(false);
   expect(playbackHidden()).toBe(false);
+});
+
+it("checks the shell at start, survives a missing document and ignores a probe from before restart", () => {
+  delete document.documentElement.dataset.startShell;
+  const store = {};
+  const recovery = new PlaybackRecovery(store, createLiveStreamStore());
+  try {
+    vi.stubGlobal("document", undefined);
+    recovery.start();
+    expect(recovery.enabled).toBe(false);
+    vi.unstubAllGlobals();
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === MOBILE_SHELL_QUERY }));
+    recovery.start();
+    expect(recovery.enabled).toBe(false);
+    vi.unstubAllGlobals();
+    startShell();
+    const send = vi.fn();
+    recovery.start();
+    recovery.start();
+    recovery.connected(send, true);
+    expect(send.mock.calls).toEqual([[1]]);
+    recovery.dispose();
+    recovery.start();
+    recovery.connected(send, true);
+    expect(send.mock.calls).toEqual([[1], [2]]);
+    recovery.ready(1);
+    expect(playbackRecovering(store)).toBe(true);
+    recovery.ready(2);
+    expect(playbackRecovering(store)).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+    recovery.dispose();
+  }
 });
 
 it("keeps the initial local snapshot visible through a split reset and plays only the unseen suffix", async () => {

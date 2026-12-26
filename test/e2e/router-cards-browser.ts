@@ -93,7 +93,6 @@ async function open({ latency = 80, touch = false, watchReply = false }: Setup) 
   const start = Date.now() - 60_000;
   [BILLING, WEBSITE, NEWS].forEach((ask, i) => add(ask, start + i * 1000));
   const context = await browser.newContext({ viewport: { width: 1000, height: 1400 }, hasTouch: touch, locale: "en-US" });
-  await context.addInitScript(() => { sessionStorage.setItem("agent-hub.desktopProgress.v1", "new"); });
   const page = await context.newPage();
   if (watchReply) await watchRouterReply(page, asked.id);
   page.setDefaultTimeout(10_000);

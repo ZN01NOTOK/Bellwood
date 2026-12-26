@@ -1,9 +1,8 @@
 import { useState } from "react";
-import type { ShellContent, ShellModel } from "../../../components/WorkPanelShell.tsx";
 import { useClient } from "../../../device-scope.tsx";
 import { useHubQueryClient } from "../../../query-client.ts";
 import { useFetchedQuota } from "../../../quota.ts";
-import { quotaUsage } from "../../../selectors.ts";
+import type { quotaUsage } from "../../../selectors.ts";
 import { TargetIconButton } from "../../../ui/button.tsx";
 import { Popover, PopoverTrigger, TargetPopoverContent } from "../../../ui/popover.tsx";
 import { Row } from "../../../ui/row.tsx";
@@ -12,18 +11,22 @@ import { useUpdateReminder } from "../../../update-model.ts";
 import type { ListActions } from "./ProjectList.tsx";
 import { Usage } from "./Usage.tsx";
 
-export function Footer({ model, shell, actions }: { model: ShellModel; shell: ShellContent; actions: ListActions }) {
+export function Footer({ ready, fetchable, legacy, managed, actions }: {
+  ready: boolean;
+  fetchable: boolean;
+  legacy: ReturnType<typeof quotaUsage> | null;
+  managed: boolean;
+  actions: ListActions;
+}) {
+  const current = legacy === null;
   const offer = useUpdateReminder();
   const url = offer?.installer?.downloadUrl ?? offer?.releaseUrl;
   const [open, setOpen] = useState(false);
-  const current = model.state.server.currentQuota === true;
-  const ready = model.state.phase === "ready";
   // Read ahead, so that the window opens with the last reading in it.
   const { rows, statuses, loading, readFailed, refresh } = useFetchedQuota(useHubQueryClient(), useClient(), {
-    current, preload: current && ready, enabled: open && ready && (current || shell.quotaFetchable),
+    current, preload: current && ready, enabled: open && ready && (current || fetchable),
   });
-  const legacy = current ? [] : quotaUsage(model.state);
-  const blocks = current ? rows : [...legacy, ...rows];
+  const blocks = legacy === null ? rows : [...legacy, ...rows];
   return (
     <footer className="shrink-0 px-2 pt-2">
       {offer && url && (
@@ -31,7 +34,7 @@ export function Footer({ model, shell, actions }: { model: ShellModel; shell: Sh
       )}
       <div className="nw-footer flex min-w-0 items-center">
         <div className="min-w-0 flex-1">
-          {shell.deviceSettings && <Row name="Account" icon={User} onClick={actions.account} />}
+          {managed && <Row name="Account" icon={User} onClick={actions.account} />}
         </div>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>

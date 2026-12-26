@@ -2,6 +2,7 @@ import { act, cleanup, render, renderHook, waitFor } from "@testing-library/reac
 import { useEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { WorkPage, WorkQuery } from "../shared/task-groups.ts";
+import type { CompletedCursor } from "../shared/index.ts";
 import { ApiError, createClient } from "./client.ts";
 import { samePair, useWorkPage, type WorkResult } from "./data-view.ts";
 import { DeviceScope } from "./device-scope.tsx";
@@ -51,8 +52,38 @@ function computer(answer: Answer = paged, device: string | null = null) {
   const wrapper = ({ children }: { children: ReactNode }) => <DeviceScope client={client} server={makeSnapshot().server}>{children}</DeviceScope>;
   const open = (access = accessOf(), filter: WorkQuery = HISTORY) =>
     renderHook((props: { access: WorkAccess; filter: WorkQuery }) => useWorkPage(props.access, props.filter), { wrapper, initialProps: { access, filter } });
-  return { read, open };
+  return { client, read, open };
 }
+
+it("retries the same completed cursor on an older computer and clears rows on refusal", async () => {
+  const { client, read, open } = computer(paged, REMOTE);
+  const cursor = "opaque/3" as CompletedCursor;
+  const feed = vi.spyOn(client, "fetchCompletedWork")
+    .mockRejectedValueOnce(refused(503))
+    .mockResolvedValueOnce({ items: [worker(2)], next: cursor, total: 2 })
+    .mockRejectedValueOnce(refused(503))
+    .mockResolvedValueOnce({ items: [worker(1)], next: null, total: 2 })
+    .mockRejectedValueOnce(refused(403));
+  const access = accessOf(undefined, { completedOnly: true });
+  const { result, rerender } = open(access);
+  await waitFor(() => expect(result.current.failure).toBe("first"));
+  act(() => result.current.retry());
+  await waitFor(() => expect(rows(result.current.pages)).toEqual([2]));
+  act(() => result.current.next());
+  await waitFor(() => expect(result.current.failure).toBe("next"));
+  expect(rows(result.current.pages)).toEqual([2]);
+  act(() => result.current.retry());
+  await waitFor(() => expect(rows(result.current.pages)).toEqual([2, 1]));
+  expect(feed.mock.calls.map(call => call[1])).toEqual([null, null, cursor, cursor]);
+  rerender({ access: { ...access, online: false }, filter: HISTORY });
+  act(() => result.current.restart());
+  expect(rows(result.current.pages)).toEqual([2, 1]);
+  expect(feed).toHaveBeenCalledTimes(4);
+  rerender({ access, filter: HISTORY });
+  await waitFor(() => expect(access.revoke).toHaveBeenCalledWith(403));
+  expect(result.current.pages).toHaveLength(0);
+  expect(read).not.toHaveBeenCalled();
+});
 
 function held() {
   let resolve!: (page: WorkPage) => void;

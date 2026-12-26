@@ -56,7 +56,7 @@ See [verdict reuse](docs/review-and-merge.md#independent-verdict) and [per-head 
 - Ledger storage and schema: `src/daemon/store/**`, `migrations/**`
 - Device trust, relay, and Feishu: `src/daemon/mesh/**`, `src/relay/**`, `src/daemon/feishu/**`, `src/daemon/proxy.ts`
 - Review mechanism and its gate: `src/shared/review.ts`, `REVIEW.md`, `.github/**`, `scripts/review-stamp-gate.ts`, `scripts/post-review-stamp.ts`, `scripts/pr-body-sync.ts`, `scripts/migration-claims.ts`, `scripts/wait-checks.ts`
-- Desktop UI migration limits: `scripts/ui-debt-check.ts`, `src/shared/ui-target.ts`, `test/ui-*-guard.ts`, `test/ast-guard.ts`, `test/css-guard.ts`, `test/ui-area-css.ts`, `test/ui-graph.ts`, `test/ui-module-uses.ts`, `test/ui-static-value.ts`, `test/ui-legacy-baseline.json`
+- Desktop and mobile UI boundaries: `scripts/ui-debt-check.ts`, `src/shared/ui-target.ts`, `test/ui-*-guard.ts`, `test/ast-guard.ts`, `test/css-guard.ts`, `test/ui-area-css.ts`, `test/ui-graph.ts`, `test/ui-module-uses.ts`, `test/ui-static-value.ts`, `test/ui-legacy-baseline.json`
 - Release and packaging: `scripts/stage-*.ts`, `scripts/build-*.sh`, `scripts/release*.ts`
 
 ## Rules
@@ -145,7 +145,7 @@ Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552,
 
 Trigger: `src/web/**`, `src/shared/ui-target.ts`, `test/ui-legacy-*`
 
-Check: Trace typing and Back in drawers, expanded dialogs and mobile views through loading, disconnect and recovery, repeat visits to the same URL and direct links to older services. Verify intentional removals in the PR body and compare drafts, documents, loaded report pages, sender identity, read-only and archived states, unknown-value fallbacks and the same Worker's approvals and failures across search, grouped rows and totals. During migration, verify the final originals and registered exports, a single release gate for desktop and Settings, private preview failure and retry coverage, unchanged mobile behavior, and the rollback deadline in AGENTS.md. Reject mixed presentations and legacy debt increases. Require the removal list and evidence for retained mobile dependencies.
+Check: Trace typing and Back in drawers, expanded dialogs and mobile views through loading, disconnect and recovery, repeat visits to the same URL and direct links to older services. Verify intentional removals in the PR body and compare drafts, documents, loaded report pages, sender identity, read-only and archived states, unknown-value fallbacks and the same Worker's approvals and failures across search, grouped rows and totals. Check the ordinary build against the approved desktop and Settings screens. Verify registered exports, failure and retry, unchanged mobile behavior and the dependency path for each retained mobile component. Reject alternate desktop builds, mixed presentations and UI debt increases.
 
 Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635, #646, #648, #649, #664, #705, #738, #741, #747, #749, #750, #752, #757, #771, #773
 

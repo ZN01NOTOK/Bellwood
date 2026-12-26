@@ -21,7 +21,7 @@ export interface SideChatDraftPaneProps {
   draft: DraftSlot;
   staging: StagedFiles;
   mobile?: boolean;
-  layout?: "side" | "sheet" | "page";
+  layout?: "page";
   sending?: boolean;
   error?: string;
   link?: ComposerLink | null;
@@ -43,7 +43,7 @@ export function SideChatDraftPane({ pmName, draft, staging, mobile, layout, send
   backLabel, onBack, onClose, onSend }: SideChatDraftPaneProps): React.ReactElement {
   const server = useServerInfo();
   const fallback = readonlyFallbackNoticeOf(server.readonlySandbox, "main");
-  return <WorkPanel layout={layout ?? (mobile ? "page" : "side")} label="Side chat"
+  return <WorkPanel layout={layout ?? "page"} label="Side chat"
     header={<WorkPanelDetailHeader title={<h1 className="type-panel-title truncate text-foreground">Side chat</h1>}
       backLabel={backLabel} onBack={onBack} onClose={onClose} closeLabel="Hide work panel"
       actions={fallback !== null ? (
@@ -80,9 +80,9 @@ export function SideChatDraftPanel({ view, send, backToPreview, ...props }: Omit
   const { guard } = useUnsavedGuard();
   const target = view.returnTarget;
   const backLabel = backToPreview ? "Back to preview" : target.kind === "worker" ? "Back to Worker" :
-    target.kind === "info" ? (props.mobile ? "Back to Info" : "Back to profile") :
+    target.kind === "info" ? ("Back to Info") :
     target.kind === "files" ? "Back to files" : target.kind === "conversation" ? "Back to conversation" :
-    !props.mobile ? "Back to work" : target.tab === "completed" ? "Back to Completed" : "Back to Active";
+    target.tab === "completed" ? "Back to Completed" : "Back to Active";
   return <SideChatDraftPane {...props} backLabel={backLabel} draft={drafts.of(key)}
     sending={busy} error={error} onSend={(text, files) => guard(() => {
       props.staging.track(submit(text, files).then(() => undefined));

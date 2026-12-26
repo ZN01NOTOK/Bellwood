@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PRELOAD_RECOVERY_KEYS_MAX } from "../shared/limits.ts";
+import { registerLeaveCheck } from "./leave-checks.ts";
 import { PRELOAD_RECOVERED_KEY, installPreloadRecovery, type PreloadRecoveryEnv } from "./preload-recovery.ts";
 
 function memoryStore(): Pick<Storage, "getItem" | "setItem"> {
@@ -20,6 +21,20 @@ function setup(store = memoryStore(), build = "/assets/index-A.js") {
 }
 
 describe("preload recovery", () => {
+  it.each(["sending", "sign-in", "reading", "files", "unsaved"] as const)("keeps the recovery attempt available after %s", (reason) => {
+    const { env, fire, uninstall } = setup();
+    const release = registerLeaveCheck(reason, () => true);
+    try {
+      expect(fire()).toBe(false);
+      expect(env.reload).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+    expect(fire()).toBe(true);
+    expect(env.reload).toHaveBeenCalledTimes(1);
+    uninstall();
+  });
+
   it("swallows a stale chunk error and reloads once", () => {
     const { env, store, fire } = setup();
     expect(fire()).toBe(true);

@@ -2,7 +2,7 @@ import { useOwnedAuthCancellation, type ProvidersHostSession } from "../provider
 export type { ProvidersHostSession } from "../provider-sign-in.ts";
 import { ChevronRight } from "../ui/icons.ts";
 import { BusyIcon } from "../ui/status-glyphs.tsx";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AgentVendor, ProviderStatusItem } from "../../shared/index.ts";
 import type { DeviceKey } from "../devices.ts";
 import type { ErrorLike } from "../format.ts";
@@ -17,7 +17,6 @@ import {
   type ProvidersSettingModel,
   type VendorSyncModel,
 } from "../settings-model.ts";
-import { providersSheetFitsSplit, useRootRemPx } from "../shell-layout.ts";
 import { SettingsComputerRow } from "./SettingsComputerRow.tsx";
 import {
   AccountSummaryValue,
@@ -27,7 +26,6 @@ import {
   resolveItemTone,
 } from "./ProviderDetailPanels.tsx";
 import {
-  DesktopProvidersHeader,
   MobileProvidersHeader,
   ProvidersDetailPane,
   detailLabelsOf,
@@ -37,6 +35,14 @@ import { ProvidersFallbackGroup } from "./FallbackSettings.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import { VendorSyncRescanAction } from "./VendorSyncSettings.tsx";
+
+function InstallProgress({ text }: { text: string }) {
+  return (
+    <span title={text} className="info-detail flex min-w-0 items-center gap-1.5 text-muted-foreground">
+      <StatusShimmer className="min-w-0 truncate" text={text} />
+    </span>
+  );
+}
 
 function GitEnvironmentGroup({ model }: { model: ProvidersSettingModel }) {
   const status = model.status;
@@ -59,9 +65,7 @@ function GitEnvironmentGroup({ model }: { model: ProvidersSettingModel }) {
           <span className="flex min-w-0 grow basis-56 flex-col">
             <span className="info-label truncate text-foreground">Git</span>
             {running ? (
-              <span title={gitJob.progressLine ?? "Installing…"} className="info-detail flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                <StatusShimmer className="min-w-0 truncate" text={gitJob.progressLine ?? "Installing…"} />
-              </span>
+              <InstallProgress text={gitJob.progressLine ?? "Installing…"} />
             ) : (
               <span className="info-detail flex min-w-0 items-center gap-2 text-muted-foreground">
                 <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-disabled-foreground" />
@@ -91,7 +95,6 @@ function GitEnvironmentGroup({ model }: { model: ProvidersSettingModel }) {
 
 function ProviderItemRow({
   item,
-  selected,
   rowError,
   busyKey,
   buttonRef,
@@ -102,7 +105,6 @@ function ProviderItemRow({
   onOpenAccount,
 }: {
   item: ProviderStatusItem;
-  selected: boolean;
   rowError?: ErrorLike;
   busyKey: string | null;
   buttonRef?: (el: HTMLButtonElement | null) => void;
@@ -156,8 +158,6 @@ function ProviderItemRow({
           ref={buttonRef}
           type="button"
           aria-label={opens === "account" ? `Account for ${item.label}` : `Sign in to ${item.label}`}
-          aria-current={selected ? "true" : undefined}
-          data-selected={selected || undefined}
           className={cn(INFO_ROW, "provider-item-row")}
           onClick={opens === "account" ? onOpenAccount : onOpenSignIn}
         >
@@ -165,15 +165,10 @@ function ProviderItemRow({
           <ChevronRight className="provider-item-end info-chevron size-4 shrink-0" aria-hidden="true" />
         </button>
       ) : jobRunning ? (
-        <div data-selected={selected || undefined} className={cn(INFO_ROW, "flex-wrap gap-y-1")}>
+        <div className={cn(INFO_ROW, "flex-wrap gap-y-1")}>
           <span className="flex min-w-0 grow basis-56 flex-col">
             {name}
-            <span
-              title={job.progressLine ?? (job.kind === "update" ? "Updating…" : "Installing…")}
-              className="info-detail flex min-w-0 items-center gap-1.5 text-muted-foreground"
-            >
-              <StatusShimmer className="min-w-0 truncate" text={job.progressLine ?? (job.kind === "update" ? "Updating…" : "Installing…")} />
-            </span>
+            <InstallProgress text={job.progressLine ?? (job.kind === "update" ? "Updating…" : "Installing…")} />
           </span>
           <span className="info-actions ml-auto shrink-0">
             {hasLog && (
@@ -187,7 +182,7 @@ function ProviderItemRow({
           </span>
         </div>
       ) : (
-        <div data-selected={selected || undefined} className={cn(INFO_ROW, "provider-item-row")}>
+        <div className={cn(INFO_ROW, "provider-item-row")}>
           {lead}
           <span className="provider-item-end info-actions shrink-0">
             {hasLog && (
@@ -238,19 +233,14 @@ function ProvidersRefresh({ model }: { model: ProvidersSettingModel }) {
   );
 }
 
-export function ProvidersListSection({
+function ProvidersListSection({
   model,
-  selectedVendor,
-  headed = true,
   registerRowButton,
   onSelectDevice,
   onOpenSignIn,
   onOpenAccount,
 }: {
   model: ProvidersSettingModel;
-  selectedVendor: AgentVendor | null;
-  /** False when the page header already names the list and holds its count and Refresh. */
-  headed?: boolean;
   registerRowButton?: (vendor: AgentVendor, el: HTMLButtonElement | null) => void;
   onSelectDevice?: (deviceKey: DeviceKey) => void;
   onOpenSignIn: (vendor: AgentVendor) => void;
@@ -264,17 +254,11 @@ export function ProvidersListSection({
       <GitEnvironmentGroup model={model} />
 
       <SettingsGroup
-        {...(headed
-          ? {
-              title: "Providers",
-              action: (
-                <span className="info-actions">
-                  {readyCount !== null && <span className="tabular-nums">{`${readyCount} ready`}</span>}
-                  <ProvidersRefresh model={model} />
-                </span>
-              ),
-            }
-          : { label: "Providers" })}
+        title="Providers"
+        action={<span className="info-actions">
+          {readyCount !== null && <span className="tabular-nums">{`${readyCount} ready`}</span>}
+          <ProvidersRefresh model={model} />
+        </span>}
       >
         {model.loading && !model.status ? (
           <div className="flex items-center justify-center gap-2 py-6 text-minor text-muted-foreground">
@@ -287,7 +271,6 @@ export function ProvidersListSection({
             <ProviderItemRow
               key={item.vendor}
               item={item}
-              selected={selectedVendor === item.vendor}
               rowError={model.rowErrors[item.vendor]}
               busyKey={model.busyKey}
               buttonRef={registerRowButton ? (el) => registerRowButton(item.vendor, el) : undefined}
@@ -306,62 +289,14 @@ export function ProvidersListSection({
   );
 }
 
-const readElementWidth = (el: HTMLElement | null): number => {
-  if (el === null) return 0;
-  const rectWidth = el.getBoundingClientRect().width;
-  return rectWidth > 0 ? rectWidth : el.clientWidth;
-};
-
-function useProvidersSheetSplit(sheetRef: RefObject<HTMLDivElement | null>, mobile: boolean): boolean {
-  const remPx = useRootRemPx();
-  const remPxRef = useRef(remPx);
-  remPxRef.current = remPx;
-  const widthRef = useRef(0);
-  const [fits, setFits] = useState(true);
-
-  useLayoutEffect(() => {
-    if (mobile) return;
-    const el = sheetRef.current;
-    if (el === null) return;
-    const sync = (measured?: number) => {
-      const nextWidth = measured !== undefined && measured > 0 ? measured : readElementWidth(el);
-      if (nextWidth <= 0) return;
-      widthRef.current = nextWidth;
-      setFits(providersSheetFitsSplit(nextWidth, remPxRef.current));
-    };
-    sync();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((entries) => {
-      sync(entries[0]?.contentRect.width);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [mobile, sheetRef]);
-
-  useLayoutEffect(() => {
-    if (mobile) return;
-    const liveWidth = readElementWidth(sheetRef.current);
-    const effectiveWidth = liveWidth > 0 ? liveWidth : widthRef.current;
-    if (effectiveWidth <= 0) return;
-    widthRef.current = effectiveWidth;
-    setFits(providersSheetFitsSplit(effectiveWidth, remPx));
-  }, [mobile, remPx, sheetRef]);
-
-  return !mobile && fits;
-}
-
-function useProvidersKeyboardAndReset({
+function useProvidersKeyboard({
   activeDetail,
-  mobile,
   childEscapeRef,
   stepBack,
-  closeDetail,
 }: {
   activeDetail: ActiveDetail | null;
-  mobile: boolean;
   childEscapeRef: RefObject<(() => boolean) | null>;
   stepBack: (restoreFocus?: boolean) => void;
-  closeDetail: (restoreFocus?: boolean) => void;
 }) {
   useEffect(() => {
     const handleEscape = (): boolean => {
@@ -370,26 +305,16 @@ function useProvidersKeyboardAndReset({
       stepBack(true);
       return true;
     };
-    const onSettingsEscape = (event: Event) => {
-      if (handleEscape()) event.preventDefault();
-    };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!mobile || event.key !== "Escape") return;
+      if (event.key !== "Escape") return;
       if (document.querySelector('[data-slot="select-content"], [data-slot="popover-content"]')) return;
       if (handleEscape()) event.preventDefault();
     };
-    const onProvidersReset = () => {
-      closeDetail(false);
-    };
-    document.addEventListener("settings-escape", onSettingsEscape);
-    document.addEventListener("settings-providers-reset", onProvidersReset);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("settings-escape", onSettingsEscape);
-      document.removeEventListener("settings-providers-reset", onProvidersReset);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [activeDetail, childEscapeRef, closeDetail, mobile, stepBack]);
+  }, [activeDetail, childEscapeRef, stepBack]);
 }
 
 export function ProvidersSettings({
@@ -399,7 +324,6 @@ export function ProvidersSettings({
   sheet: externalSheet,
   session,
   onBack,
-  onClose,
 }: {
   mobile: boolean;
   model: ProvidersSettingModel;
@@ -409,8 +333,6 @@ export function ProvidersSettings({
   onBack?: () => void;
   onClose?: () => void;
 }) {
-  const sheetRef = useRef<HTMLDivElement | null>(null);
-  const split = useProvidersSheetSplit(sheetRef, mobile);
   const localSheet = useProviderSheet();
   const { sheet, getCurrent: getCurrentSheet, open, close, setMode } = externalSheet ?? localSheet;
   const deviceKeyRef = useRef<DeviceKey>(model.deviceKey);
@@ -530,19 +452,11 @@ export function ProvidersSettings({
     );
   };
 
-  const handleCloseSettings = onClose
-    ? () => {
-        cancelActiveSignInIfOwned();
-        close();
-        onClose();
-      }
-    : undefined;
-
   const registerChildEscape = useCallback((handler: (() => boolean) | null) => {
     childEscapeRef.current = handler;
   }, []);
 
-  useProvidersKeyboardAndReset({ activeDetail, mobile, childEscapeRef, stepBack, closeDetail });
+  useProvidersKeyboard({ activeDetail, childEscapeRef, stepBack });
 
   const completeSignIn = useCallback(
     (target: ProviderSheetTarget, returnToAccount: boolean) => {
@@ -574,16 +488,12 @@ export function ProvidersSettings({
     [close, getCurrentSheet, session],
   );
 
-  const drillActive = !split && activeDetail !== null;
-  const readyCount = model.status ? model.status.providers.filter((p) => p.availability === "available").length : null;
+  const drillActive = activeDetail !== null;
   const labels = activeDetail !== null ? detailLabelsOf(activeDetail) : null;
-  const selectedVendor = split && activeDetail !== null && activeDetail.kind !== "vendor-sync" ? activeDetail.item.vendor : null;
-  const splitOpen = split && activeDetail !== null;
   const detailPane = activeDetail !== null && labels !== null && (
     <ProvidersDetailPane
       activeDetail={activeDetail}
       labels={labels}
-      split={split}
       mobile={mobile}
       model={model}
       vendor={vendor}
@@ -592,9 +502,6 @@ export function ProvidersSettings({
         deviceKeyRef.current === target.deviceKey &&
         matchesProviderSheet(getCurrentSheet(), target)
       }
-      onStepBack={() => stepBack(false)}
-      onCloseDetail={() => closeDetail(true)}
-      onCloseSettings={splitOpen ? handleCloseSettings : undefined}
       onCompleteSignIn={completeSignIn}
       onSwitchAccount={(target) => setMode("signin", true, target)}
       onCompleteAccountClose={completeAccountClose}
@@ -604,47 +511,31 @@ export function ProvidersSettings({
 
   return (
     <div
-      ref={sheetRef}
       data-providers-sheet
-      data-layout={mobile ? "mobile" : split ? "split" : "drill"}
-      className={cn("providers-sheet min-h-0 min-w-0 flex-1 overflow-hidden", mobile && "h-full w-full bg-background pt-[var(--safe-top)]")}
+      data-layout="mobile"
+      className="providers-sheet min-h-0 min-w-0 flex-1 overflow-hidden h-full w-full bg-background pt-[var(--safe-top)]"
     >
       <div className="providers-main flex min-w-0 flex-col">
-        {mobile ? (
-          <MobileProvidersHeader
-            backLabel={drillActive && labels ? labels.drillBackLabel : "Settings"}
-            title={drillActive && labels ? labels.drillTitle : "Providers"}
-            drilled={drillActive}
-            preserveTitle={activeDetail?.kind === "signin" && activeDetail.returnToAccount}
-            action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} /> : undefined}
-            onBack={drillActive ? () => stepBack(true) : onBack}
-          />
-        ) : (
-          <DesktopProvidersHeader
-            drillBackLabel={drillActive && labels ? labels.drillBackLabel : null}
-            drillTitle={drillActive && labels ? labels.ariaLabel : null}
-            pageMeta={readyCount !== null && <span className="settings-head-meta">{`${readyCount} of ${model.status?.providers.length ?? 0} ready`}</span>}
-            pageAction={<ProvidersRefresh model={model} />}
-            action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} noDrag /> : undefined}
-            onDrillBack={() => stepBack(true)}
-            onClose={splitOpen ? undefined : handleCloseSettings}
-          />
-        )}
+        <MobileProvidersHeader
+          backLabel={drillActive && labels ? labels.drillBackLabel : "Settings"}
+          title={drillActive && labels ? labels.drillTitle : "Providers"}
+          drilled={drillActive}
+          preserveTitle={activeDetail?.kind === "signin" && activeDetail.returnToAccount}
+          action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} /> : undefined}
+          onBack={drillActive ? () => stepBack(true) : onBack}
+        />
       </div>
-      {/* One fixed slot for the detail pane in every layout, so crossing the split breakpoint never remounts its drafts. */}
-      <div role={mobile ? "main" : undefined} className="providers-body flex min-h-0 min-w-0 overflow-hidden">
+      <div role="main" className="providers-body flex min-h-0 min-w-0 overflow-hidden">
         <div
           className={cn(
             "providers-master min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain",
-            mobile ? "px-4 pt-2 pb-[calc(var(--bottom-inset)+2rem)]" : "settings-scroll dialog-body-fade",
+            "px-4 pt-2 pb-[calc(var(--bottom-inset)+2rem)]",
             drillActive && "hidden",
           )}
         >
-          <div className={cn("info-list grid grid-cols-1 content-start", !mobile && "settings-col")}>
+          <div className="info-list grid grid-cols-1 content-start">
             <ProvidersListSection
               model={model}
-              selectedVendor={selectedVendor}
-              headed={mobile}
               registerRowButton={registerRowButton}
               onSelectDevice={handleSelectDevice}
               onOpenSignIn={(v) => openProvider(v, "signin")}

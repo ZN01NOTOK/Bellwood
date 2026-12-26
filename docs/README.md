@@ -15,7 +15,7 @@ User guides, active engineering standards, architecture manuals, and release run
 
 - [Testing, review, and merge policy](review-and-merge.md): Local verification, `pnpm test:related` selection, layered cloud CI, independent verdicts, conditional prompt-cache gates, `REVIEW.md` updates, merging, and PR body tag sync.
 - [Direct dependencies and repository skills](dependencies.md): Direct npm and Cargo dependencies enforced by `src/direct-dependencies.test.ts`, installed `src/web/ui/` primitives, and `pstack` skill update rules.
-- [UI standard](ui-standard.md): Thin index to the TypeScript single source of truth (`src/shared/ui-tokens.ts`, `src/shared/ui-rules.ts`), the target look for new parts and moved screens (`src/shared/ui-target.ts`), automated contract guards (`src/web/ui-contract.test.ts`), and `pnpm ui:polish` visual review.
+- [UI standard](ui-standard.md): Thin index to the TypeScript single source of truth (`src/shared/ui-tokens.ts`, `src/shared/ui-rules.ts`), the desktop component registry and visual rules (`src/shared/ui-target.ts`), automated contract guards (`src/web/ui-contract.test.ts`), and `pnpm ui:polish` visual review.
 - [UI polish baseline style brief](ui-polish/baseline/style-brief.md): Visual DNA and `S1`–`S6` baseline rules for `pnpm ui:polish` screenshot reviews.
 
 ## Architecture and operations

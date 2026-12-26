@@ -13,14 +13,11 @@ const STATUS_SURFACES = [
   "src/web/components/WorkStatusIcon.tsx",
   "src/web/components/GraphStepRow.tsx",
   "src/web/components/WorkerDetail.tsx",
-  "src/web/components/WorkOverviewRows.tsx",
-  "src/web/components/Sidebar.tsx",
   "src/web/components/ProjectList.tsx",
 ];
 // Clock stays lucide only where it is not a Worker status; the reason is what keeps each use out of the status set.
 const NON_STATUS_NAME_USES = [
   { file: "src/web/components/AppApprovalCard.tsx", name: "Clock", reason: "approval countdown text" },
-  { file: "src/web/components/DesktopWork.tsx", name: "Clock", reason: "group activity header button" },
   { file: "src/web/components/Messages.tsx", name: "Clock", reason: "trigger event timeline clock" },
 ] as const;
 
@@ -48,7 +45,7 @@ const statusFiles = sources.filter((file) => file !== GLYPH_SOURCE && (STATUS_SU
 const nameUseAllowed = (file: string, name: string): boolean => NON_STATUS_NAME_USES.some((use) => use.file === file && use.name === name);
 
 // A call site that decides whether a status word shows from the shell is the drift this rule blocks;
-// the visibility policy lives in useStatusWordShown, which reads the shell itself.
+// the visibility policy lives in useStatusWordShown, which reads the phone label policy.
 const SHELL_VISIBILITY = /\b\w*(?:Show|show)\w*\s*=\s*[^;\n]*\bmobile\b/;
 // Real pre-fix writings from PR #812 history; the detector must keep flagging each of them.
 const PRE_FIX_SHELL_WRITINGS = [
@@ -108,16 +105,12 @@ const GLYPH_RENDER = /<WorkStatusIcon\b|<WorkStatusGlyph\b|\bWORK_STATUS_GLYPHS\
 const WORD_POLICY = /\buseStatusWordShown\(/;
 const WORD_ALLOWLIST: ReadonlyArray<{ file: string; reason: string }> = [
   { file: "src/web/components/WorkStatusIcon.tsx", reason: "Defines the status icon that surfaces render; each surface's word decision is checked at its own call site." },
-  { file: "src/web/components/Sidebar.tsx", reason: "Renders only the running glyph for the Router working indicator; running has no status word on any shell." },
   { file: "src/web/components/ProjectList.tsx", reason: "Renders only the running glyph beside a working project; running has no status word, and flagged cannot reach this row." },
-  { file: "src/web/components/WorkOverviewRows.tsx", reason: "The row label span shows the status word for every non-running status on both shells, so flagged shows its word through that label." },
-  { file: "src/web/components/WorkRecords.tsx", reason: "RecordRow always prints a status sub line (the active label or outcomeLabel), so flagged shows its label on both shells." },
   { file: "src/web/components/WorkerRolesRow.tsx", reason: "recentWorkerStatusView yields only failed, waiting_pm, running or done, so flagged cannot reach the icon; the stateText beside it always renders." },
   { file: "src/web/components/TurnProgress.tsx", reason: "Checklist items map only to done, running, pending or cancelled (CHECKLIST_WORK_STATUS), so flagged cannot reach the icon." },
   { file: "src/web/components/GraphActions.tsx", reason: "The user-action row always renders a fixed waiting icon; flagged cannot reach it." },
   { file: "src/web/components/GraphDeliveryRow.tsx", reason: "The delivery row always renders a fixed waiting_pm icon; flagged cannot reach it." },
   { file: "src/web/components/GraphSlotQueueRows.tsx", reason: "The slot queue row always renders a fixed pending icon; flagged cannot reach it." },
-  { file: "src/web/components/ThreadCard.tsx", reason: "The thread card renders only a fixed done icon; flagged cannot reach it." },
   { file: "src/web/components/UserBlockerCard.tsx", reason: "The blocker card renders only done or waiting icons; flagged cannot reach it." },
 ];
 

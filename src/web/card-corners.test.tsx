@@ -12,6 +12,7 @@ import {
   type TaskNode,
 } from "../shared/index.ts";
 import { defaultLookOf } from "../shared/slimes.ts";
+import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 import { App } from "./App.tsx";
 import { CodeView } from "./components/CodeBlock.tsx";
 import { CardNoteForm } from "./components/Deliverables.tsx";
@@ -127,8 +128,9 @@ function makeChatSnapshot(messages: Message[]): StateSnapshot {
   });
 }
 
-async function bootApp(snapshot: StateSnapshot, hash = "#/c/1"): Promise<{ api: FakeApi; ws: FakeWebSocket }> {
+async function bootMobileChat(snapshot: StateSnapshot, hash = "#/c/1"): Promise<{ api: FakeApi; ws: FakeWebSocket }> {
   window.history.replaceState(null, "", `/${hash}`);
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === MOBILE_SHELL_QUERY, media: query, addEventListener() {}, removeEventListener() {} }));
   installFakeWebSocket();
   installFakeNotification("default");
   const api = new FakeApi(snapshot);
@@ -139,7 +141,8 @@ async function bootApp(snapshot: StateSnapshot, hash = "#/c/1"): Promise<{ api: 
   act(() => {
     for (const sock of FakeWebSocket.instances) if (sock.readyState === 0) sock.open();
   });
-  await screen.findByRole("log", { name: "Messages" });
+  const log = await screen.findByRole("log", { name: "Messages" });
+  expect(log.closest('[data-shell="mobile"]')).not.toBeNull();
   return { api, ws };
 }
 
@@ -147,12 +150,6 @@ beforeEach(() => {
   resetQueryClient();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  }));
 });
 
 afterEach(() => {
@@ -178,7 +175,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
   });
 
   it("applies .card-reply-row on AskCard without inline inset shadow utilities and reflects invalid state via data-invalid", async () => {
-    await bootApp(makeChatSnapshot([askMsg({ id: 1, text: "Pick a corner strategy" })]));
+    await bootMobileChat(makeChatSnapshot([askMsg({ id: 1, text: "Pick a corner strategy" })]));
     const card = document.querySelector('[data-message-id="1"] [data-ask-card]') as HTMLElement;
     const row = within(card).getByRole("textbox", { name: "Your reply" }).closest<HTMLElement>("[data-card-reply]")!;
     expect(row).toHaveClass("card-reply-row");
@@ -205,7 +202,6 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
     const decision = makeDecision();
     render(
       <RouterDecisionCard
-        desktop
         entry={{
           card: makeWaitingCard(),
           deviceKey: "local",
@@ -258,7 +254,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
   });
 
   it("keeps collapsible summaries compact and transparent with a single prefix icon", async () => {
-    await bootApp(
+    await bootMobileChat(
       makeChatSnapshot([
         makeSystemMessage({
           id: 2,
@@ -297,7 +293,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
   });
 
   it("applies .event-strip-shell and .event-strip-trigger without rounded-none on EventStripShell and WorkerNoticeRow", async () => {
-    await bootApp(
+    await bootMobileChat(
       makeChatSnapshot([
         makeWorkerLine({
           id: 4,
@@ -426,7 +422,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
 
 describe("concentric inner corners regression suite (unchanged existing rules)", () => {
   it("preserves AskCard single-frame shell, rounded OptionRows, and settled spacing across two consecutive ask turns", async () => {
-    const { api } = await bootApp(
+    const { api } = await bootMobileChat(
       makeChatSnapshot([
         askMsg({ id: 11, text: "First decision" }),
         askMsg({ id: 12, text: "Second decision" }),
@@ -454,7 +450,7 @@ describe("concentric inner corners regression suite (unchanged existing rules)",
   });
 
   it("preserves draft on failed AskCard submission with inline alert above reply row and keeps unsent draft on remote settlement", async () => {
-    const { api, ws } = await bootApp(makeChatSnapshot([askMsg({ id: 21, text: "Deploy now?" })]));
+    const { api, ws } = await bootMobileChat(makeChatSnapshot([askMsg({ id: 21, text: "Deploy now?" })]));
     api.answerAsk = () => ({ status: 500, body: { error: "Temporary failure" } });
 
     const card = document.querySelector('[data-message-id="21"] [data-ask-card]') as HTMLElement;
@@ -487,7 +483,7 @@ describe("concentric inner corners regression suite (unchanged existing rules)",
   });
 
   it("handles malformed and edge cards cleanly: AskCard with no options, whitespace-only submit, and disabled CollapsibleEvent", async () => {
-    const { api } = await bootApp(
+    const { api } = await bootMobileChat(
       makeChatSnapshot([
         askMsg({ id: 31, text: "Free-form question", meta: { needsUser: true, options: [] } }),
         makeSystemMessage({

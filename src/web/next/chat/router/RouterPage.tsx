@@ -1,12 +1,10 @@
 import { useMemo, useRef } from "react";
 import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
-import { useAllWaiting } from "../../../data-view.ts";
 import { DeviceScope, FleetDeviceScopes } from "../../../device-scope.tsx";
 import type { DeviceView } from "../../../devices.ts";
 import { openCard } from "../../../kept-cards.ts";
 import { ROUTER_DRAFT_KEY } from "../../../shell-model.ts";
 import { AreaRoot } from "../../../ui/area.tsx";
-import { Empty } from "../../../ui/empty.tsx";
 import { Loader } from "../../../ui/loader.tsx";
 import { useUnsavedGuard } from "../../../unsaved-guard.tsx";
 import { useRouterChat } from "../../../use-router-chat.ts";
@@ -30,7 +28,6 @@ export function RouterPage({ content, devices, selfId }: RouterPageProps) {
   const { retries, retryCommand: onRetry } = chat.commands;
   const { guard } = useUnsavedGuard();
   const zone = useRef<HTMLDivElement>(null);
-  const { complete } = useAllWaiting();
   const isFleet = stream.multiDevice;
   const acts = useMemo<RouterActs>(() => ({
     clientForDevice,
@@ -50,10 +47,22 @@ export function RouterPage({ content, devices, selfId }: RouterPageProps) {
       <FleetDeviceScopes lookup={scopeOf}>
         <DeviceScope client={hostClient} server={hostState.server}>
           <div ref={zone} className="nc-chat">
-            {isReady ? <RouterLog key={host.key} chat={chat} devices={devices} wanted={content.routerCard} selfId={selfId} acts={acts} empty={<Empty>{complete ? "All clear" : "No messages yet"}</Empty>} /> : <Loader size="page" />}
+            {isReady ? (
+              <RouterLog
+                key={host.key}
+                hostKey={host.key}
+                stream={stream}
+                pendingTurns={chat.commands.pendingTurns}
+                onForbiddenPeer={chat.markForbiddenPeer}
+                computerPms={content.computerPms}
+                wanted={content.routerCard}
+                selfId={selfId ?? undefined}
+                acts={acts}
+              />
+            ) : <Loader size="page" />}
             <div className="nc-box">
               <div className="nc-box-column">
-                <RouterBox chat={chat} draft={draft} staging={staging} dropZone={zone} onManageProviders={() => openManageProviders(host.key)} />
+                <RouterBox chat={chat} autoFocus={content.autoFocusComposer} draft={draft} staging={staging} dropZone={zone} onManageProviders={() => openManageProviders(host.key)} />
               </div>
             </div>
           </div>

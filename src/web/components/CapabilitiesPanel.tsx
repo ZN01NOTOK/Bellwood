@@ -26,7 +26,6 @@ import type { HubClient } from "../client.ts";
 import { errorText } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { SettingsNavRow } from "../mobile/settings/SettingsNavRow.tsx";
-import { useMobileShell } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Blocks, ChevronDown, ChevronRight, Info } from "../ui/icons.ts";
@@ -235,24 +234,20 @@ function SectionGroup({
   const units = section.units.map((unit) => (
     <UnitRow key={unit.id} unit={unit} view={view} expanded={searching} compact={compact} disabled={disabled} onApply={onApply} />
   ));
-  const mobile = useMobileShell();
-  const only = section.units.length === 1 ? section.units[0] : undefined;
-  const repeated = !mobile && only?.controllable && !only.single
-    && only.enabled === section.enabled && only.controllableTotal === section.controllableTotal;
   const label = section.controllable ? countLabel(section.enabled, section.controllableTotal) : "Global only";
-  const summary = repeated ? <span className="group-data-[state=open]:hidden">{label}</span> : label;
-  if (compact && !searching) return <CompactCapabilityGroup section={section} summary={summary}>{units}</CompactCapabilityGroup>;
+
+  if (compact && !searching) return <CompactCapabilityGroup section={section} summary={label}>{units}</CompactCapabilityGroup>;
   if (section.secondary && !searching) {
     return (
       <div className="info-card info-card-solo">
-        <CollapsibleGroup title={section.label} summary={summary}>
+        <CollapsibleGroup title={section.label} summary={label}>
           {units}
         </CollapsibleGroup>
       </div>
     );
   }
   // A lone unit row already shows the same count or scope label.
-  const action = section.units.length > 1 ? <span className="tabular-nums">{summary}</span> : undefined;
+  const action = section.units.length > 1 ? <span className="tabular-nums">{label}</span> : undefined;
   return (
     <SettingsGroup title={section.label} action={action}>
       {units}

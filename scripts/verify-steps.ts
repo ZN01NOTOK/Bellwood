@@ -5,7 +5,7 @@ import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
 const POLL_MS = 50;
 
 export async function clickWorkspaceSettings(page: Page): Promise<void> {
-  const workspace = page.getByRole("navigation", { name: "Workspace", exact: true });
+  const workspace = page.getByRole("navigation", { name: "Projects", exact: true });
   await workspace.getByRole("button", { name: /^Settings(?: \([1-9]\d* to review\))?$/ }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
 }
 
@@ -76,7 +76,7 @@ export async function sendAndAwaitReply(page: Page, input: { origin: string; coo
   const clock: StepClock = { deadline: Date.now() + input.timeoutMs, timeoutMs: input.timeoutMs };
   const pm = firstPm(await fetchState(input.origin, input.cookie));
   await withStep("open the project manager", clock, async (timeout) => {
-    await page.getByRole("region", { name: "Project managers" }).getByRole("button", { name: pm.name, exact: true }).click({ timeout });
+    await page.getByRole("navigation", { name: "Projects" }).getByRole("button", { name: pm.name, exact: true }).click({ timeout });
   });
   const sentAt = await withStep("send the message", clock, async (timeout) => {
     await page.getByRole("textbox", { name: "Message", exact: true }).fill(input.text, { timeout });

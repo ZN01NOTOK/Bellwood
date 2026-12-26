@@ -22,7 +22,6 @@ export function DialogContent({
   lightbox = false,
   header,
   headerActions,
-  workspace,
   returnFocusRef,
   ...props
 }: Omit<React.ComponentProps<typeof DialogPrimitive.Content>, "title"> & {
@@ -34,7 +33,6 @@ export function DialogContent({
   header?: React.ReactNode;
   /** Centered dialogs only: a compact one-row header with a truncating title, these controls, then Close. */
   headerActions?: React.ReactNode;
-  workspace?: "settings" | "drawer";
   returnFocusRef?: React.RefObject<HTMLElement | null>;
 }) {
   const desktop = !useMobileShell();
@@ -53,33 +51,22 @@ export function DialogContent({
         data-slot="dialog-overlay"
         className={cn(
           "fixed inset-x-0 bottom-0 z-50",
-          workspace === "drawer" && "top-0 bg-transparent drawer-scrim",
-          workspace === "settings" && "top-0 bg-[rgb(28_25_23_/_0.46)] dark:bg-[rgb(0_0_0_/_0.58)] settings-scrim",
           lightbox && "top-0 bg-[rgb(20_17_15_/_0.82)]",
-          workspace !== "drawer" && workspace !== "settings" && !lightbox && "top-0 bg-[rgb(28_25_23_/_0.3)]",
+          !lightbox && "top-0 bg-[rgb(28_25_23_/_0.3)]",
         )}
-      >
-        {workspace === "settings" && (
-          <div aria-hidden="true" data-window-drag className="settings-window-strip window-controls-space" />
-        )}
-      </DialogPrimitive.Overlay>
+      />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         data-desktop={desktop || undefined}
         data-fullscreen={fullScreen || undefined}
         data-lightbox={lightbox || undefined}
-        data-page={workspace}
         aria-describedby={undefined}
         className={cn(
           fullScreen
             ? "fixed inset-0 z-50 flex flex-col overflow-hidden bg-panel pt-[var(--safe-top)] pb-[max(var(--safe-bottom),var(--kb-inset))] outline-none"
             : lightbox
               ? "fixed inset-0 z-50 overflow-hidden outline-none"
-              : workspace === "drawer"
-                ? "shell-group fixed inset-y-0 left-0 z-50 flex w-[min(16.25rem,100%)] flex-col bg-list shadow-[var(--shadow-dialog)] outline-none"
-                : workspace === "settings"
-                  ? "settings-workspace fixed z-50 flex flex-col overflow-hidden outline-none"
-                  : "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-3rem)] w-[calc(100%-3rem)] max-w-120 -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-panel border border-border bg-background p-5 shadow-[var(--shadow-dialog)] outline-none",
+              : "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-3rem)] w-[calc(100%-3rem)] max-w-120 -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-panel border border-border bg-background p-5 shadow-[var(--shadow-dialog)] outline-none",
           className,
         )}
         {...props}
@@ -89,7 +76,7 @@ export function DialogContent({
           if (desktop && document.activeElement === document.body && target?.isConnected) target.focus({ preventScroll: true });
         })}
       >
-        {workspace || lightbox ? (
+        {lightbox ? (
           <>
             <DialogPrimitive.Title className={cn("sr-only", titleClassName)}>{title}</DialogPrimitive.Title>
             {children}
@@ -182,7 +169,7 @@ function goToLastControl(event: React.KeyboardEvent<HTMLElement>) {
 }
 
 /** Target look: a window over a scrim, or a sheet from the bottom on the phone. While locked, nothing closes it. */
-export function TargetWindow({ open, onClose, label, alert = false, width = "confirm", side, locked = false, firstFocus, onEscape, onOutside, onKeyDown, children }: {
+export function TargetWindow({ open, onClose, label, alert = false, width = "confirm", side, locked = false, firstFocus, fallbackFocus, onEscape, onOutside, onKeyDown, children }: {
   open: boolean;
   onClose: () => void;
   /** Its name for a screen reader. A window with a visible name renders it as well. */
@@ -195,6 +182,7 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
   locked?: boolean;
   /** What takes the focus first. Without it the first control does. */
   firstFocus?: () => HTMLElement | null | undefined;
+  fallbackFocus?: () => HTMLElement | null | undefined;
   /** Runs before Escape closes the window. Prevent the event to keep it open. */
   onEscape?: (event: KeyboardEvent) => void;
   /** Runs before a press outside closes the window. Prevent the event to keep it open. */
@@ -246,6 +234,7 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
             event.preventDefault();
             if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
             else if (log.current?.isConnected) log.current.focus({ preventScroll: true });
+            if (document.activeElement === document.body) fallbackFocus?.()?.focus({ preventScroll: true });
           }}
         >
           <DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>

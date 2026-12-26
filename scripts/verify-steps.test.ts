@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Message, StateSnapshot } from "../src/shared/index.ts";
 import { clickWorkspaceSettings, digestOf, lostAfterRestart, sendAndAwaitReply, type PersistedDigest } from "./verify-steps.ts";
 
-it.each(["Settings", "Settings (1 to review)", "Settings (12 to review)"])("clicks only the Workspace button named %s", async (label) => {
+it.each(["Settings", "Settings (1 to review)", "Settings (12 to review)"])("clicks only the Projects button named %s", async (label) => {
   const clicked: string[] = [];
   const buttons = ["More Settings", "Settings help", "Settings (attention needed)", "Settings (0 to review)", label];
   const workspace = {
@@ -15,7 +15,7 @@ it.each(["Settings", "Settings (1 to review)", "Settings (12 to review)"])("clic
   };
   const page = { getByRole: vi.fn(() => workspace) };
   await clickWorkspaceSettings(page as unknown as Page);
-  expect(page.getByRole).toHaveBeenCalledWith("navigation", { name: "Workspace", exact: true });
+  expect(page.getByRole).toHaveBeenCalledWith("navigation", { name: "Projects", exact: true });
   expect(clicked).toEqual([label]);
 });
 
@@ -99,7 +99,7 @@ function fakePage(onSend: () => void, replyVisible: () => boolean): FakeUi {
   });
   const page = {
     getByRole: (role: string, options: { name: string; exact?: boolean }) => {
-      if (role === "region" && options.name === "Project managers") return { getByRole: (_role: string, button: { name: string }) => clickable(`pm ${button.name}`) };
+      if (role === "navigation" && options.name === "Projects") return { getByRole: (_role: string, button: { name: string }) => clickable(`pm ${button.name}`) };
       if (role === "textbox") {
         const names = ["Message"].filter((name) => options.exact ? name === options.name : name.includes(options.name));
         return { fill: async (text: string) => {

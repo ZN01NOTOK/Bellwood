@@ -1,9 +1,12 @@
+import type { TaskGraphId, TaskNodeKey } from "../shared/index.ts";
 import type { HistoryItem } from "../shared/task-groups.ts";
 import { createContext, useContext } from "react";
 
 export type WorkTarget =
   | { view: "overview" }
   | { view: "graph"; item: Extract<HistoryItem, { kind: "graph" }> }
+  | { view: "running"; graphId: TaskGraphId; title: string }
+  | { view: "step"; graphId: TaskGraphId; title: string; nodeKey: TaskNodeKey }
   | { view: "history"; search?: string }
   | { view: "group" | "activity"; groupId: number }
   | { view: "reports"; groupId: number; workerId: number }
@@ -59,6 +62,8 @@ export class WorkVisit {
   focusAction?: "menu" | "activity" | "reports";
 }
 export interface WorkAccess {
+  /** The computer only offers the cursor-based completed feed. */
+  completedOnly?: boolean;
   visit: WorkVisit;
   pageId: string;
   pmId: number;

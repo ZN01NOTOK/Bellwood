@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import type { ReactElement } from "react";
+import { SettingsTargetScope } from "../../settings-target-scope.tsx";
 import { AreaRoot } from "../../ui/area.tsx";
 import { TargetWindow } from "../../ui/dialog.tsx";
 import type { SettingsDialogSection } from "../../workbench-nav.ts";
@@ -45,9 +46,12 @@ export function SettingsWindow(context: WindowProps) {
         onEscape={event => { if (back.current) { event.preventDefault(); back.current(); } }}
         width="settings"
         firstFocus={() => nav.current?.querySelector<HTMLElement>("[aria-current]")}
+        fallbackFocus={() => document.querySelector<HTMLElement>('button[aria-label="Settings"], button[aria-label="Open projects"]')}
         side={<div ref={nav}><SettingsNav section={current} managed={managed} onSectionChange={onSectionChange} /></div>}
       >
-        {pages[current]}
+        <SettingsTargetScope computers={machines} device={context.device ?? ""} hold>
+          {pages[current]}
+        </SettingsTargetScope>
       </TargetWindow>
     </AreaRoot>
   );

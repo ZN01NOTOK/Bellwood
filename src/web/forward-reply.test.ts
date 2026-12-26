@@ -6,13 +6,14 @@ import { createStore, type StoreApi } from "zustand";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ROUTER_FORWARD_REPLY_MISS_RETRY_MS, type ConversationId, type Message, type TurnReplyView } from "../shared/index.ts";
 import { ApiError, type HubClient } from "./client.ts";
-import { useDesktopStart } from "./desktop-start.ts";
+import { startShell } from "./desktop-start.ts";
 import { forwardReplyOf, forwardReplyQueryKey, useForwardReply, type DeviceStoreLookup } from "./forward-reply.ts";
 import { PlaybackRecovery } from "./playback-recovery.ts";
 import type { RouterTurnDestination } from "./router-stream.ts";
 import { initialState, type ConversationView, type HubState } from "./state.ts";
 import { createLiveStreamStore } from "./stream-store.ts";
 import { makeConversation, makeMessage, makeUserMessage } from "./test-utils.ts";
+import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
 
 const view = (messages: Message[]): ConversationView => ({ conversation: makeConversation({ id: 1 }), messages, hasMore: false });
 
@@ -96,6 +97,29 @@ beforeEach(() => {
 });
 
 describe("useForwardReply", () => {
+  beforeEach(() => {
+    startShell();
+    return () => { delete document.documentElement.dataset.startShell; };
+  });
+
+  it("keeps the phone's in-flight read through a resize without queuing a desktop lookup", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === MOBILE_SHELL_QUERY }));
+    try {
+      startShell();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const store = storeWith({ 1: view([]) });
+    const fetch = vi.fn(async () => ({ request: question(10, { status: "processing" }), reply: null }));
+    const { result } = render(dest(), () => store, clientOf(fetch));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    act(() => store.setState({ snapshotRev: 1 }));
+    await waitFor(() => expect(result.current.kind).toBe("waiting"));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    act(() => store.setState({ snapshotRev: 2 }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  });
+
   it.each([
     { planned: true, cached: true, result: "done" },
     { planned: true, cached: true, result: "waiting" },
@@ -106,8 +130,6 @@ describe("useForwardReply", () => {
     { planned: false, cached: false, result: "unmount" },
     { planned: false, cached: false, result: "remount" },
   ])("shares a delayed lookup across snapshot and reopen signals ($planned, $cached, $result)", async ({ planned, cached, result: outcome }) => {
-    const initial = useDesktopStart.getState();
-    useDesktopStart.setState({ look: "new", mobile: false });
     const store = storeWith({ 1: view([]) });
     const recovery = new PlaybackRecovery(store, createLiveStreamStore());
     recovery.start();
@@ -148,13 +170,10 @@ describe("useForwardReply", () => {
       expect(fetch).toHaveBeenCalledTimes(outcome === "done" ? started : started + 1);
     } finally {
       recovery.dispose();
-      useDesktopStart.setState(initial, true);
     }
   });
 
   it("lets a paused first read start once when back online and retry on the next snapshot", async () => {
-    const initial = useDesktopStart.getState();
-    useDesktopStart.setState({ look: "new", mobile: false });
     onlineManager.setOnline(false);
     try {
       const store = storeWith({ 1: view([]) }, "reconnecting");
@@ -172,13 +191,10 @@ describe("useForwardReply", () => {
       expect(fetch).toHaveBeenCalledTimes(2);
     } finally {
       onlineManager.setOnline(true);
-      useDesktopStart.setState(initial, true);
     }
   });
 
   it.each(["exact", "changed", "old", "old on reopen", "another session", "another turn", "interrupted"])("matches a fetched answer after its request leaves the snapshot (%s)", async (variant) => {
-    const initial = useDesktopStart.getState();
-    useDesktopStart.setState({ look: "new", mobile: false });
     const reopening = variant === "old on reopen";
     const store = storeWith({ 1: view([]) }, reopening ? "reconnecting" : "open");
     const recovery = new PlaybackRecovery(store, createLiveStreamStore());
@@ -204,13 +220,10 @@ describe("useForwardReply", () => {
       expect(fetch).toHaveBeenCalledTimes(2);
     } finally {
       recovery.dispose();
-      useDesktopStart.setState(initial, true);
     }
   });
 
   it.each(["trigger", "start", "in flight", "new after ready", "held", "other device", "resubscribe", "cached on resubscribe"])("keeps the device origin of a delayed lookup (%s)", async (when) => {
-    const initial = useDesktopStart.getState();
-    useDesktopStart.setState({ look: "new", mobile: false });
     const store = storeWith({ 1: view([]) });
     const recovery = new PlaybackRecovery(when === "other device" ? storeWith({}) : store, createLiveStreamStore());
     recovery.start();
@@ -257,7 +270,6 @@ describe("useForwardReply", () => {
       expect(fetch).toHaveBeenCalledTimes(2);
     } finally {
       recovery.dispose();
-      useDesktopStart.setState(initial, true);
     }
   });
 

@@ -2,11 +2,12 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { AGENT_VENDORS, DEFAULT_AGENT_VENDOR, vendorLabel, vendorSupportsCapabilityIsolation, type StateSnapshot } from "../shared/index.ts";
+import "./next/index.tsx";
 import { App } from "./App.tsx";
 import { capabilitiesQueryKey } from "./capabilities-model.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { queryClient } from "./query-client.ts";
-import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeFolder, makePm, makeProject, makeSnapshot } from "./test-utils.ts";
+import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeFolder, makePm, makeProject, makeSnapshot, reachRemote } from "./test-utils.ts";
 
 const lead = vendorLabel(DEFAULT_AGENT_VENDOR);
 const other = vendorLabel(AGENT_VENDORS.find((v) => v !== DEFAULT_AGENT_VENDOR && vendorSupportsCapabilityIsolation(v, "skill"))!);
@@ -25,7 +26,7 @@ async function boot(hash = "#/router") {
   const api = new FakeApi(snapshot());
   api.install();
   installFakeWebSocket();
-  render(<App />);
+  await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
   return { api, user: userEvent.setup() };
@@ -36,13 +37,19 @@ type User = ReturnType<typeof userEvent.setup>;
 async function openCapabilities(user: User) {
   await user.click(await screen.findByRole("button", { name: "Settings" }));
   const dialog = await screen.findByRole("dialog", { name: "Settings" });
-  await user.click(within(dialog).getByRole("tab", { name: "Capabilities" }));
-  const panel = within(dialog).getByRole("tabpanel", { name: "Capabilities" });
-  await within(panel).findByRole("region", { name: "Shared" });
-  return panel;
+  await user.click(within(dialog).getByRole("button", { name: "Capabilities" }));
+  await within(dialog).findByText("Shared");
+  return dialog;
 }
 
-const region = (scope: HTMLElement, name: string) => within(scope).getByRole("region", { name });
+async function choose(user: User, panel: HTMLElement, choice: string) {
+  await user.click(within(panel).getByRole("combobox", { name: "Applies to" }));
+  await user.click(await screen.findByRole("option", { name: choice }));
+  await within(panel).findByText("Shared");
+}
+
+const region = (scope: HTMLElement, name: string) => within(scope).getByText(name).closest(".t-group")!.parentElement!;
+const enabled = (group: HTMLElement) => within(group).getAllByRole("switch").filter(toggle => toggle.getAttribute("aria-checked") === "true");
 const patches = (api: FakeApi, path: RegExp) => api.callsTo("PATCH", path).map((c) => c.body);
 
 describe("设置 → Capabilities：Project defaults、总助、单个项目三档", () => {
@@ -51,42 +58,48 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
     await screen.findByRole("button", { name: "Settings" });
     expect(api.callsTo("GET", /capabilities/)).toHaveLength(0);
     const panel = await openCapabilities(user);
-    const scope = within(panel).getByRole("tablist", { name: "Scope" });
-    expect(within(scope).getAllByRole("tab").map((r) => r.textContent)).toEqual(["Router", "Project defaults", "Project"]);
-    expect(within(scope).getByRole("tab", { name: "Project defaults" })).toHaveAttribute("aria-selected", "true");
+    const scope = within(panel).getByRole("combobox", { name: "Applies to" });
+    expect(scope).toHaveTextContent("Project defaults");
+    await user.click(scope);
+    expect(screen.getAllByRole("option").map(r => r.textContent)).toEqual(["Project defaults", "Router", "Project"]);
+    await user.keyboard("{Escape}");
     expect(api.callsTo("GET", /^\/api\/defaults\/capabilities$/)).toHaveLength(1);
-    expect(within(panel).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Shared", lead, other]);
-    expect(region(panel, "Shared")).toHaveTextContent("5 of 5");
+    expect(Array.from(panel.querySelectorAll(".t-group-label"), r => r.textContent)).toEqual(["Shared", lead, other]);
+    const shared = region(panel, "Shared");
+    await user.click(within(shared).getByRole("button", { name: /^Skills/ }));
+    expect(enabled(shared).map(toggle => toggle.getAttribute("aria-label")).sort((a, b) => (a ?? "").localeCompare(b ?? "", "en"))).toEqual(["linear", "node_repl", "playwright", "Skills", "unslop", "verify"]);
     expect(within(panel).queryByText(/Enforcement/)).not.toBeInTheDocument();
     expect(within(panel).queryByRole("region", { name: "MCP servers" })).not.toBeInTheDocument();
   });
 
-  it("插件包默认收起且默认关闭（Opt-in），整包开关发 plugin:<vendor>:<id>；半开态显示为开，点总开关整组全关", async () => {
+  it("opts into a plugin, fills a partial selection, then turns the entire group off", async () => {
     const { api, user } = await boot();
     const panel = await openCapabilities(user);
     const vendorSection = region(panel, lead);
     const design = within(vendorSection).getByRole("button", { name: /^design/ });
     const designSwitch = within(vendorSection).getByRole("switch", { name: "design" });
     expect(design).toHaveAttribute("aria-expanded", "false");
-    expect(design).toHaveTextContent("0 of 2");
     expect(designSwitch).toHaveAttribute("aria-checked", "false");
     await user.click(design);
-    expect(within(vendorSection).getByText("figma").parentElement).toHaveTextContent("figmaMCP");
-    expect(within(vendorSection).getByText("critique").parentElement).toHaveTextContent("critiqueSkill");
+    expect(within(vendorSection).getByRole("switch", { name: "figma" })).not.toBeChecked();
+    expect(within(vendorSection).getByRole("switch", { name: "critique" })).not.toBeChecked();
     await user.click(designSwitch);
-    await waitFor(() => expect(design).toHaveTextContent("2 of 2"));
-    expect(designSwitch).toHaveAttribute("aria-checked", "true");
+    await waitFor(() => expect(designSwitch).toBeChecked());
     expect(patches(api, /^\/api\/defaults\/capabilities$/)).toEqual([{ set: { [`plugin:${DEFAULT_AGENT_VENDOR}:design@synced`]: true } }]);
 
     await user.click(within(vendorSection).getByRole("switch", { name: "critique" }));
-    await waitFor(() => expect(design).toHaveTextContent("1 of 2"));
-    // Half-open group switch must render checked=true and turn the whole group off on click.
-    expect(designSwitch).toHaveAttribute("aria-checked", "true");
+    await waitFor(() => expect(design).toHaveTextContent("1/2"));
+    expect(designSwitch).not.toBeChecked();
     await user.click(designSwitch);
-    await waitFor(() => expect(design).toHaveTextContent("0 of 2"));
-    expect(designSwitch).toHaveAttribute("aria-checked", "false");
+    await waitFor(() => expect(designSwitch).toBeChecked());
+    expect(within(vendorSection).getByRole("switch", { name: "critique" })).toBeChecked();
     expect(patches(api, /^\/api\/defaults\/capabilities$/).at(-1)).toEqual({
-      set: { [`plugin:${DEFAULT_AGENT_VENDOR}:design@synced`]: false, "skill:design:critique": null },
+      set: { [`plugin:${DEFAULT_AGENT_VENDOR}:design@synced`]: true, "skill:design:critique": null },
+    });
+    await user.click(designSwitch);
+    await waitFor(() => expect(designSwitch).not.toBeChecked());
+    expect(patches(api, /^\/api\/defaults\/capabilities$/).at(-1)).toEqual({
+      set: { [`plugin:${DEFAULT_AGENT_VENDOR}:design@synced`]: false },
     });
   });
 
@@ -97,43 +110,42 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
     await user.click(within(shared).getByRole("switch", { name: "playwright" }));
     expect(within(shared).getByRole("switch", { name: "playwright" })).toHaveAttribute("aria-checked", "false");
     await waitFor(() => expect(patches(api, /^\/api\/defaults\/capabilities$/)).toEqual([{ set: { "mcp:playwright": false } }]));
-    await waitFor(() => expect(shared).toHaveTextContent("4 of 5"));
+    await waitFor(() => expect(enabled(shared)).toHaveLength(3));
     expect(within(shared).getByText(`${lead}, ${other}`)).toBeInTheDocument();
   });
 
   it("切到总助：请求总助的选择，出厂全关；改动只发到总助", async () => {
     const { api, user } = await boot();
     const panel = await openCapabilities(user);
-    await user.click(within(panel).getByRole("tab", { name: "Router" }));
-    await waitFor(() => expect(region(panel, "Shared")).toHaveTextContent("0 of 5"));
+    await choose(user, panel, "Router");
+    await waitFor(() => expect(enabled(region(panel, "Shared"))).toHaveLength(0));
     await user.click(within(region(panel, "Shared")).getByRole("switch", { name: "linear" }));
     await waitFor(() => expect(patches(api, /^\/api\/router\/capabilities$/)).toEqual([{ set: { "mcp:linear": true } }]));
     expect(patches(api, /^\/api\/defaults\/capabilities$/)).toEqual([]);
   });
 
-  it("切到单个项目：紧凑选择器默认第一个项目；拨过的项标 Custom，一键 Reset 回到继承；选择器标出有特例的项目", async () => {
+  it("lists active projects, marks local overrides and resets to inherited choices", async () => {
     const { api, user } = await boot();
     const panel = await openCapabilities(user);
-    await user.click(within(panel).getByRole("tab", { name: "Project" }));
-    const picker = await within(panel).findByRole("button", { name: "Project: 小林" });
-    const shared = await within(panel).findByRole("region", { name: "Shared" });
-    expect(within(panel).getByRole("region", { name: "This project" })).toHaveTextContent("1 of 1");
-    expect(within(panel).getByRole("button", { name: /^Project defaults/ })).toHaveTextContent("Inherited");
+    await choose(user, panel, "Project");
+    const picker = within(panel).getByRole("combobox", { name: "Project" });
+    expect(picker).toHaveTextContent("小林");
+    const shared = region(panel, "Shared");
+    expect(enabled(region(panel, "This project"))).toHaveLength(1);
+    expect(within(panel).queryByRole("button", { name: "Reset" })).toBeNull();
     await user.click(within(shared).getByRole("switch", { name: "linear" }));
     await waitFor(() => expect(patches(api, /^\/api\/pms\/1\/capabilities$/)).toEqual([{ set: { "mcp:linear": false } }]));
-    expect(within(shared).getByText("linear").parentElement).toHaveTextContent("Custom");
-    expect(within(panel).getByRole("button", { name: /^Project defaults/ })).toHaveTextContent("1 custom");
+    expect(await within(shared).findByRole("button", { name: "Reset linear" })).toBeEnabled();
+    expect(within(panel).getByText("1 changed here")).toBeVisible();
 
     await user.click(picker);
-    const list = await screen.findByRole("radiogroup", { name: "Project" });
-    await waitFor(() => expect(within(list).getByRole("radio", { name: /小林/ })).toHaveTextContent("Custom"));
-    expect(within(list).getByRole("radio", { name: /阿周/ })).not.toHaveTextContent("Custom");
+    expect(screen.getAllByRole("option").map(r => r.textContent)).toEqual(["小林", "阿周"]);
     await user.keyboard("{Escape}");
 
-    await user.click(within(panel).getByRole("button", { name: "Reset to Project defaults" }));
+    await user.click(within(panel).getByRole("button", { name: "Reset" }));
     await waitFor(() => expect(api.callsTo("DELETE", /^\/api\/pms\/1\/capabilities$/)).toHaveLength(1));
-    await waitFor(() => expect(within(panel).getByRole("button", { name: /^Project defaults/ })).toHaveTextContent("Inherited"));
-    expect(within(panel).queryByRole("button", { name: "Reset to Project defaults" })).not.toBeInTheDocument();
+    await waitFor(() => expect(within(panel).queryByText("1 changed here")).toBeNull());
+    expect(within(panel).queryByRole("button", { name: /^Reset/ })).toBeNull();
     expect(within(shared).getByRole("switch", { name: "linear" })).toHaveAttribute("aria-checked", "true");
   });
 
@@ -142,10 +154,10 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
     const panel = await openCapabilities(user);
     await user.click(within(region(panel, "Shared")).getByRole("switch", { name: "linear" }));
     await waitFor(() => expect(patches(api, /^\/api\/defaults\/capabilities$/)).toHaveLength(1));
-    await user.click(within(panel).getByRole("tab", { name: "Project" }));
-    const shared = await within(panel).findByRole("region", { name: "Shared" });
+    await choose(user, panel, "Project");
+    const shared = region(panel, "Shared");
     await waitFor(() => expect(within(shared).getByRole("switch", { name: "linear" })).toHaveAttribute("aria-checked", "false"));
-    expect(within(shared).getByText("linear").parentElement).not.toHaveTextContent("Custom");
+    expect(within(shared).queryByRole("button", { name: "Reset linear" })).toBeNull();
   });
 
   it("搜索：插件和子项一起筛，命中的行自动展开；都没命中写 No matches", async () => {
@@ -153,7 +165,7 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
     const panel = await openCapabilities(user);
     const search = within(panel).getByRole("searchbox", { name: "Search capabilities" });
     await user.type(search, "crit");
-    expect(within(panel).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual([lead]);
+    expect(Array.from(panel.querySelectorAll(".t-group-label"), r => r.textContent)).toEqual([lead]);
     expect(within(panel).getByRole("button", { name: /^design/ })).toHaveAttribute("aria-expanded", "true");
     expect(within(panel).getByRole("switch", { name: "critique" })).toBeInTheDocument();
     expect(within(panel).queryByRole("switch", { name: "figma" })).not.toBeInTheDocument();
@@ -213,10 +225,10 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
     void queryClient.refetchQueries({ queryKey: capabilitiesQueryKey(LOCAL_DEVICE, { kind: "default" }) });
     await waitFor(() => expect(api.callsTo("GET", /^\/api\/defaults\/capabilities$/)).toHaveLength(2));
     await act(async () => releasePatch());
-    await waitFor(() => expect(shared).toHaveTextContent("4 of 5"));
+    await waitFor(() => expect(enabled(shared)).toHaveLength(3));
     await act(async () => releaseGet());
     expect(within(shared).getByRole("switch", { name: "linear" })).toHaveAttribute("aria-checked", "false");
-    expect(shared).toHaveTextContent("4 of 5");
+    expect(enabled(shared)).toHaveLength(3);
   });
 
   it("普通 GET 读了旧清单还没回来时点 Refresh：重扫出的新条目不被晚到的 GET 抹掉", async () => {
@@ -257,13 +269,13 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
     };
     await user.click(within(panel).getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(api.callsTo("GET", /^\/api\/defaults\/capabilities$/).some((c) => c.query.get("refresh") === "1")).toBe(true));
-    await user.click(within(panel).getByRole("tab", { name: "Router" }));
+    await choose(user, panel, "Router");
     await waitFor(() => expect(within(panel).queryByRole("switch", { name: "linear" })).toHaveAttribute("aria-checked", "false"));
-    await user.click(within(panel).getByRole("tab", { name: "Project defaults" }));
-    const shared = await within(panel).findByRole("region", { name: "Shared" });
+    await choose(user, panel, "Project defaults");
+    const shared = region(panel, "Shared");
     await user.click(within(shared).getByRole("switch", { name: "linear" }));
     await waitFor(() => expect(patches(api, /^\/api\/defaults\/capabilities$/)).toHaveLength(1));
-    await waitFor(() => expect(shared).toHaveTextContent("4 of 5"));
+    await waitFor(() => expect(enabled(shared)).toHaveLength(3));
     await act(async () => release());
     await waitFor(() => expect(api.callsTo("GET", /^\/api\/defaults\/capabilities$/).filter((c) => c.query.get("refresh") !== "1").length).toBeGreaterThanOrEqual(2));
     expect(within(shared).getByRole("switch", { name: "linear" })).toHaveAttribute("aria-checked", "false");
@@ -277,68 +289,39 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
   });
 });
 
-describe("资料页的能力入口：直接进当前项目的能力页", () => {
-  it("显示开了几项；点一下进项目自己的能力页，顶栏是这个项目，Back 回资料页", async () => {
+describe("Profile capabilities", () => {
+  it("opens project settings by keyboard and returns to the same profile", async () => {
     const { api, user } = await boot("#/pm/1");
-    const page = await screen.findByRole("complementary", { name: "小林's settings" });
-    const entry = await within(within(page).getByRole("navigation", { name: "Project manager settings pages" })).findByRole("button", { name: /Capabilities/ });
-    await waitFor(() => expect(entry).toHaveTextContent("7/10"));
+    const entry = within(await screen.findByRole("group", { name: "Capabilities" })).getByRole("button");
     entry.focus();
     await user.keyboard("{Enter}");
-    const caps = await screen.findByRole("complementary", { name: "小林's settings" });
-    expect(window.location.hash).toBe("#/pm/1/capabilities");
-    expect(within(caps).getByRole("button", { name: "Back to profile" })).toHaveFocus();
-    expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
-    expect(within(caps).getByRole("heading", { name: "Capabilities", level: 1 })).toBeInTheDocument();
-    expect(within(caps).queryByRole("tablist", { name: "Scope" })).not.toBeInTheDocument();
-    await within(caps).findByRole("region", { name: "This project" });
-    expect(within(caps).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Inheritance", "This project", "Shared", lead, other]);
-    expect(within(region(caps, other)).getByRole("button", { name: new RegExp(`^${other}`) })).toHaveAttribute("aria-expanded", "false");
+    const caps = await screen.findByRole("dialog", { name: "Settings" });
+    expect(within(caps).getByRole("combobox", { name: "Project" })).toHaveTextContent("小林");
+    await within(caps).findByText("This project");
+    expect(Array.from(caps.querySelectorAll(".t-group-label"), r => r.textContent)).toEqual(["This project", "Shared", lead, other]);
     expect(api.callsTo("GET", /^\/api\/pms\/1\/capabilities$/).length).toBeGreaterThanOrEqual(1);
-    await user.keyboard("{Enter}");
-    const nav = await within(page).findByRole("navigation", { name: "Project manager settings pages" });
-    expect(within(nav).getByRole("button", { name: /Capabilities/ })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(entry).toHaveFocus());
     expect(window.location.hash).toBe("#/pm/1");
   });
 
-  it("能力页里点 Project defaults 打开设置，落在 Project defaults 上", async () => {
+  it("opens project links on their project and lets users switch to defaults", async () => {
     const { user } = await boot("#/pm/1/capabilities");
-    const caps = await screen.findByRole("complementary", { name: "小林's settings" });
-    await user.click(await within(caps).findByRole("button", { name: /^Project defaults/ }));
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
-    expect(within(dialog).getByRole("tab", { name: "Capabilities" })).toHaveAttribute("aria-selected", "true");
-    expect(within(dialog).getByRole("tab", { name: "Project defaults" })).toHaveAttribute("aria-selected", "true");
+    expect(within(dialog).getByRole("button", { name: "Capabilities" })).toHaveAttribute("aria-current", "true");
+    expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveTextContent("小林");
+    await choose(user, dialog, "Project defaults");
+    expect(within(dialog).getByRole("combobox", { name: "Applies to" })).toHaveTextContent("Project defaults");
+    await user.type(within(dialog).getByRole("searchbox", { name: "Search capabilities" }), "verify");
+    expect(within(dialog).getByRole("switch", { name: "verify" })).toHaveAttribute("title", "Run the local smoke check");
   });
 
-  it("手输已归档项目的能力页地址：回落到只读资料页，不渲染可编辑的能力页", async () => {
-    await boot("#/pm/3/capabilities");
-    const page = await screen.findByRole("complementary", { name: "旧项目's settings" });
-    await within(page).findByRole("region", { name: "Archive status" });
-    expect(within(page).queryByRole("region", { name: "This project" })).not.toBeInTheDocument();
-  });
-
-  it("归档的项目经理没有能力入口", async () => {
-    await boot("#/pm/3");
-    const page = await screen.findByRole("complementary", { name: "旧项目's settings" });
-    const nav = await within(page).findByRole("navigation", { name: "Project manager settings pages" });
-    expect(within(nav).queryByRole("button", { name: /Capabilities/ })).not.toBeInTheDocument();
-  });
-
-  it("keeps PM Info Capabilities compact under .info-sheet while Settings Capabilities shows descriptions", async () => {
-    const { user } = await boot("#/pm/1/capabilities");
-    const caps = await screen.findByRole("complementary", { name: "小林's settings" });
-    await within(caps).findByRole("region", { name: "Shared" });
-    await user.type(within(caps).getByRole("searchbox", { name: "Search capabilities" }), "verify");
-    const pmDesc = await within(caps).findByText("Run the local smoke check");
-    expect(pmDesc).toHaveClass("capability-desc");
-    expect(pmDesc.closest(".info-sheet")).not.toBeNull();
-
-    const settingsPanel = await openCapabilities(user);
-    await user.type(within(settingsPanel).getByRole("searchbox", { name: "Search capabilities" }), "verify");
-    const settingsDesc = await within(settingsPanel).findByText("Run the local smoke check");
-    expect(settingsDesc).toHaveClass("capability-desc");
-    expect(settingsDesc.closest(".settings-ui")).not.toBeNull();
-    expect(settingsDesc.closest(".info-sheet")).toBeNull();
+  it.each(["#/pm/3", "#/pm/3/capabilities"])("keeps the archived profile read-only on %s", async hash => {
+    await boot(hash);
+    const page = (await screen.findAllByRole("region", { name: "旧项目" })).at(-1)!;
+    await within(page).findByText(/^Archived/);
+    expect(within(page).queryByRole("group", { name: "Capabilities" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 
   it("Cursor/Kimi 专属项不渲染假开关而显示 Global only，Cursor 项目页顶部如实提示仅作用于其他厂商", async () => {
@@ -363,18 +346,19 @@ describe("资料页的能力入口：直接进当前项目的能力页", () => {
     };
     api.install();
     installFakeWebSocket();
-    render(<App />);
+    await act(async () => render(<App />));
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     act(() => FakeWebSocket.last.open());
 
-    const caps = await screen.findByRole("complementary", { name: "Cursor PM's settings" });
-    const cursorRegion = await within(caps).findByRole("region", { name: "Cursor" });
+    const caps = await screen.findByRole("dialog", { name: "Settings" });
+    await within(caps).findByText("Global only");
+    const cursorRegion = region(caps, "Cursor");
     expect(within(cursorRegion).queryByRole("switch")).toBeNull();
     expect(within(cursorRegion).getByText("Global only")).toBeVisible();
 
-    const sharedRegion = within(caps).getByRole("region", { name: "Shared" });
+    const sharedRegion = region(caps, "Shared");
     expect(within(sharedRegion).getByRole("switch", { name: "shared-mcp" })).toBeInTheDocument();
-    expect(within(sharedRegion).getByText("Claude Code, Cursor (global)")).toBeVisible();
+    expect(within(sharedRegion).getByText("Claude Code, Cursor")).toBeVisible();
     expect(within(caps).getByRole("status")).toHaveTextContent("Cursor uses global config only");
   });
 });
@@ -386,22 +370,22 @@ describe("多设备 Router 提级与顶栏入口", () => {
     let release = () => {};
     const pending = new Promise<void>((resolve) => { release = resolve; });
     api.getCapabilities = (scope, refresh) => pending.then(() => original(scope, refresh));
-    const trigger = await screen.findByRole("button", { name: "Router capabilities" });
+    const trigger = await screen.findByRole("button", { name: "Capabilities" });
     trigger.focus();
     await user.keyboard("{Enter}");
-    const popover = within(await screen.findByRole("dialog", { name: "Router capabilities" }));
+    const popover = within(await screen.findByRole("dialog", { name: "Capabilities" }));
     const action = popover.getByRole("button", { name: "Open in Settings" });
     await waitFor(() => expect(action).toHaveFocus());
-    expect(popover.queryByRole("searchbox")).toBeNull();
+    expect(popover.queryByRole("switch", { name: "linear" })).toBeNull();
     release();
-    await popover.findByRole("searchbox", { name: "Search capabilities" });
+    await popover.findByRole("switch", { name: "linear" });
     expect(action).toHaveFocus();
     await user.keyboard("{Enter}");
     const settings = within(await screen.findByRole("dialog", { name: "Settings" }));
-    expect(settings.getByRole("tab", { name: "Router" })).toHaveAttribute("aria-selected", "true");
+    expect(settings.getByRole("combobox", { name: "Applies to" })).toHaveTextContent("Router");
   });
 
-  it("从 #/router 顶栏 Capabilities 浮层点 Open in Settings 直达 Settings → Capabilities (Router)，多设备隐藏 Computer/CLI sync 并绑定 Router Host、Change host 跳 Channels，且收 router.capabilities.updated 立即刷新", async () => {
+  it("从 #/router 顶栏 Capabilities 浮层点 Open in Settings 直达 Settings → Capabilities (Router)，多设备隐藏 Computer/CLI sync 并绑定 Router Host、Hosted on 跳 Channels，且收 router.capabilities.updated 立即刷新", async () => {
     const LOCAL_ID = "00000000-0000-4000-8000-000000000001";
     const TOKYO_ID = "00000000-0000-4000-8000-000000000002";
     const localApi = new FakeApi(snapshot());
@@ -463,44 +447,32 @@ describe("多设备 Router 提级与顶栏入口", () => {
     try {
       installFakeWebSocket();
       const user = userEvent.setup();
-      render(<App />);
+      await act(async () => render(<App />));
       await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
-      act(() => {
-        for (const ws of FakeWebSocket.instances) ws.open();
-      });
-
-      const routerHeader = (await screen.findByRole("heading", { level: 1, name: "Router" })).closest("header")!;
-      expect(within(routerHeader).queryByText(/Hosted on/)).toBeNull();
-      await user.click(screen.getByRole("button", { name: "Router capabilities" }));
-      const popover = await screen.findByRole("dialog", { name: "Router capabilities" });
-      await user.click(await within(popover).findByRole("button", { name: /^Shared/, expanded: false }));
-      expect(await within(popover).findByRole("switch", { name: "tokyo-tool" })).toBeInTheDocument();
+      act(() => FakeWebSocket.instances.find(ws => !ws.url.includes(TOKYO_ID))!.open());
+      const tokyoWs = FakeWebSocket.instances.find(ws => ws.url.includes(TOKYO_ID))!;
+      await act(() => reachRemote(tokyoWs));
+      await user.click(await screen.findByRole("button", { name: "Capabilities" }));
+      const popover = await screen.findByRole("dialog", { name: "Capabilities" });
+      expect(await within(popover).findByRole("switch", { name: "tokyo-tool" })).not.toBeChecked();
       expect(within(popover).queryByText(/Hosted on/)).toBeNull();
       expect(within(popover).queryByText(/Claude Code/)).toBeNull();
-      const popoverLabel = within(popover).getByText("tokyo-tool");
-      expect(popoverLabel).toHaveAttribute("title", "Run remote diagnostics");
-      expect(within(popover).queryByRole("heading", { name: "Capabilities" })).toBeNull();
-      expect(within(popover).getByRole("button", { name: "Open in Settings" }).closest(".info-toolbar")).toContainElement(
-        within(popover).getByRole("searchbox", { name: "Search capabilities" }),
-      );
       expect(within(popover).queryByText("Run remote diagnostics")).toBeNull();
 
-      // Open in Settings closes popover and opens Settings -> Capabilities directly on the Router tab (showing host card, descriptions, and vendor audience).
       await user.click(within(popover).getByRole("button", { name: "Open in Settings" }));
       const dialog = await screen.findByRole("dialog", { name: "Settings" });
-      expect(within(dialog).getByRole("tab", { name: "Capabilities" })).toHaveAttribute("aria-selected", "true");
-      const panel = within(dialog).getByRole("tabpanel", { name: "Capabilities" });
-      expect(within(panel).getByRole("tab", { name: "Router" })).toHaveAttribute("aria-selected", "true");
+      expect(within(dialog).getByRole("button", { name: "Capabilities" })).toHaveAttribute("aria-current", "true");
+      const panel = dialog;
+      expect(within(panel).getByRole("combobox", { name: "Applies to" })).toHaveTextContent("Router");
       expect(within(panel).queryByRole("combobox", { name: "Computer" })).toBeNull();
       expect(within(panel).queryByRole("button", { name: /CLI config sync/ })).toBeNull();
-      expect(within(panel).getByText("Hosted on Tokyo")).toBeVisible();
+      expect(within(panel).getByRole("group", { name: "Hosted on" })).toHaveTextContent("Tokyo");
       expect(await within(panel).findByRole("switch", { name: "tokyo-tool" })).toHaveAttribute("aria-checked", "false");
       expect(within(panel).getByText("Claude Code, Codex")).toBeVisible();
-      expect(within(panel).getByText("Run remote diagnostics").closest(".info-sheet")).toBeNull();
+      expect(within(panel).getByRole("switch", { name: "tokyo-tool" })).toHaveAttribute("title", "Run remote diagnostics");
 
       // Pushing router.capabilities.updated over Tokyo's WS invalidates and refreshes Tokyo's router capabilities.
       const prevCalls = tokyoApi.callsTo("GET", /^\/api\/router\/capabilities$/).length;
-      const tokyoWs = FakeWebSocket.instances.find((ws) => ws.url.includes(TOKYO_ID))!;
       act(() => {
         tokyoWs.push({
           seq: 99,
@@ -513,14 +485,14 @@ describe("多设备 Router 提级与顶栏入口", () => {
       );
 
       // Switching to Project defaults reveals Computer selector and CLI config sync.
-      await user.click(within(panel).getByRole("tab", { name: "Project defaults" }));
+      await choose(user, panel, "Project defaults");
       expect(await within(panel).findByRole("combobox", { name: "Computer" })).toBeVisible();
       expect(within(panel).getByRole("button", { name: /CLI config sync/ })).toBeVisible();
 
-      // Switching back to Router and clicking Change host jumps to Settings -> Channels.
-      await user.click(within(panel).getByRole("tab", { name: "Router" }));
-      await user.click(within(panel).getByRole("button", { name: "Change host" }));
-      expect(within(dialog).getByRole("tab", { name: "Channels" })).toHaveAttribute("aria-selected", "true");
+      await choose(user, panel, "Router");
+      await user.click(within(panel).getByRole("button", { name: /Hosted on/ }));
+      expect(within(dialog).getByRole("button", { name: "Channels" })).toHaveAttribute("aria-current", "true");
+      expect(await within(dialog).findByRole("combobox", { name: "Host computer" })).toBeEnabled();
     } finally {
       globalThis.fetch = origFetch;
     }

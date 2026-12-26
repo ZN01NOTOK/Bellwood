@@ -2,7 +2,7 @@
 // 不变量：同一个提交、同一份清单截两次，每张图的字节完全一样（视口、字号、时区、时钟、种子、动效都钉死，截图期间不改数据）。
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, webkit, type Browser, type Cookie, type Page, type Request } from "playwright";
 import {
@@ -25,9 +25,10 @@ import { inPage } from "./in-page-api.ts";
 import { assertIsolated } from "./isolation.ts";
 import { applyMutation } from "./mutations.ts";
 import { applyPatch, blockWrites, heldRequests } from "./patches.ts";
+import { PHONE_STEPS } from "./phone-steps.ts";
+import { guardedClick } from "./screen-actions.ts";
 import { SCREEN_INVENTORY, SCREEN_STEPS, expandShots, type Scenario, type ScreenStep, type Shot } from "./screens.ts";
 import { startNodeRelay } from "../../src/relay/node/server.ts";
-import { readFocus } from "../../scripts/verify-settings-keyboard.ts";
 import { startFakeGithub } from "../e2e/fake-github.ts";
 import { peerHomeOf, seedScenario, startIsolatedDaemon, type IsolatedDaemon, type SeedResult } from "./seed.ts";
 
@@ -255,7 +256,7 @@ async function captureOne(browser: Browser, backend: Backend, shot: Shot, mutati
       ...(appearance.theme === undefined ? {} : { "agent-hub.uiTheme": appearance.theme }),
       ...(appearance.uiScale === undefined ? {} : { "agent-hub.uiScale": appearance.uiScale }),
     };
-    const crop = await openScreen(page, backend, shot.screen.id, overrides);
+    const crop = await openScreen(page, backend, shot.screen.id, overrides, shot.viewport);
     if (mutation !== undefined) await applyMutation(page, mutation);
     const key = `${shot.key}${mutation === undefined ? "" : `!${mutation}`}`;
     await network.quiet();
@@ -290,9 +291,9 @@ async function captureOne(browser: Browser, backend: Backend, shot: Shot, mutati
   }
 }
 
-export async function openScreen(page: Page, backend: Backend, id: string, overrides: Record<string, string> = {}) {
+export async function openScreen(page: Page, backend: Backend, id: string, overrides: Record<string, string> = {}, viewport: ViewportName = "desktop") {
   const context = page.context();
-  const steps = stepsOf(id, backend.seed);
+  const steps = stepsOf(id, backend.seed, viewport === "mobile");
   await page.clock.setFixedTime(new Date(BROWSER_NOW_ISO));
   const now = Date.parse(BROWSER_NOW_ISO);
   const storage: Record<string, string> = {
@@ -319,8 +320,8 @@ export async function openScreen(page: Page, backend: Backend, id: string, overr
   return crop;
 }
 
-function stepsOf(screenId: string, seed: SeedResult): ScreenStep[] {
-  const steps = SCREEN_STEPS[screenId];
+function stepsOf(screenId: string, seed: SeedResult, phone: boolean): ScreenStep[] {
+  const steps = (phone ? PHONE_STEPS[screenId] : undefined) ?? SCREEN_STEPS[screenId];
   if (steps === undefined) throw new Error(`界面 ${screenId} 在 SCREEN_STEPS 里没有到达步骤`);
   const fill = (text: string) =>
     text.replace(/\{([a-z0-9.-]+)\}/gi, (_, name: string) => {
@@ -337,6 +338,7 @@ async function runStep(page: Page, step: ScreenStep, origin: string): Promise<st
     await page.goto(`${origin}/${step.goto}`);
     await page.waitForSelector("#root > *", { timeout });
   } else if ("click" in step) await page.locator(step.click).first().click({ timeout });
+  else if ("guardedClick" in step) await guardedClick(page.locator(step.guardedClick).first());
   else if ("clickIfPresent" in step) {
     const loc = page.locator(step.clickIfPresent).first();
     if ((await loc.count()) > 0 && (await loc.isVisible())) await loc.click({ timeout });
@@ -353,7 +355,9 @@ async function runStep(page: Page, step: ScreenStep, origin: string): Promise<st
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
   }
-  else if ("scroll" in step) await page.locator(step.scroll.target).first().evaluate(inPage.scrollToPosition, step.scroll.to); else if ("drag" in step) await page.evaluate(inPage.dragFiles, { selector: step.drag.over, names: step.drag.files, ...(step.drag.drop === undefined ? {} : { drop: step.drag.drop }) });
+  else if ("scroll" in step) await page.locator(step.scroll.target).first().evaluate(inPage.scrollToPosition, step.scroll.to);
+  else if ("scrollIntoView" in step) await page.locator(step.scrollIntoView).first().evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }), undefined, { timeout });
+  else if ("drag" in step) await page.evaluate(inPage.dragFiles, { selector: step.drag.over, names: step.drag.files, ...(step.drag.drop === undefined ? {} : { drop: step.drag.drop }) });
   else if ("waitFor" in step) await page.waitForSelector(step.waitFor, { timeout });
   else if ("hidden" in step) await page.locator(step.hidden).first().waitFor({ state: "hidden", timeout });
   else if ("tabTo" in step) await tabTo(page, step.tabTo, false);
@@ -376,9 +380,20 @@ async function tabTo(page: Page, selector: string, backward: boolean): Promise<v
   const passed: string[] = [];
   for (let i = 0; i < TAB_TO_MAX_PRESSES; i++) {
     await page.keyboard.press(key);
-    const stop = await readFocus(page);
-    if (await target.evaluate((el: unknown) => el === (globalThis as unknown as { document: { activeElement: unknown } }).document.activeElement)) {
-      if (!stop.focusVisible || !stop.ring) throw new Error(`${selector}: keyboard focus shows no visible mark (outline ${stop.outline}, shadow ${stop.boxShadow})`);
+    const stop = await page.locator(":focus").evaluate(el => {
+      const style = el.ownerDocument.defaultView.getComputedStyle(el);
+      const field = el.matches(".t-form-row > .t-input");
+      const transparent = "rgba(0, 0, 0, 0)";
+      const mark = field
+        ? style.caretColor !== transparent && !el.matches(":read-only, :disabled")
+        : style.outlineStyle === "solid" && parseFloat(style.outlineWidth) >= 2 && style.outlineColor !== transparent;
+      return {
+        name: el.getAttribute("aria-label") ?? el.tagName,
+        visible: mark && el.matches(":focus-visible") && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+      };
+    });
+    if (await target.evaluate(el => el.matches(":focus"))) {
+      if (!stop.visible) throw new Error(`${selector}: keyboard focus shows no visible mark`);
       return;
     }
     passed.push(stop.name);

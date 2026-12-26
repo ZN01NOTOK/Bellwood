@@ -50,7 +50,7 @@ export function FileView({ file, reading, onAgain, onBack, backLabel, onClose }:
           )}
         </>
       }
-      strip={
+      strip={(notice || cut) && (
         <>
           {notice && (
             <div className="relative">
@@ -59,7 +59,7 @@ export function FileView({ file, reading, onAgain, onBack, backLabel, onClose }:
           )}
           {cut && <Strip>{cut}</Strip>}
         </>
-      }
+      )}
     >
       {body.kind === "loading" && <Loader size="page" />}
       {body.kind === "gone" && <LoadFailed>This file was moved or deleted</LoadFailed>}

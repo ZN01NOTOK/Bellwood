@@ -26,6 +26,21 @@ afterEach(() => {
   reads.setState(link(true), true);
 });
 
+it("restores the provider row on Back unless focus has already moved elsewhere", async () => {
+  new FakeApi(makeSnapshot({})).install();
+  render(<><button>Outside</button>{providers}</>, { wrapper });
+  const name = vendorLabel("claude");
+  await press(name);
+  await press("Back");
+  expect(await screen.findByRole("button", { name })).toHaveFocus();
+  await press(name);
+  const outside = screen.getByRole("button", { name: "Outside" });
+  outside.focus();
+  await press("Back");
+  await screen.findByRole("button", { name });
+  expect(outside).toHaveFocus();
+});
+
 it("cancels a sign-in on leaving Providers and ignores a late browser URL", async () => {
   const api = new FakeApi(makeSnapshot({}));
   const start = api.providerAuthStart;

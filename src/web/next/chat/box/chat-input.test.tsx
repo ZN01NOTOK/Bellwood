@@ -122,6 +122,22 @@ describe("sending", () => {
     expect(commands.send).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["commit", "blur"])("holds one row until composition ends by %s", (end) => {
+    const { commands } = show();
+    type("ni");
+    fireEvent.compositionStart(box());
+    type("你\n好");
+    expect(box()).toHaveAttribute("data-single");
+    press("Enter");
+    expect(commands.send).not.toHaveBeenCalled();
+    if (end === "commit") fireEvent.compositionEnd(box());
+    else fireEvent.blur(box());
+    expect(box()).not.toHaveAttribute("data-single");
+    expect(box()).toHaveValue("你\n好");
+    type("你");
+    expect(box()).toHaveAttribute("data-single");
+  });
+
   it("sends only with the button on touch, where Enter is a new line", () => {
     stubPointer("coarse");
     const { commands } = show(sourceOf(), { autoFocus: true });

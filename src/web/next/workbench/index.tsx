@@ -1,9 +1,11 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { UI_TARGET } from "../../../shared/ui-target.ts";
 import type { ShellContent, ShellModel } from "../../components/WorkPanelShell.tsx";
+import { projectDeviceLabel } from "../../devices.ts";
 import { FilePreviewHostProvider } from "../../file-preview-host.tsx";
 import { SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../../limits.ts";
 import { usePaneWidths } from "../../pane-widths.ts";
+import { quotaUsage } from "../../selectors.ts";
 import { desktopPanePresentationOf, useDesktopShellFloor, useDesktopViewportFit } from "../../shell-layout.ts";
 import { AreaRoot } from "../../ui/area.tsx";
 import { TargetIconButton } from "../../ui/button.tsx";
@@ -17,8 +19,10 @@ import type { ChatPlace } from "../chat-place.ts";
 import { RouterPage } from "../chat/index.tsx";
 import "./layout.css";
 import { NewProject } from "./create/NewProject.tsx";
+import { Footer } from "./left/Footer.tsx";
 import { ProjectList } from "./left/ProjectList.tsx";
-import { ProjectNotice } from "./left/ProjectNotice.tsx";
+import { ProjectHealth } from "./left/ProjectHealth.tsx";
+import { pinNotice, ProjectNotice } from "./left/ProjectNotice.tsx";
 import { useProjectNavigation } from "./left/use-project-navigation.ts";
 import { MainColumn } from "./MainColumn.tsx";
 import { RightColumn } from "./RightColumn.tsx";
@@ -27,6 +31,11 @@ import { useRightColumn } from "./use-right-column.ts";
 import { useSideChats } from "./worker/side-chats.ts";
 
 const { columns } = UI_TARGET.rhythmRem;
+
+function chatTitle({ active, pins }: ShellContent, { current, fleet }: ShellModel) {
+  if (!active) return null;
+  return pins.sidebar?.sharedNames.has(active.name) ? `${active.name} (${projectDeviceLabel(current, fleet.devices)})` : active.name;
+}
 
 /** Keeps the keyboard on the page when a column goes away: into the right column when it covers the conversation, and to its button when it closes. */
 function useColumnFocus(isCovered: boolean, isClosed: boolean) {
@@ -73,7 +82,22 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const floating = !showListColumn;
   const list = useProjectNavigation(model, content, column.uncover, floating);
   const pm = content.active?.pm;
-  const projects = <ProjectList model={model} shell={content} actions={list.actions} floating={floating} routerRef={list.routerRef} />;
+  const { actions, routerRef } = list;
+  const { sidebar } = content.pins;
+  const { routerSummary, sidebarActiveRef, togglePin, refreshFleet, quotaFetchable } = content;
+  const { listFailed } = model.fleet;
+  const device = model.current.key;
+  const ready = model.state.phase === "ready";
+  const managed = !!content.deviceSettings;
+  const legacy = model.state.server.currentQuota === true ? null : quotaUsage(model.state);
+  const notice = floating && content.pins.notice ? content : null;
+  const projects = useMemo(() => (
+    <ProjectList sidebar={sidebar!} router={routerSummary} selected={sidebarActiveRef} togglePin={togglePin} listFailed={listFailed} refreshFleet={refreshFleet}
+      actions={actions} floating={floating} routerRef={routerRef}>
+      <Footer key={device} ready={ready} fetchable={quotaFetchable} legacy={legacy} managed={managed} actions={actions} />
+      {notice && <ProjectNotice shell={notice} />}
+    </ProjectList>
+  ), [sidebar, routerSummary, sidebarActiveRef, togglePin, listFailed, refreshFleet, actions, floating, routerRef, device, legacy, ready, quotaFetchable, managed, notice]);
   const toggle = floating && (
     <Popover open={list.open} onOpenChange={list.setOpen}>
       <PopoverTrigger asChild>
@@ -96,78 +120,82 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
     <AreaRoot area="workbench">
       <FilePreviewHostProvider value={column.host}>
         <WorkContext.Provider value={column.work}>
-          <TargetPaneGroup id="workbench">
-            {showListColumn && (
-              <TargetPane key="list" id="list" surface="side" defaultRem={dragged.list ?? columns.left} minRem={SHELL_LIST_REM.min} maxRem={SHELL_LIST_REM.max} onCommit={(rem) => commit("list", rem)}>
-                {projects}
-              </TargetPane>
-            )}
-            {showListColumn && <TargetPaneHandle key="list-handle" label="Resize project list" line={false} onReset={() => reset("list")} />}
-            <TargetPane key="project" id="project" minRem={chatRem + (isOpen ? panelRem : 0)}>
-              <TargetPaneGroup id="project-columns">
-                <TargetPane key="chat" id="chat" leads={floating && !isCovered} headless={place.kind !== "none" && (place.kind !== "chat" || !content.active)} minRem={chatRem} maxRem={isCovered ? 0 : undefined}>
-                  <div inert={isCovered} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-                    <div ref={main} className={isCovered ? "nw-covered flex min-h-0 flex-1 flex-col" : "relative flex min-h-0 min-w-0 flex-1 flex-col"}>
-                      <MainColumn
-                        place={place}
-                        router={<RouterPage content={content} devices={model.fleet.devices} selfId={model.fleet.selfId} />}
-                        routerActions={<RouterCapabilities key={content.routerHost.key} host={content.routerHost} client={content.clientForDevice(content.routerHost.key)} onOpenSettings={() => content.openSettingsSection("capabilities", content.routerHost.key, "router")} />}
-                        pmId={pm?.id ?? null}
-                        sideChats={sideChats}
-                        onOpenWorker={column.openWorker}
-                        projects={!isCovered && toggle}
-                        onTitle={pm ? () => list.actions.info(model.current.key, pm.id) : undefined}
-                        name={content.active?.name ?? null}
-                        hasFiles={!!pm && pm.archivedAt == null && !!content.active?.folders.some(folder => folder.removedAt == null)}
-                        terminal={terminal && { shown: isTerminal, online: terminal.online, toggle: toggleTerminal }}
-                        isFilesShown={isFilesShown}
-                        onToggleFiles={() => (isFilesShown ? close() : column.openFiles())}
-                        isWorkShown={shown?.kind === "work"}
-                        focus={content.focus}
-                        onFocusDone={content.clearFocus}
-                        onToggleWork={column.toggleWork}
-                        workButton={workButton}
-                      />
-                      {!list.open && !isCovered && <ProjectNotice shell={content} />}
-                    </div>
-                  </div>
+          <ProjectHealth hub={model.hub} computer={model.current.info.name} openProviders={content.openManageProviders}
+            conversationId={content.unresolvedProject ? undefined : content.routerActive ? null : content.activeId ?? undefined}
+            pin={list.open ? null : pinNotice(content)} reconnecting={content.reconnecting} covered={isCovered}>
+            <TargetPaneGroup id="workbench">
+              {showListColumn && (
+                <TargetPane key="list" id="list" surface="side" defaultRem={dragged.list ?? columns.left} minRem={SHELL_LIST_REM.min} maxRem={SHELL_LIST_REM.max} onCommit={(rem) => commit("list", rem)}>
+                  {projects}
                 </TargetPane>
-                {isOpen && !isCovered && <TargetPaneHandle key="panel-handle" label="Resize side panel" onReset={() => reset("panel")} />}
-                {isOpen && (
-                  <TargetPane
-                    key="panel"
-                    id="panel"
-                    leads={isCovered}
-                    defaultRem={dragged.panel ?? columns.right}
-                    minRem={panelRem}
-                    maxRem={isCovered ? undefined : SHELL_PANEL_REM.max}
-                    onCommit={(rem) => commit("panel", rem)}
-                  >
-                    <div ref={right} className="flex min-h-0 min-w-0 flex-1 flex-col">
-                      <PanelActions value={isCovered && toggle}>
-                        <RightColumn
-                          content={shown}
+              )}
+              {showListColumn && <TargetPaneHandle key="list-handle" label="Resize project list" line={false} onReset={() => reset("list")} />}
+              <TargetPane key="project" id="project" minRem={chatRem + (isOpen ? panelRem : 0)}>
+                <TargetPaneGroup id="project-columns">
+                  <TargetPane key="chat" id="chat" leads={floating && !isCovered} headless={place.kind !== "none" && (place.kind !== "chat" || !content.active)} minRem={chatRem} maxRem={isCovered ? 0 : undefined}>
+                    <div inert={isCovered} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+                      <div ref={main} className={isCovered ? "nw-covered flex min-h-0 flex-1 flex-col" : "relative flex min-h-0 min-w-0 flex-1 flex-col"}>
+                        <MainColumn
+                          place={place}
+                          autoFocus={content.autoFocusComposer && model.route?.view !== "worker"}
+                          router={<RouterPage content={content} devices={model.fleet.devices} selfId={model.fleet.selfId} />}
+                          routerActions={<RouterCapabilities key={content.routerHost.key} host={content.routerHost} client={content.clientForDevice(content.routerHost.key)} onOpenSettings={() => content.openSettingsSection("capabilities", content.routerHost.key, "router")} />}
+                          pmId={pm?.id ?? null}
                           sideChats={sideChats}
-                          start={column.sideChat.start}
-                          model={model}
-                          shell={content}
-                          terminal={column.terminal}
-                          files={column.files}
-                          onFilesLocation={column.remember}
-                          onBrowseFolder={column.openFiles}
                           onOpenWorker={column.openWorker}
-                          onOpenMessage={showMessage}
-                          onOpenCard={showCard}
-                          onBack={column.canGoBack ? column.back : undefined}
-                          onClose={closeColumn}
+                          projects={!isCovered && toggle}
+                          onTitle={pm ? () => list.actions.info(model.current.key, pm.id) : undefined}
+                          name={chatTitle(content, model)}
+                          hasFiles={!!pm && pm.archivedAt == null && !!content.active?.folders.some(folder => folder.removedAt == null)}
+                          terminal={terminal && { shown: isTerminal, online: terminal.online, toggle: toggleTerminal }}
+                          isFilesShown={isFilesShown}
+                          onToggleFiles={() => (isFilesShown ? close() : column.openFiles())}
+                          isWorkShown={shown?.kind === "work"}
+                          focus={content.focus}
+                          onFocusDone={content.clearFocus}
+                          onToggleWork={column.toggleWork}
+                          workButton={workButton}
                         />
-                      </PanelActions>
+                      </div>
                     </div>
                   </TargetPane>
-                )}
-              </TargetPaneGroup>
-            </TargetPane>
-          </TargetPaneGroup>
+                  {isOpen && !isCovered && <TargetPaneHandle key="panel-handle" label="Resize side panel" onReset={() => reset("panel")} />}
+                  {isOpen && (
+                    <TargetPane
+                      key="panel"
+                      id="panel"
+                      leads={isCovered}
+                      defaultRem={dragged.panel ?? columns.right}
+                      minRem={panelRem}
+                      maxRem={isCovered ? undefined : SHELL_PANEL_REM.max}
+                      onCommit={(rem) => commit("panel", rem)}
+                    >
+                      <div ref={right} className="flex min-h-0 min-w-0 flex-1 flex-col">
+                        <PanelActions value={isCovered && toggle}>
+                          <RightColumn
+                            content={shown}
+                            sideChats={sideChats}
+                            start={column.sideChat.start}
+                            model={model}
+                            shell={content}
+                            terminal={column.terminal}
+                            files={column.files}
+                            onFilesLocation={column.remember}
+                            onBrowseFolder={column.openFiles}
+                            onOpenWorker={column.openWorker}
+                            onOpenMessage={showMessage}
+                            onOpenCard={showCard}
+                            onBack={column.canGoBack ? column.back : undefined}
+                            onClose={closeColumn}
+                          />
+                        </PanelActions>
+                      </div>
+                    </TargetPane>
+                  )}
+                </TargetPaneGroup>
+              </TargetPane>
+            </TargetPaneGroup>
+          </ProjectHealth>
           {content.creating && (
             <NewProject key={content.creationDevice} devices={content.newPmDevices} defaultDevice={content.creationDevice}
               visible={model.navigation.nav.settings === null}

@@ -1,11 +1,9 @@
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { UPDATE_CHECK_RETRY_MS, UPDATE_CHECK_TTL_MS, serverInfoFor, type UpdateStatus } from "../shared/index.ts";
+import { UPDATE_CHECK_RETRY_MS, UPDATE_CHECK_TTL_MS, type UpdateStatus } from "../shared/index.ts";
+import "./next/index.tsx";
 import { App } from "./App.tsx";
-import { createClient } from "./client.ts";
-import { SidebarFooter } from "./components/SidebarFooter.tsx";
-import { DeviceScope } from "./device-scope.tsx";
 import { AboutSettings, UpdateSettings } from "./components/UpdateSettings.tsx";
 import { queryClient } from "./query-client.ts";
 import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makePm, makeSnapshot } from "./test-utils.ts";
@@ -42,33 +40,17 @@ function serve(status: UpdateStatus | null, checked?: UpdateStatus): FakeApi {
 
 const group = () => screen.getByRole("region", { name: "Updates" });
 
-function renderRailTools(onOpenUpdates = vi.fn()) {
-  render(
-    <DeviceScope client={createClient(null)} server={serverInfoFor("darwin")}>
-      <SidebarFooter
-        settingsOpen={false}
-        quotaReady={false}
-        meter={null}
-        quota={[]}
-        quotaFetchable={false}
-        onOpenSettings={() => {}}
-        onOpenUpdates={onOpenUpdates}
-        onOpenAccount={() => {}}
-      />
-    </DeviceScope>,
-  );
-  return onOpenUpdates;
+async function renderDesktop() {
+  window.history.replaceState(null, "", "/#/c/1");
+  installFakeWebSocket();
+  await act(async () => render(<App />));
+  await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+  act(() => FakeWebSocket.last.open());
+  return screen.findByRole("button", { name: "Settings" });
 }
 
 beforeEach(() => localStorage.removeItem(UPDATE_DISMISSED_KEY));
-afterEach(() => vi.useRealTimers());
-
-it("keeps icon hints without repeating the visible account label", () => {
-  serve(null);
-  renderRailTools();
-  expect(screen.getByRole("button", { name: "Account" })).not.toHaveAttribute("title");
-  for (const name of ["Usage", "Settings"]) expect(screen.getByRole("button", { name })).toHaveAttribute("title", name);
-});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("Updates settings group", () => {
   it("offers the installer, its checksum, and release notes for a bundled install; skipping keeps the offer but hides the reminder", async () => {
@@ -214,16 +196,14 @@ describe("Updates settings group", () => {
 });
 
 describe("sidebar update badge", () => {
-  it("appears above Settings on SidebarFooter for a bundled install with a newer release and opens the Updates section", async () => {
+  it("offers the installer above Settings and opens it once", async () => {
     serve(bundledUpdate());
-    const onOpenUpdates = renderRailTools();
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const settings = await renderDesktop();
     const badge = await screen.findByRole("button", { name: "Update to v0.3.0" });
-    // Update shares the footer tile recipe with Settings, so the two stack as one family.
-    const settings = screen.getByRole("button", { name: "Settings" });
-    for (const action of [badge, settings]) expect(action).toHaveClass("size-8", "rounded-full");
     expect(badge.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await userEvent.click(badge);
-    expect(onOpenUpdates).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledExactlyOnceWith(DOWNLOAD + "/Bellwood-macos-arm64.dmg", "_blank", "noopener,noreferrer");
   });
 
   it.each([
@@ -233,7 +213,7 @@ describe("sidebar update badge", () => {
   ])("stays hidden for %s", async (_name, status, skipped) => {
     if (skipped !== null) localStorage.setItem(UPDATE_DISMISSED_KEY, skipped);
     const api = serve(status);
-    renderRailTools();
+    await renderDesktop();
     await waitFor(() => expect(api.callsTo("GET", /^\/api\/update$/)).toHaveLength(1));
     await act(() => Promise.resolve());
     expect(screen.queryByRole("button", { name: /^Update to/ })).toBeNull();
@@ -241,18 +221,15 @@ describe("sidebar update badge", () => {
   });
 });
 
-describe("badge to Settings", () => {
-  it("opens the desktop Settings dialog on General with the download offer", async () => {
-    window.history.replaceState(null, "", "/#/c/1");
+describe("About and updates", () => {
+  it("opens desktop Settings on General with the download offer", async () => {
     serve(bundledUpdate());
-    installFakeWebSocket();
-    render(<App />);
-    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-    act(() => FakeWebSocket.last.open());
-    await userEvent.click(await screen.findByRole("button", { name: "Update to v0.3.0" }));
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await userEvent.click(await renderDesktop());
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
-    expect(within(dialog).getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
-    expect(within(within(dialog).getByRole("region", { name: "About" })).getByRole("link", { name: "Download for macOS" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "true");
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Update to 0.3.0" }));
+    expect(open).toHaveBeenCalledExactlyOnceWith(DOWNLOAD + "/Bellwood-macos-arm64.dmg", "_blank", "noopener,noreferrer");
   });
 
   it("uses a caution indicator for a completed update check without an available result", async () => {
@@ -272,7 +249,7 @@ describe("badge to Settings", () => {
     expect(within(about).getByText("v0.2.0")).toBeInTheDocument();
     expect(within(about).getByText("Source")).toHaveClass("tool-badge");
     expect(within(about).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", `${RELEASES}/tag/v0.2.0`);
-    expect(within(about).getByRole("link", { name: "Release notes" })).toHaveClass("text-link", "underline");
+    expect(within(about).getByRole("link", { name: "Release notes" })).toHaveClass("info-action", "touch-target");
     expect(within(about).getByRole("button", { name: "Check for updates" })).toBeEnabled();
   });
 });

@@ -1,11 +1,10 @@
-import { memo, useMemo, type Ref } from "react";
+import { memo, type Ref } from "react";
 import { ChevronRight } from "../ui/icons.ts";
 import { cn } from "../lib/utils.ts";
 import type { ConversationId, PendingDecision } from "../../shared/index.ts";
 import { cleanOptionLabel, recommendedIndexOf } from "../decision-actions.ts";
 import { getDecisionDraft, routerDecisionDraftKey, useDecisionDraft } from "../decision-drafts.ts";
 import { formatTime, type ErrorLike } from "../format.ts";
-import { routerDecisionText } from "../router-decision-text.ts";
 import type { FleetDecisionEntry } from "../selectors.ts";
 import { ContentOwner, DeviceScopeOf } from "../device-scope.tsx";
 import { useClippedTitle } from "../use-clipped-title.ts";
@@ -15,7 +14,6 @@ import { RowError } from "./SettingsList.tsx";
 
 export interface RouterDecisionCardProps {
   entry: FleetDecisionEntry;
-  desktop: boolean;
   questionRef?: Ref<HTMLHeadingElement>;
   multiDevice: boolean;
   busy: boolean;
@@ -26,8 +24,8 @@ export interface RouterDecisionCardProps {
   onOpenConversation: (deviceKey: string, conversationId: ConversationId) => void;
 }
 
-function DecisionName({ name, desktop, className }: { name: string; desktop: boolean; className?: string }) {
-  const hint = useClippedTitle(name, !desktop);
+function DecisionName({ name, className }: { name: string; className?: string }) {
+  const hint = useClippedTitle(name, true);
   return <span className={cn("truncate", className)} {...hint}>{name}</span>;
 }
 
@@ -35,7 +33,6 @@ const SOURCE_NAME = "min-w-0 type-meta text-muted-foreground";
 
 export const RouterDecisionCard = memo(function RouterDecisionCard({
   entry,
-  desktop,
   questionRef,
   multiDevice,
   busy,
@@ -51,8 +48,6 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
   const recommendedIdx = recommendedIndexOf(decision);
   const disabled = !online || busy || !entry.card.ready;
   const showDevice = multiDevice || !entry.self;
-  const { title, detail, emphasized } = useMemo(() => desktop ? routerDecisionText(decision.question, decision.context)
-    : { title: decision.question, detail: "", emphasized: true }, [desktop, decision.question, decision.context]);
   const blockedCount = decision.source.kind === "gate" ? decision.source.blockedNodeCount : 0;
 
   return (
@@ -68,20 +63,18 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
           className="touch-target inline-flex min-w-0 max-w-full cursor-pointer items-center type-meta-action text-left text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-border-focus"
           onClick={() => onOpenConversation(entry.deviceKey, decision.conversationId)}
         >
-          <DecisionName name={decision.pmName} desktop={desktop} />
+          <DecisionName name={decision.pmName} />
         </button>
-        {showDevice && <DecisionName name={entry.deviceName} desktop={desktop} className={SOURCE_NAME} />}
+        {showDevice && <DecisionName name={entry.deviceName} className={SOURCE_NAME} />}
         {!online && (
           <OfflineBadge />
         )}
         <span className="ml-auto shrink-0 type-meta text-muted-foreground">{formatTime(decision.createdAt)}</span>
       </div>
 
-      <h3 ref={questionRef} tabIndex={-1} className={cn("mt-2 text-foreground [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-border-focus",
-        !emphasized ? "type-prose whitespace-pre-wrap" : "type-panel-title")}>
-        {title}
+      <h3 ref={questionRef} tabIndex={-1} className="mt-2 text-foreground [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-border-focus type-panel-title">
+        {decision.question}
       </h3>
-      {detail && <p className="mt-2 whitespace-pre-wrap type-prose text-foreground [overflow-wrap:anywhere]">{detail}</p>}
       <DeviceScopeOf deviceKey={entry.deviceKey}><ContentOwner pmId={decision.pmId} conversationId={decision.conversationId}>
         <CardBody
           key={decision.key}
@@ -96,7 +89,7 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
             )
           }
           className="mt-2"
-          textClassName={desktop ? "type-prose text-foreground" : "leading-relaxed text-foreground"}
+          textClassName="leading-relaxed text-foreground"
         />
       </ContentOwner></DeviceScopeOf>
 
@@ -147,20 +140,16 @@ function OfflineBadge() {
 
 export function RouterDecisionPreview({
   entry,
-  desktop,
   multiDevice,
   onSelect,
 }: {
   entry: FleetDecisionEntry;
-  desktop: boolean;
   multiDevice: boolean;
   onSelect: (key: string, fromKeyboard: boolean) => void;
 }) {
   const { decision, deviceName, online, self } = entry;
   const firstLine = decision.question.split(/\r?\n/, 1)[0]?.trim() || decision.question;
-  const nodeTitle = desktop && decision.source.kind === "gate" ? decision.source.nodeTitle.trim() : "";
-  const showSubject = nodeTitle !== "" && !firstLine.startsWith(nodeTitle);
-  const hint = useClippedTitle(showSubject ? `${nodeTitle}\n${decision.question}` : decision.question, !desktop || decision.question.trim() !== firstLine);
+  const hint = useClippedTitle(decision.question, true);
   return (
     <button
       type="button"
@@ -174,12 +163,12 @@ export function RouterDecisionPreview({
     >
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="truncate type-section-label text-foreground" {...hint}>
-          {showSubject ? <><span className="mr-1">{nodeTitle}</span>{" "}<span className="font-normal text-muted-foreground">{firstLine}</span></> : firstLine}
+          {firstLine}
         </span>
         <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-          <DecisionName name={decision.pmName} desktop={desktop} className={SOURCE_NAME} />
+          <DecisionName name={decision.pmName} className={SOURCE_NAME} />
           {(multiDevice || !self) && (
-            <DecisionName name={deviceName} desktop={desktop} className={SOURCE_NAME} />
+            <DecisionName name={deviceName} className={SOURCE_NAME} />
           )}
         </span>
       </span>

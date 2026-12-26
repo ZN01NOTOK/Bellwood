@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MAX_WORKER_TITLE_CHARS, TASK_GROUP_PAGE_SIZE } from "../../../../shared/limits.ts";
 import { useWorkPage } from "../../../data-view.ts";
+import type { WorkerEntry } from "../../../selectors.ts";
 import { MINUTE_TICK_MS, WORK_SEARCH_DELAY_MS } from "../../../limits.ts";
 import { TargetButton, TargetIconButton } from "../../../ui/button.tsx";
 import { Empty } from "../../../ui/empty.tsx";
@@ -45,14 +46,16 @@ function useSearch({ visit, visible }: WorkAccess) {
 }
 
 
-export function DonePage({ access, deviceName, onOpenWorker, onBack, onClose }: {
+export function DonePage({ access, liveWorkers, deviceName, onOpenWorker, onBack, onClose }: {
   access: WorkAccess;
+  liveWorkers: readonly WorkerEntry[];
   deviceName: string;
   onOpenWorker: (id: number) => void;
   onBack: (() => void) | undefined;
   onClose: () => void;
 }) {
-  const { text, setText, field, clear, search, composing, setComposing, commit } = useSearch(access);
+  const { text, setText, field, clear, search: query, composing, setComposing, commit } = useSearch(access);
+  const search = access.completedOnly ? "" : query;
   const groups = useWorkPage(access, search ? { window: "groups", search, limit: TASK_GROUP_PAGE_SIZE } : null);
   const list = useWorkPage(access, search ? { window: "workers", search } : { window: "completed" });
   const today = localMidnight(useNow(MINUTE_TICK_MS));
@@ -60,6 +63,8 @@ export function DonePage({ access, deviceName, onOpenWorker, onBack, onClose }: 
     page.kind === "completed" ? [{ items: page.items, total: page.total ?? page.items.length, next: null }] : [])), [list.pages]);
   const matches = groups.pages.flatMap((page) => page.kind === "groups" ? page.items : []);
   const workers = list.pages.flatMap((page) => page.kind === "workers" ? page.items : []);
+  const searching = search !== "";
+  const live = useMemo(() => searching ? new Map(liveWorkers.map(worker => [worker.conversationId, worker])) : null, [searching, liveWorkers]);
   const lists = search ? [groups, list] : [list];
   const unread = lists.filter((one) => !one.first);
   const ready = unread.length === 0;
@@ -71,14 +76,14 @@ export function DonePage({ access, deviceName, onOpenWorker, onBack, onClose }: 
     if (!access.visit.anchor && bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [search, access.visit, bodyRef]);
   return (
-    <TargetPanel title="Done" bodyRef={bodyRef} onBack={onBack} onClose={onClose} strip={(
+    <TargetPanel title="Done" bodyRef={bodyRef} onBack={onBack} onClose={onClose} hasNotice={!!notice} strip={(
       <div>
         {notice && (
           <div ref={stripRef}>
             <Strip id={notice.id} action={{ label: "Try again", onClick: notice.retry, busy: notice.busy }} onDismiss={notice.dismiss}>Couldn’t refresh Work</Strip>
           </div>
         )}
-        <div className="px-3 pb-2">
+        {!access.completedOnly && <div className="px-3 pb-2">
           <TargetField ref={field} icon={<Search />} aria-label="Search work history" placeholder="Search" value={text}
             maxLength={MAX_WORKER_TITLE_CHARS * 2} onChange={(event) => {
               setText(event.target.value);
@@ -94,7 +99,7 @@ export function DonePage({ access, deviceName, onOpenWorker, onBack, onClose }: 
               clear();
             }}
             end={text !== "" && <TargetIconButton size="tiny" quiet aria-label="Clear" onClick={clear}><X /></TargetIconButton>} />
-        </div>
+        </div>}
       </div>
     )}>
       {!ready && <WorkUnread online={access.online} deviceName={deviceName} failed={unread.some((one) => one.failed) ? "Can’t load work" : null} onRetry={() => unread.forEach((one) => one.retry())} />}
@@ -114,7 +119,7 @@ export function DonePage({ access, deviceName, onOpenWorker, onBack, onClose }: 
         <section aria-label="Workers">
           <GroupTitle flush={!matches.length} name="Workers" />
           <ul>
-            {workers.map((worker) => <WorkerResult key={worker.workerId} worker={worker} today={today} markRow={rowRef(`worker:${worker.workerId}`)} onOpenWorker={onOpenWorker} />)}
+            {workers.map((worker) => <WorkerResult key={worker.workerId} worker={worker} live={live?.get(worker.conversationId)} today={today} markRow={rowRef(`worker:${worker.workerId}`)} onOpenWorker={onOpenWorker} />)}
           </ul>
         </section>
       )}

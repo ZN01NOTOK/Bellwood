@@ -1,10 +1,11 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionStreamDeltaMessage, StateSnapshot, WsServerMessage } from "../shared/index.ts";
+import * as Input from "./next/chat/box/InputEditor.tsx";
+import * as Projects from "./next/workbench/left/ProjectList.tsx";
+import * as Work from "./next/workbench/work/WorkHome.tsx";
 import { App } from "./App.tsx";
-import * as ActiveTabMod from "./components/ActiveTab.tsx";
-import * as ComposerMod from "./components/Composer.tsx";
-import * as ProjectListMod from "./components/ProjectList.tsx";
+
 import {
   STREAM_CODE_HIGHLIGHT_THROTTLE_MS,
   STREAM_PACER_DRAIN_MS,
@@ -35,10 +36,24 @@ import {
   sessionChange,
 } from "./test-utils.ts";
 
+beforeAll(async () => { await import("./next/index.tsx"); });
+beforeEach(() => {
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1280 });
+  localStorage.clear();
+});
+afterEach(() => {
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
+  vi.restoreAllMocks();
+});
+
+function watchPanels() {
+  const composer = vi.spyOn(Input, "InputEditor");
+  const sidebar = vi.spyOn(Projects, "ProjectList");
+  const work = vi.spyOn(Work, "ProjectWorkHome");
+  return [composer, sidebar, work] as const;
+}
+
 describe("web smooth streaming acceptance (new behavior - fails against skeleton)", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
 
   it("LiveStreamStore applies reset/append/clear, rejects stale streamSeq, preserves reference stability, and bounds conversation entries", () => {
     const store = createLiveStreamStore();
@@ -336,7 +351,7 @@ describe("web smooth streaming acceptance (new behavior - fails against skeleton
     expect(rafQueue).toHaveLength(0);
   });
 
-  it("delivers session.stream deltas through App with zero re-renders of DraftComposer, ProjectList, or ActiveTab", async () => {
+  it("delivers session.stream deltas through App with zero re-renders of the editor, projects or Work", async () => {
     const snapshot = makeSnapshot({
       pms: [makePm({ id: 1, name: "StreamPM" })],
       conversations: [
@@ -355,23 +370,22 @@ describe("web smooth streaming acceptance (new behavior - fails against skeleton
       ],
     });
 
-    type MemoTarget = { type: (...args: unknown[]) => unknown };
-    const composerSpy = vi.spyOn(ComposerMod.DraftComposer as unknown as MemoTarget, "type");
-    const sidebarSpy = vi.spyOn(ProjectListMod.ProjectRow as unknown as MemoTarget, "type");
-    const rightRailSpy = vi.spyOn(ActiveTabMod.ActiveTab as unknown as MemoTarget, "type");
+    const panels = watchPanels();
 
     openFirstConversation(snapshot);
     const api = new FakeApi(snapshot);
     api.install();
     installFakeWebSocket();
-    render(<App />);
+    await act(async () => render(<App />));
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     const ws = FakeWebSocket.last;
     act(() => ws.open());
+    await screen.findByRole("log");
 
-    composerSpy.mockClear();
-    sidebarSpy.mockClear();
-    rightRailSpy.mockClear();
+    for (const draw of panels) {
+      expect(draw).toHaveBeenCalled();
+      draw.mockClear();
+    }
 
     const chunks = ["Live ", "ephemeral ", "**delta** ", "stream ", "text."];
     chunks.forEach((delta, index) => {
@@ -388,13 +402,8 @@ describe("web smooth streaming acceptance (new behavior - fails against skeleton
     });
 
     await waitFor(() => expect(screen.getByText("delta").tagName).toBe("STRONG"));
-    expect(composerSpy).toHaveBeenCalledTimes(0);
-    expect(sidebarSpy).toHaveBeenCalledTimes(0);
-    expect(rightRailSpy).toHaveBeenCalledTimes(0);
+    for (const draw of panels) expect(draw).not.toHaveBeenCalled();
 
-    composerSpy.mockRestore();
-    sidebarSpy.mockRestore();
-    rightRailSpy.mockRestore();
   });
 });
 
@@ -404,9 +413,10 @@ describe("web streaming unchanged-rule regressions (must pass on baseline)", () 
     const api = new FakeApi(snapshot);
     api.install();
     installFakeWebSocket();
-    const view = render(<App />);
+    const view = await act(async () => render(<App />));
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     act(() => FakeWebSocket.last.open());
+    await screen.findByRole("log");
     return { ws: FakeWebSocket.last, ...view };
   }
 
@@ -414,7 +424,7 @@ describe("web streaming unchanged-rule regressions (must pass on baseline)", () 
     act(() => ws.push(msg));
   }
 
-  it("commits streamed text with zero duplicate flash and zero .message-enter replay", async () => {
+  it.each(["session.stream", "session.status"])("commits %s text without a duplicate flash or entry replay", async source => {
     const snapshot = makeSnapshot({
       pms: [makePm({ id: 1, name: "RegPM" })],
       conversations: [
@@ -435,35 +445,27 @@ describe("web streaming unchanged-rule regressions (must pass on baseline)", () 
 
     const { ws, container } = await bootApp(snapshot);
 
-    push(
-      ws,
-      sessionChange(
-        20,
-        makeSession({
-          sessionId: 10,
-          conversationId: 1,
-          pmId: 1,
-          status: "running",
-          activity: "working",
-          step: { type: "text" },
-          streamingText: "Checking **boundary** now.",
-        }),
-      ),
-    );
-    expect(screen.getByText("boundary").tagName).toBe("STRONG");
-    expect(container.querySelectorAll("[data-streaming='true']")).toHaveLength(1);
+    const text = "Checking **boundary** now.";
+    push(ws, source === "session.stream"
+      ? { type: "session.stream", sessionId: 10, conversationId: 1, streamSeq: 1, mode: "reset", delta: text }
+      : sessionChange(11, makeSession({ ...snapshot.sessions[0]!, streamingText: text })));
+    const live = await screen.findByText("boundary");
+    expect(live.tagName).toBe("STRONG");
+    expect(live.closest(".nc-playing")).not.toBeNull();
 
     push(
       ws,
       messageChange(
-        21,
+        12,
         "message.created",
-        makeMessage({ id: 3, conversationId: 1, sessionId: 10, text: "Checking **boundary** now." }),
+        makeMessage({ id: 3, conversationId: 1, sessionId: 10, text }),
       ),
     );
-    expect(container.querySelectorAll("[data-streaming='true']")).toHaveLength(0);
+    expect(screen.getAllByText("boundary").filter(node => !node.closest('[style*="display: none"]'))).toEqual([container.querySelector('[data-message-id="3"] strong')]);
+    await act(async () => {});
     expect(screen.getAllByText("boundary")).toHaveLength(1);
-    const turns = container.querySelectorAll("[data-turn]");
-    expect(turns[turns.length - 1]!.classList.contains("message-enter")).toBe(false);
+    await waitFor(() => expect(container.querySelector(".nc-playing")).toBeNull());
+    expect(screen.getAllByText("boundary")).toHaveLength(1);
+    expect(container.querySelector(".message-enter")).toBeNull();
   });
 });

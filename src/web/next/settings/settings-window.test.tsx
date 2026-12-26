@@ -277,7 +277,7 @@ describe("Version", () => {
   it("goes back from a running check to the control before it, round the window, and stays there", async () => {
     const { user, answer } = await checkFromKeyboard();
     const back = async () => { await user.tab({ shift: true }); return document.activeElement; };
-    expect(await back()).toBe(within(settings()).getByRole("switch", { name: "New desktop" }));
+    expect(within(settings()).queryByRole("switch", { name: "New desktop" })).toBeNull();
     expect(await back()).toBe(within(settings()).getByRole("switch", { name: "Notify me when it’s my turn" }));
     await answer({ status: 200, body: upToDate });
     await pass(ANSWERED_NOTICE_MS);

@@ -173,7 +173,8 @@ describe("厂商声明表统一：扫描守卫规则", () => {
     expect(commonTs).toContain("src/shared/step-labels.ts");
     expect(commonTs).toContain("src/shared/paths.ts");
     expect(commonTs).toContain("src/web/selectors.ts");
-    expect(commonTs).toContain("src/web/components/QuotaPopover.tsx");
+    expect(commonTs).toContain("src/web/next/workbench/left/Usage.tsx");
+    expect(commonTs).toContain("src/web/mobile/settings/MobileSettings.tsx");
     expect(commonTs).toContain("src/vendors/registry.ts");
     expect(commonTs).toContain("src/vendors/daemon-registry.ts");
     expect(commonTs).toContain("test/e2e/harness.ts");

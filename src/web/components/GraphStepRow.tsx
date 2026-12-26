@@ -4,13 +4,15 @@ import type { TaskGraph, TaskNode, TaskNodeKey, WorkerId } from "../../shared/in
 import { cleanWorkerTitle } from "../format.ts";
 import type { FlowStep } from "../graph-flow.ts";
 import type { WorkerEntry } from "../selectors.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
-import { boundWorkerIdsOfNode, isStepSkippable, showStepUserCard } from "../work-panel-model.ts";
-import { stepStatusDetailLabelOf, triggerWaitLabel, WORK_STATUS_META, workerWorkStatusOf } from "../work-status.ts";
-import { WorkGraphText } from "./WorkGraphText.tsx";
+import { boundWorkerIdsOfNode, isStepSkippable } from "../work-panel-model.ts";
+import { triggerWaitLabel, WORK_STATUS_META, workerWorkStatusOf } from "../work-status.ts";
 import { glyphlessStatusData, WorkStatusIcon } from "./WorkStatusIcon.tsx";
 import { useStatusWordShown } from "../ui/status-glyphs.tsx";
+
+function WorkerHistoryText({ text, title, data }: { text: string; title?: string; data?: ReturnType<typeof glyphlessStatusData> }) {
+  return <span className="min-w-0 flex-1 truncate text-muted-foreground" title={title} {...data}>{text}</span>;
+}
 
 function EarlierWorkersPopover({
   workerIds,
@@ -24,7 +26,6 @@ function EarlierWorkersPopover({
   onOpened: () => void;
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
-  const mobile = useMobileShell();
   const wordShown = useStatusWordShown();
   const count = workerIds.length;
   const plural = count === 1 ? "Worker" : "Workers";
@@ -62,20 +63,17 @@ function EarlierWorkersPopover({
             const status = entry !== undefined ? workerWorkStatusOf(entry) : null;
             const title = entry !== undefined ? cleanWorkerTitle(entry.title).trim() : "";
             const detail = status !== null ? WORK_STATUS_META[status].detailLabel : null;
-            const statusText = mobile ? detail : entry?.ended ? "Ended" : detail;
-            const showStatus = wordShown(status, entry?.ended === true);
+            const showStatus = wordShown(status);
             const showTitle = title.length > 0 && title !== "Worker";
-            const labelParts = [`Open Worker #${wid}`, showTitle ? title : null, statusText].filter(Boolean);
+            const labelParts = [`Open Worker #${wid}`, showTitle ? title : null, detail].filter(Boolean);
             const content = (
               <>
-                {status !== null && <WorkStatusIcon status={status} textOnly={entry?.ended} workerId={wid} statusSource="popover" />}
+                {status !== null && <WorkStatusIcon status={status} workerId={wid} statusSource="popover" />}
                 <span className="shrink-0 font-medium text-foreground tabular-nums">#{wid}</span>
-                {showTitle ? (
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground" title={labelParts.join(" ")}>
-                    {title}
-                  </span>
-                ) : null}
-                {(!showTitle || showStatus) && statusText !== null && <span className={mobile ? "min-w-0 flex-1 truncate text-muted-foreground" : "shrink-0 text-muted-foreground"} {...(status !== null && glyphlessStatusData(status, wid, "popover"))}>{statusText}</span>}
+                {showTitle && <WorkerHistoryText text={title} title={labelParts.join(" ")} />}
+                {(!showTitle || showStatus) && detail !== null && status !== null && (
+                  <WorkerHistoryText text={detail} data={glyphlessStatusData(status, wid, "popover")} />
+                )}
               </>
             );
             return onOpenWorkerById !== undefined ? (
@@ -105,7 +103,6 @@ function EarlierWorkersPopover({
 }
 
 export function GraphStepRow({
-  summary,
   step,
   node,
   graphStatus,
@@ -120,7 +117,6 @@ export function GraphStepRow({
   onOpenWorkerById,
   onSkipStep,
 }: {
-  summary?: { title: string; menu?: React.ReactNode };
   step: FlowStep;
   node: TaskNode | null;
   graphStatus: TaskGraph["status"];
@@ -135,15 +131,14 @@ export function GraphStepRow({
   onOpenWorkerById?: ((workerId: WorkerId) => void) | undefined;
   onSkipStep?: ((key: TaskNodeKey) => void) | undefined;
 }): React.ReactElement {
-  const mobile = useMobileShell();
   const wordShown = useStatusWordShown();
   const workerIds = node !== null ? boundWorkerIdsOfNode(node) : [];
   const currentWorkerId = node !== null ? (node.activeWorkerId ?? node.workerIds.at(-1) ?? null) : null;
-  const earlierWorkerIds = workerIds.length > 1 && (summary === undefined || onOpenWorkerById !== undefined) ? workerIds.slice(0, -1).reverse() : [];
+  const earlierWorkerIds = workerIds.length > 1 ? workerIds.slice(0, -1).reverse() : [];
   const contextOnly = step.status === "done" || step.status === "skipped" || step.status === "pending";
-  const canActivate = currentWorkerId !== null || (summary === undefined ? !contextOnly : node !== null && showStepUserCard(node, graphStatus));
+  const canActivate = currentWorkerId !== null || !contextOnly;
   const canSkip = !contextOnly && node !== null && onSkipStep !== undefined && isStepSkippable(node, graphStatus);
-  const hasActions = earlierWorkerIds.length > 0 || canSkip || summary?.menu != null;
+  const hasActions = earlierWorkerIds.length > 0 || canSkip;
   const triggerLabel = triggerWait ? triggerWaitLabel(triggerWait) : null;
 
   const [confirmingSkip, setConfirmingSkip] = useState(false);
@@ -173,14 +168,11 @@ export function GraphStepRow({
     };
   }, [confirmingSkip]);
 
-  const distinctTitle = summary !== undefined && step.title !== summary.title;
-  const statusLabel = !mobile && node && step.status === "failed"
-    ? stepStatusDetailLabelOf(node, graphStatus) : WORK_STATUS_META[step.status].detailLabel;
+  const statusLabel = WORK_STATUS_META[step.status].detailLabel;
   const showStatus = wordShown(step.status);
-  const cardAria = summary === undefined ? `${step.title} ${statusLabel}`
-    : [summary.title, distinctTitle ? step.title : null, statusLabel, triggerLabel].filter(Boolean).join(", ");
+  const cardAria = `${step.title} ${statusLabel}`;
   const wait = triggerLabel === null ? null : (
-    <span className="work-live-card-wait" data-frontier-trigger={triggerWait?.triggerId} data-work-ellipsis={summary !== undefined || undefined} title={triggerLabel}>
+    <span className="work-live-card-wait" data-frontier-trigger={triggerWait?.triggerId} title={triggerLabel}>
       {triggerLabel}
     </span>
   );
@@ -200,24 +192,18 @@ export function GraphStepRow({
     >
       <WorkStatusIcon status={step.status} workerId={currentWorkerId} statusSource="card" />
       <span className="work-live-card-body">
-        <span className="work-live-card-title" data-work-ellipsis={summary !== undefined || undefined} title={cardAria}>
-          {summary?.title ?? step.title}
+        <span className="work-live-card-title" title={cardAria}>
+          {step.title}
         </span>
-        {summary === undefined ? wait : (distinctTitle || wait !== null) && (
-          <span className="work-step-metadata">
-            {distinctTitle && <span className="work-step-subtitle" data-work-ellipsis title={step.title}>{step.title}</span>}
-            {wait}
-          </span>
-        )}
+        {wait}
       </span>
-      {(summary !== undefined || showStatus) && <span className="work-step-state type-meta" data-work-ellipsis title={statusLabel} {...glyphlessStatusData(step.status, currentWorkerId, "card")}>{statusLabel}</span>}
+      {showStatus && <span className="work-step-state type-meta" data-work-ellipsis title={statusLabel} {...glyphlessStatusData(step.status, currentWorkerId, "card")}>{statusLabel}</span>}
     </button>
   );
 
   return (
     <div
       data-live-step={step.key}
-      data-single-step={summary !== undefined || undefined}
       data-status={step.status}
       data-worker-id={currentWorkerId != null ? String(currentWorkerId) : undefined}
       data-worker-status-source={currentWorkerId != null ? "card" : undefined}
@@ -230,14 +216,12 @@ export function GraphStepRow({
       }}
       onPointerLeave={() => onHoverStep?.(null)}
       onClick={(ev) => {
-        if (summary !== undefined || !canActivate || (ev.target as Element).closest("button, a") !== null) return;
+        if (!canActivate || (ev.target as Element).closest("button, a") !== null) return;
         setConfirmingSkip(false);
         onActivateStep(step.key);
       }}
     >
-      {summary === undefined ? main : (
-        <WorkGraphText label={cardAria} passive={!canActivate}>{main}</WorkGraphText>
-      )}
+      {main}
       {hasActions && (
         <div className="work-live-card-actions">
           {earlierWorkerIds.length > 0 && (
@@ -269,7 +253,6 @@ export function GraphStepRow({
               {confirmingSkip ? "Skip?" : "Skip"}
             </button>
           )}
-          {summary?.menu}
         </div>
       )}
     </div>

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { isSelectable } from "../../../shared/index.ts";
 import type { ProviderStatusItem } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
-import { webErrorText } from "../../format.ts";
+import { splitAccountSummaryParts, webErrorText } from "../../format.ts";
 import { extractProviderAuthTargets } from "../../provider-auth-flow.ts";
 import { isProviderAuthenticated } from "../../provider-sign-in.ts";
 import type { ProvidersSettingModel } from "../../settings-model.ts";
@@ -21,7 +21,10 @@ export function ProviderAccount({ item, model, off, onSwitch, onDone }: {
   const [asked, ask] = useState<string | null>(null);
   const [error, setError] = useState("");
   const targets = extractProviderAuthTargets(item.authMethods);
-  const busy = !!model.busyKey || item.job?.phase === "running";
+  const running = item.job?.phase === "running";
+  const busy = !!model.busyKey || running;
+  const reopening = model.busyKey === `auth-start:${item.vendor}` || model.busyKey === `auth-submit:${item.vendor}` || model.busyKey === `auth-cancel:${item.vendor}`;
+  const account = item.accountSummary ? splitAccountSummaryParts(item.accountSummary).join(" ") : null;
   const leaving = model.busyKey === `auth-logout:${item.vendor}`;
   const logout = async (targetId?: string) => {
     if (off || busy) return;
@@ -46,9 +49,9 @@ export function ProviderAccount({ item, model, off, onSwitch, onDone }: {
     <>
       {error && <Strip place="settings" id={error} onDismiss={() => setError("")}>{error}</Strip>}
       <div>
-        <TargetSettingsRow label="Account" value={item.accountSummary ?? (isProviderAuthenticated(item) ? "Signed in" : "Signed out")} />
+        <TargetSettingsRow label="Account" value={account ?? (isProviderAuthenticated(item) ? "Signed in" : "Signed out")} />
         {(item.version || item.canUpdate || item.job?.kind === "update") && <ProviderJob named={false} item={item} model={model} off={off} />}
-        {!targets && item.authMethods.length > 0 && <TargetSettingsRow label="Switch account" off={off || busy} onOpen={onSwitch} />}
+        {!targets && item.authMethods.length > 0 && <TargetSettingsRow label="Switch account" off={off || running || (!!model.busyKey && !reopening)} onOpen={onSwitch} />}
         {item.canSignOut && <TargetSettingsRow label="Sign out" acts busy={leaving && !asked} off={off || busy} onOpen={() => ask("")} question={question(item.label)} />}
       </div>
       {targets && <div>

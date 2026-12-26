@@ -2,7 +2,7 @@
 // A failed probe takes the old numbers away, and a vendor known to have no usage never appears.
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { FETCHED_QUOTA_TIMEOUT_MS } from "../shared/index.ts";
 import type { QuotaRefreshOutcome, QuotaResponse, RateLimitWindow, StateSnapshot, VendorQuotaStatus } from "../shared/index.ts";
 import { App } from "./App.tsx";
@@ -55,9 +55,11 @@ async function boot() {
   };
   api.install();
   installFakeWebSocket();
-  render(<App />);
+  await act(async () => { render(<App />); });
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
   act(() => FakeWebSocket.last.open());
+  await screen.findByRole("navigation", { name: "Projects" });
+  await waitFor(() => expect(quotaCalls()).toHaveLength(1));
 }
 
 function deferredReply() {
@@ -68,7 +70,7 @@ function deferredReply() {
 
 const quotaCalls = () => api.calls.filter((c) => c.path === "/api/quota");
 const refreshCalls = () => quotaCalls().filter((c) => c.query.get("refresh") === "1");
-const railNav = () => screen.getByRole("navigation", { name: "Workspace" });
+const railNav = () => screen.getByRole("navigation", { name: "Projects" });
 const openUsage = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(await within(railNav()).findByRole("button", { name: /usage/i }));
   return screen.findByRole("dialog", { name: "Usage" });
@@ -77,6 +79,8 @@ const settle = (next: Partial<FakeClaudeQuota>) => {
   daemon = { ...daemon, refreshing: false, ...next };
 };
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+beforeAll(async () => { await import("./next/index.tsx"); });
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"], shouldAdvanceTime: true, now: NOW });
@@ -91,14 +95,13 @@ afterEach(() => {
 });
 
 const claudeSection = () => screen.queryByRole("region", { name: "Claude" });
-const shownPercent = () => screen.queryByRole("progressbar", { name: "5h usage" })?.getAttribute("aria-valuenow") ?? null;
+const shownPercent = () => screen.queryByRole("progressbar", { name: /^Used in 5 hours/ })?.getAttribute("aria-valuenow") ?? null;
 const startUser = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
 describe("opening Usage probes again and shows only what the probes answered", () => {
   it("shows the last reading as Loading before the daemon replies, then swaps in the new reading and stops polling", async () => {
     const user = startUser();
     await boot();
-    await within(railNav()).findByRole("button", { name: /5h usage 10%/ });
     expect(refreshCalls()).toHaveLength(0);
 
     const answer = deferredReply();
@@ -106,17 +109,17 @@ describe("opening Usage probes again and shows only what the probes answered", (
     await openUsage(user);
     expect(refreshCalls()).toHaveLength(1);
     expect(shownPercent()).toBe("10");
-    expect(within(claudeSection()!).getByText("Loading…")).toBeVisible();
+    expect(within(claudeSection()!).getByRole("img", { name: "Loading" })).toBeVisible();
 
     hold = null;
     await act(async () => answer.resolve({ status: 200, body: reply() }));
     expect(shownPercent()).toBe("10");
-    expect(within(claudeSection()!).getByText("Loading…")).toBeVisible();
+    expect(within(claudeSection()!).getByRole("img", { name: "Loading" })).toBeVisible();
 
     settle({ used: 2, fetchedAt: NOW, lastAttempt: { at: NOW, outcome: "ok" } });
     await tick(QUOTA_REFRESHING_POLL_MS + 50);
     await waitFor(() => expect(shownPercent()).toBe("2"));
-    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("dialog", { name: "Usage" })).queryByRole("img", { name: "Loading" })).not.toBeInTheDocument();
 
     const settledCalls = quotaCalls().length;
     await tick(20 * QUOTA_REFRESHING_POLL_MS);
@@ -142,12 +145,15 @@ describe("opening Usage probes again and shows only what the probes answered", (
     await openUsage(user);
     await tick(FETCHED_QUOTA_TIMEOUT_MS - 1_000);
     expect(shownPercent()).toBe("10");
-    expect(within(claudeSection()!).getByText("Loading…")).toBeVisible();
+    expect(within(claudeSection()!).getByRole("img", { name: "Loading" })).toBeVisible();
 
     await user.keyboard("{Escape}");
     settle({ used: 2, fetchedAt: NOW, lastAttempt: { at: NOW, outcome: "ok" } });
     await tick(QUOTA_REFRESHING_POLL_MS + 50);
-    expect(await within(railNav()).findByRole("button", { name: /5h usage 2%/ })).toBeVisible();
+    expect(refreshCalls()).toHaveLength(1);
+    hold = deferredReply().promise;
+    await openUsage(user);
+    expect(shownPercent()).toBe("2");
   });
 
   it("takes the old numbers away after a failed probe and keeps them away on reopen", async () => {
@@ -156,12 +162,12 @@ describe("opening Usage probes again and shows only what the probes answered", (
     await openUsage(user);
     settle({ lastAttempt: { at: NOW, outcome: "failed" } });
     await tick(QUOTA_REFRESHING_POLL_MS + 50);
-    await waitFor(() => expect(within(claudeSection()!).getByText("Couldn't update")).toBeVisible());
+    await waitFor(() => expect(screen.getByText("Couldn’t update Claude")).toBeVisible());
     expect(shownPercent()).toBeNull();
 
     await user.keyboard("{Escape}");
     await openUsage(user);
-    expect(within(claudeSection()!).getByText("Loading…")).toBeVisible();
+    expect(within(claudeSection()!).getByRole("img", { name: "Loading" })).toBeVisible();
     expect(shownPercent()).toBeNull();
     settle({ used: 7, fetchedAt: NOW, lastAttempt: { at: NOW, outcome: "ok" } });
     await tick(QUOTA_REFRESHING_POLL_MS + 50);
@@ -171,24 +177,22 @@ describe("opening Usage probes again and shows only what the probes answered", (
   it("takes the old numbers away when the refresh request itself fails", async () => {
     const user = startUser();
     await boot();
-    await within(railNav()).findByRole("button", { name: /5h usage 10%/ });
     hold = { status: 503, body: { error: "unavailable" } };
     await openUsage(user);
-    await waitFor(() => expect(within(claudeSection()!).getByText("Couldn't update")).toBeVisible());
+    await waitFor(() => expect(screen.getByText("Couldn’t update Claude")).toBeVisible());
     expect(shownPercent()).toBeNull();
   });
 
   it("shows a failed poll after refresh acknowledgement and recovers on the next poll", async () => {
     const user = startUser();
     await boot();
-    await within(railNav()).findByRole("button", { name: /5h usage 10%/ });
     await openUsage(user);
     expect(refreshCalls()).toHaveLength(1);
-    expect(within(claudeSection()!).getByText("Loading…")).toBeVisible();
+    expect(within(claudeSection()!).getByRole("img", { name: "Loading" })).toBeVisible();
 
     hold = { status: 503, body: { error: "unavailable" } };
     await tick(QUOTA_REFRESHING_POLL_MS + 50);
-    await waitFor(() => expect(within(claudeSection()!).getByText("Couldn't update")).toBeVisible());
+    await waitFor(() => expect(screen.getByText("Couldn’t update Claude")).toBeVisible());
     expect(shownPercent()).toBeNull();
     hold = null;
     settle({ used: 7, fetchedAt: NOW, lastAttempt: { at: NOW, outcome: "ok" } });
@@ -202,13 +206,13 @@ describe("opening Usage probes again and shows only what the probes answered", (
     const user = startUser();
     await boot();
     await openUsage(user);
-    expect(await screen.findByText("Loading…")).toBeVisible();
+    expect(await within(await screen.findByRole("dialog", { name: "Usage" })).findByRole("img", { name: "Loading" })).toBeVisible();
     expect(shownPercent()).toBeNull();
 
     settle({ used: 2, fetchedAt: NOW, lastAttempt: { at: NOW, outcome: "ok" } });
     await tick(QUOTA_REFRESHING_POLL_MS + 50);
     await waitFor(() => expect(shownPercent()).toBe("2"));
-    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("dialog", { name: "Usage" })).queryByRole("img", { name: "Loading" })).not.toBeInTheDocument();
   });
 
   it.each(["unavailable", "failed"] as const)("never shows a vendor whose last probe was %s without any reading, also while it is probed again", async (outcome) => {
@@ -217,11 +221,11 @@ describe("opening Usage probes again and shows only what the probes answered", (
     await boot();
     await openUsage(user);
     expect(claudeSection()).not.toBeInTheDocument();
-    if (outcome === "unavailable") expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    if (outcome === "unavailable") expect(within(screen.getByRole("dialog", { name: "Usage" })).queryByRole("img", { name: "Loading" })).not.toBeInTheDocument();
     settle({});
     await tick(QUOTA_REFRESHING_POLL_MS + 50);
     expect(claudeSection()).not.toBeInTheDocument();
-    expect(screen.getByText("No usage reported yet")).toBeVisible();
+    expect(screen.getByText("No usage available")).toBeVisible();
   });
 
   it("hides a vendor that answers without usage after it had a reading", async () => {
@@ -235,23 +239,22 @@ describe("opening Usage probes again and shows only what the probes answered", (
     await openUsage(user);
     expect(refreshCalls()).toHaveLength(2);
     expect(claudeSection()).not.toBeInTheDocument();
-    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("dialog", { name: "Usage" })).queryByRole("img", { name: "Loading" })).not.toBeInTheDocument();
   });
 
   it("marks a daemon without vendor status as Loading only until its one reply arrives", async () => {
     legacy = true;
     const user = startUser();
     await boot();
-    await within(railNav()).findByRole("button", { name: /5h usage 10%/ });
     const answer = deferredReply();
     hold = answer.promise;
     await openUsage(user);
     expect(shownPercent()).toBe("10");
-    expect(within(claudeSection()!).getByText("Loading…")).toBeVisible();
+    expect(within(claudeSection()!).getByRole("img", { name: "Loading" })).toBeVisible();
 
     daemon.used = 2;
     await act(async () => answer.resolve({ status: 200, body: reply() }));
     await waitFor(() => expect(shownPercent()).toBe("2"));
-    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("dialog", { name: "Usage" })).queryByRole("img", { name: "Loading" })).not.toBeInTheDocument();
   });
 });

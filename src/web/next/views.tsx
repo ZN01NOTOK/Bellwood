@@ -35,7 +35,6 @@ export interface WorkbenchProps {
   readonly place: ChatPlace;
 }
 
-/** The two parts of the new desktop. Only Settings leads back to the current one, so neither may be missing. */
 export interface DesktopViews {
   readonly settings: (props: SettingsWindowProps) => ReactNode;
   readonly workbench: (props: WorkbenchProps) => ReactNode;

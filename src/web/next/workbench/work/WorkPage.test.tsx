@@ -712,3 +712,29 @@ it("does not use the idle message when an empty waiting list is partial", async 
   await screen.findByText("Nothing finished yet");
   expect(screen.queryByText("Nothing running")).toBeNull();
 });
+
+it("uses only the current computer's live activity for an open search result and keeps an ended result final", async () => {
+  const local = crowd(1, 0);
+  const remote = crowd(1, 0);
+  const failed = memberOf(1, { latestReport: reportOf(1, 8, { reportedVerdict: "FAIL" }) });
+  local.active = [failed];
+  remote.active = [failed];
+  const search = (pageId: string) => accessOf(new WorkVisit({ view: "history", search: "#1" }), { pageId });
+  const working = liveOf(failed, local.group, { activity: "working" });
+  const { rerender } = render(computer(local).page(search("local"), [working]));
+  await screen.findByRole("button", { name: /Working.*#1 Task 1/ });
+  const other = computer(remote, REMOTE);
+  const access = search("remote");
+  rerender(other.page(access, []));
+  const result = await screen.findByRole("button", { name: /#1 Task 1.*Review failed/ });
+  rerender(other.page(access, [{ ...working, taskGroup: { id: 90, name: "Another group" } }]));
+  expect(result).toHaveAccessibleName(/Working/);
+  remote.change(() => {
+    remote.active = [];
+    remote.ended = [{ ...failed, status: "ended", endedAt: Date.now() }];
+  });
+  act(() => rereadWork(queryClient, REMOTE, 1));
+  await waitFor(() => expect(result).toHaveTextContent("Review failed"));
+  expect(local.asked("workers")).toHaveLength(1);
+  expect(remote.asked("workers")).toHaveLength(2);
+});

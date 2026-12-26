@@ -547,7 +547,8 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 .t-menu-row:active { background: var(--t-press); }
 .t-menu-row:is([data-disabled], [aria-disabled="true"], :disabled) { background: transparent; color: var(--t-disabled); cursor: default; }
 @media (hover: hover) {
-  .t-menu-row:hover:not(:active, [data-disabled], [aria-disabled="true"], :disabled) { background: var(--t-selected); }
+  /* Only branch triggers lack a managed highlight that follows both pointer and keyboard. */
+  :root[data-input="pointer"] .t-menu-list > .t-menu-row:hover:not(:active, [data-disabled], [aria-disabled="true"], :disabled) { background: var(--t-selected); }
 }
 .t-menu-name { flex: 1; }
 .t-menu-end { flex: none; color: var(--t-soft); }
@@ -630,6 +631,13 @@ label.t-float-name[for] { cursor: pointer; }
 }
 
 .t-strip[data-cross] { padding-right: calc(var(--t-strip-pad-end) + var(--t-icon-button-size) + var(--t-strip-gap)); }
+.t-strip[data-pages] { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding-right: var(--t-strip-pad-end); align-items: start; }
+.t-strip-body { grid-area: 1 / 1; display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--t-strip-gap); }
+.t-strip-body[inert] { visibility: hidden; }
+.t-strip[data-pages] .t-strip-cross { position: static; margin-top: 0.25rem; }
+.t-strip[data-pages][data-cross] .t-strip-cross:not(:has(> button)) { padding-right: var(--t-icon-button-size); }
+.t-strip[data-notice] .t-strip-text { max-height: 22dvh; overflow-y: auto; }
+.t-panel[data-place="chat"] > .t-strip { padding-left: 1.5rem; }
 .t-strip[data-place="settings"] { padding: 0.375rem 1.25rem 0.625rem 1.75rem; }
 .t-strip[data-place="settings"][data-cross] { padding-right: calc(1.25rem + var(--t-icon-button-size) + var(--t-strip-gap)); }
 .t-strip[data-place="settings"] > .t-strip-cross { top: 0.625rem; right: 1.25rem; }
@@ -667,6 +675,12 @@ label.t-float-name[for] { cursor: pointer; }
   pointer-events: auto;
 }
 .t-toast[data-ends] { padding-right: var(--t-toast-pad-end); }
+.t-toast-place[data-header] > .t-toast { max-width: none; flex: none; width: max-content; }
+.t-toast-place[data-header][inert], .t-toast-body[inert] { visibility: hidden; }
+.t-toast-place[data-header][inert] { overflow: clip; }
+.t-toast-bodies { display: grid; min-width: 0; flex: 1 1 auto; }
+.t-toast-bodies > * { grid-area: 1 / 1; }
+.t-toast[data-reserve] { padding-right: calc(var(--t-toast-pad-end) + var(--t-icon-button-size) + var(--t-toast-gap)); }
 .t-toast-body { display: flex; min-width: 0; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: var(--t-toast-gap); }
 .t-toast-text { min-width: 0; flex: 0 1 auto; margin-right: 0.5rem; overflow-wrap: anywhere; }
 .t-toast:not([data-ends]) .t-toast-text { margin-right: 0; }
@@ -793,7 +807,7 @@ label.t-float-name[for] { cursor: pointer; }
 .t-form-row[data-framed] .t-form-label { padding-top: 0.5rem; }
 .t-form-row[data-framed] .t-input { padding: 0.5rem var(--t-field-pad-x); border-radius: var(--t-radius-settings-row); box-shadow: inset 0 0 0 1px var(--t-rim); }
 .t-form-row[data-framed] .t-input:focus { box-shadow: inset 0 0 0 1px var(--t-edge); }
-.t-form-row[data-framed] .t-input:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: -2px; }
+.t-form-row > .t-input:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: -2px; }
 .t-form-label { width: var(--t-form-label); flex: none; }
 .t-form[data-busy] .t-form-label { color: var(--t-disabled); }
 .t-form-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 1rem var(--t-form-pad-x) 1.5rem; }
@@ -857,6 +871,11 @@ label.t-float-name[for] { cursor: pointer; }
 .t-pane-handle::after { content: ""; position: absolute; inset: 0 -0.25rem; }
 .t-pane-handle[data-line] { background: var(--t-hairline); }
 .t-pane-handle:is([data-separator="hover"], [data-separator="active"]) { background: var(--t-edge); }
+@media (hover: hover) {
+  /* Focus masks the separator's hover state. Count the 1px line in the left half of its 10px target. */
+  .t-pane-handle[data-separator="focus"]::after { inset-inline: -4px -5px; }
+  .t-pane-handle:where([data-separator="focus"]):hover { background: var(--t-edge); }
+}
 .t-pane-handle:focus-visible { outline: 1px solid var(--t-ink); background: var(--t-ink); }
 
 /* panel.tsx */
@@ -893,7 +912,7 @@ label.t-float-name[for] { cursor: pointer; }
 }
 .t-panel-body { min-width: 0; min-height: 0; flex: 1; margin-top: calc(-1 * var(--t-header-under)); padding-top: var(--t-header-under); }
 /* A strip between them has no empty part to go up into. */
-.t-panel > :not(.t-panel-head) + .t-panel-body { --t-header-under: 0rem; }
+.t-panel > :not(.t-panel-head, .t-toast-place) + .t-panel-body { --t-header-under: 0rem; }
 .t-panel-body[data-mode="scroll"] { padding-bottom: 0.75rem; }
 .t-panel-body[data-mode="fill"] { display: flex; flex-direction: column; overflow: hidden; }
 .t-panel[data-place="settings"] > .t-panel-body[data-mode="scroll"] { display: flex; flex-direction: column; gap: var(--t-settings-row-group-gap); padding: calc(0.25rem + var(--t-header-under)) max(0px, calc(1rem - var(--bar, 0px))) 1.5rem 1rem; }
@@ -956,9 +975,19 @@ button.t-set-main:active:not([aria-disabled="true"]) { background: var(--t-press
 .t-box { overflow: hidden; border-radius: var(--t-radius-message-box); background: var(--t-raised); color: var(--t-ink); box-shadow: 0 0 0 1px var(--t-rim), var(--t-shadow-message-box); }
 .t-box:has(.t-box-body textarea:focus) { box-shadow: 0 0 0 1px var(--t-edge), var(--t-shadow-message-box); }
 .t-box-body { display: flex; flex-direction: column; gap: var(--t-message-box-gap); padding: var(--t-message-box-pad-top) var(--t-message-box-pad-end) 0.75rem var(--t-message-box-pad-start); }
-.t-box-body[data-files] { padding-top: 0.75rem; }
-.t-box-files { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-left: -0.5rem; }
+/* Reserve the header, bottom inset and one conversation row even with a question above the draft. */
+.t-box:has(.t-box-files) { display: flex; max-height: calc(100dvh - var(--t-header-height) - 1.25rem - var(--t-row-height)); flex-direction: column; }
+.t-box-body[data-files] { min-height: 0; padding-top: 0.75rem; }
+.t-box-body[data-files] textarea.t-input { flex-basis: auto; }
+.t-box-files { display: flex; min-height: var(--t-chip-height); max-height: 22dvh; flex-wrap: wrap; gap: 0.5rem; margin-left: -0.5rem; }
 .t-box textarea.t-input { min-height: 1.3125rem; }
+/* WebKit needs both dimensions to keep keystroke layout inside the textarea. */
+.t-box textarea.t-input[data-single] { flex: none; field-sizing: fixed; width: 100%; height: 1lh; }
+/* WebKit can repaint only the cleared draft's width unless the textarea itself changes color. */
+.t-box textarea.t-input:placeholder-shown { color: var(--t-soft); caret-color: var(--t-body); }
+@media (forced-colors: active) {
+  .t-box textarea.t-input:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+}
 .t-box-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; margin-left: -0.625rem; }
 .t-box-actions > :first-child:not(:last-child) { margin-right: auto; }
 .t-send { position: relative; display: grid; width: 2.25rem; height: 2.25rem; flex: none; place-items: center; border-radius: var(--t-radius-pill); background: var(--t-action); color: var(--t-on-action); cursor: pointer; }
@@ -1103,6 +1132,14 @@ button.t-image[data-state="failed"] { cursor: pointer; }
 .t-chart-host:has(+ .t-chart-wait) { visibility: hidden; }
 .t-chart-wait { position: absolute; inset: 0; }
 
+@media (pointer: coarse) {
+  .t-panel-head[data-terminal] {
+    /* Leave one pixel between hit areas so fractional taps cannot land on the next action. */
+    gap: calc(max(0.5rem, 44px - var(--t-icon-button-size)) + 1px);
+    & > .t-icon-button::after { min-width: 44px; min-height: 44px; }
+    & .t-panel-press::after { width: 100%; }
+  }
+}
 /* terminal.tsx: the scroll bar stands in the end margin. The margins are in rem, so a new interface scale resizes the terminal inside. */
 .t-terminal { position: relative; display: grid; min-width: 0; min-height: 0; flex: 1; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 0 0.5rem 0.75rem 1.25rem; background: var(--t-base); color: var(--t-ink); }
 .t-terminal-shell { height: 100%; min-width: 0; }

@@ -16,14 +16,14 @@ export const FOLDED_PROJECTS_MAX = 200;
 export const ASK_HISTORY_MAX_PAGES = 32;
 // A question, a permission or a strip takes no press that began before it had stood still this long.
 export const SETTLE_MS = 500;
+export const TOUCH_CLICK_TIMEOUT_MS = 500;
 export const MAX_PENDING_POINTERS = 8;
 export const POPUP_SEARCH_MS = 1_000;
 export const POPUP_SEARCH_MAX_CHARS = 128;
 // How long a question that was answered elsewhere keeps saying so.
 export const ANSWERED_NOTICE_MS = 2_000;
 export const TOAST_MS = 4_000;
-// A load that takes longer than this offers the way out of the new desktop. A normal one never shows it.
-export const WAY_OUT_AFTER_MS = 3_000;
+export const DESKTOP_RETRY_AFTER_MS = 3_000;
 // Under the fade at the top of the conversation with Router.
 export const ROUTER_CARD_TOP_PX = 24;
 export const NEAR_BOTTOM_DISTANCE_PX = 80;
@@ -157,7 +157,6 @@ export const TERMINAL_PANE_HEIGHT_REM = { min: 9.5, default: 16.5, max: 36 } as 
 export const TERMINAL_CHAT_MIN_REM = 12.5;
 export const TERMINAL_PANE_DEFAULT_MAX_RATIO = 0.42;
 export const TERMINAL_PANE_DRAG_MAX_RATIO = 0.65;
-export const TERMINAL_PANE_KEY_STEP_PX = 24;
 export const TERMINAL_STATUS_REFRESH_MS = 5_000;
 export const TERMINAL_PROJECTS_MAX = 64;
 export const STAGED_IMAGE_PREVIEW_CACHE_MAX = 64;
@@ -169,7 +168,6 @@ export const PROJECT_FILES_STALE_MS = 10_000;
 export const PROJECT_FILES_EXPANDED_MAX = 200;
 // Folders read at once, well below what a computer answers at a time, so a large tree never runs into its limit.
 export const PROJECT_FILES_READS_MAX = 6;
-export const PROVIDERS_SPLIT_MIN_REM = 48;
 export const PROVIDER_AUTH_FLOW_TRACK_MAX = 64;
 export const MEMORY_AUDIT_CACHE_MAX = 32;
 export const MEMORY_TREE_AUDIT_CACHE_MAX = 16;
@@ -185,7 +183,6 @@ export const LIGHTBOX_CLICK_SLOP_PX = 4;
 export const LIGHTBOX_PAN_STEP_PX = 48;
 export const WORK_SEARCH_DELAY_MS = 200;
 export const WORK_PAGE_EDGE_PX = 160;
-export const WORK_GROUP_PREVIEW = 3;
 // One project event often brings several changes; a list on screen is read once for all of them.
 export const WORK_REREAD_DELAY_MS = 16;
 export const WORK_REREAD_MAX_WAIT_MS = 2_000;

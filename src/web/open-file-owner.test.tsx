@@ -1,7 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
 import type { PendingDecision, TaskGraph } from "../shared/index.ts";
 import { App } from "./App.tsx";
@@ -50,8 +50,9 @@ function serveFiles(world: World) {
 async function open(world: World, hash: string) {
   window.history.replaceState(null, "", `/${hash}`);
   serveFiles(world);
-  render(<QueryClientProvider client={queryClient}><App /></QueryClientProvider>);
+  await act(async () => render(<QueryClientProvider client={queryClient}><App /></QueryClientProvider>));
   await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
+  await screen.findByRole("navigation", { name: "Projects" });
   await settle();
   await settle();
 }
@@ -69,17 +70,17 @@ async function press(target: Element | undefined) {
 }
 const button = (name: RegExp | string) => press(screen.getAllByRole("button", { name }).at(-1));
 const page = () => document.body.outerHTML;
-const opened = () => [...document.querySelectorAll('[role="dialog"], aside[aria-label^="old-"]')].map((e) => e.getAttribute("aria-label") ?? e.querySelector("h2")?.textContent);
+const opened = () => [...document.querySelectorAll('[role="dialog"], section[aria-label^="old-"]')].map((e) => e.getAttribute("aria-label") ?? e.querySelector("h2")?.textContent);
 
 const HERE = "#/c/1";
 const openers = {
   "an attachment": { hash: HERE, file: "old-plan.md", open: () => button(/old-plan/) },
-  "a linked file": { hash: HERE, file: "old-report.md", open: () => button("the report") },
-  "an image in the text": { hash: HERE, file: "old-shot.png", image: true, open: () => press(document.querySelector("[data-sent-image]")!) },
-  "a Worker's file": { hash: `#/w/${FIRST.conversation + WORKER}`, file: "old-note.md", open: () => button("the note") },
-  "a project file": { hash: HERE, file: "old-notes.md", open: async () => { await button("Browse project files"); await button(/^old-notes/); } },
-  "a project image": { hash: HERE, file: "old-map.png", image: true, open: async () => { await button("Browse project files"); await button(/^old-map/); } },
-  "a file of a Router report": { hash: "#/router", file: "old-summary.md", open: () => button("the summary") },
+  "a linked file": { hash: HERE, file: "old-report.md", open: () => button("old-report.md") },
+  "an image in the text": { hash: HERE, file: "old-shot.png", image: true, open: () => button("the shot") },
+  "a Worker's file": { hash: `#/w/${FIRST.conversation + WORKER}`, file: "old-note.md", open: () => button("old-note.md") },
+  "a project file": { hash: HERE, file: "old-notes.md", open: async () => { await button("Files"); await button(/^old-notes/); } },
+  "a project image": { hash: HERE, file: "old-map.png", image: true, open: async () => { await button("Files"); await button(/^old-map/); } },
+  "a file of a Router report": { hash: "#/router", file: "old-summary.md", open: () => button("old-summary.md") },
 } satisfies Record<string, { hash: string; file: string; image?: true; open: () => Promise<void> }>;
 type Opener = keyof typeof openers;
 const OPENERS = Object.keys(openers) as Opener[];
@@ -90,7 +91,9 @@ async function openFrom(who: Opener, world: World, hash: string = openers[who].h
   expect(opened()).toEqual([openers[who].file]);
 }
 
+beforeAll(async () => { await import("./next/index.tsx"); });
 beforeEach(() => {
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1280 });
   sessionStorage.clear();
   localStorage.clear();
   installFakeWebSocket();
@@ -103,6 +106,7 @@ beforeEach(() => {
   return () => observer.disconnect();
 });
 afterEach(() => {
+  Reflect.deleteProperty(document.documentElement, "clientWidth");
   cleanup();
   resetAutoReloadForTests();
   resetQueryClient();
@@ -205,7 +209,7 @@ describe("a file opened from", () => {
 
   it.each<[string, () => ReactElement, ReadScope[], ReadScope | null]>([
     ["a step of a task graph", () => <StepUserActionCard graph={graph} node={graph.nodes[0]!} />, [project(2)], project(1)],
-    ["a question in Router", () => <RouterDecisionCard entry={{ card: makeWaitingCard(), decision, deviceKey: "", deviceId: "", deviceName: "", self: true, online: true, look: {} as never }} desktop multiDevice={false} busy={false} error={null} onNoteFocus={none} onNoteChange={none} onSubmit={none} onOpenConversation={none} />, [project(2), conversation(2)], project(1)],
+    ["a question in Router", () => <RouterDecisionCard entry={{ card: makeWaitingCard(), decision, deviceKey: "", deviceId: "", deviceName: "", self: true, online: true, look: {} as never }} multiDevice={false} busy={false} error={null} onNoteFocus={none} onNoteChange={none} onSubmit={none} onOpenConversation={none} />, [project(2), conversation(2)], project(1)],
     ["a reply shown in Router", () => <ForwardReply dest={{ key: "d", deviceKey: "", deviceName: "", self: true, worker: false, conversationId: 1, name: "First", projectName: null, pmId: 1, opLabel: null, forwardMessageId: 10 }} stores={() => store} client={localClient} onOpenConversation={none} />, [project(2), conversation(2)], project(1)],
     ["what the user sent to Router", () => <RouterTurnRow entry={turn} multiDevice={false} clientForDevice={() => localClient} storeForDevice={() => store} retryPending={false} retryError={undefined} onRetryCommand={none} onRetryUnsent={none} onOpenConversation={none} onOpenWorker={none} />, [project(1), project(2), conversation(1)], { kind: "session" }],
     ["a place that does not say whose it is", () => <AttachmentList attachments={attachments} />, [{ kind: "account" }], project(2)],

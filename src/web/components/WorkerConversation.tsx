@@ -18,7 +18,6 @@ import type { ConversationView, OlderState, PendingMessage } from "../state.ts";
 import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { formatTime } from "../format.ts";
 import { workerStatusOf } from "../worker-status.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import type { SlimeLook } from "../../shared/slimes.ts";
 import { conversationSource } from "../composer-suggest.ts";
 import { ContentOwner, useClient } from "../device-scope.tsx";
@@ -37,7 +36,6 @@ const NO_OUTCOMES: readonly WorkerOutcome[] = [];
 const CLEARED_NOTICE = `Conversation cleared. Finished Workers keep their conversations for up to ${WORKER_RETENTION_DAYS} days, and only the latest ${WORKER_RETENTION_MAX_ENDED}.`;
 
 function WorkerFailureStrip({ outcome, vendor }: { outcome: WorkerOutcome; vendor?: AgentVendor }) {
-  const mobile = useMobileShell();
   const tag = outcome.line.event === "worktree_failed" ? "Couldn't create worktree" : "Turn failed";
   const rawSummary = outcome.line.summary?.trim() ?? "";
   const failure = rawSummary !== "" ? describeFailure(rawSummary, { unknown: "raw", vendor: outcome.line.vendor ?? vendor }) : null;
@@ -46,7 +44,7 @@ function WorkerFailureStrip({ outcome, vendor }: { outcome: WorkerOutcome; vendo
   return (
     <div role="alert" data-worker-failure={outcome.line.event} className="mt-4 w-full min-w-0 overflow-hidden rounded-panel bg-danger-soft">
       <div className="type-row flex w-full items-start gap-3 px-4 py-3 text-left" title={rawTitle}>
-        {mobile && <CircleX className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />}
+        <CircleX className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
         <p className="min-w-0 flex-1 text-foreground [overflow-wrap:anywhere]">
           <span className="mr-1 font-medium">{tag}</span>
           {detail !== "" && ` ${detail}`}
@@ -122,7 +120,6 @@ export const WorkerConversation = memo(function WorkerConversation({
   older,
   draft,
   staging,
-  mobile = false,
   top,
   notices,
   onSend,
@@ -253,10 +250,10 @@ export const WorkerConversation = memo(function WorkerConversation({
             )}
             {phase !== "ended" && (
               <DraftComposer
-                autoFocus={!mobile}
+                autoFocus={false}
                 draft={draft}
-                recipient={mobile ? undefined : `${view.workerKind === "side_chat" ? "Side chat" : "Worker"}: ${title}`}
-                placeholder={mobile ? "Message…" : phase === "preparing" ? `${title} is setting up…` : `Message ${title}…`}
+
+                placeholder="Message…"
                 disabled={phase === "preparing"}
                 stop={stop}
                 onRewind={onRewind ? handleRewind : undefined}

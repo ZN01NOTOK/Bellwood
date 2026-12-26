@@ -44,7 +44,7 @@ interface PaneProps {
   subject: WorkerSubject;
   ready: boolean;
   retryRecords: (() => void) | null;
-  sideChats: Pick<SideChats, "chats" | "blocked" | "start" | "isCurrent">;
+  sideChats: Pick<SideChats, "chats" | "blocked" | "start" | "title" | "isCurrent">;
   computer: string;
   locked: boolean;
   onStop: (id: ConversationId) => Promise<StopRequestResult>;
@@ -96,6 +96,7 @@ export function WorkerPane(props: PaneProps) {
     <>
       <TargetPanel
         title={headingOf(subject)}
+        titleMenuRef={sideChats.title}
         mode="fill"
         titleMenu={hasTitleMenu && (
           <>
@@ -110,10 +111,11 @@ export function WorkerPane(props: PaneProps) {
               />
             ))}
             {kind === "side-chat" && chats.length > 0 && <MenuLine />}
-            {kind === "side-chat" && <MenuItem name="New side chat" end={blocked ?? ""} disabled={blocked !== null} onSelect={start} />}
+            {kind === "side-chat" && <MenuItem name="New side chat" end={blocked ?? ""} disabled={blocked !== null} onSelect={() => start("title")} />}
           </>
         )}
         onBack={onBack}
+        backKey={kind}
         onClose={onClose}
         actions={ready && (
           <Menu key={key} align="end" trigger={<TargetIconButton ref={more} aria-label="More"><MoreHorizontal /></TargetIconButton>}>

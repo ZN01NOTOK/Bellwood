@@ -1,12 +1,43 @@
 import { render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { WorkerRow } from "../next/chat/messages/Notices.tsx";
 import { formatTime } from "../format.ts";
 import { ThreadCard } from "./ThreadCard.tsx";
 
 const ts = Date.UTC(2026, 10, 23, 4, 15, 0);
 
-describe("ThreadCard", () => {
+describe("desktop Worker row before the live Worker arrives", () => {
+  const report = { workerId: 3, workerConversationId: 30, title: "Build", readonly: false, event: "report", status: "done", summary: "ok" } as const;
+
+  it("only marks confirmed completion and never treats a review as completion", () => {
+    const completed = { ...report, completedStep: true } as const;
+    const { rerender } = render(<WorkerRow line={completed} at={ts} />);
+    expect(screen.getByRole("img", { name: "Done" })).toBeVisible();
+    expect(screen.getByText(formatTime(ts))).toBeVisible();
+    for (const line of [report, { ...completed, reportedVerdict: "PASS" }, { ...completed, reportedCommit: "a".repeat(40) }] as const) {
+      rerender(<WorkerRow line={line} at={ts} />);
+      expect(screen.queryByRole("img", { name: "Done" })).toBeNull();
+    }
+    rerender(<WorkerRow line={{ ...completed, reportedVerdict: "FAIL" }} at={ts} />);
+    expect(screen.getByRole("img", { name: "Error" })).toBeVisible();
+    expect(screen.queryByRole("img", { name: "Done" })).toBeNull();
+  });
+
+  it("distinguishes active review failures from superseded ones and flags a blocked Worker", () => {
+    const review = { ...report, readonly: true, reportedVerdict: "FAIL" } as const;
+    const fact = { sha: "b".repeat(40), checkedAt: ts, reason: null };
+    const { rerender } = render(<WorkerRow line={{ ...review, reviewFact: { ...fact, verification: "verified" } }} at={ts} />);
+    expect(screen.getByRole("img", { name: "Error" })).toBeVisible();
+    rerender(<WorkerRow line={{ ...review, reviewFact: { ...fact, verification: "superseded" } }} at={ts} />);
+    expect(screen.queryByRole("img")).toBeNull();
+    rerender(<WorkerRow line={{ ...report, status: "problem" }} at={ts} />);
+    expect(screen.getByRole("img", { name: "Waiting" })).toBeVisible();
+    expect(screen.getByText("Waiting")).toBeVisible();
+  });
+});
+
+describe("phone ThreadCard", () => {
   it("only labels a verified review with its verdict and commit, without marking the Worker complete", () => {
     const line = { workerId: 1, workerConversationId: 2, title: "Audit", readonly: true, event: "report", status: "done",
       summary: "Report", reportedVerdict: "PASS" } as const;
@@ -14,14 +45,16 @@ describe("ThreadCard", () => {
     const card = (verification: "verified" | "pending" | "invalid" | "unavailable" | "superseded") =>
       <ThreadCard line={{ ...line, reviewFact: { ...fact, verification } }} open={false} onOpen={vi.fn()} />;
     const { container, rerender } = render(card("verified"));
-    expect(screen.getByText("PASS at aaaaaaaaaaaa")).toBeVisible();
+    expect(screen.getByRole("button")).toHaveAccessibleName("Audit, PASS at aaaaaaaaaaaa, Report");
+    expect(container.querySelector("[data-dot]")).toBeNull();
     for (const state of ["pending", "invalid", "unavailable", "superseded"] as const) {
       rerender(card(state));
-      expect(screen.queryByText(/PASS/)).toBeNull();
+      const label = state === "pending" ? "Verification pending" : state === "superseded" ? "Review superseded" : "Review not verified";
+      expect(screen.getByRole("button")).toHaveAccessibleName("Audit, " + label + ", Report");
       expect(container.querySelector('[data-tone="success"]')).toBeNull();
     }
   });
-  it("names an unconfirmed report with the visible label, cleaned title and first summary line", () => {
+  it("names a successful report with its status, cleaned title and first summary line", () => {
     const { container } = render(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title: "修复: Fix login bug", readonly: false, event: "report", status: "done", summary: "Patched token refresh\nSecond line" }}
@@ -31,39 +64,30 @@ describe("ThreadCard", () => {
       />,
     );
     const button = screen.getByRole("button");
-    expect(screen.getByText("Reported")).toBeVisible();
-    expect(button).toHaveAccessibleName("Fix login bug, Reported, Patched token refresh");
-    expect(button).toHaveTextContent(`Fix login bugReported${formatTime(ts)}`, { normalizeWhitespace: true });
+    expect(container.querySelector("[data-dot=success]")).toBeVisible();
+    expect(button).toHaveAccessibleName("Fix login bug, Done, Patched token refresh");
+    expect(button).toHaveTextContent(`Fix login bug${formatTime(ts)}`, { normalizeWhitespace: true });
     expect(button).not.toHaveTextContent("修复:");
     expect(button).not.toHaveTextContent("Done");
     expect(button).not.toHaveTextContent("Patched token refresh");
     expect(container.querySelector("[data-slot='avatar']")).toBeNull();
   });
 
-  it("uses the compact title and Work metadata scales and keeps a hairline when joined", () => {
+  it("uses the phone title and status dot and keeps a hairline when joined", () => {
     const line = { workerId: 3, workerConversationId: 30, title: "Build", readonly: false, event: "report", status: "done", summary: "ok" } as const;
     const { container, rerender } = render(<ThreadCard line={line} open={false} onOpen={vi.fn()} />);
     const article = container.querySelector("article[data-worker-report]");
     expect(article).toHaveClass("mt-4");
     expect(article).not.toHaveClass("border-t");
     expect(screen.getByRole("button")).toHaveClass("h-6.5");
-    expect(screen.getByText("Build")).toHaveClass("type-meta", "text-foreground");
+    expect(screen.getByText("Build").parentElement).toHaveClass("type-row");
     expect(container.querySelector("[data-slot='avatar']")).toBeNull();
-    expect(screen.getByText("Reported")).toHaveClass("type-work-meta", "shrink-0");
-    expect(container.querySelector("[data-dot]")).toBeNull();
+    expect(container.querySelector("[data-dot=success]")).toHaveClass("shrink-0");
 
     rerender(<ThreadCard line={line} open={false} joined onOpen={vi.fn()} />);
     expect(article).toHaveClass("border-t", "border-border");
     expect(article).not.toHaveClass("mt-4");
     expect(article).toHaveAttribute("data-joined");
-
-    rerender(<ThreadCard line={{ ...line, completedStep: true }} open={false} onOpen={vi.fn()} />);
-    expect(screen.getByRole("button")).toHaveAccessibleName("Build, Done, ok");
-    expect(container.querySelector('svg[data-status="done"]')).toHaveAttribute("stroke", "var(--graph-done-ink)");
-    expect(screen.queryByText("Reported")).toBeNull();
-    rerender(<ThreadCard line={{ ...line, completedStep: true, reportedVerdict: "FAIL" }} open={false} onOpen={vi.fn()} />);
-    expect(container.querySelector(".work-status-icon")).toBeNull();
-    expect(screen.getByText("Reported review failure")).toBeVisible();
   });
 
   it("truncates a long title on one line and keeps the full title in title", () => {
@@ -80,7 +104,7 @@ describe("ThreadCard", () => {
     expect(label).toHaveAttribute("title", title);
   });
 
-  it("names the described failure and shows the error label for turn_failed and worktree_failed", () => {
+  it("names the described failure and shows the danger dot for turn_failed and worktree_failed", () => {
     const raw = "error_during_execution: API Error: 529 Overloaded";
     const { container, rerender } = render(
       <ThreadCard
@@ -89,8 +113,8 @@ describe("ThreadCard", () => {
         onOpen={vi.fn()}
       />,
     );
-    expect(screen.getByRole("button", { name: "Build, Error, 服务繁忙，稍后重试" })).toHaveTextContent("Error");
-    expect(container.querySelector("[data-dot]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Build, Error, 服务繁忙，稍后重试" })).not.toHaveTextContent(raw);
+    expect(container.querySelector("[data-dot=danger]")).toHaveClass("bg-danger");
 
     rerender(
       <ThreadCard
@@ -100,8 +124,8 @@ describe("ThreadCard", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Build, Error, branch conflict" })).not.toHaveTextContent("branch conflict");
-    expect(screen.getByText("Error")).toBeVisible();
-    expect(container.querySelector("[data-dot]")).toBeNull();
+    expect(screen.getByRole("button")).toHaveTextContent("Build");
+    expect(container.querySelector("[data-dot=danger]")).toHaveClass("bg-danger");
   });
 
   it("keeps phone status dots and compact typography", () => {
@@ -181,7 +205,7 @@ describe("ThreadCard", () => {
     const closedBtn = screen.getByRole("button");
     expect(closedBtn).toHaveClass("rounded-pill", "hover:bg-hover");
     expect(closedBtn).not.toHaveClass("border", "bg-open");
-    expect(closedBtn.querySelector(".type-work-meta")).toHaveClass("shrink-0");
+    expect(closedBtn.querySelector("[data-dot=success]")).toHaveClass("shrink-0");
 
     rerender(
       <ThreadCard
@@ -192,7 +216,7 @@ describe("ThreadCard", () => {
     );
     const openBtn = screen.getByRole("button");
     expect(openBtn).toHaveClass("bg-open");
-    expect(openBtn.querySelector(".type-work-meta")).toHaveClass("shrink-0");
+    expect(openBtn.querySelector("[data-dot=success]")).toHaveClass("shrink-0");
     expect(openBtn).not.toHaveClass("border");
     expect(openBtn.closest("[data-open]")).not.toBeNull();
   });

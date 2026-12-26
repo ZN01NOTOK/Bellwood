@@ -45,6 +45,9 @@ export function TargetInput({ className, ...props }: React.ComponentProps<"input
   return <input autoComplete="off" className={cn("t-input", className)} {...props} />;
 }
 
-export function TargetTextarea({ ref, className, fullHeight, ...props }: React.ComponentProps<"textarea"> & { fullHeight?: boolean }) {
-  return <textarea data-full={fullHeight || undefined} ref={useScrollArea(ref)} className={cn("t-input", className)} {...props} />;
+export function TargetTextarea({ ref, className, fullHeight, singleLine, ...props }: React.ComponentProps<"textarea"> & {
+  fullHeight?: boolean;
+  singleLine?: boolean;
+}) {
+  return <textarea data-full={fullHeight || undefined} data-single={singleLine || undefined} ref={useScrollArea(ref)} className={cn("t-input", className)} {...props} />;
 }

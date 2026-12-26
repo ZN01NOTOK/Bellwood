@@ -34,7 +34,6 @@ import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { DraftComposer } from "./Composer.tsx";
 import { UnsentDraftBanner } from "./Deliverables.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
-import { RouterCapabilitiesPopover } from "./RouterCapabilitiesPopover.tsx";
 import { AppApprovalCard } from "./AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
 import { RouterDecisionCard, RouterDecisionPreview } from "./RouterDecisionCard.tsx";
@@ -140,7 +139,6 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
   onShowDecision: (key: string) => void;
   onCardShown: (() => void) | undefined;
 }) {
-  const desktop = !useMobileShell();
   const [collapsed, setCollapsed] = useState(false);
   const [rowsExpanded, setRowsExpanded] = useState(false);
   const keyboardSelection = useRef<string | null>(null);
@@ -222,7 +220,6 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
               <div key={wholeEntry.decision.key} data-waiting-card={wholeEntry.card.key}>
                 <RouterDecisionCard
                   entry={wholeEntry}
-                  desktop={desktop}
                   questionRef={questionHeading}
                   multiDevice={multiDevice}
                   busy={busyDecisions.has(wholeEntry.decision.key)}
@@ -241,7 +238,6 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
                   <RouterDecisionPreview
                     key={entry.decision.key}
                     entry={entry}
-                    desktop={desktop}
                     multiDevice={multiDevice}
                     onSelect={(key, fromKeyboard) => {
                       keyboardSelection.current = fromKeyboard ? key : null;
@@ -306,7 +302,6 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   onOpenConversation,
   onOpenWorker,
   onManageProviders,
-  onOpenRouterCapabilities,
 }: {
   leading?: ReactNode;
   autoFocus: boolean;
@@ -325,7 +320,6 @@ export const RouterWorkbench = memo(function RouterWorkbench({
   onOpenConversation: (deviceKey: string, conversationId: ConversationId) => void;
   onOpenWorker: (deviceKey: string, conversationId: ConversationId) => void;
   onManageProviders?: () => void;
-  onOpenRouterCapabilities?: () => void;
 }) {
   const mobile = useMobileShell();
   const resolvedSelfId = selfId ?? undefined;
@@ -439,14 +433,6 @@ export const RouterWorkbench = memo(function RouterWorkbench({
           </div>
           <DeviceScope client={hostClient} server={hostState.server}>
             <div className="flex shrink-0 items-center gap-2">
-              {!mobile && (
-                <RouterCapabilitiesPopover
-                  routerHost={activeHost}
-                  client={hostClient}
-                  lead={hostSettings.vendor}
-                  onOpenSettings={onOpenRouterCapabilities}
-                />
-              )}
               <RouterModelPicker key={activeHost.key} settings={hostSettings} mobile={mobile} onManageProviders={onManageProviders} />
             </div>
           </DeviceScope>
@@ -481,7 +467,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
             draft={draft}
             staging={staging}
             source={source}
-            placeholder={mobile ? "Tell Router…" : "Tell Router, or type @ to pick a project…"}
+            placeholder="Tell Router…"
             autoFocus={autoFocus}
             leadingChip={targetChip}
             onSelectTarget={selectTarget}

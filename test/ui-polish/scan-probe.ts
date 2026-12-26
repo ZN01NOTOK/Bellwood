@@ -39,9 +39,9 @@ async function readBox(target: Locator) {
       fontSize: s.fontSize, weight: Number(s.fontWeight), lineHeight: parseFloat(s.lineHeight),
       fill: s.backgroundColor, border, outline: s.outlineStyle === "none" ? "none" : s.outline,
       offset: s.outlineOffset, shadow: s.boxShadow, resize: s.resize,
-      focused: doc.activeElement === el, focusVisible: el.matches(":focus-visible"), disabled: el.matches(":disabled"),
+      focused: doc.activeElement === el, focusVisible: el.matches(":focus-visible"), disabled: el.matches(':disabled, [aria-disabled="true"]'),
       checked: el.getAttribute("aria-checked"), busy: el.getAttribute("aria-busy"),
-      invalid: el.getAttribute("aria-invalid"), multiline: el.getAttribute("data-multiline"),
+      invalid: el.getAttribute("aria-invalid"), rim: s.boxShadow.match(/^rgba?\([^)]+\)/)?.[0] ?? "none",
       visible: el.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
       hit: el.contains(hit) ? "yes" : (hit?.getAttribute("aria-label") ?? hit?.tagName ?? "outside viewport"),
     };
@@ -84,16 +84,16 @@ export function probe(page: Page, result: Result, dir: string) {
       if (key === "offset" && box.outline === "none") continue;
       await check(control, key, box[key as keyof Expected], value);
     }
-    if (expected.offset === "2px" && box.outline === expected.outline && box.offset === expected.offset) {
-      await check(control, "outline paint", await outlinePaint(page, box, spec.focus), "visible");
+    if (expected.offset !== undefined && box.outline === expected.outline && box.offset === expected.offset) {
+      await check(control, "outline paint", await outlinePaint(page, box, spec.focus, expected.offset === "-2px"), "visible");
     }
     result.states[state]!.push(control);
     return box;
   };
-  const type = (size: number, leading: number): Expected => ({ fontSize: size + "px", weight: spec.weight, lineHeight: size * leading });
-  const focus = (keyboard: boolean): Expected => ({
-    border: false, shadow: "none", outline: keyboard ? "2px solid " + spec.focus : "none",
-    ...(keyboard && { offset: "2px" }),
+  const type = (size: number, lineHeight: number): Expected => ({ fontSize: size + "px", weight: spec.weight, lineHeight });
+  const focus = (inside = false): Expected => ({
+    outline: "2px solid " + spec.focus,
+    offset: inside ? "-2px" : "2px",
   });
   return { page, spec, start, check, inspect, type, focus, touch };
 }

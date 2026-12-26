@@ -1681,8 +1681,12 @@ describe("web-guard：src/web 代码守卫", () => {
     }
   });
 
-  it("keeps new desktop views on registered parts, and the outgoing code and mobile apart from them", () => {
-    expect(checkUiViews(readUiFiles(resolve("."))).map(formatViewIssue)).toEqual([]);
+  it("keeps desktop views on registered parts and desktop-only parts out of mobile and shared code", () => {
+    const sources = readUiFiles(resolve("."));
+    const app = sources.get("src/web/App.tsx")!;
+    const imports = parseSync("App.tsx", app).module.dynamicImports;
+    expect(imports.map(({ moduleRequest: { start, end } }) => app.slice(start + 1, end - 1))).toContain("./next/index.tsx");
+    expect(checkUiViews(sources).map(formatViewIssue)).toEqual([]);
   });
 
   it("takes controls, drawings and alerts from src/web/ui: what a screen still draws for itself only goes down", () => {
@@ -1957,7 +1961,10 @@ describe("web-guard：src/web 代码守卫", () => {
     const destructiveClasses = buttonVariants({ variant: "destructive" }).split(/\s+/);
     expect(destructiveClasses).toContain("btn-destructive");
     const css = readFileSync(join(WEB_DIR, "styles.css"), "utf8");
-    expect(css).toMatch(/\.btn-destructive,[^{}]*\.info-action-danger[^{}]*:not\(:disabled\)\s*\{[^}]*background-color: var\(--action-danger\);[^}]*color: var\(--action-ink\);/);
+    expect(destructiveClasses).toEqual(expect.arrayContaining(["bg-danger-soft", "text-foreground", "hover:bg-danger-hover", "active:bg-danger-press"]));
+    expect(css).toMatch(/\.settings-ui button\.info-action-danger:not\(:disabled\)\s*\{[^}]*background: var\(--danger-soft\);[^}]*color: var\(--foreground\);/);
+    const desktopCss = readFileSync(join(WEB_DIR, "ui/target.css"), "utf8");
+    expect(desktopCss).toMatch(/\.t-button\[data-kind="stop"\]\s*\{[^}]*background: var\(--t-ink\);[^}]*color: var\(--t-base\);/);
     expect(destructiveClasses).not.toContain("bg-danger");
     expect(destructiveClasses).not.toContain("btn-solid");
     expect(destructiveClasses).not.toContain("text-primary-foreground");

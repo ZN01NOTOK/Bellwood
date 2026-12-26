@@ -4,11 +4,17 @@ import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { GroupTitle } from "../../ui/row.tsx";
 import { Strip } from "../../ui/strip.tsx";
 import type { VendorSyncModel } from "../../vendor-sync-model.ts";
-import { VENDOR_STATUS_LABELS } from "../../vendor-sync-view.ts";
+import { isSyncAddition, VENDOR_STATUS_LABELS } from "../../vendor-sync-view.ts";
 
 export function SyncDetail({ item, vendor, locked }: { item: VendorSyncMcpPreviewItem | VendorSyncSkillPreviewItem; vendor: VendorSyncModel; locked: boolean }) {
   const [asking, ask] = useState(false);
   const mcp = "transport" in item;
+  const checked = (mcp ? vendor.checkedMcp : vendor.checkedSkills).has(item.key);
+  const statusText = (status: keyof typeof VENDOR_STATUS_LABELS) => {
+    if (!checked && isSyncAddition(mcp ? "mcp" : "skill", status)) return "Not synced";
+    if (status === "native") return "Reads it directly";
+    return status === "kept" ? "Different" : VENDOR_STATUS_LABELS[status];
+  };
   const count = item.vendors.filter(v => mcp ? v.status === "present" || v.status === "kept" : v.status === "symlink").length;
   const verb = mcp ? "Remove" : "Unlink";
   const canRemove = count > 0 && !(mcp && item.hostBound);
@@ -27,8 +33,7 @@ export function SyncDetail({ item, vendor, locked }: { item: VendorSyncMcpPrevie
       </div>
       <div>
         <GroupTitle name="Providers" />
-        {item.vendors.map(v => <TargetSettingsRow key={v.vendor} label={v.label}
-          value={v.status === "native" ? "Reads it directly" : v.status === "kept" ? "Different" : VENDOR_STATUS_LABELS[v.status]} />)}
+        {item.vendors.map(v => <TargetSettingsRow key={v.vendor} label={v.label} value={statusText(v.status)} />)}
       </div>
       {canRemove && (
         <div>

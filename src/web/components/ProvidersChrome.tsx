@@ -1,4 +1,4 @@
-import { ChevronLeft, X } from "../ui/icons.ts";
+import { ChevronLeft } from "../ui/icons.ts";
 import type { ReactNode } from "react";
 import type { ProviderStatusItem } from "../../shared/index.ts";
 import { cn } from "../lib/utils.ts";
@@ -10,8 +10,7 @@ import {
 } from "../settings-model.ts";
 import { Button } from "../ui/button.tsx";
 import { ProviderAccountBody, ProviderSignInBody } from "./ProviderDetailPanels.tsx";
-import { InfoAction, SETTINGS_CLOSE, SettingsPageHeader } from "./SettingsList.tsx";
-import { VendorSyncDetailBody, VendorSyncDetailFooter, VendorSyncRescanAction } from "./VendorSyncSettings.tsx";
+import { VendorSyncDetailBody, VendorSyncDetailFooter } from "./VendorSyncSettings.tsx";
 
 export type ActiveDetail =
   | { kind: "account"; id: number; item: ProviderStatusItem }
@@ -20,16 +19,12 @@ export type ActiveDetail =
 
 export function detailLabelsOf(detail: ActiveDetail): {
   ariaLabel: string;
-  splitTitle: string;
-  splitBackLabel: string | null;
   drillBackLabel: string;
   drillTitle: string;
 } {
   if (detail.kind === "vendor-sync") {
     return {
       ariaLabel: "Vendor sync",
-      splitTitle: "Vendor sync",
-      splitBackLabel: null,
       drillBackLabel: "Providers",
       drillTitle: "Vendor sync",
     };
@@ -37,8 +32,6 @@ export function detailLabelsOf(detail: ActiveDetail): {
   if (detail.kind === "account") {
     return {
       ariaLabel: detail.item.label,
-      splitTitle: detail.item.label,
-      splitBackLabel: null,
       drillBackLabel: "Providers",
       drillTitle: detail.item.label,
     };
@@ -47,58 +40,15 @@ export function detailLabelsOf(detail: ActiveDetail): {
   if (isMultiTargetAdd) {
     return {
       ariaLabel: `Add to ${detail.item.label}`,
-      splitTitle: "Add",
-      splitBackLabel: detail.item.label,
       drillBackLabel: detail.item.label,
       drillTitle: "Add",
     };
   }
   return {
     ariaLabel: `Sign in to ${detail.item.label}`,
-    splitTitle: detail.returnToAccount ? "Sign in" : `Sign in to ${detail.item.label}`,
-    splitBackLabel: detail.returnToAccount ? detail.item.label : null,
     drillBackLabel: detail.returnToAccount ? detail.item.label : "Providers",
     drillTitle: detail.returnToAccount ? "Sign in" : `Sign in to ${detail.item.label}`,
   };
-}
-
-function CloseSettingsButton({ onClose }: { onClose: () => void }) {
-  return (
-    <Button type="button" data-no-drag variant="ghost" size="icon" className={SETTINGS_CLOSE} aria-label="Close" onClick={onClose}>
-      <X aria-hidden="true" />
-    </Button>
-  );
-}
-
-export function DesktopProvidersHeader({
-  drillBackLabel,
-  drillTitle,
-  pageMeta,
-  pageAction,
-  action,
-  onDrillBack,
-  onClose,
-}: {
-  drillBackLabel: string | null;
-  drillTitle: string | null;
-  /** The ready count that shares the page title's baseline while the list shows. */
-  pageMeta?: ReactNode;
-  pageAction?: ReactNode;
-  action?: ReactNode;
-  onDrillBack: () => void;
-  onClose?: () => void;
-}) {
-  const drilled = drillBackLabel !== null && drillTitle !== null;
-  return (
-    <SettingsPageHeader
-      title={drilled ? drillTitle : "Providers"}
-      meta={drilled ? null : pageMeta}
-      back={drilled ? { label: drillBackLabel, onClick: onDrillBack } : null}
-      close={onClose && <CloseSettingsButton onClose={onClose} />}
-    >
-      {drilled ? action : pageAction}
-    </SettingsPageHeader>
-  );
 }
 
 export function MobileProvidersHeader({
@@ -170,14 +120,10 @@ export function MobileProvidersHeader({
 export function ProvidersDetailPane({
   activeDetail,
   labels,
-  split,
   mobile,
   model,
   vendor,
   isSignInActive,
-  onStepBack,
-  onCloseDetail,
-  onCloseSettings,
   onCompleteSignIn,
   onSwitchAccount,
   onCompleteAccountClose,
@@ -185,14 +131,10 @@ export function ProvidersDetailPane({
 }: {
   activeDetail: ActiveDetail;
   labels: ReturnType<typeof detailLabelsOf>;
-  split: boolean;
   mobile: boolean;
   model: ProvidersSettingModel;
   vendor: VendorSyncModel;
   isSignInActive: (target: ProviderSheetTarget) => boolean;
-  onStepBack: () => void;
-  onCloseDetail: () => void;
-  onCloseSettings?: () => void;
   onCompleteSignIn: (target: ProviderSheetTarget, returnToAccount: boolean) => void;
   onSwitchAccount: (target: ProviderSheetTarget) => void;
   onCompleteAccountClose: (target: ProviderSheetTarget) => void;
@@ -202,31 +144,15 @@ export function ProvidersDetailPane({
     <section
       aria-label={labels.ariaLabel}
       data-providers-detail={activeDetail.kind}
-      className={cn(
-        "flex min-h-0 min-w-0 flex-col overflow-hidden",
-        mobile ? "bg-background" : "providers-detail",
-        split ? "providers-split-detail" : "flex-1",
-      )}
+      className="flex min-h-0 min-w-0 flex-col overflow-hidden flex-1"
     >
-      {split && (
-        <SettingsPageHeader
-          title={labels.splitTitle}
-          back={labels.splitBackLabel === null ? null : { label: labels.splitBackLabel, onClick: onStepBack }}
-          close={onCloseSettings && <CloseSettingsButton onClose={onCloseSettings} />}
-        >
-          {activeDetail.kind === "vendor-sync" && <VendorSyncRescanAction vendor={vendor} noDrag />}
-          <InfoAction data-no-drag className="shrink-0" onClick={onCloseDetail}>Done</InfoAction>
-        </SettingsPageHeader>
-      )}
       <div
         className={cn(
           "min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain",
-          mobile
-            ? cn("px-4 pt-2", activeDetail.kind === "vendor-sync" ? "pb-6" : "pb-[calc(var(--bottom-inset)+2rem)]")
-            : "settings-scroll dialog-body-fade",
+          cn("px-4 pt-2", activeDetail.kind === "vendor-sync" ? "pb-6" : "pb-[calc(var(--bottom-inset)+2rem)]"),
         )}
       >
-        <div className={cn("info-list grid grid-cols-1 content-start", !mobile && "settings-col")}>
+        <div className="info-list grid grid-cols-1 content-start">
           {activeDetail.kind === "vendor-sync" ? (
             <VendorSyncDetailBody vendor={vendor} />
           ) : activeDetail.kind === "signin" ? (
@@ -235,7 +161,6 @@ export function ProvidersDetailPane({
               returnToAccount={activeDetail.returnToAccount}
               item={activeDetail.item}
               model={model}
-              mobile={mobile}
               isActive={() =>
                 isSignInActive({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor, mode: "signin" })
               }
@@ -245,7 +170,6 @@ export function ProvidersDetailPane({
             />
           ) : (
             <ProviderAccountBody
-              mobile={mobile}
               key={activeDetail.id}
               item={activeDetail.item}
               model={model}

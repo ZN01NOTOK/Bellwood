@@ -11,7 +11,8 @@ const OLD = 'export const Old = () => <p className="bg-red-500" role="note">a</p
 const BUTTON = 'export const Button = (props) => <button className="rounded" {...props} />;';
 const files = (extra: Record<string, string> = {}) =>
   new Map(Object.entries({
-    "src/web/App.tsx": 'import { Sidebar } from "./components/Sidebar.tsx"; import { Old } from "./old.tsx"; export const App = () => [Sidebar, Old];',
+    "src/web/App.tsx": 'import "./mobile/Page.ts"; import { Old } from "./old.tsx"; export const App = () => Old; export const open = () => import("./next/index.tsx");',
+    "src/web/next/index.tsx": 'export { Sidebar } from "../components/Sidebar.tsx";',
     "src/web/components/Sidebar.tsx": 'export const Sidebar = () => <nav className="bg-side">a</nav>;',
     "src/web/old.tsx": OLD,
     [UI_PARTS.button]: BUTTON,

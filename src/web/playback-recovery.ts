@@ -1,7 +1,7 @@
 import { LRUCache } from "lru-cache";
 import { CHANGE_BUFFER_SIZE } from "../shared/limits.ts";
 import type { Change, Message, RouterCommandRecord, SessionState, SessionStreamDeltaMessage } from "../shared/index.ts";
-import { useDesktopStart } from "./desktop-start.ts";
+import { mobileAtStart } from "./desktop-start.ts";
 import { REPLY_PLAY, REPLAY_TIMEOUT_MS, SNAPSHOT_ARRIVAL_MAX_CHARS } from "./limits.ts";
 import type { HubAction, HubState } from "./state.ts";
 import type { LiveStreamEntry, LiveStreamStore } from "./stream-store.ts";
@@ -228,19 +228,11 @@ export class PlaybackRecovery {
   }
 
   start(): void {
-    const { look, mobile } = useDesktopStart.getState();
-    if (look !== "new" || mobile !== false || this.enabled) return;
+    if (this.enabled || typeof document === "undefined" || mobileAtStart()) return;
     stop ??= watchPage();
     activeDevices++;
     this.boundary.recovering = playbackHidden();
-    const off = onPlaybackRecovery(null, this.interrupt);
-    const leave = useDesktopStart.subscribe((start) => {
-      if (start.look !== "new" || start.mobile !== false) this.dispose();
-    });
-    this.unsubscribe = () => {
-      off();
-      leave();
-    };
+    this.unsubscribe = onPlaybackRecovery(null, this.interrupt);
   }
 
   private interrupt = (): void => {

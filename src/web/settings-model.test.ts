@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,14 +12,12 @@ import {
 } from "../shared/index.ts";
 import { ApiError, createClient, localClient } from "./client.ts";
 import { ChoiceRows } from "./components/ChoiceRows.tsx";
-import { ComputersSection } from "./components/DeviceSettings.tsx";
 import type { DeviceView } from "./devices.ts";
 import { splitAccountSummaryParts, webErrorText } from "./format.ts";
 import { SECOND_TICK_MS } from "./limits.ts";
 import type { NotifySettings } from "./notify.ts";
 import { resetQueryClient } from "./query-client.ts";
 import {
-  BROWSER_SESSIONS_QUERY_KEY,
   CONFIRM_TIMEOUT_MS,
   NOTIFY_BLOCKED,
   SESSIONS_POLL_MS,
@@ -31,7 +29,6 @@ import {
   describeProvidersSummary,
   extractProviderAuthTargets,
   useBrowserSessions,
-  useCachedBrowserSessionsSummary,
   useCachedProvidersSummary,
   useAccount,
   useCopyFeedback,
@@ -44,7 +41,7 @@ import {
   visibleAuthMethodsForTarget,
   visibleMcpVendorBadges,
 } from "./settings-model.ts";
-import { SettingsDeviceTargetProvider, useSettingsDeviceTarget, type SettingsComputer } from "./settings-device-target.ts";
+import { SettingsDeviceTargetContext, useSettingsDeviceTarget, type SettingsComputer } from "./settings-device-target.ts";
 import {
   syncChangeCount,
   mcpSyncConclusion,
@@ -1585,7 +1582,7 @@ describe("useProvidersSetting 设备切换状态隔离与在途防串台", () =>
       return createElement(
         QueryClientProvider,
         { client: qc },
-        createElement(SettingsDeviceTargetProvider, { value: target }, children),
+        createElement(SettingsDeviceTargetContext.Provider, { value: target }, children),
       );
     }
     const hook = renderHook(

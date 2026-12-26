@@ -1,13 +1,14 @@
 import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import type { CompletedCursor, CompletedWorkPage } from "../shared/index.ts";
 import type { WorkPage, WorkQuery } from "../shared/task-groups.ts";
 import { ApiError } from "./client.ts";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { newClientId } from "./format.ts";
 import { COMPLETED_WORK_MAX_PAGES } from "./limits.ts";
-import { useHubQueryClient } from "./query-client.ts";
-import { endsAccess, retainedRead } from "./read-cache.ts";
+import { completedWorkKey, useHubQueryClient } from "./query-client.ts";
+import { endsAccess, refuseRead, retainedRead } from "./read-cache.ts";
 import { useReadView, type ReadView } from "./read-view.ts";
 import { isAnswerTo, misses, readWhole, storeWork, workFilterOf, workReader, type PageStart, type ReadWorkPage, type WorkWindow } from "./work-read.ts";
 import { refuseWork } from "./work-refresh.ts";
@@ -45,18 +46,20 @@ export interface WorkResult {
 
 const NO_PAGES: readonly WorkPage[] = [];
 const NOOP = () => {};
-const isEmpty = (data: InfiniteData<WorkPage>) => data.pages[0]?.items.length === 0;
+type FeedPage = WorkPage | CompletedWorkPage;
+const isEmpty = (data: InfiniteData<FeedPage>) => data.pages[0]?.items.length === 0;
 
 function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null, whole: boolean) {
   const qc = useHubQueryClient();
   const client = useClient();
   const device = client.device ?? LOCAL_DEVICE;
-  const hash = filter && JSON.stringify(workFilterOf(filter));
+  const feed = access?.completedOnly && (filter?.window === "completed" || filter?.window === "recent");
+  const hash = access?.completedOnly && !feed ? null : filter && JSON.stringify(workFilterOf(filter));
   const wanted = useMemo<WorkQuery | null>(() => (hash === null ? null : JSON.parse(hash)), [hash]);
   // A report's text is read again on every visit, so only its own page can find what it read.
   const opened = useMemo(newClientId, [client, access?.pageId]);
   const reader = useMemo<Reader | null>(() => {
-    if (!access || !wanted) return null;
+    if (!access || !wanted || access.completedOnly) return null;
     const read: ReadWorkPage = async (at, signal) => {
       const page = await client.fetchWorkPage(access.pmId, { ...wanted, ...at }, signal);
       if (!isAnswerTo(page, wanted, access)) throw new Error("Unexpected work page");
@@ -64,14 +67,16 @@ function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null, whole
     };
     return workReader(wanted, access, whole ? readWhole(read) : read);
   }, [access, wanted, client, whole]);
-  const queryKey = ["work", device, access?.pmId ?? null, wanted, ...(wanted?.messageId ? [opened] : [])];
+  const queryKey = feed ? completedWorkKey(device, access.pmId) : ["work", device, access?.pmId ?? null, wanted, ...(wanted?.messageId ? [opened] : [])];
   const query = useInfiniteQuery({
     queryKey,
-    queryFn: ({ signal, pageParam }) => reader!.pageAt(pageParam, signal),
+    queryFn: ({ signal, pageParam }): Promise<FeedPage> => feed
+      ? client.fetchCompletedWork(access.pmId, pageParam as CompletedCursor | null, signal)
+      : reader!.pageAt(pageParam, signal),
     initialPageParam: null as PageStart,
-    getNextPageParam: (last) => last.next,
-    getPreviousPageParam: (first) => first.previous,
-    structuralSharing: (before, next) => storeWork(qc, queryKey, before as WorkWindow | undefined, next as WorkWindow),
+    getNextPageParam: (last, pages) => feed && pages.length >= COMPLETED_WORK_MAX_PAGES ? undefined : last.next,
+    getPreviousPageParam: (first) => "previous" in first ? first.previous : undefined,
+    structuralSharing: feed ? true : (before, next) => storeWork(qc, queryKey, before as WorkWindow | undefined, next as WorkWindow),
     ...retainedRead({ isEmpty }),
     ...(wanted?.messageId && { gcTime: 0 }),
     ...(reader && { persister: reader.persister as never }),
@@ -88,16 +93,17 @@ function useRefusal(access: WorkAccess | null, { qc, device, wanted, query: { er
     if (!access?.online || !wanted || !(error instanceof ApiError)) return;
     if (endsAccess(error) && error.status !== 0) {
       refuseWork(qc, device, access.pmId, error);
+      if (!access.completedOnly) refuseRead(qc, completedWorkKey(device, access.pmId), error);
       access.revoke(error.status);
-    } else if (error.status === 501) access.revoke(501);
+    } else if (error.status === 501 && !access.completedOnly) access.revoke(501);
   }, [access, qc, device, wanted, error]);
 }
 
 /** Pages one at a time: a page asked for during a check follows it, since the check may bring new page addresses. */
 function usePaging({ query }: ReturnType<typeof useWorkQuery>, enabled: boolean) {
-  const [asked, setAsked] = useState<{ direction: Direction; from?: WorkWindow } | null>(null);
+  const [asked, setAsked] = useState<{ direction: Direction; from?: InfiniteData<FeedPage> } | null>(null);
   const { isFetching, isError, hasNextPage, hasPreviousPage, fetchNextPage, fetchPreviousPage } = query;
-  const data = query.data as WorkWindow | undefined;
+  const data = query.data;
   const forward = asked?.direction === "next";
   const possible = enabled && (forward ? hasNextPage : hasPreviousPage);
   // Neither changed nor failed since it was sent means that a check took its place, so it is sent again.
@@ -122,13 +128,18 @@ export function useWorkPage(access: WorkAccess | null, filter: WorkQuery | null,
   useRefusal(access, work);
   const [asked, ask] = usePaging(work, enabled);
   const status = query.error instanceof ApiError ? query.error.status : null;
-  const kept = wanted && !access?.denied && status !== 404 && status !== 501 ? query.data as WorkWindow | undefined : undefined;
+  const kept = wanted && !access?.denied && status !== 404 && status !== 501 ? query.data : undefined;
+  const pmId = access?.pmId;
+  const raw = kept?.pages;
+  // Keep the cursor feed in its original cache shape so mobile can read the same pages.
+  const pagesRead = useMemo(() => raw?.map((part): WorkPage => "kind" in part ? part :
+    { ...part, kind: "completed", pmId: pmId!, revision: 0 }), [raw, pmId]);
+  const { paired, version, checkedAt } = (kept as WorkWindow | undefined) ?? {};
   const recheck = useCallback(() => refetch({ cancelRefetch: false }), [refetch]);
   const view = useReadView<readonly WorkPage[]>({ device, pmId: access?.pmId ?? null }, {
-    data: kept?.pages, dataUpdatedAt: kept?.checkedAt ?? 0, error: query.error, isFetching, refetch: recheck,
+    data: pagesRead, dataUpdatedAt: checkedAt ?? query.dataUpdatedAt, error: query.error, isFetching, refetch: recheck,
   });
   const pages = view.data ?? NO_PAGES;
-  const { paired, version } = kept ?? {};
   const { visit } = access ?? {};
   useLayoutEffect(() => {
     if (wanted?.messageId && query.data && enabled) visit?.rememberOriginal(query.data.pageParams);

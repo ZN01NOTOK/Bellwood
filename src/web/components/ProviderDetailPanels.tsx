@@ -77,7 +77,6 @@ export function JobLogDisclosure({ job, open }: { job: ProviderJobSnapshot | nul
 type CopyFeedback = ReturnType<typeof useCopyFeedback>;
 
 interface SignInPanelProps {
-  mobile: boolean;
   submitting: boolean;
   error: ErrorLike | null;
   activeFlow: SignInFlow | null;
@@ -154,14 +153,12 @@ function FlowRow({ className, children }: { className?: string; children: ReactN
 }
 
 function FlowButton({
-  mobile,
   type = "button",
   disabled,
   submitting = false,
   onClick,
   children,
 }: {
-  mobile: boolean;
   type?: "button" | "submit";
   disabled?: boolean;
   submitting?: boolean;
@@ -169,7 +166,7 @@ function FlowButton({
   children: ReactNode;
 }) {
   return (
-    <Button type={type} size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : "ml-auto shrink-0"} disabled={disabled} onClick={onClick}>
+    <Button type={type} size="default" className={DRAWER_BUTTON} disabled={disabled} onClick={onClick}>
       {submitting && <BusyIcon aria-hidden="true" />}
       {children}
     </Button>
@@ -177,7 +174,6 @@ function FlowButton({
 }
 
 function InlineForm({
-  mobile,
   submitting,
   error,
   input,
@@ -185,7 +181,6 @@ function InlineForm({
   canSubmit,
   onSubmit,
 }: {
-  mobile: boolean;
   submitting: boolean;
   error: ErrorLike | null;
   input: ReactNode;
@@ -197,7 +192,7 @@ function InlineForm({
     <>
       <form data-slot="settings-row" className={cn(INFO_ROW, "flex-wrap gap-x-3 gap-y-2 py-2")} onSubmit={onSubmit}>
         {input}
-        <FlowButton mobile={mobile} type="submit" submitting={submitting} disabled={!canSubmit || submitting}>
+        <FlowButton type="submit" submitting={submitting} disabled={!canSubmit || submitting}>
           {submitLabel}
         </FlowButton>
       </form>
@@ -206,7 +201,6 @@ function InlineForm({
   );
 }
 
-const FLOW_INPUT = "h-8 min-w-0 flex-1 basis-40 text-minor";
 
 function WaitingRow({ label = "Waiting for browser…", onCancelFlow }: { label?: string; onCancelFlow: () => void }) {
   return (
@@ -232,8 +226,8 @@ function OtherWindowNotice() {
 function StartFlow({ panel, label }: { panel: SignInPanelProps; label: string }) {
   return (
     <>
-      <FlowRow className={panel.mobile ? "" : "not-first:mt-4"}>
-        <FlowButton mobile={panel.mobile} submitting={panel.submitting} disabled={panel.submitting} onClick={panel.onStart}>
+      <FlowRow>
+        <FlowButton submitting={panel.submitting} disabled={panel.submitting} onClick={panel.onStart}>
           {label}
         </FlowButton>
       </FlowRow>
@@ -258,7 +252,7 @@ function ApiKeyForm({
 }) {
   return (
     <InlineForm
-      mobile={panel.mobile}
+
       submitting={panel.submitting}
       error={panel.error}
       submitLabel="Save"
@@ -270,10 +264,10 @@ function ApiKeyForm({
           aria-label={label}
           placeholder={placeholder}
           value={value}
-          autoFocus={!panel.mobile}
+          autoFocus={false}
           disabled={panel.submitting}
           {...NO_AUTOCORRECT}
-          className={panel.mobile ? TOUCH_INPUT : FLOW_INPUT}
+          className={TOUCH_INPUT}
           onChange={(e) => onChange(e.target.value)}
         />
       }
@@ -290,7 +284,7 @@ function BrowserOAuthPanel(
     onSubmitManual: (e: React.FormEvent) => void;
   },
 ) {
-  const { mobile, submitting, error, activeFlow, linkCopy, manualInput } = props;
+  const { submitting, error, activeFlow, linkCopy, manualInput } = props;
   if (activeFlow?.ownedByOtherClient) return <OtherWindowNotice />;
   if (activeFlow === null) return <StartFlow panel={props} label={props.remote ? "Open sign-in page" : "Continue in browser"} />;
   const authorizeUrl = activeFlow.authorizeUrl;
@@ -299,7 +293,7 @@ function BrowserOAuthPanel(
       <WaitingRow onCancelFlow={props.onCancelFlow} />
       {authorizeUrl && (
         <FlowRow>
-          <span className={cn("info-actions", !mobile && "ml-auto")}>
+          <span className="info-actions">
             <InfoAction onClick={() => openExternalBrowserPage(authorizeUrl)}>Open sign-in page</InfoAction>
             <InfoAction onClick={() => linkCopy.copy(authorizeUrl)}>{linkCopy.copied ? "Copied" : "Copy link"}</InfoAction>
           </span>
@@ -307,7 +301,7 @@ function BrowserOAuthPanel(
       )}
       {activeFlow.manualInput !== "none" ? (
         <InlineForm
-          mobile={mobile}
+
           submitting={submitting}
           error={error}
           submitLabel="Submit"
@@ -320,7 +314,7 @@ function BrowserOAuthPanel(
               value={manualInput}
               disabled={submitting}
               {...NO_AUTOCORRECT}
-              className={mobile ? TOUCH_INPUT : FLOW_INPUT}
+              className={TOUCH_INPUT}
               onChange={(e) => props.onManualInputChange(e.target.value)}
             />
           }
@@ -333,7 +327,7 @@ function BrowserOAuthPanel(
 }
 
 function DeviceCodePanel(props: SignInPanelProps & { codeCopy: CopyFeedback }) {
-  const { mobile, error, activeFlow, codeCopy } = props;
+  const { error, activeFlow, codeCopy } = props;
   if (activeFlow?.ownedByOtherClient) return <OtherWindowNotice />;
   if (activeFlow === null) return <StartFlow panel={props} label="Get device code" />;
   const { userCode, verificationUrl } = activeFlow;
@@ -354,7 +348,7 @@ function DeviceCodePanel(props: SignInPanelProps & { codeCopy: CopyFeedback }) {
       )}
       {verificationUrl && (
         <FlowRow>
-          <FlowButton mobile={mobile} onClick={() => openExternalBrowserPage(verificationUrl)}>
+          <FlowButton onClick={() => openExternalBrowserPage(verificationUrl)}>
             Open verification page
           </FlowButton>
         </FlowRow>
@@ -368,14 +362,12 @@ export function ProviderSignInBody({
   item,
   model,
   returnToAccount,
-  mobile = false,
   isActive,
   onDone,
 }: {
   item: ProviderStatusItem;
   model: ProvidersSettingModel;
   returnToAccount: boolean;
-  mobile?: boolean;
   isActive?: () => boolean;
   onDone: () => void;
 }) {
@@ -384,7 +376,6 @@ export function ProviderSignInBody({
     useProviderSignIn({ item, model, returnToAccount, onDone, ...(isActive ? { isActive } : {}) });
   const { targets, targetId, selectedMethod, variantId } = selection;
   const panel: SignInPanelProps = {
-    mobile,
     submitting,
     error: displayedError,
     activeFlow,
@@ -461,8 +452,8 @@ export function ProviderSignInBody({
           value={selectedMethod.id}
           options={selection.visibleMethods.map((m) => ({ value: m.id, label: m.label }))}
           onChange={handleMethodChange}
-          setting={!mobile}
-          className={mobile ? "gap-3" : ""}
+          setting={false}
+          className="gap-3"
         >
           {methodBody}
         </InfoTabs>
@@ -474,7 +465,6 @@ export function ProviderSignInBody({
 }
 
 function AccountActions({
-  mobile,
   label,
   canSwitch,
   canSignOut,
@@ -485,7 +475,6 @@ function AccountActions({
   onCancelSignOut,
   onSignOut,
 }: {
-  mobile: boolean;
   label: string;
   canSwitch: boolean;
   canSignOut: boolean;
@@ -498,19 +487,9 @@ function AccountActions({
 }) {
   if (!canSwitch && !canSignOut) return null;
   const busy = busyAction !== null;
-  if (!mobile && !confirming) {
-    return (
-      <SettingsGroup>
-        <FlowRow className="justify-end">
-          {canSwitch && <InfoAction disabled={busy} onClick={onSwitchAccount}>Switch account</InfoAction>}
-          {canSignOut && <InfoAction danger disabled={busy} onClick={onAskSignOut}>Sign out</InfoAction>}
-        </FlowRow>
-      </SettingsGroup>
-    );
-  }
   return (
     <SettingsGroup>
-      {mobile && canSwitch && (
+      {canSwitch && (
         <button type="button" data-slot="settings-row" className={cn(INFO_ROW, "justify-between gap-4")} disabled={busy} onClick={onSwitchAccount}>
           <span className="info-label type-row min-w-0 truncate text-foreground">Switch account</span>
           <ChevronRight className="info-chevron size-4 shrink-0" aria-hidden="true" />
@@ -540,14 +519,12 @@ function AccountActions({
 }
 
 export function ProviderAccountBody({
-  mobile,
   item,
   model,
   onSwitchAccount,
   onClose,
   onRegisterEscape,
 }: {
-  mobile: boolean;
   item: ProviderStatusItem;
   model: ProvidersSettingModel;
   onSwitchAccount: () => void;
@@ -763,13 +740,13 @@ export function ProviderAccountBody({
       )}
 
       {displayedError !== null && (
-        <div className={mobile ? "-mt-3 pb-3" : "pb-4"}>
+        <div className="-mt-3 pb-3">
           <RowError error={displayedError} />
         </div>
       )}
 
       <AccountActions
-        mobile={mobile}
+
         label={item.label}
         canSwitch={item.installed && !isMultiTarget && item.authMethods.length > 0}
         canSignOut={item.canSignOut}

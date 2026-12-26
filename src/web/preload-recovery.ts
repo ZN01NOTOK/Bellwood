@@ -1,5 +1,5 @@
 import { PRELOAD_RECOVERY_KEYS_MAX } from "../shared/limits.ts";
-import { fitsStart } from "./desktop-start.ts";
+import { canReloadAutomatically, saveEveryDraft } from "./auto-reload.ts";
 
 export const PRELOAD_RECOVERED_KEY = "agent-hub.preloadRecovered";
 
@@ -48,7 +48,7 @@ function claimReload(env: PreloadRecoveryEnv, resource: string): boolean {
 // After an upgrade an open tab still asks for old hashed chunks; one reload picks up the new index.html.
 export function installPreloadRecovery(env: PreloadRecoveryEnv = browserEnv()): () => void {
   const onPreloadError = (event: Event) => {
-    if (!fitsStart() || !claimReload(env, failedResourceOf(event))) return;
+    if (!canReloadAutomatically() || !saveEveryDraft() || !claimReload(env, failedResourceOf(event))) return;
     event.preventDefault();
     env.reload();
   };

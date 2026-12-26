@@ -4,10 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, before, it, type TestContext } from "node:test";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, webkit, type Browser, type Page } from "playwright";
 import { APP_APPROVAL_SETTLED_LABELS, askOf } from "../../src/shared/index.ts";
 import { COMPUTER_USE, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY } from "../sandbox-approval-fixture.ts";
 import { seedScenario } from "../ui-polish/seed.ts";
+import { waitUntil } from "./harness.ts";
+import { verifyMessagePaint } from "./message-paint.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
 
 const SETTLE_MS = 500;
@@ -85,10 +87,9 @@ function project(name = `Billing ${++projects}`): Project {
   };
 }
 
-async function open(t: TestContext, { conversationId }: Pick<Project, "conversationId">, { viewport = WIDE, theme = "light" as "light" | "dark" } = {}) {
-  const context = await browser.newContext({ viewport, colorScheme: theme, deviceScaleFactor: 2 });
+async function open(t: TestContext, { conversationId }: Pick<Project, "conversationId">, { viewport = WIDE, theme = "light" as "light" | "dark", touch = false } = {}, engine = browser) {
+  const context = await engine.newContext({ viewport, colorScheme: theme, deviceScaleFactor: 2, hasTouch: touch });
   t.after(() => context.close());
-  await context.addInitScript(() => sessionStorage.setItem("agent-hub.desktopProgress.v1", "new"));
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -102,6 +103,18 @@ async function open(t: TestContext, { conversationId }: Pick<Project, "conversat
   await page.getByRole("textbox", { name: "Message" }).waitFor();
   return { page, posts, answers: () => posts.filter((path) => /\/(?:resolve|decide|recheck|answer)$/.test(path)) };
 }
+
+void it("repaints the full placeholder after sending a short message", async (t) => {
+  const own = project("agent-hub");
+  own.say("Ready.");
+  const { page } = await open(t, own);
+  await page.getByText("Ready.", { exact: true }).waitFor();
+  await verifyMessagePaint(page);
+  await waitUntil("short message in the project ledger", () => {
+    const chat = server.ledger.snapshot().conversations.find(view => view.conversation.id === own.conversationId);
+    return chat?.messages.find(message => message.sender === "user" && message.text === "hi");
+  });
+});
 
 const question = (page: Page) => page.getByRole("group", { name: "Question" });
 const permission = (page: Page) => page.getByRole("group", { name: "Permission" });
@@ -291,6 +304,39 @@ const field = (page: Page) => page.getByRole("textbox", { name: "Message" });
 const send = (page: Page, name: "Send" | "Reply" | "Sending") => page.getByRole("button", { name, exact: true });
 const placeholder = (page: Page) => field(page).getAttribute("placeholder");
 const messages = (posts: readonly string[]) => posts.filter((path) => path.endsWith("/messages")).length;
+
+for (const engine of [webkit, chromium]) void it(`takes one touch per desktop send and answer in ${engine.name()}`, async (t) => {
+  const driver = engine === chromium ? browser : await engine.launch();
+  if (driver !== browser) t.after(() => driver.close());
+  const own = project();
+  const { page, posts, answers } = await open(t, own, { viewport: { width: 1280, height: 800 }, touch: true }, driver);
+  await field(page).fill("Checking");
+  await settle(page);
+  await send(page, "Send").tap();
+  await waitUntil("touch message", () => server.ledger.snapshot().conversations.find(c => c.conversation.id === own.conversationId)
+    ?.messages.find(m => m.sender === "user" && m.text === "Checking"));
+  const first = own.ask("Choose one", ["Orange", "Green"]);
+  const second = own.ask("Choose another", ["Orange", "Green"]);
+  await shown(page, "Choose one");
+  await settle(page);
+  // Interrupt the real tap before the browser delivers its click.
+  await page.evaluate(`document.addEventListener("pointerup", event => {
+    event.target.dispatchEvent(new PointerEvent("pointercancel", {
+      bubbles: true, pointerId: event.pointerId, pointerType: event.pointerType
+    }));
+  }, { once: true })`);
+  await row(page, "Green").tap();
+  await settle(page);
+  assert.deepEqual([answers().length, own.outcome(first)], [0, "waiting"]);
+  await row(page, "Orange").tap();
+  await shown(page, "Choose another");
+  await settle(page);
+  assert.deepEqual([own.outcome(first), own.outcome(second)], ["Orange", "waiting"]);
+  await field(page).fill("Blue");
+  await send(page, "Reply").tap();
+  await waitUntil("touch reply", () => own.note(second) === "Blue" || undefined);
+  assert.deepEqual([messages(posts), answers().length], [1, 2]);
+});
 
 for (const theme of ["light", "dark"] as const) void it(`takes what is written as the answer to the question that shows (${theme})`, async (t) => {
   const own = project();

@@ -2,7 +2,6 @@ import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { useId } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
-import { useMobileShell } from "../shell-layout.ts";
 import { useAreaMark } from "./area.tsx";
 import { useScrollArea } from "./scroll-area.ts";
 import { TargetSwitch } from "./switch.tsx";
@@ -19,7 +18,6 @@ export function PopoverContent({
   collisionPadding = 12,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content> & { variant?: "default" | "menu" | "card" }) {
-  const mobile = useMobileShell();
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
@@ -34,7 +32,6 @@ export function PopoverContent({
             : variant === "card"
               ? "min-w-70 rounded-shell p-0"
               : "min-w-70 rounded-menu p-4",
-          variant === "menu" && !mobile && "desktop-menu",
           className,
         )}
         {...props}

@@ -4,9 +4,10 @@ import { it, type TestContext } from "node:test";
 import type { Browser, Locator, Page } from "playwright";
 import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
+import { SETTLE_MS } from "../../src/web/limits.ts";
 import { WORKER_RETENTION_MS } from "../../src/shared/limits.ts";
 import type { StateSnapshot } from "../../src/shared/api.ts";
-import { workerReportHeader } from "../../src/shared/worker.ts";
+import { offGraphDoneTail, workerReportHeader } from "../../src/shared/worker.ts";
 import { COMPUTER_USE, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY } from "../sandbox-approval-fixture.ts";
 import { seedScenario, workerReport } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
@@ -29,7 +30,7 @@ const paths = getSimplePaths(model, { toState: state => state.status === "done" 
   .map(path => path.steps.slice(1).map(step => step.event.type));
 assert.equal(paths.length, 4);
 
-async function seed(t: TestContext, dir: string, options: { reportSize?: number; legacyReports?: boolean } = {}) {
+async function seed(t: TestContext, dir: string, options: { reportSize?: number; legacyReports?: boolean; laterTurns?: number } = {}) {
   const home = join(dir, "home");
   const { ids } = await seedScenario({ home, projectsDir: join(dir, "projects"), scenario(s) {
     const pm = s.pm("primary", "Data tools", s.repo("primary"));
@@ -53,7 +54,8 @@ async function seed(t: TestContext, dir: string, options: { reportSize?: number;
     const msg = s.ledger.snapshot().conversations.find(v => v.conversation.id === c.workerConversationId)!.messages.find(m => m.sender === "pm")!;
     const review = (verdict: string, pr = "") => "Inspect quoted fields\n=== 汇报 ===\n状态: 做完了\n摘要: Quotes missing\n结论: " + verdict +
       "\n验证提交: " + "a".repeat(40) + pr + "\n=== 汇报结束 ===";
-    const report = options.reportSize ? "".padEnd(options.reportSize - workerReportHeader(c.id, c.title).length - 2, "Quoted field ") : review("FAIL");
+    const tail = "\n\n" + workerReport("做完了", "All rows checked");
+    const report = options.reportSize ? "".padEnd(options.reportSize - workerReportHeader(c.id, c.title).length - 4 - tail.length - offGraphDoneTail(c.id).length, "Quoted field ") + tail : review("FAIL");
     s.reply({ sessionId: s.sessionOf(c.workerConversationId) }, msg.id, [report]);
     s.ledger.hubCall(pm.sessionId, "worker.end", { workerId: c.id });
     s.ids.second = s.ledger.hubCall(pm.sessionId, "worker.start", { ...job, title: "Export receipts", newGroup: "Invoice export", requestId: "d" }).data.worker.taskGroup!.id;
@@ -68,6 +70,7 @@ async function seed(t: TestContext, dir: string, options: { reportSize?: number;
       }
       s.ledger.hubCall(pm.sessionId, "worker.end", { workerId: w.id });
     }
+    for (let i = 0; i < (options.laterTurns ?? 0); i++) s.turn(pm, "Update " + i, ["Done"]);
   } });
   const server = await startSideChatServer(home);
   t.after(() => server.stop());
@@ -85,16 +88,45 @@ async function open(t: TestContext, browser: Browser, f: Awaited<ReturnType<type
   await page.addInitScript(value => localStorage.setItem("agent-hub.uiScale", value), scale);
   await page.goto(f.server.loginUrl);
   await page.goto(f.server.origin + "/#/c/" + f.ids["c.primary"]);
-  await page.getByRole("button", { name: "View all history" }).waitFor();
+  const work = page.getByRole("button", { name: "Work", exact: true });
+  await work.or(done(page)).first().waitFor();
+  if (await work.isVisible() && await work.getAttribute("aria-pressed") === "false") await work.click();
+  await done(page).waitFor();
   return page;
 }
 
-const panel = (page: Page) => page.locator(".work-panel:visible");
-const row = (page: Page, key: string) => panel(page).locator('[data-work-row="' + key + '"] button').first();
-const details = (page: Page, id: number) => panel(page).locator('[data-work-row="group:' + id + '"] [data-control="details"]');
-const back = (page: Page) => panel(page).getByRole("button", { name: /^Back/ }).first().click();
+const panel = (page: Page) => page.locator('[data-place="side"]:visible');
+const body = (page: Page) => panel(page).locator(":scope > .t-panel-body");
+const button = (page: Page, name: string | RegExp) => panel(page).getByRole("button", { name, exact: typeof name === "string" });
+const done = (page: Page) => button(page, "Done");
+const reports = (page: Page) => button(page, "View reports");
+const field = (page: Page, name: string) => panel(page).getByRole("group", { name, exact: true }).getByRole("button");
+const row = (page: Page, key: string) => {
+  const [kind, id] = key.split(":");
+  if (kind === "group") return panel(page).locator('[data-work-row="' + key + '"] button');
+  return panel(page).locator('[data-work-row^="conversation:"], [data-work-row^="worker:"]').getByRole("button", { name: new RegExp("#" + id + "\\b") });
+};
+const details = (page: Page, id: number) => row(page, "group:" + id);
+const back = (page: Page) => button(page, "Back").click();
 const search = (page: Page) => page.getByLabel("Search work history");
-const offset = (page: Page, key: string) => row(page, key).evaluate(el => el.getBoundingClientRect().top - el.closest("[data-panel-body]")!.getBoundingClientRect().top);
+const offset = (page: Page, key: string) => row(page, key).evaluate(el => el.getBoundingClientRect().top - el.closest(".t-panel-body")!.getBoundingClientRect().top);
+const mark = (item: Locator, state: string) => item.locator('[data-mark="' + state + '"]').waitFor();
+const focused = (item: Locator) => item.and(item.page().locator(":focus")).waitFor();
+async function inChat(page: Page, messageId: number) {
+  const message = page.locator('[data-place="chat"] [data-message-id="' + messageId + '"]');
+  await message.waitFor();
+  await page.waitForFunction(el => {
+    const rect = el.getBoundingClientRect();
+    const log = el.closest('[role="log"]')!.getBoundingClientRect();
+    return rect.top >= log.top - 1 && rect.bottom <= log.bottom + 1;
+  }, await message.elementHandle());
+}
+
+async function pressStrip(item: Locator) {
+  await item.waitFor();
+  await item.page().waitForTimeout(SETTLE_MS);
+  await item.click();
+}
 
 async function shot(page: Page, name: string) {
   const folder = process.env.WORK_SCREENSHOTS;
@@ -105,7 +137,7 @@ async function shot(page: Page, name: string) {
 
 async function checkPath(page: Page, ids: Record<string, number>, path: string[]) {
   const group = "group:" + ids.group;
-  const entryButton = path.includes("history") ? row(page, group) : details(page, ids.group!);
+  const entryButton = row(page, group);
   const worker = "worker:" + ids.c;
   let entry = 0;
   let member = 0;
@@ -113,7 +145,7 @@ async function checkPath(page: Page, ids: Record<string, number>, path: string[]
   for (const action of path) {
     switch (action) {
       case "history":
-        await page.getByRole("button", { name: "View all history" }).click();
+        await done(page).click();
         await search(page).and(page.locator(":focus")).waitFor();
         await search(page).fill("Invoice export");
         await row(page, "group:" + ids.second).waitFor();
@@ -122,23 +154,23 @@ async function checkPath(page: Page, ids: Record<string, number>, path: string[]
         entry = await offset(page, group);
         await entryButton.click();
         await row(page, worker).waitFor();
-        assert.match(await row(page, worker).innerText(), /Reported review failure/);
+        assert.match(await row(page, worker).innerText(), /Review failed/);
         assert.equal(await row(page, "worker:" + ids.a).count(), 1);
         break;
       case "worker":
         member = await offset(page, worker);
         await row(page, worker).click();
-        await panel(page).getByRole("status").getByText("Worker ended", { exact: true }).waitFor();
+        await panel(page).getByText(/^Reported /).first().waitFor();
         await panel(page).getByRole("button", { name: "View reports" }).waitFor();
         assert.equal(new URL(page.url()).hash, "#/w/" + ids.worker);
-        assert.match(await panel(page).innerText(), /Reported review failure/);
+        await mark(panel(page).locator("header"), "error");
         break;
       case "activity":
-        await page.getByRole("button", { name: "Group activity" }).click();
+        await button(page, "Group activity").click();
         break;
       case "original":
-        await panel(page).getByRole("button", { name: /Reported review failure/ }).click();
-        await panel(page).getByText(/Reported commit .*aaaa/).waitFor();
+        await panel(page).getByRole("button", { name: /Review failed/ }).click();
+        await panel(page).getByText(/aaaaaaa, not verified/).waitFor();
         assert.match(await panel(page).innerText(), /Quotes missing/);
         break;
       case "back": {
@@ -162,7 +194,7 @@ async function checkPath(page: Page, ids: Record<string, number>, path: string[]
 }
 
 export function registerGroupTests(browser: () => Browser, root: string) {
-  void it("desktop group disclosure stays local through updates and Worker visits", t => disclosure(t, browser(), join(root, "disclosure")));
+  void it("desktop group navigation stays local through updates and Worker visits", t => disclosure(t, browser(), join(root, "disclosure")));
   void it("desktop group keeps the visible Worker during live removals", t => readingPosition(t, browser(), join(root, "reading")));
   void it("desktop group cold Worker entry", t => coldWorker(t, browser(), join(root, "cold")));
   void it("desktop group original return", t => originalReturn(t, browser(), join(root, "original")));
@@ -175,7 +207,7 @@ export function registerGroupTests(browser: () => Browser, root: string) {
   }
   void it("phone Work shows failed, cancelled, waiting and PM-waiting words", { timeout: 30000 }, async t => phoneStatuses(t, browser(), join(root, "phone-statuses")));
   void it("phone Work shows the flagged word on a standalone flagged Worker", { timeout: 30000 }, async t => phoneFlagged(t, browser(), join(root, "phone-flagged")));
-  void it("desktop Work shows distinct waits, neutral groups and individual outcomes", async t => listStates(t, browser(), join(root, "states")));
+  void it("desktop Work shows distinct waits, group priorities and individual outcomes", async t => listStates(t, browser(), join(root, "states")));
   void it("desktop group coexists with graphs and user decisions", async t => coexist(t, browser(), join(root, "coexist")));
   void it("desktop group retained evidence and empty roster", async t => retained(t, browser(), join(root, "retained")));
   void it("desktop group devices and disconnect", { timeout: 30000 }, async t => devices(t, browser(), join(root, "devices")));
@@ -202,16 +234,6 @@ export function registerGroupTests(browser: () => Browser, root: string) {
   });
 }
 
-async function checkTextStatus(item: ReturnType<typeof row>, status: "failed" | "cancelled" | "flagged", label: string) {
-  const text = item.locator(`[data-work-status="${status}"][data-status="${status}"]`);
-  assert.equal(await text.count(), 1);
-  assert.equal(await text.innerText(), label);
-  assert.ok(await text.isVisible());
-  assert.ok(await text.evaluate(el => el.scrollWidth <= el.clientWidth), label);
-  assert.match(await item.ariaSnapshot(), new RegExp(label));
-  assert.equal(await item.locator("svg:not(.work-row-chevron)").count(), 0);
-}
-
 async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark" | "light") {
   const home = join(dir, "home");
   const title = "Blind browser trial: creator assistant";
@@ -235,64 +257,34 @@ async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark
   const server = await startSideChatServer(home);
   t.after(() => server.stop());
   const page = await open(t, browser, { ids, server }, 1440, "md", theme);
-  await page.addInitScript(() => localStorage.setItem("agent-hub.paneWidths", JSON.stringify({ panel: 36.5 })));
-  await page.route("**/api/state", async route => {
-    const state: StateSnapshot = await (await route.fetch()).json();
-    Object.assign(state.activeTaskGraphs[0]!.nodes[0]!, { status: "waiting", waitingFor: "pm", waitReason: "review_failed" });
-    await route.fulfill({ json: state });
-  });
-  await page.reload();
   const live = row(page, "worker:" + ids.live);
   const prior = row(page, "worker:" + ids.prior);
-  const review = panel(page).getByRole("button", { name: /Backend leak,/ });
-  await review.getByText("Review failed").waitFor();
+  await mark(live, "waiting");
+  assert.match(await live.ariaSnapshot(), /Flagged for PM/);
   await prior.waitFor();
-  await live.hover();
-  await scan(page, "flags-" + theme);
-  const pr = panel(page).getByRole("link", { name: "#790" });
-  assert.deepEqual(await pr.evaluate(el => {
-    const css = el.ownerDocument.defaultView.getComputedStyle(el);
-    return [css.backgroundColor, css.color, css.padding, css.borderRadius];
-  }), [...(theme === "dark" ? ["rgb(185, 155, 234)", "rgb(52, 25, 81)"] : ["rgb(241, 236, 247)", "rgb(94, 61, 134)"]), "0px 6px", "4px"]);
-  assert.equal(await review.locator('svg[data-status="failed"]').count(), 1);
-  assert.equal(await review.locator("svg:not(.work-row-chevron)").count(), 1);
-  assert.equal(await live.getAttribute("aria-label"), title + ", flagged for PM");
-  assert.match(await live.innerText(), /Flagged for PM/);
-  const checkFlag = async () => {
-    assert.equal(await live.locator('[data-work-status="flagged"][data-status="flagged"]').count(), 1);
-    assert.equal(await live.locator("svg:not(.work-row-chevron)").count(), 0);
-    assert.match(await live.innerText(), /Flagged for PM/);
-    await checkTextStatus(prior, "flagged", "Flagged for PM");
-  };
-  await checkFlag();
+  assert.equal(await prior.locator("[data-mark=done]").count(), 0);
   await live.press("Enter");
   await page.waitForURL(url => url.hash === "#/w/" + ids.conversation);
-  const header = panel(page).locator("header");
-  assert.equal(await header.locator('svg[data-status="flagged"], [data-status="flagged"]').count(), 1);
-  assert.match(await header.innerText(), /Flagged for PM/);
+  await mark(panel(page).locator("header"), "waiting");
   await back(page);
-  await live.and(page.locator(":focus")).waitFor();
+  await focused(live);
   const group = server.ledger.hubCall(ids.session!, "group.set", {
     newGroup: "Browser trials", requestId: "group", add: [ids.live!, ids.prior!],
   }).data.group;
   await details(page, group.id).click();
-  await live.waitFor();
-  await checkFlag();
+  await mark(live, "waiting");
+  assert.match(await live.innerText(), /Flagged for PM/);
   await scan(page, "flags-members-" + theme);
   await prior.click();
-  await panel(page).getByRole("button", { name: "View reports" }).click();
-  const reports = panel(page).getByRole("button", { name: /Flagged for PM/ });
-  await reports.first().waitFor();
-  assert.equal(await reports.locator("svg:not(.work-row-chevron)").count(), 0);
+  await panel(page).getByText("Needs a test profile").waitFor();
+  await panel(page).getByText("Question: Which profile?").waitFor();
   await back(page);
   await back(page);
-  await back(page);
-  await page.getByRole("button", { name: "View all history" }).click();
-  await prior.waitFor();
-  await checkTextStatus(prior, "flagged", "Flagged for PM");
+  await done(page).click();
   await search(page).fill("trial");
-  await live.waitFor();
-  await checkFlag();
+  await mark(live, "waiting");
+  await prior.waitFor();
+  assert.equal(await prior.locator("[data-mark=done]").count(), 0);
 }
 
 async function liveEvidence(t: TestContext, browser: Browser, dir: string) {
@@ -328,22 +320,14 @@ async function liveEvidence(t: TestContext, browser: Browser, dir: string) {
   }
   const page = await open(t, browser, { ids, server }, 1440);
   const worker = (id: number) => row(page, "worker:" + id);
-  const status = (id: number, value: string) => worker(id).locator('[data-status="' + value + '"]').waitFor();
-  await status(single, "waiting");
-  assert.equal(await worker(single).locator('svg[data-status="waiting"]').count(), 1);
-  assert.match(await worker(single).innerText(), /Waiting on you/);
-  assert.match(await worker(single).ariaSnapshot(), /waiting on you/);
-  await status(ids.single!, "failed");
+  const status = (id: number, value: string) => mark(worker(id), value);
+  await status(single, "needsYou");
+  assert.match(await worker(single).ariaSnapshot(), /Needs you/);
+  await status(ids.single!, "error");
   const approval = start("Check preview", group);
-  const summary = "1 waiting on you, 1 failed, 1 working";
-  const legacy = panel(page).getByRole("button", { name: group + ", 3 Workers, " + summary });
-  await legacy.waitFor();
-  assert.equal(await legacy.getAttribute("aria-expanded"), "false");
-  await scan(page, "live-collapsed");
-  await legacy.click();
-  const members = () => Promise.all([status(approval, "waiting"), status(ids.failed!, "failed"), status(running.id, "running")]);
+  const members = () => Promise.all([status(approval, "needsYou"), status(ids.failed!, "error"), status(running.id, "working")]);
   await members();
-  await scan(page, "live-expanded");
+  await scan(page, "live-label");
   const old = await open(t, browser, { ids, server }, 960, "xl", "dark");
   await old.route("**/api/state", async route => {
     const state: StateSnapshot = await (await route.fetch()).json();
@@ -354,122 +338,85 @@ async function liveEvidence(t: TestContext, browser: Browser, dir: string) {
     await route.fulfill({ json: state });
   });
   await old.reload();
-  await panel(old).getByRole("button", { name: group + ", 3 Workers, 1 waiting on you, 1 failed, 1 active" }).click();
-  const active = row(old, "worker:" + running.id);
-  assert.match(await active.innerText(), /Active/);
-  assert.equal(await active.locator("svg:not(.work-row-chevron)").count(), 0);
-  await row(old, "worker:" + approval).locator('[data-status="waiting"]').waitFor();
-  await row(old, "worker:" + ids.failed).locator('[data-status="failed"]').waitFor();
+  await row(old, "worker:" + running.id).getByText("Active").waitFor();
+  await mark(row(old, "worker:" + approval), "needsYou");
+  await mark(row(old, "worker:" + ids.failed), "error");
   await scan(old, "live-legacy");
   await row(old, "worker:" + ids.failed).click();
-  await panel(old).locator('header [data-status="failed"]').waitFor();
+  await mark(panel(old).locator("header"), "error");
   await old.close();
   await worker(approval).click();
-  await panel(page).locator('header [data-status="waiting"]').waitFor();
+  await mark(panel(page).locator("header"), "needsYou");
   await back(page);
-  await page.getByRole("button", { name: "View all history" }).click();
+  await done(page).click();
   await search(page).fill("Check");
   await members();
-  await status(single, "waiting");
-  await status(ids.single!, "failed");
+  await status(single, "needsYou");
+  await status(ids.single!, "error");
   await scan(page, "live-search");
   const retry = ledger.hubCall(ids.session!, "worker.send", { workerId: ids.single!, text: "Check again" }).data.messageId;
   for (const type of ["message.delivered", "message.processing"] as const) {
     ledger.applyDriverEvent(ids.retrySession!, { type, messageIds: [retry], at: Date.now() });
   }
-  await status(ids.single!, "running");
-  await status(ids.failed!, "failed");
+  const retried = ledger.taskGroupPage(ids["pm.primary"]!, { window: "workers", search: "Check" });
+  assert.equal(retried.kind, "workers");
+  assert.equal(retried.items.find(item => item.workerId === ids.single)?.activity, "working");
+  await status(ids.single!, "working");
+  await status(ids.failed!, "error");
   await scan(page, "live-retry");
   await back(page);
-  await legacy.waitFor();
-  ledger.hubCall(ids.session!, "group.set", { newGroup: "Stable", requestId: "stable", add: [ids.failed!, approval, running.id] });
-  await panel(page).getByRole("button", { name: new RegExp("Stable G[0-9]+, " + summary) }).waitFor();
-  await panel(page).getByRole("button", { name: /View group details for Stable G/ }).click();
+  const stable = ledger.hubCall(ids.session!, "group.set", { newGroup: "Stable", requestId: "stable", add: [ids.failed!, approval, running.id] }).data.group;
+  const summary = details(page, stable.id);
+  await mark(summary, "needsYou");
+  assert.match(await summary.innerText(), /1 working/);
+  await summary.click();
   await members();
   await scan(page, "live-regrouped");
   const card = ledger.snapshot().pendingSandboxApprovals!.find(a => a.workerId === approval)!;
   ledger.decideSandboxApproval!(card.id, { decision: "approve", clientId: "approved" });
-  await status(approval, "running");
-  await status(ids.failed!, "failed");
+  await status(approval, "working");
+  await status(ids.failed!, "error");
   await back(page);
-  await status(single, "waiting");
+  await status(single, "needsYou");
   await scan(page, "live-resolved");
 }
 
 async function disclosure(t: TestContext, browser: Browser, dir: string) {
-  const f = await seed(t, dir);
-  const { ids, server: { ledger } } = f;
-  const page = await open(t, browser, f, 1440);
-  const url = page.url();
-  const group = row(page, "group:" + ids.group);
-  const other = row(page, "group:" + ids.second);
-  const entry = details(page, ids.group!);
+  const { ids, server } = await seed(t, dir);
+  const page = await open(t, browser, { ids, server });
+  const group = details(page, ids.group!);
+  const other = details(page, ids.second!);
   const member = row(page, "worker:" + ids.b);
-  await row(page, "worker:" + ids.a).waitFor();
+  const url = page.url();
   const reads: string[] = [];
   page.on("request", req => {
-    const { pathname, searchParams } = new URL(req.url());
-    if (pathname.endsWith("/task-groups")) reads.push(searchParams.get("window")!);
+    const query = new URL(req.url()).searchParams;
+    if (query.get("window") === "members") reads.push(query.get("section")!);
   });
-  assert.equal(await group.getAttribute("aria-expanded"), "false");
   assert.equal(await member.count(), 0);
-  await group.locator(".work-item-lead svg").click();
-  await member.waitFor();
-  assert.equal(await group.locator(".lucide-chevron-down").count(), 1);
-  assert.equal(await other.getAttribute("aria-expanded"), "false");
-  await group.locator(".work-item-title").click();
+  await other.press("Space");
+  await button(page, /Export receipts/).waitFor();
   assert.equal(await member.count(), 0);
+  await back(page);
+  await focused(other);
+  reads.length = 0;
   await group.press("Enter");
   await member.waitFor();
-  await page.keyboard.press("Space");
-  assert.equal(await group.getAttribute("aria-expanded"), "false");
-  await other.click();
-  await group.click();
-  await page.keyboard.press("Tab");
-  await entry.and(page.locator(":focus")).waitFor();
-  assert.equal(await other.getAttribute("aria-expanded"), "true");
+  assert.deepEqual(reads.sort(), ["active", "history"]);
   assert.equal(page.url(), url);
-  assert.equal(reads.length, 0);
-  const worker = ledger.hubCall(ids.session!, "worker.start", {
-    task: "Verify", title: "New invoice", noWorktree: true, groupId: ids.group!, requestId: "new",
+  const added = server.ledger.hubCall(ids.session!, "worker.start", {
+    title: "Late addition", task: "Inspect", noWorktree: true, groupId: ids.group!, requestId: "late",
   }).data.worker;
-  const added = row(page, "worker:" + worker.id);
-  await added.waitFor();
-  await row(page, "worker:" + ids.a).waitFor();
-  assert.ok(await entry.evaluate(el => el.matches(":focus")));
-  assert.ok(!reads.includes("members"));
+  await button(page, /Late addition/).waitFor();
   await member.press("Enter");
   await page.waitForURL(url => url.hash === "#/w/" + ids.bConversation);
   await back(page);
-  await member.and(page.locator(":focus")).waitFor();
-  assert.equal(await group.getAttribute("aria-expanded"), "true");
-  await page.goForward();
-  await page.waitForURL(url => url.hash === "#/w/" + ids.bConversation);
-  await page.goBack();
-  await member.and(page.locator(":focus")).waitFor();
-  await entry.press("Space");
-  await panel(page).getByRole("button", { name: "Group activity" }).waitFor();
-  assert.ok(reads.includes("members"));
+  await focused(member);
+  server.ledger.hubCall(ids.session!, "group.set", { groupId: ids.group!, remove: [added.id] });
+  await button(page, /Late addition/).waitFor({ state: "detached" });
   await back(page);
-  await entry.and(page.locator(":focus")).waitFor();
-  assert.equal(await group.getAttribute("aria-expanded"), "true");
-  await page.keyboard.press("Shift+Tab");
-  ledger.hubCall(ids.session!, "group.set", { groupId: ids.group!, name: "Revised export" });
-  await group.getByText("Revised export").waitFor();
-  await row(page, "worker:" + ids.a).waitFor();
-  assert.ok(await group.evaluate(el => el.matches(":focus")));
-  await added.press("Enter");
-  await page.waitForURL(url => url.hash === "#/w/" + worker.workerConversationId);
-  await back(page);
-  await added.and(page.locator(":focus")).waitFor();
-  ledger.hubCall(ids.session!, "worker.end", { workerId: worker.id });
-  await member.and(page.locator(":focus")).waitFor();
-  await entry.press("Enter");
-  await panel(page).getByRole("button", { name: "Group activity" }).waitFor();
-  await back(page);
-  await entry.and(page.locator(":focus")).waitFor();
-  ledger.hubCall(ids.session!, "worker.end", { workerId: ids.b! });
-  await details(page, ids.second!).and(page.locator(":focus")).waitFor();
+  await focused(group);
+  await button(page, /Late addition/).waitFor();
 }
 
 async function readingPosition(t: TestContext, browser: Browser, dir: string) {
@@ -480,21 +427,16 @@ async function readingPosition(t: TestContext, browser: Browser, dir: string) {
   }).data.worker);
   const page = await open(t, browser, f, 960, "xl", "dark");
   const group = row(page, "group:" + ids.group);
-  await row(page, "worker:" + ids.a).waitFor();
   await group.click();
-  const body = panel(page).locator("[data-panel-body]");
-  await body.hover();
-  await page.mouse.wheel(0, 600);
-  await page.waitForFunction(el => el.scrollTop === 600, await body.elementHandle());
+  const scroll = body(page);
   const key = "worker:" + workers[14]!.id;
+  await row(page, key).evaluate(el => el.scrollIntoView({ block: "center" }));
   const y = await offset(page, key);
-  assert.ok(y > 0 && y < await body.evaluate(el => el.clientHeight));
+  assert.ok(y > 0 && y < await scroll.evaluate(el => el.clientHeight));
   for (const { id } of workers.slice(0, 2)) {
     ledger.hubCall(ids.session!, "worker.end", { workerId: id });
-    await panel(page).locator('[data-nested][data-worker-id="' + id + '"]').waitFor({ state: "detached" });
-    await row(page, "worker:" + id).waitFor();
+    await panel(page).getByRole("region", { name: "History" }).getByRole("button", { name: new RegExp("#" + id + " ") }).waitFor();
     assert.ok(Math.abs(await offset(page, key) - y) <= 1);
-    assert.ok(await group.evaluate(el => el.matches(":focus")));
   }
 }
 
@@ -612,90 +554,299 @@ async function listStates(t: TestContext, browser: Browser, dir: string) {
   for (const [width, scale, theme, touch] of [[1440, "md", "light", false], [1440, "md", "dark", false], [960, "xl", "dark", true]] as const) {
     const page = await open(t, browser, f, width, scale, theme, touch);
     const name = ["states", width, scale, theme].join("-");
-    const root = scale === "md" ? 16 : 19;
-    const group = row(page, "group:" + ids.group);
-    const other = row(page, "group:" + ids.second);
-    await group.waitFor();
-    await row(page, "worker:" + ids.a).waitFor();
-    assert.match(await group.innerText(), /1 working\s+1 waiting for PM/);
-    assert.match(await other.innerText(), /1 waiting for PM/);
-    for (const entry of [group, other, panel(page).locator('[data-group="Legacy checks"] > button')]) {
-      assert.equal(await entry.locator("svg").count(), 1);
-      assert.equal(await entry.locator(".work-item-lead .lucide-chevron-right").count(), 1);
-      assert.equal(await entry.getAttribute("aria-expanded"), "false");
-      assert.equal(await entry.locator("[data-status]").count(), 0);
-    }
-    const ask = panel(page).locator('[data-decision-key] [data-status="waiting"]');
-    const wait = panel(page).getByRole("button", { name: /Translate column names/ });
-    const pm = wait.locator('[data-status="waiting_pm"]');
+    const group = details(page, ids.group!);
+    const ask = button(page, /保留多少天/);
+    const wait = button(page, /Translate column names/);
+    await mark(ask, "needsYou");
+    await mark(wait, "waiting");
     assert.match(await wait.innerText(), /Waiting for PM/);
-    assert.equal(await ask.locator("path").getAttribute("d"), "M8 4.7v3.5l2.3 1.4");
-    assert.equal(await pm.locator("path").first().getAttribute("d"), "M8 4.7v3.5l2.3 1.4");
-    assert.equal(await pm.getAttribute("stroke-width"), "1.25");
-    const ink = (el: typeof ask) => el.locator("circle").evaluate(c => c.ownerDocument.defaultView.getComputedStyle(c).stroke);
-    const colors = [await ink(ask), await ink(pm)];
-    assert.deepEqual(colors, theme === "light" ? ["rgb(40, 104, 166)", "rgb(94, 61, 134)"] : ["rgb(112, 175, 255)", "rgb(200, 173, 255)"]);
-    const spinner = row(page, "worker:" + single).locator('svg[data-status="running"].loading-ring');
-    assert.equal(await spinner.getAttribute("stroke-width"), "1.25");
-    assert.equal(await spinner.evaluate(el => el.getAnimations().length), 0);
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.waitForFunction(`document.querySelector('.work-panel svg[data-status="running"].loading-ring')?.getAnimations().some(a => Number(a.currentTime) > 0)`);
-    const animation = await spinner.evaluate(el => {
-      const css = el.ownerDocument.defaultView.getComputedStyle(el);
-      return [css.animationName, css.animationDuration, css.animationTimingFunction, css.animationIterationCount, css.width];
-    });
-    assert.deepEqual(animation, ["spin", "1s", "linear", "infinite", scale === "md" ? "16px" : "19px"]);
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.waitForFunction(`document.querySelector('.work-panel svg[data-status="running"].loading-ring')?.getAnimations().length === 0`);
-    const check = row(page, "worker:" + ids.a).locator('svg[data-status="done"] path');
-    assert.equal(await check.getAttribute("d"), "M5.3 8.2 7.2 10l3.5-3.8");
-    assert.equal(await check.evaluate(p => p.ownerDocument.defaultView.getComputedStyle(p).stroke),
-      theme === "light" ? "rgb(42, 106, 80)" : "rgb(121, 217, 177)");
-    assert.equal(await spinner.locator("path").evaluate(p => p.ownerDocument.defaultView.getComputedStyle(p).stroke),
-      theme === "light" ? "rgb(42, 106, 80)" : "rgb(121, 217, 177)");
-    await checkTextStatus(row(page, "worker:" + cancelled.id), "cancelled", "Cancelled");
-    await checkTextStatus(row(page, "worker:" + ids.c), "failed", "Reported review failure");
-    const sizes = await group.evaluate(el => {
-      const font = (node: typeof el) => parseFloat(node.ownerDocument.defaultView.getComputedStyle(node).fontSize);
-      return [".work-item-title", ".type-section-label", ".work-item-meta", ".work-item-sub"].map(selector =>
-        font(el.closest("section")!.querySelector(selector)!));
-    });
-    assert.deepEqual(sizes, [15, 14, 13, 13].map(n => n * root / 16));
-    const height = (await group.boundingBox())!.height;
-    if (touch) assert.ok(height >= 44);
-    console.log(JSON.stringify({ name, touch, height, sizes, colors, animation, reduced: await spinner.evaluate(el => el.getAnimations().length) }));
+    const ink = (item: Locator) => item.locator("[data-mark]").evaluate(el => el.ownerDocument.defaultView.getComputedStyle(el).color);
+    assert.notEqual(await ink(ask), await ink(wait));
+    await mark(row(page, "worker:" + single), "working");
+    await mark(group, "working");
+    assert.match(await group.innerText(), /1 working/);
+    await mark(details(page, ids.second!), "waiting");
+    assert.match(await row(page, "worker:" + cancelled.id).innerText(), /Cancelled/);
     await scan(page, name);
     if (touch) await group.tap();
     else await group.click();
-    const member = row(page, "worker:" + running);
-    await member.locator('svg[data-status="running"].loading-ring').waitFor();
-    await row(page, "worker:" + ids.b).locator('svg[data-status="waiting_pm"]').waitFor();
-    await scan(page, "expanded-" + name);
-    const entry = details(page, ids.group!);
-    if (touch) await entry.tap();
-    else await entry.locator(".work-row-chevron").click();
-    await panel(page).getByRole("button", { name: "Group activity" }).waitFor();
-    await member.waitFor();
-    assert.equal(await member.locator(".loading-ring").count(), 1);
-    assert.equal(await row(page, "worker:" + ids.b).locator('[data-status="waiting_pm"]').count(), 1);
-    assert.equal(await row(page, "worker:" + ids.a).locator('[data-status="done"]').count(), 1);
-    await checkTextStatus(row(page, "worker:" + ids.c), "failed", "Reported review failure");
-    const memberSizes = await row(page, "worker:" + ids.c).locator("span[title], .type-work-meta:not([title])")
-      .evaluateAll(nodes => nodes.map(n => parseFloat(n.ownerDocument.defaultView.getComputedStyle(n).fontSize)));
-    assert.deepEqual(memberSizes, [15, 13].map(n => n * root / 16));
-    console.log(JSON.stringify({ name, memberSizes }));
-    await scan(page, "members-" + name);
+    await mark(row(page, "worker:" + running), "working");
+    await mark(row(page, "worker:" + ids.c), "error");
+    await mark(row(page, "worker:" + ids.a), "done");
+    await scan(page, name + "-members");
     await page.close();
   }
 }
 
+async function changes(t: TestContext, browser: Browser, dir: string) {
+  const f = await seed(t, dir);
+  const page = await open(t, browser, f);
+  const { ids, server } = f;
+  const ledger = server.ledger;
+  const groupId = ids.group!;
+  const pmId = ids["pm.primary"]!;
+  const session = ids.session!;
+  const legacy = row(page, "worker:" + ids.legacy);
+  await legacy.waitFor();
+  ledger.hubCall(session, "group.set", { groupId, add: [ids.legacy!] });
+  await legacy.waitFor({ state: "detached" });
+  ledger.hubCall(session, "group.set", { groupId, remove: [ids.legacy!] });
+  await legacy.waitFor();
+  const a = row(page, "worker:" + ids.a);
+  const group = details(page, groupId);
+  const reviewer = row(page, "worker:" + ids.c);
+  await group.click();
+  await page.route("**/task-groups?*window=workers*", route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await a.click();
+  await panel(page).getByText("Couldn’t load Worker records").waitFor();
+  await pressStrip(button(page, "Try again"));
+  await pressStrip(reports(page));
+  const prior = panel(page).getByRole("region", { name: /Before joining.*Ungrouped/ }).getByRole("button");
+  await prior.click();
+  await panel(page).getByText(/Old invoice record/).waitFor();
+  await shot(page, "before-joining");
+  await back(page);
+  await focused(prior);
+  await back(page);
+  await reports(page).waitFor();
+  await back(page);
+  await focused(a);
+  await back(page);
+  await done(page).click();
+  await search(page).fill("Invoice export");
+  await group.click();
+  await reviewer.waitFor();
+  ledger.hubCall(session, "group.set", { groupId, name: "CSV fields" });
+  await panel(page).getByRole("heading", { name: /CSV fields/ }).waitFor();
+  await reviewer.click();
+  await reports(page).waitFor();
+  const records = ledger.taskGroupPage(pmId, { groupId, workerId: ids.c });
+  assert.equal(records.kind, "reports");
+  const messageId = records.items[0]!.messageId;
+  const changed = page.waitForResponse("**/task-groups?*window=workers*");
+  ledger.hubCall(session, "group.set", { groupId: ids.second!, fromGroupId: groupId, add: [ids.c!] });
+  await changed;
+  await pressStrip(reports(page));
+  await panel(page).getByRole("heading", { name: new RegExp("reports G" + ids.second) }).waitFor();
+  await back(page);
+  await back(page);
+  await a.waitFor();
+  await reviewer.waitFor({ state: "detached" });
+  await back(page);
+  await focused(group);
+  assert.match(await group.innerText(), /Was Invoice export/);
+  await page.goForward();
+  await a.waitFor();
+  await button(page, "Group activity").click();
+  await panel(page).getByText("Moved to G" + ids.second, { exact: false }).waitFor();
+  await button(page, /Review failed/).click();
+  await panel(page).getByText("M" + messageId).waitFor();
+  await field(page, "Original message").click();
+  await inChat(page, messageId);
+  await shot(page, "original");
+  await button(page, "Close").click();
+  await page.getByRole("button", { name: "Work", exact: true }).click();
+  await group.waitFor();
+  assert.equal(await search(page).count(), 0);
+  await group.click();
+  const b = row(page, "worker:" + ids.b);
+  const state = ledger.snapshot();
+  const workerSession = state.sessions.find(s => s.conversationId === ids.bConversation)!;
+  const messageIds = [state.conversations.find(c => c.conversation.id === ids.bConversation)!.messages.find(m => m.sender === "pm")!.id];
+  for (const type of ["message.delivered", "message.processing"] as const) {
+    ledger.applyDriverEvent(workerSession.sessionId, { type, messageIds, at: Date.now() });
+  }
+  await b.click();
+  const draft = panel(page).getByRole("textbox", { name: "Message" });
+  await draft.fill("Keep my unsent text");
+  ledger.hubCall(session, "worker.end", { workerId: ids.b! });
+  await panel(page).getByText(/^Ended /).first().waitFor();
+  assert.equal(await draft.count(), 0);
+  assert.match(await panel(page).innerText(), /Keep my unsent text/);
+  await shot(page, "draft");
+  await back(page);
+  await focused(b);
+  assert.equal(await panel(page).getByRole("region", { name: "Active" }).count(), 0);
+  await back(page);
+  await done(page).waitFor();
+  assert.equal(await group.count(), 0);
+  for (const workerId of [ids.legacy! - 1, ids.legacy! - 2]) ledger.hubCall(session, "worker.end", { workerId });
+  await done(page).click();
+  const old = row(page, "worker:" + (ids.legacy! - 1));
+  await old.getByText("Cancelled").waitFor();
+  await old.click();
+  await panel(page).getByText(/^Ended /).first().waitFor();
+  await back(page);
+  await focused(old);
+  await search(page).fill("Legacy checks");
+  const matches = panel(page).getByRole("region", { name: "Workers" });
+  await matches.getByRole("button").nth(1).waitFor();
+  assert.equal(await matches.getByRole("button").count(), 2);
+  assert.match(await matches.innerText(), /Validate totals 0/);
+  assert.match(await matches.innerText(), /Validate totals 1/);
+  assert.equal(await panel(page).getByRole("region", { name: "Groups" }).count(), 0);
+}
+
+function gate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(r => { resolve = r; });
+  return { resolve, promise };
+}
+
+async function races(t: TestContext, browser: Browser, dir: string) {
+  const f = await seed(t, dir);
+  const page = await open(t, browser, f);
+  const group = row(page, "group:" + f.ids.group);
+  const path = "**/task-groups?*";
+  await done(page).click();
+  const release = gate();
+  const held = gate();
+  const released = gate();
+  await page.route(path, async route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("search") !== "Invoice" || url.searchParams.get("window") !== "groups") return route.continue();
+    const response = await route.fetch();
+    held.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+    released.resolve();
+  });
+  await search(page).fill("Invoice");
+  await search(page).press("Enter");
+  await held.promise;
+  await shot(page, "loading");
+  await search(page).fill("#" + f.ids.c);
+  await search(page).press("Enter");
+  await row(page, "worker:" + f.ids.c).waitFor();
+  release.resolve();
+  await released.promise;
+  assert.equal(await group.count(), 0);
+  await search(page).fill("G" + f.ids.group);
+  await group.waitFor();
+  await page.route(path, route => route.fulfill({ status: 403, json: {} }));
+  await group.click();
+  await page.getByText("Work isn’t available").waitFor();
+  await shot(page, "revoked");
+  assert.equal(await panel(page).getByText("Review CSV escaping").count(), 0);
+  assert.equal(await done(page).count(), 0);
+  await page.unroute(path);
+  const calls: string[] = [];
+  const feeds: string[] = [];
+  page.on("request", req => {
+    if (req.url().includes("/task-groups")) calls.push(req.url());
+    if (/\/completed(\?|$)/.test(req.url())) feeds.push(req.url());
+  });
+  const reload = async () => {
+    calls.length = feeds.length = 0;
+    await page.reload();
+  };
+  await page.route("**/api/state", async route => {
+    const response = await route.fetch();
+    const state = await response.json();
+    delete state.workCapabilities;
+    await route.fulfill({ json: state });
+  });
+  await reload();
+  await readOldHistory(page, f.ids, "legacy-service");
+  assert.ok(feeds.length > 0);
+  assert.equal(calls.length, 0);
+  await page.unroute("**/api/state");
+  for (const status of [501, 400]) {
+    await page.route(path, route => route.fulfill({ status, json: {} }));
+    const [recent] = await Promise.all([page.waitForResponse("**/task-groups?*window=recent*"), reload()]);
+    assert.equal(recent.status(), status);
+    assert.ok(calls.some(url => url.includes("window=recent")));
+    if (status === 501) {
+      const asked = [...calls];
+      await readOldHistory(page, f.ids, "unsupported-service");
+      assert.ok(feeds.length > 0);
+      assert.deepEqual(calls, asked);
+    } else {
+      await panel(page).getByText("Can’t load work").waitFor();
+      assert.equal(feeds.length, 0);
+    }
+    await page.unroute(path);
+    if (status === 400) {
+      await button(page, "Try again").click();
+      await done(page).click();
+      await search(page).waitFor();
+    }
+  }
+}
+
+/** Reads what a computer without task windows keeps, and ends on Work, where the next reload has to start. */
+async function readOldHistory(page: Page, ids: Record<string, number>, name: string) {
+  await row(page, "worker:" + ids.b).getByText("Export invoices").waitFor();
+  await row(page, "worker:" + ids.c).getByText("Review CSV escaping").waitFor();
+  assert.equal(await row(page, "group:" + ids.group).count(), 0);
+  assert.equal(await search(page).count(), 0);
+  await done(page).click();
+  await button(page, "Back").waitFor();
+  const old = row(page, "worker:" + ids.c);
+  await old.getByText("Review CSV escaping").waitFor();
+  await row(page, "worker:" + ids.a).getByText("Investigate export").waitFor();
+  assert.equal(await row(page, "worker:" + ids.b).count(), 0);
+  assert.equal(await search(page).count(), 0);
+  await shot(page, name);
+  await old.click();
+  await page.waitForURL("**/#/w/" + ids.worker);
+  await back(page);
+  await focused(old);
+  await back(page);
+  await focused(done(page));
+}
+
+async function recover(t: TestContext, browser: Browser, dir: string, input: "keyboard" | "mouse") {
+  const f = await seed(t, dir);
+  const { ids, server } = f;
+  const groupId = ids.group!;
+  for (let i = 0; i < 23; i++) {
+    const { worker } = server.ledger.hubCall(ids.session!, "worker.start", {
+      groupId, requestId: "active" + i, title: "Verify " + i, task: "Verify", noWorktree: true,
+    }).data;
+    assert.ok(worker.id);
+  }
+  const page = await open(t, browser, f, 600, "xl", "dark");
+  await details(page, groupId).click();
+  const active = panel(page).getByRole("region", { name: "Active" });
+  await active.getByRole("button").nth(23).waitFor();
+  assert.equal(await active.getByRole("button").count(), 24);
+  const review = button(page, /Review failed/);
+  const events = panel(page).getByRole("listitem");
+  const cursors: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.searchParams.get("window") === "activity" && url.searchParams.has("cursor")) cursors.push(request.url());
+  });
+  await page.route("**/task-groups?*cursor=*", route => route.fulfill({ status: 500, json: {} }), { times: 1 });
+  await button(page, "Group activity").click();
+  await events.nth(19).waitFor();
+  assert.equal(await review.count(), 0);
+  await body(page).hover();
+  if (input === "mouse") await page.mouse.wheel(0, await body(page).evaluate(el => el.scrollHeight));
+  else await page.keyboard.press("End");
+  const retry = button(page, /Try again/);
+  await retry.waitFor();
+  assert.equal(await events.count(), 20);
+  await shot(page, "next-error-" + input);
+  if (input === "mouse") await retry.click();
+  else await retry.press("Enter");
+  await review.click();
+  assert.equal(cursors.length, 2);
+  assert.equal(cursors[0], cursors[1]);
+  const originalId = (await field(page, "Original message").innerText()).match(/M(\d+)/)![1];
+  await field(page, "Original message").click();
+  await inChat(page, Number(originalId));
+  await page.goBack();
+  await field(page, "Original message").waitFor();
+}
 async function scan(page: Page, name: string) {
   const result = await panel(page).evaluate(el => {
-    const body = el.querySelector("[data-panel-body]")!;
+    const body = el.querySelector(".t-panel-body")!;
     const button = el.querySelector('header button')!;
     const rect = button.getBoundingClientRect();
     const root = parseFloat(el.ownerDocument.defaultView.getComputedStyle(el.ownerDocument.documentElement).fontSize);
-    const visible = Array.from(el.querySelectorAll("header button, [data-work-row] button") as ArrayLike<typeof el>).filter(b => {
+    const visible = Array.from(el.querySelectorAll("header button, li button") as ArrayLike<typeof el>).filter(b => {
       const box = b.getBoundingClientRect();
       return b.closest("header") || box.top >= body.getBoundingClientRect().top && box.bottom <= body.getBoundingClientRect().bottom;
     });
@@ -703,8 +854,8 @@ async function scan(page: Page, name: string) {
       root, header: el.querySelector("header")!.getBoundingClientRect().height,
       width: el.clientWidth, overflow: Math.max(el.scrollWidth - el.clientWidth, body.scrollWidth - body.clientWidth),
       size: rect.width, visible: visible.length,
-      missingIds: Array.from(el.querySelectorAll('[data-work-row^="group:"] .work-item-meta') as ArrayLike<typeof el>).filter(id =>
-        !id.getClientRects().length || id.scrollWidth > id.clientWidth).length,
+      missingIds: Array.from(el.querySelectorAll(".t-row-name") as ArrayLike<typeof el>).filter(id =>
+        / G\d+$/.test(id.textContent ?? "") && !id.getClientRects().length).length,
       missed: visible.filter(b => {
         const r = b.getBoundingClientRect();
         return !b.contains(el.ownerDocument.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
@@ -716,7 +867,7 @@ async function scan(page: Page, name: string) {
   assert.ok(result.visible >= 1, name);
   assert.equal(result.missed, 0);
   assert.equal(result.size, 2 * result.root);
-  assert.equal(result.header, 2.75 * result.root);
+  assert.equal(result.header, 3.5 * result.root);
   console.log(JSON.stringify({ name, ...result }));
   await shot(page, name);
 }
@@ -740,7 +891,7 @@ async function matrix(t: TestContext, browser: Browser, dir: string) {
     await group.waitFor();
     await row(page, "worker:" + (ids.legacy! + 24)).waitFor();
     await scan(page, "work-" + suffix);
-    await page.getByRole("button", { name: "View all history" }).click();
+    await done(page).click();
     await search(page).fill("Invoice export");
     await group.waitFor();
     await scan(page, "search-" + suffix);
@@ -756,13 +907,13 @@ async function matrix(t: TestContext, browser: Browser, dir: string) {
       await page.mouse.up();
       await scan(page, "minimum-" + suffix);
     }
-    const scroll = panel(page).locator("[data-panel-body]");
+    const scroll = panel(page).locator(".t-panel-body");
     await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
     const review = row(page, "worker:" + ids.c);
     await review.waitFor();
     await review.scrollIntoViewIfNeeded();
     const before = await offset(page, "worker:" + ids.c);
-    await checkTextStatus(review, "failed", "Reported review failure");
+    await mark(review, "error");
     await scan(page, "deep-" + suffix);
     await review.click();
     await panel(page).getByRole("button", { name: "View reports" }).waitFor();
@@ -771,269 +922,21 @@ async function matrix(t: TestContext, browser: Browser, dir: string) {
     await review.and(page.locator(":focus")).waitFor();
     const after = await offset(page, "worker:" + ids.c);
     assert.ok(Math.abs(before - after) <= 1, JSON.stringify({ suffix, before, after }));
-    await page.getByRole("button", { name: "Group activity" }).click();
-    await panel(page).getByText(long, { exact: true }).waitFor();
+    await button(page, "Group activity").click();
+    await panel(page).getByText("Renamed to " + long).waitFor();
     await scan(page, "activity-" + suffix);
     await page.close();
   }
 }
-
-async function changes(t: TestContext, browser: Browser, dir: string) {
-  const f = await seed(t, dir);
-  const page = await open(t, browser, f);
-  const { ids, server } = f;
-  const ledger = server.ledger;
-  const groupId = ids.group!;
-  const pmId = ids["pm.primary"]!;
-  const session = ids.session!;
-  const legacy = (n: number) => panel(page).getByRole("button", { name: new RegExp("Legacy checks, " + n + " Workers") });
-  await legacy(3).waitFor();
-  ledger.hubCall(session, "group.set", { groupId, add: [ids.legacy!] });
-  await legacy(2).waitFor();
-  assert.equal(await legacy(3).count(), 0);
-  ledger.hubCall(session, "group.set", { groupId, remove: [ids.legacy!] });
-  await panel(page).getByRole("button", { name: /Validate totals 2/ }).waitFor();
-  await legacy(2).waitFor();
-  const a = row(page, "worker:" + ids.a);
-  const group = row(page, "group:" + groupId);
-  const reviewer = row(page, "worker:" + ids.c);
-  const view = page.getByRole("button", { name: "View reports" });
-  await details(page, groupId).click();
-  await page.route("**/task-groups?window=workers*", route => route.fulfill({ status: 503, json: {} }), { times: 1 });
-  await a.click();
-  const error = panel(page).getByRole("alert").filter({ hasText: "Couldn’t load Worker records" });
-  await error.getByRole("button", { name: "Retry" }).click();
-  await view.click();
-  const prior = panel(page).getByRole("button", { name: /Before joining/ });
-  await prior.waitFor();
-  assert.match(await prior.innerText(), /Ungrouped/);
-  await prior.click();
-  await panel(page).getByText(/Old invoice record/).waitFor();
-  await shot(page, "before-joining");
-  await back(page);
-  await prior.waitFor();
-  await back(page);
-  await view.and(page.locator(":focus")).waitFor();
-  await back(page);
-  await a.waitFor();
-  await back(page);
-  await page.getByRole("button", { name: "View all history" }).click();
-  await search(page).fill("Invoice export");
-  await group.click();
-  await reviewer.waitFor();
-  ledger.hubCall(session, "group.set", { groupId, name: "CSV fields" });
-  await panel(page).getByRole("heading", { name: /CSV fields/ }).waitFor();
-  await reviewer.click();
-  await view.waitFor();
-  const more = page.getByRole("button", { name: "More worker actions" });
-  const menu = (id: number) => page.getByRole("button", { name: "View group G" + id });
-  await more.click();
-  await menu(groupId).waitFor();
-  await shot(page, "menu");
-  await menu(groupId).click();
-  await reviewer.waitFor();
-  await back(page);
-  await more.and(page.locator(":focus")).waitFor();
-  const reports = ledger.taskGroupPage(pmId, { groupId, workerId: ids.c });
-  assert.equal(reports.kind, "reports");
-  const messageId = reports.items[0]!.messageId;
-  ledger.hubCall(session, "group.set", { groupId: ids.second!, fromGroupId: groupId, add: [ids.c!] });
-  await more.click();
-  await menu(ids.second!).waitFor();
-  assert.equal(await menu(groupId).count(), 0);
-  await page.keyboard.press("Escape");
-  await back(page);
-  await a.and(page.locator(":focus")).waitFor();
-  assert.equal(await reviewer.count(), 0);
-  await back(page);
-  await group.and(page.locator(":focus")).waitFor();
-  assert.match(await group.innerText(), /Previously Invoice export/);
-  await page.goForward();
-  await a.waitFor();
-  await page.getByRole("button", { name: "Group activity" }).click();
-  await panel(page).getByText("moved to G" + ids.second, { exact: false }).waitFor();
-  await panel(page).getByRole("button", { name: /Reported review failure/ }).click();
-  await panel(page).getByText(new RegExp("M" + messageId)).waitFor();
-  await page.getByRole("button", { name: "View original message" }).click();
-  await page.locator('main [data-message-id="' + messageId + '"][data-highlighted=true]').waitFor();
-  await shot(page, "original");
-  await panel(page).getByRole("button", { name: "Close work panel" }).click();
-  await page.getByRole("button", { name: "Show work panel" }).click();
-  await group.waitFor();
-  assert.equal(await search(page).count(), 0);
-  await details(page, groupId).click();
-  await row(page, "worker:" + ids.b).click();
-  const draft = panel(page).getByRole("textbox").first();
-  await draft.fill("Keep my unsent text");
-  ledger.hubCall(session, "worker.end", { workerId: ids.b! });
-  await panel(page).getByRole("status").getByText("Worker ended", { exact: true }).waitFor();
-  assert.equal(await draft.count(), 0);
-  assert.match(await panel(page).innerText(), /Keep my unsent text/);
-  await shot(page, "draft");
-  await back(page);
-  await row(page, "worker:" + ids.b).and(page.locator(":focus")).waitFor();
-  assert.equal(await panel(page).getByText("Active", { exact: true }).count(), 0);
-  await back(page);
-  await page.getByRole("button", { name: "View all history" }).waitFor();
-  assert.equal(await group.count(), 0);
-  for (const workerId of [ids.legacy! - 1, ids.legacy! - 2]) ledger.hubCall(session, "worker.end", { workerId });
-  await panel(page).locator("[data-completed-key]").getByRole("button", { name: "Legacy checks, 2 Workers" }).click();
-  await panel(page).getByRole("button", { name: /Validate totals 0/ }).waitFor();
-  await page.getByRole("button", { name: "View all history" }).click();
-  await legacy(2).click();
-  const old = row(page, "worker:" + (ids.legacy! - 1));
-  assert.equal(await legacy(2).locator(".work-group-icon").count(), 1);
-  await checkTextStatus(old, "cancelled", "Cancelled");
-  await shot(page, "legacy-history");
-  await old.click();
-  await panel(page).getByRole("status").getByText("Worker ended", { exact: true }).waitFor();
-  await back(page);
-  await old.and(page.locator(":focus")).waitFor();
-  assert.equal(await legacy(2).getAttribute("aria-expanded"), "true");
-  await search(page).fill("Legacy checks");
-  await old.waitFor();
-  await panel(page).getByRole("region", { name: "Workers" }).waitFor();
-  assert.equal(await panel(page).getByRole("region", { name: "Groups" }).count(), 0);
-}
-
-function gate() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(r => { resolve = r; });
-  return { resolve, promise };
-}
-
-async function races(t: TestContext, browser: Browser, dir: string) {
-  const f = await seed(t, dir);
-  const page = await open(t, browser, f);
-  const group = row(page, "group:" + f.ids.group);
-  const path = "**/task-groups?*";
-  await page.getByRole("button", { name: "View all history" }).click();
-  const release = gate();
-  const held = gate();
-  const done = gate();
-  await page.route(path, async route => {
-    const url = new URL(route.request().url());
-    if (url.searchParams.get("search") !== "Invoice" || url.searchParams.get("window") !== "groups") return route.continue();
-    const response = await route.fetch();
-    held.resolve();
-    await release.promise;
-    await route.fulfill({ response });
-    done.resolve();
-  });
-  await search(page).fill("Invoice");
-  await search(page).press("Enter");
-  await held.promise;
-  await shot(page, "loading");
-  await search(page).fill("#" + f.ids.c);
-  await search(page).press("Enter");
-  await row(page, "worker:" + f.ids.c).waitFor();
-  release.resolve();
-  await done.promise;
-  assert.equal(await group.count(), 0);
-  await search(page).fill("G" + f.ids.group);
-  await group.waitFor();
-  await page.route(path, route => route.fulfill({ status: 403, json: {} }));
-  await group.click();
-  await page.getByText("Work history unavailable").waitFor();
-  await shot(page, "revoked");
-  assert.equal(await panel(page).getByText("Review CSV escaping").count(), 0);
-  await page.unroute(path);
-  const calls: string[] = [];
-  await page.route("**/api/state", async route => {
-    const response = await route.fetch();
-    const state = await response.json();
-    delete state.workCapabilities;
-    await route.fulfill({ json: state });
-  });
-  page.on("request", req => { if (req.url().includes("/task-groups")) calls.push(req.url()); });
-  await page.reload();
-  await panel(page).getByRole("button", { name: /Export invoices/ }).waitFor();
-  await page.getByRole("button", { name: "View all history" }).click();
-  await panel(page).getByRole("heading", { name: "History" }).waitFor();
-  assert.equal(await search(page).count(), 0);
-  assert.equal(calls.length, 0);
-  const fallbackReview = panel(page).getByRole("button", { name: /Review CSV escaping/ });
-  await fallbackReview.waitFor();
-  await shot(page, "legacy-service");
-  assert.equal(await fallbackReview.locator("svg[data-status=done]").count(), 0);
-  assert.match(await fallbackReview.innerText(), /Reported/);
-  await page.unroute("**/api/state");
-  for (const status of [501, 400]) {
-    calls.length = 0;
-    await page.route(path, route => route.fulfill({ status, json: {} }));
-    await page.reload();
-    if (status === 501) await panel(page).getByRole("button", { name: /Export invoices/ }).waitFor();
-    else await panel(page).getByText("Couldn’t load records").waitFor();
-    assert.ok(calls.some(url => url.includes("window=recent")));
-    await page.getByRole("button", { name: "View all history" }).click();
-    await panel(page).getByRole("heading", { name: "History" }).waitFor();
-    assert.equal(await search(page).count(), status === 501 ? 0 : 1);
-    await page.unroute(path);
-  }
-}
-
-async function recover(t: TestContext, browser: Browser, dir: string, input: "keyboard" | "mouse") {
-  const f = await seed(t, dir);
-  const { ids, server } = f;
-  const groupId = ids.group!;
-  for (let i = 0; i < 23; i++) {
-    const { worker } = server.ledger.hubCall(ids.session!, "worker.start", {
-      groupId, requestId: "active" + i, title: "Verify " + i, task: "Verify", noWorktree: true,
-    }).data;
-    assert.ok(worker.id);
-  }
-  const page = await open(t, browser, f, 600, "xl", "dark");
-  await details(page, groupId).click();
-  const active = panel(page).getByRole("region", { name: "Active" });
-  await active.getByRole("button", { name: "Show more" }).waitFor();
-  const visible = active.locator("[data-work-row]");
-  assert.equal(await visible.count(), 20);
-  const path = "**/task-groups?*cursor=*";
-  await page.route(path, route => route.fulfill({ status: 500, json: {} }), { times: 1 });
-  await active.getByRole("button", { name: "Show more" }).click();
-  await active.getByRole("alert").waitFor();
-  assert.equal(await visible.count(), 20);
-  await shot(page, "next-error-" + input);
-  await active.getByRole("button", { name: "Retry" }).click();
-  await row(page, "worker:" + ids.b).waitFor();
-  assert.equal(await visible.count(), 24);
-  await page.getByRole("button", { name: "Group activity" }).click();
-  const more = panel(page).getByRole("button", { name: "Show more" });
-  const review = panel(page).getByRole("button", { name: /Reported review failure/ });
-  await more.waitFor();
-  assert.equal(await review.count(), 0);
-  const cursors: string[] = [];
-  page.on("request", request => {
-    const url = new URL(request.url());
-    if (url.searchParams.get("window") === "activity" && url.searchParams.has("cursor")) cursors.push(request.url());
-  });
-  if (input === "mouse") {
-    // Scrolling to the last button triggers edge paging before a click can land.
-    const body = panel(page).locator("[data-panel-body]");
-    await body.hover();
-    await page.mouse.wheel(0, await body.evaluate(el => el.scrollHeight));
-  } else {
-    await more.evaluate(el => el.focus({ preventScroll: true }));
-    await more.and(page.locator(":focus")).press("Enter");
-  }
-  await review.click();
-  assert.equal(cursors.length, 1);
-  await page.getByRole("button", { name: "View original message" }).click();
-  await page.locator("main [data-highlighted=true]").waitFor();
-  assert.equal(await panel(page).count(), 0);
-  await page.goBack();
-  await panel(page).getByRole("button", { name: "View original message" }).waitFor();
-}
-
 async function inject(t: TestContext, browser: Browser, dir: string) {
   const f = await seed(t, dir);
   const page = await open(t, browser, f);
   await row(page, "group:" + f.ids.group).waitFor();
   await scan(page, "clean");
-  const style = await page.addStyleTag({ content: ".work-panel [data-work-row] { width: 200vw }" });
+  const style = await page.addStyleTag({ content: "[data-place=side] li { width: 200vw }" });
   await assert.rejects(scan(page, "broken"), assert.AssertionError);
   await style.evaluate(el => el.remove());
-  const hide = await page.addStyleTag({ content: ".work-panel [data-work-row^='group:'] .work-item-meta { display: none }" });
+  const hide = await page.addStyleTag({ content: "[data-place=side] .t-row-name { display: none }" });
   await assert.rejects(scan(page, "missing-id"), /group identifier/);
   await hide.evaluate(el => el.remove());
   await scan(page, "restored");
@@ -1052,20 +955,20 @@ async function coexist(t: TestContext, browser: Browser, dir: string) {
   const current = create("Current release");
   const graph = () => ledger.hubCall(session, "graph.show", { graphId: current }).data.graph;
   const before = graph();
-  const ask = ledger.hubCall(session, "ask", { text: "Which delimiter?" }).data;
+  ledger.hubCall(session, "ask", { text: "Which delimiter?" });
   const page = await open(t, browser, f);
-  await panel(page).locator('[data-decision-key="ask:' + ask.messageId + '"]').waitFor();
-  assert.equal(await panel(page).locator("[data-decision-key]").count(), 1);
-  await panel(page).getByRole("button", { name: /Current release,/ }).click();
-  await panel(page).getByRole("region", { name: "Current release" }).waitFor();
+  await mark(button(page, /Which delimiter/), "needsYou");
+  assert.equal(await panel(page).getByRole("region", { name: "Needs you" }).getByRole("button").count(), 1);
   await details(page, ids.group!).click();
   await row(page, "worker:" + ids.c).waitFor();
   await back(page);
-  await page.getByRole("button", { name: "View all history" }).click();
-  const prior = row(page, "graph:" + graphId);
-  await prior.locator('[data-status="done"]').waitFor();
+  await done(page).click();
+  const prior = panel(page).locator('[data-work-row="graph:' + graphId + '"] button');
+  await mark(prior, "done");
   await prior.click();
-  assert.equal(await prior.getAttribute("aria-expanded"), "true");
+  await panel(page).getByText("Ship changes").waitFor();
+  await back(page);
+  await focused(prior);
   await search(page).fill("release");
   await panel(page).getByText("No matches").waitFor();
   await search(page).press("Escape");
@@ -1074,7 +977,7 @@ async function coexist(t: TestContext, browser: Browser, dir: string) {
 }
 
 async function longHistory(t: TestContext, browser: Browser, dir: string) {
-  const f = await seed(t, dir);
+  const f = await seed(t, dir, { laterTurns: 20 });
   const { ids, server } = f;
   const order: number[] = [];
   for (let i = 0; i < 421; i++) {
@@ -1087,10 +990,10 @@ async function longHistory(t: TestContext, browser: Browser, dir: string) {
   const page = await open(t, browser, f);
   const groupId = ids.group!;
   const session = ids.session!;
-  await page.getByRole("button", { name: "View all history" }).click();
+  await done(page).click();
   for (let end = 20; end <= 420; end += 20) {
     await row(page, "worker:" + order[end - 1]).waitFor();
-    await panel(page).locator('[data-panel-body="virtual"]').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await body(page).evaluate(el => { el.scrollTop = el.scrollHeight; });
   }
   const target = "worker:" + ids.a;
   const a = row(page, target);
@@ -1118,16 +1021,19 @@ async function longHistory(t: TestContext, browser: Browser, dir: string) {
   await a.and(page.locator(":focus")).waitFor();
   assert.ok(Math.abs(await offset(page, target) - before) <= 1);
   await shot(page, "row-423");
-  // A real click scrolls to the button first, and each arrival at the top already loads a page by itself.
-  await panel(page).getByRole("button", { name: "Show newer" }).dispatchEvent("click");
+  await body(page).evaluate(el => { el.scrollTop = 0; });
   await row(page, "worker:" + order[399]).waitFor();
   await a.click();
-  await panel(page).getByRole("button", { name: "View reports" }).click();
-  await panel(page).getByRole("button", { name: /Before joining/ }).click();
-  const source = page.locator('main [data-message-id="' + report.messageId + '"][data-highlighted=true]');
-  assert.equal(await source.count(), 0);
-  await panel(page).getByRole("button", { name: "View original message" }).click();
-  await source.waitFor();
+  await pressStrip(reports(page));
+  await panel(page).getByRole("region", { name: /Before joining/ }).getByRole("button").click();
+  const source = page.locator('[data-message-id="' + report.messageId + '"]');
+  assert.equal(await source.evaluateAll(nodes => nodes.some(node => {
+    const area = node.closest('[role="log"]')!.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    return box.top >= area.top && box.bottom <= area.bottom;
+  })), false);
+  await field(page, "Original message").click();
+  await inChat(page, report.messageId);
   await shot(page, "older-message");
 }
 
@@ -1149,26 +1055,26 @@ async function retained(t: TestContext, browser: Browser, dir: string) {
     signal: "SIGINT", hadResult: true, messageIds: [], at: Date.now() });
   const purged = ledger.purgeExpiredWorkerConversations(Date.now() + WORKER_RETENTION_MS);
   assert.ok(purged.purged.includes(workerId));
-  await panel(page).getByText(/Conversation cleared/).waitFor();
+  await panel(page).getByText(/Older messages were cleared/).waitFor();
   await shot(page, "purged");
-  await view.click();
-  await panel(page).getByRole("button", { name: /Before joining/ }).click();
+  await pressStrip(view);
+  await panel(page).getByRole("button", { name: /#\d+ Reported/ }).click();
   await panel(page).getByText("M" + messageId, { exact: true }).waitFor();
   assert.match(await panel(page).innerText(), /Old invoice record/);
   ledger.hubCall(ids.session!, "group.set", { groupId, remove: [workerId, ids.b!, ids.c!] });
-  await panel(page).getByText("Original message unavailable").waitFor();
+  await panel(page).getByText("This report is gone").waitFor();
   assert.equal(await panel(page).getByText(/Old invoice record/).count(), 0);
   await back(page);
-  await panel(page).getByText("Record unavailable").waitFor();
+  await panel(page).getByText("This Worker left the group").waitFor();
   await back(page);
-  await panel(page).getByText(/Conversation cleared/).waitFor();
+  await panel(page).getByText(/Older messages were cleared/).waitFor();
   await back(page);
-  await panel(page).getByText("No current members").waitFor();
-  await panel(page).getByRole("heading", { name: /Invoice export/ }).and(page.locator(":focus")).waitFor();
+  await panel(page).getByText("No members").waitFor();
+  await panel(page).getByRole("heading", { name: /Invoice export/ }).waitFor();
   await shot(page, "empty");
   await panel(page).getByRole("button", { name: "Group activity" }).click();
-  await panel(page).getByText("#" + workerId + " left", { exact: true }).waitFor();
-  await panel(page).getByRole("button", { name: /Reported review failure/ }).click();
+  await panel(page).getByRole("listitem").filter({ hasText: new RegExp("#" + workerId + ".*Left") }).waitFor();
+  await panel(page).getByRole("button", { name: /Review failed/ }).click();
   await panel(page).getByText(/Quotes missing/).waitFor();
 }
 
@@ -1220,13 +1126,13 @@ async function devices(t: TestContext, browser: Browser, dir: string) {
   await group.click();
   await row(page, "worker:" + ids.b).waitFor();
   await visit("/c/" + ids["c.elsewhere"]);
-  await panel(page).getByText("Foreign group").waitFor();
+  await panel(page).getByText(/Foreign group G/).waitFor();
   assert.equal(await group.count(), 0);
   assert.equal(await row(page, "worker:" + ids.b).count(), 0);
   await visit(prefix + "/c/" + ids["c.primary"]);
-  await panel(page).getByText("Remote invoices").waitFor();
-  assert.equal(await group.getAttribute("aria-expanded"), "false");
-  await details(page, groupId).locator(".work-item-meta").click();
+  await group.getByText(/Remote invoices/).waitFor();
+  assert.equal(await row(page, "worker:" + ids.b).count(), 0);
+  await group.click();
   await row(page, "worker:" + ids.c).waitFor();
   assert.ok(reads.filter(p => p === prefix + "/api/pms/" + ids["pm.primary"] + "/task-groups").length >= 2);
   await shot(page, "remote");
@@ -1234,25 +1140,25 @@ async function devices(t: TestContext, browser: Browser, dir: string) {
   offline = true;
   await disconnect();
   await panel(page).getByRole("button", { name: "Group activity" }).click();
-  await panel(page).getByText("Work history unavailable").waitFor();
+  await panel(page).getByText("Can’t load work from Laptop").waitFor();
   await shot(page, "offline-unread");
   await back(page);
   await row(page, "worker:" + ids.c).waitFor();
   assert.equal(await panel(page).getByRole("alert").count(), 0);
   await shot(page, "offline");
   offline = false;
-  await panel(page).getByText("Remote invoices", { exact: true }).first().waitFor({ timeout: 10000 });
+  await panel(page).getByText(/Remote invoices/).first().waitFor({ timeout: 10000 });
   await visit(prefix + "/w/" + ids.worker);
   await panel(page).getByRole("button", { name: "View reports" }).waitFor();
   old = true;
   reads.length = 0;
   await page.reload();
-  await panel(page).getByText("Quotes missing", { exact: true }).first().waitFor();
+  await panel(page).getByText(/Quotes missing/).first().waitFor();
   assert.deepEqual(reads, []);
   assert.equal(await panel(page).getByRole("button", { name: "View reports" }).count(), 0);
   await visit("/c/" + ids["c.primary"]);
-  await panel(page).getByText("Invoice export", { exact: true }).first().waitFor();
-  assert.equal(await panel(page).getByText("Remote invoices").count(), 0);
+  await panel(page).getByText(/Invoice export/).first().waitFor();
+  assert.equal(await panel(page).getByText(/Remote invoices/).count(), 0);
 }
 
 async function coldWorker(t: TestContext, browser: Browser, dir: string) {
@@ -1260,7 +1166,7 @@ async function coldWorker(t: TestContext, browser: Browser, dir: string) {
   const page = await browser.newPage({ serviceWorkers: "block", deviceScaleFactor: 2 });
   t.after(() => page.close());
   page.setDefaultTimeout(4500);
-  await page.goto(server.loginUrl);
+  await page.request.get(server.loginUrl);
   const calls: string[] = [];
   let service: "groups" | "legacy" | "current" = "groups";
   await page.route("**/api/state", async route => {
@@ -1274,7 +1180,7 @@ async function coldWorker(t: TestContext, browser: Browser, dir: string) {
     return route.fulfill({ status: 400, json: {} });
   });
   await page.goto(server.origin + "/#/w/" + ids.worker);
-  const summary = panel(page).getByText("Quotes missing", { exact: true }).first();
+  const summary = panel(page).getByText(/Quotes missing/).first();
   await summary.waitFor();
   await shot(page, "cold");
   if (process.env.WORK_SCREENSHOTS) console.log("cold Worker", calls);
@@ -1289,73 +1195,76 @@ async function coldWorker(t: TestContext, browser: Browser, dir: string) {
   await panel(page).getByText("Couldn’t load Worker records").waitFor();
   assert.match(calls[0]!, /window=workers/);
   await page.unroute("**/task-groups?*");
-  await panel(page).getByRole("button", { name: "Retry" }).click();
+  await pressStrip(button(page, "Try again"));
   await panel(page).getByRole("button", { name: "View reports" }).waitFor();
+}
+
+const textOf = (page: Page) => panel(page).locator(".t-prose");
+async function readMore(page: Page) {
+  const loaded = page.waitForResponse("**/task-groups?*cursor=*");
+  await body(page).evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await loaded;
 }
 
 async function originalReturn(t: TestContext, browser: Browser, dir: string, touch = false) {
   const f = await seed(t, dir, { reportSize: 8025 });
   const page = await open(t, browser, f, 960, touch ? "xl" : "md", touch ? "dark" : "light", touch);
-  const activate = (target: ReturnType<typeof row>) => touch ? target.tap() : target.click();
+  const activate = (target: Locator) => touch ? target.tap() : target.press("Enter");
   await activate(details(page, f.ids.group!));
-  await activate(panel(page).getByRole("button", { name: "Group activity" }));
-  await activate(panel(page).getByRole("button", { name: "#" + f.ids.c + " Reported" }));
-  const openWorker = panel(page).getByRole("button", { name: "Open Worker" });
-  const more = panel(page).getByRole("button", { name: "Show more" });
-  const text = panel(page).locator(".whitespace-pre-wrap");
-  const body = panel(page).locator("[data-panel-body]");
-  const read = () => text.evaluate(el => ({ length: el.textContent!.length,
-    scroll: el.closest("[data-panel-body]")!.scrollTop, focus: el.ownerDocument.activeElement?.textContent }));
-  await more.waitFor();
-  assert.equal((await read()).length, 4000);
-  for (const size of [8000, 8025]) {
-    await activate(more);
-    await page.waitForFunction("document.querySelector('.work-panel .whitespace-pre-wrap')?.textContent?.length === " + size);
-    await openWorker.focus();
-    await body.evaluate((el, top) => { el.scrollTop = top; }, touch ? 40 : 104);
+  await activate(button(page, "Group activity"));
+  await activate(button(page, new RegExp("#" + f.ids.c + ".*Reported")));
+  const worker = field(page, "Worker");
+  const source = field(page, "Original message");
+  const read = () => textOf(page).evaluate(el => ({ text: el.textContent, scroll: el.closest(".t-panel-body")!.scrollTop }));
+  await textOf(page).waitFor();
+  const first = await read();
+  assert.match(first.text!, /^Quoted field/);
+  assert.ok(first.text!.length < 4000);
+  for (const length of [8000, 8025]) {
+    await readMore(page);
+    await page.waitForFunction("document.querySelector('[data-place=side] .t-prose')?.textContent?.length > 7700");
+    if (length === 8025) await page.waitForFunction("!document.querySelector('[data-place=side] .t-prose')?.textContent?.includes('【系统】')");
+    await worker.focus();
+    await body(page).evaluate((el, top) => { el.scrollTop = top; }, touch ? 10 : 40);
     const before = await read();
-    if (touch) await openWorker.tap();
-    else await openWorker.press("Enter");
-    await panel(page).getByRole("button", { name: "View reports" }).waitFor();
-    if (touch) await panel(page).getByRole("button", { name: /^Back/ }).first().tap();
-    else await back(page);
-    await openWorker.waitFor();
-    await openWorker.and(page.locator(":focus")).waitFor();
-    await shot(page, (touch ? "touch-report-" : "report-") + size);
-    if (process.env.WORK_SCREENSHOTS) console.log("report", before, await read());
+    await activate(worker);
+    await reports(page).waitFor();
+    await activate(button(page, "Back"));
+    await focused(worker);
+    await shot(page, (touch ? "touch-report-" : "report-") + length);
     assert.deepEqual(await read(), before);
   }
-  const source = panel(page).getByRole("button", { name: "View original message" });
   await page.setViewportSize({ width: 600, height: 800 });
-  if (touch) await source.tap();
-  else await source.press("Enter");
-  await page.locator("main [data-highlighted=true]").waitFor();
-  assert.equal(await panel(page).count(), 0);
+  const originalId = (await source.innerText()).match(/M(\d+)/)![1];
+  await activate(source);
+  await inChat(page, Number(originalId));
   await page.goBack();
-  await source.and(page.locator(":focus")).waitFor();
-  assert.equal((await read()).length, 8025);
-  await openWorker.click();
-  const reports = panel(page).getByRole("button", { name: "View reports" });
-  await reports.click();
-  const same = panel(page).getByRole("button", { name: "#" + f.ids.c + " Reported" });
+  await focused(source);
+  const full = await read();
+  await worker.click();
+  await pressStrip(reports(page));
+  const same = button(page, new RegExp("#" + f.ids.c + ".*Reported"));
   await same.click();
-  await more.waitFor();
-  assert.equal((await read()).length, 4000);
+  assert.equal((await read()).text, first.text);
   await back(page);
-  await same.and(page.locator(":focus")).waitFor();
+  await focused(same);
   await back(page);
-  await reports.and(page.locator(":focus")).waitFor();
+  await reports(page).waitFor();
   await back(page);
-  await openWorker.and(page.locator(":focus")).waitFor();
-  assert.equal((await read()).length, 8025);
+  await focused(worker);
+  assert.equal((await read()).text, full.text);
   for (const status of [404, 403]) {
-    await openWorker.click();
-    await reports.waitFor();
-    await page.route("**/task-groups?*messageId=*&cursor=*", route => route.fulfill({ status, json: {} }), { times: 1 });
+    await worker.click();
+    await reports(page).waitFor();
+    await page.route("**/task-groups?*messageId=*", route => route.fulfill({ status, json: {} }), { times: 1 });
     await back(page);
-    await panel(page).getByText(status === 404 ? "Original message unavailable" : "Work history unavailable").waitFor();
-    assert.equal(await text.count(), 0);
-    if (status === 404) await panel(page).getByRole("button", { name: "Retry" }).click();
+    await panel(page).getByText(status === 404 ? "This report is gone" : "Work isn’t available").waitFor();
+    assert.equal(await textOf(page).count(), 0);
+    if (status === 404) {
+      assert.equal(await button(page, "Try again").count(), 0);
+      await back(page);
+      await button(page, new RegExp("#" + f.ids.c + ".*Reported")).click();
+    }
   }
 }
 
@@ -1364,44 +1273,35 @@ async function legacyEvidence(t: TestContext, browser: Browser, dir: string) {
   const chat = f.server.ledger.startSideChat({ pmId: f.ids["pm.primary"]!, clientId: "discussion", title: "Side discussion", initialText: "Export" });
   f.server.ledger.endWorkerConversation(chat.conversationId);
   const page = await open(t, browser, f);
-  const group = panel(page).getByRole("button", { name: "Legacy checks, 3 Workers" });
   const legacy = (index: number) => row(page, "worker:" + (f.ids.legacy! - 2 + index));
-  async function check(last: "Cancelled" | "Worker ended") {
-    await checkTextStatus(legacy(0), "failed", "Reported review failure");
-    if (last === "Cancelled") await checkTextStatus(legacy(2), "cancelled", last);
-    for (const [index, fact] of ["Reported review failure", "Review not verified", last].entries()) {
-      const item = legacy(index);
-      assert.match(await item.ariaSnapshot(), new RegExp(fact));
-      assert.equal(await item.locator("[data-work-status=done]").count(), 0);
-      assert.equal(await item.locator("[data-work-status=failed]").count(), index === 0 ? 1 : 0);
+  const check = async () => {
+    await mark(legacy(0), "error");
+    assert.match(await legacy(0).ariaSnapshot(), /Review failed/);
+    for (const i of [0, 1, 2]) {
+      await legacy(i).waitFor();
+      assert.equal(await legacy(i).locator("[data-mark=done]").count(), i === 1 ? 1 : 0);
+      assert.equal(await legacy(i).locator("[data-mark=error]").count(), i === 0 ? 1 : 0);
     }
-  }
-  await group.click();
-  await legacy(0).waitFor();
+  };
+  assert.equal(await button(page, /Side discussion/).count(), 0);
+  await done(page).click();
+  await check();
+  assert.match(await legacy(2).innerText(), /Cancelled/);
+  const side = button(page, /Side discussion/);
+  await side.waitFor();
+  assert.equal(await side.locator("[data-mark]").count(), 0);
   await shot(page, "legacy");
   await page.setViewportSize({ width: 320, height: 800 });
-  await checkTextStatus(legacy(0), "failed", "Reported review failure");
+  await check();
   await shot(page, "legacy-narrow");
   await page.setViewportSize({ width: 960, height: 560 });
-  if (process.env.WORK_SCREENSHOTS) console.log("legacy", await legacy(0).ariaSnapshot());
-  await check("Cancelled");
-  assert.equal(await panel(page).getByRole("button", { name: /Side discussion/ }).count(), 0);
-  await page.getByRole("button", { name: "View all history" }).click();
-  const chatRow = panel(page).getByRole("button", { name: "Side discussion, side chat ended", exact: true });
-  await chatRow.waitFor();
-  assert.equal(await chatRow.locator("svg").count(), 0);
-  assert.equal(await chatRow.locator("[data-work-status=done]").count(), 0);
-  await group.click();
-  await check("Cancelled");
-  assert.equal(await legacy(0).locator("..").getByRole("link").getAttribute("href"), "https://github.com/example/project/pull/123");
-  assert.ok((await legacy(0).boundingBox())!.x > (await group.boundingBox())!.x);
   await legacy(0).click();
-  await panel(page).getByRole("status").getByText("Worker ended", { exact: true }).waitFor();
+  await panel(page).getByText(/Quotes missing/).first().waitFor();
   await back(page);
-  await legacy(0).and(page.locator(":focus")).waitFor();
+  await focused(legacy(0));
   await search(page).fill("Validate totals");
   await panel(page).getByRole("region", { name: "Workers" }).waitFor();
-  await check("Worker ended");
+  await check();
 }
 
 async function reportWindow(t: TestContext, browser: Browser, dir: string) {
@@ -1415,39 +1315,39 @@ async function reportWindow(t: TestContext, browser: Browser, dir: string) {
   await details(page, f.ids.group!).click();
   await row(page, "worker:" + f.ids.c).click();
   const reports = panel(page).getByRole("button", { name: "View reports" });
-  await reports.click();
-  await panel(page).getByRole("button", { name: "#" + f.ids.c + " Reported" }).click();
-  const more = panel(page).getByRole("button", { name: "Show more" });
-  const newer = panel(page).getByRole("button", { name: "Show newer" });
-  const text = panel(page).locator(".whitespace-pre-wrap");
-  for (let i = 1; i < 10; i++) {
-    const response = page.waitForResponse("**/task-groups?*cursor=*");
-    await more.click();
-    await response;
-  }
-  await newer.waitFor();
-  await page.waitForFunction("document.querySelector('.work-panel .whitespace-pre-wrap')?.textContent?.length === 28025");
-  const expected = await text.textContent();
+  await pressStrip(reports);
+  await button(page, /Reported/).click();
+  await textOf(page).waitFor();
+  for (let i = 1; i < 10; i++) await readMore(page);
+  await body(page).evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await panel(page).getByText(/All rows checked/).waitFor();
+  const length = (await textOf(page).textContent())!.length;
+  assert.ok(length > 27900 && length <= 28025, String(length));
+  const expected = await textOf(page).textContent();
   const lastWindow = cursors.slice(-8);
   assert.equal(cursors.length, 10);
-  const worker = panel(page).getByRole("button", { name: "Open Worker" });
-  await worker.click();
+  const worker = field(page, "Worker");
+  await worker.press("Enter");
   await reports.waitFor();
   cursors.length = 0;
   await back(page);
-  await worker.and(page.locator(":focus")).waitFor();
-  assert.deepEqual(cursors, lastWindow);
-  assert.equal(await text.textContent(), expected);
-  await newer.click();
-  await more.waitFor();
-  await worker.click();
+  await focused(worker);
+  assert.deepEqual(cursors.slice(0, 8), lastWindow);
+  await page.waitForFunction("document.querySelector('[data-place=side] .t-prose')?.textContent?.startsWith('Quoted field')");
+  assert.equal(cursors.length, 10);
+  assert.ok((await textOf(page).textContent())!.startsWith("Quoted field"));
+  await readMore(page);
+  await readMore(page);
+  await page.waitForFunction("document.querySelector('[data-place=side] .t-prose')?.textContent?.length === " + length);
+  assert.equal(await textOf(page).textContent(), expected);
+  await worker.evaluate(el => el.focus({ preventScroll: true }));
+  await body(page).evaluate(el => { el.scrollTop = el.clientHeight; });
+  await page.keyboard.press("Enter");
   await reports.waitFor();
   await page.route("**/task-groups?*cursor=*", route => route.fulfill({ status: 400, json: {} }), { times: 1 });
   cursors.length = 0;
   await back(page);
-  await more.waitFor();
-  assert.equal(cursors.length, 2);
-  assert.ok(cursors[0]);
-  assert.equal(cursors[1], null);
-  assert.equal((await text.textContent())?.length, 4000);
+  await textOf(page).waitFor();
+  assert.deepEqual(cursors, [lastWindow[0], null]);
+  assert.match((await textOf(page).textContent())!, /^Quoted field/);
 }

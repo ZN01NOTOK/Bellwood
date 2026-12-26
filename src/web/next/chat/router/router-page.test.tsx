@@ -5,7 +5,7 @@ import { DEFAULT_AGENT_VENDOR, emptyRouterSlice } from "../../../../shared/index
 import type { Message, RouterCommandRecord, RouterDecisionItem, RouterReportItem, RouterSlice } from "../../../../shared/index.ts";
 import { App } from "../../../App.tsx";
 import { cardAnswers } from "../../../card-answers.ts";
-import { startDesktop } from "../../../desktop-start.ts";
+import { startShell } from "../../../desktop-start.ts";
 import { OFFLINE_AFTER_MS } from "../../../devices.ts";
 import { keptCards } from "../../../kept-cards.ts";
 import { SETTLE_MS } from "../../../limits.ts";
@@ -13,9 +13,6 @@ import { resetQueryClient } from "../../../query-client.ts";
 import { ReplyPlayer } from "../../../reply-play/player.ts";
 import { pointerClick } from "../../../test-pointer.ts";
 import { changeOf, FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeUserMessage } from "../../../test-utils.ts";
-import { screens } from "../../workbench/screens.ts";
-
-vi.hoisted(() => vi.stubEnv("MODE", "desktop-progress"));
 
 const HERE = "00000000-0000-4000-8000-000000000001";
 const TOKYO = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
@@ -23,7 +20,6 @@ const TOKYO = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
 beforeAll(async () => { await import("../../index.tsx"); });
 beforeEach(() => {
   localStorage.clear();
-  sessionStorage.setItem("agent-hub.desktopProgress.v1", "new");
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: fine)", media: query, addEventListener: () => {}, removeEventListener: () => {} }));
   Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => 1280 });
 });
@@ -75,7 +71,7 @@ async function open(router: Partial<RouterSlice> = {}, tokyo?: FakeApi, setup?: 
     }));
   } else api.install();
   installFakeWebSocket();
-  startDesktop(screens.length);
+  startShell();
   await act(async () => render(<App />));
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(tokyo ? 2 : 1));
   act(() => FakeWebSocket.instances.forEach((ws) => ws.open()));

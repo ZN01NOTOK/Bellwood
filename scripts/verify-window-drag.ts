@@ -29,13 +29,14 @@ export async function verifyTopBarUnderSettings(page: Page): Promise<void> {
   });
   try {
     const settings = await openSettings(page);
-    await page.mouse.click(200, 22);
-    await page.mouse.dblclick(200, 22);
+    const header = settings.locator("header[data-window-drag]");
+    await header.click();
+    await header.dblclick();
     assert.deepEqual(await dragMessages(page), [{ doubleClick: false }, { doubleClick: false }, { doubleClick: true }]);
     assert.ok(await settings.isVisible());
-    await page.keyboard.press("Escape");
+    await settings.getByRole("button", { name: "Close" }).click();
     await settings.waitFor({ state: "hidden", timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    await page.getByRole("searchbox", { name: "Search conversations" }).click();
+    await page.getByRole("textbox", { name: "Message" }).click();
     assert.equal((await dragMessages(page)).length, 3);
   } finally {
     await page.evaluate(() => {

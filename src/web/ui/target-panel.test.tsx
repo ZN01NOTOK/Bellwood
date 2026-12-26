@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { createRef, useState } from "react";
 import { expect, it, vi } from "vitest";
@@ -7,11 +7,11 @@ import { AreaRoot } from "./area.tsx";
 import { Question } from "./question.tsx";
 import { TargetTextarea } from "./input.tsx";
 import { MenuChoice, MenuItem, MenuLine } from "./menu.tsx";
-import { TargetPanel } from "./panel.tsx";
+import { PanelNotice, TargetPanel } from "./panel.tsx";
 import { TargetOwnMessage } from "./prose.tsx";
 import { StepLines } from "./row.tsx";
 import { Strip } from "./strip.tsx";
-import { Toast, ToastPlace } from "./toast.tsx";
+import { HeaderNotice, Toast, ToastPlace } from "./toast.tsx";
 
 it("names a panel by its title, goes back, closes, and gives its scroller to a list", async () => {
   const back = vi.fn();
@@ -128,4 +128,35 @@ it("keeps a toast out of the way and your own lines as you wrote them", () => {
   render(<><ToastPlace><Toast id="t" kind="done">Saved</Toast></ToastPlace><TargetOwnMessage waiting>{"one\ntwo"}</TargetOwnMessage></>);
   expect(screen.getByRole("status").parentElement).toHaveClass("t-toast-place");
   expect(document.querySelector("[data-waiting]")!.textContent).toBe("one\ntwo");
+});
+
+it("measures the replacement of a short reconnect notice and yields to a header failure until it clears", async () => {
+  const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.matches("h2 > *")) return new DOMRect(0, 0, 50, 30);
+    if (this.matches(".t-toast")) return new DOMRect(this.textContent?.includes("Reconnecting") ? 70 : 30, 0, 100, 40);
+    return new DOMRect();
+  });
+  const view = (busy: boolean, occupied = false) => {
+    const item = busy ? { id: "busy", kind: "busy" as const, children: "Reconnecting" }
+      : { id: "store", kind: "error" as const, children: "Error: disk full" };
+    return (
+      <PanelNotice value={{ side: false, notice: <HeaderNotice items={[item]} side={false} /> }}>
+        <TargetPanel title="Router" place="chat" actions={occupied && <ToastPlace><Toast id="save" kind="error">Save failed</Toast></ToastPlace>}>
+          Messages
+        </TargetPanel>
+      </PanelNotice>
+    );
+  };
+  try {
+    const { rerender } = render(view(true));
+    expect(screen.getByRole("status")).toHaveClass("t-toast");
+    rerender(view(false));
+    expect(screen.getByRole("alert")).toHaveClass("t-strip");
+    rerender(view(false, true));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Save failed"));
+    rerender(view(false));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveClass("t-strip"));
+  } finally {
+    rect.mockRestore();
+  }
 });

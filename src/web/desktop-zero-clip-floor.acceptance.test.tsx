@@ -1,13 +1,13 @@
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DesktopWindowMinSizeRequest, DesktopWindowMinSizeResponse, RateLimitWindow } from "../shared/index.ts";
 import { App } from "./App.tsx";
-import * as ActiveTabMod from "./components/ActiveTab.tsx";
-import * as ComposerMod from "./components/Composer.tsx";
-import * as ConversationMod from "./components/Conversation.tsx";
-import * as ProjectListMod from "./components/ProjectList.tsx";
+import * as Editor from "./next/chat/box/InputEditor.tsx";
+import * as Conversation from "./next/chat/ProjectChat.tsx";
+import * as List from "./next/workbench/left/ProjectRow.tsx";
+import * as Work from "./next/workbench/work/WorkPage.tsx";
 import { postDesktopWindowMinSize } from "./client.ts";
 import {
   detectDesktopShellHost,
@@ -39,6 +39,8 @@ import {
 } from "./test-utils.ts";
 import { applyUiScale, DEFAULT_UI_SCALE, saveUiScale, UI_SCALE_KEY, UI_SCALE_ROOT_PX, UI_SCALES } from "./ui-scale.ts";
 import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
+
+beforeAll(async () => { await import("./next/index.tsx"); });
 
 function stubMediaViewport(initial: { width: number; height: number; coarse: boolean }) {
   const view = { ...initial };
@@ -86,7 +88,7 @@ function installViewportResizeObserver(initialWidth: number, initialHeight = 801
   vi.stubGlobal("ResizeObserver", MockResizeObserver);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     const separator = this.hasAttribute("data-separator");
-    const isViewportTarget = this === document.documentElement || this.dataset.shell === "desktop" || this.dataset.group !== undefined;
+    const isViewportTarget = this === document.documentElement || this.dataset.group !== undefined;
     const w = separator ? 4 : isViewportTarget ? width : 320;
     const left = separator ? width / 2 : 0;
     return { width: w, height, top: 0, left, right: left + w, bottom: height, x: left, y: 0, toJSON: () => ({}) };
@@ -185,6 +187,11 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
       expect(desktopViewportFitOf(fourCol - 1, remPx), `${scale} below fourCol`).toBe("chat-panel");
       expect(desktopViewportFitOf(chatPanel, remPx), `${scale} at chatPanel`).toBe("chat-panel");
       expect(desktopViewportFitOf(chatPanel - 1, remPx), `${scale} below chatPanel`).toBe("compact");
+      const withWork = (width: number) => desktopPanePresentationOf(desktopViewportFitOf(width, remPx), true);
+      expect(withWork(fourCol), scale).toEqual({ showListColumn: true, showChatColumn: true });
+      expect(withWork(fourCol - 1), scale).toEqual({ showListColumn: false, showChatColumn: true });
+      expect(withWork(chatPanel), scale).toEqual({ showListColumn: false, showChatColumn: true });
+      expect(withWork(chatPanel - 1), scale).toEqual({ showListColumn: false, showChatColumn: false });
     }
     expect(desktopChatPanelMinWidthPx(0)).toBe(609);
     expect(desktopViewportFitOf(740, UI_SCALE_ROOT_PX.md)).toBe("chat-panel");
@@ -194,53 +201,16 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(desktopViewportFitOf(480, UI_SCALE_ROOT_PX.md)).toBe("compact");
     expect(desktopViewportFitOf(0, UI_SCALE_ROOT_PX.md)).toBe("all-columns");
     expect(desktopViewportFitOf(Number.NaN, UI_SCALE_ROOT_PX.md)).toBe("all-columns");
-
-    expect(desktopPanePresentationOf("all-columns", false)).toEqual({
-      showListColumn: true,
-      showListToggle: false,
-      showChatColumn: true,
-      workPanelLayout: "side",
-    });
-    expect(desktopPanePresentationOf("all-columns", true)).toEqual({
-      showListColumn: true,
-      showListToggle: false,
-      showChatColumn: true,
-      workPanelLayout: "side",
-    });
-    expect(desktopPanePresentationOf("chat-panel", false)).toEqual({
-      showListColumn: true,
-      showListToggle: false,
-      showChatColumn: true,
-      workPanelLayout: "side",
-    });
-    expect(desktopPanePresentationOf("chat-panel", true)).toEqual({
-      showListColumn: false,
-      showListToggle: true,
-      showChatColumn: true,
-      workPanelLayout: "side",
-    });
-    expect(desktopPanePresentationOf("compact", false)).toEqual({
-      showListColumn: false,
-      showListToggle: true,
-      showChatColumn: true,
-      workPanelLayout: "sheet",
-    });
-    expect(desktopPanePresentationOf("compact", true)).toEqual({
-      showListColumn: false,
-      showListToggle: true,
-      showChatColumn: false,
-      workPanelLayout: "sheet",
-    });
   });
 
   it("S3: at 740px Default shows ProjectList when panel is closed, auto-collapses ProjectList on opening WorkPanel to keep Chat and WorkPanel side by side with zero occlusion", async () => {
     applyUiScale("md");
     localStorage.setItem("agent-hub.rightRail", "closed");
     const user = userEvent.setup();
-    const { rendered } = bootWorkbench(740);
+    const { rendered, resizeViewport } = bootWorkbench(740);
 
     const desktopShell = await waitFor(() => {
-      const el = rendered.container.querySelector<HTMLElement>('[data-shell="desktop"]');
+      const el = rendered.container.querySelector<HTMLElement>('[data-area="workbench"]');
       expect(el).not.toBeNull();
       return el!;
     });
@@ -249,65 +219,89 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(rendered.container.querySelector('[data-shell="mobile"]')).toBeNull();
 
     // Panel closed at 740px: ProjectList + Conversation fit without collapsing anything.
-    expect(await screen.findByRole("region", { name: "Project managers" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Show project list/ })).toBeNull();
+    expect(await screen.findByRole("navigation", { name: "Projects" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Open projects/ })).toBeNull();
 
     // Opening WorkPanel at 740px auto-collapses ProjectList so Conversation and WorkPanel stay side by side.
-    await user.click(await screen.findByRole("button", { name: /Show work panel/ }));
-    const panel = await screen.findByRole("complementary", { name: "Work panel" });
-    expect(panel).toHaveAttribute("data-layout", "side");
+    await user.click(await screen.findByRole("button", { name: /Work/ }));
+    const panel = await screen.findByRole("region", { name: "Work" });
+    expect(screen.getByRole("separator", { name: "Resize side panel" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Message" }).closest("[inert]")).toBeNull();
     expect(screen.getByRole("main")).toBeVisible();
     expect(rendered.container.querySelector('[data-panel][id="list"]')).toBeNull();
-    const listToggle = await screen.findByRole("button", { name: /Show project list/ });
+    const listToggle = await screen.findByRole("button", { name: /Open projects/ });
     expect(listToggle).toBeVisible();
     expect(within(panel).getByRole("heading", { name: "Work" })).toBeVisible();
-    expect(within(panel).getByRole("button", { name: "Close work panel" })).toBeVisible();
+    expect(within(panel).getByRole("button", { name: "Close" })).toBeVisible();
     expect(desktopShell.style.minWidth).toBe("");
 
-    // Clicking Show project list opens the left drawer on demand and Escape dismisses it.
+    // Clicking Open projects opens the left drawer on demand and Escape dismisses it.
     await user.click(listToggle);
-    expect(await screen.findByRole("region", { name: "Project managers" })).toBeVisible();
+    expect(await screen.findByRole("navigation", { name: "Projects" })).toBeVisible();
     await user.keyboard("{Escape}");
+    expect(screen.queryByRole("navigation", { name: "Projects" })).toBeNull();
+
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    resizeViewport(793);
+    expect(screen.getByRole("navigation", { name: "Projects" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open projects" })).toBeNull();
+    resizeViewport(792);
+    expect(screen.queryByRole("navigation", { name: "Projects" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open projects" })).toBeVisible();
+    resizeViewport(608);
+    expect(composer.closest("[inert]")).toBeInTheDocument();
+    expect(screen.queryByRole("separator", { name: "Resize side panel" })).toBeNull();
+    await user.click(within(panel).getByRole("button", { name: "Open projects" }));
+    expect(await screen.findByRole("navigation", { name: "Projects" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("navigation", { name: "Projects" })).toBeNull();
+    resizeViewport(609);
+    expect(composer.closest("[inert]")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Message" })).toBe(composer);
+    expect(screen.getByRole("separator", { name: "Resize side panel" })).toBeVisible();
 
     // Closing WorkPanel restores ProjectList side by side automatically.
-    await user.click(within(panel).getByRole("button", { name: "Close work panel" }));
-    expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
-    expect(await screen.findByRole("region", { name: "Project managers" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Show project list/ })).toBeNull();
+    await user.click(within(panel).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("region", { name: "Work" })).toBeNull();
+    expect(await screen.findByRole("navigation", { name: "Projects" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Open projects/ })).toBeNull();
   });
 
-  it("S4: below 609px Default (580px and 480px) folds ProjectList, opens WorkPanel as a full .shell-frame sheet with zero sliced chat text, preserves drafts, and sends two consecutive turns", async () => {
+  it("S4: below 609px Default (580px and 480px) folds ProjectList, opens WorkPanel as a full pane with zero sliced chat text, preserves drafts, and sends two consecutive turns", async () => {
     applyUiScale("md");
     localStorage.setItem("agent-hub.rightRail", "closed");
     const user = userEvent.setup();
     const { api, resizeViewport, rendered } = bootWorkbench(1440);
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    act(() => FakeWebSocket.last.open());
     const main = await screen.findByRole("main");
-    const composer = within(main).getByRole("textbox", { name: "Message" });
+    const composer = await within(main).findByRole("textbox", { name: "Message" });
     await user.type(composer, "Draft kept across resize");
 
     resizeViewport(740);
-    expect(rendered.container.querySelector('[data-shell="desktop"]')).not.toBeNull();
+    expect(rendered.container.querySelector('[data-area="workbench"]')).not.toBeNull();
     expect(composer).toHaveValue("Draft kept across resize");
 
     resizeViewport(580);
-    expect(rendered.container.querySelector('[data-shell="desktop"]')).not.toBeNull();
+    expect(rendered.container.querySelector('[data-area="workbench"]')).not.toBeNull();
     expect(rendered.container.querySelector('[data-shell="mobile"]')).toBeNull();
     expect(rendered.container.querySelector('[data-panel][id="list"]')).toBeNull();
-    await user.click(await screen.findByRole("button", { name: /Show work panel/ }));
-    const sheetPanel = await screen.findByRole("complementary", { name: "Work panel" });
-    expect(sheetPanel).toHaveAttribute("data-layout", "sheet");
-    expect(rendered.container.querySelector('[data-panel][id="chat"]')).toBeNull();
+    await user.click(await screen.findByRole("button", { name: /Work/ }));
+    const sheetPanel = await screen.findByRole("region", { name: "Work" });
+    expect(sheetPanel.closest("[inert]")).toBeNull();
+    expect(screen.queryByRole("separator", { name: "Resize side panel" })).toBeNull();
+    expect(composer.closest("[inert]")).toBeInTheDocument();
     expect(within(sheetPanel).getByRole("heading", { name: "Work" })).toBeVisible();
-    expect(within(sheetPanel).getByRole("button", { name: "Close work panel" })).toBeVisible();
-    await user.click(within(sheetPanel).getByRole("button", { name: "Close work panel" }));
+    expect(within(sheetPanel).getByRole("button", { name: "Close" })).toBeVisible();
+    await user.click(within(sheetPanel).getByRole("button", { name: "Close" }));
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft kept across resize");
 
     resizeViewport(480);
-    expect(rendered.container.querySelector('[data-shell="desktop"]')).not.toBeNull();
+    expect(rendered.container.querySelector('[data-area="workbench"]')).not.toBeNull();
     expect(rendered.container.querySelector('[data-shell="mobile"]')).toBeNull();
-    const toggleList = await screen.findByRole("button", { name: /Show project list/ });
+    const toggleList = await screen.findByRole("button", { name: /Open projects/ });
     await user.click(toggleList);
-    expect(await screen.findByRole("region", { name: "Project managers" })).toBeVisible();
+    expect(await screen.findByRole("navigation", { name: "Projects" })).toBeVisible();
     await user.keyboard("{Escape}");
 
     expect(composer).toHaveValue("Draft kept across resize");
@@ -318,7 +312,7 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/conversations\/1\/messages$/)).toHaveLength(2));
 
     resizeViewport(1440);
-    expect(screen.getByRole("region", { name: "Project managers" })).toBeVisible();
+    expect(screen.getByRole("navigation", { name: "Projects" })).toBeVisible();
   });
 
   it("S5: ResizeObserver produces zero React re-renders for same-tier resizes and zero child re-renders during continuous drags", async () => {
@@ -359,13 +353,14 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(hookRenders).toBe(baselineHookRenders + 2);
 
     type MemoTarget = { type: (...args: unknown[]) => unknown };
-    const composerSpy = vi.spyOn(ComposerMod.DraftComposer as unknown as MemoTarget, "type");
-    const convSpy = vi.spyOn(ConversationMod.Conversation as unknown as MemoTarget, "type");
-    const listSpy = vi.spyOn(ProjectListMod.ProjectRow as unknown as MemoTarget, "type");
-    const activeSpy = vi.spyOn(ActiveTabMod.ActiveTab as unknown as MemoTarget, "type");
+    const composerSpy = vi.spyOn(Editor, "InputEditor");
+    const convSpy = vi.spyOn(Conversation, "ProjectChat");
+    const listSpy = vi.spyOn(List.ProjectRow as unknown as MemoTarget, "type");
+    const activeSpy = vi.spyOn(Work.WorkPage as unknown as MemoTarget, "type");
 
     const { resizeViewport: resizeApp } = bootWorkbench(1440);
-    await screen.findByRole("main");
+    await screen.findByRole("region", { name: "Work" });
+    for (const spy of [composerSpy, convSpy, listSpy, activeSpy]) expect(spy).toHaveBeenCalled();
     composerSpy.mockClear();
     convSpy.mockClear();
     listSpy.mockClear();
@@ -481,20 +476,21 @@ describe("desktop zero-clip floor regression (unchanged rules)", () => {
     expect(result.current).toBe(true);
 
     resize(1024, 768, true);
-    expect(result.current).toBe(false);
+    expect(result.current).toBe(true);
+    expect(renderHook(() => useMobileShell()).result.current).toBe(false);
   });
 
-  it("R2: opens QuotaPopover cleanly from Sidebar at desktop minimum width without throwing", async () => {
+  it("R2: opens Usage from Projects at desktop minimum width without throwing", async () => {
     const user = userEvent.setup();
     const resetsAt = Math.floor(Date.now() / 1000) + 3600;
     bootWorkbench(960, "#/c/1", { quota: { utilization: 0.42, resetsAt, status: "allowed" } });
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     act(() => FakeWebSocket.last.open());
 
-    const rail = await screen.findByRole("navigation", { name: "Workspace" });
+    const rail = await screen.findByRole("navigation", { name: "Projects" });
     const usageButton = await within(rail).findByRole("button", { name: /usage/i });
     await user.click(usageButton);
-    expect(await screen.findByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "42");
+    expect(await screen.findByRole("progressbar", { name: /^Used in 5 hours/ })).toHaveAttribute("aria-valuenow", "42");
   });
 
   it("R3: tolerates corrupt or throwing localStorage for pane widths and ui scale and returns stable store references", () => {

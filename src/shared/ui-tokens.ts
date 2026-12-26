@@ -310,7 +310,6 @@ export const MOTION_MS = {
   press: 120,
   enter: 120,
   surface: 160,
-  hop: 520,
   pour: 700,
 } as const;
 
@@ -851,14 +850,6 @@ export const OPTICAL_ALPHA_ALLOWLIST: readonly OpticalAlphaEntry[] = [
     cssTargets: [
       {
         selector: "@keyframes",
-        properties: ["opacity"],
-      },
-      {
-        selector: ".hourglass-pour",
-        properties: ["opacity"],
-      },
-      {
-        selector: ".hourglass-trickle",
         properties: ["opacity"],
       },
       {

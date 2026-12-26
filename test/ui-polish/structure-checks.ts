@@ -1,6 +1,7 @@
 // Structure checks over boxes the page reports (in-page.ts collectStructureInPage): line weight, framed boxes inside
 // framed boxes, near-miss left edges in a column, and composers side by side that leave their shared row. Pure functions,
 // so they are tested without a browser.
+import { UI_TARGET } from "../../src/shared/ui-target.ts";
 import { CONCENTRIC_RADIUS_TOLERANCE_PX, TYPE_ROLES, TYPE_SCALE_REM } from "../../src/shared/ui-tokens.ts";
 import type { RawHit } from "./checks.ts";
 import {
@@ -296,8 +297,10 @@ function buildAllowedTypeCombos(rootPx: number): AllowedTypeCombo[] {
 }
 
 /** Postcondition: flags shell text samples whose (fontSize, fontWeight, lineHeight) triple falls outside TYPE_ROLES. */
-export function typeRoleComboHits(samples: readonly TypeRoleSample[], rootPx: number): RawHit[] {
-  const combos = buildAllowedTypeCombos(rootPx);
+export function typeRoleComboHits(samples: readonly TypeRoleSample[], rootPx: number, desktop = false): RawHit[] {
+  const combos: AllowedTypeCombo[] = desktop
+    ? Object.values(UI_TARGET.typeRem).map(role => ({ fontSize: role.size * rootPx, fontWeight: role.weight, lineHeight: role.line * rootPx }))
+    : buildAllowedTypeCombos(rootPx);
   const hits: RawHit[] = [];
   for (const sample of samples) {
     if (sample.isFormField && Math.abs(sample.fontSize - 16) < 0.05) continue;
@@ -312,7 +315,7 @@ export function typeRoleComboHits(samples: readonly TypeRoleSample[], rootPx: nu
       hits.push({
         check: "type-role-combo",
         rect: sample.rect,
-        evidence: `${sample.label} (${+sample.fontSize.toFixed(2)}px / w${sample.fontWeight} / lh ${+sample.lineHeight.toFixed(2)}px) 不在 TYPE_ROLES 允许组合内`,
+        evidence: `${sample.label} (${+sample.fontSize.toFixed(2)}px / w${sample.fontWeight} / lh ${+sample.lineHeight.toFixed(2)}px) 不在 ${desktop ? "UI_TARGET.typeRem" : "TYPE_ROLES"} 允许组合内`,
       });
     }
   }

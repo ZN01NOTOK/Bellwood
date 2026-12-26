@@ -37,7 +37,7 @@ export interface FilesLocation {
 }
 
 interface ProjectFilesPanelProps {
-  layout: "side" | "sheet" | "page";
+  layout: "page";
   deviceKey: DeviceKey;
   pmId: PmId;
   folders: readonly ProjectFolder[];
@@ -112,8 +112,8 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
     onBack={() => select(null)} backLabel="Back to files" onClose={onClose} />;
   const pending = term ? search.isPending || search.data?.query !== term : dir.isPending;
   const failed = term ? search.isError : dir.isError;
-  return <WorkPanel label="Files" layout={layout} header={<WorkPanelDetailHeader onBack={onBack ?? (layout === "page" ? onClose : undefined)} backLabel="Back to conversation"
-    onClose={layout !== "page" ? onClose : undefined} title={<h1 className="type-panel-title truncate text-foreground">Files</h1>}
+  return <WorkPanel label="Files" layout={layout} header={<WorkPanelDetailHeader onBack={onBack ?? onClose} backLabel="Back to conversation"
+    title={<h1 className="type-panel-title truncate text-foreground">Files</h1>}
     actions={<Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh" disabled={!folder} onClick={refresh}><RefreshCw {...HEADER_ICON} /></Button>} />}>
     {folder && <>
       <div className="panel-col-pad space-y-2 py-3">

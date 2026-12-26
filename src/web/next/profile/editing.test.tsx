@@ -108,6 +108,30 @@ it("trims role names before rejecting duplicates and keeps a failed creation in 
   expect(screen.getByLabelText("Name")).toHaveValue("reviewer");
 });
 
+it("archives a desktop role only after confirmation and lets a failed request be retried", async () => {
+  let role = makeWorkerRoleDetail({ id: 7, name: "reviewer" });
+  api.getWorkerRoles = () => ({ status: 200, body: { roles: [role] } });
+  api.getWorkerRole = () => ({ status: 200, body: role });
+  const archive = vi.spyOn(api, "deleteWorkerRole").mockReturnValueOnce(failed).mockImplementation(() => {
+    role = { ...role, archivedAt: Date.now() };
+    return { status: 200, body: { roleId: role.id, name: role.name, alreadyArchived: false } };
+  });
+  render(<Roles {...props} projectId={1} />);
+  await click("reviewer");
+  await pointerClick(await button("More"));
+  await pointerClick(await screen.findByRole("menuitem", { name: "Archive" }));
+  expect(await screen.findByText("Archive reviewer?")).toBeVisible();
+  expect(archive).not.toHaveBeenCalled();
+  await settle();
+  await pointerClick(await button("Archive"));
+  await screen.findByText(/Couldn’t archive role/);
+  expect(archive).toHaveBeenCalledTimes(1);
+  await settle();
+  await pointerClick(await button("Try again"));
+  await screen.findByText("Archived");
+  expect(api.callsTo("DELETE", /^\/api\/projects\/1\/roles\/7$/)).toHaveLength(2);
+});
+
 it("keeps a role draft while saving memory and a memory draft while the role is updated", async () => {
   let role = makeWorkerRoleDetail({ name: "builder", summary: "original", memory: "- [rule] base" });
   api.getWorkerRoles = () => ({ status: 200, body: { roles: [role] } });

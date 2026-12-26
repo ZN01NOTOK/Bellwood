@@ -1,5 +1,5 @@
 // Shared primitives guard docs/ui-standard.md: registered radii, pill and circle controls, 1px lines, neutral focus, unified 32px control height, custom dropdowns.
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { useState } from "react";
@@ -10,28 +10,27 @@ import { INLINE_LINK_CLASS } from "../components/Deliverables.tsx";
 import { HEADER_TOOL_CLASS, SCROLLBAR_IDLE_HIDE_MS } from "../limits.ts";
 import { useAutoHideScrollbars } from "../useAutoHideScrollbars.ts";
 import { Button, buttonVariants } from "./button.tsx";
-import { Dialog, DialogContent } from "./dialog.tsx";
+import { Dialog, DialogContent, TargetWindow } from "./dialog.tsx";
 import { Drawer, DrawerContent, DrawerTitle } from "./drawer.tsx";
 import { Input, Textarea } from "./input.tsx";
+import { Menu, MenuChoice } from "./menu.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select.tsx";
-import { Switch } from "./switch.tsx";
+import { Switch, TargetSwitch } from "./switch.tsx";
 
 const classOf = (el: HTMLElement) => el.className.split(/\s+/);
 
 describe("界面标准：共用组件", () => {
-  it("shapes desktop controls as pills and circles and marks selection with a filled pill and soft shadow", () => {
+  it("keeps mobile row selection and desktop rail selection on their own tokens", () => {
     const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
     expect(HEADER_TOOL_CLASS.split(" ")).toEqual(expect.arrayContaining(["size-8", "rounded-full", "aria-expanded:bg-hover-strong"]));
-    for (const file of ["../components/Sidebar.tsx", "../components/SidebarFooter.tsx"]) expect(read(file)).not.toMatch(/rounded-(?:sm|panel)\b/);
     expect(read("../components/ProjectList.tsx")).toContain('"project-row flex min-w-0 items-center gap-1 rounded-pill');
-    expect(read("../components/SettingsDialog.tsx")).toMatch(/"settings-cat [^"]*\brounded-pill\b/);
     expect(read("../components/Messages.tsx")).toContain('export const BUBBLE = "rounded-bubble ');
     const css = read("../styles.css");
-    for (const selector of ["@utility row-selected", '[data-shell="desktop"] .work-panel-tab[data-state="active"]', '  .settings-cat[data-state="active"]']) {
-      const block = css.slice(css.indexOf(`${selector} {`), css.indexOf("}", css.indexOf(`${selector} {`)));
-      expect(block, selector).toContain("box-shadow: var(--shadow-selected);");
-      expect(block, selector).not.toContain("--attention:");
-    }
+    const selected = /@utility row-selected \{([^}]*)\}/.exec(css)?.[1];
+    expect(selected).toContain("box-shadow: var(--shadow-selected);");
+    expect(selected).not.toContain("--attention:");
+    const target = read("./target.css");
+    expect(target).toMatch(/\.t-row\[data-selected\]\[data-rail\] \.t-row-main \{[^}]*background: var\(--t-selected-row\);[^}]*box-shadow: var\(--t-shadow-selected-row\);/);
     expect(css).not.toMatch(/\.work-panel-tab \{\s*border-radius: var\(--radius-sm\)/);
   });
 
@@ -111,15 +110,15 @@ describe("界面标准：共用组件", () => {
     const name = "Long model name ".repeat(5) + "Pro";
     const description = "Supports long conversations";
     render(
-      <Select defaultOpen>
-        <SelectTrigger aria-label="Model"><SelectValue /></SelectTrigger>
-        <SelectContent>
-          <SelectItem value="pro" title={description}>{name}</SelectItem>
-        </SelectContent>
-      </Select>,
+      <Menu open trigger={<button>Model</button>}>
+        <MenuChoice name={name} title={description} checked onSelect={vi.fn()} />
+      </Menu>,
     );
-    const option = await screen.findByRole("option", { name });
-    expect(option.title).toContain(name);
+    const option = await screen.findByRole("menuitemradio", { name });
+    const label = screen.getByText(name);
+    Object.defineProperty(label, "scrollWidth", { value: 500 });
+    fireEvent.pointerEnter(label);
+    expect(label.title).toBe(name);
     expect(option.title).toContain(description);
   });
 
@@ -244,9 +243,9 @@ describe("界面标准：共用组件", () => {
     expect(classOf(screen.getByRole("button", { name: "内嵌图标" }))).toEqual(expect.arrayContaining(["size-8", "rounded-pill"]));
   });
 
-  it("uses the desktop primary fill for user text bubbles without recoloring attachment thumbnails", () => {
+  it("uses the registered desktop message fill and keeps the phone bubble fill", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\[data-shell="desktop"\] \[data-bubble\]\.bg-bubble-me\s*\{[^}]*background-color: var\(--action-primary\);[^}]*color: var\(--action-ink\);/);
+    expect(readFileSync("src/web/ui/target.css", "utf8")).toMatch(/\.t-own \{[^}]*background: var\(--t-own\);[^}]*color: var\(--t-body\);/);
     expect(css).toContain("--color-bubble-me: var(--panel);");
   });
 
@@ -289,6 +288,7 @@ describe("界面标准：共用组件", () => {
         </Select>
         <Switch aria-label="Disabled switch off" checked={false} disabled onCheckedChange={() => {}} />
         <Switch aria-label="Disabled switch on" checked={true} disabled onCheckedChange={() => {}} />
+        <TargetSwitch aria-label="Desktop switch" checked disabled onCheckedChange={vi.fn()} />
       </>,
     );
 
@@ -306,6 +306,7 @@ describe("界面标准：共用组件", () => {
       screen.getByRole("combobox", { name: "Disabled plain select" }),
       screen.getByRole("switch", { name: "Disabled switch off" }),
       screen.getByRole("switch", { name: "Disabled switch on" }),
+      screen.getByRole("switch", { name: "Desktop switch" }),
     ];
     for (const el of controls) {
       expect(el).toBeDisabled();
@@ -347,8 +348,9 @@ describe("界面标准：共用组件", () => {
     expect(css).toMatch(/\.switch-track-on:hover:not\(:disabled\)\s*\{[^}]*background-color:\s*var\(--control-positive-hover\);/);
     expect(css).toMatch(/\.switch-track-on:active:not\(:disabled\)\s*\{[^}]*background-color:\s*var\(--control-positive-press\);/);
     expect(css).toMatch(/\.switch-track-on:disabled\s*\{[^}]*background-color:\s*var\(--disabled-foreground\);/);
-    expect(screen.getByRole("switch", { name: "Disabled switch on" })).toHaveClass("desktop-switch");
-    expect(css).toMatch(/:is\(\.desktop-switch, \.settings-switch\)\.switch-track-on:not\(:disabled\)[^{]*\{[^}]*background-color:\s*var\(--preferences-switch\)/);
+    expect(screen.getByRole("switch", { name: "Desktop switch" })).toHaveClass("t-switch");
+    expect(readFileSync("src/web/ui/target.css", "utf8")).toMatch(/\.t-switch:disabled > \.t-switch-thumb \{ background: var\(--t-rim\);/);
+    expect(css).toMatch(/\.settings-switch\.switch-track-on:not\(:disabled\)[^{]*\{[^}]*background-color:\s*var\(--preferences-switch\)/);
   });
 
 
@@ -395,12 +397,12 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(css).not.toMatch(/\b100vh\b/);
   });
 
-  it("安全区：--safe-top / --safe-bottom 一处从 env() 取，主区和左栏抽屉上下各垫一份，组件里不直接写 env()", () => {
+  it("安全区：--safe-top / --safe-bottom 一处从 env() 取，主区和手机导航上下各垫一份，组件里不直接写 env()", () => {
     expect(css).toMatch(/--safe-top:\s*env\(safe-area-inset-top, 0px\)/);
     expect(css).toMatch(/--safe-bottom:\s*env\(safe-area-inset-bottom, 0px\)/);
     expect(css).toMatch(/\.chat-main\s*\{[^}]*padding-top:\s*var\(--safe-top\)[^}]*padding-bottom:\s*var\(--safe-bottom\)/s);
-    expect(readFileSync("src/web/components/Sidebar.tsx", "utf8")).toMatch(/pb-\[var\(--safe-bottom\)\]/);
-    for (const file of ["Sidebar", "ProjectList", "WorkPanel", "ActiveTab", "CompletedTab", "InfoTab", "WorkerDetail", "Conversation", "WorkerConversation", "Composer", "RouterWorkbench", "RouterDecisionCard"]) {
+    expect(readFileSync("src/web/mobile/TabBar.tsx", "utf8")).toContain("pb-[var(--safe-bottom)]");
+    for (const file of ["ProjectList", "WorkPanel", "ActiveTab", "CompletedTab", "InfoTab", "WorkerDetail", "Conversation", "WorkerConversation", "Composer", "RouterWorkbench", "RouterDecisionCard"]) {
       expect(readFileSync(`src/web/components/${file}.tsx`, "utf8"), `${file} 不直接写 env(`).not.toContain("env(");
     }
   });
@@ -413,7 +415,7 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(swift).toContain("webView.underPageBackgroundColor");
   });
 
-  it("dims the full workspace behind the project drawer", () => {
+  it("dims the workspace behind mobile dialogs and the desktop Settings window", () => {
     const { unmount: unmountModal } = render(
       <Dialog open>
         <DialogContent title="Modal">Body</DialogContent>
@@ -428,30 +430,14 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(classOf(modalOverlay)).not.toContain("drawer-scrim");
     unmountModal();
 
-    const { unmount: unmountSettings } = render(
-      <Dialog open>
-        <DialogContent workspace="settings" title="Settings">Body</DialogContent>
-      </Dialog>,
-    );
-    const settingsOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
-    expect(classOf(settingsOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-0", "bottom-0", "settings-scrim", "bg-[rgb(28_25_23_/_0.46)]", "dark:bg-[rgb(0_0_0_/_0.58)]"]));
-    expect(classOf(settingsOverlay)).not.toContain("drawer-scrim");
-    expect(settingsOverlay.querySelector(".settings-window-strip[data-window-drag]")).not.toBeNull();
-    unmountSettings();
-
-    const { unmount: unmountDrawer } = render(
-      <Dialog open>
-        <DialogContent workspace="drawer" title="Drawer">Body</DialogContent>
-      </Dialog>,
-    );
-    const drawerOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
-    expect(classOf(drawerOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-0", "bottom-0", "bg-transparent", "drawer-scrim"]));
-    expect(classOf(drawerOverlay)).not.toContain("bg-[rgb(28_25_23_/_0.3)]");
-    unmountDrawer();
-
-    expect(css).toMatch(
-      /\.drawer-scrim::before \{[^}]*inset: 0;/s,
-    );
+    render(<TargetWindow open width="settings" label="Settings" onClose={vi.fn()}>Body</TargetWindow>);
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    expect(settings).toHaveClass("t-window");
+    expect(settings).toHaveAttribute("data-width", "settings");
+    expect(document.querySelector(".t-scrim")).not.toBeNull();
+    const target = readFileSync("src/web/ui/target.css", "utf8");
+    expect(target).toMatch(/\.t-scrim \{[^}]*inset: 0;[^}]*background: var\(--t-shadow-scrim\);/);
+    expect(css).toContain('html[data-macos-app="true"] .t-window[data-width="settings"]');
   });
 
   it("触屏（pointer: coarse）下 input / textarea / select 一律 16px，防 iOS 聚焦放大；电脑上仍按组件自身字号角色渲染", () => {
@@ -493,7 +479,7 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
   });
 
   it("没有悬停才出现的操作（仅项目列表行的快捷按键按媒体悬停规范显隐）", () => {
-    for (const file of ["Messages", "WorkPanel", "ActiveTab", "CompletedTab", "InfoTab", "WorkerDetail", "Sidebar", "ProjectList", "Composer", "Conversation", "RouterWorkbench", "RouterDecisionCard"]) {
+    for (const file of ["Messages", "WorkPanel", "ActiveTab", "CompletedTab", "InfoTab", "WorkerDetail", "ProjectList", "Composer", "Conversation", "RouterWorkbench", "RouterDecisionCard"]) {
       expect(readFileSync(`src/web/components/${file}.tsx`, "utf8")).not.toMatch(/group-hover:(opacity|visible)|opacity-0/);
     }
   });

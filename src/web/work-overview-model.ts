@@ -5,7 +5,7 @@ import {
   type TaskGraph,
   type TaskNode,
 } from "../shared/index.ts";
-import type { StepCard, WaitingCard } from "./waiting-cards.ts";
+import type { StepCard, StepForYou, WaitingCard } from "./waiting-cards.ts";
 import { stripMarkdown } from "./plainText.ts";
 import type { WorkerEntry } from "./selectors.ts";
 import { activeWorkOf, showStepUserCard, type CompletedDay } from "./work-panel-model.ts";
@@ -92,7 +92,7 @@ function firstLine(text: string): string {
 
 type WaitingRows = Pick<WorkWaiting, "cards" | "steps">;
 
-function waitingRowOf({ cards, steps }: WaitingRows, node: TaskNode): WaitingCard | StepCard | undefined {
+export function waitingRowOf({ cards, steps }: { cards: readonly WaitingCard[]; steps: readonly StepForYou[] }, node: TaskNode): WaitingCard | StepForYou | undefined {
   const { sandboxApproval, userBlocker, gateAskMessageId } = node;
   if (sandboxApproval) return cards.find(card => card.sandbox?.approvalId === sandboxApproval.id);
   if (userBlocker) return steps.find(step => step.blockerId === userBlocker.id);
@@ -134,7 +134,7 @@ export function decisionsOf(waiting: WaitingRows, graphs: readonly TaskGraph[]):
   return result;
 }
 
-function graphItemOf(graph: TaskGraph): GraphWorkItem {
+export function graphItemOf(graph: TaskGraph): GraphWorkItem {
   let best: { node: TaskNode; status: WorkStatus } | null = null;
   for (const node of graph.nodes.toSorted((a, b) => a.sortOrder - b.sortOrder)) {
     const status = nodeWorkStatusOf(node, graph.status);

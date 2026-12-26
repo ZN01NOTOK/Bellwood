@@ -1,6 +1,8 @@
 // 界面清单（docs/ui-polish-loop-design.md 第 3.1 节）：要截、要评的每一个界面只在这里登记一次。
 // 截图命令、评委分批、给用户看的清单都从这一份数据来。
 // 不变量：id 全局唯一、以所属区域开头；一个界面在一个视口下出一张图，“一张图”的身份是 `<id>@<视口>`。
+import { LOG, COMPOSER, DIALOG, btn, waitCharts, stickBottom, typeInComposer } from "./screen-actions.ts";
+import { PHONE_STEPS } from "./phone-steps.ts";
 import { JUDGE_MAX_CONCURRENT, type ViewportName } from "./limits.ts";
 
 export const SCREEN_AREAS = [
@@ -65,6 +67,7 @@ export type ScreenStep =
   /** 打开网址的 # 部分；`{c.lin}` 这样的占位换成种子里的编号（seed.ts 的 SeedResult.ids）。 */
   | { goto: string }
   | { click: string }
+  | { guardedClick: string }
   | { clickIfPresent: string }
   | { hover: string }
   | { focus: string }
@@ -73,6 +76,7 @@ export type ScreenStep =
   /** Moves the pointer onto the element and holds the button down, for the pressed state on touch screens. */
   | { hold: string }
   | { scroll: { target: string; to: "top" | "bottom" | number } }
+  | { scrollIntoView: string }
   | { drag: { files: readonly string[]; over: string; drop?: boolean } }
   /** 套一个命名补丁（patches.ts）：真守护进程撑不住的瞬时状态。 */
   | { patch: string }
@@ -84,7 +88,7 @@ export type ScreenStep =
   | { hidden: string }
   /**
    * Presses the browser's next-control key (Tab; Alt+Tab in WebKit, whose Tab skips buttons) until this element has focus,
-   * and fails unless it shows a visible focus mark (scripts/verify-settings-keyboard.ts focusMarkVisible).
+   * and fails unless it shows a visible focus mark.
    */
   | { tabTo: string }
   /** As tabTo, moving backward (Shift+Tab). WebKit's Alt+Tab does not wrap inside a dialog's focus trap. */
@@ -125,22 +129,18 @@ const WIDTH_CATEGORIES = [
   { id: "security", tab: "Security & Access" },
 ] as const;
 const WIDTH_DIALOG_CASES = [
-  { key: "w960-sm", scale: "sm", viewport: "narrow", layout: "side", label: "Compact at 960px, categories beside" },
-  { key: "w960-xl", scale: "xl", viewport: "narrow", layout: "side", label: "XL at 960px, categories beside" },
-  { key: "w700-sm", scale: "sm", viewport: "slim", layout: "top", label: "Compact at 700px, categories on top" },
-  { key: "w700-xl", scale: "xl", viewport: "slim", layout: "top", label: "XL at 700px, categories on top" },
+  { key: "w960-sm", scale: "sm", viewport: "narrow", label: "Compact at 960px, categories beside" },
+  { key: "w960-xl", scale: "xl", viewport: "narrow", label: "XL at 960px, categories beside" },
+  { key: "w700-sm", scale: "sm", viewport: "slim", label: "Compact at 700px, categories beside" },
+  { key: "w700-xl", scale: "xl", viewport: "slim", label: "XL at 700px, categories beside" },
 ] as const;
-/** Every stop of the expanded New PM form with two computers and a valid name, in Tab order; Look is one step back from Name. */
+/** Tab order with two computers and a valid name. */
 const NEW_PM_KEYBOARD_STOPS = [
   { id: "name", role: "textbox", name: "Name" },
-  { id: "device", role: "combobox", name: "Device" },
-  { id: "folder", role: "textbox", name: "Main folder" },
-  { id: "choose", role: "button", name: "Choose…" },
-  { id: "more", role: "button", name: "More settings" },
-  { id: "provider", role: "combobox", name: "Provider" },
-  { id: "model", role: "combobox", name: "Model" },
-  { id: "effort", role: "combobox", name: "Effort" },
   { id: "persona", role: "textbox", name: "Memory" },
+  { id: "device", role: "button", name: "Studio Mac" },
+  { id: "folder", role: "button", name: "Main folder" },
+  { id: "model", role: "button", name: "Model" },
   { id: "create", role: "button", name: "Create" },
   { id: "close", role: "button", name: "Close" },
 ] as const;
@@ -150,21 +150,21 @@ const WIDTH_SHOTS: readonly ScreenSpec[] = [
     WIDTH_CATEGORIES.map((cat) => s(`settings.${c.key}-${cat.id}`, `Settings: ${cat.tab}, ${c.label}`, [c.viewport], "normal", "standard", `localStorage presets ${c.scale}, open ${cat.tab}`, "弹窗")),
   ),
   ...NEW_PM_KEYBOARD_STOPS.map((stop, i) =>
-    s(`new-pm.kb-${String(i + 1).padStart(2, "0")}-${stop.id}`, `New PM keyboard: ${stop.name} focused`, D, "normal", "two-devices", `Click +, type a name, expand More settings, focus Name, then Tab to ${stop.name}`, "弹窗"),
+    s(`new-pm.kb-${String(i + 1).padStart(2, "0")}-${stop.id}`, `New PM keyboard: ${stop.name} focused`, D, "normal", "two-devices", `Click +, type a name, focus Name, then Tab to ${stop.name}`, "弹窗"),
   ),
 ];
 
 export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("shell.loading", "整页加载中", DM, "loading", "standard", "打开首页，补丁 state-pending 让 /api/state 不回"),
   s("shell.signed-out", "没登录", DM, "error", "standard", "不带登录 cookie 打开首页"),
-  s("shell.load-error", "连不上守护进程", D, "error", "standard", "补丁 state-500，出现 Retry"),
+  s("shell.load-error", "连不上守护进程", D, "error", "standard", "补丁 state-500，出现 Try again"),
   s("shell.work-closed", "右栏关闭：对话顶栏保留工作面板开关按钮", D, "normal", "standard", "#/c/1，localStorage 预置右侧面板关闭"),
   s("shell.resize-min", "拖宽下限：左栏与右侧面板宽度低于下限被夹紧", D, "normal", "standard", "#/c/1，localStorage 预置低于下限的宽度"),
   s("shell.resize-max", "拖宽上限：左栏宽度超出上限被夹紧到 25rem", D, "normal", "standard", "#/c/1，localStorage 预置超过上限的宽度（右侧关）"),
   s("sidebar.normal", "左栏：置顶分组、排序、等你和时间混排", D, "normal", "standard", "#/c/1；已读时间预置成只剩一个没看过", "左栏整列"),
   s("sidebar.fresh", "左栏：只有一个刚建的项目经理", D, "empty", "fresh", "点开本机列表"),
-  s("sidebar.search", "左栏：搜索有结果", D, "normal", "standard", "搜索框输入“小”"),
-  s("sidebar.search-empty", "左栏：搜索没结果", D, "empty", "standard", "搜索框输入“zzz”"),
+  s("sidebar.search", "Search work history: results", D, "normal", "stress", "Open Done and search for 抓取"),
+  s("sidebar.search-empty", "Search work history: empty", D, "empty", "stress", "Open Done and search for zzz"),
   s("sidebar.archived", "左栏：已归档分组展开", D, "normal", "standard", "点开 Archived 组，行右边是 Deletes in 7d"),
   s("sidebar.long", "左栏：超长名字、超长预览、20 多个要滚动", DM, "long", "stress", "#/c/1，列表滚到中间，看上下渐隐"),
   s("sidebar.narrow", "左栏：窄窗口保留项目名称", ["narrow"], "normal", "standard", "#/c/1，narrow 视口（桌面窗口最小宽度）", "左栏整列"),
@@ -172,7 +172,7 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("sidebar.row-hover", "左栏：行悬停显示置顶快捷键", D, "normal", "standard", "鼠标悬停在老马一行上", "悬停行"),
   s("sidebar.switcher", "Projects: phone computer drawer", M, "normal", "two-devices", "Tap Studio Mac in the Projects header", "抽屉"),
   s("sidebar.list-mobile", "手机列表页", M, "normal", "standard", "首页（网址为空）"),
-  s("chat.normal", "对话：两栏主界面与置顶项目", DM, "normal", "standard", "#/c/1；手机从列表点进去"),
+  s("chat.normal", "对话：项目经理与待答问题", DM, "normal", "standard", "#/c/1；手机从列表点进去"),
   s("chat.empty", "对话：空对话", DM, "empty", "fresh", "#/c/1"),
   s("chat.busy", "对话：在忙，状态词流光和停止键", DM, "busy", "standard", "#/c/1，补丁 session-working"),
   s("chat.streaming", "对话：文字流式生成中", D, "busy", "standard", "#/c/1，补丁 session-streaming"),
@@ -183,16 +183,16 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("chat.progress-wakeup-waiting", "Chat: system wakeup waits below a running turn", DM, "busy", "standard", "Wait for the live card and system notice"),
   s("chat.progress-wakeup-narrow", "Chat: system wakeup on a narrow screen", ["narrow"], "busy", "standard", "Close the work panel"),
   s("chat.progress-wakeup-idle", "Chat: system wakeup starts a new turn", D, "normal", "standard", "Wait for the new turn"),
-  s("chat.progress-wakeup-open", "Chat: expanded system wakeup", D, "normal", "standard", "Open the system notice"),
+  s("chat.progress-wakeup-open", "Chat: work after a system wakeup", D, "normal", "standard", "Expand Worked for"),
   s("chat.progress-done", "对话：带清单的回合完成后收起为 Worked for", D, "normal", "standard", "#/c/1，补丁 progress-done"),
   s("chat.progress-open", "对话：完成后展开清单在 Worked for 下方", DM, "normal", "standard", "#/c/1，补丁 progress-done，点 Worked for"),
   s("chat.progress-step-open", "对话：展开单步进度查看该步过程", DM, "normal", "standard", "#/c/1，补丁 progress-done，点 Worked for 再点第 2 步"),
   s("chat.progress-hover", "对话：清单步骤行悬停与聚焦态", D, "normal", "standard", "#/c/1，补丁 progress-done，点 Worked for，聚焦第 1 步并悬停第 2 步"),
   s("chat.markdown", "对话：Markdown 全套（标题、列表、表格、引用、代码块、链接）", DM, "long", "stress", "#/c/2，滚到那条长回复"),
   s("chat.charts", "对话：mermaid 和 vega-lite 图表块", D, "normal", "stress", "#/c/2，滚到图表那条"),
-  s("chat.chart-zoom", "对话：图表放大窗", D, "normal", "stress", "点图表右上角放大", "放大窗"),
-  s("chat.thread-cards", "对话：Worker 汇报行（Done 绿点、Flagged 青黛点）", D, "normal", "standard", "#/c/1，滚到汇报那几条"),
-  s("chat.thread-cards-dark", "对话：Worker 汇报行，Carbon 深色", D, "normal", "standard", "#/c/1，localStorage 预置 carbon，滚到汇报那几条"),
+  s("chat.chart-source", "Chat: chart source", D, "normal", "stress", "Show the chart source", "Chart and source"),
+  s("chat.thread-cards", "Chat: Worker status rows", D, "normal", "standard", "#/c/1，滚到汇报那几条"),
+  s("chat.thread-cards-dark", "Chat: Worker status rows in dark mode", D, "normal", "standard", "#/c/1，localStorage 预置 carbon，滚到汇报那几条"),
   s("chat.ask-answered", "对话：提问卡已回答、已关闭", DM, "normal", "standard", "#/c/3，一张选了选项加备注，一张 Closed"),
   s("chat.decision-files", "对话：拍板卡完整正文、文件与截图嵌在相关文字旁、醒目回复框", DM, "normal", "standard", "#/c/6，柚子的带文件与截图拍板卡"),
   s("chat.user-blocker", "对话：要你动手的提醒卡", D, "normal", "standard", "#/c/4，步骤指定的厂商没登录"),
@@ -205,7 +205,7 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("chat.image-lightbox-xl", "Chat image lightbox at the XL interface scale", ["desktop", "floorXl"], "normal", "standard", "localStorage presets XL, open dashboard.png"),
   s("chat.scrolled", "对话：往上翻后出现回到底部", D, "normal", "stress", "#/c/2，滚到顶"),
   s("chat.notices", "对话：提示条（重连中、健康问题）", DM, "error", "standard", "#/c/1，补丁 ws-reconnecting、health-driver"),
-  s("chat.device-offline", "对话：别的设备离线，输入框不可用", D, "error", "two-devices", "点最左栏 Tokyo Mini，补丁 device-offline"),
+  s("chat.device-offline", "对话：别的设备离线，输入框不可用", D, "error", "two-devices", "Open Tokyo Mini with device-offline"),
   s("chat.archived", "对话：已归档，底部是归档状态条", D, "normal", "standard", "打开已归档的那个项目经理"),
   s("chat.scale-compact", "对话：界面大小 Compact", D, "normal", "standard", "#/c/1，localStorage 预置 agent-hub.uiScale"),
   s("chat.scale-xl", "对话：界面大小 XL", D, "normal", "standard", "#/c/1，localStorage 预置 agent-hub.uiScale，右侧面板关闭"),
@@ -218,48 +218,47 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("composer.menu-empty", "输入框：没有匹配的命令", D, "empty", "standard", "输入 /zzz", "弹出列表"),
   s("composer.blocked", "Composer with a failed send", D, "error", "standard", "Send with the send-rejected patch", "Composer and inline error"),
   s("composer.drop", "输入框：拖文件进来的虚线框", D, "normal", "standard", "把文件拖到对话区上方", "输入框"),
-  s("rail.task-graph", "右栏 Work：折角便签任务图与前沿摘要", D, "normal", "standard", "#/c/1", "右栏整列"),
-  s("rail.graph-hover", "右栏 Work：悬停折角便签显示 Portal 浮卡与因果高亮", D, "normal", "standard", "#/c/1，悬停任务图等待拍板便签", "右栏整列"),
-  s("rail.multi-graph", "右栏 Work：多张折角便签任务图与并行分叉", D, "long", "stress", "#/c/1", "右栏整列"),
+  s("rail.task-graph", "Work: completed task graph steps", D, "normal", "stress", "Open the completed release graph", "右栏整列"),
+  s("rail.graph-hover", "Work: hover a completed task graph", D, "normal", "stress", "Hover the release in Done", "右栏整列"),
+  s("rail.multi-graph", "Work: graphs and Workers by date", D, "long", "stress", "Open Done", "右栏整列"),
   s("rail.workers", "右栏 Work：独立 Workers 列表（运行中）", D, "busy", "stress", "#/c/3，补丁 workers-busy", "右栏整列"),
   s("rail.empty", "右栏 Work：空态", D, "empty", "fresh", "#/c/1 打开工作面板", "右栏整列"),
-  s("rail.completed", "Work panel History: grouped by day with one graph expanded", D, "long", "stress", "#/c/3, View all history, expand a graph", "右栏整列"),
+  s("rail.completed", "Work: history scrolled to the oldest release", D, "long", "stress", "Scroll to the bottom of Done", "右栏整列"),
   s("rail.overview", "Work panel: needs you, in progress, and recent in one list", ["desktop", "floor"], "normal", "stress", "#/c/1"),
-  s("rail.overview-dark", "Work panel in the Carbon theme with a graph expanded", D, "normal", "stress", "#/c/1, localStorage presets agent-hub.uiTheme, expand the graph"),
+  s("rail.overview-dark", "Work in dark mode", D, "normal", "stress", "Open Work"),
   s("rail.overview-xl", "Work panel at the XL interface scale in the smallest window", ["floorXl"], "normal", "stress", "#/c/1, localStorage presets agent-hub.uiScale"),
   s("rail.blocker", "右栏 Work：要你动手的步骤是一行，提醒卡在对话里 Checking…", D, "busy", "standard", "#/c/4；再套补丁 blocker-checking 截第二态", "右栏整列"),
   s("rail.long", "右栏 Work：超长标题与十几个 Worker", D, "long", "stress", "#/c/3", "右栏整列"),
-  s("rail.delivery", "Work panel: a finished graph's Delivery row waiting on the PM", D, "normal", "stress", "#/c/3", "右栏整列"),
+  s("rail.delivery", "Work: Worker flagged for PM", D, "normal", "stress", "Open Work", "右栏整列"),
   s("rail.page-mobile", "手机整页工作面板（Active/Completed/Info 页签）", M, "normal", "standard", "聊天页点右上角工作面板按钮", "工作面板"),
-  s("rail.cancel-confirm", "Task Graph cancel confirmation dialog", D, "normal", "standard", "Open More actions on the active graph card, then Cancel graph…", "确认弹窗"),
   s("worker.normal", "Worker 详情：右侧面板（电脑）与全屏页（手机）", DM, "normal", "standard", "#/w/<第一个 Worker>"),
   s("worker.busy", "Worker 详情：在忙", D, "busy", "standard", "同上，补丁 session-working"),
   s("worker.menu", "Worker 详情：⋯ 菜单展开", D, "normal", "standard", "打开 Worker 后点顶栏 ⋯", "菜单浮层"),
-  s("worker.report", "Worker 详情：汇报正文收在 Details 里", ["desktop", "narrow"], "normal", "standard", "打开带正文汇报的 Worker"),
-  s("worker.report-details", "Worker 详情：汇报正文 Details 展开", ["desktop", "narrow"], "normal", "standard", "打开 Worker 后点汇报下方 Details"),
-  s("worker.report-xl", "Worker 详情：界面大小 XL，汇报正文收起", ["desktop", "narrow"], "normal", "standard", "localStorage 预置 XL，打开带正文汇报的 Worker"),
-  s("worker.report-details-xl", "Worker 详情：界面大小 XL，汇报正文展开", ["desktop", "narrow"], "normal", "standard", "localStorage 预置 XL，点汇报下方 Details"),
+  s("worker.report", "Worker report opening", ["desktop", "narrow"], "normal", "standard", "Open the Worker report"),
+  s("worker.report-details", "Worker report body", ["desktop", "narrow"], "normal", "standard", "Open the Worker report"),
+  s("worker.report-xl", "Worker report opening at XL", ["desktop", "narrow"], "normal", "standard", "Open the Worker report"),
+  s("worker.report-details-xl", "Worker report body at XL", ["desktop", "narrow"], "normal", "standard", "Open the Worker report"),
   s("worker.ended", "Worker 详情：已收工", D, "normal", "standard", "从 Completed 或线程卡点进去"),
-  s("router.normal", "总助：待拍板托盘和时间流（铺满整页）", DNM, "normal", "standard", "#/router；手机从底栏点进去"),
+  s("router.normal", "Router: pending decisions and messages", DNM, "normal", "standard", "#/router；手机从底栏点进去"),
   s("router.decision-files", "总助：带文件与截图的拍板卡展开", D, "normal", "standard", "#/router，点开柚子的带文件拍板卡"),
   s("router.empty", "总助：All clear", DM, "empty", "fresh", "#/router"),
-  s("router.tray-many", "总助：5 张待拍板、长依据、Show more", DM, "long", "stress", "#/router"),
+  s("router.tray-many", "Router: multiple pending questions", DM, "long", "stress", "#/router"),
   s("router.timeline", "总助：指令回合、去向行、连着几条简报、New 分隔线", D, "normal", "stress", "#/router，滚到时间流"),
-  s("router.working", "总助：Working…", D, "busy", "standard", "#/router，补丁 router-working"),
-  s("router.failed", "总助：处理失败 Retry、没发出去", D, "error", "standard", "#/router，补丁 router-failed"),
+  s("router.working", "Router: working", D, "busy", "standard", "#/router，补丁 router-working"),
+  s("router.failed", "Router: retry a failed command", D, "error", "standard", "#/router，补丁 router-failed"),
   s("router.offline-card", "总助：待拍板卡所属设备离线", D, "error", "two-devices", "#/router，补丁 device-offline"),
   s("router.model-picker", "总助：模型面板，选着 Auto", D, "normal", "standard", "点顶栏右边的模型入口，补丁 vendors-mixed", "浮层"),
   s("router.model-picker-vendor", "Router: model and effort for the selected provider", D, "normal", "standard", "Select Antigravity with router-vendor-agy", "浮层"),
   s("router.model-picker-hover", "Router: hovered provider row in the model picker", D, "normal", "standard", "Open the model picker, hover Claude Code", "浮层"),
   s("router.model-picker-long", "总助：模型面板，超长模型名", D, "long", "standard", "同上，补丁 models-long-names", "浮层"),
   s("router.model-drawer-mobile", "总助：手机模型抽屉", M, "normal", "standard", "手机上点模型入口", "抽屉"),
-  s("profile.normal", "Info 页：无框头像、名称与两段列表", DM, "normal", "standard", "#/pm/1"),
+  s("profile.normal", "项目经理资料页", DM, "normal", "standard", "#/pm/1"),
   s("profile.capabilities", "Info 子页：Capabilities 钻取页", DM, "normal", "standard", "#/pm/1 点 Capabilities"),
-  s("profile.triggers", "Info 子页：触发器列表，展开一条命令和已结束的", D, "normal", "standard", "补丁 triggers-mixed，点 Triggers，点开一条命令，点开 Ended"),
-  s("profile.trigger-form", "Info 子页：新建触发器表单和校验错误", D, "error", "standard", "点 Triggers 再点 New，名字填超长", "触发器子页"),
+  s("profile.triggers", "Profile: active and ended triggers", D, "normal", "standard", "Open Triggers"),
+  s("profile.trigger-form", "Info 子页：新建触发器表单和校验错误", D, "error", "standard", "Open New trigger and enter a long name", "触发器子页"),
   s("profile.memory-open", "Info 子页：记忆与记忆文件钻取子页与编辑态", D, "normal", "stress", "补丁 memory-files，点开 Memory，点一个文件的编辑", "记忆文件子页"),
   s("profile.history", "Info 子页：修改记录钻取子页", D, "normal", "standard", "点开 History", "修改记录子页"),
-  s("profile.folders", "Info sub-page: Folders", D, "normal", "standard", "Open Info, click Folders"),
+  s("profile.folders", "Profile: project folder", D, "normal", "standard", "Open Folder"),
   s("profile.history-hover", "Info sub-page: hovered Undo text action in History", D, "normal", "standard", "Open History, hover Undo", "修改记录子页"),
   s("profile.history-empty", "Info 子页：修改记录是空的", D, "empty", "fresh", "#/pm/1，点开 History", "修改记录子页"),
   s("profile.new-session-confirm", "Info 页：开新会话的确认弹窗", D, "normal", "standard", "点 New session", "确认弹窗"),
@@ -268,22 +267,22 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("profile.vendor-unavailable", "Info 子页：Model 页里现在选的厂商没登录", D, "error", "standard", "老马的 Info 点进 Model（用 DeepSeek），补丁 vendors-mixed"),
   s("profile.long", "Info 页：超长名字与超长文件夹", D, "long", "stress", "#/pm/1"),
   s("new-pm.default", "新建项目经理：默认", DM, "normal", "standard", "点左栏的加号", "弹窗"),
-  s("new-pm.more", "新建项目经理：展开更多设置，中间滚动", D, "normal", "standard", "点 More settings", "弹窗"),
-  s("new-pm.select-open", "新建项目经理：自建下拉菜单展开（电脑与手机）", DM, "normal", "standard", "点 More settings 后点开 Model 下拉", "展开的下拉列表"),
+  s("new-pm.more", "New PM: folder picker", D, "normal", "standard", "Open Main folder", "弹窗"),
+  s("new-pm.select-open", "新建项目经理：自建下拉菜单展开（电脑与手机）", DM, "normal", "standard", "Open the model list", "展开的下拉列表"),
   s("new-pm.invalid", "新建项目经理：名字超长", D, "error", "standard", "名字填 41 个字；一行只报一个原因，重名另算", "弹窗"),
-  s("new-pm.devices", "新建项目经理：多台设备时第一行选设备", D, "normal", "two-devices", "点加号", "弹窗"),
+  s("new-pm.devices", "New PM: computer chip with multiple devices", D, "normal", "two-devices", "点加号", "弹窗"),
   s("new-pm.device-open", "New PM: device dropdown open", D, "normal", "two-devices", "Click +, open the Device dropdown", "展开的下拉列表"),
-  s("new-pm.more-hover", "New PM: hovered More settings row", D, "normal", "standard", "Click +, hover More settings", "弹窗"),
+  s("new-pm.more-hover", "New PM: folder chip on hover", D, "normal", "standard", "Hover Main folder", "弹窗"),
   s("settings.general", "设置：通用（界面大小、通知）", D, "normal", "standard", "点最左栏底部齿轮，General", "弹窗"),
   s("settings.providers", "设置：厂商，各家状态混排", D, "normal", "standard", "Providers，补丁 vendors-mixed", "弹窗"),
   s("settings.providers-account", "设置：厂商账号详情分栏（纯 Info 行与行内操作）", ["desktop", "narrow"], "normal", "standard", "Providers 点已登录厂商，补丁 vendors-mixed", "弹窗"),
   s("settings.providers-multi", "设置：多模型目标厂商账号详情（Pi）", D, "normal", "standard", "Providers 点 Pi，补丁 vendors-mixed", "弹窗"),
   s("settings.providers-signout", "设置：厂商账号行内登出确认态", D, "normal", "standard", "Providers 点已登录厂商后点 Sign out，补丁 vendors-mixed", "弹窗"),
-  s("settings.providers-busy", "设置：厂商安装中，日志展开", D, "busy", "standard", "补丁 provider-installing，点 Show log", "弹窗"),
+  s("settings.providers-busy", "Settings: provider install in progress", D, "busy", "standard", "Use provider-installing", "弹窗"),
   s("settings.providers-sign-in", "设置：厂商登录分栏（选方式、贴授权码）", ["desktop", "narrow"], "normal", "standard", "点 Sign in…，补丁 provider-login-code", "弹窗"),
   s("settings.providers-claude-remote", "Settings: initial remote Claude Code sign-in", ["desktop", "narrow"], "normal", "two-devices", "Select Tokyo Mini in Providers and open Claude Code sign-in", "弹窗"),
   s("settings.providers-error", "设置：厂商安装或登录失败", D, "error", "standard", "补丁 provider-failed", "弹窗"),
-  s("settings.sync-preview", "设置：跨厂商同步的页内预览分栏", ["desktop", "narrow"], "long", "standard", "Providers 里点 Scan…，补丁 vendor-sync-preview", "弹窗"),
+  s("settings.sync-preview", "Settings: CLI config sync preview", ["desktop", "narrow"], "long", "standard", "Open CLI config sync in Capabilities", "弹窗"),
   s("settings.providers-account-xl", "Settings: provider account detail at the XL interface scale", ["desktop", "narrow"], "normal", "standard", "localStorage presets XL, patch vendors-mixed, open Claude Code", "弹窗"),
   s("settings.providers-sign-in-xl", "Settings: provider sign-in detail at the XL interface scale", ["desktop", "narrow"], "normal", "standard", "localStorage presets XL, patch provider-login-code, Sign in to DeepSeek", "弹窗"),
   s("settings.capabilities", "设置：能力权限页", D, "normal", "standard", "Capabilities", "弹窗"),
@@ -292,22 +291,22 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("settings.resources-scrolled", "Settings: Resources scrolled to the end under the pinned header", D, "long", "standard", "Resources, patch resources-attention, scroll the page to the bottom", "弹窗"),
   s("settings.computers", "设置：电脑，只有本机", D, "empty", "standard", "Computers", "弹窗"),
   s("settings.computers-multi", "设置：账号已登录，两台电脑与核对请求", D, "normal", "two-devices", "Computers，补丁 account-approvals", "弹窗"),
-  s("settings.computers-remove", "设置：移除电脑的确认", D, "normal", "two-devices", "点一台的移除", "确认弹窗"),
-  s("settings.security", "设置：登录与安全（登录二维码、浏览器会话收着）", D, "normal", "standard", "Security & Access", "弹窗"),
-  s("settings.security-open", "设置：已登录的浏览器展开", D, "normal", "standard", "同上，补丁 browsers-multi，点 Signed-in browsers", "弹窗"),
-  s("settings.long", "设置：自定义超长中继网址不把右栏撑出弹窗", D, "long", "standard", "Computers，点 Relay…，输入长网址", "弹窗"),
-  s("settings.tabs-top", "设置：窗口窄于 720px 时分类在顶上一排", ["slim"], "normal", "standard", "窄窗口打开设置", "弹窗"),
+  s("settings.computers-remove", "Settings: remove computer confirmation", D, "normal", "two-devices", "点一台的移除", "确认弹窗"),
+  s("settings.security", "Settings: security and browser sessions", D, "normal", "standard", "Security & Access", "弹窗"),
+  s("settings.security-open", "Settings: signed-in browser menu", D, "normal", "standard", "Open More for a signed-in browser", "弹窗"),
+  s("settings.long", "设置：自定义超长中继网址不把右栏撑出弹窗", D, "long", "standard", "Computers，点 Use my own relay，输入长网址", "弹窗"),
+  s("settings.tabs-top", "Settings: slim window", ["slim"], "normal", "standard", "窄窗口打开设置", "弹窗"),
   s("settings.nav-hover", "Settings: hovered category row", D, "normal", "standard", "Open Settings, hover Providers", "弹窗"),
-  s("settings.button-hover", "Settings: hovered row button", D, "normal", "standard", "General, hover Check for updates", "弹窗"),
-  s("settings.group-hover", "Settings: hovered collapsible group row", D, "normal", "standard", "Security & Access, hover Signed-in browsers", "弹窗"),
+  s("settings.button-hover", "Settings: Close button on hover", D, "normal", "standard", "Hover Close", "弹窗"),
+  s("settings.group-hover", "Settings: hovered browser actions", D, "normal", "standard", "Hover More for a signed-in browser", "弹窗"),
   s("settings.scale-menu-open", "Settings: Interface scale selection", D, "normal", "standard", "General, open the Interface scale value menu", "弹窗"),
   s("settings.row-hover", "Settings: hovered provider row", D, "normal", "standard", "Providers, hover a row that opens sign-in", "弹窗"),
-  s("settings.capabilities-tab-hover", "Settings: hovered Capabilities scope tab", D, "normal", "standard", "Capabilities, hover Router", "弹窗"),
-  s("settings.resources-expanded", "Settings: Storage breakdown expanded", D, "normal", "standard", "Resources, expand Storage breakdown", "弹窗"),
+  s("settings.capabilities-tab-hover", "Settings: hovered Capabilities scope option", D, "normal", "standard", "Capabilities, hover Router", "弹窗"),
+  s("settings.resources-expanded", "Settings: storage breakdown", D, "normal", "standard", "Scroll to Storage", "弹窗"),
   s("settings.focus", "Settings: keyboard focus on a row control", D, "normal", "standard", "General, Tab from Interface scale to Theme", "弹窗"),
   s("settings.scale-compact", "Settings: General at the Compact interface scale", D, "normal", "standard", "localStorage presets agent-hub.uiScale, open General", "弹窗"),
   s("settings.scale-xl", "Settings: General at the XL interface scale", D, "normal", "standard", "localStorage presets agent-hub.uiScale, open General", "弹窗"),
-  s("settings.resources-delete", "Settings: delete confirmation for a kept item", D, "normal", "standard", "Resources, patch resources-attention, click Delete…", "确认弹窗"),
+  s("settings.resources-delete", "Settings: delete confirmation for a worktree", D, "normal", "standard", "Open a resource from Needs review", "确认弹窗"),
   s("m-settings.home", "手机设置：一级主页（顶部含额度概览）", M, "normal", "standard", "#/settings"),
   s("m-settings.scale", "手机设置：界面大小", M, "normal", "standard", "#/settings/scale"),
   s("m-settings.notifications", "手机设置：通知", M, "normal", "standard", "#/settings/notifications"),
@@ -330,67 +329,59 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   ...WIDTH_SHOTS,
 ];
 
-const WORKSPACE = 'role=navigation[name="Workspace"]';
-const LIST = 'nav[aria-label="Workspace"], section[aria-label="Studio Mac"]:not(nav *)';
+const LIST = 'role=navigation[name="Projects"]';
 const PM_LIST = 'role=region[name="Project managers"]';
-const RAIL = 'role=complementary[name="Work panel"]';
-const LOG = 'role=log[name="Messages"]';
-const ROUTER_LOG = 'role=log[name="Router timeline"]';
-const COMPOSER = 'role=textbox[name="Message"]';
-const DIALOG = "role=dialog";
+const RAIL = 'role=region[name="Work"]';
+const ROUTER_LOG = 'role=region[name="Router"] >> role=log[name="Messages"]';
 const POPOVER = "[data-radix-popper-content-wrapper]";
-/** 叠在别的弹窗上的那一个（确认、登录、同步预览）。 */
-const TOP_DIALOG = "role=dialog >> nth=-1";
-/** 输入框上方弹出的列表，没有匹配时是一行“No matching …”。 */
-const MENU = 'div:has(> ul[role="listbox"]), div:has(> p:text-matches("^No matching"))';
-/** 按名字认按钮：名字是整段里的一个词就算（左栏的行名前后还跟着状态和预览，窄栏里状态在前）。 */
-const btn = (name: string, within?: string) => `${within === undefined ? "" : `${within} >> `}role=button[name=/(?:^| )${name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(?: |$)/]`;
+const TOP_DIALOG = "role=alertdialog";
+const MENU = "role=listbox";
 const ensureList: ScreenStep[] = [
+  { waitFor: 'nav[aria-label="Projects"], button[aria-label="Open projects"]' },
+  { clickIfPresent: btn("Open projects") },
   { waitFor: LIST },
 ];
-const pmRow = (name: string) => `.project-row :is(button:has([title="${name}"]), button[title="${name}"])`;
-/** 从左栏点进一个项目经理的对话（按项目名称选择）。 */
-const openPm = (name: string): ScreenStep[] => [...ensureList, { click: pmRow(name) }, { waitFor: LOG }];
-const waitCharts: ScreenStep[] = [{ waitFor: ".vega-embed canvas, .vega-embed svg" }, { waitFor: 'svg[id^="chart-mermaid-"]' }];
-const stickBottom: ScreenStep = { scroll: { target: LOG, to: "bottom" } };
-const openRouter: ScreenStep[] = [{ waitFor: 'role=button[name=/^Router/]' }, { click: 'role=button[name=/^Router/]' }, { waitFor: ROUTER_LOG }];
-const profileScope = (name: string) => `[aria-label="${name}'s settings"]`;
-const openProfile = (name: string): ScreenStep[] => [...openPm(name), { click: `role=button[name="View ${name}'s profile"]` }, { waitFor: profileScope(name) }];
-/** The Settings column title shows only while the categories sit beside the sheet (720px and wider). */
-const SETTINGS_SIDE_TITLE = `${DIALOG} >> div[data-window-drag]:text-is("Settings")`;
-const openSettings = (tab?: string): ScreenStep[] => [{ waitFor: WORKSPACE }, { click: btn("Settings", WORKSPACE) }, { waitFor: DIALOG }, ...(tab === undefined ? [] : [{ click: `role=tab[name="${tab}"]` }])];
+const pmRow = (name: string) => `${LIST} >> button:has(.t-row-name:text-is("${name}"))`;
+const openPm = (name: string): ScreenStep[] => [...ensureList, { click: pmRow(name) }, { waitFor: `section[data-place="chat"][aria-label="${name}"] >> ${LOG}` }];
+const openRouter: ScreenStep[] = [...ensureList, { click: `${LIST} >> role=button[name=/^Router/]` }, { waitFor: ROUTER_LOG }];
+const profileScope = (name: string) => `section[data-place="side"][aria-label="${name}"]`;
+const openProfile = (name: string): ScreenStep[] => [...openPm(name), { click: btn(name, 'section[data-place="chat"] >> role=heading') }, { waitFor: profileScope(name) }];
+const SETTINGS_NAV = 'role=navigation[name="Settings sections"]';
+const openSettings = (tab: string): ScreenStep[] => [...ensureList, { click: btn("Settings", LIST) }, { click: `${SETTINGS_NAV} >> role=button[name^="${tab}"]` }, { waitFor: `${DIALOG} >> role=region[name="${tab}"]` }];
 /** 手机设置：底部 TabBar 点 Settings，再点一行。 */
 const openMobileSettings = (row?: string): ScreenStep[] => [{ click: btn("Settings") }, { waitFor: 'role=heading[name="Settings"]' }, ...(row === undefined ? [] : [{ click: btn(row, "role=main") }])];
-const openQuota = (patch: string): ScreenStep[] => [{ patch }, { waitFor: WORKSPACE }, { click: `role=button[name=/usage/i]` }, { crop: 'role=dialog[name="Usage"]' }];
+const openQuota = (patch: string): ScreenStep[] => [{ patch }, ...ensureList, { click: `role=button[name=/usage/i]` }, { crop: 'role=dialog[name="Usage"]' }];
 /** 断线满 30 秒（src/web/devices.ts 的 OFFLINE_AFTER_MS）才从“重连中”变“离线”：截图的时间是钉住的，要拨过去。 */
 const PAST_OFFLINE: ScreenStep = { clock: 31_000 };
-const typeInComposer = (text: string): ScreenStep => ({ type: { into: COMPOSER, text } });
 const storage = (items: Record<string, string>): ScreenStep => ({ storage: items });
-/** Graph rows start folded in the work panel; this unfolds the first one. */
-const expandGraph: ScreenStep = { click: `${RAIL} >> role=region[name="In progress"] >> role=button[expanded=false] >> nth=0` };
+const SIDE = 'section[data-place="side"]';
+const openDone: ScreenStep[] = [...openPm("阿青"), { click: btn("Done", RAIL) }, { waitFor: 'role=textbox[name="Search work history"]' }];
+const historySearch = (text: string): ScreenStep => ({ type: { into: 'role=textbox[name="Search work history"]', text } });
+const doneGraph = 'role=button[name*="上周的发布"]';
 
 /**
  * 每个界面的到达步骤。清单里的每个 id 都要有一条。
  * 手机外壳的界面从列表点进去，不直接改网址（直接改网址其实也到得了，统一点进去更像真人用法）。
  */
 export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]>>> = {
-  "shell.loading": [{ patch: "state-pending" }, { waitFor: "text=Loading…" }],
+  "rail.page-mobile": PHONE_STEPS["rail.page-mobile"]!,
+  "router.model-drawer-mobile": PHONE_STEPS["router.model-drawer-mobile"]!,
+  "shell.loading": [{ patch: "state-pending" }, { waitFor: 'role=img[name="Loading"]' }],
   "shell.signed-out": [{ signOut: true }],
-  "shell.load-error": [{ patch: "state-500" }, { waitFor: btn("Retry") }],
-  "shell.work-closed": [storage({ "agent-hub.rightRail": "closed" }), ...openPm("小林")],
+  "shell.load-error": [{ patch: "state-500" }, { waitFor: btn("Try again") }],
+  "shell.work-closed": [storage({ "agent-hub.rightRail": "closed" }), ...openPm("小林"), { waitFor: btn("Work") }, { hidden: RAIL }],
   "shell.resize-min": [storage({ "agent-hub.paneWidths": '{"list":5,"panel":5}' }), ...openPm("小林")],
   "shell.resize-max": [storage({ "agent-hub.rightRail": "closed", "agent-hub.paneWidths": '{"list":99,"panel":99}' }), ...openPm("小林")],
   "sidebar.normal": [...openPm("小林"), { crop: LIST }],
   "sidebar.fresh": ensureList,
-  "sidebar.search": [...ensureList, { type: { into: 'role=searchbox[name="Search conversations"]', text: "小" } }],
-  "sidebar.search-empty": [...ensureList, { type: { into: 'role=searchbox[name="Search conversations"]', text: "zzz" } }],
+  "sidebar.search": [...openDone, historySearch("抓取"), { waitFor: 'role=region[name="Workers"] >> role=button[name*="抓取"]' }],
+  "sidebar.search-empty": [...openDone, historySearch("zzz"), { waitFor: "text=No matches" }],
   "sidebar.archived": [...ensureList, { click: `${LIST} >> role=button[name=/^Archived/]` }, { waitFor: `${LIST} >> text=旧博客` }],
-  "sidebar.long": [...ensureList, { scroll: { target: `${LIST} >> .page-fade`, to: 600 } }],
+  "sidebar.long": [...ensureList, { scroll: { target: `${LIST} >> div:has(> section)`, to: 600 } }],
   "sidebar.narrow": [...openPm("小林"), { crop: LIST }],
-  "sidebar.devices": [...openPm("小林"), { waitFor: `${WORKSPACE} >> role=button[name=/^Tokyo Mini/]` }],
-  "sidebar.row-hover": [...openPm("小林"), { hover: `${LIST} >> .project-row:has([title="老马"])` }, { crop: `${LIST} >> .project-row:has([title="老马"])` }],
+  "sidebar.devices": [...openPm("小林"), { waitFor: `${LIST} >> role=button[name=/^Tokyo Mini/]` }],
+  "sidebar.row-hover": [...openPm("小林"), { hover: `${LIST} >> li:has(.t-row-name:text-is("老马"))` }, { crop: `${LIST} >> li:has(.t-row-name:text-is("老马"))` }],
   "sidebar.switcher": [
-    ...ensureList,
     { waitFor: 'role=button[name="Switch computer (Studio Mac)"]' },
     { click: 'role=button[name="Switch computer (Studio Mac)"]' },
     { waitFor: 'role=list[name="Linked computers"]' },
@@ -398,26 +389,26 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   ],
   "sidebar.list-mobile": [{ waitFor: PM_LIST }],
   "chat.normal": openPm("小林"),
-  "composer.pm-model": [{ patch: "vendors-mixed" }, ...openPm("小林"), { click: 'role=button[name^="Model:"]' }, { waitFor: 'role=combobox[name="Provider"]' }, { crop: POPOVER }],
+  "composer.pm-model": [{ patch: "vendors-mixed" }, ...openPm("小林"), { click: 'role=button[name^="Model:"]' }, { waitFor: 'role=menuitem[name^="Provider:"]' }, { crop: POPOVER }],
   "chat.empty": openPm("项目经理"),
   "chat.busy": [{ patch: "session-working" }, ...openPm("小林"), { waitFor: btn("Stop") }],
   "chat.streaming": [{ patch: "session-streaming" }, ...openPm("小林"), { waitFor: "text=所以后面几次" }],
   "chat.worked-open": [...openPm("小林"), { click: btn("Worked for", LOG) }],
-  "chat.progress-running": [{ patch: "progress-running" }, ...openPm("小林"), { waitFor: `${LOG} >> [data-checklist]` }, stickBottom],
+  "chat.progress-running": [{ patch: "progress-running" }, ...openPm("小林"), { waitFor: `${LOG} >> text=查看 4b1fb2e2` }, stickBottom],
   "chat.progress-two-turns": [{ patch: "progress-two-turns" }, ...openPm("小林"), { click: `${LOG} >> role=button[name=/Worked for/] >> nth=-2` }, { click: `${LOG} >> role=button[name=/Worked for/] >> nth=-1` }, stickBottom],
   "chat.progress-unfinished": [{ patch: "progress-unfinished" }, ...openPm("小林"), { click: `${LOG} >> role=button[name=/Worked for/] >> nth=-2` }, { click: `${LOG} >> role=button[name=/Worked for/] >> nth=-1` }, stickBottom],
   "chat.progress-wakeup-waiting": [{ patch: "progress-wakeup-waiting" }, ...openPm("小林"), { waitFor: `${LOG} >> text=看看 Worker 都做到哪了` }, stickBottom],
-  "chat.progress-wakeup-narrow": [{ patch: "progress-wakeup-waiting" }, ...openPm("小林"), { click: btn("Close work panel", RAIL) }, { waitFor: `${LOG} >> text=看看 Worker 都做到哪了` }, stickBottom],
+  "chat.progress-wakeup-narrow": [{ patch: "progress-wakeup-waiting" }, ...openPm("小林"), { clickIfPresent: 'role=button[name="Work"][pressed=true]' }, { waitFor: `${LOG} >> text=看看 Worker 都做到哪了` }, stickBottom],
   "chat.progress-wakeup-idle": [{ patch: "progress-wakeup-idle" }, ...openPm("小林"), { waitFor: `${LOG} >> text=已开始复核交付记录` }, stickBottom],
-  "chat.progress-wakeup-open": [{ patch: "progress-wakeup-idle" }, ...openPm("小林"), { click: `${LOG} >> [data-event="pm.wakeup"] >> role=button` }, stickBottom],
+  "chat.progress-wakeup-open": [{ patch: "progress-wakeup-idle" }, ...openPm("小林"), { click: btn("Worked for", LOG) }, { waitFor: "text=delivery.md" }, stickBottom],
   "chat.progress-done": [{ patch: "progress-done" }, ...openPm("小林"), { waitFor: `${LOG} >> text=已核对完 4b1fb2e2` }, stickBottom],
-  "chat.progress-open": [{ patch: "progress-done" }, ...openPm("小林"), stickBottom, { click: `${LOG} >> role=button[name=/Worked for/] >> nth=-1` }, { waitFor: `${LOG} >> [data-checklist]` }, stickBottom],
+  "chat.progress-open": [{ patch: "progress-done" }, ...openPm("小林"), stickBottom, { click: `${LOG} >> role=button[name=/Worked for/] >> nth=-1` }, { waitFor: `${LOG} >> text=查看 4b1fb2e2` }, stickBottom],
   "chat.progress-step-open": [
     { patch: "progress-done" },
     ...openPm("小林"),
     stickBottom,
     { click: `${LOG} >> role=button[name=/Worked for/] >> nth=-1` },
-    { click: `${LOG} >> [data-checklist-item="s2"] >> role=button` },
+    { click: `${LOG} >> role=button[name*="查看 4b1fb2e2"]` },
     { waitFor: `${LOG} >> text=gh pr list` },
     stickBottom,
   ],
@@ -426,42 +417,42 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
     ...openPm("小林"),
     stickBottom,
     { click: `${LOG} >> role=button[name=/Worked for/] >> nth=-1` },
-    { waitFor: `${LOG} >> [data-checklist]` },
-    { hover: `${LOG} >> [data-checklist-item="s2"] >> role=button` },
-    { focus: `${LOG} >> [data-checklist-item="s2"] >> role=button` },
+    { waitFor: `${LOG} >> text=查看 4b1fb2e2` },
+    { hover: `${LOG} >> role=button[name*="查看 4b1fb2e2"]` },
+    { focus: `${LOG} >> role=button[name*="查看 4b1fb2e2"]` },
     { press: "Shift+Tab" },
     stickBottom,
   ],
-  "chat.markdown": [...openPm("文档整理"), ...waitCharts, { waitFor: "text=1.5 发布说明" }, stickBottom],
+  "chat.markdown": [...openPm("文档整理"), { scrollIntoView: "text=1.5 发布说明" }, { waitFor: "text=这一版主要改了" }],
   "chat.charts": [...openPm("文档整理"), ...waitCharts, stickBottom],
-  "chat.chart-zoom": [...openPm("文档整理"), ...waitCharts, { click: btn("Zoom", LOG) }, { crop: DIALOG }],
-  "chat.thread-cards": [...openPm("小林"), { waitFor: `${LOG} >> role=button[name*="MCP 首次握手超过 30 秒"]` }],
-  "chat.thread-cards-dark": [storage({ "agent-hub.uiTheme": "carbon" }), ...openPm("小林"), { waitFor: `${LOG} >> role=button[name*="MCP 首次握手超过 30 秒"]` }],
+  "chat.chart-source": [...openPm("文档整理"), ...waitCharts, { click: btn("View source", LOG) }, { waitFor: "figure.t-chart + * pre" }, { crop: "div:has(> figure.t-chart + *)" }],
+  "chat.thread-cards": [...openPm("小林"), { waitFor: 'role=log >> role=button[name*="排查只读 Worker 超时"]' }],
+  "chat.thread-cards-dark": [storage({ "agent-hub.uiTheme": "dark" }), ...openPm("小林"), { waitFor: 'role=log >> role=button[name*="排查只读 Worker 超时"]' }],
   "chat.ask-answered": openPm("阿青"),
-  "chat.decision-files": [...openPm("柚子"), { waitFor: "text=回归核对清单" }],
+  "chat.decision-files": [...openPm("柚子"), { guardedClick: btn("Next question") }, { waitFor: 'role=group[name="Question"] >> text=证书续期要不要改成自动' }, { waitFor: btn("checklist.md", LOG) }],
   "chat.user-blocker": [...openPm("小周"), { waitFor: "text=Antigravity 没登录" }],
   "chat.system-lines": [...openPm("阿青"), { waitFor: "text=Handed off to a new session" }],
   "chat.failed": [...openPm("Momo"), { waitFor: "text=Translate the weekly draft into Japanese" }, { waitFor: "text=Post the summary to the team channel" }],
-  "chat.attachments": [...openPm("Momo"), { waitFor: "text=dashboard.png" }],
-  "chat.image-lightbox": [...openPm("Momo"), { click: `${LOG} >> button:has(img[alt="dashboard.png"])` }, { waitFor: "[data-image-stage] img[data-loaded]" }],
-  "chat.image-lightbox-zoomed": [...openPm("Momo"), { click: `${LOG} >> button:has(img[alt="dashboard.png"])` }, { waitFor: "[data-image-stage] img[data-loaded]" }, { click: 'role=button[name="Actual size"]' }],
-  "chat.image-lightbox-xl": [storage({ "agent-hub.uiScale": "xl" }), ...openPm("Momo"), { click: `${LOG} >> button:has(img[alt="dashboard.png"])` }, { waitFor: "[data-image-stage] img[data-loaded]" }],
-  "chat.file-preview": [...openPm("Momo"), { click: `${LOG} >> text=metrics-2026-46.csv` }, { waitFor: "[data-preview-table]" }, { crop: 'aside[aria-label="metrics-2026-46.csv"]' }],
+  "chat.attachments": [...openPm("Momo"), { waitFor: btn("dashboard.png", LOG) }],
+  "chat.image-lightbox": [...openPm("Momo"), { click: `${LOG} >> button:has(img[alt="dashboard.png"])` }, { waitFor: "[data-image-stage] img:visible" }],
+  "chat.image-lightbox-zoomed": [...openPm("Momo"), { click: `${LOG} >> button:has(img[alt="dashboard.png"])` }, { waitFor: "[data-image-stage] img:visible" }, { click: 'role=button[name="Actual size"]' }],
+  "chat.image-lightbox-xl": [storage({ "agent-hub.uiScale": "xl" }), ...openPm("Momo"), { click: `${LOG} >> button:has(img[alt="dashboard.png"])` }, { waitFor: "[data-image-stage] img:visible" }],
+  "chat.file-preview": [...openPm("Momo"), { click: `${LOG} >> text=metrics-2026-46.csv` }, { waitFor: 'role=table[name="metrics-2026-46.csv"]' }, { crop: 'section[aria-label="metrics-2026-46.csv"]' }],
   "chat.scrolled": [...openPm("文档整理"), ...waitCharts, { scroll: { target: LOG, to: "top" } }, { waitFor: btn("Scroll to bottom") }],
-  "chat.notices": [{ patch: "ws-reconnecting" }, { patch: "health-driver" }, ...openPm("小林"), { waitFor: "text=找不到 Claude" }, { waitFor: "text=Reconnecting…" }],
+  "chat.notices": [{ patch: "ws-reconnecting" }, { patch: "health-driver" }, ...openPm("小林"), { waitFor: 'role=button[name*="Reconnecting"]' }],
   "chat.device-offline": [
     { patch: "device-offline" },
-    { waitFor: `${WORKSPACE} >> role=button[name*="reconnecting"]` },
+    { waitFor: `${LIST} >> role=button[name*="Reconnecting"]` },
     PAST_OFFLINE,
-    { waitFor: `${WORKSPACE} >> role=button[name*="Tokyo Mini"][name*="offline"]` },
-    { click: `${WORKSPACE} >> role=button[name*="Tokyo Mini"]` },
+    { waitFor: `${LIST} >> role=button[name=/Tokyo Mini.*Offline/]` },
+    { click: `${LIST} >> role=button[name*="Tokyo Mini"]` },
     { click: pmRow("东京小助手") },
-    { waitFor: "text=Showing content from" },
+    { waitFor: "text=Tokyo Mini is offline" },
   ],
   "chat.archived": [...ensureList, { click: `${LIST} >> role=button[name=/^Archived/]` }, { click: pmRow("旧博客") }, { waitFor: LOG }],
   "chat.scale-compact": [storage({ "agent-hub.uiScale": "sm" }), ...openPm("小林")],
   "chat.scale-xl": [storage({ "agent-hub.uiScale": "xl", "agent-hub.rightRail": "closed" }), ...openPm("小林")],
-  "composer.focus": [...openPm("小林"), { focus: COMPOSER }, stickBottom, { crop: "[data-multiline]" }],
+  "composer.focus": [...openPm("小林"), { focus: COMPOSER }, stickBottom, { crop: ".t-box" }],
   "composer.multiline": [
     ...openPm("小林"),
     typeInComposer("/hub:worker "),
@@ -475,147 +466,131 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
     { press: "Shift+Enter" },
     typeInComposer("第三行：最后补测试"),
     stickBottom,
-    { crop: "[data-multiline]" },
+    { crop: ".t-box" },
   ],
   "composer.menu-commands": [...openPm("小林"), typeInComposer("/"), stickBottom, { crop: MENU }],
   "composer.menu-files": [...openPm("小林"), typeInComposer("@src"), stickBottom, { crop: MENU }],
   "composer.menu-worker": [{ patch: "vendors-mixed" }, ...openPm("小林"), typeInComposer("/hub:worker "), { waitFor: `${MENU} >> text=Add provider…` }, stickBottom, { crop: MENU }],
   "composer.menu-empty": [...openPm("小林"), typeInComposer("/zzz"), stickBottom, { crop: MENU }],
-  "composer.blocked": [{ patch: "send-rejected" }, ...openPm("小林"), typeInComposer("/clear"), { press: "Enter" }, { waitFor: "role=alert" }, stickBottom, { crop: "[data-multiline]" }],
-  "composer.drop": [...openPm("小林"), { drag: { files: ["notes.md", "screenshot.png"], over: "[aria-label='Messages']" } }, { crop: "[data-multiline]" }],
-  "rail.task-graph": [...openPm("小林"), expandGraph, { crop: RAIL }],
-  "rail.graph-hover": [...openPm("小林"), expandGraph, { hover: `${RAIL} >> [data-overview-step="timeout"]` }, { waitFor: '[data-overview-tooltip="timeout"]' }, { crop: RAIL }],
-  "rail.multi-graph": [...openPm("小林"), expandGraph, { crop: RAIL }],
+  "composer.blocked": [{ patch: "send-rejected" }, ...openPm("小林"), { guardedClick: btn("Not now") }, typeInComposer("/clear"), { press: "Escape" }, { guardedClick: btn("Send") }, { waitFor: "role=alert" }, { crop: ".t-box" }],
+  "composer.drop": [...openPm("小林"), { drag: { files: ["notes.md", "screenshot.png"], over: "[aria-label='Messages']" } }, { crop: ".t-box" }],
+  "rail.task-graph": [...openDone, { click: doneGraph }, { waitFor: "text=发布 1.4" }, { crop: SIDE }],
+  "rail.graph-hover": [...openDone, { hover: doneGraph }, { crop: SIDE }],
+  "rail.multi-graph": [...openDone, { waitFor: doneGraph }, { crop: SIDE }],
   "rail.workers": [{ patch: "workers-busy" }, ...openPm("阿青"), { crop: RAIL }],
   "rail.overview": [...openPm("小林"), { waitFor: RAIL }],
-  "rail.overview-dark": [storage({ "agent-hub.uiTheme": "carbon" }), ...openPm("小林"), expandGraph],
+  "rail.overview-dark": [storage({ "agent-hub.uiTheme": "dark" }), ...openPm("小林"), { waitFor: RAIL }],
   "rail.overview-xl": [storage({ "agent-hub.uiScale": "xl" }), ...openPm("小林"), { waitFor: RAIL }],
-  "rail.empty": [...openPm("项目经理"), { click: 'role=button[name="Show work panel"]' }, { waitFor: `${RAIL} >> text=Nothing running` }, { crop: RAIL }],
-  "rail.completed": [...openPm("阿青"), { click: `${RAIL} >> role=button[name="View all history"]` }, { waitFor: `${RAIL} >> role=button[name=/上周的发布/]` }, { click: `${RAIL} >> role=button[name=/上周的发布/]` }, { crop: RAIL }],
-  "rail.blocker": [{ patch: "blocker-checking" }, ...openPm("小周"), { click: btn("Done", LOG) }, { waitFor: "text=Checking…" }, { crop: RAIL }],
+  "rail.empty": [...openPm("项目经理"), { click: 'role=button[name="Work"]' }, { waitFor: `${RAIL} >> text=Nothing running` }, { crop: RAIL }],
+  "rail.completed": [...openDone, { waitFor: doneGraph }, { scroll: { target: `${SIDE} >> .t-panel-body`, to: "bottom" } }, { crop: SIDE }],
+  "rail.blocker": [{ patch: "blocker-checking" }, ...openPm("小周"), { guardedClick: 'section[data-place="chat"] >> role=button[name="Done"]' }, { waitFor: 'section[data-place="chat"] button[aria-busy="true"]' }, { crop: RAIL }],
   "rail.long": [...openPm("阿青"), { crop: RAIL }],
-  "rail.delivery": [...openPm("阿青"), expandGraph, { waitFor: `${RAIL} >> text=Waiting for the PM` }, { crop: RAIL }],
-  "rail.page-mobile": [...openPm("小林"), { click: 'role=button[name=/Show work panel/]' }, { waitFor: RAIL }, { crop: RAIL }],
-  "rail.cancel-confirm": [...openPm("小林"), { click: `${RAIL} >> role=button[name^="More actions for "] >> nth=0` }, { click: 'role=button[name="Cancel graph…"]' }, { crop: TOP_DIALOG }],
+  "rail.delivery": [...openPm("小林"), { waitFor: 'role=region[name="Work"] >> text=Flagged for PM' }, { crop: RAIL }],
   "worker.normal": [...openPm("小林"), { click: `${LOG} >> button:has-text("排查只读 Worker 超时")` }, { waitFor: "text=只读排查：为什么只读 Worker 偶发超时" }],
-  "worker.busy": [{ patch: "session-working" }, ...openPm("小林"), { click: `${LOG} >> button:has-text("排查只读 Worker 超时")` }, { waitFor: btn("Stop") }],
-  "worker.menu": [...openPm("小林"), { click: `${LOG} >> button:has-text("排查只读 Worker 超时")` }, { click: 'role=button[name="More worker actions"]' }, { crop: POPOVER }],
-  "worker.report": [...openPm("小林"), { click: `${LOG} >> button:has-text("排查只读 Worker 超时")` }, { waitFor: 'role=button[name="Details"]' }],
-  "worker.report-details": [...openPm("小林"), { click: `${LOG} >> button:has-text("排查只读 Worker 超时")` }, { click: 'role=button[name="Details"]' }, { waitFor: "text=复现路径" }],
-  "worker.report-xl": [storage({ "agent-hub.uiScale": "xl" }), { goto: "#/w/{w.timeout}" }, { waitFor: 'role=button[name="Details"]' }],
-  "worker.report-details-xl": [storage({ "agent-hub.uiScale": "xl" }), { goto: "#/w/{w.timeout}" }, { click: 'role=button[name="Details"]' }, { waitFor: "text=复现路径" }],
+  "worker.busy": [{ patch: "workers-busy" }, ...openPm("小林"), { click: `${LOG} >> button:has-text("排查只读 Worker 超时")` }, { waitFor: btn("Stop", SIDE) }],
+  "worker.menu": [...openPm("小林"), { click: 'role=log >> role=button[name*="排查只读 Worker 超时"]' }, { click: 'section[data-place="side"] >> role=button[name="More"]' }, { crop: "role=menu" }],
+  "worker.report": [{ goto: "#/w/{w.timeout}" }, { waitFor: 'section[data-place="side"] >> text=复现路径' }, { scroll: { target: 'section[data-place="side"] >> role=log', to: "top" } }],
+  "worker.report-details": [{ goto: "#/w/{w.timeout}" }, { waitFor: 'section[data-place="side"] >> text=复现路径' }, { scroll: { target: 'section[data-place="side"] >> role=log', to: "bottom" } }],
+  "worker.report-xl": [storage({ "agent-hub.uiScale": "xl" }), { goto: "#/w/{w.timeout}" }, { waitFor: 'section[data-place="side"] >> text=复现路径' }, { scroll: { target: 'section[data-place="side"] >> role=log', to: "top" } }],
+  "worker.report-details-xl": [storage({ "agent-hub.uiScale": "xl" }), { goto: "#/w/{w.timeout}" }, { waitFor: 'section[data-place="side"] >> text=复现路径' }, { scroll: { target: 'section[data-place="side"] >> role=log', to: "bottom" } }],
   "worker.ended": [...openPm("小林"), { click: `${LOG} >> button:has-text("按厂商配置换会话阈值")` }, { waitFor: "text=把 AUTO_RENEW_CONTEXT_TOKENS 改成按厂商配置" }],
   "router.normal": openRouter,
-  "router.decision-files": [...openRouter, { click: 'role=main >> button:has-text("证书续期要不要改成自动")' }, { waitFor: 'role=main >> text=续期方案' }],
+  "router.decision-files": [...openRouter, { guardedClick: btn("Next question", ROUTER_LOG) }, { waitFor: 'role=group[name="Question"] >> text=证书续期要不要改成自动' }],
   "router.empty": openRouter,
-  "router.tray-many": [...openRouter, { click: btn("Show more", "role=main") }],
-  "router.timeline": [...openRouter, { scroll: { target: "[data-router-scroll]", to: "bottom" } }],
-  "router.working": [{ patch: "router-working" }, ...openRouter, { waitFor: "text=Working…" }],
-  "router.failed": [{ patch: "router-failed" }, ...openRouter, { waitFor: btn("Retry", ROUTER_LOG) }],
+  "router.tray-many": [...openRouter, { waitFor: 'role=group[name="Waiting for you"] >> role=region >> nth=1' }, stickBottom],
+  "router.timeline": [...openRouter, { scroll: { target: ROUTER_LOG, to: "bottom" } }],
+  "router.working": [{ patch: "router-working" }, ...openRouter, { waitFor: 'role=img[name="Working"]' }],
+  "router.failed": [{ patch: "router-failed" }, ...openRouter, { waitFor: btn("Try again", ROUTER_LOG) }],
   "router.offline-card": [
     { patch: "device-offline" },
-    { waitFor: `${WORKSPACE} >> role=button[name*="reconnecting"]` },
+    { waitFor: `${LIST} >> role=button[name*="Reconnecting"]` },
     PAST_OFFLINE,
     ...openRouter,
-    { waitFor: `${WORKSPACE} >> role=button[name*="Tokyo Mini"][name*="offline"]` },
-    { click: 'role=main >> button:has-text("夜间构建要不要挪到凌晨 3 点")' },
-    { waitFor: "role=main >> text=Offline" },
+    { waitFor: `${LIST} >> role=button[name=/Tokyo Mini.*Offline/]` },
+    { waitFor: "text=夜间构建要不要挪到凌晨 3 点" },
+    { waitFor: "section[data-place=chat] >> text=Offline" },
   ],
-  "router.model-picker": [{ patch: "vendors-mixed" }, ...openRouter, { click: 'role=button[name^="Router model"]' }, { crop: POPOVER }],
-  "router.model-picker-hover": [{ patch: "vendors-mixed" }, ...openRouter, { click: 'role=button[name^="Router model"]' }, { hover: `${POPOVER} >> role=radio[name^="Claude Code"]` }, { crop: POPOVER }],
-  "router.model-picker-vendor": [{ patch: "router-vendor-agy" }, ...openRouter, { click: 'role=button[name^="Router model"]' }, { waitFor: `${POPOVER} >> role=combobox[name="Model"]` }, { crop: POPOVER }],
-  "router.model-picker-long": [{ patch: "models-long-names" }, ...openRouter, { click: 'role=button[name^="Router model"]' }, { crop: POPOVER }],
-  "router.model-drawer-mobile": [{ patch: "vendors-mixed" }, ...openRouter, { click: 'role=button[name^="Router model"]' }, { crop: DIALOG }],
+  "router.model-picker": [{ patch: "vendors-mixed" }, ...openRouter, { click: 'role=button[name^="Model:"]' }, { crop: POPOVER }],
+  "router.model-picker-hover": [{ patch: "vendors-mixed" }, ...openRouter, { click: 'role=button[name^="Model:"]' }, { click: 'role=menuitem[name^="Provider:"]' }, { hover: `${POPOVER} >> role=menuitemradio[name^="Claude Code"]` }, { crop: POPOVER }],
+  "router.model-picker-vendor": [{ patch: "router-vendor-agy" }, ...openRouter, { click: 'role=button[name^="Model:"]' }, { waitFor: `${POPOVER} >> role=menuitem[name^="Model:"]` }, { crop: POPOVER }],
+  "router.model-picker-long": [{ patch: "models-long-names" }, ...openRouter, { click: 'role=button[name^="Model:"]' }, { crop: POPOVER }],
+
   "profile.normal": openProfile("小林"),
-  "profile.capabilities": [...openProfile("小林"), { click: `${profileScope("小林")} >> role=button[name^="Capabilities"]` }, { waitFor: 'role=button[name="Back to Info"]' }],
-  // 名字要超过 40 个字（TRIGGER_NAME_MAX_CHARS）才会出校验提示
-  "profile.trigger-form": [...openProfile("阿青"), { click: `${profileScope("阿青")} >> role=button[name^="Triggers"]` }, { click: btn("New", 'role=region[name="Triggers"]') }, { type: { into: 'role=region[name="Triggers"] >> role=textbox >> nth=0', text: "一个特别特别长的触发器名字用来测试表单校验会不会提示太长了再长一点再长一点再长一点" } }, { crop: 'role=region[name="Triggers"]' }],
-  "profile.triggers": [{ patch: "triggers-mixed" }, ...openProfile("阿青"), { click: `${profileScope("阿青")} >> role=button[name^="Triggers"]` }, { click: 'role=button[name="Command of 盯限流告警"]' }, { click: 'role=region[name="Triggers"] >> role=button[name=/^Ended/]' }, { waitFor: 'role=switch[name="等规则库发版 enabled"]' }],
-  "profile.memory-open": [{ patch: "memory-files" }, ...openProfile("小林"), { click: `${profileScope("小林")} >> role=button[name^="Memory"]` }, { click: 'role=button[name="Edit conventions.md"]' }, { waitFor: 'role=region[name="Memory files"] >> role=textbox' }, { crop: 'role=region[name="Memory files"]' }],
+  "profile.capabilities": [...openProfile("小林"), { click: btn("Capabilities", profileScope("小林")) }, { waitFor: 'role=searchbox[name="Search capabilities"]' }],
+  "profile.trigger-form": [...openProfile("阿青"), { click: btn("Triggers", profileScope("阿青")) }, { click: btn("New trigger") }, { type: { into: 'role=dialog >> role=textbox[name="Name"]', text: "x".repeat(41) } }, { waitFor: "role=dialog >> role=alert" }, { crop: DIALOG }],
+  "profile.triggers": [{ patch: "triggers-mixed" }, ...openProfile("阿青"), { click: btn("Triggers", profileScope("阿青")) }, { waitFor: 'role=switch[name="等规则库发版"]' }],
+  "profile.memory-open": [{ patch: "memory-files" }, ...openProfile("小林"), { click: btn("Memory", profileScope("小林")) }, { click: btn("conventions.md") }, { waitFor: 'role=textbox[name="conventions.md"]' }, { crop: 'section[data-place="side"]' }],
   "profile.history": [...openProfile("阿青"), { click: 'role=button[name^="History"]' }, { crop: 'role=region[name="History"]' }],
-  "profile.folders": [...openProfile("小林"), { click: `${profileScope("小林")} >> role=button[name^="Folders"]` }, { waitFor: "role=button[name=/^Back to (Info|profile)$/]" }],
+  "profile.folders": [...openProfile("小林"), { click: btn("Folder", profileScope("小林")) }, { waitFor: 'role=region[name="Files"]' }],
   "profile.history-hover": [...openProfile("阿青"), { click: 'role=button[name^="History"]' }, { hover: 'role=region[name="History"] >> role=button[name="Undo"]' }, { crop: 'role=region[name="History"]' }],
   "profile.history-empty": [...openProfile("项目经理"), { click: 'role=button[name^="History"]' }, { crop: 'role=region[name="History"]' }],
   "profile.new-session-confirm": [...openProfile("小林"), { click: 'role=button[name="New session"]' }, { crop: TOP_DIALOG }],
   "profile.archive-confirm": [...openProfile("小林"), { click: 'role=button[name="Archive"]' }, { crop: TOP_DIALOG }],
-  "profile.archived": [...ensureList, { click: `${LIST} >> role=button[name=/^Archived/]` }, { click: pmRow("旧博客") }, { waitFor: LOG }, { click: `role=button[name="View 旧博客's profile"]` }, { waitFor: profileScope("旧博客") }],
-  "profile.vendor-unavailable": [{ patch: "vendors-mixed" }, ...openProfile("老马"), { click: `${profileScope("老马")} >> role=button[name^="Model"]` }, { waitFor: "role=button[name=/^Back to (Info|profile)$/]" }],
+  "profile.archived": [...ensureList, { click: `${LIST} >> role=button[name=/^Archived/]` }, { click: pmRow("旧博客") }, { waitFor: LOG }, { click: `section[data-place="chat"] >> role=heading >> role=button` }, { waitFor: profileScope("旧博客") }],
+  "profile.vendor-unavailable": [{ patch: "vendors-mixed" }, ...openProfile("老马"), { click: btn("Model", profileScope("老马")) }, { waitFor: 'role=menu[name="Model"]' }],
   "profile.long": openProfile("一个名字特别特别长的项目经理用来测试左栏和顶栏会不会被撑开"),
-  "new-pm.default": [...ensureList, { click: btn("New project manager", LIST) }, { crop: DIALOG }],
-  "new-pm.more": [...ensureList, { click: btn("New project manager", LIST) }, { click: btn("More settings", DIALOG) }, { crop: DIALOG }],
-  "new-pm.select-open": [
-    ...ensureList,
-    { click: btn("New project manager", LIST) },
-    { click: btn("More settings", DIALOG) },
-    { click: 'role=combobox[name="Model"]' },
-    { waitFor: "role=listbox" },
-    { crop: '[data-slot="select-content"]' },
-  ],
-  "new-pm.invalid": [...ensureList, { click: btn("New project manager", LIST) }, { type: { into: `${DIALOG} >> role=textbox >> nth=0`, text: "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一" } }, { crop: DIALOG }],
-  "new-pm.devices": [...ensureList, { click: btn("New project manager", LIST) }, { crop: DIALOG }],
-  "new-pm.more-hover": [...ensureList, { click: btn("New project manager", LIST) }, { hover: btn("More settings", DIALOG) }, { crop: DIALOG }],
-  "new-pm.device-open": [
-    ...ensureList,
-    { click: btn("New project manager", LIST) },
-    { click: 'role=combobox[name="Device"]' },
-    { waitFor: "role=listbox" },
-    { crop: '[data-slot="select-content"]' },
-  ],
+  "new-pm.default": [...ensureList, { click: btn("New project manager on Studio Mac", LIST) }, { crop: DIALOG }],
+  "new-pm.more": [...ensureList, { click: btn("New project manager on Studio Mac", LIST) }, { click: btn("Main folder", DIALOG) }, { crop: 'role=dialog[name="Main folder"]' }],
+  "new-pm.select-open": [...ensureList, { click: btn("New project manager on Studio Mac", LIST) }, { click: btn("Model", DIALOG) }, { click: 'role=menuitem[name^="Model:"]' }, { crop: '[role="menu"]:has([role="menuitemradio"])' }],
+  "new-pm.invalid": [...ensureList, { click: btn("New project manager on Studio Mac", LIST) }, { type: { into: `${DIALOG} >> role=textbox >> nth=0`, text: "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一" } }, { crop: DIALOG }],
+  "new-pm.devices": [...ensureList, { click: btn("New project manager on Studio Mac", LIST) }, { crop: DIALOG }],
+  "new-pm.more-hover": [...ensureList, { click: btn("New project manager on Studio Mac", LIST) }, { hover: btn("Main folder", DIALOG) }, { crop: DIALOG }],
+  "new-pm.device-open": [...ensureList, { click: btn("New project manager on Studio Mac", LIST) }, { click: btn("Studio Mac", DIALOG) }, { crop: "role=menu" }],
   "settings.general": [...openSettings("General"), { crop: DIALOG }],
   "settings.providers": [{ patch: "vendors-mixed" }, ...openSettings("Providers"), { crop: DIALOG }],
-  "settings.providers-account": [{ patch: "vendors-mixed" }, ...openSettings("Providers"), { click: `${DIALOG} >> role=button[name="Account for Claude Code"]` }, { waitFor: `${DIALOG} >> role=region[name="Claude Code"]` }, { crop: DIALOG }],
-  "settings.providers-multi": [{ patch: "vendors-mixed" }, ...openSettings("Providers"), { click: `${DIALOG} >> role=button[name="Account for Pi"]` }, { waitFor: `${DIALOG} >> role=region[name="Pi"]` }, { crop: DIALOG }],
+  "settings.providers-account": [{ patch: "vendors-mixed" }, ...openSettings("Providers"), { click: `${DIALOG} >> role=button[name^="Claude Code"]` }, { waitFor: `${DIALOG} >> role=region[name="Claude Code"]` }, { crop: DIALOG }],
+  "settings.providers-multi": [{ patch: "vendors-mixed" }, ...openSettings("Providers"), { click: `${DIALOG} >> role=button[name^="Pi"]` }, { waitFor: `${DIALOG} >> role=region[name="Pi"]` }, { crop: DIALOG }],
   "settings.providers-signout": [
     { patch: "vendors-mixed" },
     ...openSettings("Providers"),
-    { click: `${DIALOG} >> role=button[name="Account for Claude Code"]` },
+    { click: `${DIALOG} >> role=button[name^="Claude Code"]` },
     { click: `${DIALOG} >> role=region[name="Claude Code"] >> role=button[name="Sign out"]` },
     { waitFor: `${DIALOG} >> text=Sign out of Claude Code?` },
     { crop: DIALOG },
   ],
-  "settings.providers-busy": [{ patch: "provider-installing" }, ...openSettings("Providers"), { waitFor: "text=Installing package…" }, { click: `${DIALOG} >> role=button[name^="Show log"]` }, { crop: DIALOG }],
-  "settings.providers-sign-in": [{ patch: "provider-login-code" }, ...openSettings("Providers"), { click: `${DIALOG} >> role=button[name^="Sign in to"]` }, { waitFor: `${DIALOG} >> role=region[name^="Sign in to"]` }, { crop: DIALOG }],
+  "settings.providers-busy": [{ patch: "provider-installing" }, ...openSettings("Providers"), { waitFor: "text=Installing package…" }, { crop: DIALOG }],
+  "settings.providers-sign-in": [{ patch: "provider-login-code" }, ...openSettings("Providers"), { click: `${DIALOG} >> role=button[name^="DeepSeek"]` }, { waitFor: `${DIALOG} >> role=region[name^="Sign in to"]` }, { crop: DIALOG }],
   "settings.providers-claude-remote": [
     { patch: "provider-claude-signed-out" },
     ...openSettings("Providers"),
     { click: 'role=combobox[name="Computer"]' },
     { click: 'role=option[name="Tokyo Mini"]' },
-    { click: `${DIALOG} >> role=button[name="Sign in to Claude Code"]` },
+    { click: `${DIALOG} >> role=button[name^="Claude Code"]` },
     { waitFor: `${DIALOG} >> role=button[name="Open sign-in page"]` },
     { crop: DIALOG },
   ],
   "settings.providers-error": [{ patch: "provider-failed" }, ...openSettings("Providers"), { crop: DIALOG }],
-  "settings.sync-preview": [{ patch: "vendor-sync-preview" }, { patch: "vendors-mixed" }, ...openSettings("Providers"), { waitFor: `${DIALOG} >> role=button[name^="Sign in to"]` }, { click: btn("Scan…", DIALOG) }, { waitFor: `${DIALOG} >> role=region[name="Vendor sync"]` }, { crop: DIALOG }],
-  "settings.providers-account-xl": [storage({ "agent-hub.uiScale": "xl" }), { patch: "vendors-mixed" }, ...openSettings("Providers"), { click: `${DIALOG} >> role=button[name="Account for Claude Code"]` }, { waitFor: `${DIALOG} >> role=region[name="Claude Code"]` }, { crop: DIALOG }],
-  "settings.providers-sign-in-xl": [storage({ "agent-hub.uiScale": "xl" }), { patch: "provider-login-code" }, ...openSettings("Providers"), { click: `${DIALOG} >> role=button[name^="Sign in to"]` }, { waitFor: `${DIALOG} >> role=region[name^="Sign in to"]` }, { crop: DIALOG }],
+  "settings.sync-preview": [{ patch: "vendor-sync-preview" }, { patch: "vendors-mixed" }, ...openSettings("Capabilities"), { click: btn("CLI config sync", DIALOG) }, { waitFor: 'role=region[name="CLI config sync"] >> text=MCP servers' }, { crop: DIALOG }],
+  "settings.providers-account-xl": [storage({ "agent-hub.uiScale": "xl" }), { patch: "vendors-mixed" }, ...openSettings("Providers"), { click: `${DIALOG} >> role=button[name^="Claude Code"]` }, { waitFor: `${DIALOG} >> role=region[name="Claude Code"]` }, { crop: DIALOG }],
+  "settings.providers-sign-in-xl": [storage({ "agent-hub.uiScale": "xl" }), { patch: "provider-login-code" }, ...openSettings("Providers"), { click: `${DIALOG} >> role=button[name^="DeepSeek"]` }, { waitFor: `${DIALOG} >> role=region[name^="Sign in to"]` }, { crop: DIALOG }],
   "settings.capabilities": [...openSettings("Capabilities"), { waitFor: `${DIALOG} >> role=searchbox[name="Search capabilities"]` }, { crop: DIALOG }],
   "settings.resources": [{ patch: "resources-attention" }, ...openSettings("Resources"), { waitFor: `${DIALOG} >> text=#42 Fix auth flow` }, { crop: DIALOG }],
-  "settings.capabilities-expanded": [...openSettings("Capabilities"), { waitFor: `${DIALOG} >> role=searchbox[name="Search capabilities"]` }, { click: `${DIALOG} >> button.group[aria-expanded="false"] >> nth=0` }, { crop: DIALOG }],
-  "settings.resources-scrolled": [{ patch: "resources-attention" }, ...openSettings("Resources"), { waitFor: `${DIALOG} >> text=#42 Fix auth flow` }, { scroll: { target: `${DIALOG} >> .settings-scroll`, to: "bottom" } }, { crop: DIALOG }],
+  "settings.capabilities-expanded": [...openSettings("Capabilities"), { click: 'role=dialog >> button[aria-expanded="false"]:not([role="combobox"])' }, { waitFor: 'role=dialog >> button[aria-expanded="true"]' }, { crop: DIALOG }],
+  "settings.resources-scrolled": [{ patch: "resources-attention" }, ...openSettings("Resources"), { waitFor: `${DIALOG} >> text=#42 Fix auth flow` }, { scroll: { target: `${DIALOG} >> .t-panel-body`, to: "bottom" } }, { crop: DIALOG }],
   "settings.computers": [...openSettings("Computers"), { crop: DIALOG }],
   "settings.computers-multi": [{ patch: "account-approvals" }, ...openSettings("Computers"), { waitFor: `${DIALOG} >> text=042 917` }, { crop: DIALOG }],
-  "settings.computers-remove": [...openSettings("Computers"), { waitFor: `${DIALOG} >> role=region[name="Account"]` }, { click: `${DIALOG} >> role=button[name^="Remove"]` }, { crop: TOP_DIALOG }],
+  "settings.computers-remove": [...openSettings("Computers"), { click: btn("More for Tokyo Mini") }, { click: 'role=menuitem[name="Remove"]' }, { waitFor: "text=Remove Tokyo Mini?" }, { crop: DIALOG }],
   "settings.security": [...openSettings("Security & Access"), { crop: DIALOG }],
-  "settings.security-open": [{ patch: "browsers-multi" }, ...openSettings("Security & Access"), { click: `${DIALOG} >> role=button[name^="Signed-in browsers"]` }, { crop: DIALOG }],
+  "settings.security-open": [{ patch: "browsers-multi" }, ...openSettings("Security & Access"), { click: 'role=dialog >> role=button[name^="More for"]' }, { waitFor: "role=menu" }, { crop: ".t-window" }],
   "settings.long": [
     { patch: "account-long-name" },
     ...openSettings("Computers"),
-    { click: btn("Relay…", DIALOG) },
+    { click: btn("Use my own relay", DIALOG) },
     { type: { into: `${DIALOG} >> role=textbox[name="Relay URL"]`, text: "https://relay-server-with-an-unusually-long-subdomain-name.organization-internal-network.example.com" } },
     { crop: DIALOG },
   ],
   "settings.tabs-top": [...openSettings("General"), { crop: DIALOG }],
-  "settings.nav-hover": [...openSettings("General"), { hover: 'role=tab[name="Providers"]' }, { crop: DIALOG }],
-  "settings.button-hover": [...openSettings("General"), { hover: btn("Check for updates", DIALOG) }, { crop: DIALOG }],
-  "settings.group-hover": [...openSettings("Security & Access"), { hover: `${DIALOG} >> role=button[name^="Signed-in browsers"]` }, { crop: DIALOG }],
+  "settings.nav-hover": [...openSettings("General"), { hover: 'role=button[name="Providers"]' }, { crop: DIALOG }],
+  "settings.button-hover": [...openSettings("General"), { hover: btn("Close", DIALOG) }, { crop: DIALOG }],
+  "settings.group-hover": [{ patch: "browsers-multi" }, ...openSettings("Security & Access"), { hover: 'role=dialog >> role=button[name^="More for"]' }, { crop: DIALOG }],
   "settings.scale-menu-open": [...openSettings("General"), { click: 'role=combobox[name="Interface scale"]' }, { waitFor: 'role=option[name="Compact"]' }, { crop: DIALOG }],
-  "settings.row-hover": [{ patch: "vendors-mixed" }, ...openSettings("Providers"), { hover: `${DIALOG} >> role=button[name^="Sign in to"] >> nth=0` }, { crop: DIALOG }],
-  "settings.capabilities-tab-hover": [...openSettings("Capabilities"), { waitFor: `${DIALOG} >> role=searchbox[name="Search capabilities"]` }, { hover: `${DIALOG} >> role=tab[name="Router"]` }, { crop: DIALOG }],
-  "settings.resources-expanded": [{ patch: "resources-attention" }, ...openSettings("Resources"), { waitFor: `${DIALOG} >> text=#42 Fix auth flow` }, { click: `${DIALOG} >> role=button[name^="Storage breakdown"]` }, { crop: DIALOG }],
+  "settings.row-hover": [{ patch: "vendors-mixed" }, ...openSettings("Providers"), { hover: `${DIALOG} >> role=button[name^="DeepSeek"] >> nth=0` }, { crop: DIALOG }],
+  "settings.capabilities-tab-hover": [...openSettings("Capabilities"), { click: 'role=combobox[name="Applies to"]' }, { hover: 'role=option[name="Router"]' }, { crop: ".t-window" }],
+  "settings.resources-expanded": [{ patch: "resources-attention" }, ...openSettings("Resources"), { waitFor: "text=#42 Fix auth flow" }, { scroll: { target: ".t-window .t-panel-body", to: "bottom" } }, { waitFor: "text=Can be freed" }, { crop: DIALOG }],
   "settings.focus": [...openSettings("General"), { focus: 'role=combobox[name="Interface scale"]' }, { press: "Tab" }, { crop: DIALOG }],
   "settings.scale-compact": [storage({ "agent-hub.uiScale": "sm" }), ...openSettings("General"), { crop: DIALOG }],
   "settings.scale-xl": [storage({ "agent-hub.uiScale": "xl" }), ...openSettings("General"), { crop: DIALOG }],
-  "settings.resources-delete": [{ patch: "resources-attention" }, ...openSettings("Resources"), { waitFor: `${DIALOG} >> text=#42 Fix auth flow` }, { click: `${DIALOG} >> text=Delete…` }, { crop: TOP_DIALOG }],
+  "settings.resources-delete": [{ patch: "resources-attention" }, ...openSettings("Resources"), { waitFor: `${DIALOG} >> text=#42 Fix auth flow` }, { click: `${DIALOG} >> text=#42 Fix auth flow` }, { crop: TOP_DIALOG }],
   "m-settings.home": [{ patch: "quota-normal" }, ...openMobileSettings()],
   "m-settings.capabilities-long-xl": [
     storage({ "agent-hub.uiScale": "xl" }),
@@ -629,7 +604,7 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "m-settings.scale": openMobileSettings("Interface scale"),
   "m-settings.notifications": openMobileSettings("Notifications"),
   "m-settings.providers": [{ patch: "vendors-mixed" }, ...openMobileSettings("Providers")],
-  "m-settings.providers-account": [{ patch: "vendors-mixed" }, ...openMobileSettings("Providers"), { click: 'role=main >> role=button[name="Account for Claude Code"]' }, { waitFor: 'role=region[name="Claude Code"]' }],
+  "m-settings.providers-account": [{ patch: "vendors-mixed" }, ...openMobileSettings("Providers"), { click: 'role=main >> role=button[name^="Claude Code"]' }, { waitFor: 'role=region[name="Claude Code"]' }],
   "m-settings.vendor-sync": [{ patch: "vendor-sync-preview" }, { patch: "vendors-mixed" }, ...openMobileSettings("Vendor sync")],
   "m-settings.capabilities": [...openMobileSettings("Capabilities"), { waitFor: 'role=searchbox[name="Search capabilities"]' }],
   "m-settings.resources": [{ patch: "resources-attention" }, ...openMobileSettings("Resources"), { waitFor: "text=#42 Fix auth flow" }],
@@ -648,15 +623,13 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
 
 function widthSteps(): Record<string, ScreenStep[]> {
   const ready: Partial<Record<string, ScreenStep[]>> = {
-    providers: [{ waitFor: `${DIALOG} >> role=button[name^="Sign in to"]` }],
+    providers: [{ waitFor: `${DIALOG} >> role=button[name^="DeepSeek"]` }],
     capabilities: [{ waitFor: `${DIALOG} >> role=searchbox[name="Search capabilities"]` }],
     resources: [{ waitFor: `${DIALOG} >> text=#42 Fix auth flow` }],
   };
   const patches: Partial<Record<string, ScreenStep[]>> = {
     providers: [{ patch: "vendors-mixed" }],
-    "vendor-sync": [{ patch: "vendor-sync-preview" }, { patch: "vendors-mixed" }],
     resources: [{ patch: "resources-attention" }],
-    browsers: [{ patch: "browsers-multi" }],
   };
   const dialog = WIDTH_DIALOG_CASES.flatMap((c) =>
     WIDTH_CATEGORIES.map((cat): [string, ScreenStep[]] => [
@@ -665,7 +638,7 @@ function widthSteps(): Record<string, ScreenStep[]> {
         storage({ "agent-hub.uiScale": c.scale }),
         ...(patches[cat.id] ?? []),
         ...openSettings(cat.tab),
-        c.layout === "side" ? { waitFor: SETTINGS_SIDE_TITLE } : { hidden: SETTINGS_SIDE_TITLE },
+        { waitFor: SETTINGS_NAV },
         ...(ready[cat.id] ?? []),
         { crop: DIALOG },
       ],
@@ -679,9 +652,8 @@ function newPmKeyboardSteps(): Record<string, ScreenStep[]> {
   const open: ScreenStep[] = [
     { patch: "folder-picker-available" },
     ...ensureList,
-    { click: btn("New project manager", LIST) },
+    { click: btn("New project manager on Studio Mac", LIST) },
     { type: { into: `${NEW_PM} >> role=textbox[name="Name"]`, text: "Keyboard" } },
-    { click: btn("More settings", NEW_PM) },
     { waitFor: `${NEW_PM} >> role=textbox[name="Memory"]` },
     { focus: `${NEW_PM} >> role=textbox[name="Name"]` },
   ];

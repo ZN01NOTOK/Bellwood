@@ -1,6 +1,6 @@
 import { StatusShimmer } from "./StatusShimmer.tsx";
 // Invariant: discard actions always open a confirmation dialog before removing user-owned files, and routine quota denominators stay hidden below RESOURCES_WARN_RATIO.
-import { useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   type HeldResourceItem,
   type ResourcesSnapshot,
@@ -26,28 +26,24 @@ export interface ResourcesSettingsProps {
   readonly defaultDeviceKey?: DeviceKey;
 }
 
-
 function HeldItemRow({
   item,
-  mobile,
   busy,
   onToggleKeep,
   onDiscardClick,
 }: {
   item: HeldResourceItem;
-  mobile: boolean;
   busy: boolean;
   onToggleKeep: () => void;
   onDiscardClick: () => void;
 }) {
-  const targetId = useId();
   const kept = item.keptAt !== null;
   const detail = (
     <div className="grid grid-cols-1 gap-1">
-      {!mobile && <p id={targetId} className="font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{resourceTarget(item, false)}</p>}
+
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          {mobile && !kept && <span aria-hidden="true" className="size-2 rounded-full shrink-0 bg-caution" />}
+          {!kept && <span aria-hidden="true" className="size-2 rounded-full shrink-0 bg-caution" />}
           <span>{REASON_LABELS[item.reason]}</span>
         </span>
         {item.projectName && <span>{item.projectName}</span>}
@@ -57,8 +53,8 @@ function HeldItemRow({
         )}
       </div>
       {item.samplePaths.length > 0 && (
-        <div className={`font-mono text-xs text-muted-foreground ${mobile ? "truncate" : "whitespace-pre-wrap [overflow-wrap:anywhere]"}`} title={mobile ? item.samplePaths.join("\n") : undefined}>
-          {item.samplePaths.join(mobile ? ", " : "\n")}
+        <div className="font-mono text-xs text-muted-foreground truncate" title={item.samplePaths.join("\n")}>
+          {item.samplePaths.join(", ")}
           {item.kind === "worktree" && item.dirtyCount > item.samplePaths.length
             ? ` +${item.dirtyCount - item.samplePaths.length} more`
             : ""}
@@ -71,18 +67,18 @@ function HeldItemRow({
     <SettingsRow label={item.label} detail={detail}>
       {() => (
         <span className="info-actions">
-          <InfoAction disabled={busy} aria-describedby={mobile ? undefined : targetId} onClick={onToggleKeep}>
+          <InfoAction disabled={busy} onClick={onToggleKeep}>
             {busy && <BusyIcon className="size-3.5" aria-hidden="true" />}
             {kept ? "Allow cleanup" : "Keep"}
           </InfoAction>
-          <InfoAction danger disabled={busy} aria-describedby={mobile ? undefined : targetId} onClick={onDiscardClick}>
+          <InfoAction danger disabled={busy} onClick={onDiscardClick}>
             {item.kind === "process" ? "Stop…" : "Delete…"}
           </InfoAction>
         </span>
       )}
     </SettingsRow>
   );
-  return mobile ? row : <div className="resource-item" role="group" aria-label={item.label}>{row}</div>;
+  return row;
 }
 
 function Flagged({ children }: { children: ReactNode }) {
@@ -94,8 +90,8 @@ function Flagged({ children }: { children: ReactNode }) {
   );
 }
 
-function ResourceStat({ label, value, detail, mobile }: { label: string; value: string; detail?: ReactNode; mobile: boolean }) {
-  return mobile ? (
+function ResourceStat({ label, value, detail }: { label: string; value: string; detail?: ReactNode }) {
+  return (
     <div role="group" aria-label={label} className="settings-tile">
       <div className="settings-tile-body">
         <span className="settings-stat">{value}</span>
@@ -103,17 +99,10 @@ function ResourceStat({ label, value, detail, mobile }: { label: string; value: 
         {detail !== undefined && <span className="settings-meta flex flex-wrap gap-x-3 tabular-nums">{detail}</span>}
       </div>
     </div>
-  ) : (
-    <div role="group" aria-label={label}>
-      <dt>{label}</dt>
-      <dd className="tabular-nums">{value}</dd>
-      {detail !== undefined && <dd className="settings-meta flex flex-wrap gap-x-3 tabular-nums">{detail}</dd>}
-    </div>
   );
 }
 
 function OverviewGroup({
-  mobile,
   snapshot,
   refreshing,
   cleaning,
@@ -121,7 +110,6 @@ function OverviewGroup({
   onRefresh,
   onRunCleanup,
 }: {
-  mobile: boolean;
   snapshot: ResourcesSnapshot;
   refreshing: boolean;
   cleaning: boolean;
@@ -129,7 +117,6 @@ function OverviewGroup({
   onRefresh: () => void;
   onRunCleanup: () => void;
 }) {
-  const Facts = mobile ? "div" : "dl";
   const dbBytes = snapshot.database.fileBytes + snapshot.database.walBytes;
   const dbWarnTable = snapshot.database.tables.find((t) => t.warning);
   const storageBytes = snapshot.directories.reduce((sum, d) => sum + d.bytes, 0);
@@ -142,7 +129,7 @@ function OverviewGroup({
   const workspaceParts: string[] = [];
   if (activeBranches > 0) workspaceParts.push(`${activeBranches} active`);
   if (cleanableBranches > 0) workspaceParts.push(`${cleanableBranches} ready to clean`);
-  if (heldWorktrees + heldBranches > 0) workspaceParts.push(`${heldWorktrees + heldBranches} ${mobile ? "to review" : "pending or kept"}`);
+  if (heldWorktrees + heldBranches > 0) workspaceParts.push(`${heldWorktrees + heldBranches} to review`);
 
   const dbDetail = dbWarnTable ? (
     <Flagged>{`${humanTableName(dbWarnTable.table)} ${dbWarnTable.rows.toLocaleString("en-US")} / ${dbWarnTable.rowLimit?.toLocaleString("en-US")}`}</Flagged>
@@ -173,20 +160,20 @@ function OverviewGroup({
 
   return (
     <SettingsGroup title="Summary" action={actionBar} bare>
-      <Facts className={mobile ? "settings-grid" : "resource-facts"} data-cols={mobile ? "4" : undefined} data-kind={mobile ? "stats" : undefined}>
-        <ResourceStat mobile={mobile} label="Chat & app data" value={formatBytes(dbBytes)} detail={dbDetail} />
-        <ResourceStat mobile={mobile} label="Files & workspaces" value={formatBytes(storageBytes)} detail={storageDetail} />
-        <ResourceStat mobile={mobile}
+      <div className="settings-grid" data-cols="4" data-kind="stats">
+        <ResourceStat label="Chat & app data" value={formatBytes(dbBytes)} detail={dbDetail} />
+        <ResourceStat label="Files & workspaces" value={formatBytes(storageBytes)} detail={storageDetail} />
+        <ResourceStat
           label="Worker workspaces"
           value={String(activeBranches + cleanableBranches + heldWorktrees + heldBranches)}
           detail={workspaceParts.length === 0 ? undefined : workspaceParts.map((part) => <span key={part}>{part}</span>)}
         />
-        <ResourceStat mobile={mobile}
+        <ResourceStat
           label="Background processes"
           value={String(snapshot.processes.trackedCount)}
           detail={snapshot.processes.leakedCount > 0 ? <Flagged>{`${snapshot.processes.leakedCount} leftover`}</Flagged> : undefined}
         />
-      </Facts>
+      </div>
       {lastCleanup !== null && <p className="settings-meta mt-3 tabular-nums">{summarizeCleanup(lastCleanup)}</p>}
     </SettingsGroup>
   );
@@ -255,10 +242,9 @@ function StorageDetailsGroup({ snapshot }: { snapshot: ResourcesSnapshot }) {
   );
 }
 
-function DiscardContents({ item, busy, mobile, cancelRef, onCancel, onConfirm }: {
+function DiscardContents({ item, busy, cancelRef, onCancel, onConfirm }: {
   item: HeldResourceItem;
   busy: boolean;
-  mobile: boolean;
   cancelRef: RefObject<HTMLButtonElement | null>;
   onCancel: () => void;
   onConfirm: (deleteBranch: boolean) => void;
@@ -266,10 +252,10 @@ function DiscardContents({ item, busy, mobile, cancelRef, onCancel, onConfirm }:
   const [deleteBranch, setDeleteBranch] = useState(false);
   return (
     <>
-      <div className={mobile ? "grid grid-cols-1 gap-4" : "resource-confirm-details grid min-h-0 grid-cols-1 gap-4 overflow-y-auto"}>
+      <div className="grid grid-cols-1 gap-4">
         <div className="grid grid-cols-1 gap-1.5">
           <p className="text-minor font-medium [overflow-wrap:anywhere]">{item.label}</p>
-          <p className="font-mono text-xs break-all text-muted-foreground">{resourceTarget(item, mobile)}</p>
+          <p className="font-mono text-xs break-all text-muted-foreground">{resourceTarget(item, true)}</p>
           <div className="flex flex-wrap items-center gap-x-3 text-minor text-muted-foreground tabular-nums">
             <span>{REASON_LABELS[item.reason]}</span>
             {item.bytes !== null && <span>{formatBytes(item.bytes)}</span>}
@@ -315,41 +301,20 @@ function DiscardContents({ item, busy, mobile, cancelRef, onCancel, onConfirm }:
   );
 }
 
-function DiscardConfirmDialog({ item, busy, mobile, onClose, onConfirm }: {
+function DiscardConfirmDialog({ item, busy, onClose, onConfirm }: {
   item: HeldResourceItem | null;
   busy: boolean;
-  mobile: boolean;
   onClose: () => void;
   onConfirm: (deleteBranch: boolean) => void;
 }) {
   const cancel = useRef<HTMLButtonElement | null>(null);
-  const trigger = useRef<HTMLElement | null>(null);
-  const panel = useRef<HTMLElement | null>(null);
   return (
     <Dialog open={item !== null} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <DialogContent
         title={item ? discardDialogTitle(item) : "Delete item?"}
-        className={mobile ? "max-w-110" : "settings-subsurface max-w-110"}
-        onOpenAutoFocus={(event) => {
-          if (mobile) return;
-          trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-          panel.current = trigger.current?.closest('[role="tabpanel"]') ?? null;
-          if (cancel.current) {
-            event.preventDefault();
-            cancel.current.focus({ preventScroll: true });
-          }
-        }}
-        onCloseAutoFocus={(event) => {
-          const target = trigger.current?.isConnected ? trigger.current : panel.current;
-          if (target?.isConnected && target !== document.body) {
-            event.preventDefault();
-            target.focus({ preventScroll: true });
-          }
-          trigger.current = null;
-          panel.current = null;
-        }}
+        className="max-w-110"
       >
-        {item && <DiscardContents item={item} busy={busy} mobile={mobile} cancelRef={cancel} onCancel={onClose} onConfirm={onConfirm} />}
+        {item && <DiscardContents item={item} busy={busy} cancelRef={cancel} onCancel={onClose} onConfirm={onConfirm} />}
       </DialogContent>
     </Dialog>
   );
@@ -357,7 +322,6 @@ function DiscardConfirmDialog({ item, busy, mobile, onClose, onConfirm }: {
 
 export function ResourcesSettings({
   active = true,
-  mobile = false,
   devices = null,
   defaultDeviceKey = LOCAL_DEVICE,
 }: ResourcesSettingsProps): ReactNode {
@@ -391,7 +355,6 @@ export function ResourcesSettings({
         key={key}
         item={item}
         busy={model.decidingKey === key}
-        mobile={mobile}
         onToggleKeep={() => void model.decide({ kind: item.kind, targetKey: item.targetKey, action: item.keptAt === null ? "keep" : "unkeep" })}
         onDiscardClick={() => setPendingDiscard(item)}
       />
@@ -399,7 +362,6 @@ export function ResourcesSettings({
   };
   const overview = model.snapshot !== null && (
     <OverviewGroup
-      mobile={mobile}
       snapshot={model.snapshot}
       refreshing={model.refreshing}
       cleaning={model.cleaning}
@@ -434,22 +396,16 @@ export function ResourcesSettings({
 
       {model.snapshot !== null && (
         <>
-          {mobile && overview}
+          {overview}
           {model.partitioned.needsDecision.length > 0 ? (
             <SettingsGroup
               title="Needs review"
-              className={mobile ? "" : "resource-review"}
-              badge={mobile ? <span className="settings-count">{model.partitioned.needsDecision.length}</span> : <span className="settings-meta tabular-nums">({model.partitioned.needsDecision.length})</span>}
+              badge={<span className="settings-count">{model.partitioned.needsDecision.length}</span>}
             >
-              {!mobile && model.snapshot.heldTruncated && model.snapshot.attentionCount > model.partitioned.needsDecision.length && (
-                <p className="settings-meta">Showing {model.partitioned.needsDecision.length} of {model.snapshot.attentionCount} pending items.</p>
-              )}
+
               {model.partitioned.needsDecision.map(heldRow)}
             </SettingsGroup>
-          ) : !mobile && model.snapshot.attentionCount === 0 ? (
-            <p className="settings-meta mb-4">No resources need review.</p>
           ) : null}
-          {!mobile && overview}
 
           <SettingsGroup>
             <StorageDetailsGroup snapshot={model.snapshot} />
@@ -463,7 +419,6 @@ export function ResourcesSettings({
       )}
 
       <DiscardConfirmDialog
-        mobile={mobile}
         item={pendingDiscard}
         busy={pendingDiscard !== null && model.decidingKey === `${pendingDiscard.kind}:${pendingDiscard.targetKey}`}
         onClose={() => setPendingDiscard(null)}

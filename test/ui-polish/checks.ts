@@ -2,6 +2,7 @@
 // 裁切、溢出、对比度、点击区域这些是量得出来的，不交给评委用眼睛猜；量出来的直接算成“行业标准”这一项的发现，也当作事实告诉评委。
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "playwright";
+import { UI_TARGET } from "../../src/shared/ui-target.ts";
 import { TYPE_SCALE_REM } from "../../src/shared/ui-tokens.ts";
 import { inPage } from "./in-page-api.ts";
 import { CONTRAST_SEVERITY_LINES, FINDING_TEXT_MAX_CHARS } from "./limits.ts";
@@ -25,17 +26,17 @@ export const MACHINE_CHECKS = [
   { id: "contrast", severity: "P1", what: "文字对比度不到 WCAG AA（axe-core 的 color-contrast），不到 3:1 的记 P0", fix: "字色换深一档，或底色换浅一档，到 4.5:1（大字 3:1）" },
   { id: "touch-target", severity: "P1", what: "触屏视口下可点范围小于 44×44px", fix: "可点范围扩到 44×44px（加内边距或用伪元素扩大点击区）" },
   { id: "truncated-no-title", severity: "P2", what: "文字被截成省略号，却没有 title 放全文", fix: "给截断的元素加 title 写全文" },
-  { id: "off-scale-font", severity: "P2", what: "界面外壳的字号不在四档字号里", fix: "改用 text-xs、text-minor、text-body、text-title 四档之一" },
+  { id: "off-scale-font", severity: "P2", what: "界面外壳的字号不在对应的字号表里", fix: "桌面按 UI_TARGET.typeRem，手机按 TYPE_SCALE_REM 选字号" },
   { id: "baseline-skew", severity: "P2", what: "同一行里字号不同的几段字用 items-center 居中，基线上下错开（差 0.5px 以上）", fix: "把这几段字放进同一个 items-baseline 的弹性盒，图标留在外层 items-center" },
   { id: "dot-joined", severity: "P2", what: "界面外壳的字里用“·”“|”拼接", fix: "拆成两个元素，用间距或换行分开，不用符号拼接" },
   { id: "thick-line", severity: "P1", what: "线比 1px 粗（实线边框或内描边超过 1.5px；虚线拖放框、Markdown 引用竖条和圆点的隔离圈除外）", fix: "改成 1px：结构线用 --border，控件描边用 --border-strong，选中用 1px --select-line 内描边" },
   { id: "box-in-box", severity: "P1", what: "带框的盒子套在另一个带框的盒子里（框套框；弹窗、浮层、工作区纸面不算外框，按钮和输入框不算盒子）", fix: "去掉里面那层框，用间距或一条细分隔线分开；里面是标签就改成平的色块" },
   { id: "ragged-edge", severity: "P2", what: "同一栏里几行的起点只差几个像素（差 1.5 到 12px，不像缩进，像没对齐）", fix: "让标题、图标、头像和行文字落在同一条左边缘上，或者明确缩进一档（1rem / 16px 以上）" },
-  { id: "composer-row", severity: "P1", what: "并排的两个输入框（对话和右栏 Worker）顶边或底边没对齐（差 0.5px 以上）", fix: "两边都用同一个 composer-dock 底座，让两块面板的底边落在同一条线上" },
+  { id: "composer-row", severity: "P1", what: "并排的两个输入框（对话和右栏 Worker）顶边或底边没对齐（差 0.5px 以上）", fix: "两边复用消息输入组件，让两块面板的底边落在同一条线上" },
   { id: "concentric-radius", severity: "P1", what: "嵌套圆角违背同心几何公式 R_in = max(4px, R_out - inset)（或贴边全出血未取 R_out - inset）", fix: "按 4/8/12px 谐波圆角调整内件圆角（12px 外 + 8px 内距配 4px 内，8px 外 + 4px 内距配 4px 内，贴边全出血用 --card-inner-radius）" },
   { id: "header-keyline-sync", severity: "P1", what: "面板顶栏首内容与下方正文首内容左缘错位超过 1.5px", fix: "顶栏与正文共享 --panel-pad-x 与 --header-pad-start/--header-pad-icon-edge，不在容器查询里单改某一边内边距" },
   { id: "header-button-uniformity", severity: "P1", what: "同一顶栏内的图标按钮外框尺寸或内图标 SVG 尺寸不一致（极差超 0.5px）", fix: "同一顶栏所有图标按钮统一使用 Button size=\"icon\"（size-8）配 size-4 图标" },
-  { id: "type-role-combo", severity: "P2", what: "外壳文本的 (字号, 字重, 行高) 组合不在 TYPE_ROLES 语义角色表内", fix: "改用 styles.css 定义的 @utility type-* 语义排版类，不手工拼零散字号和行高" },
+  { id: "type-role-combo", severity: "P2", what: "外壳文本的 (字号, 字重, 行高) 组合不在对应的语义角色表内", fix: "桌面按 UI_TARGET.typeRem，手机按 TYPE_ROLES 选择排版组合" },
   { id: "status-icon-sync", severity: "P1", what: "同一 Worker 在任务图卡片与详情头等跨视图中呈现了互相矛盾的状态图标", fix: "统一通过 resolveWorkerHeaderStatus() 委托 nodeWorkStatusOf() 作为唯一状态真源" },
 ] as const;
 export type MachineCheckId = (typeof MACHINE_CHECKS)[number]["id"];
@@ -63,9 +64,10 @@ export interface RawHit {
 export async function runMachineChecks(page: Page, options: { touch: boolean }): Promise<MachineFinding[]> {
   const viewport = page.viewportSize();
   if (viewport === null) throw new Error("页面没有固定视口，量不了位置");
+  const desktop = await page.locator("html").getAttribute("data-start-shell") === "desktop";
   const hits = await page.evaluate(inPage.measureInPage, {
     touch: options.touch,
-    allowedFontRemTiers: Object.values(TYPE_SCALE_REM),
+    allowedFontRemTiers: desktop ? [...new Set(Object.values(UI_TARGET.typeRem).map(role => role.size))] : Object.values(TYPE_SCALE_REM),
   });
   const structure = await page.evaluate(inPage.collectStructureInPage);
   hits.push(...thickLineHits(structure.frames), ...nestedFrameHits(structure.frames), ...raggedEdgeHits(structure.edges), ...composerRowHits(structure.composers));
@@ -74,7 +76,7 @@ export async function runMachineChecks(page: Page, options: { touch: boolean }):
     ...concentricRadiusHits(hig.radiiPairs),
     ...headerKeylineSyncHits(hig.headerKeylines),
     ...headerButtonUniformityHits(hig.headerGroups),
-    ...typeRoleComboHits(hig.typeSamples, hig.rootPx),
+    ...typeRoleComboHits(hig.typeSamples, hig.rootPx, desktop),
     ...statusIconSyncHits(hig.statusSamples),
   );
   hits.push(...(await contrastHits(page)));

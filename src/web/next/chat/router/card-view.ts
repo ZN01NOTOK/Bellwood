@@ -2,7 +2,8 @@ import { sentFilesOfDeliverables } from "../../../../shared/index.ts";
 import type { SentFile } from "../../../../shared/index.ts";
 import { recommendedIndexOf } from "../../../decision-actions.ts";
 import { isReadOnly } from "../../../devices.ts";
-import type { DeviceView } from "../../../devices.ts";
+import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
+import type { DeviceCards } from "../../../data-view.ts";
 import type { CardAnswer } from "../../../use-card-answer.ts";
 import type { WaitingCard } from "../../../waiting-cards.ts";
 import { answersOf, isYes, permissionLineOf } from "../box/edge-cards.ts";
@@ -53,8 +54,8 @@ export interface SlotName {
 }
 
 /** The project of a card, by the name that the left column shows. */
-export function slotNameOf({ device, shown }: CardSlot, devices: readonly DeviceView[]): SlotName {
-  const own = devices.find(({ key }) => key === device);
-  const pm = own?.state.pms.find(({ id }) => id === shown.pmId);
-  return { name: pm?.name ?? shown.decision?.pmName ?? "Project", computer: own?.info.name ?? "The computer", isAway: own !== undefined && isReadOnly(own.status) };
+export function slotNameOf({ device, shown }: CardSlot, devices: readonly DeviceCards[], computerPms: ShellContent["computerPms"]): SlotName {
+  const own = devices.find((entry) => entry.device === device);
+  const pm = computerPms.get(device)?.find(({ id }) => id === shown.pmId);
+  return { name: pm?.name ?? shown.decision?.pmName ?? "Project", computer: own?.name ?? "The computer", isAway: own !== undefined && isReadOnly(own.status) };
 }

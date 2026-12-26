@@ -9,7 +9,7 @@ import { replyIdOf, turnReplyStateOf } from "../shared/turn-reply.ts";
 import type { TurnReplyState, TurnReplyView } from "../shared/turn-reply.ts";
 import { ApiError } from "./client.ts";
 import type { HubClient } from "./client.ts";
-import { useDesktopStart } from "./desktop-start.ts";
+import { mobileAtStart } from "./desktop-start.ts";
 import { isPlaybackReplay, playbackEpoch, playbackRecovering, replyReplayOf } from "./playback-recovery.ts";
 import { useHubQueryClient } from "./query-client.ts";
 import type { RouterTurnDestination } from "./router-stream.ts";
@@ -113,7 +113,7 @@ export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStore
       const query = qc.getQueryCache().find<Fetched>({ queryKey, exact: true });
       if (isSettled(query?.state.data)) return;
       const lookup = query?.promise;
-      if (useDesktopStart.getState().mobile !== false || query?.state.fetchStatus !== "fetching" || !lookup) {
+      if (mobileAtStart() || query?.state.fetchStatus !== "fetching" || !lookup) {
         void qc.invalidateQueries({ queryKey });
         return;
       }

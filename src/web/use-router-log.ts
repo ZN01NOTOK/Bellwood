@@ -39,6 +39,8 @@ export function useRouterLog({ entries, ownCount, hasMore, isLoading, hasFailed,
     if (!log) return;
     disengage();
     whenSettled(log, () => {
+      // A part can go away before the bounce is over, and then it has no place to go to.
+      if (!part.isConnected) return;
       log.scrollTop += part.getBoundingClientRect().top - log.getBoundingClientRect().top - ROUTER_CARD_TOP_PX;
     });
   }, [ref, disengage]);

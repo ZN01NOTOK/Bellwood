@@ -178,11 +178,29 @@ it("asks for earlier messages before or after a bounce at the top, not for more 
   expect(load).toHaveBeenCalledOnce();
 });
 
+let showPart: (part: Element) => void;
 function RouterLog({ first, load }: { first: string; load: () => void }) {
   const entries = [{ key: first, kind: "briefing", report: { updatedAt: 1 } } as RouterStreamEntry];
-  const { logRef, contentRef } = useRouterLog({ entries, ownCount: 0, hasMore: true, isLoading: false, hasFailed: false, onLoadEarlier: load });
+  const { logRef, contentRef, show } = useRouterLog({ entries, ownCount: 0, hasMore: true, isLoading: false, hasFailed: false, onLoadEarlier: load });
+  showPart = show;
   return <div ref={logRef} data-testid="view"><div ref={contentRef} data-testid="content" /></div>;
 }
+
+it.each([["goes to a card after the bounce", false, 176], ["stays when that card is gone by then", true, 600]])("%s", (_, isGone, top) => {
+  render(<RouterLog first="a" load={() => {}} />);
+  const log = screen.getByTestId("view");
+  const { box, move } = bouncing(log, 1000, 640);
+  const card = log.appendChild(document.createElement("div"));
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return DOMRect.fromRect(this === log ? { y: 50, height: VIEW_PX } : this.isConnected ? { y: 250 - box.top, height: 20 } : {});
+  });
+  showPart(card);
+  if (isGone) card.remove();
+  move(620);
+  expect(box.top).toBe(620);
+  move(600);
+  expect(box.top).toBe(top);
+});
 
 it("keeps the line being read when an earlier page arrives during a bounce at the top", () => {
   const load = vi.fn();

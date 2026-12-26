@@ -54,7 +54,8 @@ export function DonePage({ access, liveWorkers, deviceName, onOpenWorker, onBack
   onBack: (() => void) | undefined;
   onClose: () => void;
 }) {
-  const { text, setText, field, clear, search, composing, setComposing, commit } = useSearch(access);
+  const { text, setText, field, clear, search: query, composing, setComposing, commit } = useSearch(access);
+  const search = access.completedOnly ? "" : query;
   const groups = useWorkPage(access, search ? { window: "groups", search, limit: TASK_GROUP_PAGE_SIZE } : null);
   const list = useWorkPage(access, search ? { window: "workers", search } : { window: "completed" });
   const today = localMidnight(useNow(MINUTE_TICK_MS));
@@ -82,7 +83,7 @@ export function DonePage({ access, liveWorkers, deviceName, onOpenWorker, onBack
             <Strip id={notice.id} action={{ label: "Try again", onClick: notice.retry, busy: notice.busy }} onDismiss={notice.dismiss}>Couldn’t refresh Work</Strip>
           </div>
         )}
-        <div className="px-3 pb-2">
+        {!access.completedOnly && <div className="px-3 pb-2">
           <TargetField ref={field} icon={<Search />} aria-label="Search work history" placeholder="Search" value={text}
             maxLength={MAX_WORKER_TITLE_CHARS * 2} onChange={(event) => {
               setText(event.target.value);
@@ -98,7 +99,7 @@ export function DonePage({ access, liveWorkers, deviceName, onOpenWorker, onBack
               clear();
             }}
             end={text !== "" && <TargetIconButton size="tiny" quiet aria-label="Clear" onClick={clear}><X /></TargetIconButton>} />
-        </div>
+        </div>}
       </div>
     )}>
       {!ready && <WorkUnread online={access.online} deviceName={deviceName} failed={unread.some((one) => one.failed) ? "Can’t load work" : null} onRetry={() => unread.forEach((one) => one.retry())} />}

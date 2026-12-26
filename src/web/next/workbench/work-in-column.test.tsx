@@ -8,7 +8,7 @@ import * as rows from "../../ui/row.tsx";
 import { ApiError } from "../../client.ts";
 import { startShell } from "../../desktop-start.ts";
 import { resetQueryClient } from "../../query-client.ts";
-import { crowd, conversationOf, reportOf, type WorkWindowServer } from "../../test-work-window.ts";
+import { crowd, conversationOf, refused, reportOf, type WorkWindowServer } from "../../test-work-window.ts";
 import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSession, makeSnapshot, makeWorkerConversation, sessionChange } from "../../test-utils.ts";
 
 const REPORT = 5;
@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 /** One group of three Workers, answered from the made-up window server, and one Worker outside of it. */
-async function open(windows = true, over: Partial<StateSnapshot> = {}): Promise<{ user: ReturnType<typeof userEvent.setup>; server: WorkWindowServer }> {
+async function open(windows = true, over: Partial<StateSnapshot> = {}, setup?: (api: FakeApi, server: WorkWindowServer) => void) {
   history.replaceState(null, "", "/#/c/1");
   const server = crowd(3, 1);
   server.reports = [reportOf(3, REPORT, { pmConversationId: 1 })];
@@ -53,6 +53,7 @@ async function open(windows = true, over: Partial<StateSnapshot> = {}): Promise<
   }));
   const cards = (over.router?.items ?? []).flatMap((item) => (item.kind === "decision" ? [{ origin: "decision", itemId: item.id, askMessageId: item.askMessageId, question: item.question, createdAt: item.createdAt }] : []));
   api.waitingCards = () => ({ status: 200, body: { cards, next: null, seq: 0, serverNow: Date.now() } });
+  setup?.(api, server);
   api.install();
   const { fetch } = globalThis;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -139,6 +140,43 @@ it("lists every Worker by itself for a computer without task groups", async () =
   expect(within(home).queryByRole("button", { name: /G12/ })).toBeNull();
   await user.click(within(home).getByRole("button", { name: /#2 Task 2/ }));
   expect(await page("#2 Task 2")).toBeInTheDocument();
+});
+
+it.each([false, true])("opens completed work without windows or after a 501 (advertised windows %s)", async windows => {
+  const read = vi.fn(() => ({ status: 200, body: { items: [
+    { kind: "worker", workerKind: "side_chat", workerId: 5, conversationId: 5, title: "Closed question", outcome: "done", finishedAt: 500, prUrl: null },
+    { kind: "graph", graphId: 9, title: "Past release", outcome: "done", finishedAt: 450, prUrl: null, steps: [], edges: [] },
+  ], total: 2, next: null } }));
+  const { user, server } = await open(windows, {}, (api, server) => {
+    api.completedWork = read;
+    server.before = () => { throw refused(501); };
+  });
+  const home = within(await page("Work"));
+  await home.findByRole("button", { name: /Past release/ });
+  expect(home.queryByText(/Closed question/)).toBeNull();
+  expect(home.getByRole("button", { name: /#2 Task 2/ })).toBeVisible();
+  await user.click(home.getByRole("button", { name: "Done" }));
+  const history = within(await page("Done"));
+  expect(history.queryByRole("textbox")).toBeNull();
+  await history.findByText(/Closed question/);
+  await user.click(history.getByRole("button", { name: /Past release/ }));
+  await back(user, "Past release");
+  await waitFor(() => expect(screen.getByRole("button", { name: /Past release/ })).toHaveFocus());
+  await back(user, "Done");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toHaveFocus());
+  expect(read).toHaveBeenCalled();
+  expect(server.log).toEqual(windows ? ["recent top"] : []);
+});
+
+it("does not fall back to the completed feed after a refusal", async () => {
+  const read = vi.fn(() => ({ status: 200, body: { items: [], total: 0, next: null } }));
+  await open(true, {}, (api, server) => {
+    api.completedWork = read;
+    server.before = () => { throw refused(403); };
+  });
+  await within(await page("Work")).findByText("Work isn’t available");
+  expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+  expect(read).not.toHaveBeenCalled();
 });
 
 it("returns through a graph to Done, then reopens at Work after Close", async () => {

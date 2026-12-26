@@ -52,14 +52,15 @@ const singleLine = (worker: WorkerEntry): HomeLine => ({
   name: worker.workerId === undefined ? cleanWorkerTitle(worker.title) : workerName(worker.workerId, worker.title), fact: activeFact(null, worker),
 });
 
-function homeLinesOf(item: WorkItem): HomeLine[] {
+function homeLinesOf(item: WorkItem, completedOnly: boolean): HomeLine[] {
   if (item.kind === "graph") return [];
   if (item.kind === "worker") return [singleLine(item.worker)];
   const { groupId, name, workers, status } = item;
   // An old label has no page of its own, so its Workers are listed one by one.
-  if (groupId === undefined) return workers.map(singleLine);
+  if (completedOnly || groupId === undefined) return workers.map(singleLine);
   return [{ kind: "group", key: `group:${groupId}`, groupId, name: `${name} G${groupId}`, fact: groupFact(workers, status) }];
 }
 
 /** What runs in the project, one row for each task group and for each Worker outside of one, in the order that Work has everywhere. */
-export const homeLines = (workers: readonly WorkerEntry[]): HomeLine[] => workItemsOf(NO_GRAPHS, workers).flatMap(homeLinesOf);
+export const homeLines = (workers: readonly WorkerEntry[], completedOnly = false): HomeLine[] =>
+  workItemsOf(NO_GRAPHS, workers).flatMap(item => homeLinesOf(item, completedOnly));

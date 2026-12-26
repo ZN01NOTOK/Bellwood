@@ -79,13 +79,13 @@ describe("Graph status colors", () => {
     expect(hex(WORK_STATUS_META.flagged.minimapToken)).not.toBe(hex(WORK_STATUS_META.failed.minimapToken));
   });
 
-  it("keeps desktop pending blocks and both contextual and ordinary connections readable against the diagram", () => {
+  it("checks graph marks and captions against the mobile diagram surface", () => {
     for (const colors of [SOLID_COLOR_TOKENS, DARK_COLORS]) {
       expect(contrastRatio(colors["--graph-muted-mark"], colors["--graph-paper"])).toBeGreaterThanOrEqual(3);
     }
     expect(contrastRatio(SOLID_COLOR_TOKENS["--graph-caption"], SOLID_COLOR_TOKENS["--graph-paper"])).toBeGreaterThanOrEqual(3);
-    expect(css).toMatch(/\.work-graph-paper\[data-desktop-graph\]\s*\{\s*--overview-pending: var\(--graph-muted-mark\)/);
-    expect(css).toMatch(/html:not\(\[data-ui-theme="dark"\]\) \.work-graph-paper\[data-desktop-graph\]\s*\{\s*--graph-edge: var\(--graph-caption\);\s*--graph-edge-context: var\(--graph-muted-mark\)/);
+    expect(css).toMatch(/\.work-minimap-stage\s*\{[^}]*background: var\(--graph-paper\)/);
+    expect(css).not.toContain("[data-desktop-graph]");
   });
 
   it("keeps dark Overview paths visible even when a different branch is focused", () => {

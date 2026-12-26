@@ -22,6 +22,7 @@ export const screens = [
   { file: "worker/RenameSideChat.tsx", name: "RenameSideChat" },
   { file: "work/WorkPage.tsx", name: "WorkPage" },
   { file: "work/WorkHome.tsx", name: "WorkHome" },
+  { file: "work/ActiveGraph.tsx", name: "ActiveGraph" },
   { file: "work/WorkHome.tsx", name: "ProjectWorkHome" },
   { file: "work/DonePage.tsx", name: "DonePage" },
   { file: "work/DoneRows.tsx", name: "DoneRow" },

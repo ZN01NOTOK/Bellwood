@@ -30,6 +30,7 @@ import {
 } from "../../shared/limits.ts";
 import type { Db } from "../store/index.ts";
 import type { LedgerContext } from "./context.ts";
+import { activeCheckIdsJson } from "./trigger-event-runs.ts";
 import { pruneTriggersIn } from "./trigger-store.ts";
 
 export interface TableRetentionBatch {
@@ -268,12 +269,16 @@ function purgeTriggerEventsIn(db: Db, now: number, budget: number): TableRetenti
      )`, since, budget,
   ).changes;
   if (wakes === budget) return { rows: wakes, more: true };
-  const due = db.all<{ id: number; counted_at: number | null }>(
-    "SELECT id,counted_at FROM trigger_event_runs WHERE purge_at<? ORDER BY purge_at LIMIT ?", now, budget - wakes,
+  const due = db.all<{ id: number; counted_at: number | null; active: number }>(
+    `WITH live AS (SELECT value FROM json_each(?))
+     SELECT id,counted_at,id IN live AS active FROM trigger_event_runs
+     WHERE purge_at<? AND (detail IS NOT NULL OR id NOT IN live) ORDER BY purge_at LIMIT ?`,
+    activeCheckIdsJson(db), now, budget - wakes,
   );
   const expired = [];
-  for (const { id, counted_at } of due) {
-    if (counted_at === null || counted_at <= since) expired.push(id);
+  for (const { id, counted_at, active } of due) {
+    if (active) db.run("UPDATE trigger_event_runs SET detail=NULL WHERE id=?", id);
+    else if (counted_at === null || counted_at <= since) expired.push(id);
     // A late check can reserve quota after its source has aged out.
     else db.run("UPDATE trigger_event_runs SET detail=NULL,purge_at=? WHERE id=?", counted_at + TRIGGER_RATE_WINDOW_MS, id);
   }

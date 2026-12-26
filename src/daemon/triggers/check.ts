@@ -22,6 +22,7 @@ export interface CheckOutcome {
 
 interface Entry {
   key: TriggerEventKey;
+  releaseReceipt?: () => void;
   launchCwd?: string | null;
   cleanup?: Promise<unknown>;
   input: string;
@@ -76,6 +77,8 @@ export function createCheckRunner(options: CheckOptions) {
     if (controller.signal.aborted) result = { result: "cancelled" };
     entry.resolve({ result, waitMs: start - entry.queued, runtimeMs: performance.now() - start });
     if (entry.cleanup) await Promise.allSettled([entry.cleanup]);
+    // Let the ledger's completion handler settle the receipt before reusing its slot.
+    else if (entry.releaseReceipt) await Promise.resolve();
     running.delete(entry);
     const queue = pending.get(entry.key.pmId);
     if (queue) {
@@ -100,7 +103,7 @@ export function createCheckRunner(options: CheckOptions) {
     }
   }
 
-  function enqueue(key: TriggerEventKey, facts: CheckFacts, admitted?: () => void): Promise<CheckOutcome> {
+  function enqueue(key: TriggerEventKey, facts: CheckFacts, admitted?: () => () => void): Promise<CheckOutcome> {
     const immediate = (result: CheckResult) => Promise.resolve({ result, waitMs: 0, runtimeMs: 0 });
     if (stopped) return immediate({ result: "cancelled" });
     const { triggerId, pmId, revision, sourceId, kind, workerId, sourceMessageId, groupId } = key;
@@ -117,8 +120,11 @@ export function createCheckRunner(options: CheckOptions) {
       return immediate({ result: "failed", reason: "input" });
     }
     return new Promise((resolve) => {
-      admitted?.();
-      queue.push({ key: { triggerId, pmId, revision, sourceId, kind, workerId, sourceMessageId, groupId }, input, queued: performance.now(), resolve });
+      const releaseReceipt = admitted?.();
+      queue.push({
+        key: { triggerId, pmId, revision, sourceId, kind, workerId, sourceMessageId, groupId },
+        input, queued: performance.now(), resolve, releaseReceipt,
+      });
       pending.set(pmId, queue);
       waiting++;
       dispatch();
@@ -129,6 +135,7 @@ export function createCheckRunner(options: CheckOptions) {
     for (const [pmId, queue] of pending) {
       const kept = queue.filter((entry) => {
         if (!matches(entry.key)) return true;
+        entry.releaseReceipt?.();
         entry.resolve({ result: { result: "cancelled" }, waitMs: performance.now() - entry.queued, runtimeMs: 0 });
         waiting--;
         return false;

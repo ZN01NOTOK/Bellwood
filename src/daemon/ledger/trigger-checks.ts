@@ -1,5 +1,5 @@
 import type { Change } from "../../shared/api.ts";
-import { TRIGGER_CHECK_PENDING, TRIGGER_CHECK_TIMEOUT_MS, TRIGGER_CRASH_MAX_STREAK, TRIGGER_EVENT_RUNS_MAX } from "../../shared/limits.ts";
+import { TRIGGER_CHECK_PENDING, TRIGGER_CHECK_TIMEOUT_MS, TRIGGER_CRASH_MAX_STREAK } from "../../shared/limits.ts";
 import type { TriggerEventKey, TriggerEventReminder } from "../../shared/trigger-event.ts";
 import { createCheckRunner, type CheckOutcome } from "../triggers/check.ts";
 import type { CheckLaunch } from "../triggers/check-process.ts";
@@ -12,10 +12,11 @@ import type { LedgerSessions } from "./sessions.ts";
 import { enqueueTriggerWakeIn } from "./trigger-delivery.ts";
 import { triggerEventsEnabled } from "./trigger-event-gate.ts";
 import { resolveTriggerEvent } from "./trigger-event-rules.ts";
-import { updateTriggerEventRunIn } from "./trigger-event-runs.ts";
+import { trackTriggerChecks, updateTriggerEventRunIn } from "./trigger-event-runs.ts";
 import { toTrigger, triggerRow } from "./trigger-store.ts";
 
 type Launcher = (job: CheckLaunch) => Promise<CheckResult>;
+type CheckItem = TriggerEventReminder & { reason: string | null };
 type Publish = (db: LedgerContext["db"], p: Pending, runIds: readonly number[]) => void;
 const errors: Record<Extract<CheckResult, { result: "failed" }>["reason"], string> = {
   input: "检查输入不符合约定", launch: "检查未启动，请检查只读沙箱、项目主目录和命令",
@@ -24,14 +25,11 @@ const errors: Record<Extract<CheckResult, { result: "failed" }>["reason"], strin
 };
 
 function interrupted(ctx: LedgerContext, reason: string) {
-  // Only recent receipts retain visible details. Seek by rule instead of walking the whole history.
   ctx.db.run(
     `UPDATE trigger_event_runs SET status='cancelled',detail=json_patch(detail,?)
-      WHERE status='checking' AND wake=1 AND id IN (
-        SELECT r.id FROM trigger_events e CROSS JOIN trigger_event_runs r
-        WHERE e.event_json->>'check' IS NOT NULL AND
-          r.id IN (SELECT id FROM trigger_event_runs WHERE trigger_id=e.trigger_id ORDER BY id DESC LIMIT ?)
-      )`, JSON.stringify({ updatedAt: ctx.now(), reason }), TRIGGER_EVENT_RUNS_MAX,
+      WHERE status='checking' AND wake=1 AND trigger_id IN (
+        SELECT trigger_id FROM trigger_events WHERE event_json->>'check' IS NOT NULL
+      )`, JSON.stringify({ updatedAt: ctx.now(), reason }),
   );
 }
 
@@ -102,6 +100,7 @@ function relevant(change: Change, key: TriggerEventKey) {
 export function createTriggerChecks(ctx: LedgerContext, persona: LedgerPersona, sessions: LedgerSessions, publish?: Publish) {
   const { db, now } = ctx;
   const active = new Map<number, NodeJS.Timeout | undefined>();
+  trackTriggerChecks(db, active);
   let launch: Launcher | undefined;
   let closing: Promise<void> | undefined;
   let closed = false;
@@ -116,8 +115,8 @@ export function createTriggerChecks(ctx: LedgerContext, persona: LedgerPersona, 
     if (!conversation || !currentTriggerSource(db, key, conversation)) return null;
     const session = sessions.currentSession(conversation);
     if (session?.role !== "pm" || session.pmId !== key.pmId) return null;
-    const project = db.get<{ cwd: string | null; runId: number; reason: string | null }>(
-      `SELECT f.path cwd,r.id runId,r.detail->>'reason' reason FROM workers w JOIN projects p ON p.id=w.project_id AND p.pm_id=w.pm_id
+    const project = db.get<{ cwd: string | null; runId: number }>(
+      `SELECT f.path cwd,r.id runId FROM workers w JOIN projects p ON p.id=w.project_id AND p.pm_id=w.pm_id
        LEFT JOIN project_folders f ON f.project_id=p.id AND f.is_main=1 AND f.removed_at IS NULL
        JOIN trigger_event_runs r ON r.trigger_id=? AND r.revision=? AND r.kind=? AND r.source_id=?
        WHERE w.id=? AND p.pm_id=? AND p.status='active' AND NOT EXISTS (SELECT 1 FROM pm_archives WHERE pm_id=p.pm_id)
@@ -153,7 +152,7 @@ export function createTriggerChecks(ctx: LedgerContext, persona: LedgerPersona, 
     }).catch(() => console.error("Cannot invalidate a trigger check"));
   });
 
-  function settle(p: Pending, item: TriggerEventReminder, { result, runtimeMs }: CheckOutcome) {
+  function settle(p: Pending, item: CheckItem, { result, runtimeMs }: CheckOutcome) {
     const { runId } = item;
     const updatedAt = now();
     const durationMs = Math.round(runtimeMs);
@@ -171,7 +170,7 @@ export function createTriggerChecks(ctx: LedgerContext, persona: LedgerPersona, 
     if (result.result !== "failed") db.run("UPDATE trigger_events SET check_failures=0 WHERE trigger_id=? AND check_failures>0", item.triggerId);
     if (result.result === "match") {
       db.run("UPDATE trigger_event_runs SET detail=json_set(detail,'$.durationMs',?) WHERE id=? AND status='checking'", durationMs, runId);
-      const body = owner.reason ? `依据：${owner.reason}\n${owner.rule.body}` : owner.rule.body;
+      const body = item.reason ? `依据：${item.reason}\n${owner.rule.body}` : owner.rule.body;
       return enqueueTriggerWakeIn(ctx, p, { ...item, name: owner.rule.name, body }, {
         evidence: result.evidence && externalData(result.evidence),
       });
@@ -183,9 +182,13 @@ export function createTriggerChecks(ctx: LedgerContext, persona: LedgerPersona, 
     }
   }
 
-  function finish(item: TriggerEventReminder, outcome: CheckOutcome) {
-    clearTimeout(active.get(item.runId));
-    active.delete(item.runId);
+  function release(runId: number) {
+    clearTimeout(active.get(runId));
+    active.delete(runId);
+  }
+
+  function finish(item: CheckItem, outcome: CheckOutcome) {
+    release(item.runId);
     if (closed) return;
     try {
       ctx.write(p => {
@@ -210,8 +213,8 @@ export function createTriggerChecks(ctx: LedgerContext, persona: LedgerPersona, 
     p.after.push(() => {
       if (closed || active.has(item.runId)) return;
       const { runId, triggerId, revision } = item;
-      const receipt = db.get<{ expiry: number | null }>(
-        `SELECT t.expires_at expiry FROM trigger_event_runs r JOIN triggers t ON t.id=r.trigger_id
+      const receipt = db.get<{ expiry: number | null; reason: string | null }>(
+        `SELECT t.expires_at expiry,r.detail->>'reason' reason FROM trigger_event_runs r JOIN triggers t ON t.id=r.trigger_id
          WHERE r.id=? AND r.trigger_id=? AND r.revision=? AND r.source_id=? AND r.kind=? AND t.pm_id=? AND r.status='checking' AND r.wake=1`,
         runId, triggerId, revision, item.sourceId, item.kind, item.pmId,
       );
@@ -223,8 +226,10 @@ export function createTriggerChecks(ctx: LedgerContext, persona: LedgerPersona, 
           if (!closed) void runner.cancel(key => key.triggerId === triggerId && key.revision === revision);
         }, Math.max(0, delay));
         active.set(runId, timer);
+        return () => release(runId);
       });
-      void task.then(outcome => finish(item, outcome), () => finish(item, { result: { result: "failed", reason: "validation" }, runtimeMs: 0, waitMs: 0 }));
+      const check = { ...item, reason: receipt.reason };
+      void task.then(outcome => finish(check, outcome), () => finish(check, { result: { result: "failed", reason: "validation" }, runtimeMs: 0, waitMs: 0 }));
     });
   }
 
@@ -232,13 +237,11 @@ export function createTriggerChecks(ctx: LedgerContext, persona: LedgerPersona, 
     if (closing) return closing;
     closed = true;
     unsubscribe();
+    const hadChecks = active.size > 0;
     closing = runner.stop();
     for (const timer of active.values()) clearTimeout(timer);
     try {
-      if (active.size) ctx.write(() => {
-        for (const id of active.keys()) updateTriggerEventRunIn(db, id, { status: "cancelled", updatedAt: now(), reason: "后台停止，检查取消" });
-        interrupted(ctx, "后台停止，检查取消");
-      });
+      if (hadChecks) ctx.write(() => interrupted(ctx, "后台停止，检查取消"));
     } catch { console.error("Cannot record cancelled trigger checks"); }
     active.clear();
     return closing;

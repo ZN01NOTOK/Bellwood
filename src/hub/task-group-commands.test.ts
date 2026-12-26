@@ -37,7 +37,8 @@ it("dispatches through an isolated CLI socket, reads evidence and rejects stale 
     const trial = ["trigger", "test", "--event", "report"];
     expect(await call([...trial, "--status", "done"])).toContain("符合 1 次，无法判断 0 次");
     expect(await call([...trial, "--status", "problem"])).toContain("符合 0 次，无法判断 0 次");
-    expect(await call([...trial, "--serial", "2"])).toContain("符合 0 次，无法判断 1 次");
+    const serial = [...trial, "--serial", "2"];
+    expect(await call(serial)).toContain("符合 0 次，无法判断 0 次");
     await call(["worker", "end", String(a)]);
     const args = [...start, "--new-group", "Export", "--include", String(a), "--request-id", "retry"];
     const receipts = await Promise.all([call(args), call(args)]);
@@ -53,7 +54,8 @@ it("dispatches through an isolated CLI socket, reads evidence and rejects stale 
     expect(receipts.map(text => text.trim())).toContain(`此前已派 #${workerId} 到 G${id}，没有重复派工`);
     expect(f.db.all("SELECT id FROM actions WHERE type='session.start'")).toHaveLength(2);
     const reports = await call(["group", "show", id, "--worker", String(a)]);
-    expect(reports).toContain("加入前");
+    expect(reports).toContain("加入前，当时未归组");
+    expect(await call(serial)).toContain("符合 0 次，无法判断 0 次");
     const msg = /M(\d+)/.exec(reports)![1]!;
     expect(await call(["group", "show", id, "--message", msg])).toContain("First investigation");
     const secondReceipt = await call([...start, "--new-group", "Export"]);
@@ -97,6 +99,10 @@ it("dispatches through an isolated CLI socket, reads evidence and rejects stale 
     await call(["group", "show", id, "--worker", String(a)], HUB_EXIT.rejected);
     await call(["group", "set", id, "--add", String(a), "--remove", String(a)], HUB_EXIT.usage);
     await call(["group", "show", "--name", "x\ny"], HUB_EXIT.usage);
+    f.db.run("UPDATE messages SET meta=json_remove(meta,'$.taskGroupAtReport') WHERE id=?", Number(msg));
+    const legacy = await call(serial);
+    expect(legacy).toContain("符合 0 次，无法判断 1 次");
+    expect(legacy).toContain(`Worker #${a}，unknown group_missing`);
   } finally {
     await api.close();
     await f.close();

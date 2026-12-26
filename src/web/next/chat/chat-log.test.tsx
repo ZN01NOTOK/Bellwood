@@ -9,8 +9,9 @@ import { agentTextOf, MESSAGE_PAGE_SIZE, sentFileUrl } from "../../../shared/ind
 import type { TurnSummary } from "../../../shared/turn.ts";
 import { cardAnswers } from "../../card-answers.ts";
 import { localClient } from "../../client.ts";
+import { useDesktopStart } from "../../desktop-start.ts";
+import { PlaybackRecovery } from "../../playback-recovery.ts";
 import { revokeReadScope } from "../../read-scope.ts";
-import { ReplyPlayer } from "../../reply-play/player.ts";
 import { createLiveStreamStore } from "../../stream-store.ts";
 import { makeAttachment, makeConversation, makeMessage, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine } from "../../test-utils.ts";
 import { DEFAULT_UI_SCALE, saveUiScale } from "../../ui-scale.ts";
@@ -632,17 +633,22 @@ describe("a reply that is being written", () => {
     vi.spyOn(document, "createRange").mockImplementation(() => Object.assign(createRange(), {
       getClientRects: () => [DOMRect.fromRect({ width: 160, height: 20 })],
     }));
-    const follow = vi.spyOn(ReplyPlayer.prototype, "follow");
+    const initial = useDesktopStart.getState();
+    useDesktopStart.setState({ look: "new", mobile: false });
     const streams = createLiveStreamStore();
+    const recovery = new PlaybackRecovery({}, streams);
+    recovery.start();
+    onTestFinished(() => {
+      recovery.dispose();
+      useDesktopStart.setState(initial, true);
+    });
     const input = makeUserMessage({ id: 1, text: "write" });
     const turn = turnOf(1, [], { status: "running", outcome: null, endedAt: null, durationMs: null });
     const session = makeSession({ status: "running", activity: "working", activeTurnId: turn.id });
     const view = show(sourceOf([input], { streams, session, turns: [turn] }));
-    const player = follow.mock.contexts[0] as ReplyPlayer;
     const reply = makeMessage({ id: 2, text: "Already here\n\nMore to come" });
     act(() => {
-      streams.applyStreamEvent({ type: "session.stream", sessionId: 1, conversationId: 1, streamSeq: 1, mode: "reset", delta: "Already here\n\n" });
-      player.recover();
+      streams.applyStreamEvent({ type: "session.stream", sessionId: 1, conversationId: 1, streamSeq: 1, mode: "reset", delta: "Already here\n\n" }, true);
       streams.announce(reply, true);
       streams.clearConversation(1);
       view.show(sourceOf([input, reply], { streams, turns: [turnOf(1, [2])] }));
@@ -650,7 +656,7 @@ describe("a reply that is being written", () => {
     expect(screen.getAllByText("Already here")).toHaveLength(1);
     expect(screen.getByText("Already here")).toBeVisible();
     expect(screen.getByText("More to come")).not.toBeVisible();
-    act(() => player.recover());
+    act(() => recovery.resync());
     expect(screen.getByText("More to come")).toBeVisible();
     expect(screen.getByText(/^Worked for/)).toBeInTheDocument();
   });

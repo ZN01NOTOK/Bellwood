@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "../../shared/index.ts";
+import { useDesktopStart } from "../desktop-start.ts";
 import { REPLY_PLAY } from "../limits.ts";
+import { PlaybackRecovery } from "../playback-recovery.ts";
 import { createLiveStreamStore } from "../stream-store.ts";
 import { makeMessage } from "../test-utils.ts";
 import { msOf } from "./glide.ts";
@@ -150,6 +152,48 @@ describe("the player of one conversation", () => {
     const late = new ReplyPlayer(reader);
     late.follow(streams, 1);
     expect(late.snapshot().live!.recoveredLength).toBe("改好了，".length);
+  });
+
+  it("ends the queue on the first draw after JavaScript was paused and stops listening on exit", () => {
+    const initial = useDesktopStart.getState();
+    useDesktopStart.setState({ look: "new", mobile: false });
+    const streams = createLiveStreamStore();
+    const recovery = new PlaybackRecovery({}, streams);
+    const player = new ReplyPlayer(reader);
+    recovery.start();
+    const leave = player.follow(streams, 1);
+    try {
+      player.arrive("a", [text]);
+      player.arrive("b", [text]);
+      vi.setSystemTime(Date.now() + REPLY_PLAY.awayMs + 1);
+      vi.advanceTimersByTime(20);
+      expect(player.snapshot().isBusy).toBe(false);
+      leave();
+      player.arrive("c", [text]);
+      document.dispatchEvent(new Event("freeze"));
+      expect(player.snapshot().message).toBe("c");
+    } finally {
+      leave();
+      recovery.dispose();
+      useDesktopStart.setState(initial, true);
+    }
+  });
+
+  it("keeps all replay frames before a live append and plays a new reset after reconnect", () => {
+    const { streams, player, write } = start();
+    write("之前。");
+    streams.clearAll();
+    write("新的回答。");
+    expect(player.snapshot().live!.recoveredLength).toBe(0);
+    const push = (delta: string, streamSeq: number, replay: boolean) => streams.applyStreamEvent({
+      type: "session.stream", sessionId: 1, conversationId: 1, streamSeq, mode: streamSeq === 3 ? "reset" : "append", delta,
+    }, replay);
+    push("第一段。", 3, true);
+    push("🌲第二段。[链接](https://", 4, true);
+    push("example.org) 第三段。", 5, false);
+    const run = player.snapshot().live!;
+    expect(run.text.slice(0, run.drawLength)).toBe("第一段。🌲第二段。");
+    expect(run.settled).toBe(run.text.length);
   });
 
   it("ends the entire backlog in one update and releases the visible row", () => {

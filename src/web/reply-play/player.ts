@@ -1,5 +1,6 @@
 import type { ConversationId, Message } from "../../shared/index.ts";
 import { REPLY_PLAY } from "../limits.ts";
+import { checkPlaybackGap, onPlaybackRecovery, playbackHidden } from "../playback-recovery.ts";
 import type { LiveStreamEntry, LiveStreamStore } from "../stream-store.ts";
 import { cover, frontOf, uncover } from "./cover.ts";
 import { holdColumns, shapeOf } from "./lines.ts";
@@ -47,8 +48,6 @@ export class ReplyPlayer {
   private lastDraw = 0;
   private isResting = true;
   private wasAway = false;
-  /** The next text of the stream began before the reader came. */
-  private isJoining = false;
   private isStopping = false;
   private pace: Pace = "even";
   private held = 0;
@@ -79,11 +78,13 @@ export class ReplyPlayer {
 
   /** Follows what arrives in a conversation until the reader leaves it. */
   follow(streams: LiveStreamStore, id: ConversationId): () => void {
-    this.isJoining = true;
+    this.stream(streams.getSnapshot(id), true);
     const read = () => this.stream(streams.getSnapshot(id));
-    read();
-    this.isJoining = false;
-    const leave = [streams.subscribe(id, read), streams.onMessage(id, (message, isLive) => this.message(message, isLive))];
+    const leave = [
+      onPlaybackRecovery(streams, this.recover),
+      streams.subscribe(id, read),
+      streams.onMessage(id, (message, isLive) => this.message(message, isLive)),
+    ];
     return () => {
       for (const fn of leave) fn();
       this.dispose();
@@ -125,11 +126,9 @@ export class ReplyPlayer {
     this.changed();
   }
 
-  private stream({ sessionId, text, active }: LiveStreamEntry): void {
-    // The connection was lost. What it sends first when it is back is not new.
+  private stream({ sessionId, text, active, replayLength = 0 }: LiveStreamEntry, joining = false): void {
     if (sessionId === null) {
       if (this.open) this.drop(this.open);
-      this.isJoining = true;
       return;
     }
     if (!active) return this.streamEnded();
@@ -140,9 +139,16 @@ export class ReplyPlayer {
       run = undefined;
     }
     run ??= this.begin(sessionId);
-    run.put([shown], false);
-    if (this.isJoining) run.recover();
-    this.isJoining = false;
+    const prefix = joining ? text.length : replayLength;
+    if (prefix > run.replayed) {
+      const before = prefix === text.length ? shown : this.reader.stream(text.slice(0, prefix));
+      run.replayed = prefix;
+      if (shown.startsWith(before)) {
+        run.put([before], false);
+        run.recover();
+      }
+    }
+    if (shown !== run.text) run.put([shown], false);
     this.wake();
     this.changed();
   }
@@ -251,6 +257,7 @@ export class ReplyPlayer {
 
   /** Reads the text again after more of it was laid out or its size changed. */
   lay(run: Run, returning = false): void {
+    if (playbackHidden()) return;
     const blocks = run.view?.blocks() ?? [];
     blocks.forEach((block, i) => {
       const known = run.columns.get(i);
@@ -270,7 +277,7 @@ export class ReplyPlayer {
   }
 
   private wake(): void {
-    if (this.pace === "still" || document.hidden) return;
+    if (this.pace === "still" || playbackHidden()) return;
     if (this.isResting) {
       const now = performance.now();
       this.speed *= Math.exp(-(now - this.last) / 1000 / REPLY_PLAY.easeS);
@@ -287,8 +294,9 @@ export class ReplyPlayer {
 
   private tick = (now: number): void => {
     this.frame = undefined;
+    checkPlaybackGap();
     const run = this.runs[0];
-    if (!run || this.pace === "still" || document.hidden) return this.rest(now);
+    if (!run || this.pace === "still" || playbackHidden()) return this.rest(now);
     if (!run.view) {
       if (run.messageId === null) return this.rest(now);
       // Its row is far out of view, or an old part of the conversation is open.
@@ -297,6 +305,7 @@ export class ReplyPlayer {
       this.frame ??= requestAnimationFrame(this.tick);
       return;
     }
+    if (run.needsPrefix) return this.rest(now);
     const passed = now - this.last;
     this.last = now;
     if (this.isWhole) run.skip();

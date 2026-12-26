@@ -29,6 +29,8 @@ export class Run {
   finished = false;
   /** Some of the message is not in `parts`, since it goes above text that already shows. */
   hasMore = false;
+  // Wire offsets include text omitted by the reader, such as a Worker report.
+  replayed = 0;
   recoveredLength = 0;
   needsPrefix = false;
   readonly firstAt: number;

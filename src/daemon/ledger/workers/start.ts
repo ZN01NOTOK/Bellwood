@@ -497,10 +497,12 @@ function dispatchIn(
   if (protect && agent.readonly) throw fail("invalid", "受保护启动暂不支持只读 Worker 的独立工具探测");
   const { worker, session, dispatch } = protect ? enroll(create, slot, !!sandboxRequest, bindTarget?.stepId) : create();
   const start = { worker, session, card, args, agent, brief, space, role: resolvedRole };
-  const queue = args.queue === undefined ? null : queueStartIn(w, p, worker, args.queue, maxTimeMs);
+  const explicitGroupStart = dispatch ? caller.role === "pm" && args.groupId !== undefined : undefined;
+  const queue = args.queue === undefined ? null : queueStartIn(w, p, worker, args.queue, maxTimeMs, explicitGroupStart);
   if (queue === null) {
     kickOffWorkerIn(w, p, {
       deferTimer: !!dispatchPlan || !!bindTarget,
+      explicitGroupStart,
       worker,
       session,
       firstMessageText: firstMessageOf(w, start, bindTarget, takeover, predecessors),
@@ -533,8 +535,8 @@ function dispatchIn(
   return { text: finalText, data: { worker: workerRecord, ...queueData } };
 }
 
-function queueStartIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, name: string, maxTimeMs: number) {
-  enqueueWorkerIn(w.db, worker, name, maxTimeMs);
+function queueStartIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, name: string, maxTimeMs: number, explicitGroupStart?: boolean) {
+  enqueueWorkerIn(w.db, worker, name, maxTimeMs, explicitGroupStart);
   admitQueueHeadIn(w, p, { project_id: worker.project_id!, pm_id: worker.pm_id, name });
   return queueStateOf(w.db, worker.id)!;
 }

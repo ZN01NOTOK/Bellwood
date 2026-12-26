@@ -44,6 +44,12 @@ function ordinary(row: HistoryRow): row is HistoryRow & { workerId: number; mess
   return row.workerId != null && row.messageId != null && row.event === "report" && row.verification == null && validStatus(row.status);
 }
 
+function uncertainReport(row: HistoryRow, rule: TriggerEvent) {
+  return row.verification === "report-unconfirmed" && validStatus(row.status) &&
+    (rule.status == null || rule.status === row.status) && (rule.roleId == null || rule.roleId === row.roleId) &&
+    (rule.groupId == null || !row.groupKnown || rule.groupId === row.groupId);
+}
+
 type Threshold = (n: number) => HistoryMatch;
 
 function nth(rule: TriggerEvent, fact: HistoryFact, history: HistoryWindow): Threshold {
@@ -53,7 +59,7 @@ function nth(rule: TriggerEvent, fact: HistoryFact, history: HistoryWindow): Thr
   let count = 0;
   let missing = false;
   for (const row of rows) {
-    if (!row.messageId || (row.status !== "unformatted" && !validStatus(row.status))) missing = true;
+    if (!row.messageId || (row.status !== "unformatted" && !validStatus(row.status)) || uncertainReport(row, rule)) missing = true;
     if (!ordinary(row) || (rule.status != null && row.status !== rule.status)) continue;
     if (rule.groupId != null && !row.groupKnown) missing = true;
     if (rule.groupId == null || rule.groupId === row.groupId) count++;
@@ -92,7 +98,8 @@ function serial(rule: TriggerEvent, fact: HistoryFact, history: HistoryWindow): 
   for (const row of history.rows) {
     if (row.dispatch && row.workerId) dispatched.set(row.workerId, row.dispatch);
     if (row.action !== "report") continue;
-    if (!row.workerId || !row.messageId || row.event !== "report" || (row.status !== "unformatted" && !validStatus(row.status))) {
+    if (!row.workerId || !row.messageId || row.event !== "report" || (row.status !== "unformatted" && !validStatus(row.status)) ||
+        uncertainReport(row, rule)) {
       gap = "report_missing";
       if (row.workerId) uncertain.add(row.workerId);
       continue;
@@ -163,7 +170,7 @@ export function triggerHistory(db: Db, pmId: number, fact: HistoryFact, read = h
     let complete = !!history && !history.truncated;
     for (const row of history?.rows ?? []) {
       if (scope === "group" && row.action !== "report") continue;
-      if (!row.messageId || !row.workerId || !row.status) complete = false;
+      if (!row.messageId || !row.workerId || !row.status || (row.verification === "report-unconfirmed" && validStatus(row.status))) complete = false;
       if (!ordinary(row) || (fact.messageId != null && row.messageId > fact.messageId)) continue;
       items.push({ kind: "report" as const, workerId: row.workerId, role: row.role, status: row.status });
     }

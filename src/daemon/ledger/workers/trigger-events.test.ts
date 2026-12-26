@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { COMPUTER_USE, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY } from "../../../../test/sandbox-approval-fixture.ts";
 import { listActions } from "../../actions/index.ts";
 import { workerOpsFixture } from "../test-helpers.ts";
+import { testTriggerHistory } from "../trigger-history-test.ts";
+import { triggerHistory } from "../trigger-history.ts";
 import * as context from "./ctx.ts";
 import { insertReport, reportMessageOf } from "./reports.ts";
 import type { WorkerTriggerFact, WorkersCtx } from "./types.ts";
@@ -16,6 +18,7 @@ const job = { title: "Check", task: "Inspect", noWorktree: true };
 const sha = "a".repeat(40);
 const done = (extra = "") => `=== 汇报 ===\n状态: 做完了\n摘要: Checked\n${extra}\n=== 汇报结束 ===`;
 const sends = (id: number) => listActions(f.db).filter(a => a.type === "session.send" && a.params.messageId === id);
+const replay = (kind: WorkerTriggerFact["kind"], groupId?: number) => testTriggerHistory(f.db, f.pm.pm.id, { kind }, groupId);
 
 beforeEach(() => {
   const factory = vi.spyOn(context, "createWorkersCtx");
@@ -85,6 +88,37 @@ it("creates the next brief only on queue admission", () => {
   expect(facts.slice(1)).toMatchObject([{ kind: "worker-brief", workerId: b, sourceMessageId: f.messageOf(b) }]);
 });
 
+it("records the admission group separately from the manual dispatch and preserves input status", () => {
+  const first = f.hub("worker.start", { ...job, newGroup: "First", requestId: "a", queue: "one" }).data.worker;
+  const groupId = first.taskGroup!.id;
+  const waiting = f.hub("worker.start", { ...job, groupId, requestId: "b", queue: "one" }).data.worker;
+  const other = f.hub("worker.start", { ...job, newGroup: "Other", requestId: "c" }).data.worker.taskGroup!.id;
+  const before = () => testTriggerHistory(f.db, f.pm.pm.id, { kind: "before-worker-start" }, groupId);
+  expect(before()).toMatchObject({ matched: 1, unknown: 0, examples: [{ workerId: waiting.id }] });
+  expect(replay("worker-brief", groupId)).toMatchObject({ matched: 1, unknown: 0 });
+  f.hub("group.set", { fromGroupId: groupId, groupId: other, add: [waiting.id] });
+  f.hub("worker.end", { workerId: first.id });
+  const id = f.messageOf(waiting.id);
+  expect(facts.at(-1)).toMatchObject({ kind: "worker-brief", groupId: other, messageId: id });
+  const brief = f.ledger.getMessage(id)!;
+  const activity = () => f.ledger.snapshot().sessions.find(s => s.sessionId === f.sessionOf(waiting.id))?.activity;
+  expect(brief.status).toBe("queued");
+  expect(brief.meta?.deliveryConfirmed).toBeUndefined();
+  expect(sends(id)).toHaveLength(1);
+  f.begin(waiting.id);
+  expect(activity()).toBe("working");
+  expect(f.ledger.getMessage(id)).toMatchObject({ text: brief.text, status: "processing", meta: { deliveryConfirmed: true } });
+  f.hub("group.set", { fromGroupId: other, groupId, add: [waiting.id] });
+  expect(replay("worker-brief", other)).toMatchObject({ matched: 2, unknown: 0 });
+  expect(replay("worker-brief", groupId)).toMatchObject({ matched: 1, unknown: 0 });
+  expect(before()).toMatchObject({ matched: 1, unknown: 0, examples: [{ workerId: waiting.id }] });
+  expect(activity()).toBe("working");
+  reply(waiting.id, done(), id);
+  expect(activity()).toBe("idle");
+  expect(f.ledger.getMessage(id)).toMatchObject({ text: brief.text, status: "replied" });
+  expect(replay("report", groupId).matched).toBe(1);
+});
+
 it("keeps a single brief across sandbox approval", () => {
   f.ledger.patchCapabilities({ kind: "pm", pmId: f.pm.pm.id }, { set: { [COMPUTER_USE_PLUGIN_KEY]: true } });
   const workerId = f.ledger.hubCall(f.pm.sessionId, "worker.start", {
@@ -114,6 +148,9 @@ it("distinguishes failures from a user stop even if a vendor sends the same word
   f.end(workerId, { ok: false, interrupted: true });
   expect(f.db.all("SELECT id FROM messages WHERE json_extract(meta,'$.event')='turn_failed'")).toHaveLength(2);
   expect(facts).toHaveLength(2);
+  f.hub("group.set", { groupId: worker.taskGroup!.id, remove: [workerId] });
+  f.db.run("DELETE FROM turn_inputs");
+  expect(replay("turn-failed", worker.taskGroup!.id)).toMatchObject({ matched: 1, unknown: 0, examples: [{ sourceId: failure.sourceId }] });
 });
 
 function userTurn(conversationId: number, workerId: number, text: string) {
@@ -150,6 +187,8 @@ it("identifies silent graph reports without inventing a carrier", () => {
   expect(report.sourceMessageId).toBeUndefined();
   expect(f.ledger.getMessage(report.messageId)).toMatchObject({ status: null, sessionId: null });
   expect(sends(report.messageId)).toEqual([]);
+  expect(replay("report")).toMatchObject({ matched: 1, examples: [{ sourceId: report.sourceId, sourceMessageId: undefined }] });
+  expect(replay("review-result").matched).toBe(0);
 });
 
 const snapshot = { branch: "main", sha, local: sha, remote: null, pr: null, observedAt: 1 };
@@ -183,6 +222,8 @@ it("publishes one verified verdict with the original report group and cutoff aft
     kind: "review-result", workerId, groupId, sourceId: String(id), sourceMessageId: id, reportedVerdict: "FAIL", reportedCommit: sha,
   }]);
   expect(sends(id)).toHaveLength(1);
+  expect(replay("review-result", groupId)).toMatchObject({ matched: 1, unknown: 0 });
+  expect(replay("report", groupId).matched).toBe(0);
 });
 
 it.each(["invalid", "unavailable", "superseded"] as const)("does not publish a verdict for %s verification", state => {
@@ -193,6 +234,8 @@ it.each(["invalid", "unavailable", "superseded"] as const)("does not publish a v
   });
   expect(f.db.get("SELECT json_extract(evidence_json,'$.verification') v FROM worker_review_results WHERE pm_message_id=?", id)).toEqual({ v: state });
   expect(facts).toHaveLength(1);
+  expect(replay("review-result")).toMatchObject({ matched: 0, unknown: 0 });
+  expect(replay("report").matched).toBe(0);
 });
 
 it("bounds failure history to the worker's own group", () => {
@@ -243,6 +286,7 @@ it.each(["lookup", "callback"] as const)("isolates %s failures from the report a
   expect(changed.every(id => id <= row.id)).toBe(true);
   expect(f.db.get("SELECT 1 FROM messages WHERE text='discard'")).toBeUndefined();
   expect(after).not.toHaveBeenCalled();
+  expect(replay("report").matched).toBe(1);
   expect(w.options.log).toHaveBeenCalledWith(expect.stringContaining("Worker trigger failed: report"));
   vi.mocked(w.options.log!).mockClear();
 });
@@ -256,6 +300,7 @@ it.each(["crash", "interrupt"] as const)("classifies a background %s while a rep
   f.emit(id, { type: "session.exited", reason, exitCode: 1, signal: null, hadResult: false, messageIds: [], at: f.now() });
   expect(facts.slice(1).map(x => x.kind)).toEqual(reason === "crash" ? ["turn-failed"] : []);
   expect(f.db.all("SELECT id FROM messages WHERE json_extract(meta,'$.event')='turn_failed'")).toHaveLength(1);
+  expect(replay("turn-failed")).toMatchObject({ matched: reason === "crash" ? 1 : 0, unknown: 0 });
 });
 
 it.each(["PASS", "FAIL"] as const)("observes graph review %s at the graph's decision point", verdict => {
@@ -276,6 +321,24 @@ it.each(["PASS", "FAIL"] as const)("observes graph review %s at the graph's deci
   expect(facts.slice(1)).toMatchObject([{ kind: "review-result", reportedVerdict: verdict, reportedCommit: sha }]);
   const result = facts[1]!;
   expect(result.sourceMessageId).toBe(verdict === "PASS" ? undefined : result.messageId);
+  expect(replay("review-result")).toMatchObject({ matched: 1, unknown: 0, examples: [{ sourceId: result.sourceId }] });
+  expect(replay("report").matched).toBe(0);
+});
+
+it("keeps incomplete reports out of both counts and script input even without an observer", () => {
+  const worker = f.hub("worker.start", { ...job, newGroup: "Trial", requestId: "check" }).data.worker;
+  const brief = f.begin(worker.id);
+  const live = w.options.onTriggerEventIn;
+  w.options.onTriggerEventIn = undefined;
+  w.write(p => insertReport(w, p, context.workerRow(w, worker.id)!, brief, { id: brief, text: done(), meta: null }, "Interrupted"));
+  expect(replay("report")).toMatchObject({ matched: 0, unknown: 0 });
+  w.options.onTriggerEventIn = live;
+  f.hub("worker.send", { workerId: worker.id, text: "again" });
+  reply(worker.id, done());
+  const h = triggerHistory(f.db, f.pm.pm.id, facts.at(-1)!);
+  expect(h.match({ kind: "report", nth: 2 }).result).toBe("no_match");
+  expect(h.scriptHistory().items).toHaveLength(1);
+  expect(replay("report", worker.taskGroup!.id)).toMatchObject({ matched: 1, unknown: 0 });
 });
 
 it("propagates a lost business transaction instead of inserting a send after rollback", () => {
@@ -289,4 +352,5 @@ it("propagates a lost business transaction instead of inserting a send after rol
   expect(() => w.write(p => insertReport(w, p, context.workerRow(w, id)!, brief, { id: brief, text: done(), meta: null }))).toThrow();
   expect(listActions(f.db)).toEqual(original);
   expect(f.db.get("SELECT 1 FROM messages WHERE json_extract(meta,'$.event')='report'")).toBeUndefined();
+  expect(replay("report").matched).toBe(0);
 });

@@ -20,6 +20,7 @@ import { holdWorkerForSandboxIn } from "./sandbox.ts";
 import { enqueueWorkspacePrepIn } from "./worktree.ts";
 import { gitFailed, taskDedupeKey } from "./text.ts";
 import { startMaxTime } from "./timers.ts";
+import { currentGroup } from "../task-groups.ts";
 import { workerTriggerIn } from "./trigger-events.ts";
 import type { WorkersCtx } from "./types.ts";
 
@@ -256,6 +257,7 @@ export function kickOffWorkerIn(
     worker: WorkerDbRow;
     session: AgentSessionRow;
     firstMessageText: string;
+    explicitGroupStart?: boolean;
     maxTimeMs: number;
     sandbox?: { capabilities: readonly CapabilityKey[]; stepId: number | null };
     deferTimer?: boolean;
@@ -265,7 +267,8 @@ export function kickOffWorkerIn(
   const { worker, session } = launch;
   const guarded = w.ctx.workerExit?.gate.slotOf(worker.id);
   const executionId = guarded && !launch.sandbox ? w.ctx.workerExit?.admit(p, session.id) : undefined;
-  const brief = insertPmMessage(w, p, worker, session, launch.firstMessageText, taskDedupeKey(worker.id), executionId, !!guarded && !!launch.sandbox);
+  const brief = insertPmMessage(w, p, worker, session, launch.firstMessageText, taskDedupeKey(worker.id), executionId, !!guarded && !!launch.sandbox,
+    { triggerGroupId: currentGroup(w.db, worker.id)?.id ?? null, explicitGroupStart: launch.explicitGroupStart });
   workerTriggerIn(w, p, worker, brief, { kind: "worker-brief" });
   if (launch.sandbox !== undefined) {
     holdWorkerForSandboxIn(w, p, { worker, session, ...launch.sandbox, maxTimeMs: launch.maxTimeMs });

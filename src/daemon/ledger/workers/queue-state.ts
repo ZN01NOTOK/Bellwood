@@ -25,7 +25,7 @@ export function queueWaiting(db: Db, workerId: number): boolean {
 export const QUEUE_WAITING_SQL = (worker: string) =>
   `EXISTS (SELECT 1 FROM worker_queue_entries q WHERE q.worker_id = ${worker} AND q.pending_start IS NOT NULL)`;
 
-export type PendingStart = { maxTimeMs?: unknown; blocked?: unknown };
+export type PendingStart = { maxTimeMs?: unknown; blocked?: unknown; explicitGroupStart?: boolean };
 export const pendingStartOf = (raw: string): PendingStart => JSON.parse(raw) as PendingStart;
 
 export function queueBlockedReason(entry: Pick<QueueEntry, "pending_start">): string | null {

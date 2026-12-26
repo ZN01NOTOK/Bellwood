@@ -71,7 +71,7 @@ it("rejects replays and stale results, allows cancellation and keeps a new revis
   expect(db.all("SELECT * FROM trigger_event_runs")).toEqual([]);
 });
 
-it("bounds details and retains independent rate reservations across suppressed bursts", () => {
+it("keeps per-rule reservations across suppressed bursts without charging the PM for unqueued runs", () => {
   db.run("UPDATE triggers SET max_per_hour = ? WHERE id = 1", TRIGGER_EVENT_WAKE_PER_PM_HOUR + 1);
   db.transaction(() => {
     for (let i = 0; i < TRIGGER_EVENT_WAKE_PER_PM_HOUR; i++) recordTriggerEventRunIn(db, { ...run, sourceId: String(i) });
@@ -79,7 +79,7 @@ it("bounds details and retains independent rate reservations across suppressed b
       recordTriggerEventRunIn(db, { ...run, sourceId: `skip-${i}`, status: "suppressed", reason: "pm" });
     }
   });
-  expect(triggerEventRateLimit(db, 1, 1, true, 101)).toBe("pm");
+  expect(triggerEventRateLimit(db, 1, 1, true, 101)).toBeNull();
   expect(triggerEventRateLimit(db, 1, 1, false, 101)).toBeNull();
   db.run("UPDATE triggers SET max_per_hour = 1 WHERE id = 1");
   expect(triggerEventRateLimit(db, 1, 1, false, 101)).toBe("rule");
@@ -89,4 +89,39 @@ it("bounds details and retains independent rate reservations across suppressed b
     .toEqual({ n: TRIGGER_EVENT_RUNS_MAX, total: TRIGGER_EVENT_RECEIPTS_MAX + TRIGGER_EVENT_WAKE_PER_PM_HOUR });
   expect(recentTriggerEventRuns(db, 1, 101)).toHaveLength(TRIGGER_SHOW_RUNS_MAX);
   expect(recentTriggerEventRuns(db, 1, 101 + TRIGGERS_RETAIN_MS)).toEqual([]);
+});
+
+it("ages out idle and paused runs within the shared maintenance budget", () => {
+  const now = TRIGGERS_RETAIN_MS + 101;
+  const ledger = createLedger(db, { now: () => now, pmHomeRoot: root, dataHome: root });
+  db.run("INSERT INTO triggers(id,pm_id,name,command,body,created_at,updated_at) VALUES(4,1,'paused','','hello',1,1)");
+  saveTriggerEventIn(db, 4, { kind: "report" });
+  recordTriggerEventRunIn(db, run);
+  recordTriggerEventRunIn(db, { ...run, triggerId: 4 });
+  recordTriggerEventRunIn(db, { ...run, firedAt: 101, sourceId: "fresh" });
+  db.run("UPDATE triggers SET enabled=0 WHERE id=4");
+  const rows = () => db.all("SELECT source_id FROM trigger_event_runs ORDER BY id");
+  expect(rows()).toHaveLength(3);
+  expect(ledger.purgeGrowingTables(now, 1)).toEqual({ rows: 1, more: true });
+  expect(rows()).toHaveLength(2);
+  expect(ledger.purgeGrowingTables(now, 10)).toEqual({ rows: 1, more: false });
+  expect(rows()).toEqual([{ source_id: "fresh" }]);
+  expect(ledger.triggers.load().map(rule => rule.id)).toEqual([2, 3]);
+  ledger.close();
+});
+
+it("clears expired details without losing a late reservation or repeatedly spending the budget on it", () => {
+  const now = TRIGGERS_RETAIN_MS + 101;
+  const ledger = createLedger(db, { now: () => now, pmHomeRoot: root, dataHome: root });
+  db.run("UPDATE triggers SET max_per_hour=1 WHERE id=1");
+  const id = recordTriggerEventRunIn(db, { ...run, status: "checking" })!;
+  expect(updateTriggerEventRunIn(db, id, { status: "prepared", updatedAt: now })).toBe(true);
+  recordTriggerEventRunIn(db, { ...run, sourceId: "new", firedAt: now, status: "suppressed" });
+  expect(ledger.purgeGrowingTables(now, 1).rows).toBe(1);
+  expect(db.get("SELECT detail FROM trigger_event_runs WHERE id=?", id)).toEqual({ detail: null });
+  expect(ledger.purgeGrowingTables(now, 1)).toEqual({ rows: 0, more: false });
+  expect(triggerEventRateLimit(db, 1, 1, true, now)).toBe("rule");
+  expect(ledger.purgeGrowingTables(now + TRIGGER_RATE_WINDOW_MS + 1, 1).rows).toBe(1);
+  expect(triggerEventRunId(db, run)).toBeNull();
+  ledger.close();
 });

@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS trigger_event_runs (
   source_id  TEXT NOT NULL,
   status     TEXT NOT NULL,
   fired_at   INTEGER NOT NULL,
+  purge_at   INTEGER NOT NULL,
   counted_at INTEGER,
   wake       INTEGER NOT NULL CHECK (wake IN (0, 1)),
   detail     TEXT CHECK (detail IS NULL OR json_valid(detail)),
@@ -20,4 +21,14 @@ CREATE TABLE IF NOT EXISTS trigger_event_runs (
 
 CREATE INDEX IF NOT EXISTS trigger_event_runs_recent ON trigger_event_runs(trigger_id, id);
 CREATE INDEX IF NOT EXISTS trigger_event_runs_counted ON trigger_event_runs(trigger_id, counted_at) WHERE counted_at IS NOT NULL;
-CREATE INDEX IF NOT EXISTS trigger_event_runs_age ON trigger_event_runs(trigger_id, fired_at);
+CREATE INDEX IF NOT EXISTS trigger_event_runs_age ON trigger_event_runs(trigger_id, purge_at);
+CREATE INDEX IF NOT EXISTS trigger_event_runs_due ON trigger_event_runs(purge_at);
+
+CREATE TABLE IF NOT EXISTS trigger_event_wakes (
+  message_id INTEGER PRIMARY KEY,
+  pm_id      INTEGER NOT NULL REFERENCES pms(id) ON DELETE CASCADE,
+  counted_at INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS trigger_event_wakes_owner ON trigger_event_wakes(pm_id, counted_at);
+CREATE INDEX IF NOT EXISTS trigger_event_wakes_age ON trigger_event_wakes(counted_at);

@@ -6,6 +6,7 @@ import { formatMemoryFindings, type MemoryFinding } from "../shared/memory-audit
 import { ROUTER_DISPATCH_AGENT_PATH } from "../shared/router.ts";
 import { HUB_COMMAND, PRODUCT_ID } from "../shared/names.ts";
 import { taskGraphSkillBody } from "../shared/task-graph-skill.ts";
+import { validateTriggerBody } from "../shared/trigger.ts";
 import { UsageError, type Parsed } from "./args.ts";
 import { renderHelpIndex, renderScopedHelp, resolveHelpTarget } from "./registry.ts";
 import { HUB_USAGE, commandUsageFor } from "./usage.ts";
@@ -165,6 +166,10 @@ export async function runHub(io: HubIo): Promise<number> {
     }
     if (text.trim() === "" && parsed.textOptional !== true) {
       return usage(parsed.textSource.kind === "stdin" ? "标准输入读到的正文是空的" : `--${parsed.textField} 的正文是空的`);
+    }
+    if (parsed.body.event !== undefined && parsed.textField === "body") {
+      const checked = validateTriggerBody(text);
+      if (!checked.ok) return usage(checked.error);
     }
     if (text.trim() !== "") body[parsed.textField] = parsed.textPrefix !== undefined ? `${parsed.textPrefix}\n${text}` : text;
   }

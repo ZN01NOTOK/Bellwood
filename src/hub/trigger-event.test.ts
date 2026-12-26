@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import { expect, it } from "vitest";
 import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT, hubPath } from "../shared/hub.ts";
-import { TRIGGER_COMMAND_MAX_CHARS } from "../shared/limits.ts";
+import { MAX_TASK_BYTES, TRIGGER_COMMAND_MAX_CHARS } from "../shared/limits.ts";
 import { UsageError } from "./args.ts";
 import { runHub } from "./cli.ts";
 import { parseCommand } from "./parse.ts";
@@ -31,11 +31,11 @@ async function fakeDaemon() {
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const env = { [ENV_HUB_TOKEN]: "test", [ENV_HUB_SOCK]: "tcp://127.0.0.1:" + (server.address() as AddressInfo).port };
-  const call = async (argv: string[], response: string, http = 200) => {
+  const call = async (argv: string[], response: string, http = 200, text = "Read") => {
     status = response;
     httpStatus = http;
     let error = "";
-    const code = await runHub({ env, argv, cwd: process.cwd(), stdin: () => Readable.from(["Read"]),
+    const code = await runHub({ env, argv, cwd: process.cwd(), stdin: () => Readable.from([text]),
       stdout: { write: () => {} }, stderr: { write: s => { error += s; } } });
     return { code, error, sent: requests.splice(0) };
   };
@@ -90,6 +90,9 @@ it("probes the target PM before event writes and previews, with no command fallb
     }
   }
   expect(await daemon.call(["trigger", ...add, ...report], pm(supported), 500)).toMatchObject({ code: HUB_EXIT.rejected, sent: [probe] });
+  for (const text of [" ", "x".repeat(MAX_TASK_BYTES + 1)]) {
+    expect(await daemon.call(["trigger", ...add, ...report], pm(supported), 200, text)).toMatchObject({ code: HUB_EXIT.usage, sent: [probe] });
+  }
 });
 
 it("explains replacement, dry runs and the network boundary in trigger help", () => {
@@ -116,15 +119,21 @@ it("keeps the full event separate from command and lifetime fields", () => {
   expect(parse("test", "--event", "turn-failed", "--wake").body).toEqual({ event: { kind: "turn-failed", wake: true } });
 });
 
-it("rejects ambiguous or invalid sources locally", () => {
+it("rejects invalid conditions through the shared event validator", () => {
   for (const flags of [
-    ["--event", "listen"], [...report, ...report], [...report, "--on", "listen"], [...report, "--once"],
-    [...report, "--graph", "1"], [...report, "--worker", "1"], [...report, "--check", "x".repeat(TRIGGER_COMMAND_MAX_CHARS + 1)],
-    [...report, "--status", "bogus"], [...report, "--nth", "1"], [...report, "--serial", "2.0"],
-    [...report, "--serial", "3", "--nth", "2"], [...report, "--group-id", "0"], ["--on", "listen", "--wake"],
+    ["--event", "listen"], [...report, "--check", "x".repeat(TRIGGER_COMMAND_MAX_CHARS + 1)],
+    [...report, "--status", "bogus"], [...report, "--nth", "1"], [...report, "--serial", "3", "--nth", "2"],
     ["--event", "worker-brief", "--check", "inspect"], ["--event", "before-worker-start", "--check", "inspect"],
   ]) expect(() => parse(...add, ...flags), flags.join(" ")).toThrow(UsageError);
-  for (const args of [["edit", "1", "--role", "research"], ["edit", "1", ...report, "--on", "x"], ["test"], ["test", "1", ...report],
+});
+
+it("rejects ambiguous or invalid sources locally", () => {
+  for (const flags of [
+    [...report, ...report], [...report, "--on", "listen"], [...report, "--once"], [...report, "--graph", "1"], [...report, "--worker", "1"],
+    [...report, "--expires", "721h"], [...report, "--max-per-hour", "61"], [...report, "--serial", "2.0"],
+    [...report, "--group-id", "0"], ["--on", "listen", "--wake"],
+  ]) expect(() => parse(...add, ...flags), flags.join(" ")).toThrow(UsageError);
+  for (const args of [["edit", "1", "--role", "research"], ["edit", "1", ...report, "--name", " "], ["edit", "1", ...report, "--on", "x"], ["test"], ["test", "1", ...report],
     ["test", "1", "--wake"], ["test", "--on", "listen"], ["test", ...report, "--stdin"], ["test", "1", "2"]]) {
     expect(() => parse(...args), args.join(" ")).toThrow(UsageError);
   }

@@ -1,5 +1,7 @@
+import { TRIGGER_EXPIRES_MAX_MS, TRIGGER_MAX_PER_HOUR_CAP } from "../shared/limits.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
-import { parseDurationMs } from "../shared/schedule.ts";
+import { formatDurationShort, parseDurationMs } from "../shared/schedule.ts";
+import { validateTriggerName } from "../shared/trigger.ts";
 import { validateTriggerEvent } from "../shared/trigger-event.ts";
 import { UsageError, allowOnly, expectOptionalPositional, expectPositionals, idOf, requireStdin, type GroupArgs, type Options, type Parsed } from "./args.ts";
 import { TRIGGER_EVENT_FLAGS } from "./registry.ts";
@@ -7,14 +9,20 @@ import { TRIGGER_EVENT_FLAGS } from "./registry.ts";
 const hub = HUB_COMMAND;
 
 function limitsOf(values: Options): Record<string, unknown> {
-  const body: Record<string, unknown> = {};
+  const body: { maxPerHour?: number; expiresMs?: number } = {};
   if (values["max-per-hour"] !== undefined) {
     if (!/^[1-9][0-9]{0,5}$/u.test(values["max-per-hour"])) throw new UsageError("--max-per-hour 要写正整数");
     body.maxPerHour = Number(values["max-per-hour"]);
+    if (values.event !== undefined && body.maxPerHour > TRIGGER_MAX_PER_HOUR_CAP) {
+      throw new UsageError(`--max-per-hour 要是 1 到 ${TRIGGER_MAX_PER_HOUR_CAP} 的整数`);
+    }
   }
   if (values.expires !== undefined) {
     const ms = parseDurationMs(values.expires);
     if (ms === null) throw new UsageError("--expires 要写成 30m、2h 或 24h 这样的时长");
+    if (values.event !== undefined && ms > TRIGGER_EXPIRES_MAX_MS) {
+      throw new UsageError(`--expires 要在 ${formatDurationShort(TRIGGER_EXPIRES_MAX_MS)} 以内`);
+    }
     body.expiresMs = ms;
   }
   return body;
@@ -40,6 +48,10 @@ function sourceOf(values: Options, what: string) {
   if (values.event !== undefined) {
     if (values.on !== undefined) throw new UsageError("--event 和 --on 只能写一个");
     if (values.once || values.worker !== undefined || values.graph !== undefined) throw new UsageError("--event 不能搭配 --once、--worker 或 --graph");
+    if (values.name !== undefined) {
+      const name = validateTriggerName(values.name);
+      if (!name.ok) throw new UsageError(name.error);
+    }
     return { event: eventOf(values, what) };
   }
   const flag = TRIGGER_EVENT_FLAGS.find(key => values[key] !== undefined);
@@ -52,8 +64,10 @@ function parseTest(rest: string[], values: Options): Parsed {
   expectOptionalPositional(rest, what);
   if (rest.length) {
     allowOnly(values, ["group-id"], what);
-    const body = { triggerId: idOf(rest[0], what, "触发器"),
-      ...(values["group-id"] !== undefined ? { groupId: idOf(values["group-id"], what, "任务组") } : {}) };
+    const body = {
+      triggerId: idOf(rest[0], what, "触发器"),
+      ...(values["group-id"] !== undefined ? { groupId: idOf(values["group-id"], what, "任务组") } : {}),
+    };
     return { command: "trigger.test", body, textSource: null };
   }
   allowOnly(values, [...TRIGGER_EVENT_FLAGS], what);

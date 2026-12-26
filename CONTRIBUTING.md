@@ -21,19 +21,14 @@ pnpm start    # builds dist/web and starts the daemon on 127.0.0.1:4317
 
 Run the targeted checks for your change, such as the tests next to the code you edited. For a bug fix, show the regression test failing before the fix and passing after it.
 
-With confirmed full CI on a PR to `main`, push after the targeted checks. CI runs lint, typecheck and the full suite across four Ubuntu shards.
+- With confirmed full CI on a PR to `main`, push after the targeted checks.
+- Without confirmed full CI on a PR to `main`, run `pnpm lint`, `pnpm typecheck` and `pnpm test:related` before pushing or handing off.
 
-Without confirmed full CI on a PR to `main`, all three of these commands must also pass:
-
-```sh
-pnpm lint
-pnpm typecheck
-pnpm test:related   # changed tests, co-located tests, vendor tests and lightweight guards
-```
+CI runs lint, typecheck and the full suite across four Ubuntu shards. See [local verification](docs/review-and-merge.md#local-verification) for what counts as confirmed, including on a first push.
 
 Cloud CI runs `verify-smoke (ubuntu)` (`pnpm verify`, real daemon plus headless Chromium smoke check) on every PR to `main`. Run `pnpm verify` locally when debugging UI or startup behavior.
 
-By default, `pnpm test:related` compares your branch with `origin/main`, so run `git fetch origin main` first. See [local verification](docs/review-and-merge.md#local-verification) for what counts as confirmed and for narrower selection. Linux `bwrap` sandbox and Windows tests only run in the cloud, so their PR checks are their tests.
+`pnpm test:related` runs changed tests, co-located tests, vendor tests and lightweight guards. By default it compares your branch with `origin/main`, so run `git fetch origin main` first. Linux `bwrap` sandbox and Windows tests only run in the cloud, so their PR checks are their tests.
 
 ## Pull requests
 

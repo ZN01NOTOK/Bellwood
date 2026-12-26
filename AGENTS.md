@@ -37,7 +37,9 @@ Every cache, state snapshot, and growing collection must satisfy these rules (gu
 
 ## Checks and reference docs
 
-- **Before pushing.** Run the targeted checks for your change, including the before and after runs of a bug fix and any required real run. With confirmed full CI on a PR to `main`, push after the targeted checks, because CI runs lint, typecheck and the 4-shard full suite. Without confirmed full CI on a PR to `main`, also run `pnpm lint`, `pnpm typecheck` and `pnpm test:related`. See [local verification](docs/review-and-merge.md#local-verification).
+- **Before pushing.** Run the targeted checks for your change, including the before and after runs of a bug fix and any required real run. Full CI covers lint, typecheck and the 4-shard full suite. See [local verification](docs/review-and-merge.md#local-verification) for confirmation and first-push rules.
+  - With confirmed full CI on a PR to `main`, push after the targeted checks.
+  - Without confirmed full CI on a PR to `main`, run `pnpm lint`, `pnpm typecheck` and `pnpm test:related` before pushing or handing off.
 - **Specialized checks:** `pnpm verify` (headless workbench smoke, `.agents/skills/verify/SKILL.md`), `src/shared/write-scope.test.ts` (sandbox/write-scope), and `pnpm tester` (resident Feishu/mesh/relay/vendor test bench, `.agents/skills/tester/SKILL.md`). `scripts/test-related.test.ts` fails when a test that scans the repo tree is registered in neither `ALWAYS_RUN_TESTS` (`scripts/test-related.ts`) nor `SCOPED_SOURCE_GUARDS` (`scripts/local-gate-select.ts`).
 - **Review and merge:** changes reach `main` only through PRs (branch protection); the rules live in `REVIEW.md` and `docs/review-and-merge.md`.
 - **Repository skills:** `.agents/skills/` is the canonical skill directory (`.claude/skills` symlinks to `../.agents/skills`). Preserve Bellwood-specific `verify/` and `tester/` when updating upstream `pstack` (`docs/dependencies.md#repository-skills-pstack`).

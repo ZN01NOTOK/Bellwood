@@ -52,7 +52,10 @@ The check writes `composer-layout.txt` and interaction screenshots under the sam
 
 ## When to use it
 
-- With confirmed full CI on a PR to `main`, push after the targeted checks for your change. Without confirmed full CI on a PR to `main`, also run `pnpm lint`, `pnpm typecheck` and `pnpm test:related` ([local verification](../../../docs/review-and-merge.md#local-verification)). Cloud CI runs `verify-smoke (ubuntu)` on every PR, so run `pnpm verify` locally only when verifying UI or smoke behavior.
+- **Before pushing.** Run the targeted checks for your change, then follow the route that applies ([local verification](../../../docs/review-and-merge.md#local-verification)).
+  - With confirmed full CI on a PR to `main`, push after the targeted checks.
+  - Without confirmed full CI on a PR to `main`, run `pnpm lint`, `pnpm typecheck` and `pnpm test:related` before pushing or handing off.
+- Cloud CI runs `verify-smoke (ubuntu)` on every PR to `main`, so run `pnpm verify` locally only when verifying UI or smoke behavior.
 - **Handoff division.** After pushing and opening the PR, Implementation Workers hand off immediately so independent review and cloud CI run in parallel. The reviewer reports the verdict and CI results together. Only when there is no downstream review step should Implementation Workers run `node scripts/wait-checks.ts <PR>` before reporting done.
 - Changes to the Linux `bwrap` sandbox, Windows native code, or packaging cannot be tested here. The matching cloud job on the PR is their only test.
 

@@ -171,22 +171,22 @@ describe("Router delivery recovery", () => {
     const accepted = await dispatcher.submitCommand({ clientId: "concurrent", text: "Send this" }, { background: true });
     await expect.poll(() => f.ledger.getRouterCommand(accepted.id)?.status).toBe("failed");
     const before = f.messages();
-    expect(before).toMatchObject([
-      { conversationId: f.first.conversation.id },
-      { conversationId: f.second.conversation.id },
-    ]);
+    expect(before).toHaveLength(2);
+    const receipts = [f.first, f.second].map(({ pm, conversation }) => {
+      const message = before.find((row) => row.conversationId === conversation.id);
+      expect(message, `Message for PM ${pm.id}`).toMatchObject({ text: "Send this" });
+      return expect.objectContaining({ pmId: pm.id, messageId: message!.id, verbatim: true });
+    });
 
     f.restoreReceiptWrites();
     const [claimed, rejected] = await Promise.allSettled([
       dispatcher.retryCommand(accepted.id, firstRetry),
       dispatcher.retryCommand(accepted.id, { retryId: "competing-retry", fromRetryId: null }),
     ]);
-    expect(claimed).toMatchObject({ status: "fulfilled", value: {
-      status: "dispatched", plan: { retryId: firstRetry.retryId },
-      dispatched: expect.arrayContaining(before.map(({ id }, i) => expect.objectContaining({
-        pmId: [f.first.pm.id, f.second.pm.id][i], messageId: id,
-      }))),
-    } });
+    if (claimed.status === "rejected") throw claimed.reason;
+    expect(claimed.value).toMatchObject({ status: "dispatched", plan: { retryId: firstRetry.retryId } });
+    expect(claimed.value.dispatched).toHaveLength(2);
+    expect(claimed.value.dispatched).toEqual(expect.arrayContaining(receipts));
     expect(rejected).toMatchObject({ status: "rejected", reason: { code: "conflict" } });
     expect(f.h.turns).toBe(1);
     expect(f.targetCalls).toHaveLength(2);

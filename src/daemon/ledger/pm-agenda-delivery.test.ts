@@ -62,9 +62,16 @@ it("writes a new snapshot once after compaction, even when the next message was 
 });
 
 it("marks a user message at insertion, even if the driver writes it after the PM is idle", () => {
+  const activity = () => f.ledger.snapshot().sessions.find((s) => s.sessionId === f.pm.sessionId)?.activity;
   const first = post("正在处理");
   f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.processing", at: f.now(), messageIds: [first] });
+  expect(activity()).toBe("working");
   const second = post("插入的问题");
   expect(f.ledger.getMessage(second)?.meta?.sentWhileBusy).toBe(true);
-  expect(receipt(second).text).toContain(PM_AGENDA_BUSY_LINE);
+
+  f.ledger.applyDriverEvent(f.pm.sessionId, {
+    type: "turn.ended", at: f.now(), messageIds: [first], ok: true, interrupted: false, durationMs: 1,
+  });
+  expect(activity()).toBe("idle");
+  expect(write(second).text).toContain(PM_AGENDA_BUSY_LINE);
 });

@@ -1,3 +1,4 @@
+import { triggerReminderText } from "./trigger-delivery.ts";
 import { workerEventOf, type MessageId, type PmId, type SessionId } from "../../shared/domain.ts";
 import type { DeliverySuffix, DriverEvent } from "../../shared/driver.ts";
 import type { Ledger } from "../../shared/ledger.ts";
@@ -81,6 +82,7 @@ export function createPmDelivery(
         parts.text = projectDeliveredWorkerReport(parts.text, { id: event.workerId, title: event.title });
       }
     }
+    parts.text += triggerReminderText(db, message, now);
     return parts;
   };
 

@@ -1,4 +1,5 @@
 import type { MessageId, WorkerId } from "../../shared/domain.ts";
+import type { InternalFire, TriggerSource, TriggerVersion } from "../../shared/trigger-delivery.ts";
 import { isPmNoticeSubject } from "../../shared/pm-notice.ts";
 import type { Db } from "../store/index.ts";
 import { isPmNoticeCurrent } from "./pm-notices.ts";
@@ -9,6 +10,8 @@ import { parseJsonOr } from "./task-graphs/rows.ts";
 import { isTriggerFireCurrent } from "./trigger-store.ts";
 
 interface NoticeRow {
+  internal: string | null;
+  status: string | null;
   conversation_id: number;
   worker_id: number | null;
   event: string | null;
@@ -26,7 +29,7 @@ export function isSystemMessageCurrent(
   isInFlight: (id: WorkerId) => boolean, isBackgroundReminderCurrent: (id: MessageId) => boolean,
 ): boolean {
   const notice = db.get<NoticeRow>(
-    `SELECT conversation_id, worker_id, created_at, json_extract(meta, '$.event') AS event,
+    `SELECT conversation_id, worker_id, created_at, status, meta -> '$.internal' AS internal, json_extract(meta, '$.event') AS event,
             json_extract(meta, '$.graphId') AS graph_id, json_extract(meta, '$.triggerId') AS trigger_id, json_extract(meta, '$.deadlineAt') AS deadline_at,
             json_extract(meta, '$.source') AS source, json_extract(meta, '$.ref') AS ref,
             meta -> '$.subject' AS subject_json
@@ -40,7 +43,14 @@ export function isSystemMessageCurrent(
       (latestDeliveryNoteId(db, notice.conversation_id, subject.graphId) ?? messageId) <= messageId) &&
       isPmNoticeCurrent(db, subject, notice.conversation_id);
   }
-  if (notice.event === "trigger.fire") return notice.trigger_id !== null && isTriggerFireCurrent(db, notice.trigger_id);
+  if (notice.event === "trigger.fire") {
+    if (notice.trigger_id === null) return false;
+    if (notice.internal === null) return isTriggerFireCurrent(db, notice.trigger_id);
+    if (notice.status !== "queued") return notice.status === "delivered" || notice.status === "processing";
+    const fire = parseJsonOr<InternalFire | null>(notice.internal, null);
+    return !!fire?.source && currentTriggerVersion(db, fire.source.pmId, { triggerId: notice.trigger_id, revision: fire.revision }, now)
+      && currentTriggerSource(db, fire.source, notice.conversation_id);
+  }
   if (notice.event === "task_graph.ready_to_finish") return false;
   if (notice.event === "pm.wakeup" && notice.source === "app_approval") {
     return db.get(`SELECT 1 FROM worker_app_approvals a JOIN workers w ON w.id = a.worker_id
@@ -114,4 +124,26 @@ function isWorkerNoticeCurrent(db: Db, messageId: MessageId): boolean {
   if (step.latest !== notice.worker_id) return false;
   if (didNotStart) return step.graph_status === "active" && step.status === "waiting" && step.waiting_for === "pm";
   return notice.completed !== 1 || (step.graph_status === "active" && step.status === "done");
+}
+
+export function currentTriggerVersion(db: Db, pmId: number, version: TriggerVersion, now: number): boolean {
+  return db.get(
+    `SELECT 1 FROM triggers WHERE id=? AND revision=? AND pm_id=? AND enabled=1 AND status='active'
+      AND (expires_at IS NULL OR expires_at>?)`,
+    version.triggerId, version.revision, pmId, now,
+  ) !== undefined;
+}
+
+export function currentTriggerSource(db: Db, source: TriggerSource, conversationId: number): boolean {
+  const row = db.get<{ review: string | null }>(
+    `SELECT m.meta->>'$.reviewFact.verification' AS review
+       FROM messages m JOIN workers w ON w.id=m.worker_id AND w.pm_conversation_id=m.conversation_id
+      WHERE m.id=? AND m.conversation_id=? AND w.pm_id=? AND w.id=? AND w.kind='task'
+        AND m.sender='system' AND m.kind='worker' AND m.meta->>'$.event'=?
+        AND (m.status IS NULL OR m.status NOT IN ('stopped','cancelled'))
+        AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.worker_id=w.id AND n.id>m.id
+          AND (n.sender IN ('pm','user') OR (n.sender='system' AND n.meta->>'$.event' IN ('report','turn_failed'))))`,
+    source.messageId, conversationId, source.pmId, source.workerId, source.kind === "turn-failed" ? "turn_failed" : "report",
+  );
+  return !!row && (row.review === null || row.review === "verified") && isWorkerNoticeCurrent(db, source.messageId);
 }

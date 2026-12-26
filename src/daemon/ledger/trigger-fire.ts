@@ -21,11 +21,27 @@ interface Delivery {
   messageId?: MessageId;
 }
 
+export function enqueueTriggerFireIn(
+  { db, now, enqueue }: Pick<LedgerContext, "db" | "now" | "enqueue">, p: Pending,
+  conversationId: number, sessionId: number, meta: Extract<SystemMessageMeta, { event: "trigger.fire" }>, text: string,
+): Delivery {
+  const t = now();
+  const inserted = db.get<MessageDbRow>(
+    `INSERT INTO messages (conversation_id, session_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
+     VALUES (?, ?, 'system', 'text', ?, ?, ?, 'queued', ?, ?) ON CONFLICT (dedupe_key) DO NOTHING RETURNING *`,
+    conversationId, sessionId, text, JSON.stringify(meta), systemMessageDedupeKey(conversationId, meta), t, t,
+  );
+  if (inserted === undefined) return { status: "skipped" };
+  p.changes.push({ type: "message.created", data: { message: toMessage(inserted) } });
+  enqueue(p, { type: "session.send", params: { sessionId, messageId: inserted.id, source: "system" } });
+  return { status: "sent", messageId: inserted.id };
+}
+
 export function createTriggerFire(
   ctx: LedgerContext, sessions: LedgerSessions, messages: LedgerMessages, persona: LedgerPersona,
   onTerminal: (p: Pending, row: TriggerDbRow) => void,
 ) {
-  const { db, now, write, enqueue } = ctx;
+  const { db, now, write } = ctx;
 
   const pushUpdated = (p: Pending, id: number) => {
     const row = triggerRow(db, id)!;
@@ -42,16 +58,7 @@ export function createTriggerFire(
     const meta: SystemMessageMeta = {
       event: "trigger.fire", triggerId: row.id, name: row.name, firedAt, ...(change.catchUp === undefined ? {} : { catchUp: change.catchUp }),
     };
-    const t = now();
-    const inserted = db.get<MessageDbRow>(
-      `INSERT INTO messages (conversation_id, session_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
-       VALUES (?, ?, 'system', 'text', ?, ?, ?, 'queued', ?, ?) ON CONFLICT (dedupe_key) DO NOTHING RETURNING *`,
-      conversation.id, session.id, change.message!, JSON.stringify(meta), systemMessageDedupeKey(conversation.id, meta), t, t,
-    );
-    if (inserted === undefined) return { status: "skipped" };
-    p.changes.push({ type: "message.created", data: { message: toMessage(inserted) } });
-    enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: inserted.id, source: "system" } });
-    return { status: "sent", messageId: inserted.id };
+    return enqueueTriggerFireIn(ctx, p, conversation.id, session.id, meta, change.message!);
   };
 
   const commit = (rule: ActiveTrigger, change: TriggerChange): void =>

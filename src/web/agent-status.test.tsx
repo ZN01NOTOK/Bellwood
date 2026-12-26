@@ -3,6 +3,8 @@ import { render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionState } from "../shared/index.ts";
+import { RunningNow } from "./next/chat/messages/Process.tsx";
+import { runningLineOf } from "./next/chat/messages/running-line.ts";
 import { AgentStatus, hasAgentStatus } from "./components/AgentStatus.tsx";
 import { Composer } from "./components/Composer.tsx";
 import { MessageList } from "./components/MessageList.tsx";
@@ -165,9 +167,22 @@ describe("MessageList turn status below reply text", () => {
     expect(statusLine().closest("[data-turn]")).not.toHaveTextContent("旧回复");
   });
 
-  it("uses the body prose type and secondary color for activity", () => {
+  it("uses the secondary phone activity style", () => {
     list([makeUserMessage({ id: 1, text: "做点事" })]);
-    expect(statusLine()).toHaveClass("type-prose", "text-muted-foreground");
+    expect(statusLine()).toHaveClass("text-minor", "text-muted-foreground");
+  });
+
+  it("shows live activity in the desktop reply footer and clears the working mark on retry", () => {
+    const session = working({ step: { type: "thinking" } });
+    const row = (current: SessionState) => <RunningNow id="turn" line={runningLineOf(current)!} steps={[]} />;
+    const { rerender } = render(row(session));
+    const mark = screen.getByRole("img", { name: "Working" });
+    expect(mark).toBeVisible();
+    expect(mark.closest(".t-quiet")).toHaveTextContent("Thinking");
+    expect(mark.closest(".t-message-foot")).toBeInTheDocument();
+    rerender(row({ ...session, apiRetry: { attempt: 2, maxRetries: 10, retryAt: null, errorStatus: null, error: "unknown" } }));
+    expect(screen.getByText("Reconnecting")).toBeVisible();
+    expect(screen.queryByRole("img", { name: "Working" })).toBeNull();
   });
 
   it("renders turn.steer_interrupted as a standalone neutral system notice row in MessageList", () => {

@@ -4,6 +4,10 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import type { Message } from "../shared/index.ts";
+import { ChatActsContext, createOpened, idlePlayer } from "./next/chat/messages/chat-acts.ts";
+import { Notice } from "./next/chat/messages/Notices.tsx";
+import { Turn } from "./next/chat/messages/Turn.tsx";
+import { LOCAL_DEVICE } from "./devices.ts";
 import { AgentStatus } from "./components/AgentStatus.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { displayText, type AgentIdentity, type MessageActions } from "./components/Messages.tsx";
@@ -158,9 +162,28 @@ describe("正在跑和跑完", () => {
     expect(workLines(container)).toHaveLength(1);
     expect(screen.queryByText("Read files")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
-    const unfinished = screen.getByText("Unfinished");
-    expect(unfinished).toBeVisible();
-    expect(unfinished.closest("button")).toHaveAccessibleName("Read files, Unfinished");
+    const step = screen.getByRole("button", { name: "Read files, In progress" });
+    expect(step).toBeVisible();
+    expect(step.closest("[data-checklist]")).toHaveAttribute("data-ended");
+    await userEvent.click(step);
+    expect(screen.getByText("Read: probe.ts")).toBeVisible();
+  });
+
+  it("keeps an unfinished step distinct from completion after the desktop turn ends", async () => {
+    const turn = {
+      key: "read", turnId: 1, startedAt: 1, endedAt: 16_001, durationMs: 16_000, parts: [],
+      work: [makeToolMessage({ id: 3, text: "Read: probe.ts" })],
+      checklists: [makeMessage({ id: 2, kind: "checklist", text: "", meta: {
+        checklist: [{ id: "read", title: "Read files", activeTitle: "Reading files", status: "in_progress" }],
+      } })],
+    };
+    render(<Turn turn={turn} summary={undefined} playing={null} live={null} hasReports={false} />);
+    await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+    expect(screen.getByRole("img", { name: "Not done" })).toBeVisible();
+    const step = screen.getByRole("button", { name: "Read files" });
+    expect(step.closest("[aria-current=step]")).toBeNull();
+    await userEvent.click(step);
+    expect(step).toHaveAttribute("aria-expanded", "true");
   });
 
   it("正在跑：这一轮正文下方一行英文状态，可点开看明细；没有 Worked for、没有复制", async () => {
@@ -215,12 +238,12 @@ describe("Worker 线程卡（ThreadCard）", () => {
   const report = (over: Parameters<typeof makeWorkerLine>[0]["line"] = {}) =>
     makeWorkerLine({ id: 5, line: { event: "report", status: "done", summary: "按钮统一成 36px，开了 PR #128", ...over } });
 
-  it("shows a report on one clickable row and keeps the summary in its accessible name", async () => {
+  it("shows a phone report on one clickable row and keeps the summary in its accessible name", async () => {
     const onOpenWorker = vi.fn();
     const { container } = list([report()], { actions: actions({ onOpenWorker }) });
     const row = container.querySelector("[data-worker-report]") as HTMLElement;
     expect(row).toHaveAttribute("data-side", "left");
-    const bubble = within(row).getByRole("button", { name: "修 X, Reported, 按钮统一成 36px，开了 PR #128" });
+    const bubble = within(row).getByRole("button", { name: "修 X, Done, 按钮统一成 36px，开了 PR #128" });
     expect(bubble).toHaveAttribute("data-bubble");
     expect(bubble.querySelector("[data-slot=avatar]")).toBeNull();
     expect(bubble).toHaveTextContent("修 X");
@@ -228,9 +251,9 @@ describe("Worker 线程卡（ThreadCard）", () => {
     expect(bubble).not.toHaveTextContent("按钮统一成 36px");
     const userBubble = list([makeUserMessage({ id: 1 })]).container.querySelector("[data-bubble]") as HTMLElement;
     expect(bubble).toHaveClass("rounded-pill", "hover:bg-hover");
-    expect(within(bubble).getByText("修 X")).toHaveClass("type-meta");
-    expect(bubble.querySelector("span.tabular-nums")).toHaveClass("type-work-meta");
-    expect(bubble.querySelector("svg")).toHaveClass("size-4");
+    expect(within(bubble).getByText("修 X").parentElement).toHaveClass("type-row");
+    expect(bubble.querySelector("span.tabular-nums")).toHaveClass("text-xs", "shrink-0");
+    expect(bubble.querySelector("svg")).toHaveClass("size-3");
     expect(bubble).not.toHaveClass("border", "bg-background");
     expect(userBubble).toHaveClass("rounded-bubble");
     expect(row.innerHTML).not.toContain("Piece「");
@@ -238,7 +261,7 @@ describe("Worker 线程卡（ThreadCard）", () => {
     expect(onOpenWorker).toHaveBeenCalledWith(30);
   });
 
-  it("shows historical report states in text and keeps the full accessible labels", () => {
+  it("shows phone report states as dots and keeps the full accessible labels", () => {
     const { container } = list([
       report(),
       report({ status: "problem", summary: "缺一个 key" }),
@@ -249,12 +272,10 @@ describe("Worker 线程卡（ThreadCard）", () => {
     const rows = Array.from(container.querySelectorAll("[data-worker-report]")) as HTMLElement[];
     expect(rows.map((r) => r.getAttribute("data-tone"))).toEqual(["success", "flagged", "danger", "danger", "danger"]);
     const buttons = rows.map((r) => within(r).getByRole("button"));
-    for (const [i, label] of ["Reported", "Flagged", "Gave up", "Error", "Error"].entries()) {
-      expect(buttons[i]!).toHaveTextContent(label);
-      expect(buttons[i]!.querySelector("[data-dot], .work-status-icon")).toBeNull();
-    }
+    expect(buttons.map((button) => button.querySelector("[data-dot]")?.getAttribute("data-dot"))).toEqual(["success", "flagged", "danger", "danger", "danger"]);
+    for (const button of buttons) expect(button.querySelector("[data-dot]")).toHaveAttribute("aria-hidden", "true");
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
-      "修 X, Reported, 按钮统一成 36px，开了 PR #128",
+      "修 X, Done, 按钮统一成 36px，开了 PR #128",
       "修 X, Flagged, 缺一个 key",
       "修 X, Gave up, 做不了",
       "修 X, Error, 服务繁忙，稍后重试",
@@ -277,12 +298,29 @@ describe("Worker 线程卡（ThreadCard）", () => {
     expect(Array.from(dots).map((d) => d.getAttribute("data-dot"))).toEqual(["success", "danger"]);
   });
 
-  it("includes the report label between the title and first line of an unformatted report", () => {
+  it("names a neutral phone report by its title and first line", () => {
     const { container } = list([report({ status: "unformatted", summary: "我改完了" })]);
     const row = container.querySelector("[data-worker-report]") as HTMLElement;
     expect(row).toHaveAttribute("data-tone", "neutral");
     expect(row.querySelector("[data-dot]")).toBeNull();
-    expect(within(row).getByRole("button")).toHaveAccessibleName("修 X, Reported, 我改完了");
+    expect(within(row).getByRole("button")).toHaveAccessibleName("修 X, 我改完了");
+  });
+
+  it.each(["turn_failed", "worktree_failed"] as const)("opens the failed Worker from the desktop %s row, including after it is read", async (event) => {
+    const onOpenWorker = vi.fn();
+    const actions = { onOpenWorker, device: LOCAL_DEVICE, opened: createOpened(), player: idlePlayer };
+    const message = report({ event, status: null, summary: "branch conflict" });
+    const row = (status: Message["status"]) => <ChatActsContext.Provider value={actions}><Notice message={{ ...message, status }} /></ChatActsContext.Provider>;
+    const { rerender } = render(row("queued"));
+    for (const status of ["queued", "replied"] as const) {
+      rerender(row(status));
+      const button = screen.getByRole("button", { name: /^Error\s*修 X/ });
+      expect(within(button).getByRole("img", { name: "Error" })).toBeVisible();
+      expect(button).not.toHaveTextContent("branch conflict");
+      await userEvent.click(button);
+      expect(onOpenWorker).toHaveBeenLastCalledWith(30);
+    }
+    expect(onOpenWorker).toHaveBeenCalledTimes(2);
   });
 
   it("老数据：meta 里没有 summary、status 也能显示", () => {
@@ -636,16 +674,20 @@ describe("system inputs and progress across turns", () => {
     expect(screen.getByText("Dispatch the next step.")).toBeInTheDocument();
   });
 
-  it.each(["Router 拍板", "RouterTools"])("only suppresses an exact Router source word in %s", async (title) => {
+  it.each(["Router 拍板", "RouterTools"])("keeps the phone source tag separate from %s and shows the desktop title once", async (title) => {
     const notice = makeSystemMessage({
       id: 1, status: "replied", text: `【${title}】\nDetails`,
       meta: { event: "pm.wakeup", source: "router", ref: "decision:1" },
     });
-    list([notice, makeMessage({ id: 2, text: "Started" })]);
+    const phone = list([notice, makeMessage({ id: 2, text: "Started" })]);
     const trigger = screen.getByRole("button", { name: title });
-    expect(trigger.textContent?.match(/Router/g)).toHaveLength(title === "Router 拍板" ? 1 : 2);
+    expect(trigger.textContent?.match(/Router/g)).toHaveLength(2);
     await userEvent.click(trigger);
     expect(screen.getByText("Details")).toBeVisible();
+    phone.unmount();
+    const desktop = render(<Notice message={notice} />);
+    expect(screen.getByText(title)).toBeVisible();
+    expect(desktop.container.textContent).toBe(title);
   });
 
   it("labels the wake-up for a replaced review as a review, not as a task graph", () => {

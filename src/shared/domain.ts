@@ -235,7 +235,7 @@ export function systemMessageDedupeKey(conversationId: ConversationId, meta: Sys
       case "trigger.created":
       case "trigger.removed": return meta.triggerId;
       case "trigger.fire":
-        return meta.internal ? internalFireKey(meta.triggerId, meta.internal) : `${meta.triggerId}:${meta.firedAt}`;
+        return meta.internal ? internalFireKey(meta.internal) : `${meta.triggerId}:${meta.firedAt}`;
       case "trigger.failed":
         return meta.messageId;
       case "driver.warning":

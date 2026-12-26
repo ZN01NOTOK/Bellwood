@@ -1,0 +1,355 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_WAKE_CHAIN_MAX, TRIGGER_EVENT_WAKE_PER_PM_HOUR, TRIGGER_RATE_WINDOW_MS } from "../../shared/limits.ts";
+import type { TriggerEventReminder } from "../../shared/trigger-event.ts";
+import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
+import { listActions } from "../actions/index.ts";
+import { makeHarness } from "../driver/test-helpers.ts";
+import { canDeliverSystemMessage, createSessionSendHandler } from "../handlers.ts";
+import { createSessionStore } from "../store/index.ts";
+import { createLedgerContext } from "./context.ts";
+import { createLedgerMessages } from "./messages.ts";
+import { createLedgerSessions } from "./sessions.ts";
+import { workerOpsFixture } from "./test-helpers.ts";
+import { bindTriggerRemindersIn, cancelTriggerWakesIn, enqueueTriggerWakeIn } from "./trigger-delivery.ts";
+import { recentTriggerEventRuns, recordTriggerEventRunIn } from "./trigger-event-runs.ts";
+import { saveTriggerEventIn } from "./trigger-store.ts";
+
+let f: ReturnType<typeof workerOpsFixture>;
+beforeEach(() => { f = workerOpsFixture(); });
+afterEach(async () => { await f.close(); });
+
+function context() {
+  return createLedgerContext(f.db, { now: f.now });
+}
+
+function reminder(sourceMessageId: number, body: string, wake = false, triggerId?: number): TriggerEventReminder {
+  const { workerId, sender, meta } = f.ledger.getMessage(sourceMessageId)!;
+  const pmId = f.pm.pm.id;
+  const kind = sender === "pm" ? "worker-brief" : meta?.event === "turn_failed" ? "turn-failed" : meta?.reviewFact ? "review-result" : "report";
+  if (triggerId === undefined) {
+    triggerId = f.db.run("INSERT INTO triggers(pm_id,name,command,body,created_at,updated_at) VALUES(?,'Check','',?,?,?)",
+      pmId, body, f.now(), f.now()).lastInsertRowid;
+    saveTriggerEventIn(f.db, triggerId, { kind, wake });
+  }
+  const item = { pmId, triggerId, name: "Check", body, revision: 1, sourceId: String(sourceMessageId), sourceMessageId, kind, workerId: workerId! } as const;
+  const runId = recordTriggerEventRunIn(f.db, { ...item, status: "checking", delivery: wake ? "wake" : "attached", firedAt: f.now() });
+  if (!runId) throw new Error("Missing run");
+  return { ...item, runId };
+}
+
+function bind(messageId: number, ...items: TriggerEventReminder[]) {
+  const ctx = context();
+  return ctx.write(p => {
+    p.changes.push({ type: "message.created", data: { message: f.ledger.getMessage(messageId)! } });
+    return bindTriggerRemindersIn(ctx, p, messageId, items);
+  });
+}
+
+function wake(item: TriggerEventReminder, options?: Parameters<typeof enqueueTriggerWakeIn>[3]) {
+  const ctx = context();
+  return ctx.write(p => enqueueTriggerWakeIn(ctx, p, item, options));
+}
+
+const run = (item: TriggerEventReminder) => recentTriggerEventRuns(f.db, item.triggerId, f.now()).find(r => r.id === item.runId)!;
+const delivered = (id: number) => f.ledger.deliveryOf(f.ledger.getMessage(id)!).text;
+const pause = (item: TriggerEventReminder) => f.db.run("UPDATE triggers SET revision=revision+1,enabled=0 WHERE id=?", item.triggerId);
+
+function start(title: string) {
+  return f.hub("worker.start", { title, task: "Investigate", noWorktree: true }).data.worker.id;
+}
+
+function report(title: string) {
+  const workerId = start(title);
+  f.begin(workerId);
+  f.emit(workerId, { type: "agent.text", uuid: title, at: f.now(),
+    text: `${REPORT_START}\n状态: 做完了\n摘要: ${title}\n${REPORT_END}` });
+  f.end(workerId);
+  return f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report'", workerId)!.id;
+}
+
+function sender(t: ReturnType<typeof makeHarness>) {
+  const handle = createSessionSendHandler({
+    driver: t.driver, ledger: f.ledger, sessions: createSessionStore(f.db), tokens: { revoke: vi.fn() }, now: f.now,
+  });
+  return (id: number) => {
+    const action = listActions(f.db).find(a => a.type === "session.send" && a.params.messageId === id);
+    if (action?.type !== "session.send") throw new Error("Missing send action");
+    return handle(action);
+  };
+}
+
+it("keeps a reminder on its first queued report through priority and retries", async () => {
+  const waitFile = join(f.root, "release");
+  const t = makeHarness({ script: { turns: [{ steps: [{ waitFile }] }] },
+    driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger) } });
+  try {
+    const { sessionId } = f.pm;
+    t.addSession({ id: sessionId });
+    await t.driver.send(sessionId, { source: "user", messageIds: [999], text: "busy" });
+    const post = f.ledger.postUserMessage({ conversationId: f.project.conversationId, clientId: "mid", text: "priority" }).messageId;
+    const a = report("Alpha"), b = report("Beta");
+    const fixed = reminder(a, "reminder A");
+    bind(a, fixed);
+    const cancelled = reminder(a, "obsolete", true);
+    const notice = wake(cancelled)!;
+    const live = wake(reminder(a, "live wake", true))!;
+    const send = sender(t);
+    expect(await send(a)).toMatchObject({ kind: "later" });
+    expect(await send(notice)).toMatchObject({ kind: "later" });
+    pause(cancelled);
+    expect(await send(live)).toMatchObject({ kind: "later" });
+    const late = reminder(a, "too late");
+    const ctx = context();
+    expect(ctx.write(p => bindTriggerRemindersIn(ctx, p, a, [late]))).toEqual([]);
+    await send(a);
+    await send(post);
+    await send(b);
+    writeFileSync(waitFile, "");
+    await t.waitFor("turn.ended", () => true, 5);
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[999], [post], [a], [live], [b]]);
+    expect(run(cancelled).status).toBe("cancelled");
+    expect(t.stdinTexts().join("")).not.toContain("too late");
+    expect(t.stdinTexts()).toEqual(["busy", "priority", expect.stringContaining("reminder A"), expect.stringContaining("live wake"), expect.stringContaining("Beta")]);
+  } finally {
+    writeFileSync(waitFile, "");
+    await t.cleanup();
+  }
+});
+
+it("moves the original through handover", () => {
+  const id = report("Alpha");
+  const fixed = reminder(id, "handover reminder");
+  bind(id, fixed);
+  const first = wake(reminder(id, "earlier", true))!;
+  f.ledger.renewSession(f.pm.pm.id);
+  const { handoverId } = f.ledger.claimHandover()!;
+  f.ledger.handoverForked(handoverId, { kind: "native", ref: { forker: "codex", handle: { forkId: "fake" } } });
+  f.ledger.handoverWritten(handoverId, {
+    text: "handover", usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, context: 0 },
+  });
+  const later = wake(reminder(id, "later", true))!;
+  expect(delivered(id)).toContain("handover reminder");
+  for (const other of [first, later]) expect(f.ledger.getMessage(other)?.sessionId).toBe(f.ledger.getMessage(id)?.sessionId);
+  expect(f.ledger.getMessage(id)?.sessionId).not.toBe(f.pm.sessionId);
+});
+
+it("delivers the initial brief through the real handler without altering the stored task or follow-ups", async () => {
+  const workerId = start("Start");
+  const id = f.messageOf(workerId);
+  const original = f.ledger.getMessage(id)!.text;
+  const fixed = reminder(id, "First only");
+  expect(bind(id, fixed)).toEqual([fixed.runId]);
+  const t = makeHarness();
+  try {
+    t.addSession({ id: f.sessionOf(workerId) });
+    t.driver.onEvent((session, event) => f.ledger.applyDriverEvent(session, event));
+    await sender(t)(id);
+    await t.waitFor("turn.ended");
+    await f.ledger.settleDriverEvents();
+    expect(t.stdinTexts()).toEqual([expect.stringContaining("First only")]);
+    expect(f.ledger.getMessage(id)?.text).toBe(original);
+    expect(run(fixed)).toMatchObject({ status: "sent", messageId: id });
+    f.hub("worker.send", { workerId, text: "More" });
+    const next = f.messageOf(workerId);
+    expect(bind(next, reminder(next, "Wrong target"))).toEqual([]);
+    expect(delivered(next)).not.toContain("First only");
+  } finally {
+    await t.cleanup();
+  }
+});
+
+it("limits and orders distinct reminders after projection and filters obsolete versions independently", () => {
+  const id = report("Alpha");
+  f.db.run("UPDATE messages SET text=text || ? WHERE id=?", "x".repeat(30000), id);
+  const original = f.ledger.getMessage(id)!.text;
+  const projected = delivered(id);
+  expect(projected.length).toBeLessThan(original.length);
+  const tooLarge = reminder(id, "x".repeat(TRIGGER_EVENT_ATTACH_MAX_CHARS));
+  const a = reminder(id, "first"), b = reminder(id, "second"), c = reminder(id, "third"), d = reminder(id, "fourth");
+  expect(bind(id, d, c, tooLarge, b, a, a)).toEqual([a.runId, b.runId, c.runId]);
+  expect(delivered(id).startsWith(projected)).toBe(true);
+  expect(delivered(id).slice(projected.length)).toMatch(/first.*second.*third/s);
+  expect(run(d).status).toBe("suppressed");
+  expect(run(tooLarge).status).toBe("suppressed");
+  f.db.run("UPDATE triggers SET revision=revision+1 WHERE id=?", b.triggerId);
+  expect(delivered(id)).not.toContain("second");
+  expect(delivered(id)).toContain("third");
+  expect(f.ledger.getMessage(id)?.text).toBe(original);
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [id], at: f.now() });
+  expect([run(a).status, run(b).status, run(c).status]).toEqual(["sent", "cancelled", "sent"]);
+});
+
+it("checks a resumed source at both commit and delivery and never cancels a sibling", () => {
+  const id = report("Alpha"), other = report("Beta");
+  const attached = reminder(id, "short");
+  bind(id, attached);
+  const early = reminder(id, "early", true), late = reminder(id, "late", true);
+  const notice = wake(early)!;
+  const sibling = wake(reminder(other, "sibling", true))!;
+  const valid = (messageId: number) => canDeliverSystemMessage(f.ledger, f.pm.sessionId, messageId);
+  expect(valid(notice)).toBe(true);
+  expect(wake(early)).toBeNull();
+  f.hub("worker.send", { workerId: early.workerId!, text: "Continue" });
+  expect(wake(late)).toBeNull();
+  expect(valid(notice)).toBe(false);
+  expect(valid(sibling)).toBe(true);
+  expect([attached, early, late].map(item => run(item).status)).toEqual(["cancelled", "cancelled", "cancelled"]);
+});
+
+it("keeps independent same-millisecond wakes distinct and labels out-of-order evidence", () => {
+  const a = report("Alpha"), b = report("Beta");
+  const first = reminder(a, "check", true);
+  const second = reminder(b, "check", true, first.triggerId);
+  const one = wake(second, { evidence: "data\nonly" })!, two = wake(first)!;
+  expect(one).not.toBe(two);
+  expect(delivered(one)).toContain(`#${b}`);
+  expect(delivered(one)).toContain("data\\nonly");
+  expect(delivered(two)).toContain(`#${a}`);
+  expect(run(first)).toMatchObject({ status: "prepared", messageId: two });
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [two], at: f.now() });
+  pause(first);
+  expect(canDeliverSystemMessage(f.ledger, f.pm.sessionId, two)).toBe(true);
+  expect(canDeliverSystemMessage(f.ledger, f.pm.sessionId, one)).toBe(false);
+  expect(run(first).status).toBe("sent");
+  expect(run(second).status).toBe("cancelled");
+});
+
+it("reserves per-rule and PM quota before enqueue and suppresses known repeated wake chains", () => {
+  const a = report("Alpha"), b = report("Beta");
+  const first = reminder(a, "first", true);
+  f.db.run("UPDATE triggers SET max_per_hour=1 WHERE id=?", first.triggerId);
+  const pending = wake(first)!;
+  expect(pending).toBeTypeOf("number");
+  const second = reminder(b, "second", true, first.triggerId);
+  expect(wake(second)).toBeNull();
+  expect(run(second).status).toBe("suppressed");
+  const chain = reminder(a, "chain", true);
+  expect(wake(chain, { chainDepth: TRIGGER_EVENT_WAKE_CHAIN_MAX })).toBeNull();
+  expect(run(chain).status).toBe("suppressed");
+  for (let i = 1; i < TRIGGER_EVENT_WAKE_PER_PM_HOUR; ++i) expect(wake(reminder(a, "ok", true))).toBeTypeOf("number");
+  const extra = reminder(a, "limit", true);
+  expect(wake(extra)).toBeNull();
+  f.advance(TRIGGER_RATE_WINDOW_MS);
+  const backlog = reminder(b, "backlog", true);
+  expect(wake(backlog)).toBeNull();
+  expect(run(backlog).reason).toContain("待处理");
+  pause(first);
+  expect(canDeliverSystemMessage(f.ledger, f.pm.sessionId, pending)).toBe(false);
+  expect(f.ledger.getMessage(pending)?.status).toBe("stopped");
+  expect(wake(extra)).toBeNull();
+  expect(wake(reminder(b, "new", true))).toBeTypeOf("number");
+});
+
+it("preserves a silent graph step and allows an explicit wake until delivery of the graph", () => {
+  const { id: graphId } = f.hub("graph.create", { specJson: '{"title":"Graph","nodes":[{"key":"a","title":"A"}]}' }).data.graph;
+  const { id } = f.hub("worker.start", { graphId, node: "a", task: "Check", noWorktree: true }).data.worker;
+  f.begin(id);
+  f.emit(id, { type: "agent.text", uuid: "silent", at: f.now(), text: `${REPORT_START}\n状态: 做完了\n摘要: Fine\n${REPORT_END}` });
+  f.end(id);
+  const source = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report'", id)!.id;
+  expect(f.ledger.getMessage(source)?.status).toBeNull();
+  const quiet = reminder(source, "quiet");
+  expect(bind(source, quiet)).toEqual([]);
+  expect(run(quiet)).toMatchObject({ status: "cancelled", reason: "原流程未通知 PM" });
+  const notice = wake(reminder(source, "wake", true))!;
+  expect(canDeliverSystemMessage(f.ledger, f.pm.sessionId, notice)).toBe(true);
+  f.hub("graph.finish", { graphId, summary: "Finished" });
+  expect(canDeliverSystemMessage(f.ledger, f.pm.sessionId, notice)).toBe(false);
+});
+
+it("retracts only a selected rule revision while preserving its source and concurrent notifications", () => {
+  const workerId = start("Failed");
+  f.begin(workerId);
+  f.end(workerId, { ok: false, error: { subtype: "failed", message: "failure" } });
+  const source = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='turn_failed'", workerId)!.id;
+  const item = reminder(source, "retract", true);
+  const id = wake(item)!;
+  const other = wake(reminder(source, "keep", true))!;
+  const ctx = context();
+  const sessions = createLedgerSessions(ctx);
+  const messages = createLedgerMessages(ctx, sessions, { turns: () => { throw new Error("No turns expected"); } });
+  ctx.write(p => cancelTriggerWakesIn(f.db, p, messages, { ...item, revision: 2 }));
+  expect(f.ledger.getMessage(id)?.status).toBe("queued");
+  pause(item);
+  ctx.write(p => cancelTriggerWakesIn(f.db, p, messages, item));
+  expect(run(item).status).toBe("cancelled");
+  expect([source, id, other].map(key => f.ledger.getMessage(key)?.status)).toEqual(["queued", "stopped", "queued"]);
+});
+
+it("rolls back a failed attachment without losing the report or its send action", () => {
+  const id = report("Original");
+  const item = reminder(id, "never bound");
+  const original = f.ledger.getMessage(id)!;
+  f.db.exec(`CREATE TEMP TRIGGER reject_binding BEFORE UPDATE OF meta ON messages WHEN NEW.meta->'triggerReminders' IS NOT NULL
+    BEGIN SELECT RAISE(ABORT,'simulated failure'); END`);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(bind(id, item)).toEqual([]);
+    expect(run(item).status).toBe("failed");
+    expect(error).toHaveBeenCalled();
+    expect(f.ledger.getMessage(id)).toEqual(original);
+    expect(listActions(f.db).some(a => a.type === "session.send" && a.params.messageId === id)).toBe(true);
+  } finally {
+    error.mockRestore();
+  }
+});
+
+it("rejects late results after revision or expiry, including a queued wake when the rule disappears", () => {
+  const source = report("Alpha");
+  const expired = reminder(source, "expired", true), edited = reminder(source, "edited", true);
+  const removed = reminder(source, "removed", true);
+  const id = wake(removed)!;
+  f.db.run("UPDATE triggers SET expires_at=? WHERE id=?", f.now(), expired.triggerId);
+  f.db.run("UPDATE triggers SET revision=2 WHERE id=?", edited.triggerId);
+  f.db.run("DELETE FROM triggers WHERE id=?", removed.triggerId);
+  expect([expired, edited].map(item => wake(item))).toEqual([null, null]);
+  expect(canDeliverSystemMessage(f.ledger, f.pm.sessionId, id)).toBe(false);
+  expect(f.ledger.getMessage(source)?.status).toBe("queued");
+});
+
+it("waits for verified review publication and rejects a superseded result", () => {
+  const id = report("Review");
+  const set = (value: string) => f.db.run("UPDATE messages SET meta=json_set(meta,'$.reviewFact.verification',?) WHERE id=?", value, id);
+  set("pending");
+  expect(wake(reminder(id, "pending", true))).toBeNull();
+  set("verified");
+  const item = reminder(id, "verified");
+  const ctx = context();
+  ctx.write(p => {
+    p.changes.push({ type: "message.updated", data: { message: f.ledger.getMessage(id)! } });
+    expect(bindTriggerRemindersIn(ctx, p, id, [item])).toEqual([item.runId]);
+  });
+  const notice = wake(reminder(id, "valid", true))!;
+  expect(canDeliverSystemMessage(f.ledger, f.pm.sessionId, notice)).toBe(true);
+  set("superseded");
+  expect(canDeliverSystemMessage(f.ledger, f.pm.sessionId, notice)).toBe(false);
+});
+
+it("rolls back both a wake and its send action if reserving its receipt fails", () => {
+  const source = report("Original");
+  const item = reminder(source, "independent", true);
+  const ctx = context();
+  const actions = listActions(f.db);
+  const change = vi.fn(), action = vi.fn();
+  ctx.changeListeners.add(change);
+  ctx.actionListeners.add(action);
+  f.db.exec(`CREATE TEMP TRIGGER reject_receipt BEFORE UPDATE OF status ON trigger_event_runs WHEN NEW.status='prepared' AND NEW.id=${item.runId}
+    BEGIN SELECT RAISE(ABORT,'simulated failure'); END`);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(ctx.write(p => enqueueTriggerWakeIn(ctx, p, item))).toBeNull();
+    expect(error).toHaveBeenCalled();
+    expect(run(item).status).toBe("failed");
+    expect(listActions(f.db)).toEqual(actions);
+    expect(f.db.get("SELECT 1 FROM messages WHERE meta->>'$.internal.runId'=?", item.runId)).toBeUndefined();
+    expect(f.ledger.getMessage(source)?.status).toBe("queued");
+    const next = reminder(source, "next", true);
+    expect(ctx.write(p => enqueueTriggerWakeIn(ctx, p, next))).toBeTypeOf("number");
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(action).toHaveBeenCalledTimes(1);
+  } finally {
+    error.mockRestore();
+  }
+});

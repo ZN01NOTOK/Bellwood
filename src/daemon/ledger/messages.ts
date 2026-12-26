@@ -1,3 +1,4 @@
+import { settleTriggerDeliveryIn } from "./trigger-delivery.ts";
 import { resumesAfterShutdown } from "./workers/kind.ts";
 import { normalizeAgentText } from "../../shared/agent-text.ts";
 import { isAgentVendor } from "../../shared/vendors.ts";
@@ -202,6 +203,7 @@ function setInputStatus({ db, now }: LedgerContext, p: Pending, id: MessageId, s
   );
   if (row === undefined) return;
   const updated = toMessage(row);
+  settleTriggerDeliveryIn(db, updated);
   if (!isChecklistReminder(updated)) p.changes.push({ type: "message.updated", data: { message: updated } });
   return updated;
 }

@@ -1,5 +1,6 @@
 import type { MessageId, WorkerId } from "../../shared/domain.ts";
-import type { InternalFire, TriggerSource, TriggerVersion } from "../../shared/trigger-delivery.ts";
+import type { InternalFire } from "../../shared/trigger-delivery.ts";
+import type { TriggerEventKey } from "../../shared/trigger-event.ts";
 import { isPmNoticeSubject } from "../../shared/pm-notice.ts";
 import type { Db } from "../store/index.ts";
 import { isPmNoticeCurrent } from "./pm-notices.ts";
@@ -48,8 +49,8 @@ export function isSystemMessageCurrent(
     if (notice.internal === null) return isTriggerFireCurrent(db, notice.trigger_id);
     if (notice.status !== "queued") return notice.status === "delivered" || notice.status === "processing";
     const fire = parseJsonOr<InternalFire | null>(notice.internal, null);
-    return !!fire?.source && currentTriggerVersion(db, fire.source.pmId, { triggerId: notice.trigger_id, revision: fire.revision }, now)
-      && currentTriggerSource(db, fire.source, notice.conversation_id);
+    return fire?.triggerId === notice.trigger_id && currentTriggerVersion(db, fire, now)
+      && currentTriggerSource(db, fire, notice.conversation_id);
   }
   if (notice.event === "task_graph.ready_to_finish") return false;
   if (notice.event === "pm.wakeup" && notice.source === "app_approval") {
@@ -126,15 +127,16 @@ function isWorkerNoticeCurrent(db: Db, messageId: MessageId): boolean {
   return notice.completed !== 1 || (step.graph_status === "active" && step.status === "done");
 }
 
-export function currentTriggerVersion(db: Db, pmId: number, version: TriggerVersion, now: number): boolean {
+export function currentTriggerVersion(db: Db, version: TriggerEventKey, now: number): boolean {
   return db.get(
     `SELECT 1 FROM triggers WHERE id=? AND revision=? AND pm_id=? AND enabled=1 AND status='active'
       AND (expires_at IS NULL OR expires_at>?)`,
-    version.triggerId, version.revision, pmId, now,
+    version.triggerId, version.revision, version.pmId, now,
   ) !== undefined;
 }
 
-export function currentTriggerSource(db: Db, source: TriggerSource, conversationId: number): boolean {
+export function currentTriggerSource(db: Db, source: TriggerEventKey, conversationId: number, creating = false): boolean {
+  if (!source.sourceMessageId || !source.workerId || !["report", "review-result", "turn-failed"].includes(source.kind)) return false;
   const row = db.get<{ review: string | null }>(
     `SELECT m.meta->>'$.reviewFact.verification' AS review
        FROM messages m JOIN workers w ON w.id=m.worker_id AND w.pm_conversation_id=m.conversation_id
@@ -143,7 +145,7 @@ export function currentTriggerSource(db: Db, source: TriggerSource, conversation
         AND (m.status IS NULL OR m.status NOT IN ('stopped','cancelled'))
         AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.worker_id=w.id AND n.id>m.id
           AND (n.sender IN ('pm','user') OR (n.sender='system' AND n.meta->>'$.event' IN ('report','turn_failed'))))`,
-    source.messageId, conversationId, source.pmId, source.workerId, source.kind === "turn-failed" ? "turn_failed" : "report",
+    source.sourceMessageId, conversationId, source.pmId, source.workerId, source.kind === "turn-failed" ? "turn_failed" : "report",
   );
-  return !!row && (row.review === null || row.review === "verified") && isWorkerNoticeCurrent(db, source.messageId);
+  return !!row && (row.review === null || row.review === "verified") && (creating || isWorkerNoticeCurrent(db, source.sourceMessageId));
 }

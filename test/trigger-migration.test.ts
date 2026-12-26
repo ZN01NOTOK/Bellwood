@@ -16,13 +16,16 @@ let before74: string;
 let root: string;
 let db: Db;
 
-beforeAll(() => {
-  before74 = mkdtempSync(join(tmpdir(), "bellwood-m73-"));
+function migrationsThrough(version: number) {
+  const dir = mkdtempSync(join(tmpdir(), `bellwood-m${version}-`));
   for (const name of readdirSync(migrationsDir)) {
-    if (/^\d+_.*\.sql$/u.test(name) && Number.parseInt(name, 10) <= 73) copyFileSync(join(migrationsDir, name), join(before74, name));
+    if (/^\d+_.*\.sql$/u.test(name) && Number.parseInt(name, 10) <= version) copyFileSync(join(migrationsDir, name), join(dir, name));
   }
-  writeMigrationManifest(before74);
-});
+  writeMigrationManifest(dir);
+  return dir;
+}
+
+beforeAll(() => { before74 = migrationsThrough(73); });
 
 afterAll(() => rmSync(before74, { recursive: true, force: true }));
 
@@ -178,4 +181,38 @@ it("upgrades a database that never had a schedule or a watch", () => {
   oldDb();
   upgrade();
   expect(triggers()).toEqual([]);
+});
+
+it("upgrades from 85 without changing clocks and keeps check failures until a revision changes", () => {
+  oldDb();
+  schedule(1);
+  const before86 = migrationsThrough(85);
+  try {
+    migrate(db, before86);
+  } finally {
+    rmSync(before86, { recursive: true, force: true });
+  }
+  const clocks = triggers();
+  expect(clocks).toMatchObject([{ command: "hub clock --daily 09:00" }]);
+  expect(upgrade()).toMatchObject({ from: 85, applied: expect.arrayContaining([86]) });
+  expect(triggers()).toEqual(clocks);
+  db.exec(`
+    INSERT INTO triggers(id, pm_id, name, command, body, created_at, updated_at) VALUES(2, 1, 'Rule', '', 'Inspect', 1, 1);
+    INSERT INTO trigger_events(trigger_id, event_json) VALUES(2, '{"kind":"report","check":"inspect"}');
+  `);
+  const failures = () => db.get("SELECT check_failures FROM trigger_events WHERE trigger_id=2");
+  expect(failures()).toEqual({ check_failures: 0 });
+  db.exec("UPDATE trigger_events SET check_failures=4 WHERE trigger_id=2");
+  db.close();
+  db = openDatabase(join(root, "ledger.sqlite"));
+  expect(upgrade().applied).toEqual([]);
+  const ledger = createLedger(db, { pmHomeRoot: join(root, "pm-home"), dataHome: join(root, "data") });
+  try {
+    expect(failures()).toEqual({ check_failures: 4 });
+    ledger.hubCall(1, "trigger.pause", { triggerId: 2 });
+    expect(failures()).toEqual({ check_failures: 0 });
+    expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+  } finally {
+    ledger.close();
+  }
 });

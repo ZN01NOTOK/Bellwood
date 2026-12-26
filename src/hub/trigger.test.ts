@@ -2,16 +2,16 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startAgentApi, type RunningAgentApi } from "../daemon/agent-api/server.ts";
 import { createSessionTokens } from "../daemon/agent-api/tokens.ts";
 import { createLedger, type SqliteLedger } from "../daemon/ledger/index.ts";
 import { buildRouterSystemPrompt } from "../daemon/router/prompt.ts";
 import { openTestDb } from "../daemon/store/test-helpers.ts";
 import { AGENT_SEAT_KINDS } from "../shared/agent-seat.ts";
-import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT } from "../shared/hub.ts";
+import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT, hubPath } from "../shared/hub.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
-import { TRIGGER_NAME_MAX_CHARS } from "../shared/limits.ts";
+import { MAX_TASK_BYTES, TRIGGER_NAME_MAX_CHARS } from "../shared/limits.ts";
 import { resolveHubPaths } from "../shared/paths.ts";
 import { runHub } from "./cli.ts";
 import { parseCommand } from "./parse.ts";
@@ -134,7 +134,7 @@ describe("hub trigger against a running daemon", () => {
     root = realpathSync.native(mkdtempSync(join(existsSync("/tmp") ? "/tmp" : tmpdir(), "bw-tr-")));
     mkdirSync(join(root, "pm-home"), { recursive: true });
     db = openTestDb();
-    ledger = createLedger(db, { pmHomeRoot: join(root, "pm-home"), dataHome: join(root, "data"), readonlyKernelSandboxed: () => true });
+    ledger = createLedger(db, { pmHomeRoot: join(root, "pm-home"), dataHome: join(root, "data"), userHome: root });
     sessionId = ledger.createPm({ name: "小林", persona: "" }).sessionId;
     const tokens = createSessionTokens();
     const hubSock = process.platform === "win32" ? resolveHubPaths({}, root).hubSock : join(root, "run", "hub.sock");
@@ -143,9 +143,75 @@ describe("hub trigger against a running daemon", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await running.close();
+    ledger.close();
     db.close();
     rmSync(root, { recursive: true, force: true });
+  });
+
+  it("previews, replaces and pauses event rules through the CLI without creating a command", async () => {
+    const call = async (args: string[], text = "") => {
+      const result = await invoke(["trigger", ...args], text, env);
+      expect(result.code, result.stderr).toBe(HUB_EXIT.ok);
+      return result.stdout;
+    };
+    const counts = () => ["messages", "actions", "triggers", "trigger_event_runs"].map(t => db.get(`SELECT count(*) FROM ${t}`));
+    const condition = ["--event", "report", "--status", "done", "--serial", "3", "--wake"];
+    const before = counts();
+    expect(await call(["test", ...condition, "--check", "inspect-private"])).toContain("没有运行脚本或发送提醒");
+    expect(counts()).toEqual(before);
+    expect(db.all("SELECT 1 FROM hub_calls WHERE args LIKE '%inspect-private%'")).toEqual([]);
+    expect(await call(["add", "--name", "Check", ...condition, "--stdin"], "First")).toContain("内部事件 report");
+    expect(ledger.triggers.load()).toEqual([]);
+    const saved = counts();
+    expect(await call(["test", "1"])).toContain("符合 0 次，无法判断 0 次");
+    expect(counts()).toEqual(saved);
+    await call(["pause", "1"]);
+    await call(["edit", "1", "--stdin"], "Second");
+    expect(ledger.snapshot().triggers?.[0]).toMatchObject({ enabled: false, body: "Second",
+      event: { kind: "report", status: "done", serial: 3, wake: true } });
+    await call(["edit", "1", "--event", "worker-brief"]);
+    const rule = ledger.snapshot().triggers?.[0];
+    expect(rule?.enabled).toBe(false);
+    expect(rule?.event).toEqual({ kind: "worker-brief" });
+    const shown = await call(["show", "1"]);
+    expect(shown).toContain("Second");
+    expect(shown).toContain("--event");
+    expect((await invoke(["trigger", "edit", "1", "--on", "listen"], "", env)).stderr).toContain("不能在命令和内部事件之间转换");
+    await call(["resume", "1"]);
+    expect(await call(["list"])).toContain("内部事件 worker-brief");
+    expect(ledger.triggers.load()).toEqual([]);
+    await call(["remove", "1"]);
+    expect(ledger.snapshot().triggers).toEqual([]);
+  });
+
+  it("sends only one probe when the target disables events, including combined confirmations", async () => {
+    const paths: string[] = [];
+    running.app.server.on("request", req => paths.push(req.url!));
+    const add = ["trigger", "add", "--name", "Check", "--stdin"];
+    const report = ["--event", "report"];
+    expect((await invoke([...add, ...report], "Read", env)).code).toBe(HUB_EXIT.ok);
+    expect(paths.splice(0)).toEqual([hubPath("status"), hubPath("trigger.add")]);
+    for (const text of [" ", "x".repeat(MAX_TASK_BYTES + 1)]) {
+      expect((await invoke([...add, ...report], text, env)).code).toBe(HUB_EXIT.usage);
+      expect(paths.splice(0)).toEqual([hubPath("status")]);
+    }
+    const confirm = ["worker", "start", "--title", "Check", "--stdin", "--group-id", "7", "--request-id", "keep", "--confirm-start", "1." + "a".repeat(43)];
+    const starts = [confirm, [...confirm, "--queue", "lab"], [...confirm, "--review-branch", "main", "--expect-commit", "a".repeat(40)]];
+    for (const args of starts) {
+      expect((await invoke(args, "Read", env)).code).toBe(HUB_EXIT.rejected);
+      expect(paths.splice(0)).toEqual([hubPath("status"), hubPath("worker.start")]);
+    }
+    vi.stubEnv("AGENT_HUB_DISABLE_TRIGGER_EVENTS", "1");
+    for (const argv of [[...add, ...report], ["trigger", "edit", "1", ...report], ["trigger", "test", "1"], ["trigger", "test", ...report], ...starts]) {
+      expect(await invoke(argv, "Read", env)).toMatchObject({ code: HUB_EXIT.rejected, stderr: expect.stringContaining("不支持内部事件") });
+      expect(paths.splice(0)).toEqual([hubPath("status")]);
+    }
+    expect((await invoke([...add, "--on", "hub clock --daily 09:00"], "Read", env)).code).toBe(HUB_EXIT.ok);
+    expect(paths).toEqual([hubPath("trigger.add")]);
+    expect(ledger.triggers.load()).toHaveLength(1);
+    expect(db.all("SELECT 1 FROM workers")).toEqual([]);
   });
 
   it("creates, edits, pauses, resumes and removes one trigger", async () => {

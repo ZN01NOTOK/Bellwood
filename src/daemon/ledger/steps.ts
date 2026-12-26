@@ -10,7 +10,7 @@ export type StepRow =
   | { kind: "text"; at: number; summary: string | null };
 
 export function storedStepSummary(text: string): string {
-  const safe = redactSecrets(oneLine(text));
+  const safe = oneLine(redactSecrets(text));
   const chars = [...safe];
   return chars.length > WORKER_STORED_STEP_SUMMARY_MAX_CHARS
     ? `${chars.slice(0, WORKER_STORED_STEP_SUMMARY_MAX_CHARS - 1).join("")}…`

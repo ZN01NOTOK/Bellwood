@@ -1,3 +1,4 @@
+import { pauseRoleTriggersIn } from "./trigger-event-rules.ts";
 import {
   utf8Bytes,
   type AgentSessionRow,
@@ -591,6 +592,7 @@ function archiveRoleRowIn(
   if (row.archived_at !== null) return { roleId: row.id, name: row.name, alreadyArchived: true };
   const t = env.ctx.now();
   env.ctx.db.run("UPDATE worker_roles SET archived_at = ?, updated_at = ? WHERE id = ?", t, t, row.id);
+  pauseRoleTriggersIn(env.ctx.db, p, project.pm_id, row.id, t);
   env.ctx.db.run("DELETE FROM memory_audit_state WHERE owner_key = ?", memoryOwnerKey(roleOwner(row.id)));
   const pm = env.persona.requirePm(project.pm_id);
   env.messages.insertSystemMessage(

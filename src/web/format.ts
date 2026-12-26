@@ -113,7 +113,7 @@ const WORKER_EVENT_LABELS: Readonly<Record<Exclude<WorkerEvent, "report">, strin
   worktree_failed: "Couldn't create worktree",
   side_chat_returned: "Sent to PM",
 };
-const WORKER_REPORT_LABELS: Readonly<Record<WorkerLineStatus, string>> = {
+export const WORKER_REPORT_LABELS: Readonly<Record<WorkerLineStatus, string>> = {
   done: "Done",
   problem: "Problem",
   gave_up: "Gave up",

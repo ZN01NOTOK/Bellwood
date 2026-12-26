@@ -6,6 +6,12 @@ const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const name = z.string().refine(s => checkWorkerGroup(s, false) === null, "任务组名须为有效的单行事项名").transform(s => s.trim());
 const ids = z.array(id).min(1).max(TASK_GROUP_BATCH_MAX).transform(list => [...new Set(list)].sort((a, b) => a - b));
 export const requestId = z.string().min(1).max(TASK_GROUP_REQUEST_MAX).regex(/^[a-zA-Z0-9._-]+$/);
+export function startConfirmationError(token: unknown, group: unknown, request: unknown): string | null {
+  if (token === undefined) return null;
+  if (group === undefined || !requestId.safeParse(request).success) return "--confirm-start 须带原 --group-id 和 --request-id";
+  return typeof token === "string" && /^\d{1,16}\.[\w-]{43}$/.test(token) ? null : "--confirm-start 确认标识格式无效";
+}
+
 const target = { groupId: id.optional(), newGroup: name.optional() };
 export const groupStartSchema = z.object({ ...target, include: ids.optional(), requestId })
   .refine(a => (a.groupId === undefined) !== (a.newGroup === undefined) && (!a.include || a.newGroup !== undefined),

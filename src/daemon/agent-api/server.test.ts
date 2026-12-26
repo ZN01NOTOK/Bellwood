@@ -74,6 +74,7 @@ const VALID_ARGS: { [C in HubCommand]: HubArgsMap[C] } = {
   "trigger.add": { name: "每日汇报", on: "hub clock --daily 09:00", body: "汇报昨天的进展" },
   "trigger.list": {},
   "trigger.show": { triggerId: 3 },
+  "trigger.test": { event: { kind: "report" } },
   "trigger.edit": { triggerId: 3, name: "升级汇报", expiresMs: 60_000 },
   "trigger.pause": { triggerId: 3 },
   "trigger.resume": { triggerId: 3 },
@@ -185,6 +186,18 @@ describe("agent api over inject", () => {
       const body = res.json() as HubResponse;
       expect(body).toEqual({ ok: true, text: expect.stringContaining(command), data: expect.anything() });
       expect(ledger.calls).toEqual([{ sessionId: 11, command, args: VALID_ARGS[command] }]);
+    });
+
+    it("validates trigger events before ledger dispatch and rejects mixed sources", async () => {
+      const add = { name: "internal", event: { kind: "report" }, body: "check" };
+      expect((await call("trigger.add", add)).statusCode).toBe(200);
+      expect((await call("trigger.edit", { triggerId: 1, event: add.event })).statusCode).toBe(200);
+      expect((await call("trigger.add", { ...add, on: "echo ok" })).statusCode).toBe(400);
+      expect((await call("trigger.add", { ...add, once: true })).statusCode).toBe(400);
+      expect((await call("trigger.edit", { triggerId: 1, event: { kind: "report", roleId: 3 } })).statusCode).toBe(400);
+      expect((await call("trigger.test", { event: add.event, triggerId: 1 })).statusCode).toBe(400);
+      expect((await call("trigger.test", { event: { kind: "worker-brief", check: "echo ok" } })).statusCode).toBe(400);
+      expect(ledger.calls).toHaveLength(2);
     });
 
     it("accepts optional fields being absent", async () => {
@@ -770,7 +783,7 @@ describe("agent api over inject", () => {
     });
   });
 
-  it.each(HUB_COMMANDS.filter((command) => command === "search" || command.startsWith("router.") || command.startsWith("graph.")))(
+  it.each(HUB_COMMANDS.filter((command) => command === "search" || command.startsWith("trigger.") || command.startsWith("router.") || command.startsWith("graph.")))(
     "Worker 调用 %s 返回 403 forbidden",
     async (command) => {
       ledger.sessionRoles.set(22, "worker");

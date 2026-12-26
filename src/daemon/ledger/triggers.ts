@@ -17,10 +17,12 @@ import type { LedgerMessages } from "./messages.ts";
 import type { LedgerPersona } from "./persona.ts";
 import type { LedgerSessions } from "./sessions.ts";
 import { createTriggerFire } from "./trigger-fire.ts";
-import { recentTriggerRuns, withCleanedLastRun } from "./trigger-runs.ts";
-import { hasPendingTriggerMessage, pruneTriggersIn, toTrigger, triggerRow, type TriggerDbRow } from "./trigger-store.ts";
+import { recentTriggerRuns, withCleanedLastRun, eventRunSummaries } from "./trigger-runs.ts";
+import { TRIGGER_SELECT, expireEventTriggersIn, hasPendingTriggerMessage, pruneTriggersIn, saveTriggerEventIn, toTrigger, triggerRow, type TriggerDbRow } from "./trigger-store.ts";
+import { assertEventOwner, resolveTriggerEvent, testTriggerEvent, type TriggerCaller as Caller } from "./trigger-event-rules.ts";
+import { triggerEventsEnabled } from "./trigger-event-gate.ts";
 import { createTriggerSignals, type TriggerSignals } from "./trigger-signals.ts";
-import { triggerListText, triggerReceiptText, triggerShowText, triggerSummaryText } from "./trigger-text.ts";
+import { eventCheckNotice, triggerListText, triggerReceiptText, triggerShowText, triggerSummaryText } from "./trigger-text.ts";
 
 export type TriggerCommand = Extract<HubCommand, `trigger.${string}`>;
 export type LedgerTriggers = ReturnType<typeof createLedgerTriggers>;
@@ -32,10 +34,6 @@ export interface TriggerRunnerLedger extends Pick<TriggerSignals, "onChanged" | 
   hasPendingMessage(id: TriggerId): boolean;
   isTargetBusy(pmId: PmId): boolean;
   cwdOf(pmId: PmId): string | null;
-}
-
-interface Caller {
-  pmId: PmId;
 }
 
 interface RuleLimits {
@@ -50,7 +48,7 @@ function checked<T>(result: { ok: true; value: T } | { ok: false; error: string 
 
 function checkLimits(clock: TriggerClock | null, { maxPerHour, expiresMs }: RuleLimits): void {
   if (maxPerHour !== undefined) {
-    if (clock !== null) throw fail("invalid", "--max-per-hour 只管外部命令，hub clock 不用写");
+    if (clock !== null) throw fail("invalid", "--max-per-hour 只管外部命令和事件，hub clock 不用写");
     if (!Number.isInteger(maxPerHour) || maxPerHour < 1 || maxPerHour > TRIGGER_MAX_PER_HOUR_CAP) {
       throw fail("invalid", `--max-per-hour 要是 1 到 ${TRIGGER_MAX_PER_HOUR_CAP} 的整数`);
     }
@@ -90,7 +88,7 @@ function createTriggerRunnerLedger(
   return {
     commit, onChanged: signals.onChanged, onTargetIdle: signals.onTargetIdle,
     load: () => db.all<TriggerDbRow>(
-      "SELECT * FROM triggers t WHERE enabled = 1 AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = t.pm_id) ORDER BY id",
+      "SELECT * FROM triggers t WHERE enabled = 1 AND NOT EXISTS (SELECT 1 FROM trigger_events WHERE trigger_id = t.id) AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = t.pm_id) ORDER BY id",
     ).map(toActiveRule),
     hasPendingMessage: (id) => hasPendingTriggerMessage(db, id),
     isTargetBusy(pmId) {
@@ -111,16 +109,21 @@ export function createLedgerTriggers(
   hooks: { publishGraph: (p: Pending, graphId: TaskGraphId) => void; isSessionBusy?: (sessionId: number) => boolean },
 ) {
   const { db, now, write } = ctx;
+  if (!triggerEventsEnabled()) {
+    db.run(`UPDATE triggers SET enabled = 0, revision = revision + 1, updated_at = ?
+      WHERE enabled = 1 AND id IN (SELECT trigger_id FROM trigger_events)`, now());
+  }
   const signals = createTriggerSignals(ctx);
   const fire = createTriggerFire(ctx, sessions, messages, persona, (p, row) => {
     if (row.graph_id !== null) hooks.publishGraph(p, row.graph_id);
     pruneTriggersIn(db, p, now(), TRIGGERS_RETAIN_PER_PM);
   });
 
-  const own = (pmId: PmId, id: TriggerId): TriggerDbRow => {
+  const own = (caller: Caller, id: TriggerId): TriggerDbRow => {
     const row = triggerRow(db, id);
     if (row === null) throw fail("not_found", `没有编号 ${id} 的触发器`);
-    if (row.pm_id !== pmId) throw fail("forbidden", `触发器 #${id} 不是你建的，管不着`);
+    if (row.pm_id !== caller.pmId) throw fail("forbidden", `触发器 #${id} 不是你建的，管不着`);
+    if (row.event_json) assertEventOwner(db, caller);
     return row;
   };
 
@@ -129,7 +132,7 @@ export function createLedgerTriggers(
     if (removed) p.changes.push({ type: "trigger.removed", data: { triggerId: row.id } });
     const updated = removed ? null : fire.pushUpdated(p, row.id);
     if (row.graph_id !== null) hooks.publishGraph(p, row.graph_id);
-    p.after.push(() => signals.changed(updated?.enabled === 1 ? toActiveRule(updated) : row.id));
+    p.after.push(() => signals.changed(updated?.enabled === 1 && !updated.event_json ? toActiveRule(updated) : row.id));
   };
 
   const noteStanding = (p: Pending, row: Pick<TriggerDbRow, "pm_id" | "once">, meta: SystemMessageMeta, text: string) => {
@@ -160,9 +163,13 @@ export function createLedgerTriggers(
     persona.assertPmNotArchived(caller.pmId);
     const name = checked(validateTriggerName(args.name));
     const body = checked(validateTriggerBody(args.body));
-    const { command, clock } = checked(validateTriggerCommand(args.on));
+    const event = args.event === undefined ? undefined : resolveTriggerEvent(ctx, caller, args.event);
+    if (event && [args.on, args.once, args.graphId, args.workerId].some(value => value !== undefined)) {
+      throw fail("invalid", "--event 不能与 --on、--once、--graph 或 --worker 同用");
+    }
+    const { command, clock } = event ? { command: "", clock: null } : checked(validateTriggerCommand(args.on));
     checkLimits(clock, args);
-    assertCommandRunnable(ctx, clock);
+    if (!event) assertCommandRunnable(ctx, clock);
     assertLinkOwned(caller.pmId, args);
     assertRoom(caller.pmId);
     const t = now();
@@ -177,35 +184,41 @@ export function createLedgerTriggers(
       expiresMs === null ? null : t + expiresMs, clock === null ? null : nextTriggerTime(clock, t),
       args.graphId ?? null, args.workerId ?? null, t, t,
     ).lastInsertRowid;
+    if (event) saveTriggerEventIn(db, id, event);
     const row = triggerRow(db, id)!;
     changedIn(p, row);
-    noteStanding(p, row, { event: "trigger.created", triggerId: id, name }, `已建触发器：${triggerSourceLabel(command)}，${name}`);
+    noteStanding(p, row, { event: "trigger.created", triggerId: id, name }, `已建触发器：${event?.kind ?? triggerSourceLabel(command)}，${name}`);
     const trigger = toTrigger(row);
     return { text: triggerReceiptText(trigger, t), data: { trigger } };
   };
 
   const list = (caller: Caller): HubResult<"trigger.list"> => {
-    const triggers = db.all<TriggerDbRow>("SELECT * FROM triggers WHERE pm_id = ? ORDER BY id", caller.pmId).map(toTrigger);
+    const triggers = db.all<TriggerDbRow>(`${TRIGGER_SELECT} WHERE t.pm_id = ? ORDER BY t.id`, caller.pmId)
+      .filter(row => !row.event_json || (!caller.guest && caller.session?.role === "pm")).map(toTrigger);
+    if (triggers.some(rule => rule.event)) assertEventOwner(db, caller);
     return { text: triggerListText(triggers, now()), data: { triggers } };
   };
 
   const show = (caller: Caller, args: HubArgs<"trigger.show">): HubResult<"trigger.show"> => {
-    const trigger = toTrigger(own(caller.pmId, args.triggerId));
+    const trigger = toTrigger(own(caller, args.triggerId));
     const conversation = persona.privateConversation(caller.pmId);
-    const runs = withCleanedLastRun(trigger, conversation === null ? [] : recentTriggerRuns(db, conversation.id, trigger.id));
+    const runs = trigger.event ? eventRunSummaries(db, trigger, now())
+      : withCleanedLastRun(trigger, conversation === null ? [] : recentTriggerRuns(db, conversation.id, trigger.id));
     return { text: triggerShowText(trigger, runs, now()), data: { trigger, runs } };
   };
 
   const editIn = (p: Pending, caller: Caller, args: HubArgs<"trigger.edit">): HubResult<"trigger.edit"> => {
     persona.assertPmNotArchived(caller.pmId);
-    const row = own(caller.pmId, args.triggerId);
-    if ([args.name, args.on, args.body, args.maxPerHour, args.expiresMs].every((value) => value === undefined)) {
-      throw fail("invalid", "至少要改一项：--name、--on、--max-per-hour、--expires 或 --stdin");
+    const row = own(caller, args.triggerId);
+    if ([args.name, args.on, args.event, args.body, args.maxPerHour, args.expiresMs].every((value) => value === undefined)) {
+      throw fail("invalid", "至少要改一项：--name、--on、--event、--max-per-hour、--expires 或 --stdin");
     }
     if (row.status === "closed") throw fail("conflict", `触发器 #${row.id} 关联的图或 Worker 已经结束，要再用请新建一个`);
     const name = args.name === undefined ? row.name : checked(validateTriggerName(args.name));
     const body = args.body === undefined ? row.body : checked(validateTriggerBody(args.body));
-    const source = checked(validateTriggerCommand(args.on ?? row.command));
+    if (row.event_json ? args.on !== undefined : args.event !== undefined) throw fail("invalid", "不能在命令和内部事件之间转换，请新建规则");
+    const event = row.event_json ? resolveTriggerEvent(ctx, caller, args.event, toTrigger(row).event) : undefined;
+    const source = event ? { command: "", clock: null } : checked(validateTriggerCommand(args.on ?? row.command));
     const commandChanged = source.command !== row.command;
     checkLimits(source.clock, args);
     if (commandChanged) assertCommandRunnable(ctx, source.clock);
@@ -215,7 +228,7 @@ export function createLedgerTriggers(
     const keptExpiry = source.clock?.kind === "after" ? null : row.expires_at;
     const waits = commandChanged && source.clock === null && (row.once === 1 || row.graph_id !== null || row.worker_id !== null);
     const expiresAt = args.expiresMs !== undefined ? t + args.expiresMs : keptExpiry ?? (waits ? t + TRIGGER_LINK_EXPIRES_DEFAULT_MS : null);
-    const restart = commandChanged || maxPerHour !== row.max_per_hour;
+    const restart = commandChanged || maxPerHour !== row.max_per_hour || (!!event && JSON.stringify(event) !== row.event_json);
     if (!restart && name === row.name && body === row.body && expiresAt === row.expires_at) {
       return { text: `触发器 #${row.id}“${row.name}”和现在一样，没有改动。`, data: { trigger: toTrigger(row) } };
     }
@@ -223,17 +236,21 @@ export function createLedgerTriggers(
       `UPDATE triggers SET name = ?, command = ?, body = ?, once = ?, max_per_hour = ?, expires_at = ?, next_fire_at = ?, revision = ?, updated_at = ? WHERE id = ?`,
       name, source.command, body, source.clock?.kind === "after" ? 1 : row.once, maxPerHour, expiresAt,
       !commandChanged ? row.next_fire_at : source.clock === null ? null : nextTriggerTime(source.clock, t),
-      restart ? row.revision + 1 : row.revision, t, row.id,
+      restart || event ? row.revision + 1 : row.revision, t, row.id,
     );
+    if (event) {
+      saveTriggerEventIn(db, row.id, event);
+      if (args.event) db.run("UPDATE triggers SET last_error = NULL WHERE id = ?", row.id);
+    }
     changedIn(p, row);
     const trigger = toTrigger(triggerRow(db, row.id)!);
     const hint = trigger.status === "active" ? "" : `它已经结束，要重新启动用 ${HUB_COMMAND} trigger resume ${row.id}。`;
-    return { text: `已修改触发器 #${trigger.id}“${trigger.name}”：${triggerSummaryText(trigger, t)}。${hint}`, data: { trigger } };
+    return { text: `已修改触发器 #${trigger.id}“${trigger.name}”：${triggerSummaryText(trigger, t)}。${hint}${eventCheckNotice(trigger.event)}`, data: { trigger } };
   };
 
   const pauseIn = (p: Pending, caller: Caller, args: HubArgs<"trigger.pause">): HubResult<"trigger.pause"> => {
     persona.assertPmNotArchived(caller.pmId);
-    const row = own(caller.pmId, args.triggerId);
+    const row = own(caller, args.triggerId);
     if (row.status !== "active") return { text: `触发器 #${row.id}“${row.name}”已经结束，不用暂停。`, data: { trigger: toTrigger(row) } };
     if (row.enabled === 1) {
       db.run("UPDATE triggers SET enabled = 0, revision = revision + 1, updated_at = ? WHERE id = ?", now(), row.id);
@@ -244,16 +261,18 @@ export function createLedgerTriggers(
 
   const resumeIn = (p: Pending, caller: Caller, args: HubArgs<"trigger.resume">): HubResult<"trigger.resume"> => {
     persona.assertPmNotArchived(caller.pmId);
-    const row = own(caller.pmId, args.triggerId);
+    const row = own(caller, args.triggerId);
     const t = now();
+    if (row.event_json) resolveTriggerEvent(ctx, caller, undefined, toTrigger(row).event);
     if (row.enabled === 0) {
       if (row.status === "closed" || !isLinkLive(ctx, row)) throw fail("conflict", `触发器 #${row.id} 关联的图或 Worker 已经结束，要再用请新建一个`);
       if (row.expires_at !== null && row.expires_at <= t) {
         throw fail("conflict", `触发器 #${row.id} 已经过期，先用 ${HUB_COMMAND} trigger edit ${row.id} --expires <时长> 给它新的有效期`);
       }
       if (row.status !== "active" && !(row.status === "failed" && row.once === 0)) assertRoom(row.pm_id);
-      const clock = parseTriggerClock(row.command);
-      assertCommandRunnable(ctx, clock);
+      const clock = row.event_json ? null : parseTriggerClock(row.command);
+      if (row.event_json) db.run("UPDATE triggers SET last_error = NULL WHERE id = ?", row.id);
+      if (!row.event_json) assertCommandRunnable(ctx, clock);
       db.run(
         "UPDATE triggers SET enabled = 1, status = 'active', revision = revision + 1, next_fire_at = ?, updated_at = ? WHERE id = ?",
         clock === null ? null : nextTriggerTime(clock, t), t, row.id,
@@ -266,7 +285,7 @@ export function createLedgerTriggers(
 
   const removeIn = (p: Pending, caller: Caller, args: HubArgs<"trigger.remove">): HubResult<"trigger.remove"> => {
     persona.assertPmNotArchived(caller.pmId);
-    const row = own(caller.pmId, args.triggerId);
+    const row = own(caller, args.triggerId);
     db.run("DELETE FROM triggers WHERE id = ?", row.id);
     changedIn(p, row, true);
     noteStanding(p, row, { event: "trigger.removed", triggerId: row.id, name: row.name }, `已删除触发器：${row.name}`);
@@ -274,10 +293,18 @@ export function createLedgerTriggers(
   };
 
   const hubIn = (p: Pending, caller: Caller, command: TriggerCommand, args: unknown): HubResult<TriggerCommand> => {
+    if (command !== "trigger.test" && !caller.guest && caller.session?.role === "pm") {
+      expireEventTriggersIn(db, p, now(), TRIGGERS_RETAIN_PER_PM, caller.pmId);
+    }
     switch (command) {
       case "trigger.add": return addIn(p, caller, args as HubArgs<"trigger.add">);
       case "trigger.list": return list(caller);
       case "trigger.show": return show(caller, args as HubArgs<"trigger.show">);
+      case "trigger.test": {
+        persona.assertPmNotArchived(caller.pmId);
+        const input = args as HubArgs<"trigger.test">;
+        return testTriggerEvent(ctx, caller, input, input.triggerId === undefined ? undefined : own(caller, input.triggerId));
+      }
       case "trigger.edit": return editIn(p, caller, args as HubArgs<"trigger.edit">);
       case "trigger.pause": return pauseIn(p, caller, args as HubArgs<"trigger.pause">);
       case "trigger.resume": return resumeIn(p, caller, args as HubArgs<"trigger.resume">);
@@ -309,7 +336,7 @@ export function createLedgerTriggers(
   return {
     hubIn, userApi, sessionIdle: signals.sessionIdle,
     afterDriverEvent: fire.afterDriverEvent, actionFailedIn: fire.actionFailedIn,
-    all: (): TriggerRecord[] => db.all<TriggerDbRow>("SELECT * FROM triggers ORDER BY id").map(toTrigger),
+    all: (): TriggerRecord[] => db.all<TriggerDbRow>(`${TRIGGER_SELECT} ORDER BY t.id`).map(toTrigger),
     runner: createTriggerRunnerLedger(ctx, sessions, persona, signals, fire.commit, hooks.isSessionBusy),
   };
 }

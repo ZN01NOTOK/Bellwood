@@ -6,6 +6,7 @@ import {
   SELF_RELOAD_UNSUPPORTED_MESSAGE,
   buildReadonlySandboxFallbackInfo,
   serverInfoForClient,
+  triggerForUi,
   type BrowserSessionsResponse,
   type DesktopWindowMinSizeResponse,
   type LoginLinkResponse,
@@ -167,6 +168,7 @@ export function registerSessionRoutes(routes: FastifyInstance, c: UiCtx): void {
     const serverBase = readonlySandbox !== undefined ? { ...c.serverInfo, readonlySandbox } : c.serverInfo;
     return {
       ...snap,
+      triggers: snap.triggers?.map(triggerForUi),
       server: serverInfoForClient(serverBase, clientAddress(c, req)),
       bootId: c.instanceId,
     };

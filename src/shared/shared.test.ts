@@ -581,6 +581,7 @@ describe("M2：agent 接口", () => {
       "trigger.add",
       "trigger.list",
       "trigger.show",
+      "trigger.test",
       "trigger.edit",
       "trigger.pause",
       "trigger.resume",
@@ -902,6 +903,7 @@ describe("M3：hub 命令按角色放行", () => {
       "trigger.add": ["pm"],
       "trigger.list": ["pm"],
       "trigger.show": ["pm"],
+      "trigger.test": ["pm"],
       "trigger.edit": ["pm"],
       "trigger.pause": ["pm"],
       "trigger.resume": ["pm"],
@@ -925,9 +927,11 @@ describe("M3：hub 命令按角色放行", () => {
     expect(hubCommandAllowed("worker", "memory.set")).toBe(false);
     expect(hubCommandAllowed("worker", "worker.start")).toBe(false);
     expect(hubCommandAllowed("worker", "trigger.add")).toBe(false);
+    expect(hubCommandAllowed("worker", "trigger.test")).toBe(false);
     expect(hubCommandAllowed("worker", "terminal.run")).toBe(false);
     expect(hubCommandAllowed("worker", "terminal.read", "side_chat")).toBe(false);
     expect(hubCommandAllowed("pm", "trigger.add")).toBe(true);
+    expect(hubCommandAllowed("pm", "trigger.test")).toBe(true);
     expect(hubCommandAllowed("pm", "worker.start")).toBe(true);
     expect(hubCommandAllowed("pm", "terminal.run")).toBe(true);
     expect(hubCommandAllowed("assistant", "status")).toBe(false);

@@ -2,7 +2,7 @@ import type { Change } from "../../shared/api.ts";
 import { systemEventOf, type PmId, type SessionId } from "../../shared/domain.ts";
 import type { LedgerContext } from "./context.ts";
 import type { EndedTriggerOwner, TriggerNotification } from "../triggers/runner.ts";
-import { toTrigger, type TriggerDbRow } from "./trigger-store.ts";
+import { TRIGGER_SELECT, toTrigger, type TriggerDbRow } from "./trigger-store.ts";
 
 const IN_FLIGHT: ReadonlySet<string | null> = new Set(["queued", "delivered", "processing"]);
 
@@ -68,7 +68,7 @@ export function createTriggerSignals(ctx: LedgerContext): TriggerSignals {
     if (ended.length === 0) return;
     for (const { owner, id } of ended.splice(0)) {
       try {
-        for (const row of db.all<TriggerDbRow>(`SELECT * FROM triggers WHERE ${OWNER_COLUMNS[owner]} = ? AND enabled = 0 ORDER BY id`, id)) {
+        for (const row of db.all<TriggerDbRow>(`${TRIGGER_SELECT} WHERE ${OWNER_COLUMNS[owner]} = ? AND enabled = 0 ORDER BY id`, id)) {
           emitChange({ type: "trigger.updated", data: { trigger: toTrigger(row) } });
         }
       } catch (error) {

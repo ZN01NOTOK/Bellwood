@@ -23,6 +23,7 @@ import {
   type TriggerRecord,
   parseMemoryOwnerKey,
   triggerClockCommand,
+  triggerForUi,
 } from "../../shared/index.ts";
 import type { UiCtx } from "./context.ts";
 import { HttpError, fail, idParam, parseWithSchema } from "./http.ts";
@@ -142,12 +143,12 @@ function registerMemoryAndTriggerRoutes(routes: FastifyInstance, c: UiCtx): void
     const { name, body, daily, everyMinutes } = parseWithSchema(addTriggerBodySchema, req.body);
     if ((daily === undefined) === (everyMinutes === undefined)) throw new HttpError(400, "每天几点和每隔多久要选一个");
     const on = triggerClockCommand(daily === undefined ? { everyMinutes: everyMinutes! } : { daily });
-    return reply.code(201).send(ledger.addTrigger(pmId, { name, on, body }) satisfies TriggerRecord);
+    return reply.code(201).send(triggerForUi(ledger.addTrigger(pmId, { name, on, body })));
   });
 
   routes.put("/api/triggers/:id", async (req): Promise<TriggerRecord> => {
     const raw = parseWithSchema(setTriggerEnabledBodySchema, req.body);
-    return ledger.setTriggerEnabled(idParam(req.params, "trigger id"), raw.enabled);
+    return triggerForUi(ledger.setTriggerEnabled(idParam(req.params, "trigger id"), raw.enabled));
   });
 
   routes.delete("/api/triggers/:id", async (req, reply) => {

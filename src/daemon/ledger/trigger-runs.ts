@@ -1,3 +1,4 @@
+import { recentTriggerEventRuns } from "./trigger-event-runs.ts";
 import type { ConversationId, MessageId } from "../../shared/domain.ts";
 import { TRIGGER_RUN_REPLY_PREVIEW_CHARS, TRIGGER_SHOW_RUNS_MAX } from "../../shared/limits.ts";
 import type { TriggerId, TriggerRecord, TriggerRunState, TriggerRunSummary } from "../../shared/trigger.ts";
@@ -63,4 +64,20 @@ export function withCleanedLastRun(trigger: TriggerRecord, runs: readonly Trigge
     : !runs.some((run) => run.messageId === trigger.lastMessageId);
   if (!missing) return [...runs];
   return newestFirst([...runs, { messageId: null, firedAt: trigger.lastFireAt, state: "cleaned", replyPreview: null }]);
+}
+
+export function eventRunSummaries(db: Db, trigger: TriggerRecord, now: number): TriggerRunSummary[] {
+  return recentTriggerEventRuns(db, trigger.id, now).map(eventRun => {
+    const messageId = eventRun.messageId ?? null;
+    const message = messageId === null ? undefined : db.get<TriggerRunRow>(
+      `SELECT m.id, m.status, 1 AS has_run_meta, substr(reply.text, 1, ?) AS reply_preview
+         FROM messages m JOIN conversations c ON c.id = m.conversation_id
+         LEFT JOIN messages reply ON reply.id = json_extract(CASE WHEN json_valid(m.meta) THEN m.meta END, '$.replyId')
+          AND reply.conversation_id = c.id AND reply.session_id = m.session_id AND reply.sender = 'agent' AND reply.kind = 'text'
+        WHERE m.id = ? AND c.pm_id = ?`,
+      TRIGGER_RUN_REPLY_PREVIEW_CHARS, messageId, trigger.pmId,
+    );
+    const state = message ? runState(message) : eventRun.status === "failed" ? "failed" : messageId === null ? "waiting" : "cleaned";
+    return { messageId, firedAt: eventRun.firedAt, state, replyPreview: state === "read" ? message?.reply_preview ?? null : null, eventRun };
+  });
 }

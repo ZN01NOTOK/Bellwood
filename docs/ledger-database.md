@@ -26,16 +26,17 @@ To add a migration:
 
 1. Run `node scripts/migration-claims.ts --next` from the repository root.
 2. Write `migrations/<next version>_<name>.sql` with the printed number.
-3. From `migrations/`, run `shasum -a 256 <file> >> manifest.sha256`. If you skip this step, the startup error prints the exact line to append.
-4. If you edit the migration again before it merges, replace its line with a new checksum.
+3. From `migrations/`, run `shasum -a 256 <file> >> manifest.sha256`. Startup reports the exact line if it is missing. Replace that line with the new checksum after any edits before merge.
 
 If two open PRs claim the same version, the `migration-claims` check fails on the PR with the higher PR number. It names the other PR and the next free version. Renumber the migration and update its manifest entry. If a lower migration number is still waiting to merge, the manifest check requires that migration to land first. Never edit, rename, or renumber a migration that is already on `main`: ledgers that ran the old file never run it again. Add a new migration instead.
 
-### Triggers built from code
-
-A trigger whose condition is defined in TypeScript, such as the step slot admission built from `HOLDS_SLOT_SQL`, is installed by the ledger each time it opens and is named with the `code_` prefix (`CODE_TRIGGER_PREFIX`). Before `migrate()` applies any migration it drops every `code_*` trigger, because SQLite refuses to rebuild a table that a trigger body reads, and older migrations rebuild `messages`, `workers`, and the task graph tables. Migration files may create triggers only when the trigger body reads tables that no earlier migration rebuilds.
-
-The `triggers` table holds the Project Managers' `hub trigger` rules, not SQLite triggers. The trigger runner (`src/daemon/triggers/runner.ts`) keeps them in memory and reads the table only at start and after the ledger reports a change, so an edit made with another SQLite client takes effect after the daemon restarts.
+### SQLite triggers and Project Manager rules
+- **SQLite triggers.** The ledger installs TypeScript-defined triggers such as step admission (`HOLDS_SLOT_SQL`) on each open. Before upgrading, `migrate()` drops all `code_*` triggers (`CODE_TRIGGER_PREFIX`) because SQLite blocks rebuilds of tables referenced in trigger bodies. Migration-defined triggers may read only tables that no earlier migration rebuilds.
+- **Rules and history.** The clock and external command runner reads `triggers` on startup and ledger changes. Internal conditions live in `trigger_events`. Inspect `trigger_event_runs` with `hub trigger show <id>`. Each rule keeps 20 detailed runs within 512 recent receipts. Pruning also protects older hourly reservations (up to 60 per rule) and admitted checks (one running and eight waiting per PM, two running and 32 waiting globally). Maintenance clears details after seven days even for idle or paused rules.
+- **Check failures.** Five consecutive failures in `trigger_events.check_failures` pause the rule. Any valid script result (including unknown) or revision change resets the count. Skipped checks, reminder delivery and history cleanup leave it unchanged. Restart cancels interrupted checks in batches without rerunning them.
+- **Independent reminders.** Each PM can queue 20 per rolling hour. The queue transaction records the original message ID once in `trigger_event_wakes`. Replacing a bundle, deleting a rule or archiving the PM preserves that reservation. Permanent PM deletion removes it.
+- **Preview and edit.** Use `hub trigger test --event report --status done --serial 3` or `hub trigger test <id> --group-id <group>` to check bounded history without running scripts or sending messages. Missing evidence can yield an unknown result. On edit, `--event` replaces all filters, delivery settings and the check command. Omit it to retain the condition.
+- **Compatibility and rollback.** The CLI requires `workCapabilities.version=1` and `workCapabilities.triggerEvents=true` for `--event`, `hub trigger test` and `hub worker start --confirm-start`. Never retry events as `--on`. Restart with `AGENT_HUB_DISABLE_TRIGGER_EVENTS=1` to pause internal rules while retaining inspection, deletion, clocks and external commands. Clear it and restart before resuming manually. Paused events stay undelivered and the schema stays upgraded.
 
 ### Cross-device Router config metadata (`router_sync_meta`)
 

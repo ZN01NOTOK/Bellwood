@@ -1,3 +1,4 @@
+import { checkBeforeStart } from "./before-start.ts";
 import { stageResourceWork } from "./manual-resume.ts";
 import { graphSlot } from "./resources.ts";
 import { observesUnsandboxed } from "./resource-readiness.ts";
@@ -410,8 +411,6 @@ function dispatchIn(
   }
   const queueError = workerQueueConflict({ ...args });
   if (queueError !== null) throw fail("invalid", queueError);
-  const queueRefusal = args.queue === undefined ? null : queueStartRefusal(w);
-  if (queueRefusal !== null) throw fail("invalid", queueRefusal);
   const project = w.projects.activeProjectOf(caller.pmId);
   if (project === null) throw fail("invalid", `你还没有项目，没法派 Worker：先用 ${HUB_COMMAND} project create --folder <主文件夹> 建一个`);
   const scope = context.dispatchScope;
@@ -420,6 +419,8 @@ function dispatchIn(
   const dispatchPlan = needsStartReceipt(args) ? prepareWorkStart(w, p, project, args) : undefined;
   if (dispatchPlan?.replay) return withQueueState(w, dispatchPlan.replay);
   if (scope?.replayOnly) throw fail("conflict", "原回执已不存在，请核对已有 Worker");
+  const queueRefusal = args.queue === undefined ? null : queueStartRefusal(w);
+  if (queueRefusal !== null) throw fail("invalid", queueRefusal);
   const bindTarget =
     args.node !== undefined && args.node.trim() !== "" ? w.options.taskGraphs?.prepareWorkerBind(caller.pmId, args.node, args.graphId) : undefined;
   const queued = bindTarget === undefined ? null : w.options.taskGraphs?.queueWorkerStartIn(p, bindTarget, args) ?? null;
@@ -434,6 +435,7 @@ function dispatchIn(
     if (w.options.workerRoles === undefined) throw fail("invalid", "角色功能未启用");
     resolvedRole = w.options.workerRoles.resolveForDispatch(project.id, requestedRole);
   }
+  if (caller.role === "pm" && dispatchPlan?.confirmation) checkBeforeStart(w, p, project, resolvedRole, dispatchPlan.confirmation, args.confirmStart);
   const agent = resolveStartAgent(w, caller, args, bindTarget);
   const sandboxRequest = args.noOuterSandbox === true || bindTarget?.noOuterSandbox === true;
   let useDetachedReadonly = false;
@@ -497,10 +499,12 @@ function dispatchIn(
   if (protect && agent.readonly) throw fail("invalid", "受保护启动暂不支持只读 Worker 的独立工具探测");
   const { worker, session, dispatch } = protect ? enroll(create, slot, !!sandboxRequest, bindTarget?.stepId) : create();
   const start = { worker, session, card, args, agent, brief, space, role: resolvedRole };
-  const queue = args.queue === undefined ? null : queueStartIn(w, p, worker, args.queue, maxTimeMs);
+  const explicitGroupStart = dispatch ? caller.role === "pm" && args.groupId !== undefined : undefined;
+  const queue = args.queue === undefined ? null : queueStartIn(w, p, worker, args.queue, maxTimeMs, explicitGroupStart);
   if (queue === null) {
     kickOffWorkerIn(w, p, {
       deferTimer: !!dispatchPlan || !!bindTarget,
+      explicitGroupStart,
       worker,
       session,
       firstMessageText: firstMessageOf(w, start, bindTarget, takeover, predecessors),
@@ -533,8 +537,8 @@ function dispatchIn(
   return { text: finalText, data: { worker: workerRecord, ...queueData } };
 }
 
-function queueStartIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, name: string, maxTimeMs: number) {
-  enqueueWorkerIn(w.db, worker, name, maxTimeMs);
+function queueStartIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, name: string, maxTimeMs: number, explicitGroupStart?: boolean) {
+  enqueueWorkerIn(w.db, worker, name, maxTimeMs, explicitGroupStart);
   admitQueueHeadIn(w, p, { project_id: worker.project_id!, pm_id: worker.pm_id, name });
   return queueStateOf(w.db, worker.id)!;
 }

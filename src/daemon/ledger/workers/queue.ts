@@ -13,22 +13,17 @@ import { projectRow, workerRow, workerSession } from "./ctx.ts";
 import { pendingStartOf, queueBlockedReason, queueEntryOf, queueHeadOf, type QueueEntry, type QueueScope } from "./queue-state.ts";
 import type { WorkersCtx } from "./types.ts";
 
-export function enqueueWorkerIn(db: Db, worker: WorkerDbRow, name: string, maxTimeMs: number): void {
+export function enqueueWorkerIn(db: Db, worker: WorkerDbRow, name: string, maxTimeMs: number, explicitGroupStart?: boolean): void {
   if (worker.project_id === null) throw new Error(`queued worker #${worker.id} is missing project_id`);
   db.run(
-    "INSERT INTO worker_queue_entries (worker_id, project_id, pm_id, name, pending_start) VALUES (?, ?, ?, ?, json_object('maxTimeMs', ?))",
-    worker.id, worker.project_id, worker.pm_id, name, maxTimeMs,
+    "INSERT INTO worker_queue_entries (worker_id, project_id, pm_id, name, pending_start) VALUES (?, ?, ?, ?, ?)",
+    worker.id, worker.project_id, worker.pm_id, name, JSON.stringify({ maxTimeMs, explicitGroupStart }),
   );
 }
 
 /** The same refusal a fresh queued request gets; checked again when a persisted entry reaches the front. */
 export const queueStartRefusal = (w: WorkersCtx): string | null =>
   w.ctx.workerExit?.enroll ? "本机已启用受保护启动，暂不支持排队派工" : null;
-
-function pendingMaxTime(raw: string): number {
-  const value = pendingStartOf(raw).maxTimeMs;
-  return checkWorkerMaxTimeMs(value) === null ? (value as number) : DEFAULT_WORKER_MAX_TIME_MS;
-}
 
 /** Release the earliest open Worker of the queue once; returns the id handed to the normal start path. */
 export function admitQueueHeadIn(w: WorkersCtx, p: Pending, scope: QueueScope): WorkerId | null {
@@ -44,7 +39,9 @@ export function admitQueueHeadIn(w: WorkersCtx, p: Pending, scope: QueueScope): 
     worker: toWorkerRecord(worker),
     task: worker.task,
   });
-  kickOffWorkerIn(w, p, { worker, session: workerSession(w, worker), firstMessageText, maxTimeMs: pendingMaxTime(head.pending_start), deferTimer: true });
+  const { maxTimeMs: value, explicitGroupStart } = pendingStartOf(head.pending_start);
+  const maxTimeMs = checkWorkerMaxTimeMs(value) === null ? (value as number) : DEFAULT_WORKER_MAX_TIME_MS;
+  kickOffWorkerIn(w, p, { worker, session: workerSession(w, worker), firstMessageText, maxTimeMs, explicitGroupStart, deferTimer: true });
   return worker.id;
 }
 

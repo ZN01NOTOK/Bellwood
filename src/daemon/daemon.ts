@@ -79,6 +79,7 @@ import { startAgendaReminderLoop, type AgendaReminderLoop } from "./ledger/pm-ag
 import { startMemoryAuditLoop, type MemoryAuditLoop } from "./ledger/memory-audit-loop.ts";
 import { prepareSentFilesDir } from "./sent-files.ts";
 import { resolveUpload } from "./uploads.ts";
+import { createCheckLauncher } from "./triggers/check-process.ts";
 import { createTriggerLauncher } from "./triggers/launch.ts";
 import { createTriggerRunner } from "./triggers/runner.ts";
 import { startProjectTerminals } from "./terminal/service.ts";
@@ -265,6 +266,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     closing = true;
     parts.workerExit?.stopLaunching();
     closingController.abort();
+    const checksStopped = parts.ledger?.triggerChecks.stop();
     const { backgroundWaits, autoRenew, archiveCleanup, worktreeCleanup, handoverRunner, setup, executor, driver, models, commands, ui, peers, mesh, admin, agentApi, db, lock } = parts;
     const closingReload = parts.selfReload ? step("热重启", () => within(parts.selfReload!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
     const closingQuota = parts.quota ? step("额度探测", () => within(parts.quota!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
@@ -297,7 +299,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     if (parts.triggers) {
       const triggers = parts.triggers;
       await step("触发器", async () => {
-        if (!(await within(triggers.close(), PROBE_SHUTDOWN_DRAIN_MS))) throw new Error(`${PROBE_SHUTDOWN_DRAIN_MS / 1000} 秒没收完，不再等`);
+        if (!(await within(Promise.all([triggers.close(), checksStopped]), PROBE_SHUTDOWN_DRAIN_MS))) throw new Error(`${PROBE_SHUTDOWN_DRAIN_MS / 1000} 秒没收完，不再等`);
       });
     }
     parts.feishuAccountBot?.close();
@@ -662,18 +664,16 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       wireSessionStopHandler({ ledger, driver, setup, isClosing: () => closing, log }),
     );
     // Triggers belong to PMs, not sessions, so they resume before any session starts and keep their deadlines.
-    const triggerRunner = createTriggerRunner({
-      ...ledger.triggers,
-      run: createTriggerLauncher({
-        dataDir, stateDir, protectedRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), tagNonce: sessionScope.tagNonce, homeDir: options.userHome, baseEnv: env,
-        onWin32MxcRejected: (status) => {
-          if (loggedWin32MxcTriggerRejected) return;
-          loggedWin32MxcTriggerRejected = true;
-          log(`${LOG_PREFIX} ${formatWin32MxcLogLine(status, "trigger_rejected")}`);
-        },
-      }),
-      log: (line) => log(`${LOG_PREFIX} ${line}`),
-    });
+    const triggerOptions: Parameters<typeof createTriggerLauncher>[0] = {
+      dataDir, stateDir, protectedRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), tagNonce: sessionScope.tagNonce, homeDir: options.userHome, baseEnv: env,
+      onWin32MxcRejected: (status) => {
+        if (loggedWin32MxcTriggerRejected) return;
+        loggedWin32MxcTriggerRejected = true;
+        log(`${LOG_PREFIX} ${formatWin32MxcLogLine(status, "trigger_rejected")}`);
+      },
+    };
+    ledger.triggerChecks.install(createCheckLauncher(triggerOptions));
+    const triggerRunner = createTriggerRunner({ ...ledger.triggers, run: createTriggerLauncher(triggerOptions), log: (line) => log(`${LOG_PREFIX} ${line}`) });
     parts.triggers = triggerRunner;
     parts.unsubscribe.push(ledger.triggers.onChanged(triggerRunner.notifyChanged), ledger.triggers.onTargetIdle(triggerRunner.notifyTargetIdle));
     triggerRunner.start();
@@ -705,7 +705,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.stopWorkerRetention = startWorkerRetention({ ledger, db, feishuPosts: feishuPostsStore, feishuOfflineInbox, log });
     const gitCleanup = { repoLock: createRepoLock(), mergeVerdicts: createMergeVerdictCache() };
     parts.worktreeCleanup = startWorktreeCleanup({ ...gitCleanup, ledger, worktreesDir, extraWorktreeRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), log });
-    parts.resources = startDaemonResources({ ...gitCleanup, db, paths, ledger, worktrees: parts.worktreeCleanup, sessionScope, sessionProcesses, runningTriggerIds: () => triggerRunner.runningIds(), processLedger, feishuPosts: feishuPostsStore, feishuOfflineInbox, uploadsDir, sentFilesDir, extraWorktreeRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), log });
+    parts.resources = startDaemonResources({ ...gitCleanup, db, paths, ledger, worktrees: parts.worktreeCleanup, sessionScope, sessionProcesses, runningTriggerIds: () => new Set([...triggerRunner.runningIds(), ...ledger.triggerChecks.runningIds()]), processLedger, feishuPosts: feishuPostsStore, feishuOfflineInbox, uploadsDir, sentFilesDir, extraWorktreeRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), log });
     const runAutoRenew = () => {
       try {
         ledger.runAutoRenew();

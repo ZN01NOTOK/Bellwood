@@ -107,7 +107,7 @@ export function parseCommand(argv: string[], env: HubEnv, cwd: string): Parsed {
     throw new UsageError(describeParseError(err, allowedFlagsHintFor(argv)));
   }
   const values = parsed.values as Options;
-  if (parsed.positionals[0] === "group" || values["group-id"] !== undefined || values["new-group"] !== undefined ||
+  if (parsed.positionals[0] === "group" || values.event !== undefined || values["group-id"] !== undefined || values["new-group"] !== undefined ||
       startProtectionFlags.some(key => values[key] !== undefined) || values.queue !== undefined || values.workspace || values["keep-worktree"]) {
     const seen = new Set<string>();
     for (const token of parsed.tokens) {

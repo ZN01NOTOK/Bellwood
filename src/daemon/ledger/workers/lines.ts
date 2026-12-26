@@ -6,12 +6,15 @@ import { workerLineText, workerReportHeader } from "../../../shared/worker.ts";
 import { CHECKLIST_REMINDER_SQL } from "../checklist-reminders.ts";
 import type { Pending } from "../context.ts";
 import { toMessage } from "../rows.ts";
+import { currentGroup } from "../task-groups.ts";
 import type { MessageDbRow, WorkerDbRow } from "../rows.ts";
 import { workerSession } from "./ctx.ts";
 import { directChatSummary } from "./direct-chat.ts";
+import { workerTriggerIn, type WorkerTriggerInput } from "./trigger-events.ts";
 import type { WorkersCtx } from "./types.ts";
 
 export type WorkerLine = {
+  trigger?: WorkerTriggerInput;
   reportMeta?: import("../../../shared/task-groups.ts").GroupReportMeta;
   event: Exclude<WorkerEvent, "user_message">;
   status: WorkerLineStatus | null;
@@ -30,6 +33,9 @@ export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line:
   if (isSideChatWorkerRow(w.db, worker.id) && line.event !== "side_chat_returned") return;
   const meta: WorkerMessageMeta = {
     ...line.reportMeta,
+    ...(line.event === "report" && !line.reportMeta?.reviewFact || line.event === "turn_failed"
+      ? { triggerKind: line.trigger?.kind ?? null } : {}),
+    ...(line.trigger?.kind === "turn-failed" ? { triggerGroupId: currentGroup(w.db, worker.id)?.id ?? null } : {}),
     ...(line.event === "side_chat_returned" ? { workerKind: "side_chat" } : {}),
     workerId: worker.id,
     workerConversationId: worker.worker_conversation_id,
@@ -82,15 +88,19 @@ export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line:
     }
   }
   p.changes.push({ type: "message.created", data: { message: toMessage(row) } });
+  if (line.trigger) workerTriggerIn(w, p, worker, row, line.trigger);
   if (pmSession !== null) w.enqueue(p, { type: "session.send", params: { sessionId: pmSession.id, messageId: row.id, source: "system" } });
   return row.id;
 }
 
-export function insertPmMessage(w: WorkersCtx, p: Pending, worker: WorkerDbRow, session: AgentSessionRow, text: string, dedupeKey: string, executionId?: string, held = false): MessageDbRow {
+export function insertPmMessage(
+  w: WorkersCtx, p: Pending, worker: WorkerDbRow, session: AgentSessionRow, text: string, dedupeKey: string,
+  executionId?: string, held = false, brief?: { triggerGroupId: number | null; explicitGroupStart?: boolean },
+): MessageDbRow {
   const t = w.now();
   const row = w.db.get<MessageDbRow>(
-    `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
-     VALUES (?, ?, ?, 'pm', 'text', ?, ?, ?, ?, ?) RETURNING *`,
+    `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at, meta)
+     VALUES (?, ?, ?, 'pm', 'text', ?, ?, ?, ?, ?, ?) RETURNING *`,
     worker.worker_conversation_id,
     session.id,
     worker.id,
@@ -99,6 +109,7 @@ export function insertPmMessage(w: WorkersCtx, p: Pending, worker: WorkerDbRow, 
     held ? "stopped" : "queued",
     t,
     t,
+    brief ? JSON.stringify(brief) : null,
   )!;
   w.ctx.workerExit?.gate.tagInput(session.id, row.id, executionId);
   p.changes.push({ type: "message.created", data: { message: toMessage(row) } });

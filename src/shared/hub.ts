@@ -30,6 +30,7 @@ import type { RouterItem, RouterReportLink } from "./router.ts";
 import { hubLimitMaximum } from "./hub-limits.ts";
 import type { SelfReloadStatus } from "./api.ts";
 import type { AskDetail, PendingAsk } from "./pending-asks.ts";
+import type { TriggerEventInput, TriggerEventTestArgs, TriggerEventTestResult } from "./trigger-event.ts";
 import type { TriggerId, TriggerRecord, TriggerRunSummary } from "./trigger.ts";
 import type { AgentVendor, VendorAvailability } from "./vendors.ts";
 import { API_ERRORS } from "./errors.ts";
@@ -77,6 +78,7 @@ export const HUB_COMMANDS = [
   "trigger.add",
   "trigger.list",
   "trigger.show",
+  "trigger.test",
   "trigger.edit",
   "trigger.pause",
   "trigger.resume",
@@ -132,6 +134,7 @@ export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]
   "trigger.add": ["pm"],
   "trigger.list": ["pm"],
   "trigger.show": ["pm"],
+  "trigger.test": ["pm"],
   "trigger.edit": ["pm"],
   "trigger.pause": ["pm"],
   "trigger.resume": ["pm"],
@@ -161,7 +164,8 @@ export const HUB_HELP_ONLY_COMMANDS = {
   "ask.list": `看全部在等用户的卡：${HUB_COMMAND} ask list`,
   "ask.show": `看全文：${HUB_COMMAND} ask show <编号>`,
   "trigger.show": `看全文和最近几次触发：${HUB_COMMAND} trigger show <编号>`,
-  "trigger.edit": `原地修改：${HUB_COMMAND} trigger edit <编号> [--name <名>] [--on <命令>] [--max-per-hour <次数>] [--expires <时长>] [--stdin]`,
+  "trigger.test": `试算历史匹配情况：${HUB_COMMAND} trigger test <编号>`,
+  "trigger.edit": `原地修改用 ${HUB_COMMAND} trigger edit <编号>，改正文加 --stdin，替换整组事件条件加 --event，参数见 ${HUB_COMMAND} help trigger edit`,
 } as const satisfies Partial<Record<HubCommand, string>>;
 
 export type HubHelpOnlyCommand = keyof typeof HUB_HELP_ONLY_COMMANDS;
@@ -200,6 +204,7 @@ export interface HubArgsMap {
   "group.set": GroupEdit;
   "group.show": GroupQuery;
   "worker.start": GroupStart & StartProtection & {
+    confirmStart?: string;
     queue?: string;
     group?: string;
     title?: string;
@@ -239,7 +244,8 @@ export interface HubArgsMap {
   "ask.show": { itemId: RouterItemId } | { messageId: MessageId };
   "trigger.add": {
     name: string;
-    on: string;
+    on?: string;
+    event?: TriggerEventInput;
     body: string;
     once?: boolean;
     maxPerHour?: number;
@@ -249,7 +255,8 @@ export interface HubArgsMap {
   };
   "trigger.list": Record<string, never>;
   "trigger.show": { triggerId: TriggerId };
-  "trigger.edit": { triggerId: TriggerId; name?: string; on?: string; body?: string; maxPerHour?: number; expiresMs?: number };
+  "trigger.test": TriggerEventTestArgs;
+  "trigger.edit": { triggerId: TriggerId; event?: TriggerEventInput; name?: string; on?: string; body?: string; maxPerHour?: number; expiresMs?: number };
   "trigger.pause": { triggerId: TriggerId };
   "trigger.resume": { triggerId: TriggerId };
   "trigger.remove": { triggerId: TriggerId };
@@ -600,6 +607,7 @@ interface HubDataMap {
   "trigger.add": { trigger: TriggerRecord };
   "trigger.list": { triggers: TriggerRecord[] };
   "trigger.show": { trigger: TriggerRecord; runs: TriggerRunSummary[] };
+  "trigger.test": TriggerEventTestResult;
   "trigger.edit": { trigger: TriggerRecord };
   "trigger.pause": { trigger: TriggerRecord };
   "trigger.resume": { trigger: TriggerRecord };

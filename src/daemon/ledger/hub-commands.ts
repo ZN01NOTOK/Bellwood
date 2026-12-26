@@ -1,7 +1,8 @@
+import { WorkerStartReminder } from "./workers/before-start.ts";
 import { checkWorkerInput } from "../worker-input.ts";
 import { assertWorkCaller } from "./work-requests.ts";
 import { groupView } from "./task-group-view.ts";
-import { WORK_CAPABILITIES } from "../../shared/task-groups.ts";
+import { workCapabilities } from "./trigger-event-gate.ts";
 import { inspectWorkStart, needsStartReceipt } from "./task-groups.ts";
 import { formatPmAgenda } from "../../shared/pm-agenda.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
@@ -72,6 +73,14 @@ const askArgsSchema = z.object({
 const fileArgsSchema = z.array(z.object({ label: z.string().nullable(), path: z.string() })).optional();
 
 const recordArgsSchema = z.record(z.string(), z.unknown());
+
+function hubAuditArgs(command: string, args: unknown) {
+  const parsedArgs = recordArgsSchema.safeParse(args);
+  if (!parsedArgs.success) return {};
+  if (command === "worker.start") delete parsedArgs.data.confirmStart;
+  if (command.startsWith("trigger.") && parsedArgs.data.event !== undefined) parsedArgs.data.event = "[event]";
+  return summarizeArgs(parsedArgs.data);
+}
 
 function describeProject(card: ProjectCard | null): string {
   if (card === null) return `还没有项目。用户让你建项目时，用 ${HUB_COMMAND} project create --folder <主文件夹> 建。`;
@@ -236,7 +245,7 @@ function pmStatusIn(deps: PmStatusDeps, caller: AgentSessionRow & { pmId: PmId }
     text: `${formatPmAgenda(agenda, deps.now)}\n\n你是项目经理“${pm.name}”，${describeProject(project)}${describeSetup(project, setupCommand)}${manual === "" ? "" : `\n${manual}`}${reloadNote}`,
     data: {
       role: "pm",
-      workCapabilities: WORK_CAPABILITIES,
+      workCapabilities: workCapabilities(),
       pm: { id: pm.id, name: pm.name },
       sessionId: caller.id,
       conversationId: caller.conversationId ?? -1,
@@ -496,8 +505,8 @@ export function createLedgerHubCommands(
         return askListIn(db, caller, now());
       case "ask.show":
         return askShowIn(db, caller, args as HubArgs<"ask.show">, now());
-      case "trigger.add": case "trigger.list": case "trigger.show": case "trigger.edit": case "trigger.pause": case "trigger.resume": case "trigger.remove":
-        return triggers.hubIn(p, caller, command, args);
+      case "trigger.test": case "trigger.add": case "trigger.list": case "trigger.show": case "trigger.edit": case "trigger.pause": case "trigger.resume": case "trigger.remove":
+        return triggers.hubIn(p, { pmId: caller.pmId, session: caller, guest: !!guestTurnBlockReason(caller, "trigger.test") }, command, args);
       case "router.report": {
         const { files: rawFiles, ...rest } = args as HubArgs<"router.report">;
         const fileArgs = sharedFileArgs(rawFiles, context);
@@ -580,12 +589,11 @@ export function createLedgerHubCommands(
   };
 
   const recordHubCall = (sessionId: SessionId, command: string, args: unknown, ok: boolean, errorCode: string | null, result: string) => {
-    const parsedArgs = recordArgsSchema.safeParse(args);
     db.run(
       "INSERT INTO hub_calls (session_id, command, args, ok, error_code, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       sessionId,
       command,
-      JSON.stringify(summarizeArgs(parsedArgs.success ? parsedArgs.data : {})),
+      JSON.stringify(hubAuditArgs(command, args)),
       ok ? 1 : 0,
       errorCode,
       truncateField(result, HUB_CALL_RESULT_MAX_BYTES),
@@ -598,7 +606,8 @@ export function createLedgerHubCommands(
     try {
       return write((p) => {
         const result = dispatch(p, session, command, args, context);
-        recordHubCall(sessionId, command, args, true, null, result.text);
+        const redact = command === "trigger.show" && (result as HubResult<"trigger.show">).data.trigger.event?.check;
+        recordHubCall(sessionId, command, args, true, null, redact ? "[event]" : result.text);
         return result as HubResult<C>;
       });
     } catch (error) {
@@ -606,7 +615,7 @@ export function createLedgerHubCommands(
         const code = error instanceof LedgerRequestError ? error.code : "internal";
         const message = error instanceof Error ? error.message : String(error);
         try {
-          write(() => recordHubCall(sessionId, command, args, false, code, message));
+          write(p => recordHubCall(sessionId, command, args, false, code, error instanceof WorkerStartReminder ? error.auditIn(db, p) : message));
         } catch (recordError) {
           console.error(`${LOG_PREFIX} 记 hub_calls 失败:`, recordError);
         }

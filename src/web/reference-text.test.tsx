@@ -32,6 +32,27 @@ it("activates only versioned agent Markdown and keeps existing links and code in
   expect(screen.getByRole("link").textContent).toBe("[[G4]]");
 });
 
+it.each([
+  ["", "，www."],
+  ["www.，", ""],
+  ["www.，\\[[G12]] [[G&#49;2]] &amp; 🦉 ", "，[[G&#49;2]]"],
+  ["[[G&#49;2]]，", " \\[[G12]]，www."],
+  ["[see www.example.org \\[[G12]] ", " [[G&#49;2]]"],
+  ["> Intro\n> &#x1F989; ", "，www."],
+  ["www.，&#91;&#91;G12]] ", " [[G&#49;2]]，www."],
+])("keeps the literal project marker and its source range between %j and %j", (before, after) => {
+  const marker = "[[G12]]";
+  const text = before + marker + after + "\n\n[site](https://example.org) www.example.org，完";
+  const { container } = render(<OpenReference value={vi.fn()}><ReferenceOwner value={owner}>
+    <Said message={makeMessage({ id: 8, text, meta: { referenceVersion: 1 } })} />
+  </ReferenceOwner></OpenReference>);
+  const button = screen.getByRole("button", { name: "G12" });
+  expect(container.querySelectorAll("button.t-link")).toHaveLength(1);
+  expect(sourceOf(button, 0)).toEqual({ start: before.length, end: before.length + marker.length });
+  expect(screen.getByRole("link", { name: "site" })).toHaveAttribute("href", "https://example.org");
+  expect(screen.getAllByRole("link", { name: "www.example.org" }).at(-1)).toHaveAttribute("href", "http://www.example.org");
+});
+
 it("changes Router attribution with the saved answer even for identical visible labels", () => {
   const open = vi.fn();
   const show = (source: typeof project) => <OpenReference value={open}><ReferenceOwner value={owner}>

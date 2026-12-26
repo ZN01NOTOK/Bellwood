@@ -11,6 +11,16 @@ it("records only literal visible references, keeping JSON-like answers inert", (
   expect(routerReply("[[P1/Worker #19]]、[[P2/Worker #19]]", { P1, P2 }).referenceSources).toEqual({ P1, P2 });
 });
 
+it.each([
+  "[[P1/G12]]，www.",
+  "www.，[[P1/G12]]",
+  "www.，[[P2/G&#49;2]]，[[P1/G12 甲，乙]]，\\[[P2/G12]]",
+  "\\[[P2/G12]]，[[P1/G12]]，[[P2/G&#49;2]]，www.",
+  "[see www.example.org [[P1/G12]] [[P2/G&#49;2]]",
+])("saves only the literal source next to a bare address in %s", text => {
+  expect(routerReply(text, { P2, P1 })).toEqual({ reply: text, referenceVersion: 1, referenceSources: { P1 } });
+});
+
 it("truncates before recording complete references and preserves older reply formats during redelivery", () => {
   const marker = "[[P1/G12]]";
   const prefix = marker + "🦉".repeat(ROUTER_REPLY_MAX_CHARS - marker.length - 6);

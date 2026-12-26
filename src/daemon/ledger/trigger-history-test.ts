@@ -47,12 +47,12 @@ function candidate(kind: TriggerEvent["kind"], row: HistoryRow): HistoryFact | u
   }
   if (kind === "worker-brief") return { kind, workerId, roleId, messageId };
   if (kind === "turn-failed") {
-    if (row.event !== "turn_failed" || row.stopped) return;
-    return { kind, workerId, roleId, messageId };
+    if (row.event !== "turn_failed" || row.stopped === 1) return;
+    return { kind, workerId, roleId, messageId, groupId };
   }
   if (row.event !== "report" && row.action !== "report") return;
   if (kind === "review-result") {
-    if (row.verification !== "verified") return;
+    if (row.verification !== "verified" && row.verification !== "unconfirmed") return;
   } else if (row.verification != null || status === "unformatted") return;
   return { kind, workerId, roleId, groupId, status, messageId, throughEventId: eventId };
 }
@@ -84,6 +84,8 @@ export function testTriggerHistory(db: Db, pmId: number, event: TriggerEvent, gr
     if (!fact) continue;
     const missing = event.kind !== "before-worker-start" && !fact.messageId;
     const outcome: HistoryMatch = missing ? { result: "unknown", reason: "source_missing" }
+      : event.kind === "turn-failed" && row.stopped < 0 ? { result: "unknown", reason: "stop_source_missing" }
+      : event.kind === "review-result" && row.verification === "unconfirmed" ? { result: "unknown", reason: "review_unconfirmed" }
       : triggerHistory(db, pmId, fact, reader.read).match(base.scope === "group" ? event : scoped);
     if (outcome.result === "no_match") continue;
     if (outcome.result === "unknown") unknown++;
@@ -91,7 +93,7 @@ export function testTriggerHistory(db: Db, pmId: number, event: TriggerEvent, gr
     if (examples.length < TRIGGER_TRIAL_EXAMPLES) {
       examples.push({
         kind: event.kind, sourceId: fact.messageId ? String(fact.messageId) : "event:" + row.id,
-        sourceMessageId: fact.messageId ?? undefined, workerId: fact.workerId ?? undefined, groupId: fact.groupId ?? undefined,
+        sourceMessageId: row.silent ? undefined : fact.messageId ?? undefined, workerId: fact.workerId ?? undefined, groupId: fact.groupId ?? undefined,
         result: outcome.result, reason: outcome.result === "unknown" ? outcome.reason : event.check ? "check_not_run" : undefined,
       });
     }

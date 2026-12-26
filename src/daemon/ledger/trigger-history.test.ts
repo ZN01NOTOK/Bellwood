@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { TASK_GROUP_SCAN_ROWS, TRIGGER_RATE_WINDOW_MS } from "../../shared/limits.ts";
+import { TASK_GROUP_SCAN_ROWS, TRIGGER_RATE_WINDOW_MS, WORKER_RETENTION_MS } from "../../shared/limits.ts";
 import type { TriggerEvent } from "../../shared/trigger-event.ts";
-import { TURN_STOPPED } from "./workers/text.ts";
+import { createSessionStore } from "../store/index.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 import { activeTriggerEvents, saveTriggerEventIn } from "./trigger-store.ts";
 import { triggerHistory, type HistoryFact } from "./trigger-history.ts";
@@ -207,7 +207,7 @@ it("caps raw reads before filtering, reports incomplete windows and never mistak
   expect(testTriggerHistory(f.db, pm, nth, a.group)).toMatchObject({ matched: 0, unknown: 2, complete: false });
 });
 
-it("does not double-count an independent review or count a user stop as an abnormal turn", () => {
+it("keeps verified reviews separate from silent ordinary reports and turn failures in the same group", () => {
   const a = start();
   const fact = report(a);
   const review = { kind: "review-result" } as const;
@@ -221,14 +221,81 @@ it("does not double-count an independent review or count a user stop as an abnor
   setReview("verified");
   expect(testTriggerHistory(f.db, pm, review, a.group)).toMatchObject({ matched: 1, through: f.now() });
   expect(testTriggerHistory(f.db, pm, { kind: "report" }).matched).toBe(0);
-  setReview("superseded");
-  expect(testTriggerHistory(f.db, pm, review).matched).toBe(0);
-  const b = start();
+  const b = start(a.group);
+  const silent = report(b);
+  f.db.run("UPDATE messages SET session_id=NULL,status=NULL WHERE id=?", silent.messageId);
+  f.hub("worker.send", { workerId: b.id, text: "retry" });
   f.begin(b.id);
   f.end(b.id, { ok: false });
-  expect(testTriggerHistory(f.db, pm, { kind: "turn-failed" }).matched).toBe(1);
-  f.db.run("UPDATE messages SET meta=json_set(meta,'$.summary',?) WHERE worker_id=? AND kind='worker' AND json_extract(meta,'$.event')='turn_failed'", TURN_STOPPED, b.id);
-  expect(testTriggerHistory(f.db, pm, { kind: "turn-failed" }).matched).toBe(0);
+  const failure = { kind: "turn-failed" } as const;
+  expect(testTriggerHistory(f.db, pm, failure, a.group).matched).toBe(1);
+  const other = start();
+  expect(testTriggerHistory(f.db, pm, failure, other.group).matched).toBe(0);
+  const last = report(b, true);
+  expect(match(last, nth).result).toBe("match");
+  expect(match(silent, { ...serial, serial: 2 }).result).toBe("no_match");
+  const replay = testTriggerHistory(f.db, pm, { kind: "report" }, a.group);
+  expect(replay.matched).toBe(2);
+  expect(replay.examples[1]?.sourceId).toBe(String(silent.messageId));
+  expect(replay.examples[1]?.sourceMessageId).toBeUndefined();
+  expect(testTriggerHistory(f.db, pm, review, a.group).matched).toBe(1);
+  setReview("superseded");
+  expect(testTriggerHistory(f.db, pm, review).matched).toBe(0);
+  f.hub("group.set", { fromGroupId: a.group, groupId: other.group, add: [b.id] });
+  expect(testTriggerHistory(f.db, pm, failure, other.group)).toMatchObject({ matched: 0, unknown: 1 });
+});
+
+it("separates vendor text from actual stops, including after loss of the original turn", () => {
+  const w = f.hub("worker.start", { title: "Probe", task: "Check", noWorktree: true }).data.worker;
+  const event = { kind: "turn-failed" } as const;
+  f.begin(w.id);
+  f.end(w.id, { ok: false, error: { subtype: "success", message: "被停止了" } });
+  expect(testTriggerHistory(f.db, pm, event).matched).toBe(1);
+  f.hub("worker.send", { workerId: w.id, text: "retry" });
+  f.begin(w.id);
+  f.ledger.requestStop(w.workerConversationId);
+  f.end(w.id, { ok: false, interrupted: true });
+  expect(testTriggerHistory(f.db, pm, event)).toMatchObject({ matched: 1, unknown: 0 });
+  f.db.run("DELETE FROM turn_inputs");
+  expect(testTriggerHistory(f.db, pm, event)).toMatchObject({ matched: 0, unknown: 2 });
+});
+
+it("keeps ungrouped PM reports through actual Worker conversation retention", () => {
+  const w = f.hub("worker.start", { title: "Probe", task: "Check", noWorktree: true }).data.worker;
+  for (let i = 0; i < 3; i++) {
+    if (i) f.hub("worker.send", { workerId: w.id, text: "retry" });
+    const input = f.begin(w.id);
+    f.emit(w.id, { type: "agent.text", uuid: "t" + input, text: done, at: f.now() });
+    f.end(w.id);
+  }
+  const original = testTriggerHistory(f.db, pm, nth);
+  expect(original).toMatchObject({ matched: 1, unknown: 0 });
+  f.hub("worker.end", { workerId: w.id });
+  createSessionStore(f.db).update(f.sessionOf(w.id), { status: "ended", pid: null });
+  f.db.run("UPDATE actions SET status='done' WHERE status IN ('pending','running')");
+  expect(f.ledger.purgeExpiredWorkerConversations(f.now() + WORKER_RETENTION_MS).purged).toContain(w.id);
+  expect(f.db.all("SELECT id FROM messages WHERE conversation_id=?", w.workerConversationId)).toEqual([]);
+  expect(testTriggerHistory(f.db, pm, nth)).toMatchObject({ matched: 1, unknown: 0, examples: original.examples });
+});
+
+it("applies each threshold separately while sharing the evidence for a fact", () => {
+  const a = start();
+  report(a);
+  const b = report(start(a.group));
+  const c = start(a.group);
+  const fact = report(c);
+  const h = triggerHistory(f.db, pm, fact);
+  expect(h.match({ ...serial, serial: 4 }).result).toBe("no_match");
+  expect(h.match({ ...serial, serial: 2 })).toMatchObject({ workerIds: [b.workerId, c.id] });
+  expect(h.match(serial)).toMatchObject({ workerIds: [a.id, b.workerId, c.id] });
+  const revised = triggerHistory(f.db, pm, report(c, true));
+  const spy = vi.spyOn(f.db, "all");
+  expect(revised.match({ ...nth, nth: 3 }).result).toBe("no_match");
+  expect(revised.match(nth).result).toBe("match");
+  expect(revised.match(serial)).toEqual({ result: "no_match" });
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(revised.scriptHistory().scope).toBe("group");
+  expect(spy).toHaveBeenCalledTimes(2);
 });
 
 it("keeps 30 delayed decisions separate and uses indexed range searches", () => {

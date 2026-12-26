@@ -81,9 +81,11 @@ export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStore
         try {
           const view = await client.fetchTurnReply(messageId);
           const { request, reply } = view;
-          const messages = store?.getState().conversations[conversationId]?.messages;
-          const observed = store && reply && messages && request.id === messageId && request.conversationId === conversationId
-            && replyIdOf(request) === reply.id ? replyReplayOf(store, findById(messages, reply.id), reply) : undefined;
+          const conversation = store?.getState().conversations[conversationId];
+          const observed = store && reply && conversation && request.id === messageId && request.conversationId === conversationId
+            && reply.conversationId === conversationId && replyIdOf(request) === reply.id
+            ? replyReplayOf(store, findById(conversation.messages, reply.id), reply, conversation.hasMore ? conversation.messages[0] : undefined)
+            : undefined;
           return { outcome: "ok", view, epoch, replay: observed ?? (replay || playbackRecovering(store)) };
         } catch (err) {
           return err instanceof ApiError && err.status === 404 ? { outcome: "missing" } : { outcome: "failed" };

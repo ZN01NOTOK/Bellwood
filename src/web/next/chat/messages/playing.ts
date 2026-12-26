@@ -16,10 +16,11 @@ export function useRun(key: ReplyKey, parts: readonly string[]): Run | null {
 }
 
 /** Plays a reply that comes whole, if the reader saw that it was waited for. Returns whether it still plays. */
-export function useArrival(key: ReplyKey, text: string | null, isAwaited: boolean, source: object | null, replay = false): boolean {
+export function useArrival(key: ReplyKey, text: string | null, isAwaited: boolean | null, source: object | null, replay = false): boolean {
   const { player } = useChatActs();
   const last = useRef({ text, isAwaited });
   useLayoutEffect(() => {
+    if (isAwaited === null) return; // Looking up a trimmed request does not end the wait.
     const was = last.current;
     last.current = { text, isAwaited };
     if (was.isAwaited && text !== null && text !== was.text && !replay && !isPlaybackReplay(source)) player.arrive(key, [text]);

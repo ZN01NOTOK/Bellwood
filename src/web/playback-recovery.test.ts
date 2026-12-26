@@ -7,7 +7,7 @@ import { DeviceHub } from "./device-hub.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { forwardReplyOf } from "./forward-reply.ts";
 import { REPLAY_TIMEOUT_MS } from "./limits.ts";
-import { checkPlaybackGap, isPlaybackReplay, onPlaybackRecovery, playbackEpoch, playbackHidden, playbackRecovering } from "./playback-recovery.ts";
+import { checkPlaybackGap, isPlaybackReplay, onPlaybackRecovery, playbackEpoch, playbackHidden, playbackRecovering, replyReplayOf } from "./playback-recovery.ts";
 import { ReplyPlayer } from "./reply-play/player.ts";
 import { changeOf, FakeWebSocket, makeConvSnapshot, makeMessage, makeSession, makeSnapshot, makeUserMessage, messageChange, OTHER_BOOT_ID, sessionChange } from "./test-utils.ts";
 
@@ -298,6 +298,26 @@ it("bounds arrival evidence even after dispatch overflows and drops the buffer",
   resolve(makeSnapshot({ seq: last, conversations: [makeConvSnapshot([makeMessage({ id: 11 }), makeMessage({ id: last })])] }));
   await vi.advanceTimersByTimeAsync(0);
   expect(hub.state.conversations[1]!.messages.map(isPlaybackReplay)).toEqual([true, false]);
+});
+
+it.each(["drop", "replace", "dispose"])("limits a trimmed answer to its device and current recovery (%s)", async (end) => {
+  const { hub, socket, resolve } = await open();
+  const remote = await open(REMOTE);
+  const reply = makeMessage({ id: 11 });
+  const snapshot = makeSnapshot({ seq: 12, conversations: [makeConvSnapshot([makeMessage({ id: 12 })], { hasMore: true })] });
+  socket.push({ type: "resync" });
+  ready(socket);
+  socket.push(message(11));
+  resolve(snapshot);
+  remote.resolve(structuredClone(snapshot));
+  await vi.advanceTimersByTimeAsync(0);
+  const replay = (device: DeviceHub) => replyReplayOf(device.store, undefined, reply, device.state.conversations[1]!.messages[0]);
+  expect(replay(hub)).toBe(false);
+  expect(replay(remote.hub)).toBe(true);
+  if (end === "drop") socket.drop();
+  if (end === "replace") await hub.reload();
+  if (end === "dispose") hub.dispose();
+  expect(replay(hub)).toBe(true);
 });
 
 it.each(["new boot", "another interruption"])("retires buffered live messages on %s", async (reason) => {

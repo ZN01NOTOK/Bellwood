@@ -12,10 +12,12 @@ type Stamp = { replay: boolean };
 class Boundary {
   readonly listeners = new Set<Listener>();
   stamp = { replay: false };
+  trimmed: SnapshotArrivals | undefined;
   epoch = 0;
   recovering = false;
 
   advance(): void {
+    this.trimmed = undefined;
     this.stamp.replay = true;
     this.stamp = { replay: false };
     this.epoch++;
@@ -119,13 +121,18 @@ function sameReply(seen: ReplyIdentity, message: Message): boolean {
     && seen.sessionId === message.sessionId && seen.dedupeKey === message.dedupeKey && seen.text === message.text;
 }
 
-export function replyReplayOf(store: object, seen: Message | undefined, reply: Message): boolean | undefined {
-  if (!seen || seen.id !== reply.id || !sameReply(seen, reply)) return undefined;
+export function replyReplayOf(store: object, seen: Message | undefined, reply: Message, first: Message | undefined): boolean | undefined {
+  const boundary = boundaryOf(store);
+  if (!seen) {
+    if (boundary.trimmed?.matches(reply)) return false;
+    return first && arrivals.has(first) && reply.id < first.id ? true : undefined;
+  }
+  if (seen.id !== reply.id || !sameReply(seen, reply)) return undefined;
   const stamp = arrivals.get(seen);
-  return stamp && stamp !== boundaryOf(store).stamp;
+  return stamp && stamp !== boundary.stamp;
 }
 
-type Answer = { seq: number; stamp: Stamp } & (ReplyIdentity | { clientId: string; text: string });
+type Answer = { seq: number; stamp: Stamp } & ((ReplyIdentity & { id: number }) | { clientId: string; text: string });
 
 // A recovery may dispatch part of its queue or drop it entirely before installing the snapshot.
 export class SnapshotArrivals {
@@ -158,7 +165,7 @@ export class SnapshotArrivals {
       const { message } = change.data;
       if (message.sender !== "agent" || message.kind !== "text") return;
       const { id, conversationId, sessionId, dedupeKey, text } = message;
-      this.answers.set(`message:${id}`, { seq, stamp, conversationId, sessionId, dedupeKey, text });
+      this.answers.set(`message:${id}`, { seq, stamp, id, conversationId, sessionId, dedupeKey, text });
     }
   }
 
@@ -180,6 +187,24 @@ export class SnapshotArrivals {
   replySequence(message: Message, seq: number): number | undefined {
     const seen = this.covered(`message:${message.id}`, seq);
     return seen && "conversationId" in seen && sameReply(seen, message) ? seen.seq : undefined;
+  }
+
+  // Only replies cut off by the lower edge of this snapshot still need a lookup.
+  retainTrimmed(state: HubState): SnapshotArrivals | undefined {
+    for (const key of [...this.answers.keys()]) {
+      const seen = this.covered(key, state.seq);
+      if (seen && "conversationId" in seen) {
+        const view = state.conversations[seen.conversationId];
+        if (view?.hasMore && view.messages[0] && seen.id < view.messages[0].id) continue;
+      }
+      this.answers.delete(key);
+    }
+    return this.answers.size ? this : undefined;
+  }
+
+  matches(reply: Message): boolean {
+    const seen = this.answers.peek(`message:${reply.id}`);
+    return !!seen && "conversationId" in seen && sameReply(seen, reply);
   }
 }
 
@@ -302,6 +327,7 @@ export class PlaybackRecovery {
         if (seq !== undefined && seq > applied) this.streams.announce(message, true);
       }
     }
+    this.boundary.trimmed = observed?.retainTrimmed(next);
     this.record(next, true);
   }
 
@@ -321,6 +347,7 @@ export class PlaybackRecovery {
     if (!this.unsubscribe) return;
     this.unsubscribe();
     this.unsubscribe = undefined;
+    this.boundary.trimmed = undefined;
     this.send = undefined;
     this.ready(this.id);
     this.boundary.recovering = false;

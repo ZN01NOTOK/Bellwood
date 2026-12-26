@@ -72,7 +72,8 @@ export function ProjectReply({ to, acts, held }: { held: boolean; to: RouterTurn
   const state = useWhileFree(latest, held);
   const reply = "reply" in state ? state.reply : null;
   const playKey = `${to.deviceKey}:${reply?.id}`;
-  const isPlaying = useArrival(playKey, reply && replyPartsOf(reply, false).join("\n\n"), state.kind === "waiting", reply, state.replay);
+  const awaited = state.kind === "unknown" ? null : state.kind === "waiting";
+  const isPlaying = useArrival(playKey, reply && replyPartsOf(reply, false).join("\n\n"), awaited, reply, state.replay);
   if (state.kind === "silent" || state.kind === "unknown") return null;
   const failure = state.kind === "ended" && state.status === "failed" ? describeFailure(state.reason ?? "", { vendor: state.vendor }) : null;
   return (

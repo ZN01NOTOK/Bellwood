@@ -10,6 +10,7 @@ import { OFFLINE_AFTER_MS } from "../../../devices.ts";
 import { keptCards } from "../../../kept-cards.ts";
 import { SETTLE_MS } from "../../../limits.ts";
 import { resetQueryClient } from "../../../query-client.ts";
+import { ReplyPlayer } from "../../../reply-play/player.ts";
 import { pointerClick } from "../../../test-pointer.ts";
 import { changeOf, FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSnapshot, makeUserMessage } from "../../../test-utils.ts";
 import { screens } from "../../workbench/screens.ts";
@@ -386,6 +387,38 @@ it.each(["mouse", "touch", "keys"])("holds a reply above a card during %s input"
   } else fireEvent.pointerMove(box(), { pointerType: "mouse" });
   expect((await page().findByText("busy")).closest(".nc-playing")).toBeNull();
   expect(answersTo(api, 41)).toHaveLength(0);
+});
+
+it.each(["live", "in window", "unseen", "replay", "changed", "interrupted"])("tracks a forwarded reply when a snapshot drops the waiting request (%s)", async (source) => {
+  const arrivals = vi.spyOn(ReplyPlayer.prototype, "arrive");
+  const sent = command({ status: "dispatched", plan: null, dispatched: [
+    { deviceId: "", pmId: 1, conversationId: 1, messageId: 40, op: "pm.forward", ok: true },
+  ] });
+  const snapshot = snapshotOf({ commands: [sent] });
+  const request = makeUserMessage({ id: 40, status: "processing" });
+  const reply = makeMessage({ id: 41, text: "Project result" });
+  const initial = { ...snapshot, conversations: [{ ...snapshot.conversations[0]!, messages: [request] }] };
+  const { api } = await open({}, undefined, (api) => { api.state = () => ({ status: 200, body: initial }); });
+  expect(page().getByText("Working")).toBeInTheDocument();
+  const messages = [makeMessage({ id: 42 })];
+  if (source === "in window") messages.unshift(reply);
+  api.state = () => ({ status: 200, body: { ...snapshot, seq: 12, conversations: [{ ...snapshot.conversations[0]!, messages, hasMore: true }] } });
+  const lookup = vi.fn(() => Response.json({ request: makeUserMessage({ id: 40, meta: { replyId: 41 } }), reply }));
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith("/api/messages/40/turn-reply")) return api.fetch(input, init);
+    if (source === "interrupted") resume();
+    return lookup();
+  });
+  const ws = FakeWebSocket.last;
+  act(() => {
+    ws.push({ type: "resync" });
+    if (source !== "replay") acknowledge(ws);
+    if (source !== "unseen") ws.push(changeOf(11, "message.created", { message: source === "changed" ? { ...reply, text: "Other" } : reply }));
+    if (source === "replay") acknowledge(ws);
+  });
+  await page().findByText("Project result");
+  expect(lookup).toHaveBeenCalledTimes(1);
+  expect(arrivals.mock.calls.filter(([, parts]) => parts.includes(reply.text))).toHaveLength(source === "live" || source === "in window" ? 1 : 0);
 });
 
 it.each([true, false])("keeps the source of an independently updated project reply while held (replay %s)", async (replay) => {

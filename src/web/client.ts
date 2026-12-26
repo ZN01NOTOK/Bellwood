@@ -466,7 +466,9 @@ export function createClient(device: DeviceId | null) {
       ),
     postRestoreWorkerRole: (projectId: ProjectId, roleId: WorkerRoleId, body?: { reason?: string }) =>
       postJson<WorkerRoleResponse>(at(API_PATHS.projectRoleRestore(projectId, roleId)), body),
-    postAddTrigger: (pmId: PmId, body: AddTriggerRequest) => postJson<TriggerRecord>(at(API_PATHS.pmTriggers(pmId)), body),
+    // Older daemons reject extra body fields but ignore the query.
+    postAddTrigger: (pmId: PmId, body: AddTriggerRequest, clientId: string) =>
+      postJson<TriggerRecord>(at(API_PATHS.pmTriggers(pmId) + "?" + new URLSearchParams({ clientId })), body),
     putTriggerEnabled: (triggerId: TriggerId, enabled: boolean) =>
       putJson<TriggerRecord>(at(API_PATHS.trigger(triggerId)), { enabled } satisfies SetTriggerEnabledRequest),
     deleteTrigger: (triggerId: TriggerId) => request<void>(at(API_PATHS.trigger(triggerId)), { method: "DELETE" }),

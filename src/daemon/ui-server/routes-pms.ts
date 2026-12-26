@@ -29,6 +29,7 @@ import type { UiCtx } from "./context.ts";
 import { HttpError, fail, idParam, parseWithSchema } from "./http.ts";
 import {
   addTriggerBodySchema,
+  addTriggerQuerySchema,
   parseCreatePmBody,
   parseEditPersonaBody,
   parsePmLookBody,
@@ -141,9 +142,10 @@ function registerMemoryAndTriggerRoutes(routes: FastifyInstance, c: UiCtx): void
   routes.post("/api/pms/:id/triggers", async (req, reply) => {
     const pmId = idParam(req.params, "pm id");
     const { name, body, daily, everyMinutes } = parseWithSchema(addTriggerBodySchema, req.body);
+    const { clientId } = parseWithSchema(addTriggerQuerySchema, req.query);
     if ((daily === undefined) === (everyMinutes === undefined)) throw new HttpError(400, "每天几点和每隔多久要选一个");
     const on = triggerClockCommand(daily === undefined ? { everyMinutes: everyMinutes! } : { daily });
-    return reply.code(201).send(triggerForUi(ledger.addTrigger(pmId, { name, on, body })));
+    return reply.code(201).send(triggerForUi(ledger.addTrigger(pmId, { name, on, body }, clientId)));
   });
 
   routes.put("/api/triggers/:id", async (req): Promise<TriggerRecord> => {

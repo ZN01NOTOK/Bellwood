@@ -510,7 +510,7 @@ export interface Ledger extends LedgerHandoverWork {
   archivePm(pmId: PmId): Pm;
   unarchivePm(pmId: PmId): Pm;
   purgeExpiredArchivedPms(nowMs?: number): PmId[];
-  addTrigger(pmId: PmId, args: HubArgs<"trigger.add">): TriggerRecord;
+  addTrigger(pmId: PmId, args: HubArgs<"trigger.add">, clientId?: string): TriggerRecord;
   setTriggerEnabled(triggerId: TriggerId, enabled: boolean): TriggerRecord;
   removeTrigger(triggerId: TriggerId): void;
   getMessage(id: MessageId): Message | null;

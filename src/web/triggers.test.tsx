@@ -311,6 +311,9 @@ describe("New trigger", () => {
     const posts = api.callsTo("POST", /triggers/);
     expect(posts).toHaveLength(2);
     expect(posts[1]!.body).toEqual(posts[0]!.body);
+    const id = posts[0]!.query.get("clientId");
+    expect(id).toBeTruthy();
+    expect(posts[1]!.query.get("clientId")).toBe(id);
   });
 
   it("keeps edits until discard is confirmed", async () => {

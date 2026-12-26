@@ -1,10 +1,12 @@
 import { triggerEventsEnabled } from "./trigger-event-gate.ts";
+import type { HubArgs } from "../../shared/hub.ts";
 import type { PmId, TaskGraphId, WorkerId } from "../../shared/domain.ts";
 import { TRIGGERS_RETAIN_MS, TRIGGERS_RETAIN_PER_PM } from "../../shared/limits.ts";
 import type { TriggerEvent, TriggerEventKind, TriggerEventRule } from "../../shared/trigger-event.ts";
 import type { TriggerId, TriggerLastStatus, TriggerRecord, TriggerStatus } from "../../shared/trigger.ts";
 import { CODE_TRIGGER_PREFIX, type Db } from "../store/index.ts";
-import type { Pending } from "./context.ts";
+import { fail, type Pending } from "./context.ts";
+import { requestDigest } from "./work-requests.ts";
 
 // Invariant: a trigger is enabled only while its status is `active`. `revision` changes whenever a running command or an
 // armed clock must not outlive the write, so a late result of an older revision changes nothing.
@@ -48,6 +50,30 @@ export function toTrigger(row: TriggerDbRow): TriggerRecord {
 
 export function triggerRow(db: Db, id: TriggerId): TriggerDbRow | null {
   return db.get<TriggerDbRow>(`${TRIGGER_SELECT} WHERE t.id = ?`, id) ?? null;
+}
+
+export function createTriggerOnceIn(db: Db, pmId: PmId, clientId: string, args: HubArgs<"trigger.add">, create: () => TriggerRecord) {
+  const digest = requestDigest("trigger.add", args);
+  const prior = db.get<{ digest: string; trigger_id: number }>(
+    "SELECT digest, trigger_id FROM trigger_create_requests WHERE pm_id = ? AND client_id = ?", pmId, clientId,
+  );
+  if (prior) {
+    if (prior.digest !== digest) throw fail("conflict", "The previous submission created a trigger. Check it before creating another.");
+    const row = triggerRow(db, prior.trigger_id);
+    if (!row) throw fail("conflict", "This trigger was already created and deleted.");
+    return toTrigger(row);
+  }
+  const trigger = create();
+  db.run("INSERT INTO trigger_create_requests(pm_id, client_id, digest, trigger_id) VALUES (?, ?, ?, ?)", pmId, clientId, digest, trigger.id);
+  return trigger;
+}
+
+export function deleteTriggerIn(db: Db, id: TriggerId, now: number) {
+  db.run("DELETE FROM triggers WHERE id = ?", id);
+  const receipt = db.get<{ pm_id: number }>("UPDATE trigger_create_requests SET removed_at = ? WHERE trigger_id = ? RETURNING pm_id", now, id);
+  if (receipt) db.run(`DELETE FROM trigger_create_requests WHERE trigger_id IN (
+    SELECT trigger_id FROM trigger_create_requests WHERE pm_id = ? AND removed_at IS NOT NULL
+    ORDER BY removed_at DESC, trigger_id DESC LIMIT -1 OFFSET ?)`, receipt.pm_id, TRIGGERS_RETAIN_PER_PM);
 }
 
 const STOP = "revision = revision + 1, enabled = 0";
@@ -138,7 +164,9 @@ export function isTriggerFireCurrent(db: Db, triggerId: TriggerId): boolean {
  * `TRIGGERS_RETAIN_PER_PM` of their PM. Paused and failed standing rules stay, as does one whose message is still unread.
  */
 export function pruneTriggersIn(db: Db, p: Pending, now: number, maxRows: number): number {
-  const expired = expireEventTriggersIn(db, p, now, maxRows);
+  const removed = db.run(`DELETE FROM trigger_create_requests WHERE trigger_id IN (
+    SELECT trigger_id FROM trigger_create_requests WHERE removed_at < ? LIMIT ?)`, now - TRIGGERS_RETAIN_MS, maxRows).changes;
+  const expired = removed + expireEventTriggersIn(db, p, now, maxRows - removed);
   maxRows -= expired;
   const rows = db.all<{ id: number }>(
     `SELECT t.id FROM (
@@ -150,7 +178,7 @@ export function pruneTriggersIn(db: Db, p: Pending, now: number, maxRows: number
     now - TRIGGERS_RETAIN_MS, TRIGGERS_RETAIN_PER_PM, maxRows,
   );
   for (const { id } of rows) {
-    db.run("DELETE FROM triggers WHERE id = ?", id);
+    deleteTriggerIn(db, id, now);
     p.changes.push({ type: "trigger.removed", data: { triggerId: id } });
   }
   return expired + rows.length;

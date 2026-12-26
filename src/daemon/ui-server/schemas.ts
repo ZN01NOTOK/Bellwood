@@ -194,6 +194,7 @@ export const dismissHealthBodySchema = z
   })
   .strict()
   .refine((v) => v.module === "driver" || v.vendor == null, "vendor is only allowed for driver health");
+export const addTriggerQuerySchema = z.object({ clientId: z.string().min(1).max(MAX_CLIENT_ID_LENGTH).optional() });
 export const addTriggerBodySchema = z
   .object({ name: z.string(), body: z.string(), daily: z.string().optional(), everyMinutes: z.number().optional() })
   .strict();

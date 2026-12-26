@@ -3,7 +3,8 @@ import type { TriggerRecord } from "../../../shared/index.ts";
 import { MAX_TASK_BYTES, TRIGGERS_PER_PM_MAX, TRIGGER_EVERY_MAX_MINUTES, TRIGGER_EVERY_MIN_MINUTES, TRIGGER_NAME_MAX_CHARS, parseDailyTime, triggerClockOf, triggerErrorForUi, utf8Bytes } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { useClient } from "../../device-scope.tsx";
-import { formatTime, formatTriggerClock, nameError } from "../../format.ts";
+import { formatTime, formatTriggerClock, nameError, newClientId } from "../../format.ts";
+import { useAliveRef } from "../../pm-persona.ts";
 import { eventName, eventRows, hasTriggerCheck } from "../../trigger-display.ts";
 import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
 import { Confirm } from "../../ui/confirm.tsx";
@@ -90,7 +91,7 @@ export function Triggers({ pmId, triggers, readOnly, onBack, onClose, bodyRef }:
           control={<TargetSwitch aria-label={t.name} busy={action.busy && intent?.id === t.id} disabled={locked || t.status === "closed" || t.status === "expired"}
             checked={t.enabled && t.status === "active"} onCheckedChange={enabled => toggle(t, enabled)} />} />
       ))}
-      {adding && <NewTrigger pmId={pmId} locked={locked || full} onClose={() => add(false)} />}
+      {adding && <NewTrigger key={`${client.device}:${pmId}`} pmId={pmId} locked={locked} onClose={() => add(false)} />}
     </TargetPanel>
   );
 }
@@ -99,6 +100,8 @@ export function NewTrigger({ pmId, locked, onClose }: { pmId: number; locked: bo
   const client = useClient();
   const action = useAction();
   const { guard } = useUnsavedGuard();
+  const alive = useAliveRef();
+  const [clientId] = useState(newClientId);
   const [name, setName] = useState("");
   const [body, setBody] = useState("");
   const [unit, setUnit] = useState("daily");
@@ -111,9 +114,9 @@ export function NewTrigger({ pmId, locked, onClose }: { pmId: number; locked: bo
     daily ? parseDailyTime(time.trim()) === null ? "Use HH:MM, like 09:00" : null :
     minutes >= TRIGGER_EVERY_MIN_MINUTES && minutes <= TRIGGER_EVERY_MAX_MINUTES ? null : "Use " + TRIGGER_EVERY_MIN_MINUTES + " minutes to " + TRIGGER_EVERY_MAX_MINUTES / 60 + " hours");
   useRegisterUnsaved(!!name || !!body || !daily || time !== "09:00" || every !== "1");
-  const submit = () => void action.run("Couldn’t create trigger", async () => {
-    await client.postAddTrigger(pmId, { name: name.trim(), body, ...(daily ? { daily: time.trim() } : { everyMinutes: minutes }) });
-    onClose();
+  const submit = () => void action.run("Couldn’t confirm trigger creation", async () => {
+    await client.postAddTrigger(pmId, { name: name.trim(), body, ...(daily ? { daily: time.trim() } : { everyMinutes: minutes }) }, clientId);
+    if (alive.current) onClose();
   });
   return (
     <FormDialog title="New trigger" open onClose={() => guard(onClose)} error={problem ?? action.error} busy={action.busy}

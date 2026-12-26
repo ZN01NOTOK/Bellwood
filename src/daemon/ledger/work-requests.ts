@@ -20,13 +20,17 @@ function canonicalFields(_key: string, value: unknown) {
   return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
 }
 
+export function requestDigest(command: WorkCommand | "trigger.add", input: object) {
+  return createHash("sha256").update(command).update(JSON.stringify(input, canonicalFields)).digest("hex");
+}
+
 export function priorReceipt(db: Db, pmId: number, id: string) {
   return db.get<Receipt>("SELECT digest,group_id,worker_id FROM task_group_requests WHERE pm_id=? AND request_id=?", pmId, id);
 }
 
 export function loadRequest<C extends WorkCommand>(db: Db, pmId: number, command: C, input: HubArgs<C> & { requestId: string }) {
   const id = input.requestId;
-  const digest = createHash("sha256").update(command).update(JSON.stringify(input, canonicalFields)).digest("hex");
+  const digest = requestDigest(command, input);
   const prior = priorReceipt(db, pmId, id);
   if (prior && prior.digest !== digest) throw fail("conflict", "同一 --request-id 已用于不同请求");
   return {

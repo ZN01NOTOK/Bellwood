@@ -86,6 +86,29 @@ it("bounds the global backlog and can stop before launch", async () => {
   expect(runner.run).not.toHaveBeenCalled();
 });
 
+it("counts timed-out preparations against the global limit until cleanup settles", async () => {
+  let reject!: () => void;
+  const cleanup = new Promise<void>((_, fail) => { reject = () => fail(new Error("late failure")); });
+  const run = vi.fn(async (job: CheckLaunch): Promise<CheckResult> => {
+    if (job.id > 2) return { result: "no_match" };
+    job.retainUntil!(cleanup);
+    return { result: "failed", reason: "timeout" };
+  });
+  const runner = createCheckRunner({ current: () => rule, run });
+  const first = runner.enqueue(key(1, 1), facts);
+  const second = runner.enqueue(key(2, 2), facts);
+  await Promise.all([first, second]);
+  const waiting = Array.from({ length: 32 }, (_, i) => runner.enqueue(key(i + 3, i + 3), facts));
+  expect((await runner.enqueue(key(35, 35), facts)).result.result).toBe("overloaded");
+  await setImmediate();
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(runner.runningIds()).toEqual(new Set([1, 2]));
+  reject();
+  expect((await Promise.all(waiting)).every(outcome => outcome.result.result === "no_match")).toBe(true);
+  expect(runner.runningIds().size).toBe(0);
+  await runner.stop();
+});
+
 it.each([null, { ...rule, revision: 2 }, { ...rule, cwd: "/moved" }])("discards a late result after a rule or permission change", async (changed) => {
   const runner = fixture();
   const done = runner.enqueue(key(1), facts);

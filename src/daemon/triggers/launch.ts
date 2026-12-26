@@ -66,8 +66,7 @@ export function createSandboxedLauncher<Job extends LaunchJob, Result>(
     if (!(options.sandboxAvailable?.() ?? kernelReadonlySandboxAvailable(platform, wrap))) throw unavailable();
     const tmpDir = mkdtempSync(join(realpathSync(tmpdir()), `bellwood-trigger-${job.id}-`));
     try {
-      const preparation = triggerSandboxLaunch(options, { command: job.command, cwd }, tmpDir);
-      const launch = await (check ? untilAborted(preparation, job.signal) : preparation);
+      const launch = await triggerSandboxLaunch(options, { command: job.command, cwd }, tmpDir);
       job.signal.throwIfAborted();
       if (launch === null) throw unavailable();
       const env = credentialFreeEnv(baseEnv);
@@ -87,19 +86,6 @@ export function createSandboxedLauncher<Job extends LaunchJob, Result>(
       await removeTreeWithRetry(tmpDir, { repairPosixPermissions: true });
     }
   };
-}
-
-async function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<never>((_, fail) => { reject = fail; });
-  const abort = () => reject(signal.reason);
-  signal.addEventListener("abort", abort, { once: true });
-  try {
-    signal.throwIfAborted();
-    return await Promise.race([pending, promise]);
-  } finally {
-    signal.removeEventListener("abort", abort);
-  }
 }
 
 async function monitor(child: ChildProcess, detached: boolean, job: TriggerJob, platform: NodeJS.Platform): Promise<TriggerExit> {

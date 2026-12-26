@@ -1,5 +1,5 @@
 import type { WorkerLineStatus } from "../../shared/domain.ts";
-import { TRIGGERS_PER_PM_MAX } from "../../shared/limits.ts";
+import { TASK_GROUP_SCAN_ROWS, TRIGGER_EVENT_COUNT_MAX, TRIGGERS_PER_PM_MAX } from "../../shared/limits.ts";
 import type { TriggerEvent, TriggerEventKind } from "../../shared/trigger-event.ts";
 import { WORKER_REPORT_STATUSES, type WorkerReportStatus } from "../../shared/worker.ts";
 import type { Db } from "../store/index.ts";
@@ -44,10 +44,12 @@ function ordinary(row: HistoryRow): row is HistoryRow & { workerId: number; mess
   return row.workerId != null && row.messageId != null && row.event === "report" && row.verification == null && validStatus(row.status);
 }
 
-function nth(rule: TriggerEvent, fact: HistoryFact, history: HistoryWindow): HistoryMatch {
+type Threshold = (n: number) => HistoryMatch;
+
+function nth(rule: TriggerEvent, fact: HistoryFact, history: HistoryWindow): Threshold {
   const { rows, truncated } = history;
   const last = rows.at(-1);
-  if (!last || last.messageId !== fact.messageId || last.workerId !== fact.workerId || !ordinary(last)) return unknown("report_missing");
+  if (!last || last.messageId !== fact.messageId || last.workerId !== fact.workerId || !ordinary(last)) return () => unknown("report_missing");
   let count = 0;
   let missing = false;
   for (const row of rows) {
@@ -55,20 +57,33 @@ function nth(rule: TriggerEvent, fact: HistoryFact, history: HistoryWindow): His
     if (!ordinary(row) || (rule.status != null && row.status !== rule.status)) continue;
     if (rule.groupId != null && !row.groupKnown) missing = true;
     if (rule.groupId == null || rule.groupId === row.groupId) count++;
-    if (count > rule.nth!) return no;
+    if (count > TRIGGER_EVENT_COUNT_MAX) return () => no;
   }
-  if (last.eventId != null && last.eventId > (last.evidenceEnd ?? 0)) return unknown("history_truncated");
-  if (missing || truncated) return unknown(missing ? "report_missing" : "history_truncated");
-  return count === rule.nth ? yes : no;
+  const incomplete = truncated || (last.eventId != null && last.eventId > (last.evidenceEnd ?? 0));
+  return n => {
+    if (count > n) return no;
+    if (missing || incomplete) return unknown(missing ? "report_missing" : "history_truncated");
+    return count === n ? yes : no;
+  };
 }
 
-function serial(rule: TriggerEvent, fact: HistoryFact, history: HistoryWindow): HistoryMatch {
+function repeated(rule: TriggerEvent, fact: HistoryFact, history: HistoryWindow) {
+  const last = history.rows.at(-1);
+  if (!last || !ordinary(last) || last.workerId !== fact.workerId || last.messageId !== fact.messageId ||
+      last.groupId !== fact.groupId || last.eventId == null || last.eventId !== fact.throughEventId) return false;
+  const through = last.eventId;
+  // Global event distance bounds group distance, so both readers must see this earlier report.
+  return history.rows.some(row => row.eventId != null && row.eventId < through && through - row.eventId < TASK_GROUP_SCAN_ROWS &&
+    row.groupId === fact.groupId && row.workerId === fact.workerId && ordinary(row) && (rule.status == null || rule.status === row.status));
+}
+
+function serial(rule: TriggerEvent, fact: HistoryFact, history: HistoryWindow): Threshold {
   const before = fact.kind === "before-worker-start";
   const last = history.rows.at(-1);
   if (!before && (!last || last.eventId !== fact.throughEventId || !ordinary(last) ||
-      last.workerId !== fact.workerId || last.messageId !== fact.messageId)) return unknown("report_missing");
+      last.workerId !== fact.workerId || last.messageId !== fact.messageId)) return () => unknown("report_missing");
   if (!before && history.rows.some(row => row !== last && row.workerId === fact.workerId &&
-      ordinary(row) && (rule.status == null || rule.status === row.status))) return no;
+      ordinary(row) && (rule.status == null || rule.status === row.status))) return () => no;
   const dispatched = new Map<number, number>();
   const seen = new Set<number>();
   const uncertain = new Set<number>();
@@ -94,10 +109,11 @@ function serial(rule: TriggerEvent, fact: HistoryFact, history: HistoryWindow): 
     }
     if (start > (chain.at(-1)?.id ?? 0)) chain.push(row);
   }
-  if (!before && chain.at(-1) !== last) return gap ? unknown(gap) : no;
-  if (chain.length < rule.serial!) return gap ? unknown(gap) : no;
-  const evidence = chain.slice(-rule.serial!);
-  return { result: "match", workerIds: evidence.map(r => r.workerId!), messageIds: evidence.map(r => r.messageId!) };
+  return n => {
+    if ((!before && chain.at(-1) !== last) || chain.length < n) return gap ? unknown(gap) : no;
+    const evidence = chain.slice(-n);
+    return { result: "match", workerIds: evidence.map(r => r.workerId!), messageIds: evidence.map(r => r.messageId!) };
+  };
 }
 
 export type HistoryReader = (scope: "group" | "worker", id: number, through: number) => HistoryWindow | undefined;
@@ -110,7 +126,7 @@ export function historyReader(db: Db, pmId: number): HistoryReader {
 export function triggerHistory(db: Db, pmId: number, fact: HistoryFact, read = historyReader(db, pmId)) {
   let group: HistoryWindow | undefined;
   let worker: HistoryWindow | undefined;
-  const decisions = new Map<string, HistoryMatch>();
+  const thresholds = new Map<string, Threshold>();
   function groupHistory() {
     if (fact.groupId == null || fact.throughEventId == null) return undefined;
     return group ??= read("group", fact.groupId, fact.throughEventId);
@@ -122,21 +138,23 @@ export function triggerHistory(db: Db, pmId: number, fact: HistoryFact, read = h
   function match(rule: TriggerEvent): HistoryMatch {
     const simple = filter(rule, fact);
     if (simple.result !== "match" || (!rule.nth && !rule.serial)) return simple;
-    const key = [rule.roleId, rule.groupId, rule.status, rule.nth, rule.serial].join("/");
-    const prior = decisions.get(key);
-    if (prior) return prior;
-    const outcome = evaluate(rule);
-    if (decisions.size < TRIGGERS_PER_PM_MAX) decisions.set(key, outcome);
-    return outcome;
+    const key = [rule.nth ? "nth" : "serial", rule.roleId, rule.groupId, rule.status].join("/");
+    let check = thresholds.get(key);
+    if (!check) {
+      check = evaluate(rule);
+      if (thresholds.size < TRIGGERS_PER_PM_MAX) thresholds.set(key, check);
+    }
+    return check(rule.nth ?? rule.serial!);
   }
-  function evaluate(rule: TriggerEvent): HistoryMatch {
+  function evaluate(rule: TriggerEvent): Threshold {
     if (rule.nth) {
       const history = workerHistory();
-      return history ? nth(rule, fact, history) : unknown("worker_history_missing");
+      return history ? nth(rule, fact, history) : () => unknown("worker_history_missing");
     }
-    if (fact.groupId == null) return unknown("group_missing");
+    if (fact.groupId == null) return () => unknown("group_missing");
+    if (worker && fact.kind === "report" && repeated(rule, fact, worker)) return () => no;
     const history = groupHistory();
-    return history ? serial(rule, fact, history) : unknown("group_history_missing");
+    return history ? serial(rule, fact, history) : () => unknown("group_history_missing");
   }
   function scriptHistory() {
     const scope: "group" | "worker" = fact.groupId != null && fact.throughEventId != null ? "group" : "worker";

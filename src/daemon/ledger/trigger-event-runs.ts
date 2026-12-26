@@ -21,26 +21,29 @@ export function triggerEventRateLimit(db: Db, pmId: PmId, triggerId: TriggerId, 
   )) return "rule";
   if (wake && db.get(
     `SELECT 1 FROM triggers t JOIN trigger_event_runs r ON r.trigger_id = t.id
-      WHERE t.pm_id = ? AND r.wake = 1 AND r.counted_at > ? LIMIT 1 OFFSET ?`,
+      WHERE t.pm_id = ? AND r.wake = 1 AND r.counted_at > ? GROUP BY coalesce(r.detail->>'$.messageId',-r.id) LIMIT 1 OFFSET ?`,
     pmId, since, TRIGGER_EVENT_WAKE_PER_PM_HOUR - 1,
   )) return "pm";
   return null;
 }
 
-function pruneIn(db: Db, id: TriggerId, now: number): void {
+function pruneIn(db: Db, ids: string, now: number): void {
   // Keep compact identities past detail eviction, including all reservations still in the rate window.
   db.run(
-    `UPDATE trigger_event_runs SET detail = NULL WHERE trigger_id = ? AND id = (
-       SELECT id FROM trigger_event_runs WHERE trigger_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?
-     )`, id, id, TRIGGER_EVENT_RUNS_MAX,
+    `UPDATE trigger_event_runs SET detail=NULL WHERE id IN (
+       SELECT (SELECT id FROM trigger_event_runs WHERE trigger_id=j.value ORDER BY id DESC LIMIT 1 OFFSET ?)
+       FROM json_each(?) j
+     )`, TRIGGER_EVENT_RUNS_MAX, ids,
   );
   db.run(
-    `DELETE FROM trigger_event_runs WHERE trigger_id = ? AND id <= (
-       SELECT id FROM trigger_event_runs WHERE trigger_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?
-     ) AND id NOT IN (SELECT id FROM trigger_event_runs WHERE trigger_id = ? AND counted_at > ? ORDER BY counted_at DESC LIMIT ?)`,
-    id, id, TRIGGER_EVENT_RECEIPTS_MAX, id, now - TRIGGER_RATE_WINDOW_MS, TRIGGER_MAX_PER_HOUR_CAP,
+    `DELETE FROM trigger_event_runs WHERE id IN (
+       SELECT r.id FROM json_each(?) j CROSS JOIN trigger_event_runs r
+       WHERE r.trigger_id=j.value AND r.id <= (
+         SELECT id FROM trigger_event_runs WHERE trigger_id=j.value ORDER BY id DESC LIMIT 1 OFFSET ?
+       ) AND r.id NOT IN (SELECT id FROM trigger_event_runs WHERE trigger_id=j.value AND counted_at>? ORDER BY counted_at DESC LIMIT ?)
+     )`, ids, TRIGGER_EVENT_RECEIPTS_MAX, now - TRIGGER_RATE_WINDOW_MS, TRIGGER_MAX_PER_HOUR_CAP,
   );
-  db.run("DELETE FROM trigger_event_runs WHERE trigger_id = ? AND fired_at < ?", id, now - TRIGGERS_RETAIN_MS);
+  db.run("DELETE FROM trigger_event_runs WHERE trigger_id IN (SELECT value FROM json_each(?)) AND fired_at < ?", ids, now - TRIGGERS_RETAIN_MS);
 }
 
 function detailOf({ updatedAt, messageId, reason, durationMs }: TriggerEventRunUpdate) {
@@ -48,21 +51,31 @@ function detailOf({ updatedAt, messageId, reason, durationMs }: TriggerEventRunU
 }
 
 export function recordTriggerEventRunIn(db: Db, run: NewTriggerEventRun): number | null {
-  const { triggerId, revision, kind, sourceId, firedAt, delivery, status, sourceMessageId, workerId, groupId } = run;
+  return recordTriggerEventRunsIn(db, [run]).get(run.triggerId) ?? null;
+}
+
+// One business fact contributes at most one decision per active rule.
+export function recordTriggerEventRunsIn(db: Db, runs: readonly NewTriggerEventRun[]): Map<number, number> {
+  const first = runs[0];
+  if (!first) return new Map();
+  const { pmId, kind, sourceId, firedAt } = first;
   if (!sourceId || sourceId.length > TRIGGER_EVENT_SOURCE_MAX_CHARS) throw new Error("Invalid trigger event source");
-  const detail = { delivery, sourceMessageId, workerId, groupId, ...detailOf({ ...run, updatedAt: firedAt }) };
-  const result = db.run(
-    `INSERT INTO trigger_event_runs (trigger_id, revision, kind, source_id, status, fired_at, counted_at, wake, detail)
-     SELECT t.id, t.revision, ?, ?, ?, ?, ?, ?, ? FROM triggers t JOIN trigger_events e ON e.trigger_id = t.id
-     WHERE t.id = ? AND t.pm_id = ? AND t.revision = ? AND t.enabled = 1 AND (t.expires_at IS NULL OR t.expires_at > ?)
-       AND json_extract(e.event_json, '$.kind') = ?
-     ON CONFLICT(trigger_id, revision, kind, source_id) DO NOTHING`,
-    kind, sourceId, status, firedAt, counted(status) ? firedAt : null, Number(delivery === "wake"), JSON.stringify(detail),
-    triggerId, run.pmId, revision, firedAt, kind,
+  const values = runs.map(run => {
+    const { triggerId, revision, delivery, status, sourceMessageId, workerId, groupId } = run;
+    const detail = { delivery, sourceMessageId, workerId, groupId, ...detailOf({ ...run, updatedAt: firedAt }) };
+    return [triggerId, revision, status, counted(status) ? firedAt : null, Number(delivery === "wake"), detail];
+  });
+  const rows = db.all<{id: number; trigger_id: number}>(
+    `INSERT INTO trigger_event_runs (trigger_id,revision,kind,source_id,status,fired_at,counted_at,wake,detail)
+     SELECT t.id,t.revision,?,?,j.value->>2,?,j.value->>3,j.value->>4,j.value->5
+       FROM json_each(?) j CROSS JOIN triggers t JOIN trigger_events e ON e.trigger_id=t.id
+      WHERE t.id=j.value->>0 AND t.revision=j.value->>1 AND t.pm_id=? AND t.enabled=1
+        AND (t.expires_at IS NULL OR t.expires_at>?) AND e.event_json->>'$.kind'=?
+     ON CONFLICT(trigger_id,revision,kind,source_id) DO NOTHING RETURNING id,trigger_id`,
+    kind, sourceId, firedAt, JSON.stringify(values), pmId, firedAt, kind,
   );
-  if (!result.changes) return null;
-  pruneIn(db, triggerId, firedAt);
-  return result.lastInsertRowid;
+  if (rows.length) pruneIn(db, JSON.stringify(rows.map(row => row.trigger_id)), firedAt);
+  return new Map(rows.map(row => [row.trigger_id, row.id]));
 }
 
 export function updateTriggerEventRunIn(db: Db, id: number, update: TriggerEventRunUpdate): boolean {

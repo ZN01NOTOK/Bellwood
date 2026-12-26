@@ -1,8 +1,10 @@
+import { MAX_TASK_BYTES } from "../../shared/limits.ts";
+import { publishTriggerResultsIn } from "./trigger-event-summary.ts";
 import type { TriggerEventReminder, TriggerEventRule } from "../../shared/trigger-event.ts";
 import type { CheckFacts } from "../triggers/check-protocol.ts";
 import type { LedgerContext, Pending } from "./context.ts";
-import { bindTriggerRemindersIn, enqueueTriggerWakeIn } from "./trigger-delivery.ts";
-import { recordTriggerEventRunIn, updateTriggerEventRunIn } from "./trigger-event-runs.ts";
+import { bindTriggerRemindersIn, enqueueFixedWakesIn } from "./trigger-delivery.ts";
+import { recordTriggerEventRunsIn, updateTriggerEventRunIn, type NewTriggerEventRun } from "./trigger-event-runs.ts";
 import { triggerHistory, type HistoryMatch } from "./trigger-history.ts";
 import { activeTriggerEvents } from "./trigger-store.ts";
 import type { WorkerTriggerFact } from "./workers/types.ts";
@@ -40,27 +42,56 @@ export function matchTriggerEventIn(ctx: LedgerContext, p: Pending, fact: Worker
   if (!rules.length) return;
   const history = triggerHistory(db, pmId, fact);
   const attached: TriggerEventReminder[] = [];
+  const wakes = new Map<number | null, TriggerEventReminder[]>();
+  const runs: NewTriggerEventRun[] = [];
+  const matches: { rule: TriggerEventRule; reason: string }[] = [];
   let facts: CheckFacts | undefined;
   for (const rule of rules) {
-    const { event, revision, name, id: triggerId } = rule;
+    const { event, revision, id: triggerId } = rule;
     const result = history.match(event);
     if (result.result === "no_match") continue;
     const wake = !!(event.wake || event.check);
     const key = { pmId, triggerId, revision, kind, sourceId, sourceMessageId: messageId, workerId, groupId };
     const reason = result.result === "unknown" ? result.reason : evidence(rule, fact, result);
     const silent = !wake && !fact.sourceMessageId;
-    const runId = recordTriggerEventRunIn(db, {
+    runs.push({
       ...key, delivery: wake ? "wake" : "attached", firedAt,
       status: result.result === "unknown" ? "unknown" : silent ? "cancelled" : "checking",
       reason: silent && result.result === "match" ? "原流程未通知 PM" : reason || undefined,
     });
-    if (!runId || result.result === "unknown" || silent) continue;
-    const item = { ...key, runId, name, body: reason ? `依据：${reason}\n${rule.body}` : rule.body };
+    if (!silent && result.result === "match") matches.push({ rule, reason });
+  }
+  const ids = recordTriggerEventRunsIn(db, runs);
+  for (const { rule, reason } of matches) {
+    const { event, revision, name, id: triggerId } = rule;
+    const runId = ids.get(triggerId);
+    if (!runId) continue;
+    const item = { pmId, triggerId, revision, kind, sourceId, sourceMessageId: messageId, workerId, groupId, runId, name,
+      body: reason ? `依据：${reason}\n${rule.body}` : rule.body };
     if (event.check) {
       if (schedule) schedule(p, item, facts ??= checkFacts(fact, history));
       else updateTriggerEventRunIn(db, runId, { status: "failed", reason: "检查服务未接入", updatedAt: firedAt });
-    } else if (wake) enqueueTriggerWakeIn(ctx, p, item);
-    else attached.push(item);
+    } else if (event.wake) {
+      const group = wakes.get(rule.expiresAt) ?? [];
+      group.push(item);
+      wakes.set(rule.expiresAt, group);
+    } else attached.push(item);
+  }
+  for (const group of wakes.values()) {
+    let batch: TriggerEventReminder[] = [];
+    let bytes = 0;
+    for (const item of group) {
+      const size = Buffer.byteLength(JSON.stringify(item));
+      if (bytes + size > MAX_TASK_BYTES) {
+        enqueueFixedWakesIn(ctx, p, batch);
+        batch = [];
+        bytes = 0;
+      }
+      batch.push(item);
+      bytes += size;
+    }
+    enqueueFixedWakesIn(ctx, p, batch);
   }
   bindTriggerRemindersIn(ctx, p, messageId, attached);
+  publishTriggerResultsIn(db, p, [...ids.values()]);
 }

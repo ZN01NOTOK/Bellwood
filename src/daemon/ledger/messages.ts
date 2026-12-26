@@ -203,7 +203,7 @@ function setInputStatus({ db, now }: LedgerContext, p: Pending, id: MessageId, s
   );
   if (row === undefined) return;
   const updated = toMessage(row);
-  settleTriggerDeliveryIn(db, updated);
+  settleTriggerDeliveryIn(db, p, updated);
   if (!isChecklistReminder(updated)) p.changes.push({ type: "message.updated", data: { message: updated } });
   return updated;
 }

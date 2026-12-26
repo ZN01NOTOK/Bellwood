@@ -24,6 +24,7 @@ beforeEach(() => {
   factory.mockRestore();
   facts = [];
   w.options.log = vi.fn();
+  const match = w.options.onTriggerEventIn!;
   w.options.onTriggerEventIn = (p, fact) => {
     const id = fact.messageId;
     expect(fact.sourceId).toBe(String(id));
@@ -36,6 +37,7 @@ beforeEach(() => {
         .toEqual({ id: fact.throughEventId });
     }
     facts.push(fact);
+    match(p, fact);
   };
 });
 afterEach(async () => {
@@ -75,6 +77,7 @@ it("binds the first brief and each valid report once, after the group entry and 
 });
 
 it("creates the next brief only on queue admission", () => {
+  f.hub("trigger.add", { event: { kind: "worker-brief" }, name: "start", body: "Queue reminder" });
   const start = (requestId: string) => f.hub("worker.start", { ...job, requestId, queue: "single" }).data.worker.id;
   const a = start("first");
   const b = start("second");
@@ -83,6 +86,7 @@ it("creates the next brief only on queue admission", () => {
   start("second");
   f.ledger.recoverAfterRestart();
   expect(facts.slice(1)).toMatchObject([{ kind: "worker-brief", workerId: b, sourceMessageId: f.messageOf(b) }]);
+  expect(f.ledger.deliveryOf(f.ledger.getMessage(f.messageOf(b))!).text.match(/Queue reminder/g)).toHaveLength(1);
 });
 
 it("keeps a single brief across sandbox approval", () => {
@@ -100,6 +104,7 @@ it("keeps a single brief across sandbox approval", () => {
 });
 
 it("distinguishes failures from a user stop even if a vendor sends the same wording", () => {
+  const rule = f.hub("trigger.add", { event: { kind: "turn-failed" }, name: "fail", body: "Investigate failure" }).data.trigger;
   const worker = f.hub("worker.start", { ...job, newGroup: "Lab", requestId: "fail" }).data.worker;
   const workerId = worker.id;
   f.begin(workerId);
@@ -107,12 +112,14 @@ it("distinguishes failures from a user stop even if a vendor sends the same word
   expect(facts.slice(1)).toMatchObject([{ kind: "turn-failed", workerId, groupId: worker.taskGroup!.id }]);
   const failure = facts[1]!;
   expect(failure.sourceMessageId).toBe(Number(failure.sourceId));
+  expect(f.ledger.deliveryOf(f.ledger.getMessage(failure.messageId)!).text).toContain("Investigate failure");
   expect(sends(failure.sourceMessageId!)).toMatchObject([{ params: { sessionId: f.pm.sessionId } }]);
   f.hub("worker.send", { workerId, text: "retry" });
   f.begin(workerId);
   f.ledger.requestStop(worker.workerConversationId);
   f.end(workerId, { ok: false, interrupted: true });
   expect(f.db.all("SELECT id FROM messages WHERE json_extract(meta,'$.event')='turn_failed'")).toHaveLength(2);
+  expect(f.hub("trigger.show", { triggerId: rule.id }).data.runs).toHaveLength(1);
   expect(facts).toHaveLength(2);
 });
 
@@ -174,11 +181,15 @@ function pendingReview() {
 }
 
 it("publishes one verified verdict with the original report group and cutoff after a move", () => {
+  const rule = f.hub("trigger.add", { event: { kind: "review-result" }, name: "review", body: "Check verdict" }).data.trigger;
   const { workerId, groupId, params, id } = pendingReview();
+  expect(f.hub("trigger.show", { triggerId: rule.id }).data.runs).toHaveLength(0);
   f.hub("group.set", { groupId, remove: [workerId] });
   const result = { problems: [], check: { state: "matched" as const, snapshot } };
   f.ledger.onReviewVerified(params, result);
   f.ledger.onReviewVerified(params, result);
+  expect(f.hub("trigger.show", { triggerId: rule.id }).data.runs).toHaveLength(1);
+  expect(f.ledger.deliveryOf(f.ledger.getMessage(id)!).text).toContain("依据：任务组 #" + groupId + "，FAIL\nCheck verdict");
   expect(facts.slice(1)).toMatchObject([{
     kind: "review-result", workerId, groupId, sourceId: String(id), sourceMessageId: id, reportedVerdict: "FAIL", reportedCommit: sha,
   }]);

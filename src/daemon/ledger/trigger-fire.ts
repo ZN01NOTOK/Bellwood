@@ -95,7 +95,7 @@ export function createTriggerFire(
     if (db.get("SELECT 1 AS x FROM messages WHERE dedupe_key = ?", systemMessageDedupeKey(row.conversation_id, failedMeta)) !== undefined) return;
     const trigger = triggerRow(db, meta.triggerId);
     if (trigger !== null && trigger.last_message_id === messageId) {
-      db.run("UPDATE triggers SET last_status = 'failed', last_error = ?, updated_at = ? WHERE id = ?", reason, now(), trigger.id);
+      db.run("UPDATE triggers SET last_status = 'failed', last_error = ?, updated_at = ? WHERE id = ?", meta.internal ? null : reason, now(), trigger.id);
       pushUpdated(p, trigger.id);
     }
     messages.insertSystemMessage(p, row.conversation_id, failedMeta, `触发器没跑成：${meta.name}：${describeFailure(reason, { unknown: "raw", vendor }).text}`);

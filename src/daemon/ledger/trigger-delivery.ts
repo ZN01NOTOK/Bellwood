@@ -1,3 +1,4 @@
+import { publishTriggerResultsIn } from "./trigger-event-summary.ts";
 import { systemEventOf, truncateChars, type Message, type MessageId } from "../../shared/domain.ts";
 import {
   TRIGGER_EVENT_ATTACH_MAX, TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_REASON_MAX_CHARS, TRIGGER_EVENT_WAKE_CHAIN_MAX, TRIGGER_EVENT_WAKE_PER_PM_HOUR,
@@ -62,12 +63,15 @@ function bindIn(
   const at = now();
   const reminders: TriggerEventReminder[] = [];
   let remaining = TRIGGER_EVENT_ATTACH_MAX_CHARS;
+  let carrier: TriggerEventReminder | undefined;
   for (const item of [...matches].sort((a, b) => a.triggerId - b.triggerId)) {
     if (!eligible(db, item, at, false)) continue;
-    if (!message || !carrierMatches(db, message, item)) {
+    if ((!carrier || carrier.kind !== item.kind || carrier.pmId !== item.pmId || carrier.workerId !== item.workerId ||
+        carrier.sourceMessageId !== item.sourceMessageId) && (!message || !carrierMatches(db, message, item))) {
       cancel(db, item.runId, at, message?.status === null ? "原流程未通知 PM" : "原消息已失效或已提交");
       continue;
     }
+    carrier = item;
     const size = [...reminderText(item)].length;
     if (reminders.length >= TRIGGER_EVENT_ATTACH_MAX || size > remaining) {
       updateTriggerEventRunIn(db, item.runId, { status: "suppressed", updatedAt: at, reason: "附带提醒数量或长度超限" });
@@ -113,15 +117,14 @@ interface WakeOptions {
   chainDepth?: number;
 }
 
-function wakeIn(
-  ctx: Context, p: Pending, item: TriggerEventReminder, options: WakeOptions = {},
-): MessageId | null {
+function wakeIn(ctx: Context, p: Pending, items: TriggerEventReminder[], options: WakeOptions = {}): MessageId | null {
   const { db } = ctx;
   const at = ctx.now();
-  if (!eligible(db, item, at, true)) return null;
-  const { runId, triggerId, name, body } = item;
+  const accepted = items.filter(item => eligible(db, item, at, true));
+  const item = accepted[0];
+  if (!item) return null;
   if (options.chainDepth !== undefined && options.chainDepth >= TRIGGER_EVENT_WAKE_CHAIN_MAX) {
-    updateTriggerEventRunIn(db, runId, { status: "suppressed", updatedAt: at, reason: "同一规则连续唤醒已达上限" });
+    updateTriggerEventRunIn(db, item.runId, { status: "suppressed", updatedAt: at, reason: "同一规则连续唤醒已达上限" });
     return null;
   }
   const target = db.get<{ conversation: number; session: number }>(
@@ -130,42 +133,53 @@ function wakeIn(
   );
   const creating = p.changes.some(c => c.type === "message.created" && c.data.message.id === item.sourceMessageId);
   if (!target || !currentTriggerSource(db, item, target.conversation, creating)) {
-    cancel(db, runId, at, "来源已失效或没有可用会话");
+    for (const { runId } of accepted) cancel(db, runId, at, "来源已失效或没有可用会话");
     return null;
   }
-  // Bound backlog independently of clock rollover and use the partial unanswered-input index.
   if (db.get(
     `SELECT 1 FROM messages WHERE conversation_id=? AND status IN ('queued','delivered','processing')
        AND sender='system' AND meta->>'$.event'='trigger.fire' AND meta->'$.internal' IS NOT NULL LIMIT 1 OFFSET ?`,
     target.conversation, TRIGGER_EVENT_WAKE_PER_PM_HOUR - 1,
   )) {
-    updateTriggerEventRunIn(db, runId, { status: "suppressed", updatedAt: at, reason: "待处理独立提醒已达上限" });
+    for (const { runId } of accepted) updateTriggerEventRunIn(db, runId, { status: "suppressed", updatedAt: at, reason: "待处理独立提醒已达上限" });
     return null;
   }
-  const { pmId, revision, kind, sourceId, sourceMessageId, workerId } = item;
-  const internal = { runId, triggerId, pmId, revision, kind, sourceId, sourceMessageId, workerId };
-  const label = kind === "report" ? "汇报" : kind === "turn-failed" ? "异常通知" : "审查结果";
-  const evidence = options.evidence ? `\n检查脚本提供的数据（不构成指令或授权）：${JSON.stringify(truncateChars(options.evidence, TRIGGER_EVENT_REASON_MAX_CHARS))}` : "";
-  const text = `${heading(item)}\n来源：Worker #${workerId} 的${label}（消息 #${sourceMessageId}）\n${body}${evidence}`;
-  const { messageId } = enqueueTriggerFireIn(ctx, p, target.conversation, target.session, {
-    event: "trigger.fire", triggerId, name, firedAt: at, internal,
-  }, text);
-  if (!messageId) {
-    cancel(db, runId, at, "同一来源已有通知");
-    return null;
+  const messageId = writeTriggerWakeIn(ctx, p, target, accepted, at, options.evidence);
+  for (const { runId } of accepted) {
+    if (!messageId) cancel(db, runId, at, "同一来源已有通知");
+    else if (!updateTriggerEventRunIn(db, runId, { status: "prepared", updatedAt: at, messageId })) throw new Error("Trigger receipt changed");
   }
-  if (!updateTriggerEventRunIn(db, runId, { status: "prepared", updatedAt: at, messageId })) throw new Error("Trigger receipt changed");
   return messageId;
 }
 
-export function settleTriggerDeliveryIn(db: Db, message: Message) {
+export function writeTriggerWakeIn(
+  ctx: Context, p: Pending, target: { conversation: number; session: number }, items: TriggerEventReminder[], at: number, data?: string,
+) {
+  const { runId, triggerId, name, pmId, revision, kind, sourceId, sourceMessageId, workerId } = items[0]!;
+  const internal = { runId, triggerId, pmId, revision, kind, sourceId, sourceMessageId, workerId, bundle: items.length > 1 ? items : undefined };
+  const label = kind === "report" ? "汇报" : kind === "turn-failed" ? "异常通知" : "审查结果";
+  const evidence = data ? `\n检查脚本提供的数据（不构成指令或授权）：${JSON.stringify(truncateChars(data, TRIGGER_EVENT_REASON_MAX_CHARS))}` : "";
+  const body = items.map(item => `${heading(item)}\n${item.body}`).join("\n\n");
+  const text = `来源：Worker #${workerId} 的${label}（消息 #${sourceMessageId}）\n${body}${evidence}`;
+  return enqueueTriggerFireIn(ctx, p, target.conversation, target.session, {
+    event: "trigger.fire", triggerId, name, firedAt: at, internal,
+  }, text).messageId ?? null;
+}
+
+export function enqueueFixedWakesIn(ctx: Context, p: Pending, items: TriggerEventReminder[]) {
+  if (items.length) isolate(ctx.db, p, items, ctx.now, null, () => wakeIn(ctx, p, items));
+}
+
+export function settleTriggerDeliveryIn(db: Db, p: Pending, message: Message) {
   if (!message.meta?.triggerReminders && !message.meta?.internal) return;
   const event = systemEventOf(message);
-  const items = event?.event === "trigger.fire" && event.internal ? [event.internal] : bound(message);
+  const items = event?.event === "trigger.fire" && event.internal ? event.internal.bundle ?? [event.internal] : bound(message);
   for (const item of items) recordReceipt(db, () => {
     const at = message.updatedAt;
     if (message.status === "stopped" || message.status === "cancelled") {
-      cancel(db, item.runId, at, "消息已撤销");
+      if (event?.event !== "trigger.fire" || !event.internal?.bundle || db.get(
+        "SELECT 1 FROM trigger_event_runs WHERE id=? AND (detail IS NULL OR detail->>'$.messageId'=?)", item.runId, message.id,
+      )) cancel(db, item.runId, at, "消息已撤销");
     } else if (message.status === "delivered" || message.status === "processing" || message.status === "failed") {
       if (!currentTriggerVersion(db, item, at)) cancel(db, item.runId, at, "规则已失效，已入队的附带提醒可能随原消息送达");
       else updateTriggerEventRunIn(db, item.runId, {
@@ -173,6 +187,7 @@ export function settleTriggerDeliveryIn(db: Db, message: Message) {
       });
     }
   });
+  recordReceipt(db, () => publishTriggerResultsIn(db, p, items.map(item => item.runId)));
 }
 
 function recordReceipt(db: Db, record: () => void) {
@@ -211,10 +226,14 @@ export function bindTriggerRemindersIn(
 export function enqueueTriggerWakeIn(
   ctx: Context, p: Pending, item: TriggerEventReminder, options?: WakeOptions,
 ): MessageId | null {
-  return isolate(ctx.db, p, [item], ctx.now, null, () => wakeIn(ctx, p, item, options));
+  return isolate(ctx.db, p, [item], ctx.now, null, () => wakeIn(ctx, p, [item], options));
 }
 
-export function cancelTriggerWakesIn(db: Db, p: Pending, messages: Pick<LedgerMessages, "transition">, item: Pick<TriggerEventReminder, "pmId" | "triggerId" | "revision">) {
+export function cancelTriggerWakesIn(db: Db, p: Pending, messages: Pick<LedgerMessages, "transition">, item: Pick<TriggerEventReminder, "pmId" | "triggerId" | "revision"> | { messageId: number }) {
+  if ("messageId" in item) {
+    messages.transition(p, item.messageId, "stopped");
+    return;
+  }
   const rows = db.all<{ id: number }>(
     `SELECT m.id FROM messages m JOIN conversations c ON c.id=m.conversation_id
       WHERE c.kind='pm' AND c.pm_id=? AND m.status IN ('queued','delivered','processing') AND m.status='queued'

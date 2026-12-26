@@ -67,6 +67,7 @@ const CHANGE_RANK: Readonly<Record<ChangeType, number>> = {
 export const fail = (code: LedgerErrorCode, message: string) => new LedgerRequestError(code, message);
 
 export interface LedgerContext {
+  beforeCommit?: (p: Pending) => void;
   workerExit?: import("../worker-exit.ts").WorkerExit;
   db: Db;
   now: () => number;
@@ -166,7 +167,11 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
     active = pending;
     let result: T;
     try {
-      result = db.transaction(() => fn(pending));
+      result = db.transaction(() => {
+        const value = fn(pending);
+        context.beforeCommit?.(pending);
+        return value;
+      });
     } finally {
       active = null;
     }
@@ -239,7 +244,7 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
   };
   const commandBlockReason = (session: Pick<AgentSessionRow, "vendor" | "cwd" | "addDirs">, text: string) =>
     composerBaseOf(session.vendor)?.blockReason(text, options.knownCommands?.(session) ?? null) ?? null;
-  return {
+  const context: LedgerContext = {
     db,
     now,
     log,
@@ -274,6 +279,7 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
     },
     writeGeneration: () => generation,
   };
+  return context;
 }
 
 export function assertHubLimit(id: HubLimitId, value: string | readonly unknown[], target?: string): void {

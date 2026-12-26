@@ -3,6 +3,7 @@ import { finishResourceRecovery, recoveringResources } from "./workers/resource-
 import { prepareResources } from "./task-graphs/resource-recovery.ts";
 import { workCapabilities } from "./trigger-event-gate.ts";
 import { matchTriggerEventIn } from "./trigger-event-match.ts";
+import { reconcileTriggerWakesIn } from "./trigger-wake-currency.ts";
 import { installResourceGuard } from "./workers/resources.ts";
 import { installGraphEvidence } from "./task-groups.ts";
 import { createPmDelivery } from "./pm-delivery.ts";
@@ -31,7 +32,6 @@ import type { LocalLink } from "../sent-files.ts";
 import { getAgentSession } from "../store/index.ts";
 import type { Db } from "../store/index.ts";
 import { createLedgerContext } from "./context.ts";
-import { fail } from "./context.ts";
 import type { LedgerContext, LedgerContextOptions, LedgerFiles, Pending } from "./context.ts";
 import { createResolveFolder, writeFileAtomic as defaultWriteFileAtomic } from "./files.ts";
 import { createLedgerHandover } from "./handover.ts";
@@ -522,8 +522,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     persona.assertConversationNotArchived(id);
     assertWorkerOpenForUser(db, id);
   };
-  const messages = createLedgerMessages(ctx, sessions, {
-    assertUserCanPost,
+  const messages = createLedgerMessages(ctx, sessions, { assertUserCanPost,
     afterUserPost: (p, id, text) => { workers.sideChats.autoTitleIn(p, id, text); handover.userPostedIn(p, id); },
     onIndependentAskCreated: (p, session, message, askOptions) => router.bridgeAskIn(p, session, message, askOptions),
     ownsInput: (id) => turns.ownsInput(id),
@@ -534,6 +533,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     turns: () => turns,
     onHubChecklist: (p, session, event) => reminders.observe(p, session, event),
   });
+  ctx.beforeCommit = p => reconcileTriggerWakesIn(ctx, messages, p);
   const steps = createLedgerSteps(ctx);
   const tools = createLedgerTurnTools(ctx);
   const turns = createLedgerTurns(ctx, {

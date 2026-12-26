@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { sourceOf, type Section } from "./source.ts";
 
 export function useSourceMark(name: "start" | "source", value: string | undefined) {
   return useCallback((node: HTMLElement | null) => {
@@ -18,7 +19,7 @@ export interface Line {
   s1: number;
   stretches: Stretch[];
 }
-export interface BlockShape { lines: Line[]; length: number; height: number; sections: { s0: number; s1: number; start: number; end: number }[] }
+export interface BlockShape { lines: Line[]; length: number; height: number; sections: Section[]; block: WeakRef<HTMLElement> }
 
 const LINE_END = 1;
 /** A line takes at least this many em of time for each em of its height, so that short lines of code or a table do not rush the page. */
@@ -68,7 +69,6 @@ export function shapeOf(block: HTMLElement, em: number): BlockShape {
   const rows = rowsOf(bitsOf(block));
   const sections: BlockShape["sections"] = [];
   const offset = Number(block.dataset.start ?? 0);
-  let section: HTMLElement | null = null;
   let s = 0;
   const lines = rows.map((row, i): Line => {
     const next = rows[i + 1];
@@ -76,31 +76,29 @@ export function shapeOf(block: HTMLElement, em: number): BlockShape {
     const s0 = s;
     for (const { node, left, right } of row.bits.sort((a, b) => a.left - b.left)) {
       const last = stretches.at(-1);
-      const width = (right - left) / em;
+      const from = last ? s + Math.min(GAP_MAX, Math.max(0, left - last.x1) / em) : s;
       if (last && left - last.x1 < 0.6 * em) {
         s += Math.max(0, right - last.x1) / em;
         last.x1 = Math.max(last.x1, right);
         last.s1 = s;
-        continue;
+      } else {
+        const width = (right - left) / em;
+        s = from + (node instanceof Text ? width : Math.min(PICTURE_MAX, width));
+        stretches.push({ x0: left, x1: right, s0: from, s1: s });
       }
-      if (last) s += Math.min(GAP_MAX, (left - last.x1) / em);
-      stretches.push({ x0: left, x1: right, s0: s, s1: (s += node instanceof Text ? width : Math.min(PICTURE_MAX, width)) });
+      const source = sourceOf(node, offset);
+      if (!source) continue;
+      const previous = sections.at(-1);
+      if (previous && previous.start === source.start && previous.end === source.end) previous.s1 = s;
+      else sections.push({ ...source, s0: Math.min(from, s), s1: s, ...(node instanceof Text ? { text: new WeakRef(node) } : {}) });
     }
     const s1 = s;
-    const bit = row.bits[0]!.node;
-    const node = (bit instanceof Element ? bit : bit.parentElement)?.closest<HTMLElement>("[data-source]") ?? null;
-    if (node && node === section) sections.at(-1)!.s1 = s1;
-    else if (node) {
-      const [start, end] = node.dataset.source!.split(":").map(Number);
-      sections.push({ s0, s1, start: offset + start!, end: offset + end! });
-    }
-    section = node;
     const pitch = ((next?.top ?? height + 1.4 * em) - row.top) / em;
     s += Math.max(LINE_END, HEIGHT_COST * Math.min(4, pitch) - (s1 - s0));
     const above = rows[i - 1];
     return { top: above ? above.bottom + 0.6 * Math.max(0, row.top - above.bottom) : -8, bottom: next ? row.bottom + 0.6 * Math.max(0, next.top - row.bottom) : height + 8, s0, s1, stretches };
   });
-  return { lines, length: s, height, sections };
+  return { lines, length: s, height, sections, block: new WeakRef(block) };
 }
 
 export function pointOf(line: Line, s: number): number {

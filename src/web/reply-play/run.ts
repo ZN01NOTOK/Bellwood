@@ -3,6 +3,7 @@ import { REPLY_PLAY } from "../limits.ts";
 import type { Step } from "./cover.ts";
 import type { BlockShape, Columns } from "./lines.ts";
 import { settledLength } from "./settled.ts";
+import { sourcePositions } from "./source.ts";
 
 /** Names one reply to the player. Where messages of several computers stand together, their numbers alone would not do. */
 export type ReplyKey = MessageId | string;
@@ -46,6 +47,7 @@ export class Run {
   /** The space that the page adds around the text at once, and which opens with its first line instead. */
   gap: { readonly el: HTMLElement; readonly px: number } | null = null;
   shapes: BlockShape[] = [];
+  private offsets = new Map<number, number>();
   /** The columns of the tables that began before the whole text was here, by block. */
   readonly columns = new Map<number, Columns>();
   version = 0;
@@ -90,6 +92,10 @@ export class Run {
     this.whole ||= whole;
     const settled = this.whole ? this.text.length : Math.max(this.settled, settledLength(this.text));
     if (settled === this.settled && !whole) return;
+    if (this.hasShown && this.shapes.length) {
+      const { offsetAt } = sourcePositions(this.shapes, this.block);
+      this.offsets = new Map([this.head, ...this.trail.map(({ s }) => s)].map((s) => [s, offsetAt(s)]));
+    }
     this.settled = settled;
     this.changed();
   }
@@ -98,12 +104,14 @@ export class Run {
     this.settled = this.head = this.block = this.height = this.heightSpeed = this.peak = 0;
     this.trail = [];
     this.shapes = [];
+    this.offsets.clear();
     this.columns.clear();
   }
 
   measured(shapes: BlockShape[]): void {
     this.remap(shapes);
     this.shapes = shapes;
+    this.offsets.clear();
   }
 
   // A saved reply can resolve references, remove file links and merge pictures in the same layout.
@@ -115,28 +123,12 @@ export class Run {
     if (!shape || !previous) return;
     const changed = joined || previous.sections.length !== shape.sections.length || previous.sections.some((old, i) => {
       const next = shape.sections[i];
-      return old.start !== next?.start || old.s0 !== next.s0 || old.s1 !== next.s1;
+      return old.start !== next?.start || old.end !== next.end || old.s0 !== next.s0 || old.s1 !== next.s1;
     });
     if (!changed) return;
-    const position = (s: number) => {
-      let i = this.block;
-      while (joined && i < this.shapes.length - 1 && s >= this.shapes[i]!.length) {
-        s -= this.shapes[i]!.length;
-        i++;
-      }
-      const before = this.shapes[i]?.sections.findLast((section) => section.s0 <= s);
-      const passed = before ?? this.shapes.slice(0, i).findLast((block) => block.sections.length)?.sections.at(-1);
-      if (!passed) return 0;
-      const index = shape.sections.findLastIndex((section) => section.start <= passed.start);
-      const after = shape.sections[index];
-      if (!after) return 0;
-      if (after.start < passed.start) return after.s1;
-      // A generated tail can move past new prose without changing the preceding section.
-      if (!joined && before && before.s0 === after.s0 && before.s1 === after.s1) return Math.min(s, shape.sections[index + 1]?.s0 ?? s);
-      const complete = !before || s >= before.s1 - 1e-3;
-      if (complete && after.end <= passed.end) return after.s1;
-      return Math.min(after.s1, after.s0 + Math.max(0, Math.min(s, passed.s1) - passed.s0));
-    };
+    const old = sourcePositions(this.shapes, this.block);
+    const next = sourcePositions(shapes, target);
+    const position = (s: number) => next.distanceAt(this.offsets.get(s) ?? old.offsetAt(s));
     this.head = position(this.head);
     this.trail = this.trail.map(({ t, s }) => ({ t, s: position(s) }));
     this.block = target;

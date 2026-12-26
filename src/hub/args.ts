@@ -92,6 +92,11 @@ export type Options = {
   note?: string;
   clear?: boolean;
   on?: string;
+  event?: string;
+  nth?: string;
+  serial?: string;
+  wake?: boolean;
+  check?: string;
   once?: boolean;
   "max-per-hour"?: string;
   expires?: string;
@@ -188,6 +193,11 @@ export const HUB_ARG_OPTIONS = {
   note: { type: "string" },
   clear: { type: "boolean" },
   on: { type: "string" },
+  event: { type: "string" },
+  nth: { type: "string" },
+  serial: { type: "string" },
+  wake: { type: "boolean" },
+  check: { type: "string" },
   once: { type: "boolean" },
   "max-per-hour": { type: "string" },
   expires: { type: "string" },

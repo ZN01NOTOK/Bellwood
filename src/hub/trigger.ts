@@ -1,6 +1,8 @@
 import { HUB_COMMAND } from "../shared/names.ts";
 import { parseDurationMs } from "../shared/schedule.ts";
-import { UsageError, allowOnly, expectPositionals, idOf, requireStdin, type GroupArgs, type Options, type Parsed } from "./args.ts";
+import { validateTriggerEvent } from "../shared/trigger-event.ts";
+import { UsageError, allowOnly, expectOptionalPositional, expectPositionals, idOf, requireStdin, type GroupArgs, type Options, type Parsed } from "./args.ts";
+import { TRIGGER_EVENT_FLAGS } from "./registry.ts";
 
 const hub = HUB_COMMAND;
 
@@ -18,17 +20,58 @@ function limitsOf(values: Options): Record<string, unknown> {
   return body;
 }
 
+function eventOf(values: Options, what: string) {
+  const { event, role, status, nth, serial, wake, check, "group-id": groupId } = values;
+  const checked = validateTriggerEvent({
+    kind: event,
+    ...(role !== undefined ? { role } : {}),
+    ...(status !== undefined ? { status } : {}),
+    ...(groupId !== undefined ? { groupId: idOf(groupId, what, "任务组") } : {}),
+    ...(nth !== undefined ? { nth: idOf(nth, what, "--nth ") } : {}),
+    ...(serial !== undefined ? { serial: idOf(serial, what, "--serial ") } : {}),
+    ...(wake ? { wake } : {}),
+    ...(check !== undefined ? { check } : {}),
+  });
+  if (!checked.ok) throw new UsageError(checked.error);
+  return checked.value;
+}
+
+function sourceOf(values: Options, what: string) {
+  if (values.event !== undefined) {
+    if (values.on !== undefined) throw new UsageError("--event 和 --on 只能写一个");
+    if (values.once || values.worker !== undefined || values.graph !== undefined) throw new UsageError("--event 不能搭配 --once、--worker 或 --graph");
+    return { event: eventOf(values, what) };
+  }
+  const flag = TRIGGER_EVENT_FLAGS.find(key => values[key] !== undefined);
+  if (flag) throw new UsageError(`--${flag} 要搭配 --event`);
+  return values.on === undefined ? {} : { on: values.on };
+}
+
+function parseTest(rest: string[], values: Options): Parsed {
+  const what = "trigger test";
+  expectOptionalPositional(rest, what);
+  if (rest.length) {
+    allowOnly(values, ["group-id"], what);
+    const body = { triggerId: idOf(rest[0], what, "触发器"),
+      ...(values["group-id"] !== undefined ? { groupId: idOf(values["group-id"], what, "任务组") } : {}) };
+    return { command: "trigger.test", body, textSource: null };
+  }
+  allowOnly(values, [...TRIGGER_EVENT_FLAGS], what);
+  if (values.event === undefined) throw new UsageError(`${hub} ${what} 要触发器编号或 --event <事件>`);
+  return { command: "trigger.test", body: { event: eventOf(values, what) }, textSource: null };
+}
+
 function parseAdd(rest: string[], values: Options): Parsed {
   const what = "trigger add";
-  allowOnly(values, ["name", "on", "once", "max-per-hour", "expires", "graph", "worker", "stdin"], what);
+  allowOnly(values, ["name", "on", "once", "max-per-hour", "expires", "graph", "worker", "stdin", ...TRIGGER_EVENT_FLAGS], what);
   expectPositionals(rest, 0, what);
   if (values.name === undefined) throw new UsageError(`${hub} ${what} 要 --name <名>`);
-  if (values.on === undefined) throw new UsageError(`${hub} ${what} 要 --on <命令>，定时也写在这里，例如 --on "${hub} clock --daily 09:00"`);
+  if (values.on === undefined && values.event === undefined) throw new UsageError(`${hub} ${what} 要 --event <事件> 或 --on <命令>，定时例如 --on "${hub} clock --daily 09:00"`);
   if (values.graph !== undefined && values.worker !== undefined) throw new UsageError("--graph 和 --worker 只能写一个");
   return {
     command: "trigger.add",
     body: {
-      name: values.name, on: values.on,
+      name: values.name, ...sourceOf(values, what),
       ...(values.once === true ? { once: true } : {}),
       ...limitsOf(values),
       ...(values.graph !== undefined ? { graphId: idOf(values.graph, `${what} --graph`, "图") } : {}),
@@ -41,15 +84,15 @@ function parseAdd(rest: string[], values: Options): Parsed {
 
 function parseEdit(rest: string[], values: Options): Parsed {
   const what = "trigger edit";
-  allowOnly(values, ["name", "on", "max-per-hour", "expires", "stdin"], what);
+  allowOnly(values, ["name", "on", "max-per-hour", "expires", "stdin", ...TRIGGER_EVENT_FLAGS], what);
   expectPositionals(rest, 1, what);
   const changes = {
     ...(values.name !== undefined ? { name: values.name } : {}),
-    ...(values.on !== undefined ? { on: values.on } : {}),
+    ...sourceOf(values, what),
     ...limitsOf(values),
   };
   if (Object.keys(changes).length === 0 && values.stdin !== true) {
-    throw new UsageError(`${hub} ${what} 至少要给一项要改的：--name、--on、--max-per-hour、--expires 或 --stdin`);
+    throw new UsageError(`${hub} ${what} 至少要给一项要改的：--name、--event、--on、--max-per-hour、--expires 或 --stdin`);
   }
   const body = { triggerId: idOf(rest[0], what, "触发器"), ...changes };
   return values.stdin === true
@@ -61,6 +104,7 @@ export function parseTriggerCommand({ group, action, rest, values }: GroupArgs):
   if (group !== "trigger") return undefined;
   if (action === "add") return parseAdd(rest, values);
   if (action === "edit") return parseEdit(rest, values);
+  if (action === "test") return parseTest(rest, values);
   if (action === "list") {
     allowOnly(values, [], "trigger list");
     expectPositionals(rest, 0, "trigger list");

@@ -65,14 +65,17 @@ async function probeWorkCapabilities(io: HubIo, target: HubEndpointTarget, token
       io.stderr.write(line(status.message));
       return HUB_EXIT.rejected;
     }
-    if (status?.ok === true && status.data?.role === "pm") return { capabilities: status.data.workCapabilities };
+    if (reply.status === 200 && status?.ok === true && status.data?.role === "pm") return { capabilities: status.data.workCapabilities };
   } catch {
     // Missing or unreadable device capabilities must keep the operation disabled.
   }
   return {};
 }
 
-function capabilityRefusal(required: Protection[], capabilities: WorkCapabilities | undefined): string | null {
+function capabilityRefusal(required: Protection[], capabilities: WorkCapabilities | undefined, triggerEvents: boolean): string | null {
+  if (triggerEvents) {
+    return capabilities?.version === 1 && capabilities.triggerEvents === true ? null : "目标设备不支持内部事件触发器，请升级后重试。未发送操作请求。\n";
+  }
   if (!required.length) {
     return capabilities?.version === 1 && capabilities.workerQueue === true ? null : "目标设备不支持排队派工，请升级后重试。未发送操作请求。\n";
   }
@@ -138,10 +141,11 @@ export async function runHub(io: HubIo): Promise<number> {
     return usage(`${ENV_HUB_SOCK} 不是合法的本机守护进程地址（只允许本机 socket / 命名管道或 tcp://127.0.0.1:<端口>）`, false);
   }
 
-  if (required.length || parsed.body.queue !== undefined) {
+  const triggerEvents = parsed.command === "trigger.test" || parsed.body.event !== undefined;
+  if (required.length || parsed.body.queue !== undefined || triggerEvents) {
     const probed = await probeWorkCapabilities(io, endpointTarget, token);
     if (typeof probed === "number") return probed;
-    const refusal = capabilityRefusal(required, probed.capabilities);
+    const refusal = capabilityRefusal(required, probed.capabilities, triggerEvents);
     if (refusal !== null) {
       io.stderr.write(refusal);
       return HUB_EXIT.rejected;

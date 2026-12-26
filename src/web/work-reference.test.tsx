@@ -9,6 +9,8 @@ import { parseBriefingLink } from "./router-stream.ts";
 import { initialState, reducer } from "./state.ts";
 import { makeConversation, makeProject, makeSnapshot } from "./test-utils.ts";
 import { UnsavedGuardProvider, useRegisterUnsaved, type DiscardQuestion } from "./unsaved-guard.tsx";
+import { useDraftStore, useStagingStore } from "./upload.ts";
+import type { SideChatStart } from "./use-side-chat.ts";
 import { useWorkReference } from "./use-work-reference.ts";
 import { desktopBriefingLink, resolveReference, type ReferenceRequest } from "./work-reference.ts";
 
@@ -158,6 +160,83 @@ it("protects side chat text and files while checking, keeping and confirming wit
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
   act(() => question.onDiscard());
   expect(commit).toHaveBeenCalledExactlyOnceWith({ kind: "worker", device: "", conversationId: 90 });
+});
+
+function emptySideChat() {
+  const { local, model } = setup();
+  const { result } = renderHook(() => ({ store: useStagingStore<string>(), texts: useDraftStore<string>(false) }));
+  const { store, texts } = result.current;
+  const start = (): SideChatStart => ({
+    draft: { deviceKey: "", pmId: 1, pmConversationId: 1, returnTarget: { kind: "conversation" } },
+    text: texts.of("side"), staging: store.of("side"), submit: vi.fn(), busy: false, error: "", failure: null,
+  });
+  const commit = vi.fn(() => store.retain(key => key !== "side"));
+  let question!: DiscardQuestion;
+  const hook = renderHook((start: SideChatStart) => useWorkReference(model, commit, start), {
+    initialProps: start(),
+    wrapper: ({ children }) => <UnsavedGuardProvider confirm={q => { question = q; return null; }}>{children}</UnsavedGuardProvider>,
+  });
+  const read = (key = "side") => {
+    const pending = deferred();
+    const file = new File(["data"], "inside.txt");
+    store.of(key).add(pending.promise.then(() => ({ files: [file], skipped: [] })));
+    return pending.resolve;
+  };
+  return { local, store, commit, hook, start, read, question: () => question };
+}
+
+it("checks the current folder read after lookup and protects its files after keeping the draft", async () => {
+  const { local, store, hook, read, question, commit } = emptySideChat();
+  const lookup = deferred();
+  local.lookupReference.mockReturnValue(lookup.promise);
+  act(() => hook.result.current.open(ref));
+  const finish = read();
+  expect(question().open).toBe(false);
+  local.state.conversations[90] = worker(90, 19);
+  await act(async () => lookup.resolve());
+  expect(question().open).toBe(true);
+  act(() => question().onKeep());
+  await act(async () => finish());
+  expect(store.of("side").files[0]?.file.name).toBe("inside.txt");
+  await act(async () => hook.result.current.open(ref));
+  expect(question().open).toBe(true);
+  expect(commit).not.toHaveBeenCalled();
+});
+
+it("ignores missing targets and isolates a replacement draft from a discarded folder", async () => {
+  const { store, hook, start, read, question, commit } = emptySideChat();
+  const finish = read();
+  const other = read("other");
+  await act(async () => hook.result.current.open(ref));
+  expect(hook.result.current.notice?.text).toBe("Worker unavailable");
+  expect(question().open).toBe(false);
+  const valid = { ...ref, id: 17 };
+  await act(async () => hook.result.current.open(valid));
+  expect(question().open).toBe(true);
+  act(() => question().onDiscard());
+  expect(commit).toHaveBeenCalledOnce();
+  hook.rerender(start());
+  await act(async () => finish());
+  expect(store.of("side").files).toEqual([]);
+  await act(async () => hook.result.current.open(valid));
+  expect(question().open).toBe(false);
+  expect(commit).toHaveBeenCalledTimes(2);
+  await act(async () => other());
+  expect(store.of("other").files[0]?.file.name).toBe("inside.txt");
+});
+
+it("drops a late lookup after replacing the draft at the same address", async () => {
+  const { local, hook, start, read, question, commit } = emptySideChat();
+  const lookup = deferred();
+  local.lookupReference.mockReturnValue(lookup.promise);
+  act(() => hook.result.current.open(ref));
+  hook.rerender(start());
+  const finish = read();
+  local.state.conversations[90] = worker(90, 19);
+  await act(async () => lookup.resolve());
+  expect(question().open).toBe(false);
+  expect(commit).not.toHaveBeenCalled();
+  await act(async () => finish());
 });
 
 it.each(["settings", "menu", "offline", "restart", "close"])("drops a pending lookup on %s", async reason => {

@@ -66,7 +66,7 @@ export function useWorkReference(model: ShellModel, commit: (to: Destination) =>
       setNotice(null);
       // The confirmation itself accepts pointer and keyboard input. Only a change of visit or access invalidates it.
       const editing = current.current.draft;
-      const release = register(() => !!editing && (!!editing.text.get() || editing.staging.files.length > 0));
+      const release = register(() => !!editing && (!!editing.text.get() || editing.staging.hasAttachments()));
       guard(() => {
         const now = current.current;
         if (intent.current !== token || now.model.navigation.nav !== nav || now.draft?.draft !== editing?.draft) return;

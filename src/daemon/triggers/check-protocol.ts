@@ -1,17 +1,18 @@
 import type { TriggerCheckResult } from "../../shared/trigger-event.ts";
 import { z } from "zod";
 import {
-  MAX_NAME_CHARS, MAX_NODE_ARTIFACT_COMMIT_CHARS, REVIEW_PR_URL_MAX_CHARS, TASK_GROUP_SCAN_ROWS,
+  MAX_NODE_ARTIFACT_COMMIT_CHARS, REVIEW_PR_URL_MAX_CHARS, TASK_GROUP_SCAN_ROWS,
   TRIGGER_CHECK_INPUT_BYTES, TRIGGER_CHECK_OUTPUT_BYTES, TRIGGER_EVENT_REASON_MAX_CHARS,
 } from "../../shared/limits.ts";
 import { REVIEW_VERDICTS } from "../../shared/review.ts";
 import { WORKER_REPORT_STATUSES } from "../../shared/worker.ts";
+import { checkWorkerRoleName, normalizeWorkerRoleName } from "../../shared/worker-role-name.ts";
 
 const id = z.int().positive();
 const fact = z.object({
   kind: z.enum(["report", "review-result", "turn-failed"]),
   workerId: id,
-  role: z.string().max(MAX_NAME_CHARS).nullable(),
+  role: z.string().transform(normalizeWorkerRoleName).refine((name) => checkWorkerRoleName(name) === null).nullable(),
   status: z.enum([...WORKER_REPORT_STATUSES, ...REVIEW_VERDICTS, "failed"]).nullable(),
 });
 const eventSchema = fact.extend({

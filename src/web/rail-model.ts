@@ -1,10 +1,10 @@
-import { LOCAL_DEVICE, type DeviceKey, type DeviceStatus } from "./devices.ts";
+import type { DeviceKey, DeviceStatus } from "./devices.ts";
 import type { QuotaVendor } from "./selectors.ts";
 
-// Invariant: rail data is derived only from the device list, the asking set, and quota usage; results are cached per input.
+// Invariant: rail data is derived only from the device list, the card counts, and quota usage; results are cached per input.
 
 const EMPTY_RAIL_COMPUTERS: readonly RailComputer[] = [];
-const railComputersCache = new WeakMap<readonly RailComputerInput[], WeakMap<ReadonlySet<string>, readonly RailComputer[]>>();
+const railComputersCache = new WeakMap<readonly RailComputerInput[], WeakMap<ReadonlyMap<DeviceKey, number>, readonly RailComputer[]>>();
 const quotaMeterCache = new WeakMap<readonly QuotaVendor[], QuotaMeter | null>();
 
 export interface RailComputerInput {
@@ -15,7 +15,7 @@ export interface RailComputerInput {
 }
 
 export interface RailComputer extends RailComputerInput {
-  /** Unanswered asks on this computer. */
+  /** Cards waiting for an answer on this computer. */
   badge: number;
 }
 
@@ -28,34 +28,23 @@ export interface QuotaMeter {
 }
 
 /**
- * Precondition: asking holds conversationKey values across every computer.
  * Postcondition: returns an empty array when computers is empty; otherwise one cell per computer in input order with
- * its ask count; returns the same array for the same inputs.
+ * its count of waiting cards; returns the same array for the same inputs.
  */
-export function railComputersOf(computers: readonly RailComputerInput[], asking: ReadonlySet<string>): readonly RailComputer[] {
+export function railComputersOf(computers: readonly RailComputerInput[], cardCounts: ReadonlyMap<DeviceKey, number>): readonly RailComputer[] {
   if (computers.length === 0) return EMPTY_RAIL_COMPUTERS;
 
-  let byAsking = railComputersCache.get(computers);
-  const hit = byAsking?.get(asking);
+  let byCounts = railComputersCache.get(computers);
+  const hit = byCounts?.get(cardCounts);
   if (hit !== undefined) return hit;
 
-  const counts = new Map<DeviceKey, number>();
-  for (const convKey of asking) {
-    const slash = convKey.indexOf("/");
-    const deviceKey = (slash === -1 ? LOCAL_DEVICE : convKey.slice(0, slash)) as DeviceKey;
-    counts.set(deviceKey, (counts.get(deviceKey) ?? 0) + 1);
-  }
+  const cells: readonly RailComputer[] = computers.map((computer) => ({ ...computer, badge: cardCounts.get(computer.key) ?? 0 }));
 
-  const cells: readonly RailComputer[] = computers.map((computer) => ({
-    ...computer,
-    badge: counts.get(computer.key) ?? 0,
-  }));
-
-  if (!byAsking) {
-    byAsking = new WeakMap();
-    railComputersCache.set(computers, byAsking);
+  if (!byCounts) {
+    byCounts = new WeakMap();
+    railComputersCache.set(computers, byCounts);
   }
-  byAsking.set(asking, cells);
+  byCounts.set(cardCounts, cells);
   return cells;
 }
 

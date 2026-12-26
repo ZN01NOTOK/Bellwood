@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,8 +9,8 @@ import { Chip } from "./chip.tsx";
 import { TargetCollapsible } from "./collapsible.tsx";
 import { Empty, EndBar, LoadFailed } from "./empty.tsx";
 import { Loader } from "./loader.tsx";
-import { ChoiceList, CommandList, commandListProps, Menu, MenuChoice, MenuItem, moveCommand } from "./menu.tsx";
-import { ChecklistRow, GroupTitle, QuietLine, Row, TargetFileCard } from "./row.tsx";
+import { CommandList, commandListProps, Menu, MenuBranch, MenuBranches, MenuChoice, MenuItem, moveCommand } from "./menu.tsx";
+import { ChecklistRow, FailedRow, GroupTitle, QuietLine, Row, TargetFileCard } from "./row.tsx";
 import { TargetSwitch } from "./switch.tsx";
 import { Folder, Plus } from "./target-icons.ts";
 
@@ -60,7 +60,32 @@ it("opens a row from the mouse and the keyboard, but never while it is off", asy
 it("shows a row without onClick as text", () => {
   render(<Row name="Only shown" end="2h" />);
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
-  expect(screen.getByText("Only shown")).toHaveAttribute("title", "Only shown");
+  expect(screen.getByText("Only shown")).toBeInTheDocument();
+});
+
+it("keeps the line of a failed read while it is read again, and takes no second press", async () => {
+  const again = vi.fn();
+  const { rerender } = render(<FailedRow name="Couldn’t load more" onRetry={again} />);
+  const button = screen.getByRole("button", { name: "Try again" });
+  await userEvent.click(button);
+  rerender(<FailedRow name="Couldn’t load more" busy onRetry={again} />);
+  await userEvent.click(button);
+  expect(again).toHaveBeenCalledTimes(1);
+  expect(button).toHaveFocus();
+  expect(screen.getByText("Couldn’t load more")).toBeInTheDocument();
+});
+
+it("marks finished work with the same check as a finished step", () => {
+  const { container } = render(<>
+    <GroupTitle name="History" />
+    <Row name="#18 Reproduce the charge" state="done" end="13:26" />
+    <Row name="#16 Cache in the database" state="error" end="Gave up" />
+    <Row name="#15 Ended without a report" end="Yesterday" />
+    <ChecklistRow state="done">Reproduce the charge</ChecklistRow>
+  </>);
+  const [history, step] = screen.getAllByRole("img", { name: "Done" });
+  expect(history!.outerHTML).toBe(step!.outerHTML);
+  expect([...container.querySelectorAll("[data-mark]")].map((mark) => mark.getAttribute("data-mark"))).toEqual(["done", "error", "done"]);
 });
 
 it("folds a group and says whether it is open", async () => {
@@ -133,20 +158,37 @@ it("walks a menu with the keyboard and gives the focus back", async () => {
   expect(chip).toHaveFocus();
 });
 
-it("moves through a choice list, skips what is off and picks with Enter", async () => {
+it("opens the choices of a row beside it at the checked one, and goes back to the row", async () => {
   const pick = vi.fn();
-  const items = [{ id: "a", name: "Alpha" }, { id: "b", name: "Beta", end: "Not signed in", disabled: true }, { id: "c", name: "Gamma" }, { id: "m", name: "Manage", action: true }];
-  const { rerender } = render(<ChoiceList autoFocus label="Provider" items={items} value="a" onPick={pick} />);
-  expect(screen.getByRole("menuitemradio", { name: "Alpha" })).toHaveFocus();
+  const view = (off = false) => (
+    <MenuBranches label="Settings">
+      <MenuBranch name="Alpha" value="One">
+        <MenuChoice name="Zero" checked={false} onSelect={() => pick("zero")} />
+        <MenuChoice name="One" checked onSelect={() => pick("one")} />
+        <MenuChoice name="Two" checked={false} disabled onSelect={() => pick("two")} />
+        <MenuChoice name="Three" checked={false} onSelect={() => pick("three")} />
+      </MenuBranch>
+      <MenuBranch name="Beta" disabled>{null}</MenuBranch>
+      <MenuBranch name="Gamma" disabled={off}><MenuItem name="Do it" onSelect={() => pick("do")} /></MenuBranch>
+    </MenuBranches>
+  );
+  const { rerender } = render(view());
+  const alpha = screen.getByRole("menuitem", { name: "Alpha: One" });
+  alpha.focus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(screen.getByRole("menuitemradio", { name: "One" })).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  expect(pick.mock.calls).toEqual([["three"]]);
+  await waitFor(() => expect(alpha).toHaveFocus());
   await userEvent.keyboard("{ArrowDown}");
-  expect(screen.getByRole("menuitemradio", { name: "Gamma" })).toHaveFocus();
-  await userEvent.keyboard("{Enter}{End}{Enter}{ArrowDown}");
-  expect(pick.mock.calls).toEqual([["c"], ["m"]]);
-  expect(screen.getByRole("menuitemradio", { name: "Alpha" })).toHaveFocus();
-  await userEvent.click(screen.getByRole("menuitemradio", { name: /Beta/ }));
-  rerender(<ChoiceList disabled label="Provider" items={items} value="a" onPick={pick} />);
-  await userEvent.click(screen.getByRole("menuitemradio", { name: "Gamma" }));
-  expect(pick).toHaveBeenCalledTimes(2);
+  const gamma = screen.getByRole("menuitem", { name: "Gamma" });
+  expect(gamma).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(screen.getByRole("menuitem", { name: "Do it" })).toBeInTheDocument();
+  rerender(view(true));
+  expect(screen.queryByRole("menuitem", { name: "Do it" })).not.toBeInTheDocument();
+  rerender(view());
+  expect(screen.queryByRole("menuitem", { name: "Do it" })).not.toBeInTheDocument();
 });
 
 it("keeps the focus in the text box while a command list moves", async () => {
@@ -241,9 +283,11 @@ it("opens and removes a file with two buttons side by side, and shows its upload
 });
 
 it("shows what runs now and what a checklist still needs", () => {
-  render(<><QuietLine working time="12s" onOpen={() => {}}>Running tests</QuietLine><QuietLine expanded onOpen={() => {}}>Worked for 3m</QuietLine><ChecklistRow done>Read the code</ChecklistRow><ChecklistRow>Add a test</ChecklistRow></>);
+  render(<><QuietLine working time="12s" onOpen={() => {}}>Running tests</QuietLine><QuietLine expanded onOpen={() => {}}>Worked for 3m</QuietLine><ChecklistRow state="done">Read the code</ChecklistRow><ChecklistRow state="now">Add a test</ChecklistRow><ChecklistRow>Ship it</ChecklistRow></>);
   expect(screen.getByRole("button", { name: /Running tests\s*12s/ })).not.toHaveAttribute("aria-expanded");
   expect(screen.getByRole("button", { name: "Worked for 3m" })).toHaveAttribute("aria-expanded", "true");
+  expect([...document.querySelectorAll(".status-shimmer")].map((words) => words.firstChild?.textContent)).toEqual(["Running tests"]);
   expect(screen.getByRole("img", { name: "Done" }).parentElement).toHaveTextContent("Read the code");
-  expect(screen.getByRole("img", { name: "Not done" }).parentElement).toHaveTextContent("Add a test");
+  expect(screen.getAllByRole("img", { name: "Not done" }).map((mark) => mark.parentElement!.textContent)).toEqual(["Add a test", "Ship it"]);
+  expect([...document.querySelectorAll('[aria-current="step"]')].map((row) => row.textContent)).toEqual(["Add a test"]);
 });

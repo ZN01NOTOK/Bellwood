@@ -3,10 +3,12 @@ import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import { resetAutoReloadForTests } from "./auto-reload.ts";
+import { holdsLeaving } from "./leave-checks.ts";
 import { queryClient, resetQueryClient } from "./query-client.ts";
 import { FIRST, OTHER, REPLACED, WORKER, fleet, hear, paired, serve, settle, type Project, type World } from "./test-fleet.ts";
+import { heldFolder } from "./test-folders.ts";
 import { OSAKA, SELF, TOKYO, device } from "./test-reads.ts";
-import { FakeWebSocket, fakeDropData, fakeFileEntry, fakeFolderEntry, installFakeWebSocket, makeAttachment } from "./test-utils.ts";
+import { FakeWebSocket, installFakeWebSocket, makeAttachment } from "./test-utils.ts";
 
 /** Names of the files whose upload has started, over every world served. */
 let uploaded: string[];
@@ -39,17 +41,13 @@ async function change(world: World) {
 const file = (name: string) => new File(["x"], name, { type: "text/plain" });
 /** Files the browser hands over only when the function returned is called. */
 type Start = (name: string, broken?: boolean) => () => void;
-const inFolder = (add: (data: ReturnType<typeof fakeDropData>) => void): Start => (name, broken) => {
-  const folder = fakeFolderEntry("folder", [fakeFileEntry(file(name))], { broken }) as FileSystemDirectoryEntry;
-  let give!: () => void;
-  const given = new Promise<void>((resolve) => { give = resolve; });
-  const createReader = () => {
-    const reader = folder.createReader();
-    return { readEntries: (...answer: Parameters<typeof reader.readEntries>) => void given.then(() => reader.readEntries(...answer)) };
-  };
-  add(fakeDropData([{ ...folder, createReader } as FileSystemEntry]));
+const inFolder = (add: (data: ReturnType<typeof heldFolder>["data"]) => void): Start => (name, broken) => {
+  const { data, give } = heldFolder([name], { broken });
+  add(data);
   return give;
 };
+/** Why the page may not load again for another desktop, of the files handed over here. */
+const held = () => (["reading", "files"] as const).filter(holdsLeaving);
 const ways = {
   "dropped in a folder": inFolder((dataTransfer) => fireEvent.drop(composer(), { dataTransfer })),
   "pasted in a folder": inFolder((clipboardData) => fireEvent.paste(composer(), { clipboardData })),
@@ -109,12 +107,14 @@ describe.each(PLACES)("files for %s", (place) => {
     return ways[way]("old.txt", broken);
   };
 
-  it.each(WAYS)("%s never reach the project that replaced theirs", async (way) => {
+  it.each(WAYS)("%s never reach the project that replaced theirs, and hold nothing up from then on", async (way) => {
     const give = await start(way);
+    expect(held()).toEqual(way === "chosen in a dialog" ? [] : ["reading"]);
     await change(world(REPLACED, OTHER));
+    expect(held()).toEqual([]);
     await prepare();
     await hand(give);
-    expect([staged(), errors()]).toEqual([[], []]);
+    expect([staged(), errors(), held()]).toEqual([[], [], []]);
     await add("new.txt");
     expect(staged()).toEqual(["new.txt"]);
     press("Send");
@@ -145,7 +145,7 @@ describe.each(PLACES)("files for %s", (place) => {
 
   it("say why a folder was skipped, but not to the next project", async () => {
     await hand(await start("dropped in a folder", true));
-    expect(errors()).toEqual([expect.stringContaining("Couldn't read folder")]);
+    expect([errors(), held()]).toEqual([[expect.stringContaining("Couldn't read folder")], []]);
     const give = ways["dropped in a folder"]("old.txt", true);
     await change(world(REPLACED, OTHER));
     await prepare();
@@ -163,9 +163,10 @@ describe.each<[string, World]>([
     await open(fleet(), `#/d/${TOKYO}/c/1`);
     const give = ways[way]("old.txt");
     await change(after);
+    expect(held()).toEqual([]);
     await change(fleet({ devices: after.devices ?? paired(), account: after.account ?? "a" }));
     await hand(give);
-    expect([staged(), errors()]).toEqual([[], []]);
+    expect([staged(), errors(), held()]).toEqual([[], [], []]);
   });
 });
 
@@ -173,9 +174,12 @@ it.each(WAYS)("files %s are kept while their computer is away", async (way) => {
   await open(fleet(), `#/d/${TOKYO}/c/1`);
   const [early, late] = [ways[way]("early.txt"), way === "chosen in a dialog" ? undefined : ways[way]("late.txt")];
   act(() => FakeWebSocket.instances.filter((ws) => ws.readyState === 1 && ws.url.includes(TOKYO)).forEach((ws) => ws.drop()));
+  expect(held()).toEqual(late ? ["reading"] : []);
   await hand(early);
+  expect(held()).toEqual(late ? ["reading", "files"] : ["files"]);
   await hear(fleet());
   if (late) await hand(late);
+  expect(held()).toEqual(["files"]);
   expect(staged()).toEqual(late ? ["early.txt", "late.txt"] : ["early.txt"]);
 });
 
@@ -198,9 +202,10 @@ it.each(WAYS)("files %s for a side chat go with it when it is closed unsent", as
   const give = ways[way]("old.txt");
   fireEvent.click(last('button[aria-label^="Back to"]'));
   await settle();
+  expect(held()).toEqual([]);
   await openSideChat();
   await hand(give);
-  expect([staged(), errors()]).toEqual([[], []]);
+  expect([staged(), errors(), held()]).toEqual([[], [], []]);
 });
 
 it.each(WAYS)("files %s for Router stay when a project ends, as those already there do", async (way) => {

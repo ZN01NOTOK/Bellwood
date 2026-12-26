@@ -37,6 +37,21 @@ export function formatQuotaReset(resetsAtSeconds: number, now: Date = new Date()
   return d.toDateString() === now.toDateString() ? time : `${d.getMonth() + 1}/${d.getDate()} ${time}`;
 }
 
+const SHORT_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const LONG_DATE = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", day: "numeric" });
+const clock = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+/** The time on the same day, and the day alone on any other. */
+export function formatDateShort(ms: number, now: Date = new Date()): string {
+  const d = new Date(ms);
+  return d.toDateString() === now.toDateString() ? clock(d) : SHORT_DATE.format(d);
+}
+
+export function formatDateTimeLong(ms: number): string {
+  const d = new Date(ms);
+  return `${LONG_DATE.format(d)} at ${clock(d)}`;
+}
+
 export function formatTokens(count: number): string {
   return `${formatCount(count)} ${count === 1 ? "token" : "tokens"}`;
 }
@@ -251,4 +266,10 @@ export function formatArchiveRemaining(archivedAt: number, now: number): string 
   const remainingMs = Math.max(0, archivedAt + PM_ARCHIVE_RETENTION_MS - now);
   const days = Math.max(1, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)));
   return `Deletes in ${days}d`;
+}
+
+export function archiveDaysLeft(archivedAt: number, now: number): string | undefined {
+  // A screen keeps its time for up to a minute, so it can be earlier than an archive that just happened.
+  const days = Math.ceil((archivedAt + PM_ARCHIVE_RETENTION_MS - Math.max(now, archivedAt)) / (24 * 60 * 60 * 1000));
+  return days > 0 ? `${days} ${days === 1 ? "day" : "days"} left` : undefined;
 }

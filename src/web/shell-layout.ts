@@ -8,6 +8,7 @@ import {
   SHELL_LIST_REM,
   SHELL_PANEL_REM,
 } from "./limits.ts";
+import { useDesktopStart } from "./desktop-start.ts";
 import { DEFAULT_UI_SCALE, subscribeUiScale, UI_SCALE_ROOT_PX, type UiScale } from "./ui-scale.ts";
 import { MOBILE_SHELL_QUERY, useMediaQuery } from "./useMediaQuery.ts";
 
@@ -47,7 +48,9 @@ export function useRootRemPx(): number {
 }
 
 export function useMobileShell(): boolean {
-  return useMediaQuery(MOBILE_SHELL_QUERY);
+  const started = useDesktopStart((start) => start.mobile);
+  const now = useMediaQuery(MOBILE_SHELL_QUERY);
+  return started ?? now;
 }
 
 /** Active desktop column arrangement used to compute the minimum non-overlapping viewport width. */

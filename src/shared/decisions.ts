@@ -31,7 +31,7 @@ export type PendingDecisionSource =
       blockedNodeCount: number;
       nextNodeTitles: string[];
       recommended: string | null;
-      checkpoint?: boolean;
+      checkpoint: boolean;
     }
   | {
       kind: "router_item";
@@ -225,7 +225,7 @@ function gateDecisionsOf(graphs: readonly TaskGraph[], lookups: DecisionLookups,
           blockedNodeCount,
           nextNodeTitles,
           recommended: node.gateRecommended,
-          ...(node.gateCheckpoint ? { checkpoint: true } : {}),
+          checkpoint: node.gateCheckpoint === true,
         },
       });
     }

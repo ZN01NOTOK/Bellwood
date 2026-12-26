@@ -1,6 +1,7 @@
 import { LRUCache } from "lru-cache";
 import { createStore, useStore } from "zustand";
 import type { MessageId, PendingDecision, TaskGraphId, TaskNodeKey } from "../shared/index.ts";
+import { registerLeaveCheck } from "./leave-checks.ts";
 import { DECISION_DRAFTS_MAX } from "./limits.ts";
 import { cardTarget, onReadScopeRemoved, readDevice, scopeCovers, type CardOwner, type ReadScope } from "./read-scope.ts";
 
@@ -15,6 +16,7 @@ interface Draft {
 
 const cache = new LRUCache<string, Draft>({ max: DECISION_DRAFTS_MAX });
 const store = createStore<DecisionDraftsState>(() => ({ drafts: {} }));
+registerLeaveCheck("unsaved", () => cache.size > 0);
 
 function snapshotCache(): Readonly<Record<string, string>> {
   const next: Record<string, string> = {};
@@ -83,9 +85,6 @@ export function resetDecisionDrafts(): void {
   cache.clear();
   store.setState({ drafts: {} });
 }
-
-/** Names what is sent for a card by the owner of the card. */
-export const cardAnswerKey = (device: string | null, owner: CardOwner) => ["card-answer", device, owner] as const;
 
 function ownsDraft(scope: ReadScope, key: string, { owner }: Draft): boolean {
   if (scope.kind === "session") return true;

@@ -1,0 +1,10 @@
+/* The conversation keeps its narrowest width under the right column, so its rows are not measured at zero. */
+[data-look="new"][data-area="workbench"] .nw-covered { min-width: 20rem; }
+[data-look="new"][data-area="workbench"] .nw-projects { width: 15.5rem; max-width: 100%; }
+[data-look="new"][data-area="workbench"] .nw-project-end { max-width: 6rem; }
+[data-look="new"][data-area="workbench"] .nw-usage { width: 15rem; max-width: 100%; }
+[data-look="new"][data-area="workbench"] .nw-usage-wait { height: 10rem; }
+[data-look="new"][data-area="workbench"] .nw-usage-note { height: 10rem; padding-top: 2.5rem; }
+[data-look="new"][data-area="workbench"] .nw-footer { gap: 0.125rem; }
+[data-look="new"][data-area="workbench"] .nw-capabilities { width: 17.5rem; max-width: 100%; max-height: 34rem; }
+[data-look="new"][data-area="workbench"] .nw-folder-choice { width: 23rem; max-width: 100%; }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseServerMessage, reconnectDelay } from "./connection.ts";
 import type { TurnSummary } from "../shared/turn.ts";
-import { formatArchiveRemaining, formatTime } from "./format.ts";
+import { archiveDaysLeft, formatArchiveRemaining, formatTime } from "./format.ts";
 import {
   CHANGE_TYPES,
   DEFAULT_AGENT_VENDOR,
@@ -822,6 +822,14 @@ describe("触发器：快照带上，变化实时更新", () => {
 });
 
 describe("归档项目经理状态与提醒（pm.removed、formatArchiveRemaining、提醒过滤）", () => {
+  it("counts at most the whole retention, also on a screen whose time is a little old", () => {
+    const day = 24 * 60 * 60 * 1000;
+    expect(archiveDaysLeft(100_000, 60_000)).toBe("7 days left");
+    expect(archiveDaysLeft(100_000, 100_000)).toBe("7 days left");
+    expect(archiveDaysLeft(100_000, 100_000 + 6 * day)).toBe("1 day left");
+    expect(archiveDaysLeft(100_000, 100_000 + 7 * day)).toBeUndefined();
+  });
+
   it("formatArchiveRemaining：向上取整剩余天数，最少显示 1 天后删除", () => {
     const t0 = 1_000_000;
     expect(formatArchiveRemaining(t0, t0)).toBe("Deletes in 7d");
@@ -986,9 +994,8 @@ describe("Router 与 TaskGraph 增量状态演进", () => {
     expect(s.activeTaskGraphs.map((g) => g.id)).toEqual([9]);
     s = applyChange(s, changeOf(19, "task_graph.updated", { graph: { ...baseGraph, status: "completed", completedAt: 120 } }));
     expect(s.activeTaskGraphs).toEqual([]);
-    expect(s.pendingCardsRev[1]).toBe(19);
-    s = applyChange(s, changeOf(20, "task_graph.updated", { graph: { ...baseGraph, id: 10, status: "cancelled", completedAt: 125 } }));
-    expect(s.pendingCardsRev[1]).toBe(20);
+    // Progress without a question leaves the project's waiting list alone.
+    expect(s.pendingCardsRev[1]).toBeLessThan(18);
   });
 
   it("时间流近窗永远是连续的最新一段：created 插到前面并按 ROUTER_STREAM_LIVE_MAX 裁剪，updated 只更新近窗里已有的记录", () => {

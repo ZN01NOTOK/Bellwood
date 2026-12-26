@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { computePaneLayout, Pane, PaneGroup, PaneHandle, TargetPane, TargetPaneGroup, TargetPaneHandle } from "./resizable.tsx";
+import { computePaneLayout, TargetPane, TargetPaneGroup, TargetPaneHandle } from "./panes.tsx";
+import { Pane, PaneGroup, PaneHandle } from "./resizable.tsx";
 
 function mockHorizontalLayout(groupWidth = 1400, sepWidth = 2, rootPx = 16) {
   document.documentElement.style.fontSize = `${rootPx}px`;
@@ -384,5 +385,22 @@ describe("target panes", () => {
     expect(rem).toBeLessThanOrEqual(24);
     fireEvent.doubleClick(handle);
     expect(reset).toHaveBeenCalledTimes(1);
+  });
+
+  it("draw the list on the side surface and the others on the base", () => {
+    mockHorizontalLayout(1400, 0);
+    const styles = document.head.appendChild(document.createElement("style"));
+    const lines = readFileSync("src/web/ui/target.css", "utf8").split("\n").filter((line) => /\.t-pane \{/.test(line)).join("\n");
+    // jsdom leaves out a background that is a variable.
+    styles.textContent = lines.replaceAll("var(--t-side)", "rgb(1, 1, 1)").replaceAll("var(--t-base)", "rgb(2, 2, 2)");
+    render(
+      <TargetPaneGroup id="target">
+        <TargetPane id="list" surface="side" minRem={13} maxRem={20}>list</TargetPane>
+        <TargetPane id="chat" minRem={30}>chat</TargetPane>
+      </TargetPaneGroup>,
+    );
+    const surfaceOf = (text: string) => getComputedStyle(screen.getByText(text).closest(".t-pane")!).backgroundColor;
+    expect([surfaceOf("list"), surfaceOf("chat")]).toEqual(["rgb(1, 1, 1)", "rgb(2, 2, 2)"]);
+    styles.remove();
   });
 });

@@ -7,7 +7,7 @@ interface Press {
   readonly counts: boolean;
 }
 
-type ButtonEvents = Pick<React.DOMAttributes<HTMLButtonElement>, "onPointerDown" | "onPointerUp" | "onPointerCancel" | "onKeyDown" | "onKeyUp" | "onBlur" | "onClick">;
+export type ButtonEvents = Pick<React.DOMAttributes<HTMLButtonElement>, "onPointerDown" | "onPointerUp" | "onPointerCancel" | "onKeyDown" | "onKeyUp" | "onBlur" | "onClick">;
 
 function pointerPresses() {
   const pending = new Map<number, Press>();
@@ -39,17 +39,24 @@ function pointerPresses() {
   };
 }
 
-export function usePressGuard(subject: string, settle = SETTLE_MS): (action: string, run: () => void, open?: boolean) => ButtonEvents {
+/** Whether an event came after this subject had stood still for long enough. */
+export function useSettled(subject: string, settle = SETTLE_MS): (event: Pick<React.SyntheticEvent, "timeStamp">) => boolean {
   const since = useRef(Number.POSITIVE_INFINITY);
+  useLayoutEffect(() => {
+    since.current = performance.now();
+  }, [subject]);
+  // The event can be older than now: a press that waited behind the change it was not meant for.
+  return (event) => Math.min(event.timeStamp, performance.now()) - since.current >= settle;
+}
+
+export function usePressGuard(subject: string, settle = SETTLE_MS): (action: string, run: () => void, open?: boolean) => ButtonEvents {
+  const settledAt = useSettled(subject, settle);
   const pointers = useRef<ReturnType<typeof pointerPresses> | null>(null);
   const key = useRef<(Press & { key: string }) | null>(null);
   useLayoutEffect(() => {
-    since.current = performance.now();
     pointers.current = null;
     if (key.current) key.current = { ...key.current, counts: false };
   }, [subject]);
-  // The event can be older than now: a press that waited behind the change it was not meant for.
-  const settledAt = (event: React.SyntheticEvent) => Math.min(event.timeStamp, performance.now()) - since.current >= settle;
   return (action, run, open = true) => ({
     onPointerDown: (event) => {
       const active = pointers.current ??= pointerPresses();

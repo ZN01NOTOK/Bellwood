@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ATTACHMENTS_TOO_MANY_MESSAGE, MAX_ATTACHMENTS_PER_MESSAGE, MAX_UPLOAD_BYTES, UPLOAD_CLIENT_CONCURRENCY } from "../shared/index.ts";
 import { localClient } from "./client.ts";
 import { fakeDropData, fakeFileEntry, fakeFolderEntry } from "./test-utils.ts";
-import { formatBytes, readDropped, stageFiles, uploadThenSend, useDraftStore, type DroppedData } from "./upload.ts";
+import { formatBytes, readDropped, stageFiles, uploadThenSend, useDraftStore, type DroppedData, type IncomingFiles } from "./upload.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -58,21 +58,26 @@ describe("加文件时检查", () => {
 });
 
 describe("读拖进来、粘进来的文件和文件夹", () => {
-  const read = (data: DroppedData) =>
-    new Promise<{ names: string[]; skipped: string[] }>((resolve) =>
-      readDropped(data, (files, skipped) => resolve({ names: files.map((f) => f.name), skipped })),
-    );
+  const read = async (data: DroppedData) => {
+    const deliver = vi.fn<(incoming: IncomingFiles) => void>();
+    readDropped(data, deliver);
+    // A folder is handed over at once too, so its reading counts for whoever took it.
+    expect(deliver).toHaveBeenCalledTimes(1);
+    const incoming = await deliver.mock.calls[0]![0];
+    const { files, skipped } = Array.isArray(incoming) ? { files: incoming, skipped: [] } : incoming;
+    return { names: files.map((f) => f.name), skipped };
+  };
 
   it("只有文件：同步交出去，不等", () => {
     const deliver = vi.fn();
     readDropped(fakeDropData([file("a.txt"), file("b.png")]), deliver);
-    expect(deliver).toHaveBeenCalledWith([expect.objectContaining({ name: "a.txt" }), expect.objectContaining({ name: "b.png" })], []);
+    expect(deliver).toHaveBeenCalledWith([expect.objectContaining({ name: "a.txt" }), expect.objectContaining({ name: "b.png" })]);
   });
 
   it("没有 items（老浏览器）：照 files 交出去", () => {
     const deliver = vi.fn();
     readDropped({ files: [file("a.txt")] as unknown as FileList }, deliver);
-    expect(deliver).toHaveBeenCalledWith([expect.objectContaining({ name: "a.txt" })], []);
+    expect(deliver).toHaveBeenCalledWith([expect.objectContaining({ name: "a.txt" })]);
   });
 
   it("文件夹：往里读（含子文件夹，先上层），跳过 .DS_Store 这类隐藏文件，不当成空文件", async () => {
@@ -244,6 +249,12 @@ describe("useDraftStore：发出或删除对话后回收空槽", () => {
     s1.set("");
     s1.setPick(null);
     expect(drafts.of("1")).not.toBe(s1);
+
+    // 旧槽回收后才收尾的回答，不能带走接替它的新槽
+    const next = drafts.of("1");
+    next.set("新写的");
+    s1.clearIfMatch("");
+    expect(drafts.of("1")).toBe(next);
 
     // 删除对话（retain）时，即使有未发草稿和标签也一并清掉
     const s2 = drafts.of("2");

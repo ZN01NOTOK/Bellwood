@@ -3,18 +3,12 @@ import { conversationPmOf, replacedPmIds, unlistedBy, withoutCleanedUp, withoutC
 import type { TurnSummary } from "../shared/turn.ts";
 import {
   MAX_CONVERSATION_LOOKUP_STATES,
-  MAX_PENDING_CARDS_PER_PM,
   MAX_REWOUND_PENDING_KEYS,
   ROUTER_ACTIVE_ITEMS_SNAPSHOT_MAX,
   ROUTER_STREAM_LIVE_MAX,
-  PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX,
-  PENDING_APP_APPROVALS_SNAPSHOT_MAX,
   TURN_HISTORY_MAX_PER_CONV,
-  formatAppApprovalCardText,
-  type AppApprovalRef,
   askOf,
   healthEntryKey,
-  formatSandboxApprovalCardText,
   clearRateLimitRejection,
   emptyRouterSlice,
   isQuotaExhausted,
@@ -51,6 +45,7 @@ import {
 import type { ErrorInfo } from "./format.ts";
 import { normalizeTaskGraph, normalizeTaskGraphs } from "./task-graph-compat.ts";
 import type { ConnectionStatus } from "./connection.ts";
+import { EMPTY_WAITING, waitingAfter, waitingAfterMessages, waitingFromSnapshot, waitingReducer, type WaitingAction, type WaitingIndex } from "./waiting-state.ts";
 import { updateWorkerGroups, withWorkerGroup, workerGroupField, type WithWorkerGroup } from "./worker-group.ts";
 
 export interface PendingMessage {
@@ -88,15 +83,6 @@ export interface ConversationView extends WithWorkerGroup {
 
 type Phase = "loading" | "ready" | "error" | "unauthorized";
 
-interface PendingSandboxCard {
-  id: number;
-  workerId?: number;
-  conversationId: ConversationId;
-  text: string;
-}
-
-type PendingAppCard = AppApprovalRef & { conversationId: ConversationId; text: string };
-
 export interface HubState {
   groupsEnabled?: boolean;
   workRevision?: Record<PmId, number | undefined>;
@@ -114,8 +100,9 @@ export interface HubState {
   snapshotRev: number;
   /** When this computer's content was last received; absent until the first snapshot. */
   readAt?: ReadTimes;
+  /** Sequence of the last change to each project's waiting cards. A list read before it is out of date. */
   pendingCardsRev: Record<PmId, number | undefined>;
-  settledCards: { id: MessageId; seq: number }[];
+  waiting: WaitingIndex;
   conversations: Record<ConversationId, ConversationView>;
   /** Projects of the conversations the latest snapshot left out, which is not the same as cleaning them up. */
   unlisted?: Record<ConversationId, PmId | null>;
@@ -124,8 +111,6 @@ export interface HubState {
   triggers: TriggerRecord[];
   router: RouterSlice;
   fallback?: FallbackChoice;
-  pendingAppCards?: readonly PendingAppCard[];
-  pendingSandboxCards?: readonly PendingSandboxCard[];
   activeTaskGraphs: TaskGraph[];
   lookups: Record<ConversationId, "loading" | "missing" | "error" | undefined>;
   server: ServerInfo;
@@ -150,7 +135,7 @@ export const initialState: HubState = {
   personaRev: {},
   snapshotRev: 0,
   pendingCardsRev: {},
-  settledCards: [],
+  waiting: EMPTY_WAITING,
   conversations: {},
   sessions: [],
   health: [],
@@ -181,6 +166,7 @@ export type HubAction =
   | { type: "lookupStart"; ids: readonly ConversationId[] }
   | { type: "lookupDone"; ids: readonly ConversationId[]; lookup: ConversationsLookup }
   | { type: "lookupFailed"; ids: readonly ConversationId[] }
+  | WaitingAction
   | { type: "retryStart"; messageId: MessageId }
   | { type: "retryFailed"; messageId: MessageId };
 
@@ -283,36 +269,6 @@ function clearConversationStreaming(sessions: SessionState[], conversationId: Co
   });
 }
 
-function withSandboxCard(state: HubState, message: Message): HubState {
-  if (message.meta?.needsUser !== true || !("sandboxApprovalRef" in message.meta)) return state;
-  const ask = askOf(message);
-  const id = ask?.sandboxApprovalRef?.approvalId;
-  if (id === undefined) return state;
-  const cards = state.pendingSandboxCards ?? [];
-  const remaining = cards.filter((card) => card.id !== id);
-  if (ask?.answered || ask?.closed) return remaining.length === cards.length ? state : { ...state, pendingSandboxCards: remaining };
-  const card = { id, workerId: ask?.sandboxApprovalRef?.workerId, conversationId: message.conversationId, text: message.text };
-  return { ...state, pendingSandboxCards: [card, ...remaining].slice(0, PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX) };
-}
-
-function withAppCard(state: HubState, message: Message): HubState {
-  if (message.meta?.appApprovalRef === undefined) return state;
-  const ask = askOf(message);
-  const ref = ask?.appApprovalRef;
-  if (ask === null || ref === undefined) return state;
-  const cards = state.pendingAppCards ?? [];
-  const index = cards.findIndex((card) => card.approvalId === ref.approvalId);
-  if (ask.answered === true || ask.closed === true) {
-    return index < 0 ? state : { ...state, pendingAppCards: cards.filter((_, i) => i !== index) };
-  }
-  const old = cards[index];
-  if (old !== undefined && old.text === message.text && old.workerTitle === ref.workerTitle &&
-      (old.warning ?? null) === (ref.warning ?? null) && old.expiresAt === ref.expiresAt &&
-      old.appName === ref.appName && old.appId === ref.appId && old.riskLevel === ref.riskLevel) return state;
-  const card: PendingAppCard = { ...ref, conversationId: message.conversationId, text: message.text };
-  return { ...state, pendingAppCards: [card, ...cards.filter((_, i) => i !== index)].slice(0, PENDING_APP_APPROVALS_SNAPSHOT_MAX) };
-}
-
 function sameTurn(a: TurnSummary, b: TurnSummary): boolean {
   return a === b || (
     a.id === b.id && a.conversationId === b.conversationId && a.sessionId === b.sessionId &&
@@ -383,8 +339,7 @@ function applyMessageChange(
   const raw = change.data.message;
   const wasRewoundPending = state.rewoundKeys?.includes(raw.dedupeKey) === true;
   const message = wasRewoundPending ? withRewoundMeta(raw) : raw;
-  const prepared = withAppCard(withSandboxCard(next, message), message);
-  const nextBase = wasRewoundPending ? { ...prepared, rewoundKeys: state.rewoundKeys!.filter((k) => k !== raw.dedupeKey) } : prepared;
+  const nextBase = wasRewoundPending ? { ...next, rewoundKeys: state.rewoundKeys!.filter((k) => k !== raw.dedupeKey) } : next;
   const afterStreaming =
     change.type === "message.created" &&
     message.sender === "agent" &&
@@ -456,12 +411,6 @@ function applyMessageChange(
   };
 }
 
-function invalidateCards(next: HubState, pmId: PmId | null | undefined, settled?: MessageId | null) {
-  if (pmId == null || !next.pms.some(pm => pm.id === pmId)) return;
-  next.pendingCardsRev = { ...next.pendingCardsRev, [pmId]: next.seq };
-  if (settled != null) next.settledCards = [...next.settledCards, { id: settled, seq: next.seq }].slice(-MAX_PENDING_CARDS_PER_PM);
-}
-
 /** The project whose lists of work this change may alter. */
 export function workChangePm(state: HubState, change: Change) {
   switch (change.type) {
@@ -483,7 +432,10 @@ export function workChangePm(state: HubState, change: Change) {
 }
 
 export function applyChange(state: HubState, change: Change): HubState {
-  if (change.seq <= state.seq) return state;
+  return change.seq <= state.seq ? state : waitingAfter(state, applyNewChange(state, change), change);
+}
+
+function applyNewChange(state: HubState, change: Change): HubState {
   const next = { ...state, seq: change.seq };
   if (state.groupsEnabled) {
     const pm = workChangePm(state, change);
@@ -491,12 +443,8 @@ export function applyChange(state: HubState, change: Change): HubState {
   }
   switch (change.type) {
     case "message.created":
-    case "message.updated": {
-      const { message } = change.data;
-      const ask = askOf(message);
-      if (ask) invalidateCards(next, state.conversations[message.conversationId]?.conversation.pmId, ask.answered || ask.closed ? message.id : null);
+    case "message.updated":
       return applyMessageChange(state, next, change);
-    }
     case "session.status":
       return { ...next, sessions: upsertBy(state.sessions, change.data.session, (a, b) => a.sessionId === b.sessionId) };
     case "health.updated":
@@ -580,7 +528,6 @@ export function applyChange(state: HubState, change: Change): HubState {
       const { item } = change.data;
       const existingIndex = state.router.items.findIndex((x) => x.id === item.id);
       if (item.kind === "decision") {
-        invalidateCards(next, item.pmId, item.status !== "pending" ? item.askMessageId : null);
         if (item.status !== "pending") {
           if (existingIndex === -1) return next;
           return {
@@ -650,7 +597,6 @@ export function applyChange(state: HubState, change: Change): HubState {
     case "turn.updated":
       return applyTurnUpdate(next, change.data.turn);
     case "worker.ended": {
-      invalidateCards(next, change.data.pmId);
       const { conversationId, workerId } = change.data;
       const view = state.conversations[conversationId];
       const sessions = clearConversationStreaming(state.sessions, conversationId);
@@ -673,7 +619,6 @@ export function applyChange(state: HubState, change: Change): HubState {
     }
     case "task_graph.created":
     case "task_graph.updated": {
-      invalidateCards(next, change.data.graph.pmId);
       const graph = normalizeTaskGraph(change.data.graph);
       const existingIndex = state.activeTaskGraphs.findIndex((g) => g.id === graph.id);
       if (graph.status !== "active") {
@@ -814,7 +759,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     groupsEnabled: snapshot.workCapabilities?.groups === true && snapshot.workCapabilities.windows === true, workRevision: {},
     snapshotRev: state.snapshotRev + 1,
     pendingCardsRev: {},
-    settledCards: [],
+    waiting: waitingFromSnapshot(state, snapshot),
     pms: snapshot.pms,
     projects: snapshot.projects,
     folders: snapshot.folders,
@@ -825,12 +770,6 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     triggers: snapshot.triggers ?? [],
     router: normalizeRouterSlice(snapshot.router),
     fallback: snapshot.fallback ?? "off",
-    pendingAppCards: snapshot.pendingAppApprovals?.map((approval) => ({
-      ...approval, approvalId: approval.id, text: formatAppApprovalCardText(approval),
-    })),
-    pendingSandboxCards: snapshot.pendingSandboxApprovals?.map((approval) => ({
-      id: approval.id, workerId: approval.workerId, conversationId: approval.conversationId, text: formatSandboxApprovalCardText(approval),
-    })),
     activeTaskGraphs: normalizeTaskGraphs(snapshot.activeTaskGraphs),
     lookups: {},
     server: snapshot.server,
@@ -859,6 +798,13 @@ export function reducer(state: HubState, action: HubAction): HubState {
       return { ...state, connection: action.status };
     case "recovering":
       return { ...state, recovering: action.recovering };
+    case "waitingRead":
+    case "waitingFailed":
+    case "waitingRetry":
+    case "waitingExpired":
+    case "messagesRead":
+    case "waitingAnswered":
+      return waitingReducer(state, action);
     case "olderStart":
       return {
         ...state,
@@ -872,7 +818,7 @@ export function reducer(state: HubState, action: HubAction): HubState {
       if (!view || view.conversation.purgedAt !== undefined) return state;
       const known = new Set(view.messages.map((m) => m.id));
       const earlier = action.messages.filter((m) => !known.has(m.id));
-      return {
+      return waitingAfterMessages({
         ...state,
         conversations: {
           ...state.conversations,
@@ -885,7 +831,7 @@ export function reducer(state: HubState, action: HubAction): HubState {
         },
         older: { ...state.older, [action.conversationId]: undefined },
         olderLoaded: { ...state.olderLoaded, [action.conversationId]: true },
-      };
+      }, action.messages);
     }
     case "lookupStart":
       return { ...state, lookups: withLookups(state.lookups, action.ids, "loading") };
@@ -896,7 +842,8 @@ export function reducer(state: HubState, action: HubAction): HubState {
       const merged = mergeLoaded(known, action.lookup);
       const found = action.ids.filter((id) => merged.conversations[id] !== undefined);
       const missing = action.ids.filter((id) => merged.conversations[id] === undefined);
-      return { ...known, ...merged, lookups: withLookups(withLookups(state.lookups, found, undefined), missing, "missing") };
+      const next = { ...known, ...merged, lookups: withLookups(withLookups(state.lookups, found, undefined), missing, "missing") };
+      return waitingAfterMessages(next, action.lookup.conversations.flatMap(({ messages }) => messages));
     }
     case "pendingAdd":
       return {

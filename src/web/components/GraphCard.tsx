@@ -1,8 +1,8 @@
 import { memo, useCallback, useMemo, useState } from "react";
-import type { Message, PendingCard, MessageId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
+import type { Message, MessageId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { graphFlowOf } from "../graph-flow.ts";
 import type { WorkerEntry } from "../selectors.ts";
-import { pendingMessageOf } from "../work-overview-model.ts";
+import { pendingMessageOf, type WorkWaiting } from "../work-overview-model.ts";
 import { chatCardIdOf, showStepUserCard } from "../work-panel-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf } from "../work-status.ts";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
@@ -120,14 +120,14 @@ export interface OpenStepCard {
  */
 export function useGraphStepActivation({
   asks,
-  cards,
+  waiting,
   workerByKey,
   onOpenAsk,
   requestWorker,
   cancelPending,
 }: {
   asks?: readonly Message[] | undefined;
-  cards?: readonly PendingCard[];
+  waiting?: WorkWaiting;
   workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
   onOpenAsk: (id: MessageId) => void;
   requestWorker: (id: WorkerId) => boolean;
@@ -135,7 +135,6 @@ export function useGraphStepActivation({
 }): {
   openCard: OpenStepCard | null;
   activateStep: (graph: TaskGraph, key: TaskNodeKey) => void;
-  toggleStepCard: (graphId: TaskGraphId, key: TaskNodeKey) => void;
   openAsk: (id: MessageId) => void;
 } {
   const [openCard, setOpenCard] = useState<OpenStepCard | null>(null);
@@ -152,7 +151,7 @@ export function useGraphStepActivation({
       const node = graph.nodes.find((n) => n.key === key);
       if (node === undefined) return;
       if (showStepUserCard(node, graph.status)) {
-        const chatCardId = cards ? pendingMessageOf(cards, node) : chatCardIdOf(node, graph.status, asks, graph.id);
+        const chatCardId = waiting ? pendingMessageOf(waiting, node) : chatCardIdOf(node, graph.status, asks, graph.id);
         if (chatCardId !== null) openAsk(chatCardId);
         else toggleStepCard(graph.id, key);
         return;
@@ -161,7 +160,7 @@ export function useGraphStepActivation({
       if (bound.workerId !== null && requestWorker(bound.workerId)) return;
       cancelPending();
     },
-    [asks, cards, workerByKey, openAsk, requestWorker, cancelPending, toggleStepCard],
+    [asks, waiting, workerByKey, openAsk, requestWorker, cancelPending, toggleStepCard],
   );
-  return { openCard, activateStep, toggleStepCard, openAsk };
+  return { openCard, activateStep, openAsk };
 }

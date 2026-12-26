@@ -1,8 +1,9 @@
 // 同源三合一拍板动作（decision-actions.ts）单元测试：
 // 覆盖 router_item 与 gate 两种来源的一键纯点选、点选+补充备注、纯文字自定义答复与空输入拦截。
 import { describe, expect, it, vi } from "vitest";
-import type { PendingDecision } from "../shared/index.ts";
-import { cleanOptionLabel, recommendedIndexOf, submitDecision } from "./decision-actions.ts";
+import type { PendingDecision, ResolveRouterItemResponse, RouterDecisionItem, TaskGraph, TaskNode } from "../shared/index.ts";
+import type { HubClient } from "./client.ts";
+import { appRequest, askRequest, cleanOptionLabel, decisionRequest, recommendedIndexOf, sandboxRequest } from "./decision-actions.ts";
 
 function makeRouterDecision(over: Partial<PendingDecision> = {}): PendingDecision {
   return {
@@ -47,6 +48,7 @@ function makeGateDecision(over: Partial<PendingDecision> = {}): PendingDecision 
       nodeTitle: "确认 WAL",
       blockedNodeCount: 2,
       nextNodeTitles: ["迁移脚本", "压测"],
+      checkpoint: false,
       recommended: "开启 WAL",
     },
     ...over,
@@ -69,87 +71,93 @@ describe("recommendedIndexOf 与 cleanOptionLabel", () => {
   });
 });
 
-describe("submitDecision：三合一拍板提交", () => {
-  it("router_item：一键纯点选秒定（note 为空时不传 note）", async () => {
-    const postResolveRouterItem = vi.fn().mockResolvedValue({ item: {}, messageId: 301 });
-    const postTaskGraphDecide = vi.fn();
-    await submitDecision(
-      { postResolveRouterItem, postTaskGraphDecide },
-      makeRouterDecision(),
-      { optionIndex: 1, note: "   ", clientId: "cid-1" },
-    );
-    expect(postResolveRouterItem).toHaveBeenCalledWith(42, {
-      clientId: "cid-1",
-      optionIndex: 1,
-    });
-    expect(postTaskGraphDecide).not.toHaveBeenCalled();
+type Send = NonNullable<ReturnType<typeof decisionRequest>>;
+const clientOf = () => ({ postResolveRouterItem: vi.fn<HubClient["postResolveRouterItem"]>(), postTaskGraphDecide: vi.fn<HubClient["postTaskGraphDecide"]>() });
+const resolved = (clientId: string, over: Partial<RouterDecisionItem> = {}): ResolveRouterItemResponse => ({
+  item: {
+    id: 42, kind: "decision", status: "resolved", pmId: 1, projectId: 10, conversationId: 1, question: "", context: "", options: [], askMessageId: 100, createdAt: 1, updatedAt: 1,
+    resolution: { chosenIndex: 1, chosenOption: "LRU 定时过期", note: "", actor: "router", resolvedAt: 1, clientId }, ...over,
+  },
+});
+const graphOf = (node: Partial<TaskNode> | null, id = 7) => ({ graph: { id, nodes: node === null ? [] : [{ key: "pick-db", ...node }] } as unknown as TaskGraph, messageId: 401 });
+
+describe("decisionRequest：三合一拍板提交", () => {
+  it.each([
+    ["一键点选，空备注不传", 1, "   ", { optionIndex: 1 }],
+    ["点选加备注", 0, "  加上容量上限守卫  ", { optionIndex: 0, note: "加上容量上限守卫" }],
+    ["纯文字答复", null, "先缓一缓，等压测结果", { optionIndex: null, note: "先缓一缓，等压测结果" }],
+  ])("router_item：%s", async (_name, optionIndex, note, body) => {
+    const client = clientOf();
+    client.postResolveRouterItem.mockResolvedValue(resolved("cid"));
+    await decisionRequest(client, makeRouterDecision(), { optionIndex, note })!.send("cid");
+    expect(client.postResolveRouterItem).toHaveBeenCalledExactlyOnceWith(42, { clientId: "cid", ...body });
+    expect(client.postTaskGraphDecide).not.toHaveBeenCalled();
   });
 
-  it("router_item：点选 + 附带单行补充备注", async () => {
-    const postResolveRouterItem = vi.fn().mockResolvedValue({ item: {}, messageId: 302 });
-    const postTaskGraphDecide = vi.fn();
-    await submitDecision(
-      { postResolveRouterItem, postTaskGraphDecide },
-      makeRouterDecision(),
-      { optionIndex: 0, note: "  加上容量上限守卫  ", clientId: "cid-2" },
-    );
-    expect(postResolveRouterItem).toHaveBeenCalledWith(42, {
-      clientId: "cid-2",
-      optionIndex: 0,
-      note: "加上容量上限守卫",
-    });
-  });
-
-  it("router_item：不点选项、纯文字回车自定义答复（optionIndex: null）", async () => {
-    const postResolveRouterItem = vi.fn().mockResolvedValue({ item: {}, messageId: 303 });
-    const postTaskGraphDecide = vi.fn();
-    await submitDecision(
-      { postResolveRouterItem, postTaskGraphDecide },
-      makeRouterDecision(),
-      { optionIndex: null, note: "先缓一缓，等压测结果", clientId: "cid-3" },
-    );
-    expect(postResolveRouterItem).toHaveBeenCalledWith(42, {
-      clientId: "cid-3",
-      optionIndex: null,
-      note: "先缓一缓，等压测结果",
-    });
-  });
-
-  it("gate：点选方案（保留原始选项文本）+ 备注，以及纯文字意见（choice: null）", async () => {
-    const postResolveRouterItem = vi.fn();
-    const postTaskGraphDecide = vi.fn().mockResolvedValue({ graph: {}, messageId: 401 });
-    const gate = makeGateDecision();
-
-    await submitDecision(
-      { postResolveRouterItem, postTaskGraphDecide },
-      gate,
-      { optionIndex: 0, note: "同步加上 busy_timeout", clientId: "cid-4" },
-    );
-    expect(postTaskGraphDecide).toHaveBeenCalledWith(7, "pick-db", {
-      clientId: "cid-4",
-      askMessageId: 200,
-      choice: "开启 WAL",
-      note: "同步加上 busy_timeout",
-    });
-
-    await submitDecision(
-      { postResolveRouterItem, postTaskGraphDecide },
-      gate,
-      { optionIndex: null, note: "先只读压测一轮", clientId: "cid-5" },
-    );
-    expect(postTaskGraphDecide).toHaveBeenLastCalledWith(7, "pick-db", {
-      clientId: "cid-5",
-      askMessageId: 200,
-      choice: null,
-      note: "先只读压测一轮",
-    });
-    expect(postResolveRouterItem).not.toHaveBeenCalled();
-  });
-
-  it("既没选方案也没填文字、或下标越界时直接拒绝", async () => {
-    const client = { postResolveRouterItem: vi.fn(), postTaskGraphDecide: vi.fn() };
-    await expect(submitDecision(client, makeRouterDecision(), { optionIndex: null, note: "   " })).rejects.toThrow();
-    await expect(submitDecision(client, makeRouterDecision(), { optionIndex: 9, note: "" })).rejects.toThrow();
+  it.each([
+    ["点选（保留原始选项文本）加备注", 0, "同步加上 busy_timeout", { choice: "开启 WAL", note: "同步加上 busy_timeout" }],
+    ["纯文字意见", null, "先只读压测一轮", { choice: null, note: "先只读压测一轮" }],
+  ])("gate：%s", async (_name, optionIndex, note, body) => {
+    const client = clientOf();
+    client.postTaskGraphDecide.mockResolvedValue(graphOf(null));
+    await decisionRequest(client, makeGateDecision(), { optionIndex, note })!.send("cid");
+    expect(client.postTaskGraphDecide).toHaveBeenCalledExactlyOnceWith(7, "pick-db", { clientId: "cid", askMessageId: 200, ...body });
     expect(client.postResolveRouterItem).not.toHaveBeenCalled();
+  });
+
+  it("既没选方案也没填文字、或下标越界时没有可发的请求", () => {
+    expect(decisionRequest(clientOf(), makeRouterDecision(), { optionIndex: null, note: "   " })).toBeNull();
+    expect(decisionRequest(clientOf(), makeRouterDecision(), { optionIndex: 9, note: "" })).toBeNull();
+  });
+});
+
+describe("only an answer that names this very request counts as proof", () => {
+  const receiptOf = (response: ResolveRouterItemResponse) => {
+    const client = clientOf();
+    client.postResolveRouterItem.mockResolvedValue(response);
+    return (decisionRequest(client, makeRouterDecision(), { optionIndex: 1, note: "" }) as Send).send("mine");
+  };
+
+  it("takes the recorded option of its own request", async () => {
+    expect(await receiptOf(resolved("mine"))).toEqual({ chosenOption: "LRU 定时过期", note: "" });
+  });
+
+  it.each([
+    ["another request", resolved("theirs")],
+    ["another card", resolved("mine", { id: 43 })],
+    ["a card that still waits", resolved("mine", { status: "pending", resolution: null })],
+    ["an answer without a card", {} as ResolveRouterItemResponse],
+  ])("does not take %s", async (_name, response) => {
+    expect(await receiptOf(response)).toBeNull();
+  });
+
+  it.each([
+    ["moved on", graphOf({ status: "running", waitingFor: null }), true],
+    ["asks something new", graphOf({ status: "waiting", waitingFor: "user", gateAskMessageId: 201 }), true],
+    ["still asks the same", graphOf({ status: "waiting", waitingFor: "user", gateAskMessageId: 200 }), false],
+    ["is another graph", graphOf(null, 8), false],
+  ])("for a step that %s", async (_name, response, proves) => {
+    const client = clientOf();
+    client.postTaskGraphDecide.mockResolvedValue(response);
+    expect(await decisionRequest(client, makeGateDecision(), { optionIndex: 0, note: "" })!.send("mine") !== null).toBe(proves);
+  });
+
+  it("knows that a note alone sends a checkpoint back", () => {
+    const client = { ...clientOf(), postAnswerAsk: vi.fn<HubClient["postAnswerAsk"]>() };
+    expect(askRequest(client, { messageId: 3, gateRef: { graphId: 7, nodeKey: "a", checkpoint: true } }, null, " Not yet ").expects).toEqual({ chosenOption: "打回", note: "Not yet" });
+    expect(askRequest(client, { messageId: 3 }, null, "Not yet").expects).toEqual({ chosenOption: null, note: "Not yet" });
+  });
+
+  it.each([
+    ["its own decision", { id: 5, status: "approved", decisionClientId: "mine" }, true],
+    ["another decision", { id: 5, status: "approved", decisionClientId: "theirs" }, false],
+    ["another approval", { id: 6, status: "approved", decisionClientId: "mine" }, false],
+  ])("for an approval with %s", async (_name, approval, proves) => {
+    const sandbox = vi.fn().mockResolvedValue({ approval });
+    const app = vi.fn().mockResolvedValue({ approval });
+    expect(await sandboxRequest({ postDecideSandboxApproval: sandbox }, 5, "approve").send("mine")).toEqual(proves ? { chosenOption: "Approved", note: "" } : null);
+    expect(await appRequest({ postDecideAppApproval: app }, 5, "allow").send("mine")).toEqual(proves ? { chosenOption: "Allowed for this run", note: "" } : null);
+    expect(sandbox).toHaveBeenCalledExactlyOnceWith(5, { decision: "approve", clientId: "mine" });
+    expect(app).toHaveBeenCalledExactlyOnceWith(5, { decision: "allow", clientId: "mine" });
   });
 });

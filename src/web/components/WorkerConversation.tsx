@@ -204,7 +204,7 @@ export const WorkerConversation = memo(function WorkerConversation({
       data-worker-detail=""
       className="chat-text flex min-h-0 flex-1 flex-col"
       aria-label={`Worker ${title}`}
-      onFiles={(files, skipped) => phase === "open" && staging.add(files, skipped)}
+      onFiles={(incoming) => phase === "open" && staging.add(incoming)}
     >
       {top}
       {notices}

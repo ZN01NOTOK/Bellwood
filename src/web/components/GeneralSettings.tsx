@@ -1,4 +1,6 @@
 import { UI_THEME_LABELS, UI_THEMES, type UiTheme } from "../../shared/ui-tokens.ts";
+import { useDesktopStart } from "../desktop-start.ts";
+import { useDesktopSwitch } from "../desktop-switch.ts";
 import type { NotifySettings } from "../notify.ts";
 import { NOTIFY_BLOCKED, isNotifyBlocked, useUiScaleSetting } from "../settings-model.ts";
 import { UI_SCALE_ROOT_PX, type UiScale } from "../ui-scale.ts";
@@ -40,11 +42,23 @@ function PreferenceChoice<T extends string>({
   );
 }
 
+function NewDesktopSwitch() {
+  const { problem, switchTo } = useDesktopSwitch();
+  return (
+    <SettingsGroup label="Desktop">
+      <SettingsRow label="New desktop" error={problem}>
+        {(id) => <Switch id={id} variant="settings" checked={false} onCheckedChange={() => switchTo("new")} />}
+      </SettingsRow>
+    </SettingsGroup>
+  );
+}
+
 const themeOptions = UI_THEMES.map((value) => ({ label: UI_THEME_LABELS[value], value }));
 
 export function GeneralSettings({ notify }: { notify: NotifySettings }) {
   const { scale, options, setScale } = useUiScaleSetting();
   const theme = useUiTheme();
+  const offered = useDesktopStart((start) => start.offered);
   return (
     <div className="settings-general">
       <PreferenceChoice<UiScale> label="Interface scale" value={scale} onChange={setScale}
@@ -64,6 +78,7 @@ export function GeneralSettings({ notify }: { notify: NotifySettings }) {
           )}
         </SettingsRow>
       </SettingsGroup>
+      {import.meta.env.MODE === "desktop-progress" && offered && <NewDesktopSwitch />}
       <AboutSettings />
     </div>
   );

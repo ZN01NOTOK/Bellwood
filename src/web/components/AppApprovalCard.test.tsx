@@ -11,7 +11,7 @@ const app = { workerId: 5, workerTitle: "Check totals", appId: "com.apple.calcul
 function mount(props: Partial<AppApprovalCardProps> = {}, decide = vi.fn<HubClient["postDecideAppApproval"]>()) {
   const client = { ...createClient(null), postDecideAppApproval: decide };
   render(<DeviceScope client={client} server={serverInfoFor("darwin")}>
-    <AppApprovalCard {...app} approvalId={4} text="Let Computer Use control Calculator" {...props} />
+    <AppApprovalCard {...app} approvalId={4} conversationId={null} text="Let Computer Use control Calculator" {...props} />
   </DeviceScope>);
   return decide;
 }
@@ -34,7 +34,7 @@ describe("Computer Use app approval card", () => {
     expect(decide.mock.calls[1]).toEqual(decide.mock.calls[0]);
   });
   it("posts deny", async () => {
-    const decide = mount({}, vi.fn().mockResolvedValue({ approval: { status: "denied" } }));
+    const decide = mount({}, vi.fn(async (id, { clientId }) => ({ approval: { id, status: "denied", decisionClientId: clientId } }) as DecideAppApprovalResponse));
     fireEvent.click(screen.getByRole("button", { name: "Deny" }));
     expect(decide).toHaveBeenCalledExactlyOnceWith(4, { decision: "deny", clientId: expect.any(String) });
     expect(await screen.findByRole("status")).toHaveTextContent("Denied");

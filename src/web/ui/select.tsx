@@ -6,6 +6,8 @@ import { usePopupNavigation } from "../use-popup-navigation.ts";
 import { useAreaMark } from "./area.tsx";
 import { Check, ChevronDown, ChevronUp } from "./icons.ts";
 import { Check as TargetCheck, ChevronDown as TargetChevronDown } from "./target-icons.ts";
+import { useScrollArea } from "./scroll-area.ts";
+import { TruncatedText } from "./truncated-text.tsx";
 
 // Radix Select treats value="" as cleared/placeholder, so map empty option values transparently.
 const EMPTY_VALUE = "__bellwood_empty_select__";
@@ -177,7 +179,8 @@ export interface TargetSelectOption {
 }
 
 /** Target look: the value in gray with a chevron, which opens a list with the current one checked. */
-export function TargetSelect({ label, value, options, onValueChange, disabled = false }: {
+export function TargetSelect({ onOpenChange, label, value, options, onValueChange, disabled = false }: {
+  onOpenChange?: (open: boolean) => void;
   /** What is being chosen, for a screen reader. In a table it names the row and the column. */
   label: string;
   value: string;
@@ -187,19 +190,20 @@ export function TargetSelect({ label, value, options, onValueChange, disabled = 
 }) {
   const mark = useAreaMark();
   const navigation = usePopupNavigation("listbox");
+  const scroll = useScrollArea<HTMLDivElement>();
   const shown = options.find((option) => option.value === value)?.label ?? value;
   return (
-    <SelectPrimitive.Root value={encodeValue(value) ?? ""} onValueChange={(next) => onValueChange(decodeValue(next))} disabled={disabled}>
-      <SelectPrimitive.Trigger aria-label={label} title={shown} className="t-select">
-        <span className="t-button-text"><SelectPrimitive.Value>{shown}</SelectPrimitive.Value></span>
+    <SelectPrimitive.Root {...(onOpenChange ? { onOpenChange } : {})} value={encodeValue(value) ?? ""} onValueChange={(next) => onValueChange(decodeValue(next))} disabled={disabled}>
+      <SelectPrimitive.Trigger aria-label={label} className="t-select">
+        <TruncatedText><SelectPrimitive.Value>{shown}</SelectPrimitive.Value></TruncatedText>
         <TargetChevronDown />
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal>
-        <SelectPrimitive.Content {...mark} {...navigation} position="popper" align="end" alignOffset={-4} sideOffset={8} collisionPadding={12} className="t-float t-menu" data-fit="">
-          <SelectPrimitive.Viewport>
+        <SelectPrimitive.Content {...mark} {...navigation} position="popper" align="end" alignOffset={-4} sideOffset={8} collisionPadding={12} className="t-float t-menu">
+          <SelectPrimitive.Viewport ref={scroll}>
             {options.map((option) => (
               <SelectPrimitive.Item key={option.value} value={encodeValue(option.value) ?? ""} disabled={option.disabled ?? false} className="t-menu-row">
-                <span className="t-menu-name" title={option.label}><SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText></span>
+                <TruncatedText className="t-menu-name"><SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText></TruncatedText>
                 {option.end && <span className="t-menu-end">{option.end}</span>}
                 <SelectPrimitive.ItemIndicator><TargetCheck /></SelectPrimitive.ItemIndicator>
               </SelectPrimitive.Item>

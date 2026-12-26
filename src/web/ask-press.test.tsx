@@ -1,6 +1,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { serverInfoFor, type ResolveRouterItemResponse } from "../shared/index.ts";
+import { createClient, type HubClient } from "./client.ts";
 import { AskCard } from "./components/AskCard.tsx";
+import { DeviceScope } from "./device-scope.tsx";
+import { answeredItem } from "./test-utils.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -11,9 +15,10 @@ afterEach(() => {
 function setup(mobile = true) {
   vi.useFakeTimers();
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: mobile && query.includes("coarse") }));
-  const answer = vi.fn(async () => {});
+  const answer = vi.fn<HubClient["postAnswerAsk"]>(async (id, body) => answeredItem({ askMessageId: id }, body).body as ResolveRouterItemResponse);
+  const client = { ...createClient(null), postAnswerAsk: answer };
   const card = { question: "Which copies?", options: ["Keep both copies", "Delete one", "Delete both copies"], answered: false };
-  render(<AskCard card={card} messageId={1} conversationId={1} files={[]} deliverables={[]} onAnswerAsk={answer} />);
+  render(<DeviceScope client={client} server={serverInfoFor("darwin")}><AskCard card={card} messageId={1} conversationId={1} files={[]} deliverables={[]} canAnswer /></DeviceScope>);
   const keep = screen.getByRole("button", { name: /Keep both/ });
   const second = screen.getByRole("button", { name: /Delete one/ });
   const remove = screen.getByRole("button", { name: /Delete both/ });

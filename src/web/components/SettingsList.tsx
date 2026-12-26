@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronDown } from "../ui/icons.ts";
-import { Check as TargetCheck, ChevronDown as TargetChevronDown, ChevronRight as TargetChevronRight, ChevronUp as TargetChevronUp, Copy as TargetCopy, RefreshCw as TargetReset } from "../ui/target-icons.ts";
+import { FileText as TargetFileText, Check as TargetCheck, ChevronDown as TargetChevronDown, ChevronRight as TargetChevronRight, ChevronUp as TargetChevronUp, Copy as TargetCopy, RefreshCw as TargetReset } from "../ui/target-icons.ts";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { errorLine, errorTitle, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
@@ -7,6 +7,7 @@ import { COPIED_RESET_MS } from "../limits.ts";
 import { Button, TargetButton, TargetIconButton } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Loader as TargetLoader } from "../ui/loader.tsx";
+import { TruncatedText } from "../ui/truncated-text.tsx";
 import { usePressGuard } from "../use-press-guard.ts";
 
 export const INFO_ROW = "info-row min-h-8 pointer-coarse:min-h-11";
@@ -225,6 +226,20 @@ export interface TargetRowQuestion {
   onConfirm: () => void;
   onCancel: () => void;
   busy?: boolean;
+  /** Something else runs. The verb is gray, and Cancel still works. */
+  off?: boolean;
+}
+
+export interface TargetRowSwap {
+  /** Where its text is typed. The field takes the place of the label too, unless keepsLabel. */
+  field?: ReactNode;
+  keepsLabel?: boolean;
+  /** One or two buttons that end it, such as Cancel and Save. */
+  buttons: ReactNode;
+  /** It waits for somebody else, such as the other computer. */
+  busy?: boolean;
+  /** Escape in the row ends it instead of closing the window. */
+  onEscape?: () => void;
 }
 
 export interface TargetRowColumn {
@@ -234,8 +249,12 @@ export interface TargetRowColumn {
 }
 
 interface TargetRowName {
+  code?: boolean;
+  file?: boolean;
   label: string;
   error?: string | null;
+  /** The state of the row was not read, so it shows only its name, with a loader while the answer is on its way, and takes no press. */
+  unknown?: "loading" | "failed" | undefined;
 }
 
 type TargetSettingsRowProps = TargetRowName & (
@@ -243,7 +262,7 @@ type TargetSettingsRowProps = TargetRowName & (
       /** One muted text, or a Loader while something installs. */
       value?: ReactNode;
       /** Copies or resets what this row holds. Return true, or a promise of it, to show a check once it is done. */
-      inlineAction?: { kind: "copy" | "reset"; label: string; onClick: () => unknown };
+      inlineAction?: { kind: "copy" | "reset"; label: string; onClick: () => unknown } | undefined;
       control?: ReactNode;
       /** Opens the page of this row. The whole row does it unless the row has another control. */
       onOpen?: () => void;
@@ -251,10 +270,28 @@ type TargetSettingsRowProps = TargetRowName & (
       acts?: boolean;
       /** The row unfolds what is under it instead of opening a page. */
       expanded?: boolean;
+      /** What this row does runs right now. */
       busy?: boolean;
+      /** The row cannot be used now, such as while something else runs. It only goes gray. */
+      off?: boolean;
       /** Takes the place of the row while it waits for an answer. */
       question?: TargetRowQuestion | null;
       columns?: undefined;
+      swap?: undefined;
+    }
+  | {
+      /** The whole row is a field or a sentence to answer for now. The label is that sentence, or names the field. */
+      swap: TargetRowSwap;
+      columns?: undefined;
+      value?: undefined;
+      inlineAction?: undefined;
+      control?: undefined;
+      onOpen?: undefined;
+      acts?: undefined;
+      expanded?: undefined;
+      busy?: undefined;
+      off?: undefined;
+      question?: undefined;
     }
   | {
       /** One control under each heading of a table, in the order of the headings. */
@@ -266,7 +303,9 @@ type TargetSettingsRowProps = TargetRowName & (
       acts?: undefined;
       expanded?: undefined;
       busy?: undefined;
+      off?: undefined;
       question?: undefined;
+      swap?: undefined;
     }
 );
 
@@ -298,8 +337,17 @@ function useAskedFocus(row: RefObject<HTMLElement | null>, asks: boolean): void 
   }, [asks, row]);
 }
 
+/** While the state of a row is unknown, only its name is left, so it claims nothing and there is nothing to press. */
+const knownOf = ({ unknown, ...row }: TargetSettingsRowProps): Omit<TargetSettingsRowProps, "unknown"> => (
+  unknown === undefined ? row : { label: row.label, off: unknown === "failed", value: unknown === "loading" && <TargetLoader late /> }
+);
+
 /** Target look: a name on the left and at most one value and one control on the right. */
-export function TargetSettingsRow({ label, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, question, columns, error }: TargetSettingsRowProps) {
+export function TargetSettingsRow(props: TargetSettingsRowProps) {
+  const { label, file, code, value, inlineAction, control, onOpen, acts = false, expanded, busy = false, off = false, question, swap, columns, error, ...rest } = knownOf(props);
+  // As the trigger of a popover, the row gets the props of its button from Radix. A view never writes them.
+  const trigger: ComponentProps<"button"> = rest;
+  const floats = trigger["aria-haspopup"] !== undefined;
   const name = useId();
   const note = useId();
   const row = useRef<HTMLDivElement>(null);
@@ -307,44 +355,69 @@ export function TargetSettingsRow({ label, value, inlineAction, control, onOpen,
   const asks = question != null;
   useAskedFocus(row, asks);
   const guard = usePressGuard(JSON.stringify([question?.id, question?.text, question?.verb]));
+  const instead: TargetRowSwap | undefined = question ? {
+    onEscape: () => { if (!question.busy) question.onCancel(); },
+    buttons: (
+      <>
+        <TargetButton data-out="" off={question.busy ?? false} {...guard("cancel", question.onCancel, question.busy !== true)}>Cancel</TargetButton>
+        <TargetButton kind="stop" busy={question.busy ?? false} off={question.off ?? false} {...guard("confirm", question.onConfirm, !question.busy && !question.off)}>{question.verb}</TargetButton>
+      </>
+    ),
+  } : swap;
   const failed = error != null && error !== "";
-  const hasValue = value !== undefined && value !== null && value !== "";
+  const hasValue = value !== undefined && value !== null && value !== false && value !== "";
   const hasControl = inlineAction !== undefined || (control !== undefined && control !== null && control !== false);
-  const Turn = expanded === undefined ? TargetChevronRight : expanded ? TargetChevronUp : TargetChevronDown;
-  const nameText = <span id={name} className="t-set-name" title={label}>{label}</span>;
-  const valueText = hasValue && <span className="t-set-value" title={typeof value === "string" ? value : undefined}>{value}</span>;
-  const loader = <span className="t-set-busy"><TargetLoader size="button" /></span>;
-  const opens = onOpen !== undefined;
+  const Turn = expanded ? TargetChevronUp : floats || expanded === false ? TargetChevronDown : TargetChevronRight;
+  const nameText = <TruncatedText id={name} className="t-set-name">{label}</TruncatedText>;
+  const valueText = hasValue && <TruncatedText className="t-set-value">{value}</TruncatedText>;
+  const loader = <span className="t-set-busy"><TargetLoader /></span>;
+  const opens = onOpen !== undefined || floats;
   const turns = opens && !acts;
+  const still = busy || off;
   const main = (
     <>
       {busy && !hasValue && loader}
+      {file && <span className="t-slot mr-3"><TargetFileText /></span>}
       {nameText}
       {(opens || !hasControl) && (hasValue || turns) && <span className="t-set-end">{busy && hasValue && loader}{valueText}{turns && <span className="t-set-turn"><Turn /></span>}</span>}
     </>
   );
-  if (asks) {
+  if (instead) {
+    const { field, keepsLabel = false, buttons, busy: waits = false, onEscape } = instead;
+    const text = question?.text ?? label;
     return (
-      <div ref={row} role="group" aria-label={question.text} className="t-set" data-asks="" onKeyDown={(event) => {
-        if (event.key !== "Escape" || question.busy) return;
+      <div ref={row} role="group" aria-label={text} className="t-set" data-swapped={field ? "field" : "text"} data-asks={onEscape && ""} onKeyDown={(event) => {
+        if (event.key !== "Escape" || !onEscape || event.nativeEvent.isComposing) return;
         event.stopPropagation();
-        question.onCancel();
+        onEscape();
       }}>
         <div className="t-set-row">
-          <span className="t-set-name">{question.text}</span>
-          <span className="t-set-end">
-            <TargetButton data-out="" off={question.busy ?? false} {...guard("cancel", question.onCancel, question.busy !== true)}>Cancel</TargetButton>
-            <TargetButton kind="stop" busy={question.busy ?? false} {...guard("confirm", question.onConfirm, question.busy !== true)}>{question.verb}</TargetButton>
-          </span>
+          {waits && loader}
+          {(!field || keepsLabel) && <span className="t-set-name">{text}</span>}
+          {field && <div className="t-set-field">{field}</div>}
+          <span className="t-set-end">{buttons}</span>
         </div>
       </div>
     );
   }
   return (
-    <div ref={row} className="t-set" data-opens={opens || undefined} data-error={failed || undefined}>
+    <div ref={row} className="t-set" data-code={code || undefined} data-opens={(opens && !still) || undefined} data-off={(off && !busy) || undefined} data-error={failed || undefined}>
       <div className="t-set-row" role="group" aria-labelledby={name} aria-describedby={failed ? note : undefined}>
         {opens
-          ? <button type="button" className="t-set-main" aria-expanded={expanded} aria-disabled={busy || undefined} onClick={() => { if (!busy) onOpen(); }}>{main}</button>
+          ? <button
+              aria-expanded={expanded}
+              {...trigger}
+              type="button"
+              className="t-set-main"
+              aria-disabled={still || undefined}
+              onClick={(event) => {
+                if (still) return;
+                trigger.onClick?.(event);
+                onOpen?.();
+              }}
+            >
+              {main}
+            </button>
           : <div className="t-set-main">{main}</div>}
         {columns?.map((column) => <span key={column.headerId} role="group" aria-labelledby={`${name} ${column.headerId}`} className="t-set-column">{column.control}</span>)}
         {hasControl && (

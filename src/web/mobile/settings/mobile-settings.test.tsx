@@ -287,7 +287,7 @@ describe("子页", () => {
     expect(screen.getByText("In Safari, tap Add to Home Screen, then open the app from its icon")).toBeVisible();
   });
 
-  it("跨厂商同步：进页 0 请求；Scan… 后在页里分组预览，取消勾选的放进 remove，Sync 一键应用，一级显示 Synced", async () => {
+  it("跨厂商同步：进页 0 请求；Scan… 后在页里分组预览，跳过未选项，Sync 一键应用，一级显示 Synced", async () => {
     const api = new FakeApi(makeSnapshot({}));
     const preview: VendorSyncPreviewResponse = {
       scannedAt: 1,
@@ -326,21 +326,16 @@ describe("子页", () => {
     const linear = within(mcp).getByRole("switch", { name: "linear" });
     fireEvent.click(linear);
     expect(linear).toHaveAttribute("aria-checked", "false");
-    expect(within(mcp).getByText("Remove on sync")).toHaveClass("text-danger");
+    expect(within(mcp).getByText("Not synced")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Sync" }));
-    const mobileCancel = screen.getByRole("button", { name: "Cancel" });
-    const mobileConfirm = screen.getByRole("button", { name: "Remove & sync" });
-    expect(mobileCancel.compareDocumentPosition(mobileConfirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(mobileCancel.className.split(/\s+/)).not.toContain("btn-raised");
-    fireEvent.click(mobileConfirm);
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(1));
     expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)[0]!.body).toEqual({
       selectedMcpKeys: ["context7"],
-      removeMcpKeys: ["linear"],
+      removeMcpKeys: [],
       selectedSkillKeys: ["global:code-review"],
       removeSkillKeys: [],
     });
-    expect(await screen.findByText("1 MCP synced, 1 MCP removed, 1 skills linked")).toBeInTheDocument();
+    expect(await screen.findByText("1 MCP synced, 1 skills linked")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "MCP servers" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /Vendor sync/ })).toHaveTextContent("Synced"));
@@ -976,7 +971,7 @@ describe("Updates page", () => {
     expect(await screen.findByRole("region", { name: "Needs review" })).toBeInTheDocument();
   });
 
-  it("P1-2 mobile: Vendor sync switches top button to Rescan after scan, updates badges on toggle-off, and confirms before destructive Sync", async () => {
+  it("skips disabled entries and leaves their provider configs in place", async () => {
     const api = new FakeApi(makeSnapshot({}));
     api.vendorSyncPreview = () => ({
       status: 200,
@@ -1009,22 +1004,13 @@ describe("Updates page", () => {
     expect(mcp.querySelector(".break-all")).toBeNull();
 
     fireEvent.click(within(mcp).getByRole("switch", { name: "filesystem" }));
-    expect(within(mcp).getByText("Remove from Codex")).toHaveClass("text-danger");
+    expect(within(mcp).getByText("Not synced")).toBeVisible();
     fireEvent.click(within(mcp).getByRole("button", { name: /filesystem/ }));
-    expect(within(mcp).getByText("Remove")).toBeInTheDocument();
-    expect(within(mcp).queryByText("Synced")).toBeNull();
+    expect(within(mcp).getByText("Synced")).toBeInTheDocument();
     expect(within(mcp).queryByText("Add")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Sync" }));
     expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(0);
-    const confirmBtn = screen.getByRole("button", { name: "Remove & sync" });
-    expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-foreground"]));
-    expect(confirmBtn.className.split(/\s+/)).not.toContain("bg-danger");
-    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
-    expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(cancelBtn.className.split(/\s+/)).not.toContain("btn-raised");
-
-    fireEvent.click(confirmBtn);
-    await waitFor(() => expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Sync" })).toBeDisabled();
   });
 });

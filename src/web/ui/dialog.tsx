@@ -6,6 +6,7 @@ import { useMobileShell } from "../shell-layout.ts";
 import { cn } from "../lib/utils.ts";
 import { useAreaMark } from "./area.tsx";
 import { Button } from "./button.tsx";
+import { useScrollArea } from "./scroll-area.ts";
 
 export const Dialog = DialogPrimitive.Root;
 
@@ -169,15 +170,26 @@ function openerOf(active: Element | null): HTMLElement | null {
   return target instanceof HTMLElement && target !== document.body ? target : null;
 }
 
+/** Going back from the window itself would leave it, and the focus trap would return there. Goes to its last control instead. */
+function goToLastControl(event: React.KeyboardEvent<HTMLElement>) {
+  if (event.key !== "Tab" || !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.target !== event.currentTarget) return;
+  const last = [...event.currentTarget.querySelectorAll<HTMLElement>("*")].findLast((element) => {
+    if (element.tabIndex < 0) return false;
+    element.focus();
+    return document.activeElement === element;
+  });
+  if (last) event.preventDefault();
+}
+
 /** Target look: a window over a scrim, or a sheet from the bottom on the phone. While locked, nothing closes it. */
-export function TargetWindow({ open, onClose, label, alert = false, width = "confirm", side, locked = false, firstFocus, onEscape, onOutside, children }: {
+export function TargetWindow({ open, onClose, label, alert = false, width = "confirm", side, locked = false, firstFocus, onEscape, onOutside, onKeyDown, children }: {
   open: boolean;
   onClose: () => void;
   /** Its name for a screen reader. A window with a visible name renders it as well. */
   label: string;
   alert?: boolean;
   /** settings has a fixed height as well, and its content scrolls inside. */
-  width?: "confirm" | "form" | "settings";
+  width?: "confirm" | "form" | "settings" | "image";
   /** The column of categories at the start of the Settings window. */
   side?: React.ReactNode;
   locked?: boolean;
@@ -187,14 +199,20 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
   onEscape?: (event: KeyboardEvent) => void;
   /** Runs before a press outside closes the window. Prevent the event to keep it open. */
   onOutside?: (event: Event) => void;
+  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   children: React.ReactNode;
 }) {
   const phone = useMobileShell();
   const mark = useAreaMark();
   const opener = useRef<HTMLElement | null>(null);
+  const log = useRef<HTMLElement | null>(null);
+  const scroll = useScrollArea<HTMLDivElement>();
   const rememberOpener = useCallback((overlay: HTMLDivElement | null) => {
-    if (overlay) opener.current = openerOf(document.activeElement);
-  }, []);
+    if (!overlay) return;
+    opener.current = openerOf(document.activeElement);
+    // The virtual list can unmount the picture while its window is open.
+    log.current = width === "image" ? opener.current?.closest<HTMLElement>('[role="log"]') ?? null : null;
+  }, [width]);
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => {
       if (!next && !locked) onClose();
@@ -208,6 +226,10 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
           className="t-window"
           data-width={width}
           data-phone={phone || undefined}
+          onKeyDown={(event) => {
+            goToLastControl(event);
+            if (!event.defaultPrevented) onKeyDown?.(event);
+          }}
           onEscapeKeyDown={(event) => {
             // A row that asks something takes Escape for its own way out.
             if (event.target instanceof Element && event.target.closest("[data-asks]")) event.preventDefault();
@@ -223,10 +245,12 @@ export function TargetWindow({ open, onClose, label, alert = false, width = "con
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+            else if (log.current?.isConnected) log.current.focus({ preventScroll: true });
           }}
         >
           <DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>
-          {side === undefined ? children : <><div className="t-window-side">{side}</div><div className="t-window-main">{children}</div></>}
+          {side !== undefined ? <><div className="t-window-side"><div ref={scroll}>{side}</div></div><div className="t-window-main">{children}</div></>
+            : width === "confirm" ? <div ref={scroll}>{children}</div> : children}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

@@ -1,11 +1,18 @@
 import { SHELL_GEOMETRY_PX } from "../shared/ui-tokens.ts";
 
+export const PROFILE_SAVED_MS = 1_500;
 export const COPIED_RESET_MS = 1500;
 export const PIN_REPEAT_MS = 400;
 export const IMAGE_LOADING_DELAY_MS = 180;
 export const IMAGE_PROBE_TIMEOUT_MS = 4500;
+// A picture that failed is asked for again after each of these, and then only when something changed.
+export const IMAGE_RETRY_DELAYS_MS: readonly number[] = [500, 2_000, 5_000];
 export const SCROLLBAR_IDLE_HIDE_MS = 900;
 export const LOAD_OLDER_DISTANCE_PX = 40;
+// Conversations of the new desktop that reopen where they were left.
+export const CHAT_PLACES_MAX = 100;
+// Projects whose questions were folded away and still wait.
+export const FOLDED_PROJECTS_MAX = 200;
 export const ASK_HISTORY_MAX_PAGES = 32;
 // A question, a permission or a strip takes no press that began before it had stood still this long.
 export const SETTLE_MS = 500;
@@ -15,6 +22,8 @@ export const POPUP_SEARCH_MAX_CHARS = 128;
 // How long a question that was answered elsewhere keeps saying so.
 export const ANSWERED_NOTICE_MS = 2_000;
 export const TOAST_MS = 4_000;
+// Under the fade at the top of the conversation with Router.
+export const ROUTER_CARD_TOP_PX = 24;
 export const NEAR_BOTTOM_DISTANCE_PX = 80;
 export const SCROLL_ROUNDING_PX = 1;
 export const LAYOUT_CACHE_PER_ARRAY_MAX = 64;
@@ -86,8 +95,11 @@ export const WAKE_COALESCE_MS = 1_000;
 // Writes stay paused until the next check, so hints merge into one check without a long wait.
 export const DEVICE_VERIFY_SPACING_MS = 3_000;
 
+// The daemon waits this long for GitHub, well after this page gave up on the answer.
+export const SIGN_IN_UNANSWERED_MS = 5 * 60_000;
 export const FEISHU_SETUP_POLL_MS = 3_000;
 export const ROUTER_HOST_FAILOVER_GRACE_MS = 3_000;
+export const CHANNELS_GROUP_SEARCH_THRESHOLD = 8;
 export const CHANNELS_GROUPS_AUTO_COLLAPSE_COUNT = 6;
 
 export const STREAM_PACER_DRAIN_MS = 130;
@@ -97,6 +109,44 @@ export const STREAM_PACER_MIN_CHARS_PER_MS = 0.06;
 export const STREAM_CODE_HIGHLIGHT_THROTTLE_MS = 160;
 export const STREAM_REVEAL_FADE_MS = 110;
 export const STREAM_STORE_MAX_CONVERSATIONS = 64;
+
+/** How replies appear on the new desktop. Lengths of text are in em, so a full Chinese character counts one. */
+export const REPLY_PLAY = {
+  /** The text on screen stays about this far behind the text that has arrived. */
+  lagS: 3,
+  /** Em each second that is still easy on the eye. Above it the speed rises only partly with the backlog. */
+  comfort: 70,
+  catchUp: 0.2,
+  /** Once the whole text is here, it never goes slower than this. */
+  floor: 42,
+  /** The speed drifts towards its goal within about this time. */
+  easeS: 0.6,
+  /** The last characters slow down. */
+  landS: 0.25,
+  landMin: 9,
+  /** After a stop, or once the reader answers, the rest comes within about a second. */
+  hurryS: 0.12,
+  hurryEaseS: 0.1,
+  /** The first characters wait for a small supply, unless the text is already whole. */
+  gatherMs: 700,
+  /** How long one character takes to appear. */
+  fadeMs: 700,
+  /** A frame that comes later than this was not drawn at all, as in a hidden window. */
+  awayMs: 1000,
+  maxFrameMs: 50,
+  /** A stream that ended waits this long for its message. */
+  orphanMs: 5_000,
+  /** The next line starts to open when this part of the current one is written. */
+  opensAt: 0.35,
+  firstLineOpen: 0.8,
+  lookAheadEm: 24,
+  heightOmega: 11,
+  emPerChar: 0.8,
+  /** A table starts with this many lines. Its columns then keep their width. */
+  tableLinesFirst: 6,
+  /** A longer message is simply there. */
+  maxChars: 20_000,
+} as const;
 export const TERMINAL_XTERM_SCROLLBACK_LINES = 2_000;
 export const TERMINAL_PANE_HEIGHT_REM = { min: 9.5, default: 16.5, max: 36 } as const;
 export const TERMINAL_CHAT_MIN_REM = 12.5;
@@ -104,11 +154,16 @@ export const TERMINAL_PANE_DEFAULT_MAX_RATIO = 0.42;
 export const TERMINAL_PANE_DRAG_MAX_RATIO = 0.65;
 export const TERMINAL_PANE_KEY_STEP_PX = 24;
 export const TERMINAL_STATUS_REFRESH_MS = 5_000;
+export const TERMINAL_PROJECTS_MAX = 64;
 export const STAGED_IMAGE_PREVIEW_CACHE_MAX = 64;
 export const STAGED_SLOTS_MAX = 64;
 export const PROJECT_FILES_SEARCH_DEBOUNCE_MS = 180;
 export const PROJECT_FILES_VISITS_MAX = 64;
 export const PROJECT_FILES_STALE_MS = 10_000;
+// Folders one visit to the file tree keeps open. Opening one more closes the oldest.
+export const PROJECT_FILES_EXPANDED_MAX = 200;
+// Folders read at once, well below what a computer answers at a time, so a large tree never runs into its limit.
+export const PROJECT_FILES_READS_MAX = 6;
 export const PROVIDERS_SPLIT_MIN_REM = 48;
 export const PROVIDER_AUTH_FLOW_TRACK_MAX = 64;
 export const MEMORY_AUDIT_CACHE_MAX = 32;
@@ -131,3 +186,20 @@ export const WORK_REREAD_DELAY_MS = 16;
 export const WORK_REREAD_MAX_WAIT_MS = 2_000;
 // Enough to look for a reader who moves on twice, each time with the page below their row.
 export const WORK_PLACE_READS_MAX = 6;
+
+// Waiting cards kept of one computer: far above a month of real questions, low enough for a small phone. An account has at most MESH_MAX_DEVICES_PER_ACCOUNT computers.
+export const WAITING_ENTRIES_PER_DEVICE_MAX = 2_048;
+export const WAITING_ENTRIES_PER_DEVICE_MAX_BYTES = 4 * 1024 * 1024;
+export const WAITING_READS = { perDevice: 2, total: 4 } as const;
+// A list that changed while it was read is read again after this pause, so a burst costs one more read.
+export const WAITING_REREAD_MS = 300;
+export const WAITING_RETRY = { firstMs: 3_000, maxMs: 60_000 } as const;
+// Smaller differences are the time an answer spent on the way, not a wrong clock.
+export const WAITING_CLOCK_SLACK_MS = 2_000;
+// Answers of one computer that are sent or checked at once. None of these may be forgotten, so further ones wait.
+export const CARD_ANSWERS_UNSETTLED_MAX = 32;
+// Answers that arrived or failed, kept for the screens that still show their card.
+export const CARD_ANSWERS_KEPT_MAX = 64;
+export const NOTIFIED_CARDS_MAX = 4_096;
+// A list read in one go starts over when it changes between two pages, and gives up after twice the pages it may hold.
+export const WORK_WHOLE_READS_MAX = 2 * COMPLETED_WORK_MAX_PAGES;

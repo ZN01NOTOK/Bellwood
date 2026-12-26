@@ -106,6 +106,9 @@ function epochOf(device: DeviceKey): Epoch {
   return epoch;
 }
 
+/** Names the current authorization for a computer. It is never used again once that access ends. */
+export const deviceGrant = (device: DeviceKey): number => epochOf(device).since;
+
 function markRemoved(epoch: Epoch, entity: string): void {
   const { removed } = epoch;
   removed.delete(entity);

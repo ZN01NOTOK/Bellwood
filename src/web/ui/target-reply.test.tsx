@@ -1,13 +1,15 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { createRef } from "react";
 import remarkGfm from "remark-gfm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { remarkChartBlocks } from "../charts/remark-chart-blocks.ts";
 import { TargetCodeBlock, TargetCommandLine } from "../components/CodeBlock.tsx";
 import { TargetMessageBox, TargetSendButton } from "../components/Composer.tsx";
+import { messagePlugins } from "../markdown-files.ts";
+import { REPORT_PLUGINS } from "../report-prose.ts";
 import { TargetTextarea } from "./input.tsx";
 import { TargetChart } from "./chart.tsx";
-import { TargetImage } from "./image.tsx";
 import { TargetProse, type ProseFence } from "./prose.tsx";
 
 const PLUGINS = [remarkGfm, remarkChartBlocks];
@@ -37,6 +39,13 @@ describe("prose", () => {
     expect(screen.getByText(/bad/)).toBeInTheDocument();
   });
 
+  it.each([["a message or a file", messagePlugins([], (path) => path)], ["a report", REPORT_PLUGINS]])("ends a bare address in %s at full-width punctuation", (_name, plugins) => {
+    const text = "See https://github.com/a/b/pull/838，then hub/88、https://x.com/1。Done";
+    const { container } = render(<TargetProse text={text} remarkPlugins={plugins} />);
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["https://github.com/a/b/pull/838", "https://x.com/1"]);
+    expect(container.querySelector("p")).toHaveTextContent(text);
+  });
+
   it("puts no HTML from the text into the page", () => {
     const { container } = render(<TargetProse text={'<img src=x onerror="alert(1)"> <b>hi</b>'} />);
     expect(container.querySelector("img, b")).toBeNull();
@@ -56,17 +65,6 @@ describe("prose", () => {
     rerender(<TargetProse remarkPlugins={PLUGINS} fence={fence} text={"```mermaid\nflowchart TD\n```\n\nMore"} />);
     expect(screen.getByText("mermaid")).toBe(drawn);
   });
-});
-
-it("says that a picture cannot be opened, and tries again when its address changes", () => {
-  const open = vi.fn();
-  const { rerender } = render(<TargetImage src="/a.png" alt="refund.png" onOpen={open} />);
-  fireEvent.error(screen.getByRole("img", { name: "refund.png" }));
-  expect(screen.getByText("Can’t open refund.png")).toBeInTheDocument();
-  expect(screen.queryByRole("button")).not.toBeInTheDocument();
-  rerender(<TargetImage src="/b.png" alt="refund.png" onOpen={open} />);
-  fireEvent.click(screen.getByRole("button", { name: "refund.png" }));
-  expect(open).toHaveBeenCalledTimes(1);
 });
 
 describe("a chart", () => {
@@ -95,6 +93,22 @@ describe("a chart", () => {
     expect(document.querySelector(".t-chart-host rect")).not.toBeNull();
   });
 
+  it("shows its title once: the one that the engine drew goes, and a node of that name stays", () => {
+    const box = vi.fn(() => new DOMRect(0, 60, 100, 100));
+    Object.defineProperty(SVGElement.prototype, "getBBox", { configurable: true, value: box });
+    const drawn = '<svg viewBox="0 0 200 200"><g><g class="node"><text class="label">Requests</text></g></g><text class="flowchartTitleText">Req<tspan>uests</tspan></text></svg>';
+    const shown = () => [...document.querySelectorAll(".t-chart-host text")].filter((text) => text.getAttribute("display") !== "none").map((text) => text.getAttribute("class"));
+    try {
+      const { rerender } = render(chart({ svg: drawn }));
+      expect(screen.getByText("Requests", { selector: ".t-chart-title" })).toBeInTheDocument();
+      expect(shown()).toEqual(["label"]);
+      rerender(chart({ id: "b", title: "Something else", svg: drawn }));
+      expect(shown()).toEqual(["label", "flowchartTitleText"]);
+    } finally {
+      delete (SVGElement.prototype as { getBBox?: unknown }).getBBox;
+    }
+  });
+
   it("says in one sentence that it could not draw, with a way to the source", async () => {
     const source = vi.fn();
     render(chart({ state: "failed", onSource: source, onZoom: () => {} }));
@@ -113,6 +127,34 @@ it("copies code as it is, and says so when it could not", async () => {
   await user.click(screen.getByRole("button", { name: "Copy" }));
   expect(write).toHaveBeenCalledExactlyOnceWith("a\n  b");
   expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+});
+
+it("fills a page with a whole file, and leaves its name and Copy to the header", () => {
+  const code = Array.from({ length: 10_000 }, (_, i) => `\t${i + 1}  <b>&amp;</b>`).join("\n");
+  const body = createRef<HTMLDivElement>();
+  render(<TargetCodeBlock place="page" code={code} name="callbacks.log" language="log" bodyRef={body} />);
+  const page = screen.getByRole("group", { name: "callbacks.log" });
+  expect(body.current).toBe(page);
+  expect(page).toHaveAttribute("tabindex", "0");
+  expect(page.querySelector("code")!.childNodes).toHaveLength(1);
+  expect(page.querySelector("code")!.textContent).toBe(code);
+  expect(screen.queryByText("callbacks.log")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  expect(document.querySelector(".t-code")).toBeNull();
+});
+
+it("follows Markdown to its source and back, and keeps the card in a message", () => {
+  const text = "# Plan\n\n```ts\nconst a = 1;\n```\n";
+  const view = (source: boolean) => source ? <TargetCodeBlock place="page" code={text} name="plan.md" /> : <TargetProse text={text} />;
+  const { rerender } = render(view(false));
+  expect(document.querySelector(".t-prose .t-code .t-code-body")).toHaveTextContent("const a = 1;");
+  expect(document.querySelector(".t-code-page")).toBeNull();
+  rerender(view(true));
+  expect(document.querySelector(".t-code-page code")!.textContent).toBe(text);
+  expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  rerender(view(false));
+  expect(screen.getByRole("heading", { name: "Plan" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
 });
 
 it.each(["code", "command"])("keeps keyboard focus for a retry when copying %s fails", async (kind) => {

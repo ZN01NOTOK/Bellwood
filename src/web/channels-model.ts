@@ -1,4 +1,4 @@
-import { hashKey, useQueries, type QueryClient } from "@tanstack/react-query";
+import { hashKey, useMutation, useMutationState, useQueries, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   FeishuBindCodeResponse,
@@ -12,7 +12,7 @@ import { isDeviceId, pickCenter, type AccountStatusView, type DeviceId } from ".
 import { ApiError, localClient } from "./client.ts";
 import { LOCAL_DEVICE, placeholderSelf, type DeviceKey } from "./devices.ts";
 import { FEISHU_SETUP_POLL_MS } from "./limits.ts";
-import { advanceQueryGeneration, claimQueryTicket, commitQueryTicket, guardedQueryFn, invalidateAccount, queryGenerationOf, releaseQueryGeneration, useHubQueryClient } from "./query-client.ts";
+import { DEFAULT_QUERY_GC_TIME_MS, advanceQueryGeneration, claimQueryTicket, commitQueryTicket, guardedQueryFn, invalidateAccount, queryGenerationOf, releaseQueryGeneration, useHubQueryClient } from "./query-client.ts";
 import { settingsClientOf, type SettingsComputer } from "./settings-device-target.ts";
 
 export type FeishuNodePhase = "loading" | "ready" | "offline" | "needs_update" | "unavailable" | "error";
@@ -301,12 +301,45 @@ function withoutScopes(errors: ChannelsActions["errors"], scopes: readonly Chann
   return Object.fromEntries(Object.entries(errors).filter(([scope]) => !scopes.includes(scope as ChannelsScope)));
 }
 
+interface ChannelSave {
+  key: string;
+  scope: ChannelsScope;
+  finished: Promise<void>;
+}
+
+function useChannelSave(qc: QueryClient, identity: string) {
+  const mutationKey = ["feishu-save", identity] as const;
+  const { mutate } = useMutation({
+    mutationKey,
+    gcTime: DEFAULT_QUERY_GC_TIME_MS,
+    networkMode: "always",
+    mutationFn: (save: ChannelSave) => save.finished,
+  }, qc);
+  const saves = useMutationState({
+    filters: { mutationKey, exact: true },
+    select: ({ state }) => {
+      const { scope, key } = state.variables as ChannelSave;
+      return { scope, key, status: state.status, error: state.error };
+    },
+  }, qc);
+  const errors = useMemo(() => {
+    const result: Partial<Record<ChannelsScope, unknown>> = {};
+    for (const save of saves) {
+      if (save.status === "error") result[save.scope] = save.error;
+      else delete result[save.scope];
+    }
+    return result;
+  }, [saves]);
+  return { mutate, errors, busy: saves.findLast(save => save.status === "pending")?.key ?? null };
+}
+
 function useChannelsActions(qc: QueryClient, view: FeishuChannelsView, targets: readonly StatusTarget[]): ChannelsActions {
   const identity = useMemo(() => hashKey(targets.map((target) => target.queryKey)), [targets]);
   const latest = useRef({ view, identity });
   latest.current = { view, identity };
   const keep = targets[0]!.keep;
   const targetFor = useCallback((key: DeviceKey) => targets.find((target) => target.key === key), [targets]);
+  const { mutate, errors: savedErrors, busy: saving } = useChannelSave(qc, identity);
   const [busy, setBusy] = useState<string | null>(null);
   const [errors, setErrors] = useState<ChannelsActions["errors"]>({});
   const mounted = useRef(true);
@@ -317,17 +350,22 @@ function useChannelsActions(qc: QueryClient, view: FeishuChannelsView, targets: 
     };
   }, []);
   const run = useCallback(async <T,>(busyKey: string, scope: ChannelsScope, op: () => Promise<T>): Promise<T | null> => {
-    setBusy(busyKey);
-    setErrors((prev) => withoutScopes(prev, [scope]));
+    if (!keep) {
+      setBusy(busyKey);
+      setErrors((prev) => withoutScopes(prev, [scope]));
+    }
     try {
-      return await op();
+      const request = op();
+      // Track completion across pages without retaining credentials or binding codes in mutation variables.
+      if (keep) mutate({ key: busyKey, scope, finished: request.then(() => {}) });
+      return await request;
     } catch (err) {
-      if (mounted.current) setErrors((prev) => ({ ...prev, [scope]: err }));
+      if (!keep && mounted.current) setErrors((prev) => ({ ...prev, [scope]: err }));
       return null;
     } finally {
-      if (mounted.current) setBusy((cur) => (cur === busyKey ? null : cur));
+      if (!keep && mounted.current) setBusy((cur) => (cur === busyKey ? null : cur));
     }
-  }, []);
+  }, [keep, mutate]);
   const writable = useCallback((key: DeviceKey) => {
     if (latest.current.identity !== identity) return false;
     return !keep || (mounted.current && latest.current.view.nodes.some((node) => node.key === key && node.phase === "ready"));
@@ -369,8 +407,8 @@ function useChannelsActions(qc: QueryClient, view: FeishuChannelsView, targets: 
   );
   return useMemo<ChannelsActions>(
     () => ({
-      busy,
-      errors,
+      busy: keep ? saving : busy,
+      errors: keep ? savedErrors : errors,
       refresh: () => refreshAll(qc, targets),
       retryNode: (key) => {
         const target = targetFor(key);
@@ -395,10 +433,13 @@ function useChannelsActions(qc: QueryClient, view: FeishuChannelsView, targets: 
         const keys = selected.map((target) => target.key);
         if (!keys.length) return;
         const busyKey = keys.length === 1 ? `resync:${keys[0]}` : "resync:all";
+        const resync = (target: StatusTarget) => writeStatus(qc, target, () => send(target, () => settingsClientOf(target.key).postFeishuResync(), "on-denial"));
+        if (keep) {
+          void Promise.all(selected.map(target => run(busyKey, `node:${target.key}`, () => resync(target)))).then(() => invalidateAccount(qc));
+          return;
+        }
         void run(busyKey, "bot", async () => {
-          const settled = await Promise.allSettled(
-            selected.map((target) => writeStatus(qc, target, () => send(target, () => settingsClientOf(target.key).postFeishuResync(), "on-denial"))),
-          );
+          const settled = await Promise.allSettled(selected.map(resync));
           void invalidateAccount(qc);
           if (!mounted.current) return;
           const failed = keys.flatMap((key, i) => (settled[i]!.status === "rejected" ? [[`node:${key}`, (settled[i] as PromiseRejectedResult).reason] as const] : []));
@@ -417,7 +458,7 @@ function useChannelsActions(qc: QueryClient, view: FeishuChannelsView, targets: 
         });
       },
     }),
-    [busy, errors, keep, local, qc, run, send, targetFor, targets, writable],
+    [busy, errors, keep, local, qc, run, savedErrors, saving, send, targetFor, targets, writable],
   );
 }
 
@@ -488,5 +529,12 @@ export function useFeishuChannels(devices: readonly SettingsComputer[] | null, a
     )) refreshAll(qc, targets);
     previous.current = view.nodes;
   }, [view.nodes, qc, targets]);
-  return { view, fetching, actions: useChannelsActions(qc, view, targets) };
+  // An earlier answer is shown as it was while it is checked, but only `view` says what can be changed now.
+  const shown = useMemo(
+    () => (results.some((result) => result.retained) ? channelsViewOf(computers, results.map((result) => ({ ...result, retained: false })), account, keep) : view),
+    [computers, results, account, keep, view],
+  );
+  const display = keep ? results.find((result, index) => computers[index]?.key === LOCAL_DEVICE && result.data?.registration)?.data ??
+    results.find(result => result.data?.appId)?.data : undefined;
+  return { view, shown, display, fetching, actions: useChannelsActions(qc, view, targets) };
 }

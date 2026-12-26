@@ -1063,7 +1063,8 @@ function evaluateZeroTolerance(hits: readonly ContractHit[]): string[] {
 
 const TARGET_CONTRAST: readonly { ink: TargetColor; on: readonly TargetColor[]; minRatio: number }[] = [
   { ink: "ink", on: ["base", "side", "own", "hover", "selected", "selectedRow"], minRatio: 7 },
-  { ink: "soft", on: ["base", "side", "own", "hover"], minRatio: 4.5 },
+  { ink: "body", on: ["base", "side", "own"], minRatio: 7 },
+  { ink: "soft", on: ["base", "side", "own", "hover", "selected"], minRatio: 4.5 },
   { ink: "disabled", on: ["base", "side"], minRatio: 3 },
   { ink: "needsYou", on: ["base", "side", "hover", "selected"], minRatio: 3 },
   { ink: "onNeedsYou", on: ["needsYou"], minRatio: 4.5 },
@@ -1260,7 +1261,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
       }}
     >
       <span className="t-button-label"><span className="t-button-text">{children}</span></span>
-      {busy && <span className="t-button-busy" aria-hidden="true"><Loader size="button" /></span>}
+      {busy && <span className="t-button-busy" aria-hidden="true"><Loader /></span>}
     </button>
   );
 }`;
@@ -1333,6 +1334,16 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(scan("src/web/next/chat/A.tsx", 'export const A = () => <p className="bg-red-500">Hi</p>;')).toEqual([]);
   });
 
+  it("does not count what only the new desktop reaches as the phone's", () => {
+    const app = (loaded: string) => lookFindings([
+      ["src/web/App.tsx", `export const open = () => import("${loaded}");`],
+      ["src/web/next/index.tsx", 'import { A } from "../a.tsx"; export const Desktop = A;'],
+      ["src/web/a.tsx", 'export const A = () => <div className="bg-red-500" />;'],
+    ]).map(({ check }) => check);
+    expect(app("./next/index.tsx")).toEqual(['legacy-desktop:appearance:"bg-red-500"']);
+    expect(app("./a.tsx")).toEqual(['legacy-mobile:appearance:"bg-red-500"']);
+  });
+
   it("never trades legacy hits across paths, kinds, snippets or mobile reachability", () => {
     const style = '<div className="bg-red-500" role="button" />';
     const scan = (jsx: string, file = "a", type = "") => lookFindings([
@@ -1356,7 +1367,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
     const manual = readFileSync(join(REPO_ROOT, "docs/ui-standard.md"), "utf8");
     expect(manual).toContain(migration);
     expect(readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8")).toContain(migration);
-    for (const id of ["target:rows", "target:settings-rows", "target:buttons", "target:questions", "target:replies"]) {
+    for (const id of ["target:few-states", "target:rows", "target:settings-rows", "target:buttons", "target:questions", "target:replies"]) {
       expect(manual).toContain(`\`${id}\``);
       expect(TARGET_RULES.some((r) => r.id === id)).toBe(true);
     }

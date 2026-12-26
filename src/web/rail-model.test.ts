@@ -8,27 +8,26 @@ describe("railComputersOf", () => {
   const office: RailComputerInput = { key: "tokyo", name: "Office Mini", platform: "linux", status: "offline" };
 
   it("returns no cells when computers is empty and one cell on single-computer setups", () => {
-    expect(railComputersOf([], new Set())).toEqual([]);
-    const single = railComputersOf([mac], new Set(["1"]));
+    expect(railComputersOf([], new Map())).toEqual([]);
+    const single = railComputersOf([mac], new Map([[LOCAL_DEVICE, 1]]));
     expect(single.map((c) => ({ key: c.key, badge: c.badge }))).toEqual([{ key: LOCAL_DEVICE, badge: 1 }]);
   });
 
   it("returns one cell per computer in device order once two are linked", () => {
-    const cells = railComputersOf([mac, office], new Set());
+    const cells = railComputersOf([mac, office], new Map());
     expect(cells.map((c) => c.key)).toEqual([LOCAL_DEVICE, "tokyo"]);
     expect(cells.map((c) => c.badge)).toEqual([0, 0]);
   });
 
-  it("counts asks per computer, including the local computer's unprefixed keys", () => {
-    const asking = new Set(["1", "4", "tokyo/9", "tokyo/11", "tokyo/12", "other/2"]);
-    const cells = railComputersOf([mac, office], asking);
+  it("shows each computer its own number of cards, including the local computer", () => {
+    const cells = railComputersOf([mac, office], new Map([[LOCAL_DEVICE, 2], ["tokyo", 3], ["other", 1]]));
     expect(cells.map((c) => c.badge)).toEqual([2, 3]);
   });
 
   it("returns the same array for the same inputs", () => {
     const computers = [mac, office];
-    const asking = new Set(["1", "tokyo/9"]);
-    expect(railComputersOf(computers, asking)).toBe(railComputersOf(computers, asking));
+    const counts = new Map([[LOCAL_DEVICE, 1], ["tokyo", 1]]);
+    expect(railComputersOf(computers, counts)).toBe(railComputersOf(computers, counts));
   });
 });
 

@@ -99,6 +99,8 @@ export interface WorkbenchNavApi {
   openSettings: (overlay?: SettingsOverlay) => void;
   showSettingsSection: (section: SettingsSection) => void;
   closeSettings: () => void;
+  /** While it is set, going back in the browser stays in Settings and calls it instead. */
+  holdSettings: (ask: (() => void) | null) => void;
   settingsBack: () => void;
 }
 
@@ -132,13 +134,34 @@ function readNav() {
   return nav;
 }
 
+function writeSettings(overlay: SettingsOverlay) {
+  const now = readNav();
+  const entry = settingsHistory(window.history.state);
+  const behind = now.page === null ? "" : routeHash(now.page);
+  const fromHome = now.settings !== null && now.settings.section === undefined && overlay.section !== undefined;
+  const settingsDepth = now.settings === null ? 1 : fromHome && entry.settingsDepth === 1 ? 2 : entry.settingsDepth;
+  const replace = now.settings !== null && !fromHome;
+  const destination = navHash({ page: now.page, settings: overlay });
+  writeHistory(
+    destination,
+    { behind, device: overlay.device, capabilityScope: overlay.capabilityScope, settingsDepth,
+      visit, destination, pageId: now.pageId, filesVisit: now.filesVisit },
+    replace,
+  );
+}
+
 export function useWorkbenchNav(): WorkbenchNavApi {
   const [nav, setNav] = useState(readNav);
   const pendingBack = useRef(false);
   const latest = useRef(nav);
   latest.current = nav;
+  const hold = useRef<(() => void) | null>(null);
+  const holdSettings = useCallback((ask: (() => void) | null) => { hold.current = ask; }, []);
   const sync = useCallback((source?: Event | "repair") => {
     pendingBack.current = false;
+    const { settings } = latest.current;
+    const ask = source instanceof Event && settings !== null && readNav().settings === null ? hold.current : null;
+    if (ask) writeSettings(settings!);
     const next = readNav();
     if (source === "repair") next.repaired = true;
     if (next.settings !== null && navHash(next) !== window.location.hash) {
@@ -154,6 +177,7 @@ export function useWorkbenchNav(): WorkbenchNavApi {
       navHash({ page: prev.page, settings: null }) === navHash({ page: next.page, settings: null }) &&
       prev.settings?.device === next.settings?.device &&
       prev.settings?.capabilityScope === next.settings?.capabilityScope ? prev : next);
+    ask?.();
   }, []);
   useEffect(() => {
     window.addEventListener("popstate", sync);
@@ -190,19 +214,7 @@ export function useWorkbenchNav(): WorkbenchNavApi {
   }, [sync]);
 
   const setSettings = useCallback((overlay: SettingsOverlay) => {
-    const now = readNav();
-    const entry = settingsHistory(window.history.state);
-    const behind = now.page === null ? "" : routeHash(now.page);
-    const fromHome = now.settings !== null && now.settings.section === undefined && overlay.section !== undefined;
-    const settingsDepth = now.settings === null ? 1 : fromHome && entry.settingsDepth === 1 ? 2 : entry.settingsDepth;
-    const replace = now.settings !== null && !fromHome;
-    const destination = navHash({ page: now.page, settings: overlay });
-    writeHistory(
-      destination,
-      { behind, device: overlay.device, capabilityScope: overlay.capabilityScope, settingsDepth,
-        visit, destination, pageId: now.pageId, filesVisit: now.filesVisit },
-      replace,
-    );
+    writeSettings(overlay);
     sync();
   }, [sync]);
 
@@ -215,6 +227,7 @@ export function useWorkbenchNav(): WorkbenchNavApi {
   const closeSettings = useCallback(() => {
     const { page, settings } = readNav();
     if (settings === null) return;
+    hold.current = null;
     const { settingsDepth } = settingsHistory(window.history.state);
     if (settingsDepth === 1) window.history.back();
     else if (settingsDepth === 2) window.history.go(-2);
@@ -238,5 +251,5 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     window.history.back();
     return true;
   }, [nav]);
-  return { nav, previousPage: previousPage(), backToPreviousPage, openPage, replacePage, repairPage, openSettings, showSettingsSection, closeSettings, settingsBack };
+  return { nav, previousPage: previousPage(), backToPreviousPage, openPage, replacePage, repairPage, openSettings, showSettingsSection, closeSettings, holdSettings, settingsBack };
 }

@@ -4,8 +4,11 @@ import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { Button, TargetIconButton } from "./button.tsx";
 import { ArrowLeft, X } from "./icons.ts";
+import { Menu } from "./menu.tsx";
 import { StateMark, type TargetState } from "./status-glyphs.tsx";
-import { ArrowLeft as TargetArrowLeft, X as TargetX } from "./target-icons.ts";
+import { ArrowLeft as TargetArrowLeft, ChevronDown as TargetChevronDown, X as TargetX } from "./target-icons.ts";
+import { useScrollArea } from "./scroll-area.ts";
+import { TruncatedText } from "./truncated-text.tsx";
 
 export interface PanelHeaderProps {
   variant?: "tabs" | "detail";
@@ -281,8 +284,21 @@ export function PanelState({
   );
 }
 
+/** With neither one the title is plain text. */
+type PanelTitlePress =
+  | {
+      /** Pressing the title opens another place. */
+      onTitle?: (() => void) | undefined;
+      titleMenu?: undefined;
+    }
+  | {
+      onTitle?: undefined;
+      /** The rows of the menu that the title opens, such as MenuChoice, MenuLine and MenuItem. */
+      titleMenu?: ReactNode;
+    };
+
 /** Target look: a column or a page with its name at the top. The body scrolls, unless the caller fills it. */
-export function TargetPanel({ title, state, place = "side", mode = "scroll", onBack, backLabel = "Back", onClose, closeLabel = "Close", actions, strip, foot, bodyRef, children }: {
+export function TargetPanel({ title, onTitle, titleMenu, state, place = "side", mode = "scroll", onBack, backLabel = "Back", onClose, closeLabel = "Close", actions, strip, foot, bodyRef, children }: {
   title: string;
   /** The state of the Worker that the panel is about. */
   state?: TargetState;
@@ -303,17 +319,25 @@ export function TargetPanel({ title, state, place = "side", mode = "scroll", onB
   /** The element that scrolls. */
   bodyRef?: Ref<HTMLDivElement>;
   children: ReactNode;
-}) {
+} & PanelTitlePress) {
+  const scroll = useScrollArea(bodyRef, "list");
+  const name = <>{state && <StateMark state={state} />}<TruncatedText>{title}</TruncatedText></>;
   return (
     <section aria-label={title} className="t-panel" data-place={place}>
       <header className="t-panel-head" data-back={onBack ? "" : undefined}>
         {onBack && <TargetIconButton aria-label={backLabel} onClick={onBack}><TargetArrowLeft /></TargetIconButton>}
-        <h2 className="t-panel-title" title={title}>{state && <StateMark state={state} />}<span className="t-button-text">{title}</span></h2>
+        <h2 className="t-panel-title">
+          {titleMenu ? (
+            <Menu align="end" trigger={<button type="button" className="t-panel-press">{name}<TargetChevronDown /></button>}>{titleMenu}</Menu>
+          ) : onTitle ? (
+            <button type="button" className="t-panel-press" onClick={onTitle}>{name}</button>
+          ) : name}
+        </h2>
         {actions}
         {onClose && <TargetIconButton quiet aria-label={closeLabel} onClick={onClose}><TargetX /></TargetIconButton>}
       </header>
       {strip}
-      <div ref={bodyRef} className="t-panel-body" data-mode={mode}>{children}</div>
+      <div ref={mode === "fill" ? bodyRef : scroll} className="t-panel-body" data-mode={mode}>{children}</div>
       {foot && <div className="t-panel-foot">{foot}</div>}
     </section>
   );

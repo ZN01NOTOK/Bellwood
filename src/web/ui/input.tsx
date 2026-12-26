@@ -1,6 +1,7 @@
 import { useId } from "react";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
+import { useScrollArea } from "./scroll-area.ts";
 
 const FIELD =
   "w-full border border-transparent bg-slot-bg px-3 type-row text-foreground outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground focus:field-focus aria-invalid:border-danger disabled:cursor-default disabled:bg-disabled disabled:text-disabled-foreground";
@@ -19,7 +20,8 @@ export function Textarea({ className, variant = "field", ...props }: React.Compo
 }
 
 /** Target look: a pill on its own line. An error is an ink line around it and one sentence below. */
-export function TargetField({ icon, end, error, className, ...props }: React.ComponentProps<"input"> & {
+export function TargetField({ icon, end, error, code, className, ...props }: React.ComponentProps<"input"> & {
+  code?: boolean;
   icon?: React.ReactNode;
   end?: React.ReactNode;
   error?: string | null;
@@ -30,7 +32,7 @@ export function TargetField({ icon, end, error, className, ...props }: React.Com
     <div>
       <label className="t-field" data-error={failed || undefined}>
         {icon}
-        <TargetInput aria-invalid={failed || undefined} aria-describedby={failed ? note : undefined} className={className} {...props} />
+        <TargetInput data-code={code || undefined} aria-invalid={failed || undefined} aria-describedby={failed ? note : undefined} className={className} {...props} />
         {end}
       </label>
       {failed && <p id={note} role="alert" className="t-field-note">{error}</p>}
@@ -43,6 +45,6 @@ export function TargetInput({ className, ...props }: React.ComponentProps<"input
   return <input autoComplete="off" className={cn("t-input", className)} {...props} />;
 }
 
-export function TargetTextarea({ className, ...props }: React.ComponentProps<"textarea">) {
-  return <textarea className={cn("t-input", className)} {...props} />;
+export function TargetTextarea({ ref, className, fullHeight, ...props }: React.ComponentProps<"textarea"> & { fullHeight?: boolean }) {
+  return <textarea data-full={fullHeight || undefined} ref={useScrollArea(ref)} className={cn("t-input", className)} {...props} />;
 }

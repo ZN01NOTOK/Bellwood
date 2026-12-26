@@ -93,7 +93,7 @@ const SIZE_PIXEL_TOKEN_RE = /^size-pixel(?:-(?:sm|md|lg))?$/;
 const RAW_DURATION_TOKEN_RE = /^duration-(?:[1-9]\d*|\[(?!var\(--motion-)(?!0m?s\])[^\]]+\])$/;
 const HAIRLINE_PREFIXES = new Set(["w", "h", "top", "right", "bottom", "left", "inset", "inset-x", "inset-y"]);
 
-const SCROLLBAR_SELECTOR_RE = /^[^,]+::-webkit-scrollbar(?:-(?:track|thumb))?(?::(?:hover|active))?$/;
+const SCROLLBAR_SELECTOR_RE = /^(?::is\([^()]*\)|[^,])+::-webkit-scrollbar(?:-(?:track|thumb))?(?::(?:hover|active))?$/;
 const TURN_PROGRESS_ITEM_SELECTOR_RE = /^(?:\.turn-progress-list(?:[:[][^\s>+~]*)?\s+)?\.turn-progress-item(?:[:[][^\s>+~]*)*$/;
 
 function isOffGridTailwindToken(core: string): boolean {

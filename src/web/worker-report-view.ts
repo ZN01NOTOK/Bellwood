@@ -1,5 +1,6 @@
 import { LRUCache } from "lru-cache";
-import { hasReportQuestion, parseWorkerReport } from "../shared/index.ts";
+import { hasReportQuestion, isReportFieldNone, parseWorkerReport } from "../shared/index.ts";
+import { extractReportPrUrl } from "../shared/markdown.ts";
 
 // Invariant: Worker detail shows the summary, optional collapsible body prose, the open question, and the files.
 
@@ -41,4 +42,26 @@ export function leanReportOf(text: string): LeanReport | null {
   }
   cache.set(text, { value });
   return value;
+}
+
+export interface FullReport extends LeanReport {
+  /** The pull request as a link that is safe to open, or null when there is none. */
+  pr: string | null;
+  /** Where the work left the plan, or null when it did not. */
+  deviation: string | null;
+}
+
+/** Everything a Worker's report says to the reader. Null when the text is not a formatted report. */
+export function fullReportOf(text: string): FullReport | null {
+  const lean = leanReportOf(text);
+  const parsed = lean && parseWorkerReport(text);
+  if (!lean || parsed?.kind !== "ok") return null;
+  const { pr, deviation } = parsed.report;
+  return { ...lean, pr: extractReportPrUrl(pr), deviation: deviation === null || isReportFieldNone(deviation) ? null : collapseLine(deviation) };
+}
+
+/** What the link to a pull request says: its number when the address has one. */
+export function pullRequestName(url: string): string {
+  const number = /\/(?:pull|pulls|merge_requests|pull-requests|pullrequest)\/(\d+)(?:[/?#]|$)/u.exec(url)?.[1];
+  return number === undefined ? "Pull request" : `Pull request #${number}`;
 }

@@ -45,7 +45,6 @@ const webTsx = listFiles("src/web", (path) => path.endsWith(".tsx"));
 
 const SERVER = "src/daemon/ui-server/server.ts";
 const AGENT_API = "src/daemon/agent-api/server.ts"; // 只用在“扫得到文件”那条
-const WEB = "src/web/components";
 
 const RULES: Rule[] = [
   {
@@ -68,14 +67,8 @@ const RULES: Rule[] = [
     name: "组件不许直接显示 err.message",
     files: webTsx,
     pattern: /(err|error)\.message/,
-    expected: 1,
-    allowed: [
-      {
-        file: `${WEB}/ChartBlock.tsx`,
-        line: "chartCache.set(key, { ok: false, message: error instanceof Error ? error.message : String(error) });",
-        permanent: "图表语法错，不是接口错误",
-      },
-    ],
+    expected: 0,
+    allowed: [],
   },
 ];
 

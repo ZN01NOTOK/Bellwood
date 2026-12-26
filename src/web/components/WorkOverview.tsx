@@ -12,10 +12,9 @@ import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../select
 import { Button } from "../ui/button.tsx";
 import { PanelBody, PanelHeader, PanelSection, PanelSectionHeader, PanelState } from "../ui/panel.tsx";
 import { useCompletedWork, type CompletedWorkQuery } from "../useCompletedWork.ts";
-import type { usePendingCards } from "../usePendingCards.ts";
 import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { completedKeyOf } from "../work-panel-model.ts";
-import { decisionsOf, recentEntriesOf, workItemsOf, type DecisionItem, type WorkItem } from "../work-overview-model.ts";
+import { decisionsOf, recentEntriesOf, workItemsOf, type DecisionItem, type WorkItem, type WorkWaiting } from "../work-overview-model.ts";
 import { CompletedGroupRow, CompletedItemRow, CompletedTab } from "./CompletedTab.tsx";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { useGraphStepActivation } from "./GraphCard.tsx";
@@ -28,12 +27,13 @@ export interface WorkOverviewProps {
   routeKey?: string;
   graphs: readonly TaskGraph[];
   workers: readonly WorkerEntry[];
-  pendingCards: ReturnType<typeof usePendingCards>;
+  waiting: WorkWaiting;
   readOnly: boolean;
   onClose: () => void;
   onOpenWorker: (id: ConversationId) => void;
   onOpenGraphWorker?: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
+  onOpenRouter: (card: string) => void;
   onNeedWorkers: NeedWorkersFn;
 }
 
@@ -94,13 +94,14 @@ function LegacyWork(props: WorkOverviewProps) {
         <OverviewBody
           graphs={props.graphs}
           workers={workers}
-          pendingCards={props.pendingCards}
+          waiting={props.waiting}
           readOnly={props.readOnly}
           {...(props.routeKey !== undefined ? { routeKey: props.routeKey } : {})}
           completed={completed}
           onOpenWorker={props.onOpenWorker}
           {...(props.onOpenGraphWorker !== undefined ? { onOpenGraphWorker: props.onOpenGraphWorker } : {})}
           onOpenAsk={props.onOpenAsk}
+          onOpenRouter={props.onOpenRouter}
           onNeedWorkers={props.onNeedWorkers}
           onViewHistory={viewHistory}
         />
@@ -112,19 +113,20 @@ function LegacyWork(props: WorkOverviewProps) {
 export const OverviewBody = memo(function OverviewBody({
   graphs,
   workers,
-  pendingCards,
+  waiting,
   readOnly,
   routeKey,
   completed,
   onOpenWorker,
   onOpenGraphWorker,
   onOpenAsk,
+  onOpenRouter,
   onNeedWorkers,
   onViewHistory, recentSlot, ready,
 }: Omit<WorkOverviewProps, "layout" | "pmId" | "onClose"> & { completed: CompletedWorkQuery | null; ready?: boolean; recentSlot?: React.ReactNode; onViewHistory: () => void }) {
   const [skipError, setSkipError] = useState("");
   const { skip, pending: skipPending } = useSkipStep(setSkipError);
-  const decisions = decisionsOf(pendingCards.cards, graphs);
+  const decisions = decisionsOf(waiting, graphs);
   const items = workItemsOf(graphs, workers);
   const recent = completed ? recentEntriesOf(completed.days, RECENT_WORK_ROWS) : [];
   const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
@@ -142,42 +144,34 @@ export const OverviewBody = memo(function OverviewBody({
     scopeKey: routeKey,
   });
   const openWorkerById = useCallback((workerId: WorkerId) => void requestWorker(workerId), [requestWorker]);
-  const { openCard, activateStep, toggleStepCard, openAsk } = useGraphStepActivation({ cards: pendingCards.cards, workerByKey, onOpenAsk, requestWorker, cancelPending });
+  const { openCard, activateStep, openAsk } = useGraphStepActivation({ waiting, workerByKey, onOpenAsk, requestWorker, cancelPending });
 
-  const activateDecision = useCallback((item: DecisionItem) => {
-    if (item.target.kind === "ask") openAsk(item.target.messageId);
-    else toggleStepCard(item.target.graphId, item.target.nodeKey);
-  }, [openAsk, toggleStepCard]);
+  const activateDecision = useCallback(({ key, messageId }: DecisionItem) => {
+    if (messageId !== null) openAsk(messageId);
+    else onOpenRouter(key);
+  }, [openAsk, onOpenRouter]);
 
   const anchor = useWorkAnchor(useWorkAccess(), ready ?? true);
   const hasHistory = !completed || completed.days.length > 0;
-  if (decisions.length === 0 && items.length === 0 && recent.length === 0 && !hasHistory && !pendingCards.retry) {
-    if (pendingCards.loading || completed.status === "loading") return <PanelState variant="loading" />;
+  if (decisions.length === 0 && items.length === 0 && recent.length === 0 && !hasHistory && !waiting.retry) {
+    if (waiting.loading || completed.status === "loading") return <PanelState variant="loading" />;
     if (completed.status !== "error") return <PanelState variant="empty" message="Nothing running" />;
   }
 
   return (
     <PanelBody mode="scroll" className="work-list" {...anchor}>
       {skipError && <div role="alert" className="py-2 type-row text-danger">{skipError}</div>}
-      {pendingCards.retry && (
+      {waiting.retry && (
         <div className="flex items-center justify-between gap-3">
           <p role="alert" className="type-row truncate text-danger">Couldn’t load pending cards</p>
-          <Button type="button" variant="ghost" size="sm" onClick={pendingCards.retry}>Retry</Button>
+          <Button type="button" variant="ghost" size="sm" onClick={waiting.retry}>Retry</Button>
         </div>
       )}
       {decisions.length > 0 && (
         <PanelSection density="lg" aria-label="Needs you">
-          <PanelSectionHeader label="Needs you" count={decisions.length} />
+          <PanelSectionHeader label="Needs you" count={waiting.cards.length || undefined} />
           <ul className="work-item-list">
-            {decisions.map((item) => (
-              <DecisionRow
-                key={item.key}
-                item={item}
-                graph={item.target.kind === "step" ? graphOf(graphs, item.target.graphId) : undefined}
-                open={item.target.kind === "step" && openCard?.graphId === item.target.graphId && openCard.key === item.target.nodeKey}
-                onActivate={activateDecision}
-              />
-            ))}
+            {decisions.map((item) => <DecisionRow key={item.key} item={item} onActivate={activateDecision} />)}
           </ul>
         </PanelSection>
       )}
@@ -213,10 +207,6 @@ export const OverviewBody = memo(function OverviewBody({
     </PanelBody>
   );
 });
-
-function graphOf(graphs: readonly TaskGraph[], id: TaskGraphId): TaskGraph | undefined {
-  return graphs.find((g) => g.id === id);
-}
 
 function WorkItemRow({
   item,

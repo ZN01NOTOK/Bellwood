@@ -1,36 +1,12 @@
 import { AlertCircle, ChartNetwork, Code, Maximize2 } from "../ui/icons.ts";
 import { BusyIcon } from "../ui/status-glyphs.tsx";
-import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { chartCache, chartCacheKey, type ChartCacheEntry } from "../charts/cache.ts";
-import {
-  CHART_MAX_SOURCE_CHARS,
-  CHART_MIN_HEIGHT,
-  CHART_MIN_INLINE_FONT_PX,
-  CHART_VIEWPORT_MARGIN,
-  ChartLoadError,
-  chartRendererOf,
-  renderChart,
-  type ChartRendered,
-} from "../charts/registry.ts";
+import { memo, useLayoutEffect, useRef, useState } from "react";
+import { CHART_MIN_HEIGHT, CHART_MIN_INLINE_FONT_PX, ChartLoadError } from "../charts/registry.ts";
 import { chartTheme } from "../charts/theme.ts";
+import { useChart } from "../charts/useChart.ts";
 import { cn } from "../lib/utils.ts";
-import { useResolvedTheme } from "../ui-theme.ts";
 import { ChartZoomDialog } from "./ChartZoomDialog.tsx";
 import { BarButton, CodeBody, CodeView, CopyCodeButton } from "./CodeBlock.tsx";
-
-const TOO_LONG_TEXT = `Chart source is too long (over ${CHART_MAX_SOURCE_CHARS.toLocaleString("en-US")} characters), not rendered`;
-
-function useNearViewport(ref: { current: Element | null }, enabled: boolean): boolean {
-  const [near, setNear] = useState(typeof IntersectionObserver === "undefined");
-  useEffect(() => {
-    const el = ref.current;
-    if (near || !enabled || el === null) return;
-    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setNear(true), { rootMargin: `${CHART_VIEWPORT_MARGIN}px` });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [near, enabled, ref]);
-  return near;
-}
 
 const firstLine = (message: string) => message.split("\n", 1)[0]!.trim();
 
@@ -47,24 +23,13 @@ function FailedChart({ language, source, message }: { language: string; source: 
 }
 
 export const ChartBlock = memo(function ChartBlock({ language, source }: { language: string; source: string }) {
-  const renderer = chartRendererOf(language);
-  const tooLong = source.length > CHART_MAX_SOURCE_CHARS;
-  const uiTheme = useResolvedTheme();
-  const theme = useMemo(chartTheme, [uiTheme]);
-  const key = chartCacheKey(language, source, theme.version);
-  const [, refresh] = useReducer((n: number) => n + 1, 0);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [showSource, setShowSource] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const zoomButton = useRef<HTMLButtonElement>(null);
-
-  const entry: ChartCacheEntry | undefined = tooLong ? { ok: false, message: TOO_LONG_TEXT } : chartCache.get(key);
   const shell = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const painted = useRef<string | null>(null);
-
-  const near = useNearViewport(shell, entry === undefined && !loadFailed);
-  const loading = near && entry === undefined && !loadFailed;
+  const { renderer, theme, key, entry, loading, loadFailed } = useChart(language, source, chartTheme, shell, host, painted);
 
   useLayoutEffect(() => {
     if (entry?.ok !== true) {
@@ -76,36 +41,6 @@ export const ChartBlock = memo(function ChartBlock({ language, source }: { langu
       painted.current = key;
     }
   });
-
-  useEffect(() => {
-    if (renderer === undefined || tooLong || !near || entry !== undefined || host.current === null) return;
-    let cancelled = false;
-    let dispose: ChartRendered["dispose"];
-    renderChart(renderer, source, theme, host.current).then(
-      (result) => {
-        chartCache.set(key, { ok: true, svg: result.svg });
-        if (cancelled) {
-          result.dispose?.();
-          return;
-        }
-        dispose = result.dispose;
-        painted.current = key;
-        refresh();
-      },
-      (error: unknown) => {
-        if (error instanceof ChartLoadError) {
-          if (!cancelled) setLoadFailed(true);
-          return;
-        }
-        chartCache.set(key, { ok: false, message: error instanceof Error ? error.message : String(error) });
-        if (!cancelled) refresh();
-      },
-    );
-    return () => {
-      cancelled = true;
-      dispose?.();
-    };
-  }, [near, key]);
 
   useLayoutEffect(() => {
     const svg = host.current?.querySelector("svg");

@@ -651,3 +651,27 @@ export function mergeRouterStream(sources: readonly RouterStreamSource[]): {
 
   return { entries: ranked.map((r) => r.entry), hasMore, watermark };
 }
+
+export type ParsedBriefingLink =
+  | { kind: "external"; url: string }
+  | { kind: "worker"; deviceKey?: string; id: ConversationId }
+  | { kind: "conversation"; deviceKey?: string; id: ConversationId }
+  | { kind: "plain" };
+
+export function parseBriefingLink(target: string): ParsedBriefingLink {
+  const t = target.trim();
+  if (/^https?:\/\//i.test(t)) return { kind: "external", url: t };
+  const workerShort = /^worker:(\d+)$/i.exec(t);
+  if (workerShort) return { kind: "worker", id: Number(workerShort[1]) };
+  const convShort = /^conversation:(\d+)$/i.exec(t);
+  if (convShort) return { kind: "conversation", id: Number(convShort[1]) };
+  const hashMatch = /^#\/(?:d\/([^/]+)\/)?(w|c)\/(\d+)$/.exec(t);
+  if (hashMatch) {
+    const deviceKey = hashMatch[1];
+    const id = Number(hashMatch[3]);
+    return hashMatch[2] === "w"
+      ? { kind: "worker", ...(deviceKey !== undefined ? { deviceKey } : {}), id }
+      : { kind: "conversation", ...(deviceKey !== undefined ? { deviceKey } : {}), id };
+  }
+  return { kind: "plain" };
+}

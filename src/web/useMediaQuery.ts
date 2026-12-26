@@ -17,3 +17,5 @@ export function useMediaQuery(query: string): boolean {
 }
 
 export const MOBILE_SHELL_QUERY = "(pointer: coarse) and (max-width: 599px), (pointer: coarse) and (max-height: 599px)";
+
+export const matchesMobileShell = (): boolean => matches(MOBILE_SHELL_QUERY);

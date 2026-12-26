@@ -2,12 +2,14 @@ import { useState } from "react";
 import { MAX_WORKER_TITLE_CHARS } from "../../shared/limits.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorText } from "../format.ts";
+import { useLeaveCheck } from "../leave-checks.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 
 export function SideChatRenameForm({ conversationId, title, onClose }: { conversationId: number; title: string; onClose: () => void }) {
   const client = useClient();
   const [name, setName] = useState(title);
+  useLeaveCheck("unsaved", name !== title);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   async function save() {

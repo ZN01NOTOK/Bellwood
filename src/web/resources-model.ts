@@ -13,6 +13,7 @@ import { useReadMutation } from "./data-view.ts";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { errorText, type ErrorLike } from "./format.ts";
 import { guardedQueryFn, queryGenerationOf, useHubQueryClient } from "./query-client.ts";
+import { retainedRead } from "./read-cache.ts";
 import { settingsClientOf } from "./settings-device-target.ts";
 import { formatBytes } from "./upload.ts";
 
@@ -131,6 +132,7 @@ export function useResourcesAttention(deviceKey: DeviceKey = LOCAL_DEVICE): Reso
     {
       queryKey,
       queryFn: guardedQueryFn(qc, genId, queryKey, () => client.fetchResources()),
+      ...retainedRead(),
       staleTime: RESOURCES_INSPECT_TTL_MS,
       refetchOnMount: false,
       retryOnMount: false,
@@ -162,6 +164,7 @@ export function useResourcesModel({ deviceKey, enabled = true }: {
       queryKey,
       queryFn: guardedQueryFn(qc, genId, queryKey, () => client.fetchResources()),
       enabled,
+      ...retainedRead(),
       staleTime: RESOURCES_INSPECT_TTL_MS,
     },
     qc,

@@ -18,7 +18,7 @@ import { DeviceScope } from "./device-scope.tsx";
 import { ModelCatalogProvider } from "./models.tsx";
 import { queryClient, resetQueryClient } from "./query-client.ts";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { UnsavedGuardProvider, useRegisterUnsaved, useUnsavedGuard } from "./unsaved-guard.tsx";
+import { DiscardConfirmDialog, UnsavedGuardProvider, useRegisterUnsaved, useUnsavedGuard, type DiscardQuestion } from "./unsaved-guard.tsx";
 import {
   FakeApi,
   FakeWebSocket,
@@ -231,7 +231,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(memoryGroup.textContent).not.toContain("·");
   });
 
-  it.each([undefined, "new"] as const)("does not re-prompt after Discard invokes a nested guard (look=%s)", async (look) => {
+  it.each([["its own", undefined], ["a given", (question: DiscardQuestion) => <DiscardConfirmDialog {...question} />]] as const)("does not re-prompt after Discard invokes a nested guard (%s question)", async (_, confirm) => {
     const user = userEvent.setup();
     const committed = vi.fn();
 
@@ -253,7 +253,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     }
 
     render(
-      <UnsavedGuardProvider look={look}>
+      <UnsavedGuardProvider {...(confirm && { confirm })}>
         <NestedGuardedAction />
       </UnsavedGuardProvider>,
     );
@@ -383,6 +383,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
       openManageProviders: vi.fn(),
       openSettingsSection: vi.fn(),
       routerSummary: { onSelect: vi.fn() },
+      routerCard: { key: null, open: vi.fn(), shown: vi.fn() },
     } as unknown as ShellContent;
 
     render(

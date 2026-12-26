@@ -3,6 +3,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { Loader } from "./loader.tsx";
+import { TruncatedText } from "./truncated-text.tsx";
 
 export const buttonVariants = cva(
   "touch-target inline-flex cursor-pointer items-center justify-center gap-2 rounded-pill whitespace-nowrap type-control transition-colors focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
@@ -71,26 +72,33 @@ export function TargetButton({ kind = "line", size = "default", busy = false, of
         else onClick?.(event);
       }}
     >
-      <span className="t-button-label"><span className="t-button-text">{children}</span></span>
-      {busy && <span className="t-button-busy" aria-hidden="true"><Loader size="button" /></span>}
+      <span className="t-button-label"><TruncatedText>{children}</TruncatedText></span>
+      {busy && <span className="t-button-busy" aria-hidden="true"><Loader /></span>}
     </button>
   );
 }
 
-/** Target look. quiet is for the cross and other controls beside the main thing. */
-export function TargetIconButton({ size = "default", quiet = false, className, title, ...props }: Omit<React.ComponentProps<"button">, "type"> & {
+/** Target look. quiet is for the cross and other controls beside the main thing, and floating for a button that lies over text. */
+export function TargetIconButton({ size = "default", quiet = false, floating = false, kept = false, className, title, children, ...props }: Omit<React.ComponentProps<"button">, "type"> & {
   "aria-label": string;
   size?: "default" | "tiny" | "large";
   quiet?: boolean;
+  floating?: boolean;
+  /** It says how its press went, so under a reply it stays when the pointer leaves. */
+  kept?: boolean;
 }) {
   return (
     <button
       data-size={size}
       data-quiet={quiet || undefined}
+      data-floating={floating || undefined}
+      data-kept={kept || undefined}
       title={title ?? props["aria-label"]}
       className={cn("t-icon-button", className)}
       {...props}
       type="button"
-    />
+    >
+      {children}
+    </button>
   );
 }

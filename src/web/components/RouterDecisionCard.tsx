@@ -49,7 +49,7 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
   const draftKey = routerDecisionDraftKey(entry.deviceId, decision);
   const note = useDecisionDraft(draftKey);
   const recommendedIdx = recommendedIndexOf(decision);
-  const disabled = !online || busy;
+  const disabled = !online || busy || !entry.card.ready;
   const showDevice = multiDevice || !entry.self;
   const { title, detail, emphasized } = useMemo(() => desktop ? routerDecisionText(decision.question, decision.context)
     : { title: decision.question, detail: "", emphasized: true }, [desktop, decision.question, decision.context]);

@@ -25,6 +25,7 @@ import {
   type VerifyStepTracker,
 } from "./verify-diagnostics.ts";
 import { verifyProjectListHeader } from "./verify-list-header.ts";
+import { progressEntryFiles } from "./verify-progress-entry.ts";
 import { verifyReadmeDiagrams } from "./verify-readme-diagrams.ts";
 import { verifySettingsKeyboard } from "./verify-settings-keyboard.ts";
 import { verifyShellWidths } from "./verify-shell-widths.ts";
@@ -375,6 +376,8 @@ async function runOnce(outDir: string, checkComposer: boolean): Promise<RunResul
     await tracker.runPhase("构建网页", async () => {
       const build = spawnSync(process.execPath, [VITE_BIN, "build", "--logLevel", "error"], { cwd: REPO_ROOT, encoding: "utf8" });
       if (build.status !== 0) throw new Error(`构建网页失败（退出码 ${build.status}）：${build.stderr}`);
+      const leaks = progressEntryFiles(join(REPO_ROOT, "dist/web"));
+      if (leaks.length > 0) throw new Error(`普通构建带了未完成新桌面的入口：${leaks.join("、")}`);
     });
 
     daemon = await tracker.runPhase("起守护进程", () => launchDaemon(home, scratch));

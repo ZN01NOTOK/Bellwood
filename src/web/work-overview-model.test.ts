@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_TOKEN_USAGE, type CompletedWorkItem, type TaskGraph, type TaskNode } from "../shared/index.ts";
 import type { WorkerEntry } from "./selectors.ts";
-import { completedEntriesOf, decisionsOf, recentEntriesOf, workItemsOf } from "./work-overview-model.ts";
+import { completedEntriesOf, decisionsOf, graphsAsk, recentEntriesOf, workItemsOf } from "./work-overview-model.ts";
 import type { CompletedDay } from "./work-panel-model.ts";
+import { makeWaitingCard } from "./test-utils.ts";
+import type { StepCard, WaitingCard } from "./waiting-cards.ts";
 import { workerGroupField, workerGroupOf } from "./worker-group.ts";
 
 function makeWorker(overrides: Partial<WorkerEntry> & { conversationId: number }): WorkerEntry {
@@ -63,7 +65,10 @@ function finishedWorker(conversationId: number, finishedAt: number, group?: stri
   } as CompletedWorkItem;
 }
 
-const ask = (askMessageId: number, question: string, createdAt: number) => ({ askMessageId, question, createdAt });
+const ask = (askMessageId: number | null, question: string, createdAt: number, over: Partial<WaitingCard> = {}) =>
+  makeWaitingCard({ key: `card-${askMessageId}`, askMessageId, question, createdAt, ...over });
+const signIn = (askMessageId: number, blockerId: number, text: string, createdAt: number): StepCard =>
+  ({ key: `step-${askMessageId}`, askMessageId, text, blockerId, pmId: 1, conversationId: 1, createdAt, ready: true, arrived: false });
 
 describe("workerGroupOf", () => {
   it("reads only a non-empty string and treats a missing field as ungrouped", () => {
@@ -78,46 +83,54 @@ describe("workerGroupOf", () => {
 });
 
 describe("decisionsOf", () => {
-  it("lists a step and its chat card once, keeps plain asks, and never lists steps waiting on the PM", () => {
+  it("lists a step and its chat card once, keeps plain asks, and never lists a step that has no card", () => {
     const graph = makeGraph(5, [
       makeNode({ key: "gate", title: "Ship gate", status: "waiting", waitingFor: "user", gateAskMessageId: 21, gateAskPending: true, updatedAt: 30 }),
       makeNode({ key: "pm", title: "PM review", status: "waiting", waitingFor: "pm", updatedAt: 5 }),
       makeNode({ key: "lonely", title: "Unlinked step", status: "waiting", waitingFor: "user", gateQuestion: "Merge now?\nDetails", updatedAt: 40 }),
     ], { title: "Release" });
-    const asks = [ask(21, "Ship it?", 20), ask(22, "Add **logs**?", 10)];
+    const waiting = { cards: [ask(21, "Ship it?", 20), ask(22, "Add **logs**?", 10), ask(null, "Let Computer Use control Calculator", 30)], steps: [] };
     const graphs = [graph];
-    const items = decisionsOf(asks, graphs);
-    expect(items.map((item) => [item.key, item.title, item.context])).toEqual([
-      ["ask:22", "Add logs?", null],
-      ["ask:21", "Ship it?", "Release"],
-      ["step:5:lonely", "Merge now?", "Release"],
+    const items = decisionsOf(waiting, graphs);
+    expect(items.map((item) => [item.messageId, item.title, item.context])).toEqual([
+      [22, "Add logs?", null],
+      [21, "Ship it?", "Release"],
+      [null, "Let Computer Use control Calculator", null],
     ]);
-    expect(items[2]!.target).toEqual({ kind: "step", graphId: 5, nodeKey: "lonely" });
-    expect(decisionsOf(asks, graphs)).toBe(items);
+    expect(decisionsOf(waiting, graphs)).toBe(items);
   });
 
   it("matches a sandbox step by approval id and jumps by message id even when another card shares the approval number", () => {
     const graph = makeGraph(1, [makeNode({
       key: "sandbox", status: "waiting", waitingFor: "user", sandboxApproval: { id: 5, text: "Review" },
     })]);
-    const cards = [
-      { askMessageId: 5, question: "Allow Calculator", createdAt: 1 },
-      { askMessageId: 12, question: "Sandbox", sandboxApprovalId: 5, createdAt: 2 },
-    ];
-    expect(decisionsOf(cards, [graph]).map(item => item.target)).toEqual([
-      { kind: "ask", messageId: 5 }, { kind: "ask", messageId: 12 },
-    ]);
+    const cards = [ask(5, "Allow Calculator", 1), ask(12, "Sandbox", 2, { sandbox: { approvalId: 5, text: "Sandbox" } })];
+    expect(decisionsOf({ cards, steps: [] }, [graph]).map(item => [item.messageId, item.context])).toEqual([[5, null], [12, graph.title]]);
   });
 
   it("binds shared login steps to one card even when a sandbox has the same ID", () => {
     const userBlocker = { id: 5, kind: "vendor_signed_out", vendor: "codex", device: "Local", recheckedAs: null } as const;
     const graph = makeGraph(2, ["first", "second"].map(key => makeNode({ key, status: "waiting", waitingFor: "user", userBlocker })), { title: "Release" });
-    const cards = [{ ...ask(11, "Sandbox", 1), sandboxApprovalId: 5 }, { ...ask(12, "Sign in", 2), blockerId: 5 }];
-    expect(decisionsOf(cards, [graph]).map(item => [item.key, item.context])).toEqual([["ask:11", null], ["ask:12", "Release"]]);
+    const waiting = { cards: [ask(11, "Sandbox", 1, { sandbox: { approvalId: 5, text: "Sandbox" } })], steps: [signIn(12, 5, "Sign in", 2)] };
+    expect(decisionsOf(waiting, [graph]).map(item => [item.messageId, item.context])).toEqual([[11, null], [12, "Release"]]);
+  });
+
+  it("finds the steps that lead to something waiting, and nothing that only Router shows", () => {
+    const waits = { status: "waiting", waitingFor: "user" } as const;
+    const gate = makeGraph(1, [makeNode({ key: "gate", ...waits, gateAskMessageId: 21 })]);
+    const unasked = makeGraph(2, [makeNode({ key: "unasked", ...waits })]);
+    const sandbox = makeGraph(3, [makeNode({ key: "sandbox", ...waits, sandboxApproval: { id: 5, text: "Review" } })]);
+    const login = makeGraph(4, [makeNode({ key: "login", ...waits, userBlocker: { id: 5, kind: "vendor_signed_out", vendor: "codex", device: "Local", recheckedAs: null } })]);
+    const alone = { cards: [ask(22, "Add logs?", 1), ask(null, "Let Computer Use control Calculator", 2)], steps: [] };
+    expect(graphsAsk(alone, [gate, unasked, sandbox, login])).toBe(false);
+    expect(graphsAsk({ cards: [ask(21, "Ship it?", 1)], steps: [] }, [gate])).toBe(true);
+    expect(graphsAsk({ cards: [ask(null, "Sandbox", 1, { sandbox: { approvalId: 5, text: "Sandbox" } })], steps: [] }, [sandbox])).toBe(true);
+    expect(graphsAsk({ cards: [], steps: [signIn(12, 5, "Sign in", 1)] }, [login])).toBe(true);
+    expect(graphsAsk({ cards: [ask(21, "Ship it?", 1)], steps: [] }, [{ ...gate, status: "cancelled" }])).toBe(false);
   });
 
   it("falls back to a neutral title when the ask has no text", () => {
-    expect(decisionsOf([ask(1, "", 1)], [])[0]?.title).toBe("Question from the PM");
+    expect(decisionsOf({ cards: [ask(1, "", 1)], steps: [] }, [])[0]?.title).toBe("Question from the PM");
   });
 });
 

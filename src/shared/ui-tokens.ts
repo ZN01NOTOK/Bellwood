@@ -840,8 +840,10 @@ export const OPTICAL_ALPHA_ALLOWLIST: readonly OpticalAlphaEntry[] = [
         properties: ["background"],
       },
     ],
-    tsxTargets: [],
-    rationale: "Edge fade masks, shimmer mask, and auto-hiding scrollbar thumb while scrolling.",
+    tsxTargets: [
+      { file: "src/web/reply-play/cover.ts", tokens: ["rgb(0 0 0/"] },
+    ],
+    rationale: "Edge fade masks, shimmer mask, the mask that uncovers a reply, and auto-hiding scrollbar thumb while scrolling.",
   },
   {
     id: "transient-visibility",

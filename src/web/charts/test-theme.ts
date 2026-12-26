@@ -7,6 +7,7 @@ export const TEST_THEME: ChartTheme = {
   border: "#ececef",
   muted: "#f3f3f5",
   background: "#ffffff",
+  canvas: "#ffffff",
   fontFamily: "sans-serif",
   fontSize: 13.5,
   axisFontSize: 12,

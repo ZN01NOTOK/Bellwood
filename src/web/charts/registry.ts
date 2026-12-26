@@ -10,7 +10,10 @@ export interface ChartTheme {
   mutedForeground: string;
   border: string;
   muted: string;
+  /** The surface around the chart, for what must hide or stand out from it. */
   background: string;
+  /** What a drawing paints behind itself. */
+  canvas: string;
   fontFamily: string;
   fontSize: number;
   axisFontSize: number;

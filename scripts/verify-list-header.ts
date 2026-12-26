@@ -187,7 +187,7 @@ export async function verifyProjectListHeader(browser: Browser, loginUrl: string
 
     config.hasPeer = false;
     await page.reload();
-    await page.getByRole("button", { name: LONG_COMPUTER_NAME }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await heading.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     assertHeaderGeometry("desktop single-device narrow", await measureListHeader(page, LONG_COMPUTER_NAME, false), false);
     assert.deepEqual(errors, [], `Desktop header check hit page errors: ${errors.join("; ")}`);
   } finally {

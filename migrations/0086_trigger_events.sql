@@ -20,3 +20,4 @@ CREATE TABLE IF NOT EXISTS trigger_event_runs (
 
 CREATE INDEX IF NOT EXISTS trigger_event_runs_recent ON trigger_event_runs(trigger_id, id);
 CREATE INDEX IF NOT EXISTS trigger_event_runs_counted ON trigger_event_runs(trigger_id, counted_at) WHERE counted_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS trigger_event_runs_age ON trigger_event_runs(trigger_id, fired_at);

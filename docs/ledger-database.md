@@ -26,8 +26,7 @@ To add a migration:
 
 1. Run `node scripts/migration-claims.ts --next` from the repository root.
 2. Write `migrations/<next version>_<name>.sql` with the printed number.
-3. From `migrations/`, run `shasum -a 256 <file> >> manifest.sha256`. If you skip this step, the startup error prints the exact line to append.
-4. If you edit the migration again before it merges, replace its line with a new checksum.
+3. From `migrations/`, run `shasum -a 256 <file> >> manifest.sha256`. Startup reports the exact line if it is missing. Replace that line with the new checksum after any edits before merge.
 
 If two open PRs claim the same version, the `migration-claims` check fails on the PR with the higher PR number. It names the other PR and the next free version. Renumber the migration and update its manifest entry. If a lower migration number is still waiting to merge, the manifest check requires that migration to land first. Never edit, rename, or renumber a migration that is already on `main`: ledgers that ran the old file never run it again. Add a new migration instead.
 

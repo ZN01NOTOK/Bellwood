@@ -122,6 +122,27 @@ export function registerGraphTests(browser: () => Browser, dir: string): void {
       assert.equal(await draft.textContent(), "Keep my unsent text");
     });
 
+    it(`goes from a step to its question at ${width}px`, async (t) => {
+      const { page, ids, server } = await openWork(t, browser(), join(dir, `graphs-question-${width}`), width, height);
+      const chat = page.locator('[data-place="chat"]');
+      const question = chat.getByRole("group", { name: "Question", exact: true });
+      await question.waitFor();
+      await button(page, /Release 2\.4\s*\d/).click();
+      await step(page, "Build the installer").getByRole("button").first().click();
+      await page.waitForURL(`**/#/w/${ids.secondChat}`);
+      await button(page, "Back").click();
+      await step(page, "Approve the release notes").getByRole("button").first().click();
+      await focused(question);
+      await question.getByText("Are the release notes ready to publish?").waitFor();
+      assert.ok(page.url().endsWith(`#/c/${ids["c.graphs"]}`));
+      await page.waitForTimeout(SETTLE_MS);
+      await question.getByRole("button", { name: /Publish them/ }).click();
+      await question.waitFor({ state: "detached" });
+      await step(page, "Approve the release notes").locator("[data-mark=done]").waitFor();
+      const nodes = server.ledger.snapshot().activeTaskGraphs.find(({ id }) => id === ids.graph)?.nodes;
+      assert.equal(nodes?.find(({ key }) => key === "notes")?.decision?.choice, "Publish them");
+    });
+
     it(`skips a step, loses the computer and cancels a running graph at ${width}px`, async (t) => {
       const { page, ids, server, disconnect } = await openWork(t, browser(), join(dir, `graphs-change-${width}`), width, height);
       const nodeOf = (key: string) => server.ledger.snapshot().activeTaskGraphs.find(({ id }) => id === ids.graph)?.nodes.find((node) => node.key === key);

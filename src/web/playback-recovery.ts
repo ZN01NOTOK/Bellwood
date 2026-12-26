@@ -1,15 +1,19 @@
 import { useDesktopStart } from "./desktop-start.ts";
 import { REPLY_PLAY, REPLAY_TIMEOUT_MS } from "./limits.ts";
+import type { HubAction, HubState } from "./state.ts";
 import type { LiveStreamStore } from "./stream-store.ts";
 
 type Listener = () => void;
 
 class Boundary {
   readonly listeners = new Set<Listener>();
+  stamp = { replay: false };
   epoch = 0;
   recovering = false;
 
   advance(): void {
+    this.stamp.replay = true;
+    this.stamp = { replay: false };
     this.epoch++;
     for (const notify of [...this.listeners]) notify();
   }
@@ -17,7 +21,9 @@ class Boundary {
 
 const page = new Boundary();
 const devices = new WeakMap<object, Boundary>();
-const arrivals = new WeakMap<object, { boundary: Boundary; epoch: number }>();
+// Buffered frames and their eventual state share a stamp even when rendering skips over the acknowledgement.
+const arrivals = new WeakMap<object, { replay: boolean }>();
+const replayStamp = { replay: true };
 
 function boundaryOf(source: object | null): Boundary {
   if (!source) return page;
@@ -38,7 +44,7 @@ export const playbackHidden = (): boolean => page.recovering;
 
 export function isPlaybackReplay(value: object | null | undefined): boolean {
   const stamp = value && arrivals.get(value);
-  return !!stamp && stamp.epoch !== stamp.boundary.epoch;
+  return !!stamp && stamp.replay;
 }
 
 let stop: Listener | undefined;
@@ -102,7 +108,7 @@ function watchPage(): Listener {
   };
 }
 
-const active = new Set<Listener>();
+let activeDevices = 0;
 
 export class PlaybackRecovery {
   private readonly boundary: Boundary;
@@ -119,17 +125,19 @@ export class PlaybackRecovery {
   }
 
   get enabled(): boolean {
-    return active.has(this.interrupt);
+    return this.unsubscribe !== undefined;
   }
 
   start(): void {
     const { look, mobile } = useDesktopStart.getState();
     if (look !== "new" || mobile !== false || this.enabled) return;
     stop ??= watchPage();
-    active.add(this.interrupt);
+    activeDevices++;
     this.boundary.recovering = playbackHidden();
     const off = onPlaybackRecovery(null, this.interrupt);
-    const leave = useDesktopStart.subscribe(() => this.dispose());
+    const leave = useDesktopStart.subscribe((start) => {
+      if (start.look !== "new" || start.mobile !== false) this.dispose();
+    });
     this.unsubscribe = () => {
       off();
       leave();
@@ -139,8 +147,8 @@ export class PlaybackRecovery {
   private interrupt = (): void => {
     this.boundary.recovering = true;
     this.probe();
-    this.streams.markReplay();
     this.boundary.advance();
+    this.streams.markReplay();
   };
 
   private probe(): void {
@@ -152,14 +160,21 @@ export class PlaybackRecovery {
     this.send(id);
   }
 
-  connected(send: (id: number) => void): void {
+  connected(send: (id: number) => void, remote: boolean): void {
     if (!this.enabled) return;
     this.send = send;
-    if (this.boundary.recovering) this.probe();
+    if (remote || this.boundary.recovering) {
+      this.boundary.recovering = true;
+      this.probe();
+    }
+  }
+
+  resync(): void {
+    if (this.enabled && !this.boundary.recovering) this.interrupt();
   }
 
   disconnected(): void {
-    if (!this.enabled) return;
+    if (!this.enabled || (!this.send && this.boundary.recovering)) return;
     this.send = undefined;
     this.interrupt();
   }
@@ -172,17 +187,34 @@ export class PlaybackRecovery {
   }
 
   record(value: object, replay = this.boundary.recovering): void {
-    if (this.enabled) arrivals.set(value, { boundary: this.boundary, epoch: replay ? -1 : this.boundary.epoch });
+    if (this.enabled) arrivals.set(value, replay ? replayStamp : this.boundary.stamp);
+  }
+
+  recordState(next: HubState, action: HubAction): void {
+    if (!this.enabled) return;
+    if (action.type === "change") {
+      const replay = isPlaybackReplay(action.change);
+      const { data } = action.change;
+      if ("command" in data) this.record(data.command, replay);
+      if ("message" in data) this.record(data.message, replay);
+      this.record(next, replay);
+    } else if (action.type === "loaded") {
+      for (const command of next.router.commands) this.record(command, true);
+      for (const view of Object.values(next.conversations)) {
+        for (const message of view.messages) this.record(message, true);
+      }
+      this.record(next, true);
+    } else this.record(next);
   }
 
   dispose(): void {
-    if (!active.delete(this.interrupt)) return;
-    this.unsubscribe?.();
+    if (!this.unsubscribe) return;
+    this.unsubscribe();
     this.unsubscribe = undefined;
     this.send = undefined;
     this.ready(this.id);
     this.boundary.recovering = false;
-    if (!active.size) {
+    if (--activeDevices === 0) {
       stop?.();
       stop = undefined;
     }

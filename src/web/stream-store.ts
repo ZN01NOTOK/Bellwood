@@ -62,9 +62,9 @@ export function createLiveStreamStore(options: LiveStreamStoreOptions = {}): Liv
       if (!group.size) groups.delete(id);
     };
   }
-  function put(id: ConversationId, sessionId: SessionId, streamSeq: number, text: string, replay = false, reset = false) {
+  function put(id: ConversationId, sessionId: SessionId, streamSeq: number, text: string, replayLength = 0) {
     const previous = entries.get(id);
-    if (previous?.sessionId === sessionId && previous.streamSeq === streamSeq && previous.text === text && (!replay || !text || previous.replayLength === text.length)) return;
+    if (previous?.sessionId === sessionId && previous.streamSeq === streamSeq && previous.text === text && (previous.replayLength ?? 0) === replayLength) return;
     if (!previous && entries.size >= (options.maxConversations ?? STREAM_STORE_MAX_CONVERSATIONS)) {
       const oldest = [...entries].find(([, entry]) => !entry.active)?.[0] ?? entries.keys().next().value!;
       entries.delete(oldest);
@@ -72,8 +72,7 @@ export function createLiveStreamStore(options: LiveStreamStoreOptions = {}): Liv
     }
     if (text.length > maxChars) text = Array.from(text).slice(0, maxChars).join("");
     entries.delete(id);
-    const kept = !reset && previous?.sessionId === sessionId && previous.replayLength && (streamSeq || text.startsWith(previous.text)) ? previous.replayLength : 0;
-    const replayLength = replay ? text.length : Math.min(kept, text.length);
+    replayLength = Math.min(replayLength, text.length);
     entries.set(id, { sessionId, streamSeq, text, active: text !== "", ...(replayLength && { replayLength }) });
     notify(id);
   }
@@ -86,7 +85,10 @@ export function createLiveStreamStore(options: LiveStreamStoreOptions = {}): Liv
       if (session.status !== "running" || session.activity === "idle") put(id, session.sessionId, prev.streamSeq, "");
       return;
     }
-    if (session.streamingText || prev) put(id, session.sessionId, 0, session.streamingText ?? "", replay);
+    const text = session.streamingText ?? "";
+    if (!text && !prev) return;
+    const prefix = prev?.sessionId === session.sessionId && prev.replayLength ? prev.text.slice(0, prev.replayLength) : "";
+    put(id, session.sessionId, 0, text, replay ? text.length : text.startsWith(prefix) ? prefix.length : 0);
   }
   return {
     markReplay() {
@@ -100,7 +102,8 @@ export function createLiveStreamStore(options: LiveStreamStoreOptions = {}): Liv
       const prev = entries.get(id);
       if (prev?.sessionId != null && (prev.sessionId > sessionId || (prev.sessionId === sessionId && streamSeq <= prev.streamSeq))) return;
       if (mode === "append" && (!prev?.active || prev.sessionId !== sessionId)) return;
-      put(id, sessionId, streamSeq, mode === "clear" ? "" : (mode === "append" ? prev!.text : "") + (delta ?? ""), replay, mode !== "append");
+      const text = mode === "clear" ? "" : (mode === "append" ? prev!.text : "") + (delta ?? "");
+      put(id, sessionId, streamSeq, text, replay ? text.length : mode === "append" ? prev?.replayLength : 0);
     },
     hydrateFromSnapshot: (sessions, replay) => sessions.forEach((session) => legacy(session, replay)),
     applyLegacySessionStatus: legacy,

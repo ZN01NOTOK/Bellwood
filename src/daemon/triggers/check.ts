@@ -23,6 +23,7 @@ export interface CheckOutcome {
 interface Entry {
   key: TriggerEventKey;
   launchCwd?: string | null;
+  cleanup?: Promise<unknown>;
   input: string;
   queued: number;
   resolve(outcome: CheckOutcome): void;
@@ -56,7 +57,10 @@ export function createCheckRunner(options: CheckOptions) {
       const next = current(key);
       return next?.cwd === cwd && next.command === command;
     };
-    const result = await options.run({ id: key.triggerId, command, cwd, input, signal, current: valid });
+    const result = await options.run({
+      id: key.triggerId, command, cwd, input, signal, current: valid,
+      retainUntil(cleanup) { entry.cleanup = cleanup; },
+    });
     if (signal.aborted) return { result: "cancelled" };
     return valid() ? result : { result: "stale" };
   }
@@ -70,13 +74,14 @@ export function createCheckRunner(options: CheckOptions) {
       result = { result: "failed", reason: "validation" };
     }
     if (controller.signal.aborted) result = { result: "cancelled" };
+    entry.resolve({ result, waitMs: start - entry.queued, runtimeMs: performance.now() - start });
+    if (entry.cleanup) await Promise.allSettled([entry.cleanup]);
     running.delete(entry);
     const queue = pending.get(entry.key.pmId);
     if (queue) {
       pending.delete(entry.key.pmId);
       pending.set(entry.key.pmId, queue);
     }
-    entry.resolve({ result, waitMs: start - entry.queued, runtimeMs: performance.now() - start });
     dispatch();
   }
 

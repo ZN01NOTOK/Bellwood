@@ -14,6 +14,7 @@ export interface CheckLaunch {
   input: string;
   signal: AbortSignal;
   current(): boolean;
+  retainUntil?(cleanup: Promise<unknown>): void;
 }
 
 export function createCheckLauncher(options: TriggerLaunchOptions) {
@@ -31,16 +32,23 @@ export function createCheckLauncher(options: TriggerLaunchOptions) {
     const timer = setTimeout(() => timeout.abort(), TRIGGER_CHECK_TIMEOUT_MS);
     const signal = AbortSignal.any([job.signal, timeout.signal]);
     const expired = () => timeout.signal.aborted || performance.now() >= deadline;
+    let abort!: () => void;
+    const cancelled = new Promise<null>((resolve) => { abort = () => resolve(null); });
+    signal.addEventListener("abort", abort, { once: true });
     let stale = false;
     let result: CheckResult;
     try {
-      result = await launch({ ...job, signal, current: () => {
+      const pending = launch({ ...job, signal, current: () => {
+        signal.removeEventListener("abort", abort);
         stale = !job.current();
         return !stale && !expired();
-      } });
-    } catch {
-      result = { result: "failed", reason: "launch" };
+      } }).catch((): CheckResult => ({ result: "failed", reason: "launch" }));
+      // Preparation can still write private files after the caller's deadline.
+      const outcome = await Promise.race([pending, cancelled]);
+      if (outcome === null) job.retainUntil?.(pending);
+      result = outcome ?? { result: "cancelled" };
     } finally {
+      signal.removeEventListener("abort", abort);
       clearTimeout(timer);
     }
     if (job.signal.aborted) return { result: "cancelled" };

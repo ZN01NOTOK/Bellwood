@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sandboxAllowsNestedSandbox } from "../../../test/sandbox-probes.ts";
 import { TRIGGER_CHECK_TIMEOUT_MS } from "../../shared/limits.ts";
@@ -71,9 +72,53 @@ it("includes sandbox preparation in the deadline and cannot launch late", async 
   await vi.advanceTimersByTimeAsync(TRIGGER_CHECK_TIMEOUT_MS);
   expect(await pending).toEqual({ result: "failed", reason: "timeout" });
   ready({ command: process.execPath, args: ["--version"] });
-  await Promise.resolve();
+  await vi.waitFor(() => expect(existsSync(wrapper.mock.calls[0]![2])).toBe(false));
   expect(spawn).not.toHaveBeenCalled();
-  expect(existsSync(wrapper.mock.calls[0]![2])).toBe(false);
+});
+
+it.each(["cancel", "timeout", "stop"])("owns late sandbox writes and capacity through %s", async (action) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const spawn = vi.spyOn(platform, "spawnOwnedProcess");
+  const prepare = vi.spyOn(sandbox, "triggerSandboxLaunch").mockResolvedValue(null).mockImplementationOnce(async (_, job, dir) => {
+    await gate;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "request.json"), JSON.stringify(job));
+    if (action === "timeout") throw new Error("late preparation failure");
+    return { command: process.execPath, args: ["--version"] };
+  });
+  const runner = createCheckRunner({
+    current: () => ({ revision: 1, command: "check", cwd, expiresAt: null }),
+    run: createCheckLauncher(options),
+  });
+  const enqueue = (triggerId: number) => runner.enqueue({ triggerId, pmId: 1, kind: "report", sourceId: "2", revision: 1 }, JSON.parse(job().input));
+  const first = enqueue(1);
+  const next = enqueue(2);
+  await setImmediate();
+  const dir = prepare.mock.calls[0]![2];
+  try {
+    const drained = vi.fn();
+    const drain = action === "stop" ? runner.stop() : action === "cancel" ? runner.cancel(k => k.triggerId === 1) : undefined;
+    void drain?.then(drained);
+    if (action === "timeout") await vi.advanceTimersByTimeAsync(TRIGGER_CHECK_TIMEOUT_MS);
+    expect((await first).result).toEqual(action === "timeout" ? { result: "failed", reason: "timeout" } : { result: "cancelled" });
+    await setImmediate();
+    expect.soft(drained).not.toHaveBeenCalled();
+    expect.soft(runner.runningIds()).toEqual(new Set([1]));
+    expect.soft(prepare).toHaveBeenCalledTimes(1);
+    expect.soft(existsSync(dir)).toBe(true);
+    release();
+    await drain;
+    expect((await next).result).toEqual(action === "stop" ? { result: "cancelled" } : { result: "failed", reason: "launch" });
+    expect(runner.runningIds().size).toBe(0);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(existsSync(dir)).toBe(false);
+  } finally {
+    release();
+    await runner.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it("pipes JSON without shell interpolation, tracks the child and deletes its private files", async () => {

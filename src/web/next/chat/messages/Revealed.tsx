@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
+import { useSourceMark } from "../../../reply-play/lines.ts";
 import type { Run, RunView } from "../../../reply-play/run.ts";
 import { splitMarkdownBlocks } from "../../../streaming-markdown.ts";
 import { useChatActs } from "./chat-acts.ts";
@@ -12,7 +13,8 @@ function blocksOf(text: string): readonly string[] {
 }
 
 export const Block = memo(function DrawnBlock({ text, before, start, draw }: { text: string; before: string | undefined; start: number; draw: (text: string) => ReactNode }) {
-  return <div data-start={start} className={before === undefined ? "" : /^#{1,6}\s/u.test(before) ? "pt-1" : "pt-5"}>{draw(text)}</div>;
+  const mark = useSourceMark("start", String(start));
+  return <div ref={mark} className={before === undefined ? "" : /^#{1,6}\s/u.test(before) ? "pt-1" : "pt-5"}>{draw(text)}</div>;
 });
 
 /** A reply that appears at the speed of the player. All text that is settled is laid out at once and only uncovered. */

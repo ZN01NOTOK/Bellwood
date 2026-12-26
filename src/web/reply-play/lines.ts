@@ -1,3 +1,13 @@
+import { useCallback } from "react";
+
+export function useSourceMark(name: "start" | "source", value: string | undefined) {
+  return useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    if (value === undefined) delete node.dataset[name];
+    else node.dataset[name] = value;
+  }, [name, value]);
+}
+
 /** A stretch of text on one line. `x` is in px from the left of the block and `s` in em from its start. */
 export interface Stretch { x0: number; x1: number; s0: number; s1: number }
 export interface Line {

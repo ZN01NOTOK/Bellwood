@@ -4,6 +4,7 @@ import { isChartLanguage } from "../../../charts/registry.ts";
 import { chartTheme } from "../../../charts/theme.ts";
 import { useChart } from "../../../charts/useChart.ts";
 import { TargetCodeBlock } from "../../../components/CodeBlock.tsx";
+import { useSourceMark } from "../../../reply-play/lines.ts";
 import { useClient } from "../../../device-scope.tsx";
 import { TargetChart } from "../../../ui/chart.tsx";
 import { TargetProse } from "../../../ui/prose.tsx";
@@ -20,10 +21,11 @@ const cardTheme = () => chartTheme({ surface: "--t-raised", line: "--t-hairline"
 export function ReplyChart({ language, source, sourceRange }: { language: string; source: string; sourceRange?: string | undefined }) {
   const [isSourceShown, setSourceShown] = useState(false);
   const host = useRef<HTMLDivElement>(null);
+  const mark = useSourceMark("source", sourceRange);
   const { theme, key, entry, loadFailed } = useChart(language, source, cardTheme, host, host);
   const isFailed = loadFailed || entry?.ok === false;
   return (
-    <div className="flex flex-col gap-2" data-source={sourceRange}>
+    <div className="flex flex-col gap-2" ref={mark}>
       <TargetChart
         id={key}
         title={chartTitleOf(language, source)}

@@ -283,9 +283,7 @@ it("locks both destinations and Enter across visits only for the draft being mov
   expect(onScreen()).toEqual({ ...EMPTY, text: "next" + TEXT, files: 1 });
 });
 
-it("remembers a files-only move failure across visits and changes the retry id for new files or text", async () => {
-  mobile = true;
-  await open({ ...local(FIRST, OTHER), working: true }, HERE);
+function failMoves() {
   const answer = fetch;
   const ids: string[] = [];
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
@@ -293,13 +291,21 @@ it("remembers a files-only move failure across visits and changes the retry id f
     ids.push(JSON.parse(String(init.body)).clientId);
     return Promise.resolve(Response.json({ error: "busy" }, { status: 503 }));
   });
-  const attach = () => fireEvent.change(screen.getAllByLabelText("Choose files").at(-1)!, { target: { files: [new File(["x"], "f0.txt")] } });
   const move = async () => {
     press("Move draft to side chat");
     await settle();
     await answerUploads();
     expect(errors()).toHaveLength(1);
   };
+  return { ids, move };
+}
+
+it("remembers a files-only move failure across visits and changes the retry id for new files or text", async () => {
+  mobile = true;
+  await open({ ...local(FIRST, OTHER), working: true }, HERE);
+  const { ids, move } = failMoves();
+  const file = new File(["x"], "f0.txt");
+  const attach = (chosen = file) => fireEvent.change(screen.getAllByLabelText("Choose files").at(-1)!, { target: { files: [chosen] } });
   attach();
   await move();
   await visit("#/settings");
@@ -310,10 +316,78 @@ it("remembers a files-only move failure across visits and changes the retry id f
   press("Remove f0.txt");
   attach();
   await move();
+  press("Remove f0.txt");
+  attach(new File(["x"], "f0.txt"));
+  await move();
   fireEvent.change(main(), { target: { value: TEXT } });
   await move();
-  expect(ids).toHaveLength(4);
+  expect(ids).toHaveLength(5);
   expect(ids[0]).toBeTruthy();
   expect(ids[1]).toBe(ids[0]);
-  expect(new Set(ids).size).toBe(3);
+  expect(new Set(ids).size).toBe(4);
+});
+
+it.each(["retry", "Send", "clear", "replace", "command", "files"])("distinguishes identical text across visits after %s", async action => {
+  mobile = true;
+  await open({ ...local(FIRST, OTHER), working: true }, HERE);
+  const text = action === "command" ? "/help" : TEXT;
+  const write = (value: string) => fireEvent.change(main(), { target: { value } });
+  const { ids, move } = failMoves();
+  write(text);
+  await move();
+  if (action === "clear" || action === "replace") write(action === "clear" ? "" : "replacement");
+  else if (action !== "retry") {
+    if (action === "files") fireEvent.change(screen.getAllByLabelText("Choose files").at(-1)!, { target: { files: [new File(["x"], "f0.txt")] } });
+    press("Send");
+    await settle();
+    await answerUploads();
+    expect(sent).toHaveLength(1);
+    expect(main().value).toBe("");
+  }
+  if (action !== "retry") write(text);
+  await visit("#/c/" + OTHER.conversation);
+  write("elsewhere");
+  await visit(HERE);
+  expect(main().value).toBe(text);
+  expect(errors()).toHaveLength(action === "retry" ? 1 : 0);
+  await move();
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toBeTruthy();
+  expect(ids[1] === ids[0]).toBe(action === "retry");
+  await visit("#/c/" + OTHER.conversation);
+  expect(main().value).toBe("elsewhere");
+});
+
+it("keeps retyped words when a normal upload succeeds in another project", async () => {
+  mobile = true;
+  await open({ ...local(FIRST, OTHER), working: true }, HERE);
+  await compose(1);
+  press("Send");
+  await settle();
+  fireEvent.change(main(), { target: { value: "" } });
+  fireEvent.change(main(), { target: { value: TEXT } });
+  await visit("#/c/" + OTHER.conversation);
+  await answerUploads();
+  expect(sent.map(send => send.path)).toEqual(["/api/conversations/1/messages"]);
+  await visit(HERE);
+  expect(onScreen()).toEqual({ ...EMPTY, text: TEXT });
+});
+
+it("removes only the sent attachment when the same file is staged again during a move", async () => {
+  mobile = true;
+  await open({ ...local(FIRST, OTHER), working: true }, HERE);
+  const file = new File(["x"], "f0.txt");
+  const attach = () => fireEvent.change(screen.getAllByLabelText("Choose files").at(-1)!, { target: { files: [file] } });
+  attach();
+  press("Move draft to side chat");
+  await settle();
+  expect(started).toEqual(names(1));
+  press("Remove f0.txt");
+  attach();
+  await visit("#/c/" + OTHER.conversation);
+  await answerUploads();
+  expect(sent.map(send => send.path)).toEqual(["/api/pms/1/side-chats"]);
+  expect(onScreen()).toEqual(EMPTY);
+  await visit(HERE);
+  expect(onScreen()).toEqual({ ...EMPTY, files: 1 });
 });

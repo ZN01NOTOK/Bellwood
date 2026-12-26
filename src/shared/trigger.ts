@@ -13,7 +13,7 @@ export type TriggerStatus = "active" | "completed" | "expired" | "failed" | "clo
 export type TriggerLastStatus = "sent" | "skipped" | "failed";
 
 export interface TriggerRecord {
-  event?: TriggerEvent;
+  event?: TriggerEvent & { hasCheck?: true };
   revision?: number;
   id: TriggerId;
   pmId: PmId;
@@ -34,6 +34,35 @@ export interface TriggerRecord {
   workerId: WorkerId | null;
   createdAt: number;
   updatedAt: number;
+}
+
+const EVENT_DIAGNOSTICS = new Map([
+  ["input", "Invalid check input"],
+  ["launch", "Couldn’t start the check"],
+  ["exit", "Check exited with an error"],
+  ["empty", "Check returned no output"],
+  ["invalid", "Invalid check output"],
+  ["overflow", "Check output too large"],
+  ["io", "Check input or output failed"],
+  ["timeout", "Check timed out"],
+  ["validation", "Check validation failed"],
+  ["角色已删除，请重新指定 --event 和 --role 后恢复", "Role deleted. Update the role before resuming."],
+]);
+
+export function triggerErrorForUi({ event, lastError }: TriggerRecord): string | null {
+  if (!event || !lastError) return lastError;
+  for (const [code, text] of EVENT_DIAGNOSTICS) {
+    if (lastError === code || lastError === text) return text;
+  }
+  return "Event trigger error";
+}
+
+// Project only at the browser boundary. The ledger and PM must retain the executable rule.
+export function triggerForUi(trigger: TriggerRecord): TriggerRecord {
+  if (!trigger.event) return trigger;
+  const { check, ...event } = trigger.event;
+  if (check) event.hasCheck = true;
+  return { ...trigger, event, lastError: triggerErrorForUi(trigger) };
 }
 
 export type TriggerRunState = "waiting" | "read" | "failed" | "cleaned";

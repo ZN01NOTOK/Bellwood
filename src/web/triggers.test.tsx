@@ -48,7 +48,8 @@ describe("触发器组", () => {
     await user.click(within(group).getByText("Worker report"));
     expect(group).toHaveTextContent("3+ sequential Workers");
     expect(group).toHaveTextContent("Separate PM message");
-    expect(group).toHaveTextContent("Timeout running");
+    expect(group).toHaveTextContent("Event trigger error");
+    expect(group).not.toHaveTextContent("Timeout running");
     expect(group.innerHTML).not.toMatch(/private-check|\[event:/);
   });
 

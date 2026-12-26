@@ -156,8 +156,8 @@ it("shows trigger validation and request failures inside the form and preserves 
 it("shows event details in read-only mode without interpreting the command or exposing a check", async () => {
   const trigger = makeTrigger({
     name: "Follow up", revision: 2, enabled: false, status: "failed",
-    event: { kind: "report", role: "builder", status: "gave_up", groupId: 7, nth: 4, check: "private-check" },
-    lastError: "Timeout running private-check", lastStatus: "failed", lastFireAt: 5000,
+    event: { kind: "report", role: "builder", status: "gave_up", groupId: 7, nth: 4, hasCheck: true },
+    lastError: "![private-check](https://example.invalid/image)", lastStatus: "failed", lastFireAt: 5000,
   });
   const view = render(<Triggers {...props} readOnly pmId={1} triggers={[trigger]} />);
   expect(screen.getByText("Worker report (failed)")).toBeVisible();
@@ -167,7 +167,8 @@ it("shows event details in read-only mode without interpreting the command or ex
   for (const text of ["Worker report", "builder", "Gave up", "#7", "Report 4 per Worker", "Script check", "Separate PM message", "Last run", "Last result"]) {
     expect(screen.getByText(text)).toBeVisible();
   }
-  expect(screen.getByText(/Timeout running/)).toBeVisible();
+  expect(screen.getByText("Event trigger error")).toBeVisible();
+  expect(view.container.querySelector("img, a")).toBeNull();
   expect(await button("Delete")).toHaveAttribute("aria-disabled", "true");
 });
 

@@ -10,6 +10,7 @@ import {
   parseDailyTime,
   scheduledTimeText,
   triggerClockOf,
+  triggerErrorForUi,
   utf8Bytes,
   type TriggerRecord,
 } from "../../shared/index.ts";
@@ -17,7 +18,7 @@ import { useClient } from "../device-scope.tsx";
 import { errorText, formatTriggerClock, nameError, type ErrorLike } from "../format.ts";
 import { useLeaveCheck } from "../leave-checks.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
-import { eventDetails, eventName, triggerError } from "../trigger-display.ts";
+import { eventDetails, eventName, hasTriggerCheck } from "../trigger-display.ts";
 import { Button } from "../ui/button.tsx";
 import { Input, Textarea } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
@@ -36,7 +37,7 @@ function TriggerState({ trigger }: { trigger: TriggerRecord }) {
   if (trigger.status !== "active") {
     const failed = trigger.status === "failed";
     return (
-      <span className={cn(failed && "text-danger")} title={failed ? (triggerError(trigger) ?? undefined) : undefined}>
+      <span className={cn(failed && "text-danger")} title={failed ? (triggerErrorForUi(trigger) ?? undefined) : undefined}>
         {ENDED_TEXT[trigger.status]}
       </span>
     );
@@ -60,7 +61,7 @@ function TriggerItem({ trigger, disabled }: { trigger: TriggerRecord; disabled: 
     try {
       await call();
     } catch (err) {
-      setError(trigger.event?.check ? "Couldn’t update trigger" : errorText(err));
+      setError(hasTriggerCheck(trigger.event) ? "Couldn’t update trigger" : errorText(err));
     } finally {
       setBusy(false);
     }
@@ -99,7 +100,7 @@ function TriggerItem({ trigger, disabled }: { trigger: TriggerRecord; disabled: 
             )}
             <TriggerState trigger={trigger} />
             {trigger.status === "active" && trigger.lastStatus === "failed" && (
-              <span className="text-danger" title={triggerError(trigger) ?? undefined}>
+              <span className="text-danger" title={triggerErrorForUi(trigger) ?? undefined}>
                 Last run failed
               </span>
             )}

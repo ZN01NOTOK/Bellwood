@@ -1,10 +1,10 @@
 import { useState } from "react";
 import type { TriggerRecord } from "../../../shared/index.ts";
-import { MAX_TASK_BYTES, TRIGGERS_PER_PM_MAX, TRIGGER_EVERY_MAX_MINUTES, TRIGGER_EVERY_MIN_MINUTES, TRIGGER_NAME_MAX_CHARS, parseDailyTime, triggerClockOf, utf8Bytes } from "../../../shared/index.ts";
+import { MAX_TASK_BYTES, TRIGGERS_PER_PM_MAX, TRIGGER_EVERY_MAX_MINUTES, TRIGGER_EVERY_MIN_MINUTES, TRIGGER_NAME_MAX_CHARS, parseDailyTime, triggerClockOf, triggerErrorForUi, utf8Bytes } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { useClient } from "../../device-scope.tsx";
 import { formatTime, formatTriggerClock, nameError } from "../../format.ts";
-import { eventName, eventRows, triggerError } from "../../trigger-display.ts";
+import { eventName, eventRows, hasTriggerCheck } from "../../trigger-display.ts";
 import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
 import { Confirm } from "../../ui/confirm.tsx";
 import { Empty } from "../../ui/empty.tsx";
@@ -51,7 +51,7 @@ export function Triggers({ pmId, triggers, readOnly, onBack, onClose, bodyRef }:
     setIntent({ id, revision, enabled });
     void action.run(enabled ? "Couldn’t turn on trigger" : "Couldn’t turn off trigger", async () => {
       await client.putTriggerEnabled(id, enabled);
-    }, !!event?.check);
+    }, hasTriggerCheck(event));
   };
   const retry = triggers.find(t => t.id === intent?.id && t.revision === intent.revision && t.status !== "closed" && t.status !== "expired");
   const locked = readOnly || action.busy;
@@ -67,13 +67,13 @@ export function Triggers({ pmId, triggers, readOnly, onBack, onClose, bodyRef }:
       {detail.lastFireAt !== null && <TargetSettingsRow label="Last run" value={formatTime(detail.lastFireAt)} />}
       <TargetSettingsRow label="Last result" value={detail.lastStatus ?? "No runs yet"} />
       <div className="px-3">
-        {detail.lastError && <TargetProse text={triggerError(detail) ?? ""} remarkPlugins={AS_WRITTEN} />}
+        {detail.lastError && <TargetProse text={triggerErrorForUi(detail) ?? ""} remarkPlugins={AS_WRITTEN} />}
         {!detail.event && !triggerClockOf(detail.command) && <><GroupTitle name="Command" /><TargetProse text={detail.command} remarkPlugins={AS_WRITTEN} /></>}
         {detail.body && <><GroupTitle name="Task" /><TargetProse text={detail.body} remarkPlugins={AS_WRITTEN} /></>}
         <TargetButton off={locked} onClick={() => remove(true)}>Delete</TargetButton>
       </div>
       <Confirm open={removing && !readOnly} id={String(detail.id)} verb="Delete" onClose={close} busy={action.busy} error={action.error}
-        onConfirm={() => void action.run("Couldn’t delete trigger", async () => { await client.deleteTrigger(detail.id); close(); open(null); }, !!detail.event?.check)}>
+        onConfirm={() => void action.run("Couldn’t delete trigger", async () => { await client.deleteTrigger(detail.id); close(); open(null); }, hasTriggerCheck(detail.event))}>
         Delete {detail.name}?
       </Confirm>
     </TargetPanel>

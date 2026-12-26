@@ -30,6 +30,7 @@ import type { RouterItem, RouterReportLink } from "./router.ts";
 import { hubLimitMaximum } from "./hub-limits.ts";
 import type { SelfReloadStatus } from "./api.ts";
 import type { AskDetail, PendingAsk } from "./pending-asks.ts";
+import type { TriggerEventInput } from "./trigger-event.ts";
 import type { TriggerId, TriggerRecord, TriggerRunSummary } from "./trigger.ts";
 import type { AgentVendor, VendorAvailability } from "./vendors.ts";
 import { API_ERRORS } from "./errors.ts";
@@ -239,7 +240,8 @@ export interface HubArgsMap {
   "ask.show": { itemId: RouterItemId } | { messageId: MessageId };
   "trigger.add": {
     name: string;
-    on: string;
+    on?: string;
+    event?: TriggerEventInput;
     body: string;
     once?: boolean;
     maxPerHour?: number;
@@ -249,7 +251,7 @@ export interface HubArgsMap {
   };
   "trigger.list": Record<string, never>;
   "trigger.show": { triggerId: TriggerId };
-  "trigger.edit": { triggerId: TriggerId; name?: string; on?: string; body?: string; maxPerHour?: number; expiresMs?: number };
+  "trigger.edit": { triggerId: TriggerId; event?: TriggerEventInput; name?: string; on?: string; body?: string; maxPerHour?: number; expiresMs?: number };
   "trigger.pause": { triggerId: TriggerId };
   "trigger.resume": { triggerId: TriggerId };
   "trigger.remove": { triggerId: TriggerId };

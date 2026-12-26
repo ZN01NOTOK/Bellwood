@@ -18,7 +18,7 @@ import type { LedgerPersona } from "./persona.ts";
 import type { LedgerSessions } from "./sessions.ts";
 import { createTriggerFire } from "./trigger-fire.ts";
 import { recentTriggerRuns, withCleanedLastRun } from "./trigger-runs.ts";
-import { hasPendingTriggerMessage, pruneTriggersIn, toTrigger, triggerRow, type TriggerDbRow } from "./trigger-store.ts";
+import { TRIGGER_SELECT, hasPendingTriggerMessage, pruneTriggersIn, toTrigger, triggerRow, type TriggerDbRow } from "./trigger-store.ts";
 import { createTriggerSignals, type TriggerSignals } from "./trigger-signals.ts";
 import { triggerListText, triggerReceiptText, triggerShowText, triggerSummaryText } from "./trigger-text.ts";
 
@@ -90,7 +90,7 @@ function createTriggerRunnerLedger(
   return {
     commit, onChanged: signals.onChanged, onTargetIdle: signals.onTargetIdle,
     load: () => db.all<TriggerDbRow>(
-      "SELECT * FROM triggers t WHERE enabled = 1 AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = t.pm_id) ORDER BY id",
+      "SELECT * FROM triggers t WHERE enabled = 1 AND NOT EXISTS (SELECT 1 FROM trigger_events WHERE trigger_id = t.id) AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = t.pm_id) ORDER BY id",
     ).map(toActiveRule),
     hasPendingMessage: (id) => hasPendingTriggerMessage(db, id),
     isTargetBusy(pmId) {
@@ -129,7 +129,7 @@ export function createLedgerTriggers(
     if (removed) p.changes.push({ type: "trigger.removed", data: { triggerId: row.id } });
     const updated = removed ? null : fire.pushUpdated(p, row.id);
     if (row.graph_id !== null) hooks.publishGraph(p, row.graph_id);
-    p.after.push(() => signals.changed(updated?.enabled === 1 ? toActiveRule(updated) : row.id));
+    p.after.push(() => signals.changed(updated?.enabled === 1 && !updated.event_json ? toActiveRule(updated) : row.id));
   };
 
   const noteStanding = (p: Pending, row: Pick<TriggerDbRow, "pm_id" | "once">, meta: SystemMessageMeta, text: string) => {
@@ -185,7 +185,7 @@ export function createLedgerTriggers(
   };
 
   const list = (caller: Caller): HubResult<"trigger.list"> => {
-    const triggers = db.all<TriggerDbRow>("SELECT * FROM triggers WHERE pm_id = ? ORDER BY id", caller.pmId).map(toTrigger);
+    const triggers = db.all<TriggerDbRow>(`${TRIGGER_SELECT} WHERE t.pm_id = ? ORDER BY t.id`, caller.pmId).map(toTrigger);
     return { text: triggerListText(triggers, now()), data: { triggers } };
   };
 
@@ -309,7 +309,7 @@ export function createLedgerTriggers(
   return {
     hubIn, userApi, sessionIdle: signals.sessionIdle,
     afterDriverEvent: fire.afterDriverEvent, actionFailedIn: fire.actionFailedIn,
-    all: (): TriggerRecord[] => db.all<TriggerDbRow>("SELECT * FROM triggers ORDER BY id").map(toTrigger),
+    all: (): TriggerRecord[] => db.all<TriggerDbRow>(`${TRIGGER_SELECT} ORDER BY t.id`).map(toTrigger),
     runner: createTriggerRunnerLedger(ctx, sessions, persona, signals, fire.commit, hooks.isSessionBusy),
   };
 }

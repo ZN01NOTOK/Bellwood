@@ -146,7 +146,7 @@ export interface LedgerOptions {
   osSandboxed?: LedgerContextOptions["osSandboxed"];
   readonlyKernelSandboxed?: LedgerContextOptions["readonlyKernelSandboxed"];
   workerPlatform?: NodeJS.Platform;
-  beforeWorkerStart?: BeforeWorkerStart;
+  beforeWorkerStart?: BeforeWorkerStart | false;
   pmHomeRoot: string;
   sideChatHomeDir?: string;
   personasDir?: string;

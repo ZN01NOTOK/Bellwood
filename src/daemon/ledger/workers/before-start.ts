@@ -1,14 +1,15 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { LedgerRequestError } from "../../../shared/ledger.ts";
-import { TRIGGER_LINE_MAX_BYTES, WORKER_START_CONFIRM_TTL_MS } from "../../../shared/limits.ts";
+import { truncateChars } from "../../../shared/domain.ts";
+import { TRIGGER_EVENT_ATTACH_MAX, TRIGGER_EVENT_ATTACH_MAX_CHARS, WORKER_START_CONFIRM_TTL_MS } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import type { TriggerCheckResult, TriggerEventRule } from "../../../shared/trigger-event.ts";
 import type { ResolvedWorkerRole } from "../../../shared/worker-roles.ts";
 import type { Db } from "../../store/index.ts";
-import { truncateField } from "../files.ts";
 import type { ProjectDbRow } from "../rows.ts";
 import { recordTriggerEventRunIn, triggerEventRateLimit, triggerEventRunId, type NewTriggerEventRun } from "../trigger-event-runs.ts";
 import { activeTriggerEvents } from "../trigger-store.ts";
+import { triggerHistory } from "../trigger-history.ts";
 import type { WorkersCtx } from "./types.ts";
 
 interface StartScope {
@@ -23,6 +24,23 @@ interface StartScope {
 // factsKey includes the latest relevant report even when the displayed chain is unchanged.
 export type BeforeWorkerStart = (scope: StartScope, rules: readonly TriggerEventRule[]) =>
   readonly (TriggerCheckResult & { triggerId: number; factsKey: string })[];
+
+function matchHistory(db: Db, scope: StartScope, rules: readonly TriggerEventRule[]): ReturnType<BeforeWorkerStart> {
+  const { pmId, roleId, groupId } = scope;
+  // A follow-up advances this group's cutoff even when the serial chain still uses the first report.
+  const throughEventId = db.get<{ id: number }>(
+    "SELECT coalesce(max(id),0) id FROM task_group_events WHERE group_id=?", groupId,
+  )!.id;
+  const history = triggerHistory(db, pmId, { kind: "before-worker-start", roleId, groupId, throughEventId });
+  return rules.map(({ id: triggerId, event }) => {
+    const result = history.match(event);
+    const base = { triggerId, factsKey: String(throughEventId) };
+    if (result.result !== "match") return { ...base, ...result };
+    const evidence = result.workerIds?.map(id => `#${id}`).join("、");
+    return { ...base, result: "match", evidence: evidence ? `G${groupId} 先后交回的 Worker ${evidence}` : undefined,
+      factsKey: JSON.stringify([throughEventId, result.messageIds]) };
+  });
+}
 
 function saveRuns(db: Db, runs: NewTriggerEventRun[]) {
   if (!runs.length) return;
@@ -63,14 +81,15 @@ function confirmed(token: string, now: number, sign: (at: number) => string) {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-function evaluate(db: Db, match: BeforeWorkerStart, scope: StartScope, digest: string, roleRevision?: number) {
+function evaluate(db: Db, match: BeforeWorkerStart | undefined, scope: StartScope, digest: string, roleRevision?: number) {
   const { pmId, groupId, requestId, now } = scope;
   const kind = "before-worker-start";
   const rules = activeTriggerEvents(db, pmId, kind, now);
   const hits: { rule: TriggerEventRule; sourceId: string; evidence: string }[] = [];
   const runs: NewTriggerEventRun[] = [];
   if (!rules.length) return { hits, runs };
-  const results = new Map(match(scope, rules).map(r => [r.triggerId, r]));
+  const matches = match ? match(scope, rules) : matchHistory(db, scope, rules);
+  const results = new Map(matches.map(r => [r.triggerId, r]));
   for (const rule of rules) {
     const result = results.get(rule.id);
     if (!result || result.result === "no_match") continue;
@@ -98,18 +117,33 @@ function evaluate(db: Db, match: BeforeWorkerStart, scope: StartScope, digest: s
   return { hits, runs };
 }
 
+function reminderText(hits: ReturnType<typeof evaluate>["hits"], summary: string, instructions: string) {
+  const visible = hits.slice(0, TRIGGER_EVENT_ATTACH_MAX);
+  const omitted = hits.length - visible.length;
+  const tail = omitted ? `另省略 ${omitted} 条提醒。\n${instructions}` : instructions;
+  const available = TRIGGER_EVENT_ATTACH_MAX_CHARS - [...summary].length - [...tail].length - 1;
+  const perRule = Math.floor(available / visible.length) - 2;
+  const lines = visible.map(({ rule, evidence }) => {
+    const prefix = `触发器 #${rule.id}：`;
+    const reason = truncateChars(`\n依据：${evidence}`, Math.floor(perRule / 2));
+    const body = truncateChars(rule.body, perRule - [...prefix].length - [...reason].length);
+    return prefix + body + reason;
+  });
+  return [...lines, tail].join("\n\n");
+}
+
 export function checkBeforeStart(
   w: WorkersCtx, project: ProjectDbRow, role: ResolvedWorkerRole | null,
   request: { groupId: number; requestId: string; digest: string }, token?: string,
 ) {
   const match = w.options.beforeWorkerStart;
-  if (!match && token === undefined) return;
+  if (match === false && token === undefined) return;
   const now = w.now();
   const { groupId, requestId, digest } = request;
   const scope = { pmId: project.pm_id, projectId: project.id, groupId, roleId: role?.roleId ?? null, requestId, now };
   let result: ReturnType<typeof evaluate>;
   try {
-    result = match ? w.db.transaction(() => evaluate(w.db, match, scope, digest, role?.revision)) : { hits: [], runs: [] };
+    result = match === false ? { hits: [], runs: [] } : w.db.transaction(() => evaluate(w.db, match, scope, digest, role?.revision));
   } catch {
     (w.options.log ?? console.error)(`before-worker-start failed for PM #${scope.pmId} G${groupId} request ${requestId}`);
     return;
@@ -125,8 +159,6 @@ export function checkBeforeStart(
     .update(JSON.stringify([at, scope.pmId, project.id, project.updated_at, facts])).digest("base64url");
   if (token !== undefined && confirmed(token, now, sign)) return saveRuns(w.db, runs);
   const summary = `尚未派出 Worker（G${groupId}，请求号 ${requestId}）。${token === undefined ? "" : "原确认已失效，请重新核对。"}`;
-  const lines = hits.map(({ rule, evidence }) =>
-    `触发器 #${rule.id}：${truncateField(rule.body, TRIGGER_LINE_MAX_BYTES)}\n依据：${truncateField(evidence, TRIGGER_LINE_MAX_BYTES)}`);
-  lines.push(`确认继续时，在 ${WORKER_START_CONFIRM_TTL_MS / 60_000} 分钟内重跑原 ${HUB_COMMAND} worker start 命令，保留原参数和标准输入，以下两项各写一次：\n--request-id ${requestId} --confirm-start ${now}.${sign(now)}`);
-  throw new WorkerStartReminder(summary, lines.join("\n\n"), runs);
+  const instructions = `确认继续时，在 ${WORKER_START_CONFIRM_TTL_MS / 60_000} 分钟内重跑原 ${HUB_COMMAND} worker start 命令，保留原参数和标准输入，以下两项各写一次：\n--request-id ${requestId} --confirm-start ${now}.${sign(now)}`;
+  throw new WorkerStartReminder(summary, reminderText(hits, summary, instructions), runs);
 }

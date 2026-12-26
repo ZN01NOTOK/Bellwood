@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { REDACTED, redactSecrets } from "./redact.ts";
+import { storedStepSummary } from "./steps.ts";
 import { stepOfTool, summarizeToolCall } from "./tool-summary.ts";
 
 describe("stepOfTool：tool_use 变成“在做什么”", () => {
@@ -50,14 +51,25 @@ describe("trigger check history", () => {
     ["powershell", "command", "& 'C:\\Program Files\\hub.exe' 'trigger' 'edit' 1 `\r\n '--check' 'echo MARKER' --event report"],
     ["run_command", "CommandLine", "cmd /c HUB.EXE trigger add ^\r\n --event report --check=\"echo MARKER\""],
     ["bash", "command", "hub --check 'echo MARKER' trigger test --event report"],
+    ["bash", "command", "git diff --check && hub trigger 2>log test --event report --check=x"],
+    ["bash", "command", "hub trigger <note add --check MARKER --stdin"],
+    ["bash", "command", "hub trigger >out test --ev\\\nent report --ch\\\neck=MARKER"],
+    ["powershell", "command", "& hub @('trigger', 'edit', '1', '--check', 'MARKER', '--event', 'report')"],
+    ["run_command", "CommandLine", "cmd /c hub.exe trigger <note add --event report --check=MARKER --stdin"],
+    ["bash", "command", `tool --check=MARKER ${" ".repeat(500)}--event=report`],
     ["shell", "description", "hub tri\\\ngger edit 3 --event report --ch'ec'k 'echo MARKER'"],
     ["bash", "command", `cmd='echo MARKER'; ${" ".repeat(300)}hub trigger add --event report --check "$cmd"`],
   ])("omits the entire argument before truncation for %s %s", (name, key, value) => {
     expect(summarizeToolCall(name, { [key]: value })).toBe(name);
     expect(redactSecrets(value)).toBe(REDACTED);
+    expect(storedStepSummary(value)).toBe(REDACTED);
   });
 
   it.each([
+    "git diff --check",
+    "hub trigger add --help",
+    "hub trigger test --event report",
+    "Please check the trigger after review.",
     "git diff --check src/hub/trigger.test.ts",
     "hub trigger list && git diff --check",
     "hub trigger add --event report --name ordinary --stdin",
@@ -66,5 +78,6 @@ describe("trigger check history", () => {
   ])("preserves %s", command => {
     expect(summarizeToolCall("Bash", { command })).toBe(`Bash: ${command}`);
     expect(redactSecrets(command)).toBe(command);
+    expect(storedStepSummary(command)).toBe(command);
   });
 });

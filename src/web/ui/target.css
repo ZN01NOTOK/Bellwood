@@ -106,7 +106,7 @@
 
   --t-lightbox: #0c0c0c;
   --t-ink: #171717;
-  --t-body: #383838;
+  --t-body: #282828;
   --t-soft: #666666;
   --t-disabled: #8c8c8c;
   --t-base: #ffffff;
@@ -136,7 +136,7 @@
   &[data-ui-theme="dark"] {
     --t-lightbox: #0c0c0c;
     --t-ink: #efefef;
-    --t-body: #d9d9d9;
+    --t-body: #e4e4e4;
     --t-soft: #c0c0c0;
     --t-disabled: #909090;
     --t-base: #191919;

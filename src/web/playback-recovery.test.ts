@@ -300,7 +300,7 @@ it("bounds arrival evidence even after dispatch overflows and drops the buffer",
   expect(hub.state.conversations[1]!.messages.map(isPlaybackReplay)).toEqual([true, false]);
 });
 
-it.each(["drop", "replace", "dispose"])("limits a trimmed answer to its device and current recovery (%s)", async (end) => {
+it.each(["drop", "replace", "dispose", "purge", "remove project"])("limits a trimmed answer to its device and current recovery (%s)", async (end) => {
   const { hub, socket, resolve } = await open();
   const remote = await open(REMOTE);
   const reply = makeMessage({ id: 11 });
@@ -311,13 +311,16 @@ it.each(["drop", "replace", "dispose"])("limits a trimmed answer to its device a
   resolve(snapshot);
   remote.resolve(structuredClone(snapshot));
   await vi.advanceTimersByTimeAsync(0);
-  const replay = (device: DeviceHub) => replyReplayOf(device.store, undefined, reply, device.state.conversations[1]!.messages[0]);
+  const replay = (device: DeviceHub) => replyReplayOf(device.store, undefined, reply, device.state.conversations[1]?.messages[0]);
   expect(replay(hub)).toBe(false);
   expect(replay(remote.hub)).toBe(true);
   if (end === "drop") socket.drop();
   if (end === "replace") await hub.reload();
   if (end === "dispose") hub.dispose();
-  expect(replay(hub)).toBe(true);
+  if (end === "purge") socket.push(changeOf(13, "conversation.purged", { conversationId: 1, purgedAt: 100 }));
+  if (end === "remove project") socket.push(changeOf(13, "pm.removed", { pmId: 1 }));
+  if (end === "purge" || end === "remove project") expect(replay(hub)).toBeUndefined();
+  else expect(replay(hub)).toBe(true);
 });
 
 it.each(["new boot", "another interruption"])("retires buffered live messages on %s", async (reason) => {
@@ -631,4 +634,37 @@ it.each([true, false])("uses the next verification snapshot even before redelive
   expect(hub.state.seq).toBe(11);
   expect(notices).toEqual(sameBoot ? [11] : []);
   expect(hub.state.conversations[1]!.messages.map(isPlaybackReplay)).toEqual([!sameBoot]);
+});
+
+it.each(["trimmed", "in window", "backlog", "replaced", "another boot", "hidden"])("keeps the first delivery through automatic verification (%s)", async (path) => {
+  const { hub, socket, resolve } = await open(REMOTE);
+  const reply = makeMessage({ id: 11 });
+  const notices: number[] = [];
+  hub.streams.onMessage(1, (message, live) => { if (live) notices.push(message.id); });
+  socket.push({ type: "resync" });
+  if (path !== "backlog") ready(socket);
+  socket.push(message(11));
+  socket.push({ ...delta(1, "other"), conversationId: 3 });
+  const messages = [makeMessage({ id: 12 })];
+  if (path === "in window") messages.unshift(reply);
+  if (path === "replaced") messages.unshift({ ...reply, sessionId: 2 });
+  resolve(makeSnapshot({ seq: 12, conversations: [makeConvSnapshot(messages, { hasMore: true })] }));
+  await vi.advanceTimersByTimeAsync(0);
+  if (path === "hidden") visible(false);
+  let previous = socket;
+  for (const seq of [13, 14, 15]) {
+    const next = FakeWebSocket.last;
+    expect(next).not.toBe(previous);
+    const snapshot = makeSnapshot({ seq, conversations: [makeConvSnapshot([makeMessage({ id: seq })], { hasMore: true })] });
+    if (path === "another boot") snapshot.bootId = OTHER_BOOT_ID;
+    vi.mocked(hub.client.fetchState).mockResolvedValueOnce(snapshot);
+    next.open();
+    ready(next);
+    if (seq < 15) next.push({ ...delta(1, "other"), conversationId: 3 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hub.state.seq).toBe(seq);
+    previous = next;
+  }
+  expect(notices).toEqual(path === "in window" ? [11] : []);
+  expect(replyReplayOf(hub.store, undefined, reply, hub.state.conversations[1]!.messages[0])).toBe(!["trimmed", "in window"].includes(path));
 });

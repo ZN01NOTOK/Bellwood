@@ -96,6 +96,36 @@ beforeEach(() => {
 });
 
 describe("useForwardReply", () => {
+  it.each([true, false])("shares a delayed lookup across snapshot and reopen signals (finished %s)", async (finished) => {
+    const initial = useDesktopStart.getState();
+    useDesktopStart.setState({ look: "new", mobile: false });
+    const store = storeWith({ 1: view([]) });
+    const recovery = new PlaybackRecovery(store, createLiveStreamStore());
+    recovery.start();
+    try {
+      const waiting = { request: question(10, { status: "processing" }), reply: null };
+      const done = { request: question(10, { meta: { replyId: 11 } }), reply: answer(11) };
+      let finish!: (view: TurnReplyView) => void;
+      const fetch = vi.fn<() => Promise<TurnReplyView>>().mockResolvedValueOnce(waiting)
+        .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; })).mockResolvedValue(done);
+      const { result } = render(dest(), () => store, clientOf(fetch));
+      await waitFor(() => expect(result.current.kind).toBe("waiting"));
+      recovery.disconnected(true);
+      act(() => store.setState({ snapshotRev: 1, connection: "connecting" }));
+      recovery.connected(() => {}, true);
+      recovery.ready(1);
+      act(() => store.setState({ snapshotRev: 2 }));
+      act(() => store.setState({ connection: "open" }));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      finish(finished ? done : waiting);
+      await waitFor(() => expect(result.current.kind).toBe("replied"));
+      expect(fetch).toHaveBeenCalledTimes(finished ? 2 : 3);
+    } finally {
+      recovery.dispose();
+      useDesktopStart.setState(initial, true);
+    }
+  });
+
   it.each(["exact", "changed", "old", "old on reopen", "another session", "another turn", "interrupted"])("matches a fetched answer after its request leaves the snapshot (%s)", async (variant) => {
     const initial = useDesktopStart.getState();
     useDesktopStart.setState({ look: "new", mobile: false });
@@ -128,7 +158,7 @@ describe("useForwardReply", () => {
     }
   });
 
-  it.each(["trigger", "start", "in flight", "held", "other device"])("keeps the device origin of a delayed lookup (%s)", async (when) => {
+  it.each(["trigger", "start", "in flight", "new after ready", "held", "other device", "resubscribe", "cached on resubscribe"])("keeps the device origin of a delayed lookup (%s)", async (when) => {
     const initial = useDesktopStart.getState();
     useDesktopStart.setState({ look: "new", mobile: false });
     const store = storeWith({ 1: view([]) });
@@ -148,9 +178,19 @@ describe("useForwardReply", () => {
       recovery.record(next, when === "trigger");
       act(() => store.setState(next, true));
       expect(fetch).toHaveBeenCalledTimes(2);
-      if (when === "in flight" || when === "other device") recovery.resync();
+      if (when === "in flight" || when === "new after ready" || when === "other device") recovery.resync();
+      const resubscribe = () => {
+        recovery.disconnected(true);
+        recovery.connected(() => {}, true);
+        recovery.ready(1);
+      };
+      if (when === "resubscribe") resubscribe();
       recovery.ready(1);
       const reply = answer(11);
+      if (when === "new after ready") {
+        recovery.record(reply);
+        act(() => store.setState({ conversations: { 1: { ...view([reply]), outsideRev: 1 } } }));
+      }
       finish({ request: question(10, { meta: { replyId: 11 } }), reply });
       await waitFor(() => expect(result.current.kind).toBe("replied"));
       if (when === "held") {
@@ -158,8 +198,9 @@ describe("useForwardReply", () => {
         recovery.resync();
         recovery.ready(1);
       }
+      if (when === "cached on resubscribe") resubscribe();
       rerender();
-      expect(result.current.replay).toBe(when === "other device" ? undefined : true);
+      expect(result.current.replay).toBe(when === "other device" || when === "new after ready" || when.includes("resubscribe") ? undefined : true);
       const cached = result.current;
       rerender();
       expect(result.current).toBe(cached);

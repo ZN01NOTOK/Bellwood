@@ -451,7 +451,10 @@ export class DeviceHub {
     if (held()) revokeReadScope(this.remote ? { kind: "device", device: this.key, refusal } : { kind: "session" });
   }
 
-  reload = (): Promise<void> => this.connection ? this.resync(this.connection) : this.load();
+  reload = (): Promise<void> => {
+    if (!this.recovery) this.playback.replace();
+    return this.connection ? this.resync(this.connection) : this.load();
+  };
 
   private resync(connection: ChangeStreamConnection, start: RecoveryStart = { buffered: [], replayFrom: null }): Promise<void> {
     if (this.recovery?.connection === connection) return this.recovery.done;

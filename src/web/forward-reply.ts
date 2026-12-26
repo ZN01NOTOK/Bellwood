@@ -9,6 +9,7 @@ import { replyIdOf, turnReplyStateOf } from "../shared/turn-reply.ts";
 import type { TurnReplyState, TurnReplyView } from "../shared/turn-reply.ts";
 import { ApiError } from "./client.ts";
 import type { HubClient } from "./client.ts";
+import { useDesktopStart } from "./desktop-start.ts";
 import { isPlaybackReplay, playbackEpoch, playbackRecovering, replyReplayOf } from "./playback-recovery.ts";
 import { useHubQueryClient } from "./query-client.ts";
 import type { RouterTurnDestination } from "./router-stream.ts";
@@ -69,6 +70,7 @@ export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStore
   const ready = useSyncExternalStore(subscribe, () => store !== null && store.getState().phase === "ready");
   const needFetch = windowed === null && ready;
   const replayTrigger = useRef(false);
+  const started = useRef<{ epoch: number; queued: boolean } | null>(null);
 
   const { data } = useQuery(
     {
@@ -76,6 +78,7 @@ export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStore
       enabled: needFetch,
       queryFn: async (): Promise<Fetched> => {
         const epoch = playbackEpoch(store);
+        started.current = { epoch, queued: false };
         const replay = replayTrigger.current || playbackRecovering(store) || isPlaybackReplay(store?.getState());
         replayTrigger.current = false;
         try {
@@ -86,7 +89,8 @@ export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStore
             && reply.conversationId === conversationId && replyIdOf(request) === reply.id
             ? replyReplayOf(store, findById(conversation.messages, reply.id), reply, conversation.hasMore ? conversation.messages[0] : undefined)
             : undefined;
-          return { outcome: "ok", view, epoch, replay: observed ?? (replay || playbackRecovering(store)) };
+          const origin = observed === false ? playbackEpoch(store) : epoch;
+          return { outcome: "ok", view, epoch: origin, replay: observed ?? (replay || playbackRecovering(store)) };
         } catch (err) {
           return err instanceof ApiError && err.status === 404 ? { outcome: "missing" } : { outcome: "failed" };
         }
@@ -100,13 +104,28 @@ export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStore
     if (store === null || !needFetch || isSettled(data)) return;
     const signalOf = (state: HubState) => ({ open: state.connection === "open", snapshotRev: state.snapshotRev, outsideRev: state.conversations[conversationId]?.outsideRev ?? 0 });
     let last = signalOf(store.getState());
+    const queryKey = forwardReplyQueryKey(deviceKey, messageId);
     return store.subscribe((state) => {
       const now = signalOf(state);
       const changed = (now.open && !last.open) || now.snapshotRev !== last.snapshotRev || now.outsideRev !== last.outsideRev;
       last = now;
       if (!changed) return;
       replayTrigger.current = isPlaybackReplay(state) || playbackRecovering(store);
-      void qc.invalidateQueries({ queryKey: forwardReplyQueryKey(deviceKey, messageId) });
+      const query = qc.getQueryCache().find<Fetched>({ queryKey, exact: true });
+      if (isSettled(query?.state.data)) return;
+      const lookup = started.current;
+      if (useDesktopStart.getState().mobile !== false || query?.state.fetchStatus !== "fetching" || lookup?.epoch !== playbackEpoch(store)) {
+        void qc.invalidateQueries({ queryKey });
+        return;
+      }
+      // Verification can install multiple snapshots while the same lookup is still on the wire.
+      if (lookup.queued) return;
+      lookup.queued = true;
+      const active = { queryKey, exact: true, type: "active" } as const;
+      void qc.refetchQueries(active, { cancelRefetch: false }).then(() => {
+        if (started.current !== lookup || !query.isActive() || isSettled(query.state.data)) return;
+        void qc.refetchQueries(active, { cancelRefetch: false });
+      });
     });
   }, [needFetch, data, store, qc, deviceKey, messageId, conversationId]);
 

@@ -16,11 +16,15 @@ class Boundary {
   epoch = 0;
   recovering = false;
 
-  advance(preserveArrivals = false): void {
-    if (!preserveArrivals) this.observed = undefined;
+  reset(): void {
+    this.observed = undefined;
     this.stamp.replay = true;
     this.stamp = { replay: false };
     this.epoch++;
+  }
+
+  advance(): void {
+    this.reset();
     for (const notify of [...this.listeners]) notify();
   }
 }
@@ -140,7 +144,6 @@ class SnapshotArrivals {
     maxSize: SNAPSHOT_ARRIVAL_MAX_CHARS,
     sizeCalculation: (answer) => 1 + answer.text.length + ("clientId" in answer ? answer.clientId : answer.dedupeKey).length,
   });
-  private coveredThrough = 0;
 
   // The replacement subscription can repeat the original delivery on either side of its own ready frame.
   classify(change: Change, replay: boolean, buffering: boolean): boolean {
@@ -182,18 +185,18 @@ class SnapshotArrivals {
     return seen && "conversationId" in seen && sameReply(seen, message) ? seen.seq : undefined;
   }
 
-  // Keep uncommitted deliveries for resubscription and live replies below the snapshot window for forward lookups.
+  // A forward lookup can outlive any number of snapshots, including one that still contains the reply.
   settle(state: HubState, snapshot = false): SnapshotArrivals | undefined {
     for (const [key, seen] of [...this.answers]) {
       if (seen.seq > state.seq) continue;
-      if (!snapshot && seen.seq <= this.coveredThrough) continue;
-      if (snapshot && seen.seq > this.coveredThrough && !seen.replay && "conversationId" in seen) {
+      if (!seen.replay && "conversationId" in seen) {
         const view = state.conversations[seen.conversationId];
+        if (!snapshot && view && view.conversation.purgedAt === undefined) continue;
         if (view?.hasMore && view.messages[0] && seen.id < view.messages[0].id) continue;
+        if (view?.messages.some((message) => message.id === seen.id && sameReply(seen, message))) continue;
       }
       this.answers.delete(key);
     }
-    this.coveredThrough = state.seq;
     return this.answers.size ? this : undefined;
   }
 
@@ -240,10 +243,10 @@ export class PlaybackRecovery {
     };
   }
 
-  private interrupt = (preserveArrivals = false): void => {
+  private interrupt = (): void => {
     this.boundary.recovering = true;
     this.probe();
-    this.boundary.advance(preserveArrivals);
+    this.boundary.advance();
     this.streams.markReplay();
   };
 
@@ -269,11 +272,17 @@ export class PlaybackRecovery {
     if (this.enabled && !this.boundary.recovering) this.interrupt();
   }
 
-  disconnected(preserveArrivals = false): void {
-    if (!preserveArrivals) this.boundary.observed = undefined;
-    if (!this.enabled || (!this.send && this.boundary.recovering)) return;
+  replace(): void {
+    if (this.enabled) this.boundary.reset();
+  }
+
+  disconnected(resubscribing = false): void {
+    if (!this.enabled) return;
     this.send = undefined;
-    this.interrupt(preserveArrivals);
+    if (!resubscribing) return this.interrupt();
+    // A planned subscription needs a fresh probe but does not age in-flight or cached replies.
+    this.boundary.recovering = true;
+    this.probe();
   }
 
   ready(id: number): void {
@@ -341,6 +350,7 @@ export class PlaybackRecovery {
   recordState(next: HubState, action: HubAction, applied: number): void {
     if (!this.enabled) return;
     if (action.type === "change") {
+      if (action.change.type === "conversation.purged" || action.change.type === "pm.removed") this.committed(next);
       const replay = isPlaybackReplay(action.change);
       const { data } = action.change;
       if ("command" in data) this.record(data.command, replay);
@@ -354,7 +364,7 @@ export class PlaybackRecovery {
     if (!this.unsubscribe) return;
     this.unsubscribe();
     this.unsubscribe = undefined;
-    this.boundary.observed = undefined;
+    this.boundary.reset();
     this.send = undefined;
     this.ready(this.id);
     this.boundary.recovering = false;

@@ -39,7 +39,9 @@ function replayReader(db: Db, pmId: number, base: ReturnType<typeof sample>, rul
 }
 
 function candidate(kind: TriggerEvent["kind"], row: HistoryRow): HistoryFact | undefined {
-  const { workerId, roleId, groupId, messageId, status, eventId } = row;
+  const { workerId, roleId, messageId, status, eventId } = row;
+  const id = kind === "worker-brief" ? row.briefGroupId : row.groupId;
+  const groupId = id ?? (row.groupKnown ? null : undefined);
   if (!workerId) return;
   if (kind === "before-worker-start") {
     if (!row.dispatch || !groupId || row.explicitGroupStart === 0) return;
@@ -47,7 +49,7 @@ function candidate(kind: TriggerEvent["kind"], row: HistoryRow): HistoryFact | u
   }
   if (kind === "worker-brief") {
     if (row.waiting) return;
-    return { kind, workerId, roleId, messageId, groupId: row.briefGroupId };
+    return { kind, workerId, roleId, messageId, groupId };
   }
   if (kind === "turn-failed") {
     if (row.event !== "turn_failed" || row.stopped === 1) return;

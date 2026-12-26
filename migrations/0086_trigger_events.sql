@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS trigger_events (
   trigger_id INTEGER PRIMARY KEY REFERENCES triggers(id) ON DELETE CASCADE,
   version    INTEGER NOT NULL DEFAULT 1 CHECK (version = 1),
+  check_failures INTEGER NOT NULL DEFAULT 0 CHECK (check_failures >= 0),
   event_json TEXT NOT NULL CHECK (json_valid(event_json) AND json_type(event_json, '$.kind') IS 'text')
 ) STRICT;
 

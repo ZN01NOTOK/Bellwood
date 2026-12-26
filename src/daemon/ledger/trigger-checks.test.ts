@@ -3,7 +3,10 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { TRIGGER_CHECK_PENDING_PER_PM, TRIGGER_CHECK_RUNNING_PER_PM, TRIGGERS_PER_PM_MAX } from "../../shared/limits.ts";
+import {
+  TRIGGER_CHECK_PENDING_PER_PM, TRIGGER_CHECK_RUNNING_PER_PM, TRIGGER_EVENT_RECEIPTS_MAX, TRIGGER_EVENT_RUNS_MAX,
+  TRIGGERS_PER_PM_MAX, TRIGGERS_RETAIN_MS,
+} from "../../shared/limits.ts";
 import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { listActions } from "../actions/index.ts";
 import type { CheckLaunch } from "../triggers/check-process.ts";
@@ -28,14 +31,15 @@ afterEach(async () => {
   await f.close();
 });
 
-function report(title = "example") {
-  const workerId = f.hub("worker.start", { title, task: "Investigate", noWorktree: true }).data.worker.id;
+function report(title = "example", group?: { groupId: number } | { newGroup: string }) {
+  const worker = f.hub("worker.start", { title, task: "Investigate", noWorktree: true, ...(group && { ...group, requestId: title }) }).data.worker;
+  const workerId = worker.id;
   f.begin(workerId);
   f.emit(workerId, { type: "agent.text", uuid: title, at: f.now(),
     text: `${REPORT_START}\n状态: 做完了\n摘要: private\n${REPORT_END}` });
   f.end(workerId);
   const messageId = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report'", workerId)!.id;
-  return { workerId, messageId };
+  return { workerId, messageId, groupId: worker.taskGroup?.id };
 }
 
 function add(name = "check", expiresMs?: number) {
@@ -137,6 +141,110 @@ it("pauses on five consecutive script errors and shows only the first error and 
   expect(failures()).toHaveLength(2);
   expect(failures()[1]!.text).toContain("自动暂停");
   expect(JSON.stringify(failures())).not.toContain("private failure");
+});
+
+it.each(["scoped", "serial"])("counts only checked reports for a %s rule despite newer ungrouped reports", async mode => {
+  const groupId = report("seed", { newGroup: "Checks" }).groupId!;
+  const scope = mode === "scoped" ? { groupId } : { serial: 2 };
+  const event = { kind: "report", check: "trusted", ...scope } as const;
+  const rule = f.hub("trigger.add", { event, name: mode, body: "Check" }).data.trigger;
+  const launch = vi.fn(async () => ({ result: "failed", reason: "exit" } as const));
+  f.ledger.triggerChecks.install(launch);
+  for (let i = 0; i < 5; i++) {
+    report("grouped" + i, { groupId });
+    report("unrelated" + i);
+    if (i === 0) {
+      for (let j = 0; j < TRIGGER_EVENT_RUNS_MAX; j++) report("extra" + j);
+    }
+    await setImmediate();
+    expect(launch).toHaveBeenCalledTimes(i + 1);
+    expect(triggerRow(f.db, rule.id)?.enabled).toBe(Number(i < 4));
+  }
+  const trial = f.hub("trigger.test", { event }).data;
+  const unknown = mode === "scoped" ? 0 : 5 + TRIGGER_EVENT_RUNS_MAX;
+  expect(trial).toMatchObject({ matched: mode === "scoped" ? 6 : 5, unknown });
+  expect(f.db.all("SELECT id FROM trigger_event_runs WHERE trigger_id=? AND status='unknown'", rule.id)).toHaveLength(unknown);
+  expect(failures()).toHaveLength(2);
+  expect(failures()[1]!.text).toContain("自动暂停");
+});
+
+it("ignores queue overflow after details rotate while admitted checks are still pending", async () => {
+  const rule = add();
+  const launch = vi.fn(async () => ({ result: "failed", reason: "exit" } as const));
+  f.ledger.triggerChecks.install(launch);
+  const capacity = TRIGGER_CHECK_PENDING_PER_PM + TRIGGER_CHECK_RUNNING_PER_PM;
+  for (let i = 0; i < capacity + TRIGGER_EVENT_RUNS_MAX + 1; i++) report("burst" + i);
+  for (let i = 0; i < 5; i++) await setImmediate();
+  expect(launch).toHaveBeenCalledTimes(5);
+  expect(f.db.get("SELECT count(*) n FROM trigger_event_runs WHERE status='suppressed' AND detail IS NULL")).toEqual({ n: 1 });
+  expect(triggerRow(f.db, rule.id)?.enabled).toBe(0);
+  expect(failures()).toHaveLength(2);
+});
+
+function overflowReceipts(rule: ReturnType<typeof add>, count: number) {
+  f.db.transaction(() => {
+    for (let i = 0; i < count; i++) recordTriggerEventRunIn(f.db, {
+      pmId: rule.pmId, triggerId: rule.id, revision: rule.revision!, kind: "report", sourceId: "busy" + i,
+      status: "suppressed", delivery: "wake", firedAt: f.now(),
+    });
+  });
+}
+
+it("keeps settled failures across receipt deletion and starts fresh on resume and edit", async () => {
+  const rule = add();
+  const triggerId = rule.id;
+  f.ledger.triggerChecks.install(async () => ({ result: "failed", reason: "exit" }));
+  async function fail(prefix: string, count: number) {
+    for (let i = 0; i < count; i++) {
+      report(prefix + i);
+      await setImmediate();
+    }
+  }
+  await fail("first", 2);
+  f.advance(TRIGGERS_RETAIN_MS + 1);
+  await fail("later", 2);
+  expect(f.db.all("SELECT id FROM trigger_event_runs WHERE status='failed'")).toHaveLength(2);
+  let finish!: (result: CheckResult) => void;
+  f.ledger.triggerChecks.install(() => new Promise(resolve => { finish = resolve; }));
+  report("inflight");
+  await setImmediate();
+  overflowReceipts(rule, TRIGGER_EVENT_RECEIPTS_MAX);
+  expect(f.db.get("SELECT id FROM trigger_event_runs WHERE status='failed'")).toBeUndefined();
+  finish({ result: "no_match" });
+  await setImmediate();
+  f.ledger.triggerChecks.install(async () => ({ result: "failed", reason: "exit" }));
+  await fail("last", 1);
+  expect(triggerRow(f.db, triggerId)?.enabled).toBe(0);
+  f.hub("trigger.resume", { triggerId });
+  await fail("resumed", 4);
+  expect(triggerRow(f.db, triggerId)?.enabled).toBe(1);
+  f.hub("trigger.edit", { triggerId, name: "edited" });
+  await fail("edited", 1);
+  expect(triggerRow(f.db, triggerId)?.enabled).toBe(1);
+  expect(failures()).toHaveLength(4);
+});
+
+it.each([
+  ["unknown", "unknown"], ["no_match", "no_match"], ["match", "suppressed"], ["match", "failed"],
+] as const)("resets on script %s with receipt %s even after details rotate", async (result, status) => {
+  const event = { kind: "report", check: "trusted" } as const;
+  const rule = f.hub("trigger.add", { event, name: result, body: "Check", maxPerHour: 1 }).data.trigger;
+  const failed = { result: "failed", reason: "exit" } as const;
+  const initial = status === "suppressed" ? "match" : "no_match";
+  const results: CheckResult[] = [{ result: initial }, failed, failed, failed, failed, { result }, failed];
+  if (status === "failed") f.db.exec(`CREATE TEMP TRIGGER reject_wake BEFORE INSERT ON messages WHEN NEW.meta->>'event'='trigger.fire'
+    BEGIN SELECT RAISE(ABORT,'simulated preparation failure'); END`);
+  f.ledger.triggerChecks.install(async () => results.shift()!);
+  for (let i = 0; i < 7; i++) {
+    report("worker" + i);
+    await setImmediate();
+    if (i === 5) {
+      expect(f.hub("trigger.show", { triggerId: rule.id }).data.runs[0]?.eventRun?.status).toBe(status);
+      overflowReceipts(rule, TRIGGER_EVENT_RUNS_MAX);
+    }
+  }
+  expect(triggerRow(f.db, rule.id)?.enabled).toBe(1);
+  expect(failures()).toHaveLength(2);
 });
 
 it("keeps a full backlog bounded and cancels admitted work on shutdown", async () => {

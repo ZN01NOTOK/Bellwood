@@ -262,6 +262,27 @@ it("keeps verified reviews separate from silent ordinary reports and turn failur
   expect(testTriggerHistory(f.db, pm, failure, other.group)).toMatchObject({ matched: 0, unknown: 1 });
 });
 
+it("excludes known ungrouped facts from a named group but keeps missing evidence unknown", () => {
+  const { group } = start();
+  const scoped = { kind: "report", groupId: group } as const;
+  const fact = { kind: "report", roleId: null, status: "done" } as const;
+  expect(match(fact, scoped)).toEqual({ result: "unknown", reason: "group_missing" });
+  expect(match(fact, { ...scoped, status: "problem" })).toEqual({ result: "no_match" });
+  expect(match({ ...fact, groupId: null }, scoped)).toEqual({ result: "no_match" });
+  const rules = (["worker-brief", "turn-failed"] as const).map(kind =>
+    f.hub("trigger.add", { event: { kind, groupId: group }, name: kind, body: "Check" }).data.trigger.id);
+  const w = f.hub("worker.start", { title: "Probe", task: "Check", noWorktree: true }).data.worker;
+  f.begin(w.id);
+  f.end(w.id, { ok: false });
+  const trial = (kind: "worker-brief" | "turn-failed") => testTriggerHistory(f.db, pm, { kind, groupId: group });
+  for (const triggerId of rules) expect(f.hub("trigger.show", { triggerId }).data.runs).toEqual([]);
+  expect(trial("worker-brief")).toMatchObject({ matched: 1, unknown: 0 });
+  expect(trial("turn-failed")).toMatchObject({ matched: 0, unknown: 0 });
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.triggerGroupId') WHERE worker_id=?", w.id);
+  expect(trial("worker-brief")).toMatchObject({ matched: 1, unknown: 1 });
+  expect(trial("turn-failed")).toMatchObject({ matched: 0, unknown: 1 });
+});
+
 it("separates vendor text from actual stops, including after loss of the original turn", () => {
   const w = f.hub("worker.start", { title: "Probe", task: "Check", noWorktree: true }).data.worker;
   const event = { kind: "turn-failed" } as const;

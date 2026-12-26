@@ -36,6 +36,26 @@ function report(id: number, body: string) {
   return f.db.get<{ id: number; text: string }>("SELECT id,text FROM messages WHERE worker_id=? AND kind='worker' AND json_extract(meta,'$.event')='report' ORDER BY id DESC LIMIT 1", id)!;
 }
 
+it("inherits only the original reply version for report summaries and original pages", () => {
+  for (const legacy of [false, true]) {
+    const { workerId, groupId } = start("ref-" + legacy);
+    const input = f.begin(workerId);
+    expect(f.ledger.getMessage(input)?.meta?.referenceVersion).toBeUndefined();
+    f.emit(workerId, { type: "agent.text", uuid: "reply", text: "[[G12]]", at: f.now() });
+    const id = f.db.get<{ id: number }>("SELECT id FROM messages WHERE session_id=? AND sender='agent'", f.sessionOf(workerId))!.id;
+    expect(f.ledger.getMessage(id)?.meta?.referenceVersion).toBe(1);
+    if (legacy) f.db.run("UPDATE messages SET meta=NULL WHERE id=?", id);
+    f.end(workerId);
+    const page = f.ledger.taskGroupPage(f.pm.pm.id, { groupId, workerId });
+    if (page.kind !== "reports") throw Error("missing reports");
+    const report = page.items[0]!;
+    const original = f.ledger.taskGroupPage(f.pm.pm.id, { groupId, messageId: report.messageId });
+    if (original.kind !== "original") throw Error("missing original");
+    expect(report.referenceVersion).toBe(legacy ? undefined : 1);
+    expect(original.items[0]?.referenceVersion).toBe(report.referenceVersion);
+  }
+});
+
 it("separates a reported FAIL from completion, scopes originals after a move, and preserves them across conversation purge", () => {
   const { workerId, groupId } = start("first");
   const other = start("second");
@@ -326,5 +346,33 @@ it("anchors desktop name, alias and Worker searches without widening a group or 
       workerId: window === "reports" ? one.workerId : undefined };
     expect(() => f.ledger.taskGroupPage(other, query)).toThrow(/项目/);
     expect(f.ledger.taskGroupPage(pmId, query)).toMatchObject({ group: { id: one.groupId } });
+  }
+});
+
+it("reads forwarded replies from the original message and never stamps replayed history", () => {
+  const { conversation, sessionId } = f.pm;
+  const text = "[[G12]]";
+  const { messageId } = f.ledger.postUserMessage({ conversationId: conversation.id, text, clientId: "forward" });
+  const messageIds = [messageId], at = f.now();
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds, at });
+  f.ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds, at });
+  const event = { type: "agent.text" as const, uuid: "first", text, at };
+  f.ledger.applyDriverEvent(sessionId, event);
+  f.ledger.applyDriverEvent(sessionId, { type: "turn.ended", messageIds, at, ok: true, interrupted: false, durationMs: 1 });
+  const { request, reply } = f.ledger.turnReplyOf(messageId)!;
+  expect(request.meta?.referenceVersion).toBeUndefined();
+  expect(reply?.meta?.referenceVersion).toBe(1);
+  f.db.run("UPDATE messages SET meta=NULL WHERE id=?", reply!.id);
+  f.ledger.applyDriverEvent(sessionId, event);
+  expect(f.ledger.turnReplyOf(messageId)?.reply?.meta).toBeNull();
+});
+
+it("enables only project-backed side chat replies", () => {
+  const other = f.ledger.createPm({ name: "No project", vendor: "claude", persona: "" });
+  for (const pmId of [f.pm.pm.id, other.pm.id]) {
+    const { workerId, conversationId } = f.ledger.startSideChat({ pmId, clientId: "chat-" + pmId });
+    f.emit(workerId, { type: "agent.text", uuid: "side", text: "[[G12]]", at: f.now() });
+    const id = f.db.get<{ id: number }>("SELECT id FROM messages WHERE conversation_id=? AND sender='agent'", conversationId)!.id;
+    expect(f.ledger.getMessage(id)?.meta?.referenceVersion).toBe(pmId === other.pm.id ? undefined : 1);
   }
 });

@@ -1,3 +1,5 @@
+import { ReferenceOwner } from "../../../reference-text.ts";
+import { OpenReference } from "../../../use-work-reference.ts";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -737,4 +739,17 @@ it("uses only the current computer's live activity for an open search result and
   await waitFor(() => expect(result).toHaveTextContent("Review failed"));
   expect(local.asked("workers")).toHaveLength(1);
   expect(remote.asked("workers")).toHaveLength(2);
+});
+
+it("uses the original report version and owner when opening work from its Markdown", async () => {
+  const server = crowd(0, 0);
+  server.reports = [reportOf(19, 1632, { createdAt: 100, referenceVersion: 1 })];
+  server.texts.set(1632, "See [[Worker #21 Receipts]]");
+  const project = { deviceId: REMOTE, pmId: 1, projectId: 1, pmCreatedAt: 1 };
+  const open = vi.fn();
+  render(<OpenReference value={open}><ReferenceOwner value={{ selfId: null, project }}>
+    {computer(server, REMOTE).page(accessOf(visitAt(undefined, ORIGINAL)))}
+  </ReferenceOwner></OpenReference>);
+  fireEvent.click(await screen.findByRole("button", { name: "Worker #21 Receipts" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith({ kind: "worker", id: 21, source: { ...project, device: REMOTE } });
 });

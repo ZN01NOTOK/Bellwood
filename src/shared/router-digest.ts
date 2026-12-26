@@ -38,6 +38,7 @@ const pmDigestActiveWorkerSchema = z.object({
 
 const pmDigestEntrySchema = z.object({
   pmId: positiveInt,
+  pmCreatedAt: positiveInt.optional(),
   name: z.string(),
   vendor: z.enum(AGENT_VENDORS).optional(),
   model: z.string().nullable().optional(),
@@ -100,6 +101,7 @@ export function parseDeviceRouterDigest(raw: unknown): DeviceRouterDigestParseRe
       : null;
     return {
       pmId: pm.pmId,
+      ...(pm.pmCreatedAt !== undefined ? { pmCreatedAt: pm.pmCreatedAt } : {}),
       name: pm.name,
       vendor: pm.vendor ?? DEFAULT_AGENT_VENDOR,
       model: pm.model ?? null,

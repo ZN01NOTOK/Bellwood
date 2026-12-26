@@ -253,9 +253,10 @@ it("keeps an offline warning readable without sending and forgets it on loss of 
   const reads = createStore<ReadonlyMap<string, DeviceRead>>(() => new Map([[TOKYO, read(false)]]));
   const hub = { key: TOKYO, dismissHealth: vi.fn(async () => {}) };
   const openProviders = vi.fn();
-  const view = (covered = false, error = false) => (
+  const view = (covered = false, error = false, ref = false) => (
     <DeviceReadsProvider value={{ ...reads, live: { ...live, ensureConversation: vi.fn() } }}>
-      <ProjectHealth hub={hub} computer="Tokyo" conversationId={null} openProviders={openProviders} covered={covered}>
+      <ProjectHealth hub={hub} computer="Tokyo" conversationId={null} openProviders={openProviders} covered={covered}
+        reference={ref ? { id: "ref", kind: "error", children: "Worker unavailable", onDismiss: vi.fn() } : null}>
         <TargetPanel place="chat" title="Project">{null}</TargetPanel>
         <TargetPanel title="Work" strip={error && <div role="alert">Local error</div>}>{null}</TargetPanel>
       </ProjectHealth>
@@ -265,6 +266,12 @@ it("keeps an offline warning readable without sending and forgets it on loss of 
   expect(alert()).toHaveTextContent("1 / 2");
   await pointerClick(screen.getByRole("button", { name: "Next notice" }));
   expect(hub.dismissHealth).not.toHaveBeenCalled();
+  rerender(view(true, false, true));
+  expect(alert()).toHaveTextContent("1 / 3");
+  expect(within(alert()).getByText("Worker unavailable")).toBeVisible();
+  await pointerClick(screen.getByRole("button", { name: "Next notice" }));
+  await pointerClick(screen.getByRole("button", { name: "Next notice" }));
+  expect(alert()).toHaveTextContent("3 / 3");
   rerender(view(true, true));
   expect(alert()).toHaveTextContent("Local error");
   rerender(view(true));

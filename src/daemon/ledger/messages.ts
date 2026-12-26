@@ -1,3 +1,4 @@
+import { WORK_REFERENCE_VERSION } from "../../shared/work-references.ts";
 import { settleTriggerDeliveryIn } from "./trigger-delivery.ts";
 import { resumesAfterShutdown } from "./workers/kind.ts";
 import { normalizeAgentText } from "../../shared/agent-text.ts";
@@ -543,8 +544,12 @@ export function createLedgerMessages(
           return "blank_text";
         }
         const dedupeKey = agentMessageDedupeKey(sessionId, event.uuid);
-        const replayed = db.get("SELECT 1 AS x FROM messages WHERE dedupe_key = ?", dedupeKey) !== undefined;
-        const meta = replayed || session.conversationId === null ? null : textMeta;
+        const inProject = session.role === "worker"
+          ? db.get("SELECT 1 FROM workers WHERE id=? AND project_id IS NOT NULL", session.workerId)
+          : session.role === "pm" && db.get(
+            "SELECT 1 FROM projects WHERE pm_id=? AND conversation_id=? AND status='active'", session.pmId, session.conversationId,
+          );
+        const meta = inProject && event.parentToolUseId === undefined ? { ...textMeta, referenceVersion: WORK_REFERENCE_VERSION } : textMeta;
         const inserted = insertAgentMessage(ctx, p, session, { kind: "text", text, meta, dedupeKey });
         if (session.status !== "ended" && shouldApplyLiveToolStart(inserted, liveOf(sessionId).activity)) {
           updateLive(p, sessionId, (l) => applyAgentTextLive(l, event.at, event.parentToolUseId === undefined));

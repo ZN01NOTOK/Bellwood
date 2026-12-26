@@ -1,4 +1,5 @@
 import {
+  isDeviceId,
   type Attachment,
   type ConversationId,
   type MessageId,
@@ -17,6 +18,8 @@ import type { HubState } from "./state.ts";
 type RouterDispatchOp = NonNullable<RouterCommandRecord["dispatched"]>[number]["op"];
 
 export interface RouterTurnDestination {
+  pmCreatedAt?: number;
+  projectId?: ProjectId | null;
   key: string;
   deviceKey: string;
   deviceName: string;
@@ -170,6 +173,8 @@ function buildDestinations(command: RouterCommandRecord, selfId: string | undefi
       worker,
       conversationId,
       name,
+      projectId: d.projectId,
+      pmCreatedAt: isDeviceId(d.deviceId) ? d.pmCreatedAt : undefined,
       projectName: d.projectName ?? null,
       pmId: d.pmId,
       opLabel: opLabelOf(d.op),
@@ -659,6 +664,11 @@ export type ParsedBriefingLink =
   | { kind: "plain" };
 
 export function parseBriefingLink(target: string): ParsedBriefingLink {
+  const link = briefingTarget(target);
+  return link.kind === "workerConversation" ? { ...link, kind: "worker" } : link;
+}
+
+export function briefingTarget(target: string): ParsedBriefingLink | { kind: "workerConversation"; id: ConversationId; deviceKey?: string } {
   const t = target.trim();
   if (/^https?:\/\//i.test(t)) return { kind: "external", url: t };
   const workerShort = /^worker:(\d+)$/i.exec(t);
@@ -670,7 +680,7 @@ export function parseBriefingLink(target: string): ParsedBriefingLink {
     const deviceKey = hashMatch[1];
     const id = Number(hashMatch[3]);
     return hashMatch[2] === "w"
-      ? { kind: "worker", ...(deviceKey !== undefined ? { deviceKey } : {}), id }
+      ? { kind: "workerConversation", ...(deviceKey !== undefined ? { deviceKey } : {}), id }
       : { kind: "conversation", ...(deviceKey !== undefined ? { deviceKey } : {}), id };
   }
   return { kind: "plain" };

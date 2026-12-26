@@ -1,3 +1,4 @@
+import { WORK_REFERENCE_VERSION } from "../../../shared/work-references.ts";
 import type { AgentSessionRow, MessageId, SessionId, WorkerLineStatus } from "../../../shared/domain.ts";
 import type { TurnId } from "../../../shared/turn.ts";
 import { MAX_NODE_ARTIFACT_COMMIT_CHARS } from "../../../shared/limits.ts";
@@ -129,10 +130,11 @@ export function insertReport(
   const status: WorkerLineStatus = parsed.kind === "ok" ? parsed.report.status : "unformatted";
   const summary = parsed.kind === "ok" ? parsed.report.summary : parsed.summary;
   const prUrl = parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : null;
+  const referenceVersion = reportMessage?.meta?.referenceVersion === WORK_REFERENCE_VERSION ? WORK_REFERENCE_VERSION : undefined;
   const line = { event: "report" as const, status, summary, turnMessageId, ...(prUrl !== null ? { prUrl } : {}) };
   if (review?.independent) {
     return insertReviewReportIn(w, p, worker, {
-      ...line, prUrl, source: reportMessage?.id ?? null, parsed, body: note ? `${note}\n\n${body}` : body,
+      ...line, prUrl, referenceVersion, source: reportMessage?.id ?? null, parsed, body: note ? `${note}\n\n${body}` : body,
       incomplete: !!note,
     });
   }
@@ -162,7 +164,7 @@ export function insertReport(
       return { kind: "review-result", ...details, reportedVerdict: evidence.verdict };
     }
   };
-  const report = { ...line, reportMeta, trigger: trigger() };
+  const report = { ...line, reportMeta: { ...reportMeta, referenceVersion } as const, trigger: trigger() };
   if (graphHandling?.handled !== true) {
     const deliver = note === null ? body : `${note}\n\n${body}`;
     const offGraphDone = status === "done" && graphHandling?.graphStep !== true;

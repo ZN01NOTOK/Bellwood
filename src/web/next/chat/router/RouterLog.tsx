@@ -7,6 +7,7 @@ import { useListHold, useSettledPress, useWhileFree } from "../../../use-list-ho
 import { useRouterEntries } from "../../../use-router-entries.ts";
 import type { RouterEntriesInput } from "../../../use-router-entries.ts";
 import { useRouterLog, useShownCards } from "../../../use-router-log.ts";
+import { useRouterPlace } from "../../../use-router-place.ts";
 import { TargetIconButton } from "../../../ui/button.tsx";
 import { Empty } from "../../../ui/empty.tsx";
 import { useScrollArea } from "../../../ui/scroll-area.ts";
@@ -22,7 +23,8 @@ import { useWaitingList } from "./use-waiting-list.ts";
 import { WaitingCards } from "./WaitingCards.tsx";
 
 /** The conversation with Router, what the projects reported to it, and at the end what waits for an answer. Showing a report counts as reading it. */
-export const RouterLog = memo(function RouterLog({ computerPms, wanted, acts, ...source }: Omit<RouterEntriesInput, "clientForDevice"> & {
+export const RouterLog = memo(function RouterLog({ pageId, computerPms, wanted, acts, ...source }: Omit<RouterEntriesInput, "clientForDevice"> & {
+  pageId?: string;
   computerPms: ShellContent["computerPms"];
   /** The card that a notification was about. */
   wanted: ShellContent["routerCard"];
@@ -75,6 +77,7 @@ export const RouterLog = memo(function RouterLog({ computerPms, wanted, acts, ..
       wanted.shown();
     },
   });
+  useRouterPlace(pageId, log, entries, hasMore && !anyFetching && !anyError ? loadEarlier : null, wanted.key);
   const scroll = useScrollArea(log.logRef);
   const [opened] = useState(createOpened);
   const shared = useMemo(() => ({ device: hostKey, opened, player }), [hostKey, opened, player]);

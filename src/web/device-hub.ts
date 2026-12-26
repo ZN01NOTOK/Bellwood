@@ -836,6 +836,12 @@ export class DeviceHub {
     return pending.length === 0 ? Promise.resolve() : Promise.all(pending).then(() => undefined);
   };
 
+  lookupReference(kind: "worker" | "workerConversation", id: number) {
+    if (kind === "workerConversation") return this.lookup([id], []);
+    this.requestedWorkers.delete(id);
+    return this.ensureWorkers([id]);
+  }
+
   private async lookup(ids: ConversationId[], workerIds: WorkerId[]): Promise<void> {
     const generation = this.lookupGeneration;
     const current = () => this.alive && this.state.phase === "ready" && this.lookupGeneration === generation;

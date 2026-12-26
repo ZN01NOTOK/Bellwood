@@ -667,3 +667,23 @@ it("backs up the v79 queue and pending launch without inferring any resource own
   expect(db.all("SELECT * FROM worker_resource_requests")).toEqual([]);
   expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
 });
+
+it("upgrades old briefings without inferring reference support or changing their links", () => {
+  const path = join(dir, "briefings.sqlite");
+  db = openDatabase(path);
+  migrate(db, releasedMigrations(86));
+  db.run("INSERT INTO pms(id,name,created_at) VALUES(1,'PM',1)");
+  db.run("INSERT INTO conversations(id,kind,pm_id,title,created_at) VALUES(1,'pm',1,'PM',1)");
+  db.run("INSERT INTO projects(id,name,pm_id,conversation_id,created_at,updated_at) VALUES(1,'A',1,1,1,1)");
+  db.run(`INSERT INTO router_items(pm_id,project_id,conversation_id,kind,status,summary,links_json,created_at,updated_at)
+    VALUES (1,1,1,'report','unread','[[G12]]','[{"label":"Piece #19","target":"worker:19"}]',2,2)`);
+  const old = db.all("SELECT * FROM router_items");
+  expect(migrate(db).applied).toContain(87);
+  db.close();
+  db = openDatabase(path);
+  expect(migrate(db).applied).toEqual([]);
+  expect(db.all("SELECT * FROM router_report_references")).toEqual([]);
+  expect(db.all("SELECT * FROM router_items")).toEqual(old);
+  expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
+  expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+});

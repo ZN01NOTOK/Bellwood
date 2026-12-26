@@ -1,0 +1,103 @@
+import { setImmediate } from "node:timers/promises";
+import { expect, it, vi } from "vitest";
+import { TRIGGER_CHECK_INPUT_BYTES } from "../../shared/limits.ts";
+import { createCheckRunner } from "./check.ts";
+import { checkInput, checkOutput, type CheckFacts, type CheckResult } from "./check-protocol.ts";
+import type { CheckLaunch } from "./check-process.ts";
+
+const event = {
+  kind: "report", workerId: 101, messageId: 12345, role: "builder", status: "done", groupId: 18,
+  prUrl: "https://example.test/pr/841?token=secret#private", reportedCommit: null,
+} as const;
+const facts: CheckFacts = { event, history: null };
+const key = (id: number, pmId = 1) => ({ id, pmId, revision: 1, sourceId: "report:12345" });
+const rule = { command: "check", cwd: "/project", revision: 1, expiresAt: null };
+
+it("projects a versioned snapshot, strips private fields and keeps the newest bounded history", () => {
+  const privateEvent = { ...event, body: "private", toJSON: () => "secret" };
+  const items = Array.from({ length: 201 }, (_, i) => ({
+    ...privateEvent, workerId: i + 1, role: "\u0001".repeat(40), kind: "review-result" as const, status: "problem" as const,
+  }));
+  const input = checkInput({ event: privateEvent, history: { scope: "group", complete: true, throughEventId: 456, items } });
+  expect(Buffer.byteLength(input)).toBeLessThanOrEqual(TRIGGER_CHECK_INPUT_BYTES);
+  expect(input).not.toMatch(/secret|private|body/);
+  const parsed = JSON.parse(input);
+  expect(parsed).toMatchObject({ version: 1, event: { ...event, prUrl: "https://example.test/pr/841" }, history: { complete: false, throughEventId: 456 } });
+  expect(parsed.history.items.length).toBeLessThanOrEqual(200);
+  expect(parsed.history.items.at(-1).workerId).toBe(201);
+  expect(parsed.history.items[0]).not.toHaveProperty("prUrl");
+  expect(checkInput({ ...facts, event: { ...event, prUrl: "https://user:secret@example.test/" } })).not.toContain("secret");
+});
+
+it.each([
+  "", "{}", "null", "1", '{"result":"match"}\nextra', '{"result":"match"}\n{"result":"no_match"}',
+  '{"result":"match","command":"do"}', '{"result":"unknown"}', '{"result":"no_match","evidence":"x"}',
+  '{"result":"no_match","result":"match"}', '{"result":"match","evidence":"a\\nb"}',
+])("rejects incomplete, ambiguous or extra output %s", (raw) => {
+  expect(checkOutput(Buffer.from(raw)).result).toBe("failed");
+});
+
+it("validates UTF-8 before accepting evidence", () => {
+  const bytes = Buffer.from('{"result":"match","evidence":"a:b"}');
+  expect(checkOutput(bytes)).toEqual({ result: "match", evidence: "a:b" });
+  bytes[bytes.length - 3] = 0xff;
+  expect(checkOutput(bytes)).toEqual({ result: "failed", reason: "invalid" });
+});
+
+function fixture() {
+  const finish = new Map<number, () => void>();
+  const run = vi.fn((job: CheckLaunch) => new Promise<CheckResult>((resolve) => {
+    const done = () => resolve({ result: "match" });
+    finish.set(job.id, done);
+    job.signal.addEventListener("abort", done, { once: true });
+  }));
+  const current = vi.fn((): typeof rule | null => rule);
+  return { run, current, finish, ...createCheckRunner({ run, current }) };
+}
+
+it("reserves two slots independently, queues eight per PM and rotates between waiting PMs", async () => {
+  const runner = fixture();
+  const jobs = Array.from({ length: 30 }, (_, i) => runner.enqueue(key(i + 1), facts));
+  const other = runner.enqueue(key(31, 2), facts);
+  const third = runner.enqueue(key(32, 3), facts);
+  expect(runner.run).not.toHaveBeenCalled();
+  await setImmediate();
+  expect([...runner.finish.keys()]).toEqual([1, 31]);
+  expect((await Promise.all(jobs.slice(9))).every((r) => r.result.result === "overloaded")).toBe(true);
+  runner.finish.get(1)!();
+  await jobs[0];
+  await setImmediate();
+  expect([...runner.finish.keys()]).toEqual([1, 31, 32]);
+  await runner.cancel((k) => k.pmId === 1);
+  await runner.stop();
+  expect((await Promise.all([...jobs.slice(1, 9), other, third])).every((r) => r.result.result === "cancelled")).toBe(true);
+  expect((await runner.enqueue(key(33), facts)).result.result).toBe("cancelled");
+});
+
+it("bounds the global backlog and can stop before launch", async () => {
+  const runner = fixture();
+  const jobs = Array.from({ length: 34 }, (_, i) => runner.enqueue(key(i + 1, i + 1), facts));
+  expect((await runner.enqueue(key(35, 35), facts)).result.result).toBe("overloaded");
+  await runner.stop();
+  expect((await Promise.all(jobs)).every((r) => r.result.result === "cancelled")).toBe(true);
+  expect(runner.run).not.toHaveBeenCalled();
+});
+
+it.each([null, { ...rule, revision: 2 }, { ...rule, cwd: "/moved" }])("discards a late result after a rule or permission change", async (changed) => {
+  const runner = fixture();
+  const done = runner.enqueue(key(1), facts);
+  await setImmediate();
+  runner.current.mockReturnValue(changed);
+  expect(runner.run.mock.calls[0]![0].current()).toBe(false);
+  runner.finish.get(1)!();
+  expect((await done).result.result).toBe("stale");
+});
+
+it("rechecks expiration and survives a lookup failure without leaking a slot", async () => {
+  const run = vi.fn(async () => ({ result: "no_match" as const }));
+  const current = vi.fn(() => ({ ...rule, expiresAt: Date.now() })).mockImplementationOnce(() => { throw new Error(); });
+  const runner = createCheckRunner({ current, run });
+  const jobs = [1, 2].map((id) => runner.enqueue(key(id), facts));
+  expect((await Promise.all(jobs)).map((r) => r.result.result)).toEqual(["failed", "stale"]);
+  expect(run).not.toHaveBeenCalled();
+});

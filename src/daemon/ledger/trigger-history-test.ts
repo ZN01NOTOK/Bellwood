@@ -1,9 +1,10 @@
 import { TASK_GROUP_SCAN_ROWS, TRIGGER_RATE_WINDOW_MS, TRIGGER_TRIAL_CONTEXT_ROWS, TRIGGER_TRIAL_EXAMPLES } from "../../shared/limits.ts";
+import type { TriggerEvent, TriggerEventTestResult } from "../../shared/trigger-event.ts";
 import type { Db } from "../store/index.ts";
-import { historyReader, triggerHistory, type HistoryFact, type HistoryMatch, type HistoryReader, type HistoryRule } from "./trigger-history.ts";
+import { historyReader, triggerHistory, type HistoryFact, type HistoryMatch, type HistoryReader } from "./trigger-history.ts";
 import { groupWindow, messageWindow, startWindow, type HistoryRow, type HistoryWindow } from "./trigger-history-read.ts";
 
-function sample(db: Db, pmId: number, rule: HistoryRule) {
+function sample(db: Db, pmId: number, rule: TriggerEvent) {
   if (rule.kind === "worker-brief" || (rule.kind === "before-worker-start" && rule.groupId == null)) {
     return { scope: "workers", ...startWindow(db, pmId) };
   }
@@ -14,11 +15,12 @@ function sample(db: Db, pmId: number, rule: HistoryRule) {
 }
 
 // Replay newest first. An older fact can only see a prefix of the same bounded sample.
-function replayReader(db: Db, pmId: number, base: ReturnType<typeof sample>, rule: HistoryRule) {
+function replayReader(db: Db, pmId: number, base: ReturnType<typeof sample>, rule: TriggerEvent) {
   const windows = new Map<string, HistoryWindow>();
   if (base.scope === "group") windows.set("group" + rule.groupId, base);
   const load = historyReader(db, pmId);
   let contextRows = 0;
+  let complete = !base.truncated;
   const read: HistoryReader = (scope, id, through) => {
     const key = scope + id;
     let window = windows.get(key);
@@ -29,13 +31,14 @@ function replayReader(db: Db, pmId: number, base: ReturnType<typeof sample>, rul
       contextRows += window.rows.length;
       windows.set(key, window);
     }
+    if (window.truncated) complete = false;
     const rows = window.rows.filter(r => r.id <= through);
     return { rows, truncated: window.truncated };
   };
-  return { read, count: () => contextRows };
+  return { read, complete: () => complete };
 }
 
-function candidate(kind: HistoryRule["kind"], row: HistoryRow): HistoryFact | undefined {
+function candidate(kind: TriggerEvent["kind"], row: HistoryRow): HistoryFact | undefined {
   const { workerId, roleId, groupId, messageId, status, eventId } = row;
   if (!workerId) return;
   if (kind === "before-worker-start") {
@@ -65,41 +68,37 @@ function peakHour(times: number[]) {
   return peak;
 }
 
-export function testTriggerHistory(db: Db, pmId: number, rule: HistoryRule, groupId?: number) {
-  if (groupId != null && rule.groupId != null && rule.groupId !== groupId) throw new Error("Task group conflicts with trigger scope");
-  const scoped = { ...rule, groupId: groupId ?? rule.groupId };
+export function testTriggerHistory(db: Db, pmId: number, event: TriggerEvent, groupId?: number): TriggerEventTestResult {
+  if (groupId != null && event.groupId != null && event.groupId !== groupId) throw new Error("Task group conflicts with trigger scope");
+  const scoped = { ...event, groupId: groupId ?? event.groupId };
   const base = sample(db, pmId, scoped);
   const reader = replayReader(db, pmId, base, scoped);
-  const examples: { at: number; workerId: number; messageId: number | null; outcome: HistoryMatch }[] = [];
-  const reasons: Record<string, number> = {};
+  const examples: TriggerEventTestResult["examples"] = [];
   const times: number[] = [];
-  const workers = new Set<number>();
   const covered: number[] = [];
   let unknown = 0;
-  let evaluated = 0;
   for (const row of base.rows.toReversed()) {
-    const at = (rule.kind === "worker-brief" ? row.briefAt : rule.kind === "review-result" ? row.checkedAt : null) ?? row.at;
+    const at = (event.kind === "worker-brief" ? row.briefAt : event.kind === "review-result" ? row.checkedAt : null) ?? row.at;
     if (at != null) covered.push(at);
-    const fact = candidate(rule.kind, row);
+    const fact = candidate(event.kind, row);
     if (!fact) continue;
-    evaluated++;
-    const missing = rule.kind !== "before-worker-start" && !fact.messageId;
+    const missing = event.kind !== "before-worker-start" && !fact.messageId;
     const outcome: HistoryMatch = missing ? { result: "unknown", reason: "source_missing" }
-      : triggerHistory(db, pmId, fact, reader.read).match(scoped);
-    if (outcome.result === "unknown") {
-      unknown++;
-      reasons[outcome.reason] = (reasons[outcome.reason] ?? 0) + 1;
-    } else if (outcome.result === "match") {
-      times.push(at);
-      workers.add(row.workerId!);
-    }
-    if (outcome.result !== "no_match" && examples.length < TRIGGER_TRIAL_EXAMPLES) {
-      examples.push({ at, workerId: row.workerId!, messageId: fact.messageId ?? null, outcome });
+      : triggerHistory(db, pmId, fact, reader.read).match(base.scope === "group" ? event : scoped);
+    if (outcome.result === "no_match") continue;
+    if (outcome.result === "unknown") unknown++;
+    else times.push(at);
+    if (examples.length < TRIGGER_TRIAL_EXAMPLES) {
+      examples.push({
+        kind: event.kind, sourceId: fact.messageId ? String(fact.messageId) : "event:" + row.id,
+        sourceMessageId: fact.messageId ?? undefined, workerId: fact.workerId ?? undefined, groupId: fact.groupId ?? undefined,
+        result: outcome.result, reason: outcome.result === "unknown" ? outcome.reason : event.check ? "check_not_run" : undefined,
+      });
     }
   }
   return {
-    scope: base.scope, scanned: base.rows.length, contextRows: reader.count(), truncated: base.truncated,
-    from: covered.length ? Math.min(...covered) : null, to: covered.length ? Math.max(...covered) : null,
-    evaluated, matches: times.length, workers: workers.size, peakHour: peakHour(times), unknown, reasons, examples,
+    scanned: base.rows.length, matched: times.length, unknown, complete: reader.complete() && !unknown,
+    from: covered.length ? Math.min(...covered) : null, through: covered.length ? Math.max(...covered) : null,
+    peakPerHour: peakHour(times), examples,
   };
 }

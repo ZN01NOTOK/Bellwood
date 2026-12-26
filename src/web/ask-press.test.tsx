@@ -4,7 +4,9 @@ import { serverInfoFor, type ResolveRouterItemResponse } from "../shared/index.t
 import { createClient, type HubClient } from "./client.ts";
 import { AskCard } from "./components/AskCard.tsx";
 import { DeviceScope } from "./device-scope.tsx";
+import { SETTLE_MS } from "./limits.ts";
 import { answeredItem } from "./test-utils.ts";
+import { Question } from "./ui/question.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -12,9 +14,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setup(mobile = true) {
+function setup() {
   vi.useFakeTimers();
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: mobile && query.includes("coarse") }));
   const answer = vi.fn<HubClient["postAnswerAsk"]>(async (id, body) => answeredItem({ askMessageId: id }, body).body as ResolveRouterItemResponse);
   const client = { ...createClient(null), postAnswerAsk: answer };
   const card = { question: "Which copies?", options: ["Keep both copies", "Delete one", "Delete both copies"], answered: false };
@@ -132,8 +133,18 @@ it("guards the mobile note button while keeping non-pointer activation available
   expect(answer).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({ note: "Keep both" }));
 });
 
-it("leaves desktop clicks immediate", async () => {
-  const { answer, keep, tap } = setup(false);
-  await tap(keep);
-  expect(answer).toHaveBeenCalledOnce();
+it("accepts a desktop mouse click immediately after the same settled question moves", () => {
+  vi.useFakeTimers();
+  const answer = vi.fn();
+  render(<Question id="1" text="Which copies?" answers={["Keep both copies", "Delete one"]} onAnswer={answer} />);
+  const keep = screen.getByRole("button", { name: /Keep both/ });
+  const rect = vi.spyOn(keep, "getBoundingClientRect").mockReturnValue(new DOMRect(16, 587, 358, 44));
+  vi.advanceTimersByTime(SETTLE_MS);
+  rect.mockReturnValue(new DOMRect(16, 200, 358, 44));
+  fireEvent.scroll(window);
+  const mouse = { button: 0, pointerId: 1, pointerType: "mouse", isPrimary: true };
+  fireEvent.pointerDown(keep, mouse);
+  fireEvent.pointerUp(keep, mouse);
+  fireEvent(keep, new PointerEvent("click", { ...mouse, detail: 1, bubbles: true }));
+  expect(answer).toHaveBeenCalledExactlyOnceWith("Keep both copies");
 });

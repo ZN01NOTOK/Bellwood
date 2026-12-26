@@ -170,13 +170,17 @@ describe("WorkerRolesRow", () => {
     const recentList = screen.getByRole("list", { name: "Recent Workers" });
     expect(within(recentList).getAllByRole("listitem")).toHaveLength(5);
     expect(recentList.querySelector("svg.loading-ring")).not.toBeNull();
-    expect(recentList.querySelectorAll("svg.work-status-icon")).toHaveLength(1);
+    expect([...recentList.querySelectorAll("svg.work-status-icon")].map(icon => icon.getAttribute("data-work-status")))
+      .toEqual(["running", "waiting_pm", "done", "done", "done"]);
+    expect(within(recentList).getByText("Working")).toBeVisible();
     expect(within(recentList).getByText("Problem")).toBeVisible();
-    expect(within(recentList).getAllByText("Reported")).toHaveLength(3);
+    expect(within(recentList).getAllByText("Done")).toHaveLength(3);
     await user.click(within(recentList).getByRole("button", { name: /Review PR #1/ }));
     expect(onOpenWorker).toHaveBeenCalledWith(200);
 
     await user.click(screen.getByRole("button", { name: "Archive role" }));
+    expect(screen.getByText(/Archive "reviewer"\?/)).toBeVisible();
+    expect(api.callsTo("DELETE", /^\/api\/projects\/1\/roles\/7$/)).toHaveLength(0);
     const confirmArchiveBtn = screen.getByRole("button", { name: "Archive role" });
     expect(confirmArchiveBtn).toHaveClass("info-action-danger");
     expect(container.querySelector(".btn-solid")).toBeNull();

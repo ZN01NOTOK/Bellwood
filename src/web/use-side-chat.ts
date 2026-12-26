@@ -9,7 +9,7 @@ import { activeSideChatDraftFor, sideChatDraftKey, sideChatOwner, submitSideChat
 import { openSideChatsOfPm } from "./side-chat-selectors.ts";
 import { captureSideChatReturnTarget, workPanelOf, type SideChatDraftView } from "./side-panel.ts";
 import { useUnsavedGuard } from "./unsaved-guard.tsx";
-import { useDraftStore, useStagingStore, type DraftSlot, type StagedFiles } from "./upload.ts";
+import { draftRevision, useDraftStore, useStagingStore, type DraftSlot, type StagedFiles } from "./upload.ts";
 
 export type SideChatSend = (text: string, files: File[], id: string) => Promise<void>;
 
@@ -31,6 +31,7 @@ export interface SideChatStart {
 const NO_TARGET: ReadTarget = { device: null };
 
 interface Attempt {
+  readonly version: string | undefined;
   readonly text: string;
   readonly files: WeakRef<File>[];
   readonly id: string;
@@ -67,12 +68,12 @@ export function useSideChatSend(send: SideChatSend | undefined, owner: ReadTarge
 
 function useSubmission(send: SideChatSend | undefined, { device, pmId, conversationId }: ReadTarget, attempts: Attempts, visit: SideChatDraftView | null) {
   const current = currentAttempt(useStore(attempts), visit);
-  const submit = useCallback(async (text: string, files: File[]) => {
+  const submit = useCallback(async (text: string, files: File[], version?: string) => {
     const previous = currentAttempt(attempts.getState(), visit);
     if (!send || (previous && previous.failure === undefined)) return false;
-    const id = previous?.text === text && files.length === previous.files.length && files.every((file, i) => file === previous.files[i]?.deref())
+    const id = previous?.text === text && previous.version === version && files.length === previous.files.length && files.every((file, i) => file === previous.files[i]?.deref())
       ? previous.id : newClientId();
-    const own: Attempt = { text, files: files.map(file => new WeakRef(file)), id, held: holdRead({ device, pmId, conversationId }), visit };
+    const own: Attempt = { text, version, files: files.map(file => new WeakRef(file)), id, held: holdRead({ device, pmId, conversationId }), visit };
     const settle = (attempt: Attempt | null) => {
       if (attempts.getState() === own) attempts.setState(attempt, true);
     };
@@ -87,13 +88,21 @@ function useSubmission(send: SideChatSend | undefined, { device, pmId, conversat
     }
   }, [send, device, pmId, conversationId, visit, attempts]);
   const failure = current?.failure ?? null;
-  return { submit, busy: current !== null && failure === null, error: failure === null ? "" : errorText(failure.cause).text, failure };
+  return { submit, busy: current !== null && failure === null, error: failure === null ? "" : errorText(failure.cause).text, failure, current };
+}
+
+function moveVersion(draft: DraftSlot, staging: StagedFiles) {
+  return JSON.stringify([draft.get() ? draftRevision(draft) : null, ...staging.files.map(item => item.key)]);
 }
 
 export function useMobileDraftMove(send: SideChatSend | undefined, owner: ReadTarget, draft: DraftSlot, staging: StagedFiles) {
   const { guard } = useUnsavedGuard();
   const attempts = draftMoves(draft, staging);
-  const { submit, busy, error } = useSubmission(send, owner, attempts, null);
+  const { submit, busy, error, current } = useSubmission(send, owner, attempts, null);
+  const stale = useStore(draft.store, () => !!current?.failure && current.version !== moveVersion(draft, staging));
+  useEffect(() => {
+    if (stale && attempts.getState() === current) attempts.setState(null);
+  }, [attempts, current, stale]);
   const moving = useCallback(() => {
     const attempt = currentAttempt(attempts.getState(), null);
     return attempt !== null && !attempt.failure;
@@ -106,7 +115,7 @@ export function useMobileDraftMove(send: SideChatSend | undefined, owner: ReadTa
       let edited = false;
       const unsubscribe = draft.subscribe(() => { edited = true; });
       try {
-        if (await submit(text, files)) {
+        if (await submit(text, files, moveVersion(draft, staging))) {
           if (!edited) draft.set("");
           staging.removeSent(files);
         }
@@ -116,7 +125,7 @@ export function useMobileDraftMove(send: SideChatSend | undefined, owner: ReadTa
     };
     return () => guard(() => { void transfer(); });
   }, [send, submit, draft, staging, guard]);
-  return { move, busy, error, moving };
+  return { move, busy, error: stale ? "" : error, moving };
 }
 
 export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelOpen: boolean, preview: FilePreviewHostApi) {

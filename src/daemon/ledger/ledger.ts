@@ -58,6 +58,7 @@ import { PM_SELECT, toHealth, toPm, toProject, toProjectFolder } from "./rows.ts
 import type { HealthDbRow, PmDbRow, ProjectDbRow, ProjectFolderDbRow } from "./rows.ts";
 import { createLedgerRouter } from "./router.ts";
 import type { LedgerRouter } from "./router.ts";
+import { createTriggerChecks } from "./trigger-checks.ts";
 import { createLedgerTriggers, type TriggerRunnerLedger } from "./triggers.ts";
 import { installTriggerLinkClose } from "./trigger-store.ts";
 import { createLedgerSentFiles } from "./sent-files.ts";
@@ -126,6 +127,7 @@ export interface SqliteLedger extends Ledger {
   runMemoryAudit(nowMs?: number): number;
   /** What the trigger runner reads and settles; triggers belong to the PM, not to a session. */
   readonly triggers: TriggerRunnerLedger;
+  readonly triggerChecks: ReturnType<typeof createTriggerChecks>;
   /** Call before closing the database. Pending driver events are flushed in order without attachments, and later events are dropped. */
   close(): void;
 }
@@ -561,6 +563,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     assertRoleMemoryAccess: (roleId, mode) => workerRoles.assertRoleMemoryAccess(roleId, mode),
     onPurgeOwners: (pmId, roleIds) => { memoryEnv.deleteOwner({ kind: "pm", pmId }); for (const roleId of roleIds) memoryEnv.deleteOwner({ kind: "role", roleId }); },
   }, memoryStore, memoryEnv);
+  const triggerChecks = createTriggerChecks(ctx, persona, sessions);
   const workerRoles = createLedgerWorkerRoles(ctx, messages, persona, memoryStore, { onMemoryChanged, listEnvKeys: memoryEnv.listKeys });
   const projects = createLedgerProjects(ctx, sessions, messages, persona, files, (p, projectId) =>
     projectCatalog.markForcedIn(p, projectId, "project_created"),
@@ -854,7 +857,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       closing.signal.aborted ? 0 : enqueueDueAgendaReminders(ctx, nowMs, (id) => sessions.liveOf(id).activity !== "idle" || (options.isSessionBusy?.(id) ?? false)),
     runMemoryAudit: (nowMs = ctx.now()) =>
       closing.signal.aborted ? 0 : runMemoryAuditTick({ db, memoryStore, reconcilePmMemoryIndex: persona.reconcilePmMemoryIndex, reconcileRoleMemoryIndex: workerRoles.reconcileRoleMemoryIndex }, nowMs),
-    triggers: triggers.runner, ...triggers.userApi,
+    triggerChecks, triggers: triggers.runner, ...triggers.userApi,
 
     getLaunchContext: launch.getLaunchContext,
     personaUpdate: persona.personaUpdate,
@@ -904,6 +907,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     cancelTaskGraph: taskGraphs.cancelGraph,
     clearVendorRateLimitRejections: sessions.clearVendorRateLimitRejections,
     close(): void {
+      void triggerChecks.stop();
       closing.abort(); ctx.workerExit?.stopLaunching(); stopSettlement.close(); driverEvents.close(); completions.close(); reminders.close(); workers.closeLifecycles();
     },
   };

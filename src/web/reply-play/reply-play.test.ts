@@ -149,7 +149,125 @@ describe("the player of one conversation", () => {
     leave();
     const late = new ReplyPlayer(reader);
     late.follow(streams, 1);
-    expect(late.snapshot().live!.isThere).toBe(true);
+    expect(late.snapshot().live!.recoveredLength).toBe("改好了，".length);
+  });
+
+  it("ends the entire backlog in one update and releases the visible row", () => {
+    const { player, keep } = start();
+    keep(2);
+    keep(3);
+    const outer = document.createElement("div");
+    const block = document.createElement("div");
+    block.appendChild(document.createElement("img")).getBoundingClientRect = () => DOMRect.fromRect({ width: 160, height: 20 });
+    const first = player.runOf(2)!;
+    const next = player.runOf(3)!;
+    player.attach(first, { outer, blocks: () => [block] }, true);
+    expect(block.style.visibility).toBe("hidden");
+    expect(outer.style.height).toBe("0px");
+    const changed = vi.fn();
+    player.subscribe(changed);
+    player.recover();
+    expect(changed).toHaveBeenCalledOnce();
+    expect([first.finished, next.finished]).toEqual([true, true]);
+    expect([block.style.visibility, outer.style.height]).toEqual(["", ""]);
+    expect(player.snapshot()).toMatchObject({ isBusy: false, wasAway: true });
+    keep(4);
+    expect(player.snapshot()).toMatchObject({ message: 4, wasAway: false });
+  });
+
+  it("measures only stable text before revealing a same-frame suffix and keeps that position at handoff", () => {
+    const { player, write, keep } = start();
+    write("完成，[说明](https://");
+    const run = player.snapshot().live!;
+    player.recover();
+    write("example.org) 新段。", "append");
+    expect(run.drawLength).toBe("完成，".length);
+    keep(2, run.text);
+    expect(player.runOf(2)).toBe(run);
+    const block = document.createElement("div");
+    const picture = block.appendChild(document.createElement("img"));
+    const rect = (width: number) => DOMRect.fromRect({ width, height: 20 });
+    block.getBoundingClientRect = () => rect(200);
+    picture.getBoundingClientRect = () => rect(48);
+    player.attach(run, { outer: document.createElement("div"), blocks: () => [block] }, true);
+    expect(run.height).toBe(20);
+    expect(block.style.maskImage).not.toContain("90deg");
+    expect(run.drawLength).toBe(run.text.length);
+    picture.getBoundingClientRect = () => rect(160);
+    player.lay(run);
+    expect(run.head).toBe(3);
+    expect(run.ready).toBe(7);
+    expect(block.style.maskImage).toContain("48px, transparent");
+    vi.advanceTimersByTime(64);
+    expect(run.head).toBeGreaterThan(3);
+    expect(run.ready).toBeGreaterThan(0);
+    expect(block.style.maskImage).toContain("90deg");
+  });
+
+  it("prefers the final text when it replaces a recovered preview before layout", () => {
+    const { player, write, keep } = start();
+    write("之前的预览。");
+    player.recover();
+    keep(2);
+    expect(player.snapshot().isBusy).toBe(false);
+  });
+
+  it("skips the queue ahead of an active stream and takes only later stable increments on repeated recovery", () => {
+    const { player, keep, write } = start();
+    keep(2);
+    keep(3);
+    write("前文。");
+    player.recover();
+    const run = player.snapshot().live!;
+    expect(player.snapshot()).toMatchObject({ isBusy: true, message: null });
+    expect(run.recoveredLength).toBe(3);
+    write("后文。", "append");
+    expect(run.drawLength).toBe(3);
+    player.recover();
+    expect(run.drawLength).toBe(6);
+    keep(4, run.text);
+    expect(player.snapshot().isBusy).toBe(false);
+  });
+
+  it("keeps a newer session open when an earlier saved message arrives", () => {
+    const { player, streams } = start();
+    streams.applyStreamEvent({ type: "session.stream", sessionId: 3, conversationId: 1, streamSeq: 1, mode: "reset", delta: text });
+    const live = player.snapshot().live!;
+    streams.announce(makeMessage({ id: 5, sessionId: 1 }), false);
+    expect(player.snapshot().live).toBe(live);
+    expect(live.recoveredLength).toBe(0);
+  });
+
+  it("keeps offscreen cleanup, reduced motion and the size limit on handoff", () => {
+    const { player, keep, write } = start();
+    keep(2);
+    vi.advanceTimersByTime(REPLY_PLAY.awayMs + 100);
+    expect(player.snapshot().isBusy).toBe(false);
+    write(text);
+    keep(3, text.repeat(REPLY_PLAY.maxChars));
+    expect(player.snapshot().isBusy).toBe(false);
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    try {
+      keep(4);
+      expect(player.snapshot().isBusy).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps a held card still, then releases just the recovered replies", () => {
+    const { player } = start();
+    player.arrive("first", [text]);
+    player.setPace("still");
+    player.recover();
+    player.arrive("next", [text]);
+    vi.advanceTimersByTime(5_000);
+    expect(player.snapshot().message).toBe("first");
+    player.setPace("even");
+    expect(player.snapshot().message).toBe("next");
+    expect(player.runOf("first")).toBeNull();
+    player.dispose();
+    expect(player.snapshot().isBusy).toBe(false);
   });
 
   it("hurries what is there and what still comes while the work stops, and nothing after that", () => {

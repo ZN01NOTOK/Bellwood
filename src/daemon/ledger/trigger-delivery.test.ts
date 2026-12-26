@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -17,7 +18,7 @@ import { recentTriggerEventRuns, recordTriggerEventRunIn } from "./trigger-event
 import { saveTriggerEventIn } from "./trigger-store.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
-beforeEach(() => { f = workerOpsFixture(); });
+beforeEach(() => { f = workerOpsFixture({ readonlyKernelSandboxed: () => true }); });
 afterEach(async () => { await f.close(); });
 
 function context() {
@@ -352,5 +353,52 @@ it("rolls back both a wake and its send action if reserving its receipt fails", 
     expect(action).toHaveBeenCalledTimes(1);
   } finally {
     error.mockRestore();
+  }
+});
+
+it("sends the report with its fixed reminder while a check is held and confirms the later wake separately", async () => {
+  const t = makeHarness({ driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger) } });
+  const { sessionId } = f.pm;
+  type Result = { result: "match"; evidence: string };
+  let resolve!: (result: Result) => void;
+  const pending = new Promise<Result>(done => { resolve = done; });
+  const check = vi.fn(() => pending);
+  f.ledger.triggerChecks.install(check);
+  try {
+    t.addSession({ id: sessionId });
+    t.driver.onEvent((session, event) => f.ledger.applyDriverEvent(session, event));
+    const send = sender(t);
+    f.hub("trigger.add", { name: "fixed", body: "First reminder", event: { kind: "report" } });
+    const rule = f.hub("trigger.add", { name: "check", body: "Follow-up reminder", event: { kind: "report", check: "inspect" } }).data.trigger;
+    const latest = () => recentTriggerEventRuns(f.db, rule.id, f.now())[0]!;
+    const summary = () => f.hub("trigger.show", { triggerId: rule.id }).data.trigger;
+    const id = report("Original");
+    expect(check).not.toHaveBeenCalled();
+    expect(latest().status).toBe("checking");
+    await send(id);
+    await t.waitFor("turn.ended");
+    await f.ledger.settleDriverEvents();
+    expect(check).toHaveBeenCalledOnce();
+    expect(t.stdinTexts()).toEqual([expect.stringContaining("First reminder")]);
+    expect(t.stdinTexts()[0]).not.toContain("Follow-up reminder");
+    resolve({ result: "match", evidence: "later evidence" });
+    await setImmediate();
+    const wakeId = latest().messageId!;
+    expect(latest()).toMatchObject({ sourceMessageId: id, status: "prepared" });
+    expect(summary().lastStatus).toBeNull();
+    expect(wakeId).not.toBe(id);
+    await send(wakeId);
+    await t.waitFor("turn.ended", () => true, 2);
+    await f.ledger.settleDriverEvents();
+    expect(t.stdinTexts()).toHaveLength(2);
+    expect(t.stdinTexts()[1]).toContain(`消息 #${id}`);
+    expect(t.stdinTexts()[1]).toContain("Follow-up reminder");
+    expect(t.stdinTexts()[1]).toContain("later evidence");
+    expect(latest().status).toBe("sent");
+    expect(summary()).toMatchObject({ lastStatus: "sent", lastMessageId: wakeId, lastError: null });
+  } finally {
+    resolve({ result: "match", evidence: "cleanup" });
+    await f.ledger.triggerChecks.stop();
+    await t.cleanup();
   }
 });

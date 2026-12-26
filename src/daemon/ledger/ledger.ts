@@ -4,6 +4,7 @@ import { finishResourceRecovery, recoveringResources } from "./workers/resource-
 import { prepareResources } from "./task-graphs/resource-recovery.ts";
 import { workCapabilities } from "./trigger-event-gate.ts";
 import { matchTriggerEventIn } from "./trigger-event-match.ts";
+import { publishTriggerResultsIn } from "./trigger-event-summary.ts";
 import { reconcileTriggerWakesIn } from "./trigger-wake-currency.ts";
 import { installResourceGuard } from "./workers/resources.ts";
 import { installGraphEvidence } from "./task-groups.ts";
@@ -526,7 +527,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     persona.assertConversationNotArchived(id);
     assertWorkerOpenForUser(db, id);
   };
-  const messages = createLedgerMessages(ctx, sessions, { assertUserCanPost,
+  const messages = createLedgerMessages(ctx, sessions, {
+    assertUserCanPost,
     afterUserPost: (p, id, text) => { workers.sideChats.autoTitleIn(p, id, text); handover.userPostedIn(p, id); },
     onIndependentAskCreated: (p, session, message, askOptions) => router.bridgeAskIn(p, session, message, askOptions),
     ownsInput: (id) => turns.ownsInput(id),
@@ -565,7 +567,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     assertRoleMemoryAccess: (roleId, mode) => workerRoles.assertRoleMemoryAccess(roleId, mode),
     onPurgeOwners: (pmId, roleIds) => { memoryEnv.deleteOwner({ kind: "pm", pmId }); for (const roleId of roleIds) memoryEnv.deleteOwner({ kind: "role", roleId }); },
   }, memoryStore, memoryEnv);
-  const triggerChecks = createTriggerChecks(ctx, persona, sessions);
+  const triggerChecks = createTriggerChecks(ctx, persona, sessions, publishTriggerResultsIn);
   const workerRoles = createLedgerWorkerRoles(ctx, messages, persona, memoryStore, { onMemoryChanged, listEnvKeys: memoryEnv.listKeys });
   const projects = createLedgerProjects(ctx, sessions, messages, persona, files, (p, projectId) =>
     projectCatalog.markForcedIn(p, projectId, "project_created"),
@@ -587,8 +589,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   subscribe(ctx.commitListeners, () => { if (!recoveringResources(db)) taskGraphs.drainSlotsAfterCommit(); });
   const activityOf = createWorkerActivity(steps, turns, tools);
   const workers = createLedgerWorkers(ctx, sessions, messages, persona, projects, {
-    turns, workerRoles, onTriggerEventIn: (p, fact) => matchTriggerEventIn(ctx, p, fact),
     beforeWorkerStart: options.beforeWorkerStart,
+    turns, workerRoles, onTriggerEventIn: (p, fact) => matchTriggerEventIn(ctx, p, fact, triggerChecks.scheduleIn),
     worktreesDir: files.worktreesDir, sideChatHomeDir: files.sideChatHomeDir, platform: options.workerPlatform,
     ...(files.extraWorktreeRoots ? { extraWorktreeRoots: files.extraWorktreeRoots } : {}),
     taskGraphs, userBlockers,

@@ -35,7 +35,7 @@ function evidence(rule: TriggerEventRule, fact: WorkerTriggerFact, result: Extra
   return details.filter(Boolean).join("，");
 }
 
-export function matchTriggerEventIn(ctx: LedgerContext, p: Pending, fact: WorkerTriggerFact, schedule?: Schedule) {
+export function matchTriggerEventIn(ctx: LedgerContext, p: Pending, fact: WorkerTriggerFact, schedule: Schedule) {
   const { db } = ctx;
   const { pmId, kind, sourceId, messageId, workerId, groupId } = fact;
   const firedAt = ctx.now();
@@ -71,7 +71,6 @@ export function matchTriggerEventIn(ctx: LedgerContext, p: Pending, fact: Worker
       body: reason ? `依据：${reason}\n${rule.body}` : rule.body };
     if (event.check) {
       try {
-        if (!schedule) throw new Error("Check service unavailable");
         const input = facts ??= checkFacts(fact, history);
         stageResourceWork(db, p, staged => schedule(staged, item, input));
       } catch {

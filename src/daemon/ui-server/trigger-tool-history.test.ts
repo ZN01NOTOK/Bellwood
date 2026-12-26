@@ -3,6 +3,8 @@ import { expect, it } from "vitest";
 import { API_PATHS, type MessagesPage, type StateSnapshot, type WsServerMessage } from "../../shared/api.ts";
 import { encodeChangeStreamQuery } from "../../shared/change-stream.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
+import { WORKER_ROLE_NAME_MAX_CHARS } from "../../shared/limits.ts";
+import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { defaultExtractAcpToolUse } from "../../vendors/_common/acp/protocol.ts";
 import { parseAssistant, parseToolResults } from "../../vendors/claude/protocol.ts";
 import { parseCodexToolStarted } from "../../vendors/codex/protocol.ts";
@@ -13,7 +15,8 @@ import { createUiServer } from "./server.ts";
 import { loginCookie } from "./test-login.ts";
 
 const marker = "CHECK_981_MARKER";
-const command = `hub trigger add --name rule --event report --check "echo ${marker}" --stdin`;
+const check = `echo ${marker}`;
+const command = `hub trigger add --name rule --event report --check "${check}" --stdin`;
 const visible = "git diff --check";
 
 function emitTools(f: ReturnType<typeof workerOpsFixture>) {
@@ -37,8 +40,26 @@ function emitTools(f: ReturnType<typeof workerOpsFixture>) {
   emit({ type: "agent.tool", toolUseId: "d", uuid: "d", name: "bash", input: { command: visible }, at });
 }
 
+async function verifyLaunch(f: ReturnType<typeof workerOpsFixture>) {
+  const launches: { command: string; input: string }[] = [];
+  f.ledger.triggerChecks.install(async ({ command, input }) => {
+    launches.push({ command, input });
+    return { result: "no_match" };
+  });
+  f.hub("trigger.add", { name: "rule", body: "Inspect", event: { kind: "report", check } });
+  const role = "𠮷".repeat(WORKER_ROLE_NAME_MAX_CHARS);
+  f.ledger.setWorkerRole({ kind: "user" }, f.project.id, role, { text: "- [rule] Check", summary: "Check", reason: "Test" });
+  const { id } = f.hub("worker.start", { title: "Example", task: "Inspect", noWorktree: true, role }).data.worker;
+  f.begin(id);
+  f.emit(id, { type: "agent.text", uuid: "report", at: f.now(), text: `${REPORT_START}\n状态: 做完了\n摘要: OK\n${REPORT_END}` });
+  f.end(id);
+  await expect.poll(() => launches.length).toBe(1);
+  expect(launches[0]!.command).toBe(check);
+  expect(JSON.parse(launches[0]!.input)).toMatchObject({ event: { role }, history: { items: [{ role }] } });
+}
+
 it("keeps PM tool messages, live steps and turn history private through HTTP and WS replay", async () => {
-  const f = workerOpsFixture();
+  const f = workerOpsFixture({ readonlyKernelSandboxed: () => true });
   const options = { token: "trigger-test-token", port: 4319 };
   const host = "127.0.0.1:" + options.port;
   const app = createUiServer({ ...options, ledger: f.ledger, staticDir: f.root, uploadsDir: join(f.root, "uploads"), sentFilesDir: join(f.root, "sent") });
@@ -60,12 +81,14 @@ it("keeps PM tool messages, live steps and turn history private through HTTP and
     const cursor = await get<StateSnapshot>(API_PATHS.state);
     const live = await connect("");
     emitTools(f);
+    await verifyLaunch(f);
     const snapshot = await get<StateSnapshot>(API_PATHS.state);
     const page = await get<MessagesPage>(API_PATHS.messages(f.pm.conversation.id) + "?before=999999");
     const replay = await connect(encodeChangeStreamQuery({ bootId: cursor.bootId!, seq: cursor.seq }));
     for (const frames of [live, replay]) {
       await expect.poll(() => frames.filter(m => m.type === "message.created" && m.data.message.kind === "tool").length).toBe(4);
       expect(frames.some(m => m.type === "session.status" && m.data.session.step?.type === "tool_use")).toBe(true);
+      expect(frames.some(m => m.type === "trigger.updated")).toBe(true);
     }
     const messages = f.db.all("SELECT text, meta FROM messages WHERE kind = 'tool'");
     const turns = f.db.all("SELECT name, summary, status FROM turn_tools");
@@ -81,6 +104,7 @@ it("keeps PM tool messages, live steps and turn history private through HTTP and
   } finally {
     for (const socket of sockets) socket.terminate();
     await app.close();
+    await f.ledger.triggerChecks.stop();
     await f.close();
   }
 });

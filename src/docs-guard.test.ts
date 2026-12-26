@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { extractLocalDocTargets, validateUserDocLinks } from "../test/doc-links.ts";
+import { markdownParser } from "./shared/markdown.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const DOCS_DIR = join(REPO_ROOT, "docs");
@@ -269,6 +270,72 @@ export function validateAgentsRuleScopes(input: {
   return problems;
 }
 
+const PRE_PUSH_RULE = [
+  "- With confirmed full CI on a PR to `main`, push after the targeted checks.",
+  "- Without confirmed full CI on a PR to `main`, run `pnpm lint`, `pnpm typecheck` and `pnpm test:related` before pushing or handing off.",
+] as const;
+
+const PRE_PUSH_CHECKLIST = [
+  "- [ ] With confirmed full CI on a PR to `main`, pushed after the targeted checks",
+  "- [ ] Without confirmed full CI on a PR to `main`, `pnpm lint`, `pnpm typecheck` and `pnpm test:related` passed locally",
+] as const;
+
+const PRE_PUSH_SECTIONS = [
+  { path: "AGENTS.md", heading: "## Checks and reference docs", routes: PRE_PUSH_RULE },
+  { path: "CONTRIBUTING.md", heading: "## Before you push", routes: PRE_PUSH_RULE },
+  { path: "docs/review-and-merge.md", heading: "## Local verification", routes: PRE_PUSH_RULE },
+  { path: ".github/pull_request_template.md", heading: "## Verification", routes: PRE_PUSH_CHECKLIST },
+  { path: ".agents/skills/verify/SKILL.md", heading: "## When to use it", routes: PRE_PUSH_RULE },
+] as const;
+
+type PrePushSection = (typeof PRE_PUSH_SECTIONS)[number];
+
+const RETIRED_INSTRUCTIONS = [
+  "Run these three commands. All three must pass.",
+  "**Local checks:** `pnpm lint`",
+  "Run `pnpm lint`, `pnpm typecheck`, and `pnpm test:related` locally before pushing",
+  "Immediately before the final push, run `pnpm lint`",
+  "For a PR to `main` with confirmed full CI, run `pnpm test:related",
+];
+
+function validatePrePushRule({ path, heading, routes }: PrePushSection, markdown: string): string[] {
+  const { children } = markdownParser.parse(markdown);
+  const source = (node: (typeof children)[number]): string => markdown.slice(node.position!.start.offset, node.position!.end.offset);
+  const start = children.findIndex((node) => node.type === "heading" && source(node) === heading);
+  if (start < 0) return [`${path} must keep its pre-push rule under "${heading}".`];
+
+  const problems: string[] = [];
+  let routeCount = 0;
+  let paired = false;
+  const checkBlock = (block: string): void => {
+    const oldCheckbox = /^- \[[ x]\] `pnpm (?:lint|typecheck|test:related)\b/u;
+    if (oldCheckbox.test(block) || RETIRED_INSTRUCTIONS.some((instruction) => block.includes(instruction))) {
+      problems.push(`${path} must state the local gate only in the pre-push routes: ${block}`);
+    }
+  };
+  const checkList = (list: Extract<(typeof children)[number], { type: "list" }>): void => {
+    const items = list.children.map(source);
+    for (const [index, item] of list.children.entries()) {
+      const block = items[index]!;
+      if (/^- (?:\[ \] )?With(?:out)? confirmed full CI\b/u.test(block)) routeCount++;
+      if (block === routes[0] && items[index + 1] === routes[1]) paired = true;
+      for (const child of item.children) {
+        if (child.type === "list") checkList(child);
+        if (child.type === "paragraph") checkBlock(`- ${source(child)}`);
+      }
+    }
+  };
+  for (const node of children.slice(start + 1)) {
+    if (node.type === "heading" && node.depth <= 2) break;
+    if (node.type === "list") checkList(node);
+    if (node.type === "paragraph") checkBlock(source(node));
+  }
+  if (!paired || routeCount !== 2) {
+    problems.push(`${path} must state both pre-push routes exactly once as adjacent items: ${routes.join(" ")}`);
+  }
+  return problems;
+}
+
 describe("docs/ living manual and hygiene guards", () => {
   const allDocsFiles = listFilesUnder(DOCS_DIR);
   const markdownFiles = allDocsFiles.filter((file) => file.endsWith(".md"));
@@ -502,5 +569,63 @@ describe("AGENTS.md rule scope guards", () => {
       "AGENTS.md must forbid naming third-party reference products in committed docs/, PR descriptions, commit messages, UI copy, and code comments.",
       "docs/review-and-merge.md must not narrow PR description sync to Worker branches.",
     ]);
+  });
+});
+
+describe("pre-push check rule", () => {
+  it.each(PRE_PUSH_SECTIONS)("$path states both routes", (section) => {
+    const text = readFileSync(join(REPO_ROOT, section.path), "utf8");
+    expect(validatePrePushRule(section, text)).toEqual([]);
+  });
+
+  const examples = [PRE_PUSH_SECTIONS[1], PRE_PUSH_SECTIONS[3]];
+  const sample = (section: PrePushSection, body: string): string[] =>
+    validatePrePushRule(section, `${section.heading}\n\n${body}\n`);
+
+  it.each([
+    "Run these three commands. All three must pass.\n\n```sh\npnpm lint\npnpm typecheck\npnpm test:related\n```",
+    "- [ ] `pnpm lint`",
+    "- [ ] `pnpm typecheck`",
+    "- [ ] `pnpm test:related`",
+    "- **Local checks:** `pnpm lint`, `pnpm typecheck`, `pnpm test:related`",
+    "- Run `pnpm lint`, `pnpm typecheck`, and `pnpm test:related` locally before pushing.",
+    "Immediately before the final push, run `pnpm lint`, `pnpm typecheck` and `pnpm test:related` with the scope above once.",
+    "For a PR to `main` with confirmed full CI, run `pnpm test:related --worker-start=<recorded-sha> --full-ci-base=main`.",
+  ])("rejects the old unconditional gate next to the current rule: %s", (rule) => {
+    for (const section of examples) {
+      expect(sample(section, `${rule}\n\n${section.routes.join("\n")}`)).toEqual([expect.stringContaining("only in the pre-push routes")]);
+    }
+  });
+
+  it.each(examples)("$path requires an unambiguous pair of visible routes", (section) => {
+    const [full, fallback] = section.routes;
+    const pair = section.routes.join("\n");
+    const reversed = full.replace(/push(?:ed)? after/u, (verb) => `do not ${verb}`);
+    const broken = [
+      full,
+      fallback,
+      `${reversed}\n${fallback}`,
+      `${reversed}\n${pair}`,
+      `${full} Only do this when asked.\n${fallback}`,
+      `${full}\n  Do not follow this instruction.\n${fallback}`,
+      pair.replace("`pnpm lint`", "never `pnpm lint`"),
+      `<!--\n${pair}\n-->`,
+      ["```md", pair, "```"].join("\n"),
+      `## Troubleshooting\n\n${pair}`,
+    ];
+    for (const body of broken) expect(sample(section, body), body).toContainEqual(expect.stringContaining("must state both pre-push routes"));
+  });
+
+  it.each(examples)("$path allows diagnostic commands", (section) => {
+    const pair = section.routes.join("\n");
+    for (const diagnostic of [
+      "To diagnose a lint error, run `pnpm lint` locally.",
+      "To reproduce a type error, run `pnpm typecheck` locally.",
+      "To inspect selection, run `pnpm test:related --dry-run --explain`.",
+      "Reproduce a red check with `pnpm lint`, `pnpm typecheck` or `pnpm test:related`.",
+    ]) {
+      expect(sample(section, `${diagnostic}\n\n${pair}`)).toEqual([]);
+      expect(sample(section, `${pair}\n\n## Troubleshooting\n\n${diagnostic}`)).toEqual([]);
+    }
   });
 });

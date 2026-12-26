@@ -305,6 +305,8 @@ describe("evaluatePullRequest", () => {
     if (verdict.kind === "fail") {
       expect(verdict.reason).toBe("conflict");
       expect(verdict.nextStep).toContain("origin/main");
+      expect(verdict.nextStep).toContain("docs/review-and-merge.md#local-verification");
+      expect(verdict.nextStep).not.toContain("pnpm lint");
     }
   });
 

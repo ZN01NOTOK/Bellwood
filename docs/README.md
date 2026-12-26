@@ -8,7 +8,7 @@ User guides, active engineering standards, architecture manuals, and release run
 - [Verification matrix](verification-matrix.md): Commit-bound `8 vendors x 3 platforms` verification status separating live vendor service runs, real-CLI mock-LLM CI, offline driver tests, and unverified gaps.
 - [Worker write and read scope](write-scope.md): Write boundaries across protected roots, least-privilege data-directory read and socket isolation, and read-only Worker sandboxes across macOS, Linux, and Windows.
 - [Security policy](../SECURITY.md): Supported versions, private vulnerability reporting, local loopback and socket boundaries, OS sandboxes, Computer Use approvals, account mesh, and Feishu guest tiers.
-- [Contributing guide](../CONTRIBUTING.md): Bug reports, local setup, mandatory gate commands, and pull request workflow.
+- [Contributing guide](../CONTRIBUTING.md): Bug reports, local setup, pre-push checks, and pull request workflow.
 - [Naming lineage](#naming-lineage): How `Bellwood`, `agent-hub` / `hub`, and `fusa-*` map across packages, directories, binaries, and environment variables.
 
 ## Standards

@@ -1,0 +1,290 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { DEFAULT_AGENT_VENDOR, WS_STALE_MS, type RouterCommandRecord, type StateSnapshot } from "../shared/index.ts";
+import { createClient } from "./client.ts";
+import { parseServerMessage, reconnectDelay } from "./connection.ts";
+import { useDesktopStart } from "./desktop-start.ts";
+import { DeviceHub } from "./device-hub.ts";
+import { LOCAL_DEVICE } from "./devices.ts";
+import { REPLAY_TIMEOUT_MS } from "./limits.ts";
+import { checkPlaybackGap, isPlaybackReplay, onPlaybackRecovery, playbackEpoch, playbackHidden, playbackRecovering } from "./playback-recovery.ts";
+import { changeOf, FakeWebSocket, makeConvSnapshot, makeMessage, makeSession, makeSnapshot, messageChange, sessionChange } from "./test-utils.ts";
+
+const REMOTE = "0f0e0d0c-0b0a-4908-8706-050403020100";
+const initial = useDesktopStart.getState();
+const hubs: DeviceHub[] = [];
+const probes = new Map<FakeWebSocket, number[]>();
+
+class Socket extends FakeWebSocket {
+  static OPEN = 1;
+  override send(data = "") {
+    const frame = JSON.parse(data);
+    if (frame.type === "replay.probe") probes.set(this, [...ids(this), frame.id]);
+  }
+}
+
+const ids = (socket: FakeWebSocket) => probes.get(socket) ?? [];
+const ready = (socket: FakeWebSocket, id = ids(socket).at(-1)) => socket.push(JSON.stringify({ type: "replay.ready", id }));
+const message = (seq: number) => messageChange(seq, "message.created", makeMessage({ id: seq }));
+const delta = (streamSeq: number, text: string) => ({
+  type: "session.stream", sessionId: 1, conversationId: 1, streamSeq, mode: streamSeq === 1 ? "reset" : "append", delta: text,
+} as const);
+
+function visible(value: boolean) {
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: value ? "visible" : "hidden" });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+async function open(device: string | null = null, snapshot = makeSnapshot()) {
+  let resolve!: (snapshot: StateSnapshot) => void;
+  const pending = new Promise<StateSnapshot>((done) => { resolve = done; });
+  const client = createClient(device);
+  vi.spyOn(client, "fetchState").mockResolvedValueOnce(snapshot).mockReturnValue(pending);
+  const hub = new DeviceHub(device ?? LOCAL_DEVICE, client, () => {});
+  hubs.push(hub);
+  hub.proxyConfirms = () => true;
+  hub.start();
+  await vi.advanceTimersByTimeAsync(0);
+  const socket = FakeWebSocket.last;
+  socket.open();
+  return { hub, socket, resolve };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("WebSocket", Socket);
+  visible(true);
+  useDesktopStart.setState({ look: "new", mobile: false, offered: true });
+});
+
+afterEach(() => {
+  for (const hub of hubs.splice(0)) hub.dispose();
+  FakeWebSocket.reset();
+  probes.clear();
+  useDesktopStart.setState(initial, true);
+  Reflect.deleteProperty(document, "visibilityState");
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it("keeps an exact stream prefix across hide, resume, ready and append before the next render", async () => {
+  const { hub, socket } = await open();
+  const changed = vi.fn();
+  const off = onPlaybackRecovery(hub.streams, changed);
+  socket.push(delta(1, "A"));
+  expect(hub.streams.getSnapshot(1).replayLength).toBeUndefined();
+  visible(false);
+  expect(playbackHidden()).toBe(true);
+  expect(hub.streams.getSnapshot(1).replayLength).toBe(1);
+  socket.push(delta(2, "🌲"));
+  expect(ids(socket)).toEqual([]);
+  visible(true);
+  expect(changed).toHaveBeenCalledTimes(2);
+  expect(ids(socket)).toEqual([1]);
+  socket.push(delta(3, "B"));
+  ready(socket);
+  socket.push(delta(4, "C"));
+  socket.push(delta(3, "duplicate"));
+  expect(hub.streams.getSnapshot(1)).toMatchObject({ text: "A🌲BC", replayLength: 4 });
+  socket.push({ ...delta(5, "D"), mode: "reset" });
+  expect(hub.streams.getSnapshot(1).replayLength).toBeUndefined();
+  off();
+  visible(false);
+  expect(changed).toHaveBeenCalledTimes(2);
+});
+
+it("stamps commands, replies and the exact state subscribers see before a batched render", async () => {
+  const command: RouterCommandRecord = {
+    id: 1, clientId: "1", inputText: "Test", vendor: DEFAULT_AGENT_VENDOR, model: null, effort: null, status: "planning",
+    plan: null, dispatched: null, error: null, durationMs: 1, createdAt: 1, updatedAt: 1,
+  };
+  const snapshot = makeSnapshot({ conversations: [makeConvSnapshot([makeMessage({ id: 1 })])] });
+  snapshot.router.commands = [command];
+  const { hub, socket } = await open(null, snapshot);
+  const last = () => hub.state.conversations[1]!.messages.at(-1);
+  expect(isPlaybackReplay(last())).toBe(true);
+  expect(isPlaybackReplay(hub.state.router.commands[0])).toBe(true);
+  const live: boolean[] = [];
+  hub.streams.onMessage(1, (_, isLive) => live.push(isLive));
+  socket.push(message(11));
+  expect(isPlaybackReplay(last())).toBe(false);
+  visible(false);
+  expect(isPlaybackReplay(last())).toBe(true);
+  socket.push(message(12));
+  visible(true);
+  const seen: boolean[] = [];
+  hub.subscribe((state) => seen.push(isPlaybackReplay(state)));
+  socket.push(changeOf(13, "router.command.updated", { command: { ...command, status: "answered" } }));
+  const answered = hub.state.router.commands[0];
+  socket.push(message(14));
+  const old = last();
+  ready(socket);
+  socket.push(message(15));
+  expect(isPlaybackReplay(answered)).toBe(true);
+  expect(isPlaybackReplay(old)).toBe(true);
+  expect(isPlaybackReplay(last())).toBe(false);
+  expect(seen).toEqual([true, true, false]);
+  expect(live).toEqual([true, false, false, true]);
+});
+
+it("keeps per-device wire order and replay marks through a delayed remote snapshot", async () => {
+  const local = await open();
+  const { hub, socket, resolve } = await open(REMOTE);
+  const live: boolean[] = [];
+  hub.streams.onMessage(1, (_, isLive) => live.push(isLive));
+  visible(false);
+  visible(true);
+  ready(local.socket);
+  expect(playbackRecovering(local.hub.store)).toBe(false);
+  expect(playbackRecovering(hub.store)).toBe(true);
+  socket.push(message(11));
+  ready(socket);
+  socket.push(message(12));
+  socket.push(delta(1, "prefix"));
+  visible(false);
+  visible(true);
+  socket.push(delta(2, " old"));
+  ready(socket);
+  socket.push(delta(3, " new"));
+  expect(live).toEqual([]);
+  resolve(makeSnapshot());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(live).toEqual([false, false]);
+  expect(hub.streams.getSnapshot(1)).toMatchObject({ text: "prefix old new", replayLength: 10 });
+});
+
+it("keeps the first post-confirmation message live even when the remote buffer drains later", async () => {
+  const { hub, socket, resolve } = await open(REMOTE);
+  visible(false);
+  visible(true);
+  const live: boolean[] = [];
+  hub.streams.onMessage(1, (_, isLive) => live.push(isLive));
+  socket.push(message(11));
+  ready(socket);
+  socket.push(message(12));
+  resolve(makeSnapshot());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(live).toEqual([false, true]);
+});
+
+it("retires stale probes on freeze, reconnect and timeout and ignores old sockets", async () => {
+  const { hub, socket } = await open();
+  document.dispatchEvent(new Event("freeze"));
+  document.dispatchEvent(new Event("resume"));
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  expect(ids(socket)).toEqual([1]);
+  visible(false);
+  visible(true);
+  ready(socket, 1);
+  expect(playbackRecovering(hub.store)).toBe(true);
+  const retired = socket.onmessage!;
+  socket.drop();
+  vi.advanceTimersByTime(reconnectDelay(0));
+  const next = FakeWebSocket.last;
+  next.open();
+  expect(ids(next)).toEqual([3]);
+  retired({ data: JSON.stringify({ type: "replay.ready", id: 3 }) });
+  ready(next, 2);
+  next.push(message(11));
+  expect(isPlaybackReplay(hub.state)).toBe(true);
+  vi.advanceTimersByTime(REPLAY_TIMEOUT_MS);
+  expect(playbackRecovering(hub.store)).toBe(false);
+  next.push(message(12));
+  expect(isPlaybackReplay(hub.state)).toBe(false);
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  ready(next, 3);
+  expect(playbackRecovering(hub.store)).toBe(true);
+  ready(next);
+  expect(playbackRecovering(hub.store)).toBe(false);
+});
+
+it("detects an idle pause on receipt or paint and coalesces the same jump across devices", async () => {
+  const { hub, socket } = await open();
+  const remote = await open(REMOTE);
+  window.dispatchEvent(new Event("blur"));
+  vi.advanceTimersByTime(3_000);
+  expect(ids(socket)).toEqual([]);
+  vi.setSystemTime(Date.now() + 4_000);
+  socket.push(message(11));
+  checkPlaybackGap();
+  expect(isPlaybackReplay(hub.state)).toBe(true);
+  expect(ids(socket)).toEqual([1]);
+  expect(ids(remote.socket)).toEqual([1, 2]);
+  vi.setSystemTime(Date.now() - 8_000);
+  checkPlaybackGap();
+  expect(ids(socket)).toEqual([1]);
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + 2_000);
+  checkPlaybackGap();
+  expect(ids(socket)).toEqual([1, 2]);
+  expect(playbackEpoch(hub.store)).toBe(2);
+});
+
+it("never proves an upstream or extends a quiet socket with a replay control frame", async () => {
+  for (const id of [0, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1]) {
+    expect(parseServerMessage(JSON.stringify({ type: "replay.ready", id }))).toBeNull();
+  }
+  const { hub, socket } = await open(REMOTE);
+  socket.drop();
+  vi.advanceTimersByTime(reconnectDelay(0));
+  const proxy = FakeWebSocket.last;
+  proxy.accept();
+  ready(proxy, 1);
+  expect(ids(proxy)).toEqual([]);
+  expect(hub.state.connection).not.toBe("open");
+  proxy.open();
+  expect(ids(proxy)).toEqual([2]);
+  vi.advanceTimersByTime(WS_STALE_MS - 1);
+  ready(proxy, 1);
+  vi.advanceTimersByTime(1);
+  expect(proxy.closedByClient).toBe(true);
+});
+
+it("stops lifecycle tracking on fallback, disposal and the mobile shell", async () => {
+  const { hub, socket } = await open();
+  visible(false);
+  visible(true);
+  expect(ids(socket)).toEqual([1]);
+  useDesktopStart.setState(initial);
+  expect(playbackRecovering(hub.store)).toBe(false);
+  const legacy = await open();
+  useDesktopStart.setState({ look: "new", mobile: true });
+  const mobile = await open();
+  visible(false);
+  visible(true);
+  expect(ids(socket)).toEqual([1]);
+  expect(ids(legacy.socket)).toEqual([]);
+  expect(ids(mobile.socket)).toEqual([]);
+  useDesktopStart.setState({ look: "new", mobile: false });
+  const active = await open();
+  active.hub.dispose();
+  visible(false);
+  expect(playbackHidden()).toBe(false);
+});
+
+it("keeps the replay prefix in legacy status updates only while the same session continues it", async () => {
+  const session = makeSession({ sessionId: 1, conversationId: 1, streamingText: "first" });
+  const { hub, socket } = await open(null, makeSnapshot({ sessions: [session] }));
+  expect(hub.streams.getSnapshot(1).replayLength).toBe(5);
+  visible(false);
+  socket.push(sessionChange(11, { ...session, streamingText: "first two" }));
+  visible(true);
+  ready(socket);
+  socket.push(sessionChange(12, { ...session, streamingText: "first two three" }));
+  expect(hub.streams.getSnapshot(1).replayLength).toBe(9);
+  socket.push(sessionChange(13, { ...session, sessionId: 2, streamingText: "first two three" }));
+  expect(hub.streams.getSnapshot(1).replayLength).toBeUndefined();
+});
+
+it("marks snapshot replacements and pre-ack frames but leaves later changes live on the same socket", async () => {
+  const { hub, socket, resolve } = await open();
+  const live: boolean[] = [];
+  hub.streams.onMessage(1, (_, isLive) => live.push(isLive));
+  socket.push({ type: "resync" });
+  socket.push(message(11));
+  ready(socket);
+  socket.push(message(12));
+  resolve(makeSnapshot({ conversations: [makeConvSnapshot([makeMessage({ id: 10 })])] }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(hub.state.conversations[1]!.messages.map(isPlaybackReplay)).toEqual([true, true, false]);
+  expect(live).toEqual([false, true]);
+});

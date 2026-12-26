@@ -114,6 +114,7 @@ it.each(["edit", "pause", "remove", "archive", "supersede"] as const)("aborts ch
   if (action !== "supersede") schedule(rule, queued);
   await setImmediate();
   expect(jobs).toHaveLength(1);
+  overflowReceipts(rule, TRIGGER_EVENT_RECEIPTS_MAX);
   const triggerId = rule.id;
   if (action === "edit") f.hub("trigger.edit", { triggerId, body: "edited" });
   if (action === "pause") f.hub("trigger.pause", { triggerId });
@@ -124,6 +125,8 @@ it.each(["edit", "pause", "remove", "archive", "supersede"] as const)("aborts ch
   expect(jobs[0]!.signal.aborted).toBe(true);
   expect(jobs).toHaveLength(1);
   expect(run(id)?.status).toBe(action === "remove" ? undefined : "cancelled");
+  expect(f.db.all("SELECT id FROM trigger_event_runs WHERE status='checking'")).toEqual([]);
+  expect(f.db.all("SELECT message_id FROM trigger_event_wakes")).toEqual([]);
   expect(f.ledger.triggerChecks.runningIds().size).toBe(0);
 });
 
@@ -181,16 +184,38 @@ it("ignores queue overflow after details rotate while admitted checks are still 
   expect(failures()).toHaveLength(2);
 });
 
-function overflowReceipts(rule: ReturnType<typeof add>, count: number) {
+function overflowReceipts(rule: ReturnType<typeof add>, count: number, status: "suppressed" | "checking" = "suppressed") {
   f.db.transaction(() => {
     for (let i = 0; i < count; i++) recordTriggerEventRunIn(f.db, {
       pmId: rule.pmId, triggerId: rule.id, revision: rule.revision!, kind: "report", sourceId: "busy" + i,
-      status: "suppressed", delivery: "wake", firedAt: f.now(),
+      status, delivery: "wake", firedAt: f.now(),
     });
   });
 }
 
-it("keeps settled failures across receipt deletion and starts fresh on resume and edit", async () => {
+it("protects only admitted checks across synchronous cancellation, refill and shutdown", async () => {
+  const capacity = TRIGGER_CHECK_PENDING_PER_PM + TRIGGER_CHECK_RUNNING_PER_PM;
+  const sources = Array.from({ length: capacity + 1 }, (_, i) => report("source" + i));
+  const rule = add();
+  const jobs = hold();
+  for (const source of sources) schedule(rule, source);
+  await setImmediate();
+  expect(jobs).toHaveLength(1);
+  const current = f.hub("trigger.edit", { triggerId: rule.id, name: "updated" }).data.trigger;
+  const queued = sources.map(source => schedule(current, source)).slice(0, TRIGGER_CHECK_PENDING_PER_PM);
+  overflowReceipts(current, TRIGGER_EVENT_RECEIPTS_MAX + 1, "checking");
+  const counts = () => f.db.get("SELECT count(*) total,count(detail) details FROM trigger_event_runs");
+  expect(counts()).toEqual({ total: TRIGGER_EVENT_RECEIPTS_MAX + capacity, details: TRIGGER_EVENT_RUNS_MAX });
+  expect(queued.map(id => run(id)?.status)).toEqual(queued.map(() => "checking"));
+  await f.ledger.triggerChecks.stop();
+  expect(queued.map(id => run(id)?.status)).toEqual(queued.map(() => "cancelled"));
+  expect(f.db.all("SELECT id FROM trigger_event_runs WHERE status='checking'")).toEqual([]);
+  expect(jobs).toHaveLength(1);
+  overflowReceipts(current, TRIGGER_EVENT_RECEIPTS_MAX + 2);
+  expect(counts()).toEqual({ total: TRIGGER_EVENT_RECEIPTS_MAX, details: TRIGGER_EVENT_RUNS_MAX });
+});
+
+it.each([TRIGGER_EVENT_RECEIPTS_MAX - 1, TRIGGER_EVENT_RECEIPTS_MAX])("resets four failures on no_match under %i newer receipts", async count => {
   const rule = add();
   const triggerId = rule.id;
   f.ledger.triggerChecks.install(async () => ({ result: "failed", reason: "exit" }));
@@ -208,12 +233,14 @@ it("keeps settled failures across receipt deletion and starts fresh on resume an
   f.ledger.triggerChecks.install(() => new Promise(resolve => { finish = resolve; }));
   report("inflight");
   await setImmediate();
-  overflowReceipts(rule, TRIGGER_EVENT_RECEIPTS_MAX);
+  overflowReceipts(rule, count);
   expect(f.db.get("SELECT id FROM trigger_event_runs WHERE status='failed'")).toBeUndefined();
   finish({ result: "no_match" });
   await setImmediate();
   f.ledger.triggerChecks.install(async () => ({ result: "failed", reason: "exit" }));
   await fail("last", 1);
+  expect(triggerRow(f.db, triggerId)?.enabled).toBe(1);
+  await fail("more", 4);
   expect(triggerRow(f.db, triggerId)?.enabled).toBe(0);
   f.hub("trigger.resume", { triggerId });
   await fail("resumed", 4);
@@ -221,7 +248,49 @@ it("keeps settled failures across receipt deletion and starts fresh on resume an
   f.hub("trigger.edit", { triggerId, name: "edited" });
   await fail("edited", 1);
   expect(triggerRow(f.db, triggerId)?.enabled).toBe(1);
-  expect(failures()).toHaveLength(4);
+  expect(failures()).toHaveLength(5);
+});
+
+it.each(["none", "details", "capacity", "insert age", "maintenance"] as const)("settles running and queued matches once after %s cleanup", async mode => {
+  const event = { kind: "report", check: "trusted" } as const;
+  const rule = f.hub("trigger.add", { name: "check", event, body: "Check", maxPerHour: 1 }).data.trigger;
+  let finish!: (result: CheckResult) => void;
+  const launch = vi.fn(async (): Promise<CheckResult> => ({ result: "match" }))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  f.ledger.triggerChecks.install(launch);
+  const first = report("first");
+  report("queued");
+  await setImmediate();
+  expect(launch).toHaveBeenCalledOnce();
+  const ids = f.db.all<{ id: number }>("SELECT id FROM trigger_event_runs ORDER BY id").map(row => row.id);
+  if (mode === "maintenance" || mode === "insert age") f.advance(TRIGGERS_RETAIN_MS + 1);
+  if (mode === "maintenance") {
+    f.ledger.purgeGrowingTables(f.now(), 100);
+    expect(f.ledger.purgeGrowingTables(f.now(), 100).more).toBe(false);
+  } else if (mode !== "none") {
+    overflowReceipts(rule, mode === "capacity" ? TRIGGER_EVENT_RECEIPTS_MAX : mode === "details" ? TRIGGER_EVENT_RUNS_MAX : 1);
+  }
+  if (mode !== "none") expect(f.db.all("SELECT id FROM trigger_event_runs WHERE status='checking' AND detail IS NOT NULL")).toEqual([]);
+  const replay = () => recordTriggerEventRunIn(f.db, {
+    pmId: rule.pmId, triggerId: rule.id, revision: rule.revision!, kind: "report", sourceId: String(first.messageId),
+    status: "checking", delivery: "wake", firedAt: f.now(),
+  });
+  expect(replay()).toBeNull();
+  finish({ result: "match" });
+  await setImmediate();
+  await setImmediate();
+  expect(launch).toHaveBeenCalledTimes(2);
+  expect(ids.map(id => run(id)?.status)).toEqual(["prepared", "suppressed"]);
+  expect(replay()).toBeNull();
+  const wakes = f.db.all<{ message_id: number }>("SELECT message_id FROM trigger_event_wakes");
+  expect(wakes).toHaveLength(1);
+  const message = f.ledger.getMessage(wakes[0]!.message_id)!;
+  expect(message.text).toContain("消息 #" + first.messageId);
+  expect(message.text).toContain("依据：done");
+  expect(listActions(f.db).filter(a => a.type === "session.send" && a.params.messageId === message.id)).toHaveLength(1);
+  f.advance(TRIGGERS_RETAIN_MS + 1);
+  f.ledger.purgeGrowingTables(f.now(), 1000);
+  expect(f.db.all("SELECT id FROM trigger_event_runs")).toEqual([]);
 });
 
 it.each([
@@ -310,7 +379,7 @@ it("distinguishes negative and unknown results and restarts a failure streak", a
   expect(triggerRow(f.db, rule.id)?.enabled).toBe(1);
 });
 
-it("cancels a committed but unstarted receipt on restart and leaves the old runner independent", async () => {
+it.each([0, TRIGGER_EVENT_RUNS_MAX])("cancels a committed but unstarted receipt under %i newer receipts on restart", async count => {
   const source = report();
   const rule = add();
   const clock = f.hub("trigger.add", { name: "clock", on: "hub clock --daily 08:00", body: "alarm" }).data.trigger;
@@ -318,15 +387,17 @@ it("cancels a committed but unstarted receipt on restart and leaves the old runn
     pmId: rule.pmId, triggerId: rule.id, revision: rule.revision!, sourceMessageId: source.messageId, workerId: source.workerId,
     kind: "report", sourceId: String(source.messageId), status: "checking", delivery: "wake", firedAt: f.now(),
   })!;
+  overflowReceipts(rule, count);
   f.ledger.close();
-  vi.stubEnv("AGENT_HUB_DISABLE_TRIGGER_EVENTS", "1");
+  if (!count) vi.stubEnv("AGENT_HUB_DISABLE_TRIGGER_EVENTS", "1");
   const reopened = createLedger(f.db, { dataHome: f.root, userHome: f.root, pmHomeRoot: f.root, now: f.now });
   try {
     const launch = vi.fn();
     reopened.triggerChecks.install(launch);
-    expect(run(id)).toMatchObject({ status: "cancelled", reason: expect.stringContaining("中断") });
+    expect(run(id)?.status).toBe("cancelled");
+    if (!count) expect(run(id)?.reason).toContain("中断");
     expect(reopened.triggers.load().map(row => row.id)).toEqual([clock.id]);
-    expect(triggerRow(f.db, rule.id)?.enabled).toBe(0);
+    expect(triggerRow(f.db, rule.id)?.enabled).toBe(Number(count > 0));
     await setImmediate();
     expect(launch).not.toHaveBeenCalled();
   } finally {

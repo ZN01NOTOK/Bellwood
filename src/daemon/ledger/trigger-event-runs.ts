@@ -12,6 +12,17 @@ export type TriggerEventRunUpdate = Pick<TriggerEventRun, "status" | "updatedAt"
 
 const counted = (status: TriggerEventRunStatus) => status === "prepared" || status === "sent";
 
+// Only the runner owns live receipts. A persisted checking status can outlive admission.
+const admitted = new WeakMap<Db, ReadonlyMap<number, unknown>>();
+
+export function trackTriggerChecks(db: Db, active: ReadonlyMap<number, unknown>) {
+  admitted.set(db, active);
+}
+
+export function activeCheckIdsJson(db: Db) {
+  return JSON.stringify([...(admitted.get(db)?.keys() ?? [])]);
+}
+
 export function triggerEventRateLimit(db: Db, pmId: PmId, triggerId: TriggerId, wake: boolean, now: number): "rule" | "pm" | null {
   const since = now - TRIGGER_RATE_WINDOW_MS;
   if (db.get(
@@ -27,12 +38,14 @@ export function triggerEventRateLimit(db: Db, pmId: PmId, triggerId: TriggerId, 
 }
 
 function pruneIn(db: Db, ids: string, now: number): void {
+  const active = activeCheckIdsJson(db);
   // Keep compact identities past detail eviction, including all reservations still in the rate window.
   db.run(
     `UPDATE trigger_event_runs SET detail=NULL WHERE id IN (
        SELECT (SELECT id FROM trigger_event_runs WHERE trigger_id=j.value ORDER BY id DESC LIMIT 1 OFFSET ?)
        FROM json_each(?) j
-     )`, TRIGGER_EVENT_RUNS_MAX, ids,
+     ) OR (id IN (SELECT value FROM json_each(?)) AND trigger_id IN (SELECT value FROM json_each(?))
+       AND purge_at < ? AND detail IS NOT NULL)`, TRIGGER_EVENT_RUNS_MAX, ids, active, ids, now,
   );
   db.run(
     `DELETE FROM trigger_event_runs WHERE id IN (
@@ -40,11 +53,11 @@ function pruneIn(db: Db, ids: string, now: number): void {
        WHERE r.trigger_id=j.value AND r.id <= (
          SELECT id FROM trigger_event_runs WHERE trigger_id=j.value ORDER BY id DESC LIMIT 1 OFFSET ?
        ) AND r.id NOT IN (SELECT id FROM trigger_event_runs WHERE trigger_id=j.value AND counted_at>? ORDER BY counted_at DESC LIMIT ?)
-     )`, ids, TRIGGER_EVENT_RECEIPTS_MAX, now - TRIGGER_RATE_WINDOW_MS, TRIGGER_MAX_PER_HOUR_CAP,
+     ) AND id NOT IN (SELECT value FROM json_each(?))`, ids, TRIGGER_EVENT_RECEIPTS_MAX, now - TRIGGER_RATE_WINDOW_MS, TRIGGER_MAX_PER_HOUR_CAP, active,
   );
   db.run(
     `DELETE FROM trigger_event_runs WHERE trigger_id IN (SELECT value FROM json_each(?)) AND purge_at < ?
-       AND (counted_at IS NULL OR counted_at <= ?)`, ids, now, now - TRIGGER_RATE_WINDOW_MS,
+       AND (counted_at IS NULL OR counted_at <= ?) AND id NOT IN (SELECT value FROM json_each(?))`, ids, now, now - TRIGGER_RATE_WINDOW_MS, active,
   );
 }
 

@@ -8,7 +8,7 @@ export interface Line {
   s1: number;
   stretches: Stretch[];
 }
-export interface BlockShape { lines: Line[]; length: number; height: number }
+export interface BlockShape { lines: Line[]; length: number; height: number; sections: { s0: number; s1: number }[] }
 
 const LINE_END = 1;
 /** A line takes at least this many em of time for each em of its height, so that short lines of code or a table do not rush the page. */
@@ -56,6 +56,8 @@ function rowsOf(bits: readonly Bit[]) {
 export function shapeOf(block: HTMLElement, em: number): BlockShape {
   const { height } = block.getBoundingClientRect();
   const rows = rowsOf(bitsOf(block));
+  const sections: BlockShape["sections"] = [];
+  let section: Node | undefined;
   let s = 0;
   const lines = rows.map((row, i): Line => {
     const next = rows[i + 1];
@@ -74,12 +76,17 @@ export function shapeOf(block: HTMLElement, em: number): BlockShape {
       stretches.push({ x0: left, x1: right, s0: s, s1: (s += node instanceof Text ? width : Math.min(PICTURE_MAX, width)) });
     }
     const s1 = s;
+    let node = row.bits[0]!.node;
+    while (node.parentNode && node.parentNode !== block.firstElementChild && node.parentNode !== block) node = node.parentNode;
+    if (node === section) sections.at(-1)!.s1 = s1;
+    else sections.push({ s0, s1 });
+    section = node;
     const pitch = ((next?.top ?? height + 1.4 * em) - row.top) / em;
     s += Math.max(LINE_END, HEIGHT_COST * Math.min(4, pitch) - (s1 - s0));
     const above = rows[i - 1];
     return { top: above ? above.bottom + 0.6 * Math.max(0, row.top - above.bottom) : -8, bottom: next ? row.bottom + 0.6 * Math.max(0, next.top - row.bottom) : height + 8, s0, s1, stretches };
   });
-  return { lines, length: s, height };
+  return { lines, length: s, height, sections };
 }
 
 export function pointOf(line: Line, s: number): number {

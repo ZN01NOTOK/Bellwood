@@ -236,7 +236,6 @@ export class ReplyPlayer {
     // The page can draw the stream again in the same commit that brings the message. The message keeps the text.
     if (!isMessage && this.owned.has(run)) return hide(view);
     if (run.view && run.view !== view) hide(run.view);
-    if (run.view !== view) run.shapes = [];
     run.view = view;
     run.gap = gapAround(view.outer);
     const returning = run.leftAt !== null && performance.now() - run.leftAt > REPLY_PLAY.awayMs;
@@ -245,7 +244,7 @@ export class ReplyPlayer {
       this.owned.add(run);
       queueMicrotask(() => this.changed());
     }
-    this.lay(run, returning);
+    this.lay(run, returning, true);
   }
 
   detach(run: Run, view: RunView): void {
@@ -255,18 +254,21 @@ export class ReplyPlayer {
   }
 
   /** Reads the text again after more of it was laid out or its size changed. */
-  lay(run: Run, returning = false): void {
+  lay(run: Run, returning = false, attached = false): void {
     if (playbackHidden()) return;
     const blocks = run.view?.blocks() ?? [];
+    const joined = blocks.length === 1 && run.shapes.length > 1;
+    if (joined) run.columns.clear();
     blocks.forEach((block, i) => {
       const known = run.columns.get(i);
       if (known || (!run.whole && i === blocks.length - 1)) run.columns.set(i, holdColumns(block, known));
     });
     const em = parseFloat(getComputedStyle(blocks[0] ?? document.body).fontSize) || 16;
-    run.shapes = blocks.map((block, i) => {
-      const known = i < run.block ? run.shapes[i] : undefined;
+    const shapes = blocks.map((block, i) => {
+      const known = !attached && !joined && i < run.block ? run.shapes[i] : undefined;
       return known ? { ...known, height: block.getBoundingClientRect().height } : shapeOf(block, em);
     });
+    run.measured(shapes);
     if ((returning || run.needsPrefix || this.isWhole) && this.pace !== "still") run.skip();
     const now = performance.now();
     if (run.height === 0) this.lastDraw = now;

@@ -1,0 +1,92 @@
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { API_PATHS, type MessagesPage, type StateSnapshot, type WsServerMessage } from "../../shared/api.ts";
+import { encodeChangeStreamQuery } from "../../shared/change-stream.ts";
+import type { DriverEvent } from "../../shared/driver.ts";
+import { defaultExtractAcpToolUse } from "../../vendors/_common/acp/protocol.ts";
+import { parseAssistant, parseToolResults } from "../../vendors/claude/protocol.ts";
+import { parseCodexToolStarted } from "../../vendors/codex/protocol.ts";
+import { normalizeBackgroundTasks } from "../driver/background-tasks.ts";
+import { workerOpsFixture } from "../ledger/test-helpers.ts";
+import { summarizeToolCall } from "../ledger/tool-summary.ts";
+import { createUiServer } from "./server.ts";
+import { loginCookie } from "./test-login.ts";
+
+const marker = "CHECK_981_MARKER";
+const command = `hub trigger add --name rule --event report --check "echo ${marker}" --stdin`;
+const visible = "git diff --check";
+
+function emitTools(f: ReturnType<typeof workerOpsFixture>) {
+  const at = f.now();
+  const emit = (event: DriverEvent) => f.ledger.applyDriverEvent(f.pm.sessionId, event);
+  emit({ type: "session.started", resumed: false, model: null, tools: [], at });
+  emit({ type: "turn.started", at });
+  const part = { type: "tool_use", id: "a", name: "Bash", input: { command } };
+  const [tool] = parseAssistant({ uuid: "a", message: { content: [part] } }, "", at);
+  emit(tool!);
+  expect(tool).toMatchObject({ input: { command } });
+  const content = [{ type: "tool_result", tool_use_id: "a", content: "OUTPUT_981_MARKER", is_error: true }];
+  const result = parseToolResults({ message: { content } }, at)!;
+  expect(result.outputs?.a).toBe(content[0]!.content);
+  emit(result);
+  const edit = `& 'C:\\tools\\hub.exe' trigger edit 1 --event report --check='echo ${marker}'`;
+  emit(parseCodexToolStarted({ id: "b", type: "commandExecution", command: edit }, at)!);
+  const acp = defaultExtractAcpToolUse({ toolCallId: "c", title: command, rawInput: { CommandLine: edit } });
+  emit({ type: "agent.tool_preview", toolUseId: "c", ...acp, at });
+  emit({ type: "agent.tool", toolUseId: "c", uuid: "c", ...acp, at });
+  emit({ type: "agent.tool", toolUseId: "d", uuid: "d", name: "bash", input: { command: visible }, at });
+}
+
+it("keeps PM tool messages, live steps and turn history private through HTTP and WS replay", async () => {
+  const f = workerOpsFixture();
+  const options = { token: "trigger-test-token", port: 4319 };
+  const host = "127.0.0.1:" + options.port;
+  const app = createUiServer({ ...options, ledger: f.ledger, staticDir: f.root, uploadsDir: join(f.root, "uploads"), sentFilesDir: join(f.root, "sent") });
+  const sockets: { terminate(): void }[] = [];
+  try {
+    const headers = { host, origin: "http://" + host, cookie: await loginCookie(app, options) };
+    const get = async <T>(url: string) => {
+      const res = await app.inject({ url, headers });
+      expect(res.statusCode).toBe(200);
+      return res.json<T>();
+    };
+    const connect = async (query: string) => {
+      const messages: WsServerMessage[] = [];
+      sockets.push(await app.injectWS(API_PATHS.ws + query, { headers }, {
+        onInit: socket => socket.on("message", data => messages.push(JSON.parse(String(data)))),
+      }));
+      return messages;
+    };
+    const cursor = await get<StateSnapshot>(API_PATHS.state);
+    const live = await connect("");
+    emitTools(f);
+    const snapshot = await get<StateSnapshot>(API_PATHS.state);
+    const page = await get<MessagesPage>(API_PATHS.messages(f.pm.conversation.id) + "?before=999999");
+    const replay = await connect(encodeChangeStreamQuery({ bootId: cursor.bootId!, seq: cursor.seq }));
+    for (const frames of [live, replay]) {
+      await expect.poll(() => frames.filter(m => m.type === "message.created" && m.data.message.kind === "tool").length).toBe(4);
+      expect(frames.some(m => m.type === "session.status" && m.data.session.step?.type === "tool_use")).toBe(true);
+    }
+    const messages = f.db.all("SELECT text, meta FROM messages WHERE kind = 'tool'");
+    const turns = f.db.all("SELECT name, summary, status FROM turn_tools");
+    expect(messages).toHaveLength(4);
+    expect(turns).toHaveLength(4);
+    expect(turns).toContainEqual(expect.objectContaining({ name: "Bash", status: "done" }));
+    for (const [path, data] of Object.entries({ messages, turns, live, replay, page, snapshot })) {
+      const text = JSON.stringify(data);
+      expect.soft(text.includes(visible), path).toBe(true);
+      expect.soft(text.includes(marker), path).toBe(false);
+      expect.soft(text.includes("OUTPUT_981_MARKER"), path).toBe(false);
+    }
+  } finally {
+    for (const socket of sockets) socket.terminate();
+    await app.close();
+    await f.close();
+  }
+});
+
+it("hides check arguments in plain summaries and background tasks", () => {
+  expect.soft(summarizeToolCall("Bash", { command })).not.toContain(marker);
+  const tasks = normalizeBackgroundTasks([{ task_id: "bg", command }], new Map(), 1);
+  expect(tasks?.get("bg")?.label).not.toContain(marker);
+});

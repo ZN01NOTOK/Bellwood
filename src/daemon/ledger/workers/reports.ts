@@ -19,7 +19,7 @@ import { shouldDeliverDirectChatReport } from "./direct-chat.ts";
 import { endWorkerIn } from "./lifecycle.ts";
 import { insertLine } from "./lines.ts";
 import { insertReviewReportIn } from "./review-results.ts";
-import { NO_REPLY_TEXT, backgroundKilledNote, toReportMessage } from "./text.ts";
+import { NO_REPLY_TEXT, backgroundKilledNote, interruptReason, toReportMessage } from "./text.ts";
 import { clearMaxTimeIn } from "./timers.ts";
 import type { WorkerTriggerInput } from "./trigger-events.ts";
 import type { ReportMessage, ReportMessageRow, WorkersCtx } from "./types.ts";
@@ -150,12 +150,12 @@ export function insertReport(
   const taskGroupAtReport = graphHandling?.handled || graphHandling?.graphStep ? null : currentGroup(w.db, worker.id) ?? null;
   const trigger = (): WorkerTriggerInput | undefined => {
     if (!evidence || note !== null) return;
-    const details = { status: evidence.status, prUrl, reportedCommit, reportedVerdict: evidence.verdict };
+    const details = { status: evidence.status, prUrl, reportedCommit };
     if (!review) return { kind: "report", ...details, groupId: taskGroupAtReport?.id };
     if (!graphHandling?.handled || opts?.hasPendingFollowup || evidence.status !== "done" || evidence.deviation) return;
     // Graph FAIL stops immediately, while PASS needs a successful branch check.
     if (evidence.verdict === "FAIL" || (evidence.verdict === "PASS" && opts?.reviewVerified?.problems.length === 0)) {
-      return { kind: "review-result", ...details };
+      return { kind: "review-result", ...details, reportedVerdict: evidence.verdict };
     }
   };
   const report = { ...line, trigger: trigger() };
@@ -194,9 +194,7 @@ export function insertReport(
 export const reportMessageOf = (w: WorkersCtx, id: MessageId | null): ReportMessage | null =>
   id === null ? null : toReportMessage(w.db.get<ReportMessageRow>("SELECT id, text, meta FROM messages WHERE id = ?", id));
 
-export type WorkerWaitRelease = WaitRelease & { stoppedByUser?: boolean };
-
-export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundWaitRecord, release: WorkerWaitRelease): void {
+export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundWaitRecord, release: WaitRelease): void {
   const session = getAgentSession(w.db, wait.sessionId);
   if (session?.workerId == null) return;
   const worker = workerRow(w, session.workerId);
@@ -213,9 +211,10 @@ export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundW
       AND status IN ('queued', 'delivered', 'processing') LIMIT 1`, worker.worker_conversation_id,
   ) !== undefined;
   if (release.kind !== "drained" && !pendingFollowup) clearMaxTimeIn(w, p, worker.worker_conversation_id);
-  if (release.kind === "process_exited" && (release.reason === "interrupt" || release.reason === "crash" || release.reason === "startup_failed")) {
-    if (!wait.directChat) insertTurnFailed(w, p, worker, turnMessageId, [], release.failureReason, {
-      stoppedByUser: release.stoppedByUser, heldReply: reportMessageOf(w, wait.draftMessageId),
+  if (release.kind === "process_exited" && release.reason !== "idle") {
+    const reason = release.reason === "interrupt" ? interruptReason(release.stopSource) : release.failureReason;
+    if (!wait.directChat) insertTurnFailed(w, p, worker, turnMessageId, [], reason, {
+      stoppedByUser: release.stopSource === "user", heldReply: reportMessageOf(w, wait.draftMessageId),
     });
     return;
   }

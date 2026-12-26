@@ -637,7 +637,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (input.capabilities !== undefined) init(created.pm.id, input.capabilities);
       return { ...created, project };
     });
-
   const branches = createLedgerBranchSync(ctx, taskGraphs.publishBranchChange, closing.signal, options.worktreeBranchProbe);
   const pmDelivery = createPmDelivery(ctx, { roleMemoryDirOf: options.roleMemoryDirOf });
   const applyDriverEventNow = (sessionId: SessionId, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null) => {
@@ -662,6 +661,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       }
       if (scoped.type === "message.processing" || scoped.type === "turn.started" || scoped.type === "session.started") turns.afterDriverEvent(p, session, scoped);
       const exited = scoped.type === "session.exited" || scoped.type === "driver.error" ? turns.settleExit(p, session, scoped) : null;
+      const stopSource = exited?.turn.stopSource ?? (scoped.type === "session.exited" ? sessions.pendingStopSource(session.id) : null);
       if (session.role === "pm") pmDelivery.recordEventIn(session.id, scoped);
       const result = messages.applyEvent(p, session, scoped, textMeta);
       if (result === "blank_text") return;
@@ -673,7 +673,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       }
       if (result !== "duplicate_tool") reminders.observe(p, session, scoped);
       loadedSkills.afterDriverEvent(session, scoped);
-      workers.afterDriverEvent(p, session, scoped, exited?.turn.stopSource ?? null);
+      workers.afterDriverEvent(p, session, scoped, stopSource);
       handover.afterDriverEvent(p, session, scoped);
       if (scoped.type === "session.exited" || scoped.type === "driver.error") fallback.maybeFallbackIn(p, session.id, failedExitMessageIds(exited, scoped));
       triggers.afterDriverEvent(p, session, scoped);

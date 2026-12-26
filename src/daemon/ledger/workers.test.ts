@@ -696,6 +696,7 @@ describe("汇报回到项目经理", () => {
       title: "修 X",
       readonly: false,
       event: "report",
+      triggerKind: "report",
       status: "done",
       summary: "X 修好了",
     });

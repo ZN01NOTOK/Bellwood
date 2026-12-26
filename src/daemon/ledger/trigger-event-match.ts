@@ -7,6 +7,7 @@ import { bindTriggerRemindersIn, enqueueFixedWakesIn } from "./trigger-delivery.
 import { recordTriggerEventRunsIn, updateTriggerEventRunIn, type NewTriggerEventRun } from "./trigger-event-runs.ts";
 import { triggerHistory, type HistoryMatch } from "./trigger-history.ts";
 import { activeTriggerEvents } from "./trigger-store.ts";
+import { stageResourceWork } from "./workers/manual-resume.ts";
 import type { WorkerTriggerFact } from "./workers/types.ts";
 
 type Schedule = (p: Pending, item: TriggerEventReminder, facts: CheckFacts) => void;
@@ -69,8 +70,13 @@ export function matchTriggerEventIn(ctx: LedgerContext, p: Pending, fact: Worker
     const item = { pmId, triggerId, revision, kind, sourceId, sourceMessageId: messageId, workerId, groupId, runId, name,
       body: reason ? `依据：${reason}\n${rule.body}` : rule.body };
     if (event.check) {
-      if (schedule) schedule(p, item, facts ??= checkFacts(fact, history));
-      else updateTriggerEventRunIn(db, runId, { status: "failed", reason: "检查服务未接入", updatedAt: firedAt });
+      try {
+        if (!schedule) throw new Error("Check service unavailable");
+        const input = facts ??= checkFacts(fact, history);
+        stageResourceWork(db, p, staged => schedule(staged, item, input));
+      } catch {
+        updateTriggerEventRunIn(db, runId, { status: "failed", reason: "launch", updatedAt: firedAt });
+      }
     } else if (event.wake) {
       const group = wakes.get(rule.expiresAt) ?? [];
       group.push(item);

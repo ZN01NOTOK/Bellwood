@@ -195,3 +195,29 @@ it.each([
   expect(show(id)).toMatchObject({ lastStatus, lastError });
   expect(run(id)?.reason).toBe(reason);
 });
+
+it("drops a failed scheduler's after-commit effects without losing the original attachment", () => {
+  const check = add("check", { kind: "report", check: "inspect" });
+  add("keep-me");
+  const after = vi.fn();
+  w.options.onTriggerEventIn = (p, fact) => matchTriggerEventIn(w.ctx, p, fact, staged => {
+    staged.after.push(after);
+    throw new Error("untrusted");
+  });
+  const id = report(start());
+  expect(after).not.toHaveBeenCalled();
+  expect(show(check)).toMatchObject({ lastStatus: "failed", lastError: "launch", enabled: true });
+  expect(text(id)).toContain("keep-me");
+});
+
+it("counts merged notifications once for the PM and individually for the matching rules", () => {
+  const ids = Array.from({ length: 3 }, (_, i) => add("check" + i, wake));
+  for (let i = 0; i < 8; i++) {
+    report(start());
+    const first = run(ids[0]!)!;
+    expect(first.status).toBe("prepared");
+    for (const id of ids) expect(run(id)?.messageId).toBe(first.messageId);
+    f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [first.messageId!], at: f.now() });
+    for (const id of ids) expect(run(id)?.status).toBe("sent");
+  }
+});

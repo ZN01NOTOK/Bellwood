@@ -61,11 +61,12 @@ export function recordTriggerEventRunsIn(db: Db, runs: readonly NewTriggerEventR
   const { pmId, kind, sourceId, firedAt } = first;
   if (!sourceId || sourceId.length > TRIGGER_EVENT_SOURCE_MAX_CHARS) throw new Error("Invalid trigger event source");
   const values = runs.map(run => {
+    if (run.pmId !== pmId || run.sourceId !== sourceId || run.kind !== kind || run.firedAt !== firedAt) throw new Error("Mixed trigger facts");
     const { triggerId, revision, delivery, status, sourceMessageId, workerId, groupId } = run;
     const detail = { delivery, sourceMessageId, workerId, groupId, ...detailOf({ ...run, updatedAt: firedAt }) };
     return [triggerId, revision, status, counted(status) ? firedAt : null, Number(delivery === "wake"), detail];
   });
-  const rows = db.all<{id: number; trigger_id: number}>(
+  const rows = db.all<{ id: number; trigger_id: number }>(
     `INSERT INTO trigger_event_runs (trigger_id,revision,kind,source_id,status,fired_at,counted_at,wake,detail)
      SELECT t.id,t.revision,?,?,j.value->>2,?,j.value->>3,j.value->>4,j.value->5
        FROM json_each(?) j CROSS JOIN triggers t JOIN trigger_events e ON e.trigger_id=t.id

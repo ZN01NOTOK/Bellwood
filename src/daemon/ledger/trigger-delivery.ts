@@ -15,7 +15,7 @@ type Carrier = Pick<Message, "sender" | "meta"> & Partial<Pick<Message, "id">>;
 type Context = Pick<LedgerContext, "db" | "now" | "enqueue">;
 
 function cancel(db: Db, id: number, updatedAt: number, reason: string) {
-  updateTriggerEventRunIn(db, id, { status: "cancelled", updatedAt, reason });
+  return updateTriggerEventRunIn(db, id, { status: "cancelled", updatedAt, reason });
 }
 
 function eligible(db: Db, item: TriggerEventReminder, now: number, wake: boolean): boolean {
@@ -53,6 +53,19 @@ function carrierMatches(db: Db, message: Message, item: TriggerEventReminder) {
   return message.status === "queued" && currentTriggerSource(db, item, message.conversationId, true);
 }
 
+function suppressOverflow(db: Db, at: number, overflow: TriggerEventReminder[]) {
+  const keys = overflow.map(item => [item.runId, item.triggerId, item.revision, item.pmId, item.sourceId, item.kind]);
+  db.run(
+    `UPDATE trigger_event_runs AS r SET status='suppressed',
+       detail=json_set(detail,'$.updatedAt',?,'$.reason','附带提醒数量或长度超限')
+       FROM json_each(?) j CROSS JOIN triggers t
+      WHERE r.id=j.value->>0 AND r.trigger_id=j.value->>1 AND r.revision=j.value->>2 AND t.pm_id=j.value->>3
+        AND r.source_id=j.value->>4 AND r.kind=j.value->>5 AND r.wake=0 AND r.status='checking'
+        AND t.id=r.trigger_id AND t.revision=r.revision AND t.enabled=1 AND (t.expires_at IS NULL OR t.expires_at>?)`,
+    at, JSON.stringify(keys), at,
+  );
+}
+
 // Only a creation (or the publication of a verified review) in this write can acquire attachments.
 function bindIn(
   { db, now }: Pick<Context, "db" | "now">, p: Pending, messageId: MessageId, matches: readonly TriggerEventReminder[],
@@ -64,7 +77,12 @@ function bindIn(
   const reminders: TriggerEventReminder[] = [];
   let remaining = TRIGGER_EVENT_ATTACH_MAX_CHARS;
   let carrier: TriggerEventReminder | undefined;
-  for (const item of [...matches].sort((a, b) => a.triggerId - b.triggerId)) {
+  const ordered = [...matches].sort((a, b) => a.triggerId - b.triggerId);
+  for (const [index, item] of ordered.entries()) {
+    if (reminders.length >= TRIGGER_EVENT_ATTACH_MAX) {
+      suppressOverflow(db, at, ordered.slice(index));
+      break;
+    }
     if (!eligible(db, item, at, false)) continue;
     if ((!carrier || carrier.kind !== item.kind || carrier.pmId !== item.pmId || carrier.workerId !== item.workerId ||
         carrier.sourceMessageId !== item.sourceMessageId) && (!message || !carrierMatches(db, message, item))) {
@@ -73,7 +91,7 @@ function bindIn(
     }
     carrier = item;
     const size = [...reminderText(item)].length;
-    if (reminders.length >= TRIGGER_EVENT_ATTACH_MAX || size > remaining) {
+    if (size > remaining) {
       updateTriggerEventRunIn(db, item.runId, { status: "suppressed", updatedAt: at, reason: "附带提醒数量或长度超限" });
       continue;
     }
@@ -174,20 +192,23 @@ export function settleTriggerDeliveryIn(db: Db, p: Pending, message: Message) {
   if (!message.meta?.triggerReminders && !message.meta?.internal) return;
   const event = systemEventOf(message);
   const items = event?.event === "trigger.fire" && event.internal ? event.internal.bundle ?? [event.internal] : bound(message);
+  const changed: number[] = [];
   for (const item of items) recordReceipt(db, () => {
     const at = message.updatedAt;
+    let settled = false;
     if (message.status === "stopped" || message.status === "cancelled") {
       if (event?.event !== "trigger.fire" || !event.internal?.bundle || db.get(
         "SELECT 1 FROM trigger_event_runs WHERE id=? AND (detail IS NULL OR detail->>'$.messageId'=?)", item.runId, message.id,
-      )) cancel(db, item.runId, at, "消息已撤销");
+      )) settled = cancel(db, item.runId, at, "消息已撤销");
     } else if (message.status === "delivered" || message.status === "processing" || message.status === "failed") {
-      if (!currentTriggerVersion(db, item, at)) cancel(db, item.runId, at, "规则已失效，已入队的附带提醒可能随原消息送达");
-      else updateTriggerEventRunIn(db, item.runId, {
+      if (!currentTriggerVersion(db, item, at)) settled = cancel(db, item.runId, at, "规则已失效，已入队的附带提醒可能随原消息送达");
+      else settled = updateTriggerEventRunIn(db, item.runId, {
         status: message.status === "failed" ? "failed" : "sent", updatedAt: at, messageId: message.id,
       });
     }
+    if (settled) changed.push(item.runId);
   });
-  recordReceipt(db, () => publishTriggerResultsIn(db, p, items.map(item => item.runId)));
+  recordReceipt(db, () => publishTriggerResultsIn(db, p, changed));
 }
 
 function recordReceipt(db: Db, record: () => void) {

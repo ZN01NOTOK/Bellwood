@@ -102,37 +102,44 @@ export class Run {
   }
 
   measured(shapes: BlockShape[]): void {
-    if (shapes.length === 1 && this.shapes.length > 0) this.remap(shapes[0]!);
+    this.remap(shapes);
     this.shapes = shapes;
   }
 
   // A saved reply can resolve references, remove file links and merge pictures in the same layout.
-  private remap(shape: BlockShape): void {
-    const changed = this.shapes.length > 1 || this.shapes[0]!.sections.some((old, i) => {
+  private remap(shapes: BlockShape[]): void {
+    const joined = shapes.length === 1 && this.shapes.length > 1;
+    const target = joined ? 0 : this.block;
+    const shape = shapes[target];
+    const previous = this.shapes[target];
+    if (!shape || !previous) return;
+    const changed = joined || previous.sections.length !== shape.sections.length || previous.sections.some((old, i) => {
       const next = shape.sections[i];
       return old.start !== next?.start || old.s0 !== next.s0 || old.s1 !== next.s1;
     });
     if (!changed) return;
     const position = (s: number) => {
       let i = this.block;
-      while (i < this.shapes.length - 1 && s >= this.shapes[i]!.length) {
+      while (joined && i < this.shapes.length - 1 && s >= this.shapes[i]!.length) {
         s -= this.shapes[i]!.length;
         i++;
       }
       const before = this.shapes[i]?.sections.findLast((section) => section.s0 <= s);
       const passed = before ?? this.shapes.slice(0, i).findLast((block) => block.sections.length)?.sections.at(-1);
       if (!passed) return 0;
-      const after = shape.sections.findLast((section) => section.start <= passed.start);
+      const index = shape.sections.findLastIndex((section) => section.start <= passed.start);
+      const after = shape.sections[index];
       if (!after) return 0;
       if (after.start < passed.start) return after.s1;
-      if (this.shapes.length === 1 && before && before.s0 === after.s0 && before.s1 === after.s1) return s;
+      // A generated tail can move past new prose without changing the preceding section.
+      if (!joined && before && before.s0 === after.s0 && before.s1 === after.s1) return Math.min(s, shape.sections[index + 1]?.s0 ?? s);
       const complete = !before || s >= before.s1 - 1e-3;
-      if (complete && Number.isFinite(after.end) && after.end <= passed.end) return after.s1;
-      return Math.min(after.s1, after.s0 + Math.max(0, s - passed.s0));
+      if (complete && after.end <= passed.end) return after.s1;
+      return Math.min(after.s1, after.s0 + Math.max(0, Math.min(s, passed.s1) - passed.s0));
     };
     this.head = position(this.head);
     this.trail = this.trail.map(({ t, s }) => ({ t, s: position(s) }));
-    this.block = 0;
+    this.block = target;
   }
 
   /** The text that is laid out and has not appeared, in em. */

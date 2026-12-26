@@ -16,6 +16,7 @@ export const FOLDED_PROJECTS_MAX = 200;
 export const ASK_HISTORY_MAX_PAGES = 32;
 // A question, a permission or a strip takes no press that began before it had stood still this long.
 export const SETTLE_MS = 500;
+export const TOUCH_CLICK_TIMEOUT_MS = 500;
 export const MAX_PENDING_POINTERS = 8;
 export const POPUP_SEARCH_MS = 1_000;
 export const POPUP_SEARCH_MAX_CHARS = 128;

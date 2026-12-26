@@ -14,7 +14,22 @@ function crop(page: Page, box: Box, margin: number) {
   return { x, y, width: right - x, height: bottom - y };
 }
 
-export async function outlinePaint(page: Page, box: Box, color: string, inside: boolean) {
+async function stableBox(target: Locator): Promise<Box | undefined> {
+  // A resized popover can reposition after the initial focus and style checks.
+  const element = await target.elementHandle();
+  try {
+    await element.waitForElementState("stable");
+    const bounds = await element.boundingBox();
+    if (bounds) return { left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height };
+  } finally {
+    await element.dispose();
+  }
+}
+
+export async function outlinePaint(target: Locator, color: string, inside: boolean) {
+  const box = await stableBox(target);
+  if (!box) return "empty";
+  const page = target.page();
   const clip = crop(page, box, inside ? 0 : 4);
   if (!clip) return "outside viewport";
   const png = await page.screenshot({ clip });

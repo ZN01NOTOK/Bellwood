@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { after, before, it } from "node:test";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
@@ -8,6 +9,7 @@ import { UI_TARGET } from "../../src/shared/ui-target.ts";
 import { SPACE_REM, UI_SCALE_ROOT_PX } from "../../src/shared/ui-tokens.ts";
 import { authCookieForContext, startWorkbench } from "../e2e/workbench-browser.ts";
 import { guardedClick } from "../ui-polish/screen-actions.ts";
+import type { Finding } from "../ui-polish/scan-probe.ts";
 import { desktopSpec } from "../ui-polish/scan-spec.ts";
 import { runMachineChecks } from "../ui-polish/checks.ts";
 import { inPage } from "../ui-polish/in-page-api.ts";
@@ -943,6 +945,34 @@ void it("distinguishes a resource dialog entrance from a transparent branch swit
   assert.deepEqual(results.flatMap(r => r.issues.map(i => [r.theme, i.state, i.control, i.property, i.actual, i.expected])), [
     ["dark", "Resources confirmation off", "Also delete branch", "coverage", "transparent", "visible"],
   ]);
+});
+
+void it("samples keyboard outlines where the popover settles after the first layout read", async (t) => {
+  const { probe } = await import("../ui-polish/scan-probe.ts");
+  const { DEVICE_SCALE_FACTOR } = await import("../ui-polish/limits.ts");
+  const dir = mkdtempSync(resolve(tmpdir(), "outline-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const page = await browser.newPage({ deviceScaleFactor: DEVICE_SCALE_FACTOR });
+  t.after(() => page.close());
+  const issues: Finding[] = [];
+  const p = probe(page, {
+    id: "new-pm", theme: "light", scale: "md", viewport: "desktop", touch: false, states: {}, issues,
+  }, dir);
+  await page.setContent(`<div style="padding:100px"><input style="outline:2px solid ${p.spec.focus};outline-offset:-2px"></div>`);
+  await page.keyboard.press("Tab");
+  const input = page.locator("input");
+  await input.evaluate(el => {
+    const measure = el.getBoundingClientRect.bind(el);
+    el.getBoundingClientRect = () => {
+      el.getBoundingClientRect = measure;
+      queueMicrotask(() => { el.parentElement!.style.transform = "translateY(-88px)"; });
+      return measure();
+    };
+  });
+  p.start("keyboard");
+  await p.inspect("Model field", input, { focused: true, focusVisible: true, hit: "yes", ...p.focus(true) });
+  assert.equal(await input.evaluate(el => el.parentElement!.style.transform), "translateY(-88px)");
+  assert.deepEqual(issues, []);
 });
 
 void it("requires painted pending indicators and keyboard outlines even when control styles and semantics pass", async () => {

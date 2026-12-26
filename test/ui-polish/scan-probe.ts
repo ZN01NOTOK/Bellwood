@@ -85,7 +85,7 @@ export function probe(page: Page, result: Result, dir: string) {
       await check(control, key, box[key as keyof Expected], value);
     }
     if (expected.offset !== undefined && box.outline === expected.outline && box.offset === expected.offset) {
-      await check(control, "outline paint", await outlinePaint(page, box, spec.focus, expected.offset === "-2px"), "visible");
+      await check(control, "outline paint", await outlinePaint(target, spec.focus, expected.offset === "-2px"), "visible");
     }
     result.states[state]!.push(control);
     return box;

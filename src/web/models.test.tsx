@@ -4,6 +4,8 @@ import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_VENDORS, bundledModelCatalog, type AgentVendor, type ModelCatalog, type RouterSettings, type VendorAvailability } from "../shared/index.ts";
 import { AgentRows, type AgentDraft } from "./components/AgentRows.tsx";
+import { RouterModel } from "./next/chat/router/RouterModel.tsx";
+import { pointerClick } from "./test-pointer.ts";
 import { RouterModelPicker } from "./components/RouterModelPicker.tsx";
 import { ModelCatalogProvider, isCatalogLoading, modelsQueryKey, useModelCatalog, useModelCatalogs, useRevalidateModels, useServerModelCatalogs } from "./models.tsx";
 import { queryClient, resetQueryClient } from "./query-client.ts";
@@ -256,7 +258,7 @@ describe("model catalog loading states and reference stability", () => {
     const settings: RouterSettings = { vendor: null, model: null, effort: null, updatedAt: 1 };
     render(
       <ModelCatalogProvider>
-        <RouterModelPicker settings={settings} mobile={false} />
+        <RouterModelPicker settings={settings} mobile />
       </ModelCatalogProvider>,
     );
 
@@ -270,8 +272,7 @@ describe("model catalog loading states and reference stability", () => {
     await waitFor(() => expect(screen.queryAllByText("Loading…")).toHaveLength(0));
   });
 
-  it("shows full desktop Router model titles for matching names from different providers and keeps the unlisted fallback", async () => {
-    const user = userEvent.setup();
+  it.each(["desktop", "phone"])("distinguishes matching Router models from different providers and keeps the unlisted fallback on %s", async (shell) => {
     const api = new FakeApi(makeSnapshot());
     const ids = ["provider-alpha/gpt-5.4", "provider-beta/gpt-5.4"];
     const models = ids.map((id) => ({ id, label: id, description: null, efforts: null }));
@@ -281,19 +282,37 @@ describe("model catalog loading states and reference stability", () => {
     const settings: RouterSettings = { vendor: "opencode", model: "unlisted/gpt-5.4", effort: "default", updatedAt: 1 };
     render(
       <ModelCatalogProvider>
-        <RouterModelPicker settings={settings} mobile={false} />
+        {shell === "desktop" ? <RouterModel live={settings} disabled={false} onManageProviders={vi.fn()} /> : <RouterModelPicker settings={settings} mobile />}
       </ModelCatalogProvider>,
     );
 
-    await user.click(screen.getByRole("button", { name: /^Router model:/ }));
-    const trigger = await screen.findByRole("combobox", { name: "Model" });
-    expect(trigger).toHaveTextContent("GPT-5.4");
-    expect(trigger).toHaveAttribute("title", "GPT-5.4");
-    for (const id of ids) {
-      await user.click(trigger);
-      await user.click(await screen.findByRole("option", { name: id }));
-      expect(trigger).toHaveTextContent(id);
-      expect(trigger).toHaveAttribute("title", id);
+    if (shell === "desktop") {
+      const trigger = screen.getByRole("button", { name: /^Model: / });
+      expect(trigger).toHaveTextContent("unlisted/gpt-5.4");
+      let current = settings.model!;
+      for (const id of ids) {
+        await pointerClick(trigger);
+        const row = await screen.findByRole("menuitem", { name: "Model: " + current });
+        expect(row).toHaveTextContent(current);
+        await pointerClick(row);
+        await pointerClick(await screen.findByRole("menuitemradio", { name: id }));
+        expect(row).toHaveTextContent(id);
+        await pointerClick(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(trigger).toHaveTextContent(id));
+        expect(trigger.title).toContain(id);
+        current = id;
+      }
+    } else {
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: /^Router model:/ }));
+      await user.click(await screen.findByRole("button", { name: /^Model/ }));
+      const field = await screen.findByRole("combobox", { name: "Model" });
+      expect(field).toHaveTextContent("GPT-5.4");
+      for (const id of ids) {
+        await user.click(field);
+        await user.click(await screen.findByRole("option", { name: id }));
+        expect(field).toHaveTextContent(id);
+      }
     }
     expect(api.callsTo("PUT", /^\/api\/router\/settings$/).map((call) => call.body)).toEqual(
       ids.map((model) => ({ vendor: "opencode", model, effort: "default" })),

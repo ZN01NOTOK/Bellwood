@@ -227,19 +227,19 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
             return {
               thought: "Clicking the plus button via normalized [0,1000] click_point.",
               confusion: null,
-              action: { kind: "click_point", x: 180, y: 145 },
+              action: { kind: "click_point", x: 177, y: 82 },
             };
           }
           return {
-            thought: "New project manager dialog opened via normalized click_point; finishing desktop.",
+            thought: "Checking whether the normalized click opened the dialog.",
             confusion: null,
-            action: { kind: "finish", achieved: true, summary: "Verified a11y tree and normalized click_point." },
+            action: { kind: "finish", achieved: observation.a11yNodes.some((n) => n.role === "dialog"), summary: "Checked the dialog after click_point." },
           };
         }
         return {
           thought: "Checking narrow viewport starts cleanly at the entry route without leftover dialog.",
           confusion: null,
-          action: { kind: "finish", achieved: true, summary: "Narrow viewport started clean." },
+          action: { kind: "finish", achieved: !observation.a11yNodes.some((n) => n.role === "dialog"), summary: "Checked the narrow entry route." },
         };
       },
     };
@@ -260,7 +260,8 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
 
     expect(seen[0]?.a11yText).toMatch(/Router|All clear/i);
     expect(seen[1]?.a11yNodes.some((n) => n.role === "button" && /New project manager/i.test(n.name))).toBe(true);
-    expect(trace.steps.some((s) => s.noiseReason !== null && /click_point|bounds|coordinate/i.test(s.noiseReason))).toBe(true);
+    expect(trace.steps[1]?.noiseReason).toBe("click_point_out_of_bounds");
+    expect(seen[2]?.a11yNodes.some((n) => n.role === "dialog")).toBe(false);
     const dialogObs = seen.find((o) => o.viewport.kind === "desktop" && o.a11yNodes.some((n) => n.role === "dialog"));
     expect(dialogObs?.a11yNodes).toEqual(expect.arrayContaining([
       expect.objectContaining({ role: "heading", name: "New project manager" }),
@@ -268,7 +269,9 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
     ]));
     const narrowObs = seen.find((o) => o.viewport.kind === "narrow");
     expect(narrowObs).toBeDefined();
+    expect(narrowObs?.url).toBe(seen[0]?.url);
     expect(narrowObs?.a11yNodes.some((n) => n.role === "dialog")).toBe(false);
+    expect(trace.completedMissions).toContain("first-launch-orient");
   }, 90_000);
 
   it("does not mark a mission completed when steps are exhausted without finish(achieved: true) and blocks prompt leaks before decideNext", async () => {
@@ -324,11 +327,13 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
     expect(decideCalled).toBe(false);
   }, 90_000);
 
-  it("S2: creates a new project bound to the sample folder via folder bridge and completes two consecutive chat turns with replies", async () => {
+  it("S2: creates a new project bound to the sample folder and completes two consecutive chat turns with replies", async () => {
     const outDir = makeTempDir("blind-s2-out-");
     const tempRoot = makeTempDir("blind-s2-tmp-");
     const seen: BlindObservation[] = [];
-    let phase: "open_computer" | "open_new_pm" | "type_name" | "pick_folder" | "type_folder" | "create" | "turn1_send" | "turn1_wait" | "turn2_send" | "turn2_wait" | "done" = "open_computer";
+    let phase: "open_new_pm" | "type_name" | "open_folder" | "pick_folder" | "check_folder" | "create" | "turn1_send" | "turn1_wait" | "turn2_wait" = "open_new_pm";
+    let folder = "";
+    let conversation = "";
     let sawFolderPopulated = false;
     let sawFirstReply = false;
     let sawSecondReply = false;
@@ -341,18 +346,8 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
         const hasNode = (role: string, pattern: RegExp) =>
           observation.a11yNodes.some((n) => n.role === role && pattern.test(n.name));
 
-        if (phase === "open_computer") {
-          const computerBtn = observation.a11yNodes.find(
-            (n) => n.role === "button" && n.name !== "" && n.name !== "Router" && n.name !== "Settings" && n.name !== "Usage" && !/send|message|router/i.test(n.name),
-          );
-          phase = "open_new_pm";
-          return {
-            thought: "Opening the computer sidebar to see projects.",
-            confusion: null,
-            action: { kind: "click_label", role: "button", label: computerBtn?.name ?? "Local" },
-          };
-        }
         if (phase === "open_new_pm") {
+          folder = /starter folder path is: (.+)/i.exec(observation.recentJournal[0] ?? "")?.[1] ?? "";
           phase = "type_name";
           return {
             thought: "Opening New project manager dialog.",
@@ -361,43 +356,42 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
           };
         }
         if (phase === "type_name") {
-          phase = "pick_folder";
+          phase = "open_folder";
           return {
             thought: "Typing new project name.",
             confusion: null,
             action: { kind: "type", text: "Demo Notes", submit: false },
           };
         }
-        if (phase === "pick_folder") {
-          if (hasNode("button", /Choose/i)) {
-            phase = "create";
-            return {
-              thought: "Choosing starter folder via Browse button.",
-              confusion: null,
-              action: { kind: "click_label", role: "button", label: "Choose…" },
-            };
-          }
-          phase = "type_folder";
+        if (phase === "open_folder") {
+          phase = "pick_folder";
           return {
-            thought: "Focusing Main folder field because no native folder picker button is shown on this platform.",
+            thought: "Opening the main folder controls.",
             confusion: null,
-            action: { kind: "click_label", role: "textbox", label: "Main folder" },
+            action: { kind: "click_label", role: "button", label: "Main folder" },
           };
         }
-        if (phase === "type_folder") {
-          const goalEntry = observation.recentJournal[0] ?? "";
-          const match = /starter folder path is:\s*(\S+)/i.exec(goalEntry);
-          phase = "create";
+        if (phase === "pick_folder") {
+          phase = "check_folder";
           return {
-            thought: "Entering starter folder path into Main folder field.",
+            thought: "Choosing the starter folder or entering its path.",
             confusion: null,
-            action: { kind: "type", text: match?.[1] ?? "", submit: false },
+            action: hasNode("button", /^Choose…$/)
+              ? { kind: "click_label", role: "button", label: "Choose…" }
+              : { kind: "type", text: folder, submit: false },
           };
+        }
+        if (phase === "check_folder") {
+          sawFolderPopulated = folder.endsWith("demo-notes") && observation.a11yNodes.some(
+            (n) => n.role === "textbox" && n.name === "Folder path" && n.value === folder,
+          );
+          if (!sawFolderPopulated) {
+            return { thought: "Waiting for the starter folder.", confusion: null, action: { kind: "wait", reason: "checking path" } };
+          }
+          phase = "create";
+          return { thought: "Closing the folder controls.", confusion: null, action: { kind: "press", key: "Escape" } };
         }
         if (phase === "create") {
-          if (observation.a11yNodes.some((n) => n.role === "textbox" && typeof n.value === "string" && n.value.includes("demo-notes"))) {
-            sawFolderPopulated = true;
-          }
           phase = "turn1_send";
           return {
             thought: "Submitting Create to create the project.",
@@ -406,9 +400,10 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
           };
         }
         if (phase === "turn1_send") {
-          if (!hasNode("heading", /Demo Notes/i)) {
+          if (!hasNode("heading", /^Demo Notes$/) || !hasNode("log", /^Messages$/)) {
             return { thought: "Waiting for Demo Notes conversation to open.", confusion: null, action: { kind: "wait", reason: "opening conversation" } };
           }
+          conversation = observation.url;
           phase = "turn1_wait";
           return {
             thought: "Sending first turn message asking for README summary.",
@@ -416,11 +411,12 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
             action: { kind: "type", text: "Please summarize README.md", submit: true },
           };
         }
+        const replies = observation.a11yNodes.filter((n) => n.role === "paragraph" && n.name === "ok");
+        const sameChat = observation.url === conversation && hasNode("heading", /^Demo Notes$/);
         if (phase === "turn1_wait") {
-          const articles = observation.a11yNodes.filter((n) => n.role === "article");
-          if (articles.some((n) => /\bok\b/i.test(n.name))) {
+          if (sameChat && replies.length === 1) {
             sawFirstReply = true;
-            phase = "turn2_send";
+            phase = "turn2_wait";
             return {
               thought: "Received first reply; sending follow-up message in same conversation.",
               confusion: null,
@@ -429,24 +425,14 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
           }
           return { thought: "Waiting for first reply.", confusion: null, action: { kind: "wait", reason: "waiting for turn 1 reply" } };
         }
-        if (phase === "turn2_send" || phase === "turn2_wait") {
-          const okReplies = observation.a11yNodes.filter((n) => n.role === "article" && /\bok\b/i.test(n.name));
-          if (okReplies.length >= 2) {
-            sawSecondReply = true;
-            phase = "done";
-            return {
-              thought: "Received second reply in the same conversation; goal complete.",
-              confusion: null,
-              action: { kind: "finish", achieved: true, summary: "Created Demo Notes project with starter folder and completed two turns." },
-            };
-          }
-          phase = "turn2_wait";
+        if (!sameChat || replies.length !== 2) {
           return { thought: "Waiting for second reply.", confusion: null, action: { kind: "wait", reason: "waiting for turn 2 reply" } };
         }
+        sawSecondReply = true;
         return {
-          thought: "Done.",
+          thought: "Received second reply in the same conversation.",
           confusion: null,
-          action: { kind: "finish", achieved: true, summary: "Completed S2." },
+          action: { kind: "finish", achieved: true, summary: "Created Demo Notes with the starter folder and completed two turns." },
         };
       },
     };
@@ -464,6 +450,8 @@ describe("runner (S1, S2, S3, S5, S13, S16)", () => {
 
     expect(trace.abortedReason).toBeNull();
     expect(trace.completedMissions).toContain("create-first-project");
+    expect(conversation).not.toBe(seen[0]?.url);
+    expect(trace.steps.filter((s) => s.action.kind === "type" && s.action.submit)).toHaveLength(2);
     expect(sawFolderPopulated).toBe(true);
     expect(sawFirstReply).toBe(true);
     expect(sawSecondReply).toBe(true);

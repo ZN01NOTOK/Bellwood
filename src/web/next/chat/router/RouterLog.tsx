@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
 import { useAllWaiting } from "../../../data-view.ts";
 import type { DeviceView } from "../../../devices.ts";
+import { onPlaybackRecovery } from "../../../playback-recovery.ts";
 import { ReplyPlayer } from "../../../reply-play/player.ts";
 import { useListHold, useSettledPress, useWhileFree } from "../../../use-list-hold.ts";
 import type { RouterChat } from "../../../use-router-chat.ts";
@@ -45,10 +46,17 @@ export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
   const hold = useListHold(list, SLOT_ID);
   const { slots, turn } = useWaitingList(useAllWaiting().cards, hold);
   // What is said meanwhile would push the cards, so it waits until the reader is done with them.
-  const entries = useWhileFree(all, hold.holdReplies);
+  const entries = useWhileFree(all, hold.isStill);
   const [player] = useState(() => new ReplyPlayer(replyReader(false)));
+  useLayoutEffect(() => {
+    const unsubscribe = onPlaybackRecovery(null, player.recover);
+    return () => {
+      unsubscribe();
+      player.dispose();
+    };
+  }, [player]);
   // A reply that grows would push the cards under it away from the one who is about to press there.
-  const pace = hold.holdReplies ? "still" : hold.isFree || slots.length === 0 ? "even" : "whole";
+  const pace = hold.isStill ? "still" : hold.isFree || slots.length === 0 ? "even" : "whole";
   useLayoutEffect(() => player.setPace(pace), [player, pace]);
   const waiting = commands.pendingTurns.length;
   useEffect(() => {
@@ -58,7 +66,7 @@ export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
     entries,
     ownCount: waiting,
     hasMore,
-    isLoading: anyFetching || hold.holdReplies,
+    isLoading: anyFetching || hold.isStill,
     hasFailed: anyError,
     onLoadEarlier: loadEarlier,
   });
@@ -88,7 +96,7 @@ export function RouterLog({ chat, devices, wanted, selfId, acts, empty }: {
             {hasMore && <LogHead older={anyFetching ? "loading" : anyError ? "error" : undefined} onRetry={onRetry} />}
             <div className="nc-parts">
               {entries.map((entry, i) => {
-                if (entry.kind === "turn") return <RouterTurn held={hold.holdReplies} key={entry.key} entry={entry} host={host.key} acts={acts} />;
+                if (entry.kind === "turn") return <RouterTurn key={entry.key} held={hold.isStill && entry.destinations.length > 0} entry={entry} host={host.key} acts={acts} />;
                 const last = entries[i - 1];
                 const isFirst = last?.kind !== "briefing" || last.deviceKey !== entry.deviceKey || last.pmId !== entry.pmId;
                 return <RouterBriefing key={entry.key} entry={entry} isFirst={isFirst} isNew={entry.key === newDividerKey} acts={acts} />;

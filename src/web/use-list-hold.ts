@@ -4,9 +4,9 @@ import { SETTLE_MS } from "./limits.ts";
 export interface ListHold {
   /** Nobody is about to press anything in the list, so it may move. */
   readonly isFree: boolean;
-  /** A mouse rests in the list, so nothing in it may move. */
+  /** Keep the list in place through hover, keyboard selection and touch click. */
   readonly isStill: boolean;
-  readonly holdReplies: boolean;
+  readonly byMouse: boolean;
   /** The part under the pointer, or with the focus, by its id without the prefix. */
   readonly at: string | null;
 }
@@ -15,7 +15,7 @@ const isTouchOnly = () => typeof matchMedia === "function" && matchMedia("(hover
 
 /** Whether someone is about to press something in a list. A finger never leaves a list, so after a touch it stays held. */
 export function useListHold(list: RefObject<HTMLElement | null>, prefix: string): ListHold {
-  const [hold, setHold] = useState<ListHold>(() => ({ isFree: !isTouchOnly(), isStill: false, holdReplies: false, at: null }));
+  const [hold, setHold] = useState<ListHold>(() => ({ isFree: !isTouchOnly(), isStill: false, byMouse: false, at: null }));
   useEffect(() => {
     let mode: "mouse" | "keys" | "touch" = isTouchOnly() ? "touch" : "mouse";
     let under: Element | null = null;
@@ -25,9 +25,9 @@ export function useListHold(list: RefObject<HTMLElement | null>, prefix: string)
       const target = mode === "keys" ? document.activeElement : under;
       const isIn = target !== null && (list.current?.contains(target) ?? false);
       const at = isIn ? (target.closest(`[id^="${prefix}"]`)?.id.slice(prefix.length) ?? null) : null;
-      const holdReplies = touches.size > 0 || release !== undefined || (mode !== "touch" && isIn);
-      const next: ListHold = { isFree: mode !== "touch" && !holdReplies, isStill: mode === "mouse" && isIn, holdReplies, at };
-      setHold((old) => (old.isFree === next.isFree && old.isStill === next.isStill && old.holdReplies === holdReplies && old.at === next.at ? old : next));
+      const isStill = touches.size > 0 || release !== undefined || (mode !== "touch" && isIn);
+      const next: ListHold = { isFree: mode !== "touch" && !isStill, isStill, byMouse: mode === "mouse" && isIn, at };
+      setHold((old) => (old.isFree === next.isFree && old.isStill === next.isStill && old.byMouse === next.byMouse && old.at === next.at ? old : next));
     };
     const onPointer = (event: PointerEvent) => {
       mode = event.pointerType === "touch" ? "touch" : "mouse";

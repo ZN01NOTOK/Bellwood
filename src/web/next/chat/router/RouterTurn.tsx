@@ -72,7 +72,7 @@ export function ProjectReply({ to, acts, held }: { held: boolean; to: RouterTurn
   const state = useWhileFree(latest, held);
   const reply = "reply" in state ? state.reply : null;
   const playKey = `${to.deviceKey}:${reply?.id}`;
-  const isPlaying = useArrival(playKey, reply && replyPartsOf(reply, false).join("\n\n"), state.kind === "waiting");
+  const isPlaying = useArrival(playKey, reply && replyPartsOf(reply, false).join("\n\n"), state.kind === "waiting", reply, state.replay);
   if (state.kind === "silent" || state.kind === "unknown") return null;
   const failure = state.kind === "ended" && state.status === "failed" ? describeFailure(state.reason ?? "", { vendor: state.vendor }) : null;
   return (
@@ -121,7 +121,7 @@ export const RouterTurn = memo(function RouterTurn({ entry, host, acts, held }: 
   const reply = sanitizeAgentText(plan?.reply ?? "");
   const hasReply = reply.trim() !== "" && !(plan?.track === "A" && status === "dispatched");
   const playKey = `router:${command?.id}`;
-  const isPlaying = useArrival(playKey, hasReply ? reply : null, status === "planning");
+  const isPlaying = useArrival(playKey, hasReply ? reply : null, status === "planning", command);
   const hasEnd = hasReply && (isPlaying || (status !== "planning" && status !== "failed"));
   return (
     <EntryActs device={host} pmId={null} uploads>
@@ -139,7 +139,7 @@ export const RouterTurn = memo(function RouterTurn({ entry, host, acts, held }: 
         {status === "failed" && command && (
           <RouterFailure command={command} retryError={retryError} onRetry={live && canRetryCommand(command) ? () => acts.onRetry(command) : undefined} />
         )}
-        {destinations.map((to) => to.forwardMessageId !== null && <ProjectReply held={held} key={to.key} to={to} acts={acts} />)}
+        {destinations.map((to) => to.forwardMessageId !== null && <ProjectReply key={`${to.key}:${to.forwardMessageId}`} held={held} to={to} acts={acts} />)}
       </div>
     </EntryActs>
   );

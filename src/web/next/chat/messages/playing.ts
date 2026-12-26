@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { isPlaybackReplay } from "../../../playback-recovery.ts";
 import type { ReplyKey, Run } from "../../../reply-play/run.ts";
 import { useChatActs } from "./chat-acts.ts";
 
@@ -15,13 +16,13 @@ export function useRun(key: ReplyKey, parts: readonly string[]): Run | null {
 }
 
 /** Plays a reply that comes whole, if the reader saw that it was waited for. Returns whether it still plays. */
-export function useArrival(key: ReplyKey, text: string | null, isAwaited: boolean): boolean {
+export function useArrival(key: ReplyKey, text: string | null, isAwaited: boolean, source: object | null, replay = false): boolean {
   const { player } = useChatActs();
   const last = useRef({ text, isAwaited });
   useLayoutEffect(() => {
     const was = last.current;
     last.current = { text, isAwaited };
-    if (was.isAwaited && text !== null && text !== was.text) player.arrive(key, [text]);
-  }, [player, key, text, isAwaited]);
+    if (was.isAwaited && text !== null && text !== was.text && !replay && !isPlaybackReplay(source)) player.arrive(key, [text]);
+  }, [player, key, text, isAwaited, source, replay]);
   return useSyncExternalStore(player.subscribe, () => player.runOf(key) !== null);
 }

@@ -6,9 +6,12 @@ import { createStore, type StoreApi } from "zustand";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ROUTER_FORWARD_REPLY_MISS_RETRY_MS, type ConversationId, type Message, type TurnReplyView } from "../shared/index.ts";
 import { ApiError, type HubClient } from "./client.ts";
+import { useDesktopStart } from "./desktop-start.ts";
 import { forwardReplyOf, forwardReplyQueryKey, useForwardReply, type DeviceStoreLookup } from "./forward-reply.ts";
+import { PlaybackRecovery } from "./playback-recovery.ts";
 import type { RouterTurnDestination } from "./router-stream.ts";
 import { initialState, type ConversationView, type HubState } from "./state.ts";
+import { createLiveStreamStore } from "./stream-store.ts";
 import { makeConversation, makeMessage, makeUserMessage } from "./test-utils.ts";
 
 const view = (messages: Message[]): ConversationView => ({ conversation: makeConversation({ id: 1 }), messages, hasMore: false });
@@ -93,6 +96,48 @@ beforeEach(() => {
 });
 
 describe("useForwardReply", () => {
+  it.each(["trigger", "start", "in flight", "held", "other device"])("keeps the device origin of a delayed lookup (%s)", async (when) => {
+    const initial = useDesktopStart.getState();
+    useDesktopStart.setState({ look: "new", mobile: false });
+    const store = storeWith({ 1: view([]) });
+    const recovery = new PlaybackRecovery(when === "other device" ? storeWith({}) : store, createLiveStreamStore());
+    recovery.start();
+    recovery.connected(() => {}, false);
+    try {
+      let finish!: (value: TurnReplyView) => void;
+      const pending = new Promise<TurnReplyView>((resolve) => { finish = resolve; });
+      const fetch = vi.fn<() => Promise<TurnReplyView>>()
+        .mockResolvedValueOnce({ request: question(10, { status: "processing" }), reply: null })
+        .mockReturnValue(pending);
+      const { result, rerender } = render(dest({ deviceKey: "tokyo", self: false }), (key) => key === "tokyo" ? store : null, clientOf(fetch));
+      await waitFor(() => expect(result.current.kind).toBe("waiting"));
+      const next = { ...store.getState(), conversations: { 1: { ...view([]), outsideRev: 1 } } };
+      if (when === "start") recovery.resync();
+      recovery.record(next, when === "trigger");
+      act(() => store.setState(next, true));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      if (when === "in flight" || when === "other device") recovery.resync();
+      recovery.ready(1);
+      const reply = answer(11);
+      finish({ request: question(10, { meta: { replyId: 11 } }), reply });
+      await waitFor(() => expect(result.current.kind).toBe("replied"));
+      if (when === "held") {
+        expect(result.current.replay).toBeUndefined();
+        recovery.resync();
+        recovery.ready(1);
+      }
+      rerender();
+      expect(result.current.replay).toBe(when === "other device" ? undefined : true);
+      const cached = result.current;
+      rerender();
+      expect(result.current).toBe(cached);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      recovery.dispose();
+      useDesktopStart.setState(initial, true);
+    }
+  });
+
   it("近窗能定时不发补取请求", () => {
     const fetchTurnReply = vi.fn();
     const store = storeWith({ 1: view([question(10, { meta: { replyId: 11 } }), answer(11)]) });

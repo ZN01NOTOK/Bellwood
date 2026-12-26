@@ -37,6 +37,7 @@ export type Options = {
   "new-group"?: string;
   "group-id"?: string;
   "request-id"?: string;
+  "confirm-start"?: string;
   "review-branch"?: string;
   "expect-commit"?: string;
   "review-local"?: boolean;
@@ -92,6 +93,11 @@ export type Options = {
   note?: string;
   clear?: boolean;
   on?: string;
+  event?: string;
+  nth?: string;
+  serial?: string;
+  wake?: boolean;
+  check?: string;
   once?: boolean;
   "max-per-hour"?: string;
   expires?: string;
@@ -134,6 +140,7 @@ export const HUB_ARG_OPTIONS = {
   "new-group": { type: "string" },
   "group-id": { type: "string" },
   "request-id": { type: "string" },
+  "confirm-start": { type: "string" },
   "review-branch": { type: "string" },
   "expect-commit": { type: "string" },
   "review-local": { type: "boolean" },
@@ -188,6 +195,11 @@ export const HUB_ARG_OPTIONS = {
   note: { type: "string" },
   clear: { type: "boolean" },
   on: { type: "string" },
+  event: { type: "string" },
+  nth: { type: "string" },
+  serial: { type: "string" },
+  wake: { type: "boolean" },
+  check: { type: "string" },
   once: { type: "boolean" },
   "max-per-hour": { type: "string" },
   expires: { type: "string" },

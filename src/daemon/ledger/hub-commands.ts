@@ -1,3 +1,4 @@
+import { WorkerStartReminder } from "./workers/before-start.ts";
 import { checkWorkerInput } from "../worker-input.ts";
 import { assertWorkCaller } from "./work-requests.ts";
 import { groupView } from "./task-group-view.ts";
@@ -76,6 +77,7 @@ const recordArgsSchema = z.record(z.string(), z.unknown());
 function hubAuditArgs(command: string, args: unknown) {
   const parsedArgs = recordArgsSchema.safeParse(args);
   if (!parsedArgs.success) return {};
+  if (command === "worker.start") delete parsedArgs.data.confirmStart;
   if (command.startsWith("trigger.") && parsedArgs.data.event !== undefined) parsedArgs.data.event = "[event]";
   return summarizeArgs(parsedArgs.data);
 }
@@ -613,7 +615,7 @@ export function createLedgerHubCommands(
         const code = error instanceof LedgerRequestError ? error.code : "internal";
         const message = error instanceof Error ? error.message : String(error);
         try {
-          write(() => recordHubCall(sessionId, command, args, false, code, message));
+          write(() => recordHubCall(sessionId, command, args, false, code, error instanceof WorkerStartReminder ? error.auditIn(db) : message));
         } catch (recordError) {
           console.error(`${LOG_PREFIX} 记 hub_calls 失败:`, recordError);
         }

@@ -1,4 +1,5 @@
 import type { TriggerEventSource } from "../../../shared/trigger-event.ts";
+import type { BeforeWorkerStart } from "./before-start.ts";
 import type { createWorkerAppApprovals } from "./app-approvals.ts";
 import type { AgentSessionRow, ConversationId, Message, MessageId, PmId, SessionId, WorkerId } from "../../../shared/domain.ts";
 import type { HubArgs, WorkerHubStatus, WorkerStartQueuedResult } from "../../../shared/hub.ts";
@@ -72,6 +73,7 @@ export interface WorkerTriggerFact extends TriggerEventSource {
 export interface LedgerWorkersOptions {
   /** Synchronous, isolated with its own savepoint. Stage all effects on the supplied Pending. */
   onTriggerEventIn?(p: Pending, fact: WorkerTriggerFact): void;
+  beforeWorkerStart?: BeforeWorkerStart;
   worktreesDir: string;
   sideChatHomeDir: string;
   platform?: NodeJS.Platform;

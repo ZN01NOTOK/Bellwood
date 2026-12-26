@@ -165,7 +165,7 @@ export const HUB_HELP_ONLY_COMMANDS = {
   "ask.show": `看全文：${HUB_COMMAND} ask show <编号>`,
   "trigger.show": `看全文和最近几次触发：${HUB_COMMAND} trigger show <编号>`,
   "trigger.test": `试算历史匹配情况：${HUB_COMMAND} trigger test <编号>`,
-  "trigger.edit": `原地修改：${HUB_COMMAND} trigger edit <编号> [--name <名>] [--on <命令>] [--max-per-hour <次数>] [--expires <时长>] [--stdin]`,
+  "trigger.edit": `原地修改用 ${HUB_COMMAND} trigger edit <编号>，改正文加 --stdin，替换整组事件条件加 --event，参数见 ${HUB_COMMAND} help trigger edit`,
 } as const satisfies Partial<Record<HubCommand, string>>;
 
 export type HubHelpOnlyCommand = keyof typeof HUB_HELP_ONLY_COMMANDS;
@@ -204,6 +204,7 @@ export interface HubArgsMap {
   "group.set": GroupEdit;
   "group.show": GroupQuery;
   "worker.start": GroupStart & StartProtection & {
+    confirmStart?: string;
     queue?: string;
     group?: string;
     title?: string;

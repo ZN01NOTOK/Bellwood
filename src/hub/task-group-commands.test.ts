@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { workerOpsFixture } from "../daemon/ledger/test-helpers.ts";
 import { startAgentApi } from "../daemon/agent-api/server.ts";
 import { createSessionTokens } from "../daemon/agent-api/tokens.ts";
-import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT } from "../shared/hub.ts";
+import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT, hubPath } from "../shared/hub.ts";
 import { resolveHubPaths } from "../shared/paths.ts";
 import { runHub } from "./cli.ts";
 
@@ -16,14 +16,13 @@ it("dispatches through an isolated CLI socket, reads evidence and rejects stale 
   const api = await startAgentApi({
     ledger: f.ledger, tokens, runDir: join(f.root, "run"),
     hubSock: process.platform === "win32" ? resolveHubPaths({}, f.root).hubSock : join(f.root, "run", "test.sock"),
-    probeWorkspace: async () => ({ kind: "ok", isRepoWithCommit: false, hasUncommittedChanges: false }),
   });
-  const call = async (argv: string[], expected: number = HUB_EXIT.ok) => {
+  const call = async (argv: string[], expected: number = HUB_EXIT.ok, text = "Do this independently") => {
     let output = "";
     const stream = { write: (s: string) => { output += s; } };
     const exit = await runHub({
       argv, cwd: f.folder, env: { [ENV_HUB_TOKEN]: tokens.issue(f.pm.sessionId), [ENV_HUB_SOCK]: api.socketPath },
-      stdin: () => Readable.from(["Do this independently"]), stdout: stream, stderr: stream,
+      stdin: () => Readable.from([text]), stdout: stream, stderr: stream,
     });
     expect(exit, output).toBe(expected);
     return output;
@@ -33,8 +32,12 @@ it("dispatches through an isolated CLI socket, reads evidence and rejects stale 
     const start = ["worker", "start", "--title", title, "--stdin"];
     const a = Number(/#(\d+)/.exec(await call([...start, "--group", "12"]))![1]);
     f.begin(a);
-    f.emit(a, { type: "agent.text", uuid: "a", text: "First investigation", at: f.now() });
+    f.emit(a, { type: "agent.text", uuid: "a", text: "=== 汇报 ===\n状态: 做完了\n摘要: First investigation\n=== 汇报结束 ===", at: f.now() });
     f.end(a);
+    const trial = ["trigger", "test", "--event", "report"];
+    expect(await call([...trial, "--status", "done"])).toContain("符合 1 次，无法判断 0 次");
+    expect(await call([...trial, "--status", "problem"])).toContain("符合 0 次，无法判断 0 次");
+    expect(await call([...trial, "--serial", "2"])).toContain("符合 0 次，无法判断 1 次");
     await call(["worker", "end", String(a)]);
     const args = [...start, "--new-group", "Export", "--include", String(a), "--request-id", "retry"];
     const receipts = await Promise.all([call(args), call(args)]);
@@ -58,7 +61,29 @@ it("dispatches through an isolated CLI socket, reads evidence and rejects stale 
     expect(groupsAfterSecond).toEqual([id, expect.any(String)]);
     const second = groupsAfterSecond[1]!;
     expect(secondReceipt).toMatch(new RegExp(`^任务组 G${second} Export，请求号 `, "m"));
-    await call([...start, "--group-id", id]);
+    await call(["trigger", "add", "--name", "Check", "--event", "before-worker-start", "--group-id", id, "--stdin"],
+      HUB_EXIT.ok, "Check prior work");
+    const paths: string[] = [];
+    api.app.server.on("request", req => paths.push(req.url!));
+    const workersBefore = f.db.all("SELECT id FROM workers");
+    const next = [...start, "--group-id", id];
+    const reminder = await call(next, HUB_EXIT.rejected);
+    expect(paths.splice(0)).toEqual([hubPath("worker.start")]);
+    expect(f.db.all("SELECT id FROM workers")).toEqual(workersBefore);
+    expect(reminder).toContain("尚未派出 Worker");
+    expect(reminder).toContain("Check prior work");
+    const flags = reminder.trim().split("\n").at(-1)!.split(" ");
+    expect(flags).toEqual(["--request-id", expect.stringMatching(/^[0-9a-f-]{36}$/), "--confirm-start", expect.any(String)]);
+    await call([...next, ...flags.slice(2)], HUB_EXIT.usage);
+    await call([...start, ...flags], HUB_EXIT.usage);
+    await call([...next, ...flags, ...flags.slice(2)], HUB_EXIT.usage);
+    expect(await call([...next, ...flags])).toContain(`请求号 ${flags[1]}`);
+    expect(paths.splice(0)).toEqual([hubPath("status"), hubPath("worker.start")]);
+    expect(await call([...next, ...flags])).toContain("没有重复派工");
+    expect(paths.splice(0)).toEqual([hubPath("status"), hubPath("worker.start")]);
+    expect(await call([...next, ...flags.slice(0, 2)])).toContain("没有重复派工");
+    expect(f.db.all("SELECT id FROM workers")).toHaveLength(workersBefore.length + 1);
+    expect(f.db.all("SELECT 1 FROM hub_calls WHERE args LIKE '%confirmStart%' OR result LIKE ?", "%" + flags[3] + "%")).toEqual([]);
     expect(await call(["group", "show", "--name", "Export"])).toMatch(new RegExp(`^G${second} Export`, "m"));
     await call(["group", "set", id, "--name", "Release"]);
     expect(await call(["group", "show", "--name", "Export"])).toContain("旧名");

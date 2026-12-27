@@ -397,7 +397,9 @@ describe("hub search: permissions and PM scope isolation", () => {
   });
 });
 
-it("keeps side chat input whole and card evidence inside the owning PM and fork", () => {
+it.each([-1, 0, 1])("keeps side chat input and card evidence at the fork with clock delta %i", (delta) => {
+  const earlier = ledger.hubCall(lin.sessionId, "ask", { text: "另一张卡", options: ["同意", "拒绝"] }).data;
+  ledger.resolveRouterItem(earlier.item!.id, { clientId: "earlier", choice: "拒绝" });
   const ask = ledger.hubCall(lin.sessionId, "ask", { text: "分叉前的问题", options: ["接受", "拒绝"] }).data;
   const text = `允许${"甲".repeat(500)}，但必须等验收`;
   const { messageId } = ledger.postUserMessage({ conversationId: lin.conversationId, clientId: "active", text });
@@ -405,11 +407,14 @@ it("keeps side chat input whole and card evidence inside the owning PM and fork"
   emit(lin.sessionId, { type: "message.processing", messageIds: [messageId], at: advance() });
   const side = ledger.startSideChat({ pmId: lin.pmId, clientId: "at-turn" });
   const id = workerSessionOf(side.workerId);
-  advance();
+  advance(delta);
   ledger.resolveRouterItem(ask.item!.id, { clientId: "later", choice: "接受", note: "仅周五" });
   const opening = ledger.sessionPreamble(id)!;
   expect(opening).toContain("分叉前的问题");
-  expect(opening).not.toContain("已选");
+  expect(opening).toContain("已选「拒绝」");
+  expect(opening).toContain("分叉时状态未知");
+  expect(opening).not.toContain("已选「接受」");
+  expect(opening).not.toContain("有补充说明");
   expect(opening).not.toContain("仅周五");
   expect(opening).toContain(`输入已省略，消息 #${messageId}`);
   expect(opening).toContain(text);

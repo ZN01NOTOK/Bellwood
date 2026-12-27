@@ -1,9 +1,10 @@
 import { APP_APPROVAL_SETTLED_LABELS } from "../../shared/app-approval.ts";
 import { splitAgentText } from "../../shared/attachments.ts";
-import type { AskMeta, Message } from "../../shared/domain.ts";
+import type { AskMeta, Message, MessageId } from "../../shared/domain.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import type { Db } from "../store/index.ts";
-import { readRouterItem } from "./router.ts";
+import { readRouterItem, resolveWakeupRef } from "./router.ts";
+import { systemWakeupKey } from "./system-wakeups.ts";
 
 function decisionOf(db: Db, message: Message) {
   const row = db.get<{ id: number }>(
@@ -31,14 +32,24 @@ function approvalStatus(db: Db | undefined, message: Message, ask: AskMeta): str
   return row?.status === "pending" ? "待用户确认" : "授权状态未知";
 }
 
-export function askHistoryStatus(message: Message, ask: AskMeta, db?: Db): string {
-  if (ask.appApprovalRef || ask.sandboxApprovalRef) return approvalStatus(db, message, ask);
-  if (ask.closed) return "已关闭";
+const UNKNOWN_AT_FORK = "分叉时状态未知";
+
+export function askHistoryStatus(message: Message, ask: AskMeta, db?: Db, forkCut?: MessageId): string {
+  if (ask.appApprovalRef || ask.sandboxApprovalRef) return forkCut === undefined ? approvalStatus(db, message, ask) : UNKNOWN_AT_FORK;
+  if (ask.closed) return forkCut === undefined ? "已关闭" : UNKNOWN_AT_FORK;
   const item = db && !ask.gateRef && !ask.blockerRef ? decisionOf(db, message) : null;
-  if (item?.status === "superseded") return "已关闭";
   const resolution = item?.status === "resolved" ? item.resolution : null;
+  if (forkCut !== undefined) {
+    if (!ask.answered && !ask.answerNote && !ask.chosenOption && (!item || item.status === "pending")) return "待用户确认";
+    // Only the resolution wakeup is ordered against the fork, mutable card rows have no historical version.
+    if (!item || !resolution?.clientId) return UNKNOWN_AT_FORK;
+    const key = systemWakeupKey(message.conversationId, "router", resolveWakeupRef(item.id, resolution.clientId));
+    if (!db?.get("SELECT 1 FROM messages WHERE dedupe_key = ? AND conversation_id = ? AND id > ? AND id <= ?",
+      key, message.conversationId, message.id, forkCut)) return UNKNOWN_AT_FORK;
+  }
+  if (item?.status === "superseded") return "已关闭";
   const choice = resolution ? resolution.chosenOption : ask.chosenOption;
-  const note = resolution?.note || ask.answerNote;
+  const note = forkCut === undefined ? resolution?.note || ask.answerNote : resolution?.note;
   if (!ask.answered && item?.status !== "resolved") return choice || note ? "状态未知" : "待用户确认";
   if (typeof note !== "string" || !note.trim()) return choice ? `已选「${choice}」` : "已结束，回答内容未知";
 

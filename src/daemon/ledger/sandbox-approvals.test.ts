@@ -24,7 +24,7 @@ function fixture() {
   const db = openTestDb();
   const create = () => createLedger(db, {
     pmHomeRoot: join(root, "data", "pm-home"), worktreesDir: join(root, "worktrees"),
-    osSandboxed: () => true, workerPlatform: "darwin",
+    osSandboxed: () => true, readonlyKernelSandboxed: () => true, workerPlatform: "darwin",
   });
   let ledger = create();
   const pm = ledger.createPm({ name: "Example", vendor: "codex", persona: "", defaultModel: null });
@@ -89,6 +89,22 @@ function requestTakeoverWithOpenGate() {
 }
 
 describe("Worker sandbox approval", () => {
+  it("does not project a later approval revocation into an earlier side chat", () => {
+    const worker = f.dispatch();
+    const approval = approvalOf(worker.id)!;
+    f.ledger.decideSandboxApproval!(approval.id, APPROVE);
+    const before = f.ledger.getMessage(approval.messageId!);
+    const side = f.ledger.startSideChat({ pmId: f.pm.pm.id, clientId: "before-revocation" });
+    f.ledger.hubCall(f.pm.sessionId, "worker.end", { workerId: worker.id });
+    expect(f.ledger.getMessage(approval.messageId!)).toEqual(before);
+    const id = sessionIdOf(side.workerId);
+    const opening = f.ledger.sessionPreamble(id)!;
+    expect(opening).toContain("分叉时状态未知");
+    expect(opening).not.toContain("授权已撤销");
+    expect(opening).not.toContain("仅本次运行已批准");
+    expect(f.ledger.hubCall(id, "search", { at: approval.messageId!, around: 0 }).text).toContain("授权已撤销");
+  });
+
   it("rejects an implicit request without creating a Worker", () => {
     expect(() => f.dispatch({ caps: "inherit", allow: undefined })).toThrow(/Computer Use/);
     expect(f.db.all("SELECT id FROM workers")).toEqual([]);

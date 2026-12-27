@@ -293,5 +293,5 @@ it("keeps legacy, conditional and revoked answers distinct from a bare selection
   expect(status({ answered: true, answerNote: "为什么？" })).not.toContain("ask show");
   expect(status({ answered: true, closed: true, chosenOption: "Ended with the Worker",
     appApprovalRef: { approvalId: 4, workerId: 3, appId: "app", appName: "App" } })).toContain("授权已撤销");
-  expect(formatGenerationMessage(card({ answered: true, chosenOption: "同意" }), 2, { forkTime: 1 })).not.toContain("同意");
+  expect(formatGenerationMessage(card({ answered: true, chosenOption: "同意" }), 2, { forkCut: 10 })).toContain("分叉时状态未知");
 });

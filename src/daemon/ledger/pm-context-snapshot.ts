@@ -177,7 +177,7 @@ export function collectPmContextSnapshot(db: Db, input: PmContextSnapshotInput):
   const anchor = generationAnchorOfDb(db, pmConversationId, upTo, input.sourceSessionId ?? targetSessionId);
   const history = collectGenerationEntriesNewestFirst(generationMessagesNewestFirstOf(db, pmConversationId, anchor.cutMessageId, targetSessionId,
     upTo), { db, targetSessionId, maxBytes: Math.max(input.maxHistoryBytes, 0),
-      ...(input.upToMessageId != null ? { forkTime: input.at } : {}) });
+      ...(input.upToMessageId != null ? { forkCut: input.upToMessageId } : {}) });
   return { anchor, historyEntriesNewestFirst: history.entries, historyTruncated: history.truncated,
     priorSessions: priorGenerationSessionsOfDb(db, pmConversationId, anchor.startSessionId, targetSessionId),
     ...livePmContext(db, pmId, input.at), runningTurn: input.sourceSessionId ? runningTurnSummaryOf(db, input.sourceSessionId, input.at, upTo) : null };

@@ -86,7 +86,7 @@ const SKILLS_INDEX_HEADING = "## 上一个会话加载过的技能（索引，�
 const SKILLS_INDEX_INTRO = "以下是上一个会话用过的技能路径，不再整段贴正文；需要时直接读取对应文件或重新调用技能：";
 const MISSING_SKILLS_PREFIX = "读不到了（文件没了或不在技能目录里）：";
 const SUMMARY_CUT_NOTE = "\n\n（交接摘要已按预算截断）";
-const LEGACY_CUT_NOTE = "\n\n（旧版开场说明超长，已按预算截断）";
+const LEGACY_OMITTED = `（旧版开场说明超出预算，已省略。可用 \`${HUB_COMMAND} search\` 回查对话。）`;
 const SEP_BYTES = 2;
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
@@ -406,22 +406,25 @@ function fitHistoryToBudget(
   return { text, truncated: omitted !== undefined };
 }
 
-function estimateChronologicalSectionBytes(
+function historyBudgetNeeds(
   heading: string,
   entriesNewestFirst: readonly HistoryEntry[],
   emptyText: string,
   maxBytes: number,
-): number {
+): { total: number; throughUser: number } {
   const headBytes = utf8Bytes(heading) + SEP_BYTES;
   if (entriesNewestFirst.length === 0) {
-    return Math.min(maxBytes, headBytes + utf8Bytes(emptyText));
+    return { total: Math.min(maxBytes, headBytes + utf8Bytes(emptyText)), throughUser: 0 };
   }
   let total = headBytes;
+  let throughUser = 0;
   for (let i = 0; i < entriesNewestFirst.length; i++) {
-    total += (i > 0 ? SEP_BYTES : 0) + utf8Bytes(historyText(entriesNewestFirst[i]!));
-    if (total >= maxBytes) return maxBytes;
+    const entry = entriesNewestFirst[i]!;
+    total += (i > 0 ? SEP_BYTES : 0) + utf8Bytes(historyText(entry));
+    if (total > maxBytes) return { total: maxBytes, throughUser };
+    if (!throughUser && typeof entry === "object" && entry.sender === "user") throughUser = total;
   }
-  return total;
+  return { total, throughUser };
 }
 
 export function assembleBudgetedPreamble(
@@ -516,18 +519,14 @@ export function assembleBudgetedPreamble(
     const userWordsHeadingOverhead = utf8Bytes(sections.userWordsHeading) + SEP_BYTES;
     const userWordsCapMax = userWordsMaxBytes + userWordsHeadingOverhead;
     const available = Math.max(0, remaining - SEP_BYTES);
-    const historyNeed = estimateChronologicalSectionBytes(
+    const { total, throughUser } = historyBudgetNeeds(
       sections.historyHeading,
       sections.historyEntriesNewestFirst,
       sections.historyEmptyText,
       historyMaxBytes + historyHeadingOverhead,
     );
-    const newest = sections.historyEntriesNewestFirst[0];
-    // A dated copy or lookup hint must not displace the complete latest user message.
-    const newestBytes = typeof newest === "object" && newest.sender === "user" ? utf8Bytes(newest.text) : 0;
-    const reserve = newestBytes > 0 && newestBytes <= historyMaxBytes && newestBytes + historyHeadingOverhead <= available
-      ? newestBytes + historyHeadingOverhead + SEP_BYTES : 0;
-    const share = Math.max(available - historyNeed - SEP_BYTES, Math.floor(available * 0.45));
+    const reserve = throughUser > 0 && throughUser <= available ? throughUser + SEP_BYTES : 0;
+    const share = Math.max(available - total - SEP_BYTES, Math.floor(available * 0.45));
     const userWordsCap = Math.min(userWordsCapMax, share, Math.max(0, available - reserve));
     const fitted = fitHistoryToBudget(
       {
@@ -593,23 +592,9 @@ export function fitLegacyPreambleToBudget(
   const legacyCap = Math.max(0, budgetBytes - liveBytes - (liveBytes > 0 ? SEP_BYTES : 0));
 
   const cleanLegacy = stripLoneSurrogates(legacyPreamble);
-  let fittedLegacy = "";
-  let historyTruncated = false;
-  if (legacyCap > 0 && cleanLegacy !== "") {
-    if (utf8Bytes(cleanLegacy) <= legacyCap) {
-      fittedLegacy = cleanLegacy;
-    } else {
-      historyTruncated = true;
-      const cutNoteBytes = utf8Bytes(LEGACY_CUT_NOTE);
-      fittedLegacy =
-        legacyCap > cutNoteBytes + 64
-          ? `${sliceUtf8HeadSafe(cleanLegacy, legacyCap - cutNoteBytes)}${LEGACY_CUT_NOTE}`
-          : sliceUtf8HeadSafe(cleanLegacy, legacyCap);
-    }
-  }
-
-  const combined = [fittedLegacy, liveText].filter((part) => part !== "").join("\n\n");
-  const text = utf8Bytes(combined) <= budgetBytes ? combined : sliceUtf8HeadSafe(combined, budgetBytes);
+  const historyTruncated = utf8Bytes(cleanLegacy) > legacyCap;
+  const fittedLegacy = historyTruncated ? (utf8Bytes(LEGACY_OMITTED) <= legacyCap ? LEGACY_OMITTED : "") : cleanLegacy;
+  const text = [fittedLegacy, liveText].filter((part) => part !== "").join("\n\n");
   return {
     text,
     totalBytes: utf8Bytes(text),

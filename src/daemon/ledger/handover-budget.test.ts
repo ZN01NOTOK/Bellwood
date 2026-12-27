@@ -359,7 +359,8 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
     it("S4: daemon restart before Turn 1 still enforces agy byte budget on a pre-upgrade oversized handovers.preamble blob", () => {
       const g2 = manualRenew("旧摘要");
       db.run("UPDATE agent_sessions SET vendor = 'agy' WHERE id = ?", g2);
-      db.run("UPDATE handovers SET preamble = ? WHERE to_session_id = ?", `【旧版超长开场】\n${"膨".repeat(80_000)}`, g2);
+      const legacy = `用户：许可${"膨".repeat(800)}仅验收后有效`;
+      db.run("UPDATE handovers SET preamble = ? WHERE to_session_id = ?", legacy, g2);
 
       // Re-open ledger on the same DB to simulate daemon restart before Turn 1.
       const restarted = createLedger(db, {
@@ -368,9 +369,15 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
         userHome,
         launchDir: join(root, "launch"),
       });
-      const reservedBytes = 32 * 1024;
-      const preamble = restarted.sessionPreamble(g2, { reservedBytes })!;
-      expect(utf8Bytes(preamble) + reservedBytes).toBeLessThanOrEqual(AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES);
+      const full = restarted.sessionPreamble(g2)!;
+      expect(full).toContain(legacy);
+      const reservedBytes = AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES - utf8Bytes(full);
+      expect(restarted.sessionPreamble(g2, { reservedBytes })).toBe(full);
+      const preamble = restarted.sessionPreamble(g2, { reservedBytes: reservedBytes + 1 })!;
+      expect(preamble).not.toContain("用户：许可");
+      expect(preamble).toContain("已省略");
+      expect(preamble).toContain("在等用户的提问卡");
+      expect(utf8Bytes(preamble) + reservedBytes + 1).toBeLessThanOrEqual(AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES);
     });
 
     it("S1: preserves both user and model skills across same-generation vendor switches", () => {
@@ -570,13 +577,14 @@ it.each(["用户：未授权盖章", "你：NOT allowed", "用户：🛑 不同�
   },
 );
 
-it("does not spend the latest user message budget on cross-generation references", () => {
+it.each([false, true])("reserves through the latest user message with a newer reply: %s", (hasReply) => {
   const latest = `用户：许可${"x".repeat(601)}仅验收后有效`;
-  const exact = `header\n\nhistory\n\n${latest}`;
+  const replies = hasReply ? [{ sender: "agent" as const, messageId: 9, text: "你：收到" }] : [];
+  const exact = `header\n\nhistory\n\n${latest}${hasReply ? "\n\n你：收到" : ""}`;
   const fit = (extra: number) => assembleBudgetedPreamble({
     header: "header", skillsIndex: null, summaryHeading: "", summaryBody: null,
     userWordsHeading: "dated", userWordsEntriesNewestFirst: ["[#8] lookup", "[#7] earlier"],
-    historyHeading: "history", historyEntriesNewestFirst: [{ sender: "user", messageId: 8, text: latest }, "earlier"],
+    historyHeading: "history", historyEntriesNewestFirst: [...replies, { sender: "user", messageId: 8, text: latest }, "earlier"],
     historyEmptyText: "", historyTruncatedHint: "略", pendingAsksSection: null, agendaSection: null,
   }, { vendor: "agy", maxSingleMessageBytes: utf8Bytes(exact) + extra }).text;
   expect(fit(0)).toBe(exact);

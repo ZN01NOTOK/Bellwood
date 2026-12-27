@@ -78,10 +78,10 @@ export const SYSTEM_EVENT_IN_SWITCH_LOG: Readonly<Record<SystemMessageMeta["even
   "turn.continued": false,
 };
 
-export function formatPmAgentText(message: Message, db?: Db): string {
+export function formatPmAgentText(message: Message, db?: Db, forkCut?: MessageId): string {
   const ask = askOf(message);
   if (ask === null) return message.text;
-  const statusLabel = askHistoryStatus(message, ask, db);
+  const statusLabel = askHistoryStatus(message, ask, db, forkCut);
   if (ask.options !== undefined && ask.options.length > 0) {
     const optsLabel = ask.options
       .map((opt, idx) => `${idx + 1}. ${opt}${ask.recommended === opt ? "（推荐）" : ""}`)
@@ -94,7 +94,7 @@ export function formatPmAgentText(message: Message, db?: Db): string {
 
 interface HistoryContext {
   db?: Db;
-  forkTime?: number;
+  forkCut?: MessageId;
 }
 
 export function formatGenerationMessage(message: Message, targetSessionId: SessionId, context: HistoryContext = {}): string | null {
@@ -108,10 +108,7 @@ export function formatGenerationMessage(message: Message, targetSessionId: Sessi
   }
   if (message.sender === "agent") {
     if (message.kind !== "text" || isHandoverTraffic(message)) return null;
-    if (context.forkTime !== undefined && message.updatedAt > context.forkTime && askOf(message)) {
-      return `你：${message.text}\n[状态：分叉时状态未知]`;
-    }
-    return `你：${formatPmAgentText(message, context.db)}`;
+    return `你：${formatPmAgentText(message, context.db, context.forkCut)}`;
   }
   if (message.sender === "system" && message.kind === "worker") {
     const wm = workerEventOf(message);

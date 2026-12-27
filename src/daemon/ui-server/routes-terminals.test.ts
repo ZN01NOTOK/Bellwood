@@ -52,6 +52,7 @@ function makeStubManager() {
   const attach = vi.fn(() => true);
   const end = vi.fn(async (id: string) => id === "term-1");
   const manager: TerminalManager = {
+    designAvailable: () => true,
     open,
     list,
     get,
@@ -125,6 +126,7 @@ describe("terminal ui-server routes, auth, CSRF, and mesh scope (T7, T8, T9, T12
     expect(listRes.statusCode).toBe(200);
     const listed = listRes.json() as ListTerminalsResponse;
     expect(listed.terminals).toHaveLength(1);
+    expect(listed.designAvailable).toBe(true);
     expect(listed.terminals[0]?.id).toBe("term-1");
   });
 

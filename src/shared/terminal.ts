@@ -66,6 +66,7 @@ export interface OpenTerminalResponse {
 }
 
 export interface ListTerminalsResponse {
+  readonly designAvailable?: boolean;
   readonly terminals: readonly TerminalSessionSummary[];
 }
 

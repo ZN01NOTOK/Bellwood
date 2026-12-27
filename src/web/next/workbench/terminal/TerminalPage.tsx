@@ -20,11 +20,15 @@ export function TerminalPage({ project, onBack, onClose }: {
   const id = `${project.device}:${project.pmId}:${state.requestSeq}`;
   const foot = !project.online ? (
     <EndBar id={id}>Offline</EndBar>
+  ) : page.ending ? (
+    <EndBar id={id}>Ending terminal…</EndBar>
+  ) : page.endFailed ? (
+    <EndBar id={id} action={{ label: "Retry end", onClick: page.end }}>Couldn’t end terminal</EndBar>
   ) : design?.asking ? (
     <PermissionStrip
       id={`${id}:design:${page.running}`} takeFocus stops={page.running}
       deny={{ label: "Cancel", onClick: design.cancel }}
-      allow={page.running ? { label: "End", busy: page.ending, onClick: page.end } : { label: "Open", onClick: design.launch }}
+      allow={page.running ? { label: "End", onClick: page.end } : { label: "Open", onClick: design.launch }}
       details={page.running ? "This stops any work in this terminal." : `Uses the CLI account and project settings in ${design.path}`}
     >
       {page.running ? `End this terminal to make room for ${DESIGN.name}?` :
@@ -67,7 +71,8 @@ export function TerminalPage({ project, onBack, onClose }: {
       ))}
       actions={
         <>
-          {design && <TargetButton size="small" aria-label={DESIGN.name} title={DESIGN.name} off={design.asking || page.ending} onClick={design.ask}>Design</TargetButton>}
+          {design && <TargetButton size="small" aria-label={DESIGN.name} off={!design.available || design.asking} onClick={design.ask}
+            title={design.available ? DESIGN.name : `${DESIGN.name} unavailable. Check the app and CLI on this computer.`}>Design</TargetButton>}
           <TargetIconButton aria-label="Clear terminal" disabled={!screen || screen.opening} onClick={page.clear}><Eraser /></TargetIconButton>
           <TargetIconButton aria-label="End terminal" disabled={!page.running || page.ending} aria-busy={page.ending} onClick={page.end}><Square /></TargetIconButton>
         </>

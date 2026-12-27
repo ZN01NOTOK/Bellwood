@@ -30,6 +30,7 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
   const buffer = useRef<TerminalInputBuffer | null>(null);
   const [pendingFolder, setPendingFolder] = useState<number | null>(null);
   const [goneSeq, setGoneSeq] = useState(0);
+  const [designAvailable, setDesignAvailable] = useState(false);
   const detach = useCallback(() => {
     seq.current++;
     buffer.current?.close();
@@ -62,6 +63,7 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
   };
 
   const [ending, setEnding] = useState(false);
+  const [endFailed, setEndFailed] = useState(false);
   const end = async (keepOutput = false) => {
     const id = state.terminalId;
     if (!id || ending) return;
@@ -69,15 +71,23 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
     setPendingFolder(null);
     setEnding(true);
     try {
-      await client.endTerminal(id);
+      await client.endTerminal(id).catch(async (err) => {
+        // A lost End response can leave a retry pointing at a terminal already removed.
+        if (!endFailed || err?.status !== 404) throw err;
+        const list = await client.listTerminals(pmId);
+        if (requestSeq === seq.current) setDesignAvailable(list.designAvailable === true);
+        if (list.terminals.some((t) => t.id === id || t.status !== "exited")) throw err;
+      });
       onReplaced?.(id);
       refresh();
-      if (seq.current !== requestSeq) return;
+      if (seq.current !== requestSeq && (!keepOutput || store.getState().terminalId !== id)) return;
+      setEndFailed(false);
       buffer.current?.close();
       if (keepOutput) dispatch({ type: "exited", terminalId: id, reason: "user_ended", signal: null, exitCode: null });
       else dispatch({ type: "ended", terminalId: id });
     } catch {
-      if (seq.current !== requestSeq) return;
+      if (seq.current !== requestSeq && (!keepOutput || store.getState().terminalId !== id)) return;
+      if (keepOutput) setEndFailed(true);
       if (keepOutput) buffer.current?.close();
       dispatch({ type: "disconnected", terminalId: id, message: "Could not end terminal" });
     } finally {
@@ -86,6 +96,7 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
   };
 
   const openDesign = async (folderId: number) => {
+    if (!designAvailable || ending || endFailed) return;
     const target = { kind: "folder", folderId } as const;
     const request = begin(target, true);
     try {
@@ -114,16 +125,26 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
     }
   };
 
+  const checkDesign = async () => {
+    const requestSeq = seq.current;
+    setDesignAvailable(false);
+    const list = await client.listTerminals(pmId).catch(() => null);
+    if (requestSeq === seq.current) setDesignAvailable(list?.designAvailable === true);
+  };
+
   /** Looks before it starts anything. A shell that this window remembers and its computer no longer has is reported as gone, not replaced. */
-  const resume = async (target: TerminalTarget, lastId: TerminalId | null) => {
-    const request = begin(target);
+  const resume = async (target: TerminalTarget, lastId: TerminalId | null, designOnly = false) => {
+    const request = begin(target, designOnly || undefined);
+    setDesignAvailable(false);
     const { requestSeq } = request;
     try {
-      const { terminals } = await client.listTerminals(pmId);
+      const { terminals, designAvailable } = await client.listTerminals(pmId);
       if (seq.current !== requestSeq || store.getState().phase === "error") return;
-      const found = terminals.find((t) => t.pmId === pmId && t.status !== "exited") ??
-        terminals.find((t) => t.pmId === pmId && t.id === lastId);
-      if (!found && lastId !== null) {
+      setDesignAvailable(designAvailable === true);
+      const matches = terminals.filter((t) => t.pmId === pmId && (!designOnly ||
+        (t.design && target.kind === "folder" && t.folderId === target.folderId && (lastId === null || lastId === t.id))));
+      const found = matches.find((t) => t.status !== "exited") ?? matches.find((t) => t.id === lastId);
+      if (!found && (lastId !== null || designOnly)) {
         buffer.current?.close();
         setGoneSeq(requestSeq);
         return;
@@ -144,10 +165,13 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
     restartTarget: resolveNextTerminalTarget(folders, state.target),
     open,
     openDesign,
+    designAvailable,
+    checkDesign,
     resume,
     detach,
     end,
     ending,
+    endFailed,
   };
 }
 

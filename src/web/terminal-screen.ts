@@ -64,7 +64,7 @@ export function useTerminalScreen(element: RefObject<HTMLDivElement | null>, { i
     terminal.loadAddon(fit);
     terminal.open(host);
     const unsubscribe = useResolvedTheme.subscribe((theme) => { terminal.options.theme = look.themeOf(theme); });
-    terminal.attachCustomKeyEventHandler((event) => !isTerminalToggleShortcut(event));
+    terminal.attachCustomKeyEventHandler((event) => !isTerminalToggleShortcut(event) && buffer.acceptsKey(event));
     onInputReady({ focus: () => terminal.focus(), clear: () => { terminal.clear(); terminal.focus(); } });
     terminal.onData((data) => buffer.send(data));
     let sizedFor = "";

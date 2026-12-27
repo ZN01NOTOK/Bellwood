@@ -17,7 +17,9 @@ const openRequest = z.strictObject({
 export function registerTerminalRoutes(routes: FastifyInstance, c: UiCtx): void {
   const manager = c.opts.terminals;
   if (!manager) return;
-  routes.get("/api/pms/:id/terminals", async (req) => ({ terminals: manager.list(idParam(req.params, "PM")) }));
+  routes.get("/api/pms/:id/terminals", async (req) => ({
+    terminals: manager.list(idParam(req.params, "PM")), designAvailable: manager.designAvailable(),
+  }));
   routes.post("/api/pms/:id/terminals", async (req, reply) => {
     const input = parseWithSchema(openRequest, req.body === undefined ? {} : req.body);
     try {

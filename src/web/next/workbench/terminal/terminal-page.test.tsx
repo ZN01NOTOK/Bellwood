@@ -10,7 +10,7 @@ import { AreaRoot } from "../../../ui/area.tsx";
 import { TerminalPage } from "./TerminalPage.tsx";
 import { TerminalHistory } from "./terminal-history.ts";
 
-const keys = vi.hoisted(() => ({ send: (_data: string) => {} }));
+const keys = vi.hoisted(() => ({ send: (_data: string) => {}, accept: (_event: KeyboardEvent) => true }));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     options = {};
@@ -24,7 +24,7 @@ vi.mock("@xterm/xterm", () => ({
     dispose() { this.output.remove(); }
     focus() {}
     loadAddon() {}
-    attachCustomKeyEventHandler() {}
+    attachCustomKeyEventHandler(accept: typeof keys.accept) { keys.accept = accept; }
   },
 }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
@@ -48,7 +48,7 @@ beforeEach(() => {
     close = vi.fn();
     constructor() { sockets.push(this as unknown as WebSocket); }
   });
-  vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [shell] });
+  vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [shell], designAvailable: true });
   vi.spyOn(localClient, "openTerminal").mockResolvedValue({ terminal: shell, reused: false });
   vi.spyOn(localClient, "endTerminal").mockResolvedValue(undefined);
 });
@@ -81,6 +81,103 @@ function click(name: string) {
   now += SETTLE_MS;
   fireEvent.click(button(name));
 }
+
+function enter(repeat: boolean) {
+  const event = new KeyboardEvent("keydown", { key: "Enter", repeat, cancelable: true });
+  if (keys.accept(event)) keys.send("\r");
+  return event.defaultPrevented;
+}
+
+it("keeps ordinary Enter repeats but stops them in Design after ready until a fresh press", async () => {
+  const view = page();
+  const old = await ready();
+  const frame = JSON.stringify({ type: "input", data: "\r" });
+  enter(true);
+  expect(old.send).toHaveBeenCalledWith(frame);
+  const draft = { ...shell, id: "draft", design: true } as const;
+  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [draft], designAvailable: true });
+  for (const count of [2, 3]) {
+    view.online(false);
+    view.online(true);
+    const socket = await ready(count, draft);
+    expect(enter(true)).toBe(true);
+    expect(socket.send).not.toHaveBeenCalledWith(frame);
+    enter(false);
+    expect(socket.send).toHaveBeenCalledWith(frame);
+  }
+});
+
+it("waits for End after an early exit and keeps a failed cleanup visible until retry succeeds", async () => {
+  const view = page();
+  const socket = await ready();
+  let fail!: (error: Error) => void;
+  vi.mocked(localClient.endTerminal).mockReturnValueOnce(new Promise<void>((_, reject) => { fail = reject; }));
+  click("Claude Design");
+  click("End");
+  const frame: TerminalServerFrame = { type: "exited", terminalId: shell.id, exitCode: 0, signal: null, reason: "user_ended" };
+  act(() => socket.onmessage!(new MessageEvent("message", { data: JSON.stringify(frame) })));
+  expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Restart" })).toBeNull();
+  await act(async () => fail(new Error("reap failed")));
+  expect(screen.getByText("Couldn’t end terminal")).toBeInTheDocument();
+  view.online(false);
+  view.online(true);
+  expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+  click("Retry end");
+  await screen.findByText("The terminal closed");
+  expect(localClient.endTerminal).toHaveBeenCalledTimes(2);
+  expect(localClient.openTerminal).not.toHaveBeenCalled();
+});
+
+it("does not treat a missing retry target as success while the service still lists it", async () => {
+  page();
+  await ready();
+  vi.mocked(localClient.endTerminal).mockRejectedValueOnce({ code: "network" }).mockRejectedValue({ status: 404 });
+  click("Claude Design");
+  click("End");
+  await screen.findByRole("button", { name: "Retry end" });
+  click("Retry end");
+  await screen.findByRole("button", { name: "Retry end" });
+  expect(localClient.listTerminals).toHaveBeenCalledTimes(2);
+  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [] });
+  click("Retry end");
+  await screen.findByText("The terminal closed");
+  expect(button("Claude Design")).toHaveAttribute("aria-disabled", "true");
+  expect(localClient.openTerminal).not.toHaveBeenCalled();
+});
+
+it("requires support from the connected terminal service before offering to end a shell", async () => {
+  const view = page();
+  await ready();
+  click("Claude Design");
+  expect(button("End")).toBeInTheDocument();
+  for (const list of [{ terminals: [shell] }, { terminals: [shell], designAvailable: false }]) {
+    view.online(false);
+    vi.mocked(localClient.listTerminals).mockResolvedValue(list);
+    view.online(true);
+    await ready(sockets.length + 1);
+    expect(button("Claude Design")).toHaveAttribute("aria-disabled", "true");
+    click("Claude Design");
+    expect(screen.queryByRole("button", { name: "End" })).toBeNull();
+  }
+  expect(localClient.endTerminal).not.toHaveBeenCalled();
+});
+
+it("checks a failed launch without creating a replacement shell", async () => {
+  page();
+  await ready();
+  click("End terminal");
+  await screen.findByText("The terminal closed");
+  vi.mocked(localClient.openTerminal).mockRejectedValueOnce({ code: "unavailable" });
+  click("Claude Design");
+  click("Open");
+  await screen.findByRole("button", { name: "Check terminal" });
+  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [] });
+  click("Check terminal");
+  await screen.findByRole("button", { name: "Open shell" });
+  expect(button("Claude Design")).toHaveAttribute("aria-disabled", "true");
+  expect(localClient.openTerminal).toHaveBeenCalledOnce();
+});
 
 it("separates ending a shell from opening Design and drops early Enter on attach and reconnect", async () => {
   const view = page();
@@ -133,6 +230,7 @@ it("withdraws confirmation offline and retries only after another explicit Open"
   await screen.findByRole("button", { name: "Check terminal" });
   view.online(false);
   view.online(true);
+  await waitFor(() => expect(button("Claude Design")).not.toHaveAttribute("aria-disabled", "true"));
   click("Claude Design");
   expect(localClient.openTerminal).toHaveBeenCalledOnce();
   click("Open");

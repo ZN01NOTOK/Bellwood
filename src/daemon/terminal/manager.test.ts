@@ -280,10 +280,13 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     await expect(manager.open(1, draft)).rejects.toThrow();
     expect(ptyDriver.spawned[0]!.writes).toEqual(["user input"]);
     await manager.end(shell.terminal.id);
+    expect(manager.designAvailable()).toBe(false);
     await expect(manager.open(1, draft)).rejects.toMatchObject({ code: "unavailable" });
     binary = "./claude.exe";
+    expect(manager.designAvailable()).toBe(false);
     await expect(manager.open(1, draft)).rejects.toMatchObject({ code: "unavailable" });
     binary = join(tmpDir, "claude.exe");
+    expect(manager.designAvailable()).toBe(true);
     const { terminal } = await manager.open(1, draft);
     expect(terminal.design).toBe(true);
     expect((await manager.open(1, draft)).terminal.id).toBe(terminal.id);
@@ -297,6 +300,26 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
       env: { CLAUDE_CODE_ARTIFACT_AUTO_OPEN: "0" },
     });
     expect(ptyDriver.spawned[1]!.writes).toEqual([]);
+    await manager.shutdown();
+  });
+
+  it("reports exit before reaping finishes and retries a failed cleanup on the same terminal", async () => {
+    let fail!: (error: Error) => void;
+    const cleanup = new Promise<void>((_, reject) => { fail = reject; });
+    const reapTagged = vi.fn(async () => {}).mockReturnValueOnce(cleanup);
+    const manager = createTerminalManager({ db, targets: resolver, ptyDriver, tagNonce: "boot99", reapTagged });
+    const { terminal } = await manager.open(1);
+    const socket = new FakeTerminalSocket();
+    manager.attach(terminal.id, socket);
+    const ending = manager.end(terminal.id);
+    expect(socket.parsedFrames().at(-1)).toMatchObject({ type: "exited", terminalId: terminal.id });
+    await expect(manager.open(1)).rejects.toMatchObject({ statusCode: 409 });
+    fail(new Error("reap failed"));
+    await expect(ending).rejects.toThrow("reap failed");
+    expect(manager.get(terminal.id)?.status).toBe("exited");
+    expect(await manager.end(terminal.id)).toBe(true);
+    expect(reapTagged).toHaveBeenCalledTimes(2);
+    expect(manager.get(terminal.id)).toBeNull();
     await manager.shutdown();
   });
 

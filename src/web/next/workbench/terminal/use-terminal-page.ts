@@ -20,7 +20,8 @@ export function useTerminalPage({ device, pmId, folders, online, history }: Term
   const input = useRef<TerminalInput | null>(null);
   const ready = useCallback((next: TerminalInput | null) => { input.current = next; }, []);
   const [designFolder, setDesignFolder] = useState<number | null>(null);
-  const { state, dispatch, buffer, isGone, pendingFolder, setPendingFolder, restartTarget, open, openDesign, resume, detach, end, ending } = useProjectTerminal({
+  const { state, dispatch, buffer, isGone, pendingFolder, setPendingFolder, restartTarget, open, openDesign,
+    designAvailable, checkDesign, resume, detach, end, ending, endFailed } = useProjectTerminal({
     pmId, folders,
     onRequest: () => {
       const remember = history.claim(device, pmId);
@@ -35,9 +36,10 @@ export function useTerminalPage({ device, pmId, folders, online, history }: Term
   const closed = isGone || phase === "exited" || (phase === "disconnected" && state.errorMessage === TERMINAL_MISSING);
   const disconnected = phase === "disconnected";
   const retry = () => {
-    if (!online) return;
+    if (!online || ending || endFailed) return;
     const last = requestedNew.current && phase === "error" && !terminalId ? null : history.last(device, pmId);
-    void resume(resolveNextTerminalTarget(folders, last?.target ?? state.target), last?.id ?? null);
+    if (state.design && state.target) void resume(state.target, terminalId, true);
+    else void resume(resolveNextTerminalTarget(folders, last?.target ?? state.target), last?.id ?? null);
   };
 
   // Keep the old screen mounted but never give its socket or input queue to a new connection.
@@ -50,13 +52,14 @@ export function useTerminalPage({ device, pmId, folders, online, history }: Term
       setPaused(true);
     } else {
       setPaused(false);
-      if (!closed && !(state.design && phase === "error") && state.errorMessage !== TERMINAL_TAKEN_OVER) retry();
+      if (closed || ending || endFailed || (state.design && phase === "error")) void checkDesign();
+      else if (state.errorMessage !== TERMINAL_TAKEN_OVER) retry();
     }
   });
   useLayoutEffect(() => { connectionChanged(); }, [online]);
   const attached = online && !paused && !closed && (phase === "running" || phase === "connecting");
   const running = attached && phase === "running";
-  const selectable = online && !ending && (running || closed);
+  const selectable = online && !ending && !endFailed && (running || closed);
   const header = terminalHeaderModel(state, folders);
   const title = header.kind === "label" ? header.label : header.options.find((option) => option.key === header.selectedKey)?.label ?? "~";
   const options = folders.length > 1 && header.kind === "select" ? header : null;
@@ -64,14 +67,15 @@ export function useTerminalPage({ device, pmId, folders, online, history }: Term
   const folderId = state.target?.kind === "folder" ? state.target.folderId : null;
   const folder = folders.find((f) => f.id === folderId && f.removedAt == null);
   const designFailed = state.design && phase === "error";
-  const canDesign = online && pending === null && (closed || designFailed || (running && !state.design));
+  const canDesign = online && !ending && !endFailed && pending === null && (closed || designFailed || (running && !state.design));
   const design = canDesign && folder ? {
     path: folder.path,
-    asking: designFolder === folder.id,
-    ask: () => setDesignFolder(folder.id),
+    available: designAvailable,
+    asking: designAvailable && designFolder === folder.id,
+    ask: () => { if (designAvailable) setDesignFolder(folder.id); },
     cancel: () => setDesignFolder(null),
     launch: () => {
-      if (running || designFolder !== folder.id) return;
+      if (!designAvailable || running || designFolder !== folder.id) return;
       setDesignFolder(null);
       requestedNew.current = true;
       void openDesign(folder.id);
@@ -92,7 +96,11 @@ export function useTerminalPage({ device, pmId, folders, online, history }: Term
   };
   return {
     state, title, options, design, designFailed, selectable: selectable && !design?.asking, pending, select, confirm, cancel: () => setPendingFolder(null),
-    closed, disconnected, running, ending, end: () => void end(true),
+    closed, disconnected, running, ending, endFailed,
+    end: () => {
+      if (endFailed) setDesignFolder(null);
+      void end(true);
+    },
     clear: () => input.current?.clear(),
     restart: () => start(restartTarget),
     retry: () => { setPaused(false); retry(); },

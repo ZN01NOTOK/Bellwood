@@ -94,6 +94,7 @@ export interface TerminalActivityWaitOptions {
 }
 
 export interface TerminalManager {
+  designAvailable(): boolean;
   /**
    * Precondition: pmId identifies an active unarchived PM (with attached project folders, or folderless using the user's home directory).
    * Postcondition: returns the PM's live terminal (reusing it when the resolved target matches) or spawns a new PTY within daemon concurrency caps; throws TerminalManagerError with conflict, not_found, busy, unavailable, or shutting_down otherwise.
@@ -185,7 +186,12 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
   };
   const lookup = (id: TerminalId) => active.get(id) ?? retained.get(id)?.session;
   const forPm = (pmId: PmId) => [...active.values()].filter((s) => s.summary.pmId === pmId);
+  const designProgram = () => {
+    const path = options.designBinary?.();
+    return path && isAbsolute(path) && (process.platform !== "win32" || /\.exe$/i.test(path)) ? path : null;
+  };
   return {
+    designAvailable: () => !closing && designProgram() !== null,
     async open(pmId, input = {}) {
       if (closing) throw new TerminalManagerError("shutting_down", 503, "Terminal service is stopping");
       const sessions = forPm(pmId);
@@ -234,8 +240,8 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
       const tag = makeTerminalOwnerTag(tagId, options.tagNonce, undefined, resolved.target);
       const base = options.baseEnv ?? process.env;
       const env = buildTerminalEnv(base, { ownerTag: makeTerminalOwnerTag(tagId, options.tagNonce, options.parentTag, resolved.target) });
-      const program = input.design ? options.designBinary?.() : null;
-      if (input.design && (!program || !isAbsolute(program) || (process.platform === "win32" && !/\.exe$/i.test(program)))) {
+      const program = input.design ? designProgram() : null;
+      if (input.design && !program) {
         throw new TerminalManagerError("unavailable", 501, "Design requires a local executable");
       }
       const shell = program ? designTerminal(program, env) : { ...resolveInteractiveShell(base), env };

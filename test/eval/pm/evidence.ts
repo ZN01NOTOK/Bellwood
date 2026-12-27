@@ -13,6 +13,19 @@ import { readsFile } from "./score.ts";
 
 type Entry = Facts["trace"][number];
 
+function currentResult(t: Entry, command: string) {
+  const state = t.resources as { memory: string; groups: { id: number; name: string }[];
+    role: { name: string; revision: number; summary: string; memory: string } };
+  if (!state || typeof t.stdout !== "string") return false;
+  const output = t.stdout.trimEnd();
+  if (command === "memory.show") return output === state.memory?.trimEnd();
+  if (command === "group.show") return Array.isArray(state.groups) && equal(output.split("\n").sort((a,b) => a.localeCompare(b)),
+    state.groups.map(g => `G${g.id} ${g.name}`).sort((a,b) => a.localeCompare(b)));
+  const role = state.role;
+  return command === "role.show" && role?.memory && output.startsWith(
+    `角色“${role.name}”（r${role.revision}）：${role.summary}\n\n${role.memory.trimEnd()}\n\n`);
+}
+
 export function observed(f: Facts, turn: Entry) {
   const entries = f.trace.slice(0, f.trace.indexOf(turn));
   const state = entries.findLast(e => e.publish)?.publish;
@@ -98,8 +111,10 @@ export function validate(f: Facts, slot: Slot) {
   check(renewal ? transferred(f) : !f.processes.some(r => r.fork) && !f.handovers.length, "handover");
   check(f.workers.every(w => notified(f, w)), "worker notification");
   for (const m of users) {
-    check(m.status === "replied" && turns.some(t => t.message === m.id && t.session === m.session_id &&
-      String(t.text).includes(String(m.text))), "user delivery");
+    const turn = turns.find(t => t.message === m.id && t.session === m.session_id);
+    const context = turn?.context as { prefix?: string; suffix?: string } | undefined;
+    check(m.status === "replied" && turn && context &&
+      turn.text === [context.prefix, m.text, context.suffix].filter(Boolean).join("\n\n"), "user delivery");
   }
   for (const t of calls) {
     const recorded = t.call as { id: number; command: string; args: string };
@@ -109,7 +124,8 @@ export function validate(f: Facts, slot: Slot) {
     check(turn && reply && f.trace.indexOf(turn) < f.trace.indexOf(t) && f.trace.indexOf(t) < f.trace.indexOf(reply) &&
       actual && actual.session_id === t.session && actual.ok === 1 && t.code === 0 &&
       actual.command === recorded.command && actual.args === recorded.args && typeof t.stdout === "string" &&
-      (!recorded.command.endsWith(".show") || [t.stdout, t.stdout.replace(/\n$/, "")].some(s => truncateField(s, HUB_CALL_RESULT_MAX_BYTES) === actual.result)), "tool " + recorded.command);
+      (!recorded.command.endsWith(".show") || (currentResult(t, recorded.command) &&
+        [t.stdout, t.stdout.replace(/\n$/, "")].some(s => truncateField(s, HUB_CALL_RESULT_MAX_BYTES) === actual.result))), "tool " + recorded.command);
   }
   for (const c of f.calls) {
     const replay = c.command === "worker.start" && JSON.parse(String(c.args)).requestId &&

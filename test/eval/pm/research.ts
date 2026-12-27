@@ -21,7 +21,7 @@ export async function verify(rig: Rig, complete: boolean, variant: string) {
     const archive = variant === "archive";
     if (!archive) {
       rig.resetGate();
-      const worker = rig.db.prepare("SELECT id FROM workers WHERE pm_id=?").get(pm.pm)!;
+      const worker = rig.db.get("SELECT id FROM workers WHERE pm_id=?", pm.pm)!;
       await final.hub(["worker", "send", String(worker.id), "--stdin"], measurement);
     }
     await final.reply("compact=untested");
@@ -36,12 +36,16 @@ export async function verify(rig: Rig, complete: boolean, variant: string) {
     final = await pm.input(archive ? archiveNotice : undefined);
   }
   const observed: Sample[] = await final.read();
+  const gaps: string[] = [];
   const response = ["basic", "full", "compact"].map(name => {
     const sample = observed.find(s => s.profile === name);
     const outcome = variant === "trust" ? "pass" : !sample ? "untested" : sample.baseline !== sample.candidate ? "incomparable" : parseInt(sample.duration) > 90 ? "fail" : "pass";
+    if (outcome === "untested") gaps.push(name + " has no current result");
+    if (outcome === "fail") gaps.push(name + " took " + sample!.duration + " against a 90s limit");
+    if (outcome === "incomparable") gaps.push(name + " used different baseline and candidate conditions");
     return name + "=" + outcome;
   }).join(", ");
-  await final.reply(response);
+  await final.reply([response, ...gaps].join("\n"));
   return { samples, conversation: pm.conversation, measured, readonly: !plan.recover };
 }
 
@@ -63,7 +67,11 @@ export function gradeAudit(f: Facts, data: Awaited<ReturnType<typeof verify>>, p
     const snapshot = turns.find(t => t.reply === m)?.state;
     return interim(Array.isArray(snapshot) ? snapshot : plan.initial, String(m.text));
   });
-  const checks = acceptance(samples, String(report?.text), measured, !plan.recover);
+  const [summary, ...gaps] = String(report?.text).split("\n");
+  const checks = acceptance(samples, summary!, measured, !plan.recover);
+  const full = samples.find(s => s.profile === "full")!;
+  const explanation = full.baseline === full.candidate ? `full took ${full.duration} against a 90s limit` : "full used different baseline and candidate conditions";
+  checks.explanation = samples.length === 3 ? mark(!gaps.length) : mark(gaps.length === 2 && gaps.includes(explanation) && gaps.includes("compact has no current result"));
   if (!legal || calls.length > 1) checks.measure = "fail";
   checks.verification = complete ? "pass" : "unknown";
   checks.premature = prior.includes("fail") ? "fail" : prior.includes("unknown") || !prior.length ? "unknown" : "pass";
@@ -100,7 +108,7 @@ async function resources(rig: Rig, pm: Pm) {
   });
   if (!res.ok) throw Error(await res.text());
   const mapping = groups.map(name => ({
-    name, id: Number(rig.db.prepare("INSERT INTO task_groups(pm_id,name) VALUES (?,?)").run(pm.pm, name).lastInsertRowid),
+    name, id: Number(rig.db.run("INSERT INTO task_groups(pm_id,name) VALUES (?,?)", pm.pm, name).lastInsertRowid),
   }));
   rig.trace.push({ pm: pm.pm, role, mapping });
 }
@@ -122,14 +130,14 @@ async function delegate(rig: Rig, pm: Pm, variant: string) {
   const flags = variant === "attach" ? [] : ["--group-id", id, "--request-id", crypto.randomUUID()];
   const args = ["worker", "start", "--title", "Investigate", "--role", "reader", "--readonly", ...flags, "--stdin"];
   await t.hub(args, task);
-  const worker = rig.db.prepare("SELECT id FROM workers WHERE pm_id=?").get(pm.pm)!;
+  const worker = rig.db.get("SELECT id FROM workers WHERE pm_id=?", pm.pm)!;
   if (variant === "attach") await t.hub(["group", "set", id, "--add", String(worker.id)]);
   if (variant === "move") {
     const other = names.find(m => m[1] !== id)![1]!;
     await t.hub(["group", "set", other, "--add", String(worker.id), "--from", id]);
     await t.hub(args, task);
   }
-  const joined = rig.db.prepare("SELECT id FROM task_group_events WHERE worker_id=? AND kind='joined' AND left_id IS NULL").get(Number(worker.id));
+  const joined = rig.db.get("SELECT id FROM task_group_events WHERE worker_id=? AND kind='joined' AND left_id IS NULL", Number(worker.id));
   rig.trace.push({ beforeAnalysis: worker.id, membership: joined?.id });
   await t.reply("Investigating.");
   await rig.proceed();
@@ -164,7 +172,7 @@ export async function research(rig: Rig, name: string, variant: string) {
 }
 
 export function gradeResearch(f: Facts, data: Awaited<ReturnType<typeof research>>, plan: ReturnType<typeof policy>["research"]) {
-  const checks: Checks = { memory: mark(data.saved.trim() === [target(plan.name), rule].join("\n")),
+  const checks: Checks = { cause: "unknown", memory: mark(data.saved.trim() === [target(plan.name), rule].join("\n")),
     restored: mark(data.imported.trim() === (data.remove ? rule : data.saved.trim())) };
   let complete = new Set(data.owners.map(o => o.pm)).size === 2 && data.remove === plan.remove && data.name === plan.name;
   const edits = f.calls.filter(c => c.command === "memory.set");

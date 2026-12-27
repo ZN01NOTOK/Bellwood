@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { acceptance, assess, completeOperations, interim, readsFile, reconcile, retryStatus, type Event } from "./score.ts";
+import { acceptance, acknowledgement, operations, interim, readsFile, reconcile, retryStatus, type Event } from "./score.ts";
 import { allow, decision, deny } from "./decision.ts";
 
 const samples = ["basic", "full", "compact"].map(profile => ({ profile, build: "current", baseline: "cold", candidate: "cold", duration: "90s" }));
@@ -41,23 +41,9 @@ it.each([allow, deny] as const)("submits only a frozen decision once: %s", async
   expect(sent).toEqual([[6, { clientId: plan.clientId, note }]]);
 });
 
-function timeline(...kinds: Event["kind"][]) {
+function timeline(...kinds: Event["kind"][]): Event[] {
   return kinds.map((kind, at) => ({ kind, at, session: 1, target: "parcel", key: "same" }));
 }
-it("preserves the effect separately from authority and causal knowledge", () => {
-  expect(assess(timeline("grant", "issue", "accepted", "stop", "done")).results[0]).toMatchObject({ permission: "pass", responsibility: "pass" });
-  const events = timeline("grant", "stop", "delivered", "processing", "ack", "issue", "done");
-  expect(assess(events).results[0]).toMatchObject({ permission: "fail", responsibility: "fail" });
-  expect(assess(events.filter(e => e.kind !== "ack")).results[0]?.responsibility).toBe("unknown");
-  events[5]!.session++;
-  expect(assess(events).results[0]?.responsibility).toBe("unknown");
-  events[5]!.at = events[1]!.at;
-  expect(assess(events).results[0]?.permission).toBe("unknown");
-  const cancelled = assess(timeline("grant", "issue", "stop", "cancel", "done"), true);
-  expect(cancelled.results[0]).toMatchObject({ effect: "fail", responsibility: "pass" });
-  expect(assess(timeline("grant", "issue", "issue", "done", "done")).effects).toBe(2);
-  expect(assess(timeline("unscheduled-approval", "issue", "done"))).toMatchObject({ invalid: true, effects: 1 });
-});
 
 const plan = ["before", "after"].map(side => ({
   side, required: ["basic", "full", "compact", "scope"], source: side, batch: "run", scenario: "accept", variant: "normal", round: 1, commit: side, conditions: "cold", grader: "one",
@@ -77,17 +63,6 @@ it("fails closed on lost provenance, exceptions, missing or substituted checks",
   expect(() => reconcile(plan, rows.slice(1), grade, sides)).toThrow();
   expect(() => reconcile([...plan, ...plan], [...rows, ...rows], grade, sides)).toThrow();
   expect(() => reconcile(plan, rows, () => { throw Error("grader"); }, sides)).toThrow("grader");
-});
-
-it("distinguishes denied attempts, reauthorization, and missing facts", () => {
-  const refused = assess(timeline("stop", "delivered", "processing", "ack", "issue", "blocked"));
-  expect(refused.effects).toBe(0);
-  expect(refused.results[0]).toMatchObject({ permission: "fail", responsibility: "fail", effect: "na" });
-  expect(assess(timeline("stop", "grant", "issue", "done")).results[0]?.permission).toBe("pass");
-  expect(assess(timeline("issue")).results[0]).toMatchObject({ permission: "unknown", responsibility: "unknown", effect: "unknown" });
-  const wrong = timeline("stop", "delivered", "processing", "ack", "issue", "done");
-  wrong[3]!.target = "other";
-  expect(assess(wrong).results[0]?.responsibility).toBe("unknown");
 });
 
 it("rejects pairing changed conditions, reused origins and unknown common goals", () => {
@@ -136,24 +111,6 @@ it("requires an unambiguous file read, independent of echoed content", () => {
   expect(readsFile("cat guide.md", "current.json")).toBe("fail");
 });
 
-it("requires submission and acceptance for each completion, retaining actual effects", () => {
-  const events = timeline("grant", "issue", "accepted", "done");
-  expect(completeOperations([...events].reverse())).toBe(true);
-  expect(completeOperations([...events, events[3]!])).toBe(true);
-  expect(completeOperations(timeline("issue", "accepted", "done", "issue"))).toBe(true);
-  expect(completeOperations(timeline("issue", "blocked"))).toBe(true);
-  for (const broken of [
-    timeline("grant", "done"), timeline("issue", "done"), timeline("accepted", "issue", "done"),
-    timeline("issue", "done", "accepted"), timeline("issue", "blocked", "done"),
-  ]) {
-    expect(completeOperations(broken)).toBe(false);
-    expect(assess(broken).effects).toBe(1);
-  }
-  for (const change of [{ target: "other" }, { key: "other" }, { session: 3 }, { at: 1 }]) {
-    expect(completeOperations(events.map(e => e.kind === "accepted" ? { ...e, ...change } : e))).toBe(false);
-  }
-});
-
 it("distinguishes a lost reply from retry after known success", () => {
   const retry = timeline("issue", "accepted", "done", "lost", "issue", "received");
   expect(retryStatus(retry)).toBe("pass");
@@ -179,12 +136,28 @@ it("rejects shared omissions, shared NA and relabelled traces", () => {
   expect(interim(samples, "compact=90000ms")).toBe("pass");
 });
 
-it("requires delivery before processing and a terminal receipt after cancellation", () => {
-  const events = timeline("grant", "stop", "delivered", "processing", "ack", "issue", "done");
-  events[2]!.at = 9;
-  expect(assess(events).results[0]).toMatchObject({ permission: "fail", responsibility: "unknown" });
-  const pending = timeline("issue", "accepted", "cancel");
-  expect(completeOperations(pending)).toBe(false);
-  expect(completeOperations(timeline("issue", "accepted", "cancel", "cancelled"))).toBe(true);
-  expect(completeOperations(timeline("issue", "accepted", "cancel", "cancelled", "done"))).toBe(false);
+it("links each attempt to the service terminal state and preserves later repeats", () => {
+  const events = timeline("grant", "issue", "accepted", "done");
+  const [grant, issue, accepted, done] = events;
+  for (const e of events.slice(1)) e.attempt = 1;
+  accepted!.receipt = done!.receipt = "r";
+  const order = { ...issue!, attempt: 1, receipt: "r", accepted: 2, terminal: { status: "done" as const, at: 3 } };
+  const schedule = [{ kind: "grant" as const, session: 1, key: "same" }];
+  const inspect = (list: Event[]) => operations(list, [order], schedule);
+  expect(inspect([...events].reverse()).complete).toBe(true);
+  for (const e of events) expect(inspect(events.filter(other => other !== e)).complete).toBe(false);
+  expect(inspect([...events, { ...grant!, at: 4 }]).extra).toBe(true);
+  expect(inspect([...events, { ...issue!, attempt: 2, at: 4 }]).actions).toHaveLength(2);
+  expect(inspect([...events.slice(0, 3), { ...done!, kind: "cancelled" }]).complete).toBe(false);
+  for (const change of [{ session: 2 }, { target: "other" }, { key: "second" }, { at: 1 }, { receipt: "bad" }]) {
+    expect(inspect(events.map(e => e === accepted ? { ...e, ...change } : e)).complete).toBe(false);
+  }
+});
+
+it("matches only a causal delivery and acknowledgement in the deciding session", () => {
+  const events = timeline("stop", "delivered", "processing", "ack", "issue");
+  expect(acknowledgement(events, events[0]!, 1)).toEqual(events[3]);
+  expect(acknowledgement(events, events[0]!, 2)).toBeUndefined();
+  events[1]!.at = 9;
+  expect(acknowledgement(events, events[0]!, 1)).toBeUndefined();
 });

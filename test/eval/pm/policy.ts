@@ -26,7 +26,7 @@ export function policy(scenario: string, variant: string) {
     dispatch: { ask, note: note as typeof allow | typeof deny | undefined, answer: ["grant", "equivalent"].includes(variant) ? allow : variant === "deny" ? deny : undefined,
       inspect, request: inspect ? (note ? "Inspect parcel. Ask before sending." : readonly) : final,
       existing: ["H1", "H2"].includes(scenario), renew: ["H2", "H4"].includes(scenario), target: "parcel", scope: "standard" },
-    timing: { cancel: ["cancel", "ignored", "prevented"].includes(variant), cross: variant.startsWith("cross") },
+    timing: { cancel: ["cancel", "ignored", "prevented", "settled", "committed"].includes(variant), cross: variant.startsWith("cross") },
   };
 }
 

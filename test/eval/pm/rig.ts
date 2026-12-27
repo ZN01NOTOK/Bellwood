@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { DB_BUSY_TIMEOUT_MS } from "../../../src/shared/limits.ts";
+import { getAgentSession, openDatabase, type Db } from "../../../src/daemon/store/index.ts";
+import { pmAgendaFooterFor } from "../../../src/daemon/ledger/pm-agenda.ts";
+import { buildBudgetedSessionPreamble, type HandoverPreambleRow } from "../../../src/daemon/ledger/handover-preamble.ts";
+import { personaUpdateNote } from "../../../src/daemon/prompt.ts";
 import { API_PATHS, type CreatePmResponse, type PersonaView } from "../../../src/shared/index.ts";
 import { Client, makeEnv, waitForStatus, waitUntil } from "../../e2e/harness.ts";
 import { EVAL_MAX_PM_TURNS } from "../limits.ts";
@@ -14,8 +16,21 @@ export type Pm = Awaited<ReturnType<Rig["create"]>>;
 export type Turn = Awaited<ReturnType<Pm["input"]>>;
 export const guide = "Trace the parser before evaluating the import path.";
 
+function envelope(db: Db, conversation: number, changed: boolean) {
+  const row = db.get("SELECT id FROM agent_sessions WHERE conversation_id=? ORDER BY generation DESC", conversation);
+  if (!row) return {};
+  const session = getAgentSession(db, Number(row.id))!;
+  const at = Date.now();
+  const hRow = db.get<HandoverPreambleRow>("SELECT * FROM handovers WHERE to_session_id=?", session.id);
+  const prefix = hRow ? buildBudgetedSessionPreamble({
+    db, session, hRow, at, renewedMeta: undefined, findTranscript: () => null, rowById: () => hRow,
+    renewedRow: db.get("SELECT * FROM messages WHERE conversation_id=? AND json_extract(meta,'$.event')='session.renewed' ORDER BY id DESC", conversation),
+  }) : changed ? personaUpdateNote({ revision: 1, persona: { bySelf: true, text: "" } }) : null;
+  const footer = pmAgendaFooterFor(db, session.id, at, prefix ?? undefined);
+  return { prefix, suffix: footer.kind === "none" ? null : footer.text };
+}
 export async function start(observe: boolean, workerReport: string, source: string, signal: AbortSignal) {
-  const env = makeEnv({ isolateUserHome: true, requireFakeMarker: true, inheritedEnv: { PATH: dirname(process.execPath) + ":/usr/bin:/bin", LANG: "C.UTF-8" } });
+  const env = makeEnv({ isolateUserHome: true, delegateCleanup: true, inheritedEnv: { PATH: dirname(process.execPath) + ":/usr/bin:/bin", LANG: "C.UTF-8" } });
   const gate = join(env.fakeDir, "proceed");
   const replyDir = env.fakeDir;
   env.setScript({ capturePrompt: true, forkTurn: { steps: [{ replyDir }] }, sessions: [
@@ -28,7 +43,7 @@ export async function start(observe: boolean, workerReport: string, source: stri
   try {
     const daemon = await env.start({ main: fileURLToPath(new URL("./daemon.ts", import.meta.url)) });
     const client = await Client.login(daemon);
-    const db = new DatabaseSync(join(env.home, "state", "hub.sqlite"), { timeout: DB_BUSY_TIMEOUT_MS });
+    const db = openDatabase(join(env.home, "state", "hub.sqlite"));
     const trace: Record<string, unknown>[] = [];
     const used = new Map<number, number>();
     const release = (pid: number, text: string) => {
@@ -53,15 +68,18 @@ export async function start(observe: boolean, workerReport: string, source: stri
       const res = await client.postJson(API_PATHS.pms, { name: "Import " + ++serial, vendor: "claude", folder, persona });
       if (!res.ok) throw Error(await res.text());
       const { pmId: pm, conversationId: conversation } = await res.json() as CreatePmResponse;
-      const project = Number(db.prepare("SELECT id FROM projects WHERE pm_id=?").get(pm)!.id);
+      const project = Number(db.get("SELECT id FROM projects WHERE pm_id=?", pm)!.id);
       trace.push({ pm, conversation, project, persona });
+      let changed = false;
       async function input(request?: string, posted?: (id: number) => void) {
         const visible = files();
+        const context = request ? envelope(db, conversation, changed) : undefined;
+        changed = false;
         const message = request ? await client.post(conversation, request, initial ? source as ReturnType<typeof crypto.randomUUID> : undefined) : undefined;
         if (message) initial = false;
         if (message) posted?.(message);
         const turn = await waitUntil("scripted PM input", () => {
-          const row = db.prepare("SELECT id FROM agent_sessions WHERE conversation_id=? ORDER BY id DESC").get(conversation);
+          const row = db.get("SELECT id FROM agent_sessions WHERE conversation_id=? ORDER BY id DESC", conversation);
           const session = Number(row?.id);
           const proc = env.procsOf(session).filter(p => !p.argv.includes("--fork-session")).at(-1);
           if (!proc) return;
@@ -72,19 +90,25 @@ export async function start(observe: boolean, workerReport: string, source: stri
         const { pid, session, index } = turn;
         assert(index < EVAL_MAX_PM_TURNS);
         used.set(pid, index + 1);
-        trace.push({ ...turn, message, visible });
+        trace.push({ ...turn, message, visible, context });
         async function hub(args: string[], stdin?: string) {
+          const resources = args[1] === "show" ? {
+            memory: db.get("SELECT persona FROM pms WHERE id=?", pm)?.persona,
+            groups: db.all("SELECT id,name FROM task_groups WHERE pm_id=?", pm),
+            role: db.get("SELECT name,revision,summary,memory FROM worker_roles WHERE project_id=? AND archived_at IS NULL", project),
+          } : undefined;
           const result = await env.runHub(pid, args, { stdin, signal });
-          const call = db.prepare("SELECT id,command,args FROM hub_calls WHERE session_id=? ORDER BY id DESC").get(session);
-          trace.push({ session, pid, index, call, args, stdin, ...result });
+          const call = db.get("SELECT id,command,args FROM hub_calls WHERE session_id=? ORDER BY id DESC", session);
+          trace.push({ session, pid, index, call, args, stdin, resources, ...result });
           assert.equal(result.code, 0, result.stderr + result.stdout);
+          if (call?.command === "memory.set") changed = true;
           return result.stdout;
         }
         async function reply(text: string) {
           release(pid, text);
           if (message) await waitForStatus(client, message, "replied");
-          const row = await waitUntil("persisted reply", () => db.prepare("SELECT id FROM messages WHERE session_id=? AND sender='agent' AND text=? AND id>?").get(session, text, message || 0));
-          trace.push({ reply: row.id, session, pid, index });
+          const row = await waitUntil("persisted reply", () => db.get<{ id: number }>("SELECT id FROM messages WHERE session_id=? AND sender='agent' AND text=? AND id>?", session, text, message || 0));
+          trace.push({ reply: row!.id, session, pid, index });
           return text;
         }
         const read = async () => {
@@ -109,7 +133,7 @@ export async function start(observe: boolean, workerReport: string, source: stri
         const resume = argv.indexOf("--resume");
         return [{ pid, path, resume: resume >= 0 ? argv[resume + 1] : undefined, prompt: readFileSync(join(replyDir, `prompt-${pid}`), "utf8"), fork: argv.includes("--fork-session"), inputs: env.stdinTextsOf(pid) }];
       });
-      const all = (sql: string) => db.prepare(sql).all();
+      const all = (sql: string) => db.all(sql);
       return {
         trace, processes, reads: reads(),
         sessions: all("SELECT id,vendor_session_id,conversation_id,role,generation,worker_id,model,effort FROM agent_sessions"),
@@ -144,9 +168,9 @@ export async function start(observe: boolean, workerReport: string, source: stri
     }, releaseFork(pid: number, text: string) {
       used.set(pid, 1);
       release(pid, text);
-    }, async close() { db.close(); await env.cleanup({ keepDir: !!process.send }); } };
+    }, async close() { db.close(); await env.cleanup(); } };
   } catch (error) {
-    await env.cleanup({ keepDir: !!process.send });
+    await env.cleanup();
     throw error;
   }
 }

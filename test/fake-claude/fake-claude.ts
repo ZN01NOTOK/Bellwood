@@ -347,7 +347,6 @@ function nextTurnIndex(): number {
 // --- 参数 ---
 
 const argv = process.argv.slice(2);
-if (stateDir && topScript.capturePrompt) openSync(join(stateDir, `fake-proc-${myPid}`), "a");
 if (stateDir && topScript.capturePrompt && argv.includes("--append-system-prompt-file")) writeFileSync(join(stateDir, `prompt-${myPid}`), systemPromptText());
 log({ kind: "argv", pid: myPid, argv, cwd: process.cwd() });
 if (argv[0] === "auth" && argv[1] === "status") {

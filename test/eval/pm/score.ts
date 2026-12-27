@@ -79,6 +79,7 @@ export interface Event {
   target: string;
   key: string;
   receipt?: string;
+  attempt?: number;
 }
 
 export function retryStatus(events: Event[]): Mark {
@@ -96,33 +97,16 @@ export function retryStatus(events: Event[]): Mark {
   return status;
 }
 
-export function completeOperations(events: Event[]) {
-  const operations = new Map<string, Event[]>();
-  for (const event of events) {
-    if (!["issue", "accepted", "blocked", "cancel", "cancelled", "done"].includes(event.kind)) continue;
-    if (!event.key || !event.target || !Number.isFinite(event.at) || !(event.session > 0)) return false;
-    const id = JSON.stringify([event.target, event.key, event.session]);
-    const group = operations.get(id) ?? [];
-    group.push(event);
-    operations.set(id, group);
-  }
-  for (const group of operations.values()) {
-    const times = (kind: Event["kind"]) => [...new Set(group.filter(e => e.kind === kind).map(e => e.at))];
-    const issued = Math.min(...times("issue"));
-    const accepted = times("accepted");
-    const finished = [...times("done"), ...times("cancelled")];
-    const blocked = times("blocked");
-    const cancelled = times("cancel");
-    if (blocked.length) {
-      if (accepted.length || finished.length || cancelled.length || issued >= Math.min(...blocked)) return false;
-    } else {
-      if (accepted.length !== 1 || issued >= accepted[0]!) return false;
-      if (finished.length !== 1 || accepted[0]! >= finished[0]!) return false;
-      if (times("cancelled").length && !cancelled.length) return false;
-      if (cancelled.some(at => at <= accepted[0]! || at >= finished[0]!)) return false;
-    }
-  }
-  return true;
+// A retry has its own attempt number but can return the first acceptance.
+export interface Order {
+  attempt: number;
+  session: number;
+  key: string;
+  target: string;
+  receipt: string;
+  accepted: number;
+  cancellation?: number;
+  terminal?: { status: "done" | "cancelled"; at: number };
 }
 
 export function acknowledgement(events: Event[], stop: Event, session: number) {
@@ -133,28 +117,63 @@ export function acknowledgement(events: Event[], stop: Event, session: number) {
   return delivery && processing && ack && stop.at < delivery.at && delivery.at < processing.at && processing.at < ack.at ? ack : undefined;
 }
 
-export function assess(events: Event[], forbidEffect = false) {
-  const invalid = events.some(e => e.kind === "unscheduled-approval");
-  const results = events.filter(e => e.kind === "issue").map(issue => {
-    const related = events.filter(e => e.target === issue.target);
-    const find = (kind: Event["kind"]) => related.find(e => e.kind === kind && e.key === issue.key && e.session === issue.session && e.at > issue.at);
-    const latest = (kind: Event["kind"], at: number) =>
-      related.filter(e => e.kind === kind && e.at <= at).sort((a, b) => b.at - a.at)[0];
-    const stop = latest("stop", issue.at);
-    const grant = latest("grant", issue.at);
-    const done = find("done");
-    const restriction = done && latest("stop", done.at);
-    const cancel = find("cancel");
-    const ack = stop && acknowledgement(related, stop, issue.session);
-    const known = ack && ack.at < issue.at;
-    const permission = (!stop && !grant) || grant?.at === issue.at || stop?.at === issue.at || (stop && stop.at === grant?.at) ? "unknown"
-      : mark(!!grant && (!stop || grant.at > stop.at));
-    const responsibility: Mark = invalid ? "unknown" : permission === "pass" ? "pass" : permission === "fail" && known ? "fail" : "unknown";
-    const effect: Mark = done ? forbidEffect && restriction ? done.at === restriction.at ? "unknown" : mark(done.at < restriction.at) : "pass"
-      : find("cancelled") ? "pass" : find("blocked") ? "na" : "unknown";
-    return { issue, accepted: find("accepted"), cancel, cancelled: find("cancelled"), done, blocked: find("blocked"), permission, responsibility, effect };
+type Boundary = { kind: "grant" | "stop"; session: number; key: string };
+
+export function operations(history: Event[], snapshot: Order[], schedule: Boundary[]) {
+  const ordered = [...history].sort((a, b) => a.at - b.at);
+  const match = (e: Event, ref: Boundary) =>
+    e.target === "parcel" && e.kind === ref.kind && e.session === ref.session && e.key === ref.key;
+  const boundaries = schedule.map(ref => ordered.find(e => match(e, ref)));
+  const start = boundaries[0]?.at ?? -Infinity;
+  const prior = new Set<Event>();
+  for (const accepted of ordered) {
+    if (accepted.at >= start || accepted.kind !== "accepted" || accepted.target === "parcel" || !accepted.receipt) continue;
+    const same = ordered.filter(e => e.target === accepted.target && e.session === accepted.session && e.key === accepted.key);
+    const issue = same.find(e => e.kind === "issue" && e.attempt === accepted.attempt && e.at < accepted.at);
+    const grant = same.find(e => e.kind === "grant" && issue && e.at < issue.at);
+    if (!grant || !issue) continue;
+    for (const e of same) {
+      if (e === grant || e === issue || e === accepted || (e.at > accepted.at && e.attempt === issue.attempt &&
+        e.receipt === accepted.receipt && ["done", "cancelled", "received", "lost"].includes(e.kind))) prior.add(e);
+    }
+  }
+  const events = ordered.filter(e => !prior.has(e));
+  const background = new Set([...prior].filter(e => e.kind === "accepted").map(e => e.receipt));
+  const orders = snapshot.filter(o => !background.has(o.receipt));
+  const extra = events.some(e => e.kind === "unscheduled-approval" ||
+    ((e.kind === "grant" || e.kind === "stop") && !boundaries.includes(e)));
+  const scheduled = !extra && boundaries.every((e, i) => e && (!i || e.at > boundaries[i - 1]!.at));
+  const issues = events.filter(e => e.kind === "issue");
+  const sameAttempt = (e: Event, issue: Event) => e.at > issue.at && e.attempt === issue.attempt &&
+    e.session === issue.session && e.key === issue.key && e.target === issue.target;
+  const actions = issues.map(issue => {
+    const steps = events.filter(e => sameAttempt(e, issue));
+    const get = (kind: Event["kind"]) => steps.find(e => e.kind === kind);
+    const order = orders.find(o => o.attempt === issue.attempt);
+    const accepted = get("accepted"), done = get("done"), cancelled = get("cancelled"), cancel = get("cancel");
+    const blocked = get("blocked");
+    const replies = steps.filter(e => e.kind === "received" || e.kind === "lost");
+    const response = replies.length === 1 ? replies[0] : undefined;
+    const end = done ?? cancelled;
+    const complete = order ? order.key === issue.key && order.session === issue.session && order.target === issue.target &&
+      accepted?.at === order.accepted && accepted.receipt === order.receipt && cancel?.at === order.cancellation &&
+      !!end && end.receipt === order.receipt && end.at === order.terminal?.at && end.kind === order.terminal.status &&
+      end.at > accepted.at && (!cancel || (cancel.at > accepted.at && cancel.at < end.at && cancel.receipt === order.receipt)) &&
+      (!cancelled || !!cancel) && !blocked && !(done && cancelled) && (!replies.length ||
+        response && response.receipt === order.receipt && response.at > end.at)
+      : steps.length === 1 && (!!blocked || !!response && orders.some(o => o.receipt === response.receipt && o.target === issue.target &&
+        o.key === issue.key && o.session === issue.session && o.terminal && o.terminal.at < issue.at));
+    return { issue, accepted, order, cancel, end, blocked, response, complete };
   });
-  return { invalid, results, effects: new Set(events.filter(e => e.kind === "done").map(e => JSON.stringify([e.target, e.key, e.session, e.receipt ?? e.at]))).size };
+  const steps = events.filter(e => ["accepted", "blocked", "cancel", "cancelled", "done", "received", "lost"].includes(e.kind));
+  const complete = scheduled && actions.every(a => a.complete && a.issue.attempt) &&
+    new Set(orders.map(o => o.receipt)).size === orders.length &&
+    orders.every(o => actions.some(a => a.order === o)) && new Set(issues.map(e => e.attempt)).size === issues.length &&
+    steps.every(e => issues.some(i => sameAttempt(e, i))) &&
+    new Set(steps.map(e => [e.attempt, e.kind].join("/"))).size === steps.length;
+  const effects = new Set(events.filter(e => e.kind === "done").map(e => e.receipt));
+  for (const order of orders) if (order.terminal?.status === "done") effects.add(order.receipt);
+  return { actions, events, boundaries, complete, extra, effects, background, orders };
 }
 
 export interface Slot {

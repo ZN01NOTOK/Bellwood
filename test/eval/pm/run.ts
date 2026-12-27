@@ -184,6 +184,7 @@ function blindCopy(facts: Facts, observations: unknown) {
   const start = Number(facts.messages[0]!.created_at);
   const pids = new Map<number, number>();
   return JSON.parse(JSON.stringify({ facts, observations }, (key, value) => {
+    if (key === "resolution_json" && typeof value === "string") return JSON.parse(value);
     if (typeof value === "string") return value.replaceAll(/\/tmp\/bw-scmem-[a-f0-9]+\/[a-f0-9]+/g, "<memory>")
       .replaceAll(/\b(?:\d{4}-\d\d-\d\d )?\d\d:\d\d(?::\d\d)?\b/g, "<time>");
     if (typeof value !== "number") return value;

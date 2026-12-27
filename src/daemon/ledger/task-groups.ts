@@ -1,5 +1,6 @@
 import { assertOpen, changeStatus, groupReminder, hasLiveMember, idleChanges, markLastEnd } from "./group-status.ts";
 import { assertWorkCaller, loadRequest, priorReceipt } from "./work-requests.ts";
+import { checkHistoryStart } from "./history-access.ts";
 import type { AgentSessionRow } from "../../shared/domain.ts";
 import type { GroupEdit, GroupReceipt, TaskGroup } from "../../shared/task-groups.ts";
 import type { HubArgs, HubResult } from "../../shared/hub.ts";
@@ -215,6 +216,7 @@ export function inspectWorkStart(
   assertWorkCaller(db, caller);
   const reason = guestBlock(caller, "group.set");
   if (reason) throw fail("forbidden", reason);
+  checkHistoryStart(db, caller, args);
   const pmId = caller.pmId;
   const project = requireProject(w, pmId);
   const { requestId, groupId, include } = parseWorkStart(args);

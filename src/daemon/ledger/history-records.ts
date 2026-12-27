@@ -8,7 +8,7 @@ import { fail } from "./context.ts";
 import type { HistoryOwner } from "./history-access.ts";
 import { readRouterItem } from "./router.ts";
 import { toMessage, type MessageDbRow } from "./rows.ts";
-import { reference, REPORT } from "./task-group-pages.ts";
+import { reference, REPORT, type ReportRow } from "./task-group-pages.ts";
 
 type Context = HistoryOwner & { db: Db; start: number };
 type Key = { id: number };
@@ -131,44 +131,44 @@ function handovers(c: Context, before: number, at?: number) {
 
 const ordinary = "pm_id=? AND project_id=? AND pm_conversation_id=? AND kind='task'";
 
-function report(c: Context, message: number) {
-  const r = c.db.get<{ id: number; worker_id: number; conversation_id: number; created_at: number; meta: string; text: string; title: string }>(
+function report(c: Context, message: number, worker?: number) {
+  const r = c.db.get<ReportRow & { text: string; title: string }>(
     `SELECT m.id,m.worker_id,m.conversation_id,m.created_at,m.meta,m.text,w.title
-      FROM messages m JOIN workers w ON w.id=m.worker_id WHERE m.id=?`, message)!;
+      FROM messages m JOIN (SELECT id,title FROM workers WHERE ${ordinary}) w ON w.id=m.worker_id
+      WHERE m.id=? AND m.conversation_id=? AND (? IS NULL OR m.worker_id=?) AND ${REPORT}`,
+    c.pm, c.project, c.conversation, message, c.conversation, worker ?? null, worker ?? null);
+  if (!r) return;
   const { reportedVerdict, reportedCommit, status, reviewFact } = reference(c.db, r);
-  const number = c.db.get<{ n: number }>(`SELECT count(*) n FROM messages WHERE worker_id=? AND conversation_id=?
-    AND id>? AND id<=? AND ${REPORT}`, r.worker_id, c.conversation, c.start, message)!.n;
   const text = unwrapWorkerReportText({ id: r.worker_id, title: r.title }, r.text);
-  return { worker: r.worker_id, title: r.title, report: number, message, createdAt: r.created_at, text: splitAgentText(text).text,
+  return { worker: r.worker_id, title: r.title, message, createdAt: r.created_at, text: splitAgentText(text).text,
     reportedVerdict, reportedCommit, status, currentValidity: "unverified",
     reviewFact: reviewFact && { sha: reviewFact.sha, verification: reviewFact.verification, checkedAt: reviewFact.checkedAt, replaced: reviewFact.replaced },
   };
 }
 
-function work(c: Context, q: Extract<HistoryQuery, { scope: "work" }>, high: number, before: number) {
+function work(c: Context, q: Extract<HistoryQuery, { scope: "work" }>, high: number, before: number, workBatch: number) {
   const { db, pm, project, conversation, start } = c;
-  const workers = db.all<Key>(`SELECT id FROM workers WHERE ${ordinary} AND id<=? AND (? IS NULL OR id=?) ORDER BY id DESC LIMIT ?`,
-    pm, project, conversation, before, q.worker ?? null, q.worker ?? null, batch);
+  // Negative positions continue through report messages after the task list.
+  const item = ({ id }: Key) => ({ id: -id, read: () => report(c, id, q.worker) });
+  if (q.message) return q.message > start && q.message <= high ? [item({ id: q.message })] : [];
+  const workers = db.all<Key>(`SELECT id FROM workers WHERE ${ordinary} AND id${q.worker ? "=" : "<="}? ORDER BY id DESC LIMIT ?`,
+    pm, project, conversation, q.worker ?? before, workBatch);
   const tasks = workers.map(({ id }) => ({ id, read: () => {
     const w = db.get<{ title: string; task: string; status: string }>("SELECT title,task,status FROM workers WHERE id=?", id)!;
     return { worker: id, title: w.title, status: w.status, task: splitAgentText(w.task).text };
   }}));
-  if ((q.worker && !q.report) || tasks.length === batch) return tasks;
-  // Negative positions continue through report messages after the task list.
-  const reports = db.all<Key>(`SELECT id FROM messages WHERE conversation_id=? AND id>? AND id<=? AND ${REPORT}
-    AND worker_id IN (SELECT id FROM workers WHERE ${ordinary} AND (? IS NULL OR id=?))
-    ORDER BY id ${q.report ? "ASC" : "DESC"} LIMIT ? OFFSET ?`,
-    conversation, start, before < 0 ? -before : high, pm, project, conversation, q.worker ?? null, q.worker ?? null,
-    q.report ? 1 : batch - tasks.length, (q.report ?? 1) - 1);
-  const items = reports.map(({ id }) => ({ id: -id, read: () => report(c, id)}));
-  return q.report ? items : [...tasks, ...items];
+  if (q.worker || tasks.length === workBatch) return tasks;
+  const reports = db.all<Key>(`SELECT id FROM messages INDEXED BY messages_history_reports
+    WHERE conversation_id=? AND id>? AND id<=? AND ${REPORT} ORDER BY id DESC LIMIT ?`,
+    conversation, start, before < 0 ? -before : high, workBatch - tasks.length);
+  return [...tasks, ...reports.map(item)];
 }
 
-export function candidates(c: Context, q: HistoryQuery, high: number, before: number) {
+export function candidates(c: Context, q: HistoryQuery, high: number, before: number, scanBatch: number) {
   switch (q.scope) {
     case "chat": return chatRows(c, q, high, before);
     case "decisions": return decisions(c, q, high, before);
     case "handovers": return handovers(c, Math.min(before, q.id ?? MAX), q.id);
-    case "work": return work(c, q, high, before);
+    case "work": return work(c, q, high, before, scanBatch);
   }
 }

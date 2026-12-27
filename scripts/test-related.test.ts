@@ -145,7 +145,6 @@ describe("scripts/test-related.ts", () => {
       "scripts/local-gate-web-component-tests.acceptance.test.ts",
       "scripts/test-related.test.ts",
       "src/daemon/store/store.test.ts",
-      "test/migration.test.ts",
     ]);
 
     for (const guard of SCOPED_SOURCE_GUARDS) {

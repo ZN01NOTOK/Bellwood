@@ -15,6 +15,7 @@ import { openDatabase, type Db } from "../daemon/store/index.ts";
 import { migrate } from "../daemon/store/migrate.ts";
 import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT, hubPath } from "../shared/hub.ts";
 import { resolveHubPaths } from "../shared/paths.ts";
+import { REPORT_END, REPORT_START } from "../shared/worker.ts";
 import { runHub } from "./cli.ts";
 
 const startArgs = (title: string, ...flags: string[]) => ["worker", "start", "--title", title, ...flags, "--stdin"];
@@ -151,5 +152,35 @@ it("runs A, B, C through the real CLI and agent API, survives a restart, cancels
   } finally {
     rmSync(f.root, { recursive: true, force: true });
     rmSync(dbDir, { recursive: true, force: true });
+  }
+});
+
+it("finds the original PM report by title and opens it by message ID through the CLI", async () => {
+  const f = workerOpsFixture();
+  const node = await serve(f.ledger, f.db, f.root, [f.pm.sessionId], f.folder);
+  try {
+    const job = { title: "Inventory", task: "Count items", noWorktree: true };
+    const worker = f.hub("worker.start", job).data.worker.id;
+    f.begin(worker);
+    f.emit(worker, { type: "agent.text", uuid: "count", at: f.now(),
+      text: `${REPORT_START}\n状态: 做完了\n摘要: Counted items\n${REPORT_END}` });
+    f.end(worker);
+    const reader = f.hub("worker.start", { ...job, title: "Reader", history: ["work"], requestId: "read" }).data.worker.id;
+    const read = (args: string[], code: number = HUB_EXIT.ok) => node.run(["history", "work", ...args], code, f.sessionOf(reader));
+    expect(await node.run(["help", "history"], HUB_EXIT.ok)).toContain("--worker W [--message M]");
+    const { records } = JSON.parse(await read(["Inventory", "--json"]));
+    expect(records).toMatchObject([{ worker, task: job.task }, { worker, message: expect.any(Number), text: expect.stringContaining("Counted items") }]);
+    const target = ["--worker", String(worker)];
+    expect(JSON.parse(await read(target)).records).toEqual([records[0]]);
+    const exact = [...target, "--message", String(records[1].message)];
+    expect(JSON.parse(await read(exact)).records).toEqual([records[1]]);
+    await read(["--message", String(records[1].message)], HUB_EXIT.usage);
+    await read([...target, "--report", "1"], HUB_EXIT.usage);
+    expect(await node.run(["worker", "show", String(worker), "--report", "1"], HUB_EXIT.ok)).toContain("Counted items");
+    await node.run(["worker", "revoke-history", String(reader)], HUB_EXIT.ok);
+    expect(await read(exact, HUB_EXIT.rejected)).toContain("权限");
+  } finally {
+    await node.close();
+    await f.close();
   }
 });

@@ -1223,6 +1223,8 @@ describe("0011_message_cancelled：从 0010 的库升级", () => {
     ).toEqual([
       { name: "messages_conversation" },
       { name: "messages_conversation_non_agent" },
+      { name: "messages_history_cards" },
+      { name: "messages_history_reports" },
       { name: "messages_in_flight" },
       { name: "messages_pm_tools" },
       { name: "messages_session" },

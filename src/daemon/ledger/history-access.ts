@@ -54,8 +54,14 @@ export function revokeHistory(db: Db, pm: number, args: HubArgs<"worker.revoke-h
 export function checkHistoryStart(db: Db, session: AgentSessionRow, args: HubArgs<"worker.start">) {
   if (!args.history && !args.blind) return;
   if (!workCapabilities(db).workerHistory) throw fail("invalid", "本机未启用历史查询，请核对守护进程版本和设置");
-  if (session.role !== "pm" || db.get(`SELECT 1 FROM messages WHERE session_id=? AND status IN ('delivered','processing')
-    AND sender='system' AND json_extract(meta,'$.event') IN ('trigger.fire','pm.wakeup')`, session.id)) {
+  // An attached reminder keeps its carrier event, even after the rule expires.
+  if (session.role !== "pm" || db.get(`SELECT 1 FROM messages WHERE id IN (
+      SELECT id FROM messages WHERE session_id=? AND status IN ('delivered','processing')
+      UNION ALL
+      SELECT i.message_id FROM turns t JOIN turn_inputs i ON i.turn_id=t.id WHERE t.session_id=? AND t.status='running'
+    ) AND sender IN ('system','pm') AND (
+      json_extract(meta,'$.event') IN ('trigger.fire','pm.wakeup') OR json_type(meta,'$.triggerReminders') IS NOT NULL
+    )`, session.id, session.id)) {
     throw fail("forbidden", "历史授权和盲评仅限项目经理手动派工");
   }
 }

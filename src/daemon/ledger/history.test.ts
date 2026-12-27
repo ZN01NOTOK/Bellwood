@@ -1,6 +1,7 @@
+import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HistoryQuery, HistoryScope } from "../../shared/history.ts";
-import { HUB_SEARCH_MAX_OUTPUT_BYTES } from "../../shared/limits.ts";
+import { HISTORY_WORK_SCAN_ROWS, HUB_SEARCH_MAX_OUTPUT_BYTES } from "../../shared/limits.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
 let f: ReturnType<typeof workerOpsFixture>;
@@ -108,10 +109,10 @@ it("separates delivered text from cards, execution facts and handover internals"
   const handovers = query(id, { scope: "handovers"});
   expect(handovers.records).toMatchObject([{ summary: "summary", cut: visible, firstInput: "unverifiable"}]);
   expect(JSON.stringify(handovers)).not.toContain("hidden");
-  f.db.run(`INSERT INTO messages(conversation_id,worker_id,sender,kind,text,meta,dedupe_key,created_at,updated_at)
+  const { lastInsertRowid: reportId } = f.db.run(`INSERT INTO messages(conversation_id,worker_id,sender,kind,text,meta,dedupe_key,created_at,updated_at)
     VALUES (?,?,'system','worker','result','{"event":"report","directChatSummary":"hidden"}','report',1,1)`, f.project.conversationId, id);
-  const report = query(id, { scope: "work", worker: id, report: 1 });
-  expect(report.records).toMatchObject([{ text: "result", worker: id, report: 1 }]);
+  const report = query(id, { scope: "work", worker: id, message: reportId });
+  expect(report.records).toMatchObject([{ text: "result", worker: id, message: reportId }]);
   expect(JSON.stringify(report)).not.toContain("hidden");
   expect(query(id, { scope: "work", keywords: ["result"] }).records).toEqual(report.records);
   expect(query(id, { scope: "work", worker: id }).records).toMatchObject([{ task: job.task }]);
@@ -236,16 +237,19 @@ it("keeps group lifecycle reminders separate from history and never transfers a 
   const first = f.hub("worker.start", request).data.worker;
   const groupId = first.taskGroup!.id;
   const plain = f.hub("worker.start", { ...job, groupId, requestId: "plain" }).data.worker;
-  const notices = () => f.ledger.snapshot().conversations.find(c => c.conversation.id === f.project.conversationId)!
-    .messages.filter(m => m.kind === "worker" && m.status === "queued" && f.ledger.deliveryOf(m).text.includes("--status closed"));
+  const group = () => f.db.get("SELECT status,reminder_worker_id FROM task_group_status WHERE id=?", groupId);
+  const queued = (id: number) => f.ledger.snapshot().conversations.find(c => c.conversation.id === f.project.conversationId)!
+    .messages.filter(m => m.workerId === id && m.kind === "worker" && m.meta?.event === "ended" && m.status === "queued");
   expect(query(first.id).records).toEqual([]);
   expect(() => query(plain.id)).toThrow(/权限/);
   f.hub("worker.end", { workerId: plain.id });
-  expect(notices()).toHaveLength(0);
+  expect(queued(plain.id)).toHaveLength(0);
+  expect(group()).toEqual({ status: "open", reminder_worker_id: null });
   f.hub("worker.end", { workerId: first.id });
-  expect(notices()).toHaveLength(1);
+  expect(queued(first.id)).toHaveLength(1);
+  expect(group()).toEqual({ status: "open", reminder_worker_id: first.id });
   f.hub("group.set", { groupId, status: "closed", requestId: "close" });
-  expect(notices()).toHaveLength(0);
+  expect(group()).toEqual({ status: "closed", reminder_worker_id: null });
   expect(f.hub("worker.start", request).data.dispatch?.replayed).toBe(true);
   const later = { ...grant(["work"], "later"), groupId };
   expect(() => f.hub("worker.start", later)).toThrow(/已收工/);
@@ -254,5 +258,95 @@ it("keeps group lifecycle reminders separate from history and never transfers a 
   expect(query(next.id, { scope: "work", worker: first.id }).records).toMatchObject([{ task: job.task }]);
   expect(() => query(next.id)).toThrow(/权限/);
   expect(() => query(first.id)).toThrow(/权限/);
-  expect(notices()).toHaveLength(0);
+  expect(next.taskGroup?.id).toBe(groupId);
+  expect(group()).toEqual({ status: "open", reminder_worker_id: null });
+});
+
+it.each(["report", "turn-failed"] as const)("blocks attached %s reminders through delivery, retry and rule expiry", kind => {
+  const { sessionId } = f.pm;
+  const manual = start();
+  const args = { ...grant(["chat", "decisions", "handovers", "work"], "queued"), queue: "lane" };
+  const inspect = () => f.ledger.inspectDispatch!(sessionId, args);
+  const dispatchScope = inspect();
+  const rule = f.hub("trigger.add", { name: "Check", body: "Follow up", event: { kind } }).data.trigger;
+  const worker = f.hub("worker.start", job).data.worker.id;
+  f.begin(worker);
+  if (kind === "report") {
+    f.emit(worker, { type: "agent.text", uuid: "done", at: f.now(),
+      text: `${REPORT_START}\n状态: 做完了\n摘要: Ready\n${REPORT_END}` });
+    f.end(worker);
+  } else f.end(worker, { ok: false, error: { subtype: "failed", message: "failure" } });
+  const notice = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND json_type(meta,'$.triggerReminders')='array'", worker)!.id;
+  const delivery = () => f.ledger.deliveryOf(f.ledger.getMessage(notice)!).text;
+  expect(delivery()).toContain("Follow up");
+  const event = (type: "message.delivered" | "message.requeued" | "message.processing") =>
+    f.ledger.applyDriverEvent(sessionId, { type, messageIds: [notice], at: f.now() });
+  event("message.delivered");
+  expect(inspect).toThrow(/手动派工/);
+  expect(() => f.ledger.hubCall(sessionId, "worker.start", args, { dispatchScope })).toThrow(/手动派工/);
+  event("message.requeued");
+  event("message.delivered");
+  event("message.processing");
+  f.db.run("UPDATE triggers SET enabled=0,revision=revision+1 WHERE id=?", rule.id);
+  expect(delivery()).not.toContain("Follow up");
+  expect(() => f.hub("worker.start", args)).toThrow(/手动派工/);
+  expect(() => start()).toThrow(/手动派工/);
+  f.hub("worker.revoke-history", { workerId: manual });
+  f.hub("worker.start", job);
+  expect(f.db.all("SELECT worker_id FROM worker_history WHERE revoked_at IS NULL")).toEqual([]);
+  f.ledger.applyDriverEvent(sessionId, { type: "turn.ended", messageIds: [notice], at: f.now(), ok: true, interrupted: false, durationMs: 1 });
+  expect(f.hub("worker.start", args).data.worker.id).toBeGreaterThan(worker);
+});
+
+it("resumes empty report pages without admitting later inserts or reusing deleted message IDs", () => {
+  const worker = start(grant(["work"]));
+  const insert = (key: string) => f.db.run(`INSERT INTO messages
+    (conversation_id,worker_id,sender,kind,text,meta,dedupe_key,created_at,updated_at)
+    VALUES (?,?,'system','worker','Needle','{"event":"report"}',?,1,1)`,
+    f.project.conversationId, worker, key).lastInsertRowid;
+  const original = insert("original");
+  f.db.run(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+    INSERT INTO messages(conversation_id,worker_id,sender,kind,text,meta,dedupe_key,created_at,updated_at)
+    SELECT ?,?,'system','worker','Other','{"event":"report"}','round-'||i,1,1 FROM n`,
+    HISTORY_WORK_SCAN_ROWS, f.project.conversationId, worker);
+  const removed = insert("removed");
+  expect(f.db.get("SELECT max(id) id FROM messages")).toEqual({ id: removed });
+  f.db.run("DELETE FROM messages WHERE id=?", removed);
+  const search = (cursor?: string) => query(worker, { scope: "work", keywords: ["Needle"], cursor });
+  const first = search();
+  expect(first.records).toEqual([]);
+  expect(first.cursor).toBeTruthy();
+  const later = insert("later");
+  expect(later).toBeGreaterThan(removed);
+  expect(search(first.cursor).records).toMatchObject([{ message: original }]);
+  expect(search().records).toMatchObject([{ message: later }]);
+  const get = (message: number) => query(worker, { scope: "work", worker, message });
+  expect(get(original).records).toMatchObject([{ worker, message: original, text: "Needle" }]);
+  for (const id of [removed, f.messageOf(worker), Number.MAX_SAFE_INTEGER]) expect(() => get(id)).toThrow(/记录不可查/);
+  const other = f.hub("worker.start", job).data.worker.id;
+  expect(() => query(worker, { scope: "work", worker: other, message: original })).toThrow(/记录不可查/);
+  expect(() => query(worker, { scope: "work", worker, report: 1 } as never)).toThrow(/history/);
+});
+
+it("reassembles one long report with its original verification facts after another report arrives", () => {
+  const worker = start(grant(["work"]));
+  const text = '字😃"\\\n'.repeat(5000);
+  const reviewFact = { sha: "a".repeat(40), verification: "verified", checkedAt: 123 };
+  const add = (key: string, body: string) => f.db.run(`INSERT INTO messages
+    (conversation_id,worker_id,sender,kind,text,meta,dedupe_key,created_at,updated_at)
+    VALUES (?,?,'system','worker',?,?,?,1,1)`, f.project.conversationId, worker, body,
+    JSON.stringify({ event: "report", reviewFact, reportedVerdict: "PASS" }), key);
+  const { lastInsertRowid: message } = add("first", text);
+  let cursor: string | undefined;
+  let joined = "";
+  do {
+    const page = query(worker, { scope: "work", worker, message, cursor });
+    if (!cursor) add("second", "later");
+    expect(Buffer.byteLength(JSON.stringify({ ok: true, text: "", data: page }))).toBeLessThanOrEqual(HUB_SEARCH_MAX_OUTPUT_BYTES);
+    const part = page.records[0] as { offset: number; fragment: string };
+    expect(part.offset).toBe(joined.length);
+    joined += part.fragment;
+    cursor = page.cursor;
+  } while (cursor);
+  expect(JSON.parse(joined)).toMatchObject({ text, message, reviewFact, reportedVerdict: "PASS", currentValidity: "unverified" });
 });

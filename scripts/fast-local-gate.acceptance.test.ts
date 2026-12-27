@@ -150,12 +150,13 @@ describe("fast local gate acceptance scenarios (new and changed behavior)", () =
   });
 
   it("S2: selects direct changed tests, co-located tests, dynamic vendor tests, scoped guards, and ALWAYS_RUN_TESTS without shared-hub fan-out", () => {
+    const migrationTests = ["src/daemon/store/migrate.test.ts", "test/migration.test.ts"];
     const allTestFiles = [
       "src/shared/limits.test.ts",
       "src/daemon/unrelated-consumer.test.ts",
       "src/daemon/feishu/cards.test.ts",
       "src/daemon/platform/win32.test.ts",
-      "src/daemon/store/migrate.test.ts",
+      ...migrationTests,
       "scripts/staged-lockfile.test.ts",
       "src/vendors/acme/acme.test.ts",
       "src/vendors/acme/driver.test.ts",
@@ -191,11 +192,18 @@ describe("fast local gate acceptance scenarios (new and changed behavior)", () =
     expect(plan.testFiles).toContain("src/daemon/platform/win32.test.ts");
     expect(plan.testFiles).toContain("src/web/card-corners.test.tsx");
     expect(plan.testFiles).toContain("src/web/ui/ui-standard.test.tsx");
-    expect(plan.testFiles).toContain("src/daemon/store/migrate.test.ts");
+    expect(plan.testFiles).toEqual(expect.arrayContaining(migrationTests));
     expect(plan.testFiles).toContain("scripts/staged-lockfile.test.ts");
     expect(plan.testFiles).toContain("src/guard.test.ts");
     expect(plan.testFiles).not.toContain("src/daemon/unrelated-consumer.test.ts");
     expect(plan.testFiles).not.toContain("src/vendors/acme/driver.test.ts");
+
+    const selected = (file: string) => selectFastLocalTests({
+      changedFiles: [file], allTestFiles: migrationTests, projects: SYNTHETIC_PROJECTS, alwaysRunTests: ALWAYS_RUN_TESTS,
+    }).testFiles;
+    expect(selected("migrations/0062_health_vendor.sql")).toEqual(migrationTests);
+    expect(selected("migrations/manifest.sha256")).toEqual(migrationTests);
+    expect(selected("src/shared/limits.ts")).toEqual([]);
   });
 
   it("S3: never expands config, manifest, or setupFiles edits into a local full-suite sweep and emits cloudFallbackNotes", () => {

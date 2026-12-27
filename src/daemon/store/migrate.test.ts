@@ -139,7 +139,7 @@ describe("migration set integrity", () => {
     const indexes = db
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'workers' AND name NOT LIKE 'sqlite_%' ORDER BY name")
       .map((r) => r.name);
-    expect(indexes).toEqual(["workers_branch", "workers_pm", "workers_pm_open", "workers_project", "workers_worktree_path"]);
+    expect(indexes).toEqual(["workers_branch", "workers_history_tasks", "workers_pm", "workers_pm_open", "workers_project", "workers_worktree_path"]);
     expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
     expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
   });

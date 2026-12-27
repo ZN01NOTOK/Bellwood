@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { AgentSessionRow } from "../../shared/domain.ts";
 import { historyQuery, historyUsage, type HistoryQuery } from "../../shared/history.ts";
-import { HISTORY_SCAN_BYTES, HISTORY_SCAN_ROWS, HUB_SEARCH_AT_ENTRY_MAX_CHARS, HUB_SEARCH_DEFAULT_LIMIT, HUB_SEARCH_MAX_OUTPUT_BYTES } from "../../shared/limits.ts";
+import { HISTORY_SCAN_BYTES, HISTORY_SCAN_ROWS, HISTORY_WORK_SCAN_ROWS, HUB_SEARCH_AT_ENTRY_MAX_CHARS, HUB_SEARCH_DEFAULT_LIMIT, HUB_SEARCH_MAX_OUTPUT_BYTES } from "../../shared/limits.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
 import { authorizeHistory } from "./history-access.ts";
@@ -45,7 +45,8 @@ export function queryHistory(db: Db, session: AgentSessionRow, input: unknown) {
   const page = pagination(q, session, c.project, c.start);
   const high = page.high ?? db.get<{ id: number }>("SELECT max(id) id FROM messages WHERE conversation_id=?", c.conversation)!.id;
   const first = q.scope === "chat" ? high : Number.MAX_SAFE_INTEGER;
-  const rows = candidates(c, q, high, page.before ?? first);
+  const scanLimit = q.scope === "work" ? HISTORY_WORK_SCAN_ROWS : HISTORY_SCAN_ROWS;
+  const rows = candidates(c, q, high, page.before ?? first, scanLimit + 1);
   const exact = q.scope === "chat" ? q.at : q.scope === "decisions" ? q.message : q.scope === "work" ? q.worker : q.id;
   if (!rows.length && exact) throw missing();
   const records: unknown[] = [];
@@ -57,7 +58,7 @@ export function queryHistory(db: Db, session: AgentSessionRow, input: unknown) {
   let bytes = 0;
   if (page.offset && rows[0]?.id !== page.before) throw invalidCursor();
   for (const { id, read } of rows) {
-    if (scanned >= HISTORY_SCAN_ROWS || bytes >= HISTORY_SCAN_BYTES || records.length >= (q.limit ?? HUB_SEARCH_DEFAULT_LIMIT)) {
+    if (scanned >= scanLimit || bytes >= HISTORY_SCAN_BYTES || records.length >= (q.limit ?? HUB_SEARCH_DEFAULT_LIMIT)) {
       data.cursor = page.next(high, id);
       break;
     }

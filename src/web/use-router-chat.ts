@@ -43,7 +43,7 @@ function unloadedTarget(targetKey: string, devices: readonly DeviceView[]) {
   return { label: "Selected project", deviceName: device?.info.name ?? null, self: device?.key === LOCAL_DEVICE };
 }
 
-function targetRows({ targets, multiDevice }: Pick<FleetRouterView, "targets" | "multiDevice">, rawQuery: string): MenuItem[] {
+function targetRows({ targets, multiDevice }: Pick<FleetRouterView, "targets" | "multiDevice">, rawQuery: string, names?: ReadonlyMap<string, string>): MenuItem[] {
   const q = rawQuery.trim().toLowerCase();
   return targets
     .filter(
@@ -60,8 +60,8 @@ function targetRows({ targets, multiDevice }: Pick<FleetRouterView, "targets" | 
       if (multiDevice || !t.self) detailParts.push(t.deviceName);
       if (!t.online) detailParts.push("Offline");
       return {
-        id: `target:${t.key}`,
-        label: t.label,
+        id: names ? `target:${t.key}:${t.pmId}:${t.projectId}` : `target:${t.key}`,
+        label: names?.get(t.key) ?? t.label,
         detail: detailParts.join(" "),
         insert: `@${t.label}`,
         disabled: !t.online,
@@ -72,6 +72,7 @@ function targetRows({ targets, multiDevice }: Pick<FleetRouterView, "targets" | 
 }
 
 export interface RouterChatInput {
+  names?: ReadonlyMap<string, string>;
   devices: readonly DeviceView[];
   routerHost: RouterHost | undefined;
   selfId: string | null;
@@ -100,7 +101,7 @@ export interface RouterChat {
 }
 
 /** The conversation with Router: where it runs, what was said, and sending to it or straight to a project. */
-export function useRouterChat({ devices, routerHost, selfId, view, draft, staging, clientForDevice }: RouterChatInput): RouterChat {
+export function useRouterChat({ names, devices, routerHost, selfId, view, draft, staging, clientForDevice }: RouterChatInput): RouterChat {
   const resolvedSelfId = selfId ?? undefined;
   const host = useMemo(() => routerHost ?? fallbackRouterHostOf(devices, selfId), [routerHost, devices, selfId]);
   const hostRef = useRef(host);
@@ -140,24 +141,33 @@ export function useRouterChat({ devices, routerHost, selfId, view, draft, stagin
   const targetKey = useStore(draft.target);
   const targetHeld = useStore(draft.heldTarget) !== null;
   const { targets, multiDevice } = view;
-  const selected = useMemo<RouterTargetCandidate | null>(
+  const candidate = useMemo<RouterTargetCandidate | null>(
     () => (targetKey === null || targetHeld ? null : (targets.find((t) => t.key === targetKey) ?? null)),
     [targetKey, targetHeld, targets],
   );
+  const picked = useRef<RouterTargetCandidate | null>(null);
+  if (picked.current?.key !== targetKey) picked.current = candidate;
+  const original = picked.current;
+  const selected = names && original && (candidate?.pmId !== original.pmId || candidate.deviceId !== original.deviceId ||
+    (original.projectId !== null && candidate.projectId !== original.projectId)) ? null : candidate;
   const target = useMemo(() => {
     if (targetKey === null) return null;
+    if (names && selected) return { label: names.get(selected.key) ?? selected.label, deviceName: null };
     const { label, deviceName, self } = selected ?? unloadedTarget(targetKey, devices);
     return { label, deviceName: multiDevice || !self ? deviceName : null };
-  }, [targetKey, selected, devices, multiDevice]);
+  }, [targetKey, selected, devices, multiDevice, names]);
   const source = useMemo<ComposerSource>(
     () => ({
       commands: async () => [],
       files: async () => ({ entries: [], truncated: false }),
-      targets: (query: string) => targetRows({ targets, multiDevice }, query),
+      targets: (query: string) => targetRows({ targets, multiDevice }, query, names),
     }),
-    [targets, multiDevice],
+    [targets, multiDevice, names],
   );
-  const selectTarget = useCallback((key: string | null) => draft.setTarget(key), [draft]);
+  const selectTarget = useCallback((key: string | null) => {
+    picked.current = targets.find(t => t.key === key) ?? null;
+    draft.setTarget(key);
+  }, [draft, targets]);
 
   const send = useCallback(
     (text: string, files: File[]): void | Promise<void> => {
@@ -165,12 +175,14 @@ export function useRouterChat({ devices, routerHost, selfId, view, draft, stagin
       if ((trimmed === "" && files.length === 0) || hostRef.current.resolving) return;
 
       const submitHostKey = hostRef.current.key;
+      if (submitHostKey !== host.key) return Promise.reject(routerHostChanged());
       const submitClient = clientForDevice(submitHostKey);
-      if (targetKey !== null && selected === null) return Promise.reject(targetUnavailable());
+      if (targetKey !== draft.target.getState() || (targetKey !== null && !selected?.online)) return Promise.reject(targetUnavailable());
       let targetPayload: PostRouterCommandTarget | undefined;
       let targetStays: (() => boolean) | undefined;
       if (selected !== null) {
-        targetStays = holdRead({ device: selected.deviceKey, pmId: selected.pmId, conversationId: selected.conversationId });
+        if (!isDeviceId(selected.deviceId) && !(selected.self && hostRef.current.self)) return Promise.reject(targetUnavailable());
+        targetStays = holdRead({ device: selected.deviceKey, pmId: selected.pmId, conversationId: selected.conversationId, ...(selected.projectId !== null && { projectId: selected.projectId }) });
         targetPayload = {
           ...(isDeviceId(selected.deviceId) ? { deviceId: selected.deviceId } : {}),
           pmId: selected.pmId,
@@ -190,7 +202,7 @@ export function useRouterChat({ devices, routerHost, selfId, view, draft, stagin
       }
 
       const hostStays = holdRead({ device: submitHostKey });
-      const held = () => hostStays() && targetStays?.() !== false;
+      const held = () => hostStays() && draft.target.getState() === targetKey && targetStays?.() !== false;
       const ended = () => (hostStays() ? targetUnavailable() : routerHostChanged());
       return uploadThenSend(files, { client: submitClient, held, ended }, (uploaded) => {
         // Never drop draft/staging or send old-host attachmentIds if the Router Host switched mid-upload.
@@ -201,7 +213,7 @@ export function useRouterChat({ devices, routerHost, selfId, view, draft, stagin
         dispatchCommand(uploaded);
       });
     },
-    [targetKey, selected, draft, staging, sendCommand, clientForDevice],
+    [host.key, targetKey, selected, draft, staging, sendCommand, clientForDevice],
   );
 
   return {

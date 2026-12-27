@@ -6,8 +6,9 @@ import { TargetMessageBox, TargetSendButton } from "../../../components/Composer
 import { useComposerSoftWrap } from "../../../composer-layout.ts";
 import { conversationSource, useComposerSuggest } from "../../../composer-suggest.ts";
 import type { ComposerSource, MenuItem, MenuKind } from "../../../composer-suggest.ts";
-import { WORKER_COMMAND } from "../../../composer-trigger.ts";
+import { detectComposerTrigger, WORKER_COMMAND } from "../../../composer-trigger.ts";
 import { useClient } from "../../../device-scope.tsx";
+import { ENDED_TARGET } from "../../../draft-owners.ts";
 import type { PendingMessage } from "../../../state.ts";
 import { TargetIconButton } from "../../../ui/button.tsx";
 import { EndBar } from "../../../ui/empty.tsx";
@@ -43,9 +44,8 @@ const returned = new WeakSet<PendingMessage>();
 const rowsOf = (kind: MenuKind, items: readonly MenuItem[]): CommandItem[] =>
   items.flatMap((item, index) => {
     if (item.disabled) return [];
-    const isTwin = kind === "target" && item.detail !== "" && items.some((other) => other !== item && other.label === item.label);
-    const name = kind === "file" && item.detail !== "" ? `${item.detail}/${item.label}` : isTwin ? `${item.label} (${item.detail})` : item.label;
-    return [{ id: String(index), name, ...(kind === "file" ? { icon: item.id.endsWith("/") ? Folder : FileText } : {}) }];
+    const name = kind === "file" && item.detail !== "" ? `${item.detail}/${item.label}` : item.label;
+    return [{ id: kind === "target" ? item.id : String(index), name, ...(kind === "file" ? { icon: item.id.endsWith("/") ? Folder : FileText } : {}) }];
   });
 
 /** What Router's box has instead of a conversation. */
@@ -83,7 +83,7 @@ function useInputRows(field: RefObject<HTMLTextAreaElement | null>, value: strin
   return { isComposing, single, composition };
 }
 
-export function InputEditor({ source, commands, router, onSend, sendError, outside = null, draft, staging, stop, canWrite, showModel, dropZone, hadFocus, onManageProviders }: {
+interface InputEditorProps {
   /** Without a view the conversation begins with the first message. */
   source: Omit<InputSource, "view" | "session" | "worker"> & { readonly view: InputSource["view"] | null; readonly draftPmId?: number };
   /** For messages that are already there, so a new conversation has none. */
@@ -102,7 +102,9 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   /** Whether the box takes the focus when it appears. It notes here whether it had it when it went away. */
   hadFocus: RefObject<boolean>;
   onManageProviders?: (() => void) | undefined;
-}) {
+}
+
+export function InputEditor({ source, commands, router, onSend, sendError, outside = null, draft, staging, stop, canWrite, showModel, dropZone, hadFocus, onManageProviders }: InputEditorProps) {
   const { view, pending, pm, personaRev, project, computer, waiting } = source;
   const id = view?.conversation.id ?? null;
   const value = useStore(draft.store);
@@ -144,6 +146,10 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const isPm = view?.conversation.kind === "pm";
   const ofConversation = useMemo(() => (id === null ? undefined : conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined)), [id, client, isPm]);
   const suggest = useComposerSuggest({
+    onMissingTarget: router && (() => {
+      router.onTarget(ENDED_TARGET);
+      staging.track(Promise.reject(new Error("Project unavailable. Choose again.")));
+    }),
     source: router?.suggestions ?? ofConversation, guardFileSelection: !router && id !== null,
     value,
     cursor,
@@ -155,6 +161,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
       caretBeforePick.current = null;
     },
     onSelectTarget: router && ((key, text, at) => {
+      if (draft.getTarget() === ENDED_TARGET) staging.dismissNotice();
       router.onTarget(key);
       write(text, at);
     }),
@@ -163,7 +170,8 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const listId = useId();
   const { menu, waitingForFiles } = suggest;
   const rows = menu ? rowsOf(menu.kind, menu.items) : [];
-  const active = rows.find((row) => row.id === String(menu?.activeIndex))?.id ?? null;
+  const active = menu?.kind === "target" ? menu.items[menu.activeIndex]?.id ?? null : rows.find((row) => row.id === String(menu?.activeIndex))?.id ?? null;
+  const indexOf = (row: string) => menu?.kind === "target" ? menu.items.findIndex((item) => item.id === row) : Number(row);
   // A half-typed command is not a message, while a file name in one is.
   const isPicking = menu !== null && menu.kind !== "file" && rows.length > 0;
 
@@ -179,7 +187,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   };
 
   const targetAgain = () => {
-    write(value === "" ? "@" : `@ ${value}`, 1);
+    if (detectComposerTrigger(value, cursor)?.kind !== "file") write(value === "" ? "@" : `@ ${value}`, 1);
     suggest.reopen();
     field.current?.focus({ preventScroll: true });
   };
@@ -265,7 +273,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const press: ButtonEvents = showsStop ? { onClick: stop.onStop } : guard("send", submit);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (isComposing.current || isComposingKey({ isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode })) return;
-    if ((rows.length > 0 || waitingForFiles || event.key === "Escape") && suggest.handleKey(event)) return event.preventDefault();
+    if ((rows.length > 0 || menu?.kind === "target" || waitingForFiles || event.key === "Escape") && suggest.handleKey(event)) return event.preventDefault();
     if (event.key !== "Enter" || event.shiftKey || isTouch()) return;
     event.preventDefault();
     if (!event.repeat && isSettled(event)) submit();
@@ -285,7 +293,13 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
     <div ref={box} className="nc-input">
       {(menu || waitingForFiles) && (
         <div className="nc-suggest">
-          <CommandList id={listId} label={LIST_LABEL[menu?.kind ?? "file"]} fileState={waitingForFiles ? "waiting" : menu?.kind === "file" ? "ready" : undefined} items={rows} active={active} onActive={(row) => suggest.highlight(Number(row))} onPick={(row) => menu && suggest.select(menu.items[Number(row)]!)} />
+          <CommandList id={listId} label={LIST_LABEL[menu?.kind ?? "file"]} items={rows} active={active}
+            fileState={waitingForFiles ? "waiting" : menu?.kind === "file" ? "ready" : undefined}
+            onActive={(row) => suggest.highlight(indexOf(row))}
+            onPick={(row) => {
+              const item = menu?.items[indexOf(row)];
+              if (item) suggest.select(item);
+            }} />
         </div>
       )}
       <TargetMessageBox

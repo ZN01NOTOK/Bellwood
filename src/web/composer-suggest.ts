@@ -105,6 +105,7 @@ export function useComposerSuggest({
   cursor,
   enabled,
   guardFileSelection = false,
+  onMissingTarget,
   onReplace,
   onPick,
   onSelectTarget,
@@ -115,6 +116,7 @@ export function useComposerSuggest({
   cursor: number;
   enabled: boolean;
   guardFileSelection?: boolean;
+  onMissingTarget?: (() => void) | undefined;
   onReplace: (text: string, cursor: number) => void;
   onPick?: ((pick: WorkerPick, text: string) => void) | undefined;
   onSelectTarget?: ((targetKey: string, text: string, cursor: number) => void) | undefined;
@@ -127,9 +129,10 @@ export function useComposerSuggest({
   const [dismissed, setDismissed] = useState<string | null>(null);
   const detectedKey = detected === null ? null : `${detected.kind}:${detected.start}`;
   const trigger = detected !== null && detectedKey !== dismissed ? detected : null;
+  const resetDismissal = enabled || onMissingTarget === undefined;
   useEffect(() => {
-    if (detected === null) setDismissed(null);
-  }, [detected]);
+    if (resetDismissal && detected === null) setDismissed(null);
+  }, [detected, resetDismissal]);
 
   const commandOpen = trigger?.kind === "command" && source !== undefined;
   const leadingSlash = enabled && source !== undefined && startsCommand(value);
@@ -240,7 +243,7 @@ export function useComposerSuggest({
   }, [trigger, source, allCommands, hasHub, catalogs, files, onManageProviders]);
 
   const menuKey = trigger === null ? "" : `${trigger.kind}:${trigger.start}:${trigger.query}`;
-  const [picked, setPicked] = useState({ key: "", index: 0 });
+  const [picked, setPicked] = useState({ key: "", index: 0, id: "" });
   const items = content?.items ?? [];
   const count = items.length;
   const enabledFrom = (from: number, step: 1 | -1): number => {
@@ -250,10 +253,19 @@ export function useComposerSuggest({
     }
     return -1;
   };
-  const activeIndex = count === 0 ? 0 : enabledFrom(picked.key === menuKey ? Math.min(picked.index, count - 1) : 0, 1);
+  const pin = content?.kind === "target" && onMissingTarget !== undefined;
+  const pinned = pin && picked.key === menuKey;
+  const activeIndex = pinned ? items.findIndex((item) => item.id === picked.id && !item.disabled)
+    : count === 0 ? 0 : enabledFrom(picked.key === menuKey ? Math.min(picked.index, count - 1) : 0, 1);
+  const first = items[activeIndex]?.id;
+  useLayoutEffect(() => {
+    if (pin && !pinned && first) setPicked({ key: menuKey, index: activeIndex, id: first });
+    if (!pin && picked.id) setPicked({ key: "", index: 0, id: "" });
+  }, [pin, pinned, first, menuKey, activeIndex, picked.id]);
 
   const highlight = (index: number) => {
-    if (!items[index]?.disabled) setPicked({ key: menuKey, index });
+    const item = items[index];
+    if (item && !item.disabled) setPicked({ key: menuKey, index, id: pin ? item.id : "" });
   };
 
   const select = (item: MenuItem) => {
@@ -293,8 +305,14 @@ export function useComposerSuggest({
     }
     if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
     if (waitingForFiles) return e.key === "Enter" || e.key === "Tab";
+    if (pinned && activeIndex < 0 && (e.key === "Enter" || e.key === "Tab")) {
+      onMissingTarget?.();
+      if (detectedKey !== null) setDismissed(detectedKey);
+      return true;
+    }
     if (count === 0) return false;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (pin && activeIndex < 0) highlight(enabledFrom(e.key === "ArrowDown" ? 0 : count - 1, e.key === "ArrowDown" ? 1 : -1));
       if (activeIndex >= 0) highlight(enabledFrom(activeIndex + (e.key === "ArrowDown" ? 1 : -1), e.key === "ArrowDown" ? 1 : -1));
       return true;
     }

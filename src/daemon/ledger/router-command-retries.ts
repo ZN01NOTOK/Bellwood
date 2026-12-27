@@ -1,7 +1,7 @@
 import type { RetryRouterCommandRequest } from "../../shared/api.ts";
 import type { RouterCommandId } from "../../shared/domain.ts";
 import { ROUTER_COMMAND_MAX_RETRIES, ROUTER_COMMAND_RETRY_ID_MAX_CHARS } from "../../shared/limits.ts";
-import type { RouterAgentPlan, RouterCommandDispatchedTarget } from "../../shared/router.ts";
+import { needsRouterSelection, type RouterAgentPlan, type RouterCommandDispatchedTarget } from "../../shared/router.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
 
@@ -134,6 +134,9 @@ export function claimRouterCommandRetryRow(
   }
 
   const storedPlan = parseStoredRouterPlan(existing.plan_json);
+  if (needsRouterSelection(toPublicRouterPlan(storedPlan), existing.input_text)) {
+    throw fail("conflict", "请在总助输入框键入 @，从列表选择项目后重新发送");
+  }
   const runRetryId = storedPlan?.retryId ?? null;
   const usedRetryIds = usedRetryIdsOf(storedPlan);
   if (runRetryId !== retry.fromRetryId || usedRetryIds.includes(retry.retryId)) {

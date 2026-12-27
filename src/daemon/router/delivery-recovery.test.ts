@@ -21,6 +21,7 @@ function fixture() {
     recipients: [first.pm.id],
     failPlanning: false,
     loseTargetResponse: false,
+    wrongReceipt: false,
   };
 
   function openDispatcher() {
@@ -32,6 +33,7 @@ function fixture() {
           targetCalls.push(op);
           const result = await localPort.executeOp(op);
           if (h.loseTargetResponse) throw new RouterTargetError("device_timeout", "Target response lost");
+          if (h.wrongReceipt && result.kind === "pm.forward") return { ...result, pmId: second.pm.id };
           return result;
         },
       },
@@ -88,6 +90,31 @@ function fixture() {
 
 describe("Router delivery recovery", () => {
   const fixtures: ReturnType<typeof fixture>[] = [];
+  it("pins the resolved target and body before preparing a typed forward", async () => {
+    const f = setup();
+    f.db.run(`CREATE TRIGGER fail_prepare BEFORE UPDATE OF plan_json ON router_commands
+      WHEN json_extract(NEW.plan_json, '$.deliveries') IS NOT NULL BEGIN SELECT RAISE(ABORT, 'prepare failed'); END`);
+    const failed = await f.openDispatcher().submitCommand({ clientId: "typed", text: `@pm#${f.first.pm.id}  @keep 0007` });
+    expect(failed).toMatchObject({ status: "failed", plan: { target: { deviceId: "device", pmId: f.first.pm.id } } });
+    expect(f.messages()).toEqual([]);
+    f.db.run("DROP TRIGGER fail_prepare");
+    await f.openDispatcher().retryCommand(failed.id, firstRetry);
+    expect(f.messages()).toMatchObject([{ conversationId: f.first.conversation.id, text: "@keep 0007" }]);
+    expect(f.h.turns).toBe(0);
+  });
+
+  it("rejects another PM's receipt and recovers the original request once", async () => {
+    const f = setup();
+    f.h.wrongReceipt = true;
+    const dispatcher = f.openDispatcher();
+    const failed = await dispatcher.submitCommand({ clientId: "wrong", text: "Check", target: { pmId: f.first.pm.id } });
+    expect(failed).toMatchObject({ status: "failed", dispatched: null });
+    f.h.wrongReceipt = false;
+    const result = await dispatcher.retryCommand(failed.id, firstRetry);
+    expect(result.dispatched).toMatchObject([{ pmId: f.first.pm.id }]);
+    expect(f.targetCalls).toEqual([f.targetCalls[0], f.targetCalls[0]]);
+    expect(f.messages()).toMatchObject([{ conversationId: f.first.conversation.id, text: "Check" }]);
+  });
   function setup() {
     const f = fixture();
     fixtures.push(f);

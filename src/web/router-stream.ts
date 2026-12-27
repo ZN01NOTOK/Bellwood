@@ -1,4 +1,5 @@
 import {
+  needsRouterSelection,
   type Attachment,
   type ConversationId,
   type MessageId,
@@ -17,6 +18,7 @@ import type { HubState } from "./state.ts";
 type RouterDispatchOp = NonNullable<RouterCommandRecord["dispatched"]>[number]["op"];
 
 export interface RouterTurnDestination {
+  projectId?: ProjectId | null;
   key: string;
   deviceKey: string;
   deviceName: string;
@@ -171,6 +173,7 @@ function buildDestinations(command: RouterCommandRecord, selfId: string | undefi
       conversationId,
       name,
       projectName: d.projectName ?? null,
+      projectId: d.projectId ?? null,
       pmId: d.pmId,
       opLabel: opLabelOf(d.op),
       forwardMessageId: !worker && (d.op ?? "pm.forward") === "pm.forward" && d.messageId > 0 ? d.messageId : null,
@@ -180,6 +183,7 @@ function buildDestinations(command: RouterCommandRecord, selfId: string | undefi
 }
 
 export function canRetryCommand(command: RouterCommandRecord): boolean {
+  if (needsRouterSelection(command.plan, command.inputText)) return false;
   const hasRetryOps = Array.isArray(command.plan?.retryOps) && command.plan.retryOps.length > 0;
   const anySucceeded = (command.dispatched ?? []).some((d) => d.ok);
   return hasRetryOps || !anySucceeded;

@@ -179,3 +179,21 @@ describe("模型名单的请求：只在打开 “/” 列表时拉一次，打�
     expect(fetchModels).toHaveBeenCalledTimes(1);
   });
 });
+
+it("keeps the highlighted Router project through reordering and refuses a vanished choice", () => {
+  const onSelectTarget = vi.fn();
+  const onMissingTarget = vi.fn();
+  const { result, rerender } = renderHook((ids: string[]) => useComposerSuggest({
+    value: "@ 0007", cursor: 1, enabled: true, onReplace: vi.fn(), onSelectTarget, onMissingTarget,
+    source: source({ targets: () => ids.map(id => ({ id, targetKey: id, label: "Orders", detail: "", insert: "" })) }),
+  }), { initialProps: ["a", "b"] });
+  const press = (k: string) => act(() => { expect(result.current.handleKey(key(k))).toBe(true); });
+  press("ArrowDown");
+  rerender(["b", "a"]);
+  press("Tab");
+  expect(onSelectTarget).toHaveBeenCalledWith("b", "0007", 0);
+  rerender(["a"]);
+  press("Enter");
+  expect(onSelectTarget).toHaveBeenCalledTimes(1);
+  expect(onMissingTarget).toHaveBeenCalledOnce();
+});

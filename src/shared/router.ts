@@ -135,6 +135,8 @@ export interface RouterCommandAttachment {
 }
 
 export interface RouterAgentPlan {
+  /** Offset past a resolved mention in the original command. */
+  bodyStart?: number;
   intent: "dispatch" | "answer" | "ambiguous";
   reply: string;
   actions: RouterAction[];
@@ -323,3 +325,8 @@ export type RouterAgentDispatchInput =
       vendor?: AgentVendor;
     };
 
+export function needsRouterSelection(plan: RouterAgentPlan | null, text: string): boolean {
+  if (plan?.track === "A" && plan.intent === "ambiguous") return true;
+  if (plan?.target || plan?.retryOps?.length || plan?.routerOnly) return false;
+  return plan?.track === "A" || (plan?.track !== "B" && /^\s*@/.test(text));
+}

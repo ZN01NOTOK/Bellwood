@@ -533,7 +533,7 @@ export interface RouterTargetRegistry {
   portFor(deviceIdOrSelf: string): RouterTargetPort | null;
   getPort(deviceIdOrSelf: string): RouterTargetPort | null;
   listPorts(): RouterTargetPort[];
-  listAllDigests(): Promise<Array<{ port: RouterTargetPort; result: DigestFetchResult }>>;
+  listAllDigests(options?: { fresh: boolean }): Promise<Array<{ port: RouterTargetPort; result: DigestFetchResult }>>;
   invalidatePeer(deviceId: DeviceId): void;
   close(): void;
 }
@@ -889,13 +889,13 @@ export function createRouterTargetRegistry(options: RouterTargetRegistryOptions)
     portFor,
     getPort: portFor,
     listPorts,
-    async listAllDigests() {
+    async listAllDigests(request) {
       const ports = listPorts();
       return Promise.all(
-        ports.map(async (port) => ({
-          port,
-          result: await port.getDigest(),
-        })),
+        ports.map(async (port) => {
+          if (request?.fresh) digestCache.delete(port.deviceId);
+          return { port, result: await port.getDigest() };
+        }),
       );
     },
     invalidatePeer(deviceId: DeviceId) {

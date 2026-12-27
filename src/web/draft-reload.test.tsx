@@ -192,7 +192,7 @@ it.each<[string, World, string, string]>([
   ["leads nowhere, and the text stays, when the project is gone", { local: [OTHER] }, "local:1", NEUTRAL],
   ["leads nowhere, and the text stays, when the project was replaced", { local: [REPLACED] }, "local:1", NEUTRAL],
   ["leads nowhere, and the text stays, when its number belongs to another project", { local: [TOOK_NUMBER] }, "local:1", NEUTRAL],
-  ["stays when it is the same project on another computer", fleet(), `${TOKYO}:1`, "To First on Tokyo"],
+  ["stays when it is the same project on another computer", fleet(), `${TOKYO}:1`, `To First on Tokyo (${TOKYO.slice(0, 8)})`],
   ["leads nowhere, and the text stays, when that computer is no longer paired", fleet({ devices: [device(SELF), device(OSAKA)] }), `${TOKYO}:1`, NEUTRAL],
 ])("the project a Router message was addressed to %s", async (_what, world, target, label) => {
   toRouter(target, FOR_FIRST);

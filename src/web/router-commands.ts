@@ -16,7 +16,7 @@ import { localClient, type HubClient } from "./client.ts";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { errorText, newClientId, type ErrorLike } from "./format.ts";
 import { useHubQueryClient } from "./query-client.ts";
-import { runRetryIdOf, turnEntryOfCommand, type RouterTurnEntry } from "./router-stream.ts";
+import { canRetryCommand, runRetryIdOf, turnEntryOfCommand, type RouterTurnEntry } from "./router-stream.ts";
 
 export const ROUTER_COMMAND_MUTATION_KEY = ["router-command"] as const;
 export const ROUTER_RETRY_MUTATION_KEY = ["router-command-retry"] as const;
@@ -305,6 +305,7 @@ function useCommandRetries(
 
   const retryCommand = useCallback(
     (command: RouterCommandRecord) => {
+      if (!canRetryCommand(command)) return;
       const { id: commandId, plan } = command;
       const fromRetryId = runRetryIdOf(command);
       const cache = qc.getMutationCache();

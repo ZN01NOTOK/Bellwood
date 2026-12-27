@@ -69,6 +69,8 @@ const TEST_NIGHTLY_RUN_URL = "https://github.com/ZN01NOTOK/Bellwood/actions/runs
 const TEST_CHECK_RUN_URL = "https://github.com/ZN01NOTOK/Bellwood/actions/runs/46132355340";
 const TEST_MAC_RUN_URL = "https://github.com/ZN01NOTOK/Bellwood/actions/runs/46132388888";
 
+const REAL_CLI_TESTS = ["test/mock-llm/real-cli-e2e.test.ts", "test/mock-llm/real-cli-worktree.test.ts"];
+
 function buildValidMatrix(overrides: Partial<VerificationMatrix> = {}): VerificationMatrix {
   const cells: VerificationCell[] = [];
   for (const vendor of AGENT_VENDORS) {
@@ -80,10 +82,10 @@ function buildValidMatrix(overrides: Partial<VerificationMatrix> = {}): Verifica
           tier: "real_cli_mock_llm",
           cliVersion: vendor === "codex" ? "0.169.0" : "1.5.2",
           workflow: "windows.yml",
-          command: "BELLWOOD_REQUIRE_REAL_CLI=codex,pi pnpm exec vitest run --project=node test/mock-llm/real-cli-e2e.test.ts",
+          command: `BELLWOOD_REQUIRE_REAL_CLI=codex,pi pnpm exec vitest run --project=node ${REAL_CLI_TESTS.join(" ")}`,
           evidenceRef: TEST_WIN_RUN_URL,
           gapReason: "Mock LLM backend only; no resident Windows live-account bench exists.",
-          fallbackTests: ["test/mock-llm/real-cli-e2e.test.ts", "src/vendors/contract.test.ts"],
+          fallbackTests: [...REAL_CLI_TESTS, "src/vendors/contract.test.ts"],
         });
       } else if (platform === "linux" && (vendor === "claude" || vendor === "codex" || vendor === "pi" || vendor === "deepseek")) {
         cells.push({
@@ -92,10 +94,10 @@ function buildValidMatrix(overrides: Partial<VerificationMatrix> = {}): Verifica
           tier: "real_cli_mock_llm",
           cliVersion: vendor === "deepseek" ? "0.2.2-rc.1" : "latest",
           workflow: "nightly.yml",
-          command: "BELLWOOD_REQUIRE_REAL_CLI=claude,codex,pi,deepseek pnpm exec vitest run --project=node test/mock-llm/real-cli-e2e.test.ts",
+          command: `BELLWOOD_REQUIRE_REAL_CLI=claude,codex,pi,deepseek pnpm exec vitest run --project=node ${REAL_CLI_TESTS.join(" ")}`,
           evidenceRef: TEST_NIGHTLY_RUN_URL,
           gapReason: "Nightly Ubuntu CI runs real CLI against loopback mock LLM, not live model APIs.",
-          fallbackTests: ["test/mock-llm/real-cli-e2e.test.ts", "src/vendors/contract.test.ts"],
+          fallbackTests: [...REAL_CLI_TESTS, "src/vendors/contract.test.ts"],
         });
       } else {
         cells.push({
@@ -380,7 +382,7 @@ describe("new behavior: verification matrix and packaged Feishu quick start (exp
               command: "fake",
               evidenceRef: ".github/workflows/windows.yml",
               gapReason: "mock only",
-              fallbackTests: ["test/mock-llm/real-cli-e2e.test.ts"],
+              fallbackTests: REAL_CLI_TESTS,
             }
           : cell,
       ),
@@ -528,6 +530,11 @@ describe("new behavior: verification matrix and packaged Feishu quick start (exp
     expect(workflowVendors["nightly.yml"]).toEqual(["claude", "codex", "deepseek", "pi"]);
 
     const matrix = parseVerificationMatrix(JSON.parse(readFileSync(jsonPath, "utf8")) as unknown);
+    for (const cell of matrix.cells) {
+      if (cell.tier !== "real_cli_mock_llm") continue;
+      expect(cell.command.split(/\s+/).filter((arg) => REAL_CLI_TESTS.includes(arg)).sort()).toEqual(REAL_CLI_TESTS);
+      expect(cell.fallbackTests).toEqual(expect.arrayContaining(REAL_CLI_TESTS));
+    }
     const problems = validateVerificationMatrix(matrix, {
       vendors: AGENT_VENDORS,
       mockSupportByVendor: mockSupportMap(),
@@ -582,21 +589,22 @@ describe("regression: unchanged Feishu runtime, Settings UI, and CI workflow fac
   });
 
   it("R3: CI workflows and VENDOR_BENCH keep their expected vendor declarations across all 8 registered vendors", () => {
-    const windowsWf = parseYaml(readFileSync(join(REPO_ROOT, ".github", "workflows", "windows.yml"), "utf8")) as {
-      jobs: Record<string, { steps?: Array<{ env?: Record<string, string> }> }>;
-    };
-    const winEnv = (windowsWf.jobs["windows-real-cli-mock-llm"]?.steps ?? [])
-      .map((s) => s.env?.["BELLWOOD_REQUIRE_REAL_CLI"])
-      .find(Boolean);
-    expect(winEnv).toBe("codex,pi,claude,deepseek");
-
-    const nightlyWf = parseYaml(readFileSync(join(REPO_ROOT, ".github", "workflows", "nightly.yml"), "utf8")) as {
-      jobs: Record<string, { steps?: Array<{ env?: Record<string, string> }> }>;
-    };
-    const nightlyEnv = (nightlyWf.jobs["real-cli-mock-llm"]?.steps ?? [])
-      .map((s) => s.env?.["BELLWOOD_REQUIRE_REAL_CLI"])
-      .find(Boolean);
-    expect(nightlyEnv).toBe("claude,codex,pi,deepseek");
+    for (const [file, job, vendors] of [
+      ["windows.yml", "windows-real-cli-mock-llm", "codex,pi,claude,deepseek"],
+      ["nightly.yml", "real-cli-mock-llm", "claude,codex,pi,deepseek"],
+    ] as const) {
+      const workflow = parseYaml(readFileSync(join(REPO_ROOT, ".github", "workflows", file), "utf8")) as {
+        jobs: Record<string, { steps: Array<{ env?: Record<string, string>; run?: string }> }>;
+      };
+      const entries = workflow.jobs[job]!.steps.flatMap((step) => {
+        const commands = step.run?.match(/^\s*pnpm exec vitest run --project=node .+$/gm) ?? [];
+        return commands.flatMap((command) => {
+          expect(step.env?.BELLWOOD_REQUIRE_REAL_CLI, file).toBe(vendors);
+          return command.split(/\s+/).filter((arg) => REAL_CLI_TESTS.includes(arg));
+        });
+      });
+      expect(entries.sort(), file).toEqual(REAL_CLI_TESTS);
+    }
 
     const benchVendors = Object.keys(VENDOR_BENCH).sort();
     expect(benchVendors).toEqual([...AGENT_VENDORS].sort());
@@ -687,10 +695,10 @@ describe("regression: review blocker fixes (commit-bound runs, strict live_servi
               tier: "real_cli_mock_llm",
               cliVersion: "2.1.332",
               workflow: "nightly.yml",
-              command: "BELLWOOD_REQUIRE_REAL_CLI=claude,codex,pi,deepseek pnpm exec vitest run --project=node test/mock-llm/real-cli-e2e.test.ts",
+              command: `BELLWOOD_REQUIRE_REAL_CLI=claude,codex,pi,deepseek pnpm exec vitest run --project=node ${REAL_CLI_TESTS.join(" ")}`,
               evidenceRef: TEST_WIN_RUN_URL,
               gapReason: "Cross-platform misattribution test",
-              fallbackTests: ["test/mock-llm/real-cli-e2e.test.ts"],
+              fallbackTests: REAL_CLI_TESTS,
             }
           : cell,
       ),

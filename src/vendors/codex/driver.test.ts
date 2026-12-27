@@ -53,6 +53,7 @@ class MemorySessionStore implements SessionStore {
 }
 
 export interface FakeCodexTurnScript {
+  startGate?: string;
   interruptOnSigint?: boolean;
   /** 收到 turn/start 后如果为 true 则等待 turn/interrupt 才发 turn/completed(interrupted)。 */
   waitForInterrupt?: boolean;
@@ -416,7 +417,7 @@ function runTurn(turnId, threadId, turnScript, input) {
 }
 
 
-function handleMessage(msg) {
+async function handleMessage(msg) {
   appendLog({ kind: "rpc_in", msg });
 
   // Client response to server request
@@ -503,6 +504,7 @@ function handleMessage(msg) {
     const turnScript = turns[idx] || turns[turns.length - 1] || { messageDeltas: ["ok"] };
     const turnId = \`turn-\${idx + 1}\`;
     const threadId = msg.params?.threadId || currentThreadId;
+    while (turnScript.startGate && !fs.existsSync(turnScript.startGate)) await new Promise(resolve => setTimeout(resolve, 10));
     send({
       jsonrpc: "2.0",
       id: msg.id,
@@ -1762,6 +1764,65 @@ describe("CodexDriver 一轮中途用 turn/steer 交给 agent", () => {
     return t;
   }
   const methods = (t: CodexTestHarness) => t.rpcIn().map((r) => r.method);
+
+  async function openingTurn(capabilityFingerprint?: () => Promise<string>) {
+    const t = makeCodexHarness(capabilityFingerprint ? { capabilityFingerprint } : {});
+    const startGate = join(t.dir, "start");
+    const turns = [holdTurn(t.dir, { startGate }), { messageDeltas: ["ok"] }];
+    writeFileSync(join(t.dir, "script.json"), JSON.stringify({ turns }));
+    const { id } = t.addSession();
+    await t.driver.send(id, user(1, "Start"));
+    await t.waitFor("message.delivered");
+    const open = async () => {
+      writeFileSync(startGate, "");
+      await t.waitFor("agent.tool");
+    };
+    return { t, id, open };
+  }
+
+  it.each([false, true])("steers a follow-up past unsent notices with capability check %s", async (check) => {
+    const { t, id, open } = await openingTurn(check ? async () => "stable" : undefined);
+    for (const key of [2, 3]) {
+      await expect(t.driver.send(id, { messageIds: [key], source: "system", text: "Notice " + key })).resolves.toEqual({ kind: "queued" });
+    }
+    await open();
+    for (const key of [4, 5]) {
+      await expect(t.driver.send(id, user(key, "Follow " + key))).resolves.toEqual({ kind: "written", midTurn: true });
+    }
+    expect(t.of("turn.ended")).toEqual([]);
+    expect(t.rpcIn().filter(r => r.method === "turn/steer").map(r => r.params)).toMatchObject([
+      { expectedTurnId: "turn-1", input: [{ text: "Follow 4" }] },
+      { expectedTurnId: "turn-1", input: [{ text: "Follow 5" }] },
+    ]);
+    release(t.dir);
+    await t.waitFor("turn.ended", undefined, 3);
+    expect(t.of("turn.ended").map(e => e.messageIds)).toEqual([[1, 4, 5], [2], [3]]);
+    expect(t.of("message.delivered").flatMap(e => e.messageIds)).toEqual([1, 4, 5, 2, 3]);
+  });
+
+  it.each(["user", "command", "rider", "recovery", "capability", "auth"] as const)("keeps the %s boundary with a queued notice", async (kind) => {
+    let fingerprint = "before";
+    const { t, id, open } = await openingTurn(async () => fingerprint);
+    const notice = { messageIds: [2], source: "system" as const, text: "Notice" };
+    await t.driver.send(id, notice);
+    if (kind === "user") await t.driver.send(id, user(3, "Earlier"));
+    if (kind === "command") await t.driver.send(id, user(3, "/compact"));
+    if (kind === "rider") await t.driver.send(id, { ...notice, messageIds: [3], rider: true });
+    if (kind === "recovery") await t.driver.send(id, { ...notice, messageIds: [3], recovery: true, resend: true });
+    await open();
+    if (kind === "capability") fingerprint = "after";
+    if (kind === "auth") t.driver.invalidateAuth();
+    await expect(t.driver.send(id, user(4, "Later"))).resolves.toEqual({ kind: "queued" });
+    expect(methods(t)).not.toContain("turn/steer");
+    release(t.dir);
+    const expected = {
+      user: [[1], [3, 4], [2]], command: [[1], [3], [4], [2]], rider: [[1], [3, 4], [2]],
+      recovery: [[1], [4], [2], [3]], capability: [[1], [4], [2]], auth: [[1], [4], [2]],
+    }[kind];
+    await t.waitFor("turn.ended", undefined, expected.length);
+    expect(t.of("turn.ended").map(e => e.messageIds)).toEqual(expected);
+    if (kind === "capability" || kind === "auth") expect(methods(t)).toContain("thread/resume");
+  });
 
   it("writes a checklist rider into the active turn and acknowledges its own message ID", async () => {
     const t = steerHarness((dir) => [holdTurn(dir)]);

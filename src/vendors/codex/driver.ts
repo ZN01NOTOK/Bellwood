@@ -146,7 +146,8 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       if (input.recovery) st.recoveryNote = true;
       const proc = st.proc;
       if (proc && this.#canSteer(st, proc, entry)) {
-        const outcome = await this.steerWithCurrentCapabilities(st, proc, entry, () => this.#canSteer(st, proc, entry), () => {
+        const turnId = st.activeTurnId;
+        const outcome = await this.steerWithCurrentCapabilities(st, proc, entry, () => st.activeTurnId === turnId && this.#canSteer(st, proc, entry), () => {
           const batch = this.#batchOf(st, entryParts(entry), ids, false, entry.source);
           batch.midTurn = true;
           return this.#steer(st, proc, batch, entry);
@@ -171,8 +172,11 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       this.busy(st) &&
       st.starting === null &&
       !st.stopRequested &&
-      st.pending.length === 0 &&
-      !this.composer.isCommand(entry.text)
+      !this.composer.isCommand(entry.text) &&
+      (st.pending.length === 0 || (
+        entry.source === "user" && !entry.rider && !entry.resend && !st.recoveryNote && !this.isProcStale(proc) &&
+        st.pending.every(p => p.source === "system" && !p.rider && !p.resend && !this.composer.isCommand(p.text))
+      ))
     );
   }
 

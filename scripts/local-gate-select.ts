@@ -2,6 +2,7 @@
 import { posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { LOCAL_GATE_MAX_FILES_PER_PR, LOCAL_GATE_TARGET_MAX_MS } from "../src/shared/limits.ts";
+import { SELF_TEST_FILES } from "../test/eval/selftest-files.ts";
 
 export const ENV_TEST_MAX_WORKERS = "BELLWOOD_TEST_MAX_WORKERS";
 
@@ -81,6 +82,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     exclude: ["**/*.test.ts", "**/*.test.tsx"],
   },
   { testFile: "test/eval/fixtures.test.ts", include: ["test/eval/**"] },
+  ...SELF_TEST_FILES.map((testFile) => ({ testFile, include: ["test/eval/selftest-suite.ts", "test/eval/selftest-files.ts"] })),
   {
     testFile: "src/web/components/status-icon-guard.test.ts",
     include: ["src/web/**/*.ts", "src/web/**/*.tsx"],

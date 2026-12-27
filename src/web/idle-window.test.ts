@@ -3,8 +3,9 @@ import { expect, it, onTestFinished } from "vitest";
 import { TASK_GROUP_PAGE_SIZE, type IdleGroupChange } from "../shared/index.ts";
 import { changeIdleWindow, reconcileIdleWindows, updateIdleWindows } from "./idle-window.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
-import { initialState } from "./state.ts";
-import { makeSnapshot } from "./test-utils.ts";
+import { initialState, reducer } from "./state.ts";
+import { makeConvSnapshot, makeSnapshot, makeWorkerConversation } from "./test-utils.ts";
+import { WorkVisit } from "./work-visit.ts";
 import { misses, storeWork, type WorkWindow } from "./work-read.ts";
 import { homeLines } from "./next/workbench/work/group-order.ts";
 
@@ -60,14 +61,38 @@ it("drops unconfirmed pages on one missed update and never reuses them on anothe
   expect(read()).toBeUndefined();
 });
 
-it("keeps the previously live row even on a cold read and requires its own range", () => {
+it("holds only the selected live row across a cold read and drops it on a snapshot gap", () => {
+  const qc = new QueryClient();
+  onTestFinished(() => qc.clear());
+  const visit = new WorkVisit({ view: "overview" });
+  qc.getQueryCache().build(qc, { queryKey: key, meta: { visit } });
+  const view = makeConvSnapshot([], { conversation: makeWorkerConversation(), workerId: 1 });
+  const snapshot = makeSnapshot({ conversations: [{ ...view, taskGroup: group(1) }] });
+  const state = reducer(initialState, { type: "loaded", snapshot });
   const end = { ...group(1), revision: 7, status: "open" as const };
-  const cold = changeIdleWindow(undefined, 1, [end], new Set([1]))!;
   const anchor = { key: "group:1", next: "group:21", control: "title", offset: 0 };
   const items = Array.from({ length: TASK_GROUP_PAGE_SIZE }, (_, i) => group(21 - i));
-  expect(misses({ window: "idle" }, anchor, [{ kind: "groups", items, pmId: 1, next: "older", revision: 7 }])).toBe(true);
-  expect(misses({ window: "idle" }, anchor, cold.pages)).toBe(false);
-  const closed = changeIdleWindow(cold, 1, [close(1, 8)], new Set())!;
-  expect(changeIdleWindow(closed, 1, [end], new Set([1]))).toBe(closed);
-  expect(closed.pages[0]?.items).toEqual([]);
+  const page = { kind: "groups" as const, items, pmId: 1, next: "older", revision: 7 };
+  visit.remember(anchor);
+  expect(misses({ window: "idle" }, visit.anchor, [page])).toBe(true);
+  updateIdleWindows(qc, LOCAL_DEVICE, 1, [end], state);
+  expect(misses({ window: "idle" }, visit.anchor, [page])).toBe(false);
+  expect(homeLines([], false, [page], visit.anchor?.heldGroup)[0]?.key).toBe(anchor.key);
+  reconcileIdleWindows(qc, LOCAL_DEVICE, makeSnapshot({ idleRevisions: { 1: 8 } }));
+  expect(visit.anchor?.heldGroup).toBeUndefined();
+  expect(misses({ window: "idle" }, visit.anchor, [page])).toBe(true);
+});
+
+it("changes only represented rows in a full window, including at page boundaries", () => {
+  const pages = Array.from({ length: 8 }, (_, i) => ({
+    kind: "groups" as const, pmId: 1, revision: 5, next: String(i + 1),
+    items: Array.from({ length: TASK_GROUP_PAGE_SIZE }, (_, j) => group(161 - i * TASK_GROUP_PAGE_SIZE - j)),
+  }));
+  const full = { pages, version: "old", checkedAt: 0, pageParams: pages.map(p => p.next) };
+  const open = { ...group(1), revision: 6, status: "open" as const };
+  const changed = changeIdleWindow(full, [open])!;
+  expect(changed.pages).toEqual(pages.map(page => ({ ...page, revision: 6 })));
+  const closed = changeIdleWindow(changed, [close(142, 7)])!;
+  expect(homeLines([], false, closed.pages)).toEqual(homeLines([], false, pages).filter(line => line.key !== "group:142"));
+  expect(changeIdleWindow(closed, [open])).toBe(closed);
 });

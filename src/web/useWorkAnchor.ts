@@ -25,7 +25,7 @@ function remember(body: HTMLElement, target?: HTMLElement): WorkAnchor | undefin
   const row = target?.closest<HTMLElement>("[data-work-row]") ?? rows.find(el => el.getBoundingClientRect().bottom > top);
   if (!row) return;
   const i = rows.indexOf(row);
-  return { key: row.dataset.workRow!, control: target?.closest<HTMLElement>("[data-control]")?.dataset.control ?? (target ? "title" : ""),
+  return { key: row.dataset.workRow!, index: i, control: target?.closest<HTMLElement>("[data-control]")?.dataset.control ?? (target ? "title" : ""),
     openGroup: row.closest<HTMLElement>("[data-open-group]")?.dataset.openGroup,
     offset: row.getBoundingClientRect().top - top, ...(past > 0 && { end: restingTop(body) }), next: rows[i + 1]?.dataset.workRow, prev: rows[i - 1]?.dataset.workRow };
 }
@@ -39,7 +39,7 @@ function placeOf(body: HTMLElement, anchor: WorkAnchor | undefined, hasNewer: bo
   const rows = anchor ? rowsIn(body, liveGroup(anchor)) : [];
   const row = anchor && [anchor.key, anchor.next, anchor.prev].map(key => rows.find(el => el.dataset.workRow === key)).find(Boolean);
   const start = row ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
-  const offset = row && anchor?.control && anchor.key.startsWith("group:")
+  const offset = row && anchor?.control
     ? Math.max(0, Math.min(anchor.offset, body.clientHeight - row.offsetHeight)) : anchor?.offset ?? 0;
   const atTop = !row || (anchor!.atTop && !hasNewer && start + row.offsetHeight <= body.clientHeight);
   return { row, target: atTop ? 0 : start - offset };
@@ -84,38 +84,12 @@ function liveFocus(target: HTMLElement) {
 
 /** What a view knows about its rows that the list it pages does not. */
 export interface WorkRows {
-  readonly liveGroups?: ReadonlySet<string>;
   /** The key of the row where the list starts, when other rows stand above it. */
   readonly start?: string | undefined;
   /** Changes when rows on show change places without a new answer. */
   readonly order?: string | undefined;
 }
 const NO_ROWS: WorkRows = {};
-
-// Remember the position before an on-screen group loses its last member, even without a focus event.
-function useVisibleGroups(ref: RefObject<HTMLElement | null>, access: WorkAccess | null, rows: WorkRows) {
-  const prior = useRef<WorkAnchor[]>([]);
-  const live = rows.liveGroups;
-  const visit = access?.visit;
-  const capture = useCallback(() => {
-    const body = ref.current;
-    prior.current = [];
-    if (!body || !live?.size || !access?.visible) return;
-    const box = body.getBoundingClientRect();
-    for (const row of rowsIn(body)) {
-      const key = row.dataset.workRow!;
-      if (!live.has(key)) continue;
-      const rect = row.getBoundingClientRect();
-      if (rect.top >= box.top && rect.bottom <= box.bottom) prior.current.push({ key, control: "", offset: rect.top - box.top });
-    }
-  }, [ref, live, access?.visible]);
-  useLayoutEffect(() => {
-    if (!live || !visit || !access?.visible || visit.anchor?.control) return;
-    const ended = prior.current.find(place => !live.has(place.key));
-    if (ended) visit.remember(ended);
-  }, [live, visit, access?.visible]);
-  return capture;
-}
 
 /** True when more rows of the list belong right where the reader is looking. */
 function seesStart(body: HTMLElement, start: string | undefined): boolean {
@@ -125,14 +99,14 @@ function seesStart(body: HTMLElement, start: string | undefined): boolean {
   return top > -WORK_PAGE_EDGE_PX && top < body.clientHeight + WORK_PAGE_EDGE_PX;
 }
 
-function visibleGroupPlace(body: HTMLElement, visit: WorkVisit) {
-  const { anchor } = visit;
-  if (visit.target.view !== "overview" || !anchor?.key.startsWith("group:")) return;
-  const row = rowsIn(body).find(el => el.dataset.workRow === anchor.key);
+function visiblePlace(body: HTMLElement, visit: WorkVisit, anchor = visit.anchor) {
+  if (visit.target.view !== "overview" || !anchor) return;
+  const rows = rowsIn(body);
+  const row = rows.find(el => el.dataset.workRow === anchor.key);
   if (!row) return;
   const rect = row.getBoundingClientRect();
   const panel = body.getBoundingClientRect();
-  if (rect.top >= panel.top && rect.bottom <= panel.bottom) return { ...anchor, offset: rect.top - panel.top };
+  if (rect.top >= panel.top && rect.bottom <= panel.bottom) return { ...anchor, index: rows.indexOf(row), offset: rect.top - panel.top };
 }
 
 function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | null, ready: boolean, list: WorkResult | undefined, ways: Ways, { start: first, order }: WorkRows = NO_ROWS) {
@@ -148,7 +122,7 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
   }, [version, visit]);
   function load(next: boolean) {
     if (!list?.canPage || !ref.current || list.failed || !(next ? list.more : list.newer)) return;
-    pending.current = held.current ? visit?.anchor : ways.remember(ref.current);
+    pending.current = held.current ? visit?.anchor : (visit && visiblePlace(ref.current, visit)) ?? ways.remember(ref.current);
     if (next) list.next();
     else list.previous();
   }
@@ -216,7 +190,7 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
         if (row && target !== body.scrollTop) body.scrollTop = target;
       }
       if (!held.current) {
-        const place = visibleGroupPlace(body, visit) ?? (ways.opensUp && body.scrollTop <= 0 && !list?.newer ? undefined : ways.remember(body));
+        const place = visiblePlace(body, visit) ?? (ways.opensUp && body.scrollTop <= 0 && !list?.newer ? undefined : ways.remember(body));
         visit.remember(place);
       }
       // A page asked for during the bounce must not move the view by the same change again.
@@ -287,6 +261,8 @@ function useFocusFollows(ref: RefObject<HTMLDivElement | null>, access: WorkAcce
     if (access?.visible === false) return;
     if (document.activeElement === was.target) return hold(body, was.target);
     if (document.activeElement !== document.body) return;
+    const visit = access?.visit;
+    if (visit?.target.view === "overview" && was.target.closest("[data-work-row]") && visit.anchor?.key !== was.place.key) return;
     const rows = rowsIn(body);
     const row = [was.place.key, was.place.next, was.place.prev].map(key => rows.find(el => el.dataset.workRow === key)).find(el => buttonsIn(el).length > 0);
     REGISTERED.focus(body, row, was.place.control);
@@ -330,7 +306,6 @@ export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: W
   const [marks] = useState(() => new Map<string, (node: HTMLElement | null) => void>());
   useLayoutEffect(() => markBlocks(textRef.current));
   const { hold, release } = useFocusFollows(bodyRef, access);
-  const capture = useVisibleGroups(bodyRef, access, rows);
   const { cancel, clicked, scrolled } = useAnchor(bodyRef, access, ready, list, REGISTERED, rows);
   const visit = access?.visit;
   const visible = access?.visible;
@@ -341,14 +316,17 @@ export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: W
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
-    if (body && visible) capture();
-  }, [capture, visible, rows.order]);
+    if (!body || !visible || visit?.target.view !== "overview") return;
+    return visit.observeRows(key => visiblePlace(body, visit, { key, offset: 0, control: "" }));
+  }, [visit, visible]);
 
-  const onScroll = useEffectEvent(() => {
-    scrolled(bodyRef.current!);
-    capture();
+  const onScroll = useEffectEvent(() => scrolled(bodyRef.current!));
+  const onCancel = useEffectEvent((event: Event) => {
+    cancel();
+    if (event.type === "pointerdown" && visit?.target.view === "overview") {
+      visit.remember(REGISTERED.remember(bodyRef.current!, event.target as HTMLElement));
+    }
   });
-  const onCancel = useEffectEvent(() => cancel());
   const onClick = useEffectEvent((event: Event) => clicked(bodyRef.current!, event.target as HTMLElement));
   const onFocus = useEffectEvent((event: Event) => {
     const body = bodyRef.current!;
@@ -356,17 +334,22 @@ export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: W
     hold(body, target);
     if (visit?.target.view !== "overview") return;
     const place = REGISTERED.remember(body, target);
-    if (place?.key.startsWith("group:")) visit.remember(place);
-    else if (visit.anchor?.key.startsWith("group:")) visit.remember(REGISTERED.remember(body));
+    if (place) visit.remember(place);
   });
-  const onBlur = useEffectEvent((event: Event) => release(event.target));
+  const onBlur = useEffectEvent((event: FocusEvent) => {
+    release(event.target);
+    const body = bodyRef.current!;
+    if (visit?.target.view === "overview" && event.relatedTarget instanceof Element && !body.contains(event.relatedTarget)) {
+      visit.remember(body.scrollTop > 0 ? REGISTERED.remember(body) : undefined);
+    }
+  });
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
     const stop = new AbortController();
     const { signal } = stop;
     body.addEventListener("scroll", () => onScroll(), { passive: true, signal });
-    for (const type of ["wheel", "keydown", "pointerdown"]) body.addEventListener(type, () => onCancel(), { passive: true, signal });
+    for (const type of ["wheel", "keydown", "pointerdown"]) body.addEventListener(type, event => onCancel(event), { passive: true, signal });
     // Before the row acts on the press, since acting may already leave this page.
     body.addEventListener("click", (event) => onClick(event), { capture: true, signal });
     body.addEventListener("focusin", (event) => onFocus(event), { signal });

@@ -69,6 +69,7 @@ function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null, whole
     return workReader(wanted, access, whole ? readWhole(read) : read);
   }, [access, wanted, client, whole]);
   const queryKey = feed ? completedWorkKey(device, access.pmId) : ["work", device, access?.pmId ?? null, wanted, ...(wanted?.messageId ? [opened] : [])];
+  const { meta, ...retention } = retainedRead({ isEmpty });
   const query = useInfiniteQuery({
     queryKey,
     queryFn: ({ signal, pageParam }): Promise<FeedPage> => feed
@@ -78,7 +79,8 @@ function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null, whole
     getNextPageParam: (last, pages) => feed && pages.length >= COMPLETED_WORK_MAX_PAGES ? undefined : last.next,
     getPreviousPageParam: (first) => "previous" in first ? first.previous : undefined,
     structuralSharing: feed ? true : (before, next) => storeWork(qc, queryKey, before as WorkWindow | undefined, next as WorkWindow),
-    ...retainedRead({ isEmpty }),
+    ...retention,
+    meta: wanted?.window === "idle" ? { ...meta, visit: access?.visit } : meta,
     ...(wanted?.messageId && { gcTime: 0 }),
     ...(reader && { persister: reader.persister as never }),
     enabled: !!access?.online && !!wanted,

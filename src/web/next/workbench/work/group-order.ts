@@ -2,6 +2,7 @@ import type { TaskGraph } from "../../../../shared/index.ts";
 import type { GroupMember, WorkPage } from "../../../../shared/task-groups.ts";
 import { cleanWorkerTitle } from "../../../format.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
+import type { WorkAnchor } from "../../../work-visit.ts";
 import { workItemsOf } from "../../../work-overview-model.ts";
 import type { WorkItem } from "../../../work-overview-model.ts";
 import { activeFact, endedFact, groupFact, workerName } from "./work-rows.ts";
@@ -62,17 +63,18 @@ function homeLinesOf(item: WorkItem, completedOnly: boolean): HomeLine[] {
 }
 
 /** What runs in the project, one row for each task group and for each Worker outside of one, in the order that Work has everywhere. */
-export function homeLines(workers: readonly WorkerEntry[], completedOnly = false, idle: readonly WorkPage[] = []): HomeLine[] {
+export function homeLines(workers: readonly WorkerEntry[], completedOnly = false, idle: readonly WorkPage[] = [], held?: WorkAnchor["heldGroup"]): HomeLine[] {
   const lines = workItemsOf(NO_GRAPHS, workers).flatMap(item => homeLinesOf(item, completedOnly));
   const seen = new Set(lines.map(line => line.key));
+  const add = ({ id, name }: { id: number; name: string }, index = lines.length) => {
+    const key = `group:${id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    lines.splice(index, 0, { kind: "group", key, groupId: id, name: `${name} G${id}`, fact: { end: "0 active" } });
+  };
+  if (held) add(held, held.index);
   for (const page of idle) {
-    if (page.kind !== "groups") continue;
-    for (const { id, name } of page.items) {
-      const key = `group:${id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      lines.push({ kind: "group", key, groupId: id, name: `${name} G${id}`, fact: { end: "0 active" } });
-    }
+    if (page.kind === "groups") for (const group of page.items) add(group);
   }
   return lines;
 }

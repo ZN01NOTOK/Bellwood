@@ -220,8 +220,12 @@ export function registerGroupTests(browser: () => Browser, root: string) {
     void it(`desktop keeps the focused group past ${count} newer groups`, { timeout: 30000 },
       t => focusedEnd(t, browser(), join(root, "focus-" + count), count));
   }
+  void it("desktop keeps the focused Worker when a nearby group empties", { timeout: 30000 },
+    t => focusedEnd(t, browser(), join(root, "focus-worker"), 19, "worker"));
+  void it("desktop keeps the focused page boundary during an unrelated rename", { timeout: 60000 },
+    t => fullWindow(t, browser(), join(root, "focus-full")));
   void it("desktop keeps the visible group without keyboard focus", { timeout: 30000 },
-    t => focusedEnd(t, browser(), join(root, "visible-end"), 21, false));
+    t => focusedEnd(t, browser(), join(root, "visible-end"), 21, "visible"));
   void it("desktop group keeps focus during a stalled final end", { timeout: 30000 }, t => finalEnd(t, browser(), join(root, "end")));
   void it("desktop group changes", { timeout: 30000 }, async t => changes(t, browser(), join(root, "changes")));
   void it("desktop group stale and denied", { timeout: 30000 }, async t => races(t, browser(), join(root, "races")));
@@ -1398,7 +1402,7 @@ async function finalEnd(t: TestContext, browser: Browser, dir: string) {
   await focused(group);
 }
 
-async function focusedEnd(t: TestContext, browser: Browser, dir: string, count: number, keyboard = true) {
+async function idleCases(t: TestContext, browser: Browser, dir: string, count: number) {
   const f = await seed(t, dir);
   const { ids, server: { ledger } } = f;
   for (let i = 0; i < count; i++) {
@@ -1409,8 +1413,43 @@ async function focusedEnd(t: TestContext, browser: Browser, dir: string, count: 
   }
   const page = await open(t, browser, f, 1280);
   await page.setViewportSize({ width: 1280, height: 590 });
-  const group = details(page, ids.group!);
   await details(page, ids.second! + count).waitFor();
+  return { page, ledger, ids };
+}
+
+async function fullWindow(t: TestContext, browser: Browser, dir: string) {
+  const { page, ledger, ids } = await idleCases(t, browser, dir, 160);
+  const last = ids.second! + 160;
+  for (let i = 2; i <= 8; i++) {
+    await readMore(page);
+    await details(page, last - 20 * i + 1).waitFor();
+  }
+  const id = last - 19;
+  const target = details(page, id);
+  await target.focus();
+  const original = await target.elementHandle();
+  const held = gate();
+  const release = gate();
+  await page.route("**/task-groups?*window=idle*", async route => {
+    held.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    ledger.hubCall(ids.session!, "group.set", { groupId: ids.group!, name: "Renamed" });
+    await held.promise;
+    await details(page, ids.group!).getByText(/Renamed/).waitFor();
+    assert.ok(await original.evaluate(el => el.isConnected && el.matches(":focus")));
+    await checkReturn(target);
+    await page.keyboard.press("Enter");
+    await panel(page).getByRole("heading", { name: new RegExp("G" + id + "$") }).waitFor();
+  } finally { release.resolve(); }
+}
+
+async function focusedEnd(t: TestContext, browser: Browser, dir: string, count: number, mode: "group" | "worker" | "visible" = "group") {
+  const { page, ledger, ids } = await idleCases(t, browser, dir, count);
+  const group = mode === "worker" ? button(page, /Translate column names/) : details(page, ids.group!);
+  const keyboard = mode !== "visible";
   if (keyboard) {
     await group.focus();
     await page.keyboard.press("Tab");
@@ -1428,17 +1467,18 @@ async function focusedEnd(t: TestContext, browser: Browser, dir: string, count: 
   await check();
   const located = page.waitForResponse(r => {
     const params = new URL(r.url()).searchParams;
-    return params.get("window") === "idle" && params.get("around") === "group:" + ids.group && r.ok();
+    return params.get("window") === "idle" && r.ok();
   });
   ledger.hubCall(ids.session!, "worker.end", { workerId: ids.b! });
   const result = await (await located).json();
   assert.equal(result.items.length, 20);
   assert.equal(result.total, count + 1);
-  await group.getByText("0 active").waitFor();
-  await panel(page).locator('[aria-label="In progress"] li:last-child').filter({ has: page.getByText("Invoice export G" + ids.group, { exact: true }) }).waitFor();
+  await page.waitForLoadState("networkidle");
+  if (mode !== "worker") await group.getByText("0 active").waitFor();
   await check();
   if (!keyboard) return;
   await page.keyboard.press("Enter");
+  if (mode === "worker") return panel(page).getByRole("heading", { name: /Translate column names/ }).waitFor();
   await row(page, "worker:" + ids.b).waitFor();
   await back(page);
   await focused(group);

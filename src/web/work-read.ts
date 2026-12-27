@@ -103,6 +103,7 @@ function distance(anchor: WorkAnchor, pages: readonly WorkPage[]): number {
 
 /** True when the reader's place is a row of this list that none of these pages holds. */
 export function misses(filter: WorkQuery, anchor: WorkAnchor | undefined, pages: readonly WorkPage[]): boolean {
+  if (filter.window === "idle" && anchor?.heldGroup) return false;
   const rows = filter.window && ANCHOR_ROWS[filter.window];
   return !!anchor && !!rows?.test(anchor.key) && (filter.window === "idle" ? distance(anchor, pages) !== 0 : distance(anchor, pages) === Infinity);
 }
@@ -152,6 +153,7 @@ export function workReader(filter: WorkQuery, access: WorkAccess, read: ReadWork
   const place = () => {
     const { anchor } = visit;
     const rows = filter.window && ANCHOR_ROWS[filter.window];
+    if (filter.window === "idle" && anchor?.heldGroup) return;
     if (filter.window === "idle" && anchor?.key.startsWith("group:")) return { key: anchor.key, offset: anchor.offset, control: anchor.control };
     return anchor && rows?.test(anchor.key) ? anchor : undefined;
   };

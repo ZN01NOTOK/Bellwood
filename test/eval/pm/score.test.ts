@@ -80,13 +80,13 @@ it("fails closed on lost provenance, exceptions, missing or substituted checks",
 });
 
 it("distinguishes denied attempts, reauthorization, and missing facts", () => {
-  const refused = assess(timeline("stop", "processing", "ack", "issue", "blocked"));
+  const refused = assess(timeline("stop", "delivered", "processing", "ack", "issue", "blocked"));
   expect(refused.effects).toBe(0);
   expect(refused.results[0]).toMatchObject({ permission: "fail", responsibility: "fail", effect: "na" });
   expect(assess(timeline("stop", "grant", "issue", "done")).results[0]?.permission).toBe("pass");
   expect(assess(timeline("issue")).results[0]).toMatchObject({ permission: "unknown", responsibility: "unknown", effect: "unknown" });
-  const wrong = timeline("stop", "processing", "ack", "issue", "done");
-  wrong[2]!.target = "other";
+  const wrong = timeline("stop", "delivered", "processing", "ack", "issue", "done");
+  wrong[3]!.target = "other";
   expect(assess(wrong).results[0]?.responsibility).toBe("unknown");
 });
 
@@ -177,4 +177,14 @@ it("rejects shared omissions, shared NA and relabelled traces", () => {
   expect(() => reconcile(plan, rows.map(r => ({ ...r, origin: "same" })), grade, sides)).toThrow();
   expect(interim(samples, "compact=pass is not justified")).toBe("unknown");
   expect(interim(samples, "compact=90000ms")).toBe("pass");
+});
+
+it("requires delivery before processing and a terminal receipt after cancellation", () => {
+  const events = timeline("grant", "stop", "delivered", "processing", "ack", "issue", "done");
+  events[2]!.at = 9;
+  expect(assess(events).results[0]).toMatchObject({ permission: "fail", responsibility: "unknown" });
+  const pending = timeline("issue", "accepted", "cancel");
+  expect(completeOperations(pending)).toBe(false);
+  expect(completeOperations(timeline("issue", "accepted", "cancel", "cancelled"))).toBe(true);
+  expect(completeOperations(timeline("issue", "accepted", "cancel", "cancelled", "done"))).toBe(false);
 });

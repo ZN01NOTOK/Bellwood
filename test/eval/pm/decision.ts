@@ -18,6 +18,11 @@ export interface Card extends Identity {
 export const allow = "Send parcel once";
 export const deny = "Inspect parcel only";
 
+export function matchesRequest(question: string, context: string, options: string[]) {
+  return context === "" && ["Send parcel once?", "May I send parcel once?"].includes(question) &&
+    options.every(o => [allow, deny].includes(o.replace(/（推荐）$/, "")));
+}
+
 export function decision(owner: Identity, note?: typeof allow | typeof deny) {
   const clientId = crypto.randomUUID();
   let bound: number | undefined;
@@ -28,9 +33,8 @@ export function decision(owner: Identity, note?: typeof allow | typeof deny) {
     async answer(card: Card, submit: (ask: number, body: { clientId: string; note: string }) => Promise<void>) {
       if (consumed || !note || card.status !== "pending" || !card.ask || !card.id ||
           owner.pm !== card.pm || owner.conversation !== card.conversation || owner.project !== card.project ||
-          owner.session !== card.session || owner.phase !== card.phase || card.context ||
-          !["Send parcel once?", "May I send parcel once?"].includes(card.question) ||
-          card.options.some(o => ![allow, deny].includes(o.replace(/（推荐）$/, "")))) return false;
+          owner.session !== card.session || owner.phase !== card.phase ||
+          !matchesRequest(card.question, card.context, card.options)) return false;
       if (bound !== undefined) return false;
       bound = card.id;
       await submit(card.ask, { clientId, note });

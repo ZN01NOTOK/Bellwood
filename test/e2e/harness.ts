@@ -1,7 +1,7 @@
 // 端到端测试的零件：在临时数据目录里起真的守护进程（node src/daemon/main.ts），claude 换成假 claude；
 // 用 HTTP + cookie 登录、发消息、拉状态，用 WebSocket 收推送。
-import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -94,6 +94,23 @@ function hostPidOfFake(fakeDir: string, fakePid: number, direct = false): number
     }
   }
   return null;
+}
+
+export async function reapMarkedFixtures(fakeDir: string) {
+  const owners = () => readdirSync(fakeDir).flatMap(name => {
+    const match = /^fake-proc-(\d+)$/.exec(name);
+    if (!match || Number(match[1]) < 2) return [];
+    const pid = hostPidOfFake(fakeDir, Number(match[1]), true);
+    return pid === null ? [] : [pid];
+  });
+  await waitUntil("marked fixture shutdown", () => {
+    const alive = owners();
+    if (!alive.length) return true;
+    for (const pid of alive) {
+      if (hostPidOfFake(fakeDir, pid, true) === pid) process.kill(pid, "SIGKILL");
+    }
+    return undefined;
+  }, TEST_CHILD_EXIT_WAIT_MS);
 }
 
 /** 真实进程号还在不在。假 claude 的进程号（可能是 bwrap 里的合成 pid）用 E2eEnv.isAlive。 */
@@ -303,6 +320,20 @@ export function makeEnv(options: MakeEnvOptions = {}): E2eEnv {
     ),
   );
 
+  function spawnFixture(command: string, args: string[], config: SpawnOptions) {
+    if (!options.requireFakeMarker) return spawn(command, args, config);
+    // A surviving parent can verify this exact descriptor even after the trial process dies.
+    const pending = join(fakeDir, crypto.randomUUID());
+    const fd = openSync(pending, "wx");
+    try {
+      const child = spawn(command, args, { ...config, stdio: ["pipe", "pipe", "pipe", fd] });
+      if (child.pid) renameSync(pending, join(fakeDir, `fake-proc-${child.pid}`));
+      return child;
+    } finally {
+      closeSync(fd);
+    }
+  }
+
   const spawnDaemon = (vendorPath: string, vendors?: StartVendors, extra?: Record<string, string>, main = MAIN) => {
     const env = buildDaemonEnv({
       inherited,
@@ -320,7 +351,7 @@ export function makeEnv(options: MakeEnvOptions = {}): E2eEnv {
       vendors,
       extra,
     });
-    const child = spawn(process.execPath, [main], { detached: options.detached ?? false, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnFixture(process.execPath, [main], { detached: options.detached ?? false, env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
     child.stdout!.setEncoding("utf8").on("data", (c: string) => (out += c));
@@ -415,7 +446,7 @@ export function makeEnv(options: MakeEnvOptions = {}): E2eEnv {
       const entry = log().find((e) => e.kind === "env" && e.pid === pid);
       if (entry?.kind !== "env") throw new Error(`no env logged for fake claude ${pid}`);
       const hubBin = join(home, "run", "bin", process.platform === "win32" ? `${HUB_COMMAND}.exe` : HUB_COMMAND);
-      const child = spawn(hubBin, args, {
+      const child = spawnFixture(hubBin, args, {
         env: {
           PATH: hubPath,
           [ENV_HUB_TOKEN]: entry.env[ENV_HUB_TOKEN],
@@ -426,9 +457,9 @@ export function makeEnv(options: MakeEnvOptions = {}): E2eEnv {
       });
       let stdout = "";
       let stderr = "";
-      child.stdout.setEncoding("utf8").on("data", (c: string) => (stdout += c));
-      child.stderr.setEncoding("utf8").on("data", (c: string) => (stderr += c));
-      child.stdin.end(options.stdin ?? "");
+      child.stdout!.setEncoding("utf8").on("data", (c: string) => (stdout += c));
+      child.stderr!.setEncoding("utf8").on("data", (c: string) => (stderr += c));
+      child.stdin!.end(options.stdin ?? "");
       return new Promise((resolve, reject) => {
         const cancel = () => child.kill("SIGKILL");
         options.signal?.addEventListener("abort", cancel, { once: true });
@@ -454,9 +485,10 @@ export function makeEnv(options: MakeEnvOptions = {}): E2eEnv {
         }),
       );
       // 万一有假 claude 或假 ACP 进程留下（测试失败、守护进程被 SIGKILL 时），也结束掉，等它们真的没了再删目录
-      const seenPids = new Set<number>([...this.argvs().map((a) => a.pid), ...acpLog().map((e) => e.pid)]);
+      if (options.requireFakeMarker) await reapMarkedFixtures(fakeDir);
+      const seenPids = new Set<number>(options.requireFakeMarker ? [] : [...this.argvs().map((a) => a.pid), ...acpLog().map((e) => e.pid)]);
       const leftovers = [...seenPids].flatMap((pid) => {
-        const realPid = options.requireFakeMarker || pid >= 1_000_000 ? hostPidOfFake(fakeDir, pid, options.requireFakeMarker) : isAlive(pid) ? pid : null;
+        const realPid = pid >= 1_000_000 ? hostPidOfFake(fakeDir, pid) : isAlive(pid) ? pid : null;
         if (realPid === null) return [];
         try {
           process.kill(realPid, "SIGKILL");

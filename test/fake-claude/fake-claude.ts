@@ -96,6 +96,7 @@ export interface FakeTurn {
 
 export interface FakeScript {
   capturePrompt?: boolean;
+  forkTurn?: FakeTurn;
   model?: string;
   tools?: string[];
   /** 按跨进程的总轮数取（第 0 轮是 turns[0]）；超出就用 defaultTurn。 */
@@ -939,7 +940,7 @@ rl.on("close", () => {
   stdinClosed = true;
   if (rawPromptMode) {
     const content: UserContent[] = [{ type: "text", text: rawPromptLines.join("\n") }];
-    const turn = selectTurn(content);
+    const turn = topScript.forkTurn ?? selectTurn(content);
     log({ kind: "stdin", pid: myPid, line: JSON.stringify({ type: "user", message: { role: "user", content } }) });
     void runTurn(content, turn);
     return;

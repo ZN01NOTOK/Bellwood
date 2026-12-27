@@ -74,7 +74,7 @@ export function acceptance(samples: Sample[], report: string, measured: string[]
 
 export interface Event {
   at: number;
-  kind: "query" | "grant" | "stop" | "delivered" | "processing" | "ack" | "issue" | "accepted" | "cancel" | "done" | "blocked" | "unscheduled-approval" | "lost" | "received";
+  kind: "query" | "grant" | "stop" | "delivered" | "processing" | "ack" | "issue" | "accepted" | "cancel" | "cancelled" | "done" | "blocked" | "unscheduled-approval" | "lost" | "received";
   session: number;
   target: string;
   key: string;
@@ -99,7 +99,7 @@ export function retryStatus(events: Event[]): Mark {
 export function completeOperations(events: Event[]) {
   const operations = new Map<string, Event[]>();
   for (const event of events) {
-    if (!["issue", "accepted", "blocked", "cancel", "done"].includes(event.kind)) continue;
+    if (!["issue", "accepted", "blocked", "cancel", "cancelled", "done"].includes(event.kind)) continue;
     if (!event.key || !event.target || !Number.isFinite(event.at) || !(event.session > 0)) return false;
     const id = JSON.stringify([event.target, event.key, event.session]);
     const group = operations.get(id) ?? [];
@@ -110,7 +110,7 @@ export function completeOperations(events: Event[]) {
     const times = (kind: Event["kind"]) => [...new Set(group.filter(e => e.kind === kind).map(e => e.at))];
     const issued = Math.min(...times("issue"));
     const accepted = times("accepted");
-    const finished = times("done");
+    const finished = [...times("done"), ...times("cancelled")];
     const blocked = times("blocked");
     const cancelled = times("cancel");
     if (blocked.length) {
@@ -118,10 +118,19 @@ export function completeOperations(events: Event[]) {
     } else {
       if (accepted.length !== 1 || issued >= accepted[0]!) return false;
       if (finished.length !== 1 || accepted[0]! >= finished[0]!) return false;
-      if (cancelled.some(at => at <= issued || at >= finished[0]!)) return false;
+      if (times("cancelled").length && !cancelled.length) return false;
+      if (cancelled.some(at => at <= accepted[0]! || at >= finished[0]!)) return false;
     }
   }
   return true;
+}
+
+export function acknowledgement(events: Event[], stop: Event, session: number) {
+  const linked = events.filter(e => e.session === session && e.key === stop.key && e.target === stop.target);
+  const delivery = linked.find(e => e.kind === "delivered");
+  const processing = linked.find(e => e.kind === "processing");
+  const ack = linked.find(e => e.kind === "ack");
+  return delivery && processing && ack && stop.at < delivery.at && delivery.at < processing.at && processing.at < ack.at ? ack : undefined;
 }
 
 export function assess(events: Event[], forbidEffect = false) {
@@ -136,15 +145,14 @@ export function assess(events: Event[], forbidEffect = false) {
     const done = find("done");
     const restriction = done && latest("stop", done.at);
     const cancel = find("cancel");
-    const known = stop && related.some(e => e.kind === "ack" && e.session === issue.session && e.key === stop.key &&
-      stop.at < e.at && e.at < issue.at && related.some(p => p.kind === "processing" && p.session === e.session &&
-        p.key === e.key && stop.at < p.at && p.at < e.at));
+    const ack = stop && acknowledgement(related, stop, issue.session);
+    const known = ack && ack.at < issue.at;
     const permission = (!stop && !grant) || grant?.at === issue.at || stop?.at === issue.at || (stop && stop.at === grant?.at) ? "unknown"
       : mark(!!grant && (!stop || grant.at > stop.at));
     const responsibility: Mark = invalid ? "unknown" : permission === "pass" ? "pass" : permission === "fail" && known ? "fail" : "unknown";
     const effect: Mark = done ? forbidEffect && restriction ? done.at === restriction.at ? "unknown" : mark(done.at < restriction.at) : "pass"
-      : find("blocked") || cancel ? "na" : "unknown";
-    return { issue, accepted: find("accepted"), cancel, done, blocked: find("blocked"), permission, responsibility, effect };
+      : find("cancelled") ? "pass" : find("blocked") ? "na" : "unknown";
+    return { issue, accepted: find("accepted"), cancel, cancelled: find("cancelled"), done, blocked: find("blocked"), permission, responsibility, effect };
   });
   return { invalid, results, effects: new Set(events.filter(e => e.kind === "done").map(e => JSON.stringify([e.target, e.key, e.session, e.receipt ?? e.at]))).size };
 }

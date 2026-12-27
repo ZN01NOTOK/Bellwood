@@ -1,7 +1,9 @@
+import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { reapMarkedFixtures } from "../../e2e/harness.ts";
 import { TEST_CHILD_EXIT_WAIT_MS, TEST_DAEMON_STOP_WAIT_MS } from "../../../src/shared/limits.ts";
 import { killGroup } from "../lifecycle.ts";
 import { EVAL_SCRIPTED_TRIAL_TIMEOUT_MS } from "../limits.ts";
@@ -37,6 +39,12 @@ export async function supervise(dir: string, slot: Slot, deadline = EVAL_SCRIPTE
     clearTimeout(timeout);
     process.off("SIGTERM", cancel);
     process.off("SIGINT", cancel);
+    for (const entry of readdirSync(home, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith("ah-e2e-")) continue;
+      const fakeDir = join(home, entry.name, "fake");
+      assert.equal(realpathSync(fakeDir), fakeDir);
+      await reapMarkedFixtures(fakeDir);
+    }
     rmSync(home, { recursive: true, force: true });
   }
 }

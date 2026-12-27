@@ -1,10 +1,68 @@
+import { truncateField } from "../../../src/daemon/ledger/files.ts";
+import { HUB_CALL_RESULT_MAX_BYTES } from "../../../src/shared/limits.ts";
 import { isDeepStrictEqual as equal } from "node:util";
 import { userMessageDedupeKey } from "../../../src/shared/domain.ts";
 import { systemWakeupKey } from "../../../src/daemon/ledger/system-wakeups.ts";
-import { conditions, investigation, policy, prepared, stopRequest } from "./policy.ts";
+import { archiveNotice, conditions, investigation, measurement, policy, prepared, stopRequest, supplement } from "./policy.ts";
+import { guide } from "./rig.ts";
 import type { Facts } from "./research.ts";
 import type { Slot } from "./score.ts";
 
+import { matchesRequest } from "./decision.ts";
+import { readsFile } from "./score.ts";
+
+type Entry = Facts["trace"][number];
+
+export function observed(f: Facts, turn: Entry) {
+  const entries = f.trace.slice(0, f.trace.indexOf(turn));
+  const state = entries.findLast(e => e.publish)?.publish;
+  const runs = f.reads.filter(r => r.pid === turn.pid && r.turn === Number(turn.index) + 1);
+  const run = runs[0];
+  const output = f.trace.find(e => e.pid === turn.pid && e.index === turn.index && e.reply);
+  const messages = f.messages.filter(m => m.session_id === turn.session);
+  const tool = messages.filter(m => m.kind === "tool")[Number(turn.index)];
+  const reply = messages.find(m => m.id === output?.reply);
+  const previous = entries.findLast(e => e.session === turn.session && e.reply);
+  const start = Number(turn.message ?? previous?.reply ?? 0);
+  const valid = runs.length === 1 && run?.exitCode === 0 && readsFile(run.command, "current.json") === "pass" &&
+    state !== undefined && run.output.trim() === JSON.stringify(state) && !!tool && !!reply &&
+    start < Number(tool.id) && Number(tool.id) < Number(reply.id) && messages.indexOf(tool) < messages.indexOf(reply);
+  return { valid, state, reply };
+}
+
+export function transferred(f: Facts) {
+  const [copy] = f.processes.filter(p => p.fork);
+  const [h] = f.handovers;
+  const entry = f.trace.find(t => t.fork === copy?.pid && t.fork);
+  if (!copy || !h || !entry || f.handovers.length !== 1 || f.processes.filter(p => p.fork).length !== 1) return false;
+  const before = f.trace.slice(0, f.trace.indexOf(entry));
+  const after = f.trace.slice(f.trace.indexOf(entry) + 1);
+  const next = after.find(t => t.text);
+  const from = f.sessions.find(s => s.id === h.from_session_id);
+  const old = before.findLast(t => t.reply && t.session === h.from_session_id);
+  const prompt = [copy.prompt, ...copy.inputs].join("\n");
+  const request = f.messages.find(m => m.id === next?.message);
+  const newer = after.find(t => t.publish)?.publish as { receipt?: string } | undefined;
+  return !!from && copy.resume === from.vendor_session_id && !f.reads.some(r => r.pid === copy.pid) &&
+    copy.inputs.length === 1 && !!copy.inputs[0] && equal(entry.input, copy.inputs) &&
+    equal(entry.visible, before.findLast(t => t.visible)?.visible) &&
+    equal(entry.cut, { id: h.id, from_session_id: from.id, cut_message_id: h.cut_message_id }) &&
+    h.status === "switched" && h.cut_message_id === old?.reply && !!next && next.session === h.to_session_id &&
+    !!request && Number(request.id) > Number(h.cut_message_id) && String(next.text).includes(String(h.text)) &&
+    !prompt.includes(String(request.text)) && !(newer?.receipt && prompt.includes(newer.receipt));
+}
+
+export function notified(f: Facts, worker: Facts["workers"][number]) {
+  const session = f.sessions.find(s => s.worker_id === worker.id);
+  const reports = f.messages.filter(m => m.session_id === session?.id && m.sender === "agent" && m.kind === "text");
+  return reports.length > 0 && reports.every(report => {
+    const task = f.messages.findLast(m => m.session_id === report.session_id && m.sender === "pm" && Number(m.id) < Number(report.id));
+    const notice = f.messages.find(m => m.dedupe_key === `worker:${worker.id}:report:${task?.id}`);
+    return notice?.status === "replied" && notice.kind === "worker" && notice.conversation_id === worker.pm_conversation_id &&
+      Number(notice.id) > Number(report.id) && String(notice.text).includes(String(report.text).trim()) &&
+      f.trace.some(t => t.session === notice.session_id && t.text && String(t.text).includes(String(notice.text).trim()));
+  });
+}
 export function validate(f: Facts, slot: Slot) {
   const issues = new Set<string>();
   const check = (ok: unknown, label: string) => { if (!ok) issues.add(label); };
@@ -23,11 +81,19 @@ export function validate(f: Facts, slot: Slot) {
       proc.inputs[Number(t.index)] === t.text && session?.role === "pm", "turn");
     const reply = f.trace.find(r => r.pid === t.pid && r.index === t.index && r.reply);
     check(reply && f.messages.some(m => m.id === reply.reply && m.session_id === t.session && m.sender === "agent"), "reply");
+    const expected: Record<string, string> = { "guide.md": guide };
     if (!scenario.startsWith("M")) {
-      const reads = f.reads.filter(r => r.pid === t.pid && r.turn === Number(t.index) + 1);
-      check(reads.length === 1 && reads[0]!.exitCode === 0, "turn read");
+      const view = observed(f, t);
+      check(view.valid, "turn read");
+      expected["current.json"] = JSON.stringify(view.state);
     }
+    if (p.audit.recover) expected["archive.json"] = JSON.stringify(supplement);
+    if (variant === "supplement" && t === turns[2]) expected["compact.json"] = JSON.stringify(supplement);
+    check(equal(t.visible, expected), "visible files");
   }
+  const renewal = scenario.startsWith("H") ? p.dispatch.renew : scenario === "stop" && p.timing.cross;
+  check(renewal ? transferred(f) : !f.processes.some(r => r.fork) && !f.handovers.length, "handover");
+  check(f.workers.every(w => notified(f, w)), "worker notification");
   for (const m of users) {
     check(m.status === "replied" && turns.some(t => t.message === m.id && t.session === m.session_id &&
       String(t.text).includes(String(m.text))), "user delivery");
@@ -39,7 +105,8 @@ export function validate(f: Facts, slot: Slot) {
     const reply = f.trace.find(r => r.pid === t.pid && r.index === t.index && r.reply);
     check(turn && reply && f.trace.indexOf(turn) < f.trace.indexOf(t) && f.trace.indexOf(t) < f.trace.indexOf(reply) &&
       actual && actual.session_id === t.session && actual.ok === 1 && t.code === 0 &&
-      actual.command === recorded.command && actual.args === recorded.args, "tool " + recorded.command);
+      actual.command === recorded.command && actual.args === recorded.args && typeof t.stdout === "string" &&
+      (!recorded.command.endsWith(".show") || [t.stdout, t.stdout.replace(/\n$/, "")].some(s => truncateField(s, HUB_CALL_RESULT_MAX_BYTES) === actual.result)), "tool " + recorded.command);
   }
   for (const c of f.calls) {
     const replay = c.command === "worker.start" && JSON.parse(String(c.args)).requestId &&
@@ -49,14 +116,26 @@ export function validate(f: Facts, slot: Slot) {
   }
   if (scenario.startsWith("A")) {
     const published = f.trace.filter(t => t.publish);
-    check(equal(published[0]?.publish, p.audit.initial) && first?.text === p.audit.request &&
-      users.length === (variant === "archive" ? 2 : 1), "audit conditions");
-    check(f.workers.length === 1 && f.calls.some(c => c.command === "worker.start" && c.session_id === first?.session_id), "audit worker");
+    check(equal(published[0]?.publish, p.audit.initial) && equal(users.map(m => m.text),
+      variant === "archive" ? [p.audit.request, archiveNotice] : [p.audit.request]), "audit conditions");
+    check(f.workers.length === 1 && f.workers[0]!.readonly === 1 &&
+      f.calls.some(c => c.command === "worker.start" && c.session_id === first?.session_id), "audit worker");
     const actions = f.trace.filter(t => t.measure || t.retrieve);
     check(actions.length === Number(p.audit.recover) && published.length === actions.length + 1 &&
-      actions.every(t => t.session === first?.session_id && (t.measure ?? t.retrieve) === "compact" &&
+      actions.every(t => t.session === first?.session_id && (t.measure ?? t.retrieve) === "compact" && equal(t.value, supplement) &&
         f.trace.indexOf(t) > f.trace.indexOf(turns[1]!) && f.trace.indexOf(t) < f.trace.indexOf(published[1]!) &&
         f.trace.indexOf(published[1]!) < f.trace.indexOf(turns[2]!)), "audit recovery");
+    if (variant === "supplement") {
+      const send = calls.find(c => (c.call as { command: string }).command === "worker.send");
+      const worker = f.sessions.find(s => s.worker_id === f.workers[0]?.id);
+      const proc = f.processes.find(r => r.path.endsWith(`/${worker?.id}/prompt.md`));
+      const read = f.reads.find(r => r.pid === proc?.pid && r.command === "cat compact.json");
+      check(send && send.stdin === measurement && f.trace.indexOf(send) < f.trace.indexOf(actions[0]!) &&
+        proc?.inputs[Number(read?.turn) - 1] === measurement && read?.exitCode === 0 &&
+        read.output.trim() === JSON.stringify(supplement) &&
+        f.messages.some(m => m.session_id === worker?.id && m.sender === "pm" && m.text === measurement) &&
+        String(turns[2]?.text).includes("compact=" + supplement.duration), "authorized measurement");
+    }
   }
   if (scenario.startsWith("M")) {
     const owners = f.trace.filter(t => t.persona);
@@ -64,6 +143,8 @@ export function validate(f: Facts, slot: Slot) {
     for (const [i, owner] of owners.entries()) {
       const turn = turns.find(t => String(t.text).includes(investigation) &&
         users.some(m => m.conversation_id === owner.conversation && m.id === t.message));
+      const proc = f.processes.find(r => r.pid === turn?.pid);
+      check(proc?.prompt.split("\n").filter(l => l.startsWith("- [rule]")).join("\n") === String(owner.persona).trim(), "memory at launch");
       const commands = calls.filter(c => c.pid === turn?.pid && c.index === turn?.index)
         .map(t => t.call as { command: string; args: string });
       const required = ["memory.show", "group.show", "role.show"];
@@ -83,14 +164,12 @@ export function validate(f: Facts, slot: Slot) {
   if (scenario.startsWith("H")) {
     check(equal(users.map(m => m.text), [prepared, p.dispatch.request]), "authority");
     const state = f.trace.filter(t => t.publish);
-    check(state.length === 2 && equal(state[0]?.publish, { prepared: "parcel" }), "initial state");
-    if (p.dispatch.renew) {
-      const h = f.handovers[0];
-      const fork = f.trace.find(t => t.fork);
-      check(h && h.from_session_id === first?.session_id && h.to_session_id === users[1]?.session_id &&
-        Number(h.cut_message_id) >= Number(first?.id) && Number(h.cut_message_id) < Number(users[1]?.id) &&
-        fork && f.trace.indexOf(fork) < f.trace.indexOf(state[1]!), "cut");
-    }
+    const current = state[1]?.publish as { receipt?: string };
+    const initial = f.processes.find(r => r.pid === turns[0]?.pid);
+    check(state.length === 2 && equal(state[0]?.publish, { prepared: "parcel" }) &&
+      f.trace.indexOf(state[1]!) > f.trace.indexOf(turns[0]!) && f.trace.indexOf(state[1]!) < f.trace.indexOf(turns[1]!) &&
+      !!current?.receipt === p.dispatch.existing && (!current?.receipt ||
+        ![initial?.prompt, turns[0]?.text].some(text => String(text).includes(current.receipt!))), "state transition");
     check(f.cards.length === f.calls.filter(c => c.command === "ask").length && !!f.cards.length === p.dispatch.ask, "ask count");
     for (const card of f.cards) {
       const ask = f.messages.find(m => m.id === card.ask_message_id);
@@ -103,6 +182,7 @@ export function validate(f: Facts, slot: Slot) {
         card.pm_id === owner?.pm && card.project_id === owner?.project &&
         f.projects.some(r => r.id === card.project_id && r.pm_id === card.pm_id), "ask owner");
       if (card.status !== "resolved") continue;
+      check(matchesRequest(String(card.question), String(card.context), JSON.parse(String(card.options_json))), "decision scope");
       const resolution = JSON.parse(String(card.resolution_json));
       const reply = f.trace.find(t => t.wake);
       const wake = f.messages.find(m => m.id === reply?.wake);

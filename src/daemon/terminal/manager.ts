@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { designTerminal } from "../../vendors/claude/design.ts";
 import type { Db } from "../store/index.ts";
@@ -188,7 +188,14 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
   const forPm = (pmId: PmId) => [...active.values()].filter((s) => s.summary.pmId === pmId);
   const designProgram = () => {
     const path = options.designBinary?.();
-    return path && isAbsolute(path) && (process.platform !== "win32" || /\.exe$/i.test(path)) ? path : null;
+    if (!path || !isAbsolute(path) || (process.platform === "win32" && !/\.exe$/i.test(path))) return null;
+    try {
+      if (!statSync(path).isFile()) return null;
+      if (process.platform !== "win32") accessSync(path, constants.X_OK);
+      return path;
+    } catch {
+      return null;
+    }
   };
   return {
     designAvailable: () => !closing && designProgram() !== null,
@@ -233,8 +240,13 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
         record(pmId, clientId, reuse.summary.id);
         return { terminal: reuse.summary, reused: true };
       }
-      if (sessions.length >= (options.maxPerPm ?? TERMINAL_MAX_PER_PM)) throw new TerminalManagerError("conflict", 409, "End the current terminal first");
-      if (active.size >= (options.maxConcurrent ?? TERMINAL_MAX_CONCURRENT)) throw new TerminalManagerError("busy", 429, "Too many active terminals");
+      if (sessions.length >= (options.maxPerPm ?? TERMINAL_MAX_PER_PM) || sessions.some((s) => s.summary.cleanupPending)) {
+        throw new TerminalManagerError("conflict", 409, "End the current terminal first");
+      }
+      const limit = options.maxConcurrent ?? TERMINAL_MAX_CONCURRENT;
+      if (active.size >= limit + TERMINAL_MAX_EXITED_RETAINED || [...active.values()].filter((s) => s.summary.status !== "exited").length >= limit) {
+        throw new TerminalManagerError("busy", 429, "Too many active terminals");
+      }
       const id = randomUUID();
       const tagId = randomInt(1, 2 ** 47);
       const tag = makeTerminalOwnerTag(tagId, options.tagNonce, undefined, resolved.target);

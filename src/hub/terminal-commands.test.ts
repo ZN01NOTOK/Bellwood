@@ -123,7 +123,7 @@ describe("hub terminal commands, boundaries, async lifecycle, and WebSocket inva
 
   function buildManager(): TerminalManager {
     return createTerminalManager({
-      designBinary: () => join(root, "controlled.exe"),
+      designBinary: () => process.execPath,
       db,
       ptyDriver,
       tagNonce: "test-nonce",

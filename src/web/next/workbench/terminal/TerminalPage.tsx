@@ -81,6 +81,7 @@ export function TerminalPage({ project, onBack, onClose }: {
     >
       {screen && (
         <TargetTerminal
+          design={state.design}
           id={screen.id}
           buffer={screen.buffer}
           requestSeq={screen.requestSeq}

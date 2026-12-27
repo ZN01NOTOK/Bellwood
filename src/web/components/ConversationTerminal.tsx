@@ -62,7 +62,8 @@ function TerminalController({ pm, folders, readOnly, children }: Props & { pm: P
     refetchInterval: (q) => !state.open && q.state.data?.terminals.some((s) => s.status === "running") ? TERMINAL_STATUS_REFRESH_MS : false,
   }, qc);
   const running = list.data?.terminals.find((t) => t.status === "running");
-  const trigger = terminalTriggerStateOf({ routerActive: false, pm, readOnly }, { open: state.open, running: !!running });
+  const blocked = readOnly || (!state.open && !!running?.design);
+  const trigger = terminalTriggerStateOf({ routerActive: false, pm, readOnly: blocked }, { open: state.open, running: !!running });
   const hide = () => {
     buffer.current?.close();
     setPendingFolder(null);
@@ -71,14 +72,14 @@ function TerminalController({ pm, folders, readOnly, children }: Props & { pm: P
     scope.current?.closest(".chat-text")?.querySelector<HTMLButtonElement>("[data-terminal-trigger]")?.focus();
   };
   const toggle = () => {
-    if (readOnly) return;
+    if (blocked) return;
     if (state.open) return hide();
     const target = running
       ? terminalTargetOf(running)
       : resolveNextTerminalTarget(folders, state.target);
     void open(target, running?.id ?? state.terminalId ?? undefined);
   };
-  useTerminalShortcut(toggle, readOnly);
+  useTerminalShortcut(toggle, blocked);
   const sendInput = (data: string) => {
     buffer.current?.send(data);
     input.current?.focus();

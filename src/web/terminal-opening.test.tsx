@@ -264,6 +264,20 @@ function stubSocket() {
   };
 }
 
+it("keeps a desktop Design session out of the mobile trigger and keyboard shortcut", async () => {
+  const draft = makeSummary({ design: true });
+  const list = vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [draft] });
+  const open = vi.spyOn(localClient, "openTerminal");
+  const sockets = vi.fn();
+  vi.stubGlobal("WebSocket", sockets);
+  render(renderTerminal([makeFolder({ id: 10 })]));
+  await waitFor(() => expect(screen.getByRole("button", { name: /Open terminal/ })).toBeDisabled());
+  fireEvent.keyDown(window, { key: "`", code: "Backquote", ctrlKey: true });
+  expect(list).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
+  expect(sockets).not.toHaveBeenCalled();
+});
+
 function renderTerminal(folders: ProjectFolder[]) {
   return (
     <ConversationTerminal pm={{ id: 1 } as Pm} folders={folders} readOnly={false}>

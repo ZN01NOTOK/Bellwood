@@ -30,6 +30,7 @@ export interface TerminalLook {
 export const CURRENT_LOOK: TerminalLook = { themeOf: terminalThemeOf, sizeRem: 0.8 };
 
 export interface TerminalScreenProps {
+  design?: true;
   id: string | null;
   buffer: TerminalInputBuffer;
   requestSeq: number;
@@ -49,7 +50,7 @@ function setRowHeight(terminal: Terminal, host: HTMLElement, px: number): boolea
 }
 
 /** Draws a shell into an element that the caller owns. Returns what the element does with a paste that comes before the shell answers. */
-export function useTerminalScreen(element: RefObject<HTMLDivElement | null>, { id, buffer, requestSeq, onInputReady, dispatch, look }: TerminalScreenProps): (event: ClipboardEvent<HTMLElement>) => void {
+export function useTerminalScreen(element: RefObject<HTMLDivElement | null>, { id, buffer, requestSeq, onInputReady, dispatch, look, design }: TerminalScreenProps): (event: ClipboardEvent<HTMLElement>) => void {
   const client = useClient();
   const view = useRef<{ terminal: Terminal; measure(): void } | null>(null);
   useLayoutEffect(() => {
@@ -91,6 +92,7 @@ export function useTerminalScreen(element: RefObject<HTMLDivElement | null>, { i
     if (!id || !view.current) return;
     const { terminal, measure } = view.current;
     const url = new URL(client.url(API_PATHS.terminalWs(id)), location.href);
+    if (design) url.searchParams.set("intent", "design");
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(url);
     let exited = false;
@@ -104,6 +106,11 @@ export function useTerminalScreen(element: RefObject<HTMLDivElement | null>, { i
       const frame = JSON.parse(event.data) as TerminalServerFrame;
       if (frame.type === "ready") {
         if (ready || exited || disposed || frame.terminal.id !== id) return;
+        if (!!frame.terminal.design !== !!design) {
+          buffer.close();
+          ws.close();
+          return;
+        }
         ready = true;
         exited = frame.terminal.status === "exited";
         terminal.write(frame.replay, () => {
@@ -143,7 +150,7 @@ export function useTerminalScreen(element: RefObject<HTMLDivElement | null>, { i
       ws.onmessage = null;
       ws.close();
     };
-  }, [buffer, client, dispatch, id, look, requestSeq]);
+  }, [buffer, client, design, dispatch, id, look, requestSeq]);
   return (event) => {
     if (buffer.queuePaste(event.clipboardData.getData("text/plain"))) {
       event.preventDefault();

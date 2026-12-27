@@ -57,7 +57,7 @@ export function useTerminalPage({ device, pmId, folders, online, history }: Term
     }
   });
   useLayoutEffect(() => { connectionChanged(); }, [online]);
-  const attached = online && !paused && !closed && (phase === "running" || phase === "connecting");
+  const attached = online && !paused && !closed && !endFailed && (phase === "running" || phase === "connecting");
   const running = attached && phase === "running";
   const selectable = online && !ending && !endFailed && (running || closed);
   const header = terminalHeaderModel(state, folders);
@@ -99,7 +99,7 @@ export function useTerminalPage({ device, pmId, folders, online, history }: Term
     closed, disconnected, running, ending, endFailed,
     end: () => {
       if (endFailed) setDesignFolder(null);
-      void end(true);
+      void end(true, !!design?.asking);
     },
     clear: () => input.current?.clear(),
     restart: () => start(restartTarget),

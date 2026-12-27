@@ -380,7 +380,8 @@ export function createClient(device: DeviceId | null) {
         at(API_PATHS.pmTerminals(pmId)),
         { ...(target.kind === "folder" && { folderId: target.folderId }), clientId, design },
       ),
-    endTerminal: (id: string) => request<void>(at(API_PATHS.terminal(id)), { method: "DELETE" }),
+    endTerminal: (id: string, intent?: "switch" | "design") =>
+      request<void>(at(API_PATHS.terminal(id) + (intent ? `?intent=${intent}` : "")), { method: "DELETE" }),
     projectDir: (pmId: PmId, folderId: ProjectFolderId, path: string, cursor: string | null, signal: AbortSignal) =>
       request<ProjectDirPage>(at(API_PATHS.pmFilesList(pmId, folderId, path, cursor)), { signal }),
     searchProjectFiles: (pmId: PmId, folderId: ProjectFolderId | null, query: string, signal: AbortSignal) =>

@@ -115,7 +115,7 @@ it("waits for End after an early exit and keeps a failed cleanup visible until r
   click("Claude Design");
   click("End");
   const frame: TerminalServerFrame = { type: "exited", terminalId: shell.id, exitCode: 0, signal: null, reason: "user_ended" };
-  act(() => socket.onmessage!(new MessageEvent("message", { data: JSON.stringify(frame) })));
+  await act(() => socket.onmessage!(new MessageEvent("message", { data: JSON.stringify(frame) })));
   expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Restart" })).toBeNull();
   await act(async () => fail(new Error("reap failed")));
@@ -127,6 +127,22 @@ it("waits for End after an early exit and keeps a failed cleanup visible until r
   await screen.findByText("The terminal closed");
   expect(localClient.endTerminal).toHaveBeenCalledTimes(2);
   expect(localClient.openTerminal).not.toHaveBeenCalled();
+});
+
+it("restores pending cleanup after a fresh mount without attaching or starting anything", async () => {
+  const failed = { ...shell, status: "exited", cleanupPending: true } as const;
+  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [failed], designAvailable: true });
+  const view = page();
+  await screen.findByRole("button", { name: "Retry end" });
+  view.unmount();
+  page();
+  await screen.findByRole("button", { name: "Retry end" });
+  expect(screen.queryByRole("button", { name: "Claude Design" })).toBeNull();
+  expect(localClient.openTerminal).not.toHaveBeenCalled();
+  expect(sockets).toHaveLength(0);
+  click("Retry end");
+  await screen.findByText("The terminal closed");
+  expect(localClient.endTerminal).toHaveBeenCalledWith(shell.id);
 });
 
 it("does not treat a missing retry target as success while the service still lists it", async () => {
@@ -188,7 +204,7 @@ it("separates ending a shell from opening Design and drops early Enter on attach
   click("Claude Design");
   click("End");
   await screen.findByRole("button", { name: "Open" });
-  expect(localClient.endTerminal).toHaveBeenCalledWith(shell.id);
+  expect(localClient.endTerminal).toHaveBeenCalledWith(shell.id, "switch");
   click("Cancel");
   expect(localClient.openTerminal).not.toHaveBeenCalled();
   expect(old.send).not.toHaveBeenCalledWith(expect.stringContaining('"input"'));

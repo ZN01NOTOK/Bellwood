@@ -157,11 +157,21 @@ it("reports incomplete cleanup if a process in the project has an unreadable env
   const f = await fixture();
   try {
     const { terminal } = await f.terminals.open(f.pm.pm.id);
-    vi.spyOn(platform, "reapTaggedProcesses").mockImplementation(async (_tag, opts) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.spyOn(platform, "scanTaggedProcesses").mockResolvedValue([]);
+    const reap = vi.spyOn(platform, "reapTaggedProcesses").mockImplementation(async (_tag, opts) => {
       opts?.onUnreadableEnvironment?.(17, terminal.cwd);
       return { reapedPids: [19], survivingPids: [] };
     });
     await expect(f.terminals.end(terminal.id)).rejects.toThrow(/environment/i);
+    expect(f.terminals.get(terminal.id)?.cleanupPending).toBe(true);
+    await vi.advanceTimersByTimeAsync(TERMINAL_REAP_RETRY_MS);
+    await expect(f.terminals.open(f.pm.pm.id)).rejects.toMatchObject({ statusCode: 409 });
+    reap.mockResolvedValue({ reapedPids: [], survivingPids: [] });
+    await vi.advanceTimersByTimeAsync(TERMINAL_REAP_RETRY_MS);
+    expect(f.terminals.get(terminal.id)).toBeNull();
+    vi.useRealTimers();
+    expect((await f.terminals.open(f.pm.pm.id)).terminal.status).toBe("running");
   } finally { await f.close(); }
 });
 

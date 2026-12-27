@@ -197,10 +197,12 @@ export class TerminalSession {
     if (this.cleanupError) {
       return this.retry ??= Promise.resolve().then(() => this.options.reapTagged?.(this.tag, this.reapScope())).then(() => {
         this.cleanupError = undefined;
+        this.retire();
       }).finally(() => { this.retry = undefined; });
     }
     if (this.reason || this.summary.status === "exited") return this.waitForExit();
     this.reason = reason;
+    this.summary = { ...this.summary, cleanupPending: true };
     clearTimeout(this.idle);
     if (this.paused) {
       this.paused = false;
@@ -238,23 +240,28 @@ export class TerminalSession {
     this.exitListeners.clear();
   }
 
+  private retire(): void {
+    this.summary = { ...this.summary, cleanupPending: false };
+    this.retained(this);
+  }
+
   private finish(event: PtyExitEvent): void {
     clearTimeout(this.idle);
     clearTimeout(this.escalation);
     this.activityListeners.clear();
     const reason = this.reason ?? "process_exited";
     const now = (this.options.now ?? Date.now)();
-    this.summary = { ...this.summary, ...event, status: "exited", closeReason: reason, updatedAt: now, exitedAt: now };
+    this.summary = { ...this.summary, ...event, status: "exited", cleanupPending: true, closeReason: reason, updatedAt: now, exitedAt: now };
     this.onStatusChange?.(this.summary.pmId);
     this.send({ type: "exited", terminalId: this.summary.id, ...event, reason });
     this.socket?.close(1000);
     this.detach?.();
     Promise.resolve(this.options.reapTagged?.(this.tag, this.reapScope())).then(() => {
-      this.retained(this);
+      this.retire();
       this.settle();
     }, (err: unknown) => {
       this.options.log?.(String(err));
-      this.retained(this);
+      // Keep the project slot until a retry verifies cleanup, independent of scrollback expiry.
       this.cleanupError = err instanceof Error ? err : new Error(String(err));
       this.settle();
     });

@@ -29,9 +29,19 @@ export function registerTerminalRoutes(routes: FastifyInstance, c: UiCtx): void 
       throw err;
     }
   });
-  routes.delete<{ Params: { id: string } }>("/api/terminals/:id", async (req, reply) =>
-    await manager.end(req.params.id) ? reply.code(204).send() : fail(reply, "not_found"));
-  routes.get<{ Params: { id: string } }>("/api/terminals/:id/ws", { websocket: true }, (ws, req) => {
+  type TerminalRequest = { Params: { id: string }; Querystring: { intent?: string } };
+  routes.delete<TerminalRequest>("/api/terminals/:id", async (req, reply) => {
+    const terminal = manager.get(req.params.id);
+    if (!terminal) return fail(reply, "not_found");
+    if (!!terminal.design !== (req.query.intent === "design")) return fail(reply, "conflict");
+    if (req.query.intent === "switch" && !manager.designAvailable()) return fail(reply, "unavailable");
+    return await manager.end(req.params.id) ? reply.code(204).send() : fail(reply, "not_found");
+  });
+  routes.get<TerminalRequest>("/api/terminals/:id/ws", { websocket: true }, (ws, req) => {
+    if (!!manager.get(req.params.id)?.design !== (req.query.intent === "design")) {
+      ws.close(1008, "Terminal type mismatch");
+      return;
+    }
     trackSocket(c, req, ws);
     keepAlive(ws, c.opts.wsHeartbeatMs, false);
     if (!manager.attach(req.params.id, {

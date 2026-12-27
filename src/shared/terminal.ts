@@ -27,6 +27,7 @@ export interface TerminalDimensions {
 }
 
 export interface TerminalSessionSummary {
+  readonly cleanupPending?: boolean;
   readonly design?: true;
   readonly id: TerminalId;
   readonly pmId: PmId;

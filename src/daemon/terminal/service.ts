@@ -52,6 +52,10 @@ export async function startProjectTerminals(
     throw new Error(`Terminal cleanup left processes: ${result.survivingPids.join(", ")}`);
   };
   async function recover() {
+    for (const terminal of manager.list()) {
+      if (closing) return;
+      if (terminal.cleanupPending && terminal.status === "exited") await manager.end(terminal.id).catch(onFailure);
+    }
     let incomplete = false;
     const stale = await scanTaggedProcesses(`:${tagNonce}`, {
       onUnreadableEnvironment() { incomplete = true; },
@@ -110,7 +114,8 @@ export async function startProjectTerminals(
         return { pmId, target: { kind: "home" }, folderName: "~", cwd: userHome, archived };
       },
     },
-    ptyDriver: createDefaultPtyDriver(), tagNonce, processLedger, reapTagged, log,
+    ptyDriver: createDefaultPtyDriver(), tagNonce, processLedger, log,
+    reapTagged: (tag, scope) => reapTagged(tag, scope).catch((error) => { scheduleRetry(); throw error; }),
     ...(process.env[ENV_SESSION_OWNER_TAG] ? { parentTag: process.env[ENV_SESSION_OWNER_TAG] } : {}),
   });
   await recover().catch(onFailure);

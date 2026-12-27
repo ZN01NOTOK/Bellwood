@@ -130,6 +130,21 @@ describe("terminal ui-server routes, auth, CSRF, and mesh scope (T7, T8, T9, T12
     expect(listed.terminals[0]?.id).toBe("term-1");
   });
 
+  it("rechecks Design before ending a shell and rejects ordinary End against Design", async () => {
+    const remove = (suffix: string) => app.inject({
+      method: "DELETE", url: API_PATHS.terminal("term-1") + suffix,
+      headers: { host: HOST, cookie, origin: `http://${HOST}` },
+    });
+    stub.manager.designAvailable = () => false;
+    expect((await remove("?intent=switch")).statusCode).toBe(501);
+    expect(stub.end).not.toHaveBeenCalled();
+    expect((await remove("")).statusCode).toBe(204);
+    stub.get.mockReturnValue(makeSummary({ design: true }));
+    expect((await remove("")).statusCode).toBe(409);
+    expect(stub.end).toHaveBeenCalledOnce();
+    expect((await remove("?intent=design")).statusCode).toBe(204);
+  });
+
   it("rejects raw filesystem cwd fields from clients so CWD stays bound to ledger project folders (T8, T9)", async () => {
     const res = await app.inject({
       method: "POST",

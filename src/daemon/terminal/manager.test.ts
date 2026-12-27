@@ -1,6 +1,6 @@
 import { openTestDb } from "../store/test-helpers.ts";
 import { getEventListeners } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import v8 from "node:v8";
@@ -286,7 +286,14 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     expect(manager.designAvailable()).toBe(false);
     await expect(manager.open(1, draft)).rejects.toMatchObject({ code: "unavailable" });
     binary = join(tmpDir, "claude.exe");
+    writeFileSync(binary, "fixture", { mode: 0o755 });
     expect(manager.designAvailable()).toBe(true);
+    if (process.platform !== "win32") {
+      chmodSync(binary, 0o644);
+      expect(manager.designAvailable()).toBe(false);
+      await expect(manager.open(1, draft)).rejects.toMatchObject({ code: "unavailable" });
+      chmodSync(binary, 0o755);
+    }
     const { terminal } = await manager.open(1, draft);
     expect(terminal.design).toBe(true);
     expect((await manager.open(1, draft)).terminal.id).toBe(terminal.id);
@@ -304,10 +311,15 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
   });
 
   it("reports exit before reaping finishes and retries a failed cleanup on the same terminal", async () => {
+    vi.useFakeTimers();
+    db.run("INSERT INTO pms (id, name, created_at) VALUES (1, 'test', 1)");
     let fail!: (error: Error) => void;
     const cleanup = new Promise<void>((_, reject) => { fail = reject; });
     const reapTagged = vi.fn(async () => {}).mockReturnValueOnce(cleanup);
-    const manager = createTerminalManager({ db, targets: resolver, ptyDriver, tagNonce: "boot99", reapTagged });
+    const manager = createTerminalManager({
+      db, targets: resolver, ptyDriver, tagNonce: "boot99", reapTagged,
+      designBinary: () => process.execPath, exitRetainMs: 10, maxConcurrent: 1,
+    });
     const { terminal } = await manager.open(1);
     const socket = new FakeTerminalSocket();
     manager.attach(terminal.id, socket);
@@ -316,10 +328,18 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     await expect(manager.open(1)).rejects.toMatchObject({ statusCode: 409 });
     fail(new Error("reap failed"));
     await expect(ending).rejects.toThrow("reap failed");
-    expect(manager.get(terminal.id)?.status).toBe("exited");
+    await vi.advanceTimersByTimeAsync(20);
+    const draft = { design: true, folderId: 101, clientId: "after-end" } as const;
+    await expect(manager.open(1, draft)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(manager.open(1)).rejects.toMatchObject({ statusCode: 409 });
+    expect(manager.list(1)).toMatchObject([{ id: terminal.id, status: "exited", cleanupPending: true }]);
+    const other = await manager.open(2);
+    expect(other.terminal.status).toBe("running");
     expect(await manager.end(terminal.id)).toBe(true);
     expect(reapTagged).toHaveBeenCalledTimes(2);
     expect(manager.get(terminal.id)).toBeNull();
+    await manager.end(other.terminal.id);
+    expect((await manager.open(1, draft)).terminal.design).toBe(true);
     await manager.shutdown();
   });
 

@@ -4,10 +4,10 @@
 // git worktree move 失败记日志下轮重试并 prune / 每轮 git status 名额与轮转（长期删不掉的不占名额）/ 没候选时零 git 调用 / 删到一半下一轮接着删完 /
 // 孤儿目录（外部解绑残留）/ 审查目录收工即删（走同样的两步删除，挪到一半中断下一轮接着删）/ detached HEAD 与另开的分支 / 0 提交探索目录 / rebase 中途 / status.showUntrackedFiles=no 时未跟踪文件照样拦 / 被忽略的文件随目录删 / 相对路径不删。
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, delimiter, dirname, join, sep } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { PmId, SessionId, WorkerId, WorkerRecord } from "../shared/domain.ts";
 import { ACTION_RETRY, API_PATHS, ENV_HOME, ENV_PORT, VENDOR_LIST } from "../shared/index.ts";
 import { PM_ARCHIVE_RETENTION_MS, RESOURCES_SAMPLE_PATHS_MAX, WORKTREE_CLEANUP_BATCH_LIMIT, WORKTREE_RETENTION_MS } from "../shared/limits.ts";
@@ -59,22 +59,41 @@ let logs: string[];
 let ledger: SqliteLedger;
 let pm: { pmId: PmId; sessionId: SessionId };
 
-beforeEach(() => {
-  db = openTestDb();
-  root = realpathSync.native(mkdtempSync(join(shortOsTmpRoot(), "ah-wtc-")));
-  emptyGitConfig = join(root, ".empty-gitconfig");
+let templateRoot: string;
+
+function createEmptyGitConfig(dir: string): void {
+  emptyGitConfig = join(dir, ".empty-gitconfig");
   writeFileSync(emptyGitConfig, "");
+}
+
+beforeAll(() => {
+  templateRoot = mkdtempSync(join(shortOsTmpRoot(), "ah-wtc-template-"));
+  createEmptyGitConfig(templateRoot);
+  const template = join(templateRoot, "repo");
+  mkdirSync(template);
+  git(template, "init", "-q", "-b", "main");
+  git(template, "config", "core.autocrlf", "false");
+  writeFileSync(join(template, "README.md"), "init\n");
+  git(template, "add", "-A");
+  git(template, "commit", "-q", "-m", "init");
+});
+
+afterAll(() => {
+  if (templateRoot) rmSync(templateRoot, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  root = realpathSync.native(mkdtempSync(join(shortOsTmpRoot(), "ah-wtc-")));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  createEmptyGitConfig(root);
   dataHome = join(root, ".agent-hub");
   worktreesDir = join(dataHome, "worktrees");
   mkdirSync(worktreesDir, { recursive: true });
   repo = join(root, "work", "repo");
-  mkdirSync(repo, { recursive: true });
-  git(repo, "init", "-q", "-b", "main");
-  git(repo, "config", "core.autocrlf", "false");
-  writeFileSync(join(repo, "README.md"), "init\n");
-  git(repo, "add", "-A");
-  git(repo, "commit", "-q", "-m", "init");
+  cpSync(join(templateRoot, "repo"), repo, { recursive: true });
 
+  db = openTestDb();
+  onTestFinished(() => db.close());
   now = T0;
   logs = [];
   ledger = createLedger(db, {
@@ -86,15 +105,13 @@ beforeEach(() => {
     worktreesDir,
     resolveFolder: createResolveFolder({ dataHome, userHome: root }),
   });
+  onTestFinished(() => ledger.close());
   const created = ledger.createPm({ name: "小林", persona: "", folder: repo });
   pm = { pmId: created.pm.id, sessionId: created.sessionId };
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  ledger.close();
-  db.close();
-  rmSync(root, { recursive: true, force: true });
 });
 
 async function spawnWorktreeWorker(title = "修功能"): Promise<WorkerRecord> {

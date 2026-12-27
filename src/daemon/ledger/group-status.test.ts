@@ -14,7 +14,7 @@ const idle = () => f.ledger.taskGroupPage(f.pm.pm.id, { window: "idle" }).items;
 const change = (groupId: number, status: "open" | "closed", requestId: string) =>
   f.hub("group.set", { groupId, status, requestId });
 const notices = () => f.ledger.snapshot().conversations.find(c => c.conversation.pmId === f.pm.pm.id && c.conversation.kind === "pm")!
-  .messages.filter(m => m.kind === "worker" && m.status === "queued" && f.ledger.deliveryOf(m).text.includes("--status closed"));
+  .messages.filter(m => m.kind === "worker" && m.status === "queued" && f.ledger.deliverySuffix!(f.pm.sessionId, [m.id]).priority !== undefined);
 
 it("keeps empty groups until explicit closure and rejects stale starts and duplicate transitions", () => {
   const one = start("a");

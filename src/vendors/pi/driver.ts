@@ -182,6 +182,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
   #sendSteer(st: SessionState, proc: Proc, entry: PendingEntry): Promise<SteerResult> {
     const batch = this.#batchOf(st, entryParts(entry), entry.messageIds, false, entry.source);
     batch.midTurn = true;
+    const text = this.withDeliverySuffix(st, batch, batch.combinedText);
     st.inFlight.push(batch);
     this.clearTimer(st, "idleTimer");
     const reqId = `rpc-${++this.requestSeq}`;
@@ -189,7 +190,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
       const steer: Steer = { entry, batch, resolve };
       proc.steers.set(reqId, steer);
       proc.pendingRpcs.set(reqId, { kind: "steer" });
-      proc.child.stdin.write(`${buildPromptLine(reqId, this.withDeliverySuffix(st, batch, batch.combinedText), true)}\n`, (err) => {
+      proc.child.stdin.write(`${buildPromptLine(reqId, text, true)}\n`, (err) => {
         if (!err || !proc.steers.has(reqId)) return;
         proc.steers.delete(reqId);
         proc.pendingRpcs.delete(reqId);

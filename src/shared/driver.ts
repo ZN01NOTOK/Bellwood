@@ -123,6 +123,7 @@ export interface DeliveredMemoryReminderOwner {
 }
 
 export interface DeliverySuffix {
+  priority?: { text: string; required: boolean };
   text: string;
   agenda?: WrittenAgendaFooter;
   memoryReminder?: readonly DeliveredMemoryReminderOwner[];

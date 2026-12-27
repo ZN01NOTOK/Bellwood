@@ -37,7 +37,7 @@ import {
 } from "../../shared/index.ts";
 import type { VendorComposerBase } from "../vendors/types.ts";
 import { idleDelayMs } from "./background-tasks.ts";
-import { forgetBatchWritten, markBatchDelivered, markBatchProcessing, releaseUntakenBatches, restoreDroppedBatch, takeBatchDeliverySuffix, takeBatchNotesPrefixes, type TakeNotesPrefixesOptions } from "./batch-bookkeeping.ts";
+import { readBatchFacts, forgetBatchWritten, markBatchDelivered, markBatchProcessing, releaseUntakenBatches, restoreDroppedBatch, takeBatchDeliverySuffix, takeBatchNotesPrefixes, type TakeNotesPrefixesOptions } from "./batch-bookkeeping.ts";
 import { attachChildStdio, parseOutputLine, reapStaleProcess, spawnDetachedChild } from "./child-io.ts";
 import { withMemoryAddDirs } from "./pm-memory-dirs.ts";
 import { personaSeenAfterCompaction } from "./persona-note.ts";
@@ -357,11 +357,11 @@ export abstract class BaseSessionDriver<
   }
 
   protected discardStaleSystemBatch(st: TState, proc: TProc, batch: TBatch): boolean {
-    const entries = batch.entries;
-    const current = entries?.filter((entry) => this.systemBatchCurrent(st, entry));
-    if (entries === undefined ? this.systemBatchCurrent(st, batch) : current?.length === entries.length) return false;
+    const current = readBatchFacts(st, batch, () => batch.entries
+      ? batch.entries.filter(entry => this.systemBatchCurrent(st, entry)) : this.systemBatchCurrent(st, batch) ? null : []);
+    if (!current || current.length === batch.entries?.length) return false;
     this.dropBatch(st, batch);
-    if (current !== undefined) st.pending.unshift(...current);
+    st.pending.unshift(...current);
     this.afterTurn(st, proc);
     return true;
   }
@@ -571,8 +571,8 @@ export abstract class BaseSessionDriver<
   }
 
   protected runStartup(st: TState, batch: TBatch, existing: TProc | null): Promise<void> { return this.#trackStarting(st, () => this.startup(st, batch, existing, null)); }
-  protected takeDeliverySuffix(st: TState, batch: TBatch): string { return takeBatchDeliverySuffix(st, batch, this.opts.deliverySuffix); }
-  protected withDeliverySuffix(st: TState, batch: TBatch, text: string): string { return appendDeliverySuffix(text, this.takeDeliverySuffix(st, batch)); }
+  protected takeDeliverySuffix(st: TState, batch: TBatch) { return takeBatchDeliverySuffix(st, batch, this.opts.deliverySuffix); }
+  protected withDeliverySuffix(st: TState, batch: TBatch, text: string): string { return appendDeliverySuffix(text, this.takeDeliverySuffix(st, batch).text); }
   protected markDelivered(st: TState, batch: TBatch): void { markBatchDelivered(st, batch, (_id, event) => this.emit(st, event)); }
   protected markProcessing(st: TState, batch: TBatch, at: number, midTurn = batch.midTurn): void { markBatchProcessing(st, batch, at, (_id, event) => this.emit(st, event), midTurn); }
   protected forgetWritten(st: TState, batches: Iterable<TBatch | null | undefined>): void { forgetBatchWritten(st, batches); }

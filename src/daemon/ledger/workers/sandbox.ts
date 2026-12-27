@@ -99,7 +99,7 @@ export function createWorkerSandboxApprovals(getWorkers: () => WorkersCtx, ctx: 
     onRejectedIn(p, approval) {
       const w = getWorkers();
       const worker = workerRow(w, approval.workerId)!;
-      endWorkerIn(w, p, worker, { deliver: formatSandboxApprovalRejectedNotice(approval) });
+      endWorkerIn(w, p, worker, { sandboxRejection: formatSandboxApprovalRejectedNotice(approval) });
     },
   });
 }

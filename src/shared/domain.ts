@@ -576,10 +576,10 @@ export type WorkerMessageMeta = SideChatMessageMeta & import("./task-groups.ts")
   title: string;
   readonly: boolean;
   event: WorkerEvent;
+  endPurpose?: "empty_group" | "sandbox_rejected";
   status: WorkerLineStatus | null;
   summary: string | null;
   directChatSummary?: string;
-  /** The PR field of a report line, when the report named one. */
   prUrl?: string;
   /** The Worker's git branch when running in a worktree. */
   branch?: string;

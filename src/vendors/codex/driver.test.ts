@@ -3219,3 +3219,29 @@ describe("CodexDriver tokenUsage 口径与跨轮/恢复累计", () => {
   });
 });
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
+
+it("checks system currency and priority after the capability wait on a steer", async () => {
+  let current = true;
+  let phase = "early";
+  const t = makeCodexHarness({
+    capabilityFingerprint: async () => { phase = "late"; return "same"; },
+    driver: {
+      canDeliverSystemMessage: () => current,
+      deliverySuffix: () => ({ text: "", priority: { text: phase, required: true } }),
+    },
+  });
+  const holdFile = join(t.dir, "go");
+  writeFileSync(join(t.dir, "script.json"), JSON.stringify({ turns: [{ holdFile, messageDeltas: ["Done"] }] }));
+  const row = t.addSession();
+  await t.driver.send(row.id, user(1, "Start"));
+  await t.waitFor("agent.tool");
+  const stale = t.driver.send(row.id, { messageIds: [2], source: "system", text: "Old" });
+  current = false;
+  await stale;
+  current = true;
+  phase = "early";
+  await t.driver.send(row.id, { messageIds: [3], source: "system", text: "End" });
+  writeFileSync(holdFile, "");
+  await t.waitFor("turn.ended");
+  expect(t.rpcIn().filter(r => r.method === "turn/steer")).toMatchObject([{ params: { input: [{ text: "End\n\nlate" }] } }]);
+});

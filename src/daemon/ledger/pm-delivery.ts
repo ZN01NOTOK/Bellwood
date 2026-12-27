@@ -48,17 +48,22 @@ export function createPmDelivery(
   options?: { readonly roleMemoryDirOf?: (sessionId: SessionId) => string | null },
 ) {
   const deliverySuffix = (sessionId: SessionId, messageIds: readonly MessageId[], preamble?: string): DeliverySuffix => {
-    if (messageIds.length === 0) return { text: "" };
+    const main = messageIds.at(-1);
+    if (main === undefined) return { text: "" };
     const t = now();
-    const busy = db.get(
-      `SELECT 1 FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND session_id = ?
-        AND sender = 'user' AND json_valid(meta) AND meta -> '$.sentWhileBusy' = 'true' LIMIT 1`,
-      JSON.stringify(messageIds), sessionId,
-    ) !== undefined;
+    const { busy, worker } = db.get<{ busy: number; worker: number }>(
+      `SELECT EXISTS(SELECT 1 FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND session_id=?
+         AND sender='user' AND json_valid(meta) AND meta -> '$.sentWhileBusy' = 'true') busy,
+       EXISTS(SELECT 1 FROM messages WHERE id=? AND sender='system' AND kind='worker'
+         AND json_valid(meta) AND meta ->> '$.event' IN ('ended','worktree_failed')) worker`,
+      JSON.stringify(messageIds), sessionId, main,
+    )!;
+    const priority = worker ? pendingGroupReminder(db, main, sessionId) : undefined;
     const footer = pmAgendaFooterFor(db, sessionId, t, preamble);
     const memory = memoryAuditReminderFor(db, sessionId, t);
     const roleMemoryDir = roleMemoryDirLineFor(db, sessionId, messageIds, options?.roleMemoryDirOf);
     return {
+      ...(priority ? { priority } : {}),
       text: [
         busy ? PM_AGENDA_BUSY_LINE : "",
         footer.kind === "none" ? "" : footer.text,
@@ -79,7 +84,6 @@ export function createPmDelivery(
     }
     if (message.sender === "system" && message.kind === "worker") {
       const event = workerEventOf(message);
-      if (event?.event === "ended" || event?.event === "worktree_failed") parts.text += pendingGroupReminder(db, event.workerId);
       if (event?.event === "report") {
         parts.text = projectDeliveredWorkerReport(parts.text, { id: event.workerId, title: event.title });
       }

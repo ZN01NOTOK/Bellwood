@@ -35,7 +35,7 @@ export function pushWorkerEndedIn(p: Pending, worker: Pick<WorkerDbRow, "id" | "
   });
 }
 
-export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts: { notifyGraph?: boolean; deliver?: string } & CancelWorkerPmNoticesOptions = {}): EndedWorker {
+export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts: { notifyGraph?: boolean; sandboxRejection?: string } & CancelWorkerPmNoticesOptions = {}): EndedWorker {
   const session = workerSession(w, worker);
   const interrupted = !notStarted(worker) && w.messages.stopIn(p, { ...session, conversationId: worker.worker_conversation_id }, "session_ended");
   clearEndedSessionIn(w, p, session);
@@ -51,7 +51,9 @@ export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts
   cancelQueuedWorkerPmNoticesIn(w, p, ended, opts);
   const lastInGroup = lastGroupEndIn(w, p, worker.id, worker.pm_id);
   insertLine(w, p, ended, { event: "ended", status: null, summary: null, turnMessageId: null,
-    wakePm: lastInGroup || opts.deliver !== undefined, deliver: opts.deliver ?? null });
+    wakePm: lastInGroup || opts.sandboxRejection !== undefined, deliver: opts.sandboxRejection ?? null,
+    endPurpose: opts.sandboxRejection !== undefined ? "sandbox_rejected" : lastInGroup ? "empty_group" : undefined,
+  });
   const nodeNote = opts.notifyGraph === false ? null : (w.options.taskGraphs?.onWorkerEndedIn(p, ended.id) ?? null);
   return { ended, interrupted, nodeNote, queueNext: advanceQueueIn(w, p, ended) };
 }

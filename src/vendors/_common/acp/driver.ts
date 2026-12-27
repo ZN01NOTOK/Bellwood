@@ -425,12 +425,15 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     if (this.consumeStoppedBatch(st, batch, proc)) return;
     const vendorCap = handoverMaxSingleMessageBytesOf(this.vendor);
     const systemBlock = proc.pendingSystemPromptBlock ?? this.#takeReinjectBlock(st, proc);
-    let suffix = batch.includeDeliverySuffix !== true ? "" : this.takeDeliverySuffix(st, batch);
+    const delivery = batch.includeDeliverySuffix ? this.takeDeliverySuffix(st, batch) : undefined;
+    const priority = delivery?.priority;
+    let suffix = delivery?.text ?? "";
     let baseBlocks = batch.userBlocks;
     const blocksBytes = (blocks: ReadonlyArray<{ type: "text"; text: string }>, tail: string, sys: string | null = null): number =>
       acpMergedBlocksBytes(tail.trim() === "" ? blocks : [...blocks, { type: "text", text: tail }], sys);
 
     if (batch.hasPreambleBlock && blocksBytes(baseBlocks, suffix, systemBlock) > vendorCap) {
+      if (batch.agenda?.footer.text === "") delete batch.agenda;
       const withoutPreamble = baseBlocks.slice(1);
       const withoutPreambleBytes = blocksBytes(withoutPreamble, suffix, systemBlock);
       const exactReserved = withoutPreambleBytes + (withoutPreambleBytes > 0 ? 2 : 0);
@@ -453,12 +456,20 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     }
 
     if (suffix !== "" && blocksBytes(baseBlocks, suffix, systemBlock) > vendorCap && blocksBytes(baseBlocks, "") <= vendorCap) {
-      suffix = "";
+      suffix = priority?.text ?? "";
       delete batch.agenda;
+      delete batch.memoryReminder;
+    }
+    const bytes = priority ? blocksBytes(baseBlocks, suffix, systemBlock) : 0;
+    if (priority && !priority.required && bytes > vendorCap && blocksBytes(baseBlocks, "", systemBlock) <= vendorCap) {
+      this.logSession(st.id, `message ${batch.messageIds.at(-1)}: omitted priority suffix (${bytes} bytes exceeds ${vendorCap})`);
+      suffix = "";
     }
 
     const userBlocks = suffix === "" ? baseBlocks : [...baseBlocks, { type: "text" as const, text: suffix }];
-    const problem = checkAcpUserBlocks(userBlocks, vendorCap);
+    const problem = priority && suffix && bytes > vendorCap
+      ? `message exceeds ${vendorCap} bytes (${bytes} bytes)`
+      : checkAcpUserBlocks(userBlocks, vendorCap);
     if (problem) {
       this.dropBatch(st, batch, { clearSteerNote: true });
       this.invalidInput(st, problem, batch.messageIds);

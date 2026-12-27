@@ -1,3 +1,4 @@
+import { consumeGroupReminder } from "./group-status.ts";
 import { settleTriggerDeliveryIn } from "./trigger-delivery.ts";
 import { resumesAfterShutdown } from "./workers/kind.ts";
 import { normalizeAgentText } from "../../shared/agent-text.ts";
@@ -203,6 +204,7 @@ function setInputStatus({ db, now }: LedgerContext, p: Pending, id: MessageId, s
   );
   if (row === undefined) return;
   const updated = toMessage(row);
+  if (status === "processing") consumeGroupReminder(db, updated);
   settleTriggerDeliveryIn(db, p, updated);
   if (!isChecklistReminder(updated)) p.changes.push({ type: "message.updated", data: { message: updated } });
   return updated;

@@ -1,3 +1,4 @@
+import { pendingGroupReminder } from "./group-status.ts";
 import type { MessageId, WorkerId } from "../../shared/domain.ts";
 import type { InternalFire } from "../../shared/trigger-delivery.ts";
 import type { TriggerEventKey } from "../../shared/trigger-event.ts";
@@ -11,6 +12,7 @@ import { parseJsonOr } from "./task-graphs/rows.ts";
 import { isTriggerFireCurrent } from "./trigger-store.ts";
 
 interface NoticeRow {
+  session_id: number | null;
   internal: string | null;
   status: string | null;
   conversation_id: number;
@@ -30,7 +32,7 @@ export function isSystemMessageCurrent(
   isInFlight: (id: WorkerId) => boolean, isBackgroundReminderCurrent: (id: MessageId) => boolean,
 ): boolean {
   const notice = db.get<NoticeRow>(
-    `SELECT conversation_id, worker_id, created_at, status, meta -> '$.internal' AS internal, json_extract(meta, '$.event') AS event,
+    `SELECT session_id, conversation_id, worker_id, created_at, status, meta -> '$.internal' AS internal, json_extract(meta, '$.event') AS event,
             json_extract(meta, '$.graphId') AS graph_id, json_extract(meta, '$.triggerId') AS trigger_id, json_extract(meta, '$.deadlineAt') AS deadline_at,
             json_extract(meta, '$.source') AS source, json_extract(meta, '$.ref') AS ref,
             meta -> '$.subject' AS subject_json
@@ -68,7 +70,8 @@ export function isSystemMessageCurrent(
     return notice.worker_id !== null && isTimeoutCurrent(db, notice, now) && isInFlight(notice.worker_id);
   }
   if (notice.event === "worker.background_wait") return isBackgroundReminderCurrent(messageId);
-  return notice.worker_id === null || isWorkerNoticeCurrent(db, messageId);
+  if (notice.worker_id === null || isWorkerNoticeCurrent(db, messageId)) return true;
+  return notice.event === "ended" && notice.session_id !== null && pendingGroupReminder(db, messageId, notice.session_id)?.required === true;
 }
 
 function subjectOfNotice(db: Db, notice: NoticeRow) {

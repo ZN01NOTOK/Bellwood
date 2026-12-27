@@ -177,6 +177,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
   }
 
   #steer(st: SessionState, proc: Proc, batch: Batch, entry: PendingEntry): Promise<SteerOutcome> {
+    const text = this.withDeliverySuffix(st, batch, batch.combinedText);
     const reqId = ++this.requestSeq;
     st.inFlight.push(batch);
     this.clearTimer(st, "idleTimer");
@@ -185,7 +186,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       proc.steers.set(reqId, steer);
       proc.pendingRpcs.set(reqId, "turn_steer");
       proc.child.stdin.write(
-        buildTurnSteerRequest(reqId, proc.threadId!, st.activeTurnId!, this.withDeliverySuffix(st, batch, batch.combinedText)) + "\n",
+        buildTurnSteerRequest(reqId, proc.threadId!, st.activeTurnId!, text) + "\n",
         (err) => {
           if (!err || !proc.steers.has(reqId)) return;
           proc.steers.delete(reqId);

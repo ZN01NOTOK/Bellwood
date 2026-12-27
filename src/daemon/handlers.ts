@@ -302,8 +302,9 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     const navChecked = await maybeEnrichWorkerHandoffNav(deps, sessionId, messageId, message, stale);
     if (stale()) return { kind: "done", skipped: true };
     if (!navChecked.ok) return navChecked.result;
-    message = navChecked.message;
     if (deps.shutdownSignal?.aborted) return SHUTTING_DOWN_RESULT;
+    message = navChecked.message.sender === "system" ? deps.ledger.getMessage(messageId) : navChecked.message;
+    if (!canSendTo(message, sessionId)) return { kind: "done", skipped: true };
     if (stopStaleNotice(deps.ledger, message)) return { kind: "done", skipped: true };
     let result;
     if (workerEventOf(message)?.event === "side_chat_returned" && deps.driver.isBusy?.(sessionId)) {

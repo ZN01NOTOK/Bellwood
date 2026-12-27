@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { API_PATHS, type CommandsResponse, type ComposerCommand, type FileEntry, type FilesResponse, type WorkerPick } from "../shared/index.ts";
 import type { KeyboardEvent } from "react";
 import { readJson } from "./client.ts";
@@ -76,6 +76,7 @@ const NO_COMMANDS: readonly ComposerCommand[] = [];
 
 export interface ComposerSuggest {
   menu: MenuState | null;
+  waitingForFiles: boolean;
   commands: readonly ComposerCommand[];
   handleKey: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean;
   select: (item: MenuItem) => void;
@@ -84,11 +85,26 @@ export interface ComposerSuggest {
   dismiss: () => void;
 }
 
+interface FileResults {
+  source: ComposerSource;
+  start: number | null;
+  query: string;
+  entries: FileEntry[] | "waiting";
+}
+
+function filesFor(results: FileResults | null | undefined, source: ComposerSource | undefined, start: number | null, query: string | null) {
+  if (!results || results.source !== source || results.start !== start || query === null) return null;
+  if (results.entries === "waiting" || results.query === query) return results.entries;
+  if (results.entries.length === 0) return null;
+  return start === null ? results.entries : "waiting";
+}
+
 export function useComposerSuggest({
   source,
   value,
   cursor,
   enabled,
+  guardFileSelection = false,
   onReplace,
   onPick,
   onSelectTarget,
@@ -98,6 +114,7 @@ export function useComposerSuggest({
   value: string;
   cursor: number;
   enabled: boolean;
+  guardFileSelection?: boolean;
   onReplace: (text: string, cursor: number) => void;
   onPick?: ((pick: WorkerPick, text: string) => void) | undefined;
   onSelectTarget?: ((targetKey: string, text: string, cursor: number) => void) | undefined;
@@ -138,7 +155,7 @@ export function useComposerSuggest({
   );
 
   const filesKey = useMemo(() => ["composer-files", srcKey] as const, [srcKey]);
-  const { data: files = null } = useQuery<{ source: ComposerSource; query: string; entries: FileEntry[] } | null>(
+  const { data: results = null } = useQuery<FileResults | null>(
     {
       queryKey: filesKey,
       queryFn: () => null,
@@ -147,22 +164,33 @@ export function useComposerSuggest({
     qc,
   );
   const fileQuery = trigger?.kind === "file" && source?.targets === undefined ? trigger.query : null;
-  useEffect(() => {
+  const start = guardFileSelection && trigger?.kind === "file" ? trigger.start : null;
+  const files = filesFor(results, source, start, fileQuery);
+  const waitingForFiles = files === "waiting";
+  const search = useRef(0);
+  useLayoutEffect(() => {
     if (fileQuery === null || source === undefined) {
       qc.setQueryData(filesKey, null);
       return;
     }
+    if (guardFileSelection) {
+      qc.setQueryData<FileResults | null>(filesKey, (old) =>
+        filesFor(old, source, start, fileQuery) === "waiting" ? { source, start, query: fileQuery, entries: "waiting" } : null,
+      );
+    }
     const abort = new AbortController();
     const timer = setTimeout(() => {
+      // A cancelled request for the same word may still be in flight.
+      const key = ["composer-files-search", srcKey, fileQuery] as const;
       void qc
         .fetchQuery({
-          queryKey: ["composer-files-search", srcKey, fileQuery] as const,
+          queryKey: guardFileSelection ? [...key, ++search.current] : key,
           queryFn: () => source.files(fileQuery, abort.signal),
           staleTime: 0,
           gcTime: 0,
         })
         .then((result) => {
-          if (!abort.signal.aborted) qc.setQueryData(filesKey, { source, query: fileQuery, entries: result.entries });
+          if (!abort.signal.aborted) qc.setQueryData(filesKey, { source, start, query: fileQuery, entries: result.entries });
         })
         .catch(() => {
           if (!abort.signal.aborted) qc.setQueryData(filesKey, null);
@@ -172,7 +200,7 @@ export function useComposerSuggest({
       clearTimeout(timer);
       abort.abort();
     };
-  }, [fileQuery, source, srcKey, filesKey, qc]);
+  }, [fileQuery, source, srcKey, filesKey, qc, guardFileSelection, start]);
 
   const vendorCommands = commands !== null && commands.source === source ? commands.list : null;
   const allCommands = useMemo((): readonly ComposerCommand[] => {
@@ -206,9 +234,7 @@ export function useComposerSuggest({
     if (source.targets !== undefined) {
       return { kind: "target", items: source.targets(trigger.query) };
     }
-    if (files === null || files.source !== source) return null;
-    if (files.entries.length === 0 && files.query !== trigger.query) return null;
-    return { kind: "file", items: fileItems(files.entries) };
+    return Array.isArray(files) ? { kind: "file", items: fileItems(files) } : null;
   }, [trigger, source, allCommands, hasHub, catalogs, files, onManageProviders]);
 
   const menuKey = trigger === null ? "" : `${trigger.kind}:${trigger.start}:${trigger.query}`;
@@ -229,7 +255,7 @@ export function useComposerSuggest({
   };
 
   const select = (item: MenuItem) => {
-    if (trigger === null || item.disabled) return;
+    if (trigger === null || item.disabled || (guardFileSelection && trigger.kind === "file" && !items.includes(item))) return;
     if (item.action === "add_provider") {
       const rest = removeLeadingCommand(value, trigger.end);
       onReplace(rest, 0);
@@ -257,18 +283,21 @@ export function useComposerSuggest({
 
   const handleKey = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     // Ignore keys during IME composition; some browsers report keyCode 229 there.
-    if (content === null || e.nativeEvent.isComposing || e.keyCode === 229) return false;
+    if ((!content && !waitingForFiles) || e.nativeEvent.isComposing || e.keyCode === 229) return false;
     if (e.key === "Escape") {
       if (detectedKey !== null) setDismissed(detectedKey);
       e.stopPropagation();
       return true;
     }
-    if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || count === 0) return false;
+    if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
+    if (waitingForFiles) return e.key === "Enter" || e.key === "Tab";
+    if (count === 0) return false;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       if (activeIndex >= 0) highlight(enabledFrom(activeIndex + (e.key === "ArrowDown" ? 1 : -1), e.key === "ArrowDown" ? 1 : -1));
       return true;
     }
     if (e.key === "Enter" || e.key === "Tab") {
+      if (guardFileSelection && content?.kind === "file" && e.repeat) return true;
       if (activeIndex >= 0) select(items[activeIndex]!);
       return true;
     }
@@ -277,6 +306,7 @@ export function useComposerSuggest({
 
   return {
     menu: content === null ? null : { ...content, activeIndex },
+    waitingForFiles,
     commands: allCommands,
     handleKey,
     select,

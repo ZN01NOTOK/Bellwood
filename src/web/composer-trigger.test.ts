@@ -219,7 +219,7 @@ describe("splitPath", () => {
 });
 
 describe("useComposerSuggest：@ 文件搜索缓存回收", () => {
-  it("连续多次不同搜索词触发 @ 文件搜索并卸载后，不在 QueryCache 中残留历史搜索条目", async () => {
+  it.each([false, true])("collects previous file searches (guardFileSelection=%s)", async (guardFileSelection) => {
     vi.useFakeTimers();
     const source: ComposerSource = {
       commands: async () => [],
@@ -233,7 +233,7 @@ describe("useComposerSuggest：@ 文件搜索缓存回收", () => {
       }),
     };
     const hook = renderHook(
-      ({ value }) => useComposerSuggest({ value, cursor: value.length, source, enabled: true, onReplace: () => {} }),
+      ({ value }) => useComposerSuggest({ value, cursor: value.length, source, enabled: true, guardFileSelection, onReplace: () => {} }),
       { initialProps: { value: "@q0" } },
     );
     for (let i = 0; i < 120; i++) {

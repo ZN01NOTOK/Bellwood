@@ -376,6 +376,29 @@ const none = { router: emptyRouterSlice(), conversations: [makeConvSnapshot([], 
 const only5 = { router: { ...emptyRouterSlice(), items: [item(5)] }, conversations: [makeConvSnapshot([ask(5)], { conversation: { id: 1, pmId: 1 } }), none.conversations[1]!] };
 
 describe("what is written under a question", () => {
+  it("keeps early file picks out of the answer until a separate send", async () => {
+    const { reply, send, take } = await open();
+    const files = `/d/${TOKYO}/api/conversations/1/files?q=`;
+    const entry = (path: string) => ({ path, root: "main", insert: `@${path}` });
+    write("Read @a");
+    await reply(files + "a", { entries: [entry("apple.ts")] });
+    expect(await screen.findByRole("option")).toHaveTextContent("apple.ts");
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Read @apricot" } });
+    enter();
+    const held = await take(files + "apricot");
+    enter();
+    expect(fireEvent.keyDown(box(), { key: "Tab" })).toBe(false);
+    expect(box()).toHaveValue("Read @apricot");
+    await act(async () => held.reply({ entries: [entry("apricot.ts")] }));
+    expect(await screen.findByRole("option")).toHaveTextContent("apricot.ts");
+    fireEvent.keyDown(screen.getByLabelText("Message"), { key: "Enter" });
+    expect(box()).toHaveValue("Read @apricot.ts ");
+    expect(sentTo()).toEqual([]);
+    enter();
+    expect(posts(RESOLVE(5))).toMatchObject([{ note: "Read @apricot.ts" }]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("answers the one that shows, once, stays in the box until it arrived, and then the next one shows", async () => {
     const { reply, send } = await open();
     expect(says()).toEqual(REPLY);

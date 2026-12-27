@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { DESIGN } from "../../shared/terminal.ts";
+import type { VendorRuntimeResolver } from "../provider-manager/runtime-resolver.ts";
 import { basename } from "node:path";
 import type { Ledger } from "../../shared/index.ts";
 import { ENV_SESSION_OWNER_TAG, TERMINAL_REAP_RETRY_MS } from "../../shared/limits.ts";
@@ -14,6 +16,7 @@ export async function startProjectTerminals(
   tagNonce: string,
   log: (line: string) => void,
   userHome: string = homedir(),
+  runtime?: Pick<VendorRuntimeResolver, "locateBinary">,
 ) {
   let retry: NodeJS.Timeout | undefined;
   let recovery: Promise<void> | undefined;
@@ -68,6 +71,7 @@ export async function startProjectTerminals(
     if (incomplete) throw new Error("Terminal recovery could not verify all process environments");
   }
   const manager = createTerminalManager({
+    designBinary: () => runtime?.locateBinary(DESIGN.vendor) ?? null,
     db,
     targets: {
       resolve(pmId, requested, opts) {

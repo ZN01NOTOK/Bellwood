@@ -116,8 +116,12 @@ export async function prepareTerminalHubCommand(
   }
 
   try {
+    const sessions = terminals.list(resolved.pmId);
+    if (sessions.some((s) => s.design && s.status === "running")) {
+      return { terminalOutcome: { ok: false, code: "conflict", message: "用户正在使用画板终端，请等用户结束后再试" } };
+    }
     if (command === "terminal.end") {
-      const existing = terminals.list(resolved.pmId);
+      const existing = sessions.filter((s) => !s.design);
       const hadRunning = existing.some((s) => s.status === "running");
       try {
         for (const item of existing) {
@@ -151,7 +155,7 @@ export async function prepareTerminalHubCommand(
     }
 
     if (command === "terminal.read") {
-      const all = terminals.list(resolved.pmId);
+      const all = sessions.filter((s) => !s.design);
       const target = all.find((s) => s.status === "running") ?? all.at(-1);
       if (!target) {
         return {
@@ -186,7 +190,7 @@ export async function prepareTerminalHubCommand(
     }
 
     if (command === "terminal.send") {
-      const running = terminals.list(resolved.pmId).find((s) => s.status === "running");
+      const running = sessions.find((s) => !s.design && s.status === "running");
       if (!running) {
         return {
           terminalOutcome: {

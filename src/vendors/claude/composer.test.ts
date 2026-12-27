@@ -63,6 +63,11 @@ describe("隐藏和拦截（方案第 5 节 8、9）", () => {
     }
     // design-sync 是别的功能（推设计系统），不在名单里
     expect(c.isHiddenCommand(builtin("design-sync"))).toBe(false);
+    expect(c.blockReason("/design-sync", null)).toBeNull();
+    expect(c.blockReason("/design draft", [user("design")])).toBeNull();
+    expect(c.blockReason("/design draft", [user("design"), builtin("design")])).toMatch(/终端/);
+    expect(c.blockReason("/design consent", null)).toMatch(/终端/);
+    expect(c.blockReason("/design revoke", null)).toMatch(/终端/);
   });
 
   it("用户自己的命令、skill 叫 debug、new、reset 这类名字：列表里留着（只藏 builtin）", () => {

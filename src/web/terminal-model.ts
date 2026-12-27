@@ -94,6 +94,7 @@ export interface TerminalTriggerState {
 export type TerminalViewPhase = "closed" | "connecting" | "running" | "exited" | "disconnected" | "error";
 
 export interface TerminalPaneState {
+  readonly design?: true;
   readonly open: boolean;
   readonly phase: TerminalViewPhase;
   readonly pmId: PmId | null;
@@ -118,7 +119,7 @@ export type TerminalHeaderModel =
     };
 
 export type TerminalUiEvent =
-  | { readonly type: "open_requested"; readonly pmId: PmId; readonly target: TerminalTarget; readonly requestSeq: number }
+  | { readonly type: "open_requested"; readonly pmId: PmId; readonly target: TerminalTarget; readonly requestSeq: number; readonly design?: true }
   | { readonly type: "attaching"; readonly terminal: TerminalSessionSummary; readonly requestSeq: number }
   | { readonly type: "opened"; readonly terminal: TerminalSessionSummary; readonly requestSeq: number }
   | { readonly type: "open_failed"; readonly message: string; readonly requestSeq: number }
@@ -260,6 +261,7 @@ export function reduceTerminalState(state: TerminalPaneState, event: TerminalUiE
     case "open_requested":
       return {
         ...INITIAL_TERMINAL_PANE_STATE,
+        design: event.design,
         open: true,
         phase: "connecting",
         pmId: event.pmId,
@@ -275,6 +277,7 @@ export function reduceTerminalState(state: TerminalPaneState, event: TerminalUiE
         ...state,
         terminalId: t.id,
         target: terminalTargetOf(t),
+        design: t.design,
         folderName: t.folderName,
         cwd: t.cwd,
         phase: event.type === "attaching" || t.status === "starting" ? "connecting" : t.status,

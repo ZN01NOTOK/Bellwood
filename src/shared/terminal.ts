@@ -1,6 +1,7 @@
 // Invariant: terminal wire frames and dimensions are validated at this shared boundary before reaching any PTY or UI canvas.
 import { TERMINAL_COLS_MAX, TERMINAL_COLS_MIN, TERMINAL_ROWS_MAX, TERMINAL_ROWS_MIN, TERMINAL_WS_FRAME_MAX_BYTES, TERMINAL_WS_INPUT_MAX_BYTES } from "./limits.ts";
 import type { PmId, ProjectFolderId } from "./domain.ts";
+export { DESIGN } from "../vendors/claude/design.ts";
 
 export type TerminalId = string;
 
@@ -26,6 +27,7 @@ export interface TerminalDimensions {
 }
 
 export interface TerminalSessionSummary {
+  readonly design?: true;
   readonly id: TerminalId;
   readonly pmId: PmId;
   readonly folderId: ProjectFolderId | null;
@@ -43,6 +45,7 @@ export interface TerminalSessionSummary {
 }
 
 export interface OpenTerminalRequest {
+  readonly design?: true;
   readonly folderId?: ProjectFolderId | null;
   readonly cols?: number;
   readonly rows?: number;

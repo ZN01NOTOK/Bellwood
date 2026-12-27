@@ -19,7 +19,8 @@ export function useTerminalPage({ device, pmId, folders, online, history }: Term
   const requestedNew = useRef(false);
   const input = useRef<TerminalInput | null>(null);
   const ready = useCallback((next: TerminalInput | null) => { input.current = next; }, []);
-  const { state, dispatch, buffer, isGone, pendingFolder, setPendingFolder, restartTarget, open, resume, detach, end, ending } = useProjectTerminal({
+  const [designFolder, setDesignFolder] = useState<number | null>(null);
+  const { state, dispatch, buffer, isGone, pendingFolder, setPendingFolder, restartTarget, open, openDesign, resume, detach, end, ending } = useProjectTerminal({
     pmId, folders,
     onRequest: () => {
       const remember = history.claim(device, pmId);
@@ -44,11 +45,12 @@ export function useTerminalPage({ device, pmId, folders, online, history }: Term
   const connectionChanged = useEffectEvent(() => {
     if (!online) {
       detach();
+      setDesignFolder(null);
       setPendingFolder(null);
       setPaused(true);
     } else {
       setPaused(false);
-      if (!closed && state.errorMessage !== TERMINAL_TAKEN_OVER) retry();
+      if (!closed && !(state.design && phase === "error") && state.errorMessage !== TERMINAL_TAKEN_OVER) retry();
     }
   });
   useLayoutEffect(() => { connectionChanged(); }, [online]);
@@ -59,6 +61,22 @@ export function useTerminalPage({ device, pmId, folders, online, history }: Term
   const title = header.kind === "label" ? header.label : header.options.find((option) => option.key === header.selectedKey)?.label ?? "~";
   const options = folders.length > 1 && header.kind === "select" ? header : null;
   const pending = running && folders.some((folder) => folder.id === pendingFolder) ? pendingFolder : null;
+  const folderId = state.target?.kind === "folder" ? state.target.folderId : null;
+  const folder = folders.find((f) => f.id === folderId && f.removedAt == null);
+  const designFailed = state.design && phase === "error";
+  const canDesign = online && pending === null && (closed || designFailed || (running && !state.design));
+  const design = canDesign && folder ? {
+    path: folder.path,
+    asking: designFolder === folder.id,
+    ask: () => setDesignFolder(folder.id),
+    cancel: () => setDesignFolder(null),
+    launch: () => {
+      if (running || designFolder !== folder.id) return;
+      setDesignFolder(null);
+      requestedNew.current = true;
+      void openDesign(folder.id);
+    },
+  } : null;
 
   const start = (target: typeof restartTarget) => {
     requestedNew.current = true;
@@ -73,7 +91,7 @@ export function useTerminalPage({ device, pmId, folders, online, history }: Term
     if (pending !== null && terminalId && !ending) void open({ kind: "folder", folderId: pending }, terminalId, true);
   };
   return {
-    state, title, options, selectable, pending, select, confirm, cancel: () => setPendingFolder(null),
+    state, title, options, design, designFailed, selectable: selectable && !design?.asking, pending, select, confirm, cancel: () => setPendingFolder(null),
     closed, disconnected, running, ending, end: () => void end(true),
     clear: () => input.current?.clear(),
     restart: () => start(restartTarget),

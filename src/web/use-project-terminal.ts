@@ -37,13 +37,13 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
   useLayoutEffect(() => detach, [detach]);
 
   const refresh = () => void invalidateProjectTerminal(qc, client.device, pmId);
-  const begin = (target: TerminalTarget) => {
+  const begin = (target: TerminalTarget, design?: true) => {
     setPendingFolder(null);
     const requestSeq = ++seq.current;
     buffer.current?.close();
     buffer.current = new TerminalInputBuffer((message) => dispatch({ type: "open_failed", requestSeq, message }));
     const remember = onRequest?.(requestSeq);
-    dispatch({ type: "open_requested", pmId, target, requestSeq });
+    dispatch({ type: "open_requested", pmId, target, requestSeq, design });
     return { requestSeq, remember };
   };
   const attach = (terminal: TerminalSessionSummary, { requestSeq, remember }: ReturnType<typeof begin>) => {
@@ -82,6 +82,18 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
       dispatch({ type: "disconnected", terminalId: id, message: "Could not end terminal" });
     } finally {
       setEnding(false);
+    }
+  };
+
+  const openDesign = async (folderId: number) => {
+    const target = { kind: "folder", folderId } as const;
+    const request = begin(target, true);
+    try {
+      const { terminal } = await client.openTerminal(pmId, target, newClientId(), true);
+      if (!terminal.design || terminal.folderId !== folderId) throw new Error("Unexpected Design terminal");
+      attach(terminal, request);
+    } catch (err) {
+      fail(err, target, request.requestSeq);
     }
   };
 
@@ -131,6 +143,7 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
     isGone: state.phase === "connecting" && goneSeq === state.requestSeq,
     restartTarget: resolveNextTerminalTarget(folders, state.target),
     open,
+    openDesign,
     resume,
     detach,
     end,

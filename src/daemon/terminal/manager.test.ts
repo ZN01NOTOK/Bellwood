@@ -266,6 +266,40 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it("opens a fresh interactive Design draft only in the selected active folder", async () => {
+    db.run("INSERT INTO pms (id, name, created_at) VALUES (1, 'test', 1)");
+    let binary: string | null = null;
+    const manager = createTerminalManager({
+      db, targets: resolver, ptyDriver, tagNonce: "boot99", designBinary: () => binary,
+    });
+    const draft = { design: true, folderId: 101, clientId: "draft" } as const;
+    await expect(manager.open(6, { ...draft, folderId: 106 })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(manager.open(7, { design: true })).rejects.toThrow();
+    const shell = await manager.open(1);
+    expect(manager.write(shell.terminal.id, "user input")).toBe(true);
+    await expect(manager.open(1, draft)).rejects.toThrow();
+    expect(ptyDriver.spawned[0]!.writes).toEqual(["user input"]);
+    await manager.end(shell.terminal.id);
+    await expect(manager.open(1, draft)).rejects.toMatchObject({ code: "unavailable" });
+    binary = "./claude.exe";
+    await expect(manager.open(1, draft)).rejects.toMatchObject({ code: "unavailable" });
+    binary = join(tmpDir, "claude.exe");
+    const { terminal } = await manager.open(1, draft);
+    expect(terminal.design).toBe(true);
+    expect((await manager.open(1, draft)).terminal.id).toBe(terminal.id);
+    await expect(manager.open(1, { ...draft, clientId: "second" })).rejects.toThrow();
+    await expect(manager.open(1)).rejects.toThrow();
+    expect(manager.write(terminal.id, "unexpected\r")).toBe(false);
+    expect(manager.read(terminal.id)).toBeNull();
+    expect(ptyDriver.spawned).toHaveLength(2);
+    expect(ptyDriver.spawned[1]!.spawnOptions).toMatchObject({
+      program: join(tmpDir, "claude.exe"), args: ["--prefill=/design "], cwd: projectDirA,
+      env: { CLAUDE_CODE_ARTIFACT_AUTO_OPEN: "0" },
+    });
+    expect(ptyDriver.spawned[1]!.writes).toEqual([]);
+    await manager.shutdown();
+  });
+
   it("reuses one live terminal per PM across hide/reattach and replays bounded UTF-8 scrollback (T2, T6)", async () => {
     const ledger = createProcessLedger({
       file: join(tmpDir, "children.json"),

@@ -82,6 +82,64 @@ function click(name: string) {
   fireEvent.click(button(name));
 }
 
+it("separates ending a shell from opening Design and drops early Enter on attach and reconnect", async () => {
+  const view = page();
+  const old = await ready();
+  click("Claude Design");
+  click("Cancel");
+  expect(localClient.endTerminal).not.toHaveBeenCalled();
+  click("Claude Design");
+  click("End");
+  await screen.findByRole("button", { name: "Open" });
+  expect(localClient.endTerminal).toHaveBeenCalledWith(shell.id);
+  click("Cancel");
+  expect(localClient.openTerminal).not.toHaveBeenCalled();
+  expect(old.send).not.toHaveBeenCalledWith(expect.stringContaining('"input"'));
+  const draft = { ...shell, id: "design", design: true } as const;
+  vi.mocked(localClient.openTerminal).mockResolvedValue({ terminal: draft, reused: false });
+  click("Claude Design");
+  click("Open");
+  await waitFor(() => expect(sockets).toHaveLength(2));
+  keys.send("\r");
+  const next = await ready(2, draft);
+  expect(localClient.openTerminal).toHaveBeenCalledWith(1, { kind: "folder", folderId: 1 }, expect.any(String), true);
+  expect(next.send).not.toHaveBeenCalledWith(expect.stringContaining('"input"'));
+  keys.send("brief");
+  expect(next.send).toHaveBeenCalledWith(JSON.stringify({ type: "input", data: "brief" }));
+  view.online(false);
+  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [draft] });
+  view.online(true);
+  await waitFor(() => expect(sockets).toHaveLength(3));
+  keys.send("\r");
+  const again = await ready(3, draft);
+  expect(again.send).not.toHaveBeenCalledWith(expect.stringContaining('"input"'));
+  expect(localClient.openTerminal).toHaveBeenCalledOnce();
+});
+
+it("withdraws confirmation offline and retries only after another explicit Open", async () => {
+  const view = page();
+  await ready();
+  click("Claude Design");
+  view.online(false);
+  expect(screen.queryByRole("button", { name: "Claude Design" })).toBeNull();
+  view.online(true);
+  await ready(2);
+  expect(screen.queryByRole("button", { name: "End" })).toBeNull();
+  click("End terminal");
+  await screen.findByText("The terminal closed");
+  vi.mocked(localClient.openTerminal).mockRejectedValueOnce({ code: "unavailable" });
+  click("Claude Design");
+  click("Open");
+  await screen.findByRole("button", { name: "Check terminal" });
+  view.online(false);
+  view.online(true);
+  click("Claude Design");
+  expect(localClient.openTerminal).toHaveBeenCalledOnce();
+  click("Open");
+  expect(localClient.openTerminal).toHaveBeenCalledTimes(2);
+  await screen.findByRole("button", { name: "Check terminal" });
+});
+
 it("creates once on first use, detaches on close, and reconnects to the same shell", async () => {
   vi.mocked(localClient.listTerminals).mockResolvedValueOnce({ terminals: [] });
   const first = page();

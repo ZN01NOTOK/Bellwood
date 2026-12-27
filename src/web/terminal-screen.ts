@@ -109,7 +109,7 @@ export function useTerminalScreen(element: RefObject<HTMLDivElement | null>, { i
         terminal.write(frame.replay, () => {
           if (disposed || exited || ws.readyState !== WebSocket.OPEN) return;
           dispatch({ type: "opened", terminal: frame.terminal, requestSeq });
-          buffer.connect((data) => send({ type: "input", data }), (text) => terminal.paste(text), terminal.modes.bracketedPasteMode);
+          buffer.connect((data) => send({ type: "input", data }), (text) => terminal.paste(text), terminal.modes.bracketedPasteMode, frame.terminal.design);
           measure();
           send({ type: "resize", rows: terminal.rows, cols: terminal.cols });
         });

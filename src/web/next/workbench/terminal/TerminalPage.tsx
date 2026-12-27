@@ -1,9 +1,10 @@
+import { DESIGN } from "../../../../shared/terminal.ts";
 import { terminalExitMessage } from "../../../terminal-model.ts";
-import { TargetIconButton } from "../../../ui/button.tsx";
+import { TargetButton, TargetIconButton } from "../../../ui/button.tsx";
 import { EndBar, LoadFailed } from "../../../ui/empty.tsx";
 import { MenuChoice } from "../../../ui/menu.tsx";
 import { TargetPanel } from "../../../ui/panel.tsx";
-import { PermissionStrip } from "../../../ui/strip.tsx";
+import { PermissionStrip, Strip } from "../../../ui/strip.tsx";
 import { Eraser, Square } from "../../../ui/target-icons.ts";
 import { TargetTerminal } from "../../../ui/terminal.tsx";
 import { useTerminalPage } from "./use-terminal-page.ts";
@@ -15,12 +16,26 @@ export function TerminalPage({ project, onBack, onClose }: {
   onClose: () => void;
 }) {
   const page = useTerminalPage(project);
-  const { state, title, options, pending, screen } = page;
+  const { state, title, options, pending, screen, design } = page;
   const id = `${project.device}:${project.pmId}:${state.requestSeq}`;
   const foot = !project.online ? (
     <EndBar id={id}>Offline</EndBar>
+  ) : design?.asking ? (
+    <PermissionStrip
+      id={`${id}:design:${page.running}`} takeFocus stops={page.running}
+      deny={{ label: "Cancel", onClick: design.cancel }}
+      allow={page.running ? { label: "End", busy: page.ending, onClick: page.end } : { label: "Open", onClick: design.launch }}
+      details={page.running ? "This stops any work in this terminal." : `Uses the CLI account and project settings in ${design.path}`}
+    >
+      {page.running ? `End this terminal to make room for ${DESIGN.name}?` :
+        `Open ${DESIGN.command} in a separate ${DESIGN.cli} session? Submitting the draft can publish project content online without another prompt.`}
+    </PermissionStrip>
+  ) : page.designFailed ? (
+    <EndBar id={id} action={{ label: "Check terminal", onClick: page.retry }}>
+      <span title={state.errorMessage ?? undefined}>Couldn’t open {DESIGN.name}. Check the CLI and terminal before retrying.</span>
+    </EndBar>
   ) : page.closed ? (
-    <EndBar id={id} action={{ label: "Restart", onClick: page.restart }}>
+    <EndBar id={id} action={{ label: state.design ? "Open shell" : "Restart", onClick: page.restart }}>
       <span title={terminalExitMessage(state)}>The terminal closed</span>
     </EndBar>
   ) : page.disconnected ? (
@@ -31,6 +46,8 @@ export function TerminalPage({ project, onBack, onClose }: {
     <PermissionStrip id={`${id}:${pending}`} stops deny={{ label: "Cancel", onClick: page.cancel }} allow={{ label: "End", onClick: page.confirm }}>
       End this shell to switch folders?
     </PermissionStrip>
+  ) : state.design && page.running ? (
+    <Strip news>Verify the account and built-in {DESIGN.command} (v2.1.265+) before submitting. Export a PNG and use Add files in the original chat.</Strip>
   ) : null;
   return (
     <TargetPanel
@@ -50,6 +67,7 @@ export function TerminalPage({ project, onBack, onClose }: {
       ))}
       actions={
         <>
+          {design && <TargetButton size="small" aria-label={DESIGN.name} title={DESIGN.name} off={design.asking || page.ending} onClick={design.ask}>Design</TargetButton>}
           <TargetIconButton aria-label="Clear terminal" disabled={!screen || screen.opening} onClick={page.clear}><Eraser /></TargetIconButton>
           <TargetIconButton aria-label="End terminal" disabled={!page.running || page.ending} aria-busy={page.ending} onClick={page.end}><Square /></TargetIconButton>
         </>
@@ -66,7 +84,7 @@ export function TerminalPage({ project, onBack, onClose }: {
           dispatch={screen.dispatch}
         />
       )}
-      {state.phase === "error" && project.online && (
+      {state.phase === "error" && !page.designFailed && project.online && (
         <LoadFailed onRetry={page.retry}><span title={state.errorMessage ?? undefined}>Couldn’t open a terminal</span></LoadFailed>
       )}
     </TargetPanel>

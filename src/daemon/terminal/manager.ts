@@ -1,4 +1,6 @@
 import { statSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { designTerminal } from "../../vendors/claude/design.ts";
 import type { Db } from "../store/index.ts";
 import { randomInt, randomUUID } from "node:crypto";
 import {
@@ -65,6 +67,7 @@ export class TerminalManagerError extends Error {
 }
 
 export interface TerminalManagerOptions {
+  readonly designBinary?: () => string | null;
   readonly db: Db;
   readonly targets: TerminalTargetResolver;
   readonly ptyDriver: PtyDriver;
@@ -201,12 +204,15 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
         throw new TerminalManagerError("not_found", 404, resolved.target.kind === "home" ? "Home directory is unavailable" : "Project folder is unavailable");
       }
       const { clientId } = input;
+      if (input.design && (!clientId || input.folderId == null || resolved.target.kind !== "folder")) {
+        throw new TerminalManagerError("invalid", 400, "Select a project folder for Design");
+      }
       const reuse = liveSessions.find((s) => sameTerminalTarget(terminalTargetOf(s.summary), resolved.target));
       if (clientId !== undefined) {
         db.run("DELETE FROM terminal_open_requests WHERE expires_at <= ?", now());
         const receipt = db.get<{ terminal_id: string }>("SELECT terminal_id FROM terminal_open_requests WHERE pm_id = ? AND client_id = ?", pmId, clientId);
         if (receipt) {
-          if (receipt.terminal_id === reuse?.summary.id) {
+          if (receipt.terminal_id === reuse?.summary.id && reuse.summary.design === input.design) {
             reuse.touchIdle();
             return { terminal: reuse.summary, reused: true };
           }
@@ -216,7 +222,7 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
           throw new TerminalManagerError("busy", 429, "Too many recent terminal requests");
         }
       }
-      if (reuse) {
+      if (reuse && !input.design && !reuse.summary.design) {
         reuse.touchIdle();
         record(pmId, clientId, reuse.summary.id);
         return { terminal: reuse.summary, reused: true };
@@ -227,18 +233,23 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
       const tagId = randomInt(1, 2 ** 47);
       const tag = makeTerminalOwnerTag(tagId, options.tagNonce, undefined, resolved.target);
       const base = options.baseEnv ?? process.env;
-      const shell = resolveInteractiveShell(base);
       const env = buildTerminalEnv(base, { ownerTag: makeTerminalOwnerTag(tagId, options.tagNonce, options.parentTag, resolved.target) });
+      const program = input.design ? options.designBinary?.() : null;
+      if (input.design && (!program || !isAbsolute(program) || (process.platform === "win32" && !/\.exe$/i.test(program)))) {
+        throw new TerminalManagerError("unavailable", 501, "Design requires a local executable");
+      }
+      const shell = program ? designTerminal(program, env) : { ...resolveInteractiveShell(base), env };
       const dims = clampTerminalDimensions(input.cols, input.rows);
       const createdAt = now();
       const summary: TerminalSessionSummary = {
+        ...(input.design && { design: input.design }),
         id, pmId, folderId: resolved.target.kind === "folder" ? resolved.target.folderId : null, folderName: resolved.folderName, cwd: resolved.cwd, status: "running", ...dims,
         exitCode: null, signal: null, closeReason: null, createdAt, updatedAt: createdAt, exitedAt: null,
       };
       record(pmId, clientId, id);
       let proc: PtyProcess;
       try {
-        proc = options.ptyDriver.spawn({ ...shell, cwd: resolved.cwd, env, ...dims });
+        proc = options.ptyDriver.spawn({ ...shell, cwd: resolved.cwd, ...dims });
       } catch (error) {
         db.run("DELETE FROM terminal_open_requests WHERE terminal_id = ?", id);
         options.log?.(`Could not start project terminal: ${String(error)}`);
@@ -264,10 +275,10 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
       session.attach(socket);
       return true;
     },
-    read: (id) => lookup(id)?.read() ?? null,
+    read: (id) => lookup(id)?.summary.design ? null : lookup(id)?.read() ?? null,
     write(id, data) {
       const session = active.get(id);
-      return !session || closing ? false : session.write(data);
+      return !session || session.summary.design || closing ? false : session.write(data);
     },
     async waitForActivity(id, waitMs, waitOptions) {
       const session = active.get(id);

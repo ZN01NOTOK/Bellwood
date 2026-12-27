@@ -43,8 +43,10 @@ export class TerminalInputBuffer {
     return true;
   }
 
-  connect(write: (data: string) => void, paste: (data: string) => void, bracketedPaste: boolean): void {
+  connect(write: (data: string) => void, paste: (data: string) => void, bracketedPaste: boolean, design = false): void {
     if (this.closed) return;
+    // Never replay an early Enter into a prefilled prompt, including after reconnection.
+    if (design) this.pending = [];
     if (!bracketedPaste && this.pending.some((input) => input.kind === "paste" && /[\r\n]/.test(input.data))) {
       this.close();
       this.fail("Shell cannot safely paste these lines. Retry and enter the command manually.");

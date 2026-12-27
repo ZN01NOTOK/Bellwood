@@ -123,6 +123,7 @@ describe("hub terminal commands, boundaries, async lifecycle, and WebSocket inva
 
   function buildManager(): TerminalManager {
     return createTerminalManager({
+      designBinary: () => join(root, "controlled.exe"),
       db,
       ptyDriver,
       tagNonce: "test-nonce",
@@ -245,6 +246,20 @@ describe("hub terminal commands, boundaries, async lifecycle, and WebSocket inva
     const code = await runHub(io);
     return { code, stdout, stderr };
   }
+
+  it("keeps a user’s Design terminal out of PM commands", async () => {
+    const folderId = db.get<{ id: number }>("SELECT id FROM project_folders WHERE path = ?", projADir)!.id;
+    const { terminal } = await terminalsRef!.open(pmAId, { design: true, folderId, clientId: "draft" });
+    ptyDriver.spawned[0]!.emitData("private draft");
+    for (const args of [["run", "--text", "pwd"], ["send", "--text", "hello"], ["read"], ["end"]]) {
+      const result = await callHub(pmASessionId, ["terminal", ...args]);
+      expect(result.code, result.stderr).toBe(HUB_EXIT.rejected);
+      expect(result.stderr).toContain("画板终端");
+      expect(result.stdout).not.toContain("private draft");
+    }
+    expect(ptyDriver.spawned[0]!.writes).toEqual([]);
+    expect(terminalsRef!.get(terminal.id)?.status).toBe("running");
+  });
 
   it("runs, reuses with explicit header, sends text and keys, reads ANSI-cleaned output, supports --folder and folderless ~, and ends idempotently", async () => {
     ptyDriver.onSpawn = (proc) => {

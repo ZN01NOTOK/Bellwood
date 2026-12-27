@@ -694,3 +694,29 @@ it.each([86, 87, 88])("preserves reports and triggers without inferring referenc
   db.run("DELETE FROM pms WHERE id = 2");
   expect(db.all("SELECT * FROM trigger_create_requests")).toEqual([]);
 });
+
+it.each([86, 87, 88])("upgrades live and historical groups from v%i through v89 without rewriting other records", from => {
+  db = openDatabase(join(dir, "groups.sqlite"));
+  expect(migrate(db, releasedMigrations(from)).to).toBe(from);
+  insertMigrationWorker(db);
+  db.exec(`
+    INSERT INTO task_groups(id,pm_id,name) VALUES(1,1,'Live'),(2,1,'Past');
+    INSERT INTO task_group_events(group_id,kind,at,worker_id,name) VALUES(1,'joined',1,1,'Live');
+    INSERT INTO router_items(id,pm_id,project_id,conversation_id,kind,status,summary,links_json,created_at,updated_at)
+      VALUES(1,1,1,1,'report','unread','G1','[]',1,1);
+    INSERT INTO triggers(id,pm_id,name,command,body,created_at,updated_at) VALUES(1,1,'Clock','clock','Reminder',1,1);
+  `);
+  if (from >= 87) db.run("INSERT INTO router_report_references(item_id,reference_version,pm_created_at) VALUES(1,1,1)");
+  if (from >= 88) db.run("INSERT INTO trigger_create_requests(pm_id,client_id,digest,trigger_id) VALUES(1,'c','digest',1)");
+  const stable = (store: Db) => ["workers", "task_groups", "task_group_events", "router_items", "triggers"]
+    .map(table => store.all(`SELECT * FROM ${table} ORDER BY rowid`));
+  const before = stable(db);
+  expect(migrate(db, releasedMigrations(89)).applied).toEqual([87, 88, 89].filter(v => v > from));
+  expect(stable(db)).toEqual(before);
+  expect(db.all("SELECT id,status FROM task_group_status ORDER BY id")).toEqual([{ id: 1, status: "open" }, { id: 2, status: "closed" }]);
+  expect(db.all("SELECT * FROM router_report_references")).toEqual(from >= 87 ? [{ item_id: 1, reference_version: 1, pm_created_at: 1 }] : []);
+  expect(db.all("SELECT * FROM trigger_create_requests")).toEqual(from >= 88
+    ? [{ pm_id: 1, client_id: "c", digest: "digest", trigger_id: 1, removed_at: null }] : []);
+  expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+  expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
+});

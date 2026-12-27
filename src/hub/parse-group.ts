@@ -22,10 +22,10 @@ export function parseGroupCommand({ group, action, rest, values: v }: GroupArgs)
   const id = (s: string | undefined) => s === undefined ? undefined : idOf(s, what, "参数");
   const groupId = id(rest[0]);
   if (action === "set") {
-    allowOnly(v, ["new-group", "add", "remove", "from", "name", "request-id"], what);
+    allowOnly(v, ["new-group", "add", "remove", "from", "name", "status", "request-id"], what);
     const input = groupEditSchema.safeParse({
-      groupId, newGroup: v["new-group"], fromGroupId: id(v.from), name: v.name, add: v.add?.map(id), remove: v.remove?.map(id),
-      requestId: v["request-id"] ?? (v["new-group"] === undefined ? undefined : randomUUID()),
+      groupId, status: v.status, newGroup: v["new-group"], fromGroupId: id(v.from), name: v.name, add: v.add?.map(id), remove: v.remove?.map(id),
+      requestId: v["request-id"] ?? (v["new-group"] === undefined && !v.status ? undefined : randomUUID()),
     });
     if (!input.success) throw new UsageError(`group set 参数无效：${input.error.issues[0]!.message}`);
     return { command: "group.set", body: input.data, textSource: null };

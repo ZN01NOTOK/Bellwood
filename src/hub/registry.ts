@@ -307,11 +307,13 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     allowedFlags: GROUP_SHOW_FLAGS, minPositionals: 0, maxPositionals: 1,
   }),
   cmdEntry({
-    id: "group.set", category: "worker", group: "group", action: "set", cli: "group set", summary: "整理独立任务组",
+    id: "group.set", category: "worker", group: "group", action: "set", cli: "group set", summary: "整理、收工或重开任务组",
     usage: `  ${hub} group set --new-group <名称> --add <Worker编号>... [--request-id <重试号>]
   ${hub} group set <编号> (--add <Worker编号>... [--from <原组号>] | --remove <Worker编号>... | --name <新名称>)
+  ${hub} group set <编号> --status <closed|open> [--request-id <重试号>]
+  closed 仅收工没有在岗 Worker 的组，保留历史。open 重开后可继续派人。
   多人重复写 --add 或 --remove。移动须核对原组。归组退出旧标签聚合，移出不自动恢复标签。`,
-    allowedFlags: ["new-group", "add", "remove", "from", "name", "request-id"], minPositionals: 0, maxPositionals: 1,
+    allowedFlags: ["new-group", "add", "remove", "from", "name", "status", "request-id"], minPositionals: 0, maxPositionals: 1,
   }),
   cmdEntry({
     id: "worker.start",

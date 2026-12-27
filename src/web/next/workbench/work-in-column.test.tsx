@@ -9,7 +9,7 @@ import { ApiError } from "../../client.ts";
 import { startShell } from "../../desktop-start.ts";
 import { resetQueryClient } from "../../query-client.ts";
 import { crowd, conversationOf, refused, reportOf, type WorkWindowServer } from "../../test-work-window.ts";
-import { FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSession, makeSnapshot, makeWorkerConversation, sessionChange } from "../../test-utils.ts";
+import { changeOf, FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeMessage, makePm, makeProject, makeSession, makeSnapshot, makeWorkerConversation, makeWorkerLine, sessionChange } from "../../test-utils.ts";
 
 const REPORT = 5;
 
@@ -230,4 +230,75 @@ it("updates just the matching search result during a retry without rereading the
   expect(server.log).toEqual(requests);
   await user.click(result);
   expect(await page("#2 Task 2")).toBeVisible();
+});
+
+it("opens Work for an unfinished group alone, retries a failed read and opens its empty roster", async () => {
+  const { user } = await open(true, {
+    openGroupPmIds: [1],
+    conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "Billing" } })],
+  }, (_, server) => {
+    server.active = [];
+    server.ended = [];
+    server.groups = [{ ...server.group, status: "open" }];
+    server.before = q => {
+      if (q.window !== "idle") return;
+      server.before = undefined;
+      throw refused(500);
+    };
+  });
+  const work = within(await page("Work"));
+  await user.click(await work.findByRole("button", { name: "Try again" }));
+  expect(await work.findByText("0 active")).toBeInTheDocument();
+  await user.click(work.getByRole("button", { name: /Payment fixes ?G12/ }));
+  expect(await within(await page("Payment fixes G12")).findByText("No members")).toBeInTheDocument();
+});
+
+it("keeps the same focused group through the last end, failed refresh and recovery", async () => {
+  const { server } = await open(true, { openGroupPmIds: [1] }, (_, s) => {
+    s.groups = [{ id: 20, name: "Other", status: "open" }];
+  });
+  const work = within(await page("Work"));
+  const row = work.getByRole("button", { name: /Payment fixes ?G12/ });
+  const other = await work.findByRole("button", { name: /Other G20/ });
+  row.focus();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const reads = server.asked("idle").length;
+  server.before = async q => {
+    if (q.window !== "idle") return;
+    await held;
+    throw refused(503);
+  };
+  const members = server.active;
+  server.change(() => {
+    server.active = [];
+    server.groups.push({ ...server.group, status: "open" });
+  });
+  const project = makeProject({ id: 10, name: "Billing", pmId: 1, conversationId: 1 });
+  const groupChange = { current: server.group, revision: 2, groupIds: [12], workerIds: [],
+    idleChanges: [{ ...server.group, revision: server.revision, status: "open" as const }] };
+  act(() => FakeWebSocket.last.push(changeOf(11, "project.updated", { project, taskGroupsChanged: groupChange })));
+  for (const [i, member] of members.entries()) {
+    const line = { workerId: member.workerId, workerConversationId: member.conversationId, event: "ended" as const };
+    const message = makeWorkerLine({ id: 21 + i, conversationId: 1, line });
+    act(() => FakeWebSocket.last.push(changeOf(12 + i, "message.created", { message })));
+    expect(row).toHaveFocus();
+  }
+  const check = () => {
+    expect(row).toHaveFocus();
+    expect(row).toHaveTextContent("0 active");
+    expect(work.getByRole("button", { name: /Payment fixes ?G12/ })).toBe(row);
+    expect(other).toBeInTheDocument();
+  };
+  await waitFor(() => expect(server.asked("idle").length).toBeGreaterThan(reads));
+  check();
+  release();
+  await work.findByText("Couldn’t refresh Work");
+  check();
+  server.before = undefined;
+  act(() => FakeWebSocket.last.push(changeOf(15, "worker.ended", {
+    workerId: 1, conversationId: conversationOf(1), pmId: 1, endedAt: 100,
+  })));
+  await waitFor(() => expect(work.queryByText("Couldn’t refresh Work")).toBeNull());
+  check();
 });

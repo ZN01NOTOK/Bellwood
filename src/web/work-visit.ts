@@ -1,5 +1,5 @@
 import type { TaskGraphId, TaskNodeKey } from "../shared/index.ts";
-import type { HistoryItem } from "../shared/task-groups.ts";
+import type { HistoryItem, IdleGroupChange } from "../shared/task-groups.ts";
 import { createContext, useContext } from "react";
 
 export type WorkTarget =
@@ -15,6 +15,9 @@ export type WorkTarget =
 export interface WorkAnchor {
   key: string;
   openGroup?: string;
+  index?: number;
+  groupOpenAt?: number;
+  heldGroup?: IdleGroupChange & { index: number };
   control: string;
   /** How far below the top of the view the row is while the view rests. */
   offset: number;
@@ -25,6 +28,12 @@ export interface WorkAnchor {
   /** The row was pressed while the list stood at its very top, so rows that came above it since may show. */
   atTop?: boolean;
 }
+
+export function heldGroupAt(anchor: WorkAnchor | undefined, revision: number | undefined, pageRevision = 0) {
+  const held = anchor?.heldGroup;
+  return held && revision !== undefined && held.revision >= Math.max(revision, pageRevision) ? held : undefined;
+}
+
 export class WorkVisit {
   target: WorkTarget;
   from?: string;
@@ -45,7 +54,14 @@ export class WorkVisit {
     delete this.anchor;
     delete this.expanded;
   }
-  remember(anchor?: WorkAnchor) { this.anchor = anchor; }
+  observeRows(visibleRow: (key: string) => WorkAnchor | undefined) {
+    this.visibleRow = visibleRow;
+    return () => { delete this.visibleRow; };
+  }
+  remember(anchor?: WorkAnchor) {
+    const held = this.anchor?.heldGroup;
+    this.anchor = held && anchor && anchor.key === this.anchor?.key ? { ...anchor, heldGroup: held } : anchor;
+  }
   rememberOriginal(pageParams?: readonly unknown[]) {
     const cursor = pageParams?.[0];
     if (pageParams?.length) this.original = { cursor: typeof cursor === "string" ? cursor : null, count: pageParams.length };
@@ -57,6 +73,7 @@ export class WorkVisit {
   }
   expand(key?: string) { this.expanded = key; }
   anchor?: WorkAnchor;
+  visibleRow?: (key: string) => WorkAnchor | undefined;
   original?: { cursor: string | null; count: number };
   expanded?: string;
   focusAction?: "menu" | "activity" | "reports";
@@ -64,6 +81,8 @@ export class WorkVisit {
 export interface WorkAccess {
   /** The computer only offers the cursor-based completed feed. */
   completedOnly?: boolean;
+  hasOpenGroups?: boolean;
+  idleRevision?: number;
   visit: WorkVisit;
   pageId: string;
   pmId: number;

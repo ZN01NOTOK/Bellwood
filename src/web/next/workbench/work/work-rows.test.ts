@@ -116,3 +116,12 @@ it("writes what a group waits for when nobody in it is at work", () => {
   expect(facts({ tone: "danger" })).toEqual({ state: "error", end: "Failed" });
   expect(facts({ activity: undefined, activityUnknown: true })).toEqual({ state: "waiting", end: "Waiting for PM" });
 });
+
+it("keeps an idle group actionable without inventing a Worker and gives live data priority during redispatch", () => {
+  const idle: WorkPage = { kind: "groups", pmId: 1, items: [GROUP], next: null, revision: 2 };
+  expect(homeLines([], false, [idle])).toEqual([
+    { kind: "group", key: "group:12", groupId: 12, name: "Payment fixes G12", fact: { end: "0 active" } },
+  ]);
+  const live = liveOf(memberOf(2), GROUP, { activity: "working" });
+  expect(homeLines([live], false, [idle])).toEqual(homeLines([live]));
+});

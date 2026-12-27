@@ -1,5 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import type { RefObject } from "react";
+import { useState } from "react";
 import type { ReadError, WorkResult } from "../../../data-view.ts";
 
 interface Failures {
@@ -22,9 +21,9 @@ const NO_FAILURES: Failures = { round: 0, errors: [], dismissed: false };
 
 /**
  * Set while rows on show could not be confirmed. It stays through another try, and once dismissed it is gone until
- * another check fails. `stripRef` goes around the notice, whose focus moves to the way back when it goes away.
+ * another check fails.
  */
-export function useRefreshNotice(lists: readonly RefreshSource[], isShown: boolean, bodyRef: RefObject<HTMLElement | null>) {
+export function useRefreshNotice(lists: readonly RefreshSource[], isShown: boolean): RefreshNotice | null {
   const [failures, setFailures] = useState(NO_FAILURES);
   // A list says what failed only while nothing is on its way, but keeps the error itself until an answer comes.
   const errors = lists.flatMap(({ failure, view }) => (failure === "check" && view.error ? [view.error] : []));
@@ -36,30 +35,14 @@ export function useRefreshNotice(lists: readonly RefreshSource[], isShown: boole
   const unconfirmed = lists.filter(({ view }) => view.error !== null && failures.errors.includes(view.error));
   const isOn = isShown && unconfirmed.length > 0 && !failures.dismissed;
 
-  const stripRef = useRef<HTMLDivElement>(null);
-  const hadFocus = useRef(false);
-  useLayoutEffect(() => {
-    if (isOn) {
-      hadFocus.current = stripRef.current?.contains(document.activeElement) ?? false;
-      return;
-    }
-    if (hadFocus.current && document.activeElement === document.body) {
-      bodyRef.current?.closest("section")?.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
-    }
-    hadFocus.current = false;
-  });
-
-  const notice: RefreshNotice | null = isOn ? {
+  return isOn ? {
     id: `refresh:${failures.round}`,
     busy: unconfirmed.some((list) => list.checking),
     retry: () => {
-      hadFocus.current = true;
       for (const list of unconfirmed) list.restart();
     },
     dismiss: () => {
-      hadFocus.current = true;
       setFailures((now) => ({ ...now, dismissed: true }));
     },
   } : null;
-  return { notice, stripRef };
 }

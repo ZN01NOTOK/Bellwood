@@ -6,7 +6,7 @@ import type { CompletedCursor } from "../shared/index.ts";
 import { ApiError, createClient } from "./client.ts";
 import { samePair, useWorkPage, type WorkResult } from "./data-view.ts";
 import { DeviceScope } from "./device-scope.tsx";
-import { COMPLETED_WORK_MAX_PAGES } from "./limits.ts";
+import { COMPLETED_WORK_MAX_PAGES, OFFSCREEN_READS_MAX } from "./limits.ts";
 import { queryClient } from "./query-client.ts";
 import { manageReads } from "./read-cache.ts";
 import { makeSnapshot } from "./test-utils.ts";
@@ -669,4 +669,52 @@ it("refuses an answer of another kind", async () => {
   const { open } = computer(() => page([], { kind: "groups" }));
   const { result } = open();
   await waitFor(() => expect(result.current.failure).toBe("first"));
+});
+
+const idle: WorkQuery = { window: "idle" };
+function holding(revision: number) {
+  const visit = new WorkVisit({ view: "overview" });
+  visit.remember({ key: "group:1", next: "group:22", offset: 41, control: "title",
+    heldGroup: { id: 1, name: "Old", index: 0, revision, status: "open" } });
+  return visit;
+}
+
+function idlePage(revision: number, around?: string): WorkPage {
+  const tail = around === "group:1";
+  const items = Array.from({ length: 20 }, (_, i) => ({ id: (tail ? 20 : 22) - i, name: "Group " + i }));
+  return { kind: "groups", pmId: 1, revision, items, previous: tail ? "newer" : null, next: tail ? null : "older" };
+}
+
+it("checks a newer HTTP page against the held group before replacing the visible window", async () => {
+  const visit = holding(7);
+  let revision = 7;
+  const { open, read } = computer(({ around }) => idlePage(revision, around));
+  const { result } = open(accessOf(visit, { idleRevision: 7 }), idle);
+  await waitFor(() => expect(result.current.first?.revision).toBe(7));
+  expect(read.mock.calls.map(([, q]) => q.around)).toEqual([undefined]);
+  revision++;
+  act(() => result.current.restart());
+  await waitFor(() => expect(result.current.first?.revision).toBe(8));
+  expect(read.mock.calls.map(([, q]) => q.around)).toEqual([undefined, undefined, "group:1"]);
+  expect(result.current.first?.items[0]).toMatchObject({ id: 22 });
+  expect(visit.anchor?.heldGroup).toMatchObject({ id: 1, name: "Group 19", revision: 8 });
+});
+
+it.each([false, true])("restores an older visit after another visit advanced the project (cache removed %s)", async removed => {
+  const visit = holding(7);
+  const { open, read } = computer(({ around }) => idlePage(8, around));
+  const second = open(accessOf(new WorkVisit({ view: "overview" }), { idleRevision: 8 }), idle);
+  await waitFor(() => expect(second.result.current.first?.revision).toBe(8));
+  second.unmount();
+  const key = ["work", "", 1, idle];
+  expect(queryClient.getQueryData(key)).toBeDefined();
+  if (removed) {
+    for (let i = 0; i <= OFFSCREEN_READS_MAX; i++) queryClient.setQueryData(["work", "", 1, { window: "groups", search: String(i) }], [i]);
+    expect(queryClient.getQueryData(key)).toBeUndefined();
+  }
+  const { result } = open(accessOf(visit, { idleRevision: 8 }), idle);
+  expect(result.current.placed).toBe(false);
+  await waitFor(() => expect(result.current.placed).toBe(true));
+  expect(result.current.first?.items).toContainEqual(expect.objectContaining({ id: 1 }));
+  expect(read.mock.calls.map(([, q]) => q.around)).toEqual([undefined, "group:1"]);
 });

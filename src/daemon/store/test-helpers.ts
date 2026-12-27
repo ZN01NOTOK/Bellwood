@@ -33,3 +33,16 @@ export function writeMigration(dir: string, file: string, sql: string): void {
   writeFileSync(join(dir, file), sql);
   writeMigrationManifest(dir);
 }
+
+export function insertMigrationWorker(db: Db) {
+  db.exec(`
+    INSERT INTO pms(id,name,created_at) VALUES(1,'PM',1);
+    INSERT INTO conversations(id,kind,pm_id,title,created_at) VALUES(1,'pm',1,'PM',1),(2,'worker',1,'Old',1);
+    INSERT INTO projects(id,name,pm_id,conversation_id,created_at,updated_at) VALUES(1,'Project',1,1,1,1);
+    INSERT INTO workers(id,project_id,pm_id,pm_conversation_id,worker_conversation_id,title,task,workspace,created_at,updated_at)
+      VALUES(1,1,1,1,2,'Old','Task','main',1,1);
+    INSERT INTO agent_sessions(id,role,conversation_id,worker_id,vendor_session_id,cwd,created_at,updated_at)
+      VALUES(1,'worker',2,1,'old','.',1,1);
+  `);
+  return { workerId: 1, sessionId: 1, generation: 1, workspaceRevision: null };
+}

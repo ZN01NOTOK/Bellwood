@@ -103,6 +103,15 @@ it("dispatches through an isolated CLI socket, reads evidence and rejects stale 
     const legacy = await call(serial);
     expect(legacy).toContain("符合 0 次，无法判断 1 次");
     expect(legacy).toContain(`Worker #${a}，unknown group_missing`);
+    const close = ["group", "set", second, "--status", "closed"];
+    expect(await call(close, HUB_EXIT.rejected)).toContain("在岗");
+    const active = f.db.get<{ worker_id: number }>("SELECT worker_id FROM task_group_events WHERE group_id=? AND kind='joined' AND left_id IS NULL", Number(second))!;
+    await call(["worker", "end", String(active.worker_id)]);
+    expect(await call(close)).toContain("当前已收工");
+    expect(await call(["group", "show", second])).toContain("（已收工）");
+    expect(await call([...start, "--group-id", second], HUB_EXIT.rejected)).toContain("--status open");
+    expect(await call(["group", "set", second, "--status", "open"])).toContain("当前未收工");
+    expect(await call([...start, "--group-id", second])).toContain(`任务组 G${second}`);
   } finally {
     await api.close();
     await f.close();

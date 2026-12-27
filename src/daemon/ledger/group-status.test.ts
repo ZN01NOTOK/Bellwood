@@ -1,0 +1,121 @@
+import { PM_ARCHIVE_RETENTION_MS } from "../../shared/limits.ts";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { workerOpsFixture } from "./test-helpers.ts";
+
+let f: ReturnType<typeof workerOpsFixture>;
+beforeEach(() => { f = workerOpsFixture(); });
+afterEach(() => f.close());
+
+const job = { title: "Export", task: "Check", noWorktree: true };
+const start = (requestId: string, groupId?: number) =>
+  f.hub("worker.start", { ...job, requestId, ...(groupId ? { groupId } : { newGroup: "Export" }) }).data.worker;
+const end = (workerId: number) => f.hub("worker.end", { workerId });
+const idle = () => f.ledger.taskGroupPage(f.pm.pm.id, { window: "idle" }).items;
+const change = (groupId: number, status: "open" | "closed", requestId: string) =>
+  f.hub("group.set", { groupId, status, requestId });
+const notices = () => f.ledger.snapshot().conversations.find(c => c.conversation.pmId === f.pm.pm.id && c.conversation.kind === "pm")!
+  .messages.filter(m => m.kind === "worker" && m.status === "queued" && f.ledger.deliveryOf(m).text.includes("--status closed"));
+
+it("keeps empty groups until explicit closure and rejects stale starts and duplicate transitions", () => {
+  const one = start("a");
+  const groupId = one.taskGroup!.id;
+  const two = start("b", groupId);
+  end(one.id);
+  expect(notices()).toHaveLength(0);
+  expect(() => change(groupId, "closed", "close")).toThrow(/在岗/);
+  expect(idle()).toEqual([]);
+  end(two.id);
+  end(two.id);
+  expect(notices()).toHaveLength(1);
+  expect(idle()).toEqual([one.taskGroup]);
+  const next = start("c", groupId);
+  expect(notices()).toHaveLength(0);
+  expect(idle()).toEqual([]);
+  end(next.id);
+  expect(notices()).toHaveLength(1);
+  expect(change(groupId, "closed", "close").data.changed).toBe(true);
+  expect(idle()).toEqual([]);
+  expect(notices()).toHaveLength(0);
+  expect(() => start("d", groupId)).toThrow(/已收工/);
+  expect(start("c", groupId).id).toBe(next.id);
+  expect(f.hub("group.show", { groupId }).data.items).toHaveLength(3);
+  change(groupId, "open", "resume");
+  expect(change(groupId, "closed", "close").data.replayed).toBe(true);
+  expect(idle()).toEqual([one.taskGroup]);
+  expect(start("d", groupId).taskGroup).toEqual(one.taskGroup);
+});
+
+it("reminds the PM once when moving the last live member, without ending it", () => {
+  const a = start("a");
+  const b = start("b");
+  const args = { groupId: b.taskGroup!.id, add: [a.id], fromGroupId: a.taskGroup!.id };
+  expect(f.hub("group.set", args).text).toContain("group set 1 --status closed");
+  expect(f.hub("group.set", args).text).not.toContain("--status closed");
+  expect(idle()).toEqual([a.taskGroup]);
+  expect(f.hub("worker.show", { workerId: a.id }).data.worker.status).toBe("open");
+});
+
+it("invalidates an idle cursor even when closing and reopening different groups leaves the total unchanged", () => {
+  for (const name of ["a", "b", "c"]) end(start(name).id);
+  change(1, "closed", "one");
+  const page = (cursor?: string) => f.ledger.taskGroupPage(f.pm.pm.id, { window: "idle", limit: 1, cursor });
+  const next = page().next!;
+  expect(page(next).items).toMatchObject([{ id: 2 }]);
+  change(3, "closed", "three");
+  change(1, "open", "reopen");
+  expect(() => page(next)).toThrow(/更新/);
+  expect(page(page().next!).items).toMatchObject([{ id: 1 }]);
+});
+
+it("keeps a reported Worker on duty and sends only the PM a reminder after actual closure", () => {
+  const a = start("report");
+  f.begin(a.id);
+  f.emit(a.id, { type: "agent.text", uuid: "reply", text: "=== 汇报 ===\n状态: 做完了\n摘要: Ready\n=== 汇报结束 ===", at: f.now() });
+  f.end(a.id);
+  expect(() => change(a.taskGroup!.id, "closed", "early")).toThrow(/在岗/);
+  expect(notices()).toEqual([]);
+  f.ledger.endWorkerConversation(a.workerConversationId);
+  const [notice] = notices();
+  expect(notice?.text).not.toContain("--status");
+  expect(notice?.sessionId).toBe(f.pm.sessionId);
+  expect(f.db.all("SELECT id FROM actions WHERE type='session.send' AND json_extract(params,'$.messageId')=?", notice!.id)).toHaveLength(1);
+});
+
+it("isolates idle cursors from a different PM's purge without losing same-size replacements", () => {
+  for (const name of ["a", "b", "c"]) end(start(name).id);
+  change(3, "closed", "hide");
+  const page = (cursor?: string) => f.ledger.taskGroupPage(f.pm.pm.id, { window: "idle", limit: 1, cursor });
+  const other = f.ledger.createPm({ name: "Other", persona: "", folder: f.root });
+  const b = f.ledger.hubCall(other.sessionId, "worker.start", { ...job, newGroup: "B", requestId: "b" }).data.worker;
+  f.ledger.hubCall(other.sessionId, "worker.end", { workerId: b.id });
+  const first = page();
+  expect(first.items).toMatchObject([{ id: 2 }]);
+  expect(page(first.next!).items).toMatchObject([{ id: 1 }]);
+  f.ledger.archivePm(other.pm.id);
+  f.ledger.purgeExpiredArchivedPms(f.now() + PM_ARCHIVE_RETENTION_MS + 1);
+  expect(f.db.get("SELECT id FROM task_groups WHERE pm_id=?", other.pm.id)).toBeUndefined();
+  expect.soft(() => page(first.next!)).not.toThrow();
+  change(1, "closed", "one");
+  change(3, "open", "three");
+  expect(() => page(first.next!)).toThrow(/更新/);
+  const fresh = page();
+  expect(fresh.items).toMatchObject([{ id: 3 }]);
+  expect(page(fresh.next!).items).toMatchObject([{ id: 2 }]);
+  f.hub("group.set", { groupId: 2, name: "New name" });
+  expect(() => page(fresh.next!)).toThrow(/更新/);
+  const renamed = page();
+  start("more", 2);
+  end(start("extra").id);
+  expect(() => page(renamed.next!)).toThrow(/更新/);
+});
+
+it("publishes idle placement before the first event that retires the live row", () => {
+  const worker = start("end");
+  const events: string[] = [];
+  f.ledger.onChange(change => {
+    if (change.type === "project.updated" && change.data.taskGroupsChanged?.idleChanges?.some(g => g.id === worker.taskGroup!.id && g.status === "open")) events.push("idle");
+    if (change.type === "message.created" || change.type === "worker.ended") events.push(change.type);
+  });
+  end(worker.id);
+  expect(events).toEqual(["idle", "message.created", "worker.ended"]);
+});

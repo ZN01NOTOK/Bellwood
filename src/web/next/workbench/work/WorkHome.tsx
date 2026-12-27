@@ -11,6 +11,7 @@ import { useNow } from "../../../useNow.ts";
 import { useWorkPlace } from "../../../useWorkAnchor.ts";
 import { localMidnight } from "../../../work-panel-model.ts";
 import type { WorkAccess } from "../../../work-visit.ts";
+import { heldGroupAt } from "../../../work-visit.ts";
 import { ActiveGraph } from "./ActiveGraph.tsx";
 import { doneKey, DoneRow } from "./DoneRows.tsx";
 import { homeLines } from "./group-order.ts";
@@ -42,25 +43,34 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
   needs?: ReturnType<typeof useNeedsYou>;
 }) {
   const recent = useWorkPage(access, access ? { window: "recent", limit: RECENT_WORK_ROWS } : null);
+  const groups = useWorkPage(access, access?.hasOpenGroups ? { window: "idle" } : null);
+  const list = access?.hasOpenGroups ? groups : undefined;
   const done = recent.pages.flatMap((page) => page.kind === "completed" ? page.items : [])
     .filter(item => item.kind !== "worker" || item.workerKind !== "side_chat").slice(0, RECENT_WORK_ROWS);
   useEffect(() => {
     if (done.length < RECENT_WORK_ROWS && recent.more && recent.canPage && !recent.failed && recent.pages.length < COMPLETED_WORK_MAX_PAGES) recent.next();
   }, [done.length, recent]);
   const today = localMidnight(useNow(MINUTE_TICK_MS));
-  const lines = homeLines(workers, access?.completedOnly);
   const active = graphs.filter(graph => graph.pmId === access?.pmId && graph.status === "active");
-  const running = lines.length + active.length > 0;
   const waiting = needs?.lines ?? [];
+  const held = list && heldGroupAt(access?.visit.anchor, access?.idleRevision, list.first?.revision);
+  const lines = homeLines(workers, access?.completedOnly, list?.pages, held
+    ? { ...held, index: Math.max(0, held.index - waiting.length - active.length) } : undefined);
+  const running = lines.length + active.length > 0;
   const keys = waiting.map(line => line.key).concat(active.map(graph => `active:${graph.id}`), lines.map(line => line.key), "history", done.map(doneKey));
   const anchor = access?.visit.anchor;
-  const ready = !anchor || keys.includes(anchor.key) || (!recent.loading && !needs?.loading);
-  const { bodyRef, rowRef } = useWorkPlace(access, ready, undefined, { order: JSON.stringify(keys) });
+  const present = !!anchor && keys.includes(anchor.key);
+  const ready = !anchor || present || (!recent.loading && !needs?.loading && !list?.loading);
+  const first = list?.first?.kind === "groups" ? list.first.items[0] : undefined;
+  const { bodyRef, rowRef, stripRef } = useWorkPlace(access, ready, list && present ? { ...list, placed: true } : list, {
+    order: JSON.stringify(keys), start: first ? `group:${first.id}` : undefined,
+  });
   const online = access?.online ?? needs?.online ?? false;
-  const { notice, stripRef } = useRefreshNotice([recent, ...(needs?.refresh ?? [])], online, bodyRef);
-  const unread = access ? !recent.first : needs?.unread;
+  const notice = useRefreshNotice([recent, ...(list ? [list] : []), ...(needs?.refresh ?? [])], online);
+  const unread = access ? !recent.first || (list && !list.first) : needs?.unread;
+  const missing = list && !list.first && (list.failed || recent.first) ? list : recent;
   const empty = !waiting.length && !running && !done.length;
-  const idle = empty && !unread && !needs?.loading && (!needs || needs.count === 0);
+  const idle = empty && !list && !unread && !needs?.loading && (!needs || needs.count === 0);
   return (
     <TargetPanel title="Work" bodyRef={bodyRef} onClose={onClose} strip={notice && (
       <div ref={stripRef}>
@@ -82,6 +92,7 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
       {running && (
         <section aria-label="In progress">
           <GroupTitle flush={!waiting.length} name="In progress" />
+          {list && <MoreFailed list={list} side="previous" />}
           <ul>
             {active.map(graph => (
               <li key={graph.id} ref={rowRef(`active:${graph.id}`)}>
@@ -97,6 +108,7 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
               <MemberRow key={line.key} name={line.name} state={line.fact.state} end={line.fact.end} timed={line.fact.timed} conversationId={line.conversationId} markRow={rowRef(line.key)} onOpenWorker={onOpenWorker} />
             ))}
           </ul>
+          {list && <MoreFailed list={list} side="next" />}
         </section>
       )}
       {access && (
@@ -112,7 +124,7 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
         </section>
       )}
       {idle && <Empty>Nothing running</Empty>}
-      {unread && <WorkUnread online={online} deviceName={deviceName} failed={recent.failed ? "Can’t load work" : null} onRetry={access ? recent.retry : undefined} />}
+      {unread && <WorkUnread online={online} deviceName={deviceName} failed={missing.failed ? "Can’t load work" : null} onRetry={access ? missing.retry : undefined} />}
     </TargetPanel>
   );
 }

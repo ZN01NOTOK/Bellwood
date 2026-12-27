@@ -1,3 +1,4 @@
+import { idleRevision, LIVE_MEMBER } from "./group-status.ts";
 import { z } from "zod";
 import { MAX_WORKER_TITLE_CHARS, TASK_GROUP_CURSOR_MAX, TASK_GROUP_PAGE_BYTES, TASK_GROUP_PAGE_SIZE } from "../../shared/limits.ts";
 import type { GroupCandidate, WorkerFailure, WorkPage, WorkQuery } from "../../shared/task-groups.ts";
@@ -10,7 +11,7 @@ import type { WorkersCtx } from "./workers/types.ts";
 
 const id = z.number().int().positive().safe();
 const schema = z.object({
-  window: z.enum(["completed", "recent", "workers", "groups", "members", "activity", "reports"]),
+  window: z.enum(["idle", "completed", "recent", "workers", "groups", "members", "activity", "reports"]),
   groupId: id.optional(), workerId: id.optional(), section: z.enum(["active", "history"]).optional(),
   search: z.string().trim().min(1).max(MAX_WORKER_TITLE_CHARS * 2).optional(),
   limit: id.max(TASK_GROUP_PAGE_SIZE).optional(), cursor: z.string().max(TASK_GROUP_CURSOR_MAX).min(1).optional(),
@@ -25,6 +26,9 @@ type Query = z.infer<typeof schema>;
 function source(db: Db, pm: number, q: Query): [string, string, SqlValue[]] {
   const term = q.search?.toLowerCase();
   switch (q.window) {
+    case "idle":
+      return [`SELECT id,name,'group:'||id anchor FROM task_groups g JOIN task_group_status USING(id) WHERE pm_id=? AND status='open'
+        AND NOT EXISTS(${LIVE_MEMBER})`, "id DESC", [pm]];
     case "completed": case "recent": {
       const project = db.get<{ id: number }>("SELECT id FROM projects WHERE pm_id=?", pm)?.id ?? -1;
       return [`${FEED_CTE} SELECT *,kind||':'||id anchor FROM feed WHERE
@@ -94,6 +98,7 @@ function hydrate(w: WorkersCtx, q: Query, p: ReturnType<typeof pagination>, rows
     case "completed": case "recent":
       return { ...base, kind: "completed", items: feedItems(db, rows).map(i => i.kind === "graph" ? i :
         { ...i, failure: failure(db, pmId, i.workerId), latestReport: latest(db, pmId, i.workerId) }) };
+    case "idle": return { ...base, kind: "groups", items: rows.map(({ id, name }) => ({ id, name })) };
     case "groups":
       return { ...base, kind: "groups", items: rows.map(({ id, name, matchedName }) => ({
         id, name, matchedName: matchedName ?? undefined,
@@ -130,8 +135,9 @@ export function workWindow(w: WorkersCtx, pmId: number, query: WorkQuery): WorkP
     `SELECT count(*) total,NULL position FROM (${sql})`, ...args)! : db.get<{ total: number; position: number | null }>(
     `SELECT count(*) total,coalesce(max(n) FILTER (WHERE anchor=?),max(n) FILTER (WHERE anchor=?),max(n) FILTER (WHERE anchor=?)) position FROM
        (SELECT anchor,row_number() OVER (ORDER BY ${order})-1 n FROM (${sql}))`, key ?? "", next ?? "", prev ?? "", ...args)!;
-  const p = pagination(db, pmId, q);
-  if (p.revision !== groupRevision(db) || (q.cursor && p.secondary !== total)) throw fail("conflict", "工作列表已更新");
+  const revision = q.window === "idle" ? idleRevision(db, pmId) : groupRevision(db);
+  const p = pagination(db, pmId, q, revision);
+  if (p.revision !== revision || (q.cursor && p.secondary !== total)) throw fail("conflict", "工作列表已更新");
   // Negative offsets identify the exclusive end for backward reads, including a short first page.
   const reverse = !!q.cursor && p.before < 0;
   const end = reverse ? -p.before : total;

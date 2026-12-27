@@ -63,11 +63,13 @@ function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null, whole
     const read: ReadWorkPage = async (at, signal) => {
       const page = await client.fetchWorkPage(access.pmId, { ...wanted, ...at }, signal);
       if (!isAnswerTo(page, wanted, access)) throw new Error("Unexpected work page");
+      if (wanted.window === "idle" && page.revision < (access.idleRevision ?? 0)) throw new Error("Stale group window");
       return page;
     };
     return workReader(wanted, access, whole ? readWhole(read) : read);
   }, [access, wanted, client, whole]);
   const queryKey = feed ? completedWorkKey(device, access.pmId) : ["work", device, access?.pmId ?? null, wanted, ...(wanted?.messageId ? [opened] : [])];
+  const { meta, ...retention } = retainedRead({ isEmpty });
   const query = useInfiniteQuery({
     queryKey,
     queryFn: ({ signal, pageParam }): Promise<FeedPage> => feed
@@ -77,7 +79,8 @@ function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null, whole
     getNextPageParam: (last, pages) => feed && pages.length >= COMPLETED_WORK_MAX_PAGES ? undefined : last.next,
     getPreviousPageParam: (first) => "previous" in first ? first.previous : undefined,
     structuralSharing: feed ? true : (before, next) => storeWork(qc, queryKey, before as WorkWindow | undefined, next as WorkWindow),
-    ...retainedRead({ isEmpty }),
+    ...retention,
+    meta: wanted?.window === "idle" ? { ...meta, visit: access?.visit } : meta,
     ...(wanted?.messageId && { gcTime: 0 }),
     ...(reader && { persister: reader.persister as never }),
     enabled: !!access?.online && !!wanted,
@@ -151,7 +154,11 @@ export function useWorkPage(access: WorkAccess | null, filter: WorkQuery | null,
   const more = pages.length > 0 && query.hasNextPage;
   const newer = pages.length > 0 && query.hasPreviousPage;
   const canPage = enabled && !loading;
-  const placed = !isFetching || !wanted || !visit || !misses(wanted, visit.anchor, pages);
+  // An idle lookup cannot distinguish closure from reassignment until the live membership catches up.
+  const settled = !isFetching && (wanted?.window !== "idle" ||
+    (enabled && query.isSuccess && access?.idleRevision !== undefined && pages[0]?.revision === access.idleRevision &&
+      visit?.anchor?.groupOpenAt !== access.idleRevision));
+  const placed = settled || !wanted || !access || !misses(wanted, access, pages);
   const next = useCallback(() => { if (canPage && more) ask("next"); }, [canPage, more, ask]);
   const previous = useCallback(() => { if (canPage && newer) ask("previous"); }, [canPage, newer, ask]);
   const restart = useCallback(() => { if (enabled) void recheck(); }, [enabled, recheck]);

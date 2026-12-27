@@ -168,7 +168,7 @@ const BODY_SCHEMAS: Record<HubCommand, object> = {
   "role.set": { type: "object", additionalProperties: false, required: ["name", "text", "reason"], properties: { name: nameField, summary: { type: "string" }, text: { type: "string" }, reason: { type: "string" } } },
   "role.remove": { type: "object", additionalProperties: false, required: ["name", "reason"], properties: { name: nameField, reason: { type: "string" } } },
   "group.set": { type: "object", additionalProperties: false, properties: {
-    ...groupTarget, add: groupIds, remove: groupIds, fromGroupId: workerIdField, name: nameField,
+    ...groupTarget, status: { type: "string", enum: ["open", "closed"] }, add: groupIds, remove: groupIds, fromGroupId: workerIdField, name: nameField,
   } },
   "group.show": { type: "object", additionalProperties: false, properties: {
     groupId: workerIdField, workerId: workerIdField, messageId: workerIdField, history: { type: "boolean" },

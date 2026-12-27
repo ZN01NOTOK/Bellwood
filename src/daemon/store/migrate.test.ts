@@ -9,7 +9,7 @@ import { readMigrationAnchor } from "./backup-rotation.ts";
 import { openDatabase } from "./db.ts";
 import type { Db } from "./db.ts";
 import { DEFAULT_MIGRATIONS_DIR, MIGRATION_MANIFEST, loadMigrations, migrate, migrationChecksum, userVersion } from "./migrate.ts";
-import { writeMigration, writeMigrationManifest } from "./test-helpers.ts";
+import { insertMigrationWorker, writeMigration, writeMigrationManifest } from "./test-helpers.ts";
 
 let dir: string;
 let db: Db | undefined;
@@ -583,25 +583,12 @@ describe("pre-upgrade backup preservation across repeated migration failures", (
   });
 });
 
-function insertWorker(db: Db) {
-  db.exec(`
-    INSERT INTO pms(id,name,created_at) VALUES(1,'PM',1);
-    INSERT INTO conversations(id,kind,pm_id,title,created_at) VALUES(1,'pm',1,'PM',1),(2,'worker',1,'Old',1);
-    INSERT INTO projects(id,name,pm_id,conversation_id,created_at,updated_at) VALUES(1,'Project',1,1,1,1);
-    INSERT INTO workers(id,project_id,pm_id,pm_conversation_id,worker_conversation_id,title,task,workspace,created_at,updated_at)
-      VALUES(1,1,1,1,2,'Old','Task','main',1,1);
-    INSERT INTO agent_sessions(id,role,conversation_id,worker_id,vendor_session_id,cwd,created_at,updated_at)
-      VALUES(1,'worker',2,1,'old','.',1,1);
-  `);
-  return { workerId: 1, sessionId: 1, generation: 1, workspaceRevision: null };
-}
-
 it.each([78, 79])("checks sealed Worker cleanup on v%i and again after upgrading the same connection", version => {
   db = openDatabase(join(dir, "cleanup.sqlite"));
   const store = db;
   expect(migrate(store, releasedMigrations(version)).to).toBe(version);
   const evidence = createExitEvidence(store);
-  const e = evidence.enroll(() => insertWorker(store));
+  const e = evidence.enroll(() => insertMigrationWorker(store));
   const blocked = () => blocksWorkerCleanup(store, e.workerId);
   expect(blocked()).toBe(true);
   const drain = evidence.drain(e)!;
@@ -633,7 +620,7 @@ it.each([78, 79])("checks sealed Worker cleanup on v%i and again after upgrading
 it("backs up the v79 queue and pending launch without inferring any resource ownership", () => {
   db = openDatabase(join(dir, "v79.sqlite"));
   expect(migrate(db, releasedMigrations(79)).to).toBe(79);
-  insertWorker(db);
+  insertMigrationWorker(db);
   db.exec(`
     INSERT INTO messages(conversation_id,session_id,worker_id,sender,kind,text,dedupe_key,status,created_at,updated_at)
       VALUES(2,1,1,'pm','text','Old input','key','queued',1,1);
@@ -706,4 +693,30 @@ it.each([86, 87, 88])("preserves reports and triggers without inferring referenc
   expect(db.all("SELECT * FROM trigger_create_requests")).toEqual(receipts);
   db.run("DELETE FROM pms WHERE id = 2");
   expect(db.all("SELECT * FROM trigger_create_requests")).toEqual([]);
+});
+
+it.each([86, 87, 88])("upgrades live and historical groups from v%i through v89 without rewriting other records", from => {
+  db = openDatabase(join(dir, "groups.sqlite"));
+  expect(migrate(db, releasedMigrations(from)).to).toBe(from);
+  insertMigrationWorker(db);
+  db.exec(`
+    INSERT INTO task_groups(id,pm_id,name) VALUES(1,1,'Live'),(2,1,'Past');
+    INSERT INTO task_group_events(group_id,kind,at,worker_id,name) VALUES(1,'joined',1,1,'Live');
+    INSERT INTO router_items(id,pm_id,project_id,conversation_id,kind,status,summary,links_json,created_at,updated_at)
+      VALUES(1,1,1,1,'report','unread','G1','[]',1,1);
+    INSERT INTO triggers(id,pm_id,name,command,body,created_at,updated_at) VALUES(1,1,'Clock','clock','Reminder',1,1);
+  `);
+  if (from >= 87) db.run("INSERT INTO router_report_references(item_id,reference_version,pm_created_at) VALUES(1,1,1)");
+  if (from >= 88) db.run("INSERT INTO trigger_create_requests(pm_id,client_id,digest,trigger_id) VALUES(1,'c','digest',1)");
+  const stable = (store: Db) => ["workers", "task_groups", "task_group_events", "router_items", "triggers"]
+    .map(table => store.all(`SELECT * FROM ${table} ORDER BY rowid`));
+  const before = stable(db);
+  expect(migrate(db, releasedMigrations(89)).applied).toEqual([87, 88, 89].filter(v => v > from));
+  expect(stable(db)).toEqual(before);
+  expect(db.all("SELECT id,status FROM task_group_status ORDER BY id")).toEqual([{ id: 1, status: "open" }, { id: 2, status: "closed" }]);
+  expect(db.all("SELECT * FROM router_report_references")).toEqual(from >= 87 ? [{ item_id: 1, reference_version: 1, pm_created_at: 1 }] : []);
+  expect(db.all("SELECT * FROM trigger_create_requests")).toEqual(from >= 88
+    ? [{ pm_id: 1, client_id: "c", digest: "digest", trigger_id: 1, removed_at: null }] : []);
+  expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+  expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
 });

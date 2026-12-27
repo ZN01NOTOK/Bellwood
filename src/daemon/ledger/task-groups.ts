@@ -1,3 +1,4 @@
+import { assertOpen, changeStatus, groupReminder, hasLiveMember, idleChanges, markLastEnd } from "./group-status.ts";
 import { assertWorkCaller, loadRequest, priorReceipt } from "./work-requests.ts";
 import type { AgentSessionRow } from "../../shared/domain.ts";
 import type { GroupEdit, GroupReceipt, TaskGroup } from "../../shared/task-groups.ts";
@@ -22,8 +23,8 @@ export function installGraphEvidence(db: Db) {
   }
 }
 
-export function requireGroup(db: Db, pmId: number, id: number) {
-  const row = db.get<TaskGroup>("SELECT id,name FROM task_groups WHERE pm_id=? AND id=?", pmId, id);
+export function requireGroup(db: Db, pmId: number, id: number, withStatus = false) {
+  const row = db.get<TaskGroup>(`SELECT id,name${withStatus ? ",status" : ""} FROM task_groups JOIN task_group_status USING(id) WHERE pm_id=? AND id=?`, pmId, id);
   if (!row) throw fail("not_found", `当前项目没有任务组 G${id}`);
   return row;
 }
@@ -67,6 +68,10 @@ function targetGroup(db: Db, pmId: number, args: GroupEdit) {
 }
 
 function join(db: Db, group: TaskGroup, workerId: number, at: number, from?: number) {
+  if (db.get("SELECT 1 FROM workers WHERE id=? AND status='open'", workerId)) {
+    assertOpen(db, group.id);
+    db.run("UPDATE task_group_status SET reminder_worker_id=NULL WHERE id=?", group.id);
+  }
   db.run(`INSERT INTO task_group_events(group_id,kind,at,worker_id,other_group_id,name,legacy_label,message_id)
     VALUES(?,'joined',?,?,?,?,(SELECT worker_group FROM worker_group_labels WHERE worker_id=?),
      (SELECT id FROM messages WHERE worker_id=? AND kind='worker' AND json_valid(meta) AND json_extract(meta,'$.event')='report' ORDER BY id DESC LIMIT 1))`,
@@ -114,7 +119,10 @@ function publish(w: WorkersCtx, p: Pending, plan: ChangePlan, workerId?: number)
   const { request, group, project, from, changed } = plan;
   request?.commit(group.id, workerId ?? null);
   const current = changed.length ? currentGroup(w.db, changed[0]!) ?? null : group;
-  const taskGroupsChanged = { current, revision: groupRevision(w.db), groupIds: from ? [from, group.id] : [group.id], workerIds: changed };
+  const hasOpen = !!w.db.get("SELECT 1 FROM task_groups JOIN task_group_status USING(id) WHERE pm_id=? AND status='open'", project.pm_id);
+  const groupIds = from ? [from, group.id] : [group.id];
+  const taskGroupsChanged = { current, hasOpen, revision: groupRevision(w.db), groupIds, workerIds: changed,
+    idleChanges: idleChanges(w.db, project.pm_id, groupIds) };
   p.changes.push({ type: "project.updated", data: { project: toProject(project), taskGroupsChanged } });
 }
 
@@ -128,6 +136,16 @@ export function setGroupIn(w: WorkersCtx, p: Pending, pmId: number, raw: GroupEd
   if (priorId === null) throw fail("conflict", "请核对 --request-id");
   const group = priorId === undefined ? targetGroup(w.db, pmId, args) : requireGroup(w.db, pmId, priorId);
   const plan: ChangePlan = { group, project, changed: [], from: args.fromGroupId, request };
+  if (args.status) {
+    const changed = !request?.prior && changeStatus(w.db, group, args.status);
+    if (changed) publish(w, p, plan);
+    else if (!request?.prior) request?.commit(group.id, null);
+    const row = w.db.get<{ status: "open" | "closed" }>("SELECT status FROM task_group_status WHERE id=?", group.id)!;
+    const data = { group: { ...group, status: row.status }, changed, workerIds: [], replayed: !!request?.prior, requestId: args.requestId };
+    return { data, text: `G${group.id} ${group.name}：当前${row.status === "closed" ? "已收工" : "未收工"}，请求号 ${args.requestId}` };
+  }
+  const source = args.remove ? group.id : args.fromGroupId;
+  const wasLive = source && hasLiveMember(w.db, source);
   const renamed = args.name !== undefined && args.name !== group.name;
   if (renamed) {
     w.db.run("INSERT INTO task_group_events(group_id,kind,at,previous_name,name) VALUES(?,'renamed',?,?,?)", group.id, w.now(), group.name, args.name!);
@@ -138,7 +156,8 @@ export function setGroupIn(w: WorkersCtx, p: Pending, pmId: number, raw: GroupEd
   if (changed) publish(w, p, plan);
   const data: GroupReceipt = { group, changed, workerIds: plan.changed, replayed: !!request?.prior, requestId: args.requestId };
   const note = changed ? renamed ? "已改名" : `${args.remove ? "已移出" : "已纳入"} #${plan.changed.join("、#")}` : "未重复变更";
-  return { data, text: `G${group.id} ${group.name}：${note}` };
+  const reminder = source && wasLive && !hasLiveMember(w.db, source) ? groupReminder(source) : "";
+  return { data, text: `G${group.id} ${group.name}：${note}${reminder}` };
 }
 
 export function prepareWorkStart(w: WorkersCtx, p: Pending, project: ProjectDbRow, args: HubArgs<"worker.start">) {
@@ -159,6 +178,7 @@ export function prepareWorkStart(w: WorkersCtx, p: Pending, project: ProjectDbRo
   }
   if (!isGroupStart(a)) return { attach(workerId: number) { request.commit(null, workerId); return undefined; } };
   const group = targetGroup(w.db, project.pm_id, a);
+  assertOpen(w.db, group.id);
   const plan: ChangePlan = { group, project, changed: [], request };
   organize(w, plan, included, false, true);
   return {
@@ -199,8 +219,17 @@ export function inspectWorkStart(
   const { requestId, groupId, include } = parseWorkStart(args);
   const replayOnly = !!priorReceipt(db, pmId, requestId);
   if (!replayOnly) {
-    if (groupId) requireGroup(db, pmId, groupId);
+    if (groupId) assertOpen(db, requireGroup(db, pmId, groupId).id);
     for (const id of include ?? []) requireMember(db, project, id, true);
   }
   return { pmId, projectId: project.id, folder: projects.projectCard(project).mainFolder, updatedAt: project.updated_at, replayOnly };
+}
+
+// Project changes reach the desktop before either end signal can remove the live Worker.
+export function lastGroupEndIn(w: WorkersCtx, p: Pending, workerId: number, pmId: number) {
+  if (!markLastEnd(w.db, workerId)) return false;
+  const project = w.projects.activeProjectOf(pmId);
+  if (!project) return false;
+  publish(w, p, { group: currentGroup(w.db, workerId)!, project, changed: [] });
+  return true;
 }

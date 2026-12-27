@@ -201,10 +201,10 @@ it("stays open and names a connector that Sync left out because it now belongs t
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
-it("refreshes after a failed orphan deletion and never offers deletion for an unverified folder", async () => {
+it.each([["orphaned_worktree", "orphan:key"], ["untracked_files", "42"]])("refreshes after failed %s deletion and blocks unverified folders", async (reason, targetKey) => {
   const reads = createStore(() => device(true));
   let blocked = false;
-  const item = { kind: "worktree", reason: "orphaned_worktree", targetKey: "orphan:key", label: "Unlinked", branch: "feature",
+  const item = { kind: "worktree", reason, targetKey, label: "Unlinked", branch: "feature",
     keptAt: null, bytes: 0, samplePaths: ["notes"], worktreePath: "/worker/42" };
   api.resources = () => ({ status: 200, body: {
     held: [blocked ? { ...item, targetKey: "unknown:42", discardBlocked: true, reason: "probe_failed", samplePaths: [] } : item],
@@ -218,7 +218,7 @@ it("refreshes after a failed orphan deletion and never offers deletion for an un
   };
   await screen.findByText("Unlinked");
   await click(/^Unlinked/);
-  expect(screen.getByText(/entire folder/)).toBeVisible();
+  if (reason === "orphaned_worktree") expect(screen.getByText(/entire folder/)).toBeVisible();
   await press("Delete");
   await screen.findByRole("alertdialog", { name: "Refresh" });
   blocked = true;

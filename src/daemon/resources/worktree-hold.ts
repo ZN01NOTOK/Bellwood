@@ -1,6 +1,6 @@
 // Invariant: worktree inspection never mutates git state, and explicit discard re-verifies ownership under managed roots before deleting.
 import { createHash } from "node:crypto";
-import { lstatSync, opendirSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, opendirSync, realpathSync, statSync, type BigIntStats } from "node:fs";
 import { LedgerRequestError } from "../../shared/index.ts";
 import type { WorkerId } from "../../shared/domain.ts";
 import type { HeldWorktreeReason, HeldWorktreeResource } from "../../shared/resources.ts";
@@ -26,7 +26,7 @@ export interface WorktreeHoldDeps {
   readonly listEndedWorktreeWorkers: () => EndedWorktreeCandidate[];
   readonly isWorkerCleanable: (workerId: WorkerId) => boolean;
   readonly isManagedPath: (worktreePath: string) => boolean;
-  readonly moveToTrash: (candidate: EndedWorktreeCandidate, linked: boolean) => Promise<void>;
+  readonly discard: (candidate: Ordinary, linked: boolean, expected: BigIntStats) => Promise<void>;
   readonly emptyTrash: () => Promise<void>;
   readonly now: () => number;
   readonly retentionMs: number;
@@ -44,9 +44,8 @@ export function sameCandidate(expected: EndedWorktreeCandidate, candidates: Ende
     current.endedAt === expected.endedAt && current.baseCommit === expected.baseCommit;
 }
 
-function orphanKey(candidate: Ordinary) {
+function orphanKey(candidate: Ordinary, stat = lstatSync(candidate.worktreePath, { bigint: true })) {
   const { worktreePath, workerId, projectId, repoFolder, branch } = candidate;
-  const stat = lstatSync(worktreePath, { bigint: true });
   if (!stat.isDirectory() || !stat.ino || !stat.birthtimeNs) throw new Error("Unknown directory identity");
   const identity = [workerId, projectId, repoFolder, branch, realpathSync.native(worktreePath),
     String(stat.dev), String(stat.ino), String(stat.birthtimeNs), String(stat.mtimeNs), String(stat.ctimeNs)];
@@ -72,10 +71,11 @@ function inspectUnlinked(candidate: Ordinary, link: "unknown" | "orphan") {
   const failed = { targetKey: "unknown:" + candidate.workerId, reason: "probe_failed" as const, dirtyCount: 0, samplePaths: [] };
   if (link === "unknown") return failed;
   try {
-    const targetKey = orphanKey(candidate);
+    const stat = lstatSync(candidate.worktreePath, { bigint: true });
+    const targetKey = orphanKey(candidate, stat);
     const samplePaths = topLevelSample(candidate.worktreePath);
     if (orphanKey(candidate) !== targetKey) return failed;
-    return samplePaths.length ? { targetKey, reason: "orphaned_worktree" as const, dirtyCount: samplePaths.length, samplePaths } : null;
+    return samplePaths.length ? { targetKey, stat, reason: "orphaned_worktree" as const, dirtyCount: samplePaths.length, samplePaths } : null;
   } catch {
     return failed;
   }
@@ -85,10 +85,14 @@ async function classifyHeldCandidate(
   candidate: Ordinary,
   deps: WorktreeHoldDeps,
   snapshotFor: ReturnType<typeof roundSnapshots>,
+  commonDirs: Map<string, string>,
 ): Promise<{ targetKey?: string; reason: HeldWorktreeReason; dirtyCount: number; samplePaths: string[] } | null> {
   const expired = deps.now() - candidate.endedAt >= deps.retentionMs;
   if (!deps.isManagedPath(candidate.worktreePath)) return null;
-  const link = inspectWorktreeLink(candidate.worktreePath, candidate.repoFolder);
+  const link = await inspectWorktreeLink(candidate.worktreePath, candidate.repoFolder, deps.git, commonDirs).catch(() => {
+    deps.git.signal?.throwIfAborted();
+    return "unknown" as const;
+  });
   if (link !== "linked") return inspectUnlinked(candidate, link);
 
   const probe = await probeWorktreeForRemoval(candidate.worktreePath, deps.git);
@@ -126,12 +130,13 @@ async function classifyHeldCandidate(
 export async function inspectHeldWorktreesFor(deps: WorktreeHoldDeps): Promise<HeldWorktreeResource[]> {
   deps.git.signal?.throwIfAborted();
   const snapshotFor = roundSnapshots(deps.mergeVerdicts, deps.git);
+  const commonDirs = new Map<string, string>();
   const candidates = deps
     .listEndedWorktreeWorkers()
     .filter((c): c is Ordinary => !c.review && deps.isManagedPath(c.worktreePath) && deps.isWorkerCleanable(c.workerId));
   const held: HeldWorktreeResource[] = [];
   for (const candidate of candidates) {
-    const detail = await deps.repoLock.run(candidate.repoFolder, () => classifyHeldCandidate(candidate, deps, snapshotFor), deps.git.signal);
+    const detail = await deps.repoLock.run(candidate.repoFolder, () => classifyHeldCandidate(candidate, deps, snapshotFor, commonDirs), deps.git.signal);
     if (detail === null || !deps.isManagedPath(candidate.worktreePath)) continue;
     const disk = await measureDirectoryUsage(candidate.worktreePath, {
       maxEntries: RESOURCES_DIR_SCAN_MAX_ENTRIES,
@@ -180,17 +185,24 @@ export async function discardWorktreeFor(
   });
   await deps.repoLock.run(candidate.repoFolder, async () => {
     deps.git.signal?.throwIfAborted();
-    if (candidate.review || !sameCandidate(candidate, deps.listEndedWorktreeWorkers()) ||
+    if (candidate.review || !deps.isManagedPath(candidate.worktreePath)) {
+      throw new LedgerRequestError("conflict", "Workspace unavailable. Refresh before deleting.");
+    }
+    const expected = options?.targetKey ?? String(workerId);
+    const linkedStat = expected === String(workerId) ? lstatSync(candidate.worktreePath, { bigint: true }) : null;
+    const link = await inspectWorktreeLink(candidate.worktreePath, candidate.repoFolder, deps.git);
+    deps.git.signal?.throwIfAborted();
+    if (!sameCandidate(candidate, deps.listEndedWorktreeWorkers()) ||
         !deps.isWorkerCleanable(workerId) || !deps.isManagedPath(candidate.worktreePath)) {
       throw new LedgerRequestError("conflict", `Worktree for Worker #${workerId} changed during discard`);
     }
-    const link = inspectWorktreeLink(candidate.worktreePath, candidate.repoFolder);
-    const expected = options?.targetKey ?? String(workerId);
     const detail = link === "linked" ? null : inspectUnlinked(candidate, link);
-    if (link === "linked" ? expected !== String(workerId) : detail?.reason !== "orphaned_worktree" || detail.targetKey !== expected) {
+    const stat = link === "linked" ? linkedStat
+      : detail?.reason === "orphaned_worktree" && detail.targetKey === expected ? detail.stat : null;
+    if (!stat?.isDirectory() || !stat.ino) {
       throw new LedgerRequestError("conflict", "Workspace changed or could not be checked. Refresh before deleting.");
     }
-    await deps.moveToTrash(candidate, link === "linked");
+    await deps.discard(candidate, link === "linked", stat);
   }, deps.git.signal);
   await deps.emptyTrash();
   deps.git.signal?.throwIfAborted();

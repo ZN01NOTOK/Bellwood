@@ -16,7 +16,7 @@ export function ResourceReview({ item, model, close }: { item: HeldResourceItem;
   };
   const blocked = item.kind === "worktree" && item.discardBlocked;
   const orphan = item.reason === "orphaned_worktree";
-  const stale = orphan && failed === "discard";
+  const stale = kind === "worktree" && failed === "discard";
   const reread = blocked || stale;
   const confirm = () => {
     if (stale || (blocked && !failed)) {

@@ -4,7 +4,7 @@ import type { BoundLaunch } from "../worker-exit.ts";
 import { execFile } from "node:child_process";
 import { closeSync, existsSync, fstatSync, lstatSync, readSync, realpathSync, statSync } from "node:fs";
 import { devNull } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { WorkspaceProbe } from "../../shared/ledger.ts";
 import { GIT_MAX_BUFFER_BYTES, MAX_PATH_BYTES, GIT_PROBE_TIMEOUT_MS, GIT_TIMEOUT_MS, RESOURCES_SAMPLE_PATHS_MAX, WORKTREE_INSPECTION_MAX_BYTES } from "../../shared/limits.ts";
 import { findExecutable } from "../../shared/paths.ts";
@@ -559,16 +559,9 @@ function gitPointer(folder: string): string {
   return resolve(folder, text.slice(8));
 }
 
-function commonDirectory(repo: string): string {
-  const path = join(repo, ".git");
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (!stat || stat.isDirectory()) return path;
-  const admin = gitPointer(repo);
-  const common = join(admin, "commondir");
-  return lstatSync(common, { throwIfNoEntry: false }) ? resolve(admin, registrationFile(common)) : admin;
-}
-
-export function inspectWorktreeLink(worktreePath: string, repo?: string): WorktreeLink {
+export async function inspectWorktreeLink(
+  worktreePath: string, repo?: string, options: GitOptions = {}, roundCommonDirs?: Map<string, string>,
+): Promise<WorktreeLink> {
   const dotGit = join(worktreePath, ".git");
   try {
     if (!lstatSync(dotGit, { throwIfNoEntry: false })) return "orphan";
@@ -576,10 +569,14 @@ export function inspectWorktreeLink(worktreePath: string, repo?: string): Worktr
     const registrations = dirname(admin);
     if (basename(registrations) !== "worktrees") return "unknown";
     const common = dirname(registrations);
-    const same = (a: string, b: string) => normalizePathForComparison(realpathSync.native(a)) === normalizePathForComparison(realpathSync.native(b));
+    const same = (a: string, b: string) => realpathSync.native(a) === realpathSync.native(b);
     if (repo) {
-      const expected = commonDirectory(repo);
-      if (normalizePathForComparison(common) !== normalizePathForComparison(expected) && !same(common, expected)) return "unknown";
+      // A deleted primary checkout leaves a dangling pointer to its former .git.
+      if (common === resolve(repo, ".git") && !lstatSync(common, { throwIfNoEntry: false })) return "orphan";
+      const expected = roundCommonDirs?.get(repo) ?? await gitCommonDir(repo, { ...options, isolated: true });
+      if (!isAbsolute(expected) || /[\r\n\0\uFFFD]/u.test(expected) || !same(common, expected) ||
+          gitPointer(worktreePath) !== admin) return "unknown";
+      roundCommonDirs?.set(repo, expected);
     }
     for (const path of [registrations, admin]) {
       const stat = lstatSync(path, { throwIfNoEntry: false });
@@ -592,7 +589,9 @@ export function inspectWorktreeLink(worktreePath: string, repo?: string): Worktr
         !same(resolve(admin, registrationFile(join(admin, "commondir"))), common) ||
         !/^(?:ref: refs\/heads\/.+|[a-f0-9]{40}|[a-f0-9]{64})$/.test(registrationFile(head))) return "unknown";
     return "linked";
-  } catch {
+  } catch (error) {
+    options.signal?.throwIfAborted();
+    if (error instanceof GitError && error.kind === "timeout") throw error;
     return "unknown";
   }
 }
@@ -607,7 +606,7 @@ function parsePorcelainV2OrdinaryPath(record: string): string | null {
   return pos < record.length ? record.slice(pos) : null;
 }
 
-export async function gitCommonDir(repoFolder: string, options: GitOptions): Promise<string> {
+export async function gitCommonDir(repoFolder: string, options: GitOptions & { isolated?: boolean }): Promise<string> {
   const common = await runGitBackground(repoFolder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], options);
   if (common.code !== 0) throw failed("git rev-parse --git-common-dir", common);
   return common.stdout.replace(/\r?\n$/, "");

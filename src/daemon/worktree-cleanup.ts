@@ -1,10 +1,11 @@
-import { existsSync, lstatSync, mkdirSync, realpathSync, rmdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync, type BigIntStats } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import type { WorkerId } from "../shared/domain.ts";
 import type { HeldWorktreeResource } from "../shared/resources.ts";
 import {
   LOG_PREFIX,
+  LedgerRequestError,
   WORKTREE_CLEANUP_BATCH_LIMIT,
   WORKTREE_CLEANUP_INTERVAL_MS,
   WORKTREE_RETENTION_MS,
@@ -116,15 +117,47 @@ function win32LockSuffix(path: string): string {
   return holders === "" ? "" : `（占用进程：${holders}）`;
 }
 
-function createTrashStage(candidate: EndedWorktreeCandidate, roots: readonly string[]) {
+function candidateRoot(candidate: EndedWorktreeCandidate, roots: readonly string[]) {
   const root = roots.find((r) => isPathStrictlyInside(resolve(r), resolve(candidate.worktreePath)));
   if (root === undefined) throw new Error("不在任何 worktree 根目录下");
+  return root;
+}
+
+function createTrashStage(candidate: EndedWorktreeCandidate, roots: readonly string[]) {
+  const root = candidateRoot(candidate, roots);
   const trash = join(root, TRASH_DIR);
   mkdirSync(trash, { recursive: true });
   if (!isUnderWorktreesDir(trash, [root])) throw new Error(`${trash} 不是根目录下的真目录`);
   const stage = mkdtempSync(join(trash, `${candidate.workerId}-`));
   writeFileSync(join(stage, TRASH_REPO_FILE), candidate.repoFolder);
   return stage;
+}
+
+async function discardCandidate(
+  candidate: EndedWorktreeCandidate, linked: boolean, expected: BigIntStats, roots: readonly string[], git: GitOptions,
+): Promise<void> {
+  // Restart sweeps everything in .trash, including incomplete stages. Verify outside it first.
+  const pending = mkdtempSync(join(candidateRoot(candidate, roots), `.discard-${candidate.workerId}-`));
+  const source = candidate.worktreePath;
+  const moved = join(pending, basename(source));
+  try {
+    if (linked) await moveWorktree(candidate.repoFolder, source, pending, git);
+    else renameSync(source, moved);
+    const destination = join(createTrashStage(candidate, roots), "verified");
+    const actual = lstatSync(moved, { bigint: true });
+    // Rename changes ctime even when the directory contents are unchanged.
+    if (!actual.isDirectory() || actual.dev !== expected.dev || actual.ino !== expected.ino ||
+        actual.birthtimeNs !== expected.birthtimeNs || topLevelSample(pending, 2).length !== 1 ||
+        (linked ? !lstatSync(join(moved, ".git")).isFile() : actual.mtimeNs !== expected.mtimeNs)) throw new Error("Workspace changed");
+    renameSync(pending, destination);
+  } catch (error) {
+    try {
+      rmdirSync(pending);
+    } catch {
+      throw new LedgerRequestError("conflict", `Could not verify deletion. Check files at ${pending} and refresh.`);
+    }
+    throw error;
+  }
 }
 
 async function moveCandidateToTrash(
@@ -228,7 +261,7 @@ function rethrowAbortOrTimeout(error: unknown, signal?: AbortSignal): void {
 async function cleanReview(candidate: Extract<EndedWorktreeCandidate, { review: true }>, roots: readonly string[], git: GitOptions, log: (line: string) => void): Promise<boolean> {
   const tag = `worker #${candidate.workerId}，${candidate.worktreePath}`;
   try {
-    await moveCandidateToTrash(candidate, inspectWorktreeLink(candidate.worktreePath) !== "orphan", roots, git);
+    await moveCandidateToTrash(candidate, await inspectWorktreeLink(candidate.worktreePath) !== "orphan", roots, git);
   } catch (error) {
     rethrowAbortOrTimeout(error, git.signal);
     log(`${LOG_PREFIX} 清理审查目录失败（${tag}）：${errorText(error)}${win32LockSuffix(candidate.worktreePath)}`);
@@ -253,10 +286,10 @@ interface CleanupRuntime {
   readonly moveToTrash: (candidate: EndedWorktreeCandidate, linked: boolean) => Promise<void>;
 }
 
-function stillEligible(rt: CleanupRuntime, candidate: EndedWorktreeCandidate, link: "linked" | "orphan") {
+async function stillEligible(rt: CleanupRuntime, candidate: EndedWorktreeCandidate, link: "linked" | "orphan") {
+  if (await inspectWorktreeLink(candidate.worktreePath, candidate.repoFolder, rt.git) !== link) return false;
   return !rt.isStopped() && !rt.git.signal?.aborted && sameCandidate(candidate, rt.ledger.listEndedWorktreeWorkers()) &&
-    rt.ledger.isWorkerCleanable(candidate.workerId) && isUnderWorktreesDir(candidate.worktreePath, rt.currentRoots()) &&
-    inspectWorktreeLink(candidate.worktreePath, candidate.repoFolder) === link;
+    rt.ledger.isWorkerCleanable(candidate.workerId) && isUnderWorktreesDir(candidate.worktreePath, rt.currentRoots());
 }
 
 async function cleanOrphanCandidate(
@@ -272,7 +305,6 @@ async function cleanOrphanCandidate(
       return false;
     }
     if (!expired) {
-      if (!lstatSync(join(candidate.repoFolder, ".git"), { throwIfNoEntry: false })) throw new Error("Missing repository");
       const ref = "refs/heads/" + candidate.branch;
       const result = await runGitBackground(candidate.repoFolder, ["for-each-ref", "--format=%(refname) %(objectname)", ref], rt.git);
       if (result.code !== 0 || result.stderr.trim()) throw failedGit("git for-each-ref", result);
@@ -285,7 +317,7 @@ async function cleanOrphanCandidate(
             !(await rt.mergeVerdicts.resolveBranchVerdict(snapshot, candidate.branch, candidate.baseCommit, rt.git)).merged) return false;
       }
     }
-    if (!stillEligible(rt, candidate, "orphan")) return false;
+    if (!await stillEligible(rt, candidate, "orphan")) return false;
     rmdirSync(candidate.worktreePath);
   } catch (error) {
     rethrowAbortOrTimeout(error, rt.git.signal);
@@ -309,10 +341,11 @@ async function processBranchCandidate(
   candidate: Extract<EndedWorktreeCandidate, { review: false }>,
   takeQuota: () => boolean,
   snapshotFor: ReturnType<typeof roundSnapshots>,
+  commonDirs: Map<string, string>,
 ): Promise<WorkerId | null | typeof OUT_OF_QUOTA> {
   if (rt.isStopped() || !isUnderWorktreesDir(candidate.worktreePath, rt.currentRoots()) || !rt.ledger.isWorkerCleanable(candidate.workerId)) return null;
 
-  const link = inspectWorktreeLink(candidate.worktreePath, candidate.repoFolder);
+  const link = await inspectWorktreeLink(candidate.worktreePath, candidate.repoFolder, rt.git, commonDirs);
   if (link === "unknown") {
     rt.logHoldOnce(candidate.workerId, "unknown", `${LOG_PREFIX} 无法确认 worktree 关联（worker #${candidate.workerId}）`);
     return null;
@@ -374,7 +407,7 @@ async function processBranchCandidate(
     }
   }
 
-  if (!stillEligible(rt, candidate, "linked")) return null;
+  if (!await stillEligible(rt, candidate, "linked")) return null;
 
   try {
     await rt.moveToTrash(candidate, true);
@@ -506,13 +539,14 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
     let quotaLeft = batchLimit;
     const takeQuota = (): boolean => quotaLeft-- > 0;
     const snapshotFor = roundSnapshots(mergeVerdicts, git);
+    const commonDirs = new Map<string, string>();
     for (const candidate of rotateFromCursor(branchCandidates, cursor)) {
       if (stopped) return cleaned;
       const key = normalizedRepo(candidate.repoFolder);
       if (timedOut.has(key)) continue;
       let outcome;
       try {
-        outcome = await repoLock.run(candidate.repoFolder, () => processBranchCandidate(rt, candidate, takeQuota, snapshotFor), git.signal);
+        outcome = await repoLock.run(candidate.repoFolder, () => processBranchCandidate(rt, candidate, takeQuota, snapshotFor, commonDirs), git.signal);
       } catch (error) {
         if (git.signal?.aborted) return cleaned;
         if (!(error instanceof GitError && error.kind === "timeout")) throw error;
@@ -619,7 +653,8 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
     listEndedWorktreeWorkers: () => ledger.listEndedWorktreeWorkers(),
     isWorkerCleanable: (workerId: WorkerId) => ledger.isWorkerCleanable(workerId),
     isManagedPath: (worktreePath: string) => isUnderWorktreesDir(worktreePath, currentRoots()),
-    moveToTrash,
+    discard: (candidate: EndedWorktreeCandidate, linked: boolean, expected: BigIntStats) =>
+      discardCandidate(candidate, linked, expected, currentRoots(), git),
     emptyTrash,
     now,
     retentionMs,

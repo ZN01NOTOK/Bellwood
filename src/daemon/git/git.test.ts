@@ -568,21 +568,41 @@ describe("自动清理用的探测：中间状态、detached HEAD 保底、孤�
 
   it("inspectWorktreeLink：有效 worktree 是 linked；.git 没了或登记目录被删是 orphan", async () => {
     const repo = makeRepo("link");
+    const client = join(repo, "packages", "client");
+    mkdirSync(client, { recursive: true });
     const wt = join(root, "wt", "l");
     await addWorktree({ repoFolder: repo, worktreePath: wt, branch: "hub/l" });
-    expect(inspectWorktreeLink(wt)).toBe("linked");
+    expect(await inspectWorktreeLink(wt)).toBe("linked");
+    expect(await inspectWorktreeLink(wt, client)).toBe("linked");
     const registry = readFileSync(join(wt, ".git"), "utf8").replace("gitdir:", "").trim();
-    expect(inspectWorktreeLink(wt, makeRepo("other"))).toBe("unknown");
+    expect(await inspectWorktreeLink(wt, makeRepo("other"))).toBe("unknown");
     writeFileSync(join(wt, ".git"), "gitdir: broken\nextra");
-    expect(inspectWorktreeLink(wt)).toBe("unknown");
+    expect(await inspectWorktreeLink(wt)).toBe("unknown");
     writeFileSync(join(wt, ".git"), "gitdir: " + registry);
     // 登记目录被删了一半（HEAD 没了，目录壳还在）也算 orphan
     rmSync(join(registry, "HEAD"));
-    expect(inspectWorktreeLink(wt)).toBe("orphan");
+    expect(await inspectWorktreeLink(wt)).toBe("orphan");
     rmSync(registry, { recursive: true, force: true });
-    expect(inspectWorktreeLink(wt)).toBe("orphan");
+    expect(await inspectWorktreeLink(wt)).toBe("orphan");
     rmSync(join(wt, ".git"));
-    expect(inspectWorktreeLink(wt)).toBe("orphan");
+    expect(await inspectWorktreeLink(wt)).toBe("orphan");
+  });
+
+  it("checks the common directory and reverse registration from a nested linked checkout", async () => {
+    const repo = makeRepo("project");
+    const project = join(root, "project-checkout");
+    const worker = join(root, "worker");
+    await addWorktree({ repoFolder: repo, worktreePath: project, branch: "hub/project" });
+    await addWorktree({ repoFolder: repo, worktreePath: worker, branch: "hub/worker" });
+    const client = join(project, "packages", "client");
+    mkdirSync(client, { recursive: true });
+    const back = join(git(worker, "rev-parse", "--absolute-git-dir"), "gitdir");
+    const other = makeRepo("unrelated");
+    vi.stubEnv("GIT_DIR", join(repo, ".git"));
+    expect(await inspectWorktreeLink(worker, other)).toBe("unknown");
+    expect(await inspectWorktreeLink(worker, client)).toBe("linked");
+    writeFileSync(back, join(project, ".git"));
+    expect(await inspectWorktreeLink(worker, client)).toBe("unknown");
   });
 
   it("isBranchSquashMergedToMain detects squash-merged PRs, listLocalBranches annotates checkouts, and deleteLocalBranch guards protected branches", async () => {

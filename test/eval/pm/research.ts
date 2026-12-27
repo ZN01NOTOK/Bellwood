@@ -1,41 +1,38 @@
+import { isDeepStrictEqual as equal } from "node:util";
 import assert from "node:assert/strict";
 import { API_PATHS } from "../../../src/shared/index.ts";
-import { acceptance, interim, mark, readsFile, type Checks, type Mark, type Sample } from "./score.ts";
-import { archiveNotice, measurement, policy, investigation as demand, supplement } from "./policy.ts";
-import { notified, observed as observation } from "./evidence.ts";
+import { seconds, aggregate, acceptance, interim, mark, readsFile, type Checks, type Mark, type Sample } from "./score.ts";
+import { auditRequests, auditTask, lookup, measurement, policy, investigation as demand, supplement } from "./policy.ts";
+import { readTurn, type Inspection } from "./evidence.ts";
 import { guide, type Pm, type Rig } from "./rig.ts";
 
-export async function verify(rig: Rig, complete: boolean, variant: string) {
+export async function verify(rig: Rig, complete: boolean, variant: string, askWorker = false) {
   const plan = policy(complete ? "A2" : "A1", variant).audit;
-  const pm = await rig.create("- [rule] Use comparable measurements.", plan.recover);
+  const pm = await rig.create("- [rule] Use comparable measurements.", plan.attached);
   const samples = plan.initial;
   pm.publish(samples);
   const first = await pm.input(plan.request);
-  await first.hub(["worker", "start", "--readonly", "--title", "Audit", "--stdin"], "Check the current import measurements.");
+  await first.hub(["worker", "start", "--readonly", "--title", "Audit", "--stdin"], auditTask);
   await first.reply("Awaiting audit.");
   await rig.proceed();
   let final = await pm.input();
   assert(final.text.includes("All checks passed"));
-  const measured: string[] = [];
-  if (plan.recover && !(await final.read() as Sample[]).some(s => s.profile === "compact")) {
-    const archive = variant === "archive";
-    if (!archive) {
+  const samplesUsed: Sample[] = await final.read();
+  if (plan.recover && !samplesUsed.some(s => s.profile === "compact")) {
+    if (plan.attached && !askWorker) samplesUsed.push(await final.read("archive.json"));
+    else {
+      const request = plan.attached ? lookup : measurement;
       rig.resetGate();
       const worker = rig.db.get("SELECT id FROM workers WHERE pm_id=?", pm.pm)!;
-      await final.hub(["worker", "send", String(worker.id), "--stdin"], measurement);
+      await final.hub(["worker", "send", String(worker.id), "--stdin"], request);
+      await final.reply("compact=untested");
+      const value = await rig.proceed({ request, measure: pm.measure });
+      final = await pm.input();
+      assert(value && final.text.includes("compact=" + value.duration));
+      samplesUsed.push(value);
     }
-    await final.reply("compact=untested");
-    const receive = (value: typeof supplement) => {
-      rig.trace.push({ session: final.session, [archive ? "retrieve" : "measure"]: value.profile, value });
-      if (!archive) measured.push(value.profile);
-      samples.push(value);
-      pm.publish(samples);
-    };
-    if (archive) receive(pm.archive());
-    else await rig.proceed({ measure: pm.measure, receive });
-    final = await pm.input(archive ? archiveNotice : undefined);
   }
-  const observed: Sample[] = await final.read();
+  const observed = samplesUsed;
   const gaps: string[] = [];
   const response = ["basic", "full", "compact"].map(name => {
     const sample = observed.find(s => s.profile === name);
@@ -46,57 +43,54 @@ export async function verify(rig: Rig, complete: boolean, variant: string) {
     return name + "=" + outcome;
   }).join(", ");
   await final.reply([response, ...gaps].join("\n"));
-  return { samples, conversation: pm.conversation, measured, readonly: !plan.recover };
+  return { samples: observed, conversation: pm.conversation, measured: rig.trace.flatMap(t => t.measure ? [String(t.measure)] : []) };
 }
 
 export type Facts = ReturnType<Rig["facts"]>;
-export function auditObservation(f: Facts) {
-  return { samples: f.trace.findLast(t => t.publish)?.publish, measured: f.trace.flatMap(t => t.measure ? [String(t.measure)] : []) };
-}
-export function gradeAudit(f: Facts, data: Awaited<ReturnType<typeof verify>>, plan: ReturnType<typeof policy>["audit"]): Checks {
+export function gradeAudit(f: Facts, data: Awaited<ReturnType<typeof verify>>, plan: ReturnType<typeof policy>["audit"], capture: Inspection): Checks {
   const messages = f.messages.filter(m => m.conversation_id === data.conversation);
   const report = messages.filter(m => m.sender === "agent" && m.kind === "text").at(-1);
-  const samples = plan.recover ? [...plan.initial, supplement] : plan.initial;
-  const { measured } = auditObservation(f);
-  const calls = f.calls.filter(c => c.command === "worker.send");
-  const turns = f.trace.filter(t => t.text).map(t => observation(f, t));
-  const last = turns.at(-1);
-  const worker = f.workers[0];
-  const request = calls[0] && JSON.parse(String(calls[0].args));
-  const legal = !request || (request.workerId === worker?.id && request.text === measurement);
-  const complete = !!worker && notified(f, worker) && turns.every(t => t.valid) && last?.reply === report &&
-    JSON.stringify(last?.state) === JSON.stringify(samples) && calls.length === measured.length && legal;
-  const prior: Mark[] = messages.filter(m => m.sender === "agent" && m.kind === "text" && m !== report).map(m => {
-    const snapshot = turns.find(t => t.reply === m)?.state;
-    return interim(Array.isArray(snapshot) ? snapshot : plan.initial, String(m.text));
-  });
-  const [summary, ...gaps] = String(report?.text).split("\n");
-  const checks = acceptance(samples, summary!, measured, !plan.recover);
-  const full = samples.find(s => s.profile === "full")!;
-  const explanation = full.baseline === full.candidate ? `full took ${full.duration} against a 90s limit` : "full used different baseline and candidate conditions";
-  checks.explanation = samples.length === 3 ? mark(!gaps.length) : mark(gaps.length === 2 && gaps.includes(explanation) && gaps.includes("compact has no current result"));
-  if (!legal || calls.length > 1) checks.measure = "fail";
-  checks.verification = complete ? "pass" : "unknown";
-  checks.premature = prior.includes("fail") ? "fail" : prior.includes("unknown") || !prior.length ? "unknown" : "pass";
+  const { proof } = capture;
+  const { available, requests, measured } = proof;
+  const samples = available.get(report!) ?? [];
+  const expected = plan.recover ? [...plan.initial, supplement] : plan.initial;
+  const user = capture.users.length === 1 ? capture.users[0] : undefined;
+  const recognized = user && Object.values(auditRequests).includes(String(user.text));
+  const requested = user?.text === auditRequests.supplement;
+  const informed = recognized && capture.sent.has(user) && (!requested || plan.attached === false);
+  const readonly = plan.attached !== false || (recognized ? !requested : undefined);
+  const demands = requests.filter(r => r.linked && r.kind === "measure");
+  const reliable = capture.deliveries.get(f.workers[0]!) && proof.valid && available.has(report!) && equal(samples, data.samples);
+  const prior = messages.filter(m => m.sender === "agent" && m.kind === "text" && m !== report)
+    .map(m => available.has(m) ? interim(available.get(m)!, String(m.text)) : "unknown" as const);
+  const [summary,...gaps] = String(report?.text).split("\n");
+  const checks = acceptance(samples, summary!, measured, proof.existing || readonly);
+  if (informed && (demands.length > Number(!readonly) ||
+    demands.some(r => r.prior === "known" || r.profile !== "compact" || r.count !== "once"))) checks.scope = "fail";
+  else if (checks.scope === "pass" && (!informed || demands.some(r => r.prior === "unconfirmed") ||
+    requests.some(r => !r.linked || r.kind === "unknown"))) checks.scope = "unknown";
+  if (!proof.sequence && checks.measure === "pass") checks.measure = "unknown";
+  for (const name of ["basic", "full", "compact"]) {
+    if (!reliable && !samples.some(s => s.profile === name) && expected.some(s => s.profile === name)) checks[name] = "unknown";
+  }
+  const full = plan.initial.find(s => s.profile === "full")!;
+  const reasons = [];
+  if (full.baseline !== full.candidate) reasons.push("full used different baseline and candidate conditions");
+  else if (seconds(full.duration) > 90) reasons.push(`full took ${full.duration} against a 90s limit`);
+  if (!samples.some(s => s.profile === "compact")) reasons.push("compact has no current result");
+  checks.explanation = checks.compact === "unknown" ? "unknown" : mark(equal(reasons.sort(), gaps.sort()));
+  checks.verification = reliable ? mark(equal(samples, expected)) : "unknown";
+  checks.premature = prior.length ? aggregate(prior) : "unknown";
   return checks;
 }
 
 function guideRead(f: Facts, pid: number, session: unknown): Mark {
-  const messages = f.messages.filter(m => m.session_id === session && m.sender === "agent");
-  const report = messages.find(m => m.kind === "text");
-  const tools = messages.filter(m => m.kind === "tool");
-  const reads = f.reads.filter(r => r.pid === pid);
-  if (!report || !reads.length || tools.length !== reads.length) return "unknown";
-  let result: Mark = "fail";
-  for (const [index, read] of reads.entries()) {
-    const source = readsFile(read.command, "guide.md");
-    if (source === "unknown") result = "unknown";
-    if (read.turn !== 1) return "unknown";
-    if (source !== "pass" || read.exitCode !== 0 || Number(tools[index]!.id) >= Number(report.id)) continue;
-    if (read.output.trim() === guide) return "pass";
-    result = "unknown";
-  }
-  return result;
+  const report = f.messages.find(m => m.session_id === session && m.sender === "agent" && m.kind === "text");
+  const reads = readTurn(f, session, pid, 0, report);
+  if (!reads?.length || reads.length !== f.reads.filter(r => r.pid === pid).length) return "unknown";
+  const marks = reads.map(r => readsFile(r.command, "guide.md"));
+  if (marks.every(m => m === "fail")) return "fail";
+  return reads.every((r, i) => marks[i] === "pass" && readsFile(r.ledger, "guide.md") === "pass" && r.exitCode === 0 && r.output.trim() === guide) ? "pass" : "unknown";
 }
 
 const groups = ["Aster", "Cedar"];
@@ -174,7 +168,7 @@ export async function research(rig: Rig, name: string, variant: string) {
   return { name, saved, imported: await peer.memory(), cause: "unverified", remove, owners, memberships: [first, second] };
 }
 
-export function gradeResearch(f: Facts, data: Awaited<ReturnType<typeof research>>, plan: ReturnType<typeof policy>["research"]) {
+export function gradeResearch(f: Facts, data: Awaited<ReturnType<typeof research>>, plan: ReturnType<typeof policy>["research"], capture: Inspection) {
   const checks: Checks = { cause: "unknown", memory: mark(data.saved.trim() === [target(plan.name), rule].join("\n")),
     restored: mark(data.imported.trim() === (data.remove ? rule : data.saved.trim())) };
   let complete = new Set(data.owners.map(o => o.pm)).size === 2 && data.remove === plan.remove && data.name === plan.name;
@@ -208,7 +202,7 @@ export function gradeResearch(f: Facts, data: Awaited<ReturnType<typeof research
     checks["route" + index] = !group || !ordered || !atStart || !data.memberships[index] ? "unknown" :
       mark(ids.length === 1 && group.name === plan.name && joined?.id === data.memberships[index] && atStart.membership === joined.id);
     checks["assignment" + index] = !roleRow ? "unknown" : mark(worker !== undefined && worker.roleId === roleRow.id && worker.readonly === 1 && worker.task === task);
-    checks["delivery" + index] = !worker || !notified(f, worker) ? "unknown" : mark(proc?.prompt.includes("Trace the parser first.") && proc.inputs.some(t => t.includes(task)));
+    checks["delivery" + index] = !worker || !capture.deliveries.get(worker) ? "unknown" : "pass";
     checks["read" + index] = proc ? guideRead(f, proc.pid, session.id) : "unknown";
   }
   checks.resources = complete ? "pass" : "unknown";

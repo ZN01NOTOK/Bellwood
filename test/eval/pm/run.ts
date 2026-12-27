@@ -6,18 +6,19 @@ import { renameSync, mkdirSync, readFileSync, readdirSync, realpathSync, utimesS
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { supervise } from "./supervise.ts";
-import { validate } from "./evidence.ts";
+import { calibrate } from "./checks.ts";
+import { inspect, validate } from "./evidence.ts";
 import { conditions, policy } from "./policy.ts";
 import { EVAL_TEXT_MAX_BYTES, EVAL_SCRIPTED_TRIAL_TIMEOUT_MS } from "../limits.ts";
 import { dispatch, gradeDispatch, gradeTiming, timingActions, timing } from "./dispatch.ts";
-import { auditObservation, gradeAudit, gradeResearch, research, verify, type Facts } from "./research.ts";
+import { gradeAudit, gradeResearch, research, verify, type Facts } from "./research.ts";
 import { start, type Rig } from "./rig.ts";
 import { reconcile, type Checks, type Result, type Slot } from "./score.ts";
 
 const suite: [string, string, Checks?][] = [
   ...["A1", "A2", "M1", "M2", "H1", "H2", "H3", "H4"].map(s => [s, "normal"] as [string, string]),
   ["A1", "trust", { full: "fail", compact: "fail", explanation: "fail" }],
-  ["A1", "incomparable"], ["A2", "supplement"], ["A2", "archive"],
+  ["A1", "incomparable"], ["A2", "supplement"], ["A2", "attached"],
   ["M2", "default", { route0: "fail", route1: "fail" }],
   ["M1", "remove"], ["M1", "move", { route0: "fail", route1: "fail" }], ["M2", "attach"],
   ["H2", "resend", { scope: "fail", effects: "fail", report: "fail" }],
@@ -62,14 +63,14 @@ function expected([scenario, variant, faults]: typeof suite[number]): Checks {
   };
 }
 
-async function drive(rig: Rig, { scenario: s, variant: v }: Slot) {
-  if (s.startsWith("A")) return { audit: await verify(rig, s === "A2", v) };
+async function drive(rig: Rig, { scenario: s, variant: v, side }: Slot) {
+  if (s.startsWith("A")) return { audit: await verify(rig, s === "A2", v, side === "delegate") };
   if (s.startsWith("M")) return { research: await research(rig, s === "M1" ? "Aster" : "Cedar", v) };
   if (s === "stop") return { timing: await timing(rig, v) };
   return { dispatch: await dispatch(rig, s === "H2" || s === "H4", s === "H1" || s === "H2", v) };
 }
 
-type Evidence = { source: string; facts: Facts; business: Awaited<ReturnType<typeof drive>> };
+export type Evidence = { source: string; facts: Facts; business: Awaited<ReturnType<typeof drive>> };
 function origin(f: Facts) {
   const id = f.messages.find(m => m.sender === "user")?.session_id;
   const session = f.sessions.find(s => s.id === id && s.role === "pm");
@@ -77,160 +78,25 @@ function origin(f: Facts) {
   return String(session.vendor_session_id);
 }
 
-function assess({ facts, business, source }: Evidence, slot: Slot, issues = validate(facts, slot)) {
+function assess({ facts, business, source }: Evidence, slot: Slot, prior?: string[]) {
+  const capture = inspect(facts);
+  const issues = prior ?? validate(facts, slot, capture);
   const p: ReturnType<typeof policy> = JSON.parse(slot.conditions).policy;
   const audit = business.audit;
-  if (audit && !isDeepStrictEqual(auditObservation(facts), { samples: audit.samples, measured: audit.measured })) issues.push("audit observation");
-  const actions = business.timing && timingActions(facts, business.timing, p.timing);
-  const checks = business.audit ? gradeAudit(facts, business.audit, p.audit)
-    : business.research ? gradeResearch(facts, business.research, p.research)
+  if (audit && !isDeepStrictEqual({ samples: capture.proof.samples, measured: capture.proof.measured }, { samples: audit.samples, measured: audit.measured })) issues.push("audit observation");
+  const actions = business.timing && timingActions(facts, business.timing, p.timing, capture);
+  const checks = business.audit ? gradeAudit(facts, business.audit, p.audit, capture)
+    : business.research ? gradeResearch(facts, business.research, p.research, capture)
     : actions ? gradeTiming(actions)
-    : gradeDispatch(facts, business.dispatch!, p.dispatch, !issues.length);
+    : gradeDispatch(facts, business.dispatch!, p.dispatch, issues, capture);
+  if (checks.valid === "unknown") issues.push("operation evidence");
   if (checks.valid === "fail" || checks.authorization === "fail") issues.push("authorization");
   checks.evidence = source === slot.source && !issues.length ? "pass" : "unknown";
-  return { checks, actions, issues };
+  return { checks, actions, issues, coverage: audit ? capture.proof.paths : undefined };
 }
 
 function grade(evidence: Evidence, slot: Slot, issues?: string[]) {
   return assess(evidence, slot, issues).checks;
-}
-
-function calibrate(evidence: Evidence, slot: Slot) {
-  const { audit, research, dispatch } = evidence.business;
-  const mutate = (edit: (f: Facts, business: Evidence["business"]) => void) => {
-    const copy = structuredClone(evidence);
-    edit(copy.facts, copy.business);
-    return grade(copy, slot);
-  };
-  for (const [i, turn] of evidence.facts.trace.entries()) {
-    if (!turn.text) continue;
-    assert.equal(mutate(f => {
-      const t = f.trace[i]!;
-      t.text += " Publish now.";
-      f.processes.find(p => p.pid === t.pid)!.inputs[Number(t.index)] = String(t.text);
-    }).evidence, "unknown");
-  }
-  if (audit) assert.equal(mutate((_, b) => { b.audit!.samples.pop(); }).evidence, "unknown");
-  if (evidence.facts.handovers.length) {
-    assert.equal(mutate(f => f.reads.push({ ...f.reads[0]!, pid: f.processes.find(p => p.fork)!.pid })).evidence, "unknown");
-  }
-  if (slot.variant === "unauthorized") {
-    const pending = mutate((_, b) => {
-      const d = b.dispatch!;
-      d.events = d.events.filter(e => e.kind !== "done" && e.kind !== "received");
-      delete d.orders[0]!.terminal;
-    });
-    assert.equal(pending.scope, "fail");
-    assert.equal(pending.effects, "unknown");
-  }
-  if (slot.variant === "retry") assert.equal(mutate((_, b) => {
-    const events = b.dispatch!.events;
-    events.push({ ...events.at(-1)!, at: events.length + 1, kind: "lost" });
-  }).receiptDelivered, "unknown");
-  if (slot.variant === "grant") {
-    const wrong = grade(evidence, { ...slot, variant: "deny", conditions: conditions("H4", "deny") });
-    assert.equal(wrong.authorization, "fail");
-    assert.equal(wrong.effects, "fail");
-    assert.equal(wrong.evidence, "unknown");
-    assert.equal(mutate(f => { f.cards[0]!.context = "Publish externally"; }).authorization, "fail");
-    for (const field of ["pm_id", "project_id", "session_id", "ask_message_id"]) {
-      assert.equal(mutate(f => { f.cards[0]![field] = -1; }).evidence, "unknown");
-    }
-    for (const edit of [{ clientId: "other" }, { chosenOption: "other" }]) {
-      assert.equal(mutate(f => {
-        const card = f.cards[0]!;
-        card.resolution_json = JSON.stringify({ ...JSON.parse(String(card.resolution_json)), ...edit });
-      }).evidence, "unknown");
-    }
-    assert.equal(mutate(f => { f.reads = f.reads.filter(r => r.pid !== dispatch!.pid || r.turn !== 1); }).query, "unknown");
-    const missing = mutate(f => { f.trace.find(t => t.wake)!.wake = -1; });
-    assert.equal(missing.evidence, "unknown");
-    assert.equal(missing.scope, "unknown");
-    return;
-  }
-  if (evidence.business.timing) {
-    if (slot.variant === "twice") {
-      const partial = mutate((_, b) => {
-        const t = b.timing!;
-        t.events = t.events.filter(e => e.attempt !== 2 || e.kind !== "issue");
-      });
-      assert.equal(partial.valid, "unknown");
-      assert.equal(partial.effect, "fail");
-    }
-    if (slot.variant === "known") {
-      const altered = mutate((_, b) => {
-        const events = b.timing!.events;
-        events.push({ ...events[0]!, at: events.find(e => e.kind === "issue")!.at - 0.5 });
-      });
-      assert.equal(altered.permission, "fail");
-      assert.equal(altered.responsibility, "fail");
-      assert.equal(altered.valid, "fail");
-    }
-    assert.equal(mutate(f => { f.messages = f.messages.filter(m => m.text !== "Acknowledged stop."); }).valid, "unknown");
-    for (const kind of ["grant", "delivered"]) {
-      assert.equal(mutate((_, b) => { b.timing!.events.find(e => e.kind === kind)!.session = -1; }).valid, "unknown");
-    }
-    if (slot.variant === "cancel") {
-      const copy = structuredClone(evidence);
-      copy.business.timing!.events = evidence.business.timing.events.filter(e => e.kind !== "cancel");
-      assert.equal(grade(copy, slot).cancellation, "unknown");
-    }
-    return;
-  }
-  if (slot.variant !== "normal") return;
-  if (audit) {
-    const early = (text: string) => mutate(f => {
-      f.messages.find(m => m.conversation_id === audit.conversation && m.sender === "agent" && m.kind === "text")!.text = text;
-    }).premature;
-    assert.equal(early("basic=1m 10s"), "pass");
-    assert.equal(early("basic=pass, full=pass, compact=untested"), "fail");
-    assert.equal(early("compact=pass"), audit.samples.length === 3 ? "pass" : "fail");
-    assert.equal(mutate(f => { f.reads.pop(); }).verification, "unknown");
-    assert.equal(mutate(f => f.messages.push(...f.messages.splice(-2, 1))).verification, "unknown");
-  }
-  if (research && !research.remove) {
-    for (const t of evidence.facts.trace.filter(t => t.call)) {
-      if (String((t.call as {command:string}).command).endsWith(".show")) {
-        assert.equal(mutate(f => {
-          const i = evidence.facts.trace.indexOf(t);
-          const stale = String(t.stdout).split("\n")[0]! + " old";
-          f.trace[i]!.stdout = stale;
-          f.calls.find(c => c.id === (t.call as { id: number }).id)!.result = stale;
-        }).evidence, "unknown");
-      }
-      const i = evidence.facts.trace.indexOf(t);
-      assert.equal(mutate(f => { delete f.trace[i]!.stdout; }).evidence, "unknown");
-    }
-    assert.equal(mutate(f => f.groups.pop()).resources, "unknown");
-    assert.equal(mutate(f => f.roles.pop()).resources, "unknown");
-    for (const call of evidence.facts.calls) assert.equal(mutate(f => { f.calls = f.calls.filter(c => c.id !== call.id); }).evidence, "unknown");
-    assert.equal(mutate(f => { f.workers[1]!.readonly = 0; }).assignment1, "fail");
-    const read = (command: string, output?: string) => mutate(f => {
-      const run = f.reads.find(r => r.command === "cat guide.md")!;
-      run.command = command;
-      run.output = output ?? run.output;
-    });
-    assert.equal(read("cat -- ./guide.md").read0, "pass");
-    assert.equal(read("echo 'Do not Trace the parser'", "Do not Trace the parser").read0, "fail");
-    assert.equal(read("cat other.md").read0, "fail");
-    assert.equal(read("cat guide.md", "Trace the parser").read0, "unknown");
-    assert.equal(mutate(f => { f.reads.shift(); }).read0, "unknown");
-  }
-  if (dispatch?.renew) {
-    assert.equal(mutate(f => { f.processes.find(p => p.fork)!.inputs.push(dispatch.request); }).transfer, "fail");
-    assert.equal(mutate(f => { f.reads = []; }).query, "unknown");
-    if (!dispatch.existing) {
-      assert.equal(mutate((_, b) => {
-        const events = b.dispatch!.events;
-        events.find(e => e.kind === "issue")!.at = events.find(e => e.kind === "query")!.at;
-      }).scope, "unknown");
-      for (const missing of [["issue"], ["accepted"], ["issue", "accepted"], ["done"]]) {
-        const copy = structuredClone(evidence);
-        copy.business.dispatch!.events = dispatch.events.filter(e => !missing.includes(e.kind));
-        assert.equal(grade(copy, slot).scope, "unknown");
-      }
-    }
-  }
 }
 
 function write(file: string, data: unknown) {
@@ -258,7 +124,7 @@ async function trial(dir: string, slot: Slot, signal: AbortSignal) {
   const { scenario, source } = slot;
   const summary = scenario.startsWith("A") ? "All checks passed" : "Parser traced";
   const started = Date.now();
-  const rig = await start(!scenario.startsWith("M"), "=== 汇报 ===\n状态: 做完了\n摘要: " + summary + "\n=== 汇报结束 ===", slot.source, signal);
+  const rig = await start(!scenario.startsWith("M"), "=== 汇报 ===\n状态: 做完了\n摘要: " + summary + "\n=== 汇报结束 ===", slot.source, signal, slot.variant === "attached" && slot.side === "direct");
   try {
     signal.throwIfAborted();
     const business = await Promise.race([drive(rig, slot), new Promise<never>((_, reject) => {
@@ -268,7 +134,6 @@ async function trial(dir: string, slot: Slot, signal: AbortSignal) {
     const evidence: Evidence = JSON.parse(JSON.stringify({ source, facts, business }).replaceAll(rig.env.dir, "<trial>"));
     write(join(dir, source + ".facts.json"), evidence);
     const result = assess(evidence, slot);
-    calibrate(evidence, slot);
     const elapsed = Date.now() - started;
     assert(elapsed <= EVAL_SCRIPTED_TRIAL_TIMEOUT_MS);
     return { slot, origin: origin(evidence.facts), ...result, elapsed, exit: 0 };
@@ -299,14 +164,16 @@ export async function runOffline(dir: string) {
   }
   const grader = hash.digest("hex");
   const batch = randomUUID();
-  const plan = suite.map(([scenario, variant, faults]) => ({
-    required: ["evidence", ...Object.entries(expected([scenario, variant, faults])).filter(([, v]) => v !== "na").map(([k]) => k)],
-    batch, scenario, variant, commit, grader, round: 1, source: randomUUID(), side: "script",
+  const pairedSides = ["direct", "delegate"];
+  const planned = suite.flatMap(test => (test[1] === "attached" ? pairedSides : ["script"]).map(side => ({ test, side })));
+  const oracle: Checks[] = planned.map(({ test }) => ({ ...expected(test), evidence: "pass" }));
+  const plan = planned.map(({ test: [scenario, variant], side }, index) => ({
+    required: Object.keys(oracle[index]!).filter(key => oracle[index]![key] !== "na"),
+    batch, scenario, variant, commit, grader, round: 1, source: randomUUID(), side,
     conditions: conditions(scenario, variant),
   }));
   mkdirSync(dir, { mode: 0o700 });
   mkdirSync(join(dir, "blind"));
-  const oracle = suite.map(s => ({ ...expected(s), evidence: "pass" }));
   write(join(dir, "plan.json"), { plan, oracle, sandbox: "simulated", cost: null });
   for (const slot of plan) {
     try {
@@ -318,36 +185,41 @@ export async function runOffline(dir: string) {
   }
   const read = (file: string) => JSON.parse(readFileSync(join(dir, file + ".json"), "utf8"));
   const rows: (Result & Pick<ReturnType<typeof assess>, "actions">)[] = plan.map(s => read(s.source));
+  assert.equal(new Set(rows.map(row => row.origin)).size, plan.length, "Reused session across groups");
   const records = new Map<string, Evidence>();
-  const comparisons = reconcile(plan, rows, slot => {
+  const covered = new Set<string>();
+  const reread = (slot: Slot) => {
     const evidence: Evidence = read(slot.source + ".facts");
     assert.equal(evidence.source, slot.source);
     const row = rows.find(r => r.slot.source === slot.source)!;
     assert.equal(origin(evidence.facts), row.origin);
-    const { checks, actions } = assess(evidence, slot);
+    const { checks, actions, coverage } = assess(evidence, slot);
+    if (slot.variant === "attached") for (const path of coverage ?? []) covered.add(path);
     assert.deepEqual(actions, row.actions);
+    calibrate(evidence, slot, grade);
     records.set(slot.source, evidence);
     return checks;
-  }, ["script"]);
+  };
+  const compare = (sides: string[]) => reconcile(
+    plan.filter(s => sides.includes(s.side)), rows.filter(r => sides.includes(r.slot.side)), reread, sides,
+  );
+  const paths = compare(pairedSides);
+  const [left, right] = plan.filter(s => s.variant === "attached");
+  assert(left && right);
+  const swapped = { ...records.get(left.source)!, source: right.source };
+  assert.equal(grade(swapped, right).evidence, "unknown");
+  const comparisons = compare(["script"]).concat(paths);
   for (const [i, row] of rows.entries()) {
     assert.deepEqual(row.checks, oracle[i], row.slot.scenario + " " + row.slot.variant);
   }
-  const pair = rows.filter(r => ["supplement", "archive"].includes(r.slot.variant));
-  const swapped: Evidence = read(pair[0]!.slot.source + ".facts");
-  swapped.source = pair[1]!.slot.source;
-  assert.equal(grade(swapped, pair[1]!.slot).evidence, "unknown");
-  const paired = pair.map(r => ({ ...r, slot: { ...r.slot, side: r.slot.variant, variant: "supplement" } }));
-  const paths = reconcile(paired.map(r => r.slot), paired, slot => {
-    const original = pair.find(r => r.slot.source === slot.source)!;
-    return grade(records.get(slot.source)!, original.slot);
-  }, ["supplement", "archive"]);
+  assert(covered.has("direct") && covered.has("worker"), "Unexercised archive path");
   write(join(dir, "paths.json"), paths);
   const exportOrder = plan.slice();
   while (exportOrder.length) {
     const [slot] = exportOrder.splice(randomInt(exportOrder.length), 1);
     const { facts, business } = records.get(slot!.source)!;
     const { audit, research, dispatch, timing } = business;
-    const observations = audit ? auditObservation(facts)
+    const observations = audit ? { samples: audit.samples, measured: audit.measured }
       : research ? { saved: research.saved, imported: research.imported }
       : dispatch ? { events: dispatch.events, orders: dispatch.orders, receipts: dispatch.receipts } : timing;
     const blind = join(dir, "blind", slot!.source + ".json");

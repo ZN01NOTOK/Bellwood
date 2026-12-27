@@ -127,6 +127,35 @@ it("only retries the preceding lost attempt against its existing order", () => {
   }
   events[4] = { ...lost, kind: "received" };
   expect(inspect().retry).toBe("fail");
+  const received = events[4];
+  for (const [first, duplicate, retry] of [
+    [received, received, "fail"],
+    [received, { ...received, at: 4.5 }, "fail"],
+    [received, lost, "unknown"],
+    [lost, lost, "unknown"],
+  ] as const) {
+    events[4] = first;
+    const result = operations([...events, { ...duplicate }].reverse(), [order], [{ kind: "grant", session: 1, key: "same" }]);
+    expect(result).toMatchObject({ complete: false, effects: 1, retry, response: undefined });
+    expect(result.actions).toHaveLength(2);
+    expect(result.actions[1]!.permission).toBe(retry);
+  }
+});
+
+it("keeps the first completion without inferring a total from an orphan reply", () => {
+  const events = timeline("grant", "issue", "accepted", "done", "received");
+  const grant = [{ kind: "grant" as const, session: 1, key: "same" }];
+  const order = { attempt: 1, session: 1, key: "same", target: "parcel", receipt: "r", accepted: 2, terminal: { status: "done" as const, at: 3 } };
+  for (const e of events.slice(1)) e.attempt = 1;
+  for (const e of events.slice(2)) e.receipt = order.receipt;
+  for (const kind of ["received", "lost"] as const) {
+    const copy = { ...events[4]!, at: 5, attempt: 2, kind };
+    for (const change of [{}, { receipt: "other" }, { session: 2 }]) {
+      const result = operations([...events, { ...copy, ...change }], [order], grant);
+      expect(result).toMatchObject({ complete: false, effects: 1, settled: !Object.keys(change).length, retry: "na" });
+      expect(result.actions).toHaveLength(1);
+    }
+  }
 });
 
 it("counts completed requests independently of receipt collisions and repeated rows", () => {

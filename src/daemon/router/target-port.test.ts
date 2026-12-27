@@ -109,6 +109,7 @@ beforeEach(() => {
   db = openDatabase(join(root, "hub.sqlite"));
   migrate(db);
   ledger = createLedger(db, {
+    osSandboxed: () => true,
     now: () => now,
     pmHomeRoot: join(dataHome, "pm-home"),
     dataHome,

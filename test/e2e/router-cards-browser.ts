@@ -130,6 +130,33 @@ async function open({ latency = 80, touch = false, watchReply = false }: Setup) 
 }
 type Desk = Awaited<ReturnType<typeof open>>;
 
+void it("reselecting a Router target preserves the insertion point through consecutive keystrokes", async () => {
+  const { page, close } = await open({});
+  try {
+    const input = page.getByPlaceholder("Tell Router");
+    await input.fill("@Bill");
+    await page.getByRole("option", { name: "Billing", exact: true }).click();
+    let expected = "Order 0007 @Billing";
+    await input.fill(expected);
+    await input.press("End");
+    await page.getByRole("button", { name: "To Billing", exact: true }).click();
+    await page.getByRole("option", { name: "Website", exact: true }).click();
+    await page.getByRole("button", { name: "To Website", exact: true }).waitFor();
+    assert.equal(await page.getByRole("option").count(), 0);
+    for (const key of ["x", "y"]) {
+      await page.keyboard.press(key);
+      expected += key;
+      const state = await input.evaluate((node) => {
+        const { value, selectionStart, selectionEnd } = node as { value: string; selectionStart: number; selectionEnd: number };
+        return [value, selectionStart, selectionEnd];
+      });
+      assert.deepEqual(state, [expected, expected.length, expected.length]);
+    }
+  } finally {
+    await close();
+  }
+});
+
 /** The first list is what was meant. A press without effect is allowed where the second one is given. */
 function misclick(name: string, wanted: readonly string[], spared: readonly string[] | null, body: (desk: Desk) => Promise<void>, setup: Setup = {}): void {
   void it(name, async (t) => {

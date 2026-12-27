@@ -1,7 +1,7 @@
 import { ROUTER_PROJECT_SHOW_MAX_BYTES, type RouterCommandDispatchedTarget } from "../../shared/index.ts";
 import { renderCatalogDetail } from "../../shared/project-catalog.ts";
 import { sliceUtf8Safe } from "./prompt.ts";
-import type { RouterTargetOpResult, RouterTargetPort } from "./target-port.ts";
+import type { RouterTargetOp, RouterTargetOpResult, RouterTargetPort } from "./target-port.ts";
 
 export function toDispatchedTarget(
   port: RouterTargetPort,
@@ -124,4 +124,15 @@ export function formatOpReceiptText(port: RouterTargetPort, result: RouterTarget
       return `${devLabel} Piece 列表：\n${lines.join("\n")}`;
     }
   }
+}
+
+export function matchesDelivery(deviceId: string, op: RouterTargetOp, receipt: RouterCommandDispatchedTarget): boolean {
+  if (!receipt.ok || receipt.deviceId !== deviceId || receipt.op !== op.kind) return false;
+  if ("projectId" in op && op.projectId !== undefined && op.projectId !== receipt.projectId) return false;
+  if ("workerId" in op && op.workerId !== receipt.workerId) return false;
+  if (op.kind !== "pm.forward") return true;
+  return (op.pmId === undefined || op.pmId === receipt.pmId) &&
+    Number.isSafeInteger(receipt.pmId) && receipt.pmId > 0 &&
+    Number.isSafeInteger(receipt.messageId) && receipt.messageId > 0 &&
+    Number.isSafeInteger(receipt.conversationId) && (receipt.conversationId ?? 0) > 0;
 }

@@ -6,13 +6,14 @@ import {
 } from "../../shared/index.ts";
 
 /** Fields every plan write of one run carries: the request's own, kept through retries, and the id of the retry that started the run. */
-export type PlanBase = Pick<RouterAgentPlan, "attachmentIds" | "attachments" | "target" | "routerOnly" | "retryId">;
+export type PlanBase = Pick<RouterAgentPlan, "attachmentIds" | "attachments" | "target" | "bodyStart" | "routerOnly" | "retryId">;
 
 export function planBaseOf(plan: RouterAgentPlan | null): PlanBase {
   return {
     ...(plan?.attachmentIds !== undefined && plan.attachmentIds.length > 0 ? { attachmentIds: plan.attachmentIds } : {}),
     ...(plan?.attachments !== undefined && plan.attachments.length > 0 ? { attachments: plan.attachments } : {}),
     ...(plan?.target !== undefined ? { target: plan.target } : {}),
+    ...(plan?.bodyStart !== undefined ? { bodyStart: plan.bodyStart } : {}),
     ...(plan?.routerOnly === true ? { routerOnly: true } : {}),
   };
 }

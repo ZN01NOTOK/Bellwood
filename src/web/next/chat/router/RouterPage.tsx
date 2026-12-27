@@ -7,6 +7,7 @@ import { ROUTER_DRAFT_KEY } from "../../../shell-model.ts";
 import { AreaRoot } from "../../../ui/area.tsx";
 import { Loader } from "../../../ui/loader.tsx";
 import { useUnsavedGuard } from "../../../unsaved-guard.tsx";
+import { useRouterLabels } from "../../../router-labels.ts";
 import { useRouterChat } from "../../../use-router-chat.ts";
 import type { RouterActs } from "./router-acts.ts";
 import { RouterBox } from "./RouterBox.tsx";
@@ -23,7 +24,8 @@ export function RouterPage({ content, devices, selfId }: RouterPageProps) {
   const { routerView: view, routerHost, clientForDevice, storeForDevice, openDeviceConversation, openDeviceWorker, openManageProviders } = content;
   const draft = content.drafts.of(ROUTER_DRAFT_KEY);
   const staging = content.staging.of(ROUTER_DRAFT_KEY);
-  const chat = useRouterChat({ devices, routerHost, selfId, view, draft, staging, clientForDevice });
+  const labels = useRouterLabels(devices, view.targets);
+  const chat = useRouterChat({ names: labels.names, devices, routerHost, selfId, view, draft, staging, clientForDevice });
   const { host, hostClient, hostState, stream, scopeOf } = chat;
   const { retries, retryCommand: onRetry } = chat.commands;
   const { guard } = useUnsavedGuard();
@@ -40,7 +42,8 @@ export function RouterPage({ content, devices, selfId }: RouterPageProps) {
     onRetry,
     retries,
     isFleet,
-  }), [clientForDevice, storeForDevice, guard, openDeviceConversation, openDeviceWorker, onRetry, retries, isFleet]);
+    destination: labels.destination,
+  }), [clientForDevice, storeForDevice, guard, openDeviceConversation, openDeviceWorker, onRetry, retries, isFleet, labels]);
   const isReady = !host.resolving && (host.ready || host.self);
   return (
     <AreaRoot area="chat">

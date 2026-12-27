@@ -25,6 +25,8 @@ export interface DraftValue {
 export interface OwnedDraft extends DraftValue {
   owner?: DraftOwner;
   targetOwner?: DraftOwner;
+  /** The original @ in this exact text when a highlighted project disappeared. */
+  targetStart?: number;
 }
 
 interface StoredDraft extends OwnedDraft {
@@ -80,7 +82,9 @@ function readDraft(raw: unknown, now: number): StoredDraft | null {
   if (typeof key !== "string" || typeof text !== "string" || typeof savedAt !== "number" || pick === undefined) return null;
   if (target !== null && typeof target !== "string") return null;
   if (now - savedAt > AUTO_RELOAD_DRAFT_TTL_MS || isEmptyDraft({ text, pick, target })) return null;
-  return { key, text, pick, target, savedAt, owner: storedOwner(item.owner), targetOwner: storedOwner(item.targetOwner) };
+  const start = item.targetStart;
+  const range = target === ENDED_TARGET && typeof start === "number" && Number.isSafeInteger(start) && text[start] === "@" ? { targetStart: start } : {};
+  return { key, text, pick, target, savedAt, ...range, owner: storedOwner(item.owner), targetOwner: storedOwner(item.targetOwner) };
 }
 
 function readDrafts(store: Storage, now: number): StoredDraft[] {
@@ -136,9 +140,9 @@ export function takeRestoredDraft(key: string, owners?: DraftOwners): OwnedDraft
   restored = all.filter((draft) => !taken.includes(draft));
   const fresh = taken.filter(({ savedAt }) => Date.now() - savedAt <= AUTO_RELOAD_DRAFT_TTL_MS);
   if (fresh.length === 0) return null;
-  const { text, pick, target, targetOwner = {} } = fresh.reduceRight<OwnedDraft>(joinDrafts, NO_DRAFT);
+  const { text, pick, target, targetStart, targetOwner = {} } = fresh.reduceRight<OwnedDraft>(joinDrafts, NO_DRAFT);
   const sure = target === null || owners === undefined || owners.check(target, targetOwner) === true;
-  return { text, pick, target, ...(sure ? {} : { targetOwner }) };
+  return { text, pick, target, targetStart, ...(sure ? {} : { targetOwner }) };
 }
 
 /** Drops waiting drafts that `stays` rules out, and whom their targets were picked for. Returns whether there were any. */
@@ -161,8 +165,9 @@ export function rewriteStoredDrafts(): void {
 /** What was typed before a draft came back stays below it. */
 export function joinDrafts(earlier: OwnedDraft, current: OwnedDraft): OwnedDraft {
   const text = earlier.text === "" || current.text === earlier.text ? current.text : current.text.trim() === "" ? earlier.text : `${earlier.text}\n${current.text}`;
-  const { target, targetOwner } = current.target === null ? earlier : current;
-  return { text, pick: current.pick ?? earlier.pick, target, targetOwner };
+  const source = current.target === null ? earlier : current;
+  return { text, pick: current.pick ?? earlier.pick, target: source.target, targetOwner: source.targetOwner,
+    targetStart: source.text === text ? source.targetStart : undefined };
 }
 
 export function registerDraftSource(source: DraftSource): () => void {

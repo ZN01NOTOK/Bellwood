@@ -202,6 +202,7 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
 
     db = openTestDb();
     ledger = createLedger(db, {
+      osSandboxed: () => true,
       personasDir,
       pmHomeRoot,
       dataHome,
@@ -388,6 +389,53 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
     expect(ledger.messagesBefore(pm1ConvId, Number.MAX_SAFE_INTEGER).messages.filter((m) => m.sender === "user")).toHaveLength(1);
   });
 
+  it("checks every matching computer and pins the only match, including the project", async () => {
+    remotePort = { ...remotePort, deviceName: "macstudio" };
+    const send = (text: string) => dispatcher.submitCommand({ clientId: text, text });
+    const unique = await send("@MacStudio/gpu-worker 0007");
+    expect(unique.plan?.target).toEqual({ deviceId: "dev-linux", pmId: 20, projectId: 30 });
+    expect(remoteOps).toMatchObject([{ kind: "pm.forward", pmId: 20, projectId: 30, text: "0007" }]);
+    const remote = await remotePort.getDigest();
+    remotePort.getDigest = async () => ({ ...remote, digest: { ...remote.digest!, omittedPms: 1 } });
+    expect((await send("@MacStudio/agent-hub check")).status).toBe("failed");
+    expect((await send("@agent-hub check")).status).toBe("failed");
+    remotePort.getDigest = async () => ({ ...remote, stale: true });
+    expect((await send("@MacStudio/gpu-worker check")).status).toBe("failed");
+    expect((await send("@self/agent-hub check")).status).toBe("dispatched");
+    expect(driver.started).toHaveLength(0);
+    expect(remoteOps).toHaveLength(1);
+    expect(ledger.messagesBefore(pm1ConvId, Number.MAX_SAFE_INTEGER).messages.filter(m => m.sender === "user")).toHaveLength(1);
+  });
+
+  it("never fills a missing explicit identity from a matching display name", async () => {
+    const refuse = async (text: string) => {
+      const command = await dispatcher.submitCommand({ clientId: text, text });
+      expect(command).toMatchObject({ status: "failed", plan: { track: "A", intent: "ambiguous" } });
+    };
+    for (const deviceName of ["Self", "本机", localPort.deviceId]) {
+      remotePort = { ...remotePort, deviceName };
+      await refuse(`@${deviceName}/gpu-worker check`);
+    }
+    const remote = await remotePort.getDigest();
+    const pm = remote.digest!.pms[0]!;
+    for (const name of ["#42", "pm#42", "PROJECT#42"]) {
+      remotePort.getDigest = async () => ({ ...remote, digest: { ...remote.digest!, pms: [{ ...pm, name }] } });
+      await refuse(`@dev-linux/${name} check`);
+    }
+    expect(driver.started).toHaveLength(0);
+    expect(remoteOps).toEqual([]);
+    expect(ledger.messagesBefore(pm1ConvId, Number.MAX_SAFE_INTEGER).messages.filter(m => m.sender === "user")).toEqual([]);
+    await dispatcher.submitCommand({ clientId: "chosen", text: "check", target: { deviceId: "dev-linux", pmId: pm.pmId } });
+    expect(remoteOps).toMatchObject([{ kind: "pm.forward", pmId: pm.pmId }]);
+  });
+
+  it("does not interpret a structured device id as a computer name", async () => {
+    const failed = await dispatcher.submitCommand({ clientId: "wrong-device", text: "Check", target: { deviceId: "MacStudio", pmId: pm1Id } });
+    expect(failed.status).toBe("failed");
+    expect(driver.started).toHaveLength(0);
+    expect(ledger.messagesBefore(pm1ConvId, Number.MAX_SAFE_INTEGER).messages.filter(m => m.sender === "user")).toEqual([]);
+  });
+
   it("Track A: @设备名/项目名 and @唯一项目名 pass through at 0 tokens, while @tanstack/react-query falls through to Track B", async () => {
     // 1. @LinuxBox/gpu-worker <正文> -> remote port, 0 LLM
     const remoteCmd = await dispatcher.submitCommand({
@@ -414,7 +462,7 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
     const msgs = ledger.messagesBefore(pm1ConvId, Number.MAX_SAFE_INTEGER).messages.filter((m) => m.sender === "user");
     expect(msgs.at(-1)?.text).toBe("检查一下构建脚本");
 
-    // 3. Offline known device @LinuxBox/gpu-worker -> fails immediately at 0 LLM, then retryCommand succeeds once online!
+    // No verified identity exists to retry.
     remoteOnline = false;
     const offlineCmd = await dispatcher.submitCommand({
       clientId: "cid-at-offline",
@@ -425,17 +473,16 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
     expect(offlineCmd.error).toContain("离线");
 
     remoteOnline = true;
-    const retried = await dispatcher.retryCommand(offlineCmd.id, firstRetry("retry-offline"));
+    await expect(dispatcher.retryCommand(offlineCmd.id, firstRetry("retry-offline"))).rejects.toThrow("选择项目");
     expect(driver.started).toHaveLength(0);
-    expect(retried.status).toBe("dispatched");
-    expect(remoteOps.at(-1)).toMatchObject({
-      kind: "pm.forward",
-      text: "恢复后跑基准测试",
-    });
+    expect(remoteOps).toHaveLength(1);
 
     // 4. Scoped npm package @tanstack/react-query is NOT a device -> falls through to Track B!
     driver.onTurn = async ({ sessionId, input, emit }) => {
       const commandId = sandboxGuard.commandOf(sessionId)!;
+      await expect(dispatcher.handleAgentDispatch(sessionId, commandId, {
+        op: "pm", device: "MacStudio", pmId: pm1Id, verbatim: true,
+      })).rejects.toThrow("找不到目标设备");
       await dispatcher.handleAgentDispatch(sessionId, commandId, {
         op: "pm",
         device: "self",
@@ -631,10 +678,13 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
     });
     expect(driver.started).toHaveLength(0);
     expect(ambigCmd.status).toBe("failed");
-    expect(ambigCmd.error).toContain("请用 @设备名/项目名 指定");
+    expect(ambigCmd.error).toContain("选择项目");
 
     // 2. Track B dispatches to self (succeeds) + LinuxBox (offline -> fails); retryCommand only retries LinuxBox!
     remoteOnline = false;
+    await expect(dispatcher.retryCommand(ambigCmd.id, firstRetry("retry-ambiguous"))).rejects.toThrow("选择项目");
+    expect(ledger.getRouterCommand(ambigCmd.id)?.plan?.retryId).toBeUndefined();
+    expect(ledger.messagesBefore(dupPm.conversation.id, Number.MAX_SAFE_INTEGER).messages.filter(m => m.sender === "user")).toEqual([]);
     driver.onTurn = async ({ sessionId, input, emit }) => {
       const commandId = sandboxGuard.commandOf(sessionId)!;
       await dispatcher.handleAgentDispatch(sessionId, commandId, {

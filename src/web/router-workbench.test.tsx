@@ -1302,10 +1302,9 @@ describe("时间流：指令回合", () => {
     // 按时间从上到下
     await waitFor(() => expect(turns().map((t) => t.querySelector(".t-own")!.textContent)).toEqual(["让小林检查一下缓存上限", "开个 Piece 查慢测", "让阿青回滚"]));
 
-    // 项目经理：整行是一个按钮，名字、项目名、设备名用间距隔开，不用拼接符
     const pmTurn = turnOf("让小林检查一下缓存上限");
-    const pmRow = within(pmTurn).getByRole("button", { name: /小林/ });
-    expect(pmRow).toHaveTextContent("MacBook");
+    const pmRow = within(pmTurn).getByRole("button", { name: /agent-hub/ });
+    expect(pmRow.textContent).toBe("agent-hub");
     expect(pmRow.textContent).not.toMatch(/[·|/]/);
     // 轨道 A 成功：回执那句话和去向行重复，不画；也就没有复制键
     expect(within(pmTurn).queryByText(/已转给本机/)).toBeNull();
@@ -1327,7 +1326,7 @@ describe("时间流：指令回合", () => {
     await backToRouter();
 
     // 远端设备
-    await user.click(within(turnOf("让阿青回滚")).getByRole("button", { name: /阿青/ }));
+    await user.click(within(turnOf("让阿青回滚")).getByRole("button", { name: /tokyo-svc/ }));
     expect(window.location.hash).toBe(`#/d/${TOKYO_ID}/c/2`);
   });
 
@@ -1374,7 +1373,7 @@ describe("时间流：指令回合", () => {
 
     // 已成功的去向行照常；这种情况不给 Retry
     const partialTurn = turnOf("两个项目都说一声");
-    expect(within(partialTurn).getByRole("button", { name: /小林/ })).toBeInTheDocument();
+    expect(within(partialTurn).getByRole("button", { name: /agent-hub/ })).toBeInTheDocument();
     expect(within(partialTurn).getByText("Router didn’t reach everyone")).toBeInTheDocument();
     expect(within(partialTurn).queryByRole("button", { name: "Try again" })).toBeNull();
 
@@ -1410,6 +1409,19 @@ describe("时间流：指令回合", () => {
     expect(await within(turn).findByText("已经停掉了。")).toBeInTheDocument();
     expect(within(turn).queryByText("Working")).toBeNull();
     expect(turns()).toHaveLength(2);
+  });
+
+  it("requires a new selection after an ambiguous direct command", async () => {
+    const failed = makeCommandRecord({
+      status: "failed", inputText: "@Orders 0007", dispatched: null,
+      plan: { track: "A", intent: "ambiguous", actions: [], reply: "" },
+    });
+    const { localApi } = installFleet({ local: makeSnapshot({ router: { ...emptyRouterSlice(), commands: [failed] } }) });
+    await openRouter();
+    const turn = await waitFor(() => turnOf(failed.inputText));
+    expect(turn).toHaveTextContent("Type @ and choose a project");
+    expect(within(turn).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(localApi.callsTo("POST", /retry$/)).toEqual([]);
   });
 
   it("底部复用 DraftComposer：@ 选了目标也走 postRouterCommand 并带 target（不再直接发到目标对话），不带 @ 走自然语言发令；发出去立刻有气泡，切换路由保留草稿", async () => {
@@ -1701,7 +1713,8 @@ describe("a Router message for a project on another computer", () => {
       await pressSettled(screen.getByRole("button", { name: "Send" }));
       await replaceProject(tokyoApi);
       await act(async () => finishUpload());
-      expect(await screen.findByText("Couldn’t upload spec.txt")).toHaveAttribute("title", expect.stringContaining("isn't available right now"));
+      expect(await screen.findByText(/isn.t available right now/)).toBeInTheDocument();
+      expect(screen.queryByText("Couldn’t upload spec.txt")).toBeNull();
       expect(input()).toHaveValue("deploy this");
       expect(screen.getByRole("button", { name: "Remove spec.txt" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /^To Selected project/ })).toBeInTheDocument();
@@ -1805,7 +1818,7 @@ describe("时间流：转交回复", () => {
     act(() => localSocket().push(messageChange(40, "message.created", makeMessage({ id: 120, text: "无关的新消息" }))));
     expect(renders.markdown.filter((t) => t.includes("项目经理的回答")).length - before).toBe(0);
 
-    const head = within(turnOf("东京的问题")).getAllByRole("button", { name: /阿青/ }).find((b) => !b.closest(".nc-workers"))!;
+    const head = within(turnOf("东京的问题")).getAllByRole("button", { name: /tokyo-svc/ }).find((b) => !b.closest(".nc-workers"))!;
     await user.click(head);
     expect(window.location.hash).toBe(`#/d/${TOKYO_ID}/c/2`);
   });

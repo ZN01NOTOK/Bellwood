@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, renderHook, screen } from "@testing-library/react";
 import { createStore } from "zustand";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -11,7 +11,6 @@ import {
   type AgentVendor,
   type Message,
   type SessionState,
-  type WorkerPick,
 } from "../shared/index.ts";
 import { WIN32_READONLY_NEEDS_MXC_MESSAGE, WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../shared/errors.ts";
 import { localClient } from "./client.ts";
@@ -26,7 +25,7 @@ import type { RouterTurnDestination } from "./router-stream.ts";
 import { failingHealthForConversation, messageVendorOf, type WorkerOutcome } from "./selectors.ts";
 import { applyChange, initialState, type ConversationView, type HubState } from "./state.ts";
 import { describeSystemEvent } from "./system-events.ts";
-import type { DraftSlot, StagedFiles } from "./upload.ts";
+import { useDraftStore, type StagedFiles } from "./upload.ts";
 import {
   healthChange,
   makeConversation,
@@ -43,32 +42,6 @@ import {
   messageChange,
   sessionChange,
 } from "./test-utils.ts";
-
-function emptyDraftSlot(): DraftSlot {
-  const store = createStore<string>(() => "");
-  const pick = createStore<WorkerPick | null>(() => null);
-  const target = createStore<string | null>(() => null);
-  const heldTarget = createStore(() => null);
-  const focusRev = createStore<number>(() => 0);
-  return {
-    store,
-    get: () => store.getState(),
-    set: (value) => store.setState(value),
-    clearIfMatch: () => {},
-    subscribe: (listener) => store.subscribe(listener),
-    pick,
-    getPick: () => pick.getState(),
-    setPick: (next) => pick.setState(next),
-    clearPickIfMatch: () => {},
-    target,
-    getTarget: () => target.getState(),
-    setTarget: (key) => target.setState(key),
-    clearTargetIfMatch: () => {},
-    heldTarget,
-    focusRev,
-    restore: () => {},
-  };
-}
 
 function emptyStagedFiles(): StagedFiles {
   return {
@@ -572,6 +545,7 @@ describe("vendor error attribution and health alerts (web acceptance)", () => {
       }).meta as WorkerOutcome["line"],
       reportBody: null,
     };
+    const draft = renderHook(() => useDraftStore<number>(false).of(70)).result.current;
     const workerView = render(
       <DeviceScope client={localClient} server={serverInfoFor("win32")}>
         <WorkerConversation
@@ -583,7 +557,7 @@ describe("vendor error attribution and health alerts (web acceptance)", () => {
           pending={[]}
           session={makeSession({ sessionId: 300, conversationId: 70, vendor: "agy", status: "running", activity: "idle" })}
           older={undefined}
-          draft={emptyDraftSlot()}
+          draft={draft}
           staging={emptyStagedFiles()}
           notices={null}
           onSend={() => {}}

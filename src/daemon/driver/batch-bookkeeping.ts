@@ -1,4 +1,5 @@
 // Batch note prefix taking/restoring and delivery/processing/untaken bookkeeping for BaseSessionDriver.
+import { appendDeliverySuffix } from "../../shared/pm-agenda.ts";
 import {
   CRASH_RECOVERY_NOTE,
   HANDOVER_DELIVERY_SUFFIX_RESERVE_BYTES,
@@ -117,19 +118,31 @@ export function restoreDroppedBatch<
   batch.notes.preamble?.restore();
 }
 
+export function readBatchFacts<TProc extends BaseProc<any>, TBatch extends BaseBatch, T>(
+  st: BaseSessionState<TProc, TBatch>, batch: TBatch, read: () => T,
+): T {
+  try { return read(); } catch (error) {
+    restoreDroppedBatch(st, batch);
+    if (batch.riders) st.pending.unshift(...batch.riders);
+    throw error;
+  }
+}
+
 export function takeBatchDeliverySuffix<
   TProc extends BaseProc<any>,
   TBatch extends BaseBatch,
   TState extends BaseSessionState<TProc, TBatch>,
->(st: TState, batch: TBatch, deliverySuffix: DriverOptions["deliverySuffix"]): string {
+>(st: TState, batch: TBatch, deliverySuffix: DriverOptions["deliverySuffix"]) {
   const messageId = batch.messageIds.at(-1);
-  if (messageId === undefined) return "";
-  const suffix = deliverySuffix?.(st.id, batch.messageIds, batch.notes.preamble?.note ?? undefined);
+  if (messageId === undefined) return { text: "", priority: undefined };
+  const suffix = readBatchFacts(st, batch, () => deliverySuffix?.(st.id, batch.messageIds, batch.notes.preamble?.note ?? undefined));
   if (suffix?.agenda === undefined) delete batch.agenda;
   else batch.agenda = { messageId, footer: suffix.agenda };
   if (suffix?.memoryReminder === undefined || suffix.memoryReminder.length === 0) delete batch.memoryReminder;
   else batch.memoryReminder = { messageId, owners: suffix.memoryReminder };
-  return suffix?.text ?? "";
+  const priority = batch.source === "system" ? suffix?.priority : undefined;
+  const text = suffix?.text ?? "";
+  return { priority, text: priority ? appendDeliverySuffix(priority.text, text) : text };
 }
 
 export function markBatchDelivered<

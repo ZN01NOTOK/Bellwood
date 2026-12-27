@@ -72,6 +72,14 @@ const UI_GUARD_SOURCES = [
 ];
 
 export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
+  {
+    testFile: "src/daemon/ledger/group-receipt.test.ts",
+    include: [
+      "src/daemon/{handlers,daemon}.ts", "src/daemon/driver/{base-driver,batch-bookkeeping,driver-helpers}.ts",
+      "src/daemon/ledger/{group-status,task-groups,notice-currency,pm-delivery,messages,turns,sessions,handover}.ts",
+      "src/daemon/ledger/workers/{lifecycle,lines,sandbox,worktree}.ts", "src/vendors/claude/driver.ts",
+    ],
+  },
   { testFile: "test/ui-view-guard.test.ts", include: UI_GUARD_SOURCES },
   { testFile: "scripts/ui-debt-check.test.ts", include: [...UI_GUARD_SOURCES, "test/ui-hig-guard.ts", "test/css-guard.ts"] },
   ...SANDBOX_POLICY_SUITES.map((testFile) => ({ testFile, include: SANDBOX_POLICY_SOURCES, exclude: ["**/*.test.ts"] })),

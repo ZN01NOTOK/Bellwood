@@ -1,4 +1,4 @@
-import { assertOpen, changeStatus, groupReminder, hasLiveMember, idleChanges, markLastEnd } from "./group-status.ts";
+import { graphWorkerSql, assertOpen, changeStatus, groupReminder, hasLiveMember, idleChanges, markLastEnd } from "./group-status.ts";
 import { assertWorkCaller, loadRequest, priorReceipt } from "./work-requests.ts";
 import type { AgentSessionRow } from "../../shared/domain.ts";
 import type { GroupEdit, GroupReceipt, TaskGroup } from "../../shared/task-groups.ts";
@@ -78,10 +78,6 @@ function join(db: Db, group: TaskGroup, workerId: number, at: number, from?: num
     group.id, at, workerId, from ?? null, group.name, workerId, workerId);
   db.run("DELETE FROM worker_group_labels WHERE worker_id=?", workerId);
 }
-
-export const graphWorkerSql = (alias: "w" | "workers") =>
-  `(EXISTS(SELECT 1 FROM graph_worker_evidence WHERE worker_id=${alias}.id)
-    OR (${alias}.review_json IS NOT NULL AND NOT EXISTS(SELECT 1 FROM worker_review_requests WHERE worker_id=${alias}.id)))`;
 
 function requireMember(db: Db, project: ProjectDbRow, id: number, endedOnly: boolean) {
   const worker = db.get<{ kind: string; status: string; graph: number }>(

@@ -931,3 +931,21 @@ describe("PiDriver：单轮内错误自动重试恢复与耗尽", () => {
   });
 });
 
+
+it("takes system priority after checking capabilities on a Pi steer", async () => {
+  let phase = "before";
+  const h = makePiHarness({
+    capabilityFingerprint: async () => { phase = "checked"; return "same"; },
+    driver: { deliverySuffix: () => ({ text: "extra", priority: { text: phase, required: true } }) },
+  });
+  const hold = join(h.dir, "hold");
+  h.fake.updateScript({ turns: [{ holdFile: hold, tools: [{ id: "bash", name: "bash", arguments: {} }] }] });
+  const row = h.addSession();
+  await h.driver.send(row.id, { messageIds: [1], source: "user", text: "Start" });
+  await h.waitFor("agent.tool");
+  phase = "before";
+  await h.driver.send(row.id, { messageIds: [2], source: "system", text: "End" });
+  writeFileSync(hold, "");
+  await h.waitFor("turn.ended");
+  expect(h.rpcIn().filter(r => r.type === "prompt").map(r => r.message)).toEqual(["Start\n\nextra", "End\n\nchecked\n\nextra"]);
+});

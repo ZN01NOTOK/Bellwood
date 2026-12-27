@@ -1,3 +1,5 @@
+import { workerEventOf, workerMessageDedupeKey, type Message } from "../../shared/domain.ts";
+import { workerLineText } from "../../shared/worker.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import type { TaskGroup } from "../../shared/task-groups.ts";
 import type { Db } from "../store/index.ts";
@@ -34,9 +36,46 @@ export function markLastEnd(db: Db, workerId: number) {
   ) AND status='open' AND NOT EXISTS(${LIVE_MEMBER})`, workerId, workerId).changes > 0;
 }
 
-export function pendingGroupReminder(db: Db, workerId: number) {
-  const group = db.get<{ id: number }>("SELECT id FROM task_group_status WHERE reminder_worker_id=?", workerId);
-  return group ? groupReminder(group.id) : "";
+export const graphWorkerSql = (alias: "w" | "workers") =>
+  `(EXISTS(SELECT 1 FROM graph_worker_evidence WHERE worker_id=${alias}.id)
+    OR (${alias}.review_json IS NOT NULL AND NOT EXISTS(SELECT 1 FROM worker_review_requests WHERE worker_id=${alias}.id)))`;
+
+export function pendingGroupReminder(db: Db, messageId: number, sessionId: number) {
+  const row = db.get<{
+    id: number; event: "ended" | "worktree_failed"; purpose: string | null; rejected: number;
+    title: string; text: string; legacy: number; worker_id: number; dedupe_key: string;
+  }>(`SELECT g.id, m.worker_id, m.dedupe_key, m.meta ->> '$.event' event, m.meta ->> '$.endPurpose' purpose,
+      json_type(m.meta,'$.endPurpose') IS NULL legacy, w.title, m.text,
+      EXISTS(SELECT 1 FROM worker_sandbox_approvals WHERE worker_id=w.id AND status='rejected') rejected
+    FROM messages m JOIN workers w ON w.id=m.worker_id AND w.pm_conversation_id=m.conversation_id
+    JOIN task_group_status g ON g.reminder_worker_id=w.id
+    JOIN task_groups t ON t.id=g.id AND t.pm_id=w.pm_id
+    JOIN agent_sessions s ON s.id=m.session_id AND s.conversation_id=m.conversation_id AND s.pm_id=w.pm_id
+    WHERE m.id=? AND m.session_id=? AND m.sender='system' AND m.kind='worker'
+      AND m.status IN ('queued','delivered','processing') AND json_valid(m.meta)
+      AND m.meta ->> '$.event' IN ('ended','worktree_failed') AND m.meta -> '$.workerId'=CAST(w.id AS TEXT)
+      AND m.meta -> '$.workerConversationId'=CAST(w.worker_conversation_id AS TEXT)
+      AND w.kind='task' AND w.status='ended' AND NOT ${graphWorkerSql("w")}
+      AND s.role='pm' AND s.status NOT IN ('ended','broken')
+      AND s.id=(SELECT id FROM agent_sessions WHERE conversation_id=m.conversation_id ORDER BY generation DESC LIMIT 1)
+      AND NOT EXISTS(SELECT 1 FROM pm_archives WHERE pm_id=w.pm_id)
+      AND NOT EXISTS(SELECT 1 FROM turn_inputs WHERE message_id=m.id AND taken_at IS NOT NULL)
+      AND g.status='open' AND NOT EXISTS(${LIVE_MEMBER})`, messageId, sessionId);
+  if (!row || row.dedupe_key !== workerMessageDedupeKey(row.worker_id, row.event, null)) return;
+  if (row.event === "worktree_failed" || row.rejected) return { text: groupReminder(row.id), required: false };
+  // Before purpose was recorded a pruned rejection also looked like an ordinary end.
+  if (row.purpose === "empty_group" || (row.legacy && row.text === workerLineText({
+    title: row.title, event: "ended", readonly: false, status: null, summary: null,
+  }))) return { text: groupReminder(row.id), required: true };
+}
+
+export function consumeGroupReminder(db: Db, message: Message) {
+  if (message.sender !== "system") return;
+  const line = workerEventOf(message);
+  if ((line?.event === "ended" || line?.event === "worktree_failed") && line.workerId === message.workerId &&
+      message.dedupeKey === workerMessageDedupeKey(line.workerId, line.event, null)) {
+    db.run("UPDATE task_group_status SET reminder_worker_id=NULL WHERE reminder_worker_id=?", line.workerId);
+  }
 }
 
 // Each counter lives as long as its group, even if another project or a Worker conversation is purged.

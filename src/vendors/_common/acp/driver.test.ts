@@ -2593,3 +2593,74 @@ describe("AcpSessionDriver steerInterrupt (Cancel-and-Continue)", () => {
     });
   });
 });
+
+describe.each([["agy", 120], ["deepseek", 160]] as const)("priority suffix on %s", (vendor, kib) => {
+  const cap = kib * 1024;
+  const body = "正文🙂";
+  const priority = "请核对🧭";
+
+  it.each([-1, 0, 1])("keeps priority and acknowledges only written extras at cap offset %i", async offset => {
+    const base = [body, priority].join("\n\n");
+    const text = "x".repeat(cap + offset - Buffer.byteLength(base) - 2);
+    const h = track(makeAcpHarness({
+      config: { vendor, session: { systemPromptInjection: "never" } },
+      driverOptions: {
+        deliverySuffix: () => ({
+          text, priority: { text: priority, required: true },
+          agenda: { kind: "snapshot", version: 1, lines: [], text },
+          memoryReminder: [{ ownerKey: "pm:1", digest: "a" }],
+        }),
+      },
+    }));
+    const row = h.addSession({ vendor });
+    await h.driver.send(row.id, { messageIds: [7], source: "system", text: body });
+    await h.waitFor("turn.ended");
+    const wire = h.logs().find(e => e.event === "session/prompt")!.blocks as string[];
+    expect(wire).toEqual([offset > 0 ? base : base + "\n\n" + text]);
+    const [event] = h.of("message.delivered");
+    expect(!!event?.agenda).toBe(offset <= 0);
+    expect(!!event?.memoryReminder).toBe(offset <= 0);
+  });
+
+  it.each([true, false])("counts the system block when priority alone overflows (required=%s)", async required => {
+    const log = vi.fn();
+    const h = track(makeAcpHarness({
+      config: { vendor }, systemPrompt: "安全约束",
+      driverOptions: { log, deliverySuffix: () => ({ text: "", priority: { text: "x".repeat(cap - 12), required } }) },
+    }));
+    const row = h.addSession({ vendor });
+    await h.driver.send(row.id, { messageIds: [9], source: "system", text: body });
+    if (required) {
+      expect(h.of("driver.error")).toMatchObject([{ code: "invalid_input", messageIds: [9] }]);
+      expect(h.of("message.delivered")).toEqual([]);
+      expect(h.logs().some(e => e.event === "session/prompt")).toBe(false);
+    } else {
+      await h.waitFor("turn.ended");
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("message 9: omitted priority suffix"));
+      const wire = h.logs().find(e => e.event === "session/prompt")!.blocks as string[];
+      expect(wire[0]).toContain(body);
+      expect(wire[0]).toContain("安全约束");
+      expect(wire[0]).not.toContain("xxx");
+    }
+  });
+});
+
+it("drops a preamble-only agenda receipt after shortening the opening brief", async () => {
+  const prompt = "OPEN".repeat(32 * 1024);
+  const h = track(makeAcpHarness({
+    config: { vendor: "deepseek", session: { systemPromptInjection: "never" } },
+    driverOptions: {
+      sessionPreamble: vi.fn().mockReturnValueOnce(prompt).mockReturnValue("short"),
+      deliverySuffix: () => ({
+        text: "", priority: { text: "Keep", required: true },
+        agenda: { kind: "snapshot", version: 1, lines: [], text: "" },
+      }),
+    },
+  }));
+  const row = h.addSession({ vendor: "deepseek" });
+  const body = "a".repeat(40 * 1024);
+  await h.driver.send(row.id, { messageIds: [77], source: "system", text: body });
+  await h.waitFor("turn.ended");
+  expect(h.logs().find(e => e.event === "session/prompt")!.blocks).toEqual(["short\n\n" + body + "\n\nKeep"]);
+  expect(h.of("message.delivered")[0]?.agenda).toBeUndefined();
+});

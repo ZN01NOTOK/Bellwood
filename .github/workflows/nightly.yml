@@ -67,7 +67,7 @@ jobs:
           BELLWOOD_REQUIRE_REAL_CLI: claude,codex,pi,deepseek
         run: |
           export PATH="$RUNNER_TEMP/mock-cli-tools/node_modules/.bin:$PATH"
-          pnpm exec vitest run --project=node test/mock-llm/real-cli-e2e.test.ts --reporter=verbose --reporter=github-actions --reporter=junit --outputFile.junit=vitest-nightly-real-cli.xml
+          pnpm exec vitest run --project=node test/mock-llm/real-cli-e2e.test.ts test/mock-llm/real-cli-worktree.test.ts --reporter=verbose --reporter=github-actions --reporter=junit --outputFile.junit=vitest-nightly-real-cli.xml
 
       - name: Check Codex app-server JSON Schema drift (pinned vs latest)
         run: |

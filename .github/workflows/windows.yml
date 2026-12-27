@@ -354,7 +354,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $binDir = Join-Path $env:RUNNER_TEMP "mock-cli-tools\node_modules\.bin"
           $env:PATH = "$binDir;$env:PATH"
-          pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts --reporter=verbose --reporter=github-actions --reporter=junit --outputFile.junit=vitest-windows-mock-llm.xml
+          pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts test/mock-llm/real-cli-worktree.test.ts --reporter=verbose --reporter=github-actions --reporter=junit --outputFile.junit=vitest-windows-mock-llm.xml
 
       - name: Upload Windows mock-LLM diagnostics on failure
         if: failure()

@@ -318,6 +318,8 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     testFile: "test/smoke/ledger-access.test.ts",
     include: ["test/smoke/**", "src/daemon/store/**"],
   },
+  { testFile: "test/mock-llm/real-cli-e2e.test.ts", include: ["test/mock-llm/real-cli-fixture.ts"] },
+  { testFile: "test/mock-llm/real-cli-worktree.test.ts", include: ["test/mock-llm/real-cli-fixture.ts"] },
   {
     testFile: "test/mock-llm/codex-schema-drift.acceptance.test.ts",
     include: ["test/mock-llm/**", "src/vendors/codex/**", ".github/workflows/nightly.yml"],

@@ -1,3 +1,6 @@
+import type { HistoryEntry } from "./handover-budget.ts";
+import type { Db } from "../store/index.ts";
+import { askHistoryStatus } from "./ask-history.ts";
 import { agentTextOf } from "../../shared/attachments.ts";
 import {
   askOf,
@@ -75,11 +78,10 @@ export const SYSTEM_EVENT_IN_SWITCH_LOG: Readonly<Record<SystemMessageMeta["even
   "turn.continued": false,
 };
 
-export function formatPmAgentText(message: Message): string {
+export function formatPmAgentText(message: Message, db?: Db): string {
   const ask = askOf(message);
   if (ask === null) return message.text;
-  const statusLabel =
-    ask.chosenOption !== undefined ? `已选「${ask.chosenOption}」` : ask.answered === true ? "已回答" : "待用户确认";
+  const statusLabel = askHistoryStatus(message, ask, db);
   if (ask.options !== undefined && ask.options.length > 0) {
     const optsLabel = ask.options
       .map((opt, idx) => `${idx + 1}. ${opt}${ask.recommended === opt ? "（推荐）" : ""}`)
@@ -90,7 +92,12 @@ export function formatPmAgentText(message: Message): string {
   return `${message.text}\n[状态：${statusLabel}]`;
 }
 
-export function formatGenerationMessage(message: Message, targetSessionId: SessionId): string | null {
+interface HistoryContext {
+  db?: Db;
+  forkTime?: number;
+}
+
+export function formatGenerationMessage(message: Message, targetSessionId: SessionId, context: HistoryContext = {}): string | null {
   if (message.status === "queued" || message.status === "cancelled") return null;
   if (message.sessionId === targetSessionId && message.status !== null && TARGET_IN_FLIGHT.has(message.status)) {
     return null;
@@ -101,7 +108,10 @@ export function formatGenerationMessage(message: Message, targetSessionId: Sessi
   }
   if (message.sender === "agent") {
     if (message.kind !== "text" || isHandoverTraffic(message)) return null;
-    return `你：${formatPmAgentText(message)}`;
+    if (context.forkTime !== undefined && message.updatedAt > context.forkTime && askOf(message)) {
+      return `你：${message.text}\n[状态：分叉时状态未知]`;
+    }
+    return `你：${formatPmAgentText(message, context.db)}`;
   }
   if (message.sender === "system" && message.kind === "worker") {
     const wm = workerEventOf(message);
@@ -120,15 +130,15 @@ export function formatGenerationMessage(message: Message, targetSessionId: Sessi
 
 export function collectGenerationEntriesNewestFirst(
   messagesNewestFirst: Iterable<Message>,
-  options: {
+  options: HistoryContext & {
     targetSessionId: SessionId;
     maxBytes?: number;
     maxScanRows?: number;
   },
-): { entries: string[]; truncated: boolean; scannedRows: number } {
+): { entries: HistoryEntry[]; truncated: boolean; scannedRows: number } {
   const maxBytes = options.maxBytes ?? VENDOR_SWITCH_CONTEXT_MAX_BYTES;
   const maxScanRows = options.maxScanRows ?? VENDOR_SWITCH_MESSAGE_SCAN_LIMIT;
-  const entries: string[] = [];
+  const entries: HistoryEntry[] = [];
   let collectedBytes = 0;
   let scannedRows = 0;
   let truncated = false;
@@ -139,11 +149,12 @@ export function collectGenerationEntriesNewestFirst(
       break;
     }
     scannedRows += 1;
-    const formatted = formatGenerationMessage(message, options.targetSessionId);
+    const formatted = formatGenerationMessage(message, options.targetSessionId, options);
     if (formatted === null) continue;
-    entries.push(formatted);
+    entries.push(message.sender === "user" || message.sender === "agent"
+      ? { messageId: message.id, sender: message.sender, text: formatted } : formatted);
     collectedBytes += (entries.length > 1 ? 2 : 0) + Buffer.byteLength(formatted, "utf8");
-    // Keep one entry past maxBytes so assembleBudgetedPreamble observes truncation and can tail-slice it.
+    // Keep one entry past maxBytes so assembleBudgetedPreamble observes truncation.
     if (collectedBytes > maxBytes) {
       truncated = true;
       break;

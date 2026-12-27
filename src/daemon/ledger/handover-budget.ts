@@ -11,8 +11,8 @@ import {
   SKILL_CARRYOVER_INDEX_MAX_BYTES,
   SKILL_CARRYOVER_LIST_MAX,
 } from "../../shared/limits.ts";
+import { HUB_COMMAND } from "../../shared/names.ts";
 import { handoverMaxSingleMessageBytesOf } from "../../shared/vendors.ts";
-import { OMITTED_MARK } from "./handover-recent.ts";
 
 export type LoadedSkillSource = "user" | "model";
 
@@ -33,6 +33,8 @@ export interface SkillIndexInput {
   readonly missing: readonly MissingSkillEntry[];
 }
 
+export type HistoryEntry = string | { messageId: number; sender: "user" | "agent"; text: string };
+
 export interface HandoverPreambleSections {
   readonly header: string;
   readonly skillsIndex: string | null;
@@ -42,7 +44,7 @@ export interface HandoverPreambleSections {
   readonly userWordsEntriesNewestFirst?: readonly string[];
   readonly userWordsTruncatedHint?: string;
   readonly historyHeading: string;
-  readonly historyEntriesNewestFirst: readonly string[];
+  readonly historyEntriesNewestFirst: readonly HistoryEntry[];
   readonly historyEmptyText: string;
   readonly historyTruncatedHint: string;
   readonly reportsHeading?: string;
@@ -85,7 +87,6 @@ const SKILLS_INDEX_INTRO = "以下是上一个会话用过的技能路径，不�
 const MISSING_SKILLS_PREFIX = "读不到了（文件没了或不在技能目录里）：";
 const SUMMARY_CUT_NOTE = "\n\n（交接摘要已按预算截断）";
 const LEGACY_CUT_NOTE = "\n\n（旧版开场说明超长，已按预算截断）";
-const SPEAKER_PREFIX_RE = /^(?:用户：|你：|\[(?:\d{4}-\d{2}-\d{2} )?#\d+\] )/u;
 const SEP_BYTES = 2;
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
@@ -128,25 +129,6 @@ export function sliceUtf8HeadSafe(text: string, maxBytes: number): string {
     end += step;
   }
   return clean.slice(0, end);
-}
-
-export function sliceUtf8TailSafe(text: string, maxBytes: number): string {
-  if (!Number.isFinite(maxBytes) || maxBytes <= 0 || text.length === 0) return "";
-  const limit = Math.floor(maxBytes);
-  const clean = stripLoneSurrogates(text);
-  if (utf8Bytes(clean) <= limit) return clean;
-  let used = 0;
-  let start = clean.length;
-  while (start > 0) {
-    const code = clean.charCodeAt(start - 1);
-    const isPair = code >= 0xdc00 && code <= 0xdfff && start >= 2;
-    const step = isPair ? 2 : 1;
-    const bytes = isPair ? 4 : code <= 0x7f ? 1 : code <= 0x7ff ? 2 : 3;
-    if (used + bytes > limit) break;
-    used += bytes;
-    start -= step;
-  }
-  return clean.slice(start);
 }
 
 function extractRawDescriptionValue(lines: readonly string[]): string | null {
@@ -387,23 +369,7 @@ function fitReportsToBudget(heading: string, reports: readonly string[], maxByte
   return `${heading}\n\n${pickedNewestFirst.join("\n")}`;
 }
 
-function sliceHistoryEntryTail(entry: string, maxBytes: number): string {
-  const speakerMatch = SPEAKER_PREFIX_RE.exec(entry);
-  const speakerPrefix = speakerMatch === null ? "" : speakerMatch[0]!;
-  const body = speakerPrefix === "" ? entry : entry.slice(speakerPrefix.length);
-  const omitBytes = utf8Bytes(OMITTED_MARK);
-  const speakerBytes = utf8Bytes(speakerPrefix);
-
-  if (maxBytes > speakerBytes + omitBytes) {
-    const tail = sliceUtf8TailSafe(body, maxBytes - speakerBytes - omitBytes);
-    if (tail !== "") return `${speakerPrefix}${OMITTED_MARK}${tail}`;
-  }
-  if (maxBytes > omitBytes) {
-    const tail = sliceUtf8TailSafe(entry, maxBytes - omitBytes);
-    if (tail !== "") return `${OMITTED_MARK}${tail}`;
-  }
-  return sliceUtf8TailSafe(entry, maxBytes);
-}
+export const historyText = (entry: HistoryEntry) => typeof entry === "string" ? entry : entry.text;
 
 function fitHistoryToBudget(
   sections: Pick<HandoverPreambleSections, "historyHeading" | "historyEntriesNewestFirst" | "historyEmptyText" | "historyTruncatedHint">,
@@ -419,55 +385,30 @@ function fitHistoryToBudget(
     return { text: `${sections.historyHeading}\n\n${sections.historyEmptyText}`, truncated: false };
   }
 
-  let totalAll = 0;
-  let allFit = true;
-  for (let i = 0; i < sections.historyEntriesNewestFirst.length; i++) {
-    totalAll += (i > 0 ? SEP_BYTES : 0) + utf8Bytes(sections.historyEntriesNewestFirst[i]!);
-    if (totalAll > bodyBudget) {
-      allFit = false;
-      break;
-    }
-  }
-  if (allFit) {
-    const chronological = [...sections.historyEntriesNewestFirst].reverse().map(stripLoneSurrogates);
-    return { text: `${sections.historyHeading}\n\n${chronological.join("\n\n")}`, truncated: false };
-  }
-
-  const hint = stripLoneSurrogates(sections.historyTruncatedHint);
-  const hintOverhead = hint !== "" && utf8Bytes(hint) + SEP_BYTES < bodyBudget ? utf8Bytes(hint) + SEP_BYTES : 0;
-  const entriesBudget = bodyBudget - hintOverhead;
   const picked: string[] = [];
   let used = 0;
-  for (const rawEntry of sections.historyEntriesNewestFirst) {
-    const entry = stripLoneSurrogates(rawEntry);
-    const sep = picked.length > 0 ? SEP_BYTES : 0;
-    const left = entriesBudget - used - sep;
-    if (left <= 0) break;
-    const entryBytes = utf8Bytes(entry);
-    if (entryBytes <= left) {
-      picked.push(entry);
-      used += sep + entryBytes;
-      continue;
-    }
-    const sliced = sliceHistoryEntryTail(entry, left);
-    if (sliced !== "") picked.push(sliced);
-    break;
+  for (const raw of sections.historyEntriesNewestFirst) {
+    const entry = stripLoneSurrogates(historyText(raw));
+    const cost = (picked.length ? SEP_BYTES : 0) + utf8Bytes(entry);
+    if (used + cost > bodyBudget) break;
+    picked.push(entry);
+    used += cost;
   }
-
-  if (picked.length === 0) {
-    return hintOverhead > 0
-      ? { text: `${sections.historyHeading}\n\n${hint}`, truncated: true }
-      : { text: null, truncated: true };
+  const omitted = sections.historyEntriesNewestFirst[picked.length];
+  if (omitted !== undefined) {
+    const spare = bodyBudget - used - (picked.length ? SEP_BYTES : 0);
+    const hint = stripLoneSurrogates(sections.historyTruncatedHint);
+    const ref = typeof omitted === "string" ? "" : `（消息已省略，回查用 \`${HUB_COMMAND} search --at ${omitted.messageId}\`）`;
+    if (ref && utf8Bytes(ref) <= spare) picked.push(ref);
+    else if (hint && utf8Bytes(hint) <= spare) picked.push(hint);
   }
-  picked.reverse();
-  const joined = picked.join("\n\n");
-  const body = hintOverhead > 0 ? `${hint}\n\n${joined}` : joined;
-  return { text: `${sections.historyHeading}\n\n${body}`, truncated: true };
+  const text = picked.length ? [sections.historyHeading, ...picked.reverse()].join("\n\n") : null;
+  return { text, truncated: omitted !== undefined };
 }
 
 function estimateChronologicalSectionBytes(
   heading: string,
-  entriesNewestFirst: readonly string[],
+  entriesNewestFirst: readonly HistoryEntry[],
   emptyText: string,
   maxBytes: number,
 ): number {
@@ -477,7 +418,7 @@ function estimateChronologicalSectionBytes(
   }
   let total = headBytes;
   for (let i = 0; i < entriesNewestFirst.length; i++) {
-    total += (i > 0 ? SEP_BYTES : 0) + utf8Bytes(entriesNewestFirst[i]!);
+    total += (i > 0 ? SEP_BYTES : 0) + utf8Bytes(historyText(entriesNewestFirst[i]!));
     if (total >= maxBytes) return maxBytes;
   }
   return total;
@@ -581,12 +522,13 @@ export function assembleBudgetedPreamble(
       sections.historyEmptyText,
       historyMaxBytes + historyHeadingOverhead,
     );
-    const userWordsCap =
-      available >= userWordsCapMax + SEP_BYTES + historyNeed
-        ? userWordsCapMax
-        : historyNeed === 0
-          ? Math.min(userWordsCapMax, available)
-          : Math.min(userWordsCapMax, Math.max(available - historyNeed - SEP_BYTES, Math.floor(available * 0.45)));
+    const newest = sections.historyEntriesNewestFirst[0];
+    // A dated copy or lookup hint must not displace the complete latest user message.
+    const newestBytes = typeof newest === "object" && newest.sender === "user" ? utf8Bytes(newest.text) : 0;
+    const reserve = newestBytes > 0 && newestBytes <= historyMaxBytes && newestBytes + historyHeadingOverhead <= available
+      ? newestBytes + historyHeadingOverhead + SEP_BYTES : 0;
+    const share = Math.max(available - historyNeed - SEP_BYTES, Math.floor(available * 0.45));
+    const userWordsCap = Math.min(userWordsCapMax, share, Math.max(0, available - reserve));
     const fitted = fitHistoryToBudget(
       {
         historyHeading: sections.userWordsHeading,

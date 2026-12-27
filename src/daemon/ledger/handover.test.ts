@@ -1,3 +1,4 @@
+import { historyText } from "./handover-budget.ts";
 import { PM_AGENDA_PREAMBLE_HEADING } from "../../shared/pm-agenda.ts";
 // 换新会话的账本这一半（handover.ts，docs/background-handover-design.md 第 9 节）：跑腿的换成直接调 claimHandover / handoverForked /
 // handoverWritten / handoverFailed。到门槛进队列 → 旧会话空闲时开始复制（记切点）→ 写好了在旧会话两轮之间换代，开场说明定稿；
@@ -30,11 +31,11 @@ import type { Db, SqlValue } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import type { StopEvent } from "./context.ts";
 import { HANDOVER_EMPTY_REASON, HANDOVER_NOT_WRITTEN_TEXT, HANDOVER_STALE_HINT } from "./handover.ts";
-import { OMITTED_MARK, generationMark } from "./handover-recent.ts";
+import { generationMark } from "./handover-recent.ts";
 import { createLedger } from "./index.ts";
 import type { LedgerOptions, SqliteLedger } from "./index.ts";
 import { collectPmContextSnapshot } from "./pm-context-snapshot.ts";
-import { VENDOR_SWITCH_ANCHOR_HINT, VENDOR_SWITCH_TRUNCATED_HINT } from "./vendor-switch-context.ts";
+import { VENDOR_SWITCH_ANCHOR_HINT } from "./vendor-switch-context.ts";
 
 /** 开场说明里“在等用户的提问卡”一节的开头（后面是正文）。 */
 const WAITING_ASKS_HEADING = "\n\n## 在等用户的提问卡（账本实时状态）\n\n";
@@ -707,8 +708,8 @@ describe("没成：失败、超时、空文字、退避", () => {
     });
     expect(snap3.anchor.summaryText).toBe("第一代成功交接锚点正文");
     expect(snap3.anchor.cutMessageId).toBeLessThan(m2);
-    expect(snap3.historyEntriesNewestFirst.join("\n")).toContain("第二代最新要求");
-    expect(snap3.historyEntriesNewestFirst.join("\n")).toContain("好的");
+    expect(snap3.historyEntriesNewestFirst.map(historyText).join("\n")).toContain("第二代最新要求");
+    expect(snap3.historyEntriesNewestFirst.map(historyText).join("\n")).toContain("好的");
 
     // 第 3 代同样连续 3 次自动写交接失败 → 仍沿用最初成功锚点，不套娃滞后提示
     const m3 = post("第三代补充指令");
@@ -768,7 +769,7 @@ describe("没成：失败、超时、空文字、退避", () => {
     });
     expect(snap.anchor.summaryText).toBe("旧版无交接行锚点");
     expect(snap.anchor.cutMessageId).toBeLessThan(mAfter);
-    expect(snap.historyEntriesNewestFirst.join("\n")).toContain("旧版锚点后的关键要求");
+    expect(snap.historyEntriesNewestFirst.map(historyText).join("\n")).toContain("旧版锚点后的关键要求");
   });
 
   it("第 3 次自动写交接失败时旧会话正在回复用户：等超时不作废、切点后超长回复也不退回重试，空闲后自动完成兜底切代", () => {
@@ -1169,21 +1170,21 @@ describe("开场说明里的原话（账本查询）", () => {
     expect(ledger.getMessage(held)!.status).toBe("queued");
   });
 
-  it(`切点之前从新往旧取到 HANDOVER_RECENT_CHARS 字，边界那条留后半截标（前面略）；切点之后的全带（哪怕超过上限）`, () => {
+  it(`切点之前从新往旧取到 HANDOVER_RECENT_CHARS 字，边界那条只留出处；切点之后的全带（哪怕超过上限）`, () => {
     const old = post(`最早的${"甲".repeat(100)}`);
     turn(firstSession, [old], ["乙".repeat(HANDOVER_RECENT_CHARS)]);
     const near = post("切点前最后一句");
     turn(firstSession, [near], ["好"]);
     ledger.renewSession(pmId);
     const job = ledger.claimHandover()!;
-    // 切点之后又聊了很多（超过 3 万字，但没超过作废的上限）
     const after = post(`切点之后${"丙".repeat(HANDOVER_RECENT_CHARS)}`);
     turn(firstSession, [after], ["切点之后的回答"]);
     forkAndWrite(job);
     const recent = ledger.sessionPreamble(sessions()[1]!.id)!.split("## 最近的原话")[1]!;
     expect(recent).toContain(`切点之后${"丙".repeat(HANDOVER_RECENT_CHARS)}`);
     expect(recent).toContain("用户：切点前最后一句\n\n你：好");
-    expect(recent).toContain(`你：${OMITTED_MARK}乙`);
+    expect(recent).not.toContain("乙");
+    expect(recent).toContain("hub search --at");
     expect(recent).not.toContain("最早的");
   });
 
@@ -1486,7 +1487,7 @@ describe("给已有项目经理换厂商", () => {
     expect(messages().filter((m) => systemEventOf(m)?.event === "session.renewed")).toHaveLength(0);
   });
 
-  it("超长本代窗口保底截断与 400K 自动换代切点推进：超过 VENDOR_SWITCH_CONTEXT_MAX_BYTES 安全保留最新尾部，后续满 400K 正常开启新代", () => {
+  it("超长本代窗口保底截断与 400K 自动换代切点推进：超过 VENDOR_SWITCH_CONTEXT_MAX_BYTES 保留超长消息的出处，后续满 400K 正常开启新代", () => {
     const { g2 } = renewNow("第一代摘要底座");
     const earlyInGen2 = post("第二代早期将被保底截掉的消息");
     turn(g2, [earlyInGen2], ["早期回复"]);
@@ -1499,8 +1500,8 @@ describe("给已有项目经理换厂商", () => {
     const preamble = ledger.sessionPreamble(g3)!;
     expect(hasNoLoneSurrogates(preamble)).toBe(true);
     expect(preamble).toContain("第一代摘要底座");
-    expect(preamble).toContain(VENDOR_SWITCH_TRUNCATED_HINT);
-    expect(preamble).toContain("尾部锚点文字");
+    expect(preamble).toContain("hub search --at");
+    expect(preamble).not.toContain("尾部锚点文字");
     expect(preamble).not.toContain("第二代早期将被保底截掉的消息");
 
     // 切到 codex 后继续聊满 400K 自动换代：GenerationAnchor 正常推进到新摘要，切点不被之前切厂商污染

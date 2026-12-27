@@ -105,7 +105,7 @@ export function* recentRowsOf(
       yield {
         id: row.id,
         sender: isUser ? "user" : "agent",
-        text: isUser ? agentTextOf(msg) : formatPmAgentText(msg),
+        text: isUser ? agentTextOf(msg) : formatPmAgentText(msg, db),
         generation: row.generation ?? 1,
         createdAt: row.created_at,
       };
@@ -199,7 +199,9 @@ export function buildBudgetedSessionPreamble(input: {
     HANDOVER_USER_WORDS_CHARS,
     HANDOVER_USER_WORDS_ENTRY_MAX_CHARS,
   );
-  const { picked } = pickRecent(recentRowsOf(db, session.conversationId, upTo, session.id), cut, HANDOVER_RECENT_CHARS);
+  const { picked, omittedId } = pickRecent(recentRowsOf(db, session.conversationId, upTo, session.id), cut, HANDOVER_RECENT_CHARS);
+  const history = recentEntriesNewestFirst(picked);
+  if (omittedId !== undefined) history.push(`（更早的消息已省略，回查用 \`${HUB_COMMAND} search --at ${omittedId}\`）`);
   const handoverText = handoverRow?.text ?? renewedRow.text;
   const skills = handoverRow?.skills_section ?? null;
   const transcriptPath =
@@ -225,7 +227,7 @@ export function buildBudgetedSessionPreamble(input: {
       userWordsEntriesNewestFirst,
       userWordsTruncatedHint: USER_WORDS_TRUNCATED_HINT,
       historyHeading: "## 最近的原话",
-      historyEntriesNewestFirst: recentEntriesNewestFirst(picked),
+      historyEntriesNewestFirst: history,
       historyEmptyText: "（没有）",
       historyTruncatedHint: "（注：更早的原话已按消息预算省略，以下为离当前最近的内容）",
       reportsHeading: "## 交接之后到的 Worker 汇报（交接里没有，只列目录）",

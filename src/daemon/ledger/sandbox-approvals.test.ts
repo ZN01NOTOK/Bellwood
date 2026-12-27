@@ -129,8 +129,11 @@ describe("Worker sandbox approval", () => {
     expect(actionsOf(second.id)).toEqual([]);
     expect(actionsOf(normal.id).sort()).toEqual(["session.send", "session.start"]);
     expect(f.ledger.getLaunchContext(sessionIdOf(normal.id)).outerSandboxApproval).toBeUndefined();
+    const status = () => f.ledger.hubCall(f.pm.sessionId, "search", { at: pending.messageId!, around: 0 }).text;
+    expect(status()).toContain("仅本次运行已批准");
     f.ledger.hubCall(f.pm.sessionId, "worker.end", { workerId: first.id });
     expect(f.ledger.getSandboxApproval!(pending.id)?.status).toBe("revoked");
+    expect(status()).toContain("授权已撤销");
     expect((await request(pending.id, APPROVE, cookie)).statusCode).toBe(409);
   });
 

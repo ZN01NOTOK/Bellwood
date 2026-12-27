@@ -99,15 +99,29 @@ describe("waitingCoverage", () => {
   });
 
   it("reports sandbox and app approvals past their own caps without returning more of them", () => {
+    type Approval = { origin: "sandbox" | "app"; approvalId: number; id: number; workerId: number; status: string; appId?: string };
+    const expected: Approval[] = [];
+    let appIndex = 0;
     const insert = (count: number) => {
       const first = f.sandboxed(true);
       for (let i = 0; i < count; i++) {
-        const { workerId } = f.sandboxed(false);
-        f.db.run(`INSERT INTO worker_app_approvals (worker_id, session_id, sandbox_approval_id, pm_id, conversation_id, vendor, process_key,
+        const { workerId, approvalId } = f.sandboxed(false);
+        const appId = `com.app.a${appIndex++}`;
+        const { lastInsertRowid } = f.db.run(`INSERT INTO worker_app_approvals (worker_id, session_id, sandbox_approval_id, pm_id, conversation_id, vendor, process_key,
           app_id, app_name, status, created_at, expires_at, updated_at) VALUES (?, ?, ?, ?, ?, 'codex', 'p', ?, 'App', 'pending', ?, ?, ?)`,
-        workerId, f.sessionOf(first.workerId), first.approvalId, f.pm.pm.id, f.pm.conversation.id, `com.app.a${i}`, f.now(), f.now() + 1_000, f.now());
+        workerId, f.sessionOf(first.workerId), first.approvalId, f.pm.pm.id, f.pm.conversation.id, appId, f.now(), f.now() + 1_000, f.now());
+        const id = Number(lastInsertRowid);
+        expected.push({ origin: "sandbox", approvalId, id: approvalId, workerId, status: "pending" });
+        expected.push({ origin: "app", approvalId: id, id, workerId, status: "pending", appId });
       }
     };
+    const byApproval = (a: Approval, b: Approval) => a.origin.localeCompare(b.origin) || a.approvalId - b.approvalId;
+    const readApprovals = () => readAll(f.ledger, f.pm.pm.id).cards.map((card): Approval => {
+      if (card.origin !== "sandbox" && card.origin !== "app") throw new Error(`Unexpected card: ${card.origin}`);
+      const { id, workerId, status } = card.approval;
+      const row = { origin: card.origin, approvalId: card.approvalId, id, workerId, status };
+      return card.origin === "app" ? { ...row, appId: card.approval.appId } : row;
+    }).sort(byApproval);
     insert(PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX);
     expect(coverage()).toMatchObject({ sandboxTruncated: false, appTruncated: false });
     insert(1);
@@ -115,10 +129,14 @@ describe("waitingCoverage", () => {
     expect(snap.waitingCoverage).toMatchObject({ decisionsTruncated: false, sandboxTruncated: true, appTruncated: true });
     expect(snap.pendingSandboxApprovals).toHaveLength(PENDING_SANDBOX_APPROVALS_SNAPSHOT_MAX);
     expect(snap.pendingAppApprovals).toHaveLength(PENDING_APP_APPROVALS_SNAPSHOT_MAX);
-    expect(readAll(f.ledger, f.pm.pm.id).cards).toHaveLength(102);
+    const before = readApprovals();
+    expect(before).toHaveLength(102);
+    expect(before).toEqual(expected.toSorted(byApproval));
     f.advance(1_000);
     expect(coverage().appTruncated).toBe(false);
-    expect(readAll(f.ledger, f.pm.pm.id).cards).toHaveLength(51);
+    const after = readApprovals();
+    expect(after).toHaveLength(51);
+    expect(after).toEqual(expected.filter(a => a.origin === "sandbox").sort(byApproval));
   });
 });
 

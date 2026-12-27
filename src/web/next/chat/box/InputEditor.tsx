@@ -130,7 +130,9 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const hasWords = !isBlank(value);
   const hasContent = hasWords || files.length > 0;
   // A folder that is still being read would be left behind.
-  const isReady = canWrite && hasContent && !isLocked && !isReading;
+  const [lostChoice, setLostChoice] = useState(false);
+  const needsChoice = lostChoice && draft.getTarget() === ENDED_TARGET;
+  const isReady = canWrite && hasContent && !isLocked && !isReading && !needsChoice;
 
   /** Words and files belong to the question that is there when they are begun, and to nothing that comes later. */
   const put = (text: string, isBegun = !hasWords && !holdsFiles) => {
@@ -148,7 +150,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const suggest = useComposerSuggest({
     onMissingTarget: router && (() => {
       router.onTarget(ENDED_TARGET);
-      staging.track(Promise.reject(new Error("Project unavailable. Choose again.")));
+      setLostChoice(true);
     }),
     source: router?.suggestions ?? ofConversation, guardFileSelection: !router && id !== null,
     value,
@@ -161,6 +163,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
       caretBeforePick.current = null;
     },
     onSelectTarget: router && ((key, text, at) => {
+      setLostChoice(false);
       if (draft.getTarget() === ENDED_TARGET) staging.dismissNotice();
       router.onTarget(key);
       write(text, at);
@@ -239,7 +242,9 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const isUndelivered = last?.status === "failed" && last.meta?.["deliveryConfirmed"] !== true;
   const facts: OwnFacts = {
     computer, staging, pending, retrying, stop,
-    outside: sendError && hasContent ? {
+    outside: needsChoice ? {
+      id: "lost-project", text: "Project unavailable. Choose again.", isOwn: true, dismiss: null,
+    } : sendError && hasContent ? {
       id: `first:${staging.owner}`, text: `Not sent. ${sendError}`, isOwn: true,
       ...(isReady && sendTo(null, written).tooLong === null ? { action: { label: "Try again", run: () => submit() } } : {}),
     } : outside,
@@ -274,7 +279,9 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (isComposing.current || isComposingKey({ isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode })) return;
     if ((rows.length > 0 || menu?.kind === "target" || waitingForFiles || event.key === "Escape") && suggest.handleKey(event)) return event.preventDefault();
-    if (event.key !== "Enter" || event.shiftKey || isTouch()) return;
+    if (event.key !== "Enter" || event.shiftKey) return;
+    if (needsChoice && detectComposerTrigger(value, cursor)?.kind === "file") return event.preventDefault();
+    if (isTouch()) return;
     event.preventDefault();
     if (!event.repeat && isSettled(event)) submit();
   };

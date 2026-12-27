@@ -7,11 +7,6 @@ type Resolution = ({ kind: "matched"; bodyStart: number } & Match) | { kind: "er
 
 const choose = "请在总助输入框键入 @，从列表选择项目后重新发送";
 
-function matches(pm: PmDigestEntry, query: string) {
-  return [pm.name, pm.project?.name, `#${pm.pmId}`, `pm#${pm.pmId}`, pm.project && `project#${pm.project.id}`]
-    .some((name) => name && name.trim().toLowerCase() === query);
-}
-
 export function resolveAtMention(text: string, fleet: readonly Source[]): Resolution {
   const parsed = /^\s*@([^\s/]+)(?:\/([^\s]+))?\s+([\s\S]+)$/.exec(text);
   if (!parsed || !parsed[3]!.trim()) return { kind: "fallthrough" };
@@ -19,11 +14,11 @@ export function resolveAtMention(text: string, fleet: readonly Source[]): Resolu
   const suffix = parsed[2]?.toLowerCase();
   const raw = text.trimStart().slice(1).toLowerCase();
   const alias = prefix === "self" || prefix === "本机";
-  const named = suffix ? fleet.filter(({ port }) =>
-    (alias && port.isLocal) || port.deviceId.toLowerCase() === prefix || port.deviceName.trim().toLowerCase() === prefix,
-  ) : [];
+  const exact = ({ port }: Source) => alias ? port.isLocal : port.deviceId.toLowerCase() === prefix;
+  const identity = alias || isDeviceId(prefix) || fleet.some(exact);
+  const named = suffix ? fleet.filter(source => exact(source) || source.port.deviceName.trim().toLowerCase() === prefix) : [];
   const reject = (reason: string): Resolution => ({ kind: "error", message: `${reason}，${choose}` });
-  if (suffix && isDeviceId(prefix) && !named.some(({ port }) => port.deviceId.toLowerCase() === prefix)) {
+  if (suffix && identity && !named.some(exact)) {
     return reject("无法确认指定设备");
   }
   if (fleet.some(({ port }) => {
@@ -32,21 +27,27 @@ export function resolveAtMention(text: string, fleet: readonly Source[]): Resolu
   })) return reject("设备名含空格或斜线");
 
   const query = suffix && !named.length ? `${prefix}/${suffix}` : suffix ?? prefix;
+  const explicitTag = /^(?:pm|project)?#\d+$/.test(query);
   const body = named.length ? raw.slice(prefix.length + 1) : raw;
   const found = new Map<string, Match>();
   const incomplete: string[] = [];
-  for (const { port, result } of named.length ? named : fleet) {
+  for (const source of named.length ? named : fleet) {
+    const { port, result } = source;
     if (!result.online || result.stale || !result.digest || result.digest.omittedPms) incomplete.push(port.deviceName);
     if (!result.online || !result.digest) continue;
     for (const pm of result.digest.pms) {
-      if ([pm.name, pm.project?.name].some((name) => name && /\s/.test(name.trim()) && body.startsWith(name.trim().toLowerCase() + " "))) {
+      const names = [pm.name, pm.project?.name].map(name => name?.trim().toLowerCase());
+      if (names.some(name => name && /\s/.test(name) && body.startsWith(name + " "))) {
         return reject("目标名含空格");
       }
-      if (matches(pm, query)) found.set(`${port.deviceId}:${pm.pmId}:${pm.project?.id ?? ""}`, { port, pm });
+      const byTag = query === `#${pm.pmId}` || query === `pm#${pm.pmId}` || (pm.project && query === `project#${pm.project.id}`);
+      if (!byTag && !names.includes(query)) continue;
+      // A lookalike can make a mention ambiguous, but can never supply a missing identity.
+      if ((suffix && identity && !exact(source)) || (explicitTag && !byTag)) return reject("名称与指定身份冲突");
+      found.set(`${port.deviceId}:${pm.pmId}:${pm.project?.id ?? ""}`, { port, pm });
     }
   }
   if (found.size > 1) return reject("找到多个同名目标");
-  const explicitTag = /^(?:pm|project)?#\d+$/.test(query);
   if (incomplete.length && (!suffix || named.length || found.size)) {
     return reject(`设备离线或项目列表不完整（${incomplete.join("、")}）`);
   }

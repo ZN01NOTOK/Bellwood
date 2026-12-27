@@ -407,6 +407,28 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
     expect(ledger.messagesBefore(pm1ConvId, Number.MAX_SAFE_INTEGER).messages.filter(m => m.sender === "user")).toHaveLength(1);
   });
 
+  it("never fills a missing explicit identity from a matching display name", async () => {
+    const refuse = async (text: string) => {
+      const command = await dispatcher.submitCommand({ clientId: text, text });
+      expect(command).toMatchObject({ status: "failed", plan: { track: "A", intent: "ambiguous" } });
+    };
+    for (const deviceName of ["Self", "本机", localPort.deviceId]) {
+      remotePort = { ...remotePort, deviceName };
+      await refuse(`@${deviceName}/gpu-worker check`);
+    }
+    const remote = await remotePort.getDigest();
+    const pm = remote.digest!.pms[0]!;
+    for (const name of ["#42", "pm#42", "PROJECT#42"]) {
+      remotePort.getDigest = async () => ({ ...remote, digest: { ...remote.digest!, pms: [{ ...pm, name }] } });
+      await refuse(`@dev-linux/${name} check`);
+    }
+    expect(driver.started).toHaveLength(0);
+    expect(remoteOps).toEqual([]);
+    expect(ledger.messagesBefore(pm1ConvId, Number.MAX_SAFE_INTEGER).messages.filter(m => m.sender === "user")).toEqual([]);
+    await dispatcher.submitCommand({ clientId: "chosen", text: "check", target: { deviceId: "dev-linux", pmId: pm.pmId } });
+    expect(remoteOps).toMatchObject([{ kind: "pm.forward", pmId: pm.pmId }]);
+  });
+
   it("does not interpret a structured device id as a computer name", async () => {
     const failed = await dispatcher.submitCommand({ clientId: "wrong-device", text: "Check", target: { deviceId: "MacStudio", pmId: pm1Id } });
     expect(failed.status).toBe("failed");

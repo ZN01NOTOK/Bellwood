@@ -193,7 +193,7 @@ it("keeps the highlighted Router project through reordering and refuses a vanish
   press("Tab");
   expect(onSelectTarget).toHaveBeenCalledWith("b", "0007", 0);
   rerender(["a"]);
-  press("Enter");
+  expect(result.current.menu).toBeNull();
   expect(onSelectTarget).toHaveBeenCalledTimes(1);
   expect(onMissingTarget).toHaveBeenCalledOnce();
 });

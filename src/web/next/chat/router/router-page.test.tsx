@@ -175,6 +175,39 @@ it("finishes the active run and skips arrivals before the acknowledgement, then 
   expect(page().getAllByText("Writing")).toHaveLength(1);
 });
 
+it("keeps the draft when the highlighted project disappears before a Send click", async () => {
+  const { api, user } = await open();
+  await user.type(box(), " 0007{Home}@");
+  expect(await page().findByRole("option", { name: "Billing" })).toHaveAttribute("aria-selected", "true");
+  act(() => FakeWebSocket.last.push(changeOf(11, "pm.removed", { pmId: 1 })));
+  await waitFor(() => expect(page().queryByRole("option")).toBeNull());
+  expect(page().getByText("Project unavailable. Choose again.")).toBeInTheDocument();
+  expect(page().getByRole("button", { name: "Send" })).toHaveAttribute("aria-disabled", "true");
+  await user.click(page().getByRole("button", { name: "Send" }));
+  expect(box()).toHaveValue("@ 0007");
+  expect(sent(api)).toEqual([]);
+  await user.click(page().getByRole("button", { name: "Let Router pick the project" }));
+  await user.clear(box());
+  await user.type(box(), "Who is free?{Enter}");
+  await waitFor(() => expect(sent(api)).toMatchObject([{ text: "Who is free?" }]));
+});
+
+it("distinguishes former projects and keeps the recorded computer after disconnection", async () => {
+  const sentTo = (pmName: string, pmId: number, deviceId = HERE) => ({
+    deviceId, deviceName: "Studio", pmName, pmId, conversationId: pmId, projectId: pmId * 10,
+    projectName: "Orders", messageId: 0, ok: true, op: "pm.forward" as const,
+  });
+  await open({ commands: [command({ status: "dispatched", plan: null, dispatched: [
+    sentTo("Sam", 2), sentTo("Kit", 3), sentTo("Kit", 4), sentTo("Pat", 5, TOKYO),
+  ] })] });
+  const rows = [...document.querySelectorAll(".nc-workers button")].map(row => row.textContent);
+  expect(rows).toHaveLength(4);
+  expect(new Set(rows).size).toBe(4);
+  expect(rows[0]).toContain("Orders (Sam)");
+  expect(rows[1]).toContain("Orders (Kit)");
+  expect(rows[3]).toContain("Studio");
+});
+
 it("sends to Router, or straight to a project picked with @, which can be taken off again", async () => {
   const { api, user } = await open();
   await user.type(box(), "Who is free?{Enter}");

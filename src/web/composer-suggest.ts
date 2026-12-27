@@ -259,9 +259,13 @@ export function useComposerSuggest({
     : count === 0 ? 0 : enabledFrom(picked.key === menuKey ? Math.min(picked.index, count - 1) : 0, 1);
   const first = items[activeIndex]?.id;
   useLayoutEffect(() => {
+    if (pinned && activeIndex < 0) {
+      setDismissed(detectedKey);
+      onMissingTarget?.();
+    }
     if (pin && !pinned && first) setPicked({ key: menuKey, index: activeIndex, id: first });
     if (!pin && picked.id) setPicked({ key: "", index: 0, id: "" });
-  }, [pin, pinned, first, menuKey, activeIndex, picked.id]);
+  }, [pin, pinned, first, menuKey, activeIndex, picked.id, detectedKey, onMissingTarget]);
 
   const highlight = (index: number) => {
     const item = items[index];
@@ -305,14 +309,8 @@ export function useComposerSuggest({
     }
     if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
     if (waitingForFiles) return e.key === "Enter" || e.key === "Tab";
-    if (pinned && activeIndex < 0 && (e.key === "Enter" || e.key === "Tab")) {
-      onMissingTarget?.();
-      if (detectedKey !== null) setDismissed(detectedKey);
-      return true;
-    }
     if (count === 0) return false;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (pin && activeIndex < 0) highlight(enabledFrom(e.key === "ArrowDown" ? 0 : count - 1, e.key === "ArrowDown" ? 1 : -1));
       if (activeIndex >= 0) highlight(enabledFrom(activeIndex + (e.key === "ArrowDown" ? 1 : -1), e.key === "ArrowDown" ? 1 : -1));
       return true;
     }

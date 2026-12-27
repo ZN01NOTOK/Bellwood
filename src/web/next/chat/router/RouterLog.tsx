@@ -3,6 +3,7 @@ import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
 import { useAllWaiting } from "../../../data-view.ts";
 import { onPlaybackRecovery } from "../../../playback-recovery.ts";
 import { ReplyPlayer } from "../../../reply-play/player.ts";
+import { useReceiptLabels } from "../../../router-labels.ts";
 import { useListHold, useSettledPress, useWhileFree } from "../../../use-list-hold.ts";
 import { useRouterEntries } from "../../../use-router-entries.ts";
 import type { RouterEntriesInput } from "../../../use-router-entries.ts";
@@ -39,6 +40,8 @@ export const RouterLog = memo(function RouterLog({ computerPms, wanted, acts, ..
   const { slots, turn } = useWaitingList(cards, hold);
   // What is said meanwhile would push the cards, so it waits until the reader is done with them.
   const entries = useWhileFree(all, hold.isStill);
+  const destination = useReceiptLabels(entries, acts.destination);
+  const turnActs = useMemo(() => ({ ...acts, destination }), [acts, destination]);
   const [player] = useState(() => new ReplyPlayer(replyReader(false)));
   useLayoutEffect(() => {
     const unsubscribe = onPlaybackRecovery(null, player.recover);
@@ -88,7 +91,7 @@ export const RouterLog = memo(function RouterLog({ computerPms, wanted, acts, ..
             {hasMore && <LogHead older={anyFetching ? "loading" : anyError ? "error" : undefined} onRetry={onRetry} />}
             <div className="nc-parts">
               {entries.map((entry, i) => {
-                if (entry.kind === "turn") return <RouterTurn key={entry.key} held={hold.isStill && entry.destinations.length > 0} entry={entry} host={hostKey} acts={acts} />;
+                if (entry.kind === "turn") return <RouterTurn key={entry.key} held={hold.isStill && entry.destinations.length > 0} entry={entry} host={hostKey} acts={turnActs} />;
                 const last = entries[i - 1];
                 const isFirst = last?.kind !== "briefing" || last.deviceKey !== entry.deviceKey || last.pmId !== entry.pmId;
                 return <RouterBriefing key={entry.key} entry={entry} isFirst={isFirst} isNew={entry.key === newDividerKey} acts={acts} />;

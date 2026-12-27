@@ -109,8 +109,9 @@ export function runGit(
     const fullEnv: NodeJS.ProcessEnv = { ...process.env };
     if (isolated) {
       for (const key of Object.keys(fullEnv)) if (/^GIT_/iu.test(key)) delete fullEnv[key];
+      // Git for Windows rejects Node's device namespace path for global config but recognizes /dev/null.
       Object.assign(fullEnv, {
-        GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull, GIT_NO_LAZY_FETCH: "1",
+        GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_NO_LAZY_FETCH: "1",
         GIT_ALLOW_PROTOCOL: "", GIT_NO_REPLACE_OBJECTS: "1",
       });
     }

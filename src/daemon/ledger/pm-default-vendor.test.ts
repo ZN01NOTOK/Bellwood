@@ -42,7 +42,7 @@ describe("createPm with a vendor", () => {
 
 describe("entry points that create a PM without naming a vendor", () => {
   it("POST /api/pms without vendor reaches createPm with no vendor, so the shared rule decides", () => {
-    const body = parseCreatePmBody({ name: "From API", persona: "" });
+    const body = parseCreatePmBody({ name: "From API", persona: "" }, "00000000-0000-4000-8000-000000000001");
     expect(body).not.toHaveProperty("vendor");
     const { pm } = ledgerWith(codexOnly).createPm(body);
     expect(pm.vendor).toBe("codex");

@@ -1017,9 +1017,10 @@ describe("personaUpdate（记忆改了不重启，驱动层下一条前面加说
 
 describe("getLaunchContext", () => {
   it("retains the Code Mode request on reboot and drops it on a new generation", () => {
-    const body = { name: "Review", persona: "", vendor: "claude", claudeCodeMode: true };
-    expect(() => parseCreatePmBody({ ...body, claudeCodeMode: "1" })).toThrow();
-    const { sessionId, conversation, pm } = ledger.createPm(parseCreatePmBody(body));
+    const boot = "00000000-0000-4000-8000-000000000001";
+    const body = { name: "Review", persona: "", vendor: "claude", claudeCodeModeBootId: boot };
+    expect(() => parseCreatePmBody({ ...body, claudeCodeModeBootId: "1" }, boot)).toThrow();
+    const { sessionId, conversation, pm } = ledger.createPm(parseCreatePmBody(body, boot));
     ledger = createLedger(db, options());
     expect(ledger.getLaunchContext(sessionId).claudeCodeMode).toBe(true);
     ledger.applyDriverEvent(sessionId, { type: "session.started", tools: ["REPL"], model: null, resumed: false, at: now });

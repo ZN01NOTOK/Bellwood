@@ -56,7 +56,7 @@ function registerPersonaRoutes(routes: FastifyInstance, c: UiCtx): void {
   const { ledger } = c;
 
   routes.post(API_PATHS.pms, async (req, reply) => {
-    const result = ledger.createPm(parseCreatePmBody(req.body));
+    const result = ledger.createPm(parseCreatePmBody(req.body, c.instanceId));
     return reply.code(201).send({ pmId: result.pm.id, conversationId: result.conversation.id } satisfies CreatePmResponse);
   });
 

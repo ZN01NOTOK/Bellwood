@@ -11,6 +11,7 @@ import { useServerInfo } from "./server-info.tsx";
 
 export interface NewPmDevice {
   key: DeviceKey;
+  bootId?: string | null;
   name: string;
   status: DeviceStatus;
   client: HubClient;
@@ -27,7 +28,7 @@ interface Submission {
 }
 
 export function canCreateOn(device: NewPmDevice, codeMode = false): boolean {
-  return device.status === "online" && (!codeMode || device.server.pmCodeMode === true) && device.canWrite?.(codeMode) !== false;
+  return device.status === "online" && (!codeMode || (device.server.pmCodeMode === "bootId" && !!device.bootId)) && device.canWrite?.(codeMode) !== false;
 }
 
 export function useNewPmDevice(devices: readonly NewPmDevice[], defaultDevice: DeviceKey) {
@@ -107,8 +108,8 @@ export function useNewPmDraft({ mobile, switching, canWrite, onCreated, failure 
   };
 
   const sending = useRef(false);
-  const submit = async (claudeCodeMode = false) => {
-    if (sending.current || cleanName === null || !canSubmit || !agentResult.ok || !canWrite(claudeCodeMode)) return;
+  const submit = async (claudeCodeModeBootId?: string) => {
+    if (sending.current || cleanName === null || !canSubmit || !agentResult.ok || !canWrite(claudeCodeModeBootId !== undefined)) return;
     sending.current = true;
     const draft = { name, folder, persona };
     setSubmitted({ ...draft, created: false });
@@ -117,7 +118,7 @@ export function useNewPmDraft({ mobile, switching, canWrite, onCreated, failure 
       const { vendor, model, effort } = agentResult.setting;
       const mainFolder = folder.trim();
       const res = await client.postCreatePm({
-        ...(claudeCodeMode ? { claudeCodeMode: true } : {}),
+        ...(claudeCodeModeBootId !== undefined ? { claudeCodeModeBootId } : {}),
         name: cleanName,
         vendor,
         ...(model !== null ? { defaultModel: model } : {}),
@@ -148,6 +149,6 @@ export function useNewPmDraft({ mobile, switching, canWrite, onCreated, failure 
   return {
     name, setName, folder, setFolder, persona, setPersona, agent, setAgent, agentCatalog, agentResult, allCatalogs,
     dirty, protectEdits, submitted, locked, nameProblem, personaTooLong, providerNotice, writable, canSubmit,
-    pickFolder, picking, pickError, setPickError, canPick, submit, error, resetComputer,
+    pickFolder, picking, pickError, setPickError, canPick, submit, error, clearError: () => setError(null), resetComputer,
   };
 }

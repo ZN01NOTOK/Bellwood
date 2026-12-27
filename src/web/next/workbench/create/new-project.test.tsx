@@ -11,6 +11,8 @@ import { pointerClick } from "../../../test-pointer.ts";
 import { FakeApi, makeSnapshot, type Reply } from "../../../test-utils.ts";
 import { NewProject } from "./NewProject.tsx";
 
+const bootId = "00000000-0000-4000-8000-000000000001";
+const nextBoot = "00000000-0000-4000-8000-000000000002";
 const catalog: ModelCatalog = {
   ...bundledModelCatalog("claude"),
   source: "vendor",
@@ -42,8 +44,8 @@ function setup(folderPicker = false) {
   const onCreated = vi.fn();
   const onProviders = vi.fn();
   const client = createClient(null);
-  const server = { ...serverInfoFor("linux"), folderPicker, pmCodeMode: true as const };
-  const first: NewPmDevice = { key: "", name: "Desk", status: "online", client, server };
+  const server = { ...serverInfoFor("linux"), folderPicker, pmCodeMode: "bootId" as const };
+  const first: NewPmDevice = { key: "", name: "Desk", status: "online", client, server, bootId };
   const post = vi.fn(async (_body: CreatePmRequest) => created);
   const second: NewPmDevice = { ...first, key: "studio", name: "Studio", client: { ...client, device: "studio", postCreatePm: post } };
   const devices: NewPmDevice[] = [first, second, { ...first, key: "away", name: "Away", status: "offline" }];
@@ -88,7 +90,7 @@ it("blocks a retry until the selected computer reports support again or the user
   await user.click(button("Create"));
   await screen.findByRole("alert");
   const requests = () => api.callsTo("POST", /^\/api\/pms$/).map(call => call.body);
-  const request = { name: "Notes", vendor: "claude", persona: "", claudeCodeMode: true };
+  const request = { name: "Notes", vendor: "claude", persona: "", claudeCodeModeBootId: bootId };
   expect(requests()).toEqual([request]);
   first.status = "offline";
   rerender();
@@ -100,7 +102,7 @@ it("blocks a retry until the selected computer reports support again or the user
   expect(button("Create")).toHaveAttribute("aria-disabled", "true");
   fireEvent.keyDown(field("Name"), { key: "Enter" });
   expect(requests()).toEqual([request]);
-  first.server = { ...first.server, pmCodeMode: true };
+  first.server = { ...first.server, pmCodeMode: "bootId" };
   rerender();
   await user.click(button("Create"));
   await waitFor(() => expect(requests()).toEqual([request, request]));
@@ -132,8 +134,52 @@ it("rechecks live support at submit and never transfers confirmation to a replac
   await pointerClick(button("Already confirmed"));
   await user.click(button("Create"));
   expect(api.callsTo("POST", /^\/api\/pms$/).map(call => call.body)).toEqual([
-    { name: "Notes", vendor: "claude", persona: "", claudeCodeMode: true },
+    { name: "Notes", vendor: "claude", persona: "", claudeCodeModeBootId: bootId },
   ]);
+});
+
+it("keeps the draft after target rejection and requires fresh confirmation on a new boot", async () => {
+  const calls: CreatePmRequest[] = [];
+  api.createPm = body => {
+    calls.push(body);
+    return body.claudeCodeModeBootId === nextBoot ? { status: 201, body: created }
+      : { status: 409, body: { code: "conflict", error: "The computer changed or restarted. Confirm Code Mode again." } };
+  };
+  const { user, first, rerender, onCreated } = setup();
+  await user.type(field("Name"), "Notes");
+  const mode = screen.getByRole("switch", { name: /Code Mode/ });
+  await user.click(mode);
+  await pointerClick(button("Already confirmed"));
+  await user.click(button("Create"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Confirm Code Mode again");
+  expect(field("Name")).toHaveValue("Notes");
+  expect(onCreated).not.toHaveBeenCalled();
+  first.bootId = nextBoot;
+  rerender();
+  expect(mode).toBeChecked();
+  expect(button("Create")).toHaveAttribute("aria-disabled", "true");
+  fireEvent.keyDown(field("Name"), { key: "Enter" });
+  expect(calls.map(c => c.claudeCodeModeBootId)).toEqual([bootId]);
+  await user.click(mode);
+  expect(screen.queryByRole("alert")).toBeNull();
+  await user.click(mode);
+  await pointerClick(button("Already confirmed"));
+  await user.click(button("Create"));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+  expect(calls.map(c => c.claudeCodeModeBootId)).toEqual([bootId, nextBoot]);
+});
+
+it("dismisses a pending confirmation when the same computer restarts", async () => {
+  const { user, first, rerender } = setup();
+  await user.click(screen.getByRole("switch", { name: /Code Mode/ }));
+  expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  first.bootId = nextBoot;
+  rerender();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.getByRole("switch", { name: /Code Mode/ })).not.toBeChecked();
+  first.bootId = null;
+  rerender();
+  expect(screen.queryByRole("switch", { name: /Code Mode/ })).toBeNull();
 });
 
 it("requires explicit Code Mode confirmation and preserves the request on retry", async () => {
@@ -155,7 +201,7 @@ it("requires explicit Code Mode confirmation and preserves the request on retry"
   await user.click(button("Create"));
   await screen.findByRole("alert");
   await user.click(button("Create"));
-  const request = { name: "Notes", vendor: "claude", persona: "", claudeCodeMode: true };
+  const request = { name: "Notes", vendor: "claude", persona: "", claudeCodeModeBootId: bootId };
   await waitFor(() => expect(calls).toEqual([request, request]));
 });
 

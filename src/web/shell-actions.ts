@@ -137,8 +137,13 @@ export function newPmDevicesOf(
   return devices.flatMap((d) => {
     const { key, client } = hubFor(d.key);
     return key === d.key ? [{
-      key, name: projectDeviceLabel(d, devices), status: d.status, client, server: d.state.server,
-      canWrite: codeMode => writableClient(key) === client && (!codeMode || hubFor(key).state.server.pmCodeMode === true),
+      key, name: projectDeviceLabel(d, devices), status: d.status, client, server: d.state.server, bootId: d.state.bootId,
+      canWrite: codeMode => {
+        if (writableClient(key) !== client) return false;
+        if (!codeMode) return true;
+        const current = hubFor(key).state;
+        return current.server.pmCodeMode === "bootId" && current.bootId === d.state.bootId;
+      },
       canReceiveCreated: () => currentClient(key) === client,
     }] : [];
   });

@@ -55,7 +55,7 @@ describe("服务端不是 macOS", () => {
   it("/api/state 带着 server，网页按它显示控件", async () => {
     const res = await app.inject({ method: "GET", url: API_PATHS.state, headers: HEADERS });
     expect(res.statusCode).toBe(200);
-    expect(res.json().server).toEqual({ platform: "linux", folderPicker: false, fileActions: false, pmCodeMode: true });
+    expect(res.json().server).toEqual({ platform: "linux", folderPicker: false, fileActions: false, pmCodeMode: "bootId" });
   });
 
   it("选择文件夹：501 加中文原因", async () => {

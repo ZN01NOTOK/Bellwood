@@ -243,8 +243,7 @@ function catalogLines(deviceId: string, pm: PromptPmDigestCard, nowMs: number, k
   return lines;
 }
 
-function formatFullPmCard(deviceId: string, pm: PromptPmDigestCard, nowMs: number, code: string): string {
-  const name = cleanInline(pm.pmName, 40) || `PM-${pm.pmId}`;
+function formatFullPmCard(deviceId: string, pm: PromptPmDigestCard, nowMs: number, heading: string): string {
   const activity = cleanInline(pm.activity ?? "idle", 24) || "idle";
   const projectText = pm.project
     ? `#${pm.project.id} ${cleanInline(pm.project.name, 60)}${pm.project.mainFolder ? ` (${cleanInline(pm.project.mainFolder, 140)})` : ""}`
@@ -253,20 +252,20 @@ function formatFullPmCard(deviceId: string, pm: PromptPmDigestCard, nowMs: numbe
   const shownWorkers = pm.activeWorkers.slice(0, ROUTER_PM_ACTIVE_WORKERS_MAX);
   const totalWorkers = Math.max(pm.activeWorkerTotal, shownWorkers.length);
   const workerParts = shownWorkers.map((w) => {
-    const flags = [w.readonly ? "readonly" : null, cleanInline(w.activity, 20) || null].filter(Boolean).join(", ");
-    return `#${w.id}「${cleanInline(w.title, 60)}」${flags ? `[${flags}]` : ""}`;
+    const flags = [`#${w.id}`, w.readonly && "readonly", cleanInline(w.activity, 20)].filter(Boolean).join(" ");
+    return `${flags}: ${cleanInline(w.title, 60)}`;
   });
   if (totalWorkers > shownWorkers.length) {
-    workerParts.push(`另有 ${totalWorkers - shownWorkers.length} 个活跃 Piece`);
+    workerParts.push(`另有 ${totalWorkers - shownWorkers.length} 个活跃 Worker`);
   }
-  const workersLine = workerParts.length > 0 ? workerParts.join("；") : "无";
 
   const build = (keep: { focus: boolean; aliases: boolean }): string =>
     [
-      `### ${code}PM #${pm.pmId} ${name} [device=${deviceId} | activity=${activity} | pending=${pm.pendingDecisionCount}]`,
+      `### ${heading} [activity=${activity} pending=${pm.pendingDecisionCount}]`,
       `- project: ${projectText}`,
       ...catalogLines(deviceId, pm, nowMs, keep),
-      `- activePieces (${totalWorkers}): ${workersLine}`,
+      `- activeWorkers=${totalWorkers}`,
+      ...workerParts,
     ].join("\n");
 
   for (const keep of [
@@ -280,12 +279,11 @@ function formatFullPmCard(deviceId: string, pm: PromptPmDigestCard, nowMs: numbe
   return sliceUtf8Safe(build({ focus: false, aliases: false }), ROUTER_PM_CARD_MAX_BYTES);
 }
 
-function formatCompactPmLine(deviceId: string, pm: PromptPmDigestCard, code: string): string {
-  const name = cleanInline(pm.pmName, 40) || `PM-${pm.pmId}`;
+function formatCompactPmLine(pm: PromptPmDigestCard, heading: string): string {
   const projectText = pm.project ? `#${pm.project.id} ${cleanInline(pm.project.name, 60)}` : "无";
   const oneLiner = pm.project?.catalog ? cleanInline(pm.project.catalog.oneLiner, PROJECT_CATALOG_COMPACT_ONE_LINER_CHARS) : "";
   const totalWorkers = Math.max(pm.activeWorkerTotal, pm.activeWorkers.length);
-  return `- ${code}PM #${pm.pmId} ${name} | device=${deviceId} | project=${projectText}${oneLiner === "" ? "" : ` | 做什么=${oneLiner}`} | activePieces=${totalWorkers} | pending=${pm.pendingDecisionCount}`;
+  return `- ${heading} | project=${projectText}${oneLiner === "" ? "" : ` | 做什么=${oneLiner}`} | activeWorkers=${totalWorkers} pending=${pm.pendingDecisionCount}`;
 }
 
 function formatReceiptAction(action: PromptReceiptAction): string {
@@ -384,9 +382,10 @@ export function formatFleetDigestForPrompt(
       const source = pm.project && pm.pmCreatedAt !== undefined
         ? { deviceId: device.deviceId, pmId: pm.pmId, projectId: pm.project.id, pmCreatedAt: pm.pmCreatedAt } : null;
       const code = isWorkReferenceSource(source) ? "P" + (slots.length + 1) : "";
-      const prefix = code && code + " ";
-      const fullText = formatFullPmCard(devId, pm, nowMs, prefix);
-      const compactText = formatCompactPmLine(devId, pm, prefix);
+      const name = cleanInline(pm.pmName, 40) || `PM-${pm.pmId}`;
+      const heading = `${code && code + " "}PM #${pm.pmId} ${name}`;
+      const fullText = formatFullPmCard(devId, pm, nowMs, heading);
+      const compactText = formatCompactPmLine(pm, heading);
       const slot: IndexedPmSlot = {
         reference: source && code ? [code, source] : undefined,
         deviceIndex: dIdx,

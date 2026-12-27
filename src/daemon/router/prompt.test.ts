@@ -108,8 +108,9 @@ describe("formatFleetDigestForPrompt（跨设备名片格式化与 24 KB 预算�
             pendingDecisionCount: 1,
             activeWorkers: [
               { id: 400, title: "6家厂商统一 routerDefault", activity: "working", readonly: false },
+              { id: 401, title: "核对\n账单", activity: "waiting", readonly: true },
             ],
-            activeWorkerTotal: 1,
+            activeWorkerTotal: 3,
           }),
         ],
       },
@@ -154,6 +155,7 @@ describe("formatFleetDigestForPrompt（跨设备名片格式化与 24 KB 预算�
     expect(out).toContain("小林");
     expect(out).toContain("agent-hub");
     expect(out).toContain("#400");
+    expect(out).toContain("activeWorkers=3\n#400 working: 6家厂商统一 routerDefault\n#401 readonly waiting: 核对 账单\n另有 1 个活跃 Worker");
     expect(out).toContain("Tokyo Linux");
     expect(out).toContain("online: false");
     // 近期回执只保留最多 5 条（#50 ~ #46 保留，#45、#44 截掉）
@@ -456,6 +458,7 @@ it("keeps exact device identities only for visible full or compact cards, with s
   const full = formatFleetDigestForPrompt(devices);
   expect(full.text).toContain("### P1 PM #1");
   expect(full.text).toContain("device=self");
+  expect(full.text.match(/device=/g)).toHaveLength(devices.length);
   expect(full.referenceSources).toEqual({
     P1: { deviceId: local, pmCreatedAt: 10, pmId: 1, projectId: 101 },
     P2: { deviceId: peer, pmCreatedAt: 20, pmId: 1, projectId: 101 },
@@ -470,7 +473,12 @@ it("keeps exact device identities only for visible full or compact cards, with s
     const keys = Object.keys(referenceSources);
     expect(keys).toEqual(Array.from(text.matchAll(/^(?:###|-) (P\d+) PM #/gm), m => m[1]));
     for (const code of keys) expect(referenceSources[code]).toEqual(full.referenceSources[code]);
-    if (text.includes("- P1 PM")) compact = true;
+    if (text.includes("- P1 PM")) {
+      compact = true;
+      expect(text.match(/device=/g)).toHaveLength(devices.length);
+      expect(text).toContain("device=self, online: true)\n- P1 PM #1");
+      expect(text.split(`device=${peer}, online: true)\n`)[1]).toMatch(/^(?:###|-) P2 PM #1 /);
+    }
     if (keys.length === 1 && keys[0] === "P2") omitted = true;
   }
   expect(compact && omitted).toBe(true);

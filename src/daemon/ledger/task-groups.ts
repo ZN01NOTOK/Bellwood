@@ -1,4 +1,4 @@
-import { assertOpen, changeStatus, groupReminder, hasLiveMember } from "./group-status.ts";
+import { assertOpen, changeStatus, groupReminder, hasLiveMember, idleChanges, markLastEnd } from "./group-status.ts";
 import { assertWorkCaller, loadRequest, priorReceipt } from "./work-requests.ts";
 import type { AgentSessionRow } from "../../shared/domain.ts";
 import type { GroupEdit, GroupReceipt, TaskGroup } from "../../shared/task-groups.ts";
@@ -120,7 +120,9 @@ function publish(w: WorkersCtx, p: Pending, plan: ChangePlan, workerId?: number)
   request?.commit(group.id, workerId ?? null);
   const current = changed.length ? currentGroup(w.db, changed[0]!) ?? null : group;
   const hasOpen = !!w.db.get("SELECT 1 FROM task_groups JOIN task_group_status USING(id) WHERE pm_id=? AND status='open'", project.pm_id);
-  const taskGroupsChanged = { current, hasOpen, revision: groupRevision(w.db), groupIds: from ? [from, group.id] : [group.id], workerIds: changed };
+  const groupIds = from ? [from, group.id] : [group.id];
+  const taskGroupsChanged = { current, hasOpen, revision: groupRevision(w.db), groupIds, workerIds: changed,
+    idleChanges: idleChanges(w.db, project.pm_id, groupIds) };
   p.changes.push({ type: "project.updated", data: { project: toProject(project), taskGroupsChanged } });
 }
 
@@ -221,4 +223,13 @@ export function inspectWorkStart(
     for (const id of include ?? []) requireMember(db, project, id, true);
   }
   return { pmId, projectId: project.id, folder: projects.projectCard(project).mainFolder, updatedAt: project.updated_at, replayOnly };
+}
+
+// Project changes reach the desktop before either end signal can remove the live Worker.
+export function lastGroupEndIn(w: WorkersCtx, p: Pending, workerId: number, pmId: number) {
+  if (!markLastEnd(w.db, workerId)) return false;
+  const project = w.projects.activeProjectOf(pmId);
+  if (!project) return false;
+  publish(w, p, { group: currentGroup(w.db, workerId)!, project, changed: [] });
+  return true;
 }

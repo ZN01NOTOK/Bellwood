@@ -1,3 +1,4 @@
+import { PM_ARCHIVE_RETENTION_MS } from "../../shared/limits.ts";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { workerOpsFixture } from "./test-helpers.ts";
 
@@ -78,4 +79,43 @@ it("keeps a reported Worker on duty and sends only the PM a reminder after actua
   expect(notice?.text).not.toContain("--status");
   expect(notice?.sessionId).toBe(f.pm.sessionId);
   expect(f.db.all("SELECT id FROM actions WHERE type='session.send' AND json_extract(params,'$.messageId')=?", notice!.id)).toHaveLength(1);
+});
+
+it("isolates idle cursors from a different PM's purge without losing same-size replacements", () => {
+  for (const name of ["a", "b", "c"]) end(start(name).id);
+  change(3, "closed", "hide");
+  const page = (cursor?: string) => f.ledger.taskGroupPage(f.pm.pm.id, { window: "idle", limit: 1, cursor });
+  const other = f.ledger.createPm({ name: "Other", persona: "", folder: f.root });
+  const b = f.ledger.hubCall(other.sessionId, "worker.start", { ...job, newGroup: "B", requestId: "b" }).data.worker;
+  f.ledger.hubCall(other.sessionId, "worker.end", { workerId: b.id });
+  const first = page();
+  expect(first.items).toMatchObject([{ id: 2 }]);
+  expect(page(first.next!).items).toMatchObject([{ id: 1 }]);
+  f.ledger.archivePm(other.pm.id);
+  f.ledger.purgeExpiredArchivedPms(f.now() + PM_ARCHIVE_RETENTION_MS + 1);
+  expect(f.db.get("SELECT id FROM task_groups WHERE pm_id=?", other.pm.id)).toBeUndefined();
+  expect.soft(() => page(first.next!)).not.toThrow();
+  change(1, "closed", "one");
+  change(3, "open", "three");
+  expect(() => page(first.next!)).toThrow(/更新/);
+  const fresh = page();
+  expect(fresh.items).toMatchObject([{ id: 3 }]);
+  expect(page(fresh.next!).items).toMatchObject([{ id: 2 }]);
+  f.hub("group.set", { groupId: 2, name: "New name" });
+  expect(() => page(fresh.next!)).toThrow(/更新/);
+  const renamed = page();
+  start("more", 2);
+  end(start("extra").id);
+  expect(() => page(renamed.next!)).toThrow(/更新/);
+});
+
+it("publishes idle placement before the first event that retires the live row", () => {
+  const worker = start("end");
+  const events: string[] = [];
+  f.ledger.onChange(change => {
+    if (change.type === "project.updated" && change.data.taskGroupsChanged?.idleChanges?.some(g => g.id === worker.taskGroup!.id && g.status === "open")) events.push("idle");
+    if (change.type === "message.created" || change.type === "worker.ended") events.push(change.type);
+  });
+  end(worker.id);
+  expect(events).toEqual(["idle", "message.created", "worker.ended"]);
 });

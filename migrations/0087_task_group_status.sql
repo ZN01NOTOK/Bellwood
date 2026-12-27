@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS task_group_status (
   id INTEGER PRIMARY KEY REFERENCES task_groups(id) ON DELETE CASCADE,
   status TEXT NOT NULL CHECK(status IN ('open','closed')),
-  status_changes INTEGER NOT NULL DEFAULT 0,
+  idle_revision INTEGER NOT NULL DEFAULT 0,
   reminder_worker_id INTEGER REFERENCES workers(id) ON DELETE SET NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS task_groups_open ON task_group_status(id) WHERE status='open';
@@ -15,4 +15,9 @@ SELECT g.id, CASE WHEN EXISTS (
 
 CREATE TRIGGER IF NOT EXISTS task_group_initial_status AFTER INSERT ON task_groups BEGIN
   INSERT INTO task_group_status(id,status) VALUES(NEW.id,'open');
+END;
+
+CREATE TRIGGER IF NOT EXISTS task_group_idle_revision AFTER INSERT ON task_group_events
+WHEN NEW.kind IN ('joined','left','ended','renamed') BEGIN
+  UPDATE task_group_status SET idle_revision=idle_revision+1 WHERE id=NEW.group_id;
 END;

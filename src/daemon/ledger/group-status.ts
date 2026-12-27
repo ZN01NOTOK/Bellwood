@@ -20,7 +20,7 @@ export function changeStatus(db: Db, group: TaskGroup, status: "open" | "closed"
   if (status === "closed" && hasLiveMember(db, group.id)) {
     throw fail("conflict", `G${group.id} 还有在岗 Worker（包括等待和排队者），请先用 ${HUB_COMMAND} group show ${group.id} 核对`);
   }
-  return db.run(`UPDATE task_group_status SET status=?,status_changes=status_changes+1,reminder_worker_id=NULL
+  return db.run(`UPDATE task_group_status SET status=?,idle_revision=idle_revision+1,reminder_worker_id=NULL
     WHERE id=? AND status!=?`, status, group.id, status).changes > 0;
 }
 
@@ -37,4 +37,25 @@ export function markLastEnd(db: Db, workerId: number) {
 export function pendingGroupReminder(db: Db, workerId: number) {
   const group = db.get<{ id: number }>("SELECT id FROM task_group_status WHERE reminder_worker_id=?", workerId);
   return group ? groupReminder(group.id) : "";
+}
+
+// Each counter lives as long as its group, even if another project or a Worker conversation is purged.
+export function idleRevision(db: Db, pmId: number) {
+  return db.get<{ n: number }>(
+    "SELECT coalesce(sum(idle_revision),0) n FROM task_groups JOIN task_group_status USING(id) WHERE pm_id=?", pmId)!.n;
+}
+
+export function idleChanges(db: Db, pmId: number, ids: number[]) {
+  const revision = idleRevision(db, pmId);
+  return ids.map(id => {
+    const group = db.get<{ name: string; status: "open" | "closed" }>(
+      "SELECT name,status FROM task_groups JOIN task_group_status USING(id) WHERE id=? AND pm_id=?", id, pmId)!;
+    return { id, ...group, revision };
+  });
+}
+
+export function openGroupSnapshot(db: Db) {
+  const rows = db.all<{ id: number; revision: number }>(`SELECT pm_id id,sum(idle_revision) revision
+    FROM task_groups JOIN task_group_status USING(id) GROUP BY pm_id HAVING max(status='open')`);
+  return { openGroupPmIds: rows.map(row => row.id), idleRevisions: Object.fromEntries(rows.map(row => [row.id, row.revision])) };
 }

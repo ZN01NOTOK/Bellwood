@@ -1,3 +1,4 @@
+import { openGroupSnapshot } from "./group-status.ts";
 import type { BeforeWorkerStart } from "./workers/before-start.ts";
 import { retireObsolete, retireInterrupted } from "./workers/stale-input.ts";
 import { finishResourceRecovery, recoveringResources } from "./workers/resource-readiness.ts";
@@ -724,7 +725,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       const activeTaskGraphs = taskGraphs.activeSnapshotGraphs();
       const { conversations, sessions } = snapshotQueries.snapshotConversations(activeTaskGraphs);
       return {
-        openGroupPmIds: db.all<{ id: number }>("SELECT DISTINCT pm_id id FROM task_group_status JOIN task_groups USING(id) WHERE status='open'").map(g => g.id),
+        ...openGroupSnapshot(db),
         workCapabilities: { ...workCapabilities(), windows: true }, seq: log.seq, pms: db.all<PmDbRow>(`${PM_SELECT} ORDER BY p.id`).map(toPm),
         projects: db.all<ProjectDbRow>("SELECT * FROM projects WHERE status = 'active' ORDER BY id").map(toProject),
         folders: db.all<ProjectFolderDbRow>(

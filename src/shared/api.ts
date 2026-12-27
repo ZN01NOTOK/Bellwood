@@ -1,4 +1,4 @@
-import type { TaskGroup, WorkQuery, WorkCapabilities } from "./task-groups.ts";
+import type { IdleGroupChange, TaskGroup, WorkQuery, WorkCapabilities } from "./task-groups.ts";
 import type {
   Conversation,
   ConversationId,
@@ -246,6 +246,7 @@ export interface ConversationSnapshot {
 
 export interface StateSnapshot {
   openGroupPmIds?: PmId[];
+  idleRevisions?: Record<PmId, number>;
   workCapabilities?: WorkCapabilities & { windows?: boolean };
   seq: number;
   pms: Pm[];
@@ -596,7 +597,7 @@ export interface ChangeDataMap {
   "project.created": { project: Project };
   "project.updated": {
     project: Project;
-    taskGroupsChanged?: { hasOpen?: boolean; current: TaskGroup | null; revision: number; groupIds: number[]; workerIds: number[] };
+    taskGroupsChanged?: { idleChanges?: IdleGroupChange[]; hasOpen?: boolean; current: TaskGroup | null; revision: number; groupIds: number[]; workerIds: number[] };
     /** An approval without a chat message opened or settled, so no message change announces it. */
     waitingCardsChanged?: { pmId: PmId };
   };

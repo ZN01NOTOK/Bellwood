@@ -39,6 +39,7 @@ import {
   type SessionState,
   type StateSnapshot,
   type TaskGraph,
+  type IdleGroupChange,
   type WorkerId,
   type WorkerPick,
 } from "../shared/index.ts";
@@ -46,7 +47,7 @@ import type { ErrorInfo } from "./format.ts";
 import { normalizeTaskGraph, normalizeTaskGraphs } from "./task-graph-compat.ts";
 import type { ConnectionStatus } from "./connection.ts";
 import { EMPTY_WAITING, waitingAfter, waitingAfterMessages, waitingFromSnapshot, waitingReducer, type WaitingAction, type WaitingIndex } from "./waiting-state.ts";
-import { updateWorkerGroups, withWorkerGroup, workerGroupField, type WithWorkerGroup } from "./worker-group.ts";
+import { pendingGroups, updateWorkerGroups, withWorkerGroup, workerGroupField, type WithWorkerGroup } from "./worker-group.ts";
 
 export interface PendingMessage {
   clientId: string;
@@ -86,6 +87,7 @@ type Phase = "loading" | "ready" | "error" | "unauthorized";
 export interface HubState {
   groupsEnabled?: boolean;
   openGroupPmIds?: PmId[];
+  idleChanges?: Record<PmId, IdleGroupChange[] | undefined>;
   workRevision?: Record<PmId, number | undefined>;
   phase: Phase;
   loadError?: ErrorInfo;
@@ -471,8 +473,10 @@ function applyNewChange(state: HubState, change: Change): HubState {
       if (change.type === "project.updated") {
         next.conversations = updateWorkerGroups(state.conversations, change.data);
         const open = change.data.taskGroupsChanged?.hasOpen;
+        const updates = change.data.taskGroupsChanged?.idleChanges;
         const id = change.data.project.pmId;
         const ids = state.openGroupPmIds;
+        if (ids && updates?.length) next.idleChanges = { ...state.idleChanges, [id]: pendingGroups(state.idleChanges?.[id], updates) };
         if (ids && open !== undefined && ids.includes(id) !== open) next.openGroupPmIds = open ? [...ids, id] : ids.filter(pm => pm !== id);
       }
       return { ...next, projects: upsertBy(state.projects, change.data.project, (a, b) => a.id === b.id) };
@@ -764,6 +768,8 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     seq: snapshot.seq,
     bootId: snapshot.bootId ?? null,
     openGroupPmIds: snapshot.openGroupPmIds,
+    idleChanges: Object.fromEntries(Object.entries(state.idleChanges ?? {}).filter(([pm, changes]) =>
+      changes?.length && changes[0]!.revision === snapshot.idleRevisions?.[Number(pm)])),
     groupsEnabled: snapshot.workCapabilities?.groups === true && snapshot.workCapabilities.windows === true, workRevision: {},
     snapshotRev: state.snapshotRev + 1,
     pendingCardsRev: {},

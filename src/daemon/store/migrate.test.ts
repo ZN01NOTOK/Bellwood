@@ -9,7 +9,7 @@ import { readMigrationAnchor } from "./backup-rotation.ts";
 import { openDatabase } from "./db.ts";
 import type { Db } from "./db.ts";
 import { DEFAULT_MIGRATIONS_DIR, MIGRATION_MANIFEST, loadMigrations, migrate, migrationChecksum, userVersion } from "./migrate.ts";
-import { writeMigration, writeMigrationManifest } from "./test-helpers.ts";
+import { insertMigrationWorker, writeMigration, writeMigrationManifest } from "./test-helpers.ts";
 
 let dir: string;
 let db: Db | undefined;
@@ -583,25 +583,12 @@ describe("pre-upgrade backup preservation across repeated migration failures", (
   });
 });
 
-function insertWorker(db: Db) {
-  db.exec(`
-    INSERT INTO pms(id,name,created_at) VALUES(1,'PM',1);
-    INSERT INTO conversations(id,kind,pm_id,title,created_at) VALUES(1,'pm',1,'PM',1),(2,'worker',1,'Old',1);
-    INSERT INTO projects(id,name,pm_id,conversation_id,created_at,updated_at) VALUES(1,'Project',1,1,1,1);
-    INSERT INTO workers(id,project_id,pm_id,pm_conversation_id,worker_conversation_id,title,task,workspace,created_at,updated_at)
-      VALUES(1,1,1,1,2,'Old','Task','main',1,1);
-    INSERT INTO agent_sessions(id,role,conversation_id,worker_id,vendor_session_id,cwd,created_at,updated_at)
-      VALUES(1,'worker',2,1,'old','.',1,1);
-  `);
-  return { workerId: 1, sessionId: 1, generation: 1, workspaceRevision: null };
-}
-
 it.each([78, 79])("checks sealed Worker cleanup on v%i and again after upgrading the same connection", version => {
   db = openDatabase(join(dir, "cleanup.sqlite"));
   const store = db;
   expect(migrate(store, releasedMigrations(version)).to).toBe(version);
   const evidence = createExitEvidence(store);
-  const e = evidence.enroll(() => insertWorker(store));
+  const e = evidence.enroll(() => insertMigrationWorker(store));
   const blocked = () => blocksWorkerCleanup(store, e.workerId);
   expect(blocked()).toBe(true);
   const drain = evidence.drain(e)!;
@@ -633,7 +620,7 @@ it.each([78, 79])("checks sealed Worker cleanup on v%i and again after upgrading
 it("backs up the v79 queue and pending launch without inferring any resource ownership", () => {
   db = openDatabase(join(dir, "v79.sqlite"));
   expect(migrate(db, releasedMigrations(79)).to).toBe(79);
-  insertWorker(db);
+  insertMigrationWorker(db);
   db.exec(`
     INSERT INTO messages(conversation_id,session_id,worker_id,sender,kind,text,dedupe_key,status,created_at,updated_at)
       VALUES(2,1,1,'pm','text','Old input','key','queued',1,1);

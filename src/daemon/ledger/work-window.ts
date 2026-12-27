@@ -1,4 +1,4 @@
-import { LIVE_MEMBER } from "./group-status.ts";
+import { idleRevision, LIVE_MEMBER } from "./group-status.ts";
 import { z } from "zod";
 import { MAX_WORKER_TITLE_CHARS, TASK_GROUP_CURSOR_MAX, TASK_GROUP_PAGE_BYTES, TASK_GROUP_PAGE_SIZE } from "../../shared/limits.ts";
 import type { GroupCandidate, WorkerFailure, WorkPage, WorkQuery } from "../../shared/task-groups.ts";
@@ -135,8 +135,7 @@ export function workWindow(w: WorkersCtx, pmId: number, query: WorkQuery): WorkP
     `SELECT count(*) total,NULL position FROM (${sql})`, ...args)! : db.get<{ total: number; position: number | null }>(
     `SELECT count(*) total,coalesce(max(n) FILTER (WHERE anchor=?),max(n) FILTER (WHERE anchor=?),max(n) FILTER (WHERE anchor=?)) position FROM
        (SELECT anchor,row_number() OVER (ORDER BY ${order})-1 n FROM (${sql}))`, key ?? "", next ?? "", prev ?? "", ...args)!;
-  const revision = groupRevision(db) + (q.window === "idle" ? db.get<{ n: number }>(
-    "SELECT coalesce(sum(status_changes),0) n FROM task_groups JOIN task_group_status USING(id) WHERE pm_id=?", pmId)!.n : 0);
+  const revision = q.window === "idle" ? idleRevision(db, pmId) : groupRevision(db);
   const p = pagination(db, pmId, q, revision);
   if (p.revision !== revision || (q.cursor && p.secondary !== total)) throw fail("conflict", "工作列表已更新");
   // Negative offsets identify the exclusive end for backward reads, including a short first page.

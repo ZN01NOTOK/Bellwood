@@ -216,6 +216,7 @@ export function registerGroupTests(browser: () => Browser, root: string) {
     void it("desktop group paging recovery " + input, t => recover(t, browser(), join(root, "recover-" + input), input));
   }
   void it("desktop group overflow injection", async t => inject(t, browser(), join(root, "inject")));
+  void it("desktop group keeps focus during a stalled final end", { timeout: 30000 }, t => finalEnd(t, browser(), join(root, "end")));
   void it("desktop group changes", { timeout: 30000 }, async t => changes(t, browser(), join(root, "changes")));
   void it("desktop group stale and denied", { timeout: 30000 }, async t => races(t, browser(), join(root, "races")));
   if (process.env.WORK_SCREENSHOTS) void it("group visual matrix", async t => matrix(t, browser(), join(root, "matrix")));
@@ -669,7 +670,9 @@ async function changes(t: TestContext, browser: Browser, dir: string) {
   assert.equal(await panel(page).getByRole("region", { name: "Active" }).count(), 0);
   await back(page);
   await done(page).waitFor();
-  assert.equal(await group.count(), 0);
+  await group.getByText("0 active").waitFor();
+  ledger.hubCall(session, "group.set", { groupId, status: "closed", requestId: "finish" });
+  await group.waitFor({ state: "detached" });
   for (const workerId of [ids.legacy! - 1, ids.legacy! - 2]) ledger.hubCall(session, "worker.end", { workerId });
   await done(page).click();
   const old = row(page, "worker:" + (ids.legacy! - 1));
@@ -1350,4 +1353,41 @@ async function reportWindow(t: TestContext, browser: Browser, dir: string) {
   await textOf(page).waitFor();
   assert.deepEqual(cursors, [lastWindow[0], null]);
   assert.match((await textOf(page).textContent())!, /^Quoted field/);
+}
+
+async function finalEnd(t: TestContext, browser: Browser, dir: string) {
+  const f = await seed(t, dir);
+  const page = await open(t, browser, f, 1440);
+  const group = details(page, f.ids.group!);
+  const other = details(page, f.ids.second!);
+  await other.waitFor();
+  await group.focus();
+  const original = await group.elementHandle();
+  const held = gate();
+  const release = gate();
+  const match = "**/task-groups?*window=idle*";
+  await page.route(match, async route => {
+    held.resolve();
+    await release.promise;
+    await route.fulfill({ status: 503, json: {} });
+  });
+  const check = async () => {
+    assert.ok(await original.evaluate(el => el.isConnected && el === document.activeElement));
+    assert.equal(await group.count(), 1);
+    assert.equal(await other.count(), 1);
+    assert.doesNotMatch(await group.innerText(), /working/i);
+  };
+  try {
+    f.server.ledger.hubCall(f.ids.session!, "worker.end", { workerId: f.ids.b! });
+    await held.promise;
+    await group.getByText("0 active").waitFor();
+    await check();
+  } finally { release.resolve(); }
+  await panel(page).getByText("Couldn’t refresh Work").waitFor();
+  await check();
+  await page.unroute(match);
+  await page.keyboard.press("Enter");
+  await row(page, "worker:" + f.ids.b).waitFor();
+  await back(page);
+  await focused(group);
 }

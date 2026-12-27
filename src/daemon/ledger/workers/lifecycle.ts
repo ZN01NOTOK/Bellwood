@@ -8,7 +8,7 @@ import { userBlockerResumeText, type UserBlocker } from "../../../shared/user-bl
 import { composerBaseOf } from "../../vendors/index.ts";
 import { fail } from "../context.ts";
 import type { Pending } from "../context.ts";
-import { markLastEnd } from "../group-status.ts";
+import { lastGroupEndIn } from "../task-groups.ts";
 import { recordWorkerEnded } from "../completed-work.ts";
 import { toWorkerRecord } from "../rows.ts";
 import type { WorkerDbRow } from "../rows.ts";
@@ -49,7 +49,7 @@ export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts
   w.enqueue(p, { type: "session.end", params: { sessionId: session.id, generation: session.generation } });
   stopQueued(w, p, ended);
   cancelQueuedWorkerPmNoticesIn(w, p, ended, opts);
-  const lastInGroup = markLastEnd(w.db, worker.id);
+  const lastInGroup = lastGroupEndIn(w, p, worker.id, worker.pm_id);
   insertLine(w, p, ended, { event: "ended", status: null, summary: null, turnMessageId: null,
     wakePm: lastInGroup || opts.deliver !== undefined, deliver: opts.deliver ?? null });
   const nodeNote = opts.notifyGraph === false ? null : (w.options.taskGraphs?.onWorkerEndedIn(p, ended.id) ?? null);

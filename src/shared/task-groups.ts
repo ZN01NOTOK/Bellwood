@@ -15,6 +15,7 @@ export const WORK_CAPABILITIES = {
   version: 1, groups: true, taskGraphs: "full", review: true, takeover: false, resourceClaims: false, workerQueue: true,
 } as const satisfies WorkCapabilities;
 export interface TaskGroup { id: number; name: string; status?: "open" | "closed" }
+export interface IdleGroupChange extends TaskGroup { revision: number; status: "open" | "closed" }
 export interface GroupCandidate extends TaskGroup {
   matchedName?: string;
   recentMember?: { workerId: number; title: string };

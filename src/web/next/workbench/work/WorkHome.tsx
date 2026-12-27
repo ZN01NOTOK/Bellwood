@@ -50,7 +50,7 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
     if (done.length < RECENT_WORK_ROWS && recent.more && recent.canPage && !recent.failed && recent.pages.length < COMPLETED_WORK_MAX_PAGES) recent.next();
   }, [done.length, recent]);
   const today = localMidnight(useNow(MINUTE_TICK_MS));
-  const lines = homeLines(workers, access?.completedOnly, list?.pages);
+  const lines = homeLines(workers, access?.completedOnly, list?.pages, access?.idleChanges);
   const active = graphs.filter(graph => graph.pmId === access?.pmId && graph.status === "active");
   const running = lines.length + active.length > 0;
   const waiting = needs?.lines ?? [];

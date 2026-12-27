@@ -1,4 +1,4 @@
-import { markLastEnd } from "../group-status.ts";
+import { lastGroupEndIn } from "../task-groups.ts";
 import type { AnyActionRow, ReviewVerifyParams } from "../../../shared/actions.ts";
 import type { MessageId, SessionId, WorkerId } from "../../../shared/domain.ts";
 import type { SetupOutcome, WorkspaceCheckoutNote, WorktreeSyncTask, WorktreeTask } from "../../../shared/ledger.ts";
@@ -314,7 +314,7 @@ function worktreeCreateFailedIn(w: WorkersCtx, p: Pending, workerId: WorkerId, e
   w.db.run("UPDATE workers SET status = 'ended', updated_at = ? WHERE id = ?", t, worker.id);
   recordWorkerEnded(w.db, { id: worker.id, pmId: worker.pm_id }, t);
   pushWorkerEndedIn(p, worker, t);
-  markLastEnd(w.db, worker.id);
+  lastGroupEndIn(w, p, worker.id, worker.pm_id);
   w.sandboxApprovals.revokeForWorkerIn(p, worker.id);
   w.appApprovals.store.revokeForWorkerIn(p, worker.id);
   const session = workerSession(w, worker.id);

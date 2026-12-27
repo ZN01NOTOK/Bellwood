@@ -91,6 +91,7 @@ jobs:
       - run: pnpm test:ci --shard=${{ matrix.shard }}
         env:
           BELLWOOD_UBUNTU_FULL_SHARD: "1"
+          VITEST_MAX_WORKERS: "4"
 
       - uses: actions/upload-artifact@v4
         if: failure()

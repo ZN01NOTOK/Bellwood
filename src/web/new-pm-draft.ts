@@ -107,7 +107,7 @@ export function useNewPmDraft({ mobile, switching, canWrite, onCreated, failure 
   };
 
   const sending = useRef(false);
-  const submit = async () => {
+  const submit = async (claudeCodeMode = false) => {
     if (sending.current || cleanName === null || !canSubmit || !agentResult.ok || !canWrite()) return;
     sending.current = true;
     const draft = { name, folder, persona };
@@ -117,6 +117,7 @@ export function useNewPmDraft({ mobile, switching, canWrite, onCreated, failure 
       const { vendor, model, effort } = agentResult.setting;
       const mainFolder = folder.trim();
       const res = await client.postCreatePm({
+        ...(claudeCodeMode ? { claudeCodeMode: true } : {}),
         name: cleanName,
         vendor,
         ...(model !== null ? { defaultModel: model } : {}),

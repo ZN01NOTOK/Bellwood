@@ -424,6 +424,7 @@ describe("M2：系统消息", () => {
       "trigger.fire",
       "trigger.failed",
       "handover.requested",
+      "claude.code_mode_requested",
       "session.renewed",
       "handover.failed",
       "context.compacted",

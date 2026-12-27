@@ -37,6 +37,8 @@ const script = (extra: Partial<FakeScript> = {}): FakeScript => ({
         { raw: canUse("cu2", "mcp__claude_ai_Slack__slack_send_message") },
         { raw: canUse("cu3", "Agent") },
         { raw: canUse("cu4", "mcp__jenkins__get_build") },
+        { raw: canUse("cc_write", "Write", { file_path: "protected.md" }) },
+        { raw: canUse("cc_script", "REPL") },
         { sleepMs: 300 },
         { text: "查完了" },
       ],
@@ -70,6 +72,8 @@ describe("只读 Worker：can_use_tool", () => {
     expect(a.cu2?.behavior).toBe("deny");
     expect(a.cu3?.behavior).toBe("deny");
     expect(a.cu3?.message).toMatch(/只读/);
+    expect(a.cc_write?.behavior).toBe("deny");
+    expect(a.cc_script?.behavior).toBe("deny");
     expect(a.cu4?.behavior).toBe("deny"); // jenkins 的工具没标记
   });
 

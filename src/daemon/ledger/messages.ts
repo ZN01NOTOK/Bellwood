@@ -1,4 +1,6 @@
 import { settleTriggerDeliveryIn } from "./trigger-delivery.ts";
+import { requestedCodeMode } from "./claude-code-mode.ts";
+import { claudeCodeCall } from "../../vendors/registry.ts";
 import { resumesAfterShutdown } from "./workers/kind.ts";
 import { normalizeAgentText } from "../../shared/agent-text.ts";
 import { isAgentVendor } from "../../shared/vendors.ts";
@@ -78,6 +80,15 @@ function insertSystemMessageIn(
   const message = toMessage(row);
   p.changes.push({ type: "message.created", data: { message } });
   return message;
+}
+
+function noteMissingRepl(ctx: LedgerContext, p: Pending, session: AgentSessionRow) {
+  if (session.conversationId === null || !requestedCodeMode(ctx.db, session)) return;
+  const meta = { event: "driver.warning", sessionId: session.id, uuid: "missing-repl" } as const;
+  if (!ctx.db.get("SELECT 1 FROM messages WHERE dedupe_key = ?", systemMessageDedupeKey(session.conversationId, meta))) {
+    insertSystemMessageIn(ctx, p, session.conversationId, meta,
+      "Claude didn’t list REPL at startup. Code Mode may be unavailable. Check the model, account and policy.");
+  }
 }
 
 function recordSteerInterruptedIn(
@@ -439,6 +450,7 @@ export function createLedgerMessages(
     const sessionId = session.id;
     switch (event.type) {
       case "session.started":
+        if (!event.tools.includes("REPL")) noteMissingRepl(ctx, p, session);
         if (isAgentVendor(session.vendor)) reportHealthIn(p, "driver", null, session.vendor);
         storeBackgroundTasks(db, sessionId, 0);
         updateLive(p, sessionId, (l) => {
@@ -555,7 +567,7 @@ export function createLedgerMessages(
         const inserted = insertAgentMessage(ctx, p, session, {
           kind: "tool",
           text: summarizeToolCall(event.name, event.input),
-          meta: { toolUseId: event.toolUseId, name: event.name },
+          meta: { toolUseId: event.toolUseId, name: event.name, ...(claudeCodeCall(session.vendor, event.toolUseId) ? { fromCode: true } : {}) },
           dedupeKey: agentMessageDedupeKey(sessionId, event.uuid, event.toolUseId),
         });
         if (inserted && event.parentToolUseId === undefined) checklist.noteTool(p, session, event.toolUseId);

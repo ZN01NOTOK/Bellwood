@@ -202,6 +202,21 @@ describe("prepareLaunch（M2、M3）", () => {
     expect((await prepare(row(7))).fingerprint).toBe(first.fingerprint);
   });
 
+  it("keeps Code Mode in the selected PM settings across relaunches only", async () => {
+    const prepare = make();
+    const ordinary = await prepare(row(7));
+    const settings = JSON.parse(readFileSync(ordinary.settingsFile!, "utf8"));
+    contexts.set(7, { ...projectContext(), claudeCodeMode: true });
+    const selected = await prepare(row(7));
+    expect(selected.fingerprint).not.toBe(ordinary.fingerprint);
+    expect(JSON.parse(readFileSync(selected.settingsFile!, "utf8"))).toEqual({
+      ...settings, env: { ...settings.env, CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" },
+    });
+    expect((await make()(row(7))).fingerprint).toBe(selected.fingerprint);
+    const sibling = await prepare(row(8));
+    expect(JSON.parse(readFileSync(sibling.settingsFile!, "utf8")).env).toEqual(settings.env);
+  });
+
   it("写 prompt.md、settings.json（放行 hub、hub.sock）；env 带令牌、socket、PATH；fingerprint 按两份内容算（记忆除外）", async () => {
     const files = await make()(row(7));
     const base = join(launchDir, "7");

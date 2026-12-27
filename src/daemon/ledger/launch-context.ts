@@ -1,4 +1,5 @@
 import type { SessionId } from "../../shared/domain.ts";
+import { requestedCodeMode } from "./claude-code-mode.ts";
 import type { LaunchContext } from "../../shared/ledger.ts";
 import type { AgentVendor } from "../../shared/vendors.ts";
 import { getAgentSession } from "../store/index.ts";
@@ -31,6 +32,7 @@ export function createLedgerLaunchContext(
     const roles = project !== null && workerRoles !== undefined ? workerRoles.catalogForProject(project.id) : [];
     return {
       sessionId,
+      ...(requestedCodeMode(db, session) ? { claudeCodeMode: true } : {}),
       role: session.role,
       conversationId: session.conversationId,
       pm: {

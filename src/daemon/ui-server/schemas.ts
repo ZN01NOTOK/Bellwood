@@ -93,6 +93,7 @@ export function parseTurnResumeBody(body: unknown): RetryMessageRequest & Contin
 
 const createPmBodySchema = z
   .object({
+    claudeCodeMode: z.literal(true).optional(),
     name: nameSchema,
     // Clients from before PM modes were removed (including the release fixture script) still send this; it is ignored.
     mode: z.enum(["manage_only", "hands_on"]).optional(),
@@ -111,6 +112,7 @@ const createPmBodySchema = z
 export function parseCreatePmBody(body: unknown): CreatePmRequest {
   const raw = parseWithSchema(createPmBodySchema, body);
   return {
+    ...(raw.claudeCodeMode ? { claudeCodeMode: true } : {}),
     name: raw.name,
     persona: raw.persona,
     ...(raw.vendor !== undefined ? { vendor: raw.vendor } : {}),

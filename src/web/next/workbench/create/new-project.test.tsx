@@ -68,6 +68,29 @@ async function fill(user: ReturnType<typeof userEvent.setup>) {
   await waitFor(() => expect(button("Model")).toHaveTextContent(/sonnet/i));
 }
 
+it("requires explicit Code Mode confirmation and preserves the request on retry", async () => {
+  const calls: CreatePmRequest[] = [];
+  api.createPm = body => {
+    calls.push(body);
+    return calls.length === 1 ? { status: 409, body: { error: "Name already exists" } } : { status: 201, body: created };
+  };
+  const { user } = setup();
+  await user.type(field("Name"), "Notes");
+  const mode = screen.getByRole("switch", { name: /Code Mode/ });
+  expect(mode).not.toBeChecked();
+  await user.click(mode);
+  await pointerClick(button("Cancel"));
+  expect(mode).not.toBeChecked();
+  await user.click(mode);
+  await pointerClick(button("Already confirmed"));
+  expect(mode).toBeChecked();
+  await user.click(button("Create"));
+  await screen.findByRole("alert");
+  await user.click(button("Create"));
+  const request = { name: "Notes", vendor: "claude", persona: "", claudeCodeMode: true };
+  await waitFor(() => expect(calls).toEqual([request, request]));
+});
+
 it("keeps all inputs after a refusal and sends the same saved values on retry", async () => {
   const calls: CreatePmRequest[] = [];
   api.createPm = body => {
@@ -114,6 +137,8 @@ it("allows closing but locks edits and sends only one request while creating", a
 it("asks before switching, rechecks the destination and resets only the computer choices", async () => {
   const { user, post, onCreated, second, rerender } = setup();
   await fill(user);
+  await user.click(screen.getByRole("switch", { name: /Code Mode/ }));
+  await pointerClick(button("Already confirmed"));
   const ask = async () => {
     await user.click(button("Desk"));
     expect(await choice(/^Away ?Offline$/)).toHaveAttribute("aria-disabled", "true");
@@ -175,6 +200,15 @@ it("keeps the draft when the selected computer does not answer", async () => {
   await user.type(field("Name"), "Billing{Enter}");
   expect(await screen.findByRole("alert")).toHaveTextContent("Not created, Desk didn’t answer");
   expect(field("Name")).toHaveValue("Billing");
+});
+
+it("hides Code Mode for other providers", async () => {
+  api.models = () => ({ status: 200, body: { catalogs: [{ ...bundledModelCatalog("codex"), source: "vendor", availability: "available" }] } });
+  const { user } = setup();
+  await user.type(field("Name"), "Billing");
+  await waitFor(() => expect(screen.queryByRole("switch", { name: /Code Mode/ })).toBeNull());
+  await user.click(button("Create"));
+  expect(api.callsTo("POST", /^\/api\/pms$/)[0]?.body).toEqual({ name: "Billing", persona: "", vendor: "codex" });
 });
 
 it("does not apply a model until Save", async () => {

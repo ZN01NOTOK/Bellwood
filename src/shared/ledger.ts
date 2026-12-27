@@ -151,6 +151,7 @@ export type StreamSubscription = Unsubscribe & { flushPending(): void };
 export type LedgerActor = { kind: "user" } | { kind: "session"; sessionId: SessionId };
 
 export interface CreatePmInput {
+  claudeCodeMode?: true;
   name: string;
   vendor?: AgentVendor;
   defaultModel?: string | null;
@@ -204,6 +205,7 @@ export interface SyncPersonaFilesResult {
 }
 
 export interface LaunchContext {
+  claudeCodeMode?: true;
   reviewWorkspace?: import("./review.ts").ReviewWorkspace;
   sessionId: SessionId;
   role: AgentRole;

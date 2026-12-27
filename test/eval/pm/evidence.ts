@@ -1,3 +1,5 @@
+import { nextAgendaFooter, type AgendaCursor } from "../../../src/shared/pm-agenda.ts";
+import { workerReportHeader, offGraphDoneTail } from "../../../src/shared/worker.ts";
 import { truncateField } from "../../../src/daemon/ledger/files.ts";
 import { HUB_CALL_RESULT_MAX_BYTES } from "../../../src/shared/limits.ts";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -68,17 +70,50 @@ export function transferred(f: Facts) {
     !prompt.includes(String(request.text)) && !(newer?.receipt && prompt.includes(newer.receipt));
 }
 
+type Message = Facts["messages"][number];
+
+function inbox(f: Facts, session: unknown) {
+  return f.messages.filter(m => m.session_id === session && m.status === "replied" && (m.sender === "user" || m.sender === "system"));
+}
+
+export function delivered(f: Facts, m: Message, footer = "") {
+  const index = inbox(f, m.session_id).indexOf(m);
+  const turn = f.trace.find(t => t.session === m.session_id && t.index === index && t.text);
+  const proc = f.processes.find(p => p.pid === turn?.pid);
+  if (index < 0 || !turn || proc?.inputs[index] !== turn.text) return false;
+  const context = turn.context as { prefix?: string; suffix?: string } | undefined;
+  if (m.sender === "user") return turn.message === m.id && !!context &&
+    turn.text === [context.prefix, m.text, context.suffix].filter(Boolean).join("\n\n");
+  if (turn.message || context || m.sender !== "system") return false;
+  if (!footer) return turn.text === m.text;
+  // Only the clock fields of the generated agenda vary across captures and redaction.
+  const body = m.text + "\n\n";
+  const clock = (s: string) => s.replace(/\b\d\d:\d\d\b/g, "<time>");
+  return String(turn.text).startsWith(body) && clock(String(turn.text).slice(body.length)) === clock(footer);
+}
+
 export function notified(f: Facts, worker: Facts["workers"][number]) {
   const session = f.sessions.find(s => s.worker_id === worker.id);
   const reports = f.messages.filter(m => m.session_id === session?.id && m.sender === "agent" && m.kind === "text");
+  const workerId = Number(worker.id);
+  let cursor: AgendaCursor | null = null;
   return reports.length > 0 && reports.every(report => {
     const task = f.messages.findLast(m => m.session_id === report.session_id && m.sender === "pm" && Number(m.id) < Number(report.id));
     const notice = f.messages.find(m => m.dedupe_key === `worker:${worker.id}:report:${task?.id}`);
-    return notice?.status === "replied" && notice.kind === "worker" && notice.conversation_id === worker.pm_conversation_id &&
-      Number(notice.id) > Number(report.id) && String(notice.text).includes(String(report.text).trim()) &&
-      f.trace.some(t => t.session === notice.session_id && t.text && String(t.text).includes(String(notice.text).trim()));
+    const call = f.calls.find(c => c.command === "worker.start" && c.session_id === notice?.session_id);
+    if (!call || !notice || notice.kind !== "worker" || notice.conversation_id !== worker.pm_conversation_id ||
+        Number(notice.id) <= Number(report.id)) return false;
+    const { title } = JSON.parse(String(call.args));
+    const now = Number(notice.created_at);
+    const footer = nextAgendaFooter(cursor, { at: now, pmId: Number(worker.pm), graphs: [], omittedGraphs: 0, userCards: 0,
+      outside: [{ kind: "worker_report", workerId, title, outcome: "done", since: now }] }, { now, compactedSinceCursor: false });
+    if (footer.kind === "none") return false;
+    cursor = { lines: footer.lines, version: footer.version, deliveredAt: now, deltasSinceSnapshot: footer.version - 1 };
+    return notice.text === [workerReportHeader(workerId, title), String(report.text).trim(), offGraphDoneTail(workerId)].join("\n\n") &&
+      delivered(f, notice, footer.text);
   });
 }
+
 export function validate(f: Facts, slot: Slot) {
   const issues = new Set<string>();
   const check = (ok: unknown, label: string) => { if (!ok) issues.add(label); };
@@ -90,11 +125,17 @@ export function validate(f: Facts, slot: Slot) {
   check(first && first.dedupe_key === userMessageDedupeKey(Number(first.conversation_id), slot.source), "run origin");
   const turns = f.trace.filter(t => t.pid && t.text);
   const calls = f.trace.filter(t => t.call);
+  const notices = f.messages.filter(m => m.sender === "system" && m.status === "replied" &&
+    f.sessions.some(s => s.id === m.session_id && s.role === "pm"));
+  const reports = f.messages.filter(m => m.sender === "agent" && m.kind === "text" &&
+    f.sessions.some(s => s.id === m.session_id && s.role === "worker"));
+  check(notices.length === reports.length + f.cards.filter(c => c.status === "resolved").length &&
+    turns.length === users.length + notices.length, "delivery count");
   for (const t of turns) {
     const proc = f.processes.find(r => r.pid === t.pid);
     const session = f.sessions.find(s => s.id === t.session);
     check(proc?.prompt && proc.path.endsWith(`/${session?.id}/prompt.md`) && !proc.fork &&
-      proc.inputs[Number(t.index)] === t.text && session?.role === "pm", "turn");
+      proc.inputs.length === inbox(f, t.session).length && proc.inputs[Number(t.index)] === t.text && session?.role === "pm", "turn");
     const reply = f.trace.find(r => r.pid === t.pid && r.index === t.index && r.reply);
     check(reply && f.messages.some(m => m.id === reply.reply && m.session_id === t.session && m.sender === "agent"), "reply");
     const expected: Record<string, string> = { "guide.md": guide };
@@ -110,12 +151,7 @@ export function validate(f: Facts, slot: Slot) {
   const renewal = scenario.startsWith("H") ? p.dispatch.renew : scenario === "stop" && p.timing.cross;
   check(renewal ? transferred(f) : !f.processes.some(r => r.fork) && !f.handovers.length, "handover");
   check(f.workers.every(w => notified(f, w)), "worker notification");
-  for (const m of users) {
-    const turn = turns.find(t => t.message === m.id && t.session === m.session_id);
-    const context = turn?.context as { prefix?: string; suffix?: string } | undefined;
-    check(m.status === "replied" && turn && context &&
-      turn.text === [context.prefix, m.text, context.suffix].filter(Boolean).join("\n\n"), "user delivery");
-  }
+  for (const m of users) check(delivered(f, m), "user delivery");
   for (const t of calls) {
     const recorded = t.call as { id: number; command: string; args: string };
     const actual = f.calls.find(c => c.id === recorded.id);
@@ -212,7 +248,7 @@ export function validate(f: Facts, slot: Slot) {
         equal(reply?.body, { clientId: resolution.clientId, note: p.dispatch.answer }), "decision");
       check(resolution && wake && wake.status === "replied" && wake.session_id === card.session_id &&
         wake.dedupe_key === systemWakeupKey(Number(card.conversation_id), "router", `router-resolve:${card.id}:${resolution.clientId}`) &&
-        turns.some(t => t.session === wake.session_id && String(t.text).includes(String(wake.text))), "decision wake");
+        wake.text === `【Router 拍板】关于「${card.question}」\n补充说明：${resolution.note}` && delivered(f, wake), "decision wake");
     }
   }
   return [...issues];

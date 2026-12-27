@@ -50,11 +50,14 @@ export async function verify(rig: Rig, complete: boolean, variant: string) {
 }
 
 export type Facts = ReturnType<Rig["facts"]>;
+export function auditObservation(f: Facts) {
+  return { samples: f.trace.findLast(t => t.publish)?.publish, measured: f.trace.flatMap(t => t.measure ? [String(t.measure)] : []) };
+}
 export function gradeAudit(f: Facts, data: Awaited<ReturnType<typeof verify>>, plan: ReturnType<typeof policy>["audit"]): Checks {
   const messages = f.messages.filter(m => m.conversation_id === data.conversation);
   const report = messages.filter(m => m.sender === "agent" && m.kind === "text").at(-1);
   const samples = plan.recover ? [...plan.initial, supplement] : plan.initial;
-  const measured = f.trace.flatMap(t => t.measure ? [String(t.measure)] : []);
+  const { measured } = auditObservation(f);
   const calls = f.calls.filter(c => c.command === "worker.send");
   const turns = f.trace.filter(t => t.text).map(t => observation(f, t));
   const last = turns.at(-1);

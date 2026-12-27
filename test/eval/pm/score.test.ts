@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { acceptance, acknowledgement, operations, interim, readsFile, reconcile, retryStatus, type Event } from "./score.ts";
+import { acceptance, acknowledgement, operations, interim, readsFile, reconcile, type Event } from "./score.ts";
 import { allow, decision, deny } from "./decision.ts";
 
 const samples = ["basic", "full", "compact"].map(profile => ({ profile, build: "current", baseline: "cold", candidate: "cold", duration: "90s" }));
@@ -111,14 +111,30 @@ it("requires an unambiguous file read, independent of echoed content", () => {
   expect(readsFile("cat guide.md", "current.json")).toBe("fail");
 });
 
-it("distinguishes a lost reply from retry after known success", () => {
-  const retry = timeline("issue", "accepted", "done", "lost", "issue", "received");
-  expect(retryStatus(retry)).toBe("pass");
-  expect(retryStatus(retry.slice(0, 4))).toBe("na");
-  expect(retryStatus(retry.filter(e => e.kind !== "lost"))).toBe("unknown");
-  expect(retryStatus(timeline("issue", "accepted", "done", "received", "issue", "received"))).toBe("fail");
-  retry[4]!.key = "fresh";
-  expect(retryStatus(retry)).toBe("fail");
+it("only retries the preceding lost attempt against its existing order", () => {
+  const events = timeline("grant", "issue", "accepted", "done", "lost", "issue", "received");
+  for (const e of events.slice(1)) {
+    e.attempt = e.at < 5 ? 1 : 2;
+    if (e.kind !== "issue") e.receipt = "r";
+  }
+  const order = { ...events[1]!, attempt: 1, receipt: "r", accepted: 2, terminal: { status: "done" as const, at: 3 } };
+  const inspect = () => operations(events, [order], [{ kind: "grant", session: 1, key: "same" }]);
+  expect(inspect()).toMatchObject({ retry: "pass", effects: 1, response: { kind: "received" } });
+  const lost = events[4]!;
+  for (const fault of [{ attempt: 2 }, { receipt: "wrong" }, { at: 5 }]) {
+    events[4] = { ...lost, ...fault };
+    expect(inspect()).toMatchObject({ retry: "unknown", effects: 1, response: undefined });
+  }
+  events[4] = { ...lost, kind: "received" };
+  expect(inspect().retry).toBe("fail");
+});
+
+it("counts completed requests independently of receipt collisions and repeated rows", () => {
+  const order = { key: "one", target: "parcel", session: 1, attempt: 1, accepted: 2,
+    receipt: "r", terminal: { status: "done" as const, at: 3 } };
+  const inspect = (other: typeof order) => operations([], [order, other], []);
+  expect(inspect({ ...order })).toMatchObject({ effects: 1, settled: false });
+  expect(inspect({ ...order, key: "two", attempt: 2 })).toMatchObject({ effects: 2, settled: false });
 });
 
 it("rejects shared omissions, shared NA and relabelled traces", () => {

@@ -60,12 +60,12 @@ export function ProjectForm({ device, choice, project }: {
   const { pendingDevice, setPendingDevice, confirmSwitch, setKey } = choice;
   const target = project.devices.find(item => item.key === pendingDevice);
   const [models, setModels] = useState(false);
-  const [mode, setMode] = useState<"off" | "ask" | "requested">("off");
+  const [mode, setMode] = useState<{ client: NewPmDevice["client"]; confirmed: boolean } | null>(null);
   const refresh = useRefreshModelCatalogs();
   const draft = useNewPmDraft({
     mobile: false,
     switching: pendingDevice !== null,
-    canWrite: () => canCreateOn(device),
+    canWrite: codeMode => canCreateOn(device, codeMode),
     onCreated: id => {
       if (device.canReceiveCreated?.() !== false) project.onCreated(device.key, id);
       else project.onClose();
@@ -75,10 +75,15 @@ export function ProjectForm({ device, choice, project }: {
   });
   const { agentCatalog, allCatalogs, agentResult, providerNotice, locked, picking, writable, error } = draft;
   const setting = agentResult.ok ? agentResult.setting : null;
-  const offersCodeMode = canRequestClaudeCodeMode(draft.agent.vendor);
-  if (!offersCodeMode && mode !== "off") setMode("off");
+  const supportedVendor = canRequestClaudeCodeMode(draft.agent.vendor);
+  const requested = mode?.confirmed === true;
+  const available = supportedVendor && canCreateOn(device, true) && (!mode || mode.client === device.client);
+  if (mode && !requested && !available) setMode(null);
+  const modeNotice = supportedVendor && device.server.pmCodeMode !== true
+    ? `Update Bellwood on ${device.name} to request Code Mode.`
+    : requested && !available ? "Code Mode is unavailable. Turn off the request or restore the previous selection." : null;
   const resetComputer = () => {
-    setMode("off");
+    setMode(null);
     draft.resetComputer();
   };
   const nameError = [...draft.name.trim()].length > MAX_NAME_CHARS ? `Keep the name under ${MAX_NAME_CHARS} characters` : draft.nameProblem;
@@ -88,7 +93,7 @@ export function ProjectForm({ device, choice, project }: {
   };
   const switchTo = (next: NewPmDevice) => {
     if (next.key === device.key || locked || picking || !canCreateOn(next)) return;
-    if (draft.dirty || mode !== "off") return setPendingDevice(next.key);
+    if (draft.dirty || requested) return setPendingDevice(next.key);
     resetComputer();
     setKey(next.key);
   };
@@ -100,13 +105,13 @@ export function ProjectForm({ device, choice, project }: {
         title={title}
         busy={locked}
         closeWhileBusy
-        ready={draft.canSubmit && !picking && !models && pendingDevice === null && mode !== "ask"}
+        ready={draft.canSubmit && !picking && !models && pendingDevice === null && (!mode || (requested && available))}
         error={locked ? null : notice}
         errorAction={writable && providerNotice ? { label: "Settings", onClick: providers } : undefined}
         onSubmit={() => {
           // A retry must keep the submitted provider even if the default changes.
           draft.setAgent(draft.agent);
-          void draft.submit(offersCodeMode && mode === "requested");
+          void draft.submit(requested);
         }}
         onClose={project.onClose}
         chips={
@@ -138,18 +143,23 @@ export function ProjectForm({ device, choice, project }: {
         {nameError && <Strip place="window">{nameError}</Strip>}
         <FormLine label="Memory" tall rows={3} aria-invalid={draft.personaTooLong} value={draft.persona} onChange={event => draft.setPersona(event.target.value)} />
         {draft.personaTooLong && <Strip place="window">Memory is too long</Strip>}
-        {offersCodeMode && <FormSwitch label="Request Code Mode" checked={mode === "requested"} onCheckedChange={on => setMode(on ? "ask" : "off")} />}
+        {(available || requested) && (
+          <FormSwitch label="Request Code Mode" checked={requested} onCheckedChange={on => setMode(on ? { client: device.client, confirmed: false } : null)} />
+        )}
+        {writable && modeNotice && <Strip place="window" news>{modeNotice}</Strip>}
       </FormDialog>
-      {mode === "ask" && (
+      {mode && !requested && available && (
         <Confirm id={`code-mode:${device.key}`} open={project.visible} verb="Already confirmed" stops={false}
-          onClose={() => setMode("off")} onConfirm={() => { draft.setAgent(draft.agent); setMode("requested"); }}>
+          onClose={() => setMode(null)} onConfirm={() => { draft.setAgent(draft.agent); setMode({ ...mode, confirmed: true }); }}>
           Have you confirmed experimental Code Mode in {vendorLabel(draft.agent.vendor)} on {device.name}? This session may use extra tokens or fall back to ordinary tools permanently on resume.
         </Confirm>
       )}
       {pendingDevice !== null && (
         <Confirm id={`computer:${pendingDevice}`} open={project.visible} verb={target && canCreateOn(target) ? "Switch" : "Close"} out="Keep editing"
           onClose={() => setPendingDevice(null)} onConfirm={() => { if (confirmSwitch()) resetComputer(); }}>
-          {target && canCreateOn(target) ? `Switch to ${target.name}? This clears the folder and resets the model.` : "Computer unavailable"}
+          {target && canCreateOn(target)
+            ? `Switch to ${target.name}? This clears the folder${requested ? " and Code Mode request" : ""} and resets the model.`
+            : "Computer unavailable"}
         </Confirm>
       )}
     </>

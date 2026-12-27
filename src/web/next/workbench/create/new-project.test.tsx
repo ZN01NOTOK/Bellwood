@@ -42,7 +42,7 @@ function setup(folderPicker = false) {
   const onCreated = vi.fn();
   const onProviders = vi.fn();
   const client = createClient(null);
-  const server = { ...serverInfoFor("linux"), folderPicker };
+  const server = { ...serverInfoFor("linux"), folderPicker, pmCodeMode: true as const };
   const first: NewPmDevice = { key: "", name: "Desk", status: "online", client, server };
   const post = vi.fn(async (_body: CreatePmRequest) => created);
   const second: NewPmDevice = { ...first, key: "studio", name: "Studio", client: { ...client, device: "studio", postCreatePm: post } };
@@ -53,7 +53,7 @@ function setup(folderPicker = false) {
     </ModelCatalogProvider>
   );
   const view = render(page());
-  return { user: userEvent.setup(), onCreated, onProviders, post, second, rerender: () => view.rerender(page()) };
+  return { user: userEvent.setup(), onCreated, onProviders, post, first, second, rerender: () => view.rerender(page()) };
 }
 
 async function fill(user: ReturnType<typeof userEvent.setup>) {
@@ -67,6 +67,74 @@ async function fill(user: ReturnType<typeof userEvent.setup>) {
   await pointerClick(button("Save"));
   await waitFor(() => expect(button("Model")).toHaveTextContent(/sonnet/i));
 }
+
+it("offers ordinary creation on an older computer even when the other computer supports requests", async () => {
+  const { user, first, rerender } = setup();
+  first.server = serverInfoFor("linux");
+  rerender();
+  expect(screen.queryByRole("switch", { name: /Code Mode/ })).toBeNull();
+  expect(screen.getByText(/Update Bellwood on Desk/)).toBeInTheDocument();
+  await user.type(field("Name"), "Notes{Enter}");
+  expect(api.callsTo("POST", /^\/api\/pms$/)[0]?.body).toEqual({ name: "Notes", vendor: "claude", persona: "" });
+});
+
+it("blocks a retry until the selected computer reports support again or the user opts out", async () => {
+  api.createPm = () => ({ status: 409, body: { error: "Name already exists" } });
+  const { user, first, rerender } = setup();
+  await user.type(field("Name"), "Notes");
+  const mode = screen.getByRole("switch", { name: /Code Mode/ });
+  await user.click(mode);
+  await pointerClick(button("Already confirmed"));
+  await user.click(button("Create"));
+  await screen.findByRole("alert");
+  const requests = () => api.callsTo("POST", /^\/api\/pms$/).map(call => call.body);
+  const request = { name: "Notes", vendor: "claude", persona: "", claudeCodeMode: true };
+  expect(requests()).toEqual([request]);
+  first.status = "offline";
+  rerender();
+  expect(button("Create")).toHaveAttribute("aria-disabled", "true");
+  first.status = "online";
+  first.server = serverInfoFor("linux");
+  rerender();
+  expect(mode).toBeChecked();
+  expect(button("Create")).toHaveAttribute("aria-disabled", "true");
+  fireEvent.keyDown(field("Name"), { key: "Enter" });
+  expect(requests()).toEqual([request]);
+  first.server = { ...first.server, pmCodeMode: true };
+  rerender();
+  await user.click(button("Create"));
+  await waitFor(() => expect(requests()).toEqual([request, request]));
+  first.server = serverInfoFor("linux");
+  rerender();
+  await user.click(mode);
+  await user.click(button("Create"));
+  expect(requests().at(-1)).toEqual({ name: "Notes", vendor: "claude", persona: "" });
+});
+
+it("rechecks live support at submit and never transfers confirmation to a replacement connection", async () => {
+  const { user, first, rerender } = setup();
+  let supported = true;
+  first.canWrite = codeMode => !codeMode || supported;
+  await user.type(field("Name"), "Notes");
+  const mode = screen.getByRole("switch", { name: /Code Mode/ });
+  await user.click(mode);
+  await pointerClick(button("Already confirmed"));
+  supported = false;
+  fireEvent.keyDown(field("Name"), { key: "Enter" });
+  expect(api.callsTo("POST", /^\/api\/pms$/)).toHaveLength(0);
+  supported = true;
+  first.client = { ...first.client };
+  rerender();
+  expect(mode).toBeChecked();
+  expect(button("Create")).toHaveAttribute("aria-disabled", "true");
+  await user.click(mode);
+  await user.click(mode);
+  await pointerClick(button("Already confirmed"));
+  await user.click(button("Create"));
+  expect(api.callsTo("POST", /^\/api\/pms$/).map(call => call.body)).toEqual([
+    { name: "Notes", vendor: "claude", persona: "", claudeCodeMode: true },
+  ]);
+});
 
 it("requires explicit Code Mode confirmation and preserves the request on retry", async () => {
   const calls: CreatePmRequest[] = [];
@@ -154,9 +222,13 @@ it("asks before switching, rechecks the destination and resets only the computer
   expect(button("Desk")).toBeInTheDocument();
   expect(button("Main folder")).toHaveTextContent("billing");
   second.canWrite = () => true;
+  second.server = serverInfoFor("linux");
   rerender();
   await ask();
+  expect(screen.getByRole("alertdialog")).toHaveTextContent(/Code Mode/);
   await pointerClick(button("Switch"));
+  expect(screen.queryByRole("switch", { name: /Code Mode/ })).toBeNull();
+  expect(screen.getByText(/Update Bellwood on Studio/)).toBeInTheDocument();
   expect(button("Studio")).toBeInTheDocument();
   expect(button("Model")).not.toHaveTextContent(/sonnet/i);
   expect(button("Main folder")).toHaveTextContent("Choose folder");

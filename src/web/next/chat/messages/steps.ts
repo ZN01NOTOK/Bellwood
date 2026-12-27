@@ -18,8 +18,11 @@ export function stepLineOf(message: Message): StepLine {
     return { text: [title, state, detail].filter(Boolean).join(" ") };
   }
   if (message.sender === "system") return { text: systemNoticeText(message) };
-  if (message.kind === "tool" && message.meta?.["fromCode"] === true) return { text: `Call from code: ${message.meta["name"]}` };
   const name = message.meta?.["name"];
+  if (message.kind === "tool" && message.meta?.["fromCode"] === true) {
+    const command = typeof name === "string" && toolAction(name) === "command";
+    return { text: `Call from code: ${message.text}`, ...(command ? { code: true } : {}) };
+  }
   if (typeof name !== "string" || !message.text.startsWith(`${name}: `)) return { text: message.text };
   const input = message.text.slice(name.length + 2);
   const action = toolAction(name);

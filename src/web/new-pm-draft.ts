@@ -14,7 +14,7 @@ export interface NewPmDevice {
   name: string;
   status: DeviceStatus;
   client: HubClient;
-  canWrite?: () => boolean;
+  canWrite?: (codeMode?: boolean) => boolean;
   canReceiveCreated?: () => boolean;
   server: ServerInfo;
 }
@@ -26,8 +26,8 @@ interface Submission {
   created: boolean;
 }
 
-export function canCreateOn(device: NewPmDevice): boolean {
-  return device.status === "online" && device.canWrite?.() !== false;
+export function canCreateOn(device: NewPmDevice, codeMode = false): boolean {
+  return device.status === "online" && (!codeMode || device.server.pmCodeMode === true) && device.canWrite?.(codeMode) !== false;
 }
 
 export function useNewPmDevice(devices: readonly NewPmDevice[], defaultDevice: DeviceKey) {
@@ -47,7 +47,7 @@ export function useNewPmDevice(devices: readonly NewPmDevice[], defaultDevice: D
 export function useNewPmDraft({ mobile, switching, canWrite, onCreated, failure = errorText, folderFailure = errorText }: {
   mobile: boolean;
   switching: boolean;
-  canWrite: () => boolean;
+  canWrite: (codeMode?: boolean) => boolean;
   onCreated: (conversationId: ConversationId) => void;
   failure?: (reason: unknown) => ErrorLike;
   folderFailure?: (reason: unknown) => ErrorLike;
@@ -108,7 +108,7 @@ export function useNewPmDraft({ mobile, switching, canWrite, onCreated, failure 
 
   const sending = useRef(false);
   const submit = async (claudeCodeMode = false) => {
-    if (sending.current || cleanName === null || !canSubmit || !agentResult.ok || !canWrite()) return;
+    if (sending.current || cleanName === null || !canSubmit || !agentResult.ok || !canWrite(claudeCodeMode)) return;
     sending.current = true;
     const draft = { name, folder, persona };
     setSubmitted({ ...draft, created: false });

@@ -72,7 +72,7 @@ const NEW_PM = { name: "阿周", defaultModel: "claude-haiku-5-5", persona: "# �
 
 function expectedServerInfo() {
   const readonlySandbox = process.platform === "win32" ? buildReadonlySandboxFallbackInfo(getWin32MxcSupportStatus()) : undefined;
-  return { ...serverInfoFor(process.platform), repoDir: ROOT_DIR, ...(readonlySandbox ? { readonlySandbox } : {}) };
+  return { ...serverInfoFor(process.platform), repoDir: ROOT_DIR, pmCodeMode: true, ...(readonlySandbox ? { readonlySandbox } : {}) };
 }
 
 let staticDir: string;
@@ -544,6 +544,7 @@ describe("GET /api/state 和 /messages?before=", () => {
         headers: { host: HOST, cookie: COOKIE },
       });
       expect(meshRes.statusCode).toBe(200);
+      expect(meshRes.json().server.pmCodeMode).toBe(true);
       expect(meshRes.json().server.readonlySandbox).toEqual({
         mode: "fallback",
         reason: "probe_failed",

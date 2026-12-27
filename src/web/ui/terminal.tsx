@@ -19,7 +19,7 @@ const LOOK: TerminalLook = {
 };
 
 interface TargetTerminalProps {
-  design?: true;
+  design?: string;
   /** The shell to show. Null while one is on its way, or when it is gone. */
   id: string | null;
   /** Takes what is typed before the shell answers. Each request has its own. */

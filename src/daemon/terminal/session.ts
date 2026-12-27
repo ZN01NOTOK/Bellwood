@@ -1,4 +1,4 @@
-import { KILL_WAIT_MS } from "../../shared/limits.ts";
+import { KILL_WAIT_MS, TERMINAL_EXIT_RETAIN_MS } from "../../shared/limits.ts";
 import { EventEmitter } from "node:events";
 import {
   parseTerminalClientFrame, serializeTerminalServerFrame, trimUtf8ReplayHead,
@@ -128,11 +128,13 @@ export class TerminalSession {
     };
     const offClose = socket.onClose(detach);
     this.detach = detach;
-    this.send({ type: "ready", terminal: this.summary, replay: this.replay.read() });
+    this.send({ type: "ready", terminal: this.summary, replay: this.read() });
     if (this.summary.status === "exited") socket.close(1000);
   }
 
   read(): string {
+    const { exitedAt } = this.summary;
+    if (exitedAt !== null && (this.options.now ?? Date.now)() - exitedAt >= (this.options.exitRetainMs ?? TERMINAL_EXIT_RETAIN_MS)) return "";
     return this.replay.read();
   }
 
@@ -193,13 +195,15 @@ export class TerminalSession {
     return this.summary.folderId === null ? { kind: "exclusive_tag" } : { kind: "roots", roots: [this.summary.cwd] };
   }
 
+  retryCleanup(): Promise<void> {
+    return this.retry ??= Promise.resolve().then(() => this.options.reapTagged?.(this.tag, this.reapScope())).then(() => {
+      this.cleanupError = undefined;
+      this.retire();
+    }).finally(() => { this.retry = undefined; });
+  }
+
   end(reason: TerminalCloseReason): Promise<void> {
-    if (this.cleanupError) {
-      return this.retry ??= Promise.resolve().then(() => this.options.reapTagged?.(this.tag, this.reapScope())).then(() => {
-        this.cleanupError = undefined;
-        this.retire();
-      }).finally(() => { this.retry = undefined; });
-    }
+    if (this.cleanupError) return this.retryCleanup();
     if (this.reason || this.summary.status === "exited") return this.waitForExit();
     this.reason = reason;
     this.summary = { ...this.summary, cleanupPending: true };
@@ -241,7 +245,7 @@ export class TerminalSession {
   }
 
   private retire(): void {
-    this.summary = { ...this.summary, cleanupPending: false };
+    this.summary = { ...this.summary, cleanupPending: false, cleanupFailed: false };
     this.retained(this);
   }
 
@@ -253,7 +257,7 @@ export class TerminalSession {
     const now = (this.options.now ?? Date.now)();
     this.summary = { ...this.summary, ...event, status: "exited", cleanupPending: true, closeReason: reason, updatedAt: now, exitedAt: now };
     this.onStatusChange?.(this.summary.pmId);
-    this.send({ type: "exited", terminalId: this.summary.id, ...event, reason });
+    this.send({ type: "exited", terminalId: this.summary.id, ...event, reason, cleanupPending: true });
     this.socket?.close(1000);
     this.detach?.();
     Promise.resolve(this.options.reapTagged?.(this.tag, this.reapScope())).then(() => {
@@ -263,6 +267,7 @@ export class TerminalSession {
       this.options.log?.(String(err));
       // Keep the project slot until a retry verifies cleanup, independent of scrollback expiry.
       this.cleanupError = err instanceof Error ? err : new Error(String(err));
+      this.summary = { ...this.summary, cleanupFailed: true };
       this.settle();
     });
   }

@@ -30,7 +30,9 @@ vi.mock("@xterm/xterm", () => ({
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 
 const sockets: WebSocket[] = [];
+const designTarget = { bootId: "a", pmId: 1, folderId: 1, key: "binding" };
 const shell: TerminalSessionSummary = {
+  designTarget,
   id: "one", pmId: 1, folderId: 1, folderName: "main", cwd: "/main", status: "running",
   cols: 80, rows: 24, exitCode: null, signal: null, closeReason: null, createdAt: 1, updatedAt: 1, exitedAt: null,
 };
@@ -48,7 +50,7 @@ beforeEach(() => {
     close = vi.fn();
     constructor() { sockets.push(this as unknown as WebSocket); }
   });
-  vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [shell], designAvailable: true });
+  vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [shell], bootId: "a", designAvailable: true });
   vi.spyOn(localClient, "openTerminal").mockResolvedValue({ terminal: shell, reused: false });
   vi.spyOn(localClient, "endTerminal").mockResolvedValue(undefined);
 });
@@ -62,7 +64,7 @@ afterEach(() => {
 function page(history = new TerminalHistory(), folders = [main]) {
   const draw = (online: boolean) => (
     <AreaRoot area="workbench">
-      <TerminalPage project={{ device: "", pmId: 1, folders, online, history }} onBack={vi.fn()} onClose={vi.fn()} />
+      <TerminalPage project={{ device: "", deviceName: "Test Mac", bootId: "a", pmId: 1, folders, online, history }} onBack={vi.fn()} onClose={vi.fn()} />
     </AreaRoot>
   );
   const view = render(draw(true));
@@ -95,16 +97,35 @@ it("keeps ordinary Enter repeats but stops them in Design after ready until a fr
   enter(true);
   expect(old.send).toHaveBeenCalledWith(frame);
   const draft = { ...shell, id: "draft", design: true } as const;
-  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [draft], designAvailable: true });
-  for (const count of [2, 3]) {
-    view.online(false);
-    view.online(true);
+  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [draft], bootId: "a", designAvailable: true });
+  view.unmount();
+  const designView = page();
+  await ready(2, draft);
+  for (const count of [3, 4]) {
+    designView.online(false);
+    designView.online(true);
     const socket = await ready(count, draft);
     expect(enter(true)).toBe(true);
     expect(socket.send).not.toHaveBeenCalledWith(frame);
     enter(false);
     expect(socket.send).toHaveBeenCalledWith(frame);
   }
+});
+
+it("keeps the known Design ID across a failed lookup and never adopts a replacement", async () => {
+  const draft = { ...shell, design: true } as const;
+  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [draft], bootId: "a" });
+  const view = page();
+  await ready(1, draft);
+  vi.mocked(localClient.listTerminals).mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({ terminals: [{ ...draft, id: "replacement" }], bootId: "a" });
+  view.online(false);
+  view.online(true);
+  await screen.findByRole("button", { name: "Check terminal" });
+  click("Check terminal");
+  await screen.findByRole("button", { name: "Open shell" });
+  expect(sockets).toHaveLength(1);
+  expect(localClient.openTerminal).not.toHaveBeenCalled();
 });
 
 it("waits for End after an early exit and keeps a failed cleanup visible until retry succeeds", async () => {
@@ -126,23 +147,24 @@ it("waits for End after an early exit and keeps a failed cleanup visible until r
   click("Retry end");
   await screen.findByText("The terminal closed");
   expect(localClient.endTerminal).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(localClient.endTerminal).mock.calls[1]).toEqual(vi.mocked(localClient.endTerminal).mock.calls[0]);
   expect(localClient.openTerminal).not.toHaveBeenCalled();
 });
 
-it("restores pending cleanup after a fresh mount without attaching or starting anything", async () => {
-  const failed = { ...shell, status: "exited", cleanupPending: true } as const;
-  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [failed], designAvailable: true });
+it("restores natural exit replay while cleanup retries without converting it to End", async () => {
+  const failed = { ...shell, status: "exited", closeReason: "process_exited", cleanupPending: true, cleanupFailed: true } as const;
+  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [failed], bootId: "a", designAvailable: true });
   const view = page();
-  await screen.findByRole("button", { name: "Retry end" });
+  await ready(1, failed);
+  await screen.findByText(/Retrying automatically/);
   view.unmount();
   page();
-  await screen.findByRole("button", { name: "Retry end" });
+  await ready(2, failed);
+  await screen.findByText(/Retrying automatically/);
   expect(screen.queryByRole("button", { name: "Claude Design" })).toBeNull();
+  expect(screen.getByText("previous output")).toBeInTheDocument();
   expect(localClient.openTerminal).not.toHaveBeenCalled();
-  expect(sockets).toHaveLength(0);
-  click("Retry end");
-  await screen.findByText("The terminal closed");
-  expect(localClient.endTerminal).toHaveBeenCalledWith(shell.id);
+  expect(localClient.endTerminal).not.toHaveBeenCalled();
 });
 
 it("does not treat a missing retry target as success while the service still lists it", async () => {
@@ -155,7 +177,7 @@ it("does not treat a missing retry target as success while the service still lis
   click("Retry end");
   await screen.findByRole("button", { name: "Retry end" });
   expect(localClient.listTerminals).toHaveBeenCalledTimes(2);
-  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [] });
+  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [], bootId: "a" });
   click("Retry end");
   await screen.findByText("The terminal closed");
   expect(button("Claude Design")).toHaveAttribute("aria-disabled", "true");
@@ -167,7 +189,7 @@ it("requires support from the connected terminal service before offering to end 
   await ready();
   click("Claude Design");
   expect(button("End")).toBeInTheDocument();
-  for (const list of [{ terminals: [shell] }, { terminals: [shell], designAvailable: false }]) {
+  for (const list of [{ terminals: [shell] }, { terminals: [shell], designAvailable: true }, { terminals: [shell], designAvailable: false }]) {
     view.online(false);
     vi.mocked(localClient.listTerminals).mockResolvedValue(list);
     view.online(true);
@@ -179,6 +201,26 @@ it("requires support from the connected terminal service before offering to end 
   expect(localClient.endTerminal).not.toHaveBeenCalled();
 });
 
+it("checks the exact client receipt after remount and ignores an unrelated live Design", async () => {
+  const first = page();
+  await ready();
+  click("End terminal");
+  await screen.findByText("The terminal closed");
+  vi.mocked(localClient.openTerminal).mockRejectedValueOnce({ code: "network" });
+  click("Claude Design");
+  click("Open");
+  await screen.findByRole("button", { name: "Check terminal" });
+  const clientId = vi.mocked(localClient.openTerminal).mock.calls[0]![2];
+  first.unmount();
+  const draft = { ...shell, id: "another", design: true } as const;
+  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [draft], bootId: "a", receiptId: null });
+  page(first.history);
+  await screen.findByRole("button", { name: "Open shell" });
+  expect(localClient.listTerminals).toHaveBeenLastCalledWith(1, clientId);
+  expect(sockets).toHaveLength(1);
+  expect(localClient.openTerminal).toHaveBeenCalledOnce();
+});
+
 it("checks a failed launch without creating a replacement shell", async () => {
   page();
   await ready();
@@ -188,7 +230,7 @@ it("checks a failed launch without creating a replacement shell", async () => {
   click("Claude Design");
   click("Open");
   await screen.findByRole("button", { name: "Check terminal" });
-  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [] });
+  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [], bootId: "a" });
   click("Check terminal");
   await screen.findByRole("button", { name: "Open shell" });
   expect(button("Claude Design")).toHaveAttribute("aria-disabled", "true");
@@ -204,7 +246,7 @@ it("separates ending a shell from opening Design and drops early Enter on attach
   click("Claude Design");
   click("End");
   await screen.findByRole("button", { name: "Open" });
-  expect(localClient.endTerminal).toHaveBeenCalledWith(shell.id, "switch");
+  expect(localClient.endTerminal).toHaveBeenCalledWith(shell.id, designTarget);
   click("Cancel");
   expect(localClient.openTerminal).not.toHaveBeenCalled();
   expect(old.send).not.toHaveBeenCalledWith(expect.stringContaining('"input"'));
@@ -215,12 +257,12 @@ it("separates ending a shell from opening Design and drops early Enter on attach
   await waitFor(() => expect(sockets).toHaveLength(2));
   keys.send("\r");
   const next = await ready(2, draft);
-  expect(localClient.openTerminal).toHaveBeenCalledWith(1, { kind: "folder", folderId: 1 }, expect.any(String), true);
+  expect(localClient.openTerminal).toHaveBeenCalledWith(1, { kind: "folder", folderId: 1 }, expect.any(String), designTarget);
   expect(next.send).not.toHaveBeenCalledWith(expect.stringContaining('"input"'));
   keys.send("brief");
   expect(next.send).toHaveBeenCalledWith(JSON.stringify({ type: "input", data: "brief" }));
   view.online(false);
-  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [draft] });
+  vi.mocked(localClient.listTerminals).mockResolvedValue({ terminals: [draft], bootId: "a" });
   view.online(true);
   await waitFor(() => expect(sockets).toHaveLength(3));
   keys.send("\r");

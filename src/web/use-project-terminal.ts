@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createStore, useStore } from "zustand";
-import type { PmId, ProjectFolder, TerminalId, TerminalSessionSummary, TerminalTarget } from "../shared/index.ts";
+import type { DesignTarget, PmId, ProjectFolder, TerminalId, TerminalSessionSummary, TerminalTarget } from "../shared/index.ts";
 import { useClient } from "./device-scope.tsx";
 import { newClientId } from "./format.ts";
 import { useHubQueryClient } from "./query-client.ts";
@@ -11,16 +11,17 @@ import {
 } from "./terminal-model.ts";
 
 interface ProjectTerminalOptions {
+  readonly bootId?: string | null;
   readonly pmId: PmId;
   readonly folders: readonly ProjectFolder[];
   /** Runs before each request, while the screen of the last one is still up. */
-  readonly onRequest?: (requestSeq: number) => void | ((terminal: TerminalSessionSummary) => void);
+  readonly onRequest?: (requestSeq: number, pending?: { design: DesignTarget; clientId: string }) => void | ((terminal: TerminalSessionSummary) => void);
   /** Hears that a shell was ended to make room for the next one. */
   readonly onReplaced?: (id: TerminalId) => void;
 }
 
 /** The shell of one project: what is asked of its computer, what is typed meanwhile, and what became of it. */
-export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: ProjectTerminalOptions) {
+export function useProjectTerminal({ pmId, folders, onRequest, onReplaced, bootId }: ProjectTerminalOptions) {
   const client = useClient();
   const qc = useHubQueryClient();
   const [store] = useState(() => createStore(() => INITIAL_TERMINAL_PANE_STATE));
@@ -31,6 +32,8 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
   const [pendingFolder, setPendingFolder] = useState<number | null>(null);
   const [goneSeq, setGoneSeq] = useState(0);
   const [designAvailable, setDesignAvailable] = useState(false);
+  const [attachedTarget, setAttachedTarget] = useState<{ binding: DesignTarget; path: string }>();
+  const destination = attachedTarget?.binding;
   const detach = useCallback(() => {
     seq.current++;
     buffer.current?.close();
@@ -38,19 +41,24 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
   useLayoutEffect(() => detach, [detach]);
 
   const refresh = () => void invalidateProjectTerminal(qc, client.device, pmId);
-  const begin = (target: TerminalTarget, design?: true) => {
+  const begin = (target: TerminalTarget, design?: true, pending?: { design: DesignTarget; clientId: string }) => {
     setPendingFolder(null);
     const requestSeq = ++seq.current;
     buffer.current?.close();
     buffer.current = new TerminalInputBuffer((message) => dispatch({ type: "open_failed", requestSeq, message }));
-    const remember = onRequest?.(requestSeq);
+    const remember = onRequest?.(requestSeq, pending);
     dispatch({ type: "open_requested", pmId, target, requestSeq, design });
     return { requestSeq, remember };
   };
   const attach = (terminal: TerminalSessionSummary, { requestSeq, remember }: ReturnType<typeof begin>) => {
     if (terminal.pmId !== pmId) throw new Error("Unexpected terminal project");
+    const binding = terminal.designTarget;
+    const matches = binding && binding.bootId === bootId && binding.pmId === pmId && binding.folderId === terminal.folderId &&
+      folders.some((f) => f.id === terminal.folderId && f.path === terminal.cwd && f.removedAt == null);
+    if (terminal.design && !matches) throw new Error("Unexpected Design destination");
     if (remember) remember(terminal);
     if (seq.current !== requestSeq) return;
+    setAttachedTarget(matches ? { binding, path: terminal.cwd } : undefined);
     // What was typed meanwhile may have failed this request already.
     if (store.getState().phase !== "error") dispatch({ type: "attaching", terminal, requestSeq });
     refresh();
@@ -63,36 +71,38 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
   };
 
   const [ending, setEnding] = useState(false);
-  const [endFailed, setEndFailed] = useState(false);
-  const end = async (keepOutput = false, switchingToDesign = false) => {
-    const id = state.terminalId;
+  const [failedEnd, setFailedEnd] = useState<{ id: string; intent?: DesignTarget | string }>();
+  const end = async (keepOutput = false, switchingToDesign?: DesignTarget) => {
+    const id = failedEnd?.id ?? state.terminalId;
     if (!id || ending) return;
+    const intent = failedEnd ? failedEnd.intent : state.design ? destination?.bootId : switchingToDesign;
+    if (state.design && !intent) return;
     const requestSeq = seq.current;
     setPendingFolder(null);
     setEnding(true);
     try {
-      const intent = state.design ? "design" : switchingToDesign ? "switch" : undefined;
       await (intent ? client.endTerminal(id, intent) : client.endTerminal(id)).catch(async (err) => {
         // A lost End response can leave a retry pointing at a terminal already removed.
-        if (!endFailed || err?.status !== 404) throw err;
+        if (!failedEnd || err?.status !== 404) throw err;
         const list = await client.listTerminals(pmId);
-        if (requestSeq === seq.current) setDesignAvailable(list.designAvailable === true);
-        if (list.terminals.some((t) => t.id === id || t.status !== "exited")) throw err;
+        if (intent && list.bootId !== (typeof intent === "string" ? intent : intent.bootId)) throw err;
+        if (requestSeq === seq.current) setDesignAvailable(!!bootId && list.bootId === bootId && list.designAvailable === true);
+        if (list.recovering || list.terminals.some((t) => t.id === id || t.status !== "exited")) throw err;
       });
       onReplaced?.(id);
       refresh();
       if (seq.current !== requestSeq && (!keepOutput || store.getState().terminalId !== id)) return;
-      setEndFailed(false);
+      setFailedEnd(undefined);
       buffer.current?.close();
       if (keepOutput) dispatch({ type: "exited", terminalId: id, reason: "user_ended", signal: null, exitCode: null });
       else dispatch({ type: "ended", terminalId: id });
     } catch (error) {
       if (seq.current !== requestSeq && (!keepOutput || store.getState().terminalId !== id)) return;
-      if (switchingToDesign && error instanceof Error && "code" in error && error.code === "unavailable") {
+      if (!failedEnd && switchingToDesign && error instanceof Error && "code" in error && error.code === "unavailable") {
         setDesignAvailable(false);
         return;
       }
-      if (keepOutput) setEndFailed(true);
+      if (keepOutput) setFailedEnd({ id, intent });
       if (keepOutput) buffer.current?.close();
       dispatch({ type: "disconnected", terminalId: id, message: "Could not end terminal" });
     } finally {
@@ -100,13 +110,15 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
     }
   };
 
-  const openDesign = async (folderId: number) => {
-    if (!designAvailable || ending || endFailed) return;
+  const openDesign = async (design: DesignTarget) => {
+    if (!designAvailable || ending || failedEnd || design !== destination) return;
+    const { folderId } = design;
     const target = { kind: "folder", folderId } as const;
-    const request = begin(target, true);
+    const clientId = newClientId();
+    const request = begin(target, true, { design, clientId });
     try {
-      const { terminal } = await client.openTerminal(pmId, target, newClientId(), true);
-      if (!terminal.design || terminal.folderId !== folderId) throw new Error("Unexpected Design terminal");
+      const { terminal } = await client.openTerminal(pmId, target, clientId, design);
+      if (!terminal.design || terminal.designTarget?.key !== design.key) throw new Error("Unexpected Design terminal");
       attach(terminal, request);
     } catch (err) {
       fail(err, target, request.requestSeq);
@@ -118,7 +130,8 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
     const { requestSeq } = request;
     try {
       if (restart && previousId) {
-        const stop = state.design ? client.endTerminal(previousId, "design") : client.endTerminal(previousId);
+        if (state.design && !destination) throw new Error("Missing Design target");
+        const stop = state.design ? client.endTerminal(previousId, destination?.bootId) : client.endTerminal(previousId);
         await stop.catch((err) => { if (err?.status !== 404) throw err; });
         onReplaced?.(previousId);
       }
@@ -137,29 +150,31 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
     const requestSeq = seq.current;
     setDesignAvailable(false);
     const list = await client.listTerminals(pmId).catch(() => null);
-    if (requestSeq === seq.current) setDesignAvailable(list?.designAvailable === true);
+    if (requestSeq === seq.current) setDesignAvailable(!!bootId && list?.bootId === bootId && list.designAvailable === true);
   };
 
   /** Looks before it starts anything. A shell that this window remembers and its computer no longer has is reported as gone, not replaced. */
-  const resume = async (target: TerminalTarget, lastId: TerminalId | null, designOnly = false) => {
-    const request = begin(target, designOnly || undefined);
+  const resume = async (target: TerminalTarget, lastId: TerminalId | null, design?: DesignTarget, clientId?: string) => {
+    const request = begin(target, design ? true : undefined);
     setDesignAvailable(false);
     const { requestSeq } = request;
     try {
-      const { terminals, designAvailable } = await client.listTerminals(pmId);
+      const list = await client.listTerminals(pmId, clientId);
       if (seq.current !== requestSeq || store.getState().phase === "error") return;
-      setDesignAvailable(designAvailable === true);
-      const pending = terminals.find((t) => t.pmId === pmId && t.cleanupPending);
-      if (pending) {
+      if ((list.bootId && list.bootId !== bootId) || (design && (design.bootId !== bootId || list.bootId !== bootId))) {
+        throw new Error("Terminal instance changed");
+      }
+      if (list.recovering) {
         buffer.current?.close();
-        dispatch({ type: "opened", terminal: pending, requestSeq });
-        setEndFailed(true);
+        dispatch({ type: "open_failed", requestSeq, message: "Terminal cleanup is still pending" });
         return;
       }
-      const matches = terminals.filter((t) => t.pmId === pmId && (!designOnly ||
-        (t.design && target.kind === "folder" && t.folderId === target.folderId && (lastId === null || lastId === t.id))));
-      const found = matches.find((t) => t.status !== "exited") ?? matches.find((t) => t.id === lastId);
-      if (!found && (lastId !== null || designOnly)) {
+      setDesignAvailable(!!bootId && list.bootId === bootId && list.designAvailable === true);
+      const matches = list.terminals.filter((t) => t.pmId === pmId);
+      const expected = lastId ?? list.receiptId;
+      const found = expected || design ? matches.find((t) => t.id === expected && (!design || (t.design && t.designTarget?.key === design.key)))
+        : matches.find((t) => t.cleanupPending || t.status !== "exited");
+      if (!found && (lastId !== null || design)) {
         buffer.current?.close();
         setGoneSeq(requestSeq);
         return;
@@ -180,13 +195,15 @@ export function useProjectTerminal({ pmId, folders, onRequest, onReplaced }: Pro
     restartTarget: resolveNextTerminalTarget(folders, state.target),
     open,
     openDesign,
+    destination,
+    destinationPath: attachedTarget?.path,
     designAvailable,
     checkDesign,
     resume,
     detach,
     end,
     ending,
-    endFailed,
+    endFailed: !!failedEnd,
   };
 }
 

@@ -1,7 +1,7 @@
 import { LRUCache } from "lru-cache";
 import { useEffect, useState } from "react";
 import { terminalTargetOf } from "../../../../shared/index.ts";
-import type { PmId, TerminalId, TerminalSessionSummary, TerminalTarget } from "../../../../shared/index.ts";
+import type { DesignTarget, PmId, TerminalId, TerminalSessionSummary, TerminalTarget } from "../../../../shared/index.ts";
 import type { ShellModel } from "../../../components/WorkPanelShell.tsx";
 import type { DeviceKey } from "../../../devices.ts";
 import { TERMINAL_PROJECTS_MAX } from "../../../limits.ts";
@@ -10,7 +10,7 @@ import { onReadScopeRemoved, scopeCovers } from "../../../read-scope.ts";
 interface Entry {
   device: DeviceKey;
   pmId: PmId;
-  last: { id: TerminalId; target: TerminalTarget } | null;
+  last: { id: TerminalId | null; target: TerminalTarget; design?: DesignTarget; clientId?: string } | null;
 }
 
 export class TerminalHistory {
@@ -21,11 +21,12 @@ export class TerminalHistory {
   }
 
   // A late reply can update its own entry after the page closes, never one that replaced it.
-  claim(device: DeviceKey, pmId: PmId) {
-    const entry: Entry = { device, pmId, last: this.last(device, pmId) };
+  claim(device: DeviceKey, pmId: PmId, pending?: { design: DesignTarget; clientId: string }) {
+    const last = pending ? { ...pending, id: null, target: { kind: "folder", folderId: pending.design.folderId } as const } : this.last(device, pmId);
+    const entry: Entry = { device, pmId, last };
     this.entries.set(`${device}:${pmId}`, entry);
     return (shell: TerminalSessionSummary) => {
-      entry.last = { id: shell.id, target: terminalTargetOf(shell) };
+      entry.last = { id: shell.id, target: terminalTargetOf(shell), design: shell.design ? shell.designTarget : undefined };
     };
   }
 

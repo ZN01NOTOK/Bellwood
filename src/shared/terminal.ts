@@ -26,7 +26,16 @@ export interface TerminalDimensions {
   readonly rows: number;
 }
 
+export interface DesignTarget {
+  readonly bootId: string;
+  readonly pmId: PmId;
+  readonly folderId: ProjectFolderId;
+  readonly key: string;
+}
+
 export interface TerminalSessionSummary {
+  readonly designTarget?: DesignTarget;
+  readonly cleanupFailed?: boolean;
   readonly cleanupPending?: boolean;
   readonly design?: true;
   readonly id: TerminalId;
@@ -67,6 +76,9 @@ export interface OpenTerminalResponse {
 }
 
 export interface ListTerminalsResponse {
+  readonly recovering?: boolean;
+  readonly bootId?: string;
+  readonly receiptId?: TerminalId | null;
   readonly designAvailable?: boolean;
   readonly terminals: readonly TerminalSessionSummary[];
 }
@@ -81,6 +93,7 @@ export type TerminalServerFrame =
   | { readonly type: "output"; readonly data: string }
   | {
       readonly type: "exited";
+      readonly cleanupPending?: boolean;
       readonly terminalId: TerminalId;
       readonly exitCode: number | null;
       readonly signal: string | null;

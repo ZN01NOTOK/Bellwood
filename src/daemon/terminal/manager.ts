@@ -16,6 +16,7 @@ import {
 import { makeTerminalOwnerTag } from "../platform/process-tag.ts";
 import { buildTerminalEnv, resolveInteractiveShell } from "../platform/pty.ts";
 import { TerminalSession } from "./session.ts";
+import type { terminalOwners } from "./ownership.ts";
 import type { ApiErrorCode } from "../../shared/errors.ts";
 import type {
   OpenTerminalRequest,
@@ -67,6 +68,7 @@ export class TerminalManagerError extends Error {
 }
 
 export interface TerminalManagerOptions {
+  readonly owners?: ReturnType<typeof terminalOwners>;
   readonly designBinary?: () => string | null;
   readonly db: Db;
   readonly targets: TerminalTargetResolver;
@@ -94,6 +96,10 @@ export interface TerminalActivityWaitOptions {
 }
 
 export interface TerminalManager {
+  recovering(pmId: PmId): boolean;
+  receipt(pmId: PmId, clientId: string): TerminalId | null;
+  designDirectory(pmId: PmId, folderId: number): string | null;
+  retryCleanup(id: TerminalId): Promise<void>;
   designAvailable(): boolean;
   /**
    * Precondition: pmId identifies an active unarchived PM (with attached project folders, or folderless using the user's home directory).
@@ -179,8 +185,9 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
       // A live receipt still rejects retries for this exited shell if storage is unavailable.
       options.log?.(`Could not expire terminal requests: ${String(err)}`);
     }
-    if (closing) return;
-    const timer = setTimeout(() => forget(id), options.exitRetainMs ?? TERMINAL_EXIT_RETAIN_MS).unref();
+    const remaining = (options.exitRetainMs ?? TERMINAL_EXIT_RETAIN_MS) - (now() - session.summary.exitedAt!);
+    if (closing || session.summary.cleanupFailed || session.summary.closeReason === "user_ended" || remaining <= 0) return;
+    const timer = setTimeout(() => forget(id), remaining).unref();
     retained.set(id, { session, timer });
     while (retained.size > TERMINAL_MAX_EXITED_RETAINED) forget(retained.keys().next().value!);
   };
@@ -198,7 +205,16 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
     }
   };
   return {
+    recovering: (pmId) => !!options.owners?.blocks(pmId) && !forPm(pmId).length,
     designAvailable: () => !closing && designProgram() !== null,
+    receipt: (pmId, clientId) => db.get<{ terminal_id: string }>(
+      "SELECT terminal_id FROM terminal_open_requests WHERE pm_id = ? AND client_id = ? AND (expires_at IS NULL OR expires_at > ?)",
+      pmId, clientId, now(),
+    )?.terminal_id ?? null,
+    designDirectory(pmId, folderId) {
+      const target = options.targets.resolve(pmId, { kind: "folder", folderId });
+      return target && !target.archived && statSync(target.cwd, { throwIfNoEntry: false })?.isDirectory() ? target.cwd : null;
+    },
     async open(pmId, input = {}) {
       if (closing) throw new TerminalManagerError("shutting_down", 503, "Terminal service is stopping");
       const sessions = forPm(pmId);
@@ -240,10 +256,15 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
         record(pmId, clientId, reuse.summary.id);
         return { terminal: reuse.summary, reused: true };
       }
-      if (sessions.length >= (options.maxPerPm ?? TERMINAL_MAX_PER_PM) || sessions.some((s) => s.summary.cleanupPending)) {
+      if (sessions.length >= (options.maxPerPm ?? TERMINAL_MAX_PER_PM) || options.owners?.blocks(pmId)) {
         throw new TerminalManagerError("conflict", 409, "End the current terminal first");
       }
       const limit = options.maxConcurrent ?? TERMINAL_MAX_CONCURRENT;
+      // Under pressure only the replay may be evicted. The owner still blocks that project.
+      if (options.owners && active.size >= limit + TERMINAL_MAX_EXITED_RETAINED) {
+        const failed = [...active.values()].find((s) => s.summary.cleanupFailed);
+        if (failed) retire(failed);
+      }
       if (active.size >= limit + TERMINAL_MAX_EXITED_RETAINED || [...active.values()].filter((s) => s.summary.status !== "exited").length >= limit) {
         throw new TerminalManagerError("busy", 429, "Too many active terminals");
       }
@@ -267,8 +288,10 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
       record(pmId, clientId, id);
       let proc: PtyProcess;
       try {
+        options.owners?.claim(tag, pmId);
         proc = options.ptyDriver.spawn({ ...shell, cwd: resolved.cwd, ...dims });
       } catch (error) {
+        options.owners?.release(tag);
         db.run("DELETE FROM terminal_open_requests WHERE terminal_id = ?", id);
         options.log?.(`Could not start project terminal: ${String(error)}`);
         throw new TerminalManagerError("unavailable", 501, "Could not start the interactive shell");
@@ -313,6 +336,10 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
       await session.end(reason);
       forget(id);
       return true;
+    },
+    async retryCleanup(id) {
+      const session = active.get(id);
+      if (session?.summary.cleanupFailed) await session.retryCleanup();
     },
     async onPmArchived(pmId) {
       await Promise.all(forPm(pmId).map((s) => s.end("pm_archived")));

@@ -1,4 +1,5 @@
 import { openTestDb } from "../store/test-helpers.ts";
+import { terminalOwners } from "./ownership.ts";
 import { getEventListeners } from "node:events";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +16,7 @@ import {
   TERMINAL_COLS_MIN,
   TERMINAL_IDLE_TTL_MS,
   TERMINAL_MAX_CONCURRENT,
+  TERMINAL_MAX_EXITED_RETAINED,
   TERMINAL_ROWS_MAX,
   TERMINAL_ROWS_MIN,
   TERMINAL_SCROLLBACK_MAX_BYTES,
@@ -307,6 +309,41 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
       env: { CLAUDE_CODE_ARTIFACT_AUTO_OPEN: "0" },
     });
     expect(ptyDriver.spawned[1]!.writes).toEqual([]);
+    await manager.shutdown();
+  });
+
+  it("evicts failed replay under pressure without dropping the project guard", async () => {
+    const owners = terminalOwners("boot99");
+    const reapTagged = vi.fn(async (tag: string) => owners.release(tag)).mockRejectedValue(new Error("failed scan"));
+    const manager = createTerminalManager({ db, targets: resolver, ptyDriver, tagNonce: "boot99", owners, maxConcurrent: 1, reapTagged });
+    for (let i = 0; i <= TERMINAL_MAX_EXITED_RETAINED; i++) {
+      const pmId = i + 20;
+      targetMap.set(pmId, { ...targetMap.get(1)!, pmId });
+      const { terminal } = await manager.open(pmId);
+      await expect(manager.end(terminal.id)).rejects.toThrow("failed scan");
+    }
+    expect((await manager.open(1)).terminal.status).toBe("running");
+    expect(manager.recovering(20)).toBe(true);
+    await expect(manager.open(20)).rejects.toMatchObject({ statusCode: 409 });
+    reapTagged.mockImplementation(async (tag) => owners.release(tag));
+    await manager.shutdown();
+  });
+
+  it("retains output on a background retry only until the original exit deadline", async () => {
+    vi.useFakeTimers();
+    const reapTagged = vi.fn(async () => {}).mockRejectedValueOnce(new Error("scan failed"));
+    const manager = createTerminalManager({ db, targets: resolver, ptyDriver, tagNonce: "boot99", reapTagged, exitRetainMs: 100 });
+    const { terminal } = await manager.open(1);
+    ptyDriver.spawned[0]!.emitData("last output");
+    ptyDriver.spawned[0]!.emitExit(0, null);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(manager.get(terminal.id)?.cleanupFailed).toBe(true);
+    await manager.retryCleanup(terminal.id);
+    expect(manager.read(terminal.id)).toBe("last output");
+    await vi.advanceTimersByTimeAsync(69);
+    expect(manager.read(terminal.id)).toBe("last output");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(manager.get(terminal.id)).toBeNull();
     await manager.shutdown();
   });
 

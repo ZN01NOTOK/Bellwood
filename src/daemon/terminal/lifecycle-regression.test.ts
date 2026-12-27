@@ -154,25 +154,72 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("keeps reada
 });
 
 it("reports incomplete cleanup if a process in the project has an unreadable environment", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.spyOn(platform, "scanTaggedProcesses").mockResolvedValueOnce(null).mockResolvedValue([]);
   const f = await fixture();
   try {
     const { terminal } = await f.terminals.open(f.pm.pm.id);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    vi.spyOn(platform, "scanTaggedProcesses").mockResolvedValue([]);
     const reap = vi.spyOn(platform, "reapTaggedProcesses").mockImplementation(async (_tag, opts) => {
       opts?.onUnreadableEnvironment?.(17, terminal.cwd);
       return { reapedPids: [19], survivingPids: [] };
     });
     await expect(f.terminals.end(terminal.id)).rejects.toThrow(/environment/i);
+    expect(reap).toHaveBeenCalledOnce();
     expect(f.terminals.get(terminal.id)?.cleanupPending).toBe(true);
     await vi.advanceTimersByTimeAsync(TERMINAL_REAP_RETRY_MS);
+    expect(reap).toHaveBeenCalledTimes(2);
     await expect(f.terminals.open(f.pm.pm.id)).rejects.toMatchObject({ statusCode: 409 });
     reap.mockResolvedValue({ reapedPids: [], survivingPids: [] });
     await vi.advanceTimersByTimeAsync(TERMINAL_REAP_RETRY_MS);
+    expect(reap).toHaveBeenCalledTimes(3);
     expect(f.terminals.get(terminal.id)).toBeNull();
     vi.useRealTimers();
     expect((await f.terminals.open(f.pm.pm.id)).terminal.status).toBe("running");
   } finally { await f.close(); }
+});
+
+it.each(["folder", "home"])("blocks only the unresolved %s owner across restarts and retries without a readable tag", async (kind) => {
+  const f = await fixture();
+  await f.terminals.shutdown();
+  const owner = kind === "folder" ? f.pm : f.ledger.createPm({ name: "Home", persona: "" });
+  const other = f.ledger.createPm({ name: "Other", persona: "" });
+  const folderId = f.db.get<{ id: number }>("SELECT id FROM project_folders")!.id;
+  const nonce = randomUUID();
+  const file = join(f.root, "owners.json");
+  const children = createProcessLedger({ file: join(f.root, "separate.json") });
+  const boot = () => startProjectTerminals(f.db, f.ledger, children, nonce, f.log, f.root, { locateBinary: () => process.execPath }, file);
+  const scan = vi.spyOn(platform, "scanTaggedProcesses").mockResolvedValue([]);
+  const reap = vi.spyOn(platform, "reapTaggedProcesses").mockResolvedValue({ reapedPids: [], survivingPids: [123] });
+  let service = await boot();
+  try {
+    const { terminal } = await service.open(owner.pm.id);
+    await expect(service.end(terminal.id)).rejects.toThrow(/left processes/);
+    await expect(service.shutdown()).rejects.toThrow(/left processes/);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    scan.mockResolvedValueOnce(null);
+    service = await boot();
+    expect(service.recovering(owner.pm.id)).toBe(true);
+    expect(service.recovering(other.pm.id)).toBe(false);
+    await expect(service.open(owner.pm.id)).rejects.toMatchObject({ statusCode: 409 });
+    await service.shutdown();
+    service = await boot();
+    await expect(service.open(owner.pm.id)).rejects.toMatchObject({ statusCode: 409 });
+    if (kind === "folder") {
+      await expect(service.open(owner.pm.id, { design: true, folderId, clientId: "draft" })).rejects.toMatchObject({ statusCode: 409 });
+    }
+    expect((await service.open(other.pm.id)).terminal.status).toBe("running");
+    reap.mockResolvedValue({ reapedPids: [], survivingPids: [] });
+    await vi.advanceTimersByTimeAsync(TERMINAL_REAP_RETRY_MS);
+    vi.useRealTimers();
+    expect(service.recovering(owner.pm.id)).toBe(false);
+    expect((await service.open(owner.pm.id)).terminal.status).toBe("running");
+  } finally {
+    vi.useRealTimers();
+    reap.mockResolvedValue({ reapedPids: [], survivingPids: [] });
+    await service.shutdown();
+    await children.shutdown();
+    await f.close();
+  }
 });
 
 it("uses exclusive_tag reaping for ~ terminals (no select or home-dir unreadable check) and recovers term<id>:home:<nonce> orphans on startup", async () => {

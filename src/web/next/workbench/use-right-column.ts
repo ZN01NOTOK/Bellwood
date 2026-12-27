@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { ConversationId, MessageId } from "../../../shared/index.ts";
 import type { ShellContent, ShellModel } from "../../components/WorkPanelShell.tsx";
-import { isDeviceWritable, routeDeviceOf } from "../../devices.ts";
+import { isDeviceWritable, projectDeviceLabel, routeDeviceOf } from "../../devices.ts";
 import { useWorkPanelPreview } from "../../file-preview-host.tsx";
 import { usePanelVisits } from "../../panel-visits.ts";
 import { openCard } from "../../kept-cards.ts";
@@ -114,7 +114,8 @@ export function useRightColumn(model: ShellModel, c: ShellContent) {
   const online = isDeviceWritable(current.status, current.state);
   const terminal = pmId === undefined || !c.active || c.unresolvedProject || c.routerActive ||
     (route?.device !== undefined && model.routedDevice?.key !== current.key) ? null : {
-    device: current.key, pmId, online, history, folders: c.active.folders.filter((folder) => folder.removedAt == null),
+    device: current.key, bootId: current.state.bootId, deviceName: projectDeviceLabel(current, model.fleet.devices),
+    pmId, online, history, folders: c.active.folders.filter((folder) => folder.removedAt == null),
   };
   const openTerminal = () => {
     if (!terminal?.online) return;

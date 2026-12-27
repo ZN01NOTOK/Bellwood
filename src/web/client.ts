@@ -1,4 +1,5 @@
 import type { AppApprovalId, DecideAppApprovalRequest, DecideAppApprovalResponse } from "../shared/app-approval.ts";
+import type { DesignTarget } from "../shared/terminal.ts";
 import type { TurnId } from "../shared/turn.ts";
 import type { DecideSandboxApprovalRequest, DecideSandboxApprovalResponse, SandboxApprovalId } from "../shared/index.ts";
 import {
@@ -374,14 +375,16 @@ export function createClient(device: DeviceId | null) {
   return {
     device,
     url: at,
-    listTerminals: (pmId: PmId) => request<ListTerminalsResponse>(at(API_PATHS.pmTerminals(pmId))),
-    openTerminal: (pmId: PmId, target: TerminalTarget, clientId: string, design?: true) =>
+    listTerminals: (pmId: PmId, clientId?: string) =>
+      request<ListTerminalsResponse>(at(API_PATHS.pmTerminals(pmId) + (clientId ? `?clientId=${encodeURIComponent(clientId)}` : ""))),
+    openTerminal: (pmId: PmId, target: TerminalTarget, clientId: string, design?: DesignTarget) =>
       postJson<OpenTerminalResponse>(
         at(API_PATHS.pmTerminals(pmId)),
-        { ...(target.kind === "folder" && { folderId: target.folderId }), clientId, design },
+        design ? { clientId, design } : { ...(target.kind === "folder" && { folderId: target.folderId }), clientId },
       ),
-    endTerminal: (id: string, intent?: "switch" | "design") =>
-      request<void>(at(API_PATHS.terminal(id) + (intent ? `?intent=${intent}` : "")), { method: "DELETE" }),
+    endTerminal: (id: string, intent?: DesignTarget | string) => typeof intent === "object"
+      ? postJson<void>(at(API_PATHS.pmTerminals(intent.pmId)), { design: intent, switchFrom: id })
+      : request<void>(at(API_PATHS.terminal(id) + (intent ? `?intent=design&bootId=${encodeURIComponent(intent)}` : "")), { method: "DELETE" }),
     projectDir: (pmId: PmId, folderId: ProjectFolderId, path: string, cursor: string | null, signal: AbortSignal) =>
       request<ProjectDirPage>(at(API_PATHS.pmFilesList(pmId, folderId, path, cursor)), { signal }),
     searchProjectFiles: (pmId: PmId, folderId: ProjectFolderId | null, query: string, signal: AbortSignal) =>

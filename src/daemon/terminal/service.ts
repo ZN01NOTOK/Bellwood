@@ -8,6 +8,7 @@ import { createDefaultPtyDriver, parseTerminalOwnerTag, scanTaggedProcesses, rea
 import type { ProcessLedger } from "../process-ledger.ts";
 import type { Db } from "../store/index.ts";
 import { createTerminalManager, TerminalManagerError, type TerminalReapScope } from "./manager.ts";
+import { terminalOwners } from "./ownership.ts";
 
 export async function startProjectTerminals(
   db: Db,
@@ -17,7 +18,9 @@ export async function startProjectTerminals(
   log: (line: string) => void,
   userHome: string = homedir(),
   runtime?: Pick<VendorRuntimeResolver, "locateBinary">,
+  ownerFile?: string,
 ) {
+  const owners = terminalOwners(tagNonce, ownerFile);
   let retry: NodeJS.Timeout | undefined;
   let recovery: Promise<void> | undefined;
   let closing = false;
@@ -44,8 +47,7 @@ export async function startProjectTerminals(
             },
           })
         : await reapTaggedProcesses(tag, { individualPids: true });
-    if (!incomplete && !result.scanFailed && !result.uncheckedCwd && !result.survivingPids.length) return;
-    scheduleRetry();
+    if (!incomplete && !result.scanFailed && !result.uncheckedCwd && !result.survivingPids.length) return owners.release(tag);
     if (result.scanFailed) throw new Error("Terminal cleanup could not read the process table");
     if (incomplete) throw new Error("Terminal cleanup could not verify all process environments");
     if (result.uncheckedCwd) throw new Error("Terminal cleanup could not verify a process working directory");
@@ -54,7 +56,7 @@ export async function startProjectTerminals(
   async function recover() {
     for (const terminal of manager.list()) {
       if (closing) return;
-      if (terminal.cleanupPending && terminal.status === "exited") await manager.end(terminal.id).catch(onFailure);
+      if (terminal.cleanupFailed) await manager.retryCleanup(terminal.id).catch(onFailure);
     }
     let incomplete = false;
     const stale = await scanTaggedProcesses(`:${tagNonce}`, {
@@ -62,12 +64,17 @@ export async function startProjectTerminals(
     });
     if (!stale) throw new Error("Terminal recovery could not read the process table");
     const active = manager.activeTagIds();
-    for (const tag of new Set(stale.map((proc) => proc.tag))) {
+    for (const tag of new Set([...owners.tags(), ...stale.map((proc) => proc.tag)])) {
+      if (closing) return;
       const parsed = parseTerminalOwnerTag(tag);
-      if (!parsed || active.has(parsed.terminalId)) continue;
+      if (!parsed || parsed.nonce !== tagNonce || active.has(parsed.terminalId)) continue;
       if (parsed.scope?.kind === "folder") {
-        const row = db.get<{ path: string }>("SELECT path FROM project_folders WHERE id = ?", parsed.scope.folderId);
-        if (row) await reapTagged(tag, { kind: "roots", roots: [row.path] }).catch(onFailure);
+        const row = db.get<{ path: string; pmId: number }>(
+          "SELECT f.path, p.pm_id AS pmId FROM project_folders f JOIN projects p ON p.id = f.project_id WHERE f.id = ?", parsed.scope.folderId);
+        if (row) {
+          owners.claim(tag, row.pmId);
+          await reapTagged(tag, { kind: "roots", roots: [row.path] }).catch(onFailure);
+        }
       } else if (parsed.scope?.kind === "home") {
         await reapTagged(tag, { kind: "exclusive_tag" }).catch(onFailure);
       }
@@ -75,6 +82,7 @@ export async function startProjectTerminals(
     if (incomplete) throw new Error("Terminal recovery could not verify all process environments");
   }
   const manager = createTerminalManager({
+    owners,
     designBinary: () => runtime?.locateBinary(DESIGN.vendor) ?? null,
     db,
     targets: {

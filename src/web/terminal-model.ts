@@ -94,6 +94,8 @@ export interface TerminalTriggerState {
 export type TerminalViewPhase = "closed" | "connecting" | "running" | "exited" | "disconnected" | "error";
 
 export interface TerminalPaneState {
+  readonly cleanupPending?: boolean;
+  readonly cleanupFailed?: boolean;
   readonly design?: true;
   readonly open: boolean;
   readonly phase: TerminalViewPhase;
@@ -126,6 +128,7 @@ export type TerminalUiEvent =
   | { readonly type: "hide" }
   | {
       readonly type: "exited";
+      readonly cleanupPending?: boolean;
       readonly terminalId: TerminalId;
       readonly exitCode: number | null;
       readonly signal: string | null;
@@ -278,6 +281,8 @@ export function reduceTerminalState(state: TerminalPaneState, event: TerminalUiE
         terminalId: t.id,
         target: terminalTargetOf(t),
         design: t.design,
+        cleanupPending: t.cleanupPending,
+        cleanupFailed: t.cleanupFailed,
         folderName: t.folderName,
         cwd: t.cwd,
         phase: event.type === "attaching" || t.status === "starting" ? "connecting" : t.status,
@@ -293,7 +298,8 @@ export function reduceTerminalState(state: TerminalPaneState, event: TerminalUiE
     case "hide":
       return { ...state, open: false };
     case "exited":
-      return event.terminalId === state.terminalId ? { ...state, phase: "exited", status: "exited", exitCode: event.exitCode, signal: event.signal, closeReason: event.reason } : state;
+      return event.terminalId === state.terminalId ? { ...state, phase: "exited", status: "exited", cleanupPending: event.cleanupPending,
+        exitCode: event.exitCode, signal: event.signal, closeReason: event.reason } : state;
     case "ended":
       return event.terminalId === state.terminalId ? INITIAL_TERMINAL_PANE_STATE : state;
     case "disconnected":

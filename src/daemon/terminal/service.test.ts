@@ -16,6 +16,8 @@ it("opens the attached ledger folder in a native PTY and ends it when its PM is 
   const db = openTestDb();
   const ledger = createLedger(db, { dataHome: join(root, "state"), pmHomeRoot: join(root, "pms"), personasDir: join(root, "personas") });
   const processLedger = createProcessLedger({ file: join(root, "children.json") });
+  // The PTY is real. Other same-UID processes on a shared runner can deny environment reads.
+  const reap = vi.spyOn(platform, "reapTaggedProcesses").mockResolvedValue({ reapedPids: [], survivingPids: [] });
   const terminals = await startProjectTerminals(db, ledger, processLedger, randomUUID(), () => {});
   try {
     const pm = ledger.createPm({ name: "Test", persona: "Testing" });
@@ -31,8 +33,11 @@ it("opens the attached ledger folder in a native PTY and ends it when its PM is 
     ledger.archivePm(pm.pm.id);
     await closed;
     expect(terminals.get(terminal.id)?.closeReason).toBe("pm_archived");
+    await expect.poll(() => terminals.activeTagIds().size).toBe(0);
+    expect(reap).toHaveBeenCalledOnce();
     await expect(terminals.open(pm.pm.id)).rejects.toMatchObject({ statusCode: 409 });
   } finally {
+    reap.mockRestore();
     await terminals.shutdown();
     await processLedger.shutdown();
     db.close();

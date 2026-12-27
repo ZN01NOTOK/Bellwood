@@ -24,12 +24,14 @@ export function TerminalPage({ project, onBack, onClose }: {
     <EndBar id={id}>Ending terminal…</EndBar>
   ) : page.endFailed ? (
     <EndBar id={id} action={{ label: "Retry end", onClick: page.end }}>Couldn’t end terminal</EndBar>
+  ) : page.waiting ? (
+    <EndBar id={id}>{page.cleanupFailed ? "Terminal cleanup failed. Retrying automatically." : "Cleaning up terminal…"}</EndBar>
   ) : design?.asking ? (
     <PermissionStrip
       id={`${id}:design:${page.running}`} takeFocus stops={page.running}
       deny={{ label: "Cancel", onClick: design.cancel }}
       allow={page.running ? { label: "End", onClick: page.end } : { label: "Open", onClick: design.launch }}
-      details={page.running ? "This stops any work in this terminal." : `Uses the CLI account and project settings in ${design.path}`}
+      details={`${project.deviceName}\n${design.path}\n${page.running ? "This stops any work in this terminal." : "Uses the CLI account and project settings."}`}
     >
       {page.running ? `End this terminal to make room for ${DESIGN.name}?` :
         `Open ${DESIGN.command} in a separate ${DESIGN.cli} session? Submitting the draft can publish project content online without another prompt.`}
@@ -81,7 +83,7 @@ export function TerminalPage({ project, onBack, onClose }: {
     >
       {screen && (
         <TargetTerminal
-          design={state.design}
+          design={state.design ? page.designBoot : undefined}
           id={screen.id}
           buffer={screen.buffer}
           requestSeq={screen.requestSeq}

@@ -52,6 +52,10 @@ function makeStubManager() {
   const attach = vi.fn(() => true);
   const end = vi.fn(async (id: string) => id === "term-1");
   const manager: TerminalManager = {
+    recovering: () => false,
+    receipt: () => null,
+    designDirectory: () => "/tmp/harborpay",
+    retryCleanup: vi.fn(async () => {}),
     designAvailable: () => true,
     open,
     list,
@@ -136,13 +140,25 @@ describe("terminal ui-server routes, auth, CSRF, and mesh scope (T7, T8, T9, T12
       headers: { host: HOST, cookie, origin: `http://${HOST}` },
     });
     stub.manager.designAvailable = () => false;
-    expect((await remove("?intent=switch")).statusCode).toBe(501);
+    const list = await app.inject({ method: "GET", url: API_PATHS.pmTerminals(1), headers: { host: HOST, cookie } });
+    const design = list.json().terminals[0].designTarget;
+    const post = (payload: object) => app.inject({ method: "POST", url: API_PATHS.pmTerminals(1),
+      headers: { host: HOST, cookie, origin: `http://${HOST}` }, payload });
+    expect((await remove("?intent=switch")).statusCode).toBe(409);
+    expect((await post({ design, switchFrom: "term-1" })).statusCode).toBe(501);
+    expect((await post({ design: true, folderId: 101, clientId: "old" })).statusCode).toBe(400);
+    stub.manager.designAvailable = () => true;
+    stub.manager.designDirectory = () => "/tmp/moved";
+    expect((await post({ design, switchFrom: "term-1" })).statusCode).toBe(409);
+    expect((await post({ design, clientId: "pending" })).statusCode).toBe(409);
+    expect(stub.open).not.toHaveBeenCalled();
     expect(stub.end).not.toHaveBeenCalled();
     expect((await remove("")).statusCode).toBe(204);
     stub.get.mockReturnValue(makeSummary({ design: true }));
     expect((await remove("")).statusCode).toBe(409);
     expect(stub.end).toHaveBeenCalledOnce();
-    expect((await remove("?intent=design")).statusCode).toBe(204);
+    expect((await remove("?intent=design")).statusCode).toBe(409);
+    expect((await remove("?intent=design&bootId=" + design.bootId)).statusCode).toBe(204);
   });
 
   it("rejects raw filesystem cwd fields from clients so CWD stays bound to ledger project folders (T8, T9)", async () => {

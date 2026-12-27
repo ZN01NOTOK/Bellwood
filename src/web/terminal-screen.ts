@@ -30,7 +30,7 @@ export interface TerminalLook {
 export const CURRENT_LOOK: TerminalLook = { themeOf: terminalThemeOf, sizeRem: 0.8 };
 
 export interface TerminalScreenProps {
-  design?: true;
+  design?: string;
   id: string | null;
   buffer: TerminalInputBuffer;
   requestSeq: number;
@@ -92,7 +92,10 @@ export function useTerminalScreen(element: RefObject<HTMLDivElement | null>, { i
     if (!id || !view.current) return;
     const { terminal, measure } = view.current;
     const url = new URL(client.url(API_PATHS.terminalWs(id)), location.href);
-    if (design) url.searchParams.set("intent", "design");
+    if (design) {
+      url.searchParams.set("intent", "design");
+      url.searchParams.set("bootId", design);
+    }
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(url);
     let exited = false;
@@ -122,7 +125,7 @@ export function useTerminalScreen(element: RefObject<HTMLDivElement | null>, { i
         });
         if (exited) {
           buffer.close();
-          dispatch({ type: "exited", terminalId: id, exitCode: frame.terminal.exitCode, signal: frame.terminal.signal, reason: frame.terminal.closeReason ?? "process_exited" });
+          dispatch({ type: "opened", terminal: frame.terminal, requestSeq });
         }
       } else if (frame.type === "output") terminal.write(frame.data);
       else if (frame.type === "exited") {

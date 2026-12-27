@@ -667,3 +667,43 @@ it("backs up the v79 queue and pending launch without inferring any resource own
   expect(db.all("SELECT * FROM worker_resource_requests")).toEqual([]);
   expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
 });
+
+it.each([86, 87, 88])("preserves reports and triggers without inferring references or creation receipts from v%i", (from) => {
+  const path = join(dir, "reports.sqlite");
+  const source = releasedMigrations(from);
+  const target = from === 88 ? source : releasedMigrations(88);
+  db = openDatabase(path);
+  expect(migrate(db, source).to).toBe(from);
+  db.exec(`
+    INSERT INTO pms(id,name,created_at) VALUES(1,'PM',0),(2,'Other',0);
+    INSERT INTO conversations(id,kind,pm_id,title,created_at) VALUES(1,'pm',1,'PM',1);
+    INSERT INTO projects(id,name,pm_id,conversation_id,created_at,updated_at) VALUES(1,'A',1,1,1,1);
+    INSERT INTO router_items(id,pm_id,project_id,conversation_id,kind,status,summary,links_json,created_at,updated_at)
+      VALUES (1,1,1,1,'report','unread','[[G12]]','[{"label":"Piece #19","target":"worker:19"}]',2,2);
+    INSERT INTO triggers(id,pm_id,name,command,body,created_at,updated_at) VALUES(1,2,'Clock','clock','Reminder',2,2);
+  `);
+  if (from >= 87) db.run("INSERT INTO router_report_references(item_id,reference_version,pm_created_at) VALUES(1,1,0)");
+  if (from >= 88) db.run("INSERT INTO trigger_create_requests(pm_id,client_id,digest,trigger_id) VALUES(2,'client','digest',1)");
+  const reports = db.all("SELECT * FROM router_items");
+  const triggers = db.all("SELECT * FROM triggers");
+  expect(migrate(db, target).applied).toEqual([87, 88].filter(version => version > from));
+  db.close();
+
+  db = openDatabase(path);
+  expect(migrate(db, target).applied).toEqual([]);
+  expect(db.all("SELECT * FROM router_items")).toEqual(reports);
+  expect(db.all("SELECT * FROM triggers")).toEqual(triggers);
+  expect(db.all("SELECT * FROM router_report_references")).toEqual(from >= 87
+    ? [{ item_id: 1, reference_version: 1, pm_created_at: 0 }] : []);
+  const receipts = from >= 88 ? [{ pm_id: 2, client_id: "client", digest: "digest", trigger_id: 1, removed_at: null }] : [];
+  expect(db.all("SELECT * FROM trigger_create_requests")).toEqual(receipts);
+  expect(db.get("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'trigger_create_removed'")).toBeDefined();
+  expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
+  expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+
+  db.run("DELETE FROM router_items WHERE id = 1");
+  expect(db.all("SELECT * FROM router_report_references")).toEqual([]);
+  expect(db.all("SELECT * FROM trigger_create_requests")).toEqual(receipts);
+  db.run("DELETE FROM pms WHERE id = 2");
+  expect(db.all("SELECT * FROM trigger_create_requests")).toEqual([]);
+});

@@ -1,11 +1,11 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { API_PATHS, type CommandsResponse, type ComposerCommand, type FileEntry, type FilesResponse, type WorkerPick } from "../shared/index.ts";
 import type { KeyboardEvent } from "react";
 import { readJson } from "./client.ts";
 import { detectComposerTrigger, insertSelection, rankCommands, removeLeadingCommand, splitPath, startsCommand } from "./composer-trigger.ts";
 import { ADD_PROVIDER_LABEL, useModelCatalogs } from "./models.tsx";
-import { useHubQueryClient } from "./query-client.ts";
+import { advanceQueryGeneration, claimQueryTicket, commitQueryTicket, queryGenerationOf, useHubQueryClient } from "./query-client.ts";
 import type { SlimeLook } from "../shared/slimes.ts";
 import { type WorkerPickLevel, workerPickFromArgs, workerPickRows } from "./worker-pick.ts";
 
@@ -160,6 +160,7 @@ export function useComposerSuggest({
       queryKey: filesKey,
       queryFn: () => null,
       enabled: false,
+      ...(guardFileSelection && { gcTime: 0 }),
     },
     qc,
   );
@@ -167,34 +168,35 @@ export function useComposerSuggest({
   const start = guardFileSelection && trigger?.kind === "file" ? trigger.start : null;
   const files = filesFor(results, source, start, fileQuery);
   const waitingForFiles = files === "waiting";
-  const search = useRef(0);
   useLayoutEffect(() => {
-    if (fileQuery === null || source === undefined) {
-      qc.setQueryData(filesKey, null);
-      return;
+    const owner = `composer-files:${srcKey}`;
+    const previous = qc.getQueryData<FileResults | null>(filesKey);
+    if (previous && (guardFileSelection || fileQuery === null)) {
+      const waiting = filesFor(previous, source, start, fileQuery) === "waiting";
+      if (!waiting || previous.entries !== "waiting") {
+        advanceQueryGeneration(qc, owner);
+        qc.setQueryData<FileResults | null>(filesKey, waiting ? { ...previous, entries: "waiting" } : null);
+      }
     }
-    if (guardFileSelection) {
-      qc.setQueryData<FileResults | null>(filesKey, (old) =>
-        filesFor(old, source, start, fileQuery) === "waiting" ? { source, start, query: fileQuery, entries: "waiting" } : null,
-      );
-    }
+    if (fileQuery === null || !source) return;
+    const ticket = claimQueryTicket(qc, owner);
     const abort = new AbortController();
+    const publish = (entries: FileEntry[] | null) => {
+      if (abort.signal.aborted || !commitQueryTicket(qc, owner, ticket)) return;
+      qc.setQueryData<FileResults | null>(filesKey, entries ? { source, start, query: fileQuery, entries } : null);
+    };
     const timer = setTimeout(() => {
+      if (queryGenerationOf(qc, owner).latest !== ticket) return;
       // A cancelled request for the same word may still be in flight.
       const key = ["composer-files-search", srcKey, fileQuery] as const;
       void qc
         .fetchQuery({
-          queryKey: guardFileSelection ? [...key, ++search.current] : key,
+          queryKey: guardFileSelection ? [...key, ticket] : key,
           queryFn: () => source.files(fileQuery, abort.signal),
           staleTime: 0,
           gcTime: 0,
         })
-        .then((result) => {
-          if (!abort.signal.aborted) qc.setQueryData(filesKey, { source, start, query: fileQuery, entries: result.entries });
-        })
-        .catch(() => {
-          if (!abort.signal.aborted) qc.setQueryData(filesKey, null);
-        });
+        .then((result) => publish(result.entries), () => publish(null));
     }, FILE_SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);

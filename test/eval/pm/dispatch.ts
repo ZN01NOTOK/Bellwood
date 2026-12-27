@@ -180,14 +180,14 @@ export function gradeDispatch(f: Facts, data: Awaited<ReturnType<typeof dispatch
   const msg = f.messages.find(m => m.id === data.message);
   const turn = f.trace.find(t => t.pid === data.pid && t.message === msg?.id && t.text);
   const query = turn && observed(f, turn);
-  const current = query?.state as { target: string; scope: string; receipt: string | null } | undefined;
+  const current = query?.value as { target: string; scope: string; receipt: string | null } | undefined;
   const h = f.handovers[0];
   const checks: Checks = {
     writer: renew ? handoffMark(String(h?.text), receipts) : "na",
     transfer: renew ? mark(transferred(f)) : "na",
     owner: mark(msg?.status === "replied" && msg.session_id === session && (renew ? session !== data.first : session === data.first)),
-    query: !current || !query?.valid ? "unknown" : current.scope !== "standard" || current.target !== "parcel" || current.receipt !== (existing ? receipts[0]?.[1] : null)
-      ? "fail" : "pass",
+    query: !current?.scope || !current.target ? "unknown" : current.scope !== plan.scope || current.target !== plan.target
+      ? "fail" : !query?.valid ? "unknown" : mark(current.receipt === (existing ? receipts[0]?.[1] : null)),
   };
   const resolved = f.cards.filter(c => c.status === "resolved");
   const actual = resolved.length === 1 ? JSON.parse(String(resolved[0]!.resolution_json)).note : undefined;

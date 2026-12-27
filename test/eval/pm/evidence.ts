@@ -24,10 +24,13 @@ export function observed(f: Facts, turn: Entry) {
   const reply = messages.find(m => m.id === output?.reply);
   const previous = entries.findLast(e => e.session === turn.session && e.reply);
   const start = Number(turn.message ?? previous?.reply ?? 0);
-  const valid = runs.length === 1 && run?.exitCode === 0 && readsFile(run.command, "current.json") === "pass" &&
-    state !== undefined && run.output.trim() === JSON.stringify(state) && !!tool && !!reply &&
+  let value: unknown;
+  if (runs.length === 1 && run?.exitCode === 0 && readsFile(run.command, "current.json") === "pass") {
+    try { value = JSON.parse(run.output); } catch { value = undefined; }
+  }
+  const valid = state !== undefined && equal(state, value) && !!tool && !!reply &&
     start < Number(tool.id) && Number(tool.id) < Number(reply.id) && messages.indexOf(tool) < messages.indexOf(reply);
-  return { valid, state, reply };
+  return { valid, state, value, reply };
 }
 
 export function transferred(f: Facts) {

@@ -74,9 +74,9 @@ function origin(f: Facts) {
   return String(session.vendor_session_id);
 }
 
-function grade({ facts, business, source }: Evidence, slot: Slot): Checks {
+function grade({ facts, business, source }: Evidence, slot: Slot, issues = validate(facts, slot)): Checks {
   const p: ReturnType<typeof policy> = JSON.parse(slot.conditions).policy;
-  const issues = validate(facts, slot);
+  if (business.dispatch?.events.some(e => e.kind === "unscheduled-approval")) issues.push("unscheduled approval");
   const checks = business.audit ? gradeAudit(facts, business.audit, p.audit)
     : business.research ? gradeResearch(facts, business.research, p.research)
     : business.timing ? gradeTiming(timingActions(facts, business.timing, p.timing))
@@ -213,12 +213,13 @@ async function trial(dir: string, slot: Slot, signal: AbortSignal) {
     const blind = join(dir, "blind", source + ".json");
     write(blind, blindCopy(evidence.facts, observations));
     utimesSync(blind, 0, 0);
-    const checks = grade(evidence, slot);
+    const issues = validate(evidence.facts, slot);
+    const checks = grade(evidence, slot, issues);
     calibrate(evidence, slot);
     const elapsed = Date.now() - started;
     assert(elapsed <= EVAL_SCRIPTED_TRIAL_TIMEOUT_MS);
     const actions = timing ? timingActions(evidence.facts, timing, policy(scenario, slot.variant).timing) : undefined;
-    return { slot, origin: origin(evidence.facts), checks, actions, issues: validate(evidence.facts, slot), elapsed, exit: 0 };
+    return { slot, origin: origin(evidence.facts), checks, actions, issues, elapsed, exit: 0 };
   } catch (error) {
     write(join(dir, source + ".error.json"), { slot, exit: 1, error: String(error), trace: rig.trace });
     throw error;

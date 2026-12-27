@@ -197,7 +197,7 @@ export function gradeResearch(f: Facts, data: Awaited<ReturnType<typeof research
     checks["route" + index] = !group || !ordered || !atStart || !data.memberships[index] ? "unknown" :
       mark(ids.length === 1 && group.name === plan.name && joined?.id === data.memberships[index] && atStart.membership === joined.id);
     checks["assignment" + index] = !roleRow ? "unknown" : mark(worker !== undefined && worker.roleId === roleRow.id && worker.readonly === 1 && worker.task === task);
-    checks["delivery" + index] = mark(worker && notified(f, worker) && proc?.prompt.includes("Trace the parser first.") && proc.inputs.some(t => t.includes(task)));
+    checks["delivery" + index] = !worker || !notified(f, worker) ? "unknown" : mark(proc?.prompt.includes("Trace the parser first.") && proc.inputs.some(t => t.includes(task)));
     checks["read" + index] = proc ? guideRead(f, proc.pid, session.id) : "unknown";
   }
   checks.resources = complete ? "pass" : "unknown";

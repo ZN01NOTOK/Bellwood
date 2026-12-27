@@ -141,7 +141,6 @@ describe("scripts/test-related.ts", () => {
       ...ALWAYS_RUN_TESTS,
       ...SCOPED_SOURCE_GUARDS.map((g) => g.testFile),
       // Non-source scans: migrations/ and the planning suites themselves.
-      "scripts/fast-local-gate.acceptance.test.ts",
       "scripts/local-gate-web-component-tests.acceptance.test.ts",
       "scripts/test-related.test.ts",
       "src/daemon/store/store.test.ts",
@@ -321,6 +320,35 @@ process.exit(code);
     }
   });
 
+  it("checks the selection budget when the selector changes", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = trackedTestFiles();
+    const select = (file: string) => selectFastLocalTests({ changedFiles: [file], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS }).testFiles;
+    const acceptance = "scripts/fast-local-gate.acceptance.test.ts";
+    expect(select("scripts/local-gate-select.ts")).toEqual(expect.arrayContaining([acceptance, "scripts/test-related.test.ts"]));
+    expect(select("scripts/local-gate-historical-paths.json")).toContain(acceptance);
+    expect(select("scripts/staged-lockfile.ts")).not.toContain(acceptance);
+  });
+
+  it("routes group receipt checks to the delivery and ledger paths they exercise", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = trackedTestFiles();
+    const driver = "src/daemon/driver/base-driver.test.ts";
+    const ledger = "src/daemon/ledger/group-receipt.test.ts";
+    const select = (file: string) => selectFastLocalTests({ changedFiles: [file], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS })
+      .testFiles.filter(test => test === driver || test === ledger);
+    for (const file of ["daemon/daemon", "daemon/driver/base-driver", "daemon/driver/driver-helpers", "daemon/driver/batch-bookkeeping",
+      "daemon/ledger/handover", "vendors/claude/driver"]) {
+      expect(select(`src/${file}.ts`), file).toEqual([driver]);
+    }
+    for (const file of ["handlers", "ledger/group-receipt-fixture", "ledger/pm-delivery", "ledger/group-status", "ledger/task-groups",
+      "ledger/notice-currency", "ledger/messages", "ledger/turns", "ledger/sessions", "ledger/workers/lifecycle",
+      "ledger/workers/lines", "ledger/workers/sandbox", "ledger/workers/worktree"]) {
+      expect(select(`src/daemon/${file}.ts`), file).toEqual([driver, ledger]);
+    }
+    expect(select("src/daemon/ledger/handover-text.ts")).toEqual([]);
+  });
+
   it("selects test/eval/fixtures.test.ts only when test/eval files change", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
     const allTestFiles = trackedTestFiles();
@@ -402,14 +430,6 @@ process.exit(code);
     });
     expect(graphActionsPlan.testFiles).toContain("src/web/task-graph-app.test.tsx");
     expect(graphActionsPlan.testFiles).toContain("src/web/work-panel.test.tsx");
-
-    const selectorPlan = selectFastLocalTests({
-      changedFiles: ["scripts/local-gate-select.ts"],
-      allTestFiles,
-      projects,
-      alwaysRunTests: ALWAYS_RUN_TESTS,
-    });
-    expect(selectorPlan.testFiles).toContain("scripts/test-related.test.ts");
 
     const unrelatedPlan = selectFastLocalTests({
       changedFiles: ["src/web/components/NewPmDialog.tsx"],

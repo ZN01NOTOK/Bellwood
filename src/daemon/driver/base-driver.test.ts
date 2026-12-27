@@ -1,4 +1,11 @@
-import { assert, describe, expect, it, vi } from "vitest";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { listActions } from "../actions/index.ts";
+import { canDeliverSystemMessage, createSessionSendHandler } from "../handlers.ts";
+import { groupHint as hint, groupReceiptFixture } from "../ledger/group-receipt-fixture.ts";
+import { createSessionStore } from "../store/index.ts";
+import { makeHarness } from "./test-helpers.ts";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeDriverTarget } from "./fake-driver-target.ts";
 import {
   CRASH_RECOVERY_NOTE,
@@ -990,5 +997,159 @@ describe("BaseSessionDriver 公共状态机", () => {
 
     await driver.shutdown();
     expect(await driver.acquireSessionExclusive(1)).toBeNull();
+  });
+});
+
+describe("PM group reminders through the shared delivery queue", () => {
+  let f: ReturnType<typeof groupReceiptFixture>;
+  beforeEach(() => { f = groupReceiptFixture(); });
+  afterEach(() => f.close());
+
+  function sendAction(id: number) {
+    const action = listActions(f.db).find(a => a.type === "session.send" && a.params.messageId === id);
+    if (action?.type !== "session.send") throw new Error("Missing send action");
+    return action;
+  }
+
+  it.each([
+    { failure: false, close: false }, { failure: false, close: true },
+    { failure: true, close: false }, { failure: true, close: true },
+  ])("checks the PM's actual input after launch (failure=$failure close=$close)", async ({ failure, close }) => {
+    const { ledger, db, pm } = f;
+    const id = f.finish(failure);
+    const action = sendAction(id);
+    const promptFile = join(f.root, "prompt");
+    writeFileSync(promptFile, "Check");
+    const t = makeHarness({ driver: {
+      canDeliverSystemMessage: canDeliverSystemMessage.bind(null, ledger), deliverySuffix: ledger.deliverySuffix,
+      prepareLaunch: async () => {
+        if (close) f.hub("group.set", { groupId: 1, status: "closed", requestId: "close" });
+        return { promptFile, fingerprint: "", env: {} };
+      },
+    } });
+    t.addSession({ id: pm.sessionId });
+    const unsubscribe = t.driver.onEvent((sid, event) => ledger.applyDriverEvent(sid, event));
+    try {
+      const send = createSessionSendHandler({ driver: t.driver, ledger, sessions: createSessionStore(db), tokens: { revoke: vi.fn() }, now: f.now });
+      await send(action);
+      const expected = !close || failure;
+      if (t.stdinTexts().length === 0) await t.driver.send(pm.sessionId, { source: "user", messageIds: [999], text: "CONTROL" });
+      await t.waitFor("turn.ended");
+      await ledger.settleDriverEvents();
+      const received = t.stdinTexts();
+      expect(received).toHaveLength(1);
+      if (!expected) expect(received).toEqual(["CONTROL"]);
+      expect(received.join("").split(hint)).toHaveLength(close ? 1 : 2);
+      expect(received.join("").includes("TEST_CAUSE")).toBe(failure);
+      expect(db.all("SELECT taken_at FROM turn_inputs WHERE message_id=? AND taken_at IS NOT NULL", id)).toHaveLength(Number(expected));
+      expect(db.all("SELECT id FROM messages WHERE instr(text,?)", hint)).toEqual([]);
+      expect(ledger.pendingCards(pm.pm.id)).toEqual([]);
+      expect(ledger.getMessage(id)?.status).toBe(expected ? "replied" : "stopped");
+      const next = f.restart();
+      try { expect(next.recoverAfterRestart().resentMessageIds).not.toContain(id); } finally { next.close(); }
+    } finally {
+      unsubscribe();
+      await t.cleanup();
+    }
+  });
+
+  it("skips the old action and delivers the same notice with the new PM's opening brief", async () => {
+    const { ledger, db, pm } = f;
+    const id = f.finish();
+    const old = sendAction(id);
+    ledger.renewSession(pm.pm.id);
+    const { handoverId } = ledger.claimHandover()!;
+    ledger.handoverForked(handoverId, { kind: "native", ref: { forker: "fake-native", handle: { forkId: "test" } } });
+    ledger.handoverWritten(handoverId, { text: "BRIEF", usage: EMPTY_TOKEN_USAGE });
+    const current = sendAction(id);
+    expect(current.params.sessionId).not.toBe(old.params.sessionId);
+    const t = makeHarness({ driver: {
+      canDeliverSystemMessage: canDeliverSystemMessage.bind(null, ledger), deliverySuffix: ledger.deliverySuffix,
+      sessionPreamble: (sid, options) => ledger.sessionPreamble(sid, options),
+    } });
+    t.addSession({ id: current.params.sessionId });
+    const unsubscribe = t.driver.onEvent((sid, event) => ledger.applyDriverEvent(sid, event));
+    try {
+      const send = createSessionSendHandler({ driver: t.driver, ledger, sessions: createSessionStore(db), tokens: { revoke: vi.fn() }, now: f.now });
+      expect(await send(old)).toMatchObject({ skipped: true });
+      expect(ledger.getMessage(id)?.status).toBe("queued");
+      await send(current);
+      await t.waitFor("turn.ended");
+      await ledger.settleDriverEvents();
+      expect(t.stdinTexts()).toEqual([expect.stringContaining("BRIEF")]);
+      expect(t.stdinTexts()[0]!.split(hint)).toHaveLength(2);
+      expect(ledger.getMessage(id)?.status).toBe("replied");
+    } finally {
+      unsubscribe();
+      await t.cleanup();
+    }
+  });
+
+  it.each(["read error", "stale end"])("restores the opening brief and rider after a %s", async mode => {
+    const id = f.finish();
+    const { ledger, pm } = f;
+    let fail = mode === "read error";
+    const promptFile = join(f.root, "prompt");
+    writeFileSync(promptFile, "Check");
+    const t = makeHarness({ driver: {
+      canDeliverSystemMessage: (sid, mid) => mid === 999 || canDeliverSystemMessage(ledger, sid, mid),
+      prepareLaunch: async () => {
+        if (mode === "stale end") f.hub("group.set", { groupId: 1, status: "closed", requestId: "close" });
+        return { promptFile, fingerprint: "", env: {} };
+      },
+      deliverySuffix: (...args) => {
+        if (fail) throw new Error("read failed");
+        return ledger.deliverySuffix!(...args);
+      },
+      sessionPreamble: () => "BRIEF",
+    } });
+    t.addSession({ id: pm.sessionId });
+    try {
+      await t.driver.send(pm.sessionId, { source: "system", messageIds: [999], rider: true, text: "RIDER" });
+      const input = { source: "system" as const, messageIds: [id], text: ledger.getMessage(id)!.text };
+      if (fail) await expect(t.driver.send(pm.sessionId, input)).rejects.toThrow("read failed");
+      else await t.driver.send(pm.sessionId, input);
+      expect(t.of("message.delivered")).toEqual([]);
+      expect(ledger.getMessage(id)?.status).toBe(fail ? "queued" : "stopped");
+      fail = false;
+      await t.driver.send(pm.sessionId, mode === "read error" ? input : { source: "user", messageIds: [998], text: "CONTROL" });
+      await t.waitFor("turn.ended");
+      expect(t.stdinTexts()).toHaveLength(1);
+      const wire = t.stdinBlocks().flat().join("\n");
+      for (const part of ["RIDER", "BRIEF"]) expect(wire.split(part)).toHaveLength(2);
+      expect(wire.includes(hint)).toBe(mode === "read error");
+      expect(wire.includes("CONTROL")).toBe(mode === "stale end");
+    } finally { await t.cleanup(); }
+  });
+
+  it.each([false, true])("rechecks a busy PM's queue after reassignment (failure=%s)", async failure => {
+    const id = f.finish(failure);
+    const { ledger, pm } = f;
+    const gate = join(f.root, "go");
+    const t = makeHarness({
+      script: { capabilities: [], turns: [{ steps: [{ text: "Running" }, { waitFile: gate }] }] },
+      driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, ledger), deliverySuffix: ledger.deliverySuffix },
+    });
+    t.addSession({ id: pm.sessionId });
+    try {
+      await t.driver.send(pm.sessionId, { source: "user", messageIds: [998], text: "CONTROL" });
+      await t.waitFor("agent.text");
+      const send = (messageId: number) => t.driver.send(pm.sessionId, {
+        source: "system", messageIds: [messageId], text: ledger.deliveryOf(ledger.getMessage(messageId)!).text,
+      });
+      expect((await send(id)).kind).toBe("queued");
+      const next = f.hub("worker.start", { title: "Again", task: "Check", groupId: 1, requestId: "two", noWorktree: true }).data.worker;
+      f.hub("worker.end", { workerId: next.id });
+      const fresh = f.db.get<{ id: number }>("SELECT id FROM messages WHERE dedupe_key='worker:2:ended'")!;
+      await send(fresh.id);
+      writeFileSync(gate, "");
+      await t.waitFor("turn.ended", e => e.messageIds.includes(fresh.id));
+      const wire = t.stdinTexts();
+      expect(wire).toHaveLength(failure ? 3 : 2);
+      expect(wire[0]).toContain("CONTROL");
+      if (failure) expect(wire[1]).toContain("TEST_CAUSE");
+      expect(wire.at(-1)).toContain(hint);
+      expect(wire.join("").split(hint)).toHaveLength(2);
+    } finally { await t.cleanup(); }
   });
 });

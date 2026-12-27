@@ -71,13 +71,20 @@ const UI_GUARD_SOURCES = [
   "test/ui-view-guard.ts",
 ];
 
+const GROUP_RECEIPT_SOURCES = [
+  "src/daemon/handlers.ts", "src/daemon/ledger/group-receipt-fixture.ts",
+  "src/daemon/ledger/{group-status,task-groups,notice-currency,pm-delivery,messages,turns,sessions}.ts",
+  "src/daemon/ledger/workers/{lifecycle,lines,sandbox,worktree}.ts",
+];
+
 export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
+  { testFile: "src/daemon/ledger/group-receipt.test.ts", include: GROUP_RECEIPT_SOURCES },
   {
-    testFile: "src/daemon/ledger/group-receipt.test.ts",
+    testFile: "src/daemon/driver/base-driver.test.ts",
     include: [
-      "src/daemon/{handlers,daemon}.ts", "src/daemon/driver/{base-driver,batch-bookkeeping,driver-helpers}.ts",
-      "src/daemon/ledger/{group-status,task-groups,notice-currency,pm-delivery,messages,turns,sessions,handover}.ts",
-      "src/daemon/ledger/workers/{lifecycle,lines,sandbox,worktree}.ts", "src/vendors/claude/driver.ts",
+      ...GROUP_RECEIPT_SOURCES,
+      "src/daemon/daemon.ts", "src/daemon/driver/{batch-bookkeeping,driver-helpers}.ts",
+      "src/daemon/ledger/handover.ts", "src/vendors/claude/driver.ts",
     ],
   },
   { testFile: "test/ui-view-guard.test.ts", include: UI_GUARD_SOURCES },
@@ -339,6 +346,10 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   {
     testFile: "scripts/test-related.test.ts",
     include: ["scripts/local-gate-select.ts"],
+  },
+  {
+    testFile: "scripts/fast-local-gate.acceptance.test.ts",
+    include: ["scripts/local-gate-select.ts", "scripts/local-gate-historical-paths.json"],
   },
 ];
 

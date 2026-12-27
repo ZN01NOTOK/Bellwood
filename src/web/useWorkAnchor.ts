@@ -241,7 +241,7 @@ interface HeldFocus {
 }
 
 /** Keeps the focus on the same Worker when its row moves, also to another list, and on a neighbour when the row goes away. */
-function useFocusFollows(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | null) {
+function useFocusFollows(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | null, placed = true) {
   const held = useRef<HeldFocus>(undefined);
   const hold = (body: HTMLElement, target: HTMLElement) => {
     if (!target.closest("[data-work-row]")) {
@@ -262,7 +262,7 @@ function useFocusFollows(ref: RefObject<HTMLDivElement | null>, access: WorkAcce
     if (document.activeElement === was.target) return hold(body, was.target);
     if (document.activeElement !== document.body) return;
     const visit = access?.visit;
-    if (visit?.target.view === "overview" && was.target.closest("[data-work-row]") && visit.anchor?.key !== was.place.key) return;
+    if (visit?.target.view === "overview" && was.target.closest("[data-work-row]") && (!placed || visit.anchor?.key !== was.place.key)) return;
     const rows = rowsIn(body);
     const row = [was.place.key, was.place.next, was.place.prev].map(key => rows.find(el => el.dataset.workRow === key)).find(el => buttonsIn(el).length > 0);
     REGISTERED.focus(body, row, was.place.control);
@@ -305,7 +305,7 @@ export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: W
   const textRef = useRef<HTMLDivElement>(null);
   const [marks] = useState(() => new Map<string, (node: HTMLElement | null) => void>());
   useLayoutEffect(() => markBlocks(textRef.current));
-  const { hold, release } = useFocusFollows(bodyRef, access);
+  const { hold, release } = useFocusFollows(bodyRef, access, list?.placed);
   const { cancel, clicked, scrolled } = useAnchor(bodyRef, access, ready, list, REGISTERED, rows);
   const visit = access?.visit;
   const visible = access?.visible;

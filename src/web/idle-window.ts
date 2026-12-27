@@ -71,6 +71,7 @@ function updateReadingPlace(visit: WorkVisit, state: HubState, pmId: number, cha
   const anchor = visit.anchor;
   const held = anchor?.heldGroup;
   if (anchor && held) {
+    if (held.revision >= changes[0]!.revision) return;
     const change = changes.find(g => g.id === held.id);
     if (change?.status === "closed" || held.revision !== state.idleRevisions?.[pmId]) delete anchor.heldGroup;
     else anchor.heldGroup = { ...held, ...change, revision: changes[0]!.revision };

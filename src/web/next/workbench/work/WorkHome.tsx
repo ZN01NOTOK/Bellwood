@@ -11,6 +11,7 @@ import { useNow } from "../../../useNow.ts";
 import { useWorkPlace } from "../../../useWorkAnchor.ts";
 import { localMidnight } from "../../../work-panel-model.ts";
 import type { WorkAccess } from "../../../work-visit.ts";
+import { heldGroupAt } from "../../../work-visit.ts";
 import { ActiveGraph } from "./ActiveGraph.tsx";
 import { doneKey, DoneRow } from "./DoneRows.tsx";
 import { homeLines } from "./group-order.ts";
@@ -52,9 +53,8 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
   const today = localMidnight(useNow(MINUTE_TICK_MS));
   const active = graphs.filter(graph => graph.pmId === access?.pmId && graph.status === "active");
   const waiting = needs?.lines ?? [];
-  const held = access?.visit.anchor?.heldGroup;
-  const keep = list && held && held.revision === access?.idleRevision && (list.first?.revision ?? 0) <= held.revision;
-  const lines = homeLines(workers, access?.completedOnly, list?.pages, keep
+  const held = list && heldGroupAt(access?.visit.anchor, access?.idleRevision, list.first?.revision);
+  const lines = homeLines(workers, access?.completedOnly, list?.pages, held
     ? { ...held, index: Math.max(0, held.index - waiting.length - active.length) } : undefined);
   const running = lines.length + active.length > 0;
   const keys = waiting.map(line => line.key).concat(active.map(graph => `active:${graph.id}`), lines.map(line => line.key), "history", done.map(doneKey));

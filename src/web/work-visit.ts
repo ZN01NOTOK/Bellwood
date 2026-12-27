@@ -27,6 +27,12 @@ export interface WorkAnchor {
   /** The row was pressed while the list stood at its very top, so rows that came above it since may show. */
   atTop?: boolean;
 }
+
+export function heldGroupAt(anchor: WorkAnchor | undefined, revision: number | undefined, pageRevision = 0) {
+  const held = anchor?.heldGroup;
+  return held && revision !== undefined && held.revision >= Math.max(revision, pageRevision) ? held : undefined;
+}
+
 export class WorkVisit {
   target: WorkTarget;
   from?: string;

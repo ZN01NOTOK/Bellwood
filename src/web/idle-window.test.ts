@@ -74,13 +74,13 @@ it("holds only the selected live row across a cold read and drops it on a snapsh
   const items = Array.from({ length: TASK_GROUP_PAGE_SIZE }, (_, i) => group(21 - i));
   const page = { kind: "groups" as const, items, pmId: 1, next: "older", revision: 7 };
   visit.remember(anchor);
-  expect(misses({ window: "idle" }, visit.anchor, [page])).toBe(true);
+  expect(misses({ window: "idle" }, { visit, idleRevision: 7 }, [page])).toBe(true);
   updateIdleWindows(qc, LOCAL_DEVICE, 1, [end], state);
-  expect(misses({ window: "idle" }, visit.anchor, [page])).toBe(false);
+  expect(misses({ window: "idle" }, { visit, idleRevision: 7 }, [page])).toBe(false);
   expect(homeLines([], false, [page], visit.anchor?.heldGroup)[0]?.key).toBe(anchor.key);
   reconcileIdleWindows(qc, LOCAL_DEVICE, makeSnapshot({ idleRevisions: { 1: 8 } }));
   expect(visit.anchor?.heldGroup).toBeUndefined();
-  expect(misses({ window: "idle" }, visit.anchor, [page])).toBe(true);
+  expect(misses({ window: "idle" }, { visit, idleRevision: 7 }, [page])).toBe(true);
 });
 
 it("changes only represented rows in a full window, including at page boundaries", () => {

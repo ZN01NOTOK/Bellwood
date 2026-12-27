@@ -272,7 +272,7 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
   ]),
   table("worker_group_labels", "retained_metadata", "src/daemon/ledger/workers/create.ts", "migrations/0075_worker_group.sql", "automatic"),
   table("task_groups", "retained_metadata", "src/daemon/ledger/task-groups.ts", "migrations/0076_task_groups.sql", "automatic"),
-  table("task_group_status", "retained_metadata", "src/daemon/ledger/group-status.ts", "migrations/0087_task_group_status.sql", "automatic"),
+  table("task_group_status", "retained_metadata", "src/daemon/ledger/group-status.ts", "migrations/0089_task_group_status.sql", "automatic"),
   table("graph_worker_evidence", "retained_metadata", "src/daemon/ledger/task-groups.ts", "migrations/0076_task_groups.sql", "automatic"),
   table("task_group_events", "retained_metadata", "src/daemon/ledger/task-groups.ts", "migrations/0076_task_groups.sql", "automatic"),
   table("task_group_requests", "retained_metadata", "src/daemon/ledger/work-requests.ts", "migrations/0076_task_groups.sql", "automatic"),
@@ -292,6 +292,7 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
   table("worker_role_assignments", "retained_metadata", "src/daemon/ledger/workers/create.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
   table("router_items", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", ROUTER_ITEM_LIMITS),
   table("router_item_deliverables", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", ROUTER_ITEM_LIMITS),
+  table("router_report_references", "growing", "migrations/0087_router_report_references.sql", "src/daemon/ledger/db-table-retention.ts", "automatic", ROUTER_ITEM_LIMITS),
   table("router_commands", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", [
     limit("ROUTER_COMMANDS_RETENTION_DAYS", ROUTER_COMMANDS_RETENTION_DAYS, "days"),
     limit("ROUTER_COMMANDS_RETENTION_MAX", ROUTER_COMMANDS_RETENTION_MAX, "rows"),
@@ -397,6 +398,7 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
     limit("TRIGGERS_RETAIN_MS", TRIGGERS_RETAIN_MS, "ms"),
     limit("TRIGGERS_RETAIN_PER_PM", TRIGGERS_RETAIN_PER_PM, "rows"),
   ]),
+  table("trigger_create_requests", "retained_metadata", "migrations/0088_trigger_create_requests.sql", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
   table("trigger_events", "retained_metadata", "src/daemon/ledger/trigger-store.ts", "src/daemon/ledger/triggers.ts", "on_archive_or_delete"),
   table("trigger_event_wakes", "growing", "src/daemon/ledger/trigger-delivery.ts", "src/daemon/ledger/trigger-delivery.ts, src/daemon/ledger/db-table-retention.ts", "automatic", [
     limit("TRIGGER_EVENT_WAKE_PER_PM_HOUR", TRIGGER_EVENT_WAKE_PER_PM_HOUR, "rows"),

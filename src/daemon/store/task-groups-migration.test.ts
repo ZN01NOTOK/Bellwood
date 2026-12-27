@@ -103,8 +103,8 @@ it("upgrades a v76 copy atomically and still recognizes the original flat receip
         expect(userVersion(backup)).toBe(76);
         expect(snapshot(backup)).toEqual(snapshot(original));
       } finally { backup.close(); }
-      db.exec("UPDATE task_group_status SET status='open' WHERE id=3; PRAGMA user_version=86");
-      expect(migrate(db).applied).toContain(87);
+      db.exec("UPDATE task_group_status SET status='open' WHERE id=3; PRAGMA user_version=88");
+      expect(migrate(db).applied).toContain(89);
       expect(db.get("SELECT status FROM task_group_status WHERE id=3")).toEqual({ status: "open" });
       expect(migrate(db).applied).toEqual([]);
       expect(db.all("PRAGMA foreign_key_check")).toEqual([]);

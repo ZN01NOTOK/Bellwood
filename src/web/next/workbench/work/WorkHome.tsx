@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { TaskGraph } from "../../../../shared/index.ts";
 import { useWorkPage } from "../../../data-view.ts";
 import { COMPLETED_WORK_MAX_PAGES, MINUTE_TICK_MS, RECENT_WORK_ROWS } from "../../../limits.ts";
@@ -50,7 +50,7 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
     if (done.length < RECENT_WORK_ROWS && recent.more && recent.canPage && !recent.failed && recent.pages.length < COMPLETED_WORK_MAX_PAGES) recent.next();
   }, [done.length, recent]);
   const today = localMidnight(useNow(MINUTE_TICK_MS));
-  const lines = homeLines(workers, access?.completedOnly, list?.pages, access?.idleChanges);
+  const lines = homeLines(workers, access?.completedOnly, list?.pages);
   const active = graphs.filter(graph => graph.pmId === access?.pmId && graph.status === "active");
   const running = lines.length + active.length > 0;
   const waiting = needs?.lines ?? [];
@@ -58,15 +58,17 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
   const anchor = access?.visit.anchor;
   const ready = !anchor || keys.includes(anchor.key) || (!recent.loading && !needs?.loading && !list?.loading);
   const first = list?.first?.kind === "groups" ? list.first.items[0] : undefined;
+  const liveGroups = useMemo(() => new Set(workers.flatMap(w =>
+    !w.ended && w.taskGroup ? [`group:${w.taskGroup.id}`] : [])), [workers]);
   const { bodyRef, rowRef } = useWorkPlace(access, ready, list, {
-    order: JSON.stringify(keys), start: first ? `group:${first.id}` : undefined,
+    liveGroups, order: JSON.stringify(keys), start: first ? `group:${first.id}` : undefined,
   });
   const online = access?.online ?? needs?.online ?? false;
   const { notice, stripRef } = useRefreshNotice([recent, ...(list ? [list] : []), ...(needs?.refresh ?? [])], online, bodyRef);
   const unread = access ? !recent.first || (list && !list.first) : needs?.unread;
   const missing = list && !list.first && (list.failed || recent.first) ? list : recent;
   const empty = !waiting.length && !running && !done.length;
-  const idle = empty && !unread && !needs?.loading && (!needs || needs.count === 0);
+  const idle = empty && !list && !unread && !needs?.loading && (!needs || needs.count === 0);
   return (
     <TargetPanel title="Work" bodyRef={bodyRef} onClose={onClose} strip={notice && (
       <div ref={stripRef}>

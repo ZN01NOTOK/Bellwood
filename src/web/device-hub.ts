@@ -1,3 +1,4 @@
+import { reconcileIdleWindows, updateIdleWindows } from "./idle-window.ts";
 import { createLiveStreamStore } from "./stream-store.ts";
 import { isPlaybackReplay, PlaybackRecovery } from "./playback-recovery.ts";
 import { modelsQueryKey, refreshDeviceModels } from "./models.tsx";
@@ -339,6 +340,8 @@ export class DeviceHub {
     this.cursor = { bootId: this.cursor.bootId, seq: change.seq };
     if (change.type === "project.updated" && change.data.taskGroupsChanged) {
       this.lastProjectChange.set(change.data.project.pmId, change.seq);
+      const updates = change.data.taskGroupsChanged.idleChanges;
+      if (updates?.length) updateIdleWindows(this.qc, this.key, change.data.project.pmId, updates, this.state);
     }
     if (change.type === "pm.removed") this.lastProjectChange.set(change.data.pmId, change.seq);
     const ended: ReadScope[] = [];
@@ -411,6 +414,7 @@ export class DeviceHub {
     this.streams.clearAll();
     this.playback.hydrate(snapshot.sessions, !replacing && !this.remote);
     this.cursor = cursor;
+    reconcileIdleWindows(this.qc, this.key, snapshot);
     revokeReadScopes(scopesEndedBy(snapshot, this.state, this.key), () => this.dispatch({ type: "loaded", snapshot }));
     if (!replacing) resumeEmptyReads(this.qc, this.key);
     else {

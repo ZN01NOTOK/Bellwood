@@ -39,8 +39,10 @@ function placeOf(body: HTMLElement, anchor: WorkAnchor | undefined, hasNewer: bo
   const rows = anchor ? rowsIn(body, liveGroup(anchor)) : [];
   const row = anchor && [anchor.key, anchor.next, anchor.prev].map(key => rows.find(el => el.dataset.workRow === key)).find(Boolean);
   const start = row ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
+  const offset = row && anchor?.control && anchor.key.startsWith("group:")
+    ? Math.max(0, Math.min(anchor.offset, body.clientHeight - row.offsetHeight)) : anchor?.offset ?? 0;
   const atTop = !row || (anchor!.atTop && !hasNewer && start + row.offsetHeight <= body.clientHeight);
-  return { row, target: atTop ? 0 : start - anchor!.offset };
+  return { row, target: atTop ? 0 : start - offset };
 }
 
 function focusRow(body: HTMLElement, row: Element | null | undefined, control: string) {
@@ -82,6 +84,7 @@ function liveFocus(target: HTMLElement) {
 
 /** What a view knows about its rows that the list it pages does not. */
 export interface WorkRows {
+  readonly liveGroups?: ReadonlySet<string>;
   /** The key of the row where the list starts, when other rows stand above it. */
   readonly start?: string | undefined;
   /** Changes when rows on show change places without a new answer. */
@@ -89,12 +92,47 @@ export interface WorkRows {
 }
 const NO_ROWS: WorkRows = {};
 
+// Remember the position before an on-screen group loses its last member, even without a focus event.
+function useVisibleGroups(ref: RefObject<HTMLElement | null>, access: WorkAccess | null, rows: WorkRows) {
+  const prior = useRef<WorkAnchor[]>([]);
+  const live = rows.liveGroups;
+  const visit = access?.visit;
+  const capture = useCallback(() => {
+    const body = ref.current;
+    prior.current = [];
+    if (!body || !live?.size || !access?.visible) return;
+    const box = body.getBoundingClientRect();
+    for (const row of rowsIn(body)) {
+      const key = row.dataset.workRow!;
+      if (!live.has(key)) continue;
+      const rect = row.getBoundingClientRect();
+      if (rect.top >= box.top && rect.bottom <= box.bottom) prior.current.push({ key, control: "", offset: rect.top - box.top });
+    }
+  }, [ref, live, access?.visible]);
+  useLayoutEffect(() => {
+    if (!live || !visit || !access?.visible || visit.anchor?.control) return;
+    const ended = prior.current.find(place => !live.has(place.key));
+    if (ended) visit.remember(ended);
+  }, [live, visit, access?.visible]);
+  return capture;
+}
+
 /** True when more rows of the list belong right where the reader is looking. */
 function seesStart(body: HTMLElement, start: string | undefined): boolean {
   const row = start === undefined ? undefined : rowsIn(body).find(el => el.dataset.workRow === start);
   if (!row) return body.scrollTop < WORK_PAGE_EDGE_PX;
   const top = row.getBoundingClientRect().top - body.getBoundingClientRect().top;
   return top > -WORK_PAGE_EDGE_PX && top < body.clientHeight + WORK_PAGE_EDGE_PX;
+}
+
+function visibleGroupPlace(body: HTMLElement, visit: WorkVisit) {
+  const { anchor } = visit;
+  if (visit.target.view !== "overview" || !anchor?.key.startsWith("group:")) return;
+  const row = rowsIn(body).find(el => el.dataset.workRow === anchor.key);
+  if (!row) return;
+  const rect = row.getBoundingClientRect();
+  const panel = body.getBoundingClientRect();
+  if (rect.top >= panel.top && rect.bottom <= panel.bottom) return { ...anchor, offset: rect.top - panel.top };
 }
 
 function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | null, ready: boolean, list: WorkResult | undefined, ways: Ways, { start: first, order }: WorkRows = NO_ROWS) {
@@ -177,7 +215,10 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
         const { row, target } = placeOf(body, visit.anchor, !!list?.newer);
         if (row && target !== body.scrollTop) body.scrollTop = target;
       }
-      if (!held.current) visit.remember(ways.opensUp && body.scrollTop <= 0 && !list?.newer ? undefined : ways.remember(body));
+      if (!held.current) {
+        const place = visibleGroupPlace(body, visit) ?? (ways.opensUp && body.scrollTop <= 0 && !list?.newer ? undefined : ways.remember(body));
+        visit.remember(place);
+      }
       // A page asked for during the bounce must not move the view by the same change again.
       if (isOver && pending.current) pending.current = visit.anchor;
       if (body.scrollHeight - body.scrollTop - body.clientHeight < WORK_PAGE_EDGE_PX) load(true);
@@ -289,6 +330,7 @@ export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: W
   const [marks] = useState(() => new Map<string, (node: HTMLElement | null) => void>());
   useLayoutEffect(() => markBlocks(textRef.current));
   const { hold, release } = useFocusFollows(bodyRef, access);
+  const capture = useVisibleGroups(bodyRef, access, rows);
   const { cancel, clicked, scrolled } = useAnchor(bodyRef, access, ready, list, REGISTERED, rows);
   const visit = access?.visit;
   const visible = access?.visible;
@@ -297,10 +339,26 @@ export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: W
     if (bodyRef.current && visit?.from && !visit.anchor && !visit.focusAction && visible && document.activeElement === document.body) focusPanel(bodyRef.current);
   }, [visit, visible]);
 
-  const onScroll = useEffectEvent(() => scrolled(bodyRef.current!));
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (body && visible) capture();
+  }, [capture, visible, rows.order]);
+
+  const onScroll = useEffectEvent(() => {
+    scrolled(bodyRef.current!);
+    capture();
+  });
   const onCancel = useEffectEvent(() => cancel());
   const onClick = useEffectEvent((event: Event) => clicked(bodyRef.current!, event.target as HTMLElement));
-  const onFocus = useEffectEvent((event: Event) => hold(bodyRef.current!, event.target as HTMLElement));
+  const onFocus = useEffectEvent((event: Event) => {
+    const body = bodyRef.current!;
+    const target = event.target as HTMLElement;
+    hold(body, target);
+    if (visit?.target.view !== "overview") return;
+    const place = REGISTERED.remember(body, target);
+    if (place?.key.startsWith("group:")) visit.remember(place);
+    else if (visit.anchor?.key.startsWith("group:")) visit.remember(REGISTERED.remember(body));
+  });
   const onBlur = useEffectEvent((event: Event) => release(event.target));
   useLayoutEffect(() => {
     const body = bodyRef.current;

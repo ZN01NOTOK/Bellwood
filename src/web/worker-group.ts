@@ -1,6 +1,6 @@
-import type { ChangeDataMap, IdleGroupChange, TaskGroup } from "../shared/index.ts";
+import type { ChangeDataMap, TaskGroup } from "../shared/index.ts";
 import type { ConversationView, HubState } from "./state.ts";
-import { MAX_PENDING_GROUP_CHANGES, WORKER_GROUP_MAX_CHARS } from "./limits.ts";
+import { WORKER_GROUP_MAX_CHARS } from "./limits.ts";
 
 export interface WithWorkerGroup {
   readonly workerGroup?: string;
@@ -43,9 +43,4 @@ export function updateWorkerGroups(views: HubState["conversations"], data: Chang
     result[view.conversation.id] = next;
   }
   return result;
-}
-
-export function pendingGroups(previous: readonly IdleGroupChange[] = [], updates: readonly IdleGroupChange[]) {
-  const replaced = new Set(updates.map(group => group.id));
-  return [...updates, ...previous.filter(group => !replaced.has(group.id))].slice(0, MAX_PENDING_GROUP_CHANGES);
 }

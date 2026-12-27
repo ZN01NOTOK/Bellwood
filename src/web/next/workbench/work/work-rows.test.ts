@@ -125,16 +125,3 @@ it("keeps an idle group actionable without inventing a Worker and gives live dat
   const live = liveOf(memberOf(2), GROUP, { activity: "working" });
   expect(homeLines([live], false, [idle])).toEqual(homeLines([live]));
 });
-
-it("overlays only newer transitions and lets the matching page decide placement", () => {
-  const stale: WorkPage = { kind: "groups", pmId: 1, items: [GROUP], next: null, revision: 2 };
-  const closed = { ...GROUP, status: "closed" as const, revision: 3 };
-  const reopened = { ...GROUP, name: "Updated", status: "open" as const, revision: 4 };
-  expect(homeLines([], false, [stale], [closed])).toEqual([]);
-  expect(homeLines([], false, [stale], [reopened]).map(g => g.name)).toEqual(["Updated G12"]);
-  const placed = { ...stale, revision: 4 };
-  expect(homeLines([], false, [placed], [closed])).toEqual(homeLines([], false, [placed]));
-  expect(homeLines([], false, [{ ...placed, items: [], next: "older" }], [reopened])).toEqual([]);
-  const live = liveOf(memberOf(2), GROUP, { activity: "working" });
-  expect(homeLines([live], false, [stale], [reopened])).toEqual(homeLines([live]));
-});

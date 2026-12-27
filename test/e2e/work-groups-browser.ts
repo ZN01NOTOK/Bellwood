@@ -216,6 +216,12 @@ export function registerGroupTests(browser: () => Browser, root: string) {
     void it("desktop group paging recovery " + input, t => recover(t, browser(), join(root, "recover-" + input), input));
   }
   void it("desktop group overflow injection", async t => inject(t, browser(), join(root, "inject")));
+  for (const count of [19, 20, 21]) {
+    void it(`desktop keeps the focused group past ${count} newer groups`, { timeout: 30000 },
+      t => focusedEnd(t, browser(), join(root, "focus-" + count), count));
+  }
+  void it("desktop keeps the visible group without keyboard focus", { timeout: 30000 },
+    t => focusedEnd(t, browser(), join(root, "visible-end"), 21, false));
   void it("desktop group keeps focus during a stalled final end", { timeout: 30000 }, t => finalEnd(t, browser(), join(root, "end")));
   void it("desktop group changes", { timeout: 30000 }, async t => changes(t, browser(), join(root, "changes")));
   void it("desktop group stale and denied", { timeout: 30000 }, async t => races(t, browser(), join(root, "races")));
@@ -1390,4 +1396,59 @@ async function finalEnd(t: TestContext, browser: Browser, dir: string) {
   await row(page, "worker:" + f.ids.b).waitFor();
   await back(page);
   await focused(group);
+}
+
+async function focusedEnd(t: TestContext, browser: Browser, dir: string, count: number, keyboard = true) {
+  const f = await seed(t, dir);
+  const { ids, server: { ledger } } = f;
+  for (let i = 0; i < count; i++) {
+    const worker = ledger.hubCall(ids.session!, "worker.start", {
+      newGroup: "New group " + i, title: "Case " + i, task: "Check", noWorktree: true, requestId: "idle" + i,
+    }).data.worker;
+    ledger.hubCall(ids.session!, "worker.end", { workerId: worker.id });
+  }
+  const page = await open(t, browser, f, 1280);
+  await page.setViewportSize({ width: 1280, height: 590 });
+  const group = details(page, ids.group!);
+  await details(page, ids.second! + count).waitFor();
+  if (keyboard) {
+    await group.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+  }
+  const original = await group.elementHandle();
+  const check = async () => {
+    assert.ok(await original.evaluate((el, focused) => {
+      const body = el.closest(".t-panel-body")?.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      return el.isConnected && (!focused || el.matches(":focus")) && body && rect.top >= body.top && rect.bottom <= body.bottom;
+    }, keyboard));
+    assert.equal(await group.count(), 1);
+  };
+  await check();
+  const located = page.waitForResponse(r => {
+    const params = new URL(r.url()).searchParams;
+    return params.get("window") === "idle" && params.get("around") === "group:" + ids.group && r.ok();
+  });
+  ledger.hubCall(ids.session!, "worker.end", { workerId: ids.b! });
+  const result = await (await located).json();
+  assert.equal(result.items.length, 20);
+  assert.equal(result.total, count + 1);
+  await group.getByText("0 active").waitFor();
+  await panel(page).locator('[aria-label="In progress"] li:last-child').filter({ has: page.getByText("Invoice export G" + ids.group, { exact: true }) }).waitFor();
+  await check();
+  if (!keyboard) return;
+  await page.keyboard.press("Enter");
+  await row(page, "worker:" + ids.b).waitFor();
+  await back(page);
+  await focused(group);
+  await checkReturn(group);
+}
+
+async function checkReturn(group: Locator) {
+  assert.ok(await group.evaluate(el => {
+    const panel = el.closest(".t-panel-body")!.getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
+    return rect.top >= panel.top && rect.bottom <= panel.bottom;
+  }));
 }

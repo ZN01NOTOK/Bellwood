@@ -63,6 +63,7 @@ function useWorkQuery(access: WorkAccess | null, filter: WorkQuery | null, whole
     const read: ReadWorkPage = async (at, signal) => {
       const page = await client.fetchWorkPage(access.pmId, { ...wanted, ...at }, signal);
       if (!isAnswerTo(page, wanted, access)) throw new Error("Unexpected work page");
+      if (wanted.window === "idle" && page.revision < (access.idleRevision ?? 0)) throw new Error("Stale group window");
       return page;
     };
     return workReader(wanted, access, whole ? readWhole(read) : read);

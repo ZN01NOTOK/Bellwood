@@ -13,7 +13,7 @@ interface Reread {
 
 const rereads = new WeakMap<Query, Reread>();
 
-function workReads(qc: QueryClient, device: DeviceKey, pmId?: PmId): Query[] {
+export function workReads(qc: QueryClient, device: DeviceKey, pmId?: PmId): Query[] {
   return qc.getQueryCache().findAll({ queryKey: ["work"] }).filter(({ queryKey }) => {
     const target = readFamilyOf(queryKey)!.target(queryKey);
     return target.device === readDevice(device) && (pmId === undefined || target.pmId === pmId);

@@ -1,5 +1,5 @@
 import type { TaskGraphId, TaskNodeKey } from "../shared/index.ts";
-import type { HistoryItem, IdleGroupChange } from "../shared/task-groups.ts";
+import type { HistoryItem } from "../shared/task-groups.ts";
 import { createContext, useContext } from "react";
 
 export type WorkTarget =
@@ -65,7 +65,7 @@ export interface WorkAccess {
   /** The computer only offers the cursor-based completed feed. */
   completedOnly?: boolean;
   hasOpenGroups?: boolean;
-  idleChanges?: readonly IdleGroupChange[];
+  idleRevision?: number;
   visit: WorkVisit;
   pageId: string;
   pmId: number;

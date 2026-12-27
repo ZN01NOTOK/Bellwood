@@ -1,5 +1,5 @@
 import type { TaskGraph } from "../../../../shared/index.ts";
-import type { GroupMember, IdleGroupChange, WorkPage } from "../../../../shared/task-groups.ts";
+import type { GroupMember, WorkPage } from "../../../../shared/task-groups.ts";
 import { cleanWorkerTitle } from "../../../format.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
 import { workItemsOf } from "../../../work-overview-model.ts";
@@ -62,19 +62,17 @@ function homeLinesOf(item: WorkItem, completedOnly: boolean): HomeLine[] {
 }
 
 /** What runs in the project, one row for each task group and for each Worker outside of one, in the order that Work has everywhere. */
-export function homeLines(workers: readonly WorkerEntry[], completedOnly = false, idle: readonly WorkPage[] = [], changes: readonly IdleGroupChange[] = []): HomeLine[] {
+export function homeLines(workers: readonly WorkerEntry[], completedOnly = false, idle: readonly WorkPage[] = []): HomeLine[] {
   const lines = workItemsOf(NO_GRAPHS, workers).flatMap(item => homeLinesOf(item, completedOnly));
   const seen = new Set(lines.map(line => line.key));
-  const revision = idle[0]?.revision ?? -1;
-  function add(id: number, name: string, visible: boolean) {
-    const key = `group:${id}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    if (visible) lines.push({ kind: "group", key, groupId: id, name: `${name} G${id}`, fact: { end: "0 active" } });
-  }
-  for (const group of changes) if (group.revision > revision) add(group.id, group.name, group.status === "open");
   for (const page of idle) {
-    if (page.kind === "groups") for (const group of page.items) add(group.id, group.name, true);
+    if (page.kind !== "groups") continue;
+    for (const { id, name } of page.items) {
+      const key = `group:${id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      lines.push({ kind: "group", key, groupId: id, name: `${name} G${id}`, fact: { end: "0 active" } });
+    }
   }
   return lines;
 }

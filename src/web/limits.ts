@@ -65,7 +65,6 @@ export const DESKTOP_WINDOW_DPI_MARGIN_PX = 2;
 
 // One month is about 300 finished Workers plus their graphs; 8 pages of COMPLETED_WORK_PAGE_SIZE (50) cover it.
 export const COMPLETED_WORK_MAX_PAGES = 8;
-export const MAX_PENDING_GROUP_CHANGES = 400;
 // The desktop work panel lists this many finished items under Recent before View all history.
 export const RECENT_WORK_ROWS = 3;
 export const MAX_CACHED_PM_WORKERS = 64;

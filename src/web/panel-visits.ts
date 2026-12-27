@@ -168,7 +168,7 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
   const enabled = !mobile;
   const completedOnly = !state.groupsEnabled || unsupported === scope;
   const hasOpenGroups = !completedOnly && !!pmId && c.active?.pm?.archivedAt == null && !!state.openGroupPmIds?.includes(pmId);
-  const idleChanges = hasOpenGroups ? state.idleChanges?.[pmId!] : undefined;
+  const idleRevision = hasOpenGroups ? state.idleRevisions?.[pmId!] : undefined;
   const visit = useMemo<WorkVisit>(() => {
     const item = pageId ? visits.peek(pageId) : undefined;
     const saved = enabled && !denied && item?.device === device && item.pmId === pmId ? item.work : undefined;
@@ -184,7 +184,7 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
     const parent = { view: "conversation", id: pmConversationId, ...routeDeviceOf(device) } as const;
     const reset = () => visit.reset();
     return {
-      pageId, visit, pmId, pmConversationId, revision, online, denied, completedOnly, hasOpenGroups, idleChanges, visible: !settings,
+      pageId, visit, pmId, pmConversationId, revision, online, denied, completedOnly, hasOpenGroups, idleRevision, visible: !settings,
       reset,
       reveal() {
         const id = newClientId();
@@ -211,5 +211,5 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
         navigate(parent, false, undefined, newClientId());
       },
     };
-  }, [device, enabled, completedOnly, hasOpenGroups, idleChanges, online, pmId, pmConversationId, pageId, revision, settings, visit, visits, denied, scope, c.workTab, toggleRail, navigate, backToPreviousPage]);
+  }, [device, enabled, completedOnly, hasOpenGroups, idleRevision, online, pmId, pmConversationId, pageId, revision, settings, visit, visits, denied, scope, c.workTab, toggleRail, navigate, backToPreviousPage]);
 }

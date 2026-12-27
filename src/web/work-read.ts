@@ -104,7 +104,7 @@ function distance(anchor: WorkAnchor, pages: readonly WorkPage[]): number {
 /** True when the reader's place is a row of this list that none of these pages holds. */
 export function misses(filter: WorkQuery, anchor: WorkAnchor | undefined, pages: readonly WorkPage[]): boolean {
   const rows = filter.window && ANCHOR_ROWS[filter.window];
-  return !!anchor && !!rows?.test(anchor.key) && distance(anchor, pages) === Infinity;
+  return !!anchor && !!rows?.test(anchor.key) && (filter.window === "idle" ? distance(anchor, pages) !== 0 : distance(anchor, pages) === Infinity);
 }
 
 const revisionOf = (pages: readonly WorkPage[] | undefined) => pages?.[0]?.revision;
@@ -139,6 +139,7 @@ function pairedWith(sibling: WorkWindow | undefined, before: WorkWindow | undefi
 
 /** Runs in the step that stores the pages, so the other half cannot move on between the choice of a pair and its use. */
 export function storeWork(qc: QueryClient, queryKey: QueryKey, before: WorkWindow | undefined, next: WorkWindow): WorkWindow {
+  if ((queryKey[3] as WorkQuery)?.window === "idle" && before && before.pages[0]!.revision > next.pages[0]!.revision) return before;
   const { paired: _replaced, ...own } = next;
   const paired = pairedWith(otherHalf(qc, queryKey).window(), before, next);
   const kept: WorkWindow = replaceEqualDeep(before, own);
@@ -151,6 +152,7 @@ export function workReader(filter: WorkQuery, access: WorkAccess, read: ReadWork
   const place = () => {
     const { anchor } = visit;
     const rows = filter.window && ANCHOR_ROWS[filter.window];
+    if (filter.window === "idle" && anchor?.key.startsWith("group:")) return { key: anchor.key, offset: anchor.offset, control: anchor.control };
     return anchor && rows?.test(anchor.key) ? anchor : undefined;
   };
 
@@ -203,9 +205,11 @@ export function workReader(filter: WorkQuery, access: WorkAccess, read: ReadWork
   }
 
   /** The half to read around the reader's place, when these pages hold it less closely than the rows on show and it may still be found. */
-  function losing(next: Pages, kept: WorkWindow, other: OtherHalf): "own" | "other" | null {
+  function losing(next: Pages, kept: WorkWindow | undefined, other: OtherHalf): "own" | "other" | null {
     const anchor = place();
     if (!anchor) return null;
+    if (filter.window === "idle") return distance(anchor, next.pages) !== 0 && !isFinal(next, anchor) ? "own" : null;
+    if (!kept) return null;
     const sibling = other.window();
     const own = distance(anchor, shownBy(kept));
     const before = Math.min(own, distance(anchor, shownBy(sibling)));
@@ -230,7 +234,7 @@ export function workReader(filter: WorkQuery, access: WorkAccess, read: ReadWork
    * Rows on show stay scrollable while their replacement is read. So the reader's place is looked up again after every
    * answer, and pages replace those rows only in the step that finds it in them.
    */
-  async function settle(found: Pages | null, kept: WorkWindow, other: OtherHalf, signal: AbortSignal): Promise<Pages> {
+  async function settle(found: Pages | null, kept: WorkWindow | undefined, other: OtherHalf, signal: AbortSignal): Promise<Pages> {
     let next = found;
     for (let reads = 0; ; reads++) {
       const lost = next && losing(next, kept, other);
@@ -250,11 +254,13 @@ export function workReader(filter: WorkQuery, access: WorkAccess, read: ReadWork
     const kept = query.state.data as WorkWindow | undefined;
     const direction = (query.state.fetchMeta as { fetchMore?: { direction?: string } } | null)?.fetchMore?.direction;
     const paging = kept !== undefined && direction !== undefined;
-    if (!kept) {
-      const next = (filter.messageId && visit.original && await unexpired(reopen(visit.original, signal))) || await fresh(signal);
+    const other = otherHalf(client, query.queryKey);
+    const exact = filter.window === "idle" && !paging && place();
+    if (!kept || exact) {
+      const first = (filter.messageId && visit.original && await unexpired(reopen(visit.original, signal))) || await fresh(signal);
+      const next = filter.window === "idle" ? await settle(first, kept, other, signal) : first;
       return { ...next, checkedAt: Date.now(), version: newClientId() };
     }
-    const other = otherHalf(client, query.queryKey);
     const found = paging || !elsewhere(kept, other.window()) ? await unexpired(run(undefined as never)) : null;
     const next = await settle(found, kept, other, signal);
     if (paging && next === found) return { ...kept, ...next };

@@ -4,7 +4,7 @@ import { TASK_GROUP_PAGE_SIZE, type IdleGroupChange } from "../shared/index.ts";
 import { changeIdleWindow, reconcileIdleWindows, updateIdleWindows } from "./idle-window.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { initialState, reducer } from "./state.ts";
-import { makeConvSnapshot, makeSnapshot, makeWorkerConversation } from "./test-utils.ts";
+import { makeConvSnapshot, makePm, makeSnapshot, makeWorkerConversation } from "./test-utils.ts";
 import { WorkVisit } from "./work-visit.ts";
 import { misses, storeWork, type WorkWindow } from "./work-read.ts";
 import { homeLines } from "./next/workbench/work/group-order.ts";
@@ -51,7 +51,7 @@ it("removes a closed group from parked pages even after 400 unrelated changes, a
 
 it("drops unconfirmed pages on one missed update and never reuses them on another change", () => {
   const { qc, read, ids } = cache();
-  const sync = (version: number) => reconcileIdleWindows(qc, LOCAL_DEVICE, makeSnapshot({ openGroupPmIds: [1], idleRevisions: { 1: version } }));
+  const sync = (version: number) => reconcileIdleWindows(qc, LOCAL_DEVICE, makeSnapshot({ openGroupPmIds: [1], idleRevisions: { 1: version } }), makeSnapshot());
   updateIdleWindows(qc, LOCAL_DEVICE, 1, [close(1, 5)], initialState);
   sync(5);
   expect(ids()).toEqual(["group:4", "group:3", "group:2"]);
@@ -78,9 +78,30 @@ it("holds only the selected live row across a cold read and drops it on a snapsh
   updateIdleWindows(qc, LOCAL_DEVICE, 1, [end], state);
   expect(misses({ window: "idle" }, { visit, idleRevision: 7 }, [page])).toBe(false);
   expect(homeLines([], false, [page], visit.anchor?.heldGroup)[0]?.key).toBe(anchor.key);
-  reconcileIdleWindows(qc, LOCAL_DEVICE, makeSnapshot({ idleRevisions: { 1: 8 } }));
+  reconcileIdleWindows(qc, LOCAL_DEVICE, makeSnapshot({ idleRevisions: { 1: 8 } }), state);
   expect(visit.anchor?.heldGroup).toBeUndefined();
   expect(misses({ window: "idle" }, { visit, idleRevision: 7 }, [page])).toBe(true);
+});
+
+it.each([
+  ["older", [makePm()], 6, true],
+  ["equal", [makePm()], 7, true],
+  ["newer", [makePm()], 8, false],
+  ["missing PM", [], 6, false],
+  ["replaced PM", [makePm({ createdAt: 2000 })], 6, false],
+  ["missing revision", [makePm()], undefined, false],
+] as const)("reconciles a verified group and its page together on a %s snapshot", (_, pms, revision, keep) => {
+  const qc = new QueryClient();
+  onTestFinished(() => qc.clear());
+  const visit = new WorkVisit({ view: "overview" });
+  visit.remember({ key: "group:1", control: "title", offset: 0,
+    heldGroup: { ...group(1), revision: 7, index: 0, status: "open" } });
+  qc.getQueryCache().build(qc, { queryKey: key, meta: { visit } });
+  qc.setQueryData(key, { pages: [{ kind: "groups", revision: 7, items: [group(2)] }], pageParams: [null] });
+  const snapshot = makeSnapshot({ pms: [...pms], idleRevisions: revision === undefined ? {} : { 1: revision } });
+  reconcileIdleWindows(qc, LOCAL_DEVICE, snapshot, makeSnapshot());
+  expect(!!visit.anchor?.heldGroup).toBe(keep);
+  expect(!!qc.getQueryData(key)).toBe(keep);
 });
 
 it("changes only represented rows in a full window, including at page boundaries", () => {

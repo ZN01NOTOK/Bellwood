@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GroupEvent, HistoryItem, WorkQuery } from "../../../../shared/task-groups.ts";
@@ -6,11 +7,13 @@ import { createClient } from "../../../client.ts";
 import * as reads from "../../../data-view.ts";
 import { useWorkPage } from "../../../data-view.ts";
 import { DeviceScope } from "../../../device-scope.tsx";
+import { updateIdleWindows } from "../../../idle-window.ts";
 import { COMPLETED_WORK_MAX_PAGES, SETTLE_MS, WORK_REREAD_DELAY_MS, WORK_SEARCH_DELAY_MS, WORK_WHOLE_READS_MAX } from "../../../limits.ts";
 import { queryClient } from "../../../query-client.ts";
 import { manageReads } from "../../../read-cache.ts";
 import { revokeReadScope } from "../../../read-scope.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
+import { initialState } from "../../../state.ts";
 import { makeSnapshot } from "../../../test-utils.ts";
 import { conversationOf, crowd, liveOf, memberOf, PM_CONVERSATION, refused, reportOf, WorkWindowServer } from "../../../test-work-window.ts";
 import { rereadWork } from "../../../work-refresh.ts";
@@ -737,4 +740,55 @@ it("uses only the current computer's live activity for an open search result and
   await waitFor(() => expect(result).toHaveTextContent("Review failed"));
   expect(local.asked("workers")).toHaveLength(1);
   expect(remote.asked("workers")).toHaveLength(2);
+});
+
+it.each(["pointer", "keyboard"])("keeps the exact return target through inline retry by %s", async input => {
+  const user = userEvent.setup();
+  const server = crowd(0, 0);
+  server.groups = upTo(42).map(n => ({ id: 54 - n, name: "Task", status: "open" }));
+  const visit = visitAt("group:12", { view: "overview" });
+  const access = accessOf(visit, { hasOpenGroups: true, idleRevision: 1 });
+  server.before = q => { if (q.window === "idle") throw refused(503); };
+  render(computer(server).page(access));
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  server.before = undefined;
+  if (input === "pointer") await user.click(retry);
+  else {
+    retry.focus();
+    await user.keyboard("{Enter}");
+  }
+  await settled();
+  expect(server.asked("idle")).toEqual(["idle around group:12", "idle around group:12"]);
+  expect(await screen.findByRole("button", { name: /Task G12/ })).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(access.open).toHaveBeenCalledWith(GROUP);
+});
+
+it.each(["active", "closed"])("waits for membership before moving focus when the idle response omits a group (%s)", async status => {
+  const server = crowd(0, 0);
+  const other = { id: 13, name: "Other", status: "open" as const };
+  server.groups = [{ ...server.group, status: "open" }, other];
+  const visit = visitAt("group:12", { view: "overview" });
+  visit.anchor!.next = "group:13";
+  const access = accessOf(visit, { hasOpenGroups: true, idleRevision: 1 });
+  const { page } = computer(server);
+  const { rerender } = render(page(access));
+  const target = /Payment fixes G12/;
+  await waitFor(() => expect(screen.getByRole("button", { name: target })).toHaveFocus());
+  server.change(() => { server.groups = [other]; });
+  await reread();
+  expect(screen.queryByRole("button", { name: target })).toBeNull();
+  expect(screen.getByRole("button", { name: /Other G13/ })).not.toHaveFocus();
+  expect(visit.anchor?.key).toBe("group:12");
+  act(() => updateIdleWindows(queryClient, "", 1, [{
+    ...server.group, revision: server.revision, status: status === "active" ? "open" : "closed",
+  }], initialState));
+  const current = { ...access, idleRevision: server.revision };
+  rerender(page(current));
+  if (status === "active") {
+    expect(screen.getByRole("button", { name: /Other G13/ })).not.toHaveFocus();
+    server.active.push(memberOf(3));
+    rerender(page(current));
+  }
+  await waitFor(() => expect(screen.getByRole("button", { name: status === "active" ? target : /Other G13/ })).toHaveFocus());
 });

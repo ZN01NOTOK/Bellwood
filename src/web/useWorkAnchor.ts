@@ -320,21 +320,18 @@ export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: W
     return visit.observeRows(key => visiblePlace(body, visit, { key, offset: 0, control: "" }));
   }, [visit, visible]);
 
+  const onWheel = useEffectEvent(cancel);
   const onScroll = useEffectEvent(() => scrolled(bodyRef.current!));
-  const onCancel = useEffectEvent((event: Event) => {
-    cancel();
-    if (event.type === "pointerdown" && visit?.target.view === "overview") {
-      visit.remember(REGISTERED.remember(bodyRef.current!, event.target as HTMLElement));
-    }
-  });
-  const onClick = useEffectEvent((event: Event) => clicked(bodyRef.current!, event.target as HTMLElement));
-  const onFocus = useEffectEvent((event: Event) => {
+  const onInteraction = useEffectEvent((event: Event) => {
     const body = bodyRef.current!;
     const target = event.target as HTMLElement;
-    hold(body, target);
-    if (visit?.target.view !== "overview") return;
-    const place = REGISTERED.remember(body, target);
-    if (place) visit.remember(place);
+    const overview = visit?.target.view === "overview";
+    // Only a row can replace the reader's target. Retry belongs to the pending read.
+    if (overview && !target.closest("[data-work-row]")) return;
+    if (event.type === "click") return clicked(body, target);
+    if (event.type === "focusin") hold(body, target);
+    else cancel();
+    if (overview && event.type !== "keydown") visit.remember(REGISTERED.remember(body, target));
   });
   const onBlur = useEffectEvent((event: FocusEvent) => {
     release(event.target);
@@ -349,10 +346,10 @@ export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: W
     const stop = new AbortController();
     const { signal } = stop;
     body.addEventListener("scroll", () => onScroll(), { passive: true, signal });
-    for (const type of ["wheel", "keydown", "pointerdown"]) body.addEventListener(type, event => onCancel(event), { passive: true, signal });
+    body.addEventListener("wheel", () => onWheel(), { passive: true, signal });
+    for (const type of ["focusin", "keydown", "pointerdown"]) body.addEventListener(type, event => onInteraction(event), { signal });
     // Before the row acts on the press, since acting may already leave this page.
-    body.addEventListener("click", (event) => onClick(event), { capture: true, signal });
-    body.addEventListener("focusin", (event) => onFocus(event), { signal });
+    body.addEventListener("click", event => onInteraction(event), { capture: true, signal });
     body.addEventListener("focusout", (event) => onBlur(event), { signal });
     return () => stop.abort();
   }, []);

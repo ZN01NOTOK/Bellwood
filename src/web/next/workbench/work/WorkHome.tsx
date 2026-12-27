@@ -59,9 +59,10 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
   const running = lines.length + active.length > 0;
   const keys = waiting.map(line => line.key).concat(active.map(graph => `active:${graph.id}`), lines.map(line => line.key), "history", done.map(doneKey));
   const anchor = access?.visit.anchor;
-  const ready = !anchor || keys.includes(anchor.key) || (!recent.loading && !needs?.loading && !list?.loading);
+  const present = !!anchor && keys.includes(anchor.key);
+  const ready = !anchor || present || (!recent.loading && !needs?.loading && !list?.loading);
   const first = list?.first?.kind === "groups" ? list.first.items[0] : undefined;
-  const { bodyRef, rowRef } = useWorkPlace(access, ready, list, {
+  const { bodyRef, rowRef } = useWorkPlace(access, ready, list && present ? { ...list, placed: true } : list, {
     order: JSON.stringify(keys), start: first ? `group:${first.id}` : undefined,
   });
   const online = access?.online ?? needs?.online ?? false;

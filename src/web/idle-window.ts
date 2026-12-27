@@ -7,6 +7,7 @@ import { endsAccess } from "./read-cache.ts";
 import { ApiError } from "./client.ts";
 import { workReads } from "./work-refresh.ts";
 import type { HubState } from "./state.ts";
+import { listsPm } from "./state-removal.ts";
 import type { WorkWindow } from "./work-read.ts";
 import type { WorkVisit } from "./work-visit.ts";
 
@@ -18,15 +19,18 @@ const visitOf = (query: Query) => query.meta?.visit as WorkVisit | undefined;
 const windowOf = (query: Query) => query.state.data as WorkWindow | undefined;
 
 // A snapshot identifies a gap but cannot tell which memberships or closures were missed.
-export function reconcileIdleWindows(qc: QueryClient, device: DeviceKey, snapshot: StateSnapshot) {
+export function reconcileIdleWindows(qc: QueryClient, device: DeviceKey, snapshot: StateSnapshot, current: Pick<HubState, "pms">) {
   for (const query of windows(qc, device)) {
     const pmId = query.queryKey[2] as number;
-    const revision = snapshot.idleRevisions?.[pmId];
+    const created = current.pms.find(pm => pm.id === pmId)?.createdAt;
+    const revision = created !== undefined && listsPm(snapshot.pms, pmId, created) ? snapshot.idleRevisions?.[pmId] : undefined;
+    const outdated = (version: number) => revision === undefined || version < revision;
     void qc.cancelQueries({ queryKey: query.queryKey, exact: true });
     const anchor = visitOf(query)?.anchor;
-    if (anchor?.heldGroup && anchor.heldGroup.revision !== revision) delete anchor.heldGroup;
+    if (anchor?.heldGroup && outdated(anchor.heldGroup.revision)) delete anchor.heldGroup;
+    if (anchor?.groupOpenAt !== undefined && outdated(anchor.groupOpenAt)) delete anchor.groupOpenAt;
     const page = windowOf(query)?.pages[0];
-    if (page && (revision === undefined || page.revision < revision)) query.reset();
+    if (page && outdated(page.revision)) query.reset();
   }
 }
 
@@ -70,9 +74,14 @@ export function updateIdleWindows(qc: QueryClient, device: DeviceKey, pmId: numb
 function updateReadingPlace(visit: WorkVisit, state: HubState, pmId: number, changes: readonly IdleGroupChange[]) {
   const anchor = visit.anchor;
   const held = anchor?.heldGroup;
+  // The project event precedes the Worker conversation. An open group need not have a drawable row yet.
+  const change = anchor && changes.find(g => anchor.key === `group:${g.id}`);
+  if (anchor && change) {
+    if (change.status === "open") anchor.groupOpenAt = change.revision;
+    else delete anchor.groupOpenAt;
+  }
   if (anchor && held) {
     if (held.revision >= changes[0]!.revision) return;
-    const change = changes.find(g => g.id === held.id);
     if (change?.status === "closed" || held.revision !== state.idleRevisions?.[pmId]) delete anchor.heldGroup;
     else anchor.heldGroup = { ...held, ...change, revision: changes[0]!.revision };
     return;

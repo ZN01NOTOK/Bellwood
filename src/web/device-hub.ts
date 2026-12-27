@@ -414,7 +414,7 @@ export class DeviceHub {
     this.streams.clearAll();
     this.playback.hydrate(snapshot.sessions, !replacing && !this.remote);
     this.cursor = cursor;
-    reconcileIdleWindows(this.qc, this.key, snapshot);
+    reconcileIdleWindows(this.qc, this.key, snapshot, this.state);
     revokeReadScopes(scopesEndedBy(snapshot, this.state, this.key), () => this.dispatch({ type: "loaded", snapshot }));
     if (!replacing) resumeEmptyReads(this.qc, this.key);
     else {

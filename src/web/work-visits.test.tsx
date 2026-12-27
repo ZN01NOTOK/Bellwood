@@ -718,16 +718,3 @@ it.each([false, true])("restores an older visit after another visit advanced the
   expect(result.current.first?.items).toContainEqual(expect.objectContaining({ id: 1 }));
   expect(read.mock.calls.map(([, q]) => q.around)).toEqual([undefined, "group:1"]);
 });
-
-it("does not hand a returning group to a neighbor on a failed lookup, but accepts a confirmed removal", async () => {
-  const visit = holding(7);
-  const { open, read } = computer(() => idlePage(8));
-  read.mockRejectedValueOnce(refused(503));
-  const { result } = open(accessOf(visit, { idleRevision: 8 }), idle);
-  await waitFor(() => expect(result.current.failed).toBe(true));
-  expect(result.current.placed).toBe(false);
-  act(() => result.current.retry());
-  await waitFor(() => expect(result.current.placed).toBe(true));
-  expect(read.mock.calls.map(([, q]) => q.around)).toEqual(["group:1", "group:1"]);
-  expect(result.current.first?.items).not.toContainEqual(expect.objectContaining({ id: 1 }));
-});

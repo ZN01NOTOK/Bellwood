@@ -16,6 +16,7 @@ export interface WorkAnchor {
   key: string;
   openGroup?: string;
   index?: number;
+  groupOpenAt?: number;
   heldGroup?: IdleGroupChange & { index: number };
   control: string;
   /** How far below the top of the view the row is while the view rests. */

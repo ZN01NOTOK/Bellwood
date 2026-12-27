@@ -154,7 +154,10 @@ export function useWorkPage(access: WorkAccess | null, filter: WorkQuery | null,
   const more = pages.length > 0 && query.hasNextPage;
   const newer = pages.length > 0 && query.hasPreviousPage;
   const canPage = enabled && !loading;
-  const settled = !isFetching && (wanted?.window !== "idle" || (enabled && query.isSuccess));
+  // An idle lookup cannot distinguish closure from reassignment until the live membership catches up.
+  const settled = !isFetching && (wanted?.window !== "idle" ||
+    (enabled && query.isSuccess && access?.idleRevision !== undefined && pages[0]?.revision === access.idleRevision &&
+      visit?.anchor?.groupOpenAt !== access.idleRevision));
   const placed = settled || !wanted || !access || !misses(wanted, access, pages);
   const next = useCallback(() => { if (canPage && more) ask("next"); }, [canPage, more, ask]);
   const previous = useCallback(() => { if (canPage && newer) ask("previous"); }, [canPage, newer, ask]);

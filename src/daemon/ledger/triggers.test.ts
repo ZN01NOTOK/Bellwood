@@ -8,7 +8,7 @@ import { feishuGuestTurnBlockReason, type FeishuMessageOrigin, type FeishuOpenId
 import type { HubArgs, HubCommand } from "../../shared/hub.ts";
 import { LedgerRequestError, type LedgerErrorCode } from "../../shared/ledger.ts";
 import {
-  MAX_TASK_BYTES, TRIGGER_AFTER_MAX_MS, TRIGGER_COMMAND_MAX_CHARS, TRIGGER_EXPIRES_MAX_MS, TRIGGER_LATE_MS, TRIGGER_LINK_EXPIRES_DEFAULT_MS,
+  MAX_TASK_BYTES, TRIGGER_AFTER_MAX_MS, TRIGGER_COALESCE_WINDOW_MS, TRIGGER_COMMAND_MAX_CHARS, TRIGGER_EXPIRES_MAX_MS, TRIGGER_LATE_MS, TRIGGER_LINK_EXPIRES_DEFAULT_MS,
   TRIGGER_NAME_MAX_CHARS, TRIGGER_SHOW_RUNS_MAX, TRIGGERS_PER_PM_MAX, TRIGGERS_RETAIN_MS,
 } from "../../shared/limits.ts";
 import { listActions } from "../actions/index.ts";
@@ -53,7 +53,6 @@ function startRunner(): void {
     }),
   });
   ledger.triggers.onChanged(runner.notifyChanged);
-  ledger.triggers.onTargetIdle(runner.notifyTargetIdle);
   runner.start();
 }
 
@@ -272,7 +271,40 @@ describe("command triggers", () => {
     expect(fires()[0]!.text).toContain("still active");
   });
 
-  it("batches output while the PM works and delivers it when the session goes quiet", async () => {
+  it("queues each resident rule at its deadline during an unrelated user turn", async () => {
+    const rules = ["checks", "review"].map((name) => add({ name, on: name }));
+    await wait(0);
+    const { messageId } = ledger.postUserMessage({ conversationId: lin.conversationId, clientId: "work", text: "hi" });
+    for (const type of ["message.delivered", "message.processing"] as const) {
+      ledger.applyDriverEvent(lin.sessionId, { type, messageIds: [messageId], at: Date.now() });
+    }
+    for (const { job } of jobs) job.onLine(job.command);
+    await wait(TRIGGER_COALESCE_WINDOW_MS - 1);
+    expect(fires()).toHaveLength(0);
+    await wait(1);
+    const queued = fires();
+    expect(queued).toHaveLength(2);
+    for (const [index, rule] of rules.entries()) {
+      const fire = queued[index]!;
+      expect(fire).toMatchObject({ status: "queued", sender: "system", meta: { triggerId: rule.id } });
+      expect(show(rule.id).trigger).toMatchObject({ lastFireAt: Date.now(), lastMessageId: fire.id });
+      expect(sends()).toContainEqual(expect.objectContaining({ params: { sessionId: lin.sessionId, messageId: fire.id, source: "system" } }));
+    }
+    for (const { job } of jobs) job.onLine("next");
+    await wait(HOUR);
+    expect(ledger.getMessage(messageId)?.status).toBe("processing");
+    expect(fires()).toEqual(queued);
+    const first = queued[0]!.id;
+    ledger.applyDriverEvent(lin.sessionId, { type: "message.delivered", messageIds: [first], midTurn: true, at: Date.now() });
+    ledger.stopMessage(first);
+    await wait(0);
+    expect(fires()).toHaveLength(3);
+    expect(fires()[2]!.meta).toMatchObject({ triggerId: rules[0]!.id });
+    expect(ledger.getMessage(messageId)?.status).toBe("processing");
+    expect(fires(zhou.conversationId)).toHaveLength(0);
+  });
+
+  it("batches output until the previous message from the same rule settles", async () => {
     const { id } = add({ name: "新 PR", on: "watch-prs", body: "看看新 PR" });
     await wait(0);
     expect(jobs[0]!.job).toMatchObject({ id, command: "watch-prs", cwd: null });

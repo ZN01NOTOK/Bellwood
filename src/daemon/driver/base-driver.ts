@@ -220,7 +220,7 @@ export abstract class BaseSessionDriver<
       return this.#trackStarting(st, () =>
         this.spawnIdleProcess(st, this.resumeFor(st)).then((p) => {
           this.abortIfStopped(st, p);
-          if (!p.closing && !this.busy(st) && !this.hasPendingTurn(st) && !st.background.active && this.#isProcStale(p)) {
+          if (!p.closing && !this.busy(st) && !this.hasPendingTurn(st) && !st.background.active && this.isProcStale(p)) {
             this.#softClose(st, p, "auth_refresh");
           } else {
             this.armIdle(st, p);
@@ -421,18 +421,18 @@ export abstract class BaseSessionDriver<
     const check = proc.capabilityCheck;
     if (this.opts.workerExit?.allowed(st.id, "model", st.executionId) === false) return null;
     if (!check) return this.systemBatchCurrent(st, entry) ? send() : null;
-    st.pending.push(entry);
+    const index = st.pending.push(entry) - 1;
     try {
       if (await check.currentFingerprint() !== check.fingerprint) return null;
     } catch (error) {
       this.internalError(st.id, `could not check capabilities before steering: ${errorMessage(error)}`);
       return null;
     }
-    if (st.ended || st.proc !== proc || st.pending.length !== 1 || st.pending[0] !== entry) return null;
-    st.pending.shift();
+    if (st.ended || st.proc !== proc || st.pending.length !== index + 1 || st.pending[index] !== entry) return null;
+    st.pending.pop();
     if (!this.systemBatchCurrent(st, entry)) return null;
     if (this.opts.workerExit?.allowed(st.id, "model", st.executionId) !== false && canSteer()) return send();
-    st.pending.unshift(entry);
+    st.pending.push(entry);
     return null;
   }
 
@@ -486,7 +486,7 @@ export abstract class BaseSessionDriver<
     if (batch) await this.startup(st, batch, null, opts.files);
   }
 
-  #isProcStale(proc: TProc): boolean {
+  protected isProcStale(proc: TProc): boolean {
     return proc.retireReason !== null || proc.authEpoch !== this.#authEpoch;
   }
 
@@ -516,7 +516,7 @@ export abstract class BaseSessionDriver<
     return this.#trackStarting(st, async () => {
       this.clearTimer(st, "idleTimer");
       let revChanged = false;
-      let authStale = this.#isProcStale(proc);
+      let authStale = this.isProcStale(proc);
       if (!authStale && proc.credentialRevision !== null) {
         const currentRev = await this.#readCredentialRevision();
         revChanged = currentRev !== null && currentRev !== proc.credentialRevision;
@@ -524,7 +524,7 @@ export abstract class BaseSessionDriver<
       }
       this.assertRunning();
       if (st.ended || st.proc !== proc || proc.closing || this.busy(st) || this.opts.workerExit?.allowed(st.id, "model", st.executionId) === false) return;
-      if (authStale || this.#isProcStale(proc)) {
+      if (authStale || this.isProcStale(proc)) {
         return this.#relaunchForDelivery(st, proc, {
           reason: "auth_refresh",
           files: null,
@@ -542,7 +542,7 @@ export abstract class BaseSessionDriver<
       }
       this.assertRunning();
       if (st.ended || st.proc !== proc || proc.closing || this.busy(st) || this.opts.workerExit?.allowed(st.id, "model", st.executionId) === false) return;
-      if (this.#isProcStale(proc)) {
+      if (this.isProcStale(proc)) {
         return this.#relaunchForDelivery(st, proc, {
           reason: "auth_refresh",
           files: null,
@@ -582,7 +582,7 @@ export abstract class BaseSessionDriver<
     if (options?.afterUserStop) this.dropPendingUsers(st, st.stopEpoch);
     if (st.proc !== proc || proc.closing || this.shuttingDown || st.ended || this.busy(st)) return;
     if (this.hasPendingTurn(st)) void this.deliverNext(st, proc).catch(() => {});
-    else if (!st.background.active && this.#isProcStale(proc)) {
+    else if (!st.background.active && this.isProcStale(proc)) {
       this.clearTimer(st, "idleTimer");
       this.#softClose(st, proc, "auth_refresh");
     } else this.armIdle(st, proc);

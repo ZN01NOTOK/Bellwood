@@ -29,11 +29,10 @@ export type TriggerCommand = Extract<HubCommand, `trigger.${string}`>;
 export type LedgerTriggers = ReturnType<typeof createLedgerTriggers>;
 
 /** The ledger side of the trigger runner; `load` is the only read of the whole rule set. */
-export interface TriggerRunnerLedger extends Pick<TriggerSignals, "onChanged" | "onTargetIdle"> {
+export interface TriggerRunnerLedger extends Pick<TriggerSignals, "onChanged"> {
   load(): ActiveTrigger[];
   commit(rule: ActiveTrigger, change: TriggerChange): void;
   hasPendingMessage(id: TriggerId): boolean;
-  isTargetBusy(pmId: PmId): boolean;
   cwdOf(pmId: PmId): string | null;
 }
 
@@ -82,21 +81,16 @@ function toActiveRule(row: TriggerDbRow): ActiveTrigger {
 }
 
 function createTriggerRunnerLedger(
-  ctx: LedgerContext, sessions: LedgerSessions, persona: LedgerPersona, signals: TriggerSignals,
-  commit: TriggerRunnerLedger["commit"], isSessionBusy: ((sessionId: number) => boolean) | undefined,
+  ctx: LedgerContext, signals: TriggerSignals,
+  commit: TriggerRunnerLedger["commit"],
 ): TriggerRunnerLedger {
   const { db } = ctx;
   return {
-    commit, onChanged: signals.onChanged, onTargetIdle: signals.onTargetIdle,
+    commit, onChanged: signals.onChanged,
     load: () => db.all<TriggerDbRow>(
       "SELECT * FROM triggers t WHERE enabled = 1 AND NOT EXISTS (SELECT 1 FROM trigger_events WHERE trigger_id = t.id) AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = t.pm_id) ORDER BY id",
     ).map(toActiveRule),
     hasPendingMessage: (id) => hasPendingTriggerMessage(db, id),
-    isTargetBusy(pmId) {
-      const conversation = persona.privateConversation(pmId);
-      const session = conversation === null ? null : sessions.currentSession(conversation.id);
-      return session !== null && (sessions.liveOf(session.id).activity !== "idle" || (isSessionBusy?.(session.id) ?? false));
-    },
     cwdOf: (pmId) => db.get<{ path: string }>(
       `SELECT f.path FROM projects p JOIN project_folders f ON f.project_id = p.id AND f.is_main = 1 AND f.removed_at IS NULL
         WHERE p.pm_id = ? AND p.status = 'active' ORDER BY p.id LIMIT 1`,
@@ -107,7 +101,7 @@ function createTriggerRunnerLedger(
 
 export function createLedgerTriggers(
   ctx: LedgerContext, sessions: LedgerSessions, messages: LedgerMessages, persona: LedgerPersona,
-  hooks: { publishGraph: (p: Pending, graphId: TaskGraphId) => void; isSessionBusy?: (sessionId: number) => boolean },
+  publishGraph: (p: Pending, graphId: TaskGraphId) => void,
 ) {
   const { db, now, write } = ctx;
   if (!triggerEventsEnabled()) {
@@ -116,7 +110,7 @@ export function createLedgerTriggers(
   }
   const signals = createTriggerSignals(ctx);
   const fire = createTriggerFire(ctx, sessions, messages, persona, (p, row) => {
-    if (row.graph_id !== null) hooks.publishGraph(p, row.graph_id);
+    if (row.graph_id !== null) publishGraph(p, row.graph_id);
     pruneTriggersIn(db, p, now(), TRIGGERS_RETAIN_PER_PM);
   });
 
@@ -132,7 +126,7 @@ export function createLedgerTriggers(
   const changedIn = (p: Pending, row: TriggerDbRow, removed = false) => {
     if (removed) p.changes.push({ type: "trigger.removed", data: { triggerId: row.id } });
     const updated = removed ? null : fire.pushUpdated(p, row.id);
-    if (row.graph_id !== null) hooks.publishGraph(p, row.graph_id);
+    if (row.graph_id !== null) publishGraph(p, row.graph_id);
     p.after.push(() => signals.changed(updated?.enabled === 1 && !updated.event_json ? toActiveRule(updated) : row.id));
   };
 
@@ -343,9 +337,9 @@ export function createLedgerTriggers(
   };
 
   return {
-    hubIn, userApi, sessionIdle: signals.sessionIdle,
+    hubIn, userApi,
     afterDriverEvent: fire.afterDriverEvent, actionFailedIn: fire.actionFailedIn,
     all: (): TriggerRecord[] => db.all<TriggerDbRow>(`${TRIGGER_SELECT} ORDER BY t.id`).map(toTrigger),
-    runner: createTriggerRunnerLedger(ctx, sessions, persona, signals, fire.commit, hooks.isSessionBusy),
+    runner: createTriggerRunnerLedger(ctx, signals, fire.commit),
   };
 }

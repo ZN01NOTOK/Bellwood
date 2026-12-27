@@ -39,7 +39,7 @@ async function exerciseCapacity(kernel: boolean) {
   const ledger = createProcessLedger({ file });
   const uninstall = installProcessLedger(ledger);
   const old = createTriggerRunner({
-    load: () => residents, commit: vi.fn(), cwdOf: () => cwd, isTargetBusy: () => false, hasPendingMessage: () => false,
+    load: () => residents, commit: vi.fn(), cwdOf: () => cwd, hasPendingMessage: () => false,
     run: createTriggerLauncher(options),
   });
   const checks = createCheckRunner({

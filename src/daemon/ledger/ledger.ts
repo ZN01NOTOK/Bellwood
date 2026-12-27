@@ -614,7 +614,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (project !== undefined) projectCatalog.markForcedIn(p, project.id, "handover_switched");
     },
   });
-  const triggers = createLedgerTriggers(ctx, sessions, messages, persona, { publishGraph: taskGraphs.publishBranchChange, isSessionBusy: options.isSessionBusy });
+  const triggers = createLedgerTriggers(ctx, sessions, messages, persona, taskGraphs.publishBranchChange);
   const turnResume = createLedgerTurnResume(ctx, { sessions, messages, persona, turns, turnTools: tools, assertUserCanPost, afterUserRetry: (p, id) => handover.userPostedIn(p, id) });
   const fallback = createLedgerFallback(ctx, { sessions, messages, persona, turns, turnTools: tools, hasActiveHandoverIn: handover.hasActiveIn });
   const workerRetention = createLedgerWorkerRetention(ctx, files);
@@ -812,7 +812,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     onSessionQuiescent(sessionId) {
       if (closing.signal.aborted) return;
       handover.onSessionQuiescent(sessionId);
-      triggers.sessionIdle(sessionId);
       ctx.workerExit?.recheck(sessionId);
     },
     stopMessage: messages.stopMessage, turnsLostOnShutdown: messages.turnsLostOnShutdown,

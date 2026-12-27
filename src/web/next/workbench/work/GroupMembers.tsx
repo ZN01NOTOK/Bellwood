@@ -68,9 +68,9 @@ export function GroupMembers({ access, groupId, workers, deviceName, onBack, onC
     // The two halves share one place, so a row in either of them will do.
     placed: (active.placed && history.placed) || isDrawn(access.visit.anchor?.key),
   };
-  const { bodyRef, rowRef } = useWorkPlace(access, shown !== null, list, { start: ended[0]?.key, order: working.map((line) => line.workerId).join() });
+  const { bodyRef, rowRef, stripRef } = useWorkPlace(access, shown !== null, list, { start: ended[0]?.key, order: working.map((line) => line.workerId).join() });
   const activityButton = useActivityButton(access);
-  const { notice, stripRef } = useRefreshNotice([active, history], shown !== null && access.online, bodyRef);
+  const notice = useRefreshNotice([active, history], shown !== null && access.online);
 
   const known = active.first ?? history.first;
   const title = `${known?.kind === "members" ? known.group.name : "Group"} G${groupId}`;

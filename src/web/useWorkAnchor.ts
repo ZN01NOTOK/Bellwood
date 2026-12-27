@@ -111,6 +111,8 @@ function visiblePlace(body: HTMLElement, visit: WorkVisit, anchor = visit.anchor
 
 function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | null, ready: boolean, list: WorkResult | undefined, ways: Ways, { start: first, order }: WorkRows = NO_ROWS) {
   const pending = useRef<"restore" | WorkAnchor | undefined>("restore");
+  const stripRef = useRef<HTMLDivElement>(null);
+  const stripFocused = useRef(false);
   const placed = useRef<WorkVisit>(undefined);
   /** The visit whose place waits for the end of a bounce, which a write would break off. Its anchor stays as it is until then. */
   const held = useRef<WorkVisit>(undefined);
@@ -128,6 +130,18 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
   }
   useLayoutEffect(() => {
     const body = ref.current;
+    if (stripFocused.current && !stripRef.current) {
+      stripFocused.current = false;
+      if (body && access?.visible && document.activeElement === document.body) {
+        if (visit?.target.view !== "overview") focusPanel(body);
+        else if (visit.anchor?.control) pending.current = "restore";
+        else {
+          // A reader who scrolled away has a position, but no action for Enter to repeat.
+          body.tabIndex = -1;
+          body.focus({ preventScroll: true });
+        }
+      }
+    }
     if (held.current && (held.current !== visit || !access?.visible)) {
       if (held.current === visit) pending.current = "restore";
       held.current = undefined;
@@ -170,6 +184,10 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
     if (ways.opensUp && ready && body.clientHeight > 0 && seesStart(body, first)) load(false);
   });
   return {
+    stripRef,
+    setStripFocused(focused: boolean) {
+      stripFocused.current = focused;
+    },
     cancel() {
       pending.current = undefined;
       placed.current = visit;
@@ -306,7 +324,7 @@ export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: W
   const [marks] = useState(() => new Map<string, (node: HTMLElement | null) => void>());
   useLayoutEffect(() => markBlocks(textRef.current));
   const { hold, release } = useFocusFollows(bodyRef, access, list?.placed);
-  const { cancel, clicked, scrolled } = useAnchor(bodyRef, access, ready, list, REGISTERED, rows);
+  const { cancel, clicked, scrolled, stripRef, setStripFocused } = useAnchor(bodyRef, access, ready, list, REGISTERED, rows);
   const visit = access?.visit;
   const visible = access?.visible;
   useLayoutEffect(() => {
@@ -333,10 +351,20 @@ export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: W
     else cancel();
     if (overview && event.type !== "keydown") visit.remember(REGISTERED.remember(body, target));
   });
-  const onBlur = useEffectEvent((event: FocusEvent) => {
-    release(event.target);
+  const onFocusChange = useEffectEvent((event: FocusEvent) => {
     const body = bodyRef.current!;
-    if (visit?.target.view === "overview" && event.relatedTarget instanceof Element && !body.contains(event.relatedTarget)) {
+    const target = event.target as Element;
+    const strip = stripRef.current;
+    if (event.type === "focusin") {
+      setStripFocused(!!strip?.contains(target));
+      if (body.contains(target)) onInteraction(event);
+      return;
+    }
+    release(target);
+    const next = event.relatedTarget;
+    if (!(next instanceof Element) || body.contains(next) || strip?.contains(next)) return;
+    setStripFocused(false);
+    if (visit?.target.view === "overview" && (body.contains(target) || strip?.contains(target))) {
       visit.remember(body.scrollTop > 0 ? REGISTERED.remember(body) : undefined);
     }
   });
@@ -347,10 +375,12 @@ export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: W
     const { signal } = stop;
     body.addEventListener("scroll", () => onScroll(), { passive: true, signal });
     body.addEventListener("wheel", () => onWheel(), { passive: true, signal });
-    for (const type of ["focusin", "keydown", "pointerdown"]) body.addEventListener(type, event => onInteraction(event), { signal });
+    for (const type of ["keydown", "pointerdown"]) body.addEventListener(type, event => onInteraction(event), { signal });
     // Before the row acts on the press, since acting may already leave this page.
     body.addEventListener("click", event => onInteraction(event), { capture: true, signal });
-    body.addEventListener("focusout", (event) => onBlur(event), { signal });
+    // The refresh notice and the list share one visit even though only the list scrolls.
+    const panel = body.closest("section") ?? body;
+    for (const type of ["focusin", "focusout"] as const) panel.addEventListener(type, event => onFocusChange(event), { signal });
     return () => stop.abort();
   }, []);
 
@@ -364,5 +394,5 @@ export function useWorkPlace(access: WorkAccess | null, ready: boolean, list?: W
     marks.set(key, mark);
     return mark;
   }, [marks]);
-  return { bodyRef, rowRef, textRef };
+  return { bodyRef, rowRef, textRef, stripRef };
 }

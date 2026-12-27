@@ -62,11 +62,11 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
   const present = !!anchor && keys.includes(anchor.key);
   const ready = !anchor || present || (!recent.loading && !needs?.loading && !list?.loading);
   const first = list?.first?.kind === "groups" ? list.first.items[0] : undefined;
-  const { bodyRef, rowRef } = useWorkPlace(access, ready, list && present ? { ...list, placed: true } : list, {
+  const { bodyRef, rowRef, stripRef } = useWorkPlace(access, ready, list && present ? { ...list, placed: true } : list, {
     order: JSON.stringify(keys), start: first ? `group:${first.id}` : undefined,
   });
   const online = access?.online ?? needs?.online ?? false;
-  const { notice, stripRef } = useRefreshNotice([recent, ...(list ? [list] : []), ...(needs?.refresh ?? [])], online, bodyRef);
+  const notice = useRefreshNotice([recent, ...(list ? [list] : []), ...(needs?.refresh ?? [])], online);
   const unread = access ? !recent.first || (list && !list.first) : needs?.unread;
   const missing = list && !list.first && (list.failed || recent.first) ? list : recent;
   const empty = !waiting.length && !running && !done.length;

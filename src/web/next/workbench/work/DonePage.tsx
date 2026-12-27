@@ -68,10 +68,10 @@ export function DonePage({ access, liveWorkers, deviceName, onOpenWorker, onBack
   const lists = search ? [groups, list] : [list];
   const unread = lists.filter((one) => !one.first);
   const ready = unread.length === 0;
-  const { bodyRef, rowRef } = useWorkPlace(access, ready || unread.every((one) => one.failed || !access.online), list, {
+  const { bodyRef, rowRef, stripRef } = useWorkPlace(access, ready || unread.every((one) => one.failed || !access.online), list, {
     order: JSON.stringify([search, groups.version]), start: workers.length ? `worker:${workers[0]!.workerId}` : undefined,
   });
-  const { notice, stripRef } = useRefreshNotice(lists, access.online, bodyRef);
+  const notice = useRefreshNotice(lists, access.online);
   useLayoutEffect(() => {
     if (!access.visit.anchor && bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [search, access.visit, bodyRef]);

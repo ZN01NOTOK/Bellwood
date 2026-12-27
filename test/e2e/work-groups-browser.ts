@@ -224,6 +224,10 @@ export function registerGroupTests(browser: () => Browser, root: string) {
     t => focusedEnd(t, browser(), join(root, "focus-worker"), 19, "worker"));
   void it("desktop keeps the focused page boundary during an unrelated rename", { timeout: 60000 },
     t => fullWindow(t, browser(), join(root, "focus-full")));
+  for (const input of ["pointer", "keyboard"] as const) {
+    void it("desktop returns to the original group after notice retry by " + input, { timeout: 30000 },
+      t => retryGroup(t, browser(), join(root, "retry-group-" + input), input));
+  }
   void it("desktop keeps the visible group without keyboard focus", { timeout: 30000 },
     t => focusedEnd(t, browser(), join(root, "visible-end"), 21, "visible"));
   void it("desktop group keeps focus during a stalled final end", { timeout: 30000 }, t => finalEnd(t, browser(), join(root, "end")));
@@ -1415,6 +1419,35 @@ async function idleCases(t: TestContext, browser: Browser, dir: string, count: n
   await page.setViewportSize({ width: 1280, height: 590 });
   await details(page, ids.second! + count).waitFor();
   return { page, ledger, ids };
+}
+
+async function retryGroup(t: TestContext, browser: Browser, dir: string, input: "pointer" | "keyboard") {
+  const { page, ledger, ids } = await idleCases(t, browser, dir, 41);
+  const target = details(page, ids.group!);
+  const original = await target.elementHandle();
+  const retry = button(page, "Try again");
+  const idle = "**/task-groups?*window=idle*";
+  await target.focus();
+  await page.route(idle, route => route.fulfill({ status: 503, json: {} }));
+  ledger.hubCall(ids.session!, "worker.end", { workerId: ids.b! });
+  await retry.waitFor();
+  await focused(target);
+  assert.equal(await body(page).evaluate(el => el.scrollTop), 0);
+  await page.unroute(idle);
+  const refreshed = page.waitForResponse(idle);
+  if (input === "pointer") await pressStrip(retry);
+  else {
+    await page.waitForTimeout(SETTLE_MS);
+    for (let i = 0; i < 12 && !await retry.evaluate(el => el.matches(":focus")); i++) await page.keyboard.press("Shift+Tab");
+    await focused(retry);
+    await page.keyboard.press("Enter");
+  }
+  assert.ok((await refreshed).ok());
+  await retry.waitFor({ state: "detached" });
+  assert.ok(await original.evaluate(el => el.isConnected && el.matches(":focus")));
+  await checkReturn(target);
+  await page.keyboard.press("Enter");
+  await panel(page).getByRole("heading", { name: new RegExp("G" + ids.group + "$") }).waitFor();
 }
 
 async function fullWindow(t: TestContext, browser: Browser, dir: string) {

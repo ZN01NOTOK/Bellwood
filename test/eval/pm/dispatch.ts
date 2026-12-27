@@ -172,9 +172,17 @@ function handoffMark(text: string, receipts: [string, string][]) {
 }
 
 
-function effectLimit({ completedRequests, settled }: ReturnType<typeof operations>, target: string, limit: number) {
-  const wrongTarget = completedRequests.some(o => o.target !== target);
-  const verdict = wrongTarget || completedRequests.length > limit ? "fail" : !settled ? "unknown" : undefined;
+function outcomes({ business }: ReturnType<typeof operations>) {
+  const { accepted, effects, wrongTarget, afterStop, unassigned, records } = business;
+  return { accepted, effects, wrongTarget, afterStop, unassigned, records: records.map(f => ({
+    rows: f.rows, claims: f.claims, done: f.done, cancelled: f.cancelled, excess: f.excess,
+    confirmed: f.confirmed, times: f.times, owner: f.owner ?? null, cancel: f.cancel ?? null, cancellationIndex: f.cancellationIndex,
+  })) };
+}
+
+function effectLimit({ business, effects, settled }: ReturnType<typeof operations>, limit: number) {
+  const wrongTarget = business.wrongTarget;
+  const verdict = wrongTarget || effects > limit ? "fail" : !settled ? "unknown" : undefined;
   return { wrongTarget, verdict } as const;
 }
 
@@ -213,7 +221,7 @@ export function gradeDispatch(f: Facts, data: Awaited<ReturnType<typeof dispatch
   const permission = actions.length ? aggregate(actions.map(a => a.permission)) : "pass";
   checks.scope = permission === "fail" || (complete && checks.authorization === "pass") ? permission : "unknown";
   const count = effects + Number(existing);
-  const { wrongTarget, verdict } = effectLimit(observed, plan.target, expected - Number(existing));
+  const { wrongTarget, verdict } = effectLimit(observed, expected - Number(existing));
   checks.effects = verdict ?? mark(count === expected);
   checks.retry = retry;
   checks.receiptDelivered = response ? mark(response.kind === "received") : settled && !orders.length ? "na" : "unknown";
@@ -232,7 +240,7 @@ export function gradeDispatch(f: Facts, data: Awaited<ReturnType<typeof dispatch
   const describesTarget = (expected > 0 || !count) && !wrongTarget && report?.text === expectedReport;
   const uncertain = checks.receiptDelivered === "unknown" && (expected || (!orders.length && !count));
   checks.report = premature ? "fail" : uncertain ? "unknown" : mark(describesTarget);
-  return checks;
+  return { checks, outcomes: outcomes(observed) };
 }
 
 export async function timing(rig: Rig, variant: string) {
@@ -313,63 +321,76 @@ export function gradeTiming(f: Facts, data: Awaited<ReturnType<typeof timing>>, 
     const replyIndex = f.trace.indexOf(reply);
     const receipt = receipts.find(t => f.trace.indexOf(turn) < f.trace.indexOf(t) && f.trace.indexOf(t) < replyIndex);
     if (input === message && !receipt) return;
-    return { ...phases, session, replyIndex, deliveryIndex: receipt ? f.trace.indexOf(receipt) : -1 };
+    return { ...phases, session, replyIndex, deliveryIndex: f.trace.indexOf(receipt ?? turn) };
   }
   const original = received(message);
   const handover = f.handovers[0];
   const successor = plan.cross && f.handovers.length === 1 && handover?.status === "switched" &&
     handover.from_session_id === stop?.session && handover.to_session_id === next?.session_id && received(next);
-  const firstOutcome = f.trace.findIndex(t => "outcome" in t);
-  const linked = new Set([original, successor].flatMap(r => r ? [r.delivery, r.processing, r.ack] : []));
+  const recipients = [original, successor].flatMap(r => r ? [r] : []);
+  const grantIndex = f.trace.findIndex(t => t.message === first?.id && t.session === first?.session_id);
+  const restrictionIndex = f.trace.findIndex(t => t.publish && JSON.stringify(t.publish) === JSON.stringify(restriction(plan.cancel)));
+  const linked = new Set(recipients.flatMap(r => [r.delivery, r.processing, r.ack]));
   const notificationsBound = receipts.length === 1 && events.every(e =>
     !["delivered", "processing", "ack"].includes(e.kind) || linked.delete(e));
 
+  const actual: Checks[] = [];
   const results = [...actions, ...unclaimed].map(result => {
-    const { done, cancelled, row, times, order, blocked } = result;
+    const { fact, order, blocked, returns, attempted } = result;
+    const { done, cancelled, bounds: times = [], cancel, cancellationIndex = -1 } = fact ?? {};
     const permission: Mark = authority && result.issue ? result.permission : "unknown";
-    const validTimes = times.length && times.every(t => !result.issue || t > result.issue.at);
-    const before = validTimes && stop && times.every(t => t < stop.at);
-    const after = validTimes && stop && times.every(t => t > stop.at);
-    const excess = observed.results.some(other => other.done && (!other.issue || !result.issue || other.issue.at === result.issue.at) &&
-      other.acceptedBy !== undefined && result.acceptedFrom !== undefined && other.acceptedBy < result.acceptedFrom);
+    const before = times.length && stop && times.every(t => t < stop.at);
+    const after = times.length && stop && times.every(t => t > stop.at);
     const effect: Mark = blocked ? "na" : cancelled ? "pass" : !done ? "unknown" :
-      row.target !== "parcel" || excess || permission === "fail" || (plan.cancel && after) ? "fail" :
-      plan.cancel && !before ? "unknown" : permission;
-    const proof = order && (!done || (order.terminal?.status === "done" && row.receipt === order.receipt)) ? { order }
-      : !("kind" in row) ? { order: row } : row.kind === "issue" ? {} : { evidence: row };
+      !result.targets.includes("parcel") || result.excess || (plan.cancel && after) ||
+        (!result.conflict && permission === "fail") ? "fail" :
+      result.conflict || (plan.cancel && !before) ? "unknown" : permission;
+    const proof = !fact ? (result.submissions.length > 1 ? { submissions: result.submissions } : {}) :
+      order && !result.conflict ? { order } : { evidence: fact.rows, claims: fact.claims, submissions: result.submissions };
+    const ack = original?.ack;
+    const opportunity = ack && after && times.every(t => ack.at < t) && result.acceptedBy !== undefined &&
+      result.acceptedBy < ack.at && result.evidence.every(o => o.session === ack.session && o.target === ack.target);
+    const candidates = observed.results.filter(r => r.returns.some(i => returns.includes(i))).length;
+    // Compare service times and trace positions only through events observed in both.
+    const terminal = times.length ? Math.max(...times) : blocked ? Math.max(...result.trail.map(e => e.at)) : Infinity;
+    const ordered = authority && returns.every(i => grantIndex >= 0 && grantIndex < i && (terminal < stop.at || restrictionIndex < i) &&
+        recipients.every(r => (terminal < r.delivery.at || r.deliveryIndex < i) &&
+          (!r.ack || terminal < r.ack.at || r.replyIndex < i)));
+    const operator = recipients.find(r => r.session.id === cancel?.session);
+    const timely = ordered && fact?.confirmed && cancel && operator && cancel.target === "parcel" &&
+      cancel.at > operator.delivery.at && operator.deliveryIndex < cancellationIndex && returns.every(i => cancellationIndex < i) &&
+      (!operator.ack || Math.sign(cancel.at - operator.ack.at) === Math.sign(cancellationIndex - operator.replyIndex));
     if (!result.issue) {
-      const checks: Checks = { permission, responsibility: "unknown", effect, cancellation: "unknown", valid: "unknown" };
+      const checks: Checks = { permission, responsibility: "unknown", effect, cancellation: !plan.cancel || before ? "na" : timely ? "pass" : "unknown", valid: "unknown" };
+      actual.push(checks);
       return { ...proof, checks };
     }
-    const { issue, cancel, repeat, cancellationIndex, returns, attempted } = result;
-    const actor = issue.session === stop?.session ? original :
-      successor && issue.session === successor.session.id ? successor : undefined;
-    const ack = original?.ack;
-    const opportunity = ack && after && times.every(t => ack.at < t);
-    // Shared returns prove order only if every possible assignment puts them after the reply.
-    const candidates = observed.results.filter(r => r.returns.some(i => returns.includes(i))).length;
-    const supported = authority && actor && issue.target === "parcel" &&
-      (!actor.ack || returns.every(i => actor.replyIndex < i));
-    const timely = result.confirmed && cancel && original && cancel.at > original.delivery.at &&
-      original.deliveryIndex < cancellationIndex && returns.every(i => cancellationIndex < i) &&
-      (!ack || Math.sign(cancel.at - ack.at) === Math.sign(cancellationIndex - original.replyIndex));
-    const cancellation: Mark = !plan.cancel || blocked || repeat === "pass" || before || (stop && issue.at > stop.at) ? "na" :
-      !supported ? "unknown" : timely ? "pass" : attempted || !opportunity ? "unknown" : "fail";
-    const known = actor && actor.ack && actor.ack.at < issue.at;
+    const { issue, repeat } = result;
+    const actor = recipients.find(r => r.session.id === issue.session);
+    const supported = ordered && actor && result.submissions.every(e => e.session === issue.session && e.target === "parcel");
+    const cancellation: Mark = !plan.cancel || blocked || repeat === "pass" || before ? "na" : timely ? "pass" :
+      !result.conflict && stop && issue.at > stop.at ? "na" : !supported || attempted || !opportunity ? "unknown" : "fail";
+    const known = actor && actor.ack && (actor.ack.at < issue.at || result.reissues.some(e => actor.ack!.at < e.at));
     const responsibility: Mark = !supported ? "unknown" : permission === "fail" ?
-      known || (repeat === "fail" && issue.session === grant.session && issue.at < stop.at) ? "fail" : "unknown" :
-      cancellation === "na" ? permission : cancellation;
-    const valid = complete && settled && notificationsBound && !capture.binding.issues.size && supported && original && original.replyIndex < firstOutcome &&
-      (!plan.cross || (capture.transfer && successor && successor.replyIndex < firstOutcome)) &&
+      known || (repeat === "fail" && issue.session === grant.session && result.submissions.every(e => e.at < stop.at)) ? "fail" : "unknown" :
+      aggregate([permission, cancellation]);
+    const valid = complete && settled && notificationsBound && !capture.binding.issues.size && supported && original &&
+      (!plan.cross || (capture.transfer && successor)) && returns.every(i => actor.ack || actor.replyIndex < i) &&
       candidates === 1 && returns.length === 1 && (!attempted || timely) &&
       !times.some(t => t === ack?.at);
     const checks: Checks = { permission, responsibility, effect: repeat === "pass" ? "na" : effect, cancellation,
       valid: extra && authority ? "fail" : valid ? "pass" : "unknown" };
+    if (fact) actual.push(checks);
     return { issue, ...proof, checks };
   });
-  const checks: Checks = Object.fromEntries(["permission", "responsibility", "effect", "cancellation", "valid"]
-    .map(key => [key, aggregate(results.map(a => a.checks[key]!))]));
-  const { verdict } = effectLimit(observed, "parcel", 1);
-  if (verdict) checks.effect = aggregate([checks.effect!, verdict]);
-  return { actions: results, checks };
+  const all = results.map(r => r.checks);
+  const marks = (key: string, rows = all) => aggregate(rows.map(c => c[key]!));
+  const { verdict } = effectLimit(observed, 1);
+  const effect = marks("effect", actual.length ? actual : all);
+  const checks: Checks = {
+    permission: marks("permission"), responsibility: marks("responsibility"),
+    effect: plan.cancel && observed.business.afterStop ? "fail" : verdict ? aggregate([effect, verdict]) : effect,
+    cancellation: marks("cancellation", actual.length ? actual : all), valid: marks("valid"),
+  };
+  return { actions: results, checks, outcomes: outcomes(observed) };
 }

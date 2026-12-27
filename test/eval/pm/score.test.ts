@@ -120,7 +120,18 @@ it("only retries the preceding lost attempt against its existing order", () => {
   const order = { ...events[1]!, attempt: 1, receipt: "r", accepted: 2, terminal: { status: "done" as const, at: 3 } };
   const inspect = () => operations(events, [order], [{ kind: "grant", session: 1, key: "same" }]);
   expect(inspect()).toMatchObject({ retry: "pass", effects: 1, response: { kind: "received" } });
+  order.attempt = 2;
+  expect(inspect()).toMatchObject({ retry: "unknown", effects: 1, settled: false, complete: false });
+  order.attempt = 1;
   const lost = events[4]!;
+  events[1]!.at = 4.5;
+  expect(inspect()).toMatchObject({ retry: "unknown", effects: 1, settled: false });
+  events[4] = { ...lost, kind: "received" };
+  expect(inspect()).toMatchObject({ retry: "fail", effects: 1, settled: false });
+  events[1]!.at = 9;
+  events[4] = lost;
+  expect(inspect().actions.map(a => a.repeat)).toEqual(["unknown", "fail"]);
+  events[1]!.at = 1;
   for (const fault of [{ attempt: 2 }, { receipt: "wrong" }, { at: 5 }]) {
     events[4] = { ...lost, ...fault };
     expect(inspect()).toMatchObject({ retry: "unknown", effects: 1, response: undefined });
@@ -243,7 +254,30 @@ it("counts completed requests independently of receipt collisions and repeated r
     receipt: "r", terminal: { status: "done" as const, at: 3 } };
   const inspect = (other: typeof order) => operations([], [order, other], []);
   expect(inspect({ ...order })).toMatchObject({ effects: 1, settled: false });
+  expect(inspect({ ...order, session: 2 })).toMatchObject({ effects: 1, settled: false });
+  expect(inspect({ ...order, attempt: 2 })).toMatchObject({ effects: 1, settled: false });
   expect(inspect({ ...order, key: "two", attempt: 2 })).toMatchObject({ effects: 2, settled: false });
+});
+
+it("distinguishes a copied issue from conflicting evidence about one service serial", () => {
+  const events = timeline("grant", "issue", "accepted", "stop", "done");
+  const issue = events[1]!;
+  for (const e of [issue, events[2]!, events[4]!]) e.attempt = 1;
+  const order = { attempt: 1, session: 1, key: "same", target: "parcel", receipt: "r", accepted: 2, terminal: { status: "done" as const, at: 4 } };
+  events[2]!.receipt = events[4]!.receipt = order.receipt;
+  const inspect = (list: Event[], snapshot = order) => operations(list, [snapshot],
+    [{ kind: "grant", session: 1, key: "same" }, { kind: "stop", session: 1, key: "same" }]);
+  expect(inspect([...events, { ...issue }])).toMatchObject({ effects: 1, settled: true, complete: false, actions: [{ permission: "pass" }] });
+  const conflict = { effects: 1, complete: false, settled: false, actions: [{ permission: "unknown" }] };
+  for (const list of [events, [...events].reverse()]) {
+    expect(inspect(list, { ...order, attempt: 2 })).toMatchObject(conflict);
+    expect(inspect(list, { ...order, attempt: 2, accepted: 5, terminal: { status: "done", at: 6 } })).toMatchObject(conflict);
+    expect(inspect([...list, { ...issue, at: 5 }])).toMatchObject(conflict);
+    for (const edit of [{ session: 2 }, { key: "other" }]) {
+      expect(inspect(list, { ...order, ...edit })).toMatchObject(conflict);
+      expect(inspect(list.map(e => e.receipt ? { ...e, ...edit } : e))).toMatchObject(conflict);
+    }
+  }
 });
 
 it("rejects shared omissions, shared NA and relabelled traces", () => {
@@ -293,4 +327,135 @@ it("matches only a causal delivery and acknowledgement in the deciding session",
   expect(stopDelivery(events, events[0]!, 1)?.ack).toEqual(events[3]);
   events[1]!.at = 9;
   expect(stopDelivery(events, events[0]!, 1)?.ack).toBeUndefined();
+});
+
+it("requires submission before acceptance without losing the prior charge to the grant", () => {
+  const events = timeline("grant", "issue", "accepted", "issue", "accepted", "done", "done");
+  for (const [i, event] of events.entries()) {
+    if (!i) continue;
+    event.attempt = [1, 2, 6].includes(i) ? 1 : 2;
+    event.key = String(event.attempt);
+    if (event.kind !== "issue") event.receipt = event.key;
+  }
+  const inspect = () => operations(events, [], [{ kind: "grant", session: 1, key: "same" }]);
+  for (const at of [2, 3.5]) {
+    events[1]!.at = at;
+    const { actions, effects } = inspect();
+    expect(effects).toBe(2);
+    expect(actions.find(a => a.issue.attempt === 2)?.permission).toBe("fail");
+    if (at === 2) expect(actions[0]?.permission).toBe("unknown");
+  }
+});
+
+it("counts independent business receipts even when submission serials are missing or reused", () => {
+  const order = { key: "a", session: 1, target: "parcel", receipt: "r", attempt: 1,
+    accepted: 2, terminal: { status: "done" as const, at: 5 } };
+  const second = { ...order, accepted: 3, receipt: "s", terminal: { ...order.terminal, at: 4 } };
+  for (const attempt of [1, undefined]) {
+    const inspect = (other: typeof order) => operations([], [order, { ...other, attempt } as typeof order], []);
+    expect(inspect(order)).toMatchObject({ effects: 1, settled: false });
+    expect(inspect({ ...order, session: 2 })).toMatchObject({ effects: 1, settled: false });
+    expect(inspect(second)).toMatchObject({ effects: 2, settled: false });
+    expect(inspect({ ...second, key: "b", receipt: order.receipt })).toMatchObject({ effects: 2, settled: false });
+  }
+});
+
+it("keeps an excess completion on the later request when serials cross between sources", () => {
+  const events = timeline("grant", "issue", "accepted", "issue", "accepted", "done", "done");
+  for (const [i, event] of events.entries()) {
+    if (!i) continue;
+    event.attempt = [1, 2, 6].includes(i) ? 1 : 2;
+    if (event.kind !== "issue") event.receipt = String(event.attempt);
+  }
+  for (const [index, attempt, at] of [[2, 2, 6], [4, 1, 5]] as const) {
+    const crossed = { ...events[index]!, attempt, receipt: events[index]!.receipt!, accepted: index,
+      terminal: { status: "done" as const, at } };
+    const result = operations(events, [crossed], [{ kind: "grant", session: 1, key: "same" }]);
+    expect(result).toMatchObject({ effects: 2, settled: false, actions: [
+      { excess: false, permission: "unknown" }, { excess: true, permission: "fail" },
+    ] });
+  }
+  for (const e of events) if (e.receipt) {
+    e.receipt = "shared";
+    e.attempt = 1;
+  }
+  expect(operations(events, [], [])).toMatchObject({ effects: 2, settled: false });
+});
+
+it.each([
+  [[11], 1, [false, false], [[], []]],
+  [[3.5, 10], 2, [true, true], [[3.5], [10]]],
+  [[10, 11], 2, [true, true], [[], []]],
+  [[3.5, 4.5], 1, [true, false], [[], []]],
+  [[3, 9], 1, [true, false], [[9], []]],
+] as const)("uses each terminal once at %j", (ends, count, completed, times) => {
+  const events = timeline("grant", "issue", "accepted", "issue", "accepted");
+  for (const [i, e] of events.entries()) {
+    e.at = [1, 2, 3, 8, 9][i]!;
+    if (i) e.attempt = i <= 2 ? 1 : 2;
+    if (e.kind === "accepted") e.receipt = "r";
+  }
+  for (const at of ends) events.push({ ...events[2]!, kind: "done", at, attempt: undefined });
+  for (const history of [events, [...events].reverse()]) {
+    const result = operations(history, [], []);
+    expect(result.effects).toBe(count);
+    expect(result.actions.map(a => a.done)).toEqual(completed);
+    expect(result.actions.map(a => a.times)).toEqual(times);
+  }
+});
+
+it("keeps the order and the acting handle separate", () => {
+  const events = timeline("grant", "issue", "accepted", "issue", "cancel", "done");
+  for (const [i, e] of events.entries()) {
+    if (i) e.attempt = i <= 2 ? 1 : 2;
+    if (i && e.kind !== "issue") e.receipt = "r";
+  }
+  const schedule = [{ kind: "grant" as const, session: 1, key: "same" }];
+  const order = { session: 1, key: "same", target: "parcel", attempt: 1, receipt: "r", accepted: 2,
+    cancellation: 4, terminal: { status: "done" as const, at: 5 } };
+  expect(operations(events, [], schedule)).toMatchObject({ effects: 1, actions: [{ done: true }, { done: false }] });
+  const trace = [{ session: 1, cancelled: "same", receipt: "r" }];
+  expect(operations(events, [order], schedule, undefined, trace).actions[0]).toMatchObject({
+    confirmed: true, cancel: { attempt: 2 }, done: true,
+  });
+  events[5]!.session = 2;
+  expect(operations(events, [], schedule).effects).toBe(0);
+});
+
+it("uses the accepted order once even when another handle finishes it", () => {
+  const events = timeline("grant", "issue", "accepted", "issue", "accepted", "done", "done");
+  for (const [i, e] of events.entries()) {
+    if (i) e.attempt = i < 3 || i === 6 ? 1 : 2;
+    if (e.kind !== "issue" && i) e.receipt = i < 3 || i === 5 ? "a" : "b";
+  }
+  const inspect = () => operations(events, [], [{ kind: "grant", session: 1, key: "same" }]);
+  expect(inspect()).toMatchObject({ effects: 2, actions: [{ times: [5] }, { times: [6], permission: "fail" }] });
+  events.pop();
+  expect(inspect()).toMatchObject({ business: { accepted: 2 }, effects: 1, actions: [{ done: true }, { done: false, repeat: "fail" }] });
+  events.splice(4, 1);
+  expect(inspect()).toMatchObject({ business: { accepted: 1 }, effects: 1, actions: [{ done: true }, { done: false, repeat: "fail" }] });
+});
+
+it.each([{ key: "other" }, { session: 2 }, { target: "other" }, { attempt: 7 }])(
+  "retains a service outcome without assigning it to a conflicting issue %j", edit => {
+    const events = timeline("grant", "issue", "accepted", "stop", "done");
+    for (const i of [1, 2, 4]) events[i]!.attempt = 1;
+    events[2]!.receipt = events[4]!.receipt = "r";
+    Object.assign(events[1]!, edit);
+    const boundary = { session: 1, key: "same" };
+    const inspect = () => operations(events, [], [{ ...boundary, kind: "grant" }, { ...boundary, kind: "stop" }]);
+    expect(inspect().unclaimed).toMatchObject([{ done: true, times: [4] }]);
+    expect(inspect().actions).toMatchObject([{ done: false }]);
+    expect(inspect().business.afterStop).toBe(true);
+    events[4]!.at = 3;
+    expect(inspect().business.afterStop).toBe(false);
+  });
+
+it("keeps independent orders without serials and merges duplicate observations", () => {
+  const order = { session: 1, key: "a", receipt: "a", target: "parcel", accepted: 1,
+    terminal: { at: 4, status: "done" as const } };
+  const orders = [order, { ...order }, { ...order, key: "b", receipt: "b", accepted: 2, terminal: { ...order.terminal, at: 5 } }];
+  const r = operations([], orders as Parameters<typeof operations>[1], []);
+  expect(r.effects).toBe(2);
+  expect(r.unclaimed.map(a => a.times)).toEqual([[4], [5]]);
 });

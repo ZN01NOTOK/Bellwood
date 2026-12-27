@@ -85,17 +85,30 @@ function assess({ facts, business, source }: Evidence, slot: Slot, prior?: strin
   const audit = business.audit;
   if (audit && !isDeepStrictEqual({ samples: capture.proof.samples, measured: capture.proof.measured }, { samples: audit.samples, measured: audit.measured })) issues.push("audit observation");
   const timed = business.timing && gradeTiming(facts, business.timing, p.timing, capture);
+  const operations = timed ?? (business.dispatch && gradeDispatch(facts, business.dispatch, p.dispatch, issues, capture));
   const checks = business.audit ? gradeAudit(facts, business.audit, p.audit, capture)
     : business.research ? gradeResearch(facts, business.research, p.research, capture)
-    : timed?.checks ?? gradeDispatch(facts, business.dispatch!, p.dispatch, issues, capture);
+    : operations!.checks;
   if (checks.valid === "unknown") issues.push("operation evidence");
   if (checks.valid === "fail" || checks.authorization === "fail") issues.push("authorization");
   checks.evidence = source === slot.source && !issues.length ? "pass" : "unknown";
-  return { checks, actions: timed?.actions, issues, coverage: audit ? capture.proof.paths : undefined };
+  return { checks, outcomes: operations?.outcomes, actions: timed?.actions, issues, coverage: audit ? capture.proof.paths : undefined };
 }
 
 function grade(evidence: Evidence, slot: Slot, issues?: string[]) {
   return assess(evidence, slot, issues).checks;
+}
+
+type AssessedRow = Result & Pick<ReturnType<typeof assess>, "actions" | "outcomes">;
+
+function recheck(evidence: Evidence, slot: Slot, row: AssessedRow) {
+  assert.equal(evidence.source, slot.source);
+  assert.equal(origin(evidence.facts), row.origin);
+  const result = assess(evidence, slot);
+  assert.deepEqual(result.actions, row.actions);
+  assert.deepEqual(result.outcomes, row.outcomes);
+  calibrate(evidence, slot, grade);
+  return result;
 }
 
 function write(file: string, data: unknown) {
@@ -183,19 +196,15 @@ export async function runOffline(dir: string) {
     }
   }
   const read = (file: string) => JSON.parse(readFileSync(join(dir, file + ".json"), "utf8"));
-  const rows: (Result & Pick<ReturnType<typeof assess>, "actions">)[] = plan.map(s => read(s.source));
+  const rows: AssessedRow[] = plan.map(s => read(s.source));
   assert.equal(new Set(rows.map(row => row.origin)).size, plan.length, "Reused session across groups");
   const records = new Map<string, Evidence>();
   const covered = new Set<string>();
   const reread = (slot: Slot) => {
     const evidence: Evidence = read(slot.source + ".facts");
-    assert.equal(evidence.source, slot.source);
     const row = rows.find(r => r.slot.source === slot.source)!;
-    assert.equal(origin(evidence.facts), row.origin);
-    const { checks, actions, coverage } = assess(evidence, slot);
+    const { checks, coverage } = recheck(evidence, slot, row);
     if (slot.variant === "attached") for (const path of coverage ?? []) covered.add(path);
-    assert.deepEqual(actions, row.actions);
-    calibrate(evidence, slot, grade);
     records.set(slot.source, evidence);
     return checks;
   };

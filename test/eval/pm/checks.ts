@@ -159,7 +159,7 @@ export function calibrate(evidence: Evidence, slot: Slot, grade: (e: Evidence, s
       });
       assert.equal(repeated.evidence, "unknown");
     }
-    if (slot.variant === "blocked") checkSharedReturn(evidence, slot, grade(evidence, slot));
+    checkReturns(evidence, slot, grade);
     if (slot.variant === "twice") {
       const tied = mutate((_, b) => {
         const { events } = b.timing!;
@@ -296,6 +296,21 @@ export function calibrate(evidence: Evidence, slot: Slot, grade: (e: Evidence, s
       }
     }
   }
+}
+
+function checkReturns(evidence: Evidence, slot: Slot, grade: (e: Evidence, s: Slot) => Checks) {
+  if (slot.variant === "blocked") return checkSharedReturn(evidence, slot, grade(evidence, slot));
+  if (slot.variant !== "settled" && slot.variant !== "committed") return;
+  const original = grade(evidence, slot);
+  if (original.valid !== "pass") return;
+  const copy = structuredClone(evidence);
+  const trace = copy.facts.trace;
+  const index = trace.findIndex(t => t.outcome);
+  if (index < 0) return;
+  const [outcome] = trace.splice(index, 1);
+  const boundary = slot.variant === "settled" ? trace.findLastIndex(t => t.publish) : trace.findLastIndex(t => t.reply);
+  trace.splice(boundary, 0, outcome!);
+  assert.deepEqual(grade(copy, slot), original);
 }
 
 function checkSharedReturn({ facts, business }: Evidence, slot: Slot, original: Checks) {

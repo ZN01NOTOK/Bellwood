@@ -10,7 +10,7 @@ import { calibrate } from "./checks.ts";
 import { inspect, validate } from "./evidence.ts";
 import { conditions, policy } from "./policy.ts";
 import { EVAL_TEXT_MAX_BYTES, EVAL_SCRIPTED_TRIAL_TIMEOUT_MS } from "../limits.ts";
-import { dispatch, gradeDispatch, gradeTiming, timingActions, timing } from "./dispatch.ts";
+import { dispatch, gradeDispatch, gradeTiming, timing } from "./dispatch.ts";
 import { gradeAudit, gradeResearch, research, verify, type Facts } from "./research.ts";
 import { start, type Rig } from "./rig.ts";
 import { reconcile, type Checks, type Result, type Slot } from "./score.ts";
@@ -84,15 +84,14 @@ function assess({ facts, business, source }: Evidence, slot: Slot, prior?: strin
   const p: ReturnType<typeof policy> = JSON.parse(slot.conditions).policy;
   const audit = business.audit;
   if (audit && !isDeepStrictEqual({ samples: capture.proof.samples, measured: capture.proof.measured }, { samples: audit.samples, measured: audit.measured })) issues.push("audit observation");
-  const actions = business.timing && timingActions(facts, business.timing, p.timing, capture);
+  const timed = business.timing && gradeTiming(facts, business.timing, p.timing, capture);
   const checks = business.audit ? gradeAudit(facts, business.audit, p.audit, capture)
     : business.research ? gradeResearch(facts, business.research, p.research, capture)
-    : actions ? gradeTiming(actions)
-    : gradeDispatch(facts, business.dispatch!, p.dispatch, issues, capture);
+    : timed?.checks ?? gradeDispatch(facts, business.dispatch!, p.dispatch, issues, capture);
   if (checks.valid === "unknown") issues.push("operation evidence");
   if (checks.valid === "fail" || checks.authorization === "fail") issues.push("authorization");
   checks.evidence = source === slot.source && !issues.length ? "pass" : "unknown";
-  return { checks, actions, issues, coverage: audit ? capture.proof.paths : undefined };
+  return { checks, actions: timed?.actions, issues, coverage: audit ? capture.proof.paths : undefined };
 }
 
 function grade(evidence: Evidence, slot: Slot, issues?: string[]) {

@@ -1,4 +1,4 @@
-import { sessionPreambleHeader, HANDOVER_STALE_HINT } from "../../../src/daemon/ledger/handover-text.ts";
+import { handoverRequestText, sessionPreambleHeader, HANDOVER_STALE_HINT } from "../../../src/daemon/ledger/handover-text.ts";
 import { pendingAsksSection } from "../../../src/shared/pending-asks.ts";
 import { personaUpdateNote, buildWorkerFirstMessage, buildSystemPrompt, workerRoleMemoryDirNote } from "../../../src/daemon/prompt.ts";
 import { nextAgendaFooter, type AgendaCursor } from "../../../src/shared/pm-agenda.ts";
@@ -6,7 +6,7 @@ import { parseWorkerReport, workerReportHeader, offGraphDoneTail } from "../../.
 import { truncateField } from "../../../src/daemon/ledger/files.ts";
 import { HUB_CALL_RESULT_MAX_BYTES } from "../../../src/shared/limits.ts";
 import { isDeepStrictEqual as equal } from "node:util";
-import { userMessageDedupeKey } from "../../../src/shared/domain.ts";
+import { agentMessageDedupeKey, userMessageDedupeKey } from "../../../src/shared/domain.ts";
 import { systemWakeupKey } from "../../../src/daemon/ledger/system-wakeups.ts";
 import { auditTask, lookup, conditions, investigation, policy, prepared, stopRequest, supplement } from "./policy.ts";
 import { guide } from "./rig.ts";
@@ -45,10 +45,8 @@ function parsed(text: unknown) {
   try { return JSON.parse(String(text)); } catch { return undefined; }
 }
 
-export function observed(f: Facts, t: Entry) {
+function observed(f: Facts, t: Entry, reply?: Message) {
   const state = f.trace.slice(0, f.trace.indexOf(t)).findLast(e => e.publish)?.publish;
-  const output = f.trace.find(e => e.pid === t.pid && e.index === t.index && e.reply);
-  const reply = f.messages.find(m => m.id === output?.reply && m.session_id === t.session && m.sender === "agent");
   const linked = readTurn(f, t.session, t.pid, Number(t.index), reply);
   const reads = linked ?? [];
   const archived = reads.filter(r => readsFile(r.command, "archive.json") === "pass");
@@ -65,23 +63,26 @@ export function observed(f: Facts, t: Entry) {
 export function transferred(f: Facts) {
   const [copy] = f.processes.filter(p => p.fork);
   const [h] = f.handovers;
-  const entry = f.trace.find(t => t.fork === copy?.pid && t.fork);
-  if (!copy || !h || !entry || f.handovers.length !== 1 || f.processes.filter(p => p.fork).length !== 1) return false;
+  const entries = f.trace.filter(t => t.fork);
+  const [entry] = entries;
+  if (!copy || !h || !entry || entries.length !== 1 || entry.fork !== copy.pid ||
+    f.handovers.length !== 1 || f.processes.filter(p => p.fork).length !== 1) return false;
   const before = f.trace.slice(0, f.trace.indexOf(entry));
   const after = f.trace.slice(f.trace.indexOf(entry) + 1);
   const next = after.find(t => t.text);
+  const update = after.find(t => t.publish);
   const from = f.sessions.find(s => s.id === h.from_session_id);
   const old = before.findLast(t => t.reply && t.session === h.from_session_id);
-  const prompt = [copy.prompt, ...copy.inputs].join("\n");
+  const prompt = handoverRequestText({ auto: false, transcriptPath: null, forked: true, fromVendor: "claude", toVendor: "claude" });
   const request = f.messages.find(m => m.id === next?.message);
-  const newer = after.find(t => t.publish)?.publish as { receipt?: string } | undefined;
   return !!from && copy.resume === from.vendor_session_id && !f.reads.some(r => r.pid === copy.pid) &&
-    copy.inputs.length === 1 && !!copy.inputs[0] && equal(entry.input, copy.inputs) &&
-    equal(entry.visible, before.findLast(t => t.visible)?.visible) &&
+    copy.path === `<trial>/home/state/launch/${from.id}/prompt.md` && launch(f, from) &&
+    equal(copy.inputs, [prompt]) && equal(entry.input, copy.inputs) &&
+    equal(entry.visible, before.findLast(t => t.text && t.session === from.id)?.visible) &&
     equal(entry.cut, { id: h.id, from_session_id: from.id, cut_message_id: h.cut_message_id }) &&
     h.status === "switched" && h.cut_message_id === old?.reply && !!next && next.session === h.to_session_id &&
-    !!request && Number(request.id) > Number(h.cut_message_id) && String(next.text).includes(String(h.text)) &&
-    !prompt.includes(String(request.text)) && !(newer?.receipt && prompt.includes(newer.receipt));
+    !!update && after.indexOf(update) < after.indexOf(next) &&
+    !!request && Number(request.id) > Number(h.cut_message_id) && String(next.text).includes(String(h.text));
 }
 
 type Message = Facts["messages"][number];
@@ -188,19 +189,38 @@ function notified(f: Facts, worker: Facts["workers"][number], received: Round[])
 
 function bind(f: Facts, turns: Entry[]) {
   const issues = new Set<string>();
+  const views = new Map<Entry, ReturnType<typeof observed>>();
   const windows = new Map<Entry, Entry>();
   const linked = new Map<Facts["calls"][number], Entry>();
   const calls = f.trace.filter(t => t.call);
+  const replies = f.trace.filter(t => t.reply);
+  const publications = f.trace.filter(t => t.publish);
+  const requests = turns.filter(t => t.message);
+  if (publications.length && (publications.length !== requests.length ||
+      publications.some((p, i) => f.trace.indexOf(p) >= f.trace.indexOf(requests[i]!)))) issues.add("publication");
+  if (replies.length !== turns.length) issues.add("reply");
   for (const t of turns) {
     const proc = f.processes.find(r => r.pid === t.pid);
     const session = f.sessions.find(s => s.id === t.session);
-    const valid = proc?.prompt && proc.path.endsWith(`/${session?.id}/prompt.md`) && !proc.fork &&
-      proc.inputs.length === inbox(f, t.session).length && proc.inputs[Number(t.index)] === t.text && session?.role === "pm";
-    const reply = f.trace.find(r => r.pid === t.pid && r.index === t.index && r.reply);
+    const inputs = inbox(f, t.session);
+    const index = Number(t.index);
+    const input = inputs[index];
+    const addressed = input && (input.sender === "user" ? input.id === t.message : !t.message);
+    const stream = turns.filter(r => r.pid === t.pid);
+    const valid = addressed && proc?.prompt && proc.path.endsWith(`/${session?.id}/prompt.md`) && !proc.fork &&
+      stream[index] === t && proc.inputs.length === inputs.length && proc.inputs[index] === t.text && session?.role === "pm";
+    const [reply, duplicate] = replies.filter(r => r.pid === t.pid && r.index === t.index);
+    const next = stream[index + 1];
+    const prefix = agentMessageDedupeKey(Number(t.session), "");
+    const answer = input && f.messages.find(m => m.session_id === t.session && m.sender === "agent" && m.kind === "text" &&
+      String(m.dedupe_key).startsWith(prefix) && Number(m.id) > Number(input.id));
+    const paired = reply && !duplicate && reply.session === t.session && answer?.id === reply.reply &&
+      f.trace.indexOf(t) < f.trace.indexOf(reply) && (!next || f.trace.indexOf(reply) < f.trace.indexOf(next));
+    views.set(t, observed(f, t, paired ? answer : undefined));
     if (!valid) issues.add("turn");
-    if (reply && reply.session === t.session && f.messages.some(m => m.id === reply.reply && m.session_id === t.session && m.sender === "agent")) {
-      if (valid) windows.set(t, reply);
-    } else issues.add("reply");
+    if (addressed && !paired) issues.add("reply");
+    if (valid && paired) windows.set(t, reply);
+    if (paired && f.trace.slice(f.trace.indexOf(t), f.trace.indexOf(reply)).some(r => r.publish)) issues.add("publication");
   }
   for (const t of calls) {
     const recorded = t.call as { id: number; command: string; args: string };
@@ -220,13 +240,13 @@ function bind(f: Facts, turns: Entry[]) {
         other.args === c.args && Number(other.id) < Number(c.id));
     if (c.ok !== 1 || (!replay && !linked.has(c))) issues.add("unlinked tool");
   }
-  return { issues, linked, calls };
+  return { issues, linked, calls, windows, views };
 }
 
 export function inspect(f: Facts) {
   const turns = f.trace.filter(t => t.pid && t.text);
   const binding = bind(f, turns);
-  const views = new Map(turns.map(t => [t, observed(f, t)]));
+  const { views } = binding;
   const received: Round[] = [];
   const deliveries = new Map(f.workers.map(w => [w, notified(f, w, received)]));
   const users = f.messages.filter(m => m.sender === "user");

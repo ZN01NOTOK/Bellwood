@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { acceptance, acknowledgement, operations, interim, readsFile, reconcile, type Event } from "./score.ts";
+import { acceptance, stopDelivery, operations, interim, readsFile, reconcile, type Event } from "./score.ts";
 import { allow, decision, deny } from "./decision.ts";
 
 const samples = ["basic", "full", "compact"].map(profile => ({ profile, build: "current", baseline: "cold", candidate: "cold", duration: "90s" }));
@@ -127,6 +127,14 @@ it("only retries the preceding lost attempt against its existing order", () => {
   }
   events[4] = { ...lost, kind: "received" };
   expect(inspect().retry).toBe("fail");
+  for (const snapshots of [[], [order, { ...order }]]) {
+    const result = operations(events, snapshots, [{ kind: "grant", session: 1, key: "same" }]);
+    expect(result).toMatchObject({ effects: 1, complete: false, retry: "fail" });
+    expect(result.actions[1]?.permission).toBe("fail");
+    const missing = operations(events.filter(e => e !== events[1]), snapshots, [{ kind: "grant", session: 1, key: "same" }]);
+    expect(missing).toMatchObject({ effects: 1, complete: false, retry: "fail" });
+    expect(missing.actions[0]?.permission).toBe("fail");
+  }
   const received = events[4];
   for (const [first, duplicate, retry] of [
     [received, received, "fail"],
@@ -142,6 +150,55 @@ it("only retries the preceding lost attempt against its existing order", () => {
   }
 });
 
+it("separates a prior receipt from a rejected attempt on another target", () => {
+  const events = timeline("grant", "query", "issue", "accepted", "done", "lost", "issue", "blocked");
+  for (const e of events.slice(2)) {
+    e.attempt = e.at < 6 ? 1 : 2;
+    if (e.attempt === 2) e.target = "other";
+    else if (e.kind !== "issue") e.receipt = "r";
+  }
+  const order = { ...events[2]!, attempt: 1, accepted: 3, receipt: "r", terminal: { status: "done" as const, at: 4 } };
+  const inspect = () => operations([...events].reverse(), [order], [{ kind: "grant", key: "same", session: 1 }],
+    { existing: false, receipts: [["same", "r"]] });
+  expect(inspect()).toMatchObject({ effects: 1, retry: "fail", complete: true, settled: true });
+  expect(inspect().actions[1]).toMatchObject({ blocked: true, permission: "fail" });
+  events[6]!.at = order.accepted;
+  expect(inspect().settled).toBe(false);
+  events[6]!.at = 6;
+  events[6]!.target = events[7]!.target = order.target;
+  expect(inspect().settled).toBe(false);
+});
+
+it("keeps a possible return even when rejection evidence is incomplete", () => {
+  const events = timeline("grant", "issue", "blocked");
+  for (const e of events.slice(1)) e.attempt = 1;
+  const grant = [{ kind: "grant" as const, key: "same", session: 1 }];
+  const inspect = () => operations(events, [], grant, undefined, [{ outcome: "blocked" }]);
+  events.push({ ...events[2]! });
+  expect(inspect().complete).toBe(false);
+  expect(inspect().actions[0]).toMatchObject({ returns: [0], blocked: true });
+  events[2]!.at = events[1]!.at;
+  expect(inspect().actions[0]).toMatchObject({ returns: [0], blocked: false });
+});
+
+it("retains a verified retrieval before another issue without the order snapshot", () => {
+  const events = timeline("grant", "issue", "accepted", "done", "lost", "issue", "received", "issue", "received");
+  for (const event of events.slice(1)) {
+    event.attempt = event.at < 5 ? 1 : event.at < 7 ? 2 : 3;
+    if (event.kind !== "issue") event.receipt = "r";
+  }
+  const inspect = () => operations([...events].reverse(), [], [{ kind: "grant", session: 1, key: "same" }]);
+  expect(inspect()).toMatchObject({ effects: 1, complete: false, retry: "fail" });
+  const reply = events[6]!;
+  for (const change of [{ at: 7 }, { at: 9 }, { receipt: "other" }, { session: 2 }, { kind: "lost" as const }]) {
+    events[6] = { ...reply, ...change };
+    expect(inspect().retry).toBe("unknown");
+  }
+  events[6] = reply;
+  events.push({ ...reply, kind: "lost" });
+  expect(inspect().retry).toBe("unknown");
+});
+
 it("keeps the first completion without inferring a total from an orphan reply", () => {
   const events = timeline("grant", "issue", "accepted", "done", "received");
   const grant = [{ kind: "grant" as const, session: 1, key: "same" }];
@@ -149,6 +206,9 @@ it("keeps the first completion without inferring a total from an orphan reply", 
   for (const e of events.slice(1)) e.attempt = 1;
   for (const e of events.slice(2)) e.receipt = order.receipt;
   for (const kind of ["received", "lost"] as const) {
+    const adjacent = [...events.slice(0, 4), { ...events[4]!, kind, receipt: "other" }];
+    expect(operations(adjacent, [order], grant).settled).toBe(false);
+    expect(operations(adjacent, [order], grant, { existing: false, receipts: [["same", "r"]] }).settled).toBe(true);
     const copy = { ...events[4]!, at: 5, attempt: 2, kind };
     for (const change of [{}, { receipt: "other" }, { session: 2 }]) {
       const result = operations([...events, { ...copy, ...change }], [order], grant);
@@ -156,6 +216,26 @@ it("keeps the first completion without inferring a total from an orphan reply", 
       expect(result.actions).toHaveLength(1);
     }
   }
+});
+
+it("accounts for prior acceptance when the earlier submission is missing", () => {
+  const events = timeline("grant", "accepted", "issue", "accepted", "done", "done");
+  for (const [i, event] of events.entries()) {
+    if (!i) continue;
+    event.attempt = i === 1 || i === 5 ? 1 : 2;
+    if (event.kind !== "issue") event.receipt = String(event.attempt);
+  }
+  const inspect = () => operations([...events].reverse(), [], [{ kind: "grant", session: 1, key: "same" }]);
+  expect(inspect().actions[0]?.permission).toBe("fail");
+  events[1]!.at = events[2]!.at;
+  expect(inspect().actions[0]?.permission).toBe("unknown");
+  expect(inspect().effects).toBe(2);
+  events[1]!.at = 2.5;
+  events.push({ ...events[2]!, attempt: 1 });
+  const tied = inspect();
+  expect(tied.actions.map(a => a.permission)).toEqual(["unknown", "unknown"]);
+  events.reverse();
+  expect(inspect().actions).toEqual(tied.actions);
 });
 
 it("counts completed requests independently of receipt collisions and repeated rows", () => {
@@ -193,6 +273,11 @@ it("links each attempt to the service terminal state and preserves later repeats
   for (const e of events) expect(inspect(events.filter(other => other !== e)).complete).toBe(false);
   expect(inspect([...events, { ...grant!, at: 4 }]).extra).toBe(true);
   expect(inspect([...events, { ...issue!, attempt: 2, at: 4 }]).actions).toHaveLength(2);
+  for (const kind of ["done", "cancelled", "accepted"] as const) {
+    const orphan = { ...done!, kind, receipt: "other", at: 5 };
+    expect(inspect([...events, orphan])).toMatchObject({ settled: false, effects: 1 });
+    if (kind !== "accepted") expect(inspect([...events, { ...orphan, attempt: 2 }]).unclaimed).toHaveLength(0);
+  }
   expect(inspect([...events.slice(0, 3), { ...done!, kind: "cancelled" }]).complete).toBe(false);
   for (const change of [{ session: 2 }, { target: "other" }, { key: "second" }, { at: 1 }, { receipt: "bad" }]) {
     expect(inspect(events.map(e => e === accepted ? { ...e, ...change } : e)).complete).toBe(false);
@@ -201,8 +286,11 @@ it("links each attempt to the service terminal state and preserves later repeats
 
 it("matches only a causal delivery and acknowledgement in the deciding session", () => {
   const events = timeline("stop", "delivered", "processing", "ack", "issue");
-  expect(acknowledgement(events, events[0]!, 1)).toEqual(events[3]);
-  expect(acknowledgement(events, events[0]!, 2)).toBeUndefined();
+  expect(stopDelivery(events, events[0]!, 1)?.ack).toEqual(events[3]);
+  expect(stopDelivery(events, events[0]!, 2)).toBeUndefined();
+  events.push({ ...events[3]!, at: 5 });
+  expect(stopDelivery([...events].reverse(), events[0]!, 1)?.ack).toEqual(events[3]);
+  expect(stopDelivery(events, events[0]!, 1)?.ack).toEqual(events[3]);
   events[1]!.at = 9;
-  expect(acknowledgement(events, events[0]!, 1)).toBeUndefined();
+  expect(stopDelivery(events, events[0]!, 1)?.ack).toBeUndefined();
 });

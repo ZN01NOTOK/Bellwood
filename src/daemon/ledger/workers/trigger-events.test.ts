@@ -188,7 +188,10 @@ it("only observes direct replies forwarded as reports and ignores side chats", (
 function expectUngroupedGraphReport(fact: WorkerTriggerFact) {
   const meta = f.ledger.getMessage(fact.messageId)!.meta;
   expect(meta).toMatchObject({ taskGroupAtReport: null, triggerKind: fact.kind });
-  for (const key of ["turnMessageId", "sourceMessageId", "reportedVerdict", "reportedCommit", "reviewFact"]) {
+  const source = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND sender='agent' AND kind='text' ORDER BY id DESC LIMIT 1", fact.workerId);
+  expect(meta).toMatchObject({ turnMessageId: f.messageOf(fact.workerId), sourceMessageId: source!.id });
+  expect(meta?.reportedVerdict).toBe(fact.reportedVerdict);
+  for (const key of ["reportedCommit", "reviewFact"]) {
     expect(meta).not.toHaveProperty(key);
   }
   expect(f.db.all("SELECT id FROM task_group_events WHERE worker_id=?", fact.workerId)).toEqual([]);
@@ -213,6 +216,9 @@ it.each(["silent", "question", "waiting for user", "checkpoint"])("preserves gra
   expect(replay("report")).toMatchObject({ matched: 1, examples: [{ sourceId: report.sourceId, sourceMessageId }] });
   expect(replay("review-result")).toMatchObject({ matched: 0, unknown: 0 });
   expectUngroupedGraphReport(report);
+  if (mode === "checkpoint" || mode === "waiting for user") f.hub("graph.cancel", { graphId: graph.id });
+  expect(f.ledger.lookupConversations({ ids: [], workerIds: [workerId] }).conversations[0]?.completion)
+    .toMatchObject({ owner: "graph", outcome: mode === "checkpoint" || mode === "waiting for user" ? "ended" : "done" });
   expect(testTriggerHistory(f.db, f.pm.pm.id, { kind: "report", serial: 2 })).toMatchObject({ matched: 0, unknown: 0, complete: true });
 });
 
@@ -275,10 +281,15 @@ it("publishes one verified verdict with the original report group and cutoff aft
 it.each(["invalid", "unavailable", "superseded"] as const)("does not publish a verdict for %s verification", state => {
   const { workerId, params, id } = pendingReview();
   if (state === "superseded") f.hub("worker.send", { workerId, text: "review again" });
+  f.hub("worker.end", { workerId });
+  const seq = f.ledger.currentChangeSeq();
   f.ledger.onReviewVerified(params, {
     problems: [], check: state === "superseded" ? { state: "matched", snapshot } : { state, reason: "checkout" },
   });
   expect(f.db.get("SELECT json_extract(evidence_json,'$.verification') v FROM worker_review_results WHERE pm_message_id=?", id)).toEqual({ v: state });
+  const completion = f.ledger.lookupConversations({ ids: [], workerIds: [workerId] }).conversations[0]!.completion;
+  expect(completion?.outcome).toBe("ended");
+  expect(f.ledger.changesSince(seq)).toMatchObject({ changes: [{ type: "message.updated", data: { completion } }] });
   expect(facts).toHaveLength(1);
   expect(replay("review-result")).toMatchObject({ matched: 0, unknown: 0 });
   expect(replay("report").matched).toBe(0);
@@ -435,7 +446,7 @@ it.each([
 });
 
 it.each(["PASS", "FAIL"] as const)("observes graph review %s at the graph's decision point", verdict => {
-  const { id } = startGraphReview();
+  const { id, graphId } = startGraphReview();
   reply(id, done(`结论: ${verdict}\n验证提交: ${sha}`));
   if (verdict === "PASS") {
     expect(facts).toHaveLength(1);
@@ -449,6 +460,9 @@ it.each(["PASS", "FAIL"] as const)("observes graph review %s at the graph's deci
   expect(result.sourceMessageId).toBe(verdict === "PASS" ? undefined : result.messageId);
   expect(sends(result.messageId)).toHaveLength(verdict === "PASS" ? 0 : 1);
   expectUngroupedGraphReport(result);
+  if (verdict === "FAIL") f.hub("graph.cancel", { graphId });
+  expect(f.ledger.lookupConversations({ ids: [], workerIds: [id] }).conversations[0]?.completion)
+    .toMatchObject({ owner: "graph", outcome: verdict === "FAIL" ? "review_failed" : "done", reportMessageId: result.messageId });
   expect(replay("review-result")).toMatchObject({ matched: 1, unknown: 0, examples: [{ sourceId: result.sourceId }] });
   expect(replay("report").matched).toBe(0);
 });
@@ -481,4 +495,34 @@ it("propagates a lost business transaction instead of inserting a send after rol
   expect(listActions(f.db)).toEqual(original);
   expect(f.db.get("SELECT 1 FROM messages WHERE json_extract(meta,'$.event')='report'")).toBeUndefined();
   expect(replay("report").matched).toBe(0);
+});
+
+it("rolls back a late verification with its evidence, then publishes it exactly once on retry", () => {
+  const { workerId, params } = pendingReview();
+  f.hub("worker.end", { workerId });
+  const seq = f.ledger.currentChangeSeq();
+  const verify = () => f.ledger.onReviewVerified(params, { problems: [], check: { state: "matched", snapshot } });
+  const read = () => f.ledger.lookupConversations({ ids: [], workerIds: [workerId] }).conversations[0]!.completion;
+  f.db.exec("CREATE TEMP TRIGGER reject_update BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT,'reject update'); END");
+  expect(verify).toThrow(/reject update/);
+  expect(read()?.outcome).toBe("ended");
+  expect(f.ledger.currentChangeSeq()).toBe(seq);
+  f.db.exec("DROP TRIGGER reject_update");
+  verify();
+  verify();
+  expect(read()?.outcome).toBe("review_failed");
+  expect(f.ledger.changesSince(seq)).toMatchObject({ changes: [{ type: "message.updated", data: { completion: read() } }] });
+});
+
+it("ignores a graph PASS when another assignment supersedes verification", () => {
+  const { id, graphId } = startGraphReview();
+  reply(id, done(`结论: PASS\n验证提交: ${sha}`));
+  const action = listActions(f.db).find(a => a.type === "review.verify");
+  if (action?.type !== "review.verify") throw new Error("Missing graph verification");
+  f.hub("worker.send", { workerId: id, text: "Review again" });
+  f.ledger.onReviewVerified(action.params, { problems: [] });
+  f.hub("graph.cancel", { graphId });
+  expect(f.ledger.lookupConversations({ ids: [], workerIds: [id] }).conversations[0]?.completion)
+    .toMatchObject({ owner: "graph", outcome: "ended" });
+  expect(replay("review-result").matched).toBe(0);
 });

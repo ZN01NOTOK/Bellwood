@@ -11,6 +11,7 @@ import { cleanupSetupLogs, setupLogPolicy } from "../file-cleanup.ts";
 import { activeResourceSessions } from "../session-tmp.ts";
 import type { LedgerContext, LedgerFiles, Pending } from "./context.ts";
 import { keepReplacedReviewsIn } from "./review-currency.ts";
+import { workerCompletions } from "./worker-completion.ts";
 
 export interface WorkerPurgeBatch {
   rows: number;
@@ -214,6 +215,7 @@ export function createLedgerWorkerRetention(ctx: LedgerContext, files: Pick<Ledg
     const budget = Math.max(1, Math.floor(maxRows));
     const { rows, purged, candidatesCount } = write((p) => {
       const candidates = eligible(cutoff, overflowAnchor(), WORKER_PURGE_CANDIDATES_PER_BATCH);
+      p.beforeRetention = workerCompletions(db, candidates.map(c => c.conv));
       let batchRows = 0;
       const batchPurged: WorkerId[] = [];
       for (const c of candidates) {

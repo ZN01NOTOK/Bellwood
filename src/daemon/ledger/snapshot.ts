@@ -1,4 +1,5 @@
 import { currentGroup } from "./task-groups.ts";
+import { workerCompletions } from "./worker-completion.ts";
 import type { ConversationSnapshot, ConversationsLookup } from "../../shared/api.ts";
 import type { AgentSessionRow, ConversationId, MessageKind, PmId, SessionState, TaskGraph, WorkerId, WorkerWorkspace } from "../../shared/domain.ts";
 import { CONVERSATION_LOOKUP_MAX_IDS, MESSAGE_PAGE_SIZE, SNAPSHOT_ENDED_WORKERS_PER_PM } from "../../shared/limits.ts";
@@ -65,6 +66,7 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
             )
             .map((r) => [r.id, { workerId: r.worker_id, branch: r.branch, workspace: r.workspace, group: r.worker_group }]),
     );
+    const completions = workerCompletions(db, [...ended]);
     const endedWithMessages = new Set(
       ended.size === 0
         ? []
@@ -79,10 +81,12 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
       const conversation = toConversation(row);
       const workerLine = row.kind === "worker" ? workerLines.get(row.id) : undefined;
       const meta = row.kind === "worker" ? workerMeta.get(row.id) : undefined;
-      const taskGroup = meta ? currentGroup(db, meta.workerId) : undefined;
+      const completion = completions.get(row.id);
+      const taskGroup = completion ? completion.taskGroup : meta && currentGroup(db, meta.workerId);
       const summary = {
         ...(meta !== undefined ? { workerId: meta.workerId } : {}),
         ...(ended.has(row.id) ? { workerEnded: true } : {}),
+        ...(completion && { completion }),
         ...(sideChats.has(row.id) ? { workerKind: "side_chat" as const } : {}),
         ...(meta?.group ? { workerGroup: meta.group } : {}),
         ...(taskGroup ? { taskGroup } : {}),

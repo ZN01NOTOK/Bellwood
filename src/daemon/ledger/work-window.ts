@@ -1,11 +1,12 @@
+import { GRAPH_WORKER } from "./worker-ownership.ts";
 import { z } from "zod";
 import { MAX_WORKER_TITLE_CHARS, TASK_GROUP_CURSOR_MAX, TASK_GROUP_PAGE_BYTES, TASK_GROUP_PAGE_SIZE } from "../../shared/limits.ts";
 import type { GroupCandidate, WorkerFailure, WorkPage, WorkQuery } from "../../shared/task-groups.ts";
 import type { Db, SqlValue } from "../store/db.ts";
 import { FEED_CTE, feedItems, type FeedRow } from "./completed-work.ts";
 import { fail } from "./context.ts";
-import { history, member, pagination, reference, REPORT, reportColumns, reports, type ReportRow } from "./task-group-pages.ts";
-import { currentGroup, graphWorkerSql, groupRevision, requireGroup } from "./task-groups.ts";
+import { history, member, pagination, reference, REPORT, reportColumns, reports, type ReportRow, withCompletions } from "./task-group-pages.ts";
+import { currentGroup, groupRevision, requireGroup } from "./task-groups.ts";
 import type { WorkersCtx } from "./workers/types.ts";
 
 const id = z.number().int().positive().safe();
@@ -27,9 +28,8 @@ function source(db: Db, pm: number, q: Query): [string, string, SqlValue[]] {
   switch (q.window) {
     case "completed": case "recent": {
       const project = db.get<{ id: number }>("SELECT id FROM projects WHERE pm_id=?", pm)?.id ?? -1;
-      return [`${FEED_CTE} SELECT *,kind||':'||id anchor FROM feed WHERE
-        (kind='graph' OR NOT EXISTS(SELECT 1 FROM workers WHERE id=feed.id AND ${graphWorkerSql("workers")}))
-        ${q.window === "recent" ? "AND raw_status!='side_chat'" : ""}`,
+      return [`${FEED_CTE} SELECT *,kind||':'||id anchor FROM feed
+        ${q.window === "recent" ? "WHERE raw_status!='side_chat'" : ""}`,
         "finished_at DESC,kind DESC,id DESC", [project, project, project, pm]];
     }
     case "groups": {
@@ -49,7 +49,7 @@ function source(db: Db, pm: number, q: Query): [string, string, SqlValue[]] {
         FROM workers w LEFT JOIN worker_endings we ON we.worker_id=w.id
         LEFT JOIN worker_group_labels l ON l.worker_id=w.id
         LEFT JOIN task_group_events e ON e.worker_id=w.id AND e.kind='joined' AND e.left_id IS NULL
-        WHERE w.pm_id=? AND w.kind='task' AND NOT ${graphWorkerSql("w")}
+        WHERE w.pm_id=? AND w.kind='task' AND NOT ${GRAPH_WORKER}
           AND ${exact ? "w.id=?" : "(instr(casefold(w.title),?) OR instr(casefold(coalesce(l.worker_group,'')),?))"}`,
         "workerId DESC", [pm, ...exact ? [Number(term!.slice(1))] : [term!, term!]]];
     }
@@ -101,14 +101,14 @@ function hydrate(w: WorkersCtx, q: Query, p: ReturnType<typeof pagination>, rows
           JOIN workers w ON w.id=e.worker_id WHERE e.group_id=? AND e.kind='joined' AND w.pm_id=? ORDER BY e.id DESC LIMIT 1`, id, pmId),
       })) };
     case "workers":
-      return { ...base, kind: "workers", items: rows.map(row => {
+      return { ...base, kind: "workers", items: withCompletions(db, rows.map(row => {
         const taskGroup = currentGroup(db, row.workerId);
         const m = member(w, row, taskGroup?.id ?? 0, revision);
         return { ...m, failure: failure(db, pmId, row.workerId), taskGroup, workerGroup: row.workerGroup ?? undefined, latestReport: taskGroup ? m.latestReport : latest(db, pmId, row.workerId) };
-      }) };
+      })) };
     case "members":
       return { ...base, kind: "members", group: requireGroup(db, pmId, q.groupId!), section: q.section,
-        items: rows.map(row => ({ ...member(w, row, q.groupId!, revision), failure: failure(db, pmId, row.workerId) })) };
+        items: withCompletions(db, rows.map(row => ({ ...member(w, row, q.groupId!, revision), failure: failure(db, pmId, row.workerId) }))) };
     case "activity": case "reports": {
       const group = requireGroup(db, pmId, q.groupId!);
       const page = { ...p, before: rows.length ? rows[0]!.id + 1 : 1 };

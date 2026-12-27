@@ -621,7 +621,7 @@ describe("GET /api/state 和 /messages?before=", () => {
     const res = await call("GET", API_PATHS.conversationsLookup({ ids: [1, 2], workerIds: [7] }));
     expect(res.statusCode).toBe(200);
     expect(ledger.lookupCalls).toEqual([{ ids: [1, 2], workerIds: [7] }]);
-    expect(res.json()).toEqual({ conversations: ledger.snapshotValue.conversations.filter((c) => c.conversation.id <= 2), sessions: [] });
+    expect(res.json()).toEqual({ conversations: ledger.snapshotValue.conversations.filter((c) => c.conversation.id <= 2), sessions: [], bootId: expect.any(String), seq: ledger.currentSeq });
     const tooMany = Array.from({ length: CONVERSATION_LOOKUP_MAX_IDS + 1 }, (_, i) => i + 1);
     for (const url of ["/api/conversations/lookup?ids=abc", "/api/conversations/lookup?ids=0", `/api/conversations/lookup?ids=${tooMany.join(",")}`]) {
       expect((await call("GET", url)).statusCode).toBe(400);
@@ -690,7 +690,7 @@ describe("GET /api/state 和 /messages?before=", () => {
       ...ledger.snapshotValue,
       pms: [{ id: 1, name: "Lin", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1, archivedAt: null }],
     };
-    expect((await call("GET", API_PATHS.completedWork(1, null))).json()).toEqual({ items: [], total: 0, next: null });
+    expect((await call("GET", API_PATHS.completedWork(1, null))).json()).toEqual({ items: [], total: 0, next: null, bootId: expect.any(String), seq: ledger.currentSeq });
     expect((await call("GET", "/api/pms/1/completed?cursor=tok1&limit=10")).statusCode).toBe(200);
     expect(ledger.completedWorkCalls).toEqual([
       { pmId: 1, cursor: null, limit: 50 },

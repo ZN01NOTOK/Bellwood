@@ -38,6 +38,19 @@ function wakeTurn(workerId: WorkerId, text: string | null) {
 }
 
 describe("a self-waking vendor whose model replied while background commands run", () => {
+  it.each(["restart", "idle", "drained", "drained restart", "drained wake"])("keeps the draft and classifies its delivery after %s", mode => {
+    const workerId = workerWithBackground("claude");
+    if (mode.startsWith("drained")) f.emit(workerId, { type: "background.changed", count: 0, tasks: [], at: f.now() });
+    if (mode.endsWith("restart")) f.ledger.recoverAfterRestart();
+    else if (mode === "drained wake") wakeTurn(workerId, null);
+    else if (mode === "idle") f.emit(workerId, { type: "session.exited", reason: "idle", exitCode: 0, signal: null, hadResult: true, messageIds: [], at: f.now() });
+    else f.ledger.runDueBackgroundWaits(f.now() + MINUTE + 1);
+    f.hub("worker.end", { workerId });
+    const completion = f.ledger.lookupConversations({ ids: [], workerIds: [workerId] }).conversations[0]!.completion!;
+    expect(completion.outcome).toBe(mode.startsWith("drained") ? "done" : "interrupted");
+    expect(f.ledger.getMessage(completion.sourceMessageId!)?.text).toContain("Waiting for CI");
+  });
+
   it("holds the report, reminds the PM at 10m, 30m, and 70m, then reports once when the work finishes", () => {
     const workerId = workerWithBackground("claude");
     expect(reportsOf(workerId)).toEqual([]);

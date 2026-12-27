@@ -26,11 +26,10 @@ export interface BackgroundWaitRecord {
 
 export type WaitRelease =
   | { readonly kind: "continued" }
-  | { readonly kind: "drained" }
+  | { readonly kind: "drained" | "restart"; readonly emptyWakeTurnId?: TurnId }
   | { readonly kind: "process_exited"; readonly reason: "interrupt"; readonly stopSource: StopSource | null }
   | { readonly kind: "process_exited"; readonly reason: "crash" | "startup_failed"; readonly stopSource: StopSource | null; readonly failureReason: string }
   | { readonly kind: "process_exited"; readonly reason: "idle" }
-  | { readonly kind: "restart" }
   | { readonly kind: "worker_ended" };
 
 export interface BackgroundAtReply {
@@ -171,7 +170,7 @@ export function createLedgerTurnBackgroundWaits(ctx: LedgerContext, deps: TurnBa
     const disposition: BackgroundDisposition = reply.previousRun ? { kind: "none" } : backgroundDisposition(reply.vendor, reply);
     if (wait !== null && turn.cause === "self" && !reply.ownReply) {
       if (disposition.kind === "hold") return { kind: "held" };
-      releaseIn(p, turn.sessionId, { kind: reply.previousRun ? "restart" : "drained" });
+      releaseIn(p, turn.sessionId, { kind: reply.previousRun ? "restart" : "drained", emptyWakeTurnId: turn.id });
       return { kind: "released" };
     }
     if (wait !== null) releaseIn(p, turn.sessionId, { kind: "continued" });

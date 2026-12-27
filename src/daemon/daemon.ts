@@ -675,7 +675,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     ledger.triggerChecks.install(createCheckLauncher(triggerOptions));
     const triggerRunner = createTriggerRunner({ ...ledger.triggers, run: createTriggerLauncher(triggerOptions), log: (line) => log(`${LOG_PREFIX} ${line}`) });
     parts.triggers = triggerRunner;
-    parts.unsubscribe.push(ledger.triggers.onChanged(triggerRunner.notifyChanged), ledger.triggers.onTargetIdle(triggerRunner.notifyTargetIdle));
+    parts.unsubscribe.push(ledger.triggers.onChanged(triggerRunner.notifyChanged));
     triggerRunner.start();
     parts.executor = executor;
     executor.start();

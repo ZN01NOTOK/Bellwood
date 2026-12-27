@@ -30,7 +30,7 @@ export interface EndedTriggerOwner {
   id: number;
 }
 
-export type TriggerNotification = ActiveTrigger | number | EndedTriggerOwner;
+export type TriggerNotification = ActiveTrigger | number | EndedTriggerOwner | { settledTriggerId: number };
 
 export interface TriggerChange {
   status?: "completed" | "expired" | "failed";
@@ -47,7 +47,6 @@ interface RunnerOptions {
   load(): readonly ActiveTrigger[];
   /** Atomically enqueues to rule.pmId and updates only the still-active revision, throwing on storage failure. */
   commit(rule: ActiveTrigger, change: TriggerChange): void;
-  isTargetBusy(pmId: number): boolean;
   hasPendingMessage(id: number): boolean;
   cwdOf(pmId: number): string | null;
   run(job: TriggerJob): Promise<TriggerExit>;
@@ -63,7 +62,7 @@ interface Entry {
   retryAt: number;
   /** Non-zero after a storage failure: the entry rests until then, keeping its result so the command never reruns for it. */
   holdUntil: number;
-  /** A due batch waits for an idle notification or an edit to this rule. */
+  /** A due batch waits for the preceding message to settle or an edit to this rule. */
   blocked: boolean;
   terminal?: TriggerChange;
 }
@@ -175,6 +174,12 @@ export function createTriggerRunner(options: RunnerOptions) {
       stop(change);
       return schedule();
     }
+    if ("settledTriggerId" in change) {
+      const entry = entries.get(change.settledTriggerId);
+      if (!entry?.blocked) return;
+      entry.blocked = false;
+      return schedule();
+    }
     if ("owner" in change) {
       for (const [id, { rule }] of entries) if (rule[change.owner] === change.id) stop(id);
       return schedule();
@@ -278,7 +283,7 @@ export function createTriggerRunner(options: RunnerOptions) {
       return;
     }
     if (!entry.blocked) {
-      const busy = () => (entry.blocked = options.isTargetBusy(rule.pmId) || options.hasPendingMessage(rule.id));
+      const busy = () => (entry.blocked = options.hasPendingMessage(rule.id));
       entry.batch.flush(at, busy, (batch) => {
         commit(entry, { lastFireAt: fireTime(rule, at), message: formatTriggerWakeMessage(rule, { kind: "output", batch }) });
       });
@@ -340,15 +345,6 @@ export function createTriggerRunner(options: RunnerOptions) {
       pump();
     },
     notifyChanged,
-    notifyTargetIdle(pmId: number) {
-      let waiting = false;
-      for (const entry of entries.values()) {
-        if (!entry.blocked || entry.rule.pmId !== pmId) continue;
-        entry.blocked = false;
-        waiting = true;
-      }
-      if (waiting) schedule();
-    },
     runningIds: () => new Set(running.keys()),
     async close() {
       closed = true;

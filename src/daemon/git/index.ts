@@ -15,7 +15,6 @@ export {
   parseDiffNumstatZ,
   pinDetachedHead,
   probeDiffNumstat,
-  probeOrphanContent,
   probeUncommittedCount,
   probeWorkspace,
   probeWorktreeForRemoval,

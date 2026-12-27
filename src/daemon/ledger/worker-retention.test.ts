@@ -382,6 +382,18 @@ describe("已收工 Worker 的对话保留期", () => {
   it("按条数上限清理：未满 14 天但超过 WORKER_RETENTION_MAX_ENDED 个已收工 Worker 时清理最老的", () => {
     const projectId = db.get<{ id: number }>("SELECT id FROM projects LIMIT 1")!.id;
     const totalEnded = WORKER_RETENTION_MAX_ENDED + 5;
+    type Owner = { conv: number; sid: number; wid: number };
+    const messages: (Owner & { id: number; key: string; text: string })[] = [];
+    const append = ({ conv, sid, wid }: Owner, suffix: number | string, ts: number) => {
+      const key = `ov:${suffix}`;
+      const text = `Reply ${suffix}`;
+      const { lastInsertRowid } = db.run(
+        `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, created_at, updated_at)
+         VALUES (?, ?, ?, 'agent', 'text', ?, ?, ?, ?)`,
+        conv, sid, wid, text, key, ts, ts,
+      );
+      messages.push({ conv, sid, wid, id: Number(lastInsertRowid), key, text });
+    };
     db.exec("BEGIN");
     for (let i = 1; i <= totalEnded; i++) {
       const ts = T0 + i * 1_000;
@@ -402,12 +414,13 @@ describe("已收工 Worker 的对话保留期", () => {
           conv, wid, `v-${i}`, ts, ts,
         ).lastInsertRowid,
       );
-      db.run(
-        `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, created_at, updated_at)
-         VALUES (?, ?, ?, 'agent', 'text', 'hi', ?, ?, ?)`,
-        conv, sid, wid, `ov:${i}`, ts, ts,
-      );
+      append({ conv, sid, wid }, i, ts);
     }
+    const first = messages[0]!;
+    const late = T0 + (totalEnded + 1) * 1_000;
+    db.run("UPDATE workers SET updated_at = ? WHERE id = ?", late, first.wid);
+    db.run("UPDATE agent_sessions SET updated_at = ? WHERE id = ?", late, first.sid);
+    append(first, "late", late);
     db.exec("COMMIT");
 
     const checkNow = T0 + totalEnded * 1_000 + 60_000;
@@ -415,6 +428,17 @@ describe("已收工 Worker 的对话保留期", () => {
     expect(result.purged).toHaveLength(5);
     expect(result.more).toBe(false);
     expect(count("conversation_purges")).toBe(5);
+    const removed = messages.slice(1, 6);
+    const numeric = (a: number, b: number) => a - b;
+    expect(result.purged.toSorted(numeric)).toEqual(removed.map(m => m.wid).sort(numeric));
+    const purges = db.all<{ conv: number }>("SELECT conversation_id AS conv FROM conversation_purges ORDER BY conversation_id");
+    expect(purges.map(p => p.conv)).toEqual(removed.map(m => m.conv).sort(numeric));
+    const remaining = db.all(
+      `SELECT id, conversation_id AS conv, session_id AS sid, worker_id AS wid, dedupe_key AS key, text
+       FROM messages WHERE conversation_id IN (SELECT value FROM json_each(?)) ORDER BY id`,
+      JSON.stringify(messages.map(m => m.conv)),
+    );
+    expect(remaining).toEqual([first, ...messages.slice(6)].sort((a, b) => a.id - b.id));
     expect(ledger.purgeExpiredWorkerConversations(checkNow, 500)).toEqual({ rows: 0, purged: [], more: false });
   });
 });

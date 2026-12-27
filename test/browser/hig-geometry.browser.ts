@@ -8,6 +8,7 @@ import { UI_TARGET } from "../../src/shared/ui-target.ts";
 import { SPACE_REM, UI_SCALE_ROOT_PX } from "../../src/shared/ui-tokens.ts";
 import { authCookieForContext, startWorkbench } from "../e2e/workbench-browser.ts";
 import { guardedClick } from "../ui-polish/screen-actions.ts";
+import { checkOutline, outlineChanges } from "./hig-outline.ts";
 import { desktopSpec } from "../ui-polish/scan-spec.ts";
 import { runMachineChecks } from "../ui-polish/checks.ts";
 import { inPage } from "../ui-polish/in-page-api.ts";
@@ -944,6 +945,12 @@ void it("distinguishes a resource dialog entrance from a transparent branch swit
     ["dark", "Resources confirmation off", "Also delete branch", "coverage", "transparent", "visible"],
   ]);
 });
+
+for (const change of outlineChanges) {
+  void it("checks the same keyboard field through outline capture: " + change, async t => {
+    await checkOutline(browser, t, change);
+  });
+}
 
 void it("requires painted pending indicators and keyboard outlines even when control styles and semantics pass", async () => {
   const { runDesktopScan } = await import("../ui-polish/scan.ts");

@@ -1,6 +1,6 @@
 // 真 git、临时目录：判断仓库、没提交的改动、建 worktree（M3 W1，计划的测试表）。
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +24,6 @@ import {
   parseDiffNumstatZ,
   pinDetachedHead,
   probeDiffNumstat,
-  probeOrphanContent,
   probeWorkspace,
   probeWorktreeForRemoval,
   pruneWorktrees,
@@ -569,109 +568,41 @@ describe("自动清理用的探测：中间状态、detached HEAD 保底、孤�
 
   it("inspectWorktreeLink：有效 worktree 是 linked；.git 没了或登记目录被删是 orphan", async () => {
     const repo = makeRepo("link");
+    const client = join(repo, "packages", "client");
+    mkdirSync(client, { recursive: true });
     const wt = join(root, "wt", "l");
     await addWorktree({ repoFolder: repo, worktreePath: wt, branch: "hub/l" });
-    expect(inspectWorktreeLink(wt)).toBe("linked");
+    expect(await inspectWorktreeLink(wt)).toBe("linked");
+    expect(await inspectWorktreeLink(wt, client)).toBe("linked");
     const registry = readFileSync(join(wt, ".git"), "utf8").replace("gitdir:", "").trim();
+    expect(await inspectWorktreeLink(wt, makeRepo("other"))).toBe("unknown");
+    writeFileSync(join(wt, ".git"), "gitdir: broken\nextra");
+    expect(await inspectWorktreeLink(wt)).toBe("unknown");
+    writeFileSync(join(wt, ".git"), "gitdir: " + registry);
     // 登记目录被删了一半（HEAD 没了，目录壳还在）也算 orphan
     rmSync(join(registry, "HEAD"));
-    expect(inspectWorktreeLink(wt)).toBe("orphan");
+    expect(await inspectWorktreeLink(wt)).toBe("orphan");
     rmSync(registry, { recursive: true, force: true });
-    expect(inspectWorktreeLink(wt)).toBe("orphan");
+    expect(await inspectWorktreeLink(wt)).toBe("orphan");
     rmSync(join(wt, ".git"));
-    expect(inspectWorktreeLink(wt)).toBe("orphan");
+    expect(await inspectWorktreeLink(wt)).toBe("orphan");
   });
 
-  it("probeOrphanContent：只有被忽略的目录和与分支一致的已跟踪文件 → 没内容；多出未忽略的文件或改了已跟踪文件 → 有内容", async () => {
-    const repo = makeRepo("orphan-content");
-    writeFileSync(join(repo, ".gitignore"), "node_modules/\n");
-    git(repo, "add", "-A");
-    git(repo, "commit", "-q", "-m", "ignore");
-    const wt = join(root, "wt", "o");
-    await addWorktree({ repoFolder: repo, worktreePath: wt, branch: "hub/o" });
-    mkdirSync(join(wt, "node_modules", "x"), { recursive: true });
-    writeFileSync(join(wt, "node_modules", "x", "a.js"), "1\n");
-    rmSync(join(wt, ".git"));
-    expect(await probeOrphanContent(repo, wt, "hub/o")).toEqual({ kind: "ok", hasContent: false });
-    writeFileSync(join(wt, "notes.md"), "mine\n");
-    expect(await probeOrphanContent(repo, wt, "hub/o")).toEqual({ kind: "ok", hasContent: true });
-    rmSync(join(wt, "notes.md"));
-    writeFileSync(join(wt, "README.md"), "edited\n");
-    expect(await probeOrphanContent(repo, wt, "hub/o")).toEqual({ kind: "ok", hasContent: true });
-  });
-
-  it("probeOrphanContent：分支已被 git branch -D 删掉、PR 改动已合入 main（且 main 后续继续演进）→ 不误判为脏改动；半删空壳与嵌套 .gitignore 正常忽略，异常不泄漏临时文件", async () => {
-    const isolatedTmp = join(root, "isolated-tmp");
-    mkdirSync(isolatedTmp, { recursive: true });
-    vi.stubEnv("TMPDIR", isolatedTmp);
-
-    const repo = makeRepo("orphan-merged-branch-deleted");
-    mkdirSync(join(repo, "apps", "windows"), { recursive: true });
-    writeFileSync(join(repo, ".gitignore"), "node_modules/\n.codegraph/\n");
-    writeFileSync(join(repo, "apps", "windows", ".gitignore"), "/target\n");
-    writeFileSync(join(repo, "other.txt"), "base-other\n");
-    git(repo, "add", "-A");
-    git(repo, "commit", "-q", "-m", "base");
-
-    const wt = join(root, "wt", "merged-del");
-    const { baseCommit } = await addWorktree({ repoFolder: repo, worktreePath: wt, branch: "hub/merged-del" });
-    // Worker 改了 README、新增了 pr-added.ts 并在 .gitignore 新增了 .local-cache/
-    writeFileSync(join(wt, ".gitignore"), "node_modules/\n.codegraph/\n.local-cache/\n");
-    writeFileSync(join(wt, "README.md"), "from-pr\n");
-    writeFileSync(join(wt, "pr-added.ts"), "export const ok = 1;\n");
-    git(wt, "add", "-A");
-    git(wt, "commit", "-q", "-m", "pr work");
-    mkdirSync(join(wt, ".local-cache"), { recursive: true });
-    writeFileSync(join(wt, ".local-cache", "c.bin"), "cache\n");
-
-    // 模拟真实合并脚本：squash/merge 合入 main，再解绑 worktree + git branch -D 删掉分支，随后 main 又继续演进改了 README.md 和 other.txt
-    git(repo, "merge", "--squash", "-q", "hub/merged-del");
-    git(repo, "commit", "-q", "-m", "squash merge pr");
-    const registry = readFileSync(join(wt, ".git"), "utf8").replace("gitdir:", "").trim();
-    rmSync(registry, { recursive: true, force: true });
-    git(repo, "worktree", "prune");
-    git(repo, "branch", "-D", "hub/merged-del");
-
-    writeFileSync(join(repo, "other.txt"), "later-on-main\n");
-    writeFileSync(join(repo, "README.md"), "later-readme-on-main\n");
-    git(repo, "add", "-A");
-    git(repo, "commit", "-q", "-m", "next pr on main");
-
-    // 孤儿目录里：README.md 与 pr-added.ts 是该 PR 合入时的版本，other.txt 仍停在 baseCommit，分支已删（ref = null）
-    expect(await probeOrphanContent(repo, wt, null, { baseCommit })).toEqual({ kind: "ok", hasContent: false });
-
-    // 若真的留有未提交修改，仍准确拦住
-    writeFileSync(join(wt, "pr-added.ts"), "uncommitted-edit\n");
-    expect(await probeOrphanContent(repo, wt, null, { baseCommit })).toEqual({ kind: "ok", hasContent: true });
-
-    // 模拟 git worktree remove 删了一半中断：所有源码和根/子目录 .gitignore 全被删光，只剩 node_modules、.codegraph、apps/windows/target
-    const halfDeleted = join(root, "wt", "half-deleted");
-    mkdirSync(join(halfDeleted, "node_modules", "pkg"), { recursive: true });
-    writeFileSync(join(halfDeleted, "node_modules", "pkg", "index.js"), "1\n");
-    mkdirSync(join(halfDeleted, ".codegraph"), { recursive: true });
-    writeFileSync(join(halfDeleted, ".codegraph", "db"), "1\n");
-    mkdirSync(join(halfDeleted, "apps", "windows", "target", "debug"), { recursive: true });
-    writeFileSync(join(halfDeleted, "apps", "windows", "target", "debug", "app"), "bin\n");
-    expect(await probeOrphanContent(repo, halfDeleted, null, { baseCommit })).toEqual({ kind: "ok", hasContent: false });
-
-    // 完全空的目录壳也不会被满屏 tracked delete (.D) 卡住
-    const emptyShell = join(root, "wt", "empty-shell");
-    mkdirSync(emptyShell, { recursive: true });
-    expect(await probeOrphanContent(repo, emptyShell, null, { baseCommit })).toEqual({ kind: "ok", hasContent: false });
-
-    // 检出删光之后又被别的进程写回的缓存（Vite 找不到 package.json 时把缓存写到根目录的 .vite）：不算内容
-    const rewritten = join(root, "wt", "rewritten");
-    mkdirSync(join(rewritten, ".vite", "deps"), { recursive: true });
-    writeFileSync(join(rewritten, ".vite", "deps", "_metadata.json"), "{}\n");
-    expect(await probeOrphanContent(repo, rewritten, null, { baseCommit })).toEqual({ kind: "ok", hasContent: false });
-    // 还剩检出里的东西时照常比对：多出来的未忽略文件算内容
-    writeFileSync(join(rewritten, "other.txt"), "base-other\n");
-    expect(await probeOrphanContent(repo, rewritten, null, { baseCommit })).toEqual({ kind: "ok", hasContent: true });
-
-    // 异常分支（不存在的 ref、非仓库）均可靠清理临时索引目录，TMPDIR 零残留
-    expect((await probeOrphanContent(repo, emptyShell, "refs/heads/no-such-ref")).kind).toBe("failed");
-    expect((await probeOrphanContent(join(root, "not-a-repo"), emptyShell, null)).kind).toBe("failed");
-    expect(readdirSync(isolatedTmp)).toEqual([]);
+  it("checks the common directory and reverse registration from a nested linked checkout", async () => {
+    const repo = makeRepo("project");
+    const project = join(root, "project-checkout");
+    const worker = join(root, "worker");
+    await addWorktree({ repoFolder: repo, worktreePath: project, branch: "hub/project" });
+    await addWorktree({ repoFolder: repo, worktreePath: worker, branch: "hub/worker" });
+    const client = join(project, "packages", "client");
+    mkdirSync(client, { recursive: true });
+    const back = join(git(worker, "rev-parse", "--absolute-git-dir"), "gitdir");
+    const other = makeRepo("unrelated");
+    vi.stubEnv("GIT_DIR", join(repo, ".git"));
+    expect(await inspectWorktreeLink(worker, other)).toBe("unknown");
+    expect(await inspectWorktreeLink(worker, client)).toBe("linked");
+    writeFileSync(back, join(project, ".git"));
+    expect(await inspectWorktreeLink(worker, client)).toBe("unknown");
   });
 
   it("isBranchSquashMergedToMain detects squash-merged PRs, listLocalBranches annotates checkouts, and deleteLocalBranch guards protected branches", async () => {

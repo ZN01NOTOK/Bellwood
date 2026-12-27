@@ -265,7 +265,13 @@ export class DeviceHub {
       this.dispatch({ type: "loadFailed", unauthorized: true });
     });
     this.offLink?.();
-    this.offLink = this.remote ? registerDeviceLink(this.key, { writable: () => takesWrites(this.state), suspect: this.suspect }) : null;
+    this.offLink = registerDeviceLink(this.client.device, {
+      writable: () => takesWrites(this.state), suspect: this.suspect,
+      refreshTrigger: seen => {
+        const current = this.state.triggers.find(t => t.id === seen.id);
+        if (current && current.toggleVersion === seen.toggleVersion) void this.reload();
+      },
+    });
     this.offMessages?.();
     this.offMessages = onMessagesRead(this.client.device, (messages) => this.dispatch({ type: "messagesRead", messages }));
     this.waiting.start();

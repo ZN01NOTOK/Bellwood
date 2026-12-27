@@ -147,9 +147,11 @@ async function customModel(p: Probe, dialog: Locator) {
     }
     await custom.waitFor({ state: "hidden" });
     await input.waitFor();
-    await inspect("Model name", input, { focused: true, hit: "yes", ...(keyboard && { focusVisible: true }) });
-    await inspect("Model field", input.locator(".."), {
-      radius: spec.pill + "px", rim: spec.edge, ...(keyboard ? focus(true) : { outline: "2px solid rgba(0, 0, 0, 0)" }),
+    await inspect("Model name", input, {
+      focused: true, hit: "yes", ...(keyboard && { focusVisible: true }),
+      frame: { control: "Model field", expected: {
+        radius: spec.pill + "px", rim: spec.edge, ...(keyboard ? focus(true) : { outline: "2px solid rgba(0, 0, 0, 0)" }),
+      } },
     });
   }
 }

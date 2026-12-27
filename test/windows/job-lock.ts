@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,7 +87,7 @@ export async function cleanupHolder(cwd: string) {
   }
 }
 
-export async function waitLocked(cwd: string, note: Note, failure: () => string | undefined, directPid?: number) {
+async function waitLocked(cwd: string, note: Note, failure: () => string | undefined, directPid?: number) {
   const file = join(cwd, "held.dll");
   const ready = join(cwd, "ready");
   const failed = join(cwd, "failure");
@@ -123,6 +124,26 @@ export async function waitLocked(cwd: string, note: Note, failure: () => string 
       note(`readable and exited ${leaf}`);
     },
   };
+}
+
+export function standaloneHolder(cwd: string, mode: "hold" | "exit-7", note: Note, cleanup: Array<() => Promise<void> | void>) {
+  const child = spawn(holder(), [mode], {
+    cwd, detached: true, stdio: ["ignore", "ignore", "pipe"], windowsHide: true,
+  });
+  note(`standalone ${mode} pid=${child.pid}`);
+  let failure: string | undefined;
+  child.once("error", err => { failure = String(err); });
+  child.stderr.on("data", chunk => note(String(chunk).slice(0, 512)));
+  const closed = new Promise<number | null>(resolve => child.once("close", (code, signal) => {
+    failure ??= `exit ${code} signal ${signal}`;
+    note(failure);
+    resolve(code);
+  }));
+  cleanup.push(async () => {
+    if (child.pid && child.exitCode === null && !child.signalCode) child.kill();
+    await bounded("standalone close", closed);
+  });
+  return { cwd, closed, locked: waitLocked(cwd, note, () => failure, child.pid) };
 }
 
 export async function startLocked(s: Session, cwd: string, note: Note) {

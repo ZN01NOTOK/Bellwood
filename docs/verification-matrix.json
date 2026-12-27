@@ -114,11 +114,12 @@
       "tier": "real_cli_mock_llm",
       "cliVersion": "@anthropic-ai/claude-code@latest",
       "workflow": "windows.yml",
-      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi,claude,deepseek pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts",
+      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi,claude,deepseek pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts test/mock-llm/real-cli-worktree.test.ts",
       "evidenceRef": "https://github.com/ZN01NOTOK/Bellwood/actions/runs/48241240133",
       "gapReason": "Windows CI run 48241240133 on commit 5acaf1be ran real Claude Code CLI inside fusa-run.exe against loopback mock LLM only; no resident Windows live-account bench exists.",
       "fallbackTests": [
         "test/mock-llm/real-cli-e2e.test.ts",
+        "test/mock-llm/real-cli-worktree.test.ts",
         "src/vendors/claude/settings.test.ts",
         "src/shared/vendor-guard.test.ts"
       ]
@@ -183,11 +184,12 @@
       "tier": "real_cli_mock_llm",
       "cliVersion": "0.169.0",
       "workflow": "windows.yml",
-      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi,claude,deepseek pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts",
+      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi,claude,deepseek pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts test/mock-llm/real-cli-worktree.test.ts",
       "evidenceRef": "https://github.com/ZN01NOTOK/Bellwood/actions/runs/48241240133",
       "gapReason": "Windows CI run 48241240133 on commit 5acaf1be ran real Codex CLI inside fusa-run.exe against loopback mock LLM only; no resident Windows live-account bench exists.",
       "fallbackTests": [
         "test/mock-llm/real-cli-e2e.test.ts",
+        "test/mock-llm/real-cli-worktree.test.ts",
         "src/shared/vendor-guard.test.ts"
       ]
     },
@@ -218,11 +220,12 @@
       "tier": "real_cli_mock_llm",
       "cliVersion": "1.5.2",
       "workflow": "windows.yml",
-      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi,claude,deepseek pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts",
+      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi,claude,deepseek pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts test/mock-llm/real-cli-worktree.test.ts",
       "evidenceRef": "https://github.com/ZN01NOTOK/Bellwood/actions/runs/48241240133",
       "gapReason": "Windows CI run 48241240133 on commit 5acaf1be ran real Pi CLI inside fusa-run.exe against loopback mock LLM only; no resident Windows live-account bench exists.",
       "fallbackTests": [
         "test/mock-llm/real-cli-e2e.test.ts",
+        "test/mock-llm/real-cli-worktree.test.ts",
         "src/shared/vendor-guard.test.ts"
       ]
     },
@@ -253,11 +256,12 @@
       "tier": "real_cli_mock_llm",
       "cliVersion": "0.2.2-rc.1",
       "workflow": "windows.yml",
-      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi,claude,deepseek pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts",
+      "command": "BELLWOOD_REQUIRE_REAL_CLI=codex,pi,claude,deepseek pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts test/mock-llm/real-cli-worktree.test.ts",
       "evidenceRef": "https://github.com/ZN01NOTOK/Bellwood/actions/runs/48241240133",
       "gapReason": "Windows CI run 48241240133 on commit 5acaf1be ran real DeepSeek Harness CLI inside fusa-run.exe against loopback mock LLM only; no resident Windows live-account bench exists.",
       "fallbackTests": [
         "test/mock-llm/real-cli-e2e.test.ts",
+        "test/mock-llm/real-cli-worktree.test.ts",
         "src/shared/vendor-guard.test.ts"
       ]
     },

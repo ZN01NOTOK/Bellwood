@@ -228,6 +228,149 @@ describe("the lists", () => {
   });
 });
 
+describe("changing a file search", () => {
+  async function start() {
+    const shell = show(sourceOf({ session: working }));
+    box().focus();
+    type("Read @i");
+    await flush(200);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    return shell;
+  }
+
+  const hold = () => {
+    let reply!: (res: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => { reply = resolve; }));
+    return reply;
+  };
+
+  it("does not carry a previous menu to another word or a new conversation", async () => {
+    const { commands, show: next } = await start();
+    type("Read @in");
+    type("Read @in @i");
+    expect(press("Tab")).toBe(true);
+    const reply = hold();
+    await flush(200);
+    next(sourceOf({ id: 2 }));
+    type("Read @i");
+    reply(Response.json({ entries: FILES }));
+    await flush();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    press("Enter");
+    expect(commands.send).toHaveBeenCalledExactlyOnceWith(2, "Read @i", []);
+  });
+
+  it("uses the returned insertion in the middle of a word and keeps the tail", async () => {
+    await start();
+    const reply = hold();
+    fireEvent.change(box(), { target: { value: "Read @indexLater today", selectionStart: 11, selectionEnd: 11 } });
+    press("Enter");
+    await flush(200);
+    reply(Response.json({ entries: [{ root: "main", path: "index notes.md", insert: '@"./index notes.md"' }] }));
+    await flush();
+    press("Tab");
+    expect(box()).toHaveValue('Read @"./index notes.md" today');
+    expect(box().selectionStart).toBe(box().value.indexOf("today"));
+  });
+
+  it("allows an explicit send while waiting and drops old empty results", async () => {
+    const { commands } = await start();
+    type("Read @absent");
+    fireEvent.click(button("Send"));
+    expect(commands.send).toHaveBeenCalledExactlyOnceWith(1, "Read @absent", []);
+    await flush(200);
+    expect(screen.getByRole("listbox")).toHaveTextContent("No matches");
+    type("Read @absent2");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(press("Tab")).toBe(true);
+    press("Enter");
+    expect(commands.send).toHaveBeenLastCalledWith(1, "Read @absent2", []);
+  });
+
+  it.each(["Enter", "Tab"])("takes %s only after a fresh press on the new results", async (key) => {
+    const { commands } = await start();
+    const old = screen.getAllByRole("option")[0]!;
+    const touch = { pointerType: "touch", pointerId: 3, button: 0, isPrimary: true };
+    fireEvent.pointerDown(old, touch);
+    const reply = hold();
+    type("Read @in");
+    expect(press(key)).toBe(false);
+    expect(box()).toHaveValue("Read @in");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(box()).not.toHaveAttribute("aria-activedescendant");
+    expect(box()).not.toHaveAttribute("aria-controls");
+    type("Read @index");
+    await flush(200);
+    expect(press(key)).toBe(false);
+    expect(press("Enter", { keyCode: 229 })).toBe(true);
+    expect(press("Enter", { isComposing: true })).toBe(true);
+    expect(press("Enter", { shiftKey: true })).toBe(true);
+    expect(press("Tab", { shiftKey: true })).toBe(true);
+    expect(box()).toHaveFocus();
+    expect(box().selectionStart).toBe(11);
+    reply(Response.json({ entries: [FILES[1]] }));
+    await flush();
+    expect(screen.getByRole("option")).toHaveTextContent("src/user/index.ts");
+    expect(old).not.toBeInTheDocument();
+    fireEvent.pointerUp(screen.getByRole("option"), touch);
+    fireEvent.click(screen.getByRole("option"), { detail: 1 });
+    press(key, { repeat: true });
+    expect(box()).toHaveValue("Read @index");
+    press(key);
+    expect(box()).toHaveValue("Read src/user/index.ts ");
+    expect(commands.send).not.toHaveBeenCalled();
+  });
+
+  it("does not join a cancelled search or accept its late answer", async () => {
+    await start();
+    const first = hold();
+    type("Read @in");
+    await flush(200);
+    const second = hold();
+    type("Read @ind");
+    await flush(200);
+    type("Read @in");
+    await flush(200);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    first(Response.json({ entries: [] }));
+    second(Response.json({}, { status: 500 }));
+    await flush();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  });
+
+  it.each(["field", "window"])("dismisses from the %s before stopping", async (target) => {
+    const { commands } = await start();
+    const reply = hold();
+    type("Read @in");
+    await flush(200);
+    fireEvent.keyDown(target === "field" ? box() : document.body, { key: "Escape" });
+    reply(Response.json({ entries: FILES }));
+    await flush();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(commands.stop).not.toHaveBeenCalled();
+    expect(commands.rewind).not.toHaveBeenCalled();
+    press("Escape");
+    expect(commands.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the keys on failure and retries on the next edit", async () => {
+    const { commands } = await start();
+    const reply = hold();
+    type("Read @in");
+    await flush(200);
+    press("Enter");
+    reply(Response.json({}, { status: 500 }));
+    await flush();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(commands.send).not.toHaveBeenCalled();
+    press("Enter");
+    expect(commands.send).toHaveBeenCalledExactlyOnceWith(1, "Read @in", []);
+    type("Read @index");
+    await flush(200);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  });
+});
+
 describe("stopping", () => {
   it("stops with nothing written, and sends once something is", () => {
     const { commands } = show(sourceOf({ session: working }));

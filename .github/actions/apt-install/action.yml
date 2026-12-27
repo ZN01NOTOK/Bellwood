@@ -55,7 +55,8 @@ runs:
         APT_ARCHIVES_DIR="${APT_ARCHIVES_DIR:-/var/cache/apt/archives}"
         offline_apt_dir=""
         apt_config=""
-        trap 'rm -rf "${offline_apt_dir:-}" "${apt_config:-}"' EXIT
+        install_log=""
+        trap 'rm -rf "${offline_apt_dir:-}" "${apt_config:-}" "${install_log:-}"' EXIT
         if timeout 15 bash -c "$PROBE"; then
           echo "Required packages are already installed"
           exit 0
@@ -87,23 +88,24 @@ runs:
         APT::Keep-Downloaded-Packages "true";
         APT
         repair_dpkg() {
-          if [[ -n "$(dpkg --audit 2>/dev/null || true)" ]]; then
-            echo "::warning::dpkg database is dirty after cached install; repairing before apt"
-            sudo timeout --kill-after=5s 60 env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
-            if [[ -n "$(dpkg --audit 2>/dev/null || true)" ]]; then
-              sudo timeout --kill-after=5s 120 env APT_CONFIG="$apt_config" DEBIAN_FRONTEND=noninteractive apt-get update || return 1
-              sudo timeout --kill-after=5s 120 env APT_CONFIG="$apt_config" DEBIAN_FRONTEND=noninteractive apt-get install -y --fix-broken --no-install-recommends || return 1
-            fi
+          local audit configure_status=0
+          audit="$(dpkg --audit)" || return 1
+          if [[ -z "$audit" && "${1:-}" != interrupted ]]; then
+            return 0
           fi
+          echo "::warning::Repairing dpkg state before apt installation"
+          sudo timeout --kill-after=5s 60 env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || configure_status=$?
+          audit="$(dpkg --audit)" || return 1
+          if [[ -z "$audit" ]]; then
+            return "$configure_status"
+          fi
+          sudo timeout --kill-after=5s 120 env APT_CONFIG="$apt_config" DEBIAN_FRONTEND=noninteractive apt-get update || return 1
+          sudo timeout --kill-after=5s 120 env APT_CONFIG="$apt_config" DEBIAN_FRONTEND=noninteractive apt-get install -y --fix-broken --no-install-recommends
         }
         install_packages() {
           sudo timeout --kill-after=5s 120 env "PATH=$PATH" APT_CONFIG="$apt_config" DEBIAN_FRONTEND=noninteractive bash -e -c "$INSTALL"
         }
-        run_online_install() {
-          repair_dpkg && install_packages
-        }
-
-        if ! run_online_install; then
+        use_archive() {
           echo "::warning::Runner apt mirror failed; retrying with archive.ubuntu.com"
           sources=("$APT_SOURCES_ROOT"/sources.list.d/*.sources "$APT_SOURCES_ROOT"/sources.list.d/*.list)
           if [[ -f "$APT_SOURCES_ROOT/sources.list" ]]; then
@@ -116,7 +118,18 @@ runs:
               -e 's#https?://([a-z0-9.-]+\.)?ec2\.archive\.ubuntu\.com/ubuntu/?#http://archive.ubuntu.com/ubuntu/#g' \
               "${sources[@]}"
           fi
-          run_online_install
+        }
+
+        install_log="$(mktemp)"
+        if ! (repair_dpkg && install_packages) 2>&1 | tee "$install_log"; then
+          (( PIPESTATUS[1] == 0 )) || exit 1
+          if grep -q '^E: dpkg was interrupted, .*dpkg --configure -a' "$install_log"; then
+            repair_dpkg interrupted
+          else
+            use_archive
+            repair_dpkg
+          fi
+          install_packages
         fi
 
         timeout 15 bash -c "$PROBE"

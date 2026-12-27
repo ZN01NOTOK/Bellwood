@@ -37,8 +37,8 @@ export interface TriggerDbRow {
 export function toTrigger(row: TriggerDbRow): TriggerRecord {
   const event = row.event_json == null ? null : JSON.parse(row.event_json) as TriggerEvent;
   return {
-    id: row.id, pmId: row.pm_id, name: row.name, command: row.command, body: row.body,
-    ...(event === null ? {} : { event, revision: row.revision, command: `[event: ${event.kind}]` }),
+    id: row.id, pmId: row.pm_id, revision: row.revision, name: row.name, command: row.command, body: row.body,
+    ...(event === null ? {} : { event, command: `[event: ${event.kind}]` }),
     enabled: row.enabled === 1, status: row.status as TriggerStatus, once: row.once === 1, maxPerHour: row.max_per_hour,
     expiresAt: row.expires_at, nextFireAt: row.next_fire_at, lastFireAt: row.last_fire_at,
     lastStatus: row.dispatch_status ?? row.last_status as TriggerLastStatus | null, lastError: row.last_error, lastMessageId: row.last_message_id,

@@ -23,8 +23,8 @@ import {
   type TriggerRecord,
   parseMemoryOwnerKey,
   triggerClockCommand,
-  triggerForUi,
 } from "../../shared/index.ts";
+import { triggerForUi } from "../trigger-ui.ts";
 import type { UiCtx } from "./context.ts";
 import { HttpError, fail, idParam, parseWithSchema } from "./http.ts";
 import {
@@ -148,7 +148,7 @@ function registerMemoryAndTriggerRoutes(routes: FastifyInstance, c: UiCtx): void
 
   routes.put("/api/triggers/:id", async (req): Promise<TriggerRecord> => {
     const raw = parseWithSchema(setTriggerEnabledBodySchema, req.body);
-    return triggerForUi(ledger.setTriggerEnabled(idParam(req.params, "trigger id"), raw.enabled));
+    return triggerForUi(ledger.setTriggerEnabled(idParam(req.params, "trigger id"), raw.enabled, raw.toggleVersion));
   });
 
   routes.delete("/api/triggers/:id", async (req, reply) => {

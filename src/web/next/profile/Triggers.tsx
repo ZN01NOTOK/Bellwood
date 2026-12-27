@@ -42,18 +42,19 @@ export function Triggers({ pmId, triggers, readOnly, onBack, onClose, bodyRef }:
   const [adding, add] = useState(false);
   const [selected, open] = useState<number | null>(null);
   const [removing, remove] = useState(false);
-  const [intent, setIntent] = useState<{ id: number; enabled: boolean; revision: number | undefined }>();
+  const [intent, setIntent] = useState<{ seen: TriggerRecord; enabled: boolean }>();
   const client = useClient();
   const action = useAction();
   const detail = triggers.find(t => t.id === selected);
   const full = triggers.filter(t => t.status === "active").length >= TRIGGERS_PER_PM_MAX;
-  const toggle = ({ id, revision, event }: TriggerRecord, enabled: boolean) => {
-    setIntent({ id, revision, enabled });
+  const toggle = (seen: TriggerRecord, enabled: boolean) => {
+    setIntent({ seen, enabled });
     void action.run(enabled ? "Couldn’t turn on trigger" : "Couldn’t turn off trigger", async () => {
-      await client.putTriggerEnabled(id, enabled);
-    }, hasTriggerCheck(event));
+      await client.putTriggerEnabled(seen, enabled);
+    }, hasTriggerCheck(seen.event));
   };
-  const retry = triggers.find(t => t.id === intent?.id && t.revision === intent.revision && t.status !== "closed" && t.status !== "expired");
+  const retry = triggers.find(t => t.id === intent?.seen.id && t.revision === intent.seen.revision &&
+    t.toggleVersion === intent.seen.toggleVersion && t.status !== "closed" && t.status !== "expired");
   const locked = readOnly || action.busy;
   const close = () => { remove(false); action.reset(); };
   if (detail) return (
@@ -87,7 +88,7 @@ export function Triggers({ pmId, triggers, readOnly, onBack, onClose, bodyRef }:
       {triggers.map(t => (
         <TargetSettingsRow acts key={t.id} label={t.name} value={summary(t)}
           onOpen={() => { close(); open(t.id); }}
-          control={<TargetSwitch aria-label={t.name} busy={action.busy && intent?.id === t.id} disabled={locked || t.status === "closed" || t.status === "expired"}
+          control={<TargetSwitch aria-label={t.name} busy={action.busy && intent?.seen.id === t.id} disabled={locked || t.status === "closed" || t.status === "expired"}
             checked={t.enabled && t.status === "active"} onCheckedChange={enabled => toggle(t, enabled)} />} />
       ))}
       {adding && <NewTrigger pmId={pmId} locked={locked || full} onClose={() => add(false)} />}

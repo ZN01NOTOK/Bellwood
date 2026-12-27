@@ -174,14 +174,14 @@ export function onMessagesRead(device: DeviceId | null, listener: (messages: rea
 
 const TOO_LARGE_MESSAGE = "Too large to send (max 1 MB)";
 
-/** What this page knows about one remote computer. Requests ask before writing to it and report when it may be lost. */
 export interface DeviceLink {
   writable(): boolean;
   suspect(): void;
+  refreshTrigger?(seen: TriggerRecord): void;
 }
 
-const deviceLinks = new Map<DeviceId, DeviceLink>();
-export function registerDeviceLink(device: DeviceId, link: DeviceLink): () => void {
+const deviceLinks = new Map<DeviceId | null, DeviceLink>();
+export function registerDeviceLink(device: DeviceId | null, link: DeviceLink): () => void {
   deviceLinks.set(device, link);
   return () => {
     if (deviceLinks.get(device) === link) deviceLinks.delete(device);
@@ -467,8 +467,20 @@ export function createClient(device: DeviceId | null) {
     postRestoreWorkerRole: (projectId: ProjectId, roleId: WorkerRoleId, body?: { reason?: string }) =>
       postJson<WorkerRoleResponse>(at(API_PATHS.projectRoleRestore(projectId, roleId)), body),
     postAddTrigger: (pmId: PmId, body: AddTriggerRequest) => postJson<TriggerRecord>(at(API_PATHS.pmTriggers(pmId)), body),
-    putTriggerEnabled: (triggerId: TriggerId, enabled: boolean) =>
-      putJson<TriggerRecord>(at(API_PATHS.trigger(triggerId)), { enabled } satisfies SetTriggerEnabledRequest),
+    putTriggerEnabled: async (seen: TriggerRecord, enabled: boolean) => {
+      const link = deviceLinks.get(device);
+      const body = { enabled, toggleVersion: seen.toggleVersion } satisfies SetTriggerEnabledRequest;
+      try {
+        const result = await putJson<TriggerRecord>(at(API_PATHS.trigger(seen.id)), body);
+        if (seen.toggleVersion && deviceLinks.get(device) === link) link?.refreshTrigger?.(seen);
+        return result;
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 409 || error.status === 404) && deviceLinks.get(device) === link) {
+          link?.refreshTrigger?.(seen);
+        }
+        throw error;
+      }
+    },
     deleteTrigger: (triggerId: TriggerId) => request<void>(at(API_PATHS.trigger(triggerId)), { method: "DELETE" }),
     fetchModels: (options: { refresh?: typeof REFRESH_UNUSABLE } = {}) =>
       request<ModelsResponse>(at(options.refresh ? `${API_PATHS.models}?refresh=${options.refresh}` : API_PATHS.models), undefined, SLOW_API_REQUEST_TIMEOUT_MS),

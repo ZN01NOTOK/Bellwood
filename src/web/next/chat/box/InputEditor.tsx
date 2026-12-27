@@ -144,7 +144,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const isPm = view?.conversation.kind === "pm";
   const ofConversation = useMemo(() => (id === null ? undefined : conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined)), [id, client, isPm]);
   const suggest = useComposerSuggest({
-    source: router?.suggestions ?? ofConversation,
+    source: router?.suggestions ?? ofConversation, guardFileSelection: !router && id !== null,
     value,
     cursor,
     enabled: !isLocked,
@@ -161,7 +161,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
     onManageProviders,
   });
   const listId = useId();
-  const { menu } = suggest;
+  const { menu, waitingForFiles } = suggest;
   const rows = menu ? rowsOf(menu.kind, menu.items) : [];
   const active = rows.find((row) => row.id === String(menu?.activeIndex))?.id ?? null;
   // A half-typed command is not a message, while a file name in one is.
@@ -210,7 +210,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
 
   useComposerEscape(field, () => {
     if (isComposing.current) return false;
-    if (menu) {
+    if (menu || waitingForFiles) {
       suggest.dismiss();
       return true;
     }
@@ -265,7 +265,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const press: ButtonEvents = showsStop ? { onClick: stop.onStop } : guard("send", submit);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (isComposing.current || isComposingKey({ isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode })) return;
-    if ((rows.length > 0 || event.key === "Escape") && suggest.handleKey(event)) return event.preventDefault();
+    if ((rows.length > 0 || waitingForFiles || event.key === "Escape") && suggest.handleKey(event)) return event.preventDefault();
     if (event.key !== "Enter" || event.shiftKey || isTouch()) return;
     event.preventDefault();
     if (!event.repeat && isSettled(event)) submit();
@@ -283,9 +283,9 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   ) : undefined;
   return (
     <div ref={box} className="nc-input">
-      {menu && (
+      {(menu || waitingForFiles) && (
         <div className="nc-suggest">
-          <CommandList id={listId} label={LIST_LABEL[menu.kind]} items={rows} active={active} onActive={(row) => suggest.highlight(Number(row))} onPick={(row) => suggest.select(menu.items[Number(row)]!)} />
+          <CommandList id={listId} label={LIST_LABEL[menu?.kind ?? "file"]} fileState={waitingForFiles ? "waiting" : menu?.kind === "file" ? "ready" : undefined} items={rows} active={active} onActive={(row) => suggest.highlight(Number(row))} onPick={(row) => menu && suggest.select(menu.items[Number(row)]!)} />
         </div>
       )}
       <TargetMessageBox

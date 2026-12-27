@@ -162,7 +162,9 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
     onSelectTarget: router && ((key, text, at) => {
       if (needsChoice) staging.dismissNotice();
       router.onTarget(key);
-      write(text, at);
+      // Close suggestions over literal mentions without queuing a caret move for the next keystroke.
+      if (text === value) setCursor(at);
+      else write(text, at);
     }),
     onManageProviders,
   });

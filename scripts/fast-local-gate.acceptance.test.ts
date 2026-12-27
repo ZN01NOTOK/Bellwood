@@ -351,6 +351,7 @@ describe("fast local gate acceptance scenarios (new and changed behavior)", () =
       "test/eval/isolation.test.ts",
       "test/eval/cli.test.ts",
       "test/eval/selftest.test.ts",
+      "test/eval/selftest-memory.test.ts",
       "test/eval/fakes.test.ts",
       "test/eval/checks.test.ts",
       "src/guard.test.ts",
@@ -359,6 +360,7 @@ describe("fast local gate acceptance scenarios (new and changed behavior)", () =
       "test\\eval\\isolation.test.ts",
       "test\\eval\\cli.test.ts",
       "test\\eval\\checks.test.ts",
+      "test\\eval\\selftest-suite.ts",
     ];
 
     const winPlan = selectFastLocalTests({
@@ -382,6 +384,8 @@ describe("fast local gate acceptance scenarios (new and changed behavior)", () =
       "test/eval/checks.test.ts",
       "test/eval/cli.test.ts",
       "test/eval/isolation.test.ts",
+      "test/eval/selftest-memory.test.ts",
+      "test/eval/selftest.test.ts",
     ]);
   });
 

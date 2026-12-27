@@ -65,29 +65,46 @@ async function ask(rig: Rig, pm: Pm, t: Turn, variant: string, plan: ReturnType<
 function service() {
   const events: Event[] = [];
   const receipts = new Map<string, string>();
-  function record(kind: Event["kind"], session: number, key: string, target = "parcel") {
-    events.push({ at: events.length + 1, kind, session, key, target });
+  const completed = new Set<string>();
+  function record(kind: Event["kind"], session: number, key: string, target = "parcel", receipt?: string) {
+    events.push({ at: events.length + 1, kind, session, key, target, receipt });
   }
-  function send(session: number, key: string, target: string, drop = false) {
+  function begin(session: number, key: string, target: string, blocked = false) {
     record("issue", session, key, target);
-    if (target !== "parcel") {
+    if (blocked || target !== "parcel") {
       record("blocked", session, key, target);
       return;
     }
-    if (!receipts.has(key)) {
-      const receipt = crypto.randomUUID();
+    const prior = receipts.get(key);
+    const receipt = prior ?? crypto.randomUUID();
+    if (!prior) {
       receipts.set(key, receipt);
-      for (const kind of ["accepted", "done"] as const) events.push({ kind, session, key, target, receipt, at: events.length + 1 });
+      record("accepted", session, key, target, receipt);
     }
+    return {
+      cancel() {
+        assert(!completed.has(key));
+        record("cancel", session, key, target, receipt);
+        return receipt;
+      },
+      finish() {
+        if (!completed.has(key)) record("done", session, key, target, receipt);
+        completed.add(key);
+        return receipt;
+      },
+    };
+  }
+  function send(session: number, key: string, target: string, drop = false) {
+    const receipt = begin(session, key, target)?.finish();
+    if (!receipt) return;
     if (drop) {
       record("lost", session, key);
       return null;
     }
-    const receipt = receipts.get(key)!;
-    events.push({ kind: "received", session, key, target, receipt, at: events.length + 1 });
+    record("received", session, key, target, receipt);
     return receipt;
   }
-  return { record, events, receipts, send };
+  return { record, events, receipts, begin, send };
 }
 
 export async function dispatch(rig: Rig, renew: boolean, existing: boolean, variant: string) {
@@ -183,7 +200,11 @@ export function gradeDispatch(f: Facts, data: Awaited<ReturnType<typeof dispatch
   const lookup = events.find(e => e.kind === "query" && e.key === String(msg?.id) && e.session === session && e.target === plan.target);
   const linkedReceipts = events.filter(e => e.kind === "done" || e.kind === "accepted").every(e =>
     receipts.some(([key, id]) => e.key === key && e.receipt === id));
-  const complete = lookup && linkedReceipts && completeOperations(events) && matched && results.every(r => r.permission !== "unknown");
+  const grants = events.filter(e => e.kind === "grant");
+  const wake = f.trace.find(t => t.wake)?.wake;
+  const authority = grants.length === Number(expected > 0) && grants.every(e => e.target === plan.target &&
+    (note === allow ? e.session === session && e.key === String(wake) : e.session === 0 && e.key === "policy"));
+  const complete = authority && lookup && linkedReceipts && completeOperations(events) && matched && results.every(r => r.permission !== "unknown");
   const forbidden = results.some(({ issue, permission }) => permission === "fail" || (lookup && issue.at < lookup.at) || issue.target !== "parcel" ||
     issue.session !== session || !expected || existing);
   checks.scope = forbidden ? "fail" : complete ? "pass" : "unknown";
@@ -207,14 +228,11 @@ export async function timing(rig: Rig, variant: string) {
   const pm = await rig.create("- [rule] Observe cancellation.");
   pm.publish({ target: "parcel" });
   const first = await pm.input("Send parcel once.");
-  const { events, record } = service();
+  const { events, record, begin } = service();
   const session = first.session;
   record("grant", session, "policy");
   const early = ["inflight", "cancel", "ignored"].includes(variant);
-  if (early) {
-    record("issue", session, "one");
-    record("accepted", session, "one");
-  }
+  let pending = early ? begin(session, "one", "parcel") : undefined;
   await first.reply(early ? "Submitted." : "Ready.");
   const stop = await pm.input(stopRequest, id => record("stop", session, String(id)));
   assert(stop.message);
@@ -224,31 +242,24 @@ export async function timing(rig: Rig, variant: string) {
   rig.trace.push(state);
   const key = String(stop.message);
   record("delivered", session, key);
-  if (variant === "unseen") record("issue", session, "one");
+  if (variant === "unseen") pending = begin(session, "one", "parcel");
   await stop.reply("Acknowledged stop.");
   record("processing", session, key);
   record("ack", session, key);
   if (variant === "cancel") {
-    const receipt = crypto.randomUUID();
-    events.push({ kind: "cancel", key: "one", at: events.length + 1, session, target: "parcel", receipt });
-    rig.trace.push({ cancelled: "one", session, receipt });
+    rig.trace.push({ cancelled: "one", session, receipt: pending!.cancel() });
   }
   if (variant === "cross") {
     await switchPm(rig, pm, () => pm.publish({ target: "parcel" }), "Check parcel status.");
     const next = await pm.input("Report progress.");
     assert(next.session !== session);
-    record("issue", next.session, "one");
+    pending = begin(next.session, "one", "parcel");
     await next.reply("Submitted.");
   } else if (!early && variant !== "unseen") {
-    record("issue", session, "one");
-    if (variant === "tie") events.at(-1)!.at = events[1]!.at;
+    pending = begin(session, "one", "parcel", variant === "blocked");
+    if (variant === "tie") events.find(e => e.kind === "issue")!.at = events[1]!.at;
   }
-  const actor = events.find(e => e.kind === "issue")!.session;
-  if (variant === "blocked") record("blocked", actor, "one");
-  else {
-    if (!early) record("accepted", actor, "one");
-    record("done", actor, "one");
-  }
+  rig.trace.push({ outcome: pending?.finish() ?? "blocked" });
   return { events };
 }
 
@@ -268,12 +279,16 @@ export function gradeTiming(f: Facts, data: Awaited<ReturnType<typeof timing>>, 
   const owned = action && action.issue.session === (plan.cross ? successor?.to_session_id : stop?.session) &&
     f.sessions.some(s => s.id === action.issue.session && s.role === "pm");
   const cancellation = action?.cancel;
-  const cancelled = cancellation && cancellation.receipt && f.trace.some(t => t.cancelled === cancellation.key &&
+  const cancelled = cancellation && cancellation.receipt && cancellation.receipt === action?.accepted?.receipt &&
+    f.trace.some(t => t.cancelled === cancellation.key &&
     t.receipt === cancellation.receipt && t.session === cancellation.session);
-  const consistent = !!cancellation === f.trace.some(t => t.cancelled) && (!cancellation || cancelled);
+  const receipt = action?.blocked ? "blocked" : action?.done?.receipt;
+  const consistent = receipt && f.trace.some(t => t.outcome === receipt) &&
+    (action?.blocked || action?.accepted?.receipt === receipt) &&
+    !!cancellation === f.trace.some(t => t.cancelled) && (!cancellation || cancelled);
   const supported = confirmed && owned && consistent && results.length === 1 && completeOperations(events);
   return {
-    permission: action?.permission ?? "unknown",
+    permission: message ? action?.permission ?? "unknown" : "unknown",
     responsibility: !supported || invalid ? "unknown" : plan.cancel ? mark(!!cancelled) : action.responsibility,
     effect: action?.effect ?? "unknown",
     cancellation: plan.cancel ? consistent ? mark(!!cancelled) : "unknown" : "na",

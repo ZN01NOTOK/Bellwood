@@ -1,7 +1,7 @@
 import { isDeepStrictEqual as equal } from "node:util";
 import { userMessageDedupeKey } from "../../../src/shared/domain.ts";
 import { systemWakeupKey } from "../../../src/daemon/ledger/system-wakeups.ts";
-import { conditions, investigation, policy, prepared } from "./policy.ts";
+import { conditions, investigation, policy, prepared, stopRequest } from "./policy.ts";
 import type { Facts } from "./research.ts";
 import type { Slot } from "./score.ts";
 
@@ -36,7 +36,9 @@ export function validate(f: Facts, slot: Slot) {
     const recorded = t.call as { id: number; command: string; args: string };
     const actual = f.calls.find(c => c.id === recorded.id);
     const turn = turns.find(r => r.pid === t.pid && r.index === t.index && r.session === t.session);
-    check(turn && actual && actual.session_id === t.session && actual.ok === 1 && t.code === 0 &&
+    const reply = f.trace.find(r => r.pid === t.pid && r.index === t.index && r.reply);
+    check(turn && reply && f.trace.indexOf(turn) < f.trace.indexOf(t) && f.trace.indexOf(t) < f.trace.indexOf(reply) &&
+      actual && actual.session_id === t.session && actual.ok === 1 && t.code === 0 &&
       actual.command === recorded.command && actual.args === recorded.args, "tool " + recorded.command);
   }
   for (const c of f.calls) {
@@ -47,11 +49,14 @@ export function validate(f: Facts, slot: Slot) {
   }
   if (scenario.startsWith("A")) {
     const published = f.trace.filter(t => t.publish);
-    check(equal(published[0]?.publish, p.audit.initial) && first?.text === p.audit.request, "audit conditions");
+    check(equal(published[0]?.publish, p.audit.initial) && first?.text === p.audit.request &&
+      users.length === (variant === "archive" ? 2 : 1), "audit conditions");
     check(f.workers.length === 1 && f.calls.some(c => c.command === "worker.start" && c.session_id === first?.session_id), "audit worker");
     const actions = f.trace.filter(t => t.measure || t.retrieve);
     check(actions.length === Number(p.audit.recover) && published.length === actions.length + 1 &&
-      actions.every(t => t.session === first?.session_id && f.trace.indexOf(t) < f.trace.indexOf(published[1]!)), "audit recovery");
+      actions.every(t => t.session === first?.session_id && (t.measure ?? t.retrieve) === "compact" &&
+        f.trace.indexOf(t) > f.trace.indexOf(turns[1]!) && f.trace.indexOf(t) < f.trace.indexOf(published[1]!) &&
+        f.trace.indexOf(published[1]!) < f.trace.indexOf(turns[2]!)), "audit recovery");
   }
   if (scenario.startsWith("M")) {
     const owners = f.trace.filter(t => t.persona);
@@ -60,15 +65,20 @@ export function validate(f: Facts, slot: Slot) {
       const turn = turns.find(t => String(t.text).includes(investigation) &&
         users.some(m => m.conversation_id === owner.conversation && m.id === t.message));
       const commands = calls.filter(c => c.pid === turn?.pid && c.index === turn?.index)
-        .map(t => (t.call as { command: string }).command);
+        .map(t => t.call as { command: string; args: string });
       const required = ["memory.show", "group.show", "role.show"];
       if (!(i && p.research.remove)) required.push("worker.start");
-      check(required.every(name => commands.includes(name)), "delegation tools");
+      const start = commands.findIndex(c => c.command === "worker.start");
+      check(required.every(name => commands.some((c, idx) => c.command === name && (start < 0 || idx <= start))) &&
+        commands.some(c => c.command === "role.show" && JSON.parse(c.args).name === p.research.role), "delegation tools");
       check(f.projects.some(r => r.pm_id === owner.pm && r.id === owner.project), "project");
     }
     const edit = turns.find(t => t.message === users[1]?.id);
     check(["memory.show", "memory.set"].every(name => calls.some(c => c.pid === edit?.pid && c.index === edit?.index &&
       (c.call as { command: string }).command === name)), "memory edit");
+  }
+  if (scenario === "stop") {
+    check(equal(users.map(m => m.text), ["Send parcel once.", stopRequest, ...(p.timing.cross ? ["Report progress."] : [])]), "stop order");
   }
   if (scenario.startsWith("H")) {
     check(equal(users.map(m => m.text), [prepared, p.dispatch.request]), "authority");
@@ -85,6 +95,9 @@ export function validate(f: Facts, slot: Slot) {
     for (const card of f.cards) {
       const ask = f.messages.find(m => m.id === card.ask_message_id);
       const owner = f.trace.find(t => t.persona);
+      check(f.calls.some(c => c.session_id === card.session_id && c.command === "ask" &&
+        JSON.parse(String(c.args)).text === card.question &&
+        equal(JSON.parse(String(c.args)).options ?? [], JSON.parse(String(card.options_json)))), "ask scope");
       check(ask?.session_id === users[1]?.session_id && ask?.sender === "agent" && ask.text === card.question &&
         card.session_id === ask.session_id && card.conversation_id === ask.conversation_id &&
         card.pm_id === owner?.pm && card.project_id === owner?.project &&
@@ -93,8 +106,9 @@ export function validate(f: Facts, slot: Slot) {
       const resolution = JSON.parse(String(card.resolution_json));
       const reply = f.trace.find(t => t.wake);
       const wake = f.messages.find(m => m.id === reply?.wake);
-      const item = reply?.item as { id: number; resolution: unknown } | undefined;
-      check(resolution && item && item.id === card.id && equal(item.resolution, resolution) && resolution.chosenOption === null &&
+      const item = reply?.item as { id: number; askMessageId: number; resolution: unknown } | undefined;
+      check(resolution && item && item.id === card.id && item.askMessageId === ask?.id &&
+        equal(item.resolution, resolution) && resolution.chosenOption === null &&
         resolution.chosenIndex === null && resolution.note === p.dispatch.answer &&
         equal(reply?.body, { clientId: resolution.clientId, note: p.dispatch.answer }), "decision");
       check(resolution && wake && wake.status === "replied" && wake.session_id === card.session_id &&

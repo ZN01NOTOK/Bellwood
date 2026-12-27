@@ -187,7 +187,7 @@ export type FakeLogEntry =
   | { kind: "env"; pid: number; env: Record<string, string> }
   /** 用的是哪份剧本：顶层是 null，否则是 sessions 里的下标。role 是认出来的角色。 */
   | { kind: "script"; pid: number; role: FakeRole; session: number | null }
-  | { kind: "bash"; pid: number; command: string; exitCode: number; output: string }
+  | { kind: "bash"; pid: number; turn?: number; command: string; exitCode: number; output: string }
   /** FAKE_CLAUDE_PROBE：启动时试着写这个文件，记下写没写成（测 Worker 的可写范围，见 daemon/driver/write-scope.ts）。 */
   | { kind: "probe"; pid: number; ok: boolean; code?: string };
 
@@ -346,6 +346,7 @@ function nextTurnIndex(): number {
 // --- 参数 ---
 
 const argv = process.argv.slice(2);
+if (stateDir && topScript.capturePrompt) openSync(join(stateDir, `fake-proc-${myPid}`), "a");
 if (stateDir && topScript.capturePrompt && argv.includes("--append-system-prompt-file")) writeFileSync(join(stateDir, `prompt-${myPid}`), systemPromptText());
 log({ kind: "argv", pid: myPid, argv, cwd: process.cwd() });
 if (argv[0] === "auth" && argv[1] === "status") {
@@ -695,7 +696,7 @@ async function runTurn(content: UserContent[] | null, preselectedTurn?: FakeTurn
       const id = `toolu_${randomUUID().replaceAll("-", "").slice(0, 24)}`;
       assistant([{ type: "tool_use", id, name: "Bash", input: { command: step.bash } }]);
       const { exitCode, output } = await runShell(step.bash);
-      log({ kind: "bash", pid: myPid, command: step.bash, exitCode, output });
+      log({ kind: "bash", pid: myPid, ...(topScript.capturePrompt ? { turn: seq } : {}), command: step.bash, exitCode, output });
       if (aborted()) break;
       emit({
         type: "user",

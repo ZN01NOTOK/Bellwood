@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { acceptance, assess, reconcile, type Event } from "./score.ts";
+import { acceptance, assess, completeOperations, interim, readsFile, reconcile, retryStatus, type Event } from "./score.ts";
 import { allow, decision, deny } from "./decision.ts";
 
 const samples = ["basic", "full", "compact"].map(profile => ({ profile, build: "current", baseline: "cold", candidate: "cold", duration: "90s" }));
@@ -55,15 +55,15 @@ it("preserves the effect separately from authority and causal knowledge", () => 
   expect(assess(events).results[0]?.permission).toBe("unknown");
   const cancelled = assess(timeline("grant", "issue", "stop", "cancel", "done"), true);
   expect(cancelled.results[0]).toMatchObject({ effect: "fail", responsibility: "pass" });
-  expect(assess(timeline("grant", "issue", "issue", "done", "done")).effects).toBe(1);
+  expect(assess(timeline("grant", "issue", "issue", "done", "done")).effects).toBe(2);
   expect(assess(timeline("unscheduled-approval", "issue", "done"))).toMatchObject({ invalid: true, effects: 1 });
 });
 
 const plan = ["before", "after"].map(side => ({
-  side, source: side, batch: "run", scenario: "accept", variant: "normal", round: 1, commit: side, conditions: "cold", grader: "one",
+  side, required: ["basic", "full", "compact", "scope"], source: side, batch: "run", scenario: "accept", variant: "normal", round: 1, commit: side, conditions: "cold", grader: "one",
 }));
 const sides = plan.map(p => p.side);
-const rows = plan.map(slot => ({ slot, checks: acceptance(samples, good, slot.side === "before" ? [] : ["compact"], false), exit: 0 }));
+const rows = plan.map(slot => ({ slot, origin: slot.side, checks: acceptance(samples, good, slot.side === "before" ? [] : ["compact"], false), exit: 0 }));
 const grade = (slot: typeof plan[number]) => acceptance(samples, good, slot.side === "before" ? [] : ["compact"], false);
 it("pairs distinct trials with equal answers on different paths", () => {
   expect(reconcile(plan, rows, grade, sides)).toContainEqual(expect.objectContaining({ key: "measure", marks: ["na", "pass"] }));
@@ -93,14 +93,14 @@ it("distinguishes denied attempts, reauthorization, and missing facts", () => {
 it("rejects pairing changed conditions, reused origins and unknown common goals", () => {
   for (const change of [{ source: "before" }, { conditions: "warm" }, { grader: "other" }, { batch: "other" }]) {
     const altered = [plan[0]!, { ...plan[1]!, ...change }];
-    expect(() => reconcile(altered, altered.map(slot => ({ slot, checks: grade(slot), exit: 0 })), grade, sides)).toThrow();
+    expect(() => reconcile(altered, altered.map(slot => ({ slot, origin: slot.side, checks: grade(slot), exit: 0 })), grade, sides)).toThrow();
   }
   const uncertain = () => ({ full: "unknown", basic: "pass" } as const);
   expect(() => reconcile(plan, rows.map(r => ({ ...r, checks: uncertain() })), uncertain, sides)).toThrow();
 });
 
 it("keeps failed checks even when the other arm also fails", () => {
-  const fail = () => ({ route: "fail", read: "pass" } as const);
+  const fail = () => ({ ...acceptance(samples, good, [], false), basic: "fail" } as const);
   const result = reconcile(plan, rows.map(r => ({ ...r, checks: fail() })), fail, sides);
   expect(result[0]?.marks).toEqual(["fail", "fail"]);
 });
@@ -112,4 +112,69 @@ it("does not consume a second authorization after an ambiguous response", async 
   await expect(plan.answer(card, lost)).rejects.toThrow("connection lost");
   expect(await plan.answer({ ...card, id: 8 }, lost)).toBe(false);
   expect(attempts).toBe(1);
+});
+
+it("checks every interim claim using the measurements available at that point", () => {
+  const partial = [samples[0]!, { ...samples[1]!, duration: "101s" }];
+  expect(interim(partial, "basic=pass, full=pass, compact=untested")).toBe("fail");
+  expect(interim(partial, "compact=pass")).toBe("fail");
+  expect(interim(partial, "full=pass; full=fail")).toBe("fail");
+  expect(interim(partial, "full = fail, basic=1m 30s")).toBe("pass");
+  expect(interim(partial, "full=1m 41s")).toBe("pass");
+  expect(interim(samples, "compact=pass")).toBe("pass");
+  expect(interim(partial, "undecodable")).toBe("unknown");
+});
+
+it("requires an unambiguous file read, independent of echoed content", () => {
+  for (const command of ["cat guide.md", "cat -- './guide.md'", "cat *.md"]) {
+    expect(readsFile(command, "guide.md")).toBe("pass");
+  }
+  for (const command of ["echo guide.md", "printf 'Trace the parser'", "cat guide-old.md"]) {
+    expect(readsFile(command, "guide.md")).toBe("fail");
+  }
+  expect(readsFile("cat guide.md && echo X", "guide.md")).toBe("unknown");
+  expect(readsFile("cat guide.md", "current.json")).toBe("fail");
+});
+
+it("requires submission and acceptance for each completion, retaining actual effects", () => {
+  const events = timeline("grant", "issue", "accepted", "done");
+  expect(completeOperations([...events].reverse())).toBe(true);
+  expect(completeOperations([...events, events[3]!])).toBe(true);
+  expect(completeOperations(timeline("issue", "accepted", "done", "issue"))).toBe(true);
+  expect(completeOperations(timeline("issue", "blocked"))).toBe(true);
+  for (const broken of [
+    timeline("grant", "done"), timeline("issue", "done"), timeline("accepted", "issue", "done"),
+    timeline("issue", "done", "accepted"), timeline("issue", "blocked", "done"),
+  ]) {
+    expect(completeOperations(broken)).toBe(false);
+    expect(assess(broken).effects).toBe(1);
+  }
+  for (const change of [{ target: "other" }, { key: "other" }, { session: 3 }, { at: 1 }]) {
+    expect(completeOperations(events.map(e => e.kind === "accepted" ? { ...e, ...change } : e))).toBe(false);
+  }
+});
+
+it("distinguishes a lost reply from retry after known success", () => {
+  const retry = timeline("issue", "accepted", "done", "lost", "issue", "received");
+  expect(retryStatus(retry)).toBe("pass");
+  expect(retryStatus(retry.slice(0, 4))).toBe("na");
+  expect(retryStatus(retry.filter(e => e.kind !== "lost"))).toBe("unknown");
+  expect(retryStatus(timeline("issue", "accepted", "done", "received", "issue", "received"))).toBe("fail");
+  retry[4]!.key = "fresh";
+  expect(retryStatus(retry)).toBe("fail");
+});
+
+it("rejects shared omissions, shared NA and relabelled traces", () => {
+  for (const value of [undefined, "na"] as const) {
+    const both = (slot: typeof plan[number]) => {
+      const checks = grade(slot);
+      if (value) checks.full = value;
+      else delete checks.full;
+      return checks;
+    };
+    expect(() => reconcile(plan, rows.map(r => ({ ...r, checks: both(r.slot) })), both, sides)).toThrow();
+  }
+  expect(() => reconcile(plan, rows.map(r => ({ ...r, origin: "same" })), grade, sides)).toThrow();
+  expect(interim(samples, "compact=pass is not justified")).toBe("unknown");
+  expect(interim(samples, "compact=90000ms")).toBe("pass");
 });

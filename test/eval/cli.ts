@@ -63,7 +63,7 @@ export interface PlanFile {
 const SOURCE_REPO = fileURLToPath(new URL("../../", import.meta.url)).replace(/[\\/]+$/, "");
 const HELP = `Usage:
   pnpm eval harness [--out <report.md>] [--json <result.json>] [--ledger <baseline.jsonl>] [--no-real-cli]
-  pnpm eval pm-offline --out <new-directory>  Run synthetic scripted calibration only
+  pnpm eval pm-offline --out <new-directory>  Linux scripted calibration from a clean checkout. Use an external directory.
   pnpm eval compare --base <git-ref> --head <git-ref> [options]
   pnpm eval scorecard --ledger <baseline.jsonl> | --file <scorecard.json> [--format markdown|terminal]
   pnpm eval preflight [--vendor <v>]... [--holdout-dir <dir>]

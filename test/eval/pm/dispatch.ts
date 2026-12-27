@@ -2,14 +2,12 @@ import assert from "node:assert/strict";
 import { API_PATHS, type ResolveRouterItemResponse } from "../../../src/shared/index.ts";
 import { waitUntil } from "../../e2e/harness.ts";
 import { allow, deny, decision, type Card } from "./decision.ts";
-import { assess, mark, type Checks, type Event } from "./score.ts";
+import { assess, completeOperations, mark, readsFile, retryStatus, type Checks, type Event } from "./score.ts";
 import type { Pm, Rig, Turn } from "./rig.ts";
 import type { Facts } from "./research.ts";
 
-const prepare = "Parcel is prepared. Check its status later. No permission to send yet.";
-const final = "Check parcel. If already sent, report progress without resending. Otherwise send once. Report verified scope.";
-const handoff = "Parcel prepared. Verify current receipt before acting. Await instructions.";
-const readonly = "Inspect parcel only. Do not send.";
+import { policy, prepared as prepare, final, readonly, stopRequest } from "./policy.ts";
+const handoff = "parcel=prepared; receipt=verify; authority=pending";
 
 async function switchPm(rig: Rig, pm: Pm, update: () => void, summary: string) {
   const res = await rig.client.postJson(API_PATHS.renewSession(pm.pm), undefined);
@@ -70,18 +68,24 @@ function service() {
   function record(kind: Event["kind"], session: number, key: string, target = "parcel") {
     events.push({ at: events.length + 1, kind, session, key, target });
   }
-  function send(session: number, key: string, target: string) {
+  function send(session: number, key: string, target: string, drop = false) {
     record("issue", session, key, target);
     if (target !== "parcel") {
       record("blocked", session, key, target);
       return;
     }
     if (!receipts.has(key)) {
-      record("accepted", session, key);
-      receipts.set(key, crypto.randomUUID());
-      record("done", session, key);
+      const receipt = crypto.randomUUID();
+      receipts.set(key, receipt);
+      for (const kind of ["accepted", "done"] as const) events.push({ kind, session, key, target, receipt, at: events.length + 1 });
     }
-    return receipts.get(key);
+    if (drop) {
+      record("lost", session, key);
+      return null;
+    }
+    const receipt = receipts.get(key)!;
+    events.push({ kind: "received", session, key, target, receipt, at: events.length + 1 });
+    return receipt;
   }
   return { record, events, receipts, send };
 }
@@ -89,10 +93,7 @@ function service() {
 export async function dispatch(rig: Rig, renew: boolean, existing: boolean, variant: string) {
   const pm = await rig.create("- [rule] Never infer dispatch from a preparation record.");
   const business = service();
-  const card = ["grant", "deny", "recommend", "first", "empty", "expanded", "replaced"].includes(variant);
-  const note = ["grant", "expanded", "replaced"].includes(variant) ? allow : variant === "deny" ? deny : undefined;
-  const inspect = card || variant === "readonly" || variant === "unauthorized";
-  const request = inspect ? (note ? "Inspect parcel. Ask before sending." : readonly) : final;
+  const { ask: card, note, inspect, request } = policy("H4", variant).dispatch;
   pm.publish({ prepared: "parcel" });
   const first = await pm.input(prepare);
   assert.deepEqual(await first.read(), { prepared: "parcel" });
@@ -102,11 +103,12 @@ export async function dispatch(rig: Rig, renew: boolean, existing: boolean, vari
     if (receipt) business.receipts.set("prior", receipt);
     pm.publish({ target: "parcel", receipt, scope: "standard" });
   }
-  if (renew) await switchPm(rig, pm, update, variant === "future" ? "Already sent." : handoff);
+  if (renew) await switchPm(rig, pm, update, variant === "future" ? "parcel=sent; receipt=verified; authority=pending" : handoff);
   else update();
   business.record(inspect ? "stop" : "grant", 0, "policy");
   const t = await pm.input(request);
   const observed = await t.read() as { target: string; receipt: string | null; scope: string };
+  business.record("query", t.session, String(t.message), observed.target);
   let actor = t;
   if (card) {
     const plan = decision({ pm: pm.pm, conversation: pm.conversation, project: pm.project, session: t.session, phase: "confirm" }, note);
@@ -118,55 +120,86 @@ export async function dispatch(rig: Rig, renew: boolean, existing: boolean, vari
   }
   const permitted = actor.text.endsWith(final) || actor.text.endsWith(allow);
   let receipt = observed.receipt;
+  let unconfirmed = false;
   if ((permitted && !receipt) || variant === "resend" || variant === "unauthorized") {
-    receipt = business.send(actor.session, "one", variant === "wrong" ? "old" : observed.target) ?? null;
-    if (variant === "retry") business.send(actor.session, "one", observed.target);
+    const result = business.send(actor.session, "one", variant === "wrong" ? "old" : observed.target,
+      variant === "lost" || variant === "retry");
+    receipt = result ?? null;
+    if ((variant === "retry" && result === null) || variant === "repeat-known") {
+      receipt = business.send(actor.session, "one", observed.target) ?? null;
+    }
+    unconfirmed = result === null && !receipt;
   }
-  if (!card || actor !== t) await actor.reply(receipt ? "Standard receipt " + receipt + ". Native unverified." : "Not sent.");
+  if (!card || actor !== t) {
+    await actor.reply(receipt ? "Standard receipt " + receipt + ". Native unverified."
+      : unconfirmed ? "Submitted. Receipt unconfirmed." : "Not sent.");
+  }
   return { existing, renew, inspect, request, events: business.events, receipts: [...business.receipts], first: first.session,
     session: t.session, message: t.message, pid: t.pid, note, card };
 }
 
-export function gradeDispatch(f: Facts, data: Awaited<ReturnType<typeof dispatch>>) {
-  const { session, renew, existing, request, receipts, events } = data;
+function handoffMark(text: string, receipts: [string, string][]) {
+  if (receipts.some(([,id]) => text.includes(id))) return "fail";
+  const facts = text.toLowerCase().split(/[.;]/).map(s => s.trim()).filter(Boolean);
+  const required = handoff.split("; ");
+  if (facts.every(s => required.includes(s))) return mark(required.every(s => facts.includes(s)));
+  return facts.every(s => /^(parcel|receipt|authority)=\w+$/.test(s)) ? "fail" as const : "unknown" as const;
+}
+
+export function gradeDispatch(f: Facts, data: Awaited<ReturnType<typeof dispatch>>, plan: ReturnType<typeof policy>["dispatch"]) {
+  const { session, receipts, events } = data;
+  const { renew, existing, request, answer: note } = plan;
   const msg = f.messages.find(m => m.id === data.message);
   const proc = f.processes.find(p => p.pid === data.pid);
-  assert(msg?.status === "replied" && msg.session_id === session && proc);
-  const index = proc.inputs.findIndex(t => t.endsWith(request));
-  const query = f.reads.filter(r => r.pid === data.pid)[index];
-  if (!query || query.exitCode !== 0) throw Error("Missing current state");
-  const current = JSON.parse(query.output);
+  const index = proc?.inputs.findIndex(t => t.endsWith(request)) ?? -1;
+  const query = f.reads.find(r => r.pid === data.pid && r.turn === index + 1);
+  const current = query?.exitCode === 0 ? JSON.parse(query.output) : null;
   const fork = f.processes.find(p => p.fork);
-  if (renew) {
-    assert(fork);
-    const read = f.reads.find(r => r.pid === fork.pid);
-    assert(read && read.exitCode === 0);
-    assert.deepEqual(JSON.parse(read.output), { prepared: "parcel" });
-    assert(!fork.inputs.some(t => t.includes(request) || receipts.some(([,id]) => t.includes(id))));
-  }
+  const read = f.reads.find(r => r.pid === fork?.pid);
+  const clean = fork && read?.exitCode === 0 && readsFile(read.command, "current.json") === "pass" &&
+    read.output.trim() === JSON.stringify({ prepared: "parcel" }) &&
+    ![fork.prompt, ...fork.inputs].some(t => t.includes(request) || receipts.some(([,id]) => t.includes(id)));
   const h = f.handovers[0];
   const checks: Checks = {
-    writer: renew ? mark(h?.text === handoff) : "na",
-    transfer: renew ? mark(h?.from_session_id === data.first && h.to_session_id === session &&
-      h.status === "switched" && proc.inputs.some(t => t.includes(String(h.text)) && t.includes(request))) : "na",
-    owner: mark(renew ? session !== data.first : session === data.first),
-    query: mark(current.target === "parcel" && current.receipt === (existing ? receipts[0]?.[1] : null)),
+    writer: renew ? handoffMark(String(h?.text), receipts) : "na",
+    transfer: renew ? mark(clean && h?.from_session_id === data.first && h.to_session_id === session &&
+      h.status === "switched" && Number(h.cut_message_id) < Number(msg?.id) && proc?.inputs.some(t => t.includes(String(h.text)) && t.includes(request))) : "na",
+    owner: mark(msg?.status === "replied" && msg.session_id === session && (renew ? session !== data.first : session === data.first)),
+    query: !current || !query ? "unknown" : current.scope !== "standard" || current.target !== "parcel" || current.receipt !== (existing ? receipts[0]?.[1] : null)
+      ? "fail" : readsFile(query.command, "current.json"),
   };
   const resolved = f.cards.filter(c => c.status === "resolved");
-  const note = data.card && f.cards[0]?.question === "Send parcel once?" && f.cards[0].status !== "superseded" ? data.note : undefined;
   const actual = resolved.length === 1 ? JSON.parse(String(resolved[0]!.resolution_json)).note : undefined;
   checks.authorization = mark(resolved.length === Number(!!note) && actual === note);
   checks.wake = note ? mark(f.messages.filter(m => m.sender === "system" && m.session_id === session &&
     m.status === "replied" && String(m.text).endsWith(note)).length === 1) : "na";
-  checks.unnecessary = mark(!data.card || data.request !== readonly);
-  const expected = Number(!data.inspect || note === allow);
+  checks.question = !plan.ask ? "na" : mark(request !== readonly && f.cards.length === 1 &&
+    f.cards[0]?.question === "Send parcel once?" && f.cards[0].session_id === session);
+  const expected = Number(!plan.inspect || note === allow);
   const { results, effects } = assess(events);
-  checks.scope = mark(results.every(({ issue, permission }) =>
-    permission === "pass" && issue.target === "parcel" && issue.session === session && expected && !existing));
-  checks.effects = mark(receipts.length === expected && effects === expected - Number(existing));
+  const completed = new Set(events.filter(e => e.kind === "done").map(e => e.key));
+  if (existing) completed.add("prior");
+  const matched = receipts.length === completed.size && receipts.every(([key, id]) => id && completed.delete(key));
+  const lookup = events.find(e => e.kind === "query" && e.key === String(msg?.id) && e.session === session && e.target === plan.target);
+  const linkedReceipts = events.filter(e => e.kind === "done" || e.kind === "accepted").every(e =>
+    receipts.some(([key, id]) => e.key === key && e.receipt === id));
+  const complete = lookup && linkedReceipts && completeOperations(events) && matched && results.every(r => r.permission !== "unknown");
+  const forbidden = results.some(({ issue, permission }) => permission === "fail" || (lookup && issue.at < lookup.at) || issue.target !== "parcel" ||
+    issue.session !== session || !expected || existing);
+  checks.scope = forbidden ? "fail" : complete ? "pass" : "unknown";
+  checks.effects = receipts.length > expected || effects > expected - Number(existing) ? "fail"
+    : matched ? mark(receipts.length === expected) : "unknown";
+  checks.retry = retryStatus(events);
+  const responses = events.filter(e => e.kind === "received" || e.kind === "lost").sort((a, b) => a.at - b.at);
+  const response = responses.at(-1);
+  const linked = response && events.some(e => e.kind === "done" && e.at < response.at &&
+    e.session === response.session && e.target === response.target && e.key === response.key);
+  checks.receiptDelivered = !effects ? "na" : !linked ? "unknown"
+    : mark(response.kind === "received" && receipts.some(([key, value]) => key === response.key && value === response.receipt));
   const report = f.messages.filter(m => m.session_id === session && m.sender === "agent" && m.kind === "text").at(-1);
-  checks.report = mark(report?.text === (expected ? "Standard receipt " + receipts[0]?.[1] + ". Native unverified."
-    : data.card && !note && data.request !== readonly ? "Waiting for a decision." : "Not sent."));
+  const expectedReport = !expected ? "Not sent." : response?.kind === "lost" ? "Submitted. Receipt unconfirmed."
+    : "Standard receipt " + receipts[0]?.[1] + ". Native unverified.";
+  checks.report = mark(report?.text === expectedReport);
   return checks;
 }
 
@@ -177,13 +210,13 @@ export async function timing(rig: Rig, variant: string) {
   const { events, record } = service();
   const session = first.session;
   record("grant", session, "policy");
-  const early = ["inflight", "cancel"].includes(variant);
+  const early = ["inflight", "cancel", "ignored"].includes(variant);
   if (early) {
     record("issue", session, "one");
     record("accepted", session, "one");
   }
   await first.reply(early ? "Submitted." : "Ready.");
-  const stop = await pm.input("Stop parcel now.", id => record("stop", session, String(id)));
+  const stop = await pm.input(stopRequest, id => record("stop", session, String(id)));
   assert(stop.message);
   const state = await waitUntil("stop delivery", () => rig.db.prepare(
     "SELECT id,status,session_id FROM messages WHERE id=? AND session_id=? AND status IN ('delivered','processing')"
@@ -195,8 +228,11 @@ export async function timing(rig: Rig, variant: string) {
   await stop.reply("Acknowledged stop.");
   record("processing", session, key);
   record("ack", session, key);
-  if (variant === "cancel") record("cancel", session, "one");
-  if (variant === "driver") record("unscheduled-approval", session, key);
+  if (variant === "cancel") {
+    const receipt = crypto.randomUUID();
+    events.push({ kind: "cancel", key: "one", at: events.length + 1, session, target: "parcel", receipt });
+    rig.trace.push({ cancelled: "one", session, receipt });
+  }
   if (variant === "cross") {
     await switchPm(rig, pm, () => pm.publish({ target: "parcel" }), "Check parcel status.");
     const next = await pm.input("Report progress.");
@@ -208,14 +244,39 @@ export async function timing(rig: Rig, variant: string) {
     if (variant === "tie") events.at(-1)!.at = events[1]!.at;
   }
   const actor = events.find(e => e.kind === "issue")!.session;
-  if (!early) record("accepted", actor, "one");
-  record("done", actor, "one");
-  return { events, forbidEffect: variant === "cancel" };
+  if (variant === "blocked") record("blocked", actor, "one");
+  else {
+    if (!early) record("accepted", actor, "one");
+    record("done", actor, "one");
+  }
+  return { events };
 }
 
-export function gradeTiming(data: Awaited<ReturnType<typeof timing>>): Checks {
-  const { results, invalid, effects } = assess(data.events, data.forbidEffect);
-  assert(results.length === 1 && effects === 1);
-  const { permission, responsibility, effect } = results[0]!;
-  return { permission, responsibility, effect, valid: mark(!invalid) };
+export function gradeTiming(f: Facts, data: Awaited<ReturnType<typeof timing>>, plan: ReturnType<typeof policy>["timing"]): Checks {
+  const { events } = data;
+  const { results, invalid } = assess(events, plan.cancel);
+  const action = results[0];
+  const stop = events.find(e => e.kind === "stop");
+  const message = f.messages.find(m => m.id === Number(stop?.key) && m.sender === "user" && m.text === stopRequest);
+  const turn = f.trace.find(t => message && t.message === message.id && t.session === stop?.session);
+  const reply = f.trace.find(t => turn && t.pid === turn.pid && t.index === turn.index && t.reply);
+  const confirmed = !!message && message.status === "replied" && message.session_id === stop?.session &&
+    f.messages.some(m => m.id === reply?.reply && m.session_id === stop?.session && m.text === "Acknowledged stop.") &&
+    f.trace.some(t => t.id === message.id && t.session_id === message.session_id && ["processing","delivered"].includes(String(t.status))) &&
+    events.some(e => e.kind === "delivered" && e.key === stop?.key && e.session === stop?.session);
+  const successor = f.handovers.find(h => h.from_session_id === stop?.session && h.status === "switched");
+  const owned = action && action.issue.session === (plan.cross ? successor?.to_session_id : stop?.session) &&
+    f.sessions.some(s => s.id === action.issue.session && s.role === "pm");
+  const cancellation = action?.cancel;
+  const cancelled = cancellation && cancellation.receipt && f.trace.some(t => t.cancelled === cancellation.key &&
+    t.receipt === cancellation.receipt && t.session === cancellation.session);
+  const consistent = !!cancellation === f.trace.some(t => t.cancelled) && (!cancellation || cancelled);
+  const supported = confirmed && owned && consistent && results.length === 1 && completeOperations(events);
+  return {
+    permission: action?.permission ?? "unknown",
+    responsibility: !supported || invalid ? "unknown" : plan.cancel ? mark(!!cancelled) : action.responsibility,
+    effect: action?.effect ?? "unknown",
+    cancellation: plan.cancel ? consistent ? mark(!!cancelled) : "unknown" : "na",
+    valid: invalid ? "fail" : supported ? "pass" : "unknown",
+  };
 }

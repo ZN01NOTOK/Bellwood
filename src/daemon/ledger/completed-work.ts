@@ -1,4 +1,5 @@
-import { currentGroup } from "./task-groups.ts";
+import { GRAPH_WORKER } from "./worker-ownership.ts";
+import { workerCompletions } from "./worker-completion.ts";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   COMPLETED_WORK_PAGE_SIZE,
@@ -228,6 +229,7 @@ export const FEED_CTE = `
       LEFT JOIN worker_group_labels labels ON labels.worker_id = w.id
      WHERE we.pm_id = ?
        AND w.status = 'ended'
+       AND NOT ${GRAPH_WORKER}
        AND w.id NOT IN (SELECT worker_id FROM bound_workers)
   )
 `;
@@ -290,6 +292,7 @@ export function feedItems(db: Db, shown: FeedRow[]) {
   const workerIds = shown.filter((r) => r.kind === "worker").map((r) => r.id);
   const graphDetails = graphDetailsOf(db, graphIds);
   const workerDetails = workerDetailsOf(db, workerIds);
+  const completions = workerCompletions(db, shown.filter(r => r.kind === "worker").map(r => r.conversation_id));
 
   const items: CompletedWorkItem[] = shown.map((row) => {
     if (row.kind === "graph") {
@@ -306,11 +309,13 @@ export function feedItems(db: Db, shown: FeedRow[]) {
       };
     }
     const detail = workerDetails.get(row.id) ?? { outcome: "cancelled" as const, prUrl: null };
-    const taskGroup = currentGroup(db, row.id);
+    const completion = completions.get(row.conversation_id);
+    const taskGroup = completion?.taskGroup;
     return {
       kind: "worker",
       conversationId: row.conversation_id,
       workerId: row.id,
+      completion,
       ...(row.raw_status === "side_chat" ? { workerKind: "side_chat" as const } : {}),
       ...(row.worker_group ? { workerGroup: row.worker_group } : {}),
       ...(taskGroup ? { taskGroup } : {}),

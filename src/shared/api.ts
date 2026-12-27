@@ -1,4 +1,5 @@
-import type { TaskGroup, WorkQuery, WorkCapabilities } from "./task-groups.ts";
+import type { TaskGroup, WorkQuery, WorkCapabilities, WorkerCompletion } from "./task-groups.ts";
+import type { ChangeCursor } from "./change-stream.ts";
 import type {
   Conversation,
   ConversationId,
@@ -236,6 +237,7 @@ export interface ConversationSnapshot {
   turns?: readonly TurnSummary[];
   workerId?: WorkerId;
   workerEnded?: boolean;
+  completion?: WorkerCompletion;
   workerLine?: WorkerLineSummary;
   workerBranch?: string | null;
   workerWorkspace?: WorkerWorkspace;
@@ -270,7 +272,7 @@ export interface StateSnapshot {
 
 export type LedgerSnapshot = Omit<StateSnapshot, "server" | "bootId">;
 
-export interface ConversationsLookup {
+export interface ConversationsLookup extends Partial<ChangeCursor> {
   conversations: ConversationSnapshot[];
   sessions: SessionState[];
 }
@@ -615,8 +617,8 @@ export interface ChangeDataMap {
   "router.command.updated": { command: RouterCommandRecord };
   "task_graph.created": { graph: TaskGraph };
   "task_graph.updated": { graph: TaskGraph };
-  "turn.updated": { turn: TurnSummary };
-  "worker.ended": { conversationId: ConversationId; workerId: WorkerId; pmId: PmId; endedAt: number };
+  "turn.updated": { turn: TurnSummary; completion?: WorkerCompletion };
+  "worker.ended": { conversationId: ConversationId; workerId: WorkerId; pmId: PmId; endedAt: number; completion?: WorkerCompletion };
 }
 
 export type Change = {
@@ -876,6 +878,7 @@ export type CompletedWorkItem =
     }
   | {
       kind: "worker";
+      completion?: WorkerCompletion;
       conversationId: ConversationId;
       workerId: WorkerId;
       workerKind?: WorkerKind;
@@ -887,7 +890,7 @@ export type CompletedWorkItem =
       prUrl: string | null;
     };
 
-export interface CompletedWorkPage {
+export interface CompletedWorkPage extends Partial<ChangeCursor> {
   /** Newest finishedAt first; ties break by kind then id, descending, so pages never overlap or skip. */
   items: CompletedWorkItem[];
   /** Finished graphs plus finished standalone Workers for this PM, counted when the page was read. */

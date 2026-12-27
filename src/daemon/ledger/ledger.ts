@@ -6,6 +6,7 @@ import { workCapabilities } from "./trigger-event-gate.ts";
 import { matchTriggerEventIn } from "./trigger-event-match.ts";
 import { publishTriggerResultsIn } from "./trigger-event-summary.ts";
 import { reconcileTriggerWakesIn } from "./trigger-wake-currency.ts";
+import { attachCompletions } from "./worker-completion.ts";
 import { installResourceGuard } from "./workers/resources.ts";
 import { installGraphEvidence } from "./task-groups.ts";
 import { createPmDelivery } from "./pm-delivery.ts";
@@ -542,7 +543,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     turns: () => turns,
     onHubChecklist: (p, session, event) => reminders.observe(p, session, event),
   });
-  ctx.beforeCommit = p => reconcileTriggerWakesIn(ctx, messages, p);
+  ctx.beforeCommit = p => { reconcileTriggerWakesIn(ctx, messages, p); attachCompletions(db, p); };
   const steps = createLedgerSteps(ctx);
   const tools = createLedgerTurnTools(ctx);
   const turns = createLedgerTurns(ctx, {

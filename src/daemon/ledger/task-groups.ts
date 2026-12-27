@@ -1,3 +1,4 @@
+import { CURRENT_GROUP, GRAPH_WORKER } from "./worker-ownership.ts";
 import { assertWorkCaller, loadRequest, priorReceipt } from "./work-requests.ts";
 import type { AgentSessionRow } from "../../shared/domain.ts";
 import type { GroupEdit, GroupReceipt, TaskGroup } from "../../shared/task-groups.ts";
@@ -29,8 +30,7 @@ export function requireGroup(db: Db, pmId: number, id: number) {
 }
 
 export function currentGroup(db: Db, workerId: number): TaskGroup | undefined {
-  return db.get<TaskGroup>(`SELECT g.id,g.name FROM task_group_events e JOIN task_groups g ON g.id=e.group_id
-    JOIN workers w ON w.id=e.worker_id AND w.pm_id=g.pm_id WHERE e.worker_id=? AND e.kind='joined' AND e.left_id IS NULL`, workerId);
+  return db.get<TaskGroup>(`SELECT g.id,g.name FROM workers w ${CURRENT_GROUP} WHERE w.id=? AND g.id IS NOT NULL`, workerId);
 }
 
 export function groupRevision(db: Db): number {
@@ -74,13 +74,9 @@ function join(db: Db, group: TaskGroup, workerId: number, at: number, from?: num
   db.run("DELETE FROM worker_group_labels WHERE worker_id=?", workerId);
 }
 
-export const graphWorkerSql = (alias: "w" | "workers") =>
-  `(EXISTS(SELECT 1 FROM graph_worker_evidence WHERE worker_id=${alias}.id)
-    OR (${alias}.review_json IS NOT NULL AND NOT EXISTS(SELECT 1 FROM worker_review_requests WHERE worker_id=${alias}.id)))`;
-
 function requireMember(db: Db, project: ProjectDbRow, id: number, endedOnly: boolean) {
   const worker = db.get<{ kind: string; status: string; graph: number }>(
-    `SELECT kind,status,${graphWorkerSql("w")} graph
+    `SELECT kind,status,${GRAPH_WORKER} graph
      FROM workers w WHERE id=? AND pm_id=? AND project_id=?`, id, project.pm_id, project.id);
   if (!worker) throw fail("not_found", `当前项目找不到 Worker #${id}`);
   if (worker.kind !== "task" || worker.graph) throw fail("conflict", `#${id} 是侧聊或有任务图记录，不能归组`);

@@ -6,6 +6,7 @@ import { groupQuerySchema } from "../../shared/task-group-input.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
 import { currentReviewFact } from "./review-currency.ts";
+import { workerCompletions } from "./worker-completion.ts";
 import { groupRevision, requireGroup } from "./task-groups.ts";
 import { workerRow } from "./workers/ctx.ts";
 import { queueWaiting } from "./workers/queue-state.ts";
@@ -195,6 +196,15 @@ function memberKeys(db: Db, groupId: number, section: GroupQuery["section"], pag
      ORDER BY c.ended_at DESC,c.worker_id DESC`, pmId, ...(section === "history" ? [secondary] : []), before, budget, groupId);
 }
 
+export function withCompletions<T extends GroupMember>(db: Db, items: T[]) {
+  const results = workerCompletions(db, items.filter(i => i.status === "ended").map(i => i.conversationId));
+  for (const item of items) {
+    const completion = results.get(item.conversationId);
+    if (completion) item.completion = completion;
+  }
+  return items;
+}
+
 function members(w: WorkersCtx, group: TaskGroup, section: GroupQuery["section"], page: Window): GroupPage {
   const { pmId, revision, limit } = page;
   const db = w.db;
@@ -211,7 +221,7 @@ function members(w: WorkersCtx, group: TaskGroup, section: GroupQuery["section"]
     i++;
   }
   const last = rows[i - 1];
-  return { kind: "members", group, pmId, revision, section, items,
+  return { kind: "members", group, pmId, revision, section, items: withCompletions(db, items),
     next: last && i < rows.length ? page.next(last.workerId, last.position) : null };
 }
 

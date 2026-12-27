@@ -91,6 +91,7 @@ function registerFileActionRoutes(routes: FastifyInstance, c: UiCtx): void {
 
 export function registerConversationRoutes(routes: FastifyInstance, c: UiCtx): void {
   const { opts, ledger } = c;
+  const stamped = <T>(page: T) => ({ ...page, bootId: c.instanceId, seq: ledger.currentChangeSeq() });
   routes.get("/api/conversations/:id/commands", async (req): Promise<CommandsResponse> => {
     const conversationId = idParam(req.params, "conversation id");
     return opts.composer ? opts.composer.commands(conversationId) : { commands: [] };
@@ -104,7 +105,7 @@ export function registerConversationRoutes(routes: FastifyInstance, c: UiCtx): v
 
   routes.get("/api/conversations/lookup", async (req): Promise<ConversationsLookup> => {
     const { ids, workerIds } = req.query as { ids?: unknown; workerIds?: unknown };
-    return ledger.lookupConversations({ ids: parseIdList(ids, "ids"), workerIds: parseIdList(workerIds, "workerIds") });
+    return stamped(ledger.lookupConversations({ ids: parseIdList(ids, "ids"), workerIds: parseIdList(workerIds, "workerIds") }));
   });
 
   routes.get("/api/pms/:id/pending-cards", async (req): Promise<PendingCard[] | WaitingCardsPage> => {
@@ -123,7 +124,7 @@ export function registerConversationRoutes(routes: FastifyInstance, c: UiCtx): v
       if (query[key] !== undefined) query[key] = parseId(query[key], key);
     }
     if (query.history === "true") query.history = true;
-    return ledger.taskGroupPage(idParam(req.params, "pm id"), query);
+    return stamped(ledger.taskGroupPage(idParam(req.params, "pm id"), query));
   });
 
   routes.get("/api/pms/:id/completed", async (req): Promise<CompletedWorkPage> => {
@@ -134,7 +135,7 @@ export function registerConversationRoutes(routes: FastifyInstance, c: UiCtx): v
     }
     const parsedCursor = cursor === undefined || cursor === "" ? null : (cursor as CompletedCursor);
     const parsedLimit = parseOptionalPositiveInt(limit, "limit") ?? COMPLETED_WORK_PAGE_SIZE;
-    return ledger.completedWork(pmId, parsedCursor, parsedLimit);
+    return stamped(ledger.completedWork(pmId, parsedCursor, parsedLimit));
   });
 
   routes.get("/api/conversations/:id/messages", async (req) => {

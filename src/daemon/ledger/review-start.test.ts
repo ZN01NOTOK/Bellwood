@@ -155,8 +155,14 @@ it("rejects unidentified checkouts and prevents cleanup of someone else's direct
   const worktreePath = f.ledger.getWorktreeTask(id)!.worktreePath;
   await addWorktree({ repoFolder: f.folder, worktreePath, branch: null, base: sha });
   await expect(checkout(id)).rejects.toThrow(/归属/);
+  const seq = f.ledger.currentChangeSeq();
   f.ledger.onActionFailed({ id: 1, type: "worktree.create", dedupeKey: String(id), params: { workerId: id },
     status: "running", attempts: 3, nextAttemptAt: 1, lastError: null, createdAt: 1, updatedAt: 1 }, "无法确认归属");
+  const completion = f.ledger.lookupConversations({ ids: [], workerIds: [id] }).conversations[0]!.completion;
+  expect(completion).toMatchObject({ outcome: "failed", reason: "无法确认归属", failedAt: f.now(), failureMessageId: expect.any(Number) });
+  expect(f.ledger.changesSince(seq)).toMatchObject({ changes: expect.arrayContaining([
+    expect.objectContaining({ type: "worker.ended", data: expect.objectContaining({ completion }) }),
+  ]) });
   expect(f.hub("worker.show", { workerId: id }).data).toMatchObject({
     worker: { status: "ended" }, review: { snapshot: null, failure: "无法确认归属" },
   });
@@ -737,6 +743,7 @@ it("keeps report and verification groups separate across a move, even after norm
   f.hub("group.set", { groupId: second, add: [id], fromGroupId: first });
   await verify();
   f.hub("worker.end", { workerId: id });
+  expect(f.ledger.lookupConversations({ ids: [], workerIds: [id] }).conversations[0]!.completion?.taskGroup?.id).toBe(second);
   const evidence = result(id)!;
   expect(evidence).toMatchObject({ groupAtReport: first, groupAtVerification: second, verification: "verified" });
   expect(f.ledger.getMessage(evidence.pmMessageId)?.status).toBe("queued");
@@ -883,4 +890,15 @@ it("R11 checks the live checkout before delivering a queued follow-up to the sam
   expect(send).toHaveBeenCalledOnce();
   await verify();
   expect(result(id)?.verification).toBe("superseded");
+});
+
+it.each(["PASS", "FAIL", "replaced"])("checks review currency at worker completion for %s", async kind => {
+  const { id, notice } = await verifiedReview("review", kind === "FAIL" ? "FAIL" : "PASS");
+  if (kind === "replaced") chat(id);
+  f.hub("worker.end", { workerId: id });
+  const view = f.ledger.lookupConversations({ ids: [], workerIds: [id] }).conversations[0]!;
+  expect(view.completion).toMatchObject({
+    owner: "worker", reportMessageId: notice,
+    outcome: kind === "replaced" ? "ended" : kind === "FAIL" ? "review_failed" : "done",
+  });
 });

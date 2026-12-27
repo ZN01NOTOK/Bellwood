@@ -71,7 +71,27 @@ export interface GroupReport extends Omit<GroupReportMeta, "taskGroupAtReport"> 
   beforeJoin?: boolean;
 }
 export type WorkerFailure = "worktree_failed" | "turn_failed";
+export interface WorkerCompletion {
+  workerId: number;
+  pmId: number;
+  conversationId: number;
+  endedAt: number;
+  owner: "worker" | "graph" | "side_chat";
+  taskGroup: TaskGroup | null;
+  outcome: "done" | "problem" | "gave_up" | "failed" | "review_failed" | "cancelled" | "interrupted" | "ended";
+  turnId?: number;
+  turnEndedAt?: number;
+  stopSource?: import("./turn.ts").StopSource;
+  failureMessageId?: number;
+  failedAt?: number;
+  reason?: string;
+  /** The last readable report can predate the final turn. */
+  sourceMessageId?: number;
+  reportMessageId?: number;
+  reportedAt?: number;
+}
 export interface GroupMember {
+  completion?: WorkerCompletion;
   failure?: WorkerFailure;
   workerId: number;
   conversationId: number;
@@ -123,4 +143,4 @@ export type WorkPage = (
   | GroupPage
   | (Page<HistoryItem> & { kind: "completed" })
   | (Page<WorkerMatch> & { kind: "workers" })
-) & { previous?: string | null; total?: number };
+) & { previous?: string | null; total?: number } & Partial<import("./change-stream.ts").ChangeCursor>;

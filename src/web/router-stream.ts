@@ -1,5 +1,6 @@
 import {
   isDeviceId,
+  needsRouterSelection,
   type Attachment,
   type ConversationId,
   type MessageId,
@@ -173,9 +174,9 @@ function buildDestinations(command: RouterCommandRecord, selfId: string | undefi
       worker,
       conversationId,
       name,
-      projectId: d.projectId,
       pmCreatedAt: isDeviceId(d.deviceId) ? d.pmCreatedAt : undefined,
       projectName: d.projectName ?? null,
+      projectId: d.projectId ?? null,
       pmId: d.pmId,
       opLabel: opLabelOf(d.op),
       forwardMessageId: !worker && (d.op ?? "pm.forward") === "pm.forward" && d.messageId > 0 ? d.messageId : null,
@@ -185,6 +186,7 @@ function buildDestinations(command: RouterCommandRecord, selfId: string | undefi
 }
 
 export function canRetryCommand(command: RouterCommandRecord): boolean {
+  if (needsRouterSelection(command.plan, command.inputText)) return false;
   const hasRetryOps = Array.isArray(command.plan?.retryOps) && command.plan.retryOps.length > 0;
   const anySucceeded = (command.dispatched ?? []).some((d) => d.ok);
   return hasRetryOps || !anySucceeded;

@@ -192,7 +192,7 @@ it.each<[string, World, string, string]>([
   ["leads nowhere, and the text stays, when the project is gone", { local: [OTHER] }, "local:1", NEUTRAL],
   ["leads nowhere, and the text stays, when the project was replaced", { local: [REPLACED] }, "local:1", NEUTRAL],
   ["leads nowhere, and the text stays, when its number belongs to another project", { local: [TOOK_NUMBER] }, "local:1", NEUTRAL],
-  ["stays when it is the same project on another computer", fleet(), `${TOKYO}:1`, "To First on Tokyo"],
+  ["stays when it is the same project on another computer", fleet(), `${TOKYO}:1`, `To ${TOKYO.slice(0, 8)} Tokyo — First`],
   ["leads nowhere, and the text stays, when that computer is no longer paired", fleet({ devices: [device(SELF), device(OSAKA)] }), `${TOKYO}:1`, NEUTRAL],
 ])("the project a Router message was addressed to %s", async (_what, world, target, label) => {
   toRouter(target, FOR_FIRST);
@@ -236,5 +236,27 @@ it("names no project and sends nothing while the account behind a Router target 
   expect(JSON.parse(stored()).drafts).toEqual([expect.objectContaining({ text: TEXT, target: ENDED_TARGET, owner: {}, targetOwner: {} })]);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByText(/isn't available right now/)).toBeInTheDocument();
+  expect(commands()).toEqual([]);
+});
+
+it.each([
+  ["missing suggestion", ENDED_TARGET, 0, "", "0007 mail a@b.example @Sam"],
+  ["selected project", "local:1", undefined, "", "@No 0007 mail a@b.example @Sam"],
+  ["edited draft", ENDED_TARGET, 0, "@Note revised @Sam", "@Note revised @Sam"],
+] as const)("reopens all projects without guessing which @ to remove in a %s", async (_, target, targetStart, edit, expected) => {
+  const text = "@No 0007 mail a@b.example @Sam";
+  sessionStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({ drafts: [
+    { key: "router", target, targetStart, text, pick: null, savedAt: Date.now() },
+  ] }));
+  await open({ local: [FIRST] }, "#/router");
+  if (edit) fireEvent.change(box(), { target: { value: edit } });
+  saveDrafts();
+  await open({ local: [FIRST] }, "#/router");
+  expect(box()).toHaveValue(edit || text);
+  if (target === ENDED_TARGET) expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(screen.getByRole("button", { name: /^To / }));
+  fireEvent.click(await screen.findByRole("option", { name: "First" }));
+  expect(box()).toHaveValue(expected);
+  expect(chip()).toBe("To First");
   expect(commands()).toEqual([]);
 });

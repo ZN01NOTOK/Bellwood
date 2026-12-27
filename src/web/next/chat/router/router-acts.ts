@@ -1,3 +1,4 @@
+import type { RouterTurnDestination } from "../../../router-stream.ts";
 import type { ShellContent } from "../../../components/WorkPanelShell.tsx";
 import type { RouterCommandsState, RouterRetries } from "../../../router-commands.ts";
 
@@ -10,4 +11,5 @@ export interface RouterActs extends Pick<ShellContent, "clientForDevice" | "stor
   readonly retries: RouterRetries;
   /** There is more than one computer, so each one is named. */
   readonly isFleet: boolean;
+  readonly destination: (to: RouterTurnDestination) => string;
 }

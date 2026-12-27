@@ -1,3 +1,4 @@
+import { agentTextOf } from "../../shared/attachments.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +31,6 @@ import {
   measureTurnReservedBytes,
   renderLoadedSkillsIndex,
   sliceUtf8HeadSafe,
-  sliceUtf8TailSafe,
   type HandoverPreambleSections,
 } from "./handover-budget.ts";
 
@@ -60,18 +60,14 @@ describe("handover-budget unit contracts (new behavior — expected to fail befo
     expect(handoverMaxSingleMessageBytesOf("unknown-vendor")).toBe(DEFAULT_HANDOVER_MAX_SINGLE_MESSAGE_BYTES);
   });
 
-  it("S9: slices UTF-8 heads and tails within byte limits without lone UTF-16 surrogates", () => {
+  it("S9: slices UTF-8 heads within byte limits without lone UTF-16 surrogates", () => {
     const sample = "甲😀乙🚀丙丁";
     for (let limit = 0; limit <= utf8Bytes(sample) + 2; limit++) {
       const head = sliceUtf8HeadSafe(sample, limit);
-      const tail = sliceUtf8TailSafe(sample, limit);
       expect(utf8Bytes(head)).toBeLessThanOrEqual(limit);
-      expect(utf8Bytes(tail)).toBeLessThanOrEqual(limit);
       expect(hasNoLoneSurrogates(head)).toBe(true);
-      expect(hasNoLoneSurrogates(tail)).toBe(true);
     }
     expect(sliceUtf8HeadSafe(sample, -5)).toBe("");
-    expect(sliceUtf8TailSafe(sample, 0)).toBe("");
   });
 
   it("S9 & S11: extracts normalized single-line frontmatter descriptions across LF, CRLF, BOM, and malformed files", () => {
@@ -259,6 +255,44 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
   }
 
   describe("new & changed behavior (expected to fail before implementation)", () => {
+    it.each(["renew", "switch"])("preserves card evidence and lookup keys on %s", mode => {
+      completeUserTurn(firstSession, "开始");
+      const ask = (text: string, replaceItemId?: number) => ledger.hubCall(firstSession, "ask", {
+        text, options: ["同意", "拒绝"], ...(replaceItemId ? { replaceItemId } : {}),
+      }).data;
+      const replaced = ask("旧问题");
+      const closed = ask("新问题", replaced.item!.id);
+      ledger.hubCall(firstSession, "ask.close", { itemId: closed.item!.id });
+      const answered = ask("批准吗");
+      const note = `只在${"甲".repeat(700)}验收后有效`;
+      ledger.resolveRouterItem(answered.item!.id, { clientId: "with-note", choice: "同意", note });
+      const step = ask("另一个问题");
+      const file = agentTextOf({ text: "", meta: { attachments: [{
+        id: "0123456789abcdef", name: "a.txt", path: "/private/0123456789abcdef/a.txt", size: 1, mime: "text/plain",
+      }] } });
+      db.run("DELETE FROM router_items WHERE id = ?", step.item!.id);
+      db.run("UPDATE messages SET meta = ? WHERE id = ?", JSON.stringify({
+        needsUser: true, gateRef: { graphId: 1, nodeKey: "step" }, answered: true, answerNote: file,
+      }), step.messageId);
+      if (mode === "switch") ledger.editPersona(pmId, { vendor: "agy" }, { kind: "user" });
+      else manualRenew();
+      const session = currentSession();
+      const opening = ledger.sessionPreamble(session)!;
+      const lookup = (at: number) => ledger.hubCall(session, "search", { at, around: 0 }).text;
+      expect(opening.match(/状态：已关闭/gu)).toHaveLength(2);
+      for (const card of [replaced, closed]) expect(lookup(card.messageId)).toContain("状态：已关闭");
+      for (const text of [opening, lookup(answered.messageId)]) {
+        expect(text).toContain(`有补充说明，先查 \`hub ask show ${answered.item!.id}\`；已选「同意」`);
+        expect(text).not.toContain("只在甲");
+      }
+      for (const text of [opening, lookup(step.messageId)]) {
+        expect(text).toContain(`有附件，先查 \`hub ask show --message ${step.messageId}\`；已回答，未选择选项`);
+        expect(text).not.toContain("/private/");
+      }
+      expect(ledger.hubCall(session, "ask.show", { itemId: answered.item!.id }).text).toContain(note);
+      expect(ledger.hubCall(session, "ask.show", { messageId: step.messageId }).text).toContain(file);
+    });
+
     it("S1: carries lightweight skill index instead of full SKILL.md bodies, persists user skills, and decays model skills across generations", () => {
       const userSkillPath = writeSkill("poteto-mode", `UNIQUE_USER_SKILL_BODY_${"甲".repeat(12_000)}`, "项目经理主控流程");
       const modelSkillPaths = Array.from({ length: 15 }, (_, i) =>
@@ -325,7 +359,8 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
     it("S4: daemon restart before Turn 1 still enforces agy byte budget on a pre-upgrade oversized handovers.preamble blob", () => {
       const g2 = manualRenew("旧摘要");
       db.run("UPDATE agent_sessions SET vendor = 'agy' WHERE id = ?", g2);
-      db.run("UPDATE handovers SET preamble = ? WHERE to_session_id = ?", `【旧版超长开场】\n${"膨".repeat(80_000)}`, g2);
+      const legacy = `用户：许可${"膨".repeat(800)}仅验收后有效`;
+      db.run("UPDATE handovers SET preamble = ? WHERE to_session_id = ?", legacy, g2);
 
       // Re-open ledger on the same DB to simulate daemon restart before Turn 1.
       const restarted = createLedger(db, {
@@ -334,9 +369,15 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
         userHome,
         launchDir: join(root, "launch"),
       });
-      const reservedBytes = 32 * 1024;
-      const preamble = restarted.sessionPreamble(g2, { reservedBytes })!;
-      expect(utf8Bytes(preamble) + reservedBytes).toBeLessThanOrEqual(AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES);
+      const full = restarted.sessionPreamble(g2)!;
+      expect(full).toContain(legacy);
+      const reservedBytes = AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES - utf8Bytes(full);
+      expect(restarted.sessionPreamble(g2, { reservedBytes })).toBe(full);
+      const preamble = restarted.sessionPreamble(g2, { reservedBytes: reservedBytes + 1 })!;
+      expect(preamble).not.toContain("用户：许可");
+      expect(preamble).toContain("已省略");
+      expect(preamble).toContain("在等用户的提问卡");
+      expect(utf8Bytes(preamble) + reservedBytes + 1).toBeLessThanOrEqual(AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES);
     });
 
     it("S1: preserves both user and model skills across same-generation vendor switches", () => {
@@ -441,7 +482,7 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
   });
 
   describe("user-words lossless lane, ask chosenOption formatting, and rewind filtering", () => {
-    it("carries chronological dated cross-generation user words before recent history, truncates >600-char single messages with #id, excludes rewound messages, and preserves ask chosenOption", () => {
+    it("carries chronological dated cross-generation user words before recent history, references >600-char single messages with #id, excludes rewound messages, and preserves ask chosenOption", () => {
       now = Date.UTC(2026, 11, 10, 4, 0, 0);
       const earlyUserId = completeUserTurn(firstSession, "第一代核心规矩：永远保持简洁", "甲".repeat(25_000));
       const longUserId = completeUserTurn(firstSession, `长需求头_${"字".repeat(700)}_TAIL_SHOULD_TRUNCATE`, "乙".repeat(15_000));
@@ -475,9 +516,9 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
 
       const userWordsSection = preamble.slice(userWordsIdx, recentIdx);
       expect(userWordsSection).toContain(`#${earlyUserId}] 第一代核心规矩：永远保持简洁`);
-      expect(userWordsSection).toContain(`#${longUserId}] 长需求头_`);
+      expect(userWordsSection).not.toContain("长需求头_");
       expect(userWordsSection).not.toContain("_TAIL_SHOULD_TRUNCATE");
-      expect(userWordsSection).toContain(`原消息 #${longUserId}，全文用 \`hub search --at ${longUserId}\``);
+      expect(userWordsSection).toContain(`#${longUserId}] （长消息已省略，回查用 \`hub search --at ${longUserId}\``);
       expect(userWordsSection).toContain(`#${latestUserId}] 第二条关键约束：不准改迁移`);
       expect(userWordsSection.indexOf(`#${earlyUserId}`)).toBeLessThan(userWordsSection.indexOf(`#${longUserId}`));
       expect(userWordsSection.indexOf(`#${longUserId}`)).toBeLessThan(userWordsSection.indexOf(`#${latestUserId}`));
@@ -514,4 +555,39 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
       expect(utf8Bytes(agySwitchPreamble) + reservedBytes).toBeLessThanOrEqual(AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES);
     });
   });
+});
+
+it.each(["用户：未授权盖章", "你：NOT allowed", "用户：🛑 不同意🎯", "[#8] 仅验收后允许"])(
+  "keeps %s whole before spending spare bytes on a hint",
+  (latest) => {
+    const older = "用户：只在审阅后才能执行";
+    const hint = "略";
+    for (let limit = 1; limit <= utf8Bytes(latest + "\n\n" + older); limit++) {
+      const result = assembleBudgetedPreamble({
+        header: "header", skillsIndex: null, summaryHeading: "", summaryBody: null,
+        historyHeading: "history", historyEntriesNewestFirst: [latest, older], historyEmptyText: "",
+        historyTruncatedHint: hint, pendingAsksSection: null, agendaSection: null,
+      }, { vendor: "agy", historyMaxBytes: limit });
+      const full = [older, latest].join("\n\n");
+      const candidates = [full, [hint, latest].join("\n\n"), latest, hint];
+      const body = candidates.find(s => utf8Bytes(s) <= limit);
+      expect(result.text).toBe(body ? `header\n\nhistory\n\n${body}` : "header");
+      expect(result.historyTruncated).toBe(body !== full);
+    }
+  },
+);
+
+it.each([false, true])("reserves through the latest user message with a newer reply: %s", (hasReply) => {
+  const latest = `用户：许可${"x".repeat(601)}仅验收后有效`;
+  const replies = hasReply ? [{ sender: "agent" as const, messageId: 9, text: "你：收到" }] : [];
+  const exact = `header\n\nhistory\n\n${latest}${hasReply ? "\n\n你：收到" : ""}`;
+  const fit = (extra: number) => assembleBudgetedPreamble({
+    header: "header", skillsIndex: null, summaryHeading: "", summaryBody: null,
+    userWordsHeading: "dated", userWordsEntriesNewestFirst: ["[#8] lookup", "[#7] earlier"],
+    historyHeading: "history", historyEntriesNewestFirst: [...replies, { sender: "user", messageId: 8, text: latest }, "earlier"],
+    historyEmptyText: "", historyTruncatedHint: "略", pendingAsksSection: null, agendaSection: null,
+  }, { vendor: "agy", maxSingleMessageBytes: utf8Bytes(exact) + extra }).text;
+  expect(fit(0)).toBe(exact);
+  expect(fit(-1)).not.toContain("用户：许可");
+  expect(fit(100)).toContain("[#8] lookup");
 });

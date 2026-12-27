@@ -82,6 +82,7 @@ export interface ComposerSuggest {
   select: (item: MenuItem) => void;
   highlight: (index: number) => void;
   reopen: () => void;
+  openTargets: (start: number | undefined) => void;
   dismiss: () => void;
 }
 
@@ -99,37 +100,53 @@ function filesFor(results: FileResults | null | undefined, source: ComposerSourc
   return start === null ? results.entries : "waiting";
 }
 
+interface ComposerSuggestInput {
+  source: ComposerSource | undefined;
+  value: string;
+  cursor: number;
+  enabled: boolean;
+  guardFileSelection?: boolean;
+  onMissingTarget?: ((start: number | undefined) => void) | undefined;
+  onReplace: (text: string, cursor: number) => void;
+  onPick?: ((pick: WorkerPick, text: string) => void) | undefined;
+  onSelectTarget?: ((targetKey: string, text: string, cursor: number) => void) | undefined;
+  onManageProviders?: (() => void) | undefined;
+}
+
 export function useComposerSuggest({
   source,
   value,
   cursor,
   enabled,
   guardFileSelection = false,
+  onMissingTarget,
   onReplace,
   onPick,
   onSelectTarget,
   onManageProviders,
-}: {
-  source: ComposerSource | undefined;
-  value: string;
-  cursor: number;
-  enabled: boolean;
-  guardFileSelection?: boolean;
-  onReplace: (text: string, cursor: number) => void;
-  onPick?: ((pick: WorkerPick, text: string) => void) | undefined;
-  onSelectTarget?: ((targetKey: string, text: string, cursor: number) => void) | undefined;
-  onManageProviders?: (() => void) | undefined;
-}): ComposerSuggest {
+}: ComposerSuggestInput): ComposerSuggest {
   const qc = useHubQueryClient();
   const srcKey = sourceKeyOf(source);
-  const detected = useMemo(() => (enabled && source !== undefined ? detectComposerTrigger(value, cursor) : null), [enabled, source, value, cursor]);
+  const [picker, setPicker] = useState<{ text: string; start: number | undefined } | null>(null);
+  const detected = useMemo(() => {
+    if (!enabled || !source) return null;
+    if (!source.targets || picker?.text !== value) return detectComposerTrigger(value, cursor);
+    // Opening the chip replaces only a recorded mention, never a word under the current caret.
+    const at = picker.start;
+    const token = at === undefined ? null : detectComposerTrigger(value, at + 1);
+    return token?.kind === "file" && token.start === at ? token : { kind: "file" as const, query: "", start: 0, end: 0 };
+  }, [enabled, source, value, cursor, picker]);
 
   const [dismissed, setDismissed] = useState<string | null>(null);
   const detectedKey = detected === null ? null : `${detected.kind}:${detected.start}`;
   const trigger = detected !== null && detectedKey !== dismissed ? detected : null;
+  useLayoutEffect(() => {
+    if (picker && (!trigger || picker.text !== value)) setPicker(null);
+  }, [picker, trigger, value]);
+  const resetDismissal = enabled || onMissingTarget === undefined;
   useEffect(() => {
-    if (detected === null) setDismissed(null);
-  }, [detected]);
+    if (resetDismissal && detected === null) setDismissed(null);
+  }, [detected, resetDismissal]);
 
   const commandOpen = trigger?.kind === "command" && source !== undefined;
   const leadingSlash = enabled && source !== undefined && startsCommand(value);
@@ -240,7 +257,7 @@ export function useComposerSuggest({
   }, [trigger, source, allCommands, hasHub, catalogs, files, onManageProviders]);
 
   const menuKey = trigger === null ? "" : `${trigger.kind}:${trigger.start}:${trigger.query}`;
-  const [picked, setPicked] = useState({ key: "", index: 0 });
+  const [picked, setPicked] = useState({ key: "", index: 0, id: "" });
   const items = content?.items ?? [];
   const count = items.length;
   const enabledFrom = (from: number, step: 1 | -1): number => {
@@ -250,10 +267,23 @@ export function useComposerSuggest({
     }
     return -1;
   };
-  const activeIndex = count === 0 ? 0 : enabledFrom(picked.key === menuKey ? Math.min(picked.index, count - 1) : 0, 1);
+  const pin = content?.kind === "target" && onMissingTarget !== undefined;
+  const pinned = pin && picked.key === menuKey;
+  const activeIndex = pinned ? items.findIndex((item) => item.id === picked.id && !item.disabled)
+    : count === 0 ? 0 : enabledFrom(picked.key === menuKey ? Math.min(picked.index, count - 1) : 0, 1);
+  const first = items[activeIndex]?.id;
+  useLayoutEffect(() => {
+    if (pinned && activeIndex < 0 && trigger) {
+      setDismissed(detectedKey);
+      onMissingTarget?.(trigger.end > trigger.start ? trigger.start : undefined);
+    }
+    if (pin && !pinned && first) setPicked({ key: menuKey, index: activeIndex, id: first });
+    if (!pin && picked.id) setPicked({ key: "", index: 0, id: "" });
+  }, [pin, pinned, first, menuKey, activeIndex, picked.id, detectedKey, onMissingTarget, trigger]);
 
   const highlight = (index: number) => {
-    if (!items[index]?.disabled) setPicked({ key: menuKey, index });
+    const item = items[index];
+    if (item && !item.disabled) setPicked({ key: menuKey, index, id: pin ? item.id : "" });
   };
 
   const select = (item: MenuItem) => {
@@ -267,7 +297,8 @@ export function useComposerSuggest({
     if (trigger.kind === "file" && item.targetKey !== undefined && onSelectTarget) {
       const before = value.slice(0, trigger.start);
       const after = value.slice(trigger.end);
-      const trimmedAfter = before === "" ? after.replace(/^ /, "") : after;
+      setPicker(null);
+      const trimmedAfter = before === "" && trigger.end > 0 ? after.replace(/^ /, "") : after;
       onSelectTarget(item.targetKey, before + trimmedAfter, before.length);
       return;
     }
@@ -314,6 +345,10 @@ export function useComposerSuggest({
     select,
     highlight,
     reopen: () => setDismissed(null),
+    openTargets: (start) => {
+      setDismissed(null);
+      setPicker({ text: value, start });
+    },
     dismiss: () => {
       if (detectedKey !== null) setDismissed(detectedKey);
     },

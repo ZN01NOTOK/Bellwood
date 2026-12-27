@@ -362,7 +362,8 @@ export interface DraftSlot {
   /** Key of the project Router's draft is addressed to, picked with @, or `ENDED_TARGET`. */
   target: StoreApi<string | null>;
   getTarget: () => string | null;
-  setTarget: (key: string | null) => void;
+  setTarget: (key: string | null, start?: number) => void;
+  getTargetStart: () => number | undefined;
   clearTargetIfMatch: (sent: string | null) => void;
   /** Whom a target kept across a reload was picked for, until it is known to lead there still. Null: it can be used. */
   heldTarget: StoreApi<DraftOwner | null>;
@@ -395,6 +396,7 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
     const store = createStore<string>(() => restored?.text ?? "");
     const pick = createStore<WorkerPick | null>(() => restored?.pick ?? null);
     const target = createStore<string | null>(() => restored?.target ?? null);
+    let targetStart = restored?.targetStart;
     const heldTarget = createStore<DraftOwner | null>(() => restored?.targetOwner ?? null);
     const focusRev = createStore<number>(() => 0);
     let subs = 0;
@@ -426,6 +428,7 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
     };
     const set = (value: string) => {
       if (store.getState() !== value) {
+        targetStart = undefined;
         revisions.set(slot, draftRevision(slot) + 1);
         store.setState(value, true);
       }
@@ -435,7 +438,8 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
       if (pick.getState() !== next) pick.setState(next, true);
       keepIf(next !== null);
     };
-    const setTarget = (next: string | null, heldFor: DraftOwner | null = null) => {
+    const setTarget = (next: string | null, heldFor: DraftOwner | null = null, start?: number) => {
+      targetStart = next === ENDED_TARGET ? start : undefined;
       if (heldTarget.getState() !== heldFor) heldTarget.setState(heldFor, true);
       if (target.getState() !== next) target.setState(next, true);
       keepIf(next !== null);
@@ -444,7 +448,7 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
       const joined = joinDrafts(earlier, { text: store.getState(), pick: pick.getState(), target: target.getState() });
       set(joined.text);
       setPick(joined.pick);
-      if (target.getState() === null) setTarget(joined.target, joined.targetOwner);
+      if (target.getState() === null) setTarget(joined.target, joined.targetOwner, joined.targetStart);
     };
     const slot: DraftSlot = {
       store,
@@ -462,7 +466,8 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
       },
       target,
       getTarget: () => target.getState(),
-      setTarget: (next) => setTarget(next),
+      setTarget: (next, start) => setTarget(next, null, start),
+      getTargetStart: () => targetStart,
       clearTargetIfMatch: (sent) => {
         if (sent !== null && target.getState() === sent) setTarget(null);
       },
@@ -484,7 +489,8 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
         [...slotsRef.current].map(([key, { slot }]) => {
           const target = slot.getTarget();
           const ownerOf = (of: string) => ownersRef.current?.of(of);
-          return [String(key), { text: slot.get(), pick: slot.getPick(), target, owner: ownerOf(String(key)), targetOwner: slot.heldTarget.getState() ?? (target === null ? undefined : ownerOf(target)) }] as const;
+          return [String(key), { text: slot.get(), pick: slot.getPick(), target, targetStart: slot.getTargetStart(),
+            owner: ownerOf(String(key)), targetOwner: slot.heldTarget.getState() ?? (target === null ? undefined : ownerOf(target)) }] as const;
         }),
       ) : undefined,
     [persist],

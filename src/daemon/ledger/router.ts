@@ -175,6 +175,9 @@ function routerItemRow(db: Db, id: RouterItemId): RouterItemDbRow | undefined {
   return db.get<RouterItemDbRow>(`${ITEM_SELECT} WHERE router_items.id = ?`, id);
 }
 
+export const resolveWakeupRef = (itemId: RouterItemId, clientId: string): string =>
+  `router-resolve:${itemId}:${clientId}`;
+
 export function readRouterItem(db: Db, id: RouterItemId): RouterItem | null {
   const row = routerItemRow(db, id);
   return row === undefined ? null : toRouterItem(row);
@@ -309,9 +312,6 @@ export function createLedgerRouter(
       "SELECT count(*) AS n FROM router_items WHERE pm_id = ? AND kind = 'decision' AND status = 'pending'",
       pmId,
     )!.n;
-
-  const resolveWakeupRef = (itemId: RouterItemId, clientId: string): string =>
-    `router-resolve:${itemId}:${clientId}`;
 
   const prepareIndependentAskIn = (
     p: Pending,

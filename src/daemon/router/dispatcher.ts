@@ -18,7 +18,6 @@ import {
   type AgentVendor,
   type Driver,
   type ModelCatalog,
-  type PmDigestEntry,
   type PostRouterCommandRequest,
   type RetryRouterCommandRequest,
   type RouterAgentDispatchInput,
@@ -39,7 +38,8 @@ import {
   isRetryableVendorSwitchFailure,
   type ActiveQuotaReader,
 } from "../quota/vendor-health.ts";
-import { formatOpReceiptText, toDispatchedTarget } from "./delivery-receipt.ts";
+import { resolveAtMention } from "./at-mention.ts";
+import { formatOpReceiptText, matchesDelivery, toDispatchedTarget } from "./delivery-receipt.ts";
 import { resolveRouterModel, type ResolvedRouterModel } from "./model-resolver.ts";
 import {
   ROUTER_RECENT_RECEIPTS_CONTEXT,
@@ -101,171 +101,6 @@ export interface RouterDispatcher {
   ): Promise<{ text: string; data: unknown }>;
   busy(): boolean;
   close(): Promise<void>;
-}
-
-type AtMentionResolution =
-  | {
-      kind: "matched";
-      port: RouterTargetPort;
-      pm: PmDigestEntry;
-      bodyText: string;
-    }
-  | {
-      kind: "error";
-      message: string;
-    }
-  | {
-      kind: "fallthrough";
-    };
-
-function parseAtPrefix(text: string): { part1: string; part2: string | null; rest: string } | null {
-  const match = /^\s*@([^\s/]+)(?:\/([^\s]+))?\s+([\s\S]+)$/.exec(text);
-  if (!match) return null;
-  const part1 = match[1]!.trim();
-  const part2 = match[2]?.trim() || null;
-  const rest = match[3]!;
-  if (part1 === "" || rest.trim() === "") return null;
-  return { part1, part2, rest };
-}
-
-function matchPmOnDigest(pms: readonly PmDigestEntry[], query: string): PmDigestEntry[] {
-  const q = query.trim().toLowerCase();
-  if (q === "") return [];
-  const exact: PmDigestEntry[] = [];
-  for (const pm of pms) {
-    const pmIdTag = `#${pm.pmId}`;
-    const pmExplicitTag = `pm#${pm.pmId}`;
-    const projName = pm.project?.name.trim().toLowerCase() ?? "";
-    const projExplicitTag = pm.project ? `project#${pm.project.id}` : "";
-    const pmName = pm.name.trim().toLowerCase();
-    if (
-      q === projName ||
-      q === pmName ||
-      q === pmIdTag ||
-      q === pmExplicitTag ||
-      (projExplicitTag !== "" && q === projExplicitTag)
-    ) {
-      exact.push(pm);
-    }
-  }
-  return exact;
-}
-
-function resolveAtMention(
-  text: string,
-  fleet: ReadonlyArray<{ port: RouterTargetPort; result: DigestFetchResult }>,
-): AtMentionResolution {
-  const parsed = parseAtPrefix(text);
-  if (!parsed) return { kind: "fallthrough" };
-
-  const { part1, part2, rest } = parsed;
-  const part1Lower = part1.toLowerCase();
-
-  if (part2 !== null) {
-    const deviceEntry = fleet.find(
-      (entry) =>
-        (entry.port.isLocal && (part1Lower === "self" || part1 === "本机")) ||
-        entry.port.deviceId.toLowerCase() === part1Lower ||
-        entry.port.deviceName.toLowerCase() === part1Lower,
-    );
-
-    if (deviceEntry !== undefined) {
-      if (!deviceEntry.result.online || !deviceEntry.result.digest) {
-        return {
-          kind: "error",
-          message:
-            deviceEntry.result.error ??
-            `设备「${deviceEntry.port.deviceName}」当前离线，无法投递消息`,
-        };
-      }
-      const matchedPms = matchPmOnDigest(deviceEntry.result.digest.pms, part2);
-      if (matchedPms.length === 1) {
-        return {
-          kind: "matched",
-          port: deviceEntry.port,
-          pm: matchedPms[0]!,
-          bodyText: rest,
-        };
-      }
-      if (matchedPms.length > 1) {
-        const choices = matchedPms
-          .map((p) => `@${deviceEntry.port.deviceName}/pm#${p.pmId}（${p.name}）`)
-          .join("、");
-        return {
-          kind: "error",
-          message: `设备「${deviceEntry.port.deviceName}」上有多个同名目标（${choices}），请指定更具体的名称`,
-        };
-      }
-      const available = deviceEntry.result.digest.pms
-        .map((p) => p.project?.name ?? p.name)
-        .slice(0, 6)
-        .join("、");
-      return {
-        kind: "error",
-        message: `设备「${deviceEntry.port.deviceName}」上找不到项目或项目经理「${part2}」${available ? `（可用：${available}）` : ""}`,
-      };
-    }
-
-    // Non-device prefixes such as @tanstack/react-query use track A only when the full "part1/part2" is an online project name.
-    const wholeToken = `${part1}/${part2}`;
-    const wholeMatches: Array<{ port: RouterTargetPort; pm: PmDigestEntry }> = [];
-    for (const entry of fleet) {
-      if (!entry.result.online || !entry.result.digest) continue;
-      for (const pm of matchPmOnDigest(entry.result.digest.pms, wholeToken)) {
-        wholeMatches.push({ port: entry.port, pm });
-      }
-    }
-    if (wholeMatches.length === 1) {
-      return {
-        kind: "matched",
-        port: wholeMatches[0]!.port,
-        pm: wholeMatches[0]!.pm,
-        bodyText: rest,
-      };
-    }
-    return { kind: "fallthrough" };
-  }
-
-  const matches: Array<{ port: RouterTargetPort; pm: PmDigestEntry }> = [];
-  for (const entry of fleet) {
-    if (!entry.result.online || !entry.result.digest) continue;
-    for (const pm of matchPmOnDigest(entry.result.digest.pms, part1)) {
-      matches.push({ port: entry.port, pm });
-    }
-  }
-  if (matches.length === 1) {
-    return {
-      kind: "matched",
-      port: matches[0]!.port,
-      pm: matches[0]!.pm,
-      bodyText: rest,
-    };
-  }
-  if (matches.length > 1) {
-    const disambig = matches
-      .map((m) => `@${m.port.deviceName}/${m.pm.project?.name ?? m.pm.name}`)
-      .join("、");
-    return {
-      kind: "error",
-      message: `找到多个同名目标（${disambig}），请用 @设备名/项目名 指定`,
-    };
-  }
-
-  const offlineDev = fleet.find(
-    (entry) =>
-      !entry.result.online &&
-      (entry.port.deviceId.toLowerCase() === part1Lower ||
-        entry.port.deviceName.toLowerCase() === part1Lower),
-  );
-  if (offlineDev !== undefined) {
-    return {
-      kind: "error",
-      message:
-        offlineDev.result.error ?? `设备「${offlineDev.port.deviceName}」当前离线，无法投递消息`,
-    };
-  }
-
-  return { kind: "fallthrough" };
 }
 
 function buildRecentReceipts(records: readonly RouterCommandRecord[]): PromptRecentReceipt[] {
@@ -550,17 +385,12 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
     const trimmed = deviceSpec.trim();
     const lower = trimmed.toLowerCase();
     if (trimmed === "" || lower === "self" || lower === "local" || trimmed === "本机") {
-      const local = targetRegistry.getPort(targetRegistry.selfDeviceId()) ?? targetRegistry.getPort("self");
-      if (local) return local;
+      const local = targetRegistry.getPort(targetRegistry.selfDeviceId());
+      if (local?.isLocal && local.deviceId === targetRegistry.selfDeviceId()) return local;
+      throw new RouterTargetError("device_not_found", "无法确认总助所在设备");
     }
     const direct = targetRegistry.getPort(trimmed);
-    if (direct) return direct;
-    const byName = targetRegistry
-      .listPorts()
-      .find(
-        (p) => p.deviceId.toLowerCase() === lower || p.deviceName.toLowerCase() === lower,
-      );
-    if (byName) return byName;
+    if (direct && direct.deviceId === trimmed) return direct;
     throw new RouterTargetError("device_not_found", `找不到目标设备「${trimmed}」`);
   };
 
@@ -581,9 +411,11 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
   };
 
   const deliveries = ledger.routerCommandDeliveries;
+  const uncertain = () => new RouterTargetError("conflict", "暂时无法确认是否送达，请核实原投递");
 
   async function executeDelivery(run: RouterCommandRun, delivery: RouterDelivery, port: RouterTargetPort, discardOnRejection = false) {
     const op = routerTargetOpSchema.parse(delivery.op);
+    if (delivery.deviceId !== port.deviceId) throw uncertain();
     let result;
     try {
       result = await port.executeOp(op);
@@ -594,8 +426,9 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
       }
       throw error;
     }
+    if (result?.kind !== op.kind) throw uncertain();
     const receipt = toDispatchedTarget(port, result, delivery.verbatim);
-    if (receipt === null || result.kind !== op.kind) throw new Error("Router target returned an unexpected delivery result");
+    if (!receipt || !matchesDelivery(delivery.deviceId, op, receipt)) throw uncertain();
     deliveries.change(run, { kind: "checkpoint", id: delivery.id, receipt });
     deliveries.change(run, { kind: "publish", id: delivery.id });
     return result;
@@ -841,7 +674,7 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
         port,
         pmId: explicitTarget.pmId,
         projectId: explicitTarget.projectId,
-        bodyText: params.text,
+        bodyText: params.text.slice(params.planBase.bodyStart ?? 0),
         attachmentIds: params.attachmentIds,
         planBase: params.planBase,
         startedAt,
@@ -850,16 +683,23 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
 
     let preloadedFleet: ReadonlyArray<{ port: RouterTargetPort; result: DigestFetchResult }> | undefined;
     if (params.planBase.routerOnly !== true && /^\s*@/.test(params.text)) {
-      preloadedFleet = await targetRegistry.listAllDigests();
+      preloadedFleet = await targetRegistry.listAllDigests({ fresh: true });
       const atRes = resolveAtMention(params.text, preloadedFleet);
       if (atRes.kind === "matched") {
+        const { port, pm, bodyStart } = atRes;
+        const target = { deviceId: port.deviceId, pmId: pm.pmId, ...(pm.project && { projectId: pm.project.id }) };
+        const planBase = { ...params.planBase, target, bodyStart };
+        ledger.updateRouterCommand(params.commandId, {
+          status: "planning", plan: { intent: "dispatch", reply: "", actions: [], track: "A", ...planBase },
+        });
         return executeTrackAForward({
           commandId: params.commandId,
-          port: atRes.port,
-          pmId: atRes.pm.pmId,
-          bodyText: atRes.bodyText,
+          port,
+          pmId: pm.pmId,
+          projectId: pm.project?.id,
+          bodyText: params.text.slice(bodyStart),
           attachmentIds: params.attachmentIds,
-          planBase: params.planBase,
+          planBase,
           startedAt,
         });
       }
@@ -964,6 +804,10 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
       const attachmentIds = planning.plan?.attachmentIds ?? [];
       const planBase: PlanBase = { ...planBaseOf(planning.plan), retryId: retry.retryId };
       const pending = deliveries.list(commandId);
+      if (!pending.length && planning.plan?.track === "B" && !planBase.target) {
+        const settled = track(executeTrackB({ commandId, rawText: planning.inputText, attachmentIds, planBase, startedAt: Date.now() }));
+        return options?.background === true ? detach(planning, settled) : settled;
+      }
       if (pending.length > 0) {
         const settled = track(resumeDeliveries(planning, planBase, pending));
         return options?.background === true ? detach(planning, settled) : settled;
@@ -1139,6 +983,7 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
     for (const delivery of pending) {
       try {
         if (delivery.receipt !== undefined) {
+          if (!matchesDelivery(delivery.deviceId, routerTargetOpSchema.parse(delivery.op), delivery.receipt)) throw uncertain();
           deliveries.change(run, { kind: "publish", id: delivery.id });
         } else {
           const port = targetRegistry.getPort(delivery.deviceId);

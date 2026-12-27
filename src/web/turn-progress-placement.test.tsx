@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, renderHook, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
@@ -38,8 +38,7 @@ import {
   makeWorkerLine,
 } from "./test-utils.ts";
 import { resolveTurnProgressView, turnProgress } from "./turn-progress.ts";
-import type { DraftSlot, StagedFiles } from "./upload.ts";
-import type { WorkerPick } from "../shared/index.ts";
+import { useDraftStore, type StagedFiles } from "./upload.ts";
 
 const PM_IDENTITY = { name: "小林", look: defaultLookOf(1) };
 const TEST_SERVER = serverInfoFor("darwin");
@@ -82,41 +81,6 @@ function makeSummary(over: Partial<TurnSummary> & Pick<TurnSummary, "id">): Turn
     inputs: [{ messageId: 1, role: "opening", afterMessageId: null }],
     background: null,
     ...over,
-  };
-}
-
-function makeDraftSlot(): DraftSlot {
-  const store = createStore<string>(() => "");
-  const pick = createStore<WorkerPick | null>(() => null);
-  const target = createStore<string | null>(() => null);
-  const heldTarget = createStore(() => null);
-  const focusRev = createStore<number>(() => 0);
-  return {
-    store,
-    get: () => store.getState(),
-    set: (value) => store.setState(value),
-    clearIfMatch: (trimmed) => {
-      if (store.getState().trim() === trimmed) store.setState("");
-    },
-    subscribe: (listener) => store.subscribe(listener),
-    pick,
-    getPick: () => pick.getState(),
-    setPick: (next) => pick.setState(next),
-    clearPickIfMatch: (sent) => {
-      if (pick.getState() === sent) pick.setState(null);
-    },
-    target,
-    getTarget: () => target.getState(),
-    setTarget: (key) => target.setState(key),
-    clearTargetIfMatch: (sent) => {
-      if (target.getState() === sent) target.setState(null);
-    },
-    heldTarget,
-    focusRev,
-    restore: (text, workerPick) => {
-      store.setState(text);
-      pick.setState(workerPick);
-    },
   };
 }
 
@@ -538,6 +502,7 @@ describe("TurnProgress below reply text: new and changed behavior", () => {
       }).meta as WorkerOutcome["line"],
       reportBody: null,
     };
+    const draft = renderHook(() => useDraftStore<number>(false).of(30)).result.current;
     const workerView = render(
       <DeviceScope client={createClient(null)} server={TEST_SERVER}>
         <WorkerConversation
@@ -549,7 +514,7 @@ describe("TurnProgress below reply text: new and changed behavior", () => {
           pending={[]}
           session={makeSession({ sessionId: 300, conversationId: 30, status: "running", activity: "idle" })}
           older={undefined}
-          draft={makeDraftSlot()}
+          draft={draft}
           staging={makeStagedFiles()}
           notices={null}
           onSend={() => {}}

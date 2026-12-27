@@ -110,7 +110,7 @@ export function snippetOf(text: string, keywords: readonly string[]): string {
 }
 
 /** Single predicate shared by keyword search and --at so rewound and handover-writing messages stay excluded everywhere. */
-function classifySearchableChatMessage(msg: Message): ClassifiedMessage | null {
+function classifySearchableChatMessage(msg: Message, db: LedgerContext["db"]): ClassifiedMessage | null {
   if (msg.kind !== "text") return null;
   if (isRewoundMessage(msg) || isHandoverTraffic(msg)) return null;
   if (msg.sender === "user") {
@@ -119,7 +119,7 @@ function classifySearchableChatMessage(msg: Message): ClassifiedMessage | null {
     return text.trim() === "" ? null : { id: msg.id, where: "user", createdAt: msg.createdAt, text };
   }
   if (msg.sender === "agent") {
-    const text = formatPmAgentText(msg);
+    const text = formatPmAgentText(msg, db);
     return text.trim() === "" ? null : { id: msg.id, where: "pm", createdAt: msg.createdAt, text };
   }
   if (msg.sender === "system" && systemEventOf(msg)?.event === "session.renewed") {
@@ -190,7 +190,7 @@ function searchChatHits(
     if (rows.length === 0) break;
     fetched += rows.length;
     for (const row of rows) {
-      const classified = classifySearchableChatMessage(toMessage(row));
+      const classified = classifySearchableChatMessage(toMessage(row), ctx.db);
       if (classified === null || !matchesAll(classified.text, words)) continue;
       hits.push({
         at: classified.createdAt,
@@ -422,7 +422,7 @@ function collectAroundMessages(
     if (rows.length === 0) break;
     scanned += rows.length;
     for (const row of rows) {
-      const classified = classifySearchableChatMessage(toMessage(row));
+      const classified = classifySearchableChatMessage(toMessage(row), ctx.db);
       if (classified === null) continue;
       collected.push(classified);
       if (collected.length >= count) break;
@@ -490,7 +490,7 @@ function searchAtMessage(
   if (conversationId === null) throw fail("not_found", `找不到消息 #${at}（可能不存在或不属于当前对话）`);
   const row = ctx.db.get<MessageDbRow>("SELECT * FROM messages WHERE id = ? AND conversation_id = ?", at, conversationId);
   if (row === undefined) throw fail("not_found", `找不到消息 #${at}（可能不存在或不属于当前对话）`);
-  const target = classifySearchableChatMessage(toMessage(row));
+  const target = classifySearchableChatMessage(toMessage(row), ctx.db);
   if (target === null) throw fail("not_found", `消息 #${at} 不可查阅（可能已撤回、属于内部交接轮次或非正文消息）`);
 
   const before = collectAroundMessages(ctx, conversationId, at, "before", around);

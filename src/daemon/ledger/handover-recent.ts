@@ -1,3 +1,4 @@
+import type { HistoryEntry } from "./handover-budget.ts";
 import type { MessageId } from "../../shared/domain.ts";
 import { localDayFromMs } from "../../shared/memory.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
@@ -10,11 +11,9 @@ export interface RecentMessage {
   createdAt?: number;
 }
 
-export const OMITTED_MARK = "（前面略）";
-
 export const generationMark = (generation: number) => `（这之前是第 ${generation} 个会话）`;
 
-export function pickRecent(rows: Iterable<RecentMessage>, cut: MessageId, limit: number): { picked: RecentMessage[]; postCutChars: number } {
+export function pickRecent(rows: Iterable<RecentMessage>, cut: MessageId, limit: number): { picked: RecentMessage[]; postCutChars: number; omittedId?: MessageId } {
   const picked: RecentMessage[] = [];
   let postCutChars = 0;
   let used = 0;
@@ -32,27 +31,19 @@ export function pickRecent(rows: Iterable<RecentMessage>, cut: MessageId, limit:
       if (used >= limit) break;
       continue;
     }
-    picked.push({ ...row, text: `${OMITTED_MARK}${row.text.slice(row.text.length - left)}` });
-    break;
+    return { picked: picked.reverse(), postCutChars, omittedId: row.id };
   }
   return { picked: picked.reverse(), postCutChars };
 }
 
-export function recentEntriesNewestFirst(picked: readonly RecentMessage[]): string[] {
-  const parts: string[] = [];
+export function recentEntriesNewestFirst(picked: readonly RecentMessage[]): HistoryEntry[] {
+  const parts: HistoryEntry[] = [];
   picked.forEach((row, i) => {
     const prev = picked[i - 1];
     if (prev !== undefined && prev.generation !== row.generation) parts.push(generationMark(prev.generation));
-    parts.push(`${row.sender === "user" ? "用户" : "你"}：${row.text}`);
+    parts.push({ messageId: row.id, sender: row.sender, text: `${row.sender === "user" ? "用户" : "你"}：${row.text}` });
   });
   return parts.reverse();
-}
-
-function truncateHeadChars(text: string, maxChars: number): { text: string; truncated: boolean } {
-  if (text.length <= maxChars) return { text, truncated: false };
-  const chars = [...text];
-  if (chars.length <= maxChars) return { text, truncated: false };
-  return { text: chars.slice(0, maxChars).join(""), truncated: true };
 }
 
 export function pickUserWordsEntriesNewestFirst(
@@ -66,10 +57,9 @@ export function pickUserWordsEntriesNewestFirst(
     if (row.sender !== "user") continue;
     const trimmed = row.text.trim();
     if (trimmed === "") continue;
-    const head = truncateHeadChars(trimmed, entryMaxChars);
-    const body = head.truncated
-      ? `${head.text}…（单条已截断，原消息 #${row.id}，全文用 \`${HUB_COMMAND} search --at ${row.id}\`）`
-      : head.text;
+    const body = trimmed.length > entryMaxChars && [...trimmed].length > entryMaxChars
+      ? `（长消息已省略，回查用 \`${HUB_COMMAND} search --at ${row.id}\`）`
+      : trimmed;
     const prefix = row.createdAt === undefined ? `[#${row.id}] ` : `[${localDayFromMs(row.createdAt)} #${row.id}] `;
     const entry = `${prefix}${body}`;
     if (used + entry.length > limitChars) break;

@@ -18,8 +18,8 @@ export interface DeviceView {
   lastOnlineAt: number | null;
 }
 
-export function projectDeviceLabel({ key, info }: DeviceView, devices: readonly DeviceView[]): string {
-  const peers = devices.filter(d => d.key !== key && d.info.name === info.name);
+export function projectDeviceLabel({ key, info }: DeviceView, devices: readonly DeviceView[], normalize = (name: string) => name): string {
+  const peers = devices.filter(d => d.key !== key && normalize(d.info.name) === normalize(info.name));
   if (!peers.length) return info.name;
   if (info.self) return `${info.name} (This computer)`;
   const short = info.id.slice(0, 8);

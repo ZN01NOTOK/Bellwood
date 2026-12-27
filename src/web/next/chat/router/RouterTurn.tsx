@@ -2,7 +2,7 @@ import { ROUTER_ENTRY_ID } from "../../../use-router-place.ts";
 import { useReportedSource } from "../../../reference-text.ts";
 import type { WorkReferenceContext } from "../../../../shared/work-references.ts";
 import { memo, useCallback, useMemo } from "react";
-import { sanitizeAgentText } from "../../../../shared/index.ts";
+import { needsRouterSelection, sanitizeAgentText } from "../../../../shared/index.ts";
 import type { RouterCommandRecord } from "../../../../shared/index.ts";
 import { describeFailure } from "../../../../shared/errors.ts";
 import { describeStep, STEP_TEXT } from "../../../../shared/step-labels.ts";
@@ -51,10 +51,9 @@ export function Asked({ entry }: { entry: RouterTurnEntry }) {
 
 /** Where Router took it. It opens that project or that Worker. */
 export function SentTo({ to, acts }: { to: RouterTurnDestination; acts: RouterActs }) {
-  const { deviceKey, conversationId, worker, opLabel, deviceName, self } = to;
-  const computer = (acts.isFleet || !self) && deviceName !== "" ? deviceName : undefined;
+  const { deviceKey, conversationId, worker, opLabel } = to;
   const open = worker ? acts.onOpenWorker : acts.onOpenConversation;
-  return <Row name={to.name} end={opLabel ?? computer} onClick={() => open(deviceKey, conversationId)} />;
+  return <Row name={acts.destination(to)} end={opLabel ?? undefined} onClick={() => open(deviceKey, conversationId)} />;
 }
 
 /** What Router said. It appears evenly if it came while the reader waited for it. */
@@ -83,7 +82,7 @@ export function ProjectReply({ to, acts, held }: { held: boolean; to: RouterTurn
   const failure = state.kind === "ended" && state.status === "failed" ? describeFailure(state.reason ?? "", { vendor: state.vendor }) : null;
   return (
     <section>
-      <div className="nc-title"><GroupTitle flush name={to.name} onOpen={() => acts.onOpenConversation(to.deviceKey, to.conversationId)} /></div>
+      <div className="nc-title"><GroupTitle flush name={acts.destination(to)} onOpen={() => acts.onOpenConversation(to.deviceKey, to.conversationId)} /></div>
       {state.kind === "waiting" ? <QuietLine working>{describeStep(null)}</QuietLine>
       : state.kind === "ended" ? <StoppedLine id={`forward:${to.key}:${to.forwardMessageId}`} reason={failure ? failure.raw || failure.text : ""} />
       : (
@@ -104,7 +103,9 @@ export function ProjectReply({ to, acts, held }: { held: boolean; to: RouterTurn
 export function RouterFailure({ command, retryError, onRetry }: { command: RouterCommandRecord; retryError: ErrorLike | undefined; onRetry: (() => void) | undefined }) {
   const [isOpen, toggle] = useOpened(`router:${command.id}:failure`);
   const wasSent = command.dispatched?.some(({ ok }) => ok) ?? false;
-  const text = retryError !== undefined ? "Couldn’t try again" : wasSent ? "Router didn’t reach everyone" : "Router couldn’t finish this";
+  const text = needsRouterSelection(command.plan, command.inputText) ? "Not sent. Type @ and choose a project"
+    : command.plan?.retryOps?.length ? "Delivery unconfirmed. Check the original project"
+    : retryError !== undefined ? "Couldn’t try again" : wasSent ? "Router didn’t reach everyone" : "Router couldn’t finish this";
   const parts = retryError !== undefined ? [errorLine(retryError), errorTitle(retryError)] : [command.error, command.plan?.errorRaw];
   const raw = [...new Set(parts.filter(Boolean))].join("\n");
   return (

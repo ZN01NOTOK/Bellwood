@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assembleBudgetedPreamble, sliceUtf8TailSafe } from "./handover-budget.ts";
+import { assembleBudgetedPreamble, historyText } from "./handover-budget.ts";
 import {
   VENDOR_SWITCH_ANCHOR_HINT,
   VENDOR_SWITCH_TRUNCATED_HINT,
@@ -42,20 +42,6 @@ function makeMsg(over: Partial<Message> & { id: number }): Message {
     updatedAt: over.updatedAt ?? over.id * 100,
   };
 }
-
-describe("sliceUtf8TailSafe", () => {
-  it("在 emoji UTF-16 代理对与多字节 UTF-8 边界切分时绝不产生半截码元", () => {
-    const text = "甲😀乙🚀丙";
-    expect(sliceUtf8TailSafe(text, Buffer.byteLength(text, "utf8"))).toBe("甲😀乙🚀丙");
-    for (let limit = 0; limit <= Buffer.byteLength(text, "utf8"); limit++) {
-      const sliced = sliceUtf8TailSafe(text, limit);
-      expect(Buffer.byteLength(sliced, "utf8")).toBeLessThanOrEqual(limit);
-      expect(hasNoLoneSurrogates(sliced)).toBe(true);
-    }
-    expect(sliceUtf8TailSafe("😀", 3)).toBe("");
-    expect(sliceUtf8TailSafe("abc", 0)).toBe("");
-  });
-});
 
 describe("formatGenerationMessage 真值表", () => {
   const TARGET_SESSION = 10;
@@ -231,7 +217,7 @@ describe("collectGenerationEntriesNewestFirst 与 assembleBudgetedPreamble", () 
     expect(preamble).not.toContain("另一条尚未发送的通知");
   });
 
-  it("超出字节上限时只保留最新尾部并保证 UTF-16 合法，未超限时完整无损且不标省略提示", () => {
+  it("超出字节上限时只保留完整消息并保证 UTF-16 合法，未超限时完整无损且不标省略提示", () => {
     const newestFirst = [
       makeMsg({ id: 3, sender: "agent", text: "最新回复🎯完成", status: null }),
       makeMsg({ id: 2, sender: "user", text: `中间长消息${"🔥".repeat(30)}结尾`, status: "replied" }),
@@ -239,7 +225,7 @@ describe("collectGenerationEntriesNewestFirst 与 assembleBudgetedPreamble", () 
     ];
     const full = collectGenerationEntriesNewestFirst(newestFirst, { targetSessionId: 99, maxBytes: 10_000 });
     expect(full.truncated).toBe(false);
-    expect([...full.entries].reverse().join("\n\n")).toBe(
+    expect([...full.entries].reverse().map(historyText).join("\n\n")).toBe(
       `用户：最早的一句旧话\n\n用户：中间长消息${"🔥".repeat(30)}结尾\n\n你：最新回复🎯完成`,
     );
 
@@ -270,9 +256,10 @@ describe("collectGenerationEntriesNewestFirst 与 assembleBudgetedPreamble", () 
     expect(hasNoLoneSurrogates(preamble)).toBe(true);
     expect(preamble).toContain("你：最新回复🎯完成");
     expect(preamble).not.toContain("最早的一句旧话");
+    expect(preamble).not.toContain("结尾");
     expect(preamble).toContain("从 Claude Code（claude）切换到了 Codex（codex）");
     expect(preamble).toContain(`## 本代起点摘要（上次会话换代时保存的背景）\n\n${VENDOR_SWITCH_ANCHOR_HINT}\n\n早间自动换代摘要`);
-    expect(preamble).toContain(VENDOR_SWITCH_TRUNCATED_HINT);
+    expect(preamble).toContain("hub search --at 2");
     expect(preamble).not.toContain("## 交接");
     expect(preamble).not.toContain("上一个会话没有写交接");
   });
@@ -291,4 +278,20 @@ describe("collectGenerationEntriesNewestFirst 与 assembleBudgetedPreamble", () 
     expect(summary).toContain("Antigravity（agy）");
     expect(summary).not.toContain("u-agy.bin");
   });
+});
+
+it("keeps legacy, conditional and revoked answers distinct from a bare selection", () => {
+  const card = (meta: Record<string, unknown>) => makeMsg({
+    id: 9, sender: "agent", status: null, text: "问题", meta: { needsUser: true, ...meta },
+  });
+  const status = (meta: Record<string, unknown>) => formatGenerationMessage(card(meta), 2);
+  expect(status({})).toContain("待用户确认");
+  expect(status({ dismissed: true })).toContain("回答内容未知");
+  expect(status({ answered: true })).toContain("回答内容未知");
+  expect(status({ closed: true, answered: true, chosenOption: "同意" })).toBe("你：问题\n[状态：已关闭]");
+  expect(status({ answered: true, answerNote: "为什么？" })).toContain("未选择选项");
+  expect(status({ answered: true, answerNote: "为什么？" })).not.toContain("ask show");
+  expect(status({ answered: true, closed: true, chosenOption: "Ended with the Worker",
+    appApprovalRef: { approvalId: 4, workerId: 3, appId: "app", appName: "App" } })).toContain("授权已撤销");
+  expect(formatGenerationMessage(card({ answered: true, chosenOption: "同意" }), 2, { forkCut: 10 })).toContain("分叉时状态未知");
 });

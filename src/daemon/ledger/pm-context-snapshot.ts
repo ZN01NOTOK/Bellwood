@@ -6,7 +6,7 @@ import { pmAgendaOf } from "./pm-agenda.ts";
 import { PROCESS_MESSAGE_KINDS_SQL } from "./checklist.ts";
 import { toMessage, type MessageDbRow } from "./rows.ts";
 import { collectGenerationEntriesNewestFirst, VENDOR_SWITCH_TRUNCATED_HINT } from "./vendor-switch-context.ts";
-import { assembleBudgetedPreamble, computePreambleByteBudget } from "./handover-budget.ts";
+import { assembleBudgetedPreamble, computePreambleByteBudget, type HistoryEntry } from "./handover-budget.ts";
 import type { AgentSessionRow, ConversationId, Message, MessageId, PmId, SessionId } from "../../shared/domain.ts";
 import type { SessionPreambleOptions } from "../../shared/driver.ts";
 import type { Db } from "../store/index.ts";
@@ -33,7 +33,7 @@ export interface PmContextSnapshotInput {
 
 export interface PmContextSnapshotResult {
   anchor: GenerationAnchor;
-  historyEntriesNewestFirst: string[];
+  historyEntriesNewestFirst: HistoryEntry[];
   historyTruncated: boolean;
   priorSessions: PriorSessionTranscriptRef[];
   pendingAsksText: string;
@@ -162,8 +162,10 @@ export function livePmContext(db: Db, pmId: PmId | null, at: number) {
   return { pendingAsksText, agendaText };
 }
 export function runningTurnSummaryOf(db: Db, sessionId: SessionId, at = Date.now(), upTo = Number.MAX_SAFE_INTEGER): RunningTurnSummary | null {
-  return db.get<RunningTurnSummary>(`SELECT t.id AS turnId, coalesce((SELECT substr(m.text, 1, ?) FROM turn_inputs i JOIN messages m ON m.id = i.message_id
-    WHERE i.turn_id = t.id AND m.id <= ? ORDER BY i.message_id LIMIT 1), '') AS inputPreview,
+  return db.get<RunningTurnSummary>(`SELECT t.id AS turnId, coalesce((SELECT CASE
+      WHEN length(m.text) > ? OR json_array_length(CASE WHEN json_valid(m.meta) THEN m.meta END, '$.attachments') > 0
+      THEN '（输入已省略，消息 #' || m.id || '）' ELSE m.text END FROM turn_inputs i JOIN messages m ON m.id = i.message_id
+    WHERE i.turn_id = t.id AND m.id <= ? AND (m.sender != 'user' OR json_type(CASE WHEN json_valid(m.meta) THEN m.meta END, '$.rewound') IS NOT 'true') ORDER BY i.message_id LIMIT 1), '') AS inputPreview,
     (SELECT name FROM turn_tools WHERE turn_id = t.id AND recorded_at <= ? ORDER BY recorded_at DESC LIMIT 1) AS lastToolName
     FROM turns t WHERE t.session_id = ? AND t.started_at <= ? AND (t.ended_at IS NULL OR t.ended_at > ?) ORDER BY t.id DESC LIMIT 1`,
     SIDE_CHAT_RUNNING_TURN_PREVIEW_CHARS, upTo, at, sessionId, at, at) ?? null;
@@ -174,7 +176,8 @@ export function collectPmContextSnapshot(db: Db, input: PmContextSnapshotInput):
   const upTo = input.upToMessageId ?? Number.MAX_SAFE_INTEGER - 1;
   const anchor = generationAnchorOfDb(db, pmConversationId, upTo, input.sourceSessionId ?? targetSessionId);
   const history = collectGenerationEntriesNewestFirst(generationMessagesNewestFirstOf(db, pmConversationId, anchor.cutMessageId, targetSessionId,
-    upTo), { targetSessionId, maxBytes: Math.max(input.maxHistoryBytes, 0) });
+    upTo), { db, targetSessionId, maxBytes: Math.max(input.maxHistoryBytes, 0),
+      ...(input.upToMessageId != null ? { forkCut: input.upToMessageId } : {}) });
   return { anchor, historyEntriesNewestFirst: history.entries, historyTruncated: history.truncated,
     priorSessions: priorGenerationSessionsOfDb(db, pmConversationId, anchor.startSessionId, targetSessionId),
     ...livePmContext(db, pmId, input.at), runningTurn: input.sourceSessionId ? runningTurnSummaryOf(db, input.sourceSessionId, input.at, upTo) : null };
@@ -186,8 +189,10 @@ export function buildSideChatPreamble(db: Db, input: SideChatPreambleInput): str
   const snap = collectPmContextSnapshot(db, { pmId, pmConversationId, targetSessionId: session.id, sourceSessionId,
     upToMessageId: forkCutMessageId, maxHistoryBytes, findTranscript, at });
   const running = snap.runningTurn;
+  const header = "这是主对话分叉时的项目背景。";
+  const withTurn = running ? `${header}\n当前轮次：${running.inputPreview} ${running.lastToolName ?? ""}` : header;
   return assembleBudgetedPreamble({
-    header: "这是主对话分叉时的项目背景。" + (running ? `\n当前轮次：${running.inputPreview} ${running.lastToolName ?? ""}` : ""),
+    header: Buffer.byteLength(withTurn) <= maxHistoryBytes ? withTurn : header,
     skillsIndex: null, summaryHeading: "本代起点", summaryBody: snap.anchor.summaryText, historyHeading: "分叉前对话",
     historyEntriesNewestFirst: snap.historyEntriesNewestFirst, historyEmptyText: "暂无对话", historyTruncatedHint: VENDOR_SWITCH_TRUNCATED_HINT,
     pendingAsksSection: snap.pendingAsksText, agendaSection: snap.agendaText,

@@ -5,7 +5,7 @@ import type { RouterStreamEntry, RouterTurnDestination } from "./router-stream.t
 import type { RouterTargetCandidate } from "./selectors.ts";
 
 const fold = (name: string) => name.trim().toLowerCase();
-const lead = (name: string) => fold(name).slice(0, 12);
+const lead = (name: string) => fold(name).replace(/\s+/g, " ").slice(0, 10);
 const qualify = (detail: string, name: string) => detail ? `${detail} — ${name}` : name;
 
 function groupBy<T, K>(items: readonly T[], keyOf: (item: T) => K) {
@@ -47,6 +47,7 @@ function computerLabels(devices: readonly DeviceView[]) {
   }
   return labels;
 }
+
 export function useRouterLabels(devices: readonly DeviceView[], targets: readonly RouterTargetCandidate[]) {
   const computers = useShallow(computerLabels)(devices);
   const last = useRef(targets);
@@ -59,23 +60,65 @@ export function useRouterLabels(devices: readonly DeviceView[], targets: readonl
   return useMemo(() => routerLabels(computers, projects), [computers, projects]);
 }
 
+type Address = RouterTurnDestination | RouterTargetCandidate;
+
+function identity(to: Address) {
+  return JSON.stringify([to.deviceKey, to.pmId, to.projectId, to.conversationId]);
+}
+
+// Resolve collisions on complete labels, including literal names that look like qualified ones.
+function distinguish<T extends Address>(items: readonly T[], label: (item: T) => string) {
+  const changes = new Map<T, string>();
+  const groups = groupBy(items, item => lead(label(item)));
+  const occupied = new Set(groups.keys());
+  let duplicate = 1;
+  for (const key of [...groups.keys()].sort()) {
+    const group = groups.get(key)!;
+    if (group.length === 1) continue;
+    const addresses = groupBy(group, identity);
+    if (addresses.size === 1) continue;
+    const devices = new Set(group.map(item => item.deviceKey));
+    const hints = deviceHints(devices);
+    const qualified = group.filter(item => "label" in item && label(item) !== item.label);
+    const retained = devices.size === 1 && qualified.length === 1 ? qualified[0] : undefined;
+    for (const id of [...addresses.keys()].sort()) {
+      const rows = addresses.get(id)!;
+      const first = rows[0]!;
+      if (first === retained) continue;
+      const owner = "pmName" in first ? first.pmName : first.name;
+      const computer = devices.size > 1 ? hints.get(first.deviceKey)! : "";
+      const available = (part: string) => part !== "" && rows.every(row => !occupied.has(lead(qualify(part, label(row)))));
+      const pm = `PM #${first.pmId}`;
+      const choices = [computer, label(first).includes(owner) ? "" : owner, pm, first.projectId == null ? "" : `Project #${first.projectId}`];
+      let prefix = choices.find(available);
+      // Even all the ordinary qualifiers can be taken by literal names.
+      while (prefix === undefined) {
+        const alternate = `(${duplicate++}) ${pm}`;
+        if (available(alternate)) prefix = alternate;
+      }
+      for (const row of rows) {
+        const text = qualify(prefix, label(row));
+        occupied.add(lead(text));
+        changes.set(row, text);
+      }
+    }
+  }
+  return changes;
+}
+
 function routerLabels(computers: ReadonlyMap<string, string>, targets: readonly RouterTargetCandidate[]) {
   const names = new Map<string, string>();
   for (const group of groupBy(targets, t => lead(t.label)).values()) {
     const byDevice = groupBy(group, t => t.deviceKey);
     for (const t of group) {
-      const peers = byDevice.get(t.deviceKey)!;
       const computer = computers.get(t.deviceKey) ?? t.deviceName;
-      const detail: string[] = [];
-      if (byDevice.size > 1 || computer !== t.deviceName) detail.push(computer);
-      if (peers.length > 1) {
-        if (peers.some(other => other !== t && lead(other.pmName) === lead(t.pmName))) {
-          detail.unshift(t.projectId === null ? `PM #${t.pmId}` : `Project #${t.projectId}`);
-        } else detail.unshift(t.pmName);
-      }
-      names.set(t.key, qualify(detail.join(", "), t.label));
+      const localPeers = byDevice.get(t.deviceKey)!.length > 1;
+      const place = byDevice.size > 1 || computer !== t.deviceName;
+      const name = localPeers ? qualify(t.pmName, t.label) : t.label;
+      names.set(t.key, !place ? name : localPeers ? `${name} on ${t.deviceName}` : qualify(computer, name));
     }
   }
+  for (const [target, title] of distinguish(targets, t => names.get(t.key)!)) names.set(target.key, title);
   const byKey = new Map(targets.map(t => [t.key, t]));
   function destination(to: RouterTurnDestination) {
     const candidate = byKey.get(`${to.deviceKey || "local"}:${to.conversationId}`);
@@ -86,40 +129,18 @@ function routerLabels(computers: ReadonlyMap<string, string>, targets: readonly 
       ? qualify(to.name, to.projectName) : to.name;
     const computer = to.deviceName || to.deviceKey;
     return computer && (computers.size > 1 || !to.self || computer !== computers.get(to.deviceKey))
-      ? qualify(computer, name) : name;
+      ? `${name} on ${computer}` : name;
   }
   return { names, destination };
 }
 
 type Destination = (to: RouterTurnDestination) => string;
 
-// Group the receipts themselves, including projects and computers no longer in the picker.
-function receiptDetails(entries: readonly RouterStreamEntry[], destination: Destination) {
-  const all = entries.flatMap(entry => entry.kind === "turn" ? entry.destinations.filter(to => !to.worker) : []);
-  const details = new Map<RouterTurnDestination, string>();
-  for (const group of groupBy(all, to => lead(destination(to))).values()) {
-    if (group.length < 2) continue;
-    const devices = groupBy(group, to => to.deviceKey);
-    const hints = deviceHints(devices.keys());
-    for (const [key, local] of devices) {
-      const pms = groupBy(local, to => to.pmId);
-      for (const [pmId, receipts] of pms) {
-        const projects = new Set(receipts.map(to => to.projectId));
-        for (const to of receipts) {
-          const detail: string[] = [];
-          if (devices.size > 1) detail.push(hints.get(key)!);
-          if (pms.size > 1) detail.push(`PM #${pmId}`);
-          if (projects.size > 1 && to.projectId != null) detail.push(`Project #${to.projectId}`);
-          if (detail.length) details.set(to, detail.join(", "));
-        }
-      }
-    }
-  }
-  return details;
-}
-
 export function useReceiptLabels(entries: readonly RouterStreamEntry[], destination: Destination): Destination {
-  const found = useMemo(() => receiptDetails(entries, destination), [entries, destination]);
-  const details = useShallow((values: typeof found) => values)(found);
-  return useMemo(() => (to: RouterTurnDestination) => qualify(details.get(to) ?? "", destination(to)), [details, destination]);
+  const found = useMemo(() => {
+    const receipts = entries.flatMap(entry => entry.kind === "turn" ? entry.destinations.filter(to => !to.worker) : []);
+    return distinguish(receipts, destination);
+  }, [entries, destination]);
+  const names = useShallow((values: typeof found) => values)(found);
+  return useMemo(() => (to: RouterTurnDestination) => names.get(to) ?? destination(to), [names, destination]);
 }

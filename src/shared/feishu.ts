@@ -210,6 +210,7 @@ export function feishuDeliveryPrefixes(origin: FeishuMessageOrigin): string[] {
 const OWNER_ONLY_HUB_COMMANDS: readonly HubCommand[] = [
   "trigger.test",
   "group.set", "group.show",
+  "worker.revoke-history",
   "project.create",
   "project.attach",
   "project.detach",

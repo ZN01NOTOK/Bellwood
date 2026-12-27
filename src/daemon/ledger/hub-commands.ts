@@ -1,3 +1,5 @@
+import { historyAudit, historyNotice, revokeHistory } from "./history-access.ts";
+import { queryHistory } from "./history.ts";
 import { WorkerStartReminder } from "./workers/before-start.ts";
 import { checkWorkerInput } from "../worker-input.ts";
 import { assertWorkCaller } from "./work-requests.ts";
@@ -245,7 +247,7 @@ function pmStatusIn(deps: PmStatusDeps, caller: AgentSessionRow & { pmId: PmId }
     text: `${formatPmAgenda(agenda, deps.now)}\n\n你是项目经理“${pm.name}”，${describeProject(project)}${describeSetup(project, setupCommand)}${manual === "" ? "" : `\n${manual}`}${reloadNote}`,
     data: {
       role: "pm",
-      workCapabilities: workCapabilities(),
+      workCapabilities: workCapabilities(deps.db),
       pm: { id: pm.id, name: pm.name },
       sessionId: caller.id,
       conversationId: caller.conversationId ?? -1,
@@ -337,6 +339,21 @@ function terminalHubResultIn<C extends "terminal.run" | "terminal.read" | "termi
   return { text: outcome.text, data: outcome.data as HubResult<C>["data"] };
 }
 
+function recordHubCall(ctx: LedgerContext, session: AgentSessionRow, command: HubCommand, args: unknown,
+  errorCode: string | null, text: string, data?: HubResult<HubCommand>["data"]) {
+  const { db, now } = ctx;
+  const start = command === "worker.start" && args && typeof args === "object" && ("history" in args || "blind" in args);
+  const sensitive = start || command === "worker.revoke-history" || command === "history";
+  const target = start && data && "worker" in data ? data.worker?.id : undefined;
+  const audit = sensitive ? historyAudit(db, session, args, target) : hubAuditArgs(command, args);
+  const result = sensitive ? JSON.stringify({
+    count: data && "records" in data ? data.records.length : 0,
+    bytes: errorCode ? 0 : Buffer.byteLength(JSON.stringify({ ok: true, text, data })),
+  }) : truncateField(text, HUB_CALL_RESULT_MAX_BYTES);
+  db.run("INSERT INTO hub_calls (session_id, command, args, ok, error_code, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    session.id, command, JSON.stringify(audit), errorCode === null ? 1 : 0, errorCode, result, now());
+}
+
 export function createLedgerHubCommands(
   ctx: LedgerContext,
   persona: LedgerPersona,
@@ -368,7 +385,7 @@ export function createLedgerHubCommands(
   const runHub = (
     p: Pending,
     caller: AgentSessionRow & { pmId: PmId },
-    command: Exclude<HubCommand, "checklist">,
+    command: Exclude<HubCommand, "checklist" | "history">,
     args: unknown,
     context: HubCallContext,
   ): HubResult<HubCommand> | WorkerStartQueuedResult => {
@@ -410,6 +427,7 @@ export function createLedgerHubCommands(
         return runRoleHubCommand({ projects, workerRoles }, p, caller, command, args);
       case "group.set": return workers.setGroupIn(p, caller.pmId, args as HubArgs<"group.set">);
       case "group.show": return groupView(workers.taskGroupPage(caller.pmId, args as HubArgs<"group.show">));
+      case "worker.revoke-history": return revokeHistory(db, caller.pmId, args as HubArgs<"worker.revoke-history">, now());
       case "worker.start":
         return workers.startIn(p, caller, args as HubArgs<"worker.start">, context);
       case "worker.send":
@@ -420,8 +438,12 @@ export function createLedgerHubCommands(
         return workers.endIn(p, caller, args as HubArgs<"worker.end">);
       case "worker.list":
         return workers.list(caller, args as HubArgs<"worker.list">, caller.role === "pm" && !guestTurnBlockReason(caller, "group.show"));
-      case "worker.show":
-        return workerView.show(caller, args as HubArgs<"worker.show">, context, caller.role === "pm" && !guestTurnBlockReason(caller, "group.show"));
+      case "worker.show": {
+        const result = workerView.show(caller, args as HubArgs<"worker.show">, context, caller.role === "pm" && !guestTurnBlockReason(caller, "group.show"));
+        const request = args as HubArgs<"worker.show">;
+        if (caller.role === "pm" && !request.task && !request.report) result.text += historyNotice(db, request.workerId);
+        return result;
+      }
       case "worker.log":
         return workerView.log(caller, args as HubArgs<"worker.log">);
       case "models": {
@@ -560,12 +582,13 @@ export function createLedgerHubCommands(
     const sideChat = session.role === "worker" && sideChatKindOfSession(db, session.id) === "side_chat";
     if (!hubCommandAllowed(session.role, command, sideChat ? "side_chat" : "task")) {
       if (sideChat) throw fail("forbidden", `侧聊分身只有只读权限，不能用 ${commandLine(command)}`);
-      throw fail("forbidden", `Worker 只能用 ${commandLine("status")} 和 ${HUB_CHECKLIST_COMMAND}，不能用 ${commandLine(command)}：要做的事写进汇报，交给项目经理`);
+      throw fail("forbidden", `Worker 只能用 ${commandLine("status")}、${HUB_CHECKLIST_COMMAND} 和获授权的历史查询，不能用 ${commandLine(command)}：要做的事写进汇报，交给项目经理`);
     }
     checkWorkerInput(command, args);
     if (session.role === "worker" && session.workerId === null) {
       throw fail("forbidden", "这个 Worker 会话没有对应的 Worker，不能用 hub");
     }
+    if (command === "history") return queryHistory(db, session, args);
     if (command === "checklist") {
       const request = hubChecklistRequestSchema.safeParse(args);
       if (!request.success) throw fail("invalid", `进度清单参数不对。\n用法：\n${HUB_CHECKLIST_USAGE}`);
@@ -584,22 +607,10 @@ export function createLedgerHubCommands(
     const access = command === "worker.start" && needsStartReceipt(args as HubArgs<"worker.start">) ? "group.set" : command;
     const guestBlock = guestTurnBlockReason(session, access);
     if (guestBlock !== null) throw fail("forbidden", guestBlock);
-    if (access === "group.set") assertWorkCaller(db, caller);
+    if (access === "group.set" || access === "worker.revoke-history") assertWorkCaller(db, caller);
     return runHub(p, caller, command, args, context);
   };
 
-  const recordHubCall = (sessionId: SessionId, command: string, args: unknown, ok: boolean, errorCode: string | null, result: string) => {
-    db.run(
-      "INSERT INTO hub_calls (session_id, command, args, ok, error_code, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      sessionId,
-      command,
-      JSON.stringify(hubAuditArgs(command, args)),
-      ok ? 1 : 0,
-      errorCode,
-      truncateField(result, HUB_CALL_RESULT_MAX_BYTES),
-      now(),
-    );
-  };
 
   const hubCall = <C extends HubCommand>(sessionId: SessionId, command: C, args: HubArgs<C>, context: HubCallContext = {}): HubResult<C> => {
     const session = getAgentSession(db, sessionId);
@@ -607,7 +618,7 @@ export function createLedgerHubCommands(
       return write((p) => {
         const result = dispatch(p, session, command, args, context);
         const redact = command === "trigger.show" && (result as HubResult<"trigger.show">).data.trigger.event?.check;
-        recordHubCall(sessionId, command, args, true, null, redact ? "[event]" : result.text);
+        recordHubCall(ctx, session!, command, args, null, redact ? "[event]" : result.text, result.data as HubResult<HubCommand>["data"]);
         return result as HubResult<C>;
       });
     } catch (error) {
@@ -615,7 +626,7 @@ export function createLedgerHubCommands(
         const code = error instanceof LedgerRequestError ? error.code : "internal";
         const message = error instanceof Error ? error.message : String(error);
         try {
-          write(p => recordHubCall(sessionId, command, args, false, code, error instanceof WorkerStartReminder ? error.auditIn(db, p) : message));
+          write(p => recordHubCall(ctx, session, command, args, code, error instanceof WorkerStartReminder ? error.auditIn(db, p) : message));
         } catch (recordError) {
           console.error(`${LOG_PREFIX} 记 hub_calls 失败:`, recordError);
         }

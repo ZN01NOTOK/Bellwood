@@ -1,3 +1,4 @@
+import type { HistoryScope, HistoryQuery } from "./history.ts";
 import type { StartProtection, EndProtection } from "./worker-protection.ts";
 import type { GroupStart, GroupEdit, GroupQuery, GroupReceipt, GroupPage, WorkCapabilities } from "./task-groups.ts";
 import type { WorkerQueueState } from "./worker-queue.ts";
@@ -50,6 +51,7 @@ export const STDIN_SHELL_NOTE = `bash、zsh 用 \`--stdin <<'EOF'\`（引号不�
 export const HUB_COMMANDS = [
   "status",
   "checklist",
+  "history", "worker.revoke-history",
   "search",
   "project.create",
   "project.attach",
@@ -106,6 +108,7 @@ export type TerminalHubKey = (typeof TERMINAL_HUB_KEYS)[number];
 export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]>> = {
   status: ["pm", "worker"],
   checklist: ["pm", "worker"],
+  history: ["worker"], "worker.revoke-history": ["pm"],
   search: ["pm"],
   "project.create": ["pm"],
   "project.attach": ["pm"],
@@ -188,6 +191,8 @@ export type SearchScope = (typeof SEARCH_SCOPES)[number];
 export interface HubArgsMap {
   status: Record<string, never>;
   checklist: HubChecklistRequest;
+  history: HistoryQuery;
+  "worker.revoke-history": { workerId: number };
   search:
     | { keywords: string[]; scope?: SearchScope; limit?: number }
     | { at: MessageId; around?: number };
@@ -204,6 +209,7 @@ export interface HubArgsMap {
   "group.set": GroupEdit;
   "group.show": GroupQuery;
   "worker.start": GroupStart & StartProtection & {
+    history?: HistoryScope[]; blind?: true;
     confirmStart?: string;
     queue?: string;
     group?: string;
@@ -576,6 +582,8 @@ export interface HubVendorModels {
 interface HubDataMap {
   status: PmHubStatus | WorkerHubStatus;
   checklist: null;
+  history: { records: unknown[]; cursor?: string };
+  "worker.revoke-history": null;
   search:
     | { mode: "search"; scope: SearchScope; total: number; truncated: boolean; hits: HubSearchHit[] }
     | { mode: "at"; messageId: MessageId; truncated: boolean; entries: HubSearchAtEntry[] };

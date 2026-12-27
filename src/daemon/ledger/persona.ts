@@ -1,3 +1,4 @@
+import { hasHistorySchema } from "./trigger-event-gate.ts";
 import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { normalizePathForComparison, unlinkDirectoryLinkSync } from "../platform/index.ts";
@@ -714,6 +715,7 @@ export function createLedgerPersona(
       }
       const t = now();
       db.run("INSERT INTO pm_archives (pm_id, archived_at) VALUES (?, ?)", pmId, t);
+      if (hasHistorySchema(db)) db.run("UPDATE worker_history SET revoked_at=? WHERE revoked_at IS NULL AND worker_id IN (SELECT id FROM workers WHERE pm_id=?)", t, pmId);
       db.run("DELETE FROM memory_audit_state WHERE pm_id = ?", pmId);
       const conv = privateConversation(pmId);
       if (conv !== null) {

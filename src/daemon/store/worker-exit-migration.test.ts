@@ -75,6 +75,7 @@ it("rolls back the exit schema, preserves the v77 backup and reinstalls the slot
         expect(trigger(upgraded.db)).toMatchObject({ sql: expect.stringContaining("worker_resource_holds") });
         expect(snapshot(upgraded.db)).toEqual(before);
         expect(upgraded.db.get("SELECT status FROM task_group_status WHERE id=1")).toEqual({ status: "open" });
+        expect(upgraded.db.all("SELECT * FROM worker_history")).toEqual([]);
         expect(upgraded.db.all("SELECT * FROM worker_executions")).toEqual([]);
         expect(upgraded.db.all("SELECT * FROM worker_launch_guards")).toEqual([]);
         expect(upgraded.db.all("SELECT * FROM worker_pending_launches")).toEqual([]);

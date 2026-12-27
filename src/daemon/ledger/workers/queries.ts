@@ -1,3 +1,4 @@
+import { historyNotice } from "../history-access.ts";
 import { currentGroup } from "../task-groups.ts";
 import type { AgentSessionRow, WorkerId, WorkerRecord } from "../../../shared/domain.ts";
 import type { HubArgs, HubResult, WorkerHubStatus } from "../../../shared/hub.ts";
@@ -153,7 +154,7 @@ export function status(w: WorkersCtx, caller: AgentSessionRow): HubResult<"statu
   const workspaceDesc = card === null ? "在未绑定项目的只读侧聊隔离目录里" : describeWorkspace(worker, card.mainFolder);
   const head = `你是 Worker #${worker.id}“${worker.title}”，项目经理“${pm.name}”派的，${roleTag}${readonly}${workspaceDesc}。`;
   if (graphInfo === undefined) {
-    return { text: `${head}\n\n任务说明：\n${worker.task}`, data };
+    return { text: `${head}${historyNotice(w.db, worker.id)}\n\n任务说明：\n${worker.task}`, data };
   }
   const sections = [
     head,

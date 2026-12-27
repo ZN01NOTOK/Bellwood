@@ -42,6 +42,10 @@ it("sends a queued start only to a target that declares the queue, and checks th
     const old = { version: 1, groups: true, taskGraphs: "full", review: false, takeover: false, resourceClaims: false };
     for (const capabilities of [undefined, old, { ...old, workerQueue: "true" }, { ...old, version: 2, workerQueue: true }]) {
       status = JSON.stringify({ ok: true, data: { role: "pm", workCapabilities: capabilities } });
+      for (const flags of [["--history", "chat"], ["--blind"]]) {
+        expect((await call(startArgs("A", ...flags))).code).toBe(HUB_EXIT.rejected);
+        expect(requests.splice(0).map(r => r.path)).toEqual([hubPath("status")]);
+      }
       expect(await call(startArgs("A", "--queue", "lab"))).toMatchObject({ code: HUB_EXIT.rejected, error: expect.stringContaining("不支持排队") });
       expect(requests.splice(0).map(r => r.path)).toEqual([hubPath("status")]);
     }
@@ -102,7 +106,14 @@ it("runs A, B, C through the real CLI and agent API, survives a restart, cancels
   const preps = (db: Db, id: number) => db.get<{ n: number }>("SELECT count(*) n FROM actions WHERE type IN ('worktree.create','session.start') AND (json_extract(params,'$.workerId')=? OR json_extract(params,'$.sessionId')=(SELECT id FROM agent_sessions WHERE worker_id=?))", id, id)!.n;
   let node = await serve(f.ledger, f.db, f.root, [f.pm.sessionId, second.sessionId], f.folder);
   try {
-    expect(await node.run(startArgs("A", "--queue", "lab"), HUB_EXIT.ok)).toContain("队列 lab：它在队首");
+    expect(await node.run(startArgs("A", "--queue", "lab", "--history", "chat"), HUB_EXIT.ok)).toContain("队列 lab：它在队首");
+    const session = f.sessionOf(1);
+    const read = ["history", "chat", "--json", "--limit", "1"];
+    expect(JSON.parse(await node.run(read, HUB_EXIT.ok, session)).records).toEqual([]);
+    expect(await node.run(["history", "work"], HUB_EXIT.rejected, session)).toContain("权限");
+    expect(await node.run(["worker", "revoke-history", "1"], HUB_EXIT.rejected, second.sessionId)).toContain("没有可查");
+    await node.run(["worker", "revoke-history", "1"], HUB_EXIT.ok);
+    expect(await node.run(read, HUB_EXIT.rejected, session)).toContain("权限");
     expect(await node.run(startArgs("B", "--queue", "lab", "--request-id", "b-1"), HUB_EXIT.ok)).toMatch(/等 #1 收工[\s\S]*尚未开工/);
     expect(await node.run(startArgs("B", "--queue", "lab", "--request-id", "b-1"), HUB_EXIT.ok)).toMatch(/此前已派 #2，没有重复派工[\s\S]*已排队/);
     expect(await node.run(startArgs("C", "--queue", "lab"), HUB_EXIT.ok)).toContain("前面还有 2 个");
@@ -122,6 +133,7 @@ it("runs A, B, C through the real CLI and agent API, survives a restart, cancels
     db.run("UPDATE actions SET status='done'");
     ledger.recoverAfterRestart();
     node = await serve(ledger, db, f.root, [f.pm.sessionId, second.sessionId], f.folder);
+    expect(await node.run(read, HUB_EXIT.rejected, session)).toContain("权限");
     expect(db.all("SELECT json_extract(params,'$.workerId') AS id FROM actions WHERE status='pending' AND type='worktree.create' ORDER BY id"))
       .toEqual([{ id: 1 }, { id: 4 }]);
     expect([briefs(db, 2), briefs(db, 3)]).toEqual([0, 0]);

@@ -122,6 +122,7 @@ const fileArgsField = {
 const triggerIdOnly = { type: "object", additionalProperties: false, required: ["triggerId"], properties: { triggerId: workerIdField } };
 
 const BODY_SCHEMAS: Record<HubCommand, object> = {
+  history: { type: "object" },
   status: noArgs,
   checklist: { type: "object" },
   search: {
@@ -518,6 +519,7 @@ function describeFramework(err: FastifyError): string {
 const reasonOf = (err: HubError | LedgerRequestError): string => err.message;
 
 function fail(reply: FastifyReply, code: HubErrorCode, message: string): FastifyReply {
+  if (code === "unauthorized") reply.header("WWW-Authenticate", "Bearer");
   return send(reply, { ok: false, code, message });
 }
 
@@ -573,6 +575,7 @@ function createPreparation(opts: AgentApiOptions) {
   ): Promise<HubCallContext> => {
     const role = ledger.sessionRole(sessionId);
     if (role === null || !hubCommandAllowed(role, command, role === "worker" ? ledger.sessionWorkerKind?.(sessionId) : undefined)) return {};
+    if (command === "history" || command === "worker.revoke-history") return {};
     checkWorkerInput(command, body);
     if (command === "worker.start") {
       const scope = ledger.inspectDispatch?.(sessionId, body);
@@ -751,6 +754,9 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
 
   app.setErrorHandler((err: FastifyError | HubError | LedgerRequestError, req, reply) => {
     if (closing.signal.aborted) return shuttingDown(reply);
+    if (req.routeOptions.url === hubPath("history") && !(err instanceof LedgerRequestError)) {
+      return fail(reply, (err as FastifyError).statusCode === 400 ? "invalid" : "internal", "历史查询失败，请核对参数或报告项目经理");
+    }
     if (err instanceof HubError || err instanceof LedgerRequestError) return fail(reply, err.code, reasonOf(err));
     if ((err as FastifyError).code === "FST_ERR_CTP_BODY_TOO_LARGE") {
       const rule = req.routeOptions.url === "/hub/cli" ? "cliRequest" : "request";
@@ -775,20 +781,16 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
   app.setNotFoundHandler((req, reply) => fail(reply, "invalid", `未知命令：${req.method} ${req.url.split("?", 1)[0]}`));
 
   for (const command of HUB_COMMANDS) {
-    const schema = { body: BODY_SCHEMAS[command], ...(command.startsWith("worker.") ? { querystring: noArgs } : {}) };
+    const schema = { body: BODY_SCHEMAS[command], ...(command.startsWith("worker.") || command === "history" ? { querystring: noArgs } : {}) };
     app.post(hubPath(command), { schema }, tracked(async (req, reply) => {
       const auth = authOf.get(req);
       if (auth === undefined) throw new Error("agent-api: request reached a route without a session");
       const role = ledger.sessionRole(auth.sessionId);
-      if (opts.sandboxGuard) {
-        opts.sandboxGuard.assertRegularHubAllowed(role);
-      } else if (role === "assistant") {
-        throw new LedgerRequestError("forbidden", "总助调度会话严禁调用普通 hub 命令，只能调用 hub dispatch");
-      }
+      if (opts.sandboxGuard) opts.sandboxGuard.assertRegularHubAllowed(role);
+      else if (role === "assistant") throw new LedgerRequestError("forbidden", "总助调度会话严禁调用普通 hub 命令，只能调用 hub dispatch");
       const body = req.body as Record<string, unknown>;
       checkFields(command, body);
       const stillAuthorized = () => tokens.resolve(auth.token) === auth.sessionId;
-      // The token may be revoked while the body uploads, so check before preparing.
       if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
       const context = await runPrepare(auth.sessionId, command, body, stillAuthorized);
       if (context === null || closing.signal.aborted) return shuttingDown(reply);

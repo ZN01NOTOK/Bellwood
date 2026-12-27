@@ -76,7 +76,7 @@ it("binds the request, role, rule revision and fresh evidence even with identica
   expect(match).toHaveBeenCalledWith({
     pmId: f.pm.pm.id, projectId: f.project.id, groupId: args.groupId, roleId: expect.any(Number), requestId: args.requestId, now: f.now(),
   }, [expect.objectContaining({ id: 15 })]);
-  for (const change of [{ task: "New" }, { requestId: "other" }, { queue: "lab" }]) {
+  for (const change of [{ task: "New" }, { requestId: "other" }, { queue: "lab" }, { history: ["chat"] }, { blind: true }]) {
     expect(reminder({ role, confirmStart, ...change })).not.toBe(confirmStart);
   }
   f.db.run("UPDATE triggers SET revision=revision+1 WHERE id=15");

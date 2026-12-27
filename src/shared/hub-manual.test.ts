@@ -6,7 +6,7 @@ import { HUB_COMMAND } from "./names.ts";
 import { AGENT_VENDORS } from "./vendors.ts";
 
 const SEATS: readonly AgentSeatKind[] = AGENT_SEAT_KINDS;
-const READ_ONLY_COMMAND = /\.(list|show|log)$|^(status|models|caps|search)$/;
+const READ_ONLY_COMMAND = /\.(list|show|log)$|^(status|models|caps|history|search)$/;
 
 function seatMayCall(seat: AgentSeatKind, command: HubCommand): boolean {
   if (seat === "pm") return hubCommandAllowed("pm", command);

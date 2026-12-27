@@ -195,7 +195,8 @@ export function prepareWorkStart(w: WorkersCtx, p: Pending, project: ProjectDbRo
 function parseWorkStart(args: HubArgs<"worker.start">) {
   const legacyLabel = args.group !== undefined && (isGroupStart(args) || args.queue === undefined);
   if (args.node !== undefined || args.graphId !== undefined || legacyLabel) throw fail("invalid", "任务组不能与 --group、--node 或 --graph 同用");
-  if (!isGroupStart(args) && (args.slot !== undefined || args.queue !== undefined || args.review !== undefined) && requestId.safeParse(args.requestId).success) {
+  const protectedStart = args.slot !== undefined || args.queue !== undefined || args.review !== undefined || args.history !== undefined || args.blind !== undefined;
+  if (!isGroupStart(args) && protectedStart && requestId.safeParse(args.requestId).success) {
     return { requestId: args.requestId! };
   }
   const parsed = groupStartSchema.safeParse(args);

@@ -726,7 +726,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       const { conversations, sessions } = snapshotQueries.snapshotConversations(activeTaskGraphs);
       return {
         ...openGroupSnapshot(db),
-        workCapabilities: { ...workCapabilities(), windows: true }, seq: log.seq, pms: db.all<PmDbRow>(`${PM_SELECT} ORDER BY p.id`).map(toPm),
+        workCapabilities: { ...workCapabilities(db), windows: true }, seq: log.seq, pms: db.all<PmDbRow>(`${PM_SELECT} ORDER BY p.id`).map(toPm),
         projects: db.all<ProjectDbRow>("SELECT * FROM projects WHERE status = 'active' ORDER BY id").map(toProject),
         folders: db.all<ProjectFolderDbRow>(
           `SELECT f.* FROM project_folders f JOIN projects p ON p.id = f.project_id

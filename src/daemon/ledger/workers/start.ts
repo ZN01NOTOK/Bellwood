@@ -1,3 +1,4 @@
+import { checkHistoryStart, historyNotice } from "../history-access.ts";
 import { checkBeforeStart } from "./before-start.ts";
 import { stageResourceWork } from "./manual-resume.ts";
 import { graphSlot } from "./resources.ts";
@@ -405,6 +406,7 @@ function dispatchIn(
   w: WorkersCtx, p: Pending, caller: PmCaller, args: StartArgs, context: HubCallContext,
 ): HubResult<"worker.start"> | WorkerStartQueuedResult {
   w.persona.assertPmNotArchived(caller.pmId);
+  checkHistoryStart(w.db, caller, args);
   if (args.group !== undefined) {
     const error = checkWorkerGroup(args.group, args.node !== undefined || args.graphId !== undefined);
     if (error !== null) throw fail("invalid", error);
@@ -482,6 +484,8 @@ function dispatchIn(
         : space.reviewPlan === null ? null : newReviewJson(space.reviewPlan),
       role: resolvedRole,
     });
+    if (args.history || args.blind) w.db.run("INSERT INTO worker_history(worker_id,policy,granted_by,granted_at) VALUES(?,?,?,?)",
+      worker.id, args.blind ? "blind" : JSON.stringify(args.history), caller.id, w.now());
     if (args.review) registerReviewIn(w, worker.id, args.review, context);
     const dispatch = dispatchPlan?.attach(worker.id);
     const session = insertWorkerSessionIn(
@@ -525,6 +529,7 @@ function dispatchIn(
     receipt += "未检查主文件夹的未提交改动，新 worktree 只包含已提交的内容。";
   }
   if (queue !== null) receipt += `\n${queueStateText(queue, worker.id)}`;
+  receipt += historyNotice(w.db, worker.id);
   const finalText = roleReminder === null ? receipt : `${receipt}\n${roleReminder}`;
   const baseWorkerRecord = toWorkerRecord(worker);
   const workerRecord = resolvedRole === null ? baseWorkerRecord : { ...baseWorkerRecord, roleName: resolvedRole.name };
@@ -549,6 +554,7 @@ function queuedReceipt(worker: WorkerDbRow, card: ProjectCard, role: ResolvedWor
 }
 
 function withQueueState(w: WorkersCtx, replay: HubResult<"worker.start">): HubResult<"worker.start"> {
+  replay.text += historyNotice(w.db, replay.data.worker.id);
   const queue = queueStateOf(w.db, replay.data.worker.id);
   if (queue === null) return replay;
   const now = replay.data.worker.status === "ended" ? `队列 ${queue.name}：它已收工。` : queueStateText(queue, replay.data.worker.id);

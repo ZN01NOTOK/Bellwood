@@ -14,6 +14,7 @@ export const groupIds = { type: "array", minItems: 1, maxItems: TASK_GROUP_BATCH
 export const groupTarget = { groupId: workerIdField, newGroup: nameField, requestId: { type: "string", minLength: 1, maxLength: TASK_GROUP_REQUEST_MAX } };
 export const taskField = { type: "string", minLength: 1 };
 export const workerSchemas = {
+  "worker.revoke-history": { type: "object", additionalProperties: false, required: ["workerId"], properties: { workerId: workerIdField } },
   "worker.start": {
     type: "object",
     additionalProperties: false,
@@ -36,7 +37,7 @@ export const workerSchemas = {
       noWorktree: { type: "boolean" },
       node: { type: "string", minLength: 1 },
       graphId: workerIdField,
-      review: {}, takeover: {}, slot: {}, queue: { type: "string", minLength: 1 },
+      history: {}, blind: {}, review: {}, takeover: {}, slot: {}, queue: { type: "string", minLength: 1 },
     },
   },
   "worker.send": {

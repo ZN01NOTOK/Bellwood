@@ -553,6 +553,7 @@ describe("M2：agent 接口", () => {
     expect(HUB_COMMANDS).toEqual([
       "status",
       "checklist",
+      "history", "worker.revoke-history",
       "search",
       "project.create",
       "project.attach",
@@ -875,6 +876,7 @@ describe("M3：hub 命令按角色放行", () => {
     expect(HUB_COMMAND_ROLES).toEqual({
       status: ["pm", "worker"],
       checklist: ["pm", "worker"],
+      history: ["worker"], "worker.revoke-history": ["pm"],
       search: ["pm"],
       "project.create": ["pm"],
       "project.attach": ["pm"],

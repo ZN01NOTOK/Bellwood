@@ -53,7 +53,8 @@ export type Options = {
   add?: string[];
   remove?: string[];
   from?: string;
-  history?: boolean;
+  history?: boolean | string;
+  blind?: boolean;
   cursor?: string;
   folder?: string;
   description?: string;
@@ -149,6 +150,7 @@ export const HUB_ARG_OPTIONS = {
   takeover: { type: "string" },
   "workspace-revision": { type: "string" },
   slot: { type: "string" },
+  blind: { type: "boolean" },
   queue: { type: "string" },
   "keep-worktree": { type: "boolean" },
   workspace: { type: "boolean" },

@@ -1,3 +1,4 @@
+import { historyUsage } from "../shared/history.ts";
 // Invariant: every hub CLI command (HUB_COMMANDS, self-reload, and dispatch) has one metadata entry in HUB_CLI_REGISTRY,
 // and progressive help, scoped usage, and CLI diagnostic suggestions derive from this registry only.
 
@@ -52,6 +53,12 @@ const hub = HUB_COMMAND;
 export const TRIGGER_EVENT_FLAGS = ["event", "role", "status", "group-id", "nth", "serial", "wake", "check"] as const;
 const EVENT_USAGE = "--event <事件> [--role <角色名>] [--status <状态>] [--group-id <组号>] [--nth N | --serial N] [--wake] [--check <命令>]";
 export const GROUP_PAGE_OPTIONS = { history: { type: "boolean" }, cursor: { type: "string" } } as const;
+export const HISTORY_NUMBER_FLAGS = ["before", "at", "around", "message", "id", "worker", "report", "limit"];
+const strings = { type: "string" } as const;
+export const HISTORY_OPTIONS = {
+  ...Object.fromEntries(HISTORY_NUMBER_FLAGS.map(key => [key, strings])),
+  sender: strings, state: strings, cursor: strings, outcome: { type: "boolean" }, json: { type: "boolean" },
+} as const;
 export const GROUP_SHOW_FLAGS = ["name", "worker", "message", "limit", ...Object.keys(GROUP_PAGE_OPTIONS) as (keyof typeof GROUP_PAGE_OPTIONS)[]] as const;
 const FILE_ARG_PATH_HINT = "标签含斜杠时，用绝对路径或以 ./ 开头的相对路径；不带标签的相对路径若含 =，可在路径前加 ./";
 
@@ -105,21 +112,22 @@ function cmdEntry(
 
 export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
   cmdEntry({
-    id: "status",
-    category: "core",
-    group: "status",
-    cli: "status",
-    summary: "查看身份、项目、文件夹、准备命令、活跃任务图与热重启状态",
+    id: "status", category: "core", group: "status", cli: "status",
+    summary: "查看身份、项目和运行状态",
     usage: `  ${hub} status                                              我是谁、我的项目、文件夹、worktree 准备命令和活跃的任务图`,
-    allowedFlags: [],
-    minPositionals: 0,
-    maxPositionals: 0,
+    allowedFlags: [], minPositionals: 0, maxPositionals: 0,
   }),
   cmdEntry({
-    id: "checklist",
-    category: "core",
-    group: "checklist",
-    cli: "checklist",
+    id: "history", category: "core", group: "history", cli: "history", summary: "按授权查历史",
+    usage: `  ${hub} ${historyUsage}`, allowedFlags: Object.keys(HISTORY_OPTIONS), minPositionals: 1, maxPositionals: null,
+  }),
+  cmdEntry({
+    id: "worker.revoke-history", category: "worker", group: "worker", action: "revoke-history", cli: "worker revoke-history",
+    summary: "撤销历史查询权限", usage: `  ${hub} worker revoke-history <编号>  立即停止后续查询，已返回的资料无法收回`,
+    allowedFlags: [], minPositionals: 1, maxPositionals: 1,
+  }),
+  cmdEntry({
+    id: "checklist", category: "core", group: "checklist", cli: "checklist",
     summary: "无专用清单工具时更新本轮进度清单",
     usage: HUB_CHECKLIST_USAGE,
     allowedFlags: [],
@@ -131,7 +139,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     category: "core",
     group: "search",
     cli: "search",
-    summary: "搜索对话原话、历代交接和 Worker 记录，或按消息号查上下文",
+    summary: "搜原话、交接和 Worker 记录，按消息号查上下文",
     usage: `  ${hub} search <关键词…> [--scope ${SEARCH_SCOPES.join("|")}] [--limit N]
                                                           在本对话原话、历代交接和所有 Worker（含已收工）的标题、任务说明、汇报里搜：
                                                           关键词都要包含，中文按子串、英文不分大小写；最新的在前（默认 ${HUB_SEARCH_DEFAULT_LIMIT} 条）
@@ -322,7 +330,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     action: "start",
     cli: "worker start",
     summary: "派一个 Worker（或绑定任务图节点换人接手）",
-    usage: `  ${hub} worker start --title <标题> [--queue <队名>] [--group <事项名>] [--role <角色>] [--vendor ${AGENT_VENDORS.join("|")}] [--model <模型>] [--effort ${ALL_EFFORTS.join("|")}] [--clear-effort] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-outer-sandbox] [--no-worktree] [--node <节点> [--graph <图编号>]] --stdin
+    usage: `  ${hub} worker start --title <标题> [--history <类别> | --blind] [--queue <队名>] [--group <事项名>] [--role <角色>] [--vendor ${AGENT_VENDORS.join("|")}] [--model <模型>] [--effort ${ALL_EFFORTS.join("|")}] [--clear-effort] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-outer-sandbox] [--no-worktree] [--node <节点> [--graph <图编号>]] --stdin
                                                           派一个 Worker，任务说明从标准输入读（--role 指定项目 Worker 角色，派发时锁定版本；--max-time 时间预算，默认 30m，从派活时起算、重启不重置，超了叫醒项目经理、不打断 Worker；
                                                           --caps 外接能力：inherit 照项目能力设置挂（默认），none 一个不带，custom 只挂 --allow 点名的
                                                           skill:<名>、mcp:<名>、connector:<厂商>:<编号>（项目里关掉的点名了也挂不上，可用 ${hub} caps 查看）；读写文件、终端和 hub 永远都在；
@@ -331,6 +339,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           任务组派工、独立审查、排队派工或建组可指定 --request-id <重试号，仅英文字母、数字、点、下划线或短横线>，超时用原号原参数重试。查组和整理用 ${hub} help group。
                                                           --group-id 派工遇到提醒时尚未派出。决定继续就重跑原命令，保持参数和标准输入不变，带上提醒里的 --request-id <原请求号> 和 --confirm-start <确认标识>，各写一次。
                                                           --group <事项名> 只给独立 Worker 记录事项名，可用 ${hub} worker list 或 ${hub} worker show <编号> 查看。同名不传递上下文，也不影响执行。
+    仅普通独立派工可加 --history chat,decisions,handovers,work（按需选，正文可引用其他资料）或 --blind（新建盲评，不授权，不改变系统读取权限）。可用 --request-id <重试号> 重试，不能原地扩权。
                                                           --queue <队名>（1～32 个小写字母、数字或 -）主动串行：本项目内同队的 Worker 按派工成功的先后排队，前一个收工（含取消或失败收工）后才自动开工下一个；汇报后没收工就一直等。排队期间不建目录、不跑准备命令、不发任务、不计时，取消用 worker end。下一个要看前一个的结果再定时，先别派。同队不保证不会同时用同一目录或设备。
   ${hub} worker start --title <标题> --review-branch <分支> --expect-commit <完整提交号> [--review-local | --review-remote <远端> [--review-pr <地址>]] --stdin
                                                           独立审查只读检出指定版本，不运行准备命令。未指定范围时，没有远端就查本地，能确定唯一远端就查该远端，否则请明确选择。指定 PR 时同时指定远端。
@@ -342,7 +351,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           手动开工或换人接手。节点已有 brief 或有 Worker 经手时，可省略 --title 和 --stdin，正文可补充说明。
                                                           节点上还挂着没收工的旧 Worker 会先按“没做完”收工，新 Worker 接着用前任的 worktree 和分支，
                                                           第一条消息自动带最近几个前任的汇报、最后的文字、最后几步操作和原始记录路径`,
-    allowedFlags: ["queue", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "title", "group", "new-group", "group-id", "include", "request-id", "confirm-start", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+    allowedFlags: ["history", "blind", "queue", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "title", "group", "new-group", "group-id", "include", "request-id", "confirm-start", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
     minPositionals: 0,
     maxPositionals: 0,
   }),
@@ -903,7 +912,7 @@ export function renderEntryUsage(entry: HubCliEntry): string {
 
 export function renderHelpIndex(): string {
   const lines: string[] = [
-    `用法：${hub} <命令> [参数]（按组或单条查完整参数与上限：${hub} help <组> [<动作>] 或 ${hub} <命令> --help；全部展开：${hub} help --all）`,
+    `用法：${hub} <命令> [参数]（查参数与上限：${hub} help <组> [<动作>] 或 ${hub} <命令> --help；全部展开：${hub} help --all）`,
   ];
   for (const { key, label } of CATEGORY_ORDER) {
     const entries = HUB_CLI_REGISTRY.filter((e) => e.category === key);

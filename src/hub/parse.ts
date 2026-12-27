@@ -1,3 +1,4 @@
+import { parseHistory } from "./parse-history.ts";
 import { startProtectionFlags } from "./parse-protection.ts";
 import { parseGroupCommand } from "./parse-group.ts";
 import { parseArgs } from "node:util";
@@ -82,6 +83,7 @@ function allowedFlagsHintFor(argv: readonly string[]): readonly string[] | undef
 }
 
 export function parseCommand(argv: string[], env: HubEnv, cwd: string): Parsed {
+  if (argv[0] === "history") return parseHistory(argv.slice(1));
   if (argv[0] === "checklist") {
     const checklist = parseHubChecklistArgs(argv.slice(1));
     if (!checklist.ok) throw new UsageError(checklist.reason);
@@ -101,7 +103,7 @@ export function parseCommand(argv: string[], env: HubEnv, cwd: string): Parsed {
       tokens: true,
       allowPositionals: true,
       strict: true,
-      options: HUB_ARG_OPTIONS,
+      options: argv[0] === "worker" && argv[1] === "start" ? { ...HUB_ARG_OPTIONS, history: { type: "string" } } : HUB_ARG_OPTIONS,
     });
   } catch (err) {
     throw new UsageError(describeParseError(err, allowedFlagsHintFor(argv)));

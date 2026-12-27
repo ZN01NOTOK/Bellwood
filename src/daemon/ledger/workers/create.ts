@@ -1,3 +1,4 @@
+import { historyNotice } from "../history-access.ts";
 import { existsSync } from "node:fs";
 import type { AgentSessionRow, ConversationId, PmId } from "../../../shared/domain.ts";
 import type { CapabilityKey, WorkerCapabilities } from "../../../shared/pm-capabilities.ts";
@@ -267,7 +268,7 @@ export function kickOffWorkerIn(
   const { worker, session } = launch;
   const guarded = w.ctx.workerExit?.gate.slotOf(worker.id);
   const executionId = guarded && !launch.sandbox ? w.ctx.workerExit?.admit(p, session.id) : undefined;
-  const brief = insertPmMessage(w, p, worker, session, launch.firstMessageText, taskDedupeKey(worker.id), executionId, !!guarded && !!launch.sandbox,
+  const brief = insertPmMessage(w, p, worker, session, launch.firstMessageText + historyNotice(w.db, worker.id), taskDedupeKey(worker.id), executionId, !!guarded && !!launch.sandbox,
     { triggerGroupId: currentGroup(w.db, worker.id)?.id ?? null, explicitGroupStart: launch.explicitGroupStart });
   workerTriggerIn(w, p, worker, brief, { kind: "worker-brief" });
   if (launch.sandbox !== undefined) {

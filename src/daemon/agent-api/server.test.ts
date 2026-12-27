@@ -44,6 +44,7 @@ function shortTempDir(): string {
 
 const VALID_ARGS: { [C in HubCommand]: HubArgsMap[C] } = {
   status: {},
+  history: { scope: "chat" }, "worker.revoke-history": { workerId: 1 },
   checklist: { kind: "set", titles: ["Read settings", "Compare settings"] },
   search: { keywords: ["登录", "bug"], scope: "all", limit: 5 },
   "project.create": { folder: "/x", name: "foo", description: "一个项目" },
@@ -181,6 +182,7 @@ describe("agent api over inject", () => {
 
   describe("commands", () => {
     it.each(HUB_COMMANDS)("routes %s to ledger.hubCall with the body as args", async (command) => {
+      if (command === "history") ledger.sessionRoles.set(11, "worker");
       const res = await call(command, VALID_ARGS[command]);
       expect(res.statusCode).toBe(200);
       const body = res.json() as HubResponse;

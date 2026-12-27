@@ -1,7 +1,7 @@
 import type { Readable } from "node:stream";
 import { LOCAL_ERRORS } from "../shared/errors.ts";
 import { ENV_HUB_SESSION_GRANT, ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT, SELF_RELOAD_AGENT_PATH, hubPath } from "../shared/hub.ts";
-import { HUB_CLI_STDIN_IDLE_MS, HUB_CLI_TIMEOUT_MS } from "../shared/limits.ts";
+import { HUB_SEARCH_MAX_OUTPUT_BYTES, HUB_CLI_STDIN_IDLE_MS, HUB_CLI_TIMEOUT_MS } from "../shared/limits.ts";
 import { formatMemoryFindings, type MemoryFinding } from "../shared/memory-audit.ts";
 import { ROUTER_DISPATCH_AGENT_PATH } from "../shared/router.ts";
 import { HUB_COMMAND, PRODUCT_ID } from "../shared/names.ts";
@@ -200,6 +200,11 @@ export async function runHub(io: HubIo): Promise<number> {
   }
   const r = response as { ok?: unknown; text?: unknown; message?: unknown; data?: unknown } | null;
   if (r !== null && typeof r === "object" && r.ok === true && typeof r.text === "string") {
+    if (parsed.command === "history") {
+      const json = JSON.stringify(r.data, null, body.json ? undefined : 2);
+      io.stdout.write(line(Buffer.byteLength(json) < HUB_SEARCH_MAX_OUTPUT_BYTES ? json : JSON.stringify(r.data)));
+      return HUB_EXIT.ok;
+    }
     if (parsed.command === "memory.show") {
       io.stdout.write(memoryStdout(r.text));
       const findings = (r.data as { findings?: readonly MemoryFinding[] } | undefined)?.findings;

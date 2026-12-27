@@ -27,6 +27,11 @@ import {
 const hub = HUB_COMMAND;
 
 export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): Parsed | undefined {
+  if (group === "worker" && action === "revoke-history") {
+    allowOnly(values, [], "worker revoke-history");
+    expectPositionals(rest, 1, "worker revoke-history");
+    return { command: "worker.revoke-history", body: { workerId: workerIdOf(rest[0], "worker revoke-history") }, textSource: null };
+  }
   if (group === "worker" && action === "start") {
     allowOnly(
       values,

@@ -38,7 +38,9 @@ describe("side chat unchanged regression rules", () => {
     expect(isSideChatReturnEvent(null)).toBe(false);
   });
 
-  it("keeps task Worker hub permissions limited to status and checklist", () => {
+  it("keeps task Worker hub permissions limited to status, checklist and scoped history", () => {
+    expect(hubCommandAllowed("worker", "history")).toBe(true);
+    expect(hubCommandAllowed("worker", "history", "side_chat")).toBe(false);
     expect(hubCommandAllowed("worker", "status")).toBe(true);
     expect(hubCommandAllowed("worker", "checklist")).toBe(true);
     expect(hubCommandAllowed("worker", "graph.show")).toBe(false);

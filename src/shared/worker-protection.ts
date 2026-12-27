@@ -1,3 +1,4 @@
+import { historyGrant } from "./history.ts";
 import { z } from "zod";
 import { MAX_STEP_BASE_CHARS, REVIEW_PR_ID_MAX_CHARS, REVIEW_PR_URL_MAX_CHARS, STEP_SLOT_NAME_MAX_CHARS } from "./limits.ts";
 import { requestId } from "./task-group-input.ts";
@@ -27,7 +28,7 @@ export type StartProtection = {
   slot?: string;
 };
 export type EndProtection = { keepWorktree?: true; requestId?: string };
-export type Protection = "review" | "takeover" | "resourceClaims";
+export type Protection = "review" | "takeover" | "resourceClaims" | "workerHistory";
 
 export function missingProtections(required: Protection[], capabilities?: WorkCapabilities): Protection[] {
   return required.filter(key => capabilities?.version !== 1 || capabilities[key] !== true);
@@ -41,12 +42,17 @@ export function workerProtections(command: string, body: Record<string, unknown>
   if (command === "worker.end" && (has("keepWorktree") || has("requestId"))) {
     return body.keepWorktree === true && requestId.safeParse(body.requestId).success ? ["takeover"] : "保留目录须同时提供 keepWorktree 和有效请求号";
   }
-  if (command !== "worker.start" || !["review", "takeover", "slot"].some(has)) return [];
+  if (command !== "worker.start" || !["review", "takeover", "slot", "history", "blind"].some(has)) return [];
   if (!requestId.safeParse(body.requestId).success) return "保护请求需要有效的 --request-id";
   if (has("node") || has("graphId")) return "独立保护不能与 --node 或 --graph 同用";
   if (has("review") && has("takeover")) return "审查和接手不能同时使用";
   if ((has("review") || has("takeover")) && (body.noWorktree || body.noOuterSandbox)) return "审查和接手需要独立工作目录和外层沙箱";
   const required: Protection[] = [];
+  if (has("history") || has("blind")) {
+    if (has("review") || has("takeover") || (has("history") && has("blind"))) return "历史授权和盲评互斥，仅限普通独立派工";
+    if (has("blind") ? body.blind !== true : !historyGrant.safeParse(body.history).success) return "盲评须为 true，历史类别须从 chat,decisions,handovers,work 中选取且不重复";
+    required.push("workerHistory");
+  }
   if (has("review")) {
     if (body.readonly === false) return "独立审查只能使用只读 Worker";
     if (!reviewRequest.safeParse(body.review).success && !reviewTarget.safeParse(body.review).success) return "请核对审查分支、完整提交号和核验范围";

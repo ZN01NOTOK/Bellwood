@@ -1372,7 +1372,7 @@ async function finalEnd(t: TestContext, browser: Browser, dir: string) {
     await route.fulfill({ status: 503, json: {} });
   });
   const check = async () => {
-    assert.ok(await original.evaluate(el => el.isConnected && el === document.activeElement));
+    assert.ok(await original.evaluate(el => el.isConnected && el.matches(":focus")));
     assert.equal(await group.count(), 1);
     assert.equal(await other.count(), 1);
     assert.doesNotMatch(await group.innerText(), /working/i);

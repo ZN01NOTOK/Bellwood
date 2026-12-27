@@ -195,6 +195,10 @@ export interface StagedFiles {
   ensurePreviews?: () => void;
 }
 
+export interface LiveStagedFiles extends StagedFiles {
+  hasAttachments: () => boolean;
+}
+
 interface Slot {
   upload?: Promise<void>;
   files: StagedFile[];
@@ -210,7 +214,7 @@ export function useStagingStore<K extends string | number>() {
   const owners = useRef(new Map<K, string>()).current;
   // The folders the browser still reads, with the conversation each was given to. Once one is off the list, its files are dropped.
   const reads = useRef(new Map<Promise<FolderFiles>, K>()).current;
-  const cache = useRef(new Map<K, { slot: Slot; staged: StagedFiles }>()).current;
+  const cache = useRef(new Map<K, { slot: Slot; staged: LiveStagedFiles }>()).current;
   const [pool] = useState(() => createStagedPreviewPool({ onEvict(fileKey) {
     for (const [key, slot] of slots) {
       if (slot.files.some(item => item.key === fileKey)) {
@@ -241,7 +245,7 @@ export function useStagingStore<K extends string | number>() {
   }, [slots, pool, forget]);
 
   const of = useCallback(
-    (key: K): StagedFiles => {
+    (key: K): LiveStagedFiles => {
       const slot = slots.get(key) ?? EMPTY_SLOT;
       const cached = cache.get(key);
       if (cached && cached.slot === slot) return cached.staged;
@@ -256,8 +260,14 @@ export function useStagingStore<K extends string | number>() {
           return { ...s, files: next.files.map(item => item.previewUrl !== undefined ? item : { ...item, previewUrl: pool.acquire(item.key, item.file) }), notice: next.notice === null ? null : { message: next.notice, kind: "skipped" } };
         });
       };
-      const staged: StagedFiles = {
+      const staged: LiveStagedFiles = {
         owner,
+        hasAttachments: () => {
+          if (owners.get(key) !== owner) return false;
+          if (slots.get(key)?.files.length) return true;
+          for (const target of reads.values()) if (target === key) return true;
+          return false;
+        },
         files: slot.files,
         ensurePreviews: () => change(current => {
           let changed = false;

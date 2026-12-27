@@ -9,7 +9,7 @@ import { activeSideChatDraftFor, sideChatDraftKey, sideChatOwner, submitSideChat
 import { openSideChatsOfPm } from "./side-chat-selectors.ts";
 import { captureSideChatReturnTarget, workPanelOf, type SideChatDraftView } from "./side-panel.ts";
 import { useUnsavedGuard } from "./unsaved-guard.tsx";
-import { draftRevision, useDraftStore, useStagingStore, type DraftSlot, type StagedFiles } from "./upload.ts";
+import { draftRevision, useDraftStore, useStagingStore, type DraftSlot, type LiveStagedFiles, type StagedFiles } from "./upload.ts";
 
 export type SideChatSend = (text: string, files: File[], id: string) => Promise<void>;
 
@@ -20,7 +20,7 @@ interface SendFailure {
 export interface SideChatStart {
   readonly draft: SideChatDraftView;
   readonly text: DraftSlot;
-  readonly staging: StagedFiles;
+  readonly staging: LiveStagedFiles;
   readonly submit: (text: string, files: File[]) => Promise<boolean>;
   readonly busy: boolean;
   readonly error: string;

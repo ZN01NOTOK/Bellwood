@@ -15,6 +15,8 @@ import { PanelLeftOpen } from "../../ui/target-icons.ts";
 import { TargetPane, TargetPaneGroup, TargetPaneHandle } from "../../ui/panes.tsx";
 import { useTerminalShortcut } from "../../use-project-terminal.ts";
 import { WorkContext } from "../../work-visit.ts";
+import { OpenReference } from "../../use-work-reference.ts";
+import { ReferenceOwner, useReferenceOwner } from "../../reference-text.ts";
 import type { ChatPlace } from "../chat-place.ts";
 import { RouterPage } from "../chat/index.tsx";
 import "./layout.css";
@@ -63,6 +65,8 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const { remPx } = useDesktopShellFloor("chat-panel");
   const fit = useDesktopViewportFit(remPx);
   const column = useRightColumn(model, content);
+  const owner = useReferenceOwner(model, content);
+  const { notice: referenceNotice, dismiss } = column.reference;
   const sideChats = useSideChats(model, content, column);
   const { content: shown, close, openInChat } = column;
   const isOpen = shown !== null;
@@ -120,7 +124,10 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
     <AreaRoot area="workbench">
       <FilePreviewHostProvider value={column.host}>
         <WorkContext.Provider value={column.work}>
+          <ReferenceOwner value={owner}>
+          <OpenReference.Provider value={column.reference.open}>
           <ProjectHealth hub={model.hub} computer={model.current.info.name} openProviders={content.openManageProviders}
+            reference={referenceNotice && { id: "reference-" + referenceNotice.id, kind: referenceNotice.busy ? "busy" : "error", onDismiss: dismiss, children: referenceNotice.text }}
             conversationId={content.unresolvedProject ? undefined : content.routerActive ? null : content.activeId ?? undefined}
             pin={list.open ? null : pinNotice(content)} reconnecting={content.reconnecting} covered={isCovered}>
             <TargetPaneGroup id="workbench">
@@ -138,7 +145,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                         <MainColumn
                           place={place}
                           autoFocus={content.autoFocusComposer && model.route?.view !== "worker"}
-                          router={<RouterPage content={content} devices={model.fleet.devices} selfId={model.fleet.selfId} />}
+                          router={<RouterPage pageId={model.navigation.nav.pageId ?? "root"} content={content} devices={model.fleet.devices} selfId={model.fleet.selfId} />}
                           routerActions={<RouterCapabilities key={content.routerHost.key} host={content.routerHost} client={content.clientForDevice(content.routerHost.key)} onOpenSettings={() => content.openSettingsSection("capabilities", content.routerHost.key, "router")} />}
                           pmId={pm?.id ?? null}
                           sideChats={sideChats}
@@ -196,6 +203,8 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
               </TargetPane>
             </TargetPaneGroup>
           </ProjectHealth>
+          </OpenReference.Provider>
+          </ReferenceOwner>
           {content.creating && (
             <NewProject key={content.creationDevice} devices={content.newPmDevices} defaultDevice={content.creationDevice}
               visible={model.navigation.nav.settings === null}

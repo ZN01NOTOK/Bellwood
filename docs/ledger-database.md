@@ -1,18 +1,10 @@
 # Ledger database
 
-> Snapshot: 2026-11-22 (commit `5c426864`)
-
-The daemon keeps all of its state in one SQLite file, `state/hub.sqlite` under the data directory. This page covers who may open that file, how schema migrations stay complete, and how upgrades from released versions are tested.
-
 ## The daemon owns the file
 
-`openStore()` in `src/daemon/store/open.ts` opens the ledger with `PRAGMA locking_mode = EXCLUSIVE` and holds the lock until shutdown. No other process can read or write the file while the daemon runs.
+`openStore()` in `src/daemon/store/open.ts` opens `state/hub.sqlite` under the data directory with `PRAGMA locking_mode = EXCLUSIVE`. Until shutdown, other processes get `database is locked` on reads and writes. This prevents a competing writer from blocking the event loop through synchronous `node:sqlite` calls.
 
-The lock exists because `node:sqlite` is synchronous. When another process holds a write lock, every daemon write waits for it on the event loop, up to `DB_BUSY_TIMEOUT_MS` (5 seconds), and every HTTP request, WebSocket frame, and timer waits too. With a foreign 850 ms write lock, `GET /api/health` took about 800 ms. With the exclusive lock, the foreign process gets `database is locked` and the daemon never waits.
-
-The lock has costs:
-
-- A process that has the ledger open when the daemon starts blocks startup. The daemon waits up to 5 seconds, then exits with `ledger_locked` and names the file. Close the other program and start again.
+- If another process already has the ledger open, startup waits up to `DB_BUSY_TIMEOUT_MS` (5 seconds), then exits with `ledger_locked` and names the file. Close the other program and start again.
 - To read live data without stopping the daemon, copy `hub.sqlite` together with any `hub.sqlite-wal` and `hub.sqlite-shm` into a writable temp directory and query the copy; the newest rows live in the `-wal` file until a checkpoint, so `immutable=1` or a copy without it misses them. Copy again if the copy reports corruption, which happens when a checkpoint lands mid-copy. Read-only Workers get this instruction in their prompt. Otherwise stop the daemon first. The `hub.sqlite.bak-*` files are not live: the daemon writes one only before it runs migrations or rebuilds the file for `auto_vacuum`, so the newest one shows the ledger as it was before the last upgrade.
 - End-to-end tests read the ledger and add triggers to it while the daemon runs, so `test/e2e/harness.ts` sets `AGENT_HUB_DB_SHARED_ACCESS=1`. Smoke scripts that call `startDaemon()` in-process get the same variable from `smokeDaemonEnv()` in `test/smoke/kit.ts`, and `test/smoke/ledger-access.test.ts` fails if one does not use it. With that variable the daemon opens the file in normal locking mode, and a foreign write lock stalls it again.
 
@@ -20,7 +12,7 @@ The lock has costs:
 
 `migrations/` holds numbered SQL files, `0001_init.sql` to the latest, and `manifest.sha256`. Each manifest line has the SHA-256 of one migration and its file name, in version order. It is the format `shasum -a 256` prints and `shasum -a 256 -c` checks.
 
-Before `migrate()` runs anything, `loadMigrations()` checks the whole directory against the manifest. A missing file, an unlisted file, a renumbered or duplicated version, a gap, or changed file content stops startup, and no migration runs. Without this check, a package that lost `0044_capability_scopes.sql` upgraded a v0.2.0 ledger to version 47, skipped 0044 for good, and the daemon then failed on `no such table: router_capability_policies`.
+Before `migrate()` runs, `loadMigrations()` checks the directory against the manifest. Missing, unlisted or modified files and renumbered, duplicated or skipped versions stop startup before any migration runs.
 
 To add a migration:
 
@@ -38,6 +30,16 @@ If two open PRs claim the same version, the `migration-claims` check fails on th
 - **Preview and edit.** Use `hub trigger test --event report --status done --serial 3` or `hub trigger test <id> --group-id <group>` to check bounded history without running scripts or sending messages. Missing evidence can yield an unknown result. On edit, `--event` replaces all filters, delivery settings and the check command. Omit it to retain the condition.
 - **Compatibility and rollback.** The CLI requires `workCapabilities.version=1` and `workCapabilities.triggerEvents=true` for `--event`, `hub trigger test` and `hub worker start --confirm-start`. Never retry events as `--on`. Restart with `AGENT_HUB_DISABLE_TRIGGER_EVENTS=1` to pause internal rules while retaining inspection, deletion, clocks and external commands. Clear it and restart before resuming manually. Paused events stay undelivered and the schema stays upgraded.
 
+### Work references in saved replies
+
+New project replies carry `meta.referenceVersion = 1`. The same field follows the source message into Worker reports and original report pages. A forwarded reply reads the original Agent message. User inputs, relayed task briefs, projectless chats and old messages have no reference semantics. Never infer a version from literal text such as `[[Worker #19]]` or `[[G12]]`.
+
+New project briefings store the version and PM creation time in `router_report_references` (migration 0087). The row belongs to one Router item and cascades on deletion. History pages and snapshots read it with the item. Upgrade leaves prior rows and their structured links intact. A `worker:19` link identifies Worker 19, while `#/w/19` identifies conversation 19. Never use one identifier as a fallback for the other.
+
+Router answers keep `referenceVersion` and the used subset of `referenceSources` alongside `plan.reply` in `router_commands.plan_json`. Each code in a marker such as `[[P1/G12]]` belongs to that answer. The mapping records the actual device ID, PM ID, PM creation time and project ID from the cards supplied for that run. Missing identity or version leaves text inert. Redelivery retains the original answer and its truncation flag. Regeneration replaces the answer and its mapping together. An older client can still read the Markdown.
+
+Validate the record's originating device, PM creation time and project against current access before opening a target. A saved source grants no permissions. To roll back presentation, stop emitting and interpreting references while retaining metadata and the upgraded schema. Never lower the ledger version.
+
 ### Cross-device Router config metadata (`router_sync_meta`)
 
 `router_sync_meta` (`0073_router_sync_meta.sql`, bounded to at most 2 rows: `settings` and `capabilities`) stores monotonic Lamport `(rev, writer)` causal stamps for cross-device Router configuration sync (`src/daemon/ledger/router-sync-meta.ts`). On first read/write after upgrade, domains with existing non-default data initialize to `(1, selfDeviceId)` while default/empty domains initialize to `(0, "")` so unconfigured computers never overwrite configured peers; subsequent local edits increment `rev` atomically inside the SQLite write transaction.
@@ -52,13 +54,7 @@ If two open PRs claim the same version, the `migration-claims` check fails on th
 - The upgraded ledger reaches the latest version, passes `integrity_check` and `foreign_key_check`, and has exactly the schema of a fresh install.
 - The API still serves the sample PMs, project, and replies, can archive and unarchive an old PM, and can create a PM and finish a chat turn.
 
-After you tag a release, add its sample:
-
-```sh
-node scripts/release-db-fixture.ts vX.Y.Z
-```
-
-Commit the new `test/fixtures/release-db/vX.Y.Z.sqlite.gz` without changing older samples.
+After tagging a release, run `node scripts/release-db-fixture.ts vX.Y.Z`. Commit the new `test/fixtures/release-db/vX.Y.Z.sqlite.gz` and leave older samples unchanged.
 
 ## Standalone task groups
 

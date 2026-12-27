@@ -1,5 +1,8 @@
 import {
   AGENT_VENDORS,
+  isWorkReferenceSource,
+  type WorkReferenceSource,
+  type WorkReferenceSources,
   ALL_EFFORTS,
   HUB_COMMAND as HUB,
   PRODUCT_NAME,
@@ -19,6 +22,7 @@ import {
   type VendorAvailabilityMap,
 } from "../../shared/index.ts";
 import { catalogAgeText, type ProjectCatalogCard } from "../../shared/project-catalog.ts";
+import { workReferenceNote } from "../prompt.ts";
 
 export const ROUTER_RECENT_RECEIPTS_CONTEXT = 5;
 export const ROUTER_RECEIPTS_SECTION_MAX_BYTES = 600;
@@ -36,6 +40,7 @@ export interface PromptActiveWorker {
 }
 
 export interface PromptPmDigestCard {
+  readonly pmCreatedAt?: number;
   readonly pmId: number;
   readonly pmName: string;
   readonly conversationId?: number;
@@ -54,6 +59,7 @@ export interface PromptPmDigestCard {
 }
 
 export interface PromptDeviceDigest {
+  readonly local?: boolean;
   readonly deviceId: string;
   readonly deviceName: string;
   readonly platform?: string;
@@ -185,6 +191,8 @@ ${PRODUCT_NAME} 采用三层分工：**总助（你） → 项目经理（PM） 
 - **在设备上新建项目和它的项目经理**
   \`${HUB} dispatch project-create --device <self|deviceId> --folder <路径> [--name <项目名>] [--pm-name <PM名>] [--vendor <${vendorChoices}>]\`
   把指定文件夹注册成新项目并创建配套 PM。
+
+${workReferenceNote("router")}
 `;
 }
 
@@ -235,8 +243,7 @@ function catalogLines(deviceId: string, pm: PromptPmDigestCard, nowMs: number, k
   return lines;
 }
 
-function formatFullPmCard(deviceId: string, pm: PromptPmDigestCard, nowMs: number): string {
-  const name = cleanInline(pm.pmName, 40) || `PM-${pm.pmId}`;
+function formatFullPmCard(deviceId: string, pm: PromptPmDigestCard, nowMs: number, heading: string): string {
   const activity = cleanInline(pm.activity ?? "idle", 24) || "idle";
   const projectText = pm.project
     ? `#${pm.project.id} ${cleanInline(pm.project.name, 60)}${pm.project.mainFolder ? ` (${cleanInline(pm.project.mainFolder, 140)})` : ""}`
@@ -245,20 +252,20 @@ function formatFullPmCard(deviceId: string, pm: PromptPmDigestCard, nowMs: numbe
   const shownWorkers = pm.activeWorkers.slice(0, ROUTER_PM_ACTIVE_WORKERS_MAX);
   const totalWorkers = Math.max(pm.activeWorkerTotal, shownWorkers.length);
   const workerParts = shownWorkers.map((w) => {
-    const flags = [w.readonly ? "readonly" : null, cleanInline(w.activity, 20) || null].filter(Boolean).join(", ");
-    return `#${w.id}「${cleanInline(w.title, 60)}」${flags ? `[${flags}]` : ""}`;
+    const flags = [`#${w.id}`, w.readonly && "readonly", cleanInline(w.activity, 20)].filter(Boolean).join(" ");
+    return `${flags}: ${cleanInline(w.title, 60)}`;
   });
   if (totalWorkers > shownWorkers.length) {
-    workerParts.push(`另有 ${totalWorkers - shownWorkers.length} 个活跃 Piece`);
+    workerParts.push(`另有 ${totalWorkers - shownWorkers.length} 个活跃 Worker`);
   }
-  const workersLine = workerParts.length > 0 ? workerParts.join("；") : "无";
 
   const build = (keep: { focus: boolean; aliases: boolean }): string =>
     [
-      `### PM #${pm.pmId} ${name} [device=${deviceId} | activity=${activity} | pending=${pm.pendingDecisionCount}]`,
+      `### ${heading} [activity=${activity} pending=${pm.pendingDecisionCount}]`,
       `- project: ${projectText}`,
       ...catalogLines(deviceId, pm, nowMs, keep),
-      `- activePieces (${totalWorkers}): ${workersLine}`,
+      `- activeWorkers=${totalWorkers}`,
+      ...workerParts,
     ].join("\n");
 
   for (const keep of [
@@ -272,12 +279,11 @@ function formatFullPmCard(deviceId: string, pm: PromptPmDigestCard, nowMs: numbe
   return sliceUtf8Safe(build({ focus: false, aliases: false }), ROUTER_PM_CARD_MAX_BYTES);
 }
 
-function formatCompactPmLine(deviceId: string, pm: PromptPmDigestCard): string {
-  const name = cleanInline(pm.pmName, 40) || `PM-${pm.pmId}`;
+function formatCompactPmLine(pm: PromptPmDigestCard, heading: string): string {
   const projectText = pm.project ? `#${pm.project.id} ${cleanInline(pm.project.name, 60)}` : "无";
   const oneLiner = pm.project?.catalog ? cleanInline(pm.project.catalog.oneLiner, PROJECT_CATALOG_COMPACT_ONE_LINER_CHARS) : "";
   const totalWorkers = Math.max(pm.activeWorkerTotal, pm.activeWorkers.length);
-  return `- PM #${pm.pmId} ${name} | device=${deviceId} | project=${projectText}${oneLiner === "" ? "" : ` | 做什么=${oneLiner}`} | activePieces=${totalWorkers} | pending=${pm.pendingDecisionCount}`;
+  return `- ${heading} | project=${projectText}${oneLiner === "" ? "" : ` | 做什么=${oneLiner}`} | activeWorkers=${totalWorkers} pending=${pm.pendingDecisionCount}`;
 }
 
 function formatReceiptAction(action: PromptReceiptAction): string {
@@ -325,6 +331,7 @@ function formatReceiptsSection(
 type PmRenderMode = "full" | "compact" | "omitted";
 
 interface IndexedPmSlot {
+  readonly reference?: [string, WorkReferenceSource];
   readonly deviceIndex: number;
   readonly pmIndex: number;
   readonly priority: number;
@@ -348,12 +355,12 @@ export function formatFleetDigestForPrompt(
   recentReceipts: readonly PromptRecentReceipt[] = [],
   maxBytes: number = ROUTER_FLEET_DIGEST_MAX_BYTES,
   nowMs: number = Date.now(),
-): string {
+): { text: string; referenceSources: WorkReferenceSources } {
   if (devices.length === 0) {
     const receiptsBlock = formatReceiptsSection(recentReceipts, Math.min(ROUTER_RECEIPTS_SECTION_MAX_BYTES, maxBytes));
     const base = "# 跨设备 PM 与项目名片\n\n（当前暂无已配置的设备或项目经理）";
     const combined = receiptsBlock ? `${base}\n\n${receiptsBlock}` : base;
-    return sliceUtf8Safe(combined, maxBytes);
+    return { text: sliceUtf8Safe(combined, maxBytes), referenceSources: {} };
   }
 
   const slots: IndexedPmSlot[] = [];
@@ -361,7 +368,7 @@ export function formatFleetDigestForPrompt(
   const deviceHeaders: string[] = [];
 
   devices.forEach((device, dIdx) => {
-    const devId = cleanInline(device.deviceId, 48) || `device-${dIdx}`;
+    const devId = device.local ? "self" : cleanInline(device.deviceId, 48) || `device-${dIdx}`;
     const devName = cleanInline(device.deviceName, 48) || devId;
     const flags = [
       `device=${devId}`,
@@ -372,9 +379,15 @@ export function formatFleetDigestForPrompt(
     deviceHeaders.push(`## 设备：${devName} (${flags})`);
 
     device.pms.forEach((pm, pIdx) => {
-      const fullText = formatFullPmCard(devId, pm, nowMs);
-      const compactText = formatCompactPmLine(devId, pm);
+      const source = pm.project && pm.pmCreatedAt !== undefined
+        ? { deviceId: device.deviceId, pmId: pm.pmId, projectId: pm.project.id, pmCreatedAt: pm.pmCreatedAt } : null;
+      const code = isWorkReferenceSource(source) ? "P" + (slots.length + 1) : "";
+      const name = cleanInline(pm.pmName, 40) || `PM-${pm.pmId}`;
+      const heading = `${code && code + " "}PM #${pm.pmId} ${name}`;
+      const fullText = formatFullPmCard(devId, pm, nowMs, heading);
+      const compactText = formatCompactPmLine(pm, heading);
       const slot: IndexedPmSlot = {
+        reference: source && code ? [code, source] : undefined,
         deviceIndex: dIdx,
         pmIndex: pIdx,
         priority: pmPriorityOf(device.online, pm),
@@ -420,9 +433,13 @@ export function formatFleetDigestForPrompt(
     return sections.join("\n\n");
   };
 
+  const finish = (text: string) => ({
+    text,
+    referenceSources: Object.fromEntries(slots.flatMap(slot => slot.mode !== "omitted" && slot.reference ? [slot.reference] : [])),
+  });
   let output = renderAll();
   let currentBytes = utf8Bytes(output);
-  if (currentBytes <= maxBytes) return output;
+  if (currentBytes <= maxBytes) return finish(output);
 
   const downgradeOrder = [...slots].sort((a, b) => {
     if (a.priority !== b.priority) return a.priority - b.priority;
@@ -437,12 +454,12 @@ export function formatFleetDigestForPrompt(
   }
 
   output = renderAll();
-  if (utf8Bytes(output) <= maxBytes) return output;
+  if (utf8Bytes(output) <= maxBytes) return finish(output);
 
   if (receiptsText !== "") {
     receiptsText = "";
     output = renderAll();
-    if (utf8Bytes(output) <= maxBytes) return output;
+    if (utf8Bytes(output) <= maxBytes) return finish(output);
   }
 
   let lo = 1;
@@ -465,5 +482,5 @@ export function formatFleetDigestForPrompt(
     downgradeOrder[i]!.mode = i < bestCount ? "omitted" : "compact";
   }
   output = renderAll();
-  return sliceUtf8Safe(output, maxBytes);
+  return utf8Bytes(output) <= maxBytes ? finish(output) : { text: sliceUtf8Safe(output, maxBytes), referenceSources: {} };
 }

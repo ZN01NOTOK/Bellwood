@@ -14,6 +14,7 @@ export function toDispatchedTarget(
         deviceId: port.deviceId,
         deviceName: port.deviceName,
         pmId: result.pmId,
+        ...(result.pmCreatedAt !== undefined ? { pmCreatedAt: result.pmCreatedAt } : {}),
         pmName: result.pmName,
         projectId: result.projectId,
         projectName: result.projectName,

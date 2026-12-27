@@ -1,5 +1,5 @@
 import type { TaskGraphId, TaskNodeKey } from "../shared/index.ts";
-import type { HistoryItem } from "../shared/task-groups.ts";
+import type { HistoryItem, WorkPage } from "../shared/task-groups.ts";
 import { createContext, useContext } from "react";
 
 export type WorkTarget =
@@ -26,13 +26,22 @@ export interface WorkAnchor {
   atTop?: boolean;
 }
 export class WorkVisit {
+  firstMembers?: Extract<WorkPage, { kind: "members" }>;
+  fromRouter?: boolean;
   target: WorkTarget;
   from?: string;
   constructor(target: WorkTarget, from?: string) {
     this.target = target;
     this.from = from;
   }
+  takeFirstMembers() {
+    const first = this.firstMembers;
+    delete this.firstMembers;
+    return first;
+  }
   reset() {
+    delete this.firstMembers;
+    delete this.fromRouter;
     this.target = { view: "overview" };
     delete this.from;
     delete this.anchor;

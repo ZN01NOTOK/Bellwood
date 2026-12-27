@@ -1,3 +1,4 @@
+import { useProjectText } from "../../../reference-text.ts";
 import { useMemo, useState } from "react";
 import type { DeviceKey } from "../../../devices.ts";
 import type { WorkerOutcome } from "../../../selectors.ts";
@@ -12,14 +13,15 @@ import { ReplyText } from "./Reply.tsx";
 import { reportPartsOf } from "./reply-parts.ts";
 
 /** How one piece of a Worker's work ended, from what its project kept. */
-export function KeptOutcome({ outcome: { id, line, reportBody } }: { outcome: WorkerOutcome }) {
+export function KeptOutcome({ outcome: { id, line, reportBody, at } }: { outcome: WorkerOutcome }) {
+  const context = useProjectText(line.referenceVersion, at);
   const summary = line.summary?.trim() ?? "";
   if (line.event !== "report") return <StoppedLine id={`outcome:${id}`} reason={summary} />;
   const parts = (reportBody === null ? [summary] : reportPartsOf(reportBody)).filter((part) => part !== "");
   if (parts.length === 0) return null;
   return (
     <TargetReply><div className="nc-parts">
-      {parts.map((part, i) => <ReplyText key={i} text={part} />)}
+      {parts.map((part, i) => <ReplyText context={context} key={i} text={part} />)}
       <div className="nc-near"><TargetReplyFoot><CopyText text={reportBody ?? summary} /></TargetReplyFoot></div>
     </div></TargetReply>
   );

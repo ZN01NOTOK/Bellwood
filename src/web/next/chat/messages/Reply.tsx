@@ -1,3 +1,5 @@
+import { useReferenceText } from "../../../reference-text.ts";
+import type { WorkReferenceContext } from "../../../../shared/work-references.ts";
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SentFile } from "../../../../shared/index.ts";
 import { isChartLanguage } from "../../../charts/registry.ts";
@@ -41,18 +43,20 @@ export function ReplyChart({ language, source, sourceRange }: { language: string
 }
 
 /** Text that the agent wrote, with its charts. */
-export function ReplyText({ text, files = NO_FILES, opens }: {
+export function ReplyText({ text, files = NO_FILES, opens, context }: {
   text: string;
+  context?: WorkReferenceContext;
   files?: SentFile[] | undefined;
   opens?: ((target: ProseTarget) => (() => void) | undefined) | undefined;
 }) {
   const client = useClient();
+  const references = useReferenceText(context);
   const plugins = useMemo(() => replyPlugins(files, client.url), [files, client]);
   const fence = useCallback(
     ({ language, code, closed, sourceRange }: ProseFence) => (closed && isChartLanguage(language) ? <ReplyChart language={language} source={code} sourceRange={sourceRange} /> : null),
     [],
   );
-  return <TargetProse text={text} remarkPlugins={plugins} opens={opens} fence={fence} />;
+  return <TargetProse references={references} text={text} remarkPlugins={plugins} opens={opens} fence={fence} />;
 }
 
 /** The reply that is being written. It shows until a message on the page takes it over. */

@@ -67,6 +67,7 @@ let projectId: number;
 function options(extra: Partial<LedgerOptions> = {}): LedgerOptions {
   return {
     now: () => 1_000,
+    osSandboxed: () => true,
     pmHomeRoot: join(dataHome, "pm-home"),
     dataHome,
     sentFilesDir,
@@ -151,9 +152,9 @@ describe("agent 文字消息入库时存副本", () => {
     expect(sentFilesOf(ledger.getMessage(row.id)!)).toEqual([expect.objectContaining({ status: "saved", size: 40 * 1024 * 1024 })]);
   });
 
-  it("没有本机链接的回复：meta 还是 null（和老消息一样），不建 sent-files/", async () => {
+  it("没有本机链接的回复：只记录引用版本，不建 sent-files/", async () => {
     await say(pm.sessionId, "好的，[文档](https://example.com) 看这里");
-    expect(lastMessage(pm.conversationId).meta).toBeNull();
+    expect(lastMessage(pm.conversationId).meta).toEqual({ referenceVersion: 1 });
     expect(existsSync(sentFilesDir)).toBe(false);
   });
 
@@ -214,8 +215,8 @@ describe("关机与排队上限：慢附件不丢已收到的回复", () => {
     await hold.opened.promise;
     ledger.close();
     expect(agentTexts()).toEqual([
-      { text: `[附件](${slow})`, meta: null },
-      { text: "下一句", meta: null },
+      { text: `[附件](${slow})`, meta: { referenceVersion: 1 } },
+      { text: "下一句", meta: { referenceVersion: 1 } },
     ]);
     const writes = vi.spyOn(db, "transaction");
     hold.release.resolve();
@@ -255,7 +256,7 @@ describe("关机与排队上限：慢附件不丢已收到的回复", () => {
     send(pm.sessionId, "满了", "full");
     const texts = agentTexts();
     expect(texts).toHaveLength(MAX_PENDING_DRIVER_EVENTS_PER_SESSION + 1);
-    expect(texts[0]).toEqual({ text: `[附件](${slow})`, meta: null });
+    expect(texts[0]).toEqual({ text: `[附件](${slow})`, meta: { referenceVersion: 1 } });
     expect(texts.at(-1)!.text).toBe("满了");
     hold.release.resolve();
     await hold.closed.promise;

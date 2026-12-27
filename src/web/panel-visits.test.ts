@@ -148,3 +148,32 @@ it("restores a terminal by page and project until close or archive, including a 
   rerender({ pageId, id: 1, archived: false });
   expect(result.current.shown).toBe(false);
 });
+
+it("opens a remote group in one visit, reuses its checked page and returns directly to Router", () => {
+  const navigate = vi.fn();
+  const backToPreviousPage = vi.fn(() => true);
+  const remote = fixture("remote");
+  remote.state.groupsEnabled = true;
+  const local = fixture("");
+  function useVisitAt(pageId: string) {
+    const router = pageId === "router";
+    const current = router ? local : remote;
+    const model = {
+      current, routedDevice: current, fleet: { devices: [local, remote] }, hub: { client: localClient }, navigate,
+      navigation: { nav: { pageId }, previousPage: { view: "router" }, backToPreviousPage },
+      route: router ? { view: "router" } : { view: "conversation", id: 1, device: "remote" },
+    } as unknown as ShellModel;
+    const content = { active: router ? null : { id: 1, pm: remote.state.pms[0] }, workTab: "active", toggleRail: vi.fn() } as unknown as ShellContent;
+    return usePanelVisits(model, content, host, null);
+  }
+  const { result, rerender } = renderHook(useVisitAt, { initialProps: "router" });
+  const first = { kind: "members" as const, pmId: 1, group: { id: 12, name: "Review" }, section: "active" as const, revision: 3, next: null, items: [] };
+  act(() => result.current.openGroup({ kind: "group", device: "remote", conversationId: 1, pmId: 1, first }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith({ view: "conversation", id: 1, device: "remote" }, false, undefined, expect.any(String));
+  rerender(navigate.mock.lastCall![3]);
+  expect(result.current.work?.visit.target).toEqual({ view: "group", groupId: 12 });
+  expect(result.current.work?.visit.firstMembers).toBe(first);
+  act(() => result.current.work!.back());
+  expect(backToPreviousPage).toHaveBeenCalledTimes(1);
+  expect(navigate).toHaveBeenCalledTimes(1);
+});

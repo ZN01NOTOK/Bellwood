@@ -1,3 +1,4 @@
+export * from "./work-references.ts";
 export * from "./task-groups.ts";
 export * from "./actions.ts";
 export * from "./agent-text.ts";

@@ -1,4 +1,5 @@
 import { WorkVisit, type WorkAccess } from "./work-visit.ts";
+import type { Destination } from "./work-reference.ts";
 import { LRUCache } from "lru-cache";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { attachmentsOf } from "../shared/index.ts";
@@ -115,7 +116,15 @@ export function usePanelVisits(model: ShellModel, c: ShellContent, host: FilePre
     ? { key: [device, pmId, owner.pm?.createdAt, key].join("/"), pmId, initial, folders } : null;
   const work = useWorkVisits(visits, model, c, mobile !== null);
   const terminal = useTerminalVisit(visits, model, c, withTerminal);
-  return { open, files, remember, work, terminal };
+  function openGroup({ device, pmId, conversationId, first }: Extract<Destination, { kind: "group" }>) {
+    const id = newClientId();
+    const visit = new WorkVisit({ view: "group", groupId: first.group.id }, navigation.nav.pageId);
+    visit.firstMembers = first;
+    visit.fromRouter = route?.view === "router" || route === null;
+    visits.set(id, { device, pmId, work: visit, display: { open: true, tab: c.workTab, preview: null, drawer: false } });
+    navigate({ view: "conversation", id: conversationId, ...routeDeviceOf(device) }, false, undefined, id);
+  }
+  return { open, files, remember, work, terminal, openGroup };
 }
 
 function useTerminalVisit(visits: LRUCache<string, PanelVisit>, model: ShellModel, c: ShellContent, enabled: boolean) {
@@ -204,10 +213,11 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
         navigate(parent, false, undefined, id);
       },
       back() {
+        if (visit.fromRouter && navigation.previousPage?.view === "router" && backToPreviousPage()) return;
         const prior = visit.from && visits.peek(visit.from);
         if (prior && prior.device === device && prior.pmId === pmId && backToPreviousPage()) return;
         navigate(parent, false, undefined, newClientId());
       },
     };
-  }, [device, enabled, completedOnly, online, pmId, pmConversationId, pageId, revision, settings, visit, visits, denied, scope, c.workTab, toggleRail, navigate, backToPreviousPage]);
+  }, [device, enabled, completedOnly, online, pmId, pmConversationId, pageId, revision, settings, visit, visits, denied, scope, c.workTab, toggleRail, navigate, backToPreviousPage, navigation.previousPage?.view]);
 }

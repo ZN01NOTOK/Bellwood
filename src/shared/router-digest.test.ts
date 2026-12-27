@@ -8,6 +8,7 @@ function validDigest(): DeviceRouterDigest {
     pms: [
       {
         pmId: 7,
+        pmCreatedAt: 1_699_999_000_000,
         name: "Remote PM",
         vendor: "claude",
         model: "claude-sonnet-4-6",

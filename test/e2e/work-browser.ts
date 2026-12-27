@@ -106,8 +106,10 @@ before(async () => {
     assert.ok(!s.ledger.snapshot().conversations.find(row => row.conversation.id === conversation)?.messages.some(message => message.id === blocker));
     assert.equal(s.ledger.snapshot().router.items.filter(item => item.pmId === pm.pmId).length, 29);
     nested = s.worker(pm, undefined, "Inspect logs", "Inspect", workerReport("做完了", "Logged")).workerConversationId;
-    worker = s.worker(pm, undefined, "Review plan", "Review", workerReport("做完了", "Checked")).workerConversationId;
-    s.ledger.hubCall(pm.sessionId, "router.report", { summary: "Checked", links: [{ label: "Inspect report", target: "worker:" + worker }] });
+    const review = s.worker(pm, undefined, "Review plan", "Review", workerReport("做完了", "Checked"));
+    worker = review.workerConversationId;
+    assert.notEqual(review.id, worker);
+    s.ledger.hubCall(pm.sessionId, "router.report", { summary: "Checked", links: [{ label: "Inspect report", target: "worker:" + review.id }] });
   } });
   daemon = await startSideChatServer(home, undefined, undefined, () => SEED_DEVICES[0].name);
   browser = await chromium.launch();

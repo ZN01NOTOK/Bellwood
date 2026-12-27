@@ -235,7 +235,7 @@ async function runRoutingScenario(
       ? (JSON.parse(receiptRow.dispatched_json) as Array<{ op?: string; pmId?: number; verbatim?: boolean }>)
       : [];
 
-    const digest = formatFleetDigestForPrompt(
+    const { text: digest } = formatFleetDigestForPrompt(
       [
         {
           deviceId: "dev-local",

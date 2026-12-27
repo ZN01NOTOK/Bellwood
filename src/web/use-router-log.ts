@@ -44,7 +44,7 @@ export function useRouterLog({ entries, ownCount, hasMore, isLoading, hasFailed,
       log.scrollTop += part.getBoundingClientRect().top - log.getBoundingClientRect().top - ROUTER_CARD_TOP_PX;
     });
   }, [ref, disengage]);
-  return { logRef: ref, contentRef, away, toEnd: scrollToBottom, loadEarlier: loadOlder, show };
+  return { logRef: ref, contentRef, disengage, away, toEnd: scrollToBottom, loadEarlier: loadOlder, show };
 }
 
 /** Opens the page at the first card when all of them do not fit, and at the card that a notification was about. */

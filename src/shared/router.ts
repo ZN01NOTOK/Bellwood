@@ -1,3 +1,4 @@
+import type { WorkReferenceSources, WorkReferenceVersion } from "./work-references.ts";
 import type {
   ConversationId,
   MessageId,
@@ -91,6 +92,8 @@ export interface RouterDecisionItem {
 }
 
 export interface RouterReportItem {
+  pmCreatedAt?: number;
+  referenceVersion?: WorkReferenceVersion;
   id: RouterItemId;
   kind: "report";
   status: RouterReportStatus;
@@ -135,6 +138,8 @@ export interface RouterCommandAttachment {
 }
 
 export interface RouterAgentPlan {
+  referenceVersion?: WorkReferenceVersion;
+  referenceSources?: WorkReferenceSources;
   /** Offset past a resolved mention in the original command. */
   bodyStart?: number;
   intent: "dispatch" | "answer" | "ambiguous";
@@ -163,6 +168,7 @@ export type RouterDispatchedOpKind =
   | "project.create";
 
 export interface RouterCommandDispatchedTarget {
+  pmCreatedAt?: number;
   deviceId: string;
   pmId: PmId;
   messageId: MessageId;
@@ -224,6 +230,7 @@ export interface PmDigestActiveWorker {
 }
 
 export interface PmDigestEntry {
+  pmCreatedAt?: number;
   pmId: PmId;
   name: string;
   vendor: AgentVendor;

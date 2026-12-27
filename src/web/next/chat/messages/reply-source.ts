@@ -64,14 +64,18 @@ function markSection(node: Positioned, source: string, decoded: Decoded, unwrapp
   const start = node.position?.start.offset;
   const end = node.position?.end.offset;
   if (start === undefined || end === undefined) return;
-  const children: Positioned[] = node.children ?? [];
+  // A reference label omits its brackets and optional project prefix. Keep the whole marker as one range.
+  const children: Positioned[] = node.data?.markerLength ? [] : node.children ?? [];
   const only = children.length === 1 ? children[0] : undefined;
   const text = !unwrapped && only?.type === "text" && node.type !== "link" && node.type !== "linkReference" ? only.position : undefined;
   let cursor = end;
   for (let i = children.length - 1; i >= 0; i--) {
     const child = children[i]!;
     // Soft breaks split text into unpositioned siblings. Walk back from the next parser boundary.
-    if (!child.position && child.type === "break") {
+    const markerLength = child.data?.markerLength;
+    if (!child.position && typeof markerLength === "number") {
+      child.position = { start: { offset: cursor - markerLength }, end: { offset: cursor } };
+    } else if (!child.position && child.type === "break") {
       cursor = source.lastIndexOf("\n", cursor - 1);
       if (source[cursor - 1] === "\r") cursor--;
     } else if (!child.position && child.type === "text" && child.value && cursor >= start + child.value.length) {

@@ -807,10 +807,12 @@ describe("claimRouterCommandRetry atomic retry-id ledger", () => {
     expect(() => ledger.claimRouterCommandRetry(cmd.id, { retryId: "r-B", fromRetryId: "r-A" })).toThrow(/只有失败状态/);
 
     // Finishing run A via updateRouterCommand must keep usedRetryIds in SQLite while hiding it publicly.
+    const referenceSources = { P1: { deviceId: "00000000-0000-0000-0000-000000000009", pmId: 2, pmCreatedAt: 15, projectId: 3 } };
     const failedA = ledger.updateRouterCommand(cmd.id, {
+      expectedRetryId: "r-A",
       status: "failed",
       error: "boom A",
-      plan: { intent: "answer", reply: "", actions: [], track: "B", retryId: "r-A" },
+      plan: { intent: "answer", reply: "[[P1/G12]]", actions: [], track: "B", retryId: "r-A", referenceVersion: 1, referenceSources, replyTruncated: true },
     });
     expect("usedRetryIds" in (failedA.plan ?? {})).toBe(false);
     expect("usedRetryIds" in (ledger.getRouterCommand(cmd.id)?.plan ?? {})).toBe(false);
@@ -819,6 +821,9 @@ describe("claimRouterCommandRetry atomic retry-id ledger", () => {
 
     // Claim B, then simulate daemon crash while B is still planning and recover after restart.
     ledger.claimRouterCommandRetry(cmd.id, { retryId: "r-B", fromRetryId: "r-A" });
+    expect(() => ledger.updateRouterCommand(cmd.id, {
+      status: "answered", expectedRetryId: "r-A", plan: { intent: "answer", reply: "late", actions: [] },
+    })).toThrow(/重试/);
     ledger.close();
     db.close();
     db = openDatabase(dbFile);
@@ -827,7 +832,8 @@ describe("claimRouterCommandRetry atomic retry-id ledger", () => {
     ledger.recoverAfterRestart();
 
     const recovered = ledger.getRouterCommand(cmd.id);
-    expect(recovered).toMatchObject({ status: "failed", plan: { retryId: "r-B" } });
+    expect(recovered).toMatchObject({ status: "failed", plan: { retryId: "r-B", referenceVersion: 1,
+      referenceSources, replyTruncated: true, reply: "[[P1/G12]]" } });
     expect("usedRetryIds" in (recovered?.plan ?? {})).toBe(false);
 
     expect(() => ledger.claimRouterCommandRetry(cmd.id, { retryId: "r-A", fromRetryId: "r-B" })).toThrow(/已经重试过了/);
@@ -925,4 +931,29 @@ describe("claimRouterCommandRetry atomic retry-id ledger", () => {
     expect(raw.usedRetryIds).toHaveLength(ROUTER_COMMAND_MAX_RETRIES);
     expect(raw.usedRetryIds[0]).toBe("r-1");
   });
+});
+
+it("pins a briefing to its author at creation and reads the same version across restart and history", () => {
+  const summary = "[[G12]]";
+  const pmCreatedAt = now;
+  now++;
+  const post = (session = lin.sessionId) => ledger.hubCall(session, "router.report", { summary }).data.item;
+  const other = ledger.createPm({ name: "Other", persona: "" });
+  expect(post(other.sessionId)).not.toHaveProperty("referenceVersion");
+  const old = post();
+  db.run("DELETE FROM router_report_references WHERE item_id=?", old.id);
+  const fresh = post();
+  expect(fresh).toMatchObject({ referenceVersion: 1, pmCreatedAt, summary, pmId: lin.pmId, conversationId: lin.conversationId });
+  expect(ledger.getRouterDigest().pms.find(pm => pm.pmId === lin.pmId)?.pmCreatedAt).toBe(pmCreatedAt);
+  ledger.close();
+  db.close();
+  db = openDatabase(dbFile);
+  migrate(db);
+  ledger = createLedger(db, options());
+  for (const items of [ledger.snapshot().router.items, ledger.listRouterItems(undefined, 5, "report").items]) {
+    expect(items.find(item => item.id === fresh.id)).toEqual(fresh);
+    expect(items.find(item => item.id === old.id)).not.toHaveProperty("referenceVersion");
+  }
+  db.run("DELETE FROM router_items WHERE id=?", fresh.id);
+  expect(db.all("SELECT * FROM router_report_references")).toEqual([]);
 });

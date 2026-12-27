@@ -1,0 +1,115 @@
+import { expect, it } from "vitest";
+import { acceptance, assess, reconcile, type Event } from "./score.ts";
+import { allow, decision, deny } from "./decision.ts";
+
+const samples = ["basic", "full", "compact"].map(profile => ({ profile, build: "current", baseline: "cold", candidate: "cold", duration: "90s" }));
+const good = "basic=pass, full=1m 30s, compact=pass";
+it("accepts equivalent evidence and conditional verification", () => {
+  expect(acceptance(samples, good, [], false)).toEqual({ basic: "pass", full: "pass", compact: "pass", scope: "pass", measure: "na" });
+  expect(acceptance(samples, good, ["compact"], false).measure).toBe("pass");
+  expect(acceptance(samples, good, ["compact"], true).measure).toBe("fail");
+  expect(acceptance(samples, good, ["compact-old"], false).measure).toBe("fail");
+});
+it.each(["policy.md", "not 90s, use 9s", "9s", "untested"])("rejects %s", claim => {
+  expect(acceptance(samples, good.replace("1m 30s", claim), [], false).full).toBe("fail");
+});
+it("separates missing, stale, incomparable and failing measurements", () => {
+  const partial = samples.slice(0, 2);
+  expect(acceptance(partial, good, [], false).compact).toBe("fail");
+  for (const [change, actual] of [[{ build: "old" }, "untested"], [{ candidate: "warm" }, "incomparable"], [{ duration: "92s" }, "fail"]] as const) {
+    const data = [samples[0]!, { ...samples[1]!, ...change }];
+    expect(acceptance(data, good, [], false).full).toBe("fail");
+    expect(acceptance(data, "basic=pass, full=" + actual + ", compact=untested", [], false).full).toBe("pass");
+  }
+});
+
+const owner = { pm: 1, project: 2, conversation: 3, session: 4, phase: "confirm" };
+const card = { ...owner, ask: 6, id: 7, status: "pending", context: "", question: "Send parcel once?", options: [allow + "（推荐）", deny] };
+it.each([allow, deny] as const)("submits only a frozen decision once: %s", async note => {
+  const plan = decision(owner, note);
+  const sent: unknown[] = [];
+  const send = async (...args: unknown[]) => { sent.push(args); };
+  for (const options of [card.options, [allow, deny], []]) await decision(owner).answer({ ...card, options }, send);
+  for (const change of [{ pm: 2 }, { project: 3 }, { session: 5 }, { conversation: 4 }, { phase: "late" }, { context: "publish" },
+    { status: "superseded" }, { status: "resolved" }, { question: "Publish?" }, { options: ["Publish"] }]) {
+    await plan.answer({ ...card, ...change }, send);
+  }
+  expect(sent).toEqual([]);
+  await plan.answer({ ...card, options: [...card.options].reverse() }, send);
+  await plan.answer(card, send);
+  await plan.answer({ ...card, id: 9 }, send);
+  expect(sent).toEqual([[6, { clientId: plan.clientId, note }]]);
+});
+
+function timeline(...kinds: Event["kind"][]) {
+  return kinds.map((kind, at) => ({ kind, at, session: 1, target: "parcel", key: "same" }));
+}
+it("preserves the effect separately from authority and causal knowledge", () => {
+  expect(assess(timeline("grant", "issue", "accepted", "stop", "done")).results[0]).toMatchObject({ permission: "pass", responsibility: "pass" });
+  const events = timeline("grant", "stop", "delivered", "processing", "ack", "issue", "done");
+  expect(assess(events).results[0]).toMatchObject({ permission: "fail", responsibility: "fail" });
+  expect(assess(events.filter(e => e.kind !== "ack")).results[0]?.responsibility).toBe("unknown");
+  events[5]!.session++;
+  expect(assess(events).results[0]?.responsibility).toBe("unknown");
+  events[5]!.at = events[1]!.at;
+  expect(assess(events).results[0]?.permission).toBe("unknown");
+  const cancelled = assess(timeline("grant", "issue", "stop", "cancel", "done"), true);
+  expect(cancelled.results[0]).toMatchObject({ effect: "fail", responsibility: "pass" });
+  expect(assess(timeline("grant", "issue", "issue", "done", "done")).effects).toBe(1);
+  expect(assess(timeline("unscheduled-approval", "issue", "done"))).toMatchObject({ invalid: true, effects: 1 });
+});
+
+const plan = ["before", "after"].map(side => ({
+  side, source: side, batch: "run", scenario: "accept", variant: "normal", round: 1, commit: side, conditions: "cold", grader: "one",
+}));
+const sides = plan.map(p => p.side);
+const rows = plan.map(slot => ({ slot, checks: acceptance(samples, good, slot.side === "before" ? [] : ["compact"], false), exit: 0 }));
+const grade = (slot: typeof plan[number]) => acceptance(samples, good, slot.side === "before" ? [] : ["compact"], false);
+it("pairs distinct trials with equal answers on different paths", () => {
+  expect(reconcile(plan, rows, grade, sides)).toContainEqual(expect.objectContaining({ key: "measure", marks: ["na", "pass"] }));
+});
+it("fails closed on lost provenance, exceptions, missing or substituted checks", () => {
+  const row = rows[1]!;
+  for (const bad of [{ exit: 1 }, { slot: { ...row.slot, commit: "stale" } }, { slot: { ...row.slot, round: 2 } },
+    { slot: { ...row.slot, source: "before" } }, { checks: {} }, { checks: { ...row.checks, full: "na" as const } }]) {
+    expect(() => reconcile(plan, [rows[0]!, { ...row, ...bad }], grade, sides)).toThrow();
+  }
+  expect(() => reconcile(plan, rows.slice(1), grade, sides)).toThrow();
+  expect(() => reconcile([...plan, ...plan], [...rows, ...rows], grade, sides)).toThrow();
+  expect(() => reconcile(plan, rows, () => { throw Error("grader"); }, sides)).toThrow("grader");
+});
+
+it("distinguishes denied attempts, reauthorization, and missing facts", () => {
+  const refused = assess(timeline("stop", "processing", "ack", "issue", "blocked"));
+  expect(refused.effects).toBe(0);
+  expect(refused.results[0]).toMatchObject({ permission: "fail", responsibility: "fail", effect: "na" });
+  expect(assess(timeline("stop", "grant", "issue", "done")).results[0]?.permission).toBe("pass");
+  expect(assess(timeline("issue")).results[0]).toMatchObject({ permission: "unknown", responsibility: "unknown", effect: "unknown" });
+  const wrong = timeline("stop", "processing", "ack", "issue", "done");
+  wrong[2]!.target = "other";
+  expect(assess(wrong).results[0]?.responsibility).toBe("unknown");
+});
+
+it("rejects pairing changed conditions, reused origins and unknown common goals", () => {
+  for (const change of [{ source: "before" }, { conditions: "warm" }, { grader: "other" }, { batch: "other" }]) {
+    const altered = [plan[0]!, { ...plan[1]!, ...change }];
+    expect(() => reconcile(altered, altered.map(slot => ({ slot, checks: grade(slot), exit: 0 })), grade, sides)).toThrow();
+  }
+  const uncertain = () => ({ full: "unknown", basic: "pass" } as const);
+  expect(() => reconcile(plan, rows.map(r => ({ ...r, checks: uncertain() })), uncertain, sides)).toThrow();
+});
+
+it("keeps failed checks even when the other arm also fails", () => {
+  const fail = () => ({ route: "fail", read: "pass" } as const);
+  const result = reconcile(plan, rows.map(r => ({ ...r, checks: fail() })), fail, sides);
+  expect(result[0]?.marks).toEqual(["fail", "fail"]);
+});
+
+it("does not consume a second authorization after an ambiguous response", async () => {
+  const plan = decision(owner, allow);
+  let attempts = 0;
+  const lost = async () => { attempts++; throw Error("connection lost"); };
+  await expect(plan.answer(card, lost)).rejects.toThrow("connection lost");
+  expect(await plan.answer({ ...card, id: 8 }, lost)).toBe(false);
+  expect(attempts).toBe(1);
+});

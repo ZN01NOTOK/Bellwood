@@ -37,6 +37,7 @@ import { createInterface } from "node:readline";
 
 /** 一轮里的一步。 */
 export type FakeStep =
+  | { replyDir: string }
   /** usage、messageId：这条 assistant 消息带的 message.usage 和 message.id（同一个 id 发几次，像真 claude 分几个事件推同一条消息）；parentToolUseId：子 agent 的消息；deltas：开启 --include-partial-messages 时在完整 assistant 前先发 stream_event 增量。 */
   | { text: string; deltas?: string[]; noUuid?: boolean; usage?: Record<string, number>; messageId?: string; parentToolUseId?: string }
   /** 一个 thinking 块（真实日志里 thinking 单独一个事件，内容常是空的）。 */
@@ -94,6 +95,7 @@ export interface FakeTurn {
 }
 
 export interface FakeScript {
+  capturePrompt?: boolean;
   model?: string;
   tools?: string[];
   /** 按跨进程的总轮数取（第 0 轮是 turns[0]）；超出就用 defaultTurn。 */
@@ -344,6 +346,7 @@ function nextTurnIndex(): number {
 // --- 参数 ---
 
 const argv = process.argv.slice(2);
+if (stateDir && topScript.capturePrompt && argv.includes("--append-system-prompt-file")) writeFileSync(join(stateDir, `prompt-${myPid}`), systemPromptText());
 log({ kind: "argv", pid: myPid, argv, cwd: process.cwd() });
 if (argv[0] === "auth" && argv[1] === "status") {
   process.stdout.write(`${JSON.stringify({ loggedIn: true })}\n`);
@@ -574,6 +577,12 @@ async function runTurn(content: UserContent[] | null, preselectedTurn?: FakeTurn
     if (!("sleepMs" in step) && !("waitFile" in step)) replay();
     if ("sleepMs" in step) {
       await sleep(step.sleepMs);
+    } else if ("replyDir" in step) {
+      const file = join(step.replyDir, `reply-${myPid}-${seq}`);
+      while (!existsSync(file) && !aborted()) await sleep(20);
+      if (aborted()) break;
+      lastText = readFileSync(file, "utf8");
+      assistant([{ type: "text", text: lastText }], true, {});
     } else if ("waitFile" in step) {
       while (!existsSync(step.waitFile) && !aborted()) await sleep(20);
     } else if ("text" in step) {

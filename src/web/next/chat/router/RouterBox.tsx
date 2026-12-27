@@ -42,6 +42,7 @@ export function RouterBox({ chat, autoFocus, draft, staging, dropZone, onManageP
       router={{
         suggestions: source,
         target: target && (target.deviceName === null ? target.label : `${target.label} on ${target.deviceName}`),
+        unavailable: target?.unavailable === true,
         onTarget: selectTarget,
         onSendAgain: commands.retryUnsent,
         model: <RouterModel live={hostState.router.settings} disabled={!canWrite} onManageProviders={onManageProviders} />,

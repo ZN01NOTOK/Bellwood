@@ -53,6 +53,7 @@ export interface RouterInput {
   readonly suggestions: ComposerSource;
   /** The project that the message goes straight to, or null when Router picks. */
   readonly target: string | null;
+  readonly unavailable?: boolean;
   readonly onTarget: (key: string | null) => void;
   readonly onSendAgain: (clientId: string) => void;
   readonly model: ReactNode;
@@ -121,7 +122,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const caret = useRef<number | null>(null);
   const caretBeforePick = useRef<number | null>(null);
   const isAllSelected = useRef(false);
-  const [cursor, setCursor] = useState(value.length);
+  const [cursor, setCursor] = useState(router?.target ? 0 : value.length);
   useEffect(() => staging.ensurePreviews?.(), [staging]);
 
   const { written, holdsFiles, isReading, isReplying, turn } = useWritten(draft, staging);
@@ -130,8 +131,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const hasWords = !isBlank(value);
   const hasContent = hasWords || files.length > 0;
   // A folder that is still being read would be left behind.
-  const [lostChoice, setLostChoice] = useState(false);
-  const needsChoice = lostChoice && draft.getTarget() === ENDED_TARGET;
+  const needsChoice = router?.unavailable;
   const isReady = canWrite && hasContent && !isLocked && !isReading && !needsChoice;
 
   /** Words and files belong to the question that is there when they are begun, and to nothing that comes later. */
@@ -148,10 +148,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const isPm = view?.conversation.kind === "pm";
   const ofConversation = useMemo(() => (id === null ? undefined : conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined)), [id, client, isPm]);
   const suggest = useComposerSuggest({
-    onMissingTarget: router && (() => {
-      router.onTarget(ENDED_TARGET);
-      setLostChoice(true);
-    }),
+    onMissingTarget: router && ((start) => draft.setTarget(ENDED_TARGET, start)),
     source: router?.suggestions ?? ofConversation, guardFileSelection: !router && id !== null,
     value,
     cursor,
@@ -163,8 +160,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
       caretBeforePick.current = null;
     },
     onSelectTarget: router && ((key, text, at) => {
-      setLostChoice(false);
-      if (draft.getTarget() === ENDED_TARGET) staging.dismissNotice();
+      if (needsChoice) staging.dismissNotice();
       router.onTarget(key);
       write(text, at);
     }),
@@ -190,8 +186,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   };
 
   const targetAgain = () => {
-    if (detectComposerTrigger(value, cursor)?.kind !== "file") write(value === "" ? "@" : `@ ${value}`, 1);
-    suggest.reopen();
+    suggest.openTargets(draft.getTargetStart());
     field.current?.focus({ preventScroll: true });
   };
 
@@ -241,9 +236,10 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const last = view?.messages.findLast((message) => message.sender === "user");
   const isUndelivered = last?.status === "failed" && last.meta?.["deliveryConfirmed"] !== true;
   const facts: OwnFacts = {
-    computer, staging, pending, retrying, stop,
+    computer, staging: needsChoice && notice?.kind === "failed" ? { ...staging, notice: null } : staging, pending, retrying, stop,
     outside: needsChoice ? {
-      id: "lost-project", text: "Project unavailable. Choose again.", isOwn: true, dismiss: null,
+      id: "lost-project", isOwn: true, dismiss: null,
+      text: draft.getTargetStart() !== undefined ? "Project unavailable. Choose again." : "The selected project isn't available right now. Check your text and choose again.",
     } : sendError && hasContent ? {
       id: `first:${staging.owner}`, text: `Not sent. ${sendError}`, isOwn: true,
       ...(isReady && sendTo(null, written).tooLong === null ? { action: { label: "Try again", run: () => submit() } } : {}),

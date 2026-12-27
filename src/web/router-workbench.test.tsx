@@ -1713,7 +1713,8 @@ describe("a Router message for a project on another computer", () => {
       await pressSettled(screen.getByRole("button", { name: "Send" }));
       await replaceProject(tokyoApi);
       await act(async () => finishUpload());
-      expect(await screen.findByText("Couldn’t upload spec.txt")).toHaveAttribute("title", expect.stringContaining("isn't available right now"));
+      expect(await screen.findByText(/isn.t available right now/)).toBeInTheDocument();
+      expect(screen.queryByText("Couldn’t upload spec.txt")).toBeNull();
       expect(input()).toHaveValue("deploy this");
       expect(screen.getByRole("button", { name: "Remove spec.txt" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /^To Selected project/ })).toBeInTheDocument();

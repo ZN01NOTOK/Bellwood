@@ -92,7 +92,7 @@ export interface RouterChat {
   stream: FleetRouterStream;
   commands: RouterCommandsState;
   /** The project that the next message goes to, or null when Router picks. */
-  target: { label: string; deviceName: string | null } | null;
+  target: { label: string; deviceName: string | null; unavailable?: boolean } | null;
   /** The projects that `@` offers. */
   source: ComposerSource;
   selectTarget: (targetKey: string | null) => void;
@@ -152,9 +152,9 @@ export function useRouterChat({ names, devices, routerHost, selfId, view, draft,
     (original.projectId !== null && candidate.projectId !== original.projectId)) ? null : candidate;
   const target = useMemo(() => {
     if (targetKey === null) return null;
-    if (names && selected) return { label: names.get(selected.key) ?? selected.label, deviceName: null };
+    if (names && selected) return { label: names.get(selected.key) ?? selected.label, deviceName: null, unavailable: !selected.online };
     const { label, deviceName, self } = selected ?? unloadedTarget(targetKey, devices);
-    return { label, deviceName: multiDevice || !self ? deviceName : null };
+    return { label, deviceName: multiDevice || !self ? deviceName : null, unavailable: !selected };
   }, [targetKey, selected, devices, multiDevice, names]);
   const source = useMemo<ComposerSource>(
     () => ({

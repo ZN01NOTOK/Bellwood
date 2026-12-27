@@ -203,8 +203,8 @@ it("distinguishes former projects and keeps the recorded computer after disconne
   const rows = [...document.querySelectorAll(".nc-workers button")].map(row => row.textContent);
   expect(rows).toHaveLength(4);
   expect(new Set(rows).size).toBe(4);
-  expect(rows[0]).toContain("Orders (Sam)");
-  expect(rows[1]).toContain("Orders (Kit)");
+  expect(rows[0]).toContain("Sam — Orders");
+  expect(rows[1]).toContain("Kit — Orders");
   expect(rows[3]).toContain("Studio");
 });
 

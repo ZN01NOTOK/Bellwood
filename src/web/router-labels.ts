@@ -1,15 +1,52 @@
 import { useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { projectDeviceLabel, type DeviceView } from "./devices.ts";
+import type { DeviceView } from "./devices.ts";
 import type { RouterStreamEntry, RouterTurnDestination } from "./router-stream.ts";
 import type { RouterTargetCandidate } from "./selectors.ts";
 
 const fold = (name: string) => name.trim().toLowerCase();
+const lead = (name: string) => fold(name).slice(0, 12);
+const qualify = (detail: string, name: string) => detail ? `${detail} — ${name}` : name;
 
-function computerLabels(devices: readonly DeviceView[]) {
-  return new Map(devices.map((d) => [d.key, projectDeviceLabel(d, devices, fold)]));
+function groupBy<T, K>(items: readonly T[], keyOf: (item: T) => K) {
+  const groups = new Map<K, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return groups;
 }
 
+// The first difference of every adjacent sorted pair separates the entire set, regardless of menu order.
+function deviceHints(keys: Iterable<string>) {
+  const ids = [...new Set(keys)].filter(Boolean).sort();
+  const positions = new Set<number>();
+  for (let i = 1; i < ids.length; i++) {
+    const id = ids[i]!;
+    const index = [...id].findIndex((char, j) => char !== ids[i - 1]![j]);
+    positions.add(index);
+  }
+  const offsets = [...positions].sort((a, b) => a - b);
+  const hints = new Map<string, string>([["", "This computer"]]);
+  for (const id of ids) {
+    if (offsets.every(i => i < 8)) hints.set(id, id.slice(0, 8));
+    else if (offsets.every(i => i >= id.length - 4)) hints.set(id, `…${id.slice(-4)}`);
+    else if (offsets.length === 1) hints.set(id, `…${id.slice(offsets[0]! - 2, offsets[0]! + 2)}…`);
+    else hints.set(id, offsets.map(i => id[i]).join("…"));
+  }
+  return hints;
+}
+
+function computerLabels(devices: readonly DeviceView[]) {
+  const labels = new Map<string, string>();
+  for (const group of groupBy(devices, d => lead(d.info.name)).values()) {
+    const hints = deviceHints(group.map(d => d.key));
+    for (const d of group) labels.set(d.key, group.length > 1 ? `${hints.get(d.key)} ${d.info.name}` : d.info.name);
+  }
+  return labels;
+}
 export function useRouterLabels(devices: readonly DeviceView[], targets: readonly RouterTargetCandidate[]) {
   const computers = useShallow(computerLabels)(devices);
   const last = useRef(targets);
@@ -23,94 +60,66 @@ export function useRouterLabels(devices: readonly DeviceView[], targets: readonl
 }
 
 function routerLabels(computers: ReadonlyMap<string, string>, targets: readonly RouterTargetCandidate[]) {
-  const groups = new Map<string, RouterTargetCandidate[]>();
-  for (const target of targets) {
-    const key = fold(target.label);
-    const group = groups.get(key) ?? [];
-    group.push(target);
-    groups.set(key, group);
-  }
   const names = new Map<string, string>();
-  for (const group of groups.values()) {
+  for (const group of groupBy(targets, t => lead(t.label)).values()) {
+    const byDevice = groupBy(group, t => t.deviceKey);
     for (const t of group) {
-      const peers = group.filter((other) => other.deviceKey === t.deviceKey && other !== t);
-      const detail: string[] = [];
-      if (peers.length && fold(t.pmName) !== fold(t.label)) detail.push(t.pmName);
-      if (peers.some((other) => fold(other.pmName) === fold(t.pmName))) {
-        detail.push(t.projectId === null ? `PM #${t.pmId}` : `Project #${t.projectId}`);
-      }
+      const peers = byDevice.get(t.deviceKey)!;
       const computer = computers.get(t.deviceKey) ?? t.deviceName;
-      const project = detail.length ? `${t.label} (${detail.join(", ")})` : t.label;
-      names.set(t.key, group.length > peers.length + 1 || computer !== t.deviceName ? `${project} on ${computer}` : project);
+      const detail: string[] = [];
+      if (byDevice.size > 1 || computer !== t.deviceName) detail.push(computer);
+      if (peers.length > 1) {
+        if (peers.some(other => other !== t && lead(other.pmName) === lead(t.pmName))) {
+          detail.unshift(t.projectId === null ? `PM #${t.pmId}` : `Project #${t.projectId}`);
+        } else detail.unshift(t.pmName);
+      }
+      names.set(t.key, qualify(detail.join(", "), t.label));
     }
   }
-  const duplicates = new Set<string>();
-  const seen = new Set<string>();
-  for (const name of names.values()) {
-    if (seen.has(fold(name))) duplicates.add(fold(name));
-    seen.add(fold(name));
-  }
   const byKey = new Map(targets.map(t => [t.key, t]));
-  for (const [key, name] of names) {
-    if (!duplicates.has(fold(name))) continue;
-    const t = byKey.get(key)!;
-    names.set(key, `${name} (${t.deviceId}, PM #${t.pmId})`);
-  }
   function destination(to: RouterTurnDestination) {
     const candidate = byKey.get(`${to.deviceKey || "local"}:${to.conversationId}`);
     if (!to.worker && candidate && to.deviceName === candidate.deviceName &&
         to.pmId === candidate.pmId && to.projectId === candidate.projectId &&
         to.projectName === candidate.projectName && to.name === candidate.pmName) return names.get(candidate.key)!;
     const name = !to.worker && to.projectName && fold(to.projectName) !== fold(to.name)
-      ? `${to.projectName} (${to.name})` : to.name;
+      ? qualify(to.name, to.projectName) : to.name;
     const computer = to.deviceName || to.deviceKey;
     return computer && (computers.size > 1 || !to.self || computer !== computers.get(to.deviceKey))
-      ? `${name} on ${computer}` : name;
+      ? qualify(computer, name) : name;
   }
   return { names, destination };
 }
 
 type Destination = (to: RouterTurnDestination) => string;
 
-// The visible history can contain several former projects that no longer appear in the picker.
-function receiptConflicts(entries: readonly RouterStreamEntry[], destination: Destination) {
-  const first = new Map<string, RouterTurnDestination>();
-  const conflicts = new Set<string>();
-  function compare(key: string, to: RouterTurnDestination, differs: (prior: RouterTurnDestination) => boolean) {
-    const prior = first.get(key);
-    if (!prior) first.set(key, to);
-    else if (differs(prior)) conflicts.add(key);
-  }
-  for (const entry of entries) {
-    if (entry.kind !== "turn") continue;
-    for (const to of entry.destinations) {
-      if (to.worker) continue;
-      const label = fold(destination(to));
-      const local = `${to.deviceKey}:${label}`;
-      compare(`device:${label}`, to, prior => prior.deviceKey !== to.deviceKey);
-      compare(`prefix:${to.deviceKey.slice(0, 8)}:${label}`, to, prior => prior.deviceKey !== to.deviceKey);
-      compare(`pm:${local}`, to, prior => prior.pmId !== to.pmId);
-      compare(`project:${to.pmId}:${local}`, to, prior => prior.projectId !== to.projectId);
+// Group the receipts themselves, including projects and computers no longer in the picker.
+function receiptDetails(entries: readonly RouterStreamEntry[], destination: Destination) {
+  const all = entries.flatMap(entry => entry.kind === "turn" ? entry.destinations.filter(to => !to.worker) : []);
+  const details = new Map<RouterTurnDestination, string>();
+  for (const group of groupBy(all, to => lead(destination(to))).values()) {
+    if (group.length < 2) continue;
+    const devices = groupBy(group, to => to.deviceKey);
+    const hints = deviceHints(devices.keys());
+    for (const [key, local] of devices) {
+      const pms = groupBy(local, to => to.pmId);
+      for (const [pmId, receipts] of pms) {
+        const projects = new Set(receipts.map(to => to.projectId));
+        for (const to of receipts) {
+          const detail: string[] = [];
+          if (devices.size > 1) detail.push(hints.get(key)!);
+          if (pms.size > 1) detail.push(`PM #${pmId}`);
+          if (projects.size > 1 && to.projectId != null) detail.push(`Project #${to.projectId}`);
+          if (detail.length) details.set(to, detail.join(", "));
+        }
+      }
     }
   }
-  return conflicts;
+  return details;
 }
 
 export function useReceiptLabels(entries: readonly RouterStreamEntry[], destination: Destination): Destination {
-  const found = useMemo(() => receiptConflicts(entries, destination), [entries, destination]);
-  const conflicts = useShallow((values: Set<string>) => values)(found);
-  return useMemo(() => (to: RouterTurnDestination) => {
-    const label = destination(to);
-    if (to.worker || !conflicts.size) return label;
-    const key = fold(label);
-    const detail: string[] = [];
-    if (conflicts.has(`device:${key}`)) {
-      const short = to.deviceKey.slice(0, 8);
-      detail.push(conflicts.has(`prefix:${short}:${key}`) ? to.deviceKey : short || "This computer");
-    }
-    const local = `${to.deviceKey}:${key}`;
-    if (conflicts.has(`pm:${local}`)) detail.push(`PM #${to.pmId}`);
-    if (to.projectId != null && conflicts.has(`project:${to.pmId}:${local}`)) detail.push(`Project #${to.projectId}`);
-    return detail.length ? `${label} (${detail.join(", ")})` : label;
-  }, [conflicts, destination]);
+  const found = useMemo(() => receiptDetails(entries, destination), [entries, destination]);
+  const details = useShallow((values: typeof found) => values)(found);
+  return useMemo(() => (to: RouterTurnDestination) => qualify(details.get(to) ?? "", destination(to)), [details, destination]);
 }

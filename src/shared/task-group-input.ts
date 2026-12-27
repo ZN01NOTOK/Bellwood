@@ -18,12 +18,14 @@ export const groupStartSchema = z.object({ ...target, include: ids.optional(), r
     "任务组派工须选 --new-group 或 --group-id，--include 仅用于新组");
 
 export const groupEditSchema = z.object({
+  status: z.enum(["open", "closed"]).optional(),
   ...target, requestId: requestId.optional(), add: ids.optional(), remove: ids.optional(), name: name.optional(), fromGroupId: id.optional(),
 }).strict().refine(a => {
+  if (a.status) return !!a.groupId && !!a.requestId && !a.newGroup && !a.add && !a.remove && !a.name && !a.fromGroupId;
   if (a.newGroup !== undefined) return !!a.requestId && !!a.add && !a.name && !a.remove && !a.groupId && !a.fromGroupId;
   return !!a.groupId && !a.requestId && [a.add, a.remove, a.name].filter(Boolean).length === 1 &&
     (!a.fromGroupId || (!!a.add && a.fromGroupId !== a.groupId));
-}, "指定组号并选 --add、--remove 或 --name；跨组加入用 --from，新组用 --new-group 和 --add");
+}, "指定组号并选 --add、--remove、--name 或 --status；跨组加入用 --from，新组用 --new-group 和 --add");
 
 export const groupQuerySchema = z.object({
   groupId: id.optional(), name: name.optional(), history: z.literal(true).optional(),

@@ -64,6 +64,7 @@ export class WorkVisit {
 export interface WorkAccess {
   /** The computer only offers the cursor-based completed feed. */
   completedOnly?: boolean;
+  hasOpenGroups?: boolean;
   visit: WorkVisit;
   pageId: string;
   pmId: number;

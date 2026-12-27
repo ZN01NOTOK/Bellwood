@@ -85,6 +85,7 @@ type Phase = "loading" | "ready" | "error" | "unauthorized";
 
 export interface HubState {
   groupsEnabled?: boolean;
+  openGroupPmIds?: PmId[];
   workRevision?: Record<PmId, number | undefined>;
   phase: Phase;
   loadError?: ErrorInfo;
@@ -467,7 +468,13 @@ function applyNewChange(state: HubState, change: Change): HubState {
       return withoutPm(next, change.data.pmId);
     case "project.created":
     case "project.updated":
-      if (change.type === "project.updated") next.conversations = updateWorkerGroups(state.conversations, change.data);
+      if (change.type === "project.updated") {
+        next.conversations = updateWorkerGroups(state.conversations, change.data);
+        const open = change.data.taskGroupsChanged?.hasOpen;
+        const id = change.data.project.pmId;
+        const ids = state.openGroupPmIds;
+        if (ids && open !== undefined && ids.includes(id) !== open) next.openGroupPmIds = open ? [...ids, id] : ids.filter(pm => pm !== id);
+      }
       return { ...next, projects: upsertBy(state.projects, change.data.project, (a, b) => a.id === b.id) };
     case "folders.updated": {
       const { projectId, folders } = change.data;
@@ -756,6 +763,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     phase: "ready",
     seq: snapshot.seq,
     bootId: snapshot.bootId ?? null,
+    openGroupPmIds: snapshot.openGroupPmIds,
     groupsEnabled: snapshot.workCapabilities?.groups === true && snapshot.workCapabilities.windows === true, workRevision: {},
     snapshotRev: state.snapshotRev + 1,
     pendingCardsRev: {},

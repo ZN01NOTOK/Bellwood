@@ -63,7 +63,7 @@ export function workFilterOf(filter: WorkQuery): WorkQuery {
   return Object.fromEntries(known) as WorkQuery;
 }
 
-const KINDS = { completed: "completed", recent: "completed", workers: "workers", groups: "groups", members: "members", activity: "history", reports: "reports" } as const;
+const KINDS = { idle: "groups", completed: "completed", recent: "completed", workers: "workers", groups: "groups", members: "members", activity: "history", reports: "reports" } as const;
 
 export function isAnswerTo(page: WorkPage, filter: WorkQuery, { pmId, pmConversationId, visit: { target } }: WorkAccess): boolean {
   if (page.pmId !== pmId || (filter.window && page.kind !== KINDS[filter.window])) return false;
@@ -88,11 +88,11 @@ function rowsOf(page: WorkPage): string[] {
 }
 
 const ANCHOR_ROWS: Partial<Record<NonNullable<WorkQuery["window"]>, RegExp>> = {
-  completed: /^(worker|graph):/, workers: /^worker:/, members: /^worker:/, groups: /^group:/, activity: /^event:/, reports: /^report:/,
+  idle: /^group:/, completed: /^(worker|graph):/, workers: /^worker:/, members: /^worker:/, groups: /^group:/, activity: /^event:/, reports: /^report:/,
 };
 
 const keysOf = (anchor: WorkAnchor) => [anchor.key, anchor.next, anchor.prev].filter((key) => key !== undefined);
-const aroundOf = (anchor: WorkAnchor) => keysOf(anchor).join(",");
+const aroundOf = (anchor: WorkAnchor) => keysOf(anchor).filter(key => /^(worker|graph|group|event|report):/.test(key)).join(",");
 
 /** How closely these pages hold the reader's place: 0 for its own row, more for a neighbour, Infinity for neither. */
 function distance(anchor: WorkAnchor, pages: readonly WorkPage[]): number {

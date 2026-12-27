@@ -16,10 +16,10 @@ const secret = randomBytes(32);
 const MAX = Number.MAX_SAFE_INTEGER;
 export const REPORT = "kind='worker' AND json_valid(meta) AND json_extract(meta,'$.event')='report'";
 
-export function pagination(db: Db, pmId: number, q: GroupQuery) {
+export function pagination(db: Db, pmId: number, q: GroupQuery, current = groupRevision(db)) {
   const { cursor, limit = TASK_GROUP_PAGE_SIZE, ...scope } = q;
   const sign = (body: string) => createHmac("sha256", secret).update(JSON.stringify([pmId, scope, body])).digest("base64url");
-  let revision = groupRevision(db);
+  let revision = current;
   let before = MAX;
   let secondary = MAX;
   if (cursor) {
@@ -43,11 +43,11 @@ type Window = ReturnType<typeof pagination>;
 function search(db: Db, page: Window, name?: string): GroupPage {
   const { pmId, revision, limit, next } = page;
   const items: GroupCandidate[] = [];
-  function add(id: number, title: string, matchedName?: string) {
+  function add(id: number, title: string, status: TaskGroup["status"], matchedName?: string) {
     const recentMember = db.get<{ workerId: number; title: string }>(
       `SELECT w.id workerId,w.title FROM task_group_events e JOIN workers w ON w.id=e.worker_id
        WHERE e.group_id=? AND e.kind='joined' AND e.id<=? AND w.pm_id=? ORDER BY e.id DESC LIMIT 1`, id, revision, pmId);
-    items.push({ id, name: title, matchedName, recentMember });
+    items.push({ id, name: title, status, matchedName, recentMember });
   }
   const term = name?.toLowerCase();
   let budget = TASK_GROUP_SCAN_ROWS;
@@ -55,21 +55,21 @@ function search(db: Db, page: Window, name?: string): GroupPage {
   let alias = page.secondary;
   while (budget > 0) {
     const candidate = db.get<TaskGroup & { created: number }>(
-      `SELECT g.id, coalesce((SELECT previous_name FROM task_group_events WHERE group_id=g.id AND kind='renamed' AND id>? ORDER BY id LIMIT 1),g.name) name,
+      `SELECT g.id,status, coalesce((SELECT previous_name FROM task_group_events WHERE group_id=g.id AND kind='renamed' AND id>? ORDER BY id LIMIT 1),g.name) name,
          (SELECT min(id) FROM task_group_events WHERE group_id=g.id) created
-       FROM task_groups g WHERE pm_id=? AND id<=? ORDER BY id DESC LIMIT 1`, revision, pmId, bound);
+       FROM task_groups g JOIN task_group_status USING(id) WHERE pm_id=? AND id<=? ORDER BY id DESC LIMIT 1`, revision, pmId, bound);
     if (!candidate) break;
     const { id, name: atStart, created } = candidate;
     budget--;
     bound = id - 1;
     if (created > revision) continue;
-    if (!term || atStart.toLowerCase().includes(term)) add(id, atStart);
+    if (!term || atStart.toLowerCase().includes(term)) add(id, atStart, candidate.status);
     else {
       const aliases = db.all<{ id: number; previous_name: string }>(
         "SELECT id,previous_name FROM task_group_events WHERE group_id=? AND kind='renamed' AND id<=? ORDER BY id DESC LIMIT ?",
         id, Math.min(alias, revision), budget + 1);
       const match = aliases.find(a => a.previous_name.toLowerCase().includes(term));
-      if (match) add(id, atStart, match.previous_name);
+      if (match) add(id, atStart, candidate.status, match.previous_name);
       else if (aliases.length > budget) return { kind: "groups", pmId, revision, items, next: next(id, aliases[budget]!.id) };
       budget -= aliases.length;
     }
@@ -222,7 +222,7 @@ export function taskGroupPage(w: WorkersCtx, pmId: number, query: GroupQuery): G
   const db = w.db;
   if (!db.get("SELECT 1 FROM pms WHERE id=?", pmId)) throw fail("not_found", "没有该项目经理");
   const page = pagination(db, pmId, q);
-  const group = q.groupId === undefined ? null : requireGroup(db, pmId, q.groupId);
+  const group = q.groupId === undefined ? null : requireGroup(db, pmId, q.groupId, true);
   const result = !group ? search(db, page, q.name)
     : q.messageId ? original(db, group, q.messageId, page)
     : q.workerId ? reports(db, group, q.workerId, page)

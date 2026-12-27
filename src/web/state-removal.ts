@@ -87,6 +87,7 @@ export function withoutPm(state: HubState, pmId: PmId): HubState {
     waiting: waitingWithoutPm(state.waiting, pmId),
     personaRev: omit(state.personaRev, ofPm),
     pendingCardsRev: omit(state.pendingCardsRev, ofPm),
+    ...(state.openGroupPmIds ? { openGroupPmIds: without(state.openGroupPmIds, id => id === pmId) } : {}),
     ...(state.workRevision ? { workRevision: omit(state.workRevision, ofPm) } : {}),
     lookups: omit(state.lookups, ofConversation),
     older: omit(state.older, ofConversation),

@@ -433,7 +433,8 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     [select],
   );
   const profileEntry = profile ? entries.find((e) => e.pm?.id === profile.id) : undefined;
-  const railNeedsYou = railGraphs.length > 0 || railWorkers.some((w) => !w.ended && w.workerKind !== "side_chat");
+  const hasOpenGroups = !mobile && railOpenPm !== null && state.groupsEnabled && state.openGroupPmIds?.includes(railOpenPm);
+  const railNeedsYou = hasOpenGroups || railGraphs.length > 0 || railWorkers.some((w) => !w.ended && w.workerKind !== "side_chat");
   const railAttention = mobile ? graphsAsk(railWaiting, railGraphs) : railWaiting.cards.length + railWaiting.steps.length > 0;
   const peekKey = railPm === null ? null : conversationKey(current.key, railPm);
   const railPeeking = railPeek !== null && railPeek === peekKey;

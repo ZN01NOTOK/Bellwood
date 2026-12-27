@@ -14,7 +14,7 @@ export interface WorkCapabilities {
 export const WORK_CAPABILITIES = {
   version: 1, groups: true, taskGraphs: "full", review: true, takeover: false, resourceClaims: false, workerQueue: true,
 } as const satisfies WorkCapabilities;
-export interface TaskGroup { id: number; name: string }
+export interface TaskGroup { id: number; name: string; status?: "open" | "closed" }
 export interface GroupCandidate extends TaskGroup {
   matchedName?: string;
   recentMember?: { workerId: number; title: string };
@@ -26,6 +26,7 @@ export interface GroupStart {
   requestId?: string;
 }
 export interface GroupEdit {
+  status?: "open" | "closed";
   groupId?: number;
   fromGroupId?: number;
   newGroup?: string;
@@ -112,7 +113,7 @@ export type GroupPage =
   | (Page<GroupReport & { text: string }> & { kind: "original"; group: TaskGroup });
 
 export interface WorkQuery extends GroupQuery {
-  window?: "completed" | "recent" | "workers" | "groups" | "members" | "activity" | "reports";
+  window?: "idle" | "completed" | "recent" | "workers" | "groups" | "members" | "activity" | "reports";
   search?: string;
   around?: string;
 }

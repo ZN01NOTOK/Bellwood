@@ -77,7 +77,10 @@ it("upgrades a v76 copy atomically and still recognizes the original flat receip
     const digest = createHash("sha256").update("worker.start").update(JSON.stringify(args, Object.keys(args).sort())).digest("hex");
     original.exec(`INSERT INTO agent_sessions(id,role,conversation_id,pm_id,vendor_session_id,cwd,created_at,updated_at)
         VALUES(1,'pm',1,1,'vs','.',1,1);
-      INSERT INTO task_groups(id,pm_id,name) VALUES(1,1,'Export');
+      UPDATE workers SET status='open' WHERE id=3;
+      DELETE FROM worker_endings WHERE worker_id=3;
+      INSERT INTO task_groups(id,pm_id,name) VALUES(1,1,'Export'),(2,1,'Live'),(3,1,'Empty');
+      INSERT INTO task_group_events(group_id,kind,at,worker_id,name) VALUES(2,'joined',1,3,'Live');
       INSERT INTO task_group_events(group_id,kind,at,worker_id,name) VALUES(1,'joined',1,2,'Export');`);
     original.run("INSERT INTO task_group_requests VALUES(1,'v76',?,1,2)", digest);
     const path = join(root, "copy.sqlite");
@@ -92,11 +95,17 @@ it("upgrades a v76 copy atomically and still recognizes the original flat receip
       expect(snapshot(db)).toEqual(snapshot(original));
       const upgraded = migrate(db);
       expect(upgraded.applied).toContain(77);
+      expect(db.all("SELECT id,status FROM task_group_status ORDER BY id")).toEqual([
+        { id: 1, status: "closed" }, { id: 2, status: "open" }, { id: 3, status: "closed" },
+      ]);
       const backup = openDatabase(upgraded.backupFile!);
       try {
         expect(userVersion(backup)).toBe(76);
         expect(snapshot(backup)).toEqual(snapshot(original));
       } finally { backup.close(); }
+      db.exec("UPDATE task_group_status SET status='open' WHERE id=3; PRAGMA user_version=86");
+      expect(migrate(db).applied).toContain(87);
+      expect(db.get("SELECT status FROM task_group_status WHERE id=3")).toEqual({ status: "open" });
       expect(migrate(db).applied).toEqual([]);
       expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
       expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });

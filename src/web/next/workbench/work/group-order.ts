@@ -62,5 +62,15 @@ function homeLinesOf(item: WorkItem, completedOnly: boolean): HomeLine[] {
 }
 
 /** What runs in the project, one row for each task group and for each Worker outside of one, in the order that Work has everywhere. */
-export const homeLines = (workers: readonly WorkerEntry[], completedOnly = false): HomeLine[] =>
-  workItemsOf(NO_GRAPHS, workers).flatMap(item => homeLinesOf(item, completedOnly));
+export function homeLines(workers: readonly WorkerEntry[], completedOnly = false, idle: readonly WorkPage[] = []): HomeLine[] {
+  const lines = workItemsOf(NO_GRAPHS, workers).flatMap(item => homeLinesOf(item, completedOnly));
+  const seen = new Set(lines.map(line => line.key));
+  for (const page of idle) {
+    if (page.kind !== "groups") continue;
+    for (const { id, name } of page.items) {
+      const key = `group:${id}`;
+      if (!seen.has(key)) lines.push({ kind: "group", key, groupId: id, name: `${name} G${id}`, fact: { end: "0 active" } });
+    }
+  }
+  return lines;
+}

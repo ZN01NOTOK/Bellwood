@@ -1,3 +1,4 @@
+import { pendingGroupReminder } from "./group-status.ts";
 import { triggerReminderText } from "./trigger-delivery.ts";
 import { workerEventOf, type MessageId, type PmId, type SessionId } from "../../shared/domain.ts";
 import type { DeliverySuffix, DriverEvent } from "../../shared/driver.ts";
@@ -78,6 +79,7 @@ export function createPmDelivery(
     }
     if (message.sender === "system" && message.kind === "worker") {
       const event = workerEventOf(message);
+      if (event?.event === "ended" || event?.event === "worktree_failed") parts.text += pendingGroupReminder(db, event.workerId);
       if (event?.event === "report") {
         parts.text = projectDeliveredWorkerReport(parts.text, { id: event.workerId, title: event.title });
       }

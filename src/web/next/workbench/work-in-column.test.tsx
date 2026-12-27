@@ -231,3 +231,24 @@ it("updates just the matching search result during a retry without rereading the
   await user.click(result);
   expect(await page("#2 Task 2")).toBeVisible();
 });
+
+it("opens Work for an unfinished group alone, retries a failed read and opens its empty roster", async () => {
+  const { user } = await open(true, {
+    openGroupPmIds: [1],
+    conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "Billing" } })],
+  }, (_, server) => {
+    server.active = [];
+    server.ended = [];
+    server.groups = [{ ...server.group, status: "open" }];
+    server.before = q => {
+      if (q.window !== "idle") return;
+      server.before = undefined;
+      throw refused(500);
+    };
+  });
+  const work = within(await page("Work"));
+  await user.click(await work.findByRole("button", { name: "Try again" }));
+  expect(await work.findByText("0 active")).toBeInTheDocument();
+  await user.click(work.getByRole("button", { name: /Payment fixes ?G12/ }));
+  expect(await within(await page("Payment fixes G12")).findByText("No members")).toBeInTheDocument();
+});

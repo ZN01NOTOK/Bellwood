@@ -162,6 +162,7 @@ describe("explicit worker queue", () => {
     expect(members.data.items).toMatchObject([{ workerId: b.data.worker.id, preparing: false, queued: true }]);
     expect(members.text).toContain(`#${b.data.worker.id} B，排队中（未开工）`);
     expect(members.text).not.toContain("准备中");
+    expect(() => f.hub("group.set", { groupId: b.data.worker.taskGroup!.id, status: "closed", requestId: "close" })).toThrow(/在岗/);
     const c = start(job("C", { group: "legacy" }));
     expect(c.data.queue).toMatchObject({ waiting: true, ahead: 2 });
     expect(c.data.worker.workerGroup).toBe("legacy");

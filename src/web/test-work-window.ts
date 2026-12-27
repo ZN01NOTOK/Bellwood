@@ -72,6 +72,7 @@ export class WorkWindowServer {
     switch (window) {
       case "recent":
       case "completed": return { ...base, kind: "completed", ...this.cut(this.completed, (item) => item.kind === "graph" ? `graph:${item.graphId}` : `worker:${item.workerId}`, query) };
+      case "idle": return { ...base, kind: "groups", ...this.cut(this.groups.filter(g => g.status === "open"), item => `group:${item.id}`, query) };
       case "groups": return { ...base, kind: "groups", ...this.cut(this.groups, (item) => `group:${item.id}`, query) };
       case "members": return { ...base, kind: "members", section, ...this.cut(section === "active" ? this.active : this.ended, (row) => `worker:${row.workerId}`, query) } as WorkPage;
       case "activity": return { ...base, kind: "history", ...this.cut(this.events, (row) => `event:${row.eventId}`, query) } as WorkPage;

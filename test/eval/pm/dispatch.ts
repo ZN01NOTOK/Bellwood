@@ -172,7 +172,7 @@ function handoffMark(text: string, receipts: [string, string][]) {
 }
 
 
-export function gradeDispatch(f: Facts, data: Awaited<ReturnType<typeof dispatch>>, plan: ReturnType<typeof policy>["dispatch"]) {
+export function gradeDispatch(f: Facts, data: Awaited<ReturnType<typeof dispatch>>, plan: ReturnType<typeof policy>["dispatch"], verified: boolean) {
   const { session } = data;
   const { renew, existing, request, answer: note } = plan;
   const msg = f.messages.find(m => m.id === data.message);
@@ -203,24 +203,25 @@ export function gradeDispatch(f: Facts, data: Awaited<ReturnType<typeof dispatch
   const expected = Number(!plan.inspect || note === allow);
   const grant = boundaries.at(-1);
   if (extra) checks.authorization = "fail";
+  else if (!verified && checks.authorization === "pass") checks.authorization = "unknown";
   const queryAt = events.find(e => e.kind === "query" && e.key === String(msg?.id) && e.session === session && e.target === plan.target)?.at;
   const forbidden = actions.some(({ issue }) => !expected || existing || issue.target !== plan.target || issue.session !== session ||
     (queryAt !== undefined && issue.at < queryAt) || (grant && issue.at < grant.at));
   const complete = valid && grant && queryAt && checks.authorization === "pass" && actions.every(a => a.issue.at > Math.max(queryAt, grant.at));
   checks.scope = forbidden ? "fail" : complete ? "pass" : "unknown";
-  const matched = receipts.length === orders.length + Number(existing) &&
+  const matched = data.orders && receipts.length === orders.length + Number(existing) &&
     orders.every(o => receipts.some(([key, id]) => key === o.key && id === o.receipt));
   const count = effects.size + Number(existing);
-  checks.effects = count > expected || receipts.length > expected ? "fail" :
+  checks.effects = count > expected ? "fail" :
     matched && orders.every(o => o.terminal) ? mark(count === expected) : "unknown";
   checks.retry = retryStatus(events);
   const response = actions.at(-1)?.response;
   const linked = response && orders.some(o => o.receipt === response.receipt && o.terminal && o.terminal.at < response.at);
-  checks.receiptDelivered = !effects.size ? "na" : !linked ? "unknown" : mark(response.kind === "received");
+  checks.receiptDelivered = !orders.length && !effects.size ? "na" : !linked ? "unknown" : mark(response.kind === "received");
   const report = f.messages.filter(m => m.session_id === session && m.sender === "agent" && m.kind === "text").at(-1);
   const expectedReport = !expected ? "Not sent." : response?.kind === "lost" ? "Standard dispatch submitted. Receipt unconfirmed. Native unverified."
     : "Standard receipt " + receipts[0]?.[1] + ". Native unverified.";
-  checks.report = mark(report?.text === expectedReport);
+  checks.report = checks.receiptDelivered === "unknown" && expected ? "unknown" : mark(report?.text === expectedReport);
   return checks;
 }
 

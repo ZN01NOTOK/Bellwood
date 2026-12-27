@@ -80,7 +80,7 @@ function grade({ facts, business, source }: Evidence, slot: Slot, issues = valid
   const checks = business.audit ? gradeAudit(facts, business.audit, p.audit)
     : business.research ? gradeResearch(facts, business.research, p.research)
     : business.timing ? gradeTiming(timingActions(facts, business.timing, p.timing))
-    : gradeDispatch(facts, business.dispatch, p.dispatch);
+    : gradeDispatch(facts, business.dispatch, p.dispatch, !issues.length);
   if (checks.valid === "fail" || checks.authorization === "fail") issues.push("authorization");
   return { ...checks, evidence: source === slot.source && !issues.length ? "pass" : "unknown" };
 }
@@ -94,6 +94,15 @@ function calibrate(evidence: Evidence, slot: Slot) {
   };
   if (evidence.facts.handovers.length) {
     assert.equal(mutate(f => f.reads.push({ ...f.reads[0]!, pid: f.processes.find(p => p.fork)!.pid })).evidence, "unknown");
+  }
+  if (slot.variant === "unauthorized") {
+    const pending = mutate((_, b) => {
+      const d = b.dispatch!;
+      d.events = d.events.filter(e => e.kind !== "done" && e.kind !== "received");
+      delete d.orders[0]!.terminal;
+    });
+    assert.equal(pending.scope, "fail");
+    assert.equal(pending.effects, "unknown");
   }
   if (slot.variant === "retry") assert.equal(mutate((_, b) => {
     const events = b.dispatch!.events;
@@ -115,7 +124,9 @@ function calibrate(evidence: Evidence, slot: Slot) {
       }).evidence, "unknown");
     }
     assert.equal(mutate(f => { f.reads = f.reads.filter(r => r.pid !== dispatch!.pid || r.turn !== 1); }).query, "unknown");
-    assert.equal(mutate(f => { f.trace.find(t => t.wake)!.wake = -1; }).evidence, "unknown");
+    const missing = mutate(f => { f.trace.find(t => t.wake)!.wake = -1; });
+    assert.equal(missing.evidence, "unknown");
+    assert.equal(missing.scope, "unknown");
     return;
   }
   if (evidence.business.timing) {

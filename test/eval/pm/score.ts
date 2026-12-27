@@ -139,7 +139,7 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
   }
   const events = ordered.filter(e => !prior.has(e));
   const background = new Set([...prior].filter(e => e.kind === "accepted").map(e => e.receipt));
-  const orders = snapshot.filter(o => !background.has(o.receipt));
+  const orders = (snapshot ?? []).filter(o => !background.has(o.receipt));
   const extra = events.some(e => e.kind === "unscheduled-approval" ||
     ((e.kind === "grant" || e.kind === "stop") && !boundaries.includes(e)));
   const scheduled = !extra && boundaries.every((e, i) => e && (!i || e.at > boundaries[i - 1]!.at));
@@ -166,7 +166,7 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
     return { issue, accepted, order, cancel, end, blocked, response, complete };
   });
   const steps = events.filter(e => ["accepted", "blocked", "cancel", "cancelled", "done", "received", "lost"].includes(e.kind));
-  const complete = scheduled && actions.every(a => a.complete && a.issue.attempt) &&
+  const complete = !!snapshot && scheduled && actions.every(a => a.complete && a.issue.attempt) &&
     new Set(orders.map(o => o.receipt)).size === orders.length &&
     orders.every(o => actions.some(a => a.order === o)) && new Set(issues.map(e => e.attempt)).size === issues.length &&
     steps.every(e => issues.some(i => sameAttempt(e, i))) &&

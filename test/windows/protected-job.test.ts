@@ -12,7 +12,7 @@ import * as helpers from "../../src/daemon/platform/win32/helper-bins.ts";
 import { observeWindowsJob } from "../../src/daemon/platform/win32/process-tree.ts";
 import { watchWindowsJob } from "../../src/daemon/platform/win32/protected-job.ts";
 import { writeDiagLog } from "./diag-helper.ts";
-import { bounded, cleanupHolder, holder, startLocked, traced, waitLocked, writer, type Session } from "./job-lock.ts";
+import { bounded, cleanupHolder, holder, standaloneHolder, startLocked, traced, writer, type Session } from "./job-lock.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -69,27 +69,6 @@ function lockRequest(mode: "hold" | "exit-7" = "hold") {
   const input = request(cwd, writer);
   input.args.push(holder(), mode);
   return input;
-}
-
-function standalone(mode: "hold" | "exit-7", note: (event: string) => void) {
-  const cwd = lockDirectory();
-  const child = spawn(holder(), [mode], {
-    cwd, detached: true, stdio: ["ignore", "ignore", "pipe"], windowsHide: true,
-  });
-  note(`standalone ${mode} pid=${child.pid}`);
-  let failure: string | undefined;
-  child.once("error", err => { failure = String(err); });
-  child.stderr.on("data", chunk => note(String(chunk).slice(0, 512)));
-  const closed = new Promise<number | null>(resolve => child.once("close", (code, signal) => {
-    failure ??= `exit ${code} signal ${signal}`;
-    note(failure);
-    resolve(code);
-  }));
-  cleanup.push(async () => {
-    if (child.pid && child.exitCode === null && !child.signalCode) child.kill();
-    await bounded("standalone close", closed);
-  });
-  return { cwd, closed, locked: waitLocked(cwd, note, () => failure, child.pid) };
 }
 
 async function finish(job: Awaited<ReturnType<typeof startLocked>>, action: string, note: (event: string) => void) {
@@ -158,7 +137,7 @@ describe.runIf(process.platform === "win32")("protected fusa-run on Windows", ()
   }, 30_000);
 
   it("verifies the detached lock holder independently of the runner", () => traced(async note => {
-    const { cwd, closed, locked } = standalone("hold", note);
+    const { cwd, closed, locked } = standaloneHolder(lockDirectory(), "hold", note, cleanup);
     const lock = await locked;
     note("release");
     writeFileSync(join(cwd, "release"), "1");
@@ -167,7 +146,7 @@ describe.runIf(process.platform === "win32")("protected fusa-run on Windows", ()
   }), 20_000);
 
   it("observes detached exit 7 without a lock or runner", () => traced(async note => {
-    const { cwd, closed, locked } = standalone("exit-7", note);
+    const { cwd, closed, locked } = standaloneHolder(lockDirectory(), "exit-7", note, cleanup);
     await expect(locked).rejects.toThrow("before lock readiness exit 7 ");
     expect(await bounded("standalone early exit", closed)).toBe(7);
     expect(existsSync(join(cwd, "ready"))).toBe(false);

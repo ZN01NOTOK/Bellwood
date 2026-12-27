@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import type { HeldResourceItem } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
 import { useDeviceRead, useReadEnded } from "../../data-view.ts";
-import { errorLine } from "../../format.ts";
+import { errorLine, webErrorText } from "../../format.ts";
 import { useHubQueryClient } from "../../query-client.ts";
 import { REASON_LABELS } from "../../resource-labels.ts";
 import { RESOURCES_QUERY_KEY, useResourcesModel } from "../../resources-model.ts";
@@ -27,7 +27,7 @@ export function ResourcesPage({ context, onClose }: { context: Partial<SettingsW
 export function ResourcePanel({ target, onClose }: { target: SettingsDeviceTarget; onClose: () => void }) {
   const { deviceKey } = target;
   const { writable } = useDeviceRead(deviceKey);
-  const model = useResourcesModel({ deviceKey, enabled: writable });
+  const model = useResourcesModel({ deviceKey, enabled: writable, decisionError: webErrorText });
   const { snapshot, partitioned, refreshing, refresh, cleaning, decidingKey, loadError, actionError } = model;
   const [keptOpen, setKeptOpen] = useState(false);
   const [pending, setPending] = useState<HeldResourceItem | null>(null);

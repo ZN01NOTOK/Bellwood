@@ -64,7 +64,7 @@ export interface DirectoryScanResult {
 
 export interface WorktreeResourcePort {
   inspectHeldWorktrees(): Promise<HeldWorktreeResource[]>;
-  discardWorktree(workerId: number, options?: { deleteBranch?: boolean }): Promise<{ removedBytes: number }>;
+  discardWorktree(workerId: number, options?: { targetKey?: string; deleteBranch?: boolean }): Promise<{ removedBytes: number }>;
   runOnce(): Promise<unknown>;
 }
 
@@ -542,6 +542,7 @@ export function createResourceInspector(deps: ResourceInspectorDeps): ResourceIn
     assertOpen();
     const target = current.held.find((item) => item.kind === req.kind && item.targetKey === req.targetKey);
     if (target === undefined) {
+      if (req.kind === "worktree") throw new LedgerRequestError("not_found", "Workspace changed or is no longer available. Refresh to check it.");
       throw new LedgerRequestError("not_found", `Managed held resource not found: ${req.kind}:${req.targetKey}`);
     }
 
@@ -552,7 +553,7 @@ export function createResourceInspector(deps: ResourceInspectorDeps): ResourceIn
       deps.decisions.unkeep(target.kind, target.targetKey);
     } else if (req.action === "discard") {
       if (target.kind === "worktree") {
-        const res = await deps.worktrees.discardWorktree(target.workerId, { deleteBranch: req.deleteBranch });
+        const res = await deps.worktrees.discardWorktree(target.workerId, { targetKey: target.targetKey, deleteBranch: req.deleteBranch });
         removedBytes = res.removedBytes;
       } else if (target.kind === "git_branch") {
         await deps.branches.discardBranch(target.repoFolder, target.branch);

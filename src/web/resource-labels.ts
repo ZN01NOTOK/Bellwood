@@ -5,6 +5,7 @@ import type { CleanupSummary } from "./resources-model.ts";
 export const REASON_LABELS: Readonly<Record<HeldResourceReason, string>> = {
   uncommitted_changes: "Unsaved file edits",
   untracked_files: "Untracked files",
+  orphaned_worktree: "No longer linked to Git",
   git_op_in_progress: "Git operation paused",
   unmerged_branch: "Unmerged branch",
   probe_failed: "Could not inspect",

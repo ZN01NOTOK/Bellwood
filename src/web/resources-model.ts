@@ -146,9 +146,10 @@ export function useResourcesAttention(deviceKey: DeviceKey = LOCAL_DEVICE): Reso
  * Precondition: called inside QueryClientProvider.
  * Postcondition: fetches GET /api/resources when enabled, guards cache writes against stale in-flight GETs using a monotonic generation counter, and exposes refresh, decide, and runCleanup mutations.
  */
-export function useResourcesModel({ deviceKey, enabled = true }: {
+export function useResourcesModel({ deviceKey, enabled = true, decisionError = errorText }: {
   deviceKey: DeviceKey;
   enabled?: boolean;
+  decisionError?: typeof errorText;
 }): UseResourcesModelResult {
   const qc = useHubQueryClient();
   const queryKey = useMemo(() => RESOURCES_QUERY_KEY(deviceKey), [deviceKey]);
@@ -231,7 +232,7 @@ export function useResourcesModel({ deviceKey, enabled = true }: {
         setDecidingKey(`${req.kind}:${req.targetKey}`);
       },
       onError: (err) => {
-        setActionError(errorText(err));
+        setActionError(decisionError(err));
       },
       onSettled: () => {
         setDecidingKey(null);

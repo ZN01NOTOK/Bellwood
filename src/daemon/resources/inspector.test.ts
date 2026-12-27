@@ -269,7 +269,7 @@ describe("createResourceInspector", () => {
     expect(unkept.snapshot.attentionCount).toBe(1);
 
     const discarded = await inspector.decide({ kind: "worktree", targetKey: "7", action: "discard", deleteBranch: true });
-    expect(discardWorktree).toHaveBeenCalledWith(7, { deleteBranch: true });
+    expect(discardWorktree).toHaveBeenCalledWith(7, { targetKey: "7", deleteBranch: true });
     expect(discarded.removedBytes).toBe(4096);
     expect(discarded.snapshot.held).toEqual([]);
   });

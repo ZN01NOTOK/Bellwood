@@ -283,7 +283,7 @@ describe.runIf(process.platform === "linux")("managed worktree", () => {
     cpSync(f.path + "-saved", f.path, { recursive: true });
     renameSync(join(f.path + "-saved", ".git"), join(f.path, ".git"));
     expect(git(f.path, "rev-parse", "HEAD")).toBe(f.base);
-    expect(gitModule.inspectWorktreeLink(f.path)).toBe("linked");
+    expect(await gitModule.inspectWorktreeLink(f.path)).toBe("linked");
     expect((await f.check()).state).toBe("unknown");
     expect((await f.recheck(snapshot)).state).toBe("unknown");
   });

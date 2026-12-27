@@ -1,11 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse as parsePath } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { addWorktree, moveWorktree, pruneWorktrees } from "../../src/daemon/git/index.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { addWorktree, inspectWorktreeLink, moveWorktree, pruneWorktrees, runGitBackground } from "../../src/daemon/git/index.ts";
+import { createWorktreeCleanup } from "../../src/daemon/worktree-cleanup.ts";
 import {
   allowWin32WorkerWorktreeAcl,
+  createDirectoryLinkOrManagedCopySync,
   ensureWin32ProtectedRootAcl,
   removeTreeWithRetry,
   resolveSpawn,
@@ -13,6 +15,7 @@ import {
 } from "../../src/daemon/platform/index.ts";
 import { findExecutable } from "../../src/shared/paths.ts";
 import { writeDiagLog } from "./diag-helper.ts";
+import { bounded, standaloneHolder } from "./job-lock.ts";
 
 const cleanupCallbacks: Array<() => Promise<void> | void> = [];
 
@@ -56,6 +59,98 @@ function initTempGitRepo(repoDir: string): void {
 }
 
 describe.runIf(process.platform === "win32")("Windows 真机集成：跨盘同卷 .fusa-wt、pnpm 硬链接与超 260 长路径", () => {
+  it("discovers linked checkouts from a subfolder without reading global Git config", async () => {
+    const base = mkdtempSync(join(tmpdir(), "fusa-git-"));
+    cleanupCallbacks.push(() => removeTreeWithRetry(base));
+    const repo = join(base, "repo");
+    const client = join(repo, "packages", "client");
+    const worker = join(base, "worker");
+    initTempGitRepo(repo);
+    mkdirSync(client, { recursive: true });
+    await addWorktree({ repoFolder: repo, worktreePath: worker, branch: "hub/1" });
+    const config = join(base, ".gitconfig");
+    writeFileSync(config, "[fixture]\n  origin = inherited\n");
+    vi.stubEnv("HOME", base);
+    vi.stubEnv("GIT_CONFIG_GLOBAL", config);
+    cleanupCallbacks.push(() => { vi.unstubAllEnvs(); });
+    const args = ["config", "--get", "fixture.origin"];
+    expect((await runGitBackground(client, args)).stdout.trim()).toBe("inherited");
+    expect(await runGitBackground(client, args, { isolated: true })).toEqual({ code: 1, stdout: "", stderr: "" });
+    expect(await inspectWorktreeLink(worker, repo)).toBe("linked");
+    expect(await inspectWorktreeLink(worker, client)).toBe("linked");
+    initTempGitRepo(client);
+    expect(await inspectWorktreeLink(worker, client)).toBe("unknown");
+  });
+
+  it("protects a locked orphan, its replacement and a junction target on a second volume", { timeout: 30_000 }, async () => {
+    const volume = resolveSecondVolumeRoot();
+    expect(volume).not.toBeNull();
+    const worktreesDir = mkdtempSync(join(tmpdir(), "fusa-default-"));
+    cleanupCallbacks.push(() => removeTreeWithRetry(worktreesDir));
+    const base = mkdtempSync(join(volume!, "fusa-orphan-"));
+    cleanupCallbacks.push(() => removeTreeWithRetry(base));
+    expect(statSync(base, { bigint: true }).dev).not.toBe(statSync(worktreesDir, { bigint: true }).dev);
+    const repoFolder = join(base, "repo");
+    initTempGitRepo(repoFolder);
+    const extra = join(base, "worktrees");
+    const worktreePath = join(extra, "1", "524");
+    mkdirSync(worktreePath, { recursive: true });
+    const file = join(worktreePath, "held.dll");
+    writeFileSync(file, "locked-bytes");
+    expect(createDirectoryLinkOrManagedCopySync(repoFolder, join(worktreePath, "linked"))).toBe("junction");
+    const log = (line: string) => writeDiagLog("worktree-cleanup", line);
+    const cleanup = createWorktreeCleanup({
+      worktreesDir, extraWorktreeRoots: () => [extra], log,
+      ledger: {
+        branchOwners: { listBranchProjects: () => [], listManagedBranchWorkers: () => [] },
+        isWorkerCleanable: () => true,
+        listEndedWorktreeWorkers: () => [{
+          workerId: 524, projectId: 1, worktreePath, repoFolder, endedAt: 0,
+          baseCommit: null, review: false, branch: "hub/524",
+        }],
+      },
+    });
+    cleanupCallbacks.push(() => cleanup.stop());
+    const key = async () => {
+      const held = await cleanup.inspectHeldWorktrees();
+      expect(held).toMatchObject([{ workerId: 524, reason: "orphaned_worktree" }]);
+      return held[0]!.targetKey;
+    };
+    expect(await cleanup.runOnce()).toEqual([]);
+    expect(readFileSync(file, "utf8")).toBe("locked-bytes");
+
+    const { locked, closed } = standaloneHolder(worktreePath, "hold", log, cleanupCallbacks);
+    const lock = await locked;
+    await expect(cleanup.discardWorktree(524, { targetKey: await key() })).rejects.toMatchObject({
+      syscall: "rename", code: expect.stringMatching(/^(EBUSY|EPERM|EACCES)$/),
+    });
+    lock.busy();
+    writeFileSync(join(worktreePath, "release"), "1");
+    expect(await bounded("release worktree lock", closed)).toBe(0);
+    lock.released();
+
+    const targetKey = await key();
+    const saved = join(base, "saved");
+    renameSync(worktreePath, saved);
+    mkdirSync(worktreePath);
+    writeFileSync(file, "new draft");
+    await expect(cleanup.discardWorktree(524, { targetKey })).rejects.toMatchObject({ code: "conflict" });
+    expect(readFileSync(file, "utf8")).toBe("new draft");
+    const replacement = join(base, "replacement");
+    renameSync(worktreePath, replacement);
+    renameSync(saved, worktreePath);
+    const fresh = await key();
+    await cleanup.discardWorktree(524, { targetKey: fresh });
+    expect(existsSync(worktreePath)).toBe(false);
+    expect(readdirSync(join(extra, ".trash"))).toEqual([]);
+    expect(readFileSync(join(repoFolder, "README.md"), "utf8")).toBe("# Test Repo\n");
+
+    expect(createDirectoryLinkOrManagedCopySync(replacement, worktreePath)).toBe("junction");
+    expect(await cleanup.runOnce()).toEqual([]);
+    await expect(cleanup.discardWorktree(524, { targetKey: fresh })).rejects.toMatchObject({ code: "invalid" });
+    expect(readFileSync(file, "utf8")).toBe("new draft");
+  });
+
   it("项目在 D 盘、数据目录在 C 盘时默认选 D:\\.fusa-wt\\<指纹>；无权限时回退 C 盘；pnpm 硬链接 nlink > 1；长路径 > 280 可建可删", { timeout: 60_000 }, async () => {
     const secondVol = resolveSecondVolumeRoot();
     expect(secondVol, "Windows CI 应具备与系统盘不同的第二个 NTFS 卷（如 D:\\）").not.toBeNull();

@@ -84,6 +84,7 @@ describe(".github/actions/apt-install/action.yml", () => {
       dpkgQueryOut?: string;
       cacheUnmet?: boolean;
       cacheMidUnpackFail?: boolean;
+      cacheInterrupted?: boolean;
       mirrorFailsUntilArchive?: boolean;
       initialSources?: string;
       newArchiveDebs?: string[];
@@ -176,6 +177,7 @@ case "$*" in
     exit 0
     ;;
   *--configure*)
+    rm -f ${JSON.stringify(join(stateDir, "interrupted"))}
     if [[ -f ${JSON.stringify(join(stateDir, "unmet"))} ]]; then
       echo "dpkg: dependency problems prevent configuration of gstreamer1.0-plugins-bad" >&2
       exit 1
@@ -202,6 +204,10 @@ exit 0`,
         "apt-get",
         `echo "apt-get $*" >> ${JSON.stringify(logFile)}
 if [[ "$*" == *"--no-download"* ]]; then
+  if [[ ${opts.cacheInterrupted ? "true" : "false"} == true ]]; then
+    touch ${JSON.stringify(join(stateDir, "interrupted"))}
+    exit 124
+  fi
   if [[ ${JSON.stringify(opts.cacheMidUnpackFail ? "1" : "0")} == "1" ]]; then
     touch ${JSON.stringify(join(stateDir, "broken"))}
     touch ${JSON.stringify(join(stateDir, "unmet"))}
@@ -220,6 +226,10 @@ if [[ ${JSON.stringify(opts.mirrorFailsUntilArchive ? "1" : "0")} == "1" ]] && g
 fi
 if [[ "$*" == *"update"* ]]; then
   exit 0
+fi
+if [[ -f ${JSON.stringify(join(stateDir, "interrupted"))} ]]; then
+  echo "E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a' to correct the problem. " >&2
+  exit 100
 fi
 if [[ "$*" == *" -f "* || "$*" == *" -f" || "$*" == *"--fix-broken"* ]]; then
   rm -f ${JSON.stringify(join(stateDir, "broken"))} ${JSON.stringify(join(stateDir, "unmet"))}
@@ -284,60 +294,69 @@ exit 0`,
     });
 
     it("recovers cleanly when cached debs have unmet dependencies instead of failing $INSTALL with exit code 100", () => {
-      const action = loadAptAction();
-      const installStep = action.runs.steps.find((s) => s.run?.includes("$INSTALL"));
-      expect(installStep?.run).toBeDefined();
-
       const harness = buildStubHarness({ cacheUnmet: true });
-      writeFileSync(join(harness.debsDir, "gstreamer1.0-plugins-bad.deb"), "cached-deb");
-
-      const installedMarker = join(harness.stateDir, "installed");
-      const res = spawnSync("bash", ["-euo", "pipefail", "-c", installStep!.run!], {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          PATH: `${harness.bin}:${process.env.PATH ?? ""}`,
-          DEBS: harness.debsDir,
-          CACHE_HIT: "true",
-          PROBE: `test -f ${JSON.stringify(installedMarker)}`,
-          INSTALL: "apt-get update && apt-get install -y --no-install-recommends gstreamer1.0-plugins-bad",
-          APT_ARCHIVES_DIR: harness.archivesDir,
-          APT_SOURCES_ROOT: harness.etcApt,
-        },
-      });
-
+      const res = runCachedInstall(harness);
       expect(res.status, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`).toBe(0);
       expect(res.stderr).not.toContain("unbound variable");
-      expect(existsSync(installedMarker)).toBe(true);
+      expect(existsSync(join(harness.stateDir, "installed"))).toBe(true);
+      expect(readFileSync(harness.logFile, "utf8")).not.toContain("dpkg --configure");
     });
 
-    it("repairs dirty dpkg state left by a mid-unpack failure before running $INSTALL", () => {
+    function runCachedInstall(harness: ReturnType<typeof buildStubHarness>, probe?: string) {
       const action = loadAptAction();
       const installStep = action.runs.steps.find((s) => s.run?.includes("$INSTALL"));
       expect(installStep?.run).toBeDefined();
 
-      const harness = buildStubHarness({ cacheMidUnpackFail: true });
       writeFileSync(join(harness.debsDir, "gstreamer1.0-plugins-bad.deb"), "cached-deb");
 
-      const installedMarker = join(harness.stateDir, "installed");
-      const res = spawnSync("bash", ["-euo", "pipefail", "-c", installStep!.run!], {
+      return spawnSync("bash", ["-euo", "pipefail", "-c", installStep!.run!], {
         encoding: "utf8",
         env: {
           ...process.env,
           PATH: `${harness.bin}:${process.env.PATH ?? ""}`,
           DEBS: harness.debsDir,
           CACHE_HIT: "true",
-          PROBE: `test -f ${JSON.stringify(installedMarker)}`,
+          PROBE: probe ?? `test -f ${JSON.stringify(join(harness.stateDir, "installed"))}`,
           INSTALL: "apt-get update && apt-get install -y --no-install-recommends gstreamer1.0-plugins-bad",
           APT_ARCHIVES_DIR: harness.archivesDir,
           APT_SOURCES_ROOT: harness.etcApt,
         },
       });
+    }
 
+    it("repairs dirty dpkg state left by a mid-unpack failure before running $INSTALL", () => {
+      const harness = buildStubHarness({ cacheMidUnpackFail: true });
+      const res = runCachedInstall(harness);
       expect(res.status, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`).toBe(0);
       expect(res.stderr).not.toContain("unbound variable");
       expect(existsSync(join(harness.stateDir, "broken"))).toBe(false);
-      expect(existsSync(installedMarker)).toBe(true);
+      expect(existsSync(join(harness.stateDir, "installed"))).toBe(true);
+    });
+
+    it("repairs once when apt reports an interruption after a cache timeout and a clean audit", () => {
+      const harness = buildStubHarness({ cacheInterrupted: true });
+      const res = runCachedInstall(harness);
+      expect(res.status, res.stdout + res.stderr).toBe(0);
+      const calls = readFileSync(harness.logFile, "utf8");
+      expect(calls.match(/dpkg --configure -a/gu)).toHaveLength(1);
+      expect(calls).toMatch(/dpkg --audit.*apt-get install.*dpkg --configure -a.*apt-get install/su);
+      expect(readFileSync(harness.sourcesFile, "utf8")).toContain("ec2.archive.ubuntu.com");
+    });
+
+    it("fails if dpkg cannot configure even when the audit stays empty", () => {
+      const harness = buildStubHarness({ cacheInterrupted: true });
+      writeFileSync(join(harness.stateDir, "unmet"), "");
+      const res = runCachedInstall(harness);
+      expect(res.status).toBe(1);
+      expect(res.stdout + res.stderr).toContain("dependency problems prevent configuration");
+      expect(existsSync(join(harness.stateDir, "installed"))).toBe(false);
+    });
+
+    it("requires the final probe after repairing an interruption", () => {
+      const harness = buildStubHarness({ cacheInterrupted: true });
+      const res = runCachedInstall(harness, "exit 42");
+      expect(res.status).toBe(42);
+      expect(existsSync(join(harness.stateDir, "installed"))).toBe(true);
     });
 
     it("rewrites direct EC2 mirror URLs to archive.ubuntu.com and clears stale debs before saving fresh archives", () => {
@@ -369,6 +388,7 @@ exit 0`,
 
       expect(res.status, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`).toBe(0);
       expect(res.stderr).not.toContain("unbound variable");
+      expect(readFileSync(harness.logFile, "utf8")).not.toContain("dpkg --configure");
       expect(readFileSync(harness.sourcesFile, "utf8")).toContain("http://archive.ubuntu.com/ubuntu/");
       expect(readFileSync(harness.sourcesFile, "utf8")).not.toContain("ec2.archive.ubuntu.com");
       expect(readdirSync(harness.debsDir).sort()).toEqual(["fresh-pkg.deb"]);

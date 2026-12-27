@@ -68,7 +68,8 @@ export function insertReviewReportIn(w: WorkersCtx, p: Pending, worker: WorkerDb
   const pmMessageId = insertLine(w, p, worker, {
     event: "report", turnMessageId, status, summary, prUrl,
     deliver: `${reviewFactText(fact, verdict)}\n\n${body}`, wakePm: !!reason,
-    reportMeta: { taskGroupAtReport: group, turnMessageId, sourceMessageId: source, reportedCommit, reportedVerdict: verdict, reviewFact: fact },
+    reportMeta: { taskGroupAtReport: group, turnMessageId, sourceMessageId: source, reportedCommit, reportedVerdict: verdict, reviewFact: fact,
+      ...(input.incomplete && { backgroundInterrupted: true }) },
   });
   if (pmMessageId === undefined) return;
   const evidence: ReviewEvidence = {

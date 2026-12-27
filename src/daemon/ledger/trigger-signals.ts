@@ -48,7 +48,7 @@ export function createTriggerSignals(ctx: LedgerContext): TriggerSignals {
         if (change.data.graph.status !== "active") ownerEnded("graphId", change.data.graph.id);
         return;
       case "worker.ended":
-        ownerEnded("workerId", change.data.workerId);
+        if (!change.data.evidenceRemoved) ownerEnded("workerId", change.data.workerId);
         return;
       case "pm.updated":
         if (change.data.pm.archivedAt != null) ownerEnded("pmId", change.data.pm.id);

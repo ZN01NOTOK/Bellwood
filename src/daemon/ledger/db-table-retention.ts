@@ -29,7 +29,8 @@ import {
   WORKER_ROLE_CHANGES_LIMIT,
 } from "../../shared/limits.ts";
 import type { Db } from "../store/index.ts";
-import type { LedgerContext } from "./context.ts";
+import type { LedgerContext, Pending } from "./context.ts";
+import { workerCompletions } from "./worker-completion.ts";
 import { activeCheckIdsJson } from "./trigger-event-runs.ts";
 import { pruneTriggersIn } from "./trigger-store.ts";
 
@@ -486,13 +487,13 @@ function trimOversizedEndedWorkerStepsIn(db: Db, budget: number): TableRetention
   return { rows: deleted, more: hasMore || sessions.length >= 20 };
 }
 
-function purgeTurnHistoryIn(db: Db, now: number, budget: number): TableRetentionBatch {
-  const rows = db.all<{ id: number }>(
+function purgeTurnHistoryIn(db: Db, p: Pending, now: number, budget: number): TableRetentionBatch {
+  const rows = db.all<{ id: number; conversation_id: number }>(
     `WITH ranked AS (
-       SELECT id, session_id, ended_at, row_number() OVER (PARTITION BY conversation_id ORDER BY id DESC) AS recency
+       SELECT id, session_id, conversation_id, ended_at, row_number() OVER (PARTITION BY conversation_id ORDER BY id DESC) AS recency
        FROM turns WHERE status = 'ended'
      )
-     SELECT t.id FROM ranked t
+     SELECT t.id,t.conversation_id FROM ranked t
      WHERE (t.ended_at < ? OR t.recency > ?)
        AND NOT EXISTS (SELECT 1 FROM turn_background_waits b WHERE b.turn_id = t.id)
        AND NOT EXISTS (SELECT 1 FROM turn_completions c WHERE c.session_id = t.session_id)
@@ -503,7 +504,9 @@ function purgeTurnHistoryIn(db: Db, now: number, budget: number): TableRetention
      ORDER BY t.ended_at, t.id LIMIT ?`,
     now - TURN_HISTORY_RETENTION_DAYS * 24 * 60 * 60 * 1_000, TURN_HISTORY_MAX_PER_CONV, budget + 1,
   );
-  return { rows: deleteByIds(db, "turns", rows.slice(0, budget).map((row) => row.id)), more: rows.length > budget };
+  const batch = rows.slice(0, budget);
+  p.beforeRetention = workerCompletions(db, batch.map(row => row.conversation_id));
+  return { rows: deleteByIds(db, "turns", batch.map(row => row.id)), more: rows.length > budget };
 }
 
 /**
@@ -551,7 +554,7 @@ export function createDbTableRetention(ctx: LedgerContext): DbTableRetention {
       (rem) => prunePersonaChangesBatch(rem),
       (rem) => pruneWorkerRoleChangesBatch(rem),
       (rem) => write(() => trimOversizedEndedWorkerStepsIn(db, rem)),
-      (rem) => write(() => purgeTurnHistoryIn(db, nowMs, rem)),
+      (rem) => write(p => purgeTurnHistoryIn(db, p, nowMs, rem)),
     ];
     let total = 0;
     for (const run of steps) {

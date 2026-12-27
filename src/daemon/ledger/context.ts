@@ -27,6 +27,7 @@ export type { StopEvent };
 
 /** Side effects collected inside a transaction; dropped entirely on rollback. */
 export interface Pending {
+  beforeRetention?: Map<number, import("../../shared/task-groups.ts").WorkerCompletion>;
   changes: ChangeInput[];
   actions: AnyActionRow[];
   stops: StopEvent[];

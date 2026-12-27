@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { TURN_HISTORY_RETENTION_DAYS } from "../../shared/limits.ts";
 import type { Change } from "../../shared/api.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
@@ -95,7 +96,11 @@ it("keeps a dispatched graph worker in its graph after completion", () => {
   const graphId = f.hub("graph.create", { specJson: '{"title":"Example","nodes":[{"key":"a","title":"A"}]}' }).data.graph.id;
   const id = f.hub("worker.start", { graphId, node: "a", task: "Inspect", noWorktree: true }).data.worker.id;
   reply(id);
-  expect(lookup(id).completion?.owner).toBe("graph");
+  const completion = lookup(id).completion!;
+  expect(completion).toMatchObject({ owner: "graph", outcome: "done" });
+  expect(f.ledger.getMessage(completion.sourceMessageId!)).toMatchObject({ sender: "agent", workerId: id });
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.sourceMessageId') WHERE id=?", completion.reportMessageId!);
+  expect(lookup(id).completion?.outcome).toBe("ended");
   f.hub("graph.finish", { graphId, summary: "Done" });
   expect(f.ledger.completedWork(f.pm.pm.id, null, 10).items).toMatchObject([{ kind: "graph", graphId }]);
 });
@@ -181,4 +186,35 @@ it("keeps a missing turn end neutral and publishes nothing on rollback", () => {
   expect(completion.turnEndedAt).toBeUndefined();
   expect(changes.filter(c => c.type === "worker.ended")).toEqual([change]);
   expect(change).toMatchObject({ data: { completion } });
+});
+
+it("distinguishes a legacy report without trigger metadata from an explicitly excluded report", () => {
+  const worker = start();
+  reply(worker);
+  close(worker);
+  const id = lookup(worker).completion!.reportMessageId!;
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.triggerKind') WHERE id=?", id);
+  expect(checkReads(worker).outcome).toBe("done");
+  f.db.run("UPDATE messages SET meta=json_set(meta,'$.triggerKind',NULL) WHERE id=?", id);
+  expect(checkReads(worker).outcome).toBe("ended");
+});
+
+it("does not reinstate success when a clock adjustment expires a newer failed wake first", () => {
+  const workerId = start();
+  reply(workerId);
+  f.advance(-5_000);
+  f.emit(workerId, { type: "turn.started", at: f.now() });
+  f.end(workerId, { ok: false, messageIds: [] });
+  close(workerId);
+  const failed = checkReads(workerId);
+  expect(failed.outcome).toBe("failed");
+  const message = f.ledger.getMessage(failed.reportMessageId!);
+  f.advance(TURN_HISTORY_RETENTION_DAYS * 86_400_000 + 1);
+  f.ledger.purgeGrowingTables(f.now(), 2000);
+  const result = checkReads(workerId);
+  expect(result.outcome).toBe("ended");
+  expect(result.sourceMessageId).toBe(failed.sourceMessageId);
+  expect(result.turnId).toBeUndefined();
+  expect(f.ledger.getMessage(failed.reportMessageId!)).toEqual(message);
+  expect(changes.at(-1)).toMatchObject({ data: { evidenceRemoved: true, completion: result } });
 });

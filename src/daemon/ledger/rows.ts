@@ -222,6 +222,7 @@ export function parseMessageMeta(kind: string, raw: string | null): Record<strin
     return null;
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  if (kind === "worker") delete parsed.completionSuperseded;
   if ("workerExecution" in parsed || "unconfirmedAppGrant" in parsed) {
     delete parsed.workerExecution;
     delete parsed.unconfirmedAppGrant;

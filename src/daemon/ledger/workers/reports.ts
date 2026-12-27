@@ -119,7 +119,7 @@ export function insertReport(
   turnMessageId: MessageId,
   reportMessage: ReportMessage | null,
   note: string | null = null,
-  opts?: { hasPendingFollowup?: boolean; reviewVerified?: ReviewVerifyResult; infoNote?: string },
+  opts?: { hasPendingFollowup?: boolean; reviewVerified?: ReviewVerifyResult; infoNote?: string; emptyWakeTurnId?: TurnId },
 ): void {
   const text = reportMessage?.text ?? "";
   const review = parseReviewTarget(worker.review_json);
@@ -147,9 +147,13 @@ export function insertReport(
   const evidence = parsed.kind === "ok" ? parsed.report : null;
   const commit = evidence?.verifiedCommit;
   const reportedCommit = commit && commit.length <= MAX_NODE_ARTIFACT_COMMIT_CHARS ? commit : null;
-  const reportMeta = graphHandling?.handled || graphHandling?.graphStep ? { taskGroupAtReport: null } : {
-    taskGroupAtReport: currentGroup(w.db, worker.id) ?? null, turnMessageId, sourceMessageId: reportMessage?.id ?? null,
-    reportedVerdict: evidence?.verdict ?? null, reportedCommit,
+  const graph = graphHandling?.handled || graphHandling?.graphStep;
+  const reportMeta = {
+    taskGroupAtReport: graph ? null : currentGroup(w.db, worker.id) ?? null,
+    turnMessageId, sourceMessageId: reportMessage?.id ?? null,
+    ...(note !== null && { backgroundInterrupted: true as const }),
+    ...(opts?.emptyWakeTurnId && { emptyWakeTurnId: opts.emptyWakeTurnId }),
+    ...(!graph && { reportedVerdict: evidence?.verdict ?? null, reportedCommit }),
   };
   const trigger = (): WorkerTriggerInput | undefined => {
     if (!evidence || note !== null) return;
@@ -162,7 +166,9 @@ export function insertReport(
       return { kind: "review-result", ...details, reportedVerdict: evidence.verdict };
     }
   };
-  const report = { ...line, reportMeta, trigger: trigger() };
+  const event = trigger();
+  if (event?.kind === "review-result") reportMeta.reportedVerdict = event.reportedVerdict;
+  const report = { ...line, reportMeta, trigger: event };
   if (graphHandling?.handled !== true) {
     const deliver = note === null ? body : `${note}\n\n${body}`;
     const offGraphDone = status === "done" && graphHandling?.graphStep !== true;
@@ -223,6 +229,7 @@ export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundW
   const infoNote = release.kind === "restart" && wait.activeCount === 0
     ? "【系统】后台命令已结束，守护进程在模型继续前重启了；下面是模型重启前的回复。" : undefined;
   insertReport(w, p, worker, turnMessageId, reply, note, {
+    emptyWakeTurnId: "emptyWakeTurnId" in release ? release.emptyWakeTurnId : undefined,
     hasPendingFollowup: pendingFollowup, ...(infoNote === undefined ? {} : { infoNote }),
   });
 }

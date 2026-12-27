@@ -588,7 +588,7 @@ export type ChangeType = (typeof CHANGE_TYPES)[number];
 
 export interface ChangeDataMap {
   "message.created": { message: Message };
-  "message.updated": { message: Message };
+  "message.updated": { message: Message; completion?: WorkerCompletion };
   "session.status": { session: SessionState };
   "health.updated": { health: HealthEntry };
   "pm.created": { pm: Pm };
@@ -603,7 +603,7 @@ export interface ChangeDataMap {
   };
   "folders.updated": { projectId: ProjectId; folders: ProjectFolder[] };
   "conversation.created": { conversation: Conversation; workerId?: WorkerId; workerKind?: WorkerKind; workerGroup?: string; taskGroup?: TaskGroup; workerWorkspace?: WorkerWorkspace };
-  "conversation.purged": { conversationId: ConversationId; purgedAt: number };
+  "conversation.purged": { conversationId: ConversationId; purgedAt: number; completion?: WorkerCompletion };
   "session.created": { session: SessionState };
   "trigger.updated": { trigger: TriggerRecord };
   "trigger.removed": { triggerId: TriggerId };
@@ -618,7 +618,7 @@ export interface ChangeDataMap {
   "task_graph.created": { graph: TaskGraph };
   "task_graph.updated": { graph: TaskGraph };
   "turn.updated": { turn: TurnSummary; completion?: WorkerCompletion };
-  "worker.ended": { conversationId: ConversationId; workerId: WorkerId; pmId: PmId; endedAt: number; completion?: WorkerCompletion };
+  "worker.ended": { conversationId: ConversationId; workerId: WorkerId; pmId: PmId; endedAt: number; completion?: WorkerCompletion; evidenceRemoved?: true };
 }
 
 export type Change = {

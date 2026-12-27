@@ -52,6 +52,8 @@ export interface GroupReceipt {
   requestId?: string;
 }
 export type GroupReportMeta = {
+  backgroundInterrupted?: true;
+  emptyWakeTurnId?: number;
   reviewFact?: import("./review.ts").ReviewFact;
   taskGroupAtReport?: TaskGroup | null;
   turnMessageId?: number | null;

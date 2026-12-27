@@ -87,7 +87,7 @@ function relevant(change: Change, key: TriggerEventKey) {
     case "pm.updated": return change.data.pm.id === key.pmId;
     case "project.updated": return change.data.project.pmId === key.pmId;
     case "task_graph.updated": return change.data.graph.pmId === key.pmId;
-    case "worker.ended": return change.data.workerId === key.workerId;
+    case "worker.ended": return !change.data.evidenceRemoved && change.data.workerId === key.workerId;
     case "message.created":
     case "message.updated": {
       const message = change.data.message;

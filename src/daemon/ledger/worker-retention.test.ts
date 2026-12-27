@@ -43,6 +43,7 @@ beforeEach(() => {
   ledger = createLedger(db, {
     now: () => now,
     initialSeq: 9_000,
+    osSandboxed: () => true,
     pmHomeRoot: join(dataHome, "pm-home"),
     dataHome,
     worktreesDir: join(dataHome, "worktrees"),
@@ -161,9 +162,10 @@ describe("已收工 Worker 的对话保留期", () => {
     expect(existsSync(sessionLaunchDir(launchDir, sid))).toBe(false);
     expect(existsSync(workerSetupLogPath(setupLogsDir, w))).toBe(false);
     expect(purgedAt(w)).toBe(endedAt + WORKER_RETENTION_MS);
-    expect(changes).toEqual([expect.objectContaining({ type: "conversation.purged", data: { conversationId: conv, purgedAt: endedAt + WORKER_RETENTION_MS } })]);
     // 快照里这个对话带 purgedAt、没有消息、也没有“还有更早的”
     const view = ledger.snapshot().conversations.find((c) => c.conversation.id === conv)!;
+    expect(changes).toEqual([expect.objectContaining({ type: "conversation.purged",
+      data: { conversationId: conv, purgedAt: endedAt + WORKER_RETENTION_MS, completion: view.completion } })]);
     expect(view.conversation.purgedAt).toBe(endedAt + WORKER_RETENTION_MS);
     expect(view).toMatchObject({ messages: [], hasMore: false });
     // 再来一次什么都不删
@@ -267,7 +269,9 @@ describe("已收工 Worker 的对话保留期", () => {
     const endedAt = endWorker(w);
     const messages = count("messages", "conversation_id = ?", convOf(w));
     db.exec("CREATE TEMP TRIGGER boom BEFORE INSERT ON conversation_purges BEGIN SELECT RAISE(ABORT, 'boom'); END");
+    const seq = ledger.currentChangeSeq();
     expect(() => ledger.purgeExpiredWorkerConversations(endedAt + WORKER_RETENTION_MS)).toThrow(/boom/);
+    expect(ledger.currentChangeSeq()).toBe(seq);
     expect(count("messages", "conversation_id = ?", convOf(w))).toBe(messages);
     expect(existsSync(workerSetupLogPath(setupLogsDir, w))).toBe(true);
     db.exec("DROP TRIGGER boom");

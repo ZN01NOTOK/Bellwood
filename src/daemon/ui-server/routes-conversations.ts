@@ -124,7 +124,8 @@ export function registerConversationRoutes(routes: FastifyInstance, c: UiCtx): v
       if (query[key] !== undefined) query[key] = parseId(query[key], key);
     }
     if (query.history === "true") query.history = true;
-    return stamped(ledger.taskGroupPage(idParam(req.params, "pm id"), query));
+    const page = ledger.taskGroupPage(idParam(req.params, "pm id"), query);
+    return page.kind === "workers" || page.kind === "members" || page.kind === "completed" ? stamped(page) : page;
   });
 
   routes.get("/api/pms/:id/completed", async (req): Promise<CompletedWorkPage> => {

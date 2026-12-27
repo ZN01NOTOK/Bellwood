@@ -369,7 +369,12 @@ it("R1/R2/R4 opens once, checks a PASS against H1, rejects it for H2 and retains
   report(next, "FAIL", h2);
   f.hub("worker.end", { workerId: next });
   expect(f.ledger.isWorkerCleanable(next)).toBe(false);
+  const completion = () => f.ledger.lookupConversations({ ids: [], workerIds: [next] }).conversations[0]!.completion;
+  expect(completion()?.outcome).toBe("ended");
+  const seq = f.ledger.currentChangeSeq();
   await verify();
+  expect(completion()?.outcome).toBe("review_failed");
+  expect(f.ledger.changesSince(seq)).toMatchObject({ changes: [{ type: "message.updated", data: { completion: completion() } }] });
   expect(result(next)).toMatchObject({ verification: "verified", reportedVerdict: "FAIL", reportedCommit: h2 });
   expect(f.ledger.isSystemMessageCurrent?.(result(next)!.pmMessageId)).toBe(true);
   expect(f.hub("worker.show", { workerId: next }).data.worker.status).toBe("ended");

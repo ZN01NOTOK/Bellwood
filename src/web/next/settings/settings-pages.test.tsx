@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
@@ -199,4 +199,35 @@ it("stays open and names a connector that Sync left out because it now belongs t
   expect(await screen.findByRole("alert")).toHaveTextContent("alpha changed and wasn’t synced. Check it, then turn it on again.");
   expect(toggle("alpha")).not.toBeChecked();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+it("refreshes after a failed orphan deletion and never offers deletion for an unverified folder", async () => {
+  const reads = createStore(() => device(true));
+  let blocked = false;
+  const item = { kind: "worktree", reason: "orphaned_worktree", targetKey: "orphan:key", label: "Unlinked", branch: "feature",
+    keptAt: null, bytes: 0, samplePaths: ["notes"], worktreePath: "/worker/42" };
+  api.resources = () => ({ status: 200, body: {
+    held: [blocked ? { ...item, targetKey: "unknown:42", discardBlocked: true, reason: "probe_failed", samplePaths: [] } : item],
+    directories: [], branches: [], processes: { trackedCount: 0 }, database: { fileBytes: 10, walBytes: 0, freelistBytes: 0 }, totalDiskBytes: 10,
+  } });
+  api.resourceDecision = () => ({ status: 409, body: { error: "Workspace changed" } });
+  render(<DeviceReadsProvider value={reads}><ResourcesPage context={{}} onClose={noop} /></DeviceReadsProvider>);
+  const press = async (name: string) => {
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, SETTLE_MS)));
+    await pointerClick(within(screen.getByRole("alertdialog")).getByRole("button", { name }));
+  };
+  await screen.findByText("Unlinked");
+  await click(/^Unlinked/);
+  expect(screen.getByText(/entire folder/)).toBeVisible();
+  await press("Delete");
+  await screen.findByRole("alertdialog", { name: "Refresh" });
+  blocked = true;
+  await press("Refresh");
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await click(/^Unlinked/);
+  expect(screen.getByText(/Could not verify workspace/)).toBeVisible();
+  expect(screen.queryByRole("switch")).toBeNull();
+  expect(screen.getByRole("button", { name: "Keep" })).toBeVisible();
+  await press("Refresh");
+  expect(api.callsTo("POST", /decision/).map(call => call.body)).toEqual([{ kind: "worktree", targetKey: item.targetKey, action: "discard" }]);
 });

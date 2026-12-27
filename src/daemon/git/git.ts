@@ -2,14 +2,13 @@ import { registerReview } from "./review-registration.ts";
 import { observedGit } from "./observed-git.ts";
 import type { BoundLaunch } from "../worker-exit.ts";
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { devNull, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { closeSync, existsSync, fstatSync, lstatSync, readSync, realpathSync, statSync } from "node:fs";
+import { devNull } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import type { WorkspaceProbe } from "../../shared/ledger.ts";
-import { GIT_MAX_BUFFER_BYTES, GIT_PROBE_TIMEOUT_MS, GIT_TIMEOUT_MS, RESOURCES_SAMPLE_PATHS_MAX, WORKTREE_INSPECTION_MAX_BYTES } from "../../shared/limits.ts";
+import { GIT_MAX_BUFFER_BYTES, MAX_PATH_BYTES, GIT_PROBE_TIMEOUT_MS, GIT_TIMEOUT_MS, RESOURCES_SAMPLE_PATHS_MAX, WORKTREE_INSPECTION_MAX_BYTES } from "../../shared/limits.ts";
 import { findExecutable } from "../../shared/paths.ts";
-import { firstEnvKey, normalizePathForComparison, renameWithWindowsRetry, resolveSpawn } from "../platform/index.ts";
+import { firstEnvKey, normalizePathForComparison, openRegularFileNoFollowSync, renameWithWindowsRetry, resolveSpawn } from "../platform/index.ts";
 
 /** A repo's core.fsmonitor can point at a script that git runs while reading the index, so untrusted repos are listed with it disabled and without optional locks. */
 export const GIT_READONLY_ARGS: readonly string[] = ["-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"];
@@ -537,57 +536,65 @@ export async function pinDetachedHead(repoFolder: string, head: string, label: s
   return name;
 }
 
-export type WorktreeLink = "linked" | "orphan";
+export type WorktreeLink = "linked" | "orphan" | "unknown";
 
-/** Checks only the filesystem because git refuses to run once .git is gone. */
-export function inspectWorktreeLink(worktreePath: string): WorktreeLink {
+function registrationFile(path: string): string {
+  const fd = openRegularFileNoFollowSync(path, { nonBlock: true });
+  try {
+    const { size } = fstatSync(fd);
+    if (!size || size > MAX_PATH_BYTES) throw new Error("Invalid worktree registration");
+    const buffer = Buffer.alloc(size + 1);
+    if (readSync(fd, buffer) !== size) throw new Error("Worktree registration changed");
+    const value = buffer.toString("utf8", 0, size).replace(/\r?\n$/, "");
+    if (!value || /[\r\n\0\uFFFD]/u.test(value)) throw new Error("Invalid worktree pointer");
+    return value;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function gitPointer(folder: string): string {
+  const text = registrationFile(join(folder, ".git"));
+  if (!text.startsWith("gitdir: ") || !text.slice(8).trim()) throw new Error("Invalid gitdir");
+  return resolve(folder, text.slice(8));
+}
+
+function commonDirectory(repo: string): string {
+  const path = join(repo, ".git");
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat || stat.isDirectory()) return path;
+  const admin = gitPointer(repo);
+  const common = join(admin, "commondir");
+  return lstatSync(common, { throwIfNoEntry: false }) ? resolve(admin, registrationFile(common)) : admin;
+}
+
+export function inspectWorktreeLink(worktreePath: string, repo?: string): WorktreeLink {
   const dotGit = join(worktreePath, ".git");
-  let stat;
   try {
-    stat = lstatSync(dotGit);
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "orphan" : "linked";
-  }
-  if (!stat.isFile()) return "linked";
-  let text: string;
-  try {
-    text = readFileSync(dotGit, "utf8");
-  } catch {
+    if (!lstatSync(dotGit, { throwIfNoEntry: false })) return "orphan";
+    const admin = gitPointer(worktreePath);
+    const registrations = dirname(admin);
+    if (basename(registrations) !== "worktrees") return "unknown";
+    const common = dirname(registrations);
+    const same = (a: string, b: string) => normalizePathForComparison(realpathSync.native(a)) === normalizePathForComparison(realpathSync.native(b));
+    if (repo) {
+      const expected = commonDirectory(repo);
+      if (normalizePathForComparison(common) !== normalizePathForComparison(expected) && !same(common, expected)) return "unknown";
+    }
+    for (const path of [registrations, admin]) {
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!stat) return "orphan";
+      if (!stat.isDirectory()) return "unknown";
+    }
+    const head = join(admin, "HEAD");
+    if (!lstatSync(head, { throwIfNoEntry: false })) return "orphan";
+    if (!same(resolve(admin, registrationFile(join(admin, "gitdir"))), dotGit) ||
+        !same(resolve(admin, registrationFile(join(admin, "commondir"))), common) ||
+        !/^(?:ref: refs\/heads\/.+|[a-f0-9]{40}|[a-f0-9]{64})$/.test(registrationFile(head))) return "unknown";
     return "linked";
-  }
-  const match = /^gitdir:\s*(.+?)\s*$/m.exec(text);
-  if (match === null) return "linked";
-  const target = isAbsolute(match[1]!) ? match[1]! : resolve(worktreePath, match[1]!);
-  return existsSync(join(target, "HEAD")) ? "linked" : "orphan";
-}
-
-export type OrphanContentProbe = { kind: "ok"; hasContent: boolean; samplePaths?: string[]; dirtyCount?: number } | { kind: "failed"; error: string; timedOut?: boolean };
-
-export interface ProbeOrphanOptions extends GitOptions {
-  /** After the branch is deleted and main moves on, untouched files in an orphan dir still match the base commit, so it is included to avoid false positives. */
-  baseCommit?: string | null;
-  includeSamples?: boolean;
-}
-
-const ORPHAN_PATHSPEC_CHUNK = 500;
-const ORPHAN_HISTORY_COMMIT_LIMIT = 16;
-
-function lstatExists(path: string): boolean {
-  try {
-    lstatSync(path);
-    return true;
   } catch {
-    return false;
+    return "unknown";
   }
-}
-
-async function hasCheckoutRemnant(repoFolder: string, dir: string, commits: readonly string[], options: GitOptions): Promise<boolean> {
-  for (const commit of commits) {
-    const run = await runGitBackground(repoFolder, ["ls-tree", "-z", "--name-only", commit], options);
-    if (run.code !== 0) throw failed("git ls-tree", run);
-    if (run.stdout.split("\0").some((name) => name !== "" && lstatExists(join(dir, name)))) return true;
-  }
-  return false;
 }
 
 function parsePorcelainV2OrdinaryPath(record: string): string | null {
@@ -606,173 +613,6 @@ export async function gitCommonDir(repoFolder: string, options: GitOptions): Pro
   return common.stdout.replace(/\r?\n$/, "");
 }
 
-export async function probeOrphanContent(
-  repoFolder: string,
-  orphanPath: string,
-  ref: string | null,
-  options: ProbeOrphanOptions = {},
-): Promise<OrphanContentProbe> {
-  options = { ...options, timeoutMs: options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS };
-  let tmp: string | null = null;
-  try {
-    const gitDir = await gitCommonDir(repoFolder, options);
-
-    const commits: string[] = [];
-    const seenCommits = new Set<string>();
-    const addCommit = (sha: string | null) => {
-      if (sha !== null && sha !== "" && !seenCommits.has(sha)) {
-        seenCommits.add(sha);
-        commits.push(sha);
-      }
-    };
-
-    if (ref !== null) {
-      const resolvedRef = await resolveCommit(repoFolder, ref, options);
-      if (resolvedRef === null) throw new GitError("git_failed", `git read-tree 失败：找不到基准引用 ${ref}`);
-      addCommit(resolvedRef);
-    }
-
-    const mainRefsRun = await runGitBackground(repoFolder, ["for-each-ref", "--format=%(objectname)", ...MAIN_TARGET_REFS], options);
-    if (mainRefsRun.code !== 0) throw failed("git for-each-ref", mainRefsRun);
-    const mainCommits: string[] = [];
-    for (const line of mainRefsRun.stdout.split("\n")) {
-      const sha = line.trim();
-      if (sha !== "" && !mainCommits.includes(sha)) mainCommits.push(sha);
-    }
-    const repoHead = await resolveCommit(repoFolder, "HEAD", options);
-    if (repoHead !== null && !mainCommits.includes(repoHead)) mainCommits.push(repoHead);
-    for (const sha of mainCommits) addCommit(sha);
-
-    const resolvedBase = options.baseCommit ? await resolveCommit(repoFolder, options.baseCommit, options) : null;
-    addCommit(resolvedBase);
-
-    if (commits.length > 0 && !(await hasCheckoutRemnant(repoFolder, orphanPath, commits, options))) {
-      return { kind: "ok", hasContent: false };
-    }
-
-    tmp = await mkdtemp(join(tmpdir(), "agent-hub-orphan-"));
-    const env = { GIT_DIR: gitDir, GIT_WORK_TREE: orphanPath, GIT_INDEX_FILE: join(tmp, "index") };
-
-    const checkAgainst = async (commit: string | null, filterPaths: string[] | null): Promise<{ unknownFormat: boolean; paths: string[] }> => {
-      if (commit !== null) {
-        const read = await runGitBackground(orphanPath, ["read-tree", commit], { ...options, extraEnv: env });
-        if (read.code !== 0) throw failed("git read-tree", read);
-        const lsIgnores = await runGitBackground(orphanPath, ["ls-files", "-z", "--", ".gitignore", ":(glob)**/.gitignore"], { ...options, extraEnv: env });
-        if (lsIgnores.code !== 0) throw failed("git ls-files", lsIgnores);
-        const missingIgnores = lsIgnores.stdout
-          .split("\0")
-          .filter((relPath) => relPath !== "" && !lstatExists(join(orphanPath, relPath)));
-        if (missingIgnores.length > 0) {
-          const skip = await runGitBackground(orphanPath, ["update-index", "--skip-worktree", "-z", "--stdin"], { ...options, extraEnv: env, stdin: `${missingIgnores.join("\0")}\0` });
-          if (skip.code !== 0) throw failed("git update-index", skip);
-        }
-      }
-
-      const chunks: Array<string[] | null> = [];
-      if (filterPaths === null) {
-        chunks.push(null);
-      } else {
-        for (let i = 0; i < filterPaths.length; i += ORPHAN_PATHSPEC_CHUNK) {
-          chunks.push(filterPaths.slice(i, i + ORPHAN_PATHSPEC_CHUNK));
-        }
-      }
-
-      const remaining: string[] = [];
-      const seenPaths = new Set<string>();
-      for (const chunk of chunks) {
-        const status = await runGitBackground(orphanPath, [
-            ...(chunk === null ? [] : ["--literal-pathspecs"]),
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "--no-renames",
-            "--untracked-files=normal",
-            "--ignore-submodules=none",
-            ...(chunk === null ? [] : ["--", ...chunk]),
-          ], { ...options, extraEnv: env });
-        if (status.code !== 0) throw failed("git status", status);
-        for (const record of status.stdout.split("\0")) {
-          if (record === "" || record === "? .git") continue;
-          if (record.startsWith("? ")) {
-            const p = record.slice(2);
-            if (!seenPaths.has(p)) {
-              seenPaths.add(p);
-              remaining.push(p);
-            }
-            continue;
-          }
-          // Tracked files only compare the work tree against the index (second XY character).
-          if (record.startsWith("1 ")) {
-            if (record[3] === "." || record[3] === "D") continue;
-            const p = parsePorcelainV2OrdinaryPath(record);
-            if (p === null) return { unknownFormat: true, paths: [] };
-            if (!seenPaths.has(p)) {
-              seenPaths.add(p);
-              remaining.push(p);
-            }
-            continue;
-          }
-          return { unknownFormat: true, paths: [] };
-        }
-      }
-      return { unknownFormat: false, paths: remaining };
-    };
-
-    const ok = (hasContent: boolean, paths: string[] = []): OrphanContentProbe =>
-      options.includeSamples
-        ? { kind: "ok", hasContent, samplePaths: paths.slice(0, RESOURCES_SAMPLE_PATHS_MAX), dirtyCount: hasContent ? Math.max(1, paths.length) : 0 }
-        : { kind: "ok", hasContent };
-
-    if (commits.length === 0) {
-      const res = await checkAgainst(null, null);
-      return ok(res.unknownFormat || res.paths.length > 0, res.paths);
-    }
-
-    let suspectPaths: string[] | null = null;
-    for (const commit of commits) {
-      const res = await checkAgainst(commit, suspectPaths);
-      if (res.unknownFormat) return ok(true);
-      suspectPaths = res.paths;
-      if (suspectPaths.length === 0) return ok(false);
-    }
-
-    if (
-      suspectPaths !== null &&
-      suspectPaths.length > 0 &&
-      resolvedBase !== null &&
-      mainCommits.length > 0 &&
-      suspectPaths.length <= ORPHAN_PATHSPEC_CHUNK
-    ) {
-      const revRun = await runGitBackground(repoFolder, [
-          "--literal-pathspecs",
-          "rev-list",
-          `--max-count=${ORPHAN_HISTORY_COMMIT_LIMIT}`,
-          `^${resolvedBase}`,
-          ...mainCommits,
-          "--",
-          ...suspectPaths,
-        ], options);
-      if (revRun.code === 0) {
-        for (const rawSha of revRun.stdout.split("\n")) {
-          const sha = rawSha.trim();
-          if (sha === "" || seenCommits.has(sha)) continue;
-          seenCommits.add(sha);
-          const res = await checkAgainst(sha, suspectPaths);
-          if (res.unknownFormat) return ok(true);
-          suspectPaths = res.paths;
-          if (suspectPaths.length === 0) return ok(false);
-        }
-      }
-    }
-
-    return ok(true, suspectPaths ?? []);
-  } catch (error) {
-    options.signal?.throwIfAborted();
-    return { kind: "failed", ...(error instanceof GitError && error.kind === "timeout" ? { timedOut: true } : {}), error: error instanceof Error ? error.message : String(error) };
-  } finally {
-    if (tmp !== null) await rm(tmp, { recursive: true, force: true }).catch(() => {});
-  }
-}
 
 const LOCKED_MOVE_ERROR = /cannot move a locked working tree/i;
 const SUBMODULE_MOVE_ERROR = /working trees containing submodules cannot be moved or removed/i;

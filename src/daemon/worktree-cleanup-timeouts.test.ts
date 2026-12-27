@@ -11,13 +11,9 @@ import { openTestDb } from "./store/test-helpers.ts";
 
 const recordedTimeouts: {
   probeWorktreeForRemoval: Array<number | undefined>;
-  resolveCommit: Array<number | undefined>;
-  probeOrphanContent: Array<number | undefined>;
   countCommitsAheadOfMain: Array<number | undefined>;
 } = {
   probeWorktreeForRemoval: [],
-  resolveCommit: [],
-  probeOrphanContent: [],
   countCommitsAheadOfMain: [],
 };
 
@@ -28,14 +24,6 @@ vi.mock("./git/git.ts", async (importOriginal) => {
     probeWorktreeForRemoval: (...args: Parameters<typeof actual.probeWorktreeForRemoval>) => {
       recordedTimeouts.probeWorktreeForRemoval.push(args[1]?.timeoutMs);
       return actual.probeWorktreeForRemoval(...args);
-    },
-    resolveCommit: (...args: Parameters<typeof actual.resolveCommit>) => {
-      recordedTimeouts.resolveCommit.push(args[2]?.timeoutMs);
-      return actual.resolveCommit(...args);
-    },
-    probeOrphanContent: (...args: Parameters<typeof actual.probeOrphanContent>) => {
-      recordedTimeouts.probeOrphanContent.push(args[3]?.timeoutMs);
-      return actual.probeOrphanContent(...args);
     },
   };
 });
@@ -74,8 +62,6 @@ function git(cwd: string, ...args: string[]): string {
 
 function resetRecorded(): void {
   recordedTimeouts.probeWorktreeForRemoval.length = 0;
-  recordedTimeouts.resolveCommit.length = 0;
-  recordedTimeouts.probeOrphanContent.length = 0;
   recordedTimeouts.countCommitsAheadOfMain.length = 0;
 }
 
@@ -112,6 +98,7 @@ describe("background cleanup timeout defaults", () => {
     let nowMs = 1_760_000_000_000;
 
     ledger = createLedger(db, {
+      osSandboxed: () => true,
       now: () => nowMs,
       initialSeq: 1,
       pmHomeRoot: join(dataHome, "pm-home"),
@@ -133,7 +120,6 @@ describe("background cleanup timeout defaults", () => {
       return ledger.hubCall(pm.sessionId, "worker.show", { workerId: started.id }).data.worker;
     };
 
-    // Linked dirty worktree exercises probeWorktreeForRemoval; orphan dirty worktree exercises probeOrphanContent + resolveCommit.
     const wLinked = await spawn("linked-dirty");
     writeFileSync(join(wLinked.worktreePath!, "dirty.txt"), "dirty\n");
     ledger.hubCall(pm.sessionId, "worker.end", { workerId: wLinked.id });
@@ -158,7 +144,7 @@ describe("background cleanup timeout defaults", () => {
 
     const defaultWt = createWorktreeCleanup({ ledger, worktreesDir, log: () => {}, now: () => nowMs });
     await defaultWt.runOnce();
-    await defaultWt.inspectHeldWorktrees();
+    expect(await defaultWt.inspectHeldWorktrees()).toContainEqual(expect.objectContaining({ reason: "orphaned_worktree" }));
 
     const defaultBr = createBranchCleanup({
       ledger: {
@@ -172,9 +158,6 @@ describe("background cleanup timeout defaults", () => {
 
     expect(recordedTimeouts.probeWorktreeForRemoval.length).toBeGreaterThan(0);
     expect(recordedTimeouts.probeWorktreeForRemoval.every((ms) => ms === GIT_TIMEOUT_MS)).toBe(true);
-    expect(recordedTimeouts.probeOrphanContent.length).toBeGreaterThan(0);
-    expect(recordedTimeouts.probeOrphanContent.every((ms) => ms === GIT_TIMEOUT_MS)).toBe(true);
-    expect(recordedTimeouts.resolveCommit.every((ms) => ms === GIT_TIMEOUT_MS)).toBe(true);
     expect(recordedTimeouts.countCommitsAheadOfMain.length).toBeGreaterThan(0);
     expect(recordedTimeouts.countCommitsAheadOfMain.every((ms) => ms === GIT_TIMEOUT_MS)).toBe(true);
 

@@ -6,6 +6,7 @@ export type HeldResourceKind = "worktree" | "git_branch" | "temp_dir" | "process
 export type HeldWorktreeReason =
   | "uncommitted_changes"
   | "untracked_files"
+  | "orphaned_worktree"
   | "git_op_in_progress"
   | "unmerged_branch"
   | "probe_failed";
@@ -35,6 +36,7 @@ export interface HeldResourceBase {
 export interface HeldWorktreeResource extends HeldResourceBase {
   readonly kind: "worktree";
   readonly reason: HeldWorktreeReason;
+  readonly discardBlocked?: boolean;
   readonly workerId: WorkerId;
   readonly branch: string | null;
   readonly worktreePath: string;

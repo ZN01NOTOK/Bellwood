@@ -4,13 +4,13 @@
 // git worktree move 失败记日志下轮重试并 prune / 每轮 git status 名额与轮转（长期删不掉的不占名额）/ 没候选时零 git 调用 / 删到一半下一轮接着删完 /
 // 孤儿目录（外部解绑残留）/ 审查目录收工即删（走同样的两步删除，挪到一半中断下一轮接着删）/ detached HEAD 与另开的分支 / 0 提交探索目录 / rebase 中途 / status.showUntrackedFiles=no 时未跟踪文件照样拦 / 被忽略的文件随目录删 / 相对路径不删。
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, delimiter, dirname, join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PmId, SessionId, WorkerId, WorkerRecord } from "../shared/domain.ts";
 import { ACTION_RETRY, API_PATHS, ENV_HOME, ENV_PORT, VENDOR_LIST } from "../shared/index.ts";
-import { PM_ARCHIVE_RETENTION_MS, WORKTREE_CLEANUP_BATCH_LIMIT, WORKTREE_RETENTION_MS } from "../shared/limits.ts";
+import { PM_ARCHIVE_RETENTION_MS, RESOURCES_SAMPLE_PATHS_MAX, WORKTREE_CLEANUP_BATCH_LIMIT, WORKTREE_RETENTION_MS } from "../shared/limits.ts";
 import { projectWorktreesDir, resolveHubPaths, workerWorktreePath } from "../shared/paths.ts";
 import { writeExecutableNodeScript } from "../../test/fake-cli-shim.ts";
 import { startDaemon } from "./daemon.ts";
@@ -78,6 +78,7 @@ beforeEach(() => {
   now = T0;
   logs = [];
   ledger = createLedger(db, {
+    osSandboxed: () => true,
     now: () => now,
     initialSeq: 1_000,
     pmHomeRoot: join(dataHome, "pm-home"),
@@ -138,6 +139,154 @@ describe("scheduled worktree cleanup", () => {
   const intervalMs = 100;
 
   afterEach(() => vi.useRealTimers());
+
+  it("requires a verified repository for empty folders before expiry", async () => {
+    const worker = await spawnWorktreeWorker();
+    endWorker(worker.id);
+    const path = worker.worktreePath!;
+    git(repo, "worktree", "remove", path);
+    mkdirSync(path);
+    renameSync(join(repo, ".git"), join(repo, "saved"));
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, now: () => now, log: line => logs.push(line) });
+    expect(await cleanup.runOnce()).toEqual([]);
+    expect(existsSync(path)).toBe(true);
+    now += WORKTREE_RETENTION_MS;
+    expect(await cleanup.runOnce()).toEqual([worker.id]);
+  });
+
+  it("reports partial completion when a separate checkout protects the branch", async () => {
+    const worker = await spawnWorktreeWorker();
+    endWorker(worker.id);
+    const path = worker.worktreePath!;
+    git(repo, "worktree", "remove", path);
+    git(repo, "checkout", "-q", worker.branch!);
+    mkdirSync(path);
+    for (let i = 0; i < 8; i++) writeFileSync(join(path, "item-" + i), "sample");
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, now: () => now, log: line => logs.push(line) });
+    const [held] = await cleanup.inspectHeldWorktrees();
+    expect(held!.samplePaths).toHaveLength(RESOURCES_SAMPLE_PATHS_MAX);
+    await expect(cleanup.discardWorktree(worker.id, { targetKey: held!.targetKey, deleteBranch: true })).rejects.toThrow(/Workspace removed/);
+    expect(existsSync(path)).toBe(false);
+    expect(branchExists(worker.branch!)).toBe(true);
+  });
+
+  it("lets a late write veto removal, then prunes only after successful empty removal", async () => {
+    const worker = await spawnWorktreeWorker();
+    endWorker(worker.id);
+    const path = worker.worktreePath!;
+    rmSync(join(path, ".git"));
+    rmSync(join(path, "README.md"));
+    const draft = join(path, "draft.ts");
+    const list = ledger.listEndedWorktreeWorkers.bind(ledger);
+    vi.spyOn(ledger, "listEndedWorktreeWorkers").mockImplementationOnce(list).mockImplementationOnce(() => {
+      expect(readdirSync(path)).toEqual([]);
+      writeFileSync(draft, "unsaved");
+      return list();
+    });
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
+    expect(await cleanup.runOnce()).toEqual([]);
+    expect(readFileSync(draft, "utf8")).toBe("unsaved");
+    expect(existsSync(join(worktreesDir, ".trash"))).toBe(false);
+    expect(isWorktreeListed(repo, path)).toBe(true);
+    rmSync(draft);
+    expect(await cleanup.runOnce()).toEqual([worker.id]);
+    expect(isWorktreeListed(repo, path)).toBe(false);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("rejects stale and unverified targets under the lock, including transitions in both directions", async () => {
+    const worker = await spawnWorktreeWorker();
+    endWorker(worker.id);
+    const path = worker.worktreePath!;
+    const pointer = join(path, ".git");
+    const saved = readFileSync(pointer);
+    const draft = join(path, "draft");
+    writeFileSync(draft, "original");
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
+    const key = async () => (await cleanup.inspectHeldWorktrees())[0]!.targetKey;
+    const reject = async (targetKey: string) => {
+      await expect(cleanup.discardWorktree(worker.id, { targetKey })).rejects.toMatchObject({ code: "conflict" });
+      expect(existsSync(path)).toBe(true);
+    };
+    const linked = await key();
+    rmSync(pointer);
+    await reject(linked);
+    const orphan = await key();
+    writeFileSync(pointer, saved);
+    await reject(orphan);
+    writeFileSync(pointer, "broken");
+    expect(await cleanup.runOnce()).toEqual([]);
+    expect(await cleanup.inspectHeldWorktrees()).toMatchObject([{ reason: "probe_failed" }]);
+    await reject(await key());
+    rmSync(pointer);
+    const beforeAddition = await key();
+    writeFileSync(join(path, "new"), "extra");
+    await reject(beforeAddition);
+    const beforeRename = await key();
+    renameSync(path, path + "-old");
+    mkdirSync(path);
+    writeFileSync(draft, "replacement");
+    await reject(beforeRename);
+    expect(readFileSync(draft, "utf8")).toBe("replacement");
+    const fresh = await key();
+    await cleanup.discardWorktree(worker.id, { targetKey: fresh });
+    expect(branchExists(worker.branch!)).toBe(true);
+    expect(readFileSync(path + "-old/draft", "utf8")).toBe("original");
+    await expect(cleanup.discardWorktree(worker.id, { targetKey: fresh })).rejects.toThrow();
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("holds unreadable and zero byte entries without following links", async () => {
+    const worker = await spawnWorktreeWorker();
+    endWorker(worker.id);
+    const path = worker.worktreePath!;
+    git(repo, "worktree", "remove", path);
+    mkdirSync(path);
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
+    for (const name of [".hidden", "notes", "link"]) {
+      const entry = join(path, name);
+      if (name === "link") symlinkSync(repo, entry);
+      else if (name === "notes") mkdirSync(entry);
+      else writeFileSync(entry, "");
+      expect(await cleanup.runOnce()).toEqual([]);
+      expect(await cleanup.inspectHeldWorktrees()).toMatchObject([{ bytes: 0, samplePaths: [name] }]);
+      rmSync(entry, { recursive: true });
+    }
+    writeFileSync(join(path, "draft"), "private");
+    const [held] = await cleanup.inspectHeldWorktrees();
+    chmodSync(path, 0o000);
+    try {
+      expect(await cleanup.runOnce()).toEqual([]);
+      expect(await cleanup.inspectHeldWorktrees()).toMatchObject([{ reason: "probe_failed" }]);
+      await expect(cleanup.discardWorktree(worker.id, { targetKey: held!.targetKey })).rejects.toThrow();
+    } finally {
+      chmodSync(path, 0o700);
+    }
+    expect(readFileSync(join(path, "draft"), "utf8")).toBe("private");
+  });
+
+
+  it("preserves a draft recreated after checkout removal at startup and on the interval", async () => {
+    const worker = await spawnWorktreeWorker();
+    endWorker(worker.id);
+    const path = worker.worktreePath!;
+    git(repo, "worktree", "remove", path);
+    mkdirSync(join(path, "notes"), { recursive: true });
+    const draft = join(path, "notes", "draft.md");
+    writeFileSync(draft, "unsaved");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const cleanup = startWorktreeCleanup({ ledger, worktreesDir, intervalMs, now: () => now, log: (line) => logs.push(line) });
+    try {
+      expect(await cleanup.runOnce()).toEqual([]);
+      expect(readFileSync(draft, "utf8")).toBe("unsaved");
+      now += WORKTREE_RETENTION_MS;
+      vi.advanceTimersByTime(intervalMs);
+      expect(await cleanup.runOnce()).toEqual([]);
+      expect(readFileSync(draft, "utf8")).toBe("unsaved");
+      expect(await cleanup.inspectHeldWorktrees()).toMatchObject([{ reason: "orphaned_worktree", samplePaths: ["notes"] }]);
+    } finally {
+      await cleanup.stop();
+    }
+  });
 
   it.each(["startup", "interval"] as const)("reports rejection at %s and cleans on the next tick", async (trigger) => {
     const worker = await spawnWorktreeWorker();
@@ -210,6 +359,7 @@ describe("worktree 自动清理", () => {
 
     const endText = endWorker(w.id);
     expect(endText).toContain("PR 合并后或收工满 3 天且没有未提交改动时会自动清理 worktree，已合并的分支会在之后自动清理（");
+    expect(endText).toContain("如果 Git 关联已解除，只自动清理空目录");
 
     // 刚收工 1 分钟（远未满 3 天）
     now += 60_000;
@@ -449,7 +599,7 @@ describe("worktree 自动清理", () => {
     expect(logs.some((l) => l.includes(`worker #${wPinFail.id}`) && l.includes("保全 detached HEAD 失败"))).toBe(true);
   });
 
-  it("孤儿目录（外部解除 .git/worktrees/<id> 关联后残留，只剩忽略目录）：被安全清理，分支保留；有未忽略的用户文件则保留", async () => {
+  it("keeps nonempty folders after registration loss, including ignored files", async () => {
     writeFileSync(join(repo, ".gitignore"), "node_modules/\n.codegraph/\n");
     git(repo, "add", "-A");
     git(repo, "commit", "-q", "-m", "ignore");
@@ -473,13 +623,11 @@ describe("worktree 自动清理", () => {
     git(repo, "worktree", "prune");
     writeFileSync(join(wUser.worktreePath!, "my-notes.md"), "别删\n");
 
-    // 分支未合并、未满 3 天：先不动；满 3 天才清
     const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (l) => logs.push(l), now: () => now });
     now += 60_000;
-    expect(await cleanup.runOnce()).toEqual([wLinkGone.id, wNoDotGit.id]);
-    // 零提交的分支就在 main 历史里，不用等；有用户文件的保留
-    expect(existsSync(wLinkGone.worktreePath!)).toBe(false);
-    expect(existsSync(wNoDotGit.worktreePath!)).toBe(false);
+    expect(await cleanup.runOnce()).toEqual([]);
+    expect(existsSync(wLinkGone.worktreePath!)).toBe(true);
+    expect(existsSync(wNoDotGit.worktreePath!)).toBe(true);
     expect(existsSync(join(wUser.worktreePath!, "my-notes.md"))).toBe(true);
     expect(branchExists(wLinkGone.branch!)).toBe(true);
 
@@ -488,14 +636,14 @@ describe("worktree 自动清理", () => {
     expect(readFileSync(join(wUser.worktreePath!, "my-notes.md"), "utf8")).toBe("别删\n");
   });
 
-  it("孤儿目录且分支有未合并提交：3 天内保留，满 3 天回收", async () => {
+  it("waits for retention before removing an empty folder with an unmerged branch", async () => {
     const w = await spawnWorktreeWorker("孤儿有提交");
     writeFileSync(join(w.worktreePath!, "u.txt"), "1\n");
     git(w.worktreePath!, "add", "-A");
     git(w.worktreePath!, "commit", "-q", "-m", "u");
-    mkdirSync(join(w.worktreePath!, "node_modules"), { recursive: true });
     endWorker(w.id);
-    rmSync(join(w.worktreePath!, ".git"));
+    git(repo, "worktree", "remove", w.worktreePath!);
+    mkdirSync(w.worktreePath!);
 
     const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (l) => logs.push(l), now: () => now });
     now += 60_000;
@@ -507,7 +655,7 @@ describe("worktree 自动清理", () => {
     expect(branchExists(w.branch!)).toBe(true);
   });
 
-  it("孤儿目录且分支也被 git branch -D 删掉（真实合并脚本场景）：PR 已合入文件与半删空壳立即回收，未合入文件严格保留", async () => {
+  it("removes only the empty directory after branch deletion", async () => {
     mkdirSync(join(repo, "apps", "windows"), { recursive: true });
     writeFileSync(join(repo, ".gitignore"), "node_modules/\n.codegraph/\n");
     writeFileSync(join(repo, "apps", "windows", ".gitignore"), "/target\n");
@@ -565,9 +713,9 @@ describe("worktree 自动清理", () => {
 
     now += 60_000;
     const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (l) => logs.push(l), now: () => now });
-    expect(await cleanup.runOnce()).toEqual([wMerged.id, wHalf.id, wEmpty.id]);
-    expect(existsSync(wMerged.worktreePath!)).toBe(false);
-    expect(existsSync(wHalf.worktreePath!)).toBe(false);
+    expect(await cleanup.runOnce()).toEqual([wEmpty.id]);
+    expect(existsSync(wMerged.worktreePath!)).toBe(true);
+    expect(existsSync(wHalf.worktreePath!)).toBe(true);
     expect(existsSync(wEmpty.worktreePath!)).toBe(false);
     expect(readFileSync(join(wUnmerged.worktreePath!, "unmerged-work.ts"), "utf8")).toBe("precious\n");
 
@@ -884,10 +1032,9 @@ process.exit(res.status ?? 1);
     expect(await cleanup.runOnce()).toEqual([]);
     expect(existsSync(dir)).toBe(true);
 
-    // 4. 末任收工也满 3 天后才回收
     now += WORKTREE_RETENTION_MS;
-    expect(await cleanup.runOnce()).toEqual([w1.id]);
-    expect(existsSync(dir)).toBe(false);
+    expect(await cleanup.runOnce()).toEqual([]);
+    expect(readFileSync(join(dir, "successor.txt"), "utf8")).toBe("后任的活\n");
   });
 
   it("换人共享同一个 worktree：前任已满 3 天但后任刚收工且分支未合并时不删，等后任收工也满 3 天才删", async () => {
@@ -932,7 +1079,7 @@ process.exit(res.status ?? 1);
     expect(existsSync(w1.worktreePath!)).toBe(false);
   });
 
-  it("跨盘同卷 .fusa-wt 根目录自动回收闭环：已合并秒清、满 3 天清理、孤儿清理，以及 PM 归档到期连根删净 .fusa-wt/<projectId>", async () => {
+  it("跨盘同卷 .fusa-wt 根目录自动回收闭环：已合并秒清、满 3 天清理、孤儿保留，以及 PM 归档到期连根删净 .fusa-wt/<projectId>", async () => {
     const stateDir = join(dataHome, "state");
     const crossRoot = join(root, "fake-d-drive", ".fusa-wt", "a1b2c3d4");
     mkdirSync(crossRoot, { recursive: true });
@@ -940,6 +1087,7 @@ process.exit(res.status ?? 1);
 
     const crossDb = openTestDb();
     const crossLedger = createLedger(crossDb, {
+      osSandboxed: () => true,
       now: () => now,
       initialSeq: 2_000,
       pmHomeRoot: join(dataHome, "pm-home-cross"),
@@ -984,7 +1132,6 @@ process.exit(res.status ?? 1);
       git(wExpired.worktreePath!, "commit", "-q", "-m", "cross-wip");
       crossLedger.hubCall(crossCreated.sessionId, "worker.end", { workerId: wExpired.id });
 
-      // 3) 跨卷孤儿目录回收
       const wOrphan = await spawnOnCrossRoot("跨盘孤儿");
       crossLedger.hubCall(crossCreated.sessionId, "worker.end", { workerId: wOrphan.id });
       const gitPtr = readFileSync(join(wOrphan.worktreePath!, ".git"), "utf8").trim().replace(/\\/g, "/");
@@ -1000,11 +1147,10 @@ process.exit(res.status ?? 1);
         now: () => now,
       });
 
-      // 首轮：wMerged 与 0 提交孤儿 wOrphan 立即清理，未满 3 天的 wExpired 保留
       const firstCleaned = await cleanup.runOnce();
-      expect(firstCleaned).toEqual([wMerged.id, wOrphan.id]);
+      expect(firstCleaned).toEqual([wMerged.id]);
       expect(existsSync(wMerged.worktreePath!)).toBe(false);
-      expect(existsSync(wOrphan.worktreePath!)).toBe(false);
+      expect(existsSync(wOrphan.worktreePath!)).toBe(true);
       expect(existsSync(wExpired.worktreePath!)).toBe(true);
 
       // 满 3 天后：wExpired 在跨卷 .fusa-wt 下被自动清理
@@ -1113,7 +1259,7 @@ describe("删到一半之后下一轮能接着删完", () => {
     },
   );
 
-  it("检出已经删光、目录里只剩删完之后别的进程写回的缓存（如 .vite）：孤儿目录照样回收", async () => {
+  it("keeps caches written after checkout removal", async () => {
     const w = await spawnWorktreeWorker("删完又被 vite 写回");
     endWorker(w.id);
     git(repo, "worktree", "remove", w.worktreePath!);
@@ -1123,9 +1269,8 @@ describe("删到一半之后下一轮能接着删完", () => {
 
     now += 60_000;
     const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (l) => logs.push(l), now: () => now });
-    expect(await cleanup.runOnce()).toEqual([w.id]);
-    expect(existsSync(w.worktreePath!)).toBe(false);
-    expect(filesUnder(worktreesDir)).toEqual([]);
+    expect(await cleanup.runOnce()).toEqual([]);
+    expect(readFileSync(join(w.worktreePath!, ".vite", "deps", "_metadata.json"), "utf8")).toBe("{}\n");
   });
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
@@ -1264,7 +1409,12 @@ describe("worktree cleanup deduplication, timeout containment, and abort accepta
       expect(decisions.list()).toHaveLength(1);
       rmSync(repo, { recursive: true });
       if (state === "plain directory") mkdirSync(repo);
-      const result = await inspector.decide({ ...target, action: "discard", deleteBranch: true });
+      expect((await inspector.runCleanup()).removedWorktrees).toBe(0);
+      expect(readFileSync(join(worker.worktreePath!, "draft"), "utf8")).toBe("unsaved");
+      await expect(inspector.decide({ ...target, action: "discard" })).rejects.toMatchObject({ code: "not_found" });
+      const [fresh] = (await inspector.inspect({ refresh: true })).held;
+      expect(fresh).toMatchObject({ keptAt: null, reason: "orphaned_worktree" });
+      const result = await inspector.decide({ ...target, targetKey: fresh!.targetKey, action: "discard", deleteBranch: true });
       expect(result.removedBytes).toBeGreaterThan(0);
       expect(decisions.list()).toEqual([]);
       expect((await inspector.inspect()).held).toEqual([]);
@@ -1713,6 +1863,7 @@ describe("review detached worktree cleanup regressions", () => {
     let seedNow = Date.now() - WORKTREE_RETENTION_MS - 60_000;
     const seedDb = openStore(daemonPaths).db;
     const seedLedger = createLedger(seedDb, {
+      osSandboxed: () => true,
       now: () => seedNow,
       initialSeq: 1,
       pmHomeRoot: daemonPaths.pmHomeDir,
@@ -2197,6 +2348,7 @@ describe("review detached worktree cleanup regressions", () => {
     const seedNow = Date.now();
     const seedDb = openStore(daemonPaths).db;
     const seedLedger = createLedger(seedDb, {
+      osSandboxed: () => true,
       now: () => seedNow,
       initialSeq: 1,
       pmHomeRoot: daemonPaths.pmHomeDir,

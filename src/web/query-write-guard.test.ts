@@ -21,7 +21,6 @@ const WEB_DIR = resolve(import.meta.dirname);
 
 // Legacy modules that write the query cache without the shared generation. Counts may only fall; lower or delete an entry when you guard one.
 const LEGACY_UNGUARDED_WRITERS: Readonly<Record<string, number>> = {
-  "composer-suggest.ts": 3,
   "models.tsx": 1,
   "settings-model.ts": 1,
 };

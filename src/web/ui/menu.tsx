@@ -1,9 +1,10 @@
 import * as MenuPrimitive from "@radix-ui/react-dropdown-menu";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type * as React from "react";
 import { UI_TARGET } from "../../shared/ui-target.ts";
 import { readRootRemPx, useMobileShell } from "../shell-layout.ts";
 import { usePopupNavigation } from "../use-popup-navigation.ts";
+import { usePressScope } from "../use-press-guard.ts";
 import { useAreaMark } from "./area.tsx";
 import type { Icon } from "./icons.ts";
 import { useScrollArea } from "./scroll-area.ts";
@@ -203,8 +204,9 @@ export function moveCommand(items: readonly CommandItem[], active: string | null
 }
 
 /** The list that / and @ open over the message box. The box keeps the focus and moves the marked row. */
-export function CommandList({ id, label, items, active, onActive, onPick }: {
+export function CommandList({ id, label, items, active, onActive, onPick, fileState }: {
   id?: string;
+  fileState?: "ready" | "waiting" | undefined;
   label: string;
   items: readonly CommandItem[];
   active: string | null;
@@ -215,6 +217,15 @@ export function CommandList({ id, label, items, active, onActive, onPick }: {
   const listId = id ?? own;
   const list = useRef<HTMLDivElement>(null);
   const scroll = useScrollArea(list);
+  const area = useRef<HTMLDivElement>(null);
+  const height = useRef(0);
+  const guard = usePressScope(fileState ?? "");
+  useLayoutEffect(() => {
+    const el = area.current!;
+    // A tap meant for the old list must not reach the conversation underneath.
+    if (fileState === "ready") height.current = el.offsetHeight;
+    if (fileState === "waiting") el.style.height = `${height.current}px`;
+  }, [fileState]);
   useEffect(() => {
     const box = list.current;
     const row = box?.querySelector<HTMLElement>("[aria-selected='true']");
@@ -222,8 +233,11 @@ export function CommandList({ id, label, items, active, onActive, onPick }: {
     // scrollIntoView would also move the conversation behind the list.
     box.scrollTop = Math.min(Math.max(box.scrollTop, row.offsetTop + row.offsetHeight - box.clientHeight), row.offsetTop);
   }, [active]);
+  if (fileState === "waiting") {
+    return <div key="waiting" ref={area} aria-hidden="true" onPointerDown={(event) => event.preventDefault()} {...guard} />;
+  }
   return (
-    <div id={listId} role="listbox" aria-label={label} className="t-float t-menu" data-wide="">
+    <div ref={area} id={listId} role="listbox" aria-label={label} className="t-float t-menu" data-wide="" {...(fileState === "ready" ? guard : {})}>
       <div ref={scroll}>
         {items.length === 0 && <div className="t-menu-none" role="status">No matches</div>}
         {items.map((item) => (

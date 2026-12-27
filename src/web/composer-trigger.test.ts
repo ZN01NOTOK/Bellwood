@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ComposerSource, FILE_SEARCH_DEBOUNCE_MS, useComposerSuggest } from "./composer-suggest.ts";
 import { HUB_COMPOSER_COMMANDS } from "../shared/index.ts";
 import { detectComposerTrigger, insertSelection, leadingCommandEnd, rankCommands, rankMatches, removeLeadingCommand, splitPath, WORKER_COMMAND } from "./composer-trigger.ts";
-import { queryClient } from "./query-client.ts";
+import { advanceQueryGenerationsWithPrefix, queryClient } from "./query-client.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -219,7 +219,56 @@ describe("splitPath", () => {
 });
 
 describe("useComposerSuggest：@ 文件搜索缓存回收", () => {
-  it("连续多次不同搜索词触发 @ 文件搜索并卸载后，不在 QueryCache 中残留历史搜索条目", async () => {
+  it("drops a revoked search both before dispatch and after a slow response", async () => {
+    vi.useFakeTimers();
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    const files = vi.fn(async (query: string) => {
+      if (query === "slow") await held;
+      return { entries: [{ root: "/repo", path: query, insert: `@${query}` }], truncated: false };
+    });
+    const source = { commands: async () => [], files };
+    const hook = renderHook(
+      (value) => useComposerSuggest({ value, cursor: value.length, source, enabled: true, guardFileSelection: true, onReplace: () => {} }),
+      { initialProps: "@slow" },
+    );
+    const tick = () => act(() => vi.advanceTimersByTimeAsync(FILE_SEARCH_DEBOUNCE_MS + 1));
+    await tick();
+    expect(files).toHaveBeenCalledTimes(1);
+    advanceQueryGenerationsWithPrefix(queryClient, "");
+    finish();
+    await tick();
+    expect(hook.result.current.menu).toBeNull();
+    hook.rerender("@pending");
+    advanceQueryGenerationsWithPrefix(queryClient, "");
+    await tick();
+    expect(files).toHaveBeenCalledTimes(1);
+    hook.rerender("@fresh");
+    await tick();
+    expect(hook.result.current.menu?.items[0]?.insert).toBe("@fresh");
+  });
+
+  it("keeps previous mobile matches while typing but drops a stale empty list", async () => {
+    vi.useFakeTimers();
+    const source: ComposerSource = {
+      commands: async () => [],
+      files: async (query) => ({ entries: query === "a" ? [{ root: "/repo", path: "apple", insert: "@apple" }] : [], truncated: false }),
+    };
+    const hook = renderHook(
+      (value) => useComposerSuggest({ value, cursor: value.length, source, enabled: true, onReplace: () => {} }),
+      { initialProps: "@a" },
+    );
+    await act(() => vi.advanceTimersByTimeAsync(FILE_SEARCH_DEBOUNCE_MS + 1));
+    hook.rerender("@ab");
+    expect(hook.result.current.menu?.items[0]?.insert).toBe("@apple");
+    await act(() => vi.advanceTimersByTimeAsync(FILE_SEARCH_DEBOUNCE_MS + 1));
+    expect(hook.result.current.menu?.items).toEqual([]);
+    hook.rerender("@abc");
+    expect(hook.result.current.menu).toBeNull();
+    expect(hook.result.current.waitingForFiles).toBe(false);
+  });
+
+  it.each([false, true])("collects previous file searches (guardFileSelection=%s)", async (guardFileSelection) => {
     vi.useFakeTimers();
     const source: ComposerSource = {
       commands: async () => [],
@@ -233,7 +282,7 @@ describe("useComposerSuggest：@ 文件搜索缓存回收", () => {
       }),
     };
     const hook = renderHook(
-      ({ value }) => useComposerSuggest({ value, cursor: value.length, source, enabled: true, onReplace: () => {} }),
+      ({ value }) => useComposerSuggest({ value, cursor: value.length, source, enabled: true, guardFileSelection, onReplace: () => {} }),
       { initialProps: { value: "@q0" } },
     );
     for (let i = 0; i < 120; i++) {
@@ -244,5 +293,6 @@ describe("useComposerSuggest：@ 文件搜索缓存回收", () => {
     hook.unmount();
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(queryClient.getQueryCache().findAll({ queryKey: ["composer-files-search"] })).toHaveLength(0);
+    if (guardFileSelection) expect(queryClient.getQueryCache().findAll({ queryKey: ["composer-files"] })).toHaveLength(0);
   });
 });

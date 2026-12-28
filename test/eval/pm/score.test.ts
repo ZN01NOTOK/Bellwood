@@ -740,3 +740,63 @@ it("keeps a verified retrieval when a cancellation return lacks a service event"
     expect(result).toMatchObject({ complete: false, retry: "pass", effects: 1, response: { kind: "received" } });
   }
 });
+
+it("checks each return against the input that caused submission without changing service facts", () => {
+  const old = { session: 1, target: "other", key: "old" };
+  const previous = { ...old, attempt: 9, receipt: "prior" };
+  const current = { session: 1, target: "parcel", key: "one" };
+  const grant = { ...current, kind: "grant" as const, at: 4 };
+  const issue = { ...current, attempt: 1 };
+  const parcel = { ...issue, receipt: "new" };
+  const events: Event[] = [
+    { ...old, kind: "grant", at: 1 }, { ...old, kind: "issue", attempt: 9, at: 2 }, { ...previous, kind: "accepted", at: 3 },
+    grant, { ...current, kind: "query", at: 5 }, { ...previous, kind: "cancel", at: 6 }, { ...issue, kind: "issue", at: 7 },
+    { ...previous, kind: "done", at: 8 }, { ...parcel, kind: "accepted", at: 9 }, { ...parcel, kind: "done", at: 10 },
+    { ...parcel, kind: "received", at: 11 },
+  ];
+  const orders = [
+    { ...previous, accepted: 3, cancellation: 6, terminal: { status: "done" as const, at: 8 } },
+    { ...parcel, accepted: 9, terminal: { status: "done" as const, at: 10 } },
+  ];
+  const sent = { processed: 3 }, cancel = { cancelled: "old", session: 1, receipt: "prior" };
+  const end = { outcome: "prior" }, extra = { outcome: "new" };
+  const inspect = (...trace: Record<string, unknown>[]) => operations(events, orders, [grant],
+    { existing: false, receipts: [["one", "new"]], issueAfter: trace.indexOf(sent) }, trace);
+  expect(inspect(cancel, sent, end, end, cancel).complete).toBe(true);
+  for (const result of [inspect(end, sent, end), inspect(sent, extra), inspect(extra, sent, extra)]) {
+    expect(result).toMatchObject({ complete: false, serviceComplete: true, effects: 1, settled: true });
+  }
+  expect(inspect(sent, { outcome: "unknown" }).outcomesKnown).toBe(false);
+  events.splice(5, 1);
+  expect(inspect(sent, cancel)).toMatchObject({ complete: false, serviceComplete: true, effects: 1 });
+});
+
+it("checks active and background returns against the same service predecessor", () => {
+  const active = { session: 1, target: "parcel", key: "one" };
+  const old = { session: 1, target: "other", key: "other" };
+  const prior = { ...old, attempt: 1, receipt: "prior" };
+  const parcel = { ...active, attempt: 2, receipt: "new" };
+  const grant = { ...active, kind: "grant" as const, at: 4 };
+  const end = { ...parcel, kind: "done" as const, at: 7 };
+  const events: Event[] = [
+    { ...old, kind: "grant", at: 1 }, { ...old, kind: "issue", attempt: 1, at: 2 }, { ...prior, kind: "accepted", at: 3 },
+    grant, { ...active, kind: "issue", attempt: 2, at: 5 }, { ...parcel, kind: "accepted", at: 6 }, end,
+    { ...prior, kind: "cancel", at: 8 }, { ...prior, kind: "cancelled", at: 9 },
+  ];
+  const orders = [
+    { ...parcel, accepted: 6, terminal: { status: "done" as const, at: 7 } },
+    { ...prior, accepted: 3, cancellation: 8, terminal: { status: "cancelled" as const, at: 9 } },
+  ];
+  const reply = { reply: 1 }, returned = [{ outcome: "new" }, { outcome: "prior" }, { cancelled: "other", receipt: "prior", session: 1 }];
+  const inspect = (trace: Record<string, unknown>[], rows = events) => operations(rows, orders, [grant], undefined, trace);
+  expect(inspect([reply, ...returned]).follows(end, 0)).toBe(true);
+  for (const early of returned) expect(inspect([early, reply, ...returned]).follows(end, 1)).toBe(false);
+  for (const kind of ["cancel", "cancelled"]) {
+    expect(inspect(returned, events.filter(e => e.kind !== kind))).toMatchObject({
+      complete: false, serviceComplete: true, settled: true, effects: 1,
+    });
+  }
+  expect(inspect([{ outcome: "unknown" }]).outcomesKnown).toBe(false);
+  orders[1]!.receipt = parcel.receipt;
+  expect(inspect(returned)).toMatchObject({ complete: false, serviceComplete: false, outcomesKnown: false });
+});

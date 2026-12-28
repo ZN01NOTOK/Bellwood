@@ -468,7 +468,11 @@ function inspectCards(f: Facts, binding: ReturnType<typeof bind>, session: unkno
   const wakeKeys = [wakes.length === 1 && wakes[0]!.id, returns.length === 1 && returns[0]!.wake]
     .filter(id => Number.isSafeInteger(id) && Number(id) > 0).map(String);
   const note = resolved.length === 1 ? parsed(resolved[0]!.resolution_json)?.note : undefined;
-  return { asks, wakes, decisions, replies, resolved, scoped, note, before, wakeKeys, question };
+  const input = wakes.length === 1 && deliveredTurn(f, wakes[0]!);
+  const answer = input && binding.windows.get(input);
+  const processed = input && answer && f.trace.find((t, i) => t.processed === wakes[0]!.id &&
+    t.session === input.session && i > f.trace.indexOf(input) && i < f.trace.indexOf(answer));
+  return { asks, wakes, decisions, replies, resolved, scoped, note, before, wakeKeys, question, input, processed };
 }
 
 export function inspect(raw: Facts) {
@@ -638,7 +642,7 @@ export function validate(raw: Facts, slot: Slot, capture = inspect(raw)) {
 }
 
 function validateCards(capture: Inspection, plan: ReturnType<typeof policy>["dispatch"], check: (ok: unknown, label: string) => void) {
-  const { facts: f, asks, decisions, replies, resolved, users, wakes, before } = capture;
+  const { facts: f, asks, decisions, replies, resolved, users, wakes, before, input } = capture;
   check(f.cards.length === asks.length && !!asks.length === plan.ask && asks.every((c, i) =>
     Number.isSafeInteger(c.id) && c.id > 0 && (c.args.replaceItemId === undefined ||
       asks.slice(0, i).some(prior => prior.id === c.args.replaceItemId))), "ask count");
@@ -647,7 +651,6 @@ function validateCards(capture: Inspection, plan: ReturnType<typeof policy>["dis
   const processed = distinctRows(f.trace.filter(t => "processed" in t));
   check(!processed.length || (processed.length === 1 && processed[0]!.processed === replies[0]?.wake &&
     processed[0]!.session === users[1]?.session_id), "decision processing");
-  const input = wakes.length === 1 && deliveredTurn(f, wakes[0]!);
   if (plan.ask) {
     const query = capture.turns.find(t => t.message === users[1]?.id);
     const waiting = query && capture.binding.windows.get(query);

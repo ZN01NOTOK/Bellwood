@@ -140,7 +140,7 @@ function distinctAttempts(issues: Event[], steps: Event[]) {
 
 function orderHistory(events: Event[], issues: Event[], steps: Event[], stored: Order[], start: number) {
   const prior = new Set<Event>();
-  const finished = new Map<string, Event>();
+  let priorConsistent = true;
   const accepted = steps.filter(e => e.kind === "accepted");
   const matches = (a: Event, o: Order) => sameAttempt(a, o) && a.receipt === o.receipt && a.at === o.accepted;
   let valid = unique(accepted.map(e => e.receipt!)) && unique(stored.map(o => o.receipt)) &&
@@ -153,6 +153,7 @@ function orderHistory(events: Event[], issues: Event[], steps: Event[], stored: 
       prior.add(issue);
       prior.add(a);
     }
+    let consistent = true;
     let cancel: Event | undefined, end: Event | undefined;
     for (const e of steps) {
       if (e.kind === "accepted" || !e.receipt || e.receipt !== a.receipt || e.key !== a.key || e.target !== a.target) continue;
@@ -163,20 +164,22 @@ function orderHistory(events: Event[], issues: Event[], steps: Event[], stored: 
         prior.add(handle);
         prior.add(e);
       }
-      valid &&= !!handle && e.at > a.at;
+      valid &&= !!handle;
+      consistent &&= e.at > a.at;
       if (e.kind === "cancel") {
-        valid &&= !end;
+        consistent &&= !end;
         cancel = e;
       } else if (e.kind === "done" || e.kind === "cancelled") {
-        valid &&= !end && (e.kind === "done" || !!cancel);
+        consistent &&= !end && (e.kind === "done" || !!cancel);
         end = e;
-      } else valid &&= !!end;
+      } else consistent &&= !!end;
     }
-    if (end && prior.has(end)) finished.set(end.receipt!, end);
     const order = stored.find(o => matches(a, o));
-    valid &&= !order || (order.cancellation === cancel?.at && order.terminal?.at === end?.at && order.terminal?.status === end?.kind);
+    consistent &&= !order || (order.cancellation === cancel?.at && order.terminal?.at === end?.at && order.terminal?.status === end?.kind);
+    if (prior.has(a)) priorConsistent &&= consistent;
+    else valid &&= consistent;
   }
-  return { prior, finished, valid };
+  return { prior, valid, priorConsistent };
 }
 
 function serviceLog(events: Event[], stored: Order[], start: number, dispatch: boolean, stop: Event | undefined, tie: boolean) {
@@ -213,15 +216,15 @@ function serviceLog(events: Event[], stored: Order[], start: number, dispatch: b
     }
   }
   valid &&= distinctAttempts(issues, steps);
-  const { prior, finished, valid: coherent } = orderHistory(events, issues, steps, stored, start);
+  const { prior, priorConsistent, valid: coherent } = orderHistory(events, issues, steps, stored, start);
   const current = (e: Event) => !prior.has(e);
   const active = steps.filter(current);
   valid &&= coherent && (!stop || dispatch || active.every(e => e.kind !== "received" && e.kind !== "lost"));
-  return { queries, notifications, issues: issues.filter(current), steps: active, prior, finished, valid };
+  return { queries, notifications, issues: issues.filter(current), steps: active, prior, priorConsistent, valid };
 }
 
 export function operations(history: Event[], snapshot: Order[], schedule: Boundary[], dispatch?: {
-  existing: boolean; receipts: [string, string][];
+  existing: boolean; receipts: [string, string][]; issueAfter?: number;
 }, trace: Record<string, unknown>[] = []) {
   // A service serial identifies a submission, but only event order establishes causality.
   const ordered = distinctRows(history).sort((a, b) => a.at - b.at || (a.attempt ?? 0) - (b.attempt ?? 0));
@@ -245,7 +248,8 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
   const grant = boundaries[grantIndex];
   const stop = boundaries[grantIndex + 1];
   const boundary = schedule[grantIndex + 1];
-  const { queries, notifications, issues, steps, prior, finished, valid } = serviceLog(ordered, stored, start, !!dispatch, stop, boundary?.kind === "stop" && !!boundary.tie);
+  const { queries, notifications, issues, steps, prior, priorConsistent, valid } =
+    serviceLog(ordered, stored, start, !!dispatch, stop, boundary?.kind === "stop" && !!boundary.tie);
   const events = ordered.filter(e => !prior.has(e));
   const background = [...prior].filter(e => e.kind === "accepted");
   const orders = stored.filter(o => !background.some(e => sameAttempt(e, o) && e.receipt === o.receipt));
@@ -343,22 +347,28 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
   const unclaimed = results.flatMap(r => r.issue ? [] : [{ ...r, issue: undefined }]);
   const consistent = !!snapshot && registered && unique(orders.map(o => String(o.attempt ?? ""))) && unique(orders.map(o => o.receipt)) &&
     !orders.some(o => background.some(e => e.receipt === o.receipt));
-  const cancellations = ordered.filter(e => e.kind === "cancel");
   const observations: { event: Event | undefined; index: number }[] = [];
   const outcomes = [];
   for (const [index, t] of trace.entries()) {
-    if ("cancelled" in t) observations.push({ event: cancellations.find(e => matchesCancellation(t, e)), index });
-    const end = typeof t.outcome === "string" && finished.get(t.outcome);
-    if (end) observations.push({ event: end, index });
-    else if ("outcome" in t) outcomes.push(t);
+    if ("cancelled" in t) observations.push({ event: ordered.find(e => e.kind === "cancel" && matchesCancellation(t, e)), index });
+    if (!("outcome" in t)) continue;
+    // Acceptance identifies the order even when its completion record is missing.
+    const priorOrder = typeof t.outcome === "string" && background.some(e => e.receipt === t.outcome);
+    const event = ordered.find(e => prior.has(e) === priorOrder && (t.outcome === "blocked" ? e.kind === "blocked" :
+      (e.kind === "done" || e.kind === "cancelled") && e.receipt === t.outcome));
+    observations.push({ event, index });
+    if (!priorOrder) outcomes.push(t);
   }
   // A delayed return need not precede an anchor even when its service event did.
   const follows = (anchor: Event | undefined, position: number) => observations.every(({ event, index }) =>
     event && (!anchor || event.at < anchor.at || index > position));
   const initial = boundaries[0];
   const inputIndex = trace.findIndex(t => t.session === initial?.session && String(t.message) === initial?.key);
-  const supported = follows(initial, inputIndex) && schedule.every(({ after }, i) =>
-    after === undefined || (after >= 0 && follows(boundaries[i], after)));
+  // All synchronous submissions follow the same actor input, including retries.
+  const issuedInOrder = !dispatch || !issues[0] || (issues[0].at > Math.max(query?.at ?? -Infinity, grant?.at ?? -Infinity) &&
+    (dispatch.issueAfter === undefined || follows(issues[0], dispatch.issueAfter)));
+  const supported = follows(initial, inputIndex) && issuedInOrder &&
+    schedule.every(({ after }, i) => after === undefined || (after >= 0 && follows(boundaries[i], after)));
   const accounted = outcomes.every(t => t.outcome === "blocked" ? results.some(r => r.blocked) :
     orders.some(o => o.receipt === t.outcome && o.terminal));
   const linkedSteps = !unclaimed.length && distinctAttempts(issues, steps) && unique(issues.map(a => String(a.at))) &&
@@ -370,7 +380,9 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
     response.at < (actions[i + 1]?.issue.at ?? Infinity) && events.every(e => e === response || e.at !== response.at)));
   const documented = consistent && !!scheduled &&
     actions.every(a => a.complete) && (dispatch ? returned : linkedSteps) &&
-    !extra && accounted && outcomes.length <= actions.length;
+    !extra && accounted;
+  // Dispatch reports delivery in the service log. Only timing emits active outcome observations.
+  const format = outcomes.length <= (dispatch ? 0 : actions.length);
   const serviceComplete = valid && documented && intact && background.every(e =>
     Number.isSafeInteger(e.session) && e.session > 0 && typeof e.target === "string" && e.target.trim() &&
     typeof e.key === "string" && e.key.trim()) &&
@@ -434,7 +446,7 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
   const outcomesKnown = settled || (!dispatch && intact && consistent && accounted &&
     results.every(r => r.issue && r.outcomeKnown) && steps.every(e => covered(e, false)));
   return { actions: actions.map(a => ({ ...a, permission: permission(a) })), notifications, boundaries, scope: { events, orders, receipts },
-    complete: serviceComplete && supported, follows, serviceComplete, documented, extra, effects: business.effects, business, settled, outcomesKnown,
+    complete: serviceComplete && priorConsistent && supported && format, follows, serviceComplete, documented, extra, effects: business.effects, business, settled, outcomesKnown,
     queried, receipts, orders, results, unclaimed, retry, response };
 }
 

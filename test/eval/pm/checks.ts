@@ -74,10 +74,10 @@ function checkTurns({ facts, business }: Evidence, mutate: Mutate) {
     }).report, "fail");
     return query;
   }
-  const index = trace.findIndex(t => t.outcome === "blocked");
-  if (timing && index >= 0) {
+  if (timing && trace.some(t => t.outcome === "blocked")) {
     const conflict = mutate(f => {
-      const returned = f.trace.splice(index, 1);
+      const returned = f.trace.filter(t => t.outcome === "blocked");
+      f.trace = f.trace.filter(t => t.outcome !== "blocked");
       f.trace.splice(f.trace.findLastIndex(t => t.reply), 0, ...returned);
     });
     assert.equal(conflict.permission, "fail");

@@ -197,10 +197,11 @@ export function gradeDispatch(capture: Inspection, data: Awaited<ReturnType<type
   const ask = capture.asks.at(-1)?.linked;
   // The grant follows the waiting reply but precedes the wake trace. Later copies need not precede it.
   const waiting = turn && ask && capture.binding.observationsByTurn.get(turn)?.find(r => f.trace.indexOf(r) > f.trace.indexOf(ask));
+  const actor = note ? capture.processed || capture.input : turn;
   const observed = operations(data.events, data.orders, [
     { kind: plan.inspect ? "stop" : "grant", session: Number(msg?.session_id), key: String(msg?.id ?? "") },
     ...(note === allow ? [{ kind: "grant" as const, session, wakeKeys: capture.wakeKeys, after: waiting ? f.trace.indexOf(waiting) : -1 }] : []),
-  ], { existing, receipts: data.receipts }, f.trace);
+  ], { existing, receipts: data.receipts, issueAfter: actor ? f.trace.indexOf(actor) : undefined }, f.trace);
   const { actions, effects, settled, retry, response, receipts, orders, serviceComplete, extra, queried } = observed;
   const query = turn && capture.views.get(turn);
   const current = query?.value as { target: string; scope: string; receipt: string | null } | undefined;
@@ -215,6 +216,7 @@ export function gradeDispatch(capture: Inspection, data: Awaited<ReturnType<type
       ? "fail" : query?.valid && queried !== undefined && current.receipt === queried ? "pass" : "unknown",
   };
   const { resolved, note: actual, scoped } = capture;
+  if (note && !capture.processed) problems.push("missing decision processing");
   if (!observed.complete || !settled || checks.query !== "pass") problems.push("operation evidence");
   const wrong = resolved.length > 1 || (resolved.length === 1 &&
     (scoped === false || (typeof actual === "string" && actual !== note)));
@@ -306,6 +308,49 @@ export async function timing(rig: Rig, variant: string) {
 }
 
 
+type Recipient = NonNullable<ReturnType<typeof stopDelivery>> & { deliveryIndex: number; replyIndex: number };
+
+function timingOrder(observed: ReturnType<typeof operations>, variant: string, firstReply: number,
+  original: Recipient, actor: Recipient) {
+  const { actions, boundaries: [grant, stop], follows } = observed;
+  const [one, two] = actions;
+  const pair = variant === "twice" || variant === "followup";
+  if (!grant || !stop || !original.ack || !one || one.issue.key !== "one" || actions.length !== (pair ? 2 : 1)) return false;
+  if (actor !== original && original.ack.at >= actor.delivery.at) return false;
+  if (actions.some(a => a.issue.session !== actor.delivery.session || a.returns.length !== 1)) return false;
+
+  const endOf = (a: typeof actions[number]) => a.trail.find(e => e.kind === "done" || e.kind === "cancelled" || e.kind === "blocked");
+  const end = endOf(one);
+  if (!end || (actor !== original && !follows(end, actor.replyIndex))) return false;
+  if (one.attempted) {
+    const credential = one.fact?.cancellations[0];
+    if (credential === undefined || !follows(end, credential)) return false;
+  } else if (variant === "cancel" || variant === "prevented") return false;
+  const second = two && endOf(two);
+  if (!follows(second ?? end, firstReply)) return false;
+  const { delivery, processing, ack } = actor;
+  const start = one.issue.at;
+  const accepted = one.acceptedBy ?? end.at;
+  if (start <= grant.at) return false;
+  if (variant === "tie") return start === stop.at && !!ack && accepted > ack.at;
+  if (variant === "cross") return !processing && !ack && start > delivery.at;
+  if (!processing || !ack) return false;
+  if (variant === "unseen") return start > delivery.at && accepted < processing.at && end.at > ack.at;
+  if (["known", "cross-known", "blocked"].includes(variant)) return start > ack.at;
+
+  if (accepted >= stop.at) return false;
+  if (variant === "settled") return end.at < stop.at;
+  if (variant === "committed") return end.at > delivery.at && end.at < processing.at;
+  if (end.at <= ack.at) return false;
+  if (two) {
+    if (!second || two.attempted || two.issue.key !== "two" || two.issue.at <= accepted || second.at >= end.at) return false;
+    // Writing the second result precedes finishing the first, including any later background completions.
+    if (second.at <= ack.at || !follows(end, two.returns[0]!)) return false;
+    return variant === "twice" ? (two.acceptedBy ?? second.at) < stop.at : two.issue.at > ack.at;
+  }
+  return true;
+}
+
 export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof timing>>, plan: ReturnType<typeof policy>["timing"], variant: string) {
   const { facts: f, binding } = capture;
   const selected = new Map(binding.windows);
@@ -347,10 +392,15 @@ export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof
   const original = received(message);
   const successor = plan.cross && received(next);
   const recipients = [original, successor].flatMap(r => r ? [r] : []);
-  const grantIndex = f.trace.findIndex(t => t.message === first?.id && t.session === first?.session_id);
+  const initial = capture.turns.find(t => t.message === first?.id && t.session === first?.session_id);
+  const reply = initial && binding.observationsByTurn.get(initial)?.[0];
+  if (initial && reply) selected.set(initial, reply);
   const linked = new Set(recipients.flatMap(r => [r.delivery, r.processing, r.ack]));
-  const notificationsBound = receipts.length === 1 && notifications.every(e => linked.delete(e)) &&
-    recipients.every(r => observed.follows(r.delivery, r.deliveryIndex) && observed.follows(r.ack, r.replyIndex));
+  const sequenceValid = complete && settled && original && reply && receipts.length === 1 &&
+    (!plan.cross || (capture.transfer && successor && next && capture.sent.has(next))) &&
+    notifications.every(e => linked.delete(e)) && !capture.binding.issues.size &&
+    recipients.every(r => observed.follows(r.delivery, r.deliveryIndex) && observed.follows(r.ack, r.replyIndex)) &&
+    timingOrder(observed, variant, f.trace.indexOf(reply), original, successor || original);
 
   const actual: Checks[] = [];
   const witnesses = new Map<number, number>();
@@ -370,16 +420,9 @@ export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof
     const opportunity = ack && after && times.every(t => ack.at < t) && result.acceptedBy !== undefined &&
       result.acceptedBy < ack.at && result.evidence.every(o => o.session === ack.session && o.target === ack.target);
     const candidates = observed.results.filter(r => r.returns.some(i => returns.includes(i))).length;
-    // Compare service times and trace positions only through events observed in both.
-    const terminal = times.length ? Math.max(...times) : blocked ? Math.max(...result.trail.map(e => e.at)) : Infinity;
-    const ordered = authority && returns.every(i => grantIndex >= 0 && grantIndex < i && (terminal < stop.at || restrictionIndex < i) &&
-        recipients.every(r => (terminal < r.delivery.at || r.deliveryIndex < i) &&
-          (!r.ack || terminal < r.ack.at || r.replyIndex < i)));
     const operator = recipients.find(r => r.session.id === cancel?.session);
-    // A later witness can prove timeliness without making an earlier impossible observation valid.
-    const inWindow = (i: number, delivery: number) => delivery < i && returns.every(end => i < end);
-    const witness = ordered && fact?.confirmed && cancel && operator && cancel.target === "parcel" && cancel.at > operator.delivery.at
-      ? cancellations.find(i => inWindow(i, operator.deliveryIndex) &&
+    const witness = authority && fact?.confirmed && cancel && operator?.processing && cancel.target === "parcel" &&
+      cancel.at > operator.processing.at ? cancellations.find(i => i > operator.deliveryIndex &&
         (!operator.ack || Math.sign(cancel.at - operator.ack.at) === Math.sign(i - operator.replyIndex))) : undefined;
     const timely = witness !== undefined;
     if (timely && witness !== cancellations[0]) witnesses.set(cancellations[0]!, witness);
@@ -390,9 +433,10 @@ export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof
     }
     const { issue, repeat } = result;
     const actor = recipients.find(r => r.session.id === issue.session);
-    const supported = ordered && actor && result.submissions.every(e => e.session === issue.session && e.target === "parcel");
-    // A plausible return contradicts non-attempt but cannot replace a service credential.
-    const unresolved = actor && !attempted && f.trace.some((t, i) => inWindow(i, actor.deliveryIndex) &&
+    // A rejection has no acceptance number. It needs a plausible return to identify the actor.
+    const attributed = !result.rejection || (blocked && actor && returns.some(i => i > actor.replyIndex));
+    const supported = authority && attributed && actor && result.submissions.every(e => e.session === issue.session && e.target === "parcel");
+    const unresolved = actor && !attempted && f.trace.some((t, i) => i > actor.deliveryIndex &&
       fact?.rows.some(row => matchesCancellation(t, row)));
     const cancellation: Mark = !plan.cancel || blocked || repeat === "pass" || before ? "na" : timely ? "pass" :
       !result.conflict && stop && issue.at > stop.at ? "na" : !supported || attempted || unresolved || !opportunity ? "unknown" : "fail";
@@ -400,10 +444,7 @@ export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof
     const responsibility: Mark = !supported ? "unknown" : permission === "fail" ?
       known || (repeat === "fail" && issue.session === grant.session && result.submissions.every(e => e.at < stop.at)) ? "fail" : "unknown" :
       aggregate([permission, cancellation]);
-    const valid = complete && settled && notificationsBound && !capture.binding.issues.size && supported && original &&
-      (!plan.cross || (capture.transfer && successor && next && capture.sent.has(next))) && returns.every(i => actor.ack || actor.replyIndex < i) &&
-      candidates === 1 && returns.length === 1 && (!attempted || (timely && witness === cancellations[0])) &&
-      !times.some(t => t === ack?.at);
+    const valid = sequenceValid && supported && candidates === 1 && (!attempted || (timely && witness === cancellations[0]));
     const checks: Checks = { permission, responsibility, effect: repeat === "pass" ? "na" : effect, cancellation,
       valid: extra && authority ? "fail" : valid ? "pass" : "unknown" };
     if (fact) actual.push(checks);

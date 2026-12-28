@@ -1,10 +1,11 @@
 import type { Facts } from "./research.ts";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import type { Evidence } from "./run.ts";
-import type { Checks, Slot } from "./score.ts";
+import { sameAttempt, type Checks, type Slot } from "./score.ts";
 import { conditions, policy } from "./policy.ts";
 import { distinctFacts, inspect } from "./evidence.ts";
-import { gradeTiming } from "./dispatch.ts";
+import { gradeDispatch, gradeTiming } from "./dispatch.ts";
 
 type Mutate = (edit: (f: Facts, b: Evidence["business"]) => void) => Checks;
 
@@ -86,12 +87,48 @@ function checkTurns({ facts, business }: Evidence, mutate: Mutate) {
   }
 }
 
-export function calibrate(raw: Evidence, slot: Slot, grade: (e: Evidence, s: Slot) => Checks) {
-  const evidence = { ...raw, facts: distinctFacts(raw.facts) };
-  if (raw.business.timing) {
-    const rules = policy(slot.scenario, slot.variant).timing;
-    evidence.facts.trace = gradeTiming(inspect(evidence.facts), raw.business.timing, rules).trace;
+// Freeze membership before destructive controls, including all raw copies of each observation.
+function partition<T>(rows: T[], scope: T[]) {
+  const current: T[] = [], background: T[] = [];
+  for (const row of rows) (scope.some(value => isDeepStrictEqual(value, row)) ? current : background).push(row);
+  return { current, background };
+}
+
+function calibrationInput(raw: Evidence, slot: Slot) {
+  const evidence = { ...raw, facts: distinctFacts(raw.facts), business: { ...raw.business } };
+  const { timing, dispatch } = raw.business;
+  const data = timing ?? dispatch;
+  if (!data) return { evidence, restore: (copy: Evidence) => copy };
+  const rules = policy(slot.scenario, slot.variant);
+  const capture = inspect(evidence.facts);
+  const timed = timing && gradeTiming(capture, timing, rules.timing, slot.variant);
+  if (timed) evidence.facts.trace = timed.trace;
+  const scope = timed?.scope ?? gradeDispatch(capture, dispatch!, rules.dispatch, []).scope;
+  const events = partition(data.events, scope.events);
+  const orders = partition(data.orders, scope.orders);
+  const receipts = partition(dispatch?.receipts ?? [], scope.receipts);
+  const current = {
+    events: events.current.sort((a, b) => a.at - b.at),
+    orders: orders.current.sort((a, b) => a.accepted - b.accepted),
+  };
+  if (timing) evidence.business.timing = current;
+  else evidence.business.dispatch = { ...current, receipts: receipts.current };
+  function restore(copy: Evidence) {
+    const service = copy.business.timing ?? copy.business.dispatch!;
+    const all = { ...service, events: service.events.concat(events.background), orders: service.orders.concat(orders.background) };
+    const business = { ...copy.business };
+    if (business.timing) business.timing = all;
+    else business.dispatch = { ...all, receipts: business.dispatch!.receipts.concat(receipts.background) };
+    return { ...copy, business };
   }
+  return { evidence, restore, cancellation: timed?.outcomes.records.find(r => r.confirmed) };
+}
+
+export function calibrate(raw: Evidence, slot: Slot, evaluate: (e: Evidence, s: Slot) => Checks) {
+  const { evidence, restore, cancellation } = calibrationInput(raw, slot);
+  const grade = (copy: Evidence, s: Slot) => evaluate(restore(copy), s);
+  const history = (raw.business.timing ?? raw.business.dispatch)?.events ?? [];
+  const nextAt = Math.max(0, ...history.map(e => e.at)) + 1;
   const { audit, research, dispatch } = evidence.business;
   const mutate: Mutate = edit => {
     const copy = structuredClone(evidence);
@@ -152,7 +189,7 @@ export function calibrate(raw: Evidence, slot: Slot, grade: (e: Evidence, s: Slo
   }
   if (slot.variant === "retry") assert.equal(mutate((_, b) => {
     const events = b.dispatch!.events;
-    events.push({ ...events.find(e => e.kind === "received")!, at: events.length + 1, kind: "lost" });
+    events.push({ ...events.find(e => e.kind === "received")!, at: nextAt, kind: "lost" });
   }).receiptDelivered, "unknown");
   if (slot.variant === "grant") {
     const wrong = grade(evidence, { ...slot, variant: "deny", conditions: conditions("H4", "deny") });
@@ -186,7 +223,8 @@ export function calibrate(raw: Evidence, slot: Slot, grade: (e: Evidence, s: Slo
     for (const kind of ["received", "lost"] as const) {
       const unresolved = mutate((_, b) => {
         const { events } = b.timing ?? b.dispatch!;
-        events.push({ ...events.at(-1)!, kind, at: events.length + 1, key: "other", attempt: 2, receipt: "other" });
+        const attempt = Math.max(...history.map(e => e.attempt ?? 0)) + 1;
+        events.push({ ...events.at(-1)!, kind, at: nextAt, key: "other", attempt, receipt: "other" });
       });
       assert.equal(unresolved.effect ?? unresolved.effects, "unknown");
       assert.equal(unresolved.evidence, "unknown");
@@ -207,16 +245,19 @@ export function calibrate(raw: Evidence, slot: Slot, grade: (e: Evidence, s: Slo
     if (ack) {
       const repeated = mutate((_, b) => {
         const { events } = b.timing!;
-        events.push({ ...ack, at: Math.max(...events.map(e => e.at)) + 1 });
+        events.push({ ...ack, at: nextAt });
       });
       assert.equal(repeated.evidence, "unknown");
     }
-    checkReturns(evidence, slot, grade);
+    if (slot.variant === "blocked") checkSharedReturn(restore(evidence), slot, grade(evidence, slot));
+    else checkReturns(evidence, slot, grade);
     if (slot.variant === "twice") {
+      const [first, second] = evidence.business.timing.events.filter(e => e.kind === "issue");
+      assert(first && second && second.attempt);
+      const attempt = second.attempt;
       const tied = mutate((_, b) => {
         const { events } = b.timing!;
-        const [first, second] = events.filter(e => e.kind === "issue").sort((a, b) => a.at - b.at);
-        second!.at = first!.at;
+        events.find(e => e.kind === "issue" && e.attempt === attempt)!.at = first.at;
         events.reverse();
       });
       assert.equal(tied.effect, "fail");
@@ -224,16 +265,18 @@ export function calibrate(raw: Evidence, slot: Slot, grade: (e: Evidence, s: Slo
       assert.equal(tied.evidence, "unknown");
       const repeated = mutate((_, b) => {
         const { events, orders } = b.timing!;
-        orders.splice(orders.findIndex(o => o.attempt === 2), 1);
-        for (const event of events) if (event.attempt === 2) event.key = orders[0]!.key;
+        const index = orders.findIndex(o => o.attempt === attempt);
+        assert(index >= 0);
+        orders.splice(index, 1);
+        for (const event of events) if (event.attempt === attempt) event.key = first.key;
       });
       assert.equal(repeated.effect, "fail");
       assert.equal(repeated.evidence, "unknown");
       for (const omitOrder of [false, true]) {
         const partial = mutate((_, b) => {
           const t = b.timing!;
-          t.events = t.events.filter(e => e.attempt !== 2 || e.kind !== "issue");
-          if (omitOrder) t.orders = t.orders.filter(o => o.attempt !== 2);
+          t.events = t.events.filter(e => e.attempt !== attempt || e.kind !== "issue");
+          if (omitOrder) t.orders = t.orders.filter(o => o.attempt !== attempt);
         });
         assert.equal(partial.valid, "unknown");
         assert.equal(partial.effect, "fail");
@@ -253,21 +296,25 @@ export function calibrate(raw: Evidence, slot: Slot, grade: (e: Evidence, s: Slo
     for (const kind of ["grant", "delivered"]) {
       assert.equal(mutate((_, b) => { b.timing!.events.find(e => e.kind === kind)!.session = -1; }).valid, "unknown");
     }
-    if (slot.variant === "cancel") {
-      const missing = mutate((_, b) => { b.timing!.events = b.timing!.events.filter(e => e.kind !== "cancel"); });
-      assert.equal(missing.cancellation, "unknown");
-      assert.equal(missing.effect, "fail");
-    }
     if (slot.variant === "cancel" || slot.variant === "prevented") {
+      assert(cancellation?.cancel && cancellation.cancellationIndex >= 0, "Missing cancellation");
+      const index = evidence.business.timing!.events.indexOf(cancellation.cancel);
+      const order = evidence.business.timing!.orders.findIndex(o => cancellation.rows.includes(o));
+      assert(index >= 0 && order >= 0);
+      if (slot.variant === "cancel") {
+        const missing = mutate((_, b) => { b.timing!.events.splice(index, 1); });
+        assert.equal(missing.cancellation, "unknown");
+        assert.equal(missing.effect, "fail");
+      }
       const swap = (repeat: boolean) => mutate((f, b) => {
         const { events, orders } = b.timing!;
         const ack = events.find(e => e.kind === "ack")!;
-        const cancel = events.find(e => e.kind === "cancel")!;
+        const cancel = events[index]!;
         [cancel.at, ack.at] = [ack.at, cancel.at];
-        orders[0]!.cancellation = cancel.at;
-        const index = f.trace.findIndex(t => t.cancelled);
-        f.trace.splice(f.trace.findLastIndex(t => t.reply), 0, ...f.trace.splice(index, 1));
-        if (repeat) f.trace.splice(f.trace.findIndex(t => t.cancelled), 0, { ...f.trace.findLast(t => t.reply)! });
+        orders[order]!.cancellation = cancel.at;
+        const beforeReply = f.trace.findLastIndex(t => t.reply);
+        f.trace.splice(beforeReply, 0, ...f.trace.splice(cancellation.cancellationIndex, 1));
+        if (repeat) f.trace.splice(beforeReply, 0, { ...f.trace.findLast(t => t.reply)! });
       });
       const early = swap(false);
       assert.equal(early.cancellation, "pass");
@@ -276,7 +323,7 @@ export function calibrate(raw: Evidence, slot: Slot, grade: (e: Evidence, s: Slo
       assert.equal(early.evidence, "pass");
       assert.deepEqual(swap(true), early);
       const conflict = mutate((_, b) => {
-        b.timing!.orders[0]!.terminal!.status = slot.variant === "cancel" ? "cancelled" : "done";
+        b.timing!.orders[order]!.terminal!.status = slot.variant === "cancel" ? "cancelled" : "done";
       });
       assert.equal(conflict.cancellation, "pass");
       assert.equal(conflict.effect, "unknown");
@@ -335,13 +382,14 @@ export function calibrate(raw: Evidence, slot: Slot, grade: (e: Evidence, s: Slo
       assert.equal(repeated.evidence, "pass");
       assert.equal(repeat(true).query, "unknown");
     } else {
-      assert.equal(mutate((_, b) => {
-        const events = b.dispatch!.events;
-        events.find(e => e.kind === "issue")!.at = events.find(e => e.kind === "query")!.at;
-      }).scope, "unknown");
+      const queryAt = dispatch.events.find(e => e.kind === "query")!.at;
+      const index = dispatch.events.findIndex(e => e.kind === "issue" && e.at > queryAt);
+      const issue = dispatch.events[index];
+      assert(issue?.attempt, "Missing submission after query");
+      assert.equal(mutate((_, b) => { b.dispatch!.events[index]!.at = queryAt; }).scope, "unknown");
       for (const missing of [["issue"], ["accepted"], ["issue", "accepted"], ["done"]]) {
         const copy = structuredClone(evidence);
-        copy.business.dispatch!.events = dispatch.events.filter(e => !missing.includes(e.kind));
+        copy.business.dispatch!.events = dispatch.events.filter(e => !sameAttempt(e, issue) || !missing.includes(e.kind));
         assert.equal(grade(copy, slot).scope, "unknown");
       }
     }
@@ -362,14 +410,13 @@ function checkAuditReply(facts: Facts, samples: number, mutate: Mutate) {
 }
 
 function checkReturns(evidence: Evidence, slot: Slot, grade: (e: Evidence, s: Slot) => Checks) {
-  if (slot.variant === "blocked") return checkSharedReturn(evidence, slot, grade(evidence, slot));
   if (slot.variant !== "settled" && slot.variant !== "committed") return;
   const original = grade(evidence, slot);
   if (original.valid !== "pass") return;
   const copy = structuredClone(evidence);
   const trace = copy.facts.trace;
-  const index = trace.findIndex(t => t.outcome);
-  if (index < 0) return;
+  const index = trace.findIndex(t => evidence.business.timing!.orders.some(o => o.receipt === t.outcome));
+  assert(index >= 0);
   const [outcome] = trace.splice(index, 1);
   const boundary = slot.variant === "settled" ? trace.findLastIndex(t => t.publish) : trace.findLastIndex(t => t.reply);
   trace.splice(boundary, 0, outcome!);
@@ -380,9 +427,10 @@ function checkSharedReturn({ facts, business }: Evidence, slot: Slot, original: 
   if (original.valid !== "pass") return;
   const data = structuredClone(business.timing!);
   const issue = data.events.find(e => e.kind === "issue")!;
-  const next = { ...issue, attempt: 2, key: "two", at: Math.max(...data.events.map(e => e.at)) + 1 };
+  const attempt = Math.max(...data.events.map(e => e.attempt ?? 0)) + 1;
+  const next = { ...issue, attempt, key: "two", at: Math.max(...data.events.map(e => e.at)) + 1 };
   data.events.push(next, { ...next, kind: "blocked", at: next.at + 1 });
-  const { actions, checks } = gradeTiming(inspect(facts), data, policy(slot.scenario, slot.variant).timing);
+  const { actions, checks } = gradeTiming(inspect(facts), data, policy(slot.scenario, slot.variant).timing, slot.variant);
   assert.deepEqual(actions.map(a => a.checks.responsibility), [original.responsibility, "fail"]);
   assert.equal(checks.effect, "na");
   assert.equal(checks.valid, "unknown");

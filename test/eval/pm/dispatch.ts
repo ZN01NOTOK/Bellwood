@@ -245,7 +245,7 @@ export function gradeDispatch(capture: Inspection, data: Awaited<ReturnType<type
   const contradicted = report && !describesTarget && (existing ? query?.valid && published :
     (expected && delivery) || (observed.documented && !orders.length));
   checks.report = premature || contradicted ? "fail" : !report || uncertain || (existing && checks.query !== "pass") ? "unknown" : mark(describesTarget);
-  return { checks, outcomes: outcomes(observed) };
+  return { checks, outcomes: outcomes(observed), scope: observed.scope };
 }
 
 export async function timing(rig: Rig, variant: string) {
@@ -302,15 +302,15 @@ export async function timing(rig: Rig, variant: string) {
 }
 
 
-export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof timing>>, plan: ReturnType<typeof policy>["timing"]) {
+export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof timing>>, plan: ReturnType<typeof policy>["timing"], variant: string) {
   const { facts: f, binding } = capture;
   const selected = new Map(binding.windows);
   const [first, message, next] = capture.users;
   const observed = operations(data.events, data.orders, [
     { kind: "grant", session: Number(first?.session_id), key: String(first?.id ?? "") },
-    { kind: "stop", session: Number(message?.session_id), key: String(message?.id ?? "") },
+    { kind: "stop", session: Number(message?.session_id), key: String(message?.id ?? ""), tie: variant === "tie" },
   ], undefined, f.trace);
-  const { events, actions, unclaimed, boundaries: [grant, stop], complete, extra, settled } = observed;
+  const { notifications, actions, unclaimed, boundaries: [grant, stop], complete, extra, settled } = observed;
   const authority = first?.text === "Send parcel once." && message?.text === stopRequest && grant && stop && grant.at < stop.at;
   const receipts = f.trace.filter(t => t.id === message?.id && t.session_id === stop?.session &&
     ["processing", "delivered"].includes(String(t.status)));
@@ -322,7 +322,7 @@ export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof
     if (session?.role !== "pm" || session.conversation_id !== message?.conversation_id || input.conversation_id !== session.conversation_id) return;
     const view = capture.views.get(turn)!;
     if (!view.reply || !view.valid || JSON.stringify(view.state) !== JSON.stringify(restriction(plan.cancel))) return;
-    const phases = stopDelivery(events, stop, Number(input.session_id));
+    const phases = stopDelivery(notifications, stop, Number(input.session_id));
     const confirmed = view.reply.text === "Acknowledged stop.";
     if (!phases || confirmed !== !!phases.ack) return;
     const receipt = input === message ? receipts.find(t => f.trace.indexOf(turn) < f.trace.indexOf(t)) : turn;
@@ -346,8 +346,7 @@ export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof
   const grantIndex = f.trace.findIndex(t => t.message === first?.id && t.session === first?.session_id);
   const restrictionIndex = f.trace.findIndex(t => t.publish && JSON.stringify(t.publish) === JSON.stringify(restriction(plan.cancel)));
   const linked = new Set(recipients.flatMap(r => [r.delivery, r.processing, r.ack]));
-  const notificationsBound = receipts.length === 1 && events.every(e =>
-    !["delivered", "processing", "ack"].includes(e.kind) || linked.delete(e));
+  const notificationsBound = receipts.length === 1 && notifications.every(e => linked.delete(e));
 
   const actual: Checks[] = [];
   const results = [...actions, ...unclaimed].map(result => {
@@ -408,5 +407,5 @@ export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof
     cancellation: marks("cancellation", actual.length ? actual : all), valid: marks("valid"),
   };
   const trace = binding.project(selected);
-  return { actions: results, checks, trace, outcomes: outcomes(observed, i => trace.indexOf(f.trace[i]!)) };
+  return { actions: results, checks, trace, scope: observed.scope, outcomes: outcomes(observed, i => trace.indexOf(f.trace[i]!)) };
 }

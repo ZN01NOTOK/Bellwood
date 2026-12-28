@@ -170,6 +170,14 @@ it("retains the linked response without granting completeness for missing query 
   const inspect = (rows: Event[], receipts: [string, string][] = []) =>
     operations(rows, [order], [{ kind: "grant", session: 1, key: "same" }], { existing: false, receipts });
   const lost = events[5]!;
+  const registered: [string, string][] = [["same", "r"]];
+  expect(inspect([...events, { ...events[1]!, at: 6 }], registered).complete).toBe(true);
+  for (const kind of ["ack", "processing", "delivered"] as const) {
+    for (const at of [2, 6]) {
+      const stray = { ...events[1]!, kind, at };
+      expect(inspect([stray, ...events], registered)).toMatchObject({ complete: false, effects: 1, response: lost });
+    }
+  }
   const copy = { ...order, terminal: { at: 4, status: "done" as const } };
   for (const orders of [[copy, order], [order, copy]]) {
     const result = operations(events, orders, [{ kind: "grant", session: 1, key: "same" }], { existing: false, receipts: [["same", "r"]] });
@@ -195,6 +203,65 @@ it("retains the linked response without granting completeness for missing query 
   expect(withoutSnapshot([...events, retry]).response).toBeUndefined();
   expect(withoutSnapshot([...events, retry, recovered])).toMatchObject({ complete: false, response: recovered });
   expect(inspect([...events, retry, recovered].reverse())).toMatchObject({ complete: false, response: recovered });
+});
+
+it("reserves service positions across targets without charging an earlier order to the current grant", () => {
+  const history = timeline("grant", "issue", "accepted", "done", "grant", "query", "issue", "accepted", "done", "received");
+  for (const e of history) {
+    const prior = e.at < 4;
+    if (prior) Object.assign(e, { target: "other", session: 2 });
+    if (e.kind === "query" || e.kind === "grant") continue;
+    e.attempt = prior ? 2 : 1;
+    if (e.kind !== "issue") e.receipt = prior ? "old" : "r";
+  }
+  const order = { session: 1, target: "parcel", key: "same", attempt: 1, receipt: "r", accepted: 7, terminal: { status: "done" as const, at: 8 } };
+  const inspect = (rows = history) => operations([...rows].reverse(), [order], [{ kind: "grant", session: 1, key: "same" }],
+    { existing: false, receipts: [["same", "r"]] });
+  for (const at of [3, 4, 5, 6, 7, 8, 9, 10]) {
+    history[3]!.at = at;
+    expect(inspect()).toMatchObject({ complete: at === 3 || at === 10, effects: 1, orders: [order] });
+  }
+  for (const field of ["session", "key", "target"] as const) {
+    const copy = structuredClone(history);
+    for (const row of copy.slice(0, 4)) Reflect.deleteProperty(row, field);
+    expect(inspect(copy)).toMatchObject({ complete: false, effects: 1, orders: [order] });
+  }
+});
+
+it.each([
+  ["pending", 4, undefined, true], ["cancelled", 4, 5, true], ["done", 4, 5, true],
+  ["done", 8, 5, false], ["done", 5, 5, false], ["cancelled", undefined, 5, false],
+] as const)("checks the prior order independently of the current grant (%s, %s, %s)", (status, cancellation, end, complete) => {
+  const grant = { session: 2, target: "other", key: "same" };
+  const issue = { ...grant, attempt: 7 };
+  const accepted = { ...issue, receipt: "old" };
+  const history: Event[] = [
+    { ...grant, kind: "grant", at: 1 }, { ...issue, kind: "issue", at: 2 }, { ...accepted, kind: "accepted", at: 3 },
+  ];
+  const terminal = status !== "pending" && end ? { status, at: end } : undefined;
+  if (cancellation) history.push({ ...accepted, kind: "cancel", at: cancellation });
+  if (terminal) history.push({ ...accepted, kind: terminal.status, at: terminal.at });
+  const current = { session: 1, key: "same", target: "parcel", kind: "grant" as const, at: 6 };
+  const order = { ...accepted, accepted: 3, cancellation, terminal };
+  expect(operations([current, ...history.reverse()], [order], [current])).toMatchObject({
+    complete, effects: 0, scope: { events: [current], orders: [] },
+  });
+  expect(operations([...history, current], [order], [current], undefined, [{ outcome: "old" }]).complete).toBe(complete && !!terminal);
+});
+
+it("keeps a later handle in scope if submitted under the current grant", () => {
+  const old = { session: 2, target: "other", key: "same" };
+  const history: Event[] = [
+    { ...old, kind: "grant", at: 1 }, { ...old, kind: "issue", at: 2, attempt: 9 },
+    { ...old, kind: "accepted", at: 3, attempt: 9, receipt: "r" },
+  ];
+  const grant = { session: 1, target: "parcel", key: "same", kind: "grant" as const, at: 5 };
+  const issue = { ...old, session: 1, kind: "issue" as const, at: 4, attempt: 2 };
+  const cancel = { ...issue, kind: "cancel" as const, at: 7, receipt: "r" };
+  const inspect = () => operations([...history, grant, issue, cancel], [], [grant]);
+  expect(inspect()).toMatchObject({ complete: true, actions: [], scope: { events: [grant] } });
+  issue.at = 6;
+  expect(inspect()).toMatchObject({ complete: false, actions: [{ issue, permission: "fail" }] });
 });
 
 it("checks all query observations and identifies the prior receipt by name", () => {
@@ -321,6 +388,10 @@ it("distinguishes a copied issue from conflicting evidence about one service ser
   events[2]!.receipt = events[4]!.receipt = order.receipt;
   const inspect = (list: Event[], snapshot = order) => operations(list, [snapshot],
     [{ kind: "grant", session: 1, key: "same" }, { kind: "stop", session: 1, key: "same" }]);
+  const delivery = { ...events[3]!, kind: "delivered" as const, at: 4 };
+  expect(inspect([...events, { ...delivery, at: 5 }]).complete).toBe(true);
+  expect(inspect([...events, delivery])).toMatchObject({ complete: false, effects: 1 });
+  expect(inspect([...events, { ...delivery, at: 5, attempt: 1 }]).complete).toBe(false);
   expect(inspect([...events, { ...issue }])).toMatchObject({ effects: 1, settled: true, complete: false, actions: [{ permission: "pass" }] });
   const conflict = { effects: 1, complete: false, settled: false, actions: [{ permission: "unknown" }] };
   for (const list of [events, [...events].reverse()]) {

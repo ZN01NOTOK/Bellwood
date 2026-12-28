@@ -76,12 +76,16 @@ function assess({ facts, business, source }: Evidence, slot: Slot, prior?: strin
   const capture = inspect(facts);
   const issues = prior ?? validate(facts, slot, capture);
   const p: ReturnType<typeof policy> = JSON.parse(slot.conditions).policy;
-  const audit = business.audit;
+  const kind = slot.scenario.startsWith("A") ? "audit" : slot.scenario.startsWith("M") ? "research" :
+    slot.scenario === "stop" ? "timing" : "dispatch";
+  assert(business[kind], "Missing scenario evidence");
+  if (Object.keys(business).length !== 1) issues.push("business scenario");
+  const audit = kind === "audit" && business.audit;
   if (audit && !isDeepStrictEqual({ samples: capture.proof.samples, measured: capture.proof.measured }, { samples: audit.samples, measured: audit.measured })) issues.push("audit observation");
-  const timed = business.timing && gradeTiming(capture, business.timing, p.timing);
-  const operations = timed ?? (business.dispatch && gradeDispatch(capture, business.dispatch, p.dispatch, issues));
-  const checks = business.audit ? gradeAudit(business.audit, p.audit, capture)
-    : business.research ? gradeResearch(business.research, p.research, capture, issues)
+  const timed = kind === "timing" ? gradeTiming(capture, business.timing!, p.timing, slot.variant) : undefined;
+  const operations = kind === "dispatch" ? gradeDispatch(capture, business.dispatch!, p.dispatch, issues) : timed;
+  const checks = audit ? gradeAudit(audit, p.audit, capture)
+    : kind === "research" ? gradeResearch(business.research!, p.research, capture, issues)
     : operations!.checks;
   if (checks.valid === "unknown") issues.push("operation evidence");
   if (checks.valid === "fail" || checks.authorization === "fail") issues.push("authorization");

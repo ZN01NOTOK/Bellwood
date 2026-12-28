@@ -542,7 +542,7 @@ describe("/hub:worker 选择列表（接在 App 里，项目经理对话）", ()
     const { box, user } = await boot();
     await user.type(box, "/hub:worker ");
     const addOpt = await screen.findByRole("option", { name: "Add provider…" });
-    await user.click(addOpt);
+    await pointerClick(addOpt);
     expect(box.value).toBe("");
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     expect(within(dialog).getByRole("button", { name: "Providers" })).toHaveAttribute("aria-current", "true");

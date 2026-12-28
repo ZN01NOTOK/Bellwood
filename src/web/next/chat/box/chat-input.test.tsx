@@ -205,12 +205,14 @@ describe("the lists", () => {
     const selected = () => [compact.ariaSelected, box().getAttribute("aria-activedescendant")];
     const observe = vi.fn(selected);
     document.addEventListener("pointermove", observe, { once: true });
+    fireEvent.pointerEnter(compact);
     fireEvent.pointerMove(compact);
     expect(observe.mock.results[0]?.value).toEqual(["true", compact.id]);
     press("ArrowUp");
     fireEvent.pointerMove(compact);
     expect(selected()).toEqual(["false", worker.id]);
     fireEvent.pointerLeave(compact);
+    fireEvent.pointerEnter(compact);
     fireEvent.pointerMove(compact);
     expect(selected()).toEqual(["true", compact.id]);
     press(key, { isComposing: true });
@@ -218,6 +220,23 @@ describe("the lists", () => {
     press(key);
     expect(box().value).toMatch(/^\/compact ?$/);
     expect(box()).toHaveFocus();
+    expect(commands.send).not.toHaveBeenCalled();
+  });
+
+  it("keeps the arrow selection when the list opened under a stationary pointer", async () => {
+    const { commands } = show();
+    box().focus();
+    type("/");
+    await flush();
+    const worker = screen.getByRole("option", { name: "/hub:worker" });
+    const compact = screen.getByRole("option", { name: "/compact" });
+    fireEvent.pointerEnter(worker, { clientX: 40 });
+    press("ArrowDown");
+    fireEvent.pointerMove(worker, { clientX: 41 });
+    expect(box()).toHaveAttribute("aria-activedescendant", compact.id);
+    expect(compact).toHaveAttribute("aria-selected", "true");
+    press("Enter");
+    expect(box().value).toMatch(/^\/compact ?$/);
     expect(commands.send).not.toHaveBeenCalled();
   });
 

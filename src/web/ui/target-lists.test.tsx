@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { SETTLE_MS } from "../limits.ts";
+import { pointerClick } from "../test-pointer.ts";
 import { Badge } from "./badge.tsx";
 import { TargetButton, TargetIconButton } from "./button.tsx";
 import { Chip } from "./chip.tsx";
@@ -220,15 +221,28 @@ it("keeps the focus in the text box while a command list moves", async () => {
   expect(box).toHaveAttribute("aria-activedescendant", second.id);
   await userEvent.keyboard("{Enter}{ArrowDown}");
   expect(screen.getByRole("option", { name: "one.md" })).toHaveAttribute("aria-selected", "true");
-  const mouse = { pointerId: 1, pointerType: "mouse", button: 0 };
-  expect(fireEvent.pointerDown(second, mouse)).toBe(false);
-  fireEvent.pointerUp(second, mouse);
-  fireEvent(second, new PointerEvent("click", { ...mouse, detail: 1, bubbles: true }));
+  await pointerClick(second);
   expect(pick.mock.calls).toEqual([["two"], ["two"]]);
   expect(box).toHaveFocus();
   expect(moveCommand([], null, "ArrowDown")).toBeNull();
   expect(moveCommand(items, null, "ArrowUp")).toBe("two");
   expect(moveCommand(items, "one", "a")).toBeNull();
+});
+
+it("accepts assistive clicks but does not spend another pointer's command press", () => {
+  const pick = vi.fn();
+  render(<CommandList label="Commands" items={[{ id: "one", name: "One" }]} active="one" onActive={() => {}} onPick={pick} />);
+  const row = screen.getByRole("option");
+  const mouse = { pointerId: 1, pointerType: "mouse", button: 0 };
+  expect(fireEvent.pointerDown(row, mouse)).toBe(false);
+  fireEvent.pointerUp(row, mouse);
+  const click = (pointerId: number) => fireEvent(row, new PointerEvent("click", { ...mouse, pointerId, detail: 1, bubbles: true }));
+  click(0);
+  expect(pick).not.toHaveBeenCalled();
+  click(1);
+  expect(pick).toHaveBeenCalledExactlyOnceWith("one");
+  fireEvent.click(row, { detail: 0 });
+  expect(pick.mock.calls).toEqual([["one"], ["one"]]);
 });
 
 it("says when a command list has no match", () => {

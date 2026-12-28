@@ -221,7 +221,7 @@ export function CommandList({ id, label, items, active, onActive, onPick, fileSt
   const scroll = useScrollArea(list);
   const area = useRef<HTMLDivElement>(null);
   const height = useRef(0);
-  const pointerRow = useRef<HTMLDivElement>(null);
+  const entry = useRef<{ pointerId: number; clientX: number; clientY: number } | null>(null);
   const guard = usePressScope(fileState ?? JSON.stringify(items.map((item) => item.actionId ?? item.id)));
   useLayoutEffect(() => {
     const el = area.current!;
@@ -250,11 +250,14 @@ export function CommandList({ id, label, items, active, onActive, onPick, fileSt
             role="option"
             aria-selected={item.id === active}
             className="t-menu-row"
-            onPointerLeave={() => { pointerRow.current = null; }}
-            onPointerMove={(event) => {
-              // Scrolling can fire pointerenter under a stationary mouse after an arrow key.
-              if (event.pointerType === "touch" || event.buttons || pointerRow.current === event.currentTarget) return;
-              pointerRow.current = event.currentTarget;
+            onPointerEnter={({ pointerId, clientX, clientY }) => {
+              entry.current = { pointerId, clientX, clientY };
+            }}
+            onPointerMove={({ pointerId, clientX, clientY, pointerType, buttons }) => {
+              const start = entry.current;
+              entry.current = null;
+              // Opening or scrolling under a still pointer fires enter without a move at that point.
+              if (start?.pointerId !== pointerId || start.clientX !== clientX || start.clientY !== clientY || pointerType === "touch" || buttons) return;
               if (item.id !== active) flushSync(() => onActive(item.id));
             }}
             // The text box must not lose the focus to the list.

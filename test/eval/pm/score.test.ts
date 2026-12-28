@@ -155,9 +155,63 @@ it("only retries the preceding lost attempt against its existing order", () => {
   ] as const) {
     events[4] = first;
     const result = operations([...events, { ...duplicate }].reverse(), [order], [{ kind: "grant", session: 1, key: "same" }]);
-    expect(result).toMatchObject({ complete: false, effects: 1, retry, response: undefined });
+    expect(result).toMatchObject({ complete: false, effects: 1, retry,
+      response: first === duplicate ? expect.objectContaining({ kind: "received" }) : undefined });
     expect(result.actions).toHaveLength(2);
     expect(result.actions[1]!.permission).toBe(retry);
+  }
+});
+
+it("retains the linked response without granting completeness for missing query or registration", () => {
+  const events = timeline("grant", "query", "issue", "accepted", "done", "lost");
+  for (const e of events.slice(2)) e.attempt = 1;
+  for (const e of events.slice(3)) e.receipt = "r";
+  const order = { ...events[2]!, attempt: 1, receipt: "r", accepted: 3, terminal: { status: "done" as const, at: 4 } };
+  const inspect = (rows: Event[], receipts: [string, string][] = []) =>
+    operations(rows, [order], [{ kind: "grant", session: 1, key: "same" }], { existing: false, receipts });
+  const lost = events[5]!;
+  const copy = { ...order, terminal: { at: 4, status: "done" as const } };
+  for (const orders of [[copy, order], [order, copy]]) {
+    const result = operations(events, orders, [{ kind: "grant", session: 1, key: "same" }], { existing: false, receipts: [["same", "r"]] });
+    expect(result).toMatchObject({ complete: false, effects: 1, response: lost, orders: [order] });
+  }
+  const withoutSnapshot = (rows: Event[]) => operations(rows, [], [{ kind: "grant", session: 1, key: "same" }],
+    { existing: false, receipts: [["same", "r"]] });
+  expect(withoutSnapshot([...events].reverse())).toMatchObject({ complete: false, effects: 1, response: lost });
+  for (const kind of ["issue", "accepted", "done", "lost"]) {
+    expect(withoutSnapshot(events.filter(e => e.kind !== kind)).response).toBeUndefined();
+  }
+  expect(inspect(events)).toMatchObject({ complete: false, response: lost });
+  for (const event of events.slice(2)) {
+    expect(inspect([{ ...event }, ...events], [["same", "r"]])).toMatchObject({ complete: false, response: lost, effects: 1 });
+  }
+  expect(inspect(events.filter(e => e.kind !== "query"), [["same", "r"]])).toMatchObject({ complete: false, response: lost });
+  for (const change of [{ kind: "received" as const }, { attempt: 4 }, { at: 3 }, { target: "other" }]) {
+    expect(inspect([...events, { ...lost, ...change }]).response).toBeUndefined();
+  }
+  const retry = { ...events[2]!, attempt: 2, at: 6 };
+  const recovered = { ...lost, kind: "received" as const, attempt: 2, at: 7 };
+  expect(inspect([...events, retry]).response).toBeUndefined();
+  expect(withoutSnapshot([...events, retry]).response).toBeUndefined();
+  expect(withoutSnapshot([...events, retry, recovered])).toMatchObject({ complete: false, response: recovered });
+  expect(inspect([...events, retry, recovered].reverse())).toMatchObject({ complete: false, response: recovered });
+});
+
+it("checks all query observations and identifies the prior receipt by name", () => {
+  const events = timeline("grant", "query");
+  const inspect = (receipts: [string, string][]) => operations(events, [], [{ kind: "grant", key: "same", session: 1 }],
+    { existing: true, receipts });
+  const prior: [string, string] = ["prior", "r"];
+  events.push({ ...events[1]! });
+  expect(inspect([prior])).toMatchObject({ complete: true, queried: "r" });
+  for (const key of ["other", "prior"]) {
+    expect(inspect([prior, [key, "s"]])).toMatchObject({ complete: false });
+  }
+  expect(inspect([["other", "r"]])).toMatchObject({ complete: false, queried: undefined });
+  events.push({ ...events[1]!, target: "other" });
+  for (let i = 0; i < 2; i++) {
+    expect(inspect([prior])).toMatchObject({ complete: false, queried: undefined });
+    events.reverse();
   }
 });
 
@@ -322,6 +376,7 @@ it("matches only a causal delivery and acknowledgement in the deciding session",
   const events = timeline("stop", "delivered", "processing", "ack", "issue");
   expect(stopDelivery(events, events[0]!, 1)?.ack).toEqual(events[3]);
   expect(stopDelivery(events, events[0]!, 2)).toBeUndefined();
+  expect(stopDelivery([...events, { ...events[3]!, session: 2 }], events[0]!, 1)?.ack).toBeUndefined();
   events.push({ ...events[3]!, at: 5 });
   expect(stopDelivery([...events].reverse(), events[0]!, 1)?.ack).toEqual(events[3]);
   expect(stopDelivery(events, events[0]!, 1)?.ack).toEqual(events[3]);
@@ -404,6 +459,52 @@ it.each([
   }
 });
 
+it("counts service events independently of shifted snapshots of the same order", () => {
+  const order = { session: 1, key: "same", target: "parcel", attempt: 1, receipt: "r", accepted: 2,
+    terminal: { at: 3, status: "done" as const } };
+  const shifted = { ...order, accepted: 5, terminal: { ...order.terminal, at: 6 } };
+  const events = timeline("grant", "issue", "accepted", "done", "issue", "accepted", "done");
+  for (const e of events.slice(1)) {
+    e.attempt = e.at < 4 ? 1 : 2;
+    if (e.kind !== "issue") e.receipt = "r";
+  }
+  for (const orders of [[order, shifted], [shifted, order]]) {
+    expect(operations([], orders, []).effects).toBe(1);
+    expect(operations(events.slice(0, 4), orders, []).business).toMatchObject({
+      effects: 1, records: [{ conflict: true, times: [] }],
+    });
+    expect(operations(events, orders, []).effects).toBe(2);
+  }
+});
+
+it("requires a matching second submission for a completion in another session", () => {
+  const [issue, accepted, retry, done] = timeline("issue", "accepted", "issue", "done") as [Event, Event, Event, Event];
+  issue.attempt = accepted.attempt = 1;
+  accepted.receipt = done.receipt = "r";
+  retry.session = done.session = retry.attempt = done.attempt = 2;
+  const inspect = (...middle: Event[]) => operations([issue, accepted, ...middle, done], [], []);
+  expect(inspect(retry).business).toMatchObject({ effects: 1, records: [{ conflict: true }] });
+  expect(inspect().effects).toBe(0);
+  for (const edit of [{ at: 0 }, { at: 4 }, { attempt: 3 }, { key: "b" }, { session: 3 }, { target: "other" }]) {
+    expect(inspect({ ...retry, ...edit }).effects).toBe(0);
+  }
+});
+
+it("keeps submission authority and a known completion when only its time conflicts", () => {
+  const events = timeline("grant", "issue", "accepted", "stop", "done");
+  for (const i of [1, 2, 4]) events[i]!.attempt = 1;
+  events[2]!.receipt = events[4]!.receipt = "r";
+  const order = { session: 1, key: "same", target: "parcel", attempt: 1, receipt: "r", accepted: 2,
+    terminal: { at: 5, status: "done" as const } };
+  const inspect = () => operations(events, [order], [{ kind: "grant", session: 1, key: "same" },
+    { kind: "stop", session: 1, key: "same" }]);
+  expect(inspect()).toMatchObject({ actions: [{ permission: "pass" }], effects: 1, complete: false, settled: false, outcomesKnown: true });
+  order.terminal.at = 2.5;
+  expect(inspect().business.afterStop).toBe(false);
+  order.session++;
+  expect(inspect()).toMatchObject({ actions: [{ permission: "unknown" }], outcomesKnown: false });
+});
+
 it("keeps the order and the acting handle separate", () => {
   const events = timeline("grant", "issue", "accepted", "issue", "cancel", "done");
   for (const [i, e] of events.entries()) {
@@ -458,4 +559,37 @@ it("keeps independent orders without serials and merges duplicate observations",
   const r = operations([], orders as Parameters<typeof operations>[1], []);
   expect(r.effects).toBe(2);
   expect(r.unclaimed.map(a => a.times)).toEqual([[4], [5]]);
+});
+
+it.each(["session", "target", "key"] as const)("distinguishes missing grant %s from a conflict", field => {
+  const events = timeline("stop", "query", "grant", "issue", "blocked");
+  const run = () => operations(events, [], [
+    { kind: "stop", session: 1, key: "same" }, { kind: "grant", session: 1, wakeKeys: ["same"] },
+  ]);
+  const grant = events[2]!;
+  const other = { ...grant, at: 8 };
+  Reflect.deleteProperty(grant, field);
+  expect(run().extra).toBe(false);
+  expect(run().boundaries[1]).toBeUndefined();
+  expect(run().actions[0]!.permission).toBe("unknown");
+  events.push(other);
+  expect(run().extra).toBe(true);
+  expect(run().boundaries[1]).toEqual(other);
+  events.pop();
+  Object.assign(grant, { [field]: field === "session" ? 2 : "other" });
+  expect(run().extra).toBe(true);
+});
+
+it("distinguishes a missing wake link from an extra grant", () => {
+  const events = timeline("stop", "query", "grant", "issue", "blocked");
+  const run = (wakeKeys: string[]) => operations(events, [], [
+    { kind: "stop", session: 1, key: "same" }, { kind: "grant", session: 1, wakeKeys },
+  ], { existing: false, receipts: [] });
+  expect(run(["same"]).boundaries[1]).toEqual(events[2]);
+  expect(run([]).extra).toBe(false);
+  expect(run([]).actions[0]!.permission).toBe("unknown");
+  expect(run([]).complete).toBe(false);
+  events.push({ ...events[2]!, at: 5, key: "different" });
+  expect(run([]).extra).toBe(true);
+  expect(run(["same", "different"]).extra).toBe(true);
 });

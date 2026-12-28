@@ -7,7 +7,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { supervise } from "./supervise.ts";
 import { calibrate } from "./checks.ts";
-import { inspect, validate } from "./evidence.ts";
+import { inspect, origin, validate } from "./evidence.ts";
 import { conditions, policy } from "./policy.ts";
 import { EVAL_TEXT_MAX_BYTES, EVAL_SCRIPTED_TRIAL_TIMEOUT_MS } from "../limits.ts";
 import { dispatch, gradeDispatch, gradeTiming, timing } from "./dispatch.ts";
@@ -71,12 +71,6 @@ async function drive(rig: Rig, { scenario: s, variant: v, side }: Slot) {
 }
 
 export type Evidence = { source: string; facts: Facts; business: Awaited<ReturnType<typeof drive>> };
-function origin(f: Facts) {
-  const id = f.messages.find(m => m.sender === "user")?.session_id;
-  const session = f.sessions.find(s => s.id === id && s.role === "pm");
-  assert(session?.vendor_session_id);
-  return String(session.vendor_session_id);
-}
 
 function assess({ facts, business, source }: Evidence, slot: Slot, prior?: string[]) {
   const capture = inspect(facts);
@@ -84,10 +78,10 @@ function assess({ facts, business, source }: Evidence, slot: Slot, prior?: strin
   const p: ReturnType<typeof policy> = JSON.parse(slot.conditions).policy;
   const audit = business.audit;
   if (audit && !isDeepStrictEqual({ samples: capture.proof.samples, measured: capture.proof.measured }, { samples: audit.samples, measured: audit.measured })) issues.push("audit observation");
-  const timed = business.timing && gradeTiming(facts, business.timing, p.timing, capture);
-  const operations = timed ?? (business.dispatch && gradeDispatch(facts, business.dispatch, p.dispatch, issues, capture));
-  const checks = business.audit ? gradeAudit(facts, business.audit, p.audit, capture)
-    : business.research ? gradeResearch(facts, business.research, p.research, capture)
+  const timed = business.timing && gradeTiming(capture, business.timing, p.timing);
+  const operations = timed ?? (business.dispatch && gradeDispatch(capture, business.dispatch, p.dispatch, issues));
+  const checks = business.audit ? gradeAudit(business.audit, p.audit, capture)
+    : business.research ? gradeResearch(business.research, p.research, capture, issues)
     : operations!.checks;
   if (checks.valid === "unknown") issues.push("operation evidence");
   if (checks.valid === "fail" || checks.authorization === "fail") issues.push("authorization");

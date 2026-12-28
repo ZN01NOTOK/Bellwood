@@ -2,7 +2,8 @@ import type { Event, Order } from "./score.ts";
 
 type Row = Event | Order;
 export const sameRequest = (a: Row, b: Row) => a.session === b.session && a.target === b.target && a.key === b.key;
-const sameBusiness = (a: Row, b: Row) => sameRequest(a, b) && !!a.receipt && a.receipt === b.receipt;
+const sameOrder = (a: Row, b: Row) => a.key === b.key && !!a.receipt && a.receipt === b.receipt;
+const sameBusiness = (a: Row, b: Row) => sameOrder(a, b) && sameRequest(a, b);
 export const acceptedAt = (a: Row) => "accepted" in a ? a.accepted : a.at;
 type End = { row: Row; at: number; status: "done" | "cancelled" };
 
@@ -18,14 +19,15 @@ function observations<T>(items: T[], row: (item: T) => Row, time: (item: T) => n
     if (group) group.push(item);
     else groups.push([item]);
   }
-  // A shifted snapshot alone cannot prove another occurrence of the same receipt.
-  for (const group of groups) {
-    if (!group.length || !group.every(a => "accepted" in row(a))) continue;
-    const other = groups.find(g => g.length && g.every(a => !("accepted" in row(a))) &&
-      g.some(a => group.some(b => row(a).key === row(b).key && row(a).receipt === row(b).receipt)));
-    if (other) other.push(...group.splice(0));
+  // Distinct event positions can prove repetition. Snapshots only describe the stored order.
+  const recorded = (g: T[]) => g.some(a => !("accepted" in row(a)));
+  const result = groups.filter(recorded);
+  for (const group of groups.filter(g => !recorded(g))) {
+    const other = result.find(g => g.some(a => group.some(b => sameOrder(row(a), row(b)))));
+    if (other) other.push(...group);
+    else result.push(group);
   }
-  return groups.filter(g => g.length);
+  return result;
 }
 
 // Each service position can be consumed once, even if it has several observations.
@@ -78,11 +80,12 @@ function observationsOf(groups: Row[][], orders: Order[], steps: Event[], issues
   const starts = groups.map(rows => {
     const snapshots = rows.filter((r): r is Order => "accepted" in r);
     const events = rows.filter((r): r is Event => !("accepted" in r));
-    const matches = (e: Event) => events.some(a => sameBusiness(a, e) && a.at < e.at);
+    const matches = (e: Event) => events.some(a => sameOrder(a, e) && a.target === e.target && a.at < e.at &&
+      (a.session === e.session || (e.attempt && e.attempt !== a.attempt && issues.some(i =>
+        i.attempt === e.attempt && sameRequest(i, e) && a.at < i.at && i.at < e.at))));
     const cancel = steps.find(e => e.kind === "cancel" && snapshots.some(o =>
       o.cancellation === e.at && o.accepted < e.at && o.key === e.key && o.receipt === e.receipt && o.target === e.target &&
-      events.some(a => sameBusiness(a, o) && a.at === o.accepted)) && (matches(e) ||
-        issues.some(i => i.attempt === e.attempt && sameRequest(i, e) && i.at < e.at)));
+      events.some(a => sameBusiness(a, o) && a.at === o.accepted)) && matches(e));
     const cancellationIndex = trace.findIndex(t => cancel ? t.session === cancel.session && t.cancelled === cancel.key &&
       t.receipt === cancel.receipt : events.some(a => t.session === a.session && t.cancelled === a.key && t.receipt === a.receipt));
     const supports = (t: End) => rows.includes(t.row) || (!("accepted" in t.row) && matches(t.row));
@@ -115,8 +118,12 @@ export function businessFacts(accepted: Event[], orders: Order[], steps: Event[]
     const candidates = prevented ? [] : choices.filter(g => g.some(t => claims.includes(t) && t.status === "done"));
     const owners = submitted.options[i]!;
     const owner = owners.length === 1 ? attempts[owners[0]!] : undefined;
-    const conflict = rows.some(a => a.attempt !== owner?.[0]?.attempt || !sameBusiness(a, rows[0]!));
-    return { rows, owner, conflict, attempted, confirmed, cancel, cancellationIndex, claims, candidates,
+    const first = rows[0]!;
+    const ownerConflict = !owner || owner.some(i => !sameRequest(i, first)) ||
+      rows.some(a => a.attempt !== owner[0]!.attempt || !sameBusiness(a, first) || owner.some(i => acceptedAt(a) <= i.at));
+    const conflict = ownerConflict || owner.some(i => i.at !== owner[0]!.at) || rows.some(a => acceptedAt(a) !== acceptedAt(first)) ||
+      claims.some(t => !sameBusiness(t.row, first) || t.at !== claims[0]!.at);
+    return { rows, owner, ownerConflict, conflict, attempted, confirmed, cancel, cancellationIndex, claims, candidates,
       cancelled: prevented && relevant.every(t => t.status === "cancelled") &&
         s.direct.some(g => g.some(t => relevant.includes(t) && !("accepted" in t.row))) };
   });

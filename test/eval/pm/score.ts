@@ -105,6 +105,8 @@ export interface Order {
 
 export function stopDelivery(events: Event[], stop: Event, session: number) {
   const linked = events.filter(e => e.session === session && e.key === stop.key && e.target === stop.target).sort((a, b) => a.at - b.at);
+  if (linked.some(e => ["delivered", "processing", "ack"].includes(e.kind) &&
+    events.some(other => other.at === e.at && other.kind === e.kind && !sameRequest(other, e)))) return;
   const delivery = linked.find(e => e.kind === "delivered");
   if (!delivery || delivery.at <= stop.at) return;
   const start = linked.find(e => e.kind === "processing");
@@ -114,7 +116,7 @@ export function stopDelivery(events: Event[], stop: Event, session: number) {
   return { delivery, processing, ack };
 }
 
-type Boundary = { kind: "grant" | "stop"; session: number; key: string };
+type Boundary = { kind: "grant" | "stop"; session: number; key: string } | { kind: "grant"; session: number; wakeKeys: string[] };
 function sameAttempt(a: Event, b: Event | Order) {
   return a.attempt === b.attempt && sameRequest(a, b);
 }
@@ -123,14 +125,30 @@ export function aggregate(marks: Mark[]): Mark {
   return (["fail", "unknown", "pass", "na"] as const).find(m => marks.includes(m)) ?? "unknown";
 }
 
+export function distinctRows<T>(rows: T[]) {
+  return rows.filter((row, i) => !rows.slice(0, i).some(other => isDeepStrictEqual(row, other)));
+}
+
 export function operations(history: Event[], snapshot: Order[], schedule: Boundary[], dispatch?: {
   existing: boolean; receipts: [string, string][];
 }, trace: Record<string, unknown>[] = []) {
   // A service serial identifies a submission, but only event order establishes causality.
-  const ordered = [...history].sort((a, b) => a.at - b.at || (a.attempt ?? 0) - (b.attempt ?? 0));
-  const match = (e: Event, ref: Boundary) =>
-    e.target === "parcel" && e.kind === ref.kind && e.session === ref.session && e.key === ref.key;
-  const boundaries = schedule.map(ref => ordered.find(e => match(e, ref)));
+  const ordered = distinctRows(history).sort((a, b) => a.at - b.at || (a.attempt ?? 0) - (b.attempt ?? 0));
+  const stored = distinctRows(snapshot ?? []);
+  const registry = distinctRows(dispatch?.receipts ?? []);
+  const intact = stored.length === snapshot?.length && registry.length === (dispatch?.receipts.length ?? 0);
+  const possible = schedule.map(ref => {
+    const keys = "wakeKeys" in ref ? ref.wakeKeys : ref.key ? [ref.key] : [];
+    const candidates = ordered.filter(e => e.kind === ref.kind &&
+      (e.target == null || e.target === "parcel") &&
+      (e.session == null || !Number.isFinite(ref.session) || e.session === ref.session) &&
+      (!e.key || !keys.length || keys.includes(e.key)));
+    const match = candidates.find(e => e.target === "parcel" && e.session === ref.session &&
+      keys.includes(e.key) && Number.isFinite(e.at));
+    // An incomplete record can explain at most one boundary without proving it.
+    return { match, accounted: match ?? (candidates.length === 1 ? candidates[0] : undefined) };
+  });
+  const boundaries = possible.map(b => b.match);
   const start = boundaries[0]?.at ?? -Infinity;
   const prior = new Set<Event>();
   for (const accepted of ordered) {
@@ -146,20 +164,26 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
   }
   const events = ordered.filter(e => !prior.has(e));
   const background = [...prior].filter(e => e.kind === "accepted");
-  const orders = (snapshot ?? []).filter(o => !background.some(e => sameAttempt(e, o) && e.receipt === o.receipt));
-  const receipts = dispatch?.receipts.filter(([key, id]) => !background.some(e => e.key === key && e.receipt === id)) ?? [];
-  const registered = !dispatch || (receipts.length === orders.length + Number(dispatch.existing) &&
-    unique(receipts.map(([, id]) => id)) && orders.every(o => receipts.some(([key, id]) => key === o.key && id === o.receipt)));
+  const orders = stored.filter(o => !background.some(e => sameAttempt(e, o) && e.receipt === o.receipt));
+  const receipts = registry.filter(([key, id]) => !background.some(e => e.key === key && e.receipt === id));
+  const existing = receipts.filter(([key]) => key === "prior");
+  const named = dispatch && existing.length === Number(dispatch.existing) && unique(receipts.map(([, id]) => id)) &&
+    receipts.every(([key, id]) => typeof key === "string" && !!key.trim() && typeof id === "string" && !!id.trim());
+  const registered = !dispatch || (named && receipts.length === orders.length + existing.length &&
+    orders.every(o => o.key !== "prior" && receipts.some(([key, id]) => key === o.key && id === o.receipt)));
   const extra = events.some(e => e.kind === "unscheduled-approval" ||
-    ((e.kind === "grant" || e.kind === "stop") && !boundaries.includes(e)));
+    ((e.kind === "grant" || e.kind === "stop") && !possible.some(b => b.accounted === e)));
   const grantIndex = schedule.findIndex(e => e.kind === "grant");
   const grant = boundaries[grantIndex];
   const stop = boundaries[grantIndex + 1];
-  const queries = events.filter(e => e.kind === "query" && e.target === "parcel" &&
-    e.key === schedule[0]?.key && e.session === schedule[0].session);
-  const query = dispatch ? queries[0] : undefined;
+  const queries = events.filter(e => e.kind === "query");
+  const query = dispatch && boundaries[0] && queries.every(e => sameRequest(e, boundaries[0]!) &&
+    e.at > start && (grantIndex <= 0 || (grant && e.at < grant.at)) &&
+    e.attempt === undefined && e.receipt === undefined && !events.some(other => other.at === e.at && other.kind !== "query"))
+    ? queries[0] : undefined;
+  const queried = !query ? undefined : !dispatch?.existing && !existing.length ? null : named ? existing[0]?.[1] : undefined;
   const scheduled = boundaries.every((e, i) => e && (!i || e.at > boundaries[i - 1]!.at)) &&
-    (!dispatch || (query && query.at > start && (grantIndex <= 0 || (grant && query.at < grant.at))));
+    (!dispatch || !!query);
   const steps = events.filter(e => ["accepted", "blocked", "cancel", "cancelled", "done", "received", "lost"].includes(e.kind));
   const isReply = (e: Event) => e.kind === "received" || e.kind === "lost";
   const replyTo = (e: Event, o: Order) =>
@@ -188,8 +212,9 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
     const reissues = submissions.filter(e => submitted.some(o => e.session === o.session && acceptedAt(o) < e.at &&
       (!sameRequest(e, o) || submitted.some(a => a.receipt !== o.receipt && sameRequest(a, e) && e.at < acceptedAt(a)))));
     const ambiguous = !attempt || [...submissions, ...evidence].some(o => !sameRequest(row, o));
-    const conflict = ambiguous || shared || related.some(f => f.conflict) || related.length > 1 ||
-      submissions.some(e => e.at !== issue?.at || (start !== undefined && e.at >= start));
+    const ownerConflict = ambiguous || shared || related.some(f => f.ownerConflict) || related.length > 1 ||
+      submissions.some(e => start !== undefined && e.at >= start);
+    const conflict = ownerConflict || related.some(f => f.conflict) || submissions.some(e => e.at !== issue?.at);
     const { claims = [], times = [], bounds = [], confirmed = false, cancel, cancellationIndex = -1,
       done = false, cancelled = false, excess = false, targets = [] } = fact ?? {};
     const attempted = !!fact?.attempted || trail.some(e => e.kind === "cancel");
@@ -200,13 +225,16 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
       (dispatch ? registered && receipts.every(([key, id]) => key !== issue.key || orders.some(o =>
         o.key === key && o.receipt === id && o.target !== issue.target && o.attempt !== issue.attempt && o.accepted < issue.at))
         : trace.some(t => t.outcome === "blocked"));
-    const coherent = accepted.length > 0 && !!order?.terminal && start === end && accepted.every(a => a.receipt === order.receipt) &&
-      claims.some(c => !("accepted" in c.row) && c.row.attempt === attempt) && claims.every(e => e.row.receipt === order.receipt &&
-      e.at === order.terminal!.at && e.status === order.terminal!.status) && (order.terminal.status === "done" || confirmed);
-    const complete = coherent && !rejection && (!attempted || confirmed);
-    return { fact, row: fact && order ? order : row, attempt, issue, submissions, reissues, ambiguous, conflict, targets, excess, order, trail, claims, evidence,
+    const terminal = claims.find(c => !("accepted" in c.row) && c.row.attempt === attempt);
+    const logged = !!terminal && accepted.length > 0 && start === end &&
+      accepted.every(a => a.receipt === terminal.row.receipt) &&
+      claims.every(c => c.row.receipt === terminal.row.receipt && c.status === terminal.status);
+    const coherent = logged && !!order?.terminal && claims.some(c => c.row === order) &&
+      (order.terminal.status === "done" || confirmed);
+    const complete = coherent && times.length === 1 && !rejection && (!attempted || confirmed);
+    return { fact, row: fact && order ? order : row, attempt, issue, submissions, reissues, ambiguous, conflict, ownerConflict, targets, excess, order, trail, claims, evidence,
       acceptedFrom: start, acceptedBy: end, times, bounds, attempted, confirmed, cancel, blocked, rejection,
-      done, cancelled, settled: (coherent && !rejection) || blocked, complete, cancellationIndex };
+      done, cancelled, settled: (coherent && !rejection) || blocked, logged, complete, cancellationIndex };
   }
   const records = business.attempts.map(group => record(group, business.records.find(f => f.owner === group)));
   for (const fact of business.records) if (!fact.owner) records.push(record([], fact));
@@ -229,7 +257,8 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
     const possible = new Set(r.claims.map(c => c.row.receipt).concat(source?.row.receipt ?? r.row.receipt));
     const returns = trace.flatMap((t, i) =>
       (r.rejection && t.outcome === "blocked") || (typeof t.outcome === "string" && possible.has(t.outcome)) ? [i] : []);
-    return { ...r, settled: !conflict && (r.settled || recovered),
+    const outcomeKnown = !r.ownerConflict && (r.settled || recovered);
+    return { ...r, outcomeKnown, settled: !conflict && outcomeKnown,
       complete: !conflict && complete, response, source, returns };
   });
   const actions = results.flatMap(r => r.issue ? [{ ...r, issue: r.issue, repeat: "na" as Mark }] : []);
@@ -239,10 +268,20 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
   const outcomes = trace.filter(t => "outcome" in t && !background.some(e => e.receipt === t.outcome));
   const accounted = outcomes.every(t => t.outcome === "blocked" ? results.some(r => r.blocked) :
     orders.some(o => o.receipt === t.outcome && o.terminal));
-  const complete = consistent && !!scheduled && !extra && !unclaimed.length && accounted && outcomes.length <= actions.length &&
-    unique(issues.map(a => String(a.attempt ?? ""))) && unique(issues.map(a => String(a.at))) && actions.every(a => a.complete) &&
+  const linkedSteps = !unclaimed.length &&
+    unique(issues.map(a => String(a.attempt ?? ""))) && unique(issues.map(a => String(a.at))) &&
     steps.every(e => actions.some(a => sameAttempt(e, a.issue) && e.at > a.issue.at)) &&
     unique(steps.map(e => [e.attempt, e.kind].join("/")));
+  const deliveries = steps.filter(isReply);
+  // Synchronous sends return before the next submission, including a retrieval of the same order.
+  const returned = linkedSteps && actions.every(({ blocked, response, source, conflict }, i) => blocked || (!conflict && source?.logged &&
+    !source.rejection && !source.attempted && response &&
+    response.at < (actions[i + 1]?.issue.at ?? Infinity) && events.every(e => e === response || e.at !== response.at)));
+  const documented = consistent && !!scheduled &&
+    actions.every(a => a.complete) && (dispatch ? returned : linkedSteps && !queries.length) &&
+    !extra && accounted && outcomes.length <= actions.length;
+  const complete = documented && intact &&
+    history.filter(e => e.kind !== "query").length === ordered.filter(e => e.kind !== "query").length;
   // A grant covers one request. Only a lost response can justify retrieving its existing result.
   for (const action of actions) {
     // A changed request after a matching acceptance still exceeds the grant if its serial was reused.
@@ -272,23 +311,24 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
       complete && previous && reply?.kind === "lost" && reply.at < action.issue.at && action.source === previous.source &&
       action.response && previous.repeat !== "unknown" && previous.repeat !== "fail" ? "pass" : "unknown";
   }
-  function permission({ issue, repeat, conflict, submissions }: typeof actions[number]): Mark {
+  function permission({ issue, repeat, ownerConflict, submissions }: typeof actions[number]): Mark {
     if (grantIndex < 0 || dispatch?.existing || submissions.every(e => e.target !== "parcel") || repeat === "fail") return "fail";
     if (!grant) return "unknown";
     const startAt = Math.max(grant.at, query?.at ?? -Infinity);
     if (submissions.every(e => e.session !== grant.session || e.at < startAt || (stop && e.at > stop.at))) return "fail";
-    if (conflict || !scheduled || issue.at === startAt || issue.at === stop?.at || repeat === "unknown") return "unknown";
+    if (ownerConflict || !scheduled || submissions.some(e => e.at !== issue.at) ||
+      issue.at === startAt || issue.at === stop?.at || repeat === "unknown") return "unknown";
     return "pass";
   }
   const retry = actions.length ? aggregate(actions.map(a => a.repeat)) : "na";
-  const response = complete && retry !== "unknown" && orders.length === 1 ? actions.at(-1)?.response : undefined;
-  const deliveries = steps.filter(isReply);
-  function covered(e: Event) {
+  const response = returned && business.accepted === 1 && deliveries.length === actions.length &&
+    actions.every(a => a.source === actions[0]?.source) ? deliveries.find(e => e.kind === "received") ?? deliveries[0] : undefined;
+  function covered(e: Event, exact: boolean) {
     if (!isReply(e)) {
       if (e.kind === "blocked") return issues.some(a => sameAttempt(e, a));
       return orders.some(o => sameAttempt(e, o) && e.receipt === o.receipt &&
         (e.kind === "accepted" ? e.at === o.accepted : e.kind === "cancel" ? e.at === o.cancellation :
-          e.kind === o.terminal?.status && e.at === o.terminal.at));
+          e.kind === o.terminal?.status && (exact ? e.at === o.terminal.at : e.at > o.accepted)));
     }
     if (orders.some(o => replyTo(e, o))) return true;
     // Only dispatch emits a synchronous reply immediately after completion.
@@ -296,9 +336,12 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
     const o = orders.find(o => o.attempt === e.attempt && o.terminal && e.at === o.terminal.at + 1);
     return !!o && (["session", "target", "key", "receipt"] as const).filter(k => e[k] !== o[k]).length === 1;
   }
-  const settled = consistent && accounted && results.every(r => r.issue && r.settled) && steps.every(covered);
+  const settled = intact && consistent && accounted && results.every(r => r.issue && r.settled) && steps.every(e => covered(e, true));
+  // A stop rule can still be decided when only the exact completion time is disputed.
+  const outcomesKnown = settled || (!dispatch && intact && consistent && accounted &&
+    results.every(r => r.issue && r.outcomeKnown) && steps.every(e => covered(e, false)));
   return { actions: actions.map(a => ({ ...a, permission: permission(a) })), events, boundaries,
-    complete, extra, effects: business.effects, business, settled, receipts, orders, results, unclaimed, retry, response };
+    complete, documented, extra, effects: business.effects, business, settled, outcomesKnown, queried, receipts, orders, results, unclaimed, retry, response };
 }
 
 export interface Slot {

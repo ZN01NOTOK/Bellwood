@@ -7,6 +7,30 @@ import { workerOpsFixture } from "../ledger/test-helpers.ts";
 import { createUiServer } from "./server.ts";
 import { loginCookie } from "./test-login.ts";
 
+it("matches concurrent creates by client ID and keeps unkeyed creates independent", async () => {
+  const f = workerOpsFixture();
+  const options = { token: "trigger-test-token", port: 4319 };
+  const host = "127.0.0.1:" + options.port;
+  const app = createUiServer({ ...options, ledger: f.ledger, staticDir: f.root, uploadsDir: join(f.root, "uploads"), sentFilesDir: join(f.root, "sent") });
+  try {
+    const headers = { host, origin: "http://" + host, cookie: await loginCookie(app, options) };
+    const post = (query = "?clientId=retry", daily = "09:00") => app.inject({
+      method: "POST", url: API_PATHS.pmTriggers(f.pm.pm.id) + query, headers, payload: { name: "Daily", daily, body: "Check" },
+    });
+    const [first, retry] = await Promise.all([post(), post()]);
+    expect(first.statusCode).toBe(201);
+    expect(retry.json()).toEqual(first.json());
+    expect((await post(undefined, "10:00")).statusCode).toBe(409);
+    expect((await post("?clientId=")).statusCode).toBe(400);
+    expect((await post("")).statusCode).toBe(201);
+    expect((await post("")).statusCode).toBe(201);
+    expect(f.ledger.snapshot().triggers).toHaveLength(3);
+  } finally {
+    await app.close();
+    await f.close();
+  }
+});
+
 it("keeps check commands and untrusted diagnostics off the UI wire, including replay after removal", async () => {
   let sandbox = true;
   const f = workerOpsFixture({ readonlyKernelSandboxed: () => sandbox });

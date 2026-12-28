@@ -466,7 +466,9 @@ export function createClient(device: DeviceId | null) {
       ),
     postRestoreWorkerRole: (projectId: ProjectId, roleId: WorkerRoleId, body?: { reason?: string }) =>
       postJson<WorkerRoleResponse>(at(API_PATHS.projectRoleRestore(projectId, roleId)), body),
-    postAddTrigger: (pmId: PmId, body: AddTriggerRequest) => postJson<TriggerRecord>(at(API_PATHS.pmTriggers(pmId)), body),
+    // Older daemons reject extra body fields but ignore the query.
+    postAddTrigger: (pmId: PmId, body: AddTriggerRequest, clientId: string) =>
+      postJson<TriggerRecord>(at(API_PATHS.pmTriggers(pmId) + "?" + new URLSearchParams({ clientId })), body),
     putTriggerEnabled: async (seen: TriggerRecord, enabled: boolean) => {
       const link = deviceLinks.get(device);
       const body = { enabled, toggleVersion: seen.toggleVersion } satisfies SetTriggerEnabledRequest;

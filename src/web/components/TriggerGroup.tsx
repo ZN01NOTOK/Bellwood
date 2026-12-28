@@ -15,7 +15,8 @@ import {
   type TriggerRecord,
 } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
-import { errorText, formatTriggerClock, nameError, type ErrorLike } from "../format.ts";
+import { errorText, formatTriggerClock, nameError, newClientId, type ErrorLike } from "../format.ts";
+import { useAliveRef } from "../pm-persona.ts";
 import { useLeaveCheck } from "../leave-checks.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
 import { eventDetails, eventName, hasTriggerCheck } from "../trigger-display.ts";
@@ -151,8 +152,10 @@ const DEFAULT_TIME = "09:00";
 const DEFAULT_EVERY = "1";
 const DEFAULT_UNIT: Unit = "hours";
 
-function NewTriggerForm({ pmId, onClose }: { pmId: number; onClose: () => void }) {
+function NewTriggerForm({ pmId, disabled, onClose }: { pmId: number; disabled: boolean; onClose: () => void }) {
   const client = useClient();
+  const alive = useAliveRef();
+  const [clientId] = useState(newClientId);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"daily" | "interval">("daily");
   const [time, setTime] = useState(DEFAULT_TIME);
@@ -176,15 +179,15 @@ function NewTriggerForm({ pmId, onClose }: { pmId: number; onClose: () => void }
         : null
       : intervalError(minutes);
   const bodyProblem = utf8Bytes(body) > MAX_TASK_BYTES ? "Task is too long" : null;
-  const canSave = name.trim() !== "" && nameProblem === null && !freqEmpty && freqProblem === null && body.trim() !== "" && bodyProblem === null && !busy;
+  const canSave = !disabled && name.trim() !== "" && nameProblem === null && !freqEmpty && freqProblem === null && body.trim() !== "" && bodyProblem === null && !busy;
 
   const save = async () => {
     if (!canSave) return;
     setBusy(true);
     setError(null);
     try {
-      await client.postAddTrigger(pmId, { name: name.trim(), body, ...(kind === "daily" ? { daily: time.trim() } : { everyMinutes: minutes }) });
-      onClose();
+      await client.postAddTrigger(pmId, { name: name.trim(), body, ...(kind === "daily" ? { daily: time.trim() } : { everyMinutes: minutes }) }, clientId);
+      if (alive.current) onClose();
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -195,12 +198,12 @@ function NewTriggerForm({ pmId, onClose }: { pmId: number; onClose: () => void }
   return (
     <>
       <SettingsRow label="Name" error={nameProblem}>
-        {(id) => <Input id={id} className="h-8 w-60 type-row" autoComplete="off" value={name} aria-invalid={nameProblem !== null} onChange={(e) => setName(e.target.value)} />}
+        {(id) => <Input id={id} className="h-8 w-60 type-row" autoComplete="off" readOnly={busy} value={name} aria-invalid={nameProblem !== null} onChange={(e) => setName(e.target.value)} />}
       </SettingsRow>
       <SettingsRow label="Repeat" error={freqProblem}>
         {(id) => (
           <>
-            <Select value={kind} onValueChange={(next) => setKind(next as "daily" | "interval")}>
+            <Select disabled={busy} value={kind} onValueChange={(next) => setKind(next as "daily" | "interval")}>
               <SelectTrigger id={id} aria-label="Repeat" variant="plain">
                 <SelectValue />
               </SelectTrigger>
@@ -210,11 +213,11 @@ function NewTriggerForm({ pmId, onClose }: { pmId: number; onClose: () => void }
               </SelectContent>
             </Select>
             {kind === "daily" ? (
-              <Input aria-label="Time" className="h-8 w-20 type-row tabular-nums" placeholder="09:00" value={time} aria-invalid={freqProblem !== null} onChange={(e) => setTime(e.target.value)} />
+              <Input aria-label="Time" className="h-8 w-20 type-row tabular-nums" placeholder="09:00" readOnly={busy} value={time} aria-invalid={freqProblem !== null} onChange={(e) => setTime(e.target.value)} />
             ) : (
               <>
-                <Input aria-label="Interval" inputMode="numeric" className="h-8 w-16 type-row tabular-nums" value={every} aria-invalid={freqProblem !== null} onChange={(e) => setEvery(e.target.value)} />
-                <Select value={unit} onValueChange={(next) => setUnit(next as Unit)}>
+                <Input aria-label="Interval" inputMode="numeric" className="h-8 w-16 type-row tabular-nums" readOnly={busy} value={every} aria-invalid={freqProblem !== null} onChange={(e) => setEvery(e.target.value)} />
+                <Select disabled={busy} value={unit} onValueChange={(next) => setUnit(next as Unit)}>
                   <SelectTrigger aria-label="Unit" variant="plain">
                     <SelectValue />
                   </SelectTrigger>
@@ -231,6 +234,7 @@ function NewTriggerForm({ pmId, onClose }: { pmId: number; onClose: () => void }
       <div data-slot="settings-row">
         <Textarea
           aria-label="Task"
+          readOnly={busy}
           placeholder="Task"
           rows={3}
           variant="bare"
@@ -258,6 +262,7 @@ function NewTriggerForm({ pmId, onClose }: { pmId: number; onClose: () => void }
 }
 
 export function TriggerGroup({ pmId, triggers, disabled = false }: { pmId: number; triggers: TriggerRecord[]; disabled?: boolean }) {
+  const client = useClient();
   const [adding, setAdding] = useState(false);
   const open = triggers.filter((trigger) => trigger.status === "active");
   const ended = triggers.filter((trigger) => trigger.status !== "active").sort((a, b) => b.updatedAt - a.updatedAt);
@@ -267,8 +272,8 @@ export function TriggerGroup({ pmId, triggers, disabled = false }: { pmId: numbe
       {open.map((trigger) => (
         <TriggerItem key={trigger.id} trigger={trigger} disabled={disabled} />
       ))}
-      {adding && !disabled ? (
-        <NewTriggerForm pmId={pmId} onClose={() => setAdding(false)} />
+      {adding ? (
+        <NewTriggerForm key={`${client.device}:${pmId}`} pmId={pmId} disabled={disabled} onClose={() => setAdding(false)} />
       ) : (
         <button
           type="button"

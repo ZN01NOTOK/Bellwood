@@ -519,6 +519,25 @@ describe("hub trigger commands", () => {
 });
 
 describe("web API", () => {
+  it("replays a create on its PM without another notice or scheduled delivery", async () => {
+    const args = { name: "晨报", on: "hub clock --every 30m", body: "整理" };
+    const create = () => ledger.addTrigger(lin.pmId, args, "first");
+    const trigger = create();
+    await wait(MINUTE);
+    expect(create()).toEqual(trigger);
+    expect(messagesOf("trigger.created")).toHaveLength(1);
+    await wait(30 * MINUTE);
+    expect(fires()).toHaveLength(1);
+    expectRejected(() => ledger.addTrigger(lin.pmId, { ...args, body: "改" }, "first"), "conflict");
+    ledger.setTriggerEnabled(trigger.id, false);
+    expect(create()).toMatchObject({ id: trigger.id, enabled: false });
+    ledger.removeTrigger(trigger.id);
+    expectRejected(create, "conflict");
+    expect(ledger.snapshot().triggers).toEqual([]);
+    expect(ledger.addTrigger(zhou.pmId, args, "first").pmId).toBe(zhou.pmId);
+    expect(ledger.addTrigger(lin.pmId, args, "second").id).not.toBe(trigger.id);
+  });
+
   it("shares the checks and the records with the hub commands", () => {
     const trigger = ledger.addTrigger(lin.pmId, { name: "晨报", on: "hub clock --every 30m", body: "整理" });
     expect(ledger.snapshot().triggers).toEqual([trigger]);

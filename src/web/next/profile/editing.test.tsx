@@ -170,8 +170,8 @@ it("shows trigger validation and request failures inside the form and preserves 
   expect(screen.getByRole("dialog")).toHaveTextContent("Use HH:MM");
   change("Daily at", "09:00");
   await click("Create");
-  await screen.findByText(/Couldn’t create trigger/);
-  expect(screen.getByRole("dialog")).toHaveTextContent("Couldn’t create trigger");
+  await screen.findByText(/Couldn’t confirm trigger creation/);
+  expect(screen.getByRole("dialog")).toHaveTextContent("Couldn’t confirm trigger creation");
   view.rerender(<Triggers {...props} readOnly pmId={1} triggers={[]} />);
   expect(await button("Create")).toHaveAttribute("aria-disabled", "true");
   expect(screen.getByLabelText("Task")).toHaveValue("check logs");

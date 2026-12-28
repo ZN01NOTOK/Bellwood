@@ -107,7 +107,13 @@
   --t-lightbox: #0c0c0c;
   --t-ink: #171717;
   --t-body: #282828;
-  --t-soft: #666666;
+  --t-link: #1852ac;
+  --t-soft: #505050;
+  --t-soft-selected: #4c4c4c;
+  --t-soft-press: #464646;
+  --t-button: #1852ac;
+  --t-button-hover: #12499f;
+  --t-badge: #1852ac;
   --t-disabled: #8c8c8c;
   --t-base: #ffffff;
   --t-side: #f6f6f6;
@@ -137,7 +143,13 @@
     --t-lightbox: #0c0c0c;
     --t-ink: #efefef;
     --t-body: #e4e4e4;
-    --t-soft: #c0c0c0;
+    --t-link: #91b8ff;
+    --t-soft: #c2c2c2;
+    --t-soft-selected: #cbcbcb;
+    --t-soft-press: #d8d8d8;
+    --t-button: #1852ac;
+    --t-button-hover: #12499f;
+    --t-badge: #7ba5f7;
     --t-disabled: #909090;
     --t-base: #191919;
     --t-side: #202020;
@@ -164,7 +176,7 @@
   }
 
   & .t-window[data-width="image"] {
-    --t-soft: #b3b3b3;
+    --t-soft: #b5b5b5;
     --t-disabled: #848484;
     --t-base: #1f1f1f;
     --t-side: #141414;
@@ -179,7 +191,32 @@
     --t-working: #767676;
     --t-raised: #1f1f1f;
   }
+  &[data-start-shell="mobile"] {
+    --t-soft: #666666;
+    --t-soft-press: var(--t-soft);
+    --t-soft-selected: var(--t-soft);
+    &[data-ui-theme="dark"] { --t-soft: #c0c0c0; }
+    & .t-window[data-width="image"] { --t-soft: #b3b3b3; --t-soft-press: var(--t-soft); --t-soft-selected: var(--t-soft); }
+  }
 }
+
+/* Keep unavailable indicators dim while the information beside them stays readable. */
+:root[data-start-shell="desktop"] :is(.t-answer, .t-form-label, .t-input) {
+  --t-disabled: var(--t-soft);
+}
+:root[data-start-shell="desktop"] :is(.t-select, .t-chip, .t-file-main):is(:disabled, [data-disabled]) > .t-cut,
+:root[data-start-shell="desktop"] .t-row-main[aria-disabled="true"] > :is(.t-row-name, .t-row-end),
+:root[data-start-shell="desktop"] .t-set[data-off] .t-set-main :is(.t-set-name, .t-set-value),
+:root[data-start-shell="desktop"] .t-menu-row[data-disabled][data-state="checked"] > .t-menu-name,
+:root[data-start-shell="desktop"] .t-menu-row:is([data-disabled], [aria-disabled="true"], :disabled) > .t-menu-end { color: var(--t-soft); }
+:root[data-start-shell="desktop"] .t-input::placeholder { opacity: inherit; }
+:root[data-start-shell="desktop"] .t-input:disabled { -webkit-text-fill-color: currentColor; }
+:root[data-start-shell="desktop"] .t-button[data-kind="main"] {
+  --t-action: var(--t-button);
+  --t-action-hover: var(--t-button-hover);
+}
+:root[data-start-shell="desktop"] .t-badge { --t-needs-you: var(--t-badge); }
+:root[data-start-shell="desktop"] .t-lightbox-name { background: var(--t-lightbox); }
 
 /* The keyboard shows where it is, and the pointer does not have to. */
 :root[data-input="pointer"] { --t-focus: transparent; }
@@ -432,8 +469,8 @@ div.t-row-main,
 .t-failed div.t-row-main { color: var(--t-ink); }
 .t-row-main[aria-disabled="true"] { color: var(--t-disabled); cursor: default; }
 .t-row-main[aria-disabled="true"] .t-row-end { color: var(--t-disabled); }
-button.t-row-main:active:not([aria-disabled="true"]) { background: var(--t-press); }
-.t-row[data-selected] .t-row-main { background: var(--t-selected); color: var(--t-ink); }
+button.t-row-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-press); background: var(--t-press); }
+.t-row[data-selected] .t-row-main { --t-soft: var(--t-soft-selected); background: var(--t-selected); color: var(--t-ink); }
 .t-row[data-selected][data-rail] .t-row-main { background: var(--t-selected-row); box-shadow: var(--t-shadow-selected-row); }
 .t-row-actions { position: relative; display: flex; grid-column: 3 / -1; grid-row: 1; justify-self: end; margin: 0 0.125rem 0 var(--t-row-gap); }
 @media (hover: hover) {
@@ -474,6 +511,7 @@ button.t-row-main:active:not([aria-disabled="true"]) { background: var(--t-press
 }
 button.t-group-toggle { cursor: pointer; outline: none; }
 .t-group-label { display: flex; min-width: 0; height: var(--t-group-title-fill); align-items: center; gap: var(--t-row-gap); padding: 0 var(--t-row-pad-x); border-radius: var(--t-radius-pill); }
+:root[data-start-shell="desktop"] .t-group:has(> button.t-group-toggle:active) { --t-soft: var(--t-soft-press); }
 button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 
 .t-group-turn { display: grid; flex: none; margin-left: -0.375rem; transition: transform var(--t-motion-turn); }
@@ -544,12 +582,12 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 }
 .t-menu-row[data-highlighted],
 .t-menu-row[aria-expanded="true"],
-.t-menu-row[aria-selected="true"]:not([data-state]) { background: var(--t-selected); }
-.t-menu-row:active { background: var(--t-press); }
+.t-menu-row[aria-selected="true"]:not([data-state]) { --t-soft: var(--t-soft-selected); background: var(--t-selected); }
+.t-menu-row:active { --t-soft: var(--t-soft-press); background: var(--t-press); }
 .t-menu-row:is([data-disabled], [aria-disabled="true"], :disabled) { background: transparent; color: var(--t-disabled); cursor: default; }
 @media (hover: hover) {
   /* Only branch triggers lack a managed highlight that follows both pointer and keyboard. */
-  :root[data-input="pointer"] .t-menu-list > .t-menu-row:hover:not(:active, [data-disabled], [aria-disabled="true"], :disabled) { background: var(--t-selected); }
+  :root[data-input="pointer"] .t-menu-list > .t-menu-row:hover:not(:active, [data-disabled], [aria-disabled="true"], :disabled) { --t-soft: var(--t-soft-selected); background: var(--t-selected); }
 }
 .t-menu-name { flex: 1; }
 .t-menu-end { flex: none; color: var(--t-soft); }
@@ -570,7 +608,7 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 .t-float-row { display: flex; width: 100%; min-height: var(--t-answer-row-min-height); flex: none; align-items: center; gap: 0.625rem; padding: 0 var(--t-row-pad-x); border-radius: var(--t-radius-answer); text-align: left; }
 .t-float-row > svg { flex: none; color: var(--t-soft); }
 button.t-float-row { cursor: pointer; }
-button.t-float-row:active { background: var(--t-press); }
+button.t-float-row:active { --t-soft: var(--t-soft-press); background: var(--t-press); }
 button.t-float-row:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: -2px; }
 @media (hover: hover) {
   button.t-float-row:hover:not(:active) { background: var(--t-hover); }
@@ -714,12 +752,12 @@ label.t-float-name[for] { cursor: pointer; }
   text-align: left;
   cursor: pointer;
 }
-.t-answer:active { background: var(--t-press); }
+.t-answer:active { --t-soft: var(--t-soft-press); background: var(--t-press); }
 @media (hover: hover) {
   .t-answer:hover:not(:active, [aria-disabled="true"]) { background: var(--t-hover); }
 }
 .t-answer[aria-disabled="true"] { background: transparent; color: var(--t-disabled); cursor: default; }
-.t-answer[data-chosen] { background: var(--t-selected); color: var(--t-ink); }
+.t-answer[data-chosen] { --t-soft: var(--t-soft-selected); background: var(--t-selected); color: var(--t-ink); }
 .t-answer-letter { width: 0.75rem; flex: none; color: var(--t-soft); }
 .t-answer-name { min-width: 0; flex: 1; overflow-wrap: anywhere; text-wrap: pretty; }
 .t-answer-end { display: grid; flex: none; color: var(--t-soft); font: var(--t-type-note); }
@@ -935,7 +973,7 @@ button.t-set-main { cursor: pointer; }
 button.t-set-main[aria-disabled="true"] { cursor: default; }
 .t-set[data-off] .t-set-main,
 .t-set[data-off] .t-set-main :is(.t-set-value, .t-set-turn) { color: var(--t-disabled); }
-button.t-set-main:active:not([aria-disabled="true"]) { background: var(--t-press); }
+button.t-set-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-press); background: var(--t-press); }
 .t-set-name { min-width: 0; flex: 1; }
 .t-set-busy { display: grid; flex: none; margin-right: 0.625rem; }
 .t-set-end { display: flex; min-width: 0; max-width: 70%; flex: none; align-items: center; gap: 0.625rem; }
@@ -1061,6 +1099,7 @@ button.t-quiet:not([data-bare]) > .t-quiet-main[data-marked] { margin-right: 0.3
 .t-prose strong { font: var(--t-type-message-strong); }
 .t-prose :not(pre) > code { font: var(--t-type-code); }
 .t-link { display: inline; color: var(--t-ink); font: inherit; text-align: inherit; text-decoration: underline; text-underline-offset: 0.1875rem; cursor: pointer; }
+:root[data-start-shell="desktop"] .t-link { color: var(--t-link); }
 .t-table { overflow-x: auto; }
 .t-table > table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .t-table :is(th, td) { padding: 0.5625rem 0; border-bottom: 1px solid var(--t-hairline); overflow-wrap: normal; text-align: right; }

@@ -10,7 +10,13 @@ const LIGHT = {
   lightbox: "#0c0c0c",
   ink: "#171717",
   body: "#282828",
-  soft: "#666666",
+  link: "#1852ac",
+  soft: "#505050",
+  softSelected: "#4c4c4c",
+  softPress: "#464646",
+  button: "#1852ac",
+  buttonHover: "#12499f",
+  badge: "#1852ac",
   disabled: "#8c8c8c",
   base: "#ffffff",
   side: "#f6f6f6",
@@ -38,7 +44,13 @@ const DARK = {
   lightbox: "#0c0c0c",
   ink: "#efefef",
   body: "#e4e4e4",
-  soft: "#c0c0c0",
+  link: "#91b8ff",
+  soft: "#c2c2c2",
+  softSelected: "#cbcbcb",
+  softPress: "#d8d8d8",
+  button: "#1852ac",
+  buttonHover: "#12499f",
+  badge: "#7ba5f7",
   disabled: "#909090",
   base: "#191919",
   side: "#202020",
@@ -62,7 +74,7 @@ const DARK = {
 
 // A picture fills the window on the same black in both themes, so its controls keep their own grays over DARK.
 const PICTURE = {
-  soft: "#b3b3b3",
+  soft: "#b5b5b5",
   disabled: "#848484",
   base: "#1f1f1f",
   side: "#141414",
@@ -318,7 +330,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:text-by-role",
-    rule: "Text takes its size and weight from what it is, in the two fonts of FONT_STACKS. UI_TARGET.typeRem has one entry for each role. All text has the medium weight, and only titles, words that stand out and a count are semibold. title is the name of a panel or a window and the strongest text there is. text is everything in lists, columns, menus, fields, buttons, strips, Settings and Profile. textStrong is a row that needs you and the heading of a small window. note is a value at the end of a row and is only one step smaller than the name. smallTitle is a group title in the left column and the line over a usage bar. message is a conversation, a question, a confirmation and the message box. messageStrong is a heading or bold words in a reply and the current step of a checklist. code and badge are for code and a count. Color tells what matters more. ink is for a title, a name, a button, a heading, a link, a question and an error. body is a little softer, for text that is read: a reply, your own message, what you write in the message box, code and the text of a file. soft is for what explains. A menu is never larger than the list that it opens over.",
+    rule: "Text takes its size and weight from what it is, in the two fonts of FONT_STACKS. UI_TARGET.typeRem has one entry for each role. All text has the medium weight, and only titles, words that stand out and a count are semibold. title is the name of a panel or a window and the strongest text there is. text is everything in lists, columns, menus, fields, buttons, strips, Settings and Profile. textStrong is a row that needs you and the heading of a small window. note is a value at the end of a row and is only one step smaller than the name. smallTitle is a group title in the left column and the line over a usage bar. message is a conversation, a question, a confirmation and the message box. messageStrong is a heading or bold words in a reply and the current step of a checklist. code and badge are for code and a count. Color tells what matters more. ink is for a title, a name, a button, a heading, a question and an error. body is a little softer, for text that is read: a reply, your own message, what you write in the message box, code and the text of a file. soft is for what explains. Keep desktop text at 7:1 or higher on its actual surface, including selection and press. Keep historical information readable even when its control is unavailable. A menu is never larger than the list that it opens over.",
     never: ["Regular weight", "A lighter weight for what explains a name", "A large name over small gray text", "A weight between 500 and 600", "A size or a weight for one screen"],
     retires: ["ui:semantic-type-roles"],
   },
@@ -330,8 +342,8 @@ export const TARGET_RULES = [
   },
   {
     id: "target:color-has-one-meaning",
-    rule: "Blue marks four things: the one main action in view, a switch that is on, what needs you, and how much of a usage bar is used. Actions that stop, delete, end or archive are filled with ink. Words say what went wrong, so there is no red, yellow or green. Vendor marks keep their own colors.",
-    never: ["Red or yellow text, icons, lines or fills", "Two blue buttons in one view", "A color that changes with usage"],
+    rule: "Use underlined blue text for clickable links in desktop prose. Blue also marks the one main action in view, a switch that is on, what needs you, and how much of a usage bar is used. Actions that stop, delete, end or archive are filled with ink. Words say what went wrong, so there is no red, yellow or green. Vendor marks keep their own colors.",
+    never: ["Red or yellow text, icons, lines or fills", "Two filled blue buttons in one view", "A color that changes with usage"],
     retires: ["ui:neutral-surfaces", "ui:destructive-actions", "ui:primary-actions"],
   },
   {

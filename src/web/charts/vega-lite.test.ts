@@ -13,6 +13,7 @@ const theme: ChartTheme = {
   version: "test",
   foreground: "#18181b",
   mutedForeground: "#71717a",
+  axisLabelColor: "#505050",
   border: "#ececef",
   muted: "#f3f3f5",
   background: "#ffffff",
@@ -84,6 +85,10 @@ describe("渲染", () => {
     expect(svg.tagName).toBe("svg");
     expect(svg.getAttribute("viewBox")).toMatch(/^0 0 [\d.]+ [\d.]+$/);
     expect(result.svg).toContain(theme.mutedForeground);
+    for (const root of [live!, svg]) {
+      expect(root.querySelector(".role-axis-label text")?.getAttribute("fill")).toBe(theme.axisLabelColor);
+      expect(root.querySelector(".role-axis-tick line")?.getAttribute("stroke")).toBe(theme.mutedForeground);
+    }
     expect(result.svg).not.toContain(CHART_CATEGORY_COLORS[0]);
     expect(typeof result.dispose).toBe("function");
     result.dispose!();
@@ -288,7 +293,7 @@ describe("主题 vegaLiteConfig", () => {
   it("分类色取调色板，字体、字号、颜色取主题", () => {
     expect(c.range?.category).toEqual([...CHART_CATEGORY_COLORS]);
     expect(c.font).toBe(theme.fontFamily);
-    expect(c.axis).toMatchObject({ labelFontSize: 12, titleFontSize: 13.5, labelColor: theme.mutedForeground, titleColor: theme.foreground, gridColor: theme.border });
+    expect(c.axis).toMatchObject({ labelFontSize: 12, titleFontSize: 13.5, labelColor: theme.axisLabelColor, titleColor: theme.foreground, gridColor: theme.border });
     expect(c.legend).toMatchObject({ labelFontSize: 12, titleFontSize: 13.5, labelColor: theme.foreground });
     expect(c.title).toMatchObject({ fontSize: 13.5, color: theme.foreground, anchor: "start" });
     expect(c.background).toBe(theme.canvas);

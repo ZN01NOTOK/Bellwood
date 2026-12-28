@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 import { splitCssBlocksAndDeclarations } from "../../../test/css-guard.ts";
 import { UI_PART_EXPORTS, UI_TARGET } from "../../shared/ui-target.ts";
 import { UI_SCALE_ROOT_PX } from "../../shared/ui-tokens.ts";
+import { contrastRatio as contrast } from "../lib/palette.ts";
 import { Loader } from "./loader.tsx";
+import { TargetSelect } from "./select.tsx";
 import * as icons from "./target-icons.ts";
 
 const CSS = readFileSync("src/web/ui/target.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -30,16 +32,6 @@ function expected() {
     ...Object.entries(shadows[theme]).map(([name, value]): [string, string] => [`--t-shadow-${kebab(name)}`, value]),
   ]);
   return { light: new Map([...shared, ...themed("light")]), dark: themed("dark") };
-}
-
-/** The contrast of two hex colors, as WCAG counts it. */
-function contrast(a: string, b: string): number {
-  const light = (hex: string) => [0.2126, 0.7152, 0.0722].reduce((sum, part, i) => {
-    const value = Number.parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
-    return sum + part * (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
-  }, 0.05);
-  const [x, y] = [light(a), light(b)];
-  return Math.max(x, y) / Math.min(x, y);
 }
 
 function declared(css: string): Map<string, string> {
@@ -85,11 +77,73 @@ describe("target look", () => {
     expect([title, message, text, note, smallTitle].map(({ size }) => size * 16)).toEqual([15, 14, 13, 12, 11]);
   });
 
+  it("gives desktop prose links a blue color and preserves underlines and keyboard focus", () => {
+    expect(styles(".t-link")).toMatchObject({ color: "var(--t-ink)", "text-decoration": "underline" });
+    expect(styles(':root[data-start-shell="desktop"] .t-link')).toEqual({ color: "var(--t-link)" });
+    const focus = blocks.find(({ header }) => header.split(/,\s*/).includes(".t-link:focus-visible"));
+    expect(styles(focus!.header).outline).toBe("2px solid var(--t-focus, var(--t-ink))");
+    for (const { link } of Object.values(UI_TARGET.colors)) {
+      const red = Number.parseInt(link.slice(1, 3), 16);
+      const green = Number.parseInt(link.slice(3, 5), 16);
+      const blue = Number.parseInt(link.slice(5), 16);
+      expect(blue).toBeGreaterThan(green);
+      expect(green).toBeGreaterThan(red);
+    }
+  });
+
+  it("keeps selection and actions distinct and image controls readable", () => {
+    const picture = { ...UI_TARGET.colors.dark, ...UI_TARGET.pictureColors };
+    for (const c of [...Object.values(UI_TARGET.colors), picture]) {
+      expect(contrast(c.onAction, c.buttonHover)).toBeGreaterThan(contrast(c.onAction, c.button));
+      expect(contrast(c.body, c.softSelected)).toBeGreaterThan(1.2);
+    }
+    expect(contrast(picture.ink, picture.lightbox)).toBeGreaterThanOrEqual(7);
+    expect(contrast(picture.ink, picture.hairline)).toBeGreaterThanOrEqual(7);
+  });
+
+  it("pairs secondary text with the surface that actually changes under it", () => {
+    const desktop = ':root[data-start-shell="desktop"] ';
+    const states = blocks.filter(({ header }) => /\.t-(row-main|menu-row|float-row|answer|set-main)\b/.test(header));
+    for (const state of ["press", "selected"]) {
+      const filled = states.filter(({ header }) => styles(header).background === `var(--t-${state})`);
+      expect(filled.length).toBeGreaterThan(0);
+      for (const { header } of filled) expect(styles(header)["--t-soft"], header).toBe(`var(--t-soft-${state})`);
+    }
+    expect(styles(desktop + ".t-group:has(> button.t-group-toggle:active)")["--t-soft"]).toBe("var(--t-soft-press)");
+    const main = '.t-button[data-kind="main"]';
+    expect(styles(desktop + main)).toMatchObject({ "--t-action": "var(--t-button)", "--t-action-hover": "var(--t-button-hover)" });
+    expect(styles(main)).toMatchObject({ background: "var(--t-action)", color: "var(--t-on-action)" });
+    expect(styles(main + ":hover:not(:active)").background).toBe("var(--t-action-hover)");
+    expect(styles(main + ":active").background).toBe("color-mix(in srgb, var(--t-action-hover) 88%, black)");
+    expect(styles(".t-badge")).toMatchObject({ background: "var(--t-needs-you)", color: "var(--t-on-needs-you)" });
+    expect(styles(desktop + ".t-badge")["--t-needs-you"]).toBe("var(--t-badge)");
+    expect(styles(desktop + ".t-lightbox-name").background).toBe("var(--t-lightbox)");
+    expect(styles(desktop + ".t-input::placeholder").opacity).toBe("inherit");
+    expect(styles(".t-input::placeholder").color).toBe("var(--t-soft)");
+  });
+
+  it("keeps disabled indicators distinct while values and historical text stay readable", () => {
+    const desktop = ':root[data-start-shell="desktop"] ';
+    const overrides = blocks.filter(({ header }) => header.startsWith(desktop) && styles(header)["--t-disabled"]);
+    expect(overrides.map(({ header }) => header)).toEqual([desktop + ":is(.t-answer, .t-form-label, .t-input)"]);
+    expect(styles(overrides[0]!.header)["--t-disabled"]).toBe("var(--t-soft)");
+    expect(styles(".t-select:disabled").color).toBe("var(--t-disabled)");
+    const labels = blocks.filter(({ header }) => header.startsWith(desktop) && styles(header).color === "var(--t-soft)");
+    const { getByRole } = render(createElement(TargetSelect, { label: "Host computer", value: "Office", options: [], disabled: true, onValueChange: () => {} }));
+    const trigger = getByRole("combobox");
+    const selector = labels.map(({ header }) => header.replaceAll(desktop, "")).join(", ");
+    expect(trigger.querySelector(selector)).toHaveTextContent("Office");
+    expect(trigger.querySelector("svg")!.closest(selector)).toBeNull();
+    for (const part of [".t-select", ".t-chip", ".t-file-main", ".t-row-name", ".t-row-end", ".t-set-name", ".t-set-value", ".t-menu-name", ".t-menu-end"]) {
+      expect(labels.some(({ header }) => header.includes(part)), part).toBe(true);
+    }
+  });
+
   it("tells names, text and what explains them apart by color, and keeps all of them easy to read", () => {
     for (const [theme, colors] of Object.entries(UI_TARGET.colors)) {
       const { ink, body, soft, base, side, raised, own, hover, selected } = colors;
       const dark = theme === "dark";
-      expect([ink, body, soft]).toEqual(dark ? ["#efefef", "#e4e4e4", "#c0c0c0"] : ["#171717", "#282828", "#666666"]);
+      expect([ink, body, soft]).toEqual(dark ? ["#efefef", "#e4e4e4", "#c2c2c2"] : ["#171717", "#282828", "#505050"]);
       for (const under of [base, raised, own]) {
         expect(contrast(body, under)).toBeGreaterThan(7);
         expect(contrast(ink, under)).toBeGreaterThan(contrast(body, under) * (dark ? 1.1 : 1.2));

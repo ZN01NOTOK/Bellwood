@@ -20,7 +20,7 @@ export function vegaLiteConfig(theme: ChartTheme): Config {
       labelFontSize: theme.axisFontSize,
       titleFontSize: theme.fontSize,
       titleFontWeight: 400,
-      labelColor: theme.mutedForeground,
+      labelColor: theme.axisLabelColor,
       titleColor: theme.foreground,
       domainColor: theme.mutedForeground,
       tickColor: theme.mutedForeground,

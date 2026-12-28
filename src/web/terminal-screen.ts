@@ -18,6 +18,7 @@ export interface TerminalInput {
 }
 
 export interface TerminalLook {
+  readonly minimumContrastRatio?: number;
   readonly themeOf: (theme: ResolvedTheme) => ITheme;
   readonly sizeRem: number;
   /** The height of a row. Without it the font decides. */
@@ -56,7 +57,7 @@ export function useTerminalScreen(element: RefObject<HTMLDivElement | null>, { i
     const host = element.current;
     if (!host) return;
     const terminal = new Terminal({
-      theme: look.themeOf(useResolvedTheme.getState()), minimumContrastRatio: 4.5, scrollback: TERMINAL_XTERM_SCROLLBACK_LINES,
+      theme: look.themeOf(useResolvedTheme.getState()), minimumContrastRatio: look.minimumContrastRatio ?? 4.5, scrollback: TERMINAL_XTERM_SCROLLBACK_LINES,
       fontFamily: FONT_STACKS.code, fontSize: Math.round(readRootRemPx() * look.sizeRem),
       ...(look.weight === undefined ? {} : { fontWeight: look.weight }), cursorBlink: true, allowProposedApi: false,
     });

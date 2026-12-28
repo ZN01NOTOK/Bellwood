@@ -8,6 +8,7 @@ export interface ChartTheme {
   version: string;
   foreground: string;
   mutedForeground: string;
+  axisLabelColor: string;
   border: string;
   muted: string;
   /** The surface around the chart, for what must hide or stand out from it. */

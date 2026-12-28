@@ -1,10 +1,11 @@
 import { triggerEventsEnabled } from "./trigger-event-gate.ts";
 import type { HubArgs } from "../../shared/hub.ts";
 import type { PmId, TaskGraphId, WorkerId } from "../../shared/domain.ts";
-import { TRIGGERS_RETAIN_MS, TRIGGERS_RETAIN_PER_PM } from "../../shared/limits.ts";
+import { TRIGGERS_RETAIN_MS, TRIGGERS_RETAIN_PER_PM, WORKER_PURGE_BATCH_ROWS } from "../../shared/limits.ts";
 import type { TriggerEvent, TriggerEventKind, TriggerEventRule } from "../../shared/trigger-event.ts";
 import type { TriggerId, TriggerLastStatus, TriggerRecord, TriggerStatus } from "../../shared/trigger.ts";
 import { CODE_TRIGGER_PREFIX, type Db } from "../store/index.ts";
+import { userVersion } from "../store/migrate.ts";
 import { fail, type Pending } from "./context.ts";
 import { requestDigest } from "./work-requests.ts";
 
@@ -71,9 +72,34 @@ export function createTriggerOnceIn(db: Db, pmId: PmId, clientId: string, args: 
 export function deleteTriggerIn(db: Db, id: TriggerId, now: number) {
   db.run("DELETE FROM triggers WHERE id = ?", id);
   const receipt = db.get<{ pm_id: number }>("UPDATE trigger_create_requests SET removed_at = ? WHERE trigger_id = ? RETURNING pm_id", now, id);
-  if (receipt) db.run(`DELETE FROM trigger_create_requests WHERE trigger_id IN (
+  if (receipt) trimRemovedReceipts(db, receipt.pm_id);
+}
+
+function trimRemovedReceipts(db: Db, pmId: PmId) {
+  db.run(`DELETE FROM trigger_create_requests WHERE trigger_id IN (
     SELECT trigger_id FROM trigger_create_requests WHERE pm_id = ? AND removed_at IS NOT NULL
-    ORDER BY removed_at DESC, trigger_id DESC LIMIT -1 OFFSET ?)`, receipt.pm_id, TRIGGERS_RETAIN_PER_PM);
+    ORDER BY removed_at DESC, trigger_id DESC LIMIT -1 OFFSET ?)`, pmId, TRIGGERS_RETAIN_PER_PM);
+}
+
+// Older daemons can delete rules without dating their receipts, so retention starts at discovery.
+export function reconcileTriggerReceipts(db: Db, now: number) {
+  // Pre-upgrade retention can open a ledger from before creation receipts existed.
+  if (userVersion(db) < 88) return;
+  let after = 0;
+  for (;;) {
+    const rows = db.transaction(() => {
+      const marked = db.all<{ trigger_id: number; pm_id: PmId }>(`
+        UPDATE trigger_create_requests SET removed_at = ? WHERE trigger_id IN (
+          SELECT trigger_id FROM trigger_create_requests r WHERE trigger_id > ? AND removed_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM triggers WHERE id = r.trigger_id)
+          ORDER BY trigger_id LIMIT ?
+        ) RETURNING trigger_id, pm_id`, now, after, WORKER_PURGE_BATCH_ROWS);
+      for (const pmId of new Set(marked.map(row => row.pm_id))) trimRemovedReceipts(db, pmId);
+      return marked;
+    });
+    if (rows.length < WORKER_PURGE_BATCH_ROWS) return;
+    after = Math.max(...rows.map(row => row.trigger_id));
+  }
 }
 
 const STOP = "revision = revision + 1, enabled = 0";

@@ -9,7 +9,7 @@ import type { HubArgs, HubCommand } from "../../shared/hub.ts";
 import { LedgerRequestError, type LedgerErrorCode } from "../../shared/ledger.ts";
 import {
   MAX_TASK_BYTES, TRIGGER_AFTER_MAX_MS, TRIGGER_COMMAND_MAX_CHARS, TRIGGER_EXPIRES_MAX_MS, TRIGGER_LATE_MS, TRIGGER_LINK_EXPIRES_DEFAULT_MS,
-  TRIGGER_NAME_MAX_CHARS, TRIGGER_SHOW_RUNS_MAX, TRIGGERS_PER_PM_MAX, TRIGGERS_RETAIN_MS,
+  TRIGGER_NAME_MAX_CHARS, TRIGGER_SHOW_RUNS_MAX, TRIGGERS_PER_PM_MAX, TRIGGERS_RETAIN_MS, TRIGGERS_RETAIN_PER_PM,
 } from "../../shared/limits.ts";
 import { listActions } from "../actions/index.ts";
 import type { Db } from "../store/index.ts";
@@ -554,6 +554,28 @@ describe("web API", () => {
 });
 
 describe("history and retention", () => {
+  it("bounds receipts after a compatible older ledger deletes rules without marking their receipts", async () => {
+    await runner.close();
+    const create = (pm: Pm, key: string) => ledger.addTrigger(pm.pmId, { name: "Daily", on: "hub clock --daily 09:00", body: "Check" }, key);
+    const paused = create(lin, "keep");
+    ledger.setTriggerEnabled(paused.id, false);
+    const live = create(zhou, "keep");
+    const remove = (pm: Pm, key: string) => db.run("DELETE FROM triggers WHERE id = ?", create(pm, key).id);
+    remove(zhou, "lost");
+    for (let i = 0; i <= TRIGGERS_RETAIN_PER_PM; i++) remove(lin, String(i));
+    ledger.close();
+    vi.setSystemTime(Date.now() + 2 * TRIGGERS_RETAIN_MS);
+    ledger = createLedger(db, { now: Date.now, pmHomeRoot: join(root, "pm-home"), dataHome: join(root, "data") });
+    const count = () => db.get<{ n: number }>("SELECT count(*) AS n FROM trigger_create_requests")!.n;
+    expect(count()).toBe(TRIGGERS_RETAIN_PER_PM + 3);
+    expectRejected(() => create(lin, "1"), "conflict");
+    expectRejected(() => create(zhou, "lost"), "conflict");
+    ledger.purgeGrowingTables(Date.now() + TRIGGERS_RETAIN_MS + 1);
+    expect(count()).toBe(2);
+    expect(create(lin, "keep")).toMatchObject({ id: paused.id, enabled: false });
+    expect(create(zhou, "keep")).toEqual(live);
+  });
+
   it("finds the newest runs by index across a month of messages, old and new key alike", () => {
     const trigger = add({ name: "巡检", on: "hub clock --every 30m" });
     const base = Date.now() - 31 * DAY;

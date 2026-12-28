@@ -19,7 +19,7 @@ import type { LedgerPersona } from "./persona.ts";
 import type { LedgerSessions } from "./sessions.ts";
 import { createTriggerFire } from "./trigger-fire.ts";
 import { recentTriggerRuns, withCleanedLastRun, eventRunSummaries } from "./trigger-runs.ts";
-import { TRIGGER_SELECT, createTriggerOnceIn, deleteTriggerIn, expireEventTriggersIn, hasPendingTriggerMessage, pruneTriggersIn, saveTriggerEventIn, toTrigger, triggerRow, type TriggerDbRow } from "./trigger-store.ts";
+import { TRIGGER_SELECT, createTriggerOnceIn, deleteTriggerIn, expireEventTriggersIn, hasPendingTriggerMessage, pruneTriggersIn, reconcileTriggerReceipts, saveTriggerEventIn, toTrigger, triggerRow, type TriggerDbRow } from "./trigger-store.ts";
 import { assertEventOwner, resolveTriggerEvent, testTriggerEvent, type TriggerCaller as Caller } from "./trigger-event-rules.ts";
 import { triggerEventsEnabled } from "./trigger-event-gate.ts";
 import { createTriggerSignals, type TriggerSignals } from "./trigger-signals.ts";
@@ -110,6 +110,7 @@ export function createLedgerTriggers(
   hooks: { publishGraph: (p: Pending, graphId: TaskGraphId) => void; isSessionBusy?: (sessionId: number) => boolean },
 ) {
   const { db, now, write } = ctx;
+  reconcileTriggerReceipts(db, now());
   if (!triggerEventsEnabled()) {
     db.run(`UPDATE triggers SET enabled = 0, revision = revision + 1, updated_at = ?
       WHERE enabled = 1 AND id IN (SELECT trigger_id FROM trigger_events)`, now());

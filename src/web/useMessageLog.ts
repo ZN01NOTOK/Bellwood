@@ -121,9 +121,7 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     scrollRef: logRef, virtualizer, virtualFocus: !!onReturnToLive, focus: waiting || isGone ? null : focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder,
   });
   useLayoutEffect(() => {
-    if (!isGone) return;
-    onFocusDone();
-    onReturnToLive?.();
+    if (isGone) (onReturnToLive ?? onFocusDone)();
   }, [isGone, onFocusDone, onReturnToLive]);
 
   // Without a way to ask for more, a log shorter than its view would never reach the top that loads it.

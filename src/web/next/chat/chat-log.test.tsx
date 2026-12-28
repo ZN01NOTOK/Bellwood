@@ -522,11 +522,16 @@ describe("the reader's place", () => {
     expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
   });
 
-  it("comes back after another conversation, and the end stays the end", async () => {
+  async function leaveAt(id: number, top: number) {
     const view = show(a);
     await settle();
-    await read(22, 70);
+    await read(id, top);
     view.show(b);
+    return view;
+  }
+
+  it("comes back after another conversation, and the end stays the end", async () => {
+    const view = await leaveAt(22, 70);
     await settle();
     expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
     view.show(a);
@@ -538,10 +543,7 @@ describe("the reader's place", () => {
   });
 
   it("keeps a return place through an empty snapshot, retry and a newer page", async () => {
-    const view = show(a);
-    await settle();
-    await read(21, -50);
-    view.show(b);
+    const view = await leaveAt(21, -50);
     const loadOlder = vi.fn();
     const empty = sourceOf([], { hasMore: true, loadOlder });
     view.show(empty);
@@ -571,17 +573,16 @@ describe("the reader's place", () => {
     expect(topOf(21)).toBe(-50);
   });
 
+  const livePage = (loadOlder = vi.fn()) => sourceOf(talk(100, 1, 221), { hasMore: true, loadOlder });
+
   it.each(["retry", "leave"])("restores a distant PM place after %s without walking the live pages", async (action) => {
     const fetch = vi.spyOn(localClient, "fetchOlderMessages");
     if (action === "retry") fetch.mockRejectedValueOnce(new ApiError(500, { text: "Busy", code: null, raw: "Busy" }));
     else fetch.mockImplementationOnce(() => new Promise(() => {}));
     fetch.mockResolvedValue({ messages: talk(70), hasMore: false });
-    const view = show(a);
-    await settle();
-    await read(21, -50);
-    view.show(b);
+    const view = await leaveAt(21, -50);
     const loadOlder = vi.fn();
-    const live = sourceOf(talk(100, 1, 221), { hasMore: true, loadOlder });
+    const live = livePage(loadOlder);
     view.show(live);
     await settle();
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -598,11 +599,30 @@ describe("the reader's place", () => {
     expect(topOf(21)).toBe(-50);
   });
 
-  it.each(["scroll", "revocation"])("drops a pending return on %s before the first page arrives", async (reason) => {
-    const view = show(a);
+  it.each(["missing", "hidden", "rewound", "empty", "scroll"])("shows the live PM page after a distant return ends (%s)", async (reason) => {
+    const messages = reason === "empty" ? [] : talk(70);
+    if (reason === "missing") messages.splice(20, 1);
+    if (reason === "hidden") messages[20] = makeWorkerLine({ id: 21, line: { event: "started" } });
+    if (reason === "rewound") messages[20] = makeUserMessage({ id: 21, meta: { rewound: true } });
+    const fetch = vi.spyOn(localClient, "fetchOlderMessages").mockResolvedValue({ messages, hasMore: false });
+    const view = await leaveAt(21, -50);
+    const onFocusDone = vi.fn();
+    const live = livePage();
+    view.show(live, { onFocusDone });
+    if (reason === "scroll") fireEvent.wheel(log(), { deltaY: -50 });
     await settle();
-    await read(21, -50);
-    view.show(b);
+    const visible = [...log().querySelectorAll<HTMLElement>("[data-message-id]")].find(el => {
+      const box = el.getBoundingClientRect();
+      return box.bottom > 0 && box.top < VIEW_PX;
+    });
+    expect(live.view.messages.map(m => m.id)).toContain(Number(visible?.dataset.messageId));
+    expect(onFocusDone).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.map(([, before]) => before)).toEqual([71]);
+    expect(screen.queryByText("answer 70")).toBeNull();
+  });
+
+  it.each(["scroll", "revocation"])("drops a pending return on %s before the first page arrives", async (reason) => {
+    const view = await leaveAt(21, -50);
     view.show(sourceOf([], { hasMore: true, older: "loading" }));
     if (reason === "scroll") fireEvent.wheel(log(), { deltaY: -50 });
     else act(() => revokeReadScope({ kind: "conversation", device: "", pmId: 1, conversationId: 1 }));
@@ -612,10 +632,7 @@ describe("the reader's place", () => {
   });
 
   it("belongs to one computer", async () => {
-    const view = show(a);
-    await settle();
-    await read(22, 70);
-    view.show(b);
+    const view = await leaveAt(22, 70);
     view.show(a, { device: "peer" });
     await settle();
     expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
@@ -626,10 +643,7 @@ describe("the reader's place", () => {
   });
 
   it("is forgotten when the conversation stops being readable", async () => {
-    const view = show(a);
-    await settle();
-    await read(22, 70);
-    view.show(b);
+    const view = await leaveAt(22, 70);
     act(() => revokeReadScope({ kind: "conversation", device: "", pmId: 1, conversationId: 1 }));
     view.show(a);
     await settle();

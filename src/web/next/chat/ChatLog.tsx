@@ -22,7 +22,6 @@ import { ChevronDown } from "../../ui/target-icons.ts";
 import { useAskHistory } from "../../useAskHistory.ts";
 import { useMessageLog } from "../../useMessageLog.ts";
 import type { LogPlace } from "../../useMessageLog.ts";
-import type { FocusTarget } from "../../useVirtualRows.ts";
 import { chatPlaceOf, visitChat } from "./chat-places.ts";
 import { arrangeRows } from "./log-rows.ts";
 import { ChatActsContext, createOpened, useChatActs } from "./messages/chat-acts.ts";
@@ -99,12 +98,11 @@ export function LogHead({ older, onRetry }: { older: OlderState | undefined; onR
 }
 
 /** The messages of one conversation, or of the older part of it that a jump opened. */
-export function LogRows({ source, place = "main", end = null, answers, readerRef, jump, focus, onFocusDone }: Pick<ChatLogProps, "source" | "place" | "end"> & {
+export function LogRows({ source, place = "main", end = null, answers, readerRef, jump, onFocusDone }: Pick<ChatLogProps, "source" | "place" | "end"> & {
   /** Grows with each answer from this window that arrived here. */
   answers: number;
   readerRef: PlaceReader;
   jump: ReturnType<typeof useAskHistory>;
-  focus: FocusTarget | null;
   onFocusDone: () => void;
 }) {
   const { view, session, streams, loadOlder } = source;
@@ -113,7 +111,8 @@ export function LogRows({ source, place = "main", end = null, answers, readerRef
   const isDetached = jump.history?.joined === false;
   const pending = isDetached ? NO_PENDING : source.pending;
   const after = isDetached ? null : end;
-  const older = jump.history ? jump.older : source.older;
+  const pagingHistory = jump.history !== null || jump.restoring;
+  const older = pagingHistory ? jump.older : source.older;
   const messages = useMemo(() => placeAnswers(visibleMessages(loaded)), [loaded]);
   const grouped = groupMessages(messages, turns);
 
@@ -134,19 +133,19 @@ export function LogRows({ source, place = "main", end = null, answers, readerRef
   const loadEarlier = useCallback(() => loadOlder(id), [loadOlder, id]);
   const log = useMessageLog({
     items: rows,
-    firstId: messages[0]?.id,
+    firstId: loaded[0]?.id,
     pending,
     ownCount: answers,
     lastKey: `${messages.findLast(addsRow)?.id ?? 0}:${pending.length}:${isBusy}:${after !== null}`,
     streaming: isStreaming,
     hasMore,
     older,
-    onLoadOlder: jump.history ? jump.loadOlder : loadEarlier,
+    onLoadOlder: pagingHistory ? jump.loadOlder : loadEarlier,
     onLoadNewer: isDetached ? jump.loadNewer : undefined,
     onFollowingChange: jump.history ? jump.setFollowing : undefined,
     onReturnToLive: jump.history ? jump.reset : undefined,
     onCancelJump: jump.waiting ? jump.reset : undefined,
-    focus,
+    focus: jump.focus,
     onFocusDone,
   });
   useLayoutEffect(() => {
@@ -199,22 +198,20 @@ export function ChatVisit({ device, source, place = "main", end, focus: asked = 
   const { conversation } = source.view;
   const [owner] = useState(() => ({ device, pmId: conversation.pmId, conversationId: conversation.id }));
   const [kept] = useState(() => chatPlaceOf(owner));
+  const [start, setStart] = useState(() => (asked || !kept ? null : { ...kept, n: RETURN_VISIT }));
   const readerRef = useRef<() => LogPlace | null>(() => kept);
   const readPlace = useCallback(() => readerRef.current(), []);
   useLayoutEffect(() => {
-    const leave = visitChat(owner);
+    const leave = visitChat(owner, () => setStart(null));
     return () => leave(readPlace());
   }, [owner, readPlace]);
 
-  const [start, setStart] = useState(() => (asked || !kept ? null : { id: kept.id, n: RETURN_VISIT }));
   const wanted = useMemo(() => (asked ? { id: asked.messageId, n: asked.n } : start), [asked, start]);
   const onFocusDone = useCallback(() => {
     setStart(null);
     onAskedDone?.();
   }, [onAskedDone]);
   const jump = useAskHistory(source.view, wanted, conversation.kind === "pm", onFocusDone, source.snapshotRev);
-  const target = jump.focus;
-  const focus = useMemo<FocusTarget | null>(() => target && { id: target.id, n: target.n, ...(target.n === RETURN_VISIT && kept ? { top: kept.top } : {}) }, [target, kept]);
 
   const [opened] = useState(createOpened);
   const [player] = useState(() => new ReplyPlayer(replyReader(conversation.kind === "worker")));
@@ -247,7 +244,7 @@ export function ChatVisit({ device, source, place = "main", end, focus: asked = 
   const acts = useMemo<ChatActs>(() => ({ device, opened, player, onOpenWorker, onOpenFile, onPicture }), [device, opened, player, onOpenWorker, onOpenFile, onPicture]);
   return (
     <ChatActsContext.Provider value={acts}>
-      <LogRows key={jump.anchor} source={source} place={place} end={end} answers={answers} readerRef={readerRef} jump={jump} focus={focus} onFocusDone={onFocusDone} />
+      <LogRows key={jump.anchor} source={source} place={place} end={end} answers={answers} readerRef={readerRef} jump={jump} onFocusDone={onFocusDone} />
       {picture && <TargetLightbox file={picture} src={picture.url} owner={owner} onClose={close} />}
     </ChatActsContext.Provider>
   );

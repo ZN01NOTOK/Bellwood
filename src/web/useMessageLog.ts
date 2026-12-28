@@ -76,13 +76,14 @@ export function useMessageMark(id: MessageId): (node: HTMLElement | null) => voi
 export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, streaming, hasMore, older, onLoadOlder, onLoadNewer, onFollowingChange, onReturnToLive, onCancelJump, focus, onFocusDone }: MessageLogOptions) {
   const [opening] = useState(() => (focus?.top === undefined ? -1 : rowIndexOf(items, focus.id)));
   const [seeking, setSeeking] = useState<MessageId | null>(() => (opening < 0 ? null : focus!.id));
-  const mayCome = hasMore && older !== "error" && firstId !== undefined && focus !== null && focus.id < firstId;
-  const isGone = focus?.top !== undefined && !mayCome && rowIndexOf(items, focus.id) < 0;
+  const waiting = focus?.top !== undefined && hasMore && (firstId === undefined || focus.id < firstId);
+  const isGone = focus?.top !== undefined && !waiting && rowIndexOf(items, focus.id) < 0;
   const isPlacing = seeking !== null || focus?.top !== undefined;
   const cancelSeek = useCallback(() => {
     setSeeking(null);
-    onCancelJump?.();
-  }, [onCancelJump]);
+    if (waiting) onFocusDone();
+    else onCancelJump?.();
+  }, [waiting, onFocusDone, onCancelJump]);
   const stick = useStickToBottom({
     lastKey,
     streaming,
@@ -99,7 +100,8 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     onFollowingChange?.(following && !onLoadNewer && !focus && seeking === null);
   }, [onFollowingChange, following, onLoadNewer, focus, seeking]);
 
-  const count = items.length + pending.length;
+  // Keep the loading or retry row in place until the saved page arrives or the reader takes over.
+  const count = waiting ? 0 : items.length + pending.length;
   const getItemKey = useCallback(
     (index: number) => {
       const item = items[index];
@@ -116,19 +118,17 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     prepending: !!onReturnToLive && older === "loading" && seeking === null, startIndex: opening, direct: true,
   });
   useFocusMessage({
-    scrollRef: logRef, virtualizer, virtualFocus: !!onReturnToLive, focus: isGone ? null : focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder,
+    scrollRef: logRef, virtualizer, virtualFocus: !!onReturnToLive, focus: waiting || isGone ? null : focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder,
   });
-  useEffect(() => {
-    if (!isGone) return;
-    onFocusDone();
-    onReturnToLive?.();
+  useLayoutEffect(() => {
+    if (isGone) (onReturnToLive ?? onFocusDone)();
   }, [isGone, onFocusDone, onReturnToLive]);
 
   // Without a way to ask for more, a log shorter than its view would never reach the top that loads it.
   useEffect(() => {
     const log = logRef.current;
-    if (!log || !hasMore || older !== undefined || isPlacing) return;
-    if (items.length === 0 || (log.clientHeight > 0 && log.scrollHeight <= log.clientHeight)) loadOlder();
+    if (!log || !hasMore || older !== undefined || (isPlacing && !waiting)) return;
+    if (waiting || items.length === 0 || (log.clientHeight > 0 && log.scrollHeight <= log.clientHeight)) loadOlder();
   });
   useLogFocus(logRef, list, onFocus, onBlur);
   useLineAcrossScales(logRef, list, virtualizer, following);
@@ -157,7 +157,7 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
   const place = useRef<() => LogPlace | null>(() => null);
   useLayoutEffect(() => {
     place.current = () => {
-      if (seeking !== null && focus?.top !== undefined) return { id: focus.id, top: focus.top };
+      if ((waiting || seeking !== null) && focus?.top !== undefined) return { id: focus.id, top: focus.top };
       return following || !logRef.current ? null : placeIn(logRef.current);
     };
   });

@@ -8,8 +8,7 @@ import { advanceQueryGeneration, useHubQueryClient } from "./query-client.ts";
 import { endsAccess, retainedRead } from "./read-cache.ts";
 import { holdRead, readDevice } from "./read-scope.ts";
 import type { ConversationView, OlderState } from "./state.ts";
-
-type Focus = { id: MessageId; n: number };
+import type { FocusTarget as Focus } from "./useVirtualRows.ts";
 
 // IDs span conversations. Advance only when a page overlaps the previous end, even across large holes.
 export async function followingPage(after: number, head: number, read: (before: number) => Promise<MessagesPage>): Promise<MessagesPage> {
@@ -165,6 +164,7 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
   const query = useQuery({
     queryKey: ["ask-history", client.device, id, pmId, target, current.rev, request],
     enabled: !!request,
+    refetchOnReconnect: focus?.top === undefined,
     retry: (failures, error) => request?.kind === "refresh" && failures < 1 && !isRefusal(error),
     gcTime: 0,
     queryFn: ({ signal }) => readWindow(request!, before => client.fetchOlderMessages(id, before, signal)),
@@ -177,6 +177,7 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
     return replaceEqualDeep(current.history, withLive(page, view, follow));
   }, [target, request, query.data, current.history, following, view]);
   const waiting = target !== null && !history;
+  const restoring = waiting && focus?.top !== undefined;
   const shown = useRef<History | null>(null);
   useLayoutEffect(() => {
     if (target === null) return;
@@ -186,33 +187,42 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
       if (shown.current && held()) keepWindow(qc, owner, target, shown.current);
     };
   }, [qc, owner, client, id, pmId, target]);
-  useLayoutEffect(() => { shown.current = history; });
+  useLayoutEffect(() => { shown.current = reading.target === target ? reading.history : null; });
   const reset = useCallback(() => {
     setReading(jumpTo(null, rev));
     setPending(null);
     onFocusDone();
   }, [onFocusDone, rev]);
   useLayoutEffect(() => {
+    // A saved place belongs to this visit until it can be applied, including across a retry.
+    if (restoring && !query.data && !isRefusal(query.error)) return;
+    // The log may already have rejected this window because no rendered row contains the saved message.
+    const commit = (next: Reading) => setReading(prev => prev === reading ? next : prev);
     if (request && (query.data || query.isError)) {
       const refused = isRefusal(query.error);
       if (refused) shown.current = null;
       if (!history || refused) return reset();
-      setReading({ target, history, rev: current.rev, request: null, failed: query.isError && request.kind === "older" });
+      commit({ target, history, rev: current.rev, request: null, failed: query.isError && request.kind === "older" });
     } else if (!request && history && current.rev !== rev) {
-      setReading({ target, history, rev, request: refreshRequest(history, head!) });
+      commit({ target, history, rev, request: refreshRequest(history, head!) });
     } else if (current !== reading || history !== reading.history) {
-      setReading({ ...current, history });
+      commit({ ...current, history });
     }
     if (waiting && focus) {
       // Consume the shell request before a project switch can replay it in a different conversation.
       if (pending?.id !== focus.id) setPending(focus);
       onFocusDone();
     } else if (!waiting && pending) setPending(null);
-  }, [target, current, reading, request, history, rev, head, query.data, query.isError, query.error, reset, waiting, focus, pending, onFocusDone]);
+  }, [target, current, reading, request, history, rev, head, query.data, query.isError, query.error, reset, restoring, waiting, focus, pending, onFocusDone]);
+  const { refetch } = query;
   const loadOlder = useCallback(() => {
+    if (restoring) {
+      void refetch();
+      return;
+    }
     setReading(prev => prev.request || !prev.history?.hasMore ? prev :
       { ...prev, request: { kind: "older", before: prev.history.messages[0]!.id } });
-  }, []);
+  }, [restoring, refetch]);
   const loadNewer = useCallback(() => {
     setReading(prev => {
       if (prev.request || !prev.history || prev.history.joined || head === undefined) return prev;
@@ -227,6 +237,11 @@ export function useAskHistory(view: ConversationView, focus: Focus | null, enabl
       return { ...prev, request: { kind: "newer", after, head } };
     });
   }, [head, view]);
-  const older: OlderState | undefined = request?.kind === "older" ? "loading" : current.failed ? "error" : undefined;
-  return { history, older, loadOlder, loadNewer, setFollowing, reset, waiting, focus: waiting ? null : focus ?? pending, anchor: history ? target : null };
+  const older: OlderState | undefined = restoring
+    ? query.isError ? "error" : "loading"
+    : request?.kind === "older" ? "loading" : current.failed ? "error" : undefined;
+  return {
+    history, older, loadOlder, loadNewer, setFollowing, reset, waiting, restoring, anchor: history ? target : null,
+    focus: waiting && !restoring ? null : focus ?? pending,
+  };
 }

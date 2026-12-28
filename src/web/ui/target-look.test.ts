@@ -8,6 +8,7 @@ import { UI_PART_EXPORTS, UI_TARGET } from "../../shared/ui-target.ts";
 import { UI_SCALE_ROOT_PX } from "../../shared/ui-tokens.ts";
 import { contrastRatio as contrast } from "../lib/palette.ts";
 import { Loader } from "./loader.tsx";
+import { TargetSelect } from "./select.tsx";
 import * as icons from "./target-icons.ts";
 
 const CSS = readFileSync("src/web/ui/target.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -114,8 +115,22 @@ describe("target look", () => {
     expect(styles(desktop + ".t-lightbox-name").background).toBe("var(--t-lightbox)");
     expect(styles(desktop + ".t-input::placeholder").opacity).toBe("inherit");
     expect(styles(".t-input::placeholder").color).toBe("var(--t-soft)");
-    for (const part of [".t-answer", ".t-row-main", ".t-set-main", ".t-file-main"]) {
-      expect(blocks.some(({ header }) => header.startsWith(desktop) && header.includes(part) && styles(header)["--t-disabled"] === "var(--t-soft)"), part).toBe(true);
+  });
+
+  it("keeps disabled indicators distinct while values and historical text stay readable", () => {
+    const desktop = ':root[data-start-shell="desktop"] ';
+    const overrides = blocks.filter(({ header }) => header.startsWith(desktop) && styles(header)["--t-disabled"]);
+    expect(overrides.map(({ header }) => header)).toEqual([desktop + ":is(.t-answer, .t-form-label, .t-input)"]);
+    expect(styles(overrides[0]!.header)["--t-disabled"]).toBe("var(--t-soft)");
+    expect(styles(".t-select:disabled").color).toBe("var(--t-disabled)");
+    const labels = blocks.filter(({ header }) => header.startsWith(desktop) && styles(header).color === "var(--t-soft)");
+    const { getByRole } = render(createElement(TargetSelect, { label: "Host computer", value: "Office", options: [], disabled: true, onValueChange: () => {} }));
+    const trigger = getByRole("combobox");
+    const selector = labels.map(({ header }) => header.replaceAll(desktop, "")).join(", ");
+    expect(trigger.querySelector(selector)).toHaveTextContent("Office");
+    expect(trigger.querySelector("svg")!.closest(selector)).toBeNull();
+    for (const part of [".t-select", ".t-chip", ".t-file-main", ".t-row-name", ".t-row-end", ".t-set-name", ".t-set-value", ".t-menu-name", ".t-menu-end"]) {
+      expect(labels.some(({ header }) => header.includes(part)), part).toBe(true);
     }
   });
 

@@ -4,14 +4,15 @@ import type { ChartTheme } from "./registry.ts";
 const CHART_FONT_SIZE = 13.5;
 const CHART_AXIS_FONT_SIZE = 12;
 
-/** `card` names the color variables of a card that shows through the drawing and of its lines. Without one the drawing paints the background of the page. */
-export function chartTheme(card: { surface: string; line: string } | null = null): ChartTheme {
+/** A card supplies its own surface, lines and axis labels. Other drawings paint the page background. */
+export function chartTheme(card: { surface: string; line: string; axisLabel: string } | null = null): ChartTheme {
   const style = getComputedStyle(document.documentElement);
   const read = (name: string) => style.getPropertyValue(name).trim();
   const background = read(card?.surface ?? "--background");
   const values = {
     foreground: read("--foreground"),
     mutedForeground: read("--muted-foreground"),
+    axisLabelColor: read(card?.axisLabel ?? "--muted-foreground"),
     border: read(card?.line ?? "--border"),
     muted: read("--muted"),
     background,

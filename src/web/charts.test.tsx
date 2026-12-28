@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Markdown } from "./components/Markdown.tsx";
+import { ReplyChart } from "./next/chat/messages/Reply.tsx";
+import { chartTheme } from "./charts/theme.ts";
 import { useResolvedTheme } from "./ui-theme.ts";
 import { chartCache, chartCacheKey, ChartLruCache } from "./charts/cache.ts";
 import { CHART_MAX_SOURCE_CHARS, CHART_MIN_HEIGHT, CHART_RENDERERS, resetChartRegistry, type ChartEngine, type ChartRenderer } from "./charts/registry.ts";
@@ -77,6 +79,27 @@ const rendered = (container: HTMLElement) =>
   });
 
 describe("图表块：分流", () => {
+  it("invalidates desktop charts when only the axis label color changes", async () => {
+    const style = document.documentElement.style;
+    const chart = <ReplyChart language="vega-lite" source="{}" />;
+    try {
+      style.setProperty("--muted-foreground", "#626262");
+      style.setProperty("--t-soft", "#505050");
+      const first = render(chart);
+      await waitFor(() => expect(renderFake).toHaveBeenCalledOnce());
+      expect(renderFake.mock.calls[0]![1]).toMatchObject({ axisLabelColor: "#505050", mutedForeground: "#626262" });
+      first.unmount();
+      style.setProperty("--t-soft", "#525252");
+      render(chart);
+      await waitFor(() => expect(renderFake).toHaveBeenCalledTimes(2));
+      expect(renderFake.mock.calls[1]![1].axisLabelColor).toBe("#525252");
+      expect(chartTheme().axisLabelColor).toBe("#626262");
+    } finally {
+      style.removeProperty("--muted-foreground");
+      style.removeProperty("--t-soft");
+    }
+  });
+
   it("1. mermaid 闭合：出现 data-chart 外壳，不再是普通代码块；语言名和各个按钮都在", async () => {
     const { container } = render(<Markdown text={fence("mermaid")} />);
     await rendered(container);

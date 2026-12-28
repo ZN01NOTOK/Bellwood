@@ -200,10 +200,15 @@
   }
 }
 
-/* Preserve information in completed answers, unavailable files and read-only rows. */
-:root[data-start-shell="desktop"] :is(.t-answer, .t-row-main, .t-file-main, .t-set-main, .t-form-label, .t-input, .t-select, .t-chip) {
+/* Keep unavailable indicators dim while the information beside them stays readable. */
+:root[data-start-shell="desktop"] :is(.t-answer, .t-form-label, .t-input) {
   --t-disabled: var(--t-soft);
 }
+:root[data-start-shell="desktop"] :is(.t-select, .t-chip, .t-file-main):is(:disabled, [data-disabled]) > .t-cut,
+:root[data-start-shell="desktop"] .t-row-main[aria-disabled="true"] > :is(.t-row-name, .t-row-end),
+:root[data-start-shell="desktop"] .t-set[data-off] .t-set-main :is(.t-set-name, .t-set-value),
+:root[data-start-shell="desktop"] .t-menu-row[data-disabled][data-state="checked"] > .t-menu-name,
+:root[data-start-shell="desktop"] .t-menu-row:is([data-disabled], [aria-disabled="true"], :disabled) > .t-menu-end { color: var(--t-soft); }
 :root[data-start-shell="desktop"] .t-input::placeholder { opacity: inherit; }
 :root[data-start-shell="desktop"] .t-input:disabled { -webkit-text-fill-color: currentColor; }
 :root[data-start-shell="desktop"] .t-button[data-kind="main"] {

@@ -38,6 +38,7 @@ export interface SessionSettingsInput {
   platform?: string;
   capabilities?: SessionCapabilities;
   autoCompactWindow?: number;
+  claudeCodeMode?: boolean;
 }
 
 export interface SessionSettings extends ClaudeCapabilitySettings {
@@ -85,6 +86,7 @@ export function buildSessionSettings(input: SessionSettingsInput): SessionSettin
     // Settings env outranks user settings.json env, keeps key-level merge, and is inherited by buildForkSettings.
     if (windowTokens > 0) settings.env = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(windowTokens) };
   }
+  if (input.role === "pm" && input.claudeCodeMode) settings.env = { ...settings.env, CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" };
   if (input.role === "worker") {
     settings.permissions.deny = [...(settings.permissions.deny ?? []), stateDirDenyRule(input.stateDir)];
     settings.autoMemoryEnabled = false;

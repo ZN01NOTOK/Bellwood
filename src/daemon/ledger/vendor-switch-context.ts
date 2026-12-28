@@ -63,6 +63,7 @@ export const SYSTEM_EVENT_IN_SWITCH_LOG: Readonly<Record<SystemMessageMeta["even
   "persona.changed": false,
   "worker_role.changed": false,
   "handover.requested": false,
+  "claude.code_mode_requested": false,
   "session.renewed": false,
   "handover.failed": false,
   "trigger.created": false,

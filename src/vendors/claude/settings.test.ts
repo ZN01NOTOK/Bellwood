@@ -71,6 +71,18 @@ describe("buildSessionSettings：项目经理", () => {
 });
 
 describe("buildSessionSettings：Worker", () => {
+  it("adds Code Mode only to the requested PM and preserves fork restrictions", () => {
+    const input = { ...base, role: "pm" as const, autoCompactWindow: PM_AUTO_COMPACT_WINDOW };
+    const original = buildSessionSettings(input);
+    const selected = buildSessionSettings({ ...input, claudeCodeMode: true });
+    expect(selected).toEqual({ ...original, env: { ...original.env, CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } });
+    expect(buildSessionSettings({ ...input, role: "worker", claudeCodeMode: true }).env).toBeUndefined();
+    expect(buildForkSettings(selected)).toMatchObject({
+      env: selected.env, permissions: { defaultMode: "dontAsk", deny: FORK_DENY_RULES },
+      hooks: { PreToolUse: [FORK_DENY_ALL_HOOK] }, disableAllHooks: false,
+    });
+  });
+
   it("Worker 即使误传 autoCompactWindow 也不写 env", () => {
     const worker = buildSessionSettings({ role: "worker", ...base, autoCompactWindow: PM_AUTO_COMPACT_WINDOW });
     expect("env" in worker).toBe(false);
@@ -155,6 +167,7 @@ describe("buildSessionSettings：只读（claude 用自带沙箱，翻译见 rea
 
   it("只读会话即使误传 autoCompactWindow（含 role: pm）也不写 env", () => {
     expect("env" in ro({ autoCompactWindow: PM_AUTO_COMPACT_WINDOW })).toBe(false);
+    expect(ro({ role: "pm", claudeCodeMode: true })).toEqual(ro({ role: "pm" }));
     expect("env" in ro({ role: "pm", autoCompactWindow: PM_AUTO_COMPACT_WINDOW })).toBe(false);
     expect("env" in ro({ role: "pm", platform: "win32", autoCompactWindow: PM_AUTO_COMPACT_WINDOW })).toBe(false);
   });

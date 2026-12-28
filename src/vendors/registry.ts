@@ -7,6 +7,8 @@ import kimi from "./kimi/spec.ts";
 import opencode from "./opencode/spec.ts";
 import pi from "./pi/spec.ts";
 
+export { canRequestClaudeCodeMode, claudeCodeCall } from "./claude/code-mode.ts";
+
 // Order sets the dropdown order; the first entry is the default vendor.
 export const VENDOR_LIST = [claude, agy, codex, pi, deepseek, cursor, opencode, kimi] as const;
 

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { normalizePathForComparison, unlinkDirectoryLinkSync } from "../platform/index.ts";
 import type { MemoryTreeResponse } from "../../shared/api.ts";
 import { normalizeName, systemMessageDedupeKey, utf8Bytes } from "../../shared/domain.ts";
+import { canRequestClaudeCodeMode } from "../../vendors/registry.ts";
 import type {
   AgentSessionRow,
   ConversationId,
@@ -617,6 +618,7 @@ export function createLedgerPersona(
   };
 
   const createPmIn = (p: Pending, input: CreatePmInput): Omit<CreatePmResult, "project"> => {
+    if (input.claudeCodeMode && !canRequestClaudeCodeMode(input.vendor)) throw fail("invalid", "Code Mode requires Claude Code");
     const name = validName(input.name, "项目经理");
     if (input.look !== undefined) validLook(input.look);
     validPersonaText(input.persona);
@@ -657,6 +659,8 @@ export function createLedgerPersona(
     const conversation = toConversation(conversationRow);
     p.changes.push({ type: "conversation.created", data: { conversation } });
     const session = insertSession(p, { conversationId: conversation.id, pmId, cwd, addDirs: [], generation: 1, ...agent });
+    if (input.claudeCodeMode) insertSystemMessage(p, conversation.id, { event: "claude.code_mode_requested", sessionId: session.id },
+      "Code Mode requested for this session. Check the steps for calls from code.");
     p.after.push(() => {
       persistPersonaFile(pmId, input.persona);
       if (input.persona !== "") persistPmMemoryIndex(pmId, input.persona);

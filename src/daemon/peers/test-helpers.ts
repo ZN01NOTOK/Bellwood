@@ -33,6 +33,7 @@ export interface TestDevice {
 }
 
 export interface TestDeviceOptions {
+  id?: DeviceId;
   relay: TestRelay;
   name?: string;
   lan?: boolean;
@@ -46,7 +47,7 @@ afterEach(async () => {
 
 export async function startTestDevice(opts: TestDeviceOptions): Promise<TestDevice> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "hub-peers-")));
-  const id = randomUUID();
+  const id = opts.id ?? randomUUID();
   const deviceRecord = { id, name: opts.name ?? `dev-${id.slice(0, 4)}` };
   const ledger = new FakeLedger();
   const db: Db = openDatabase(":memory:");
@@ -137,7 +138,7 @@ export async function startTestDevice(opts: TestDeviceOptions): Promise<TestDevi
   return device;
 }
 
-export async function startTestAccount(count: number, options: Omit<TestDeviceOptions, "relay"> = {}): Promise<{ relay: TestRelay; devices: TestDevice[] }> {
+export async function startTestAccount(count: number, options: Omit<TestDeviceOptions, "relay" | "id"> = {}): Promise<{ relay: TestRelay; devices: TestDevice[] }> {
   const relay = await startTestRelay();
   const list: TestDevice[] = [];
   for (let i = 0; i < count; i++) {

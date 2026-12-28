@@ -218,16 +218,14 @@ export const CHECKLIST_REMINDER_EVENT = "checklist.reminder";
 export function systemMessageDedupeKey(conversationId: ConversationId, meta: SystemMessageMeta): string {
   const ref = ((): number | string => {
     switch (meta.event) {
-      case "project.created":
-        return meta.projectId;
+      case "project.created": return meta.projectId;
       case "folder.attached":
-      case "folder.detached":
-        return meta.folderId;
-      case "persona.changed":
-        return meta.personaChangeId;
+      case "folder.detached": return meta.folderId;
+      case "persona.changed": return meta.personaChangeId;
       case "worker_role.changed":
         return `${meta.roleId}:${meta.action}:${meta.changeId}`;
       case "handover.requested":
+      case "claude.code_mode_requested":
       case "session.renewed":
         return meta.sessionId;
       case "handover.failed":
@@ -269,6 +267,7 @@ export const SYSTEM_EVENTS = [
   "trigger.fire",
   "trigger.failed",
   "handover.requested",
+  "claude.code_mode_requested",
   "session.renewed",
   "handover.failed",
   "context.compacted",
@@ -280,6 +279,7 @@ export const SYSTEM_EVENTS = [
 ] as const;
 
 export type SystemMessageMeta =
+  | { event: "claude.code_mode_requested"; sessionId: SessionId }
   | { event: "driver.warning"; sessionId: SessionId; uuid: string }
   | { event: "project.created"; projectId: ProjectId }
   | { event: "folder.attached"; projectId: ProjectId; folderId: ProjectFolderId; path: string }

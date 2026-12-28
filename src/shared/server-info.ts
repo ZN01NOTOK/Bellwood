@@ -13,6 +13,8 @@ export interface ServerInfo {
   fileActions: boolean;
   repoDir?: string;
   currentQuota?: true;
+  /** The create endpoint binds Code Mode requests to this snapshot's boot ID. */
+  pmCodeMode?: "bootId";
   /** This computer's proxy sends `upstream.open`, so an unconfirmed remote stream needs no separate probe. */
   confirmsUpstream?: true;
   readonlySandbox?: ReadonlySandboxFallbackInfo;

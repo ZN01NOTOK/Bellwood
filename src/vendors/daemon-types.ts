@@ -211,6 +211,7 @@ interface VendorLaunchInput {
   readonly?: { policy: ReadonlyPolicy; denyWrite: string[] };
   capabilities?: SessionCapabilities;
   autoCompactWindow?: number;
+  claudeCodeMode?: boolean;
 }
 
 interface VendorLaunchFiles {

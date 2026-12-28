@@ -308,6 +308,7 @@ export interface ApiErrorBody {
 export type ApiErrorCode = LedgerErrorCode | "device_offline" | "device_not_found";
 
 export interface CreatePmRequest {
+  claudeCodeModeBootId?: string;
   name: string;
   vendor?: AgentVendor;
   defaultModel?: string | null;

@@ -655,7 +655,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): DriverOpti
       stateDir,
       osSandboxed: outerSandbox === "enforced" && osSandboxed,
       platform,
-      ...(role === "pm" ? { autoCompactWindow: PM_AUTO_COMPACT_WINDOW } : {}),
+      ...(role === "pm" ? { autoCompactWindow: PM_AUTO_COMPACT_WINDOW, claudeCodeMode: ctx.claudeCodeMode } : {}),
     };
     const vendorFiles = buildVendorFiles?.({ ...vendorInput, capabilities });
     const settings = vendorFiles?.settings;

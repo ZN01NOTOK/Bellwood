@@ -130,15 +130,20 @@ export function useDeviceSettings(
 
 export function newPmDevicesOf(
   devices: readonly DeviceView[],
-  hubFor: (key: DeviceKey) => { key: DeviceKey; client: HubClient },
+  hubFor: (key: DeviceKey) => { key: DeviceKey; client: HubClient; state: DeviceView["state"] },
   writableClient: (key: DeviceKey) => HubClient | null,
   currentClient: (key: DeviceKey) => HubClient | null,
 ): NewPmDevice[] {
   return devices.flatMap((d) => {
     const { key, client } = hubFor(d.key);
     return key === d.key ? [{
-      key, name: projectDeviceLabel(d, devices), status: d.status, client, server: d.state.server,
-      canWrite: () => writableClient(key) === client,
+      key, name: projectDeviceLabel(d, devices), status: d.status, client, server: d.state.server, bootId: d.state.bootId,
+      canWrite: codeMode => {
+        if (writableClient(key) !== client) return false;
+        if (!codeMode) return true;
+        const current = hubFor(key).state;
+        return current.server.pmCodeMode === "bootId" && current.bootId === d.state.bootId;
+      },
       canReceiveCreated: () => currentClient(key) === client,
     }] : [];
   });

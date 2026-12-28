@@ -23,6 +23,7 @@ import { createSessionSendHandler } from "../handlers.ts";
 import { createSessionStore } from "../store/index.ts";
 import type { Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
+import { parseCreatePmBody } from "../ui-server/schemas.ts";
 import { contentHash, createResolveFolder, truncateField, writeFileAtomic } from "./files.ts";
 import { createLedger } from "./index.ts";
 import { DEFAULT_PROJECT_NAME } from "./projects.ts";
@@ -1015,6 +1016,45 @@ describe("personaUpdate（记忆改了不重启，驱动层下一条前面加说
 });
 
 describe("getLaunchContext", () => {
+  it("retains the Code Mode request on reboot and drops it on a new generation", () => {
+    const boot = "00000000-0000-4000-8000-000000000001";
+    const body = { name: "Review", persona: "", vendor: "claude", claudeCodeModeBootId: boot };
+    expect(() => parseCreatePmBody({ ...body, claudeCodeModeBootId: "1" }, boot)).toThrow();
+    const { sessionId, conversation, pm } = ledger.createPm(parseCreatePmBody(body, boot));
+    ledger = createLedger(db, options());
+    expect(ledger.getLaunchContext(sessionId).claudeCodeMode).toBe(true);
+    ledger.applyDriverEvent(sessionId, { type: "session.started", tools: ["REPL"], model: null, resumed: false, at: now });
+    expect(messagesIn(conversation.id).map(message => message.meta?.event)).toEqual(["claude.code_mode_requested"]);
+    const { handoverId } = ledger.renewSession(pm.id);
+    expect(ledger.claimHandover()?.handoverId).toBe(handoverId);
+    ledger.handoverForked(handoverId, { kind: "native", ref: { forker: "fake-native", handle: { forkId: "fork" } } });
+    ledger.handoverWritten(handoverId, { text: "Notes", usage: sessionRow(sessionId).usage });
+    const next = db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE conversation_id = ? AND generation = 2", conversation.id)!;
+    expect(ledger.getLaunchContext(next.id).claudeCodeMode).toBeUndefined();
+  });
+
+  it("binds Code Mode to one explicit session and distinguishes missing REPL from projected calls", async () => {
+    const input = { name: "Code", persona: "", claudeCodeMode: true } as const;
+    expectLedgerError(() => ledger.createPm({ ...input, vendor: "codex" }), "invalid", /Code Mode/);
+    expectLedgerError(() => ledger.createPm(input), "invalid", /Code Mode/);
+    const { sessionId, conversation } = ledger.createPm({ ...input, vendor: "claude" });
+    expect(ledger.getLaunchContext(sessionId).claudeCodeMode).toBe(true);
+    expect(ledger.getLaunchContext(lin.sessionId).claudeCodeMode).toBeUndefined();
+    const started = { type: "session.started", model: null, resumed: false, at: now } as const;
+    for (const id of [lin.sessionId, sessionId, sessionId]) ledger.applyDriverEvent(id, { ...started, tools: ["Read"] });
+    const call = { type: "agent.tool", uuid: "batch", name: "Read", input: {}, at: now } as const;
+    for (const toolUseId of ["toolu_plain", "toolu_cc_one", "repl_two", "repl_two"]) {
+      ledger.applyDriverEvent(sessionId, { ...call, toolUseId, parentToolUseId: "script" });
+    }
+    await ledger.settleDriverEvents();
+    expect(messagesIn(lin.conversationId)).toEqual([]);
+    const messages = messagesIn(conversation.id);
+    expect(messages.filter(m => m.text.includes("didn’t list REPL"))).toHaveLength(1);
+    expect(messages.filter(m => m.kind === "tool").map(m => [m.meta?.toolUseId, m.meta?.fromCode])).toEqual([
+      ["toolu_plain", undefined], ["toolu_cc_one", true], ["repl_two", true],
+    ]);
+  });
+
   it("有项目：项目信息和文件夹；还没有项目：project 是 null；persona 是 NULL 时当空串；带当前厂商；会话不存在 → not_found", () => {
     const foo = createFoo();
     const extra = folder("extra");

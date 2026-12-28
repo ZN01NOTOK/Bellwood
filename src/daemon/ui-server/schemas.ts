@@ -27,7 +27,7 @@ import {
   normalizeName,
   type AgentVendor,
   type ContinueTurnRequest,
-  type CreatePmRequest,
+  type CreatePmInput,
   type CreateWorkerRoleRequest,
   type EditPersonaRequest,
   type FallbackChoice,
@@ -93,6 +93,7 @@ export function parseTurnResumeBody(body: unknown): RetryMessageRequest & Contin
 
 const createPmBodySchema = z
   .object({
+    claudeCodeModeBootId: z.uuidv4().optional(),
     name: nameSchema,
     // Clients from before PM modes were removed (including the release fixture script) still send this; it is ignored.
     mode: z.enum(["manage_only", "hands_on"]).optional(),
@@ -108,9 +109,13 @@ const createPmBodySchema = z
   })
   .strict();
 
-export function parseCreatePmBody(body: unknown): CreatePmRequest {
+export function parseCreatePmBody(body: unknown, instanceId: string): CreatePmInput {
   const raw = parseWithSchema(createPmBodySchema, body);
+  if (raw.claudeCodeModeBootId !== undefined && raw.claudeCodeModeBootId !== instanceId) {
+    throw new LedgerRequestError("conflict", "The computer changed or restarted. Wait for it to reconnect, then confirm Code Mode again.");
+  }
   return {
+    ...(raw.claudeCodeModeBootId ? { claudeCodeMode: true } : {}),
     name: raw.name,
     persona: raw.persona,
     ...(raw.vendor !== undefined ? { vendor: raw.vendor } : {}),

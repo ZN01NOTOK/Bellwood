@@ -11,10 +11,11 @@ import { useServerInfo } from "./server-info.tsx";
 
 export interface NewPmDevice {
   key: DeviceKey;
+  bootId?: string | null;
   name: string;
   status: DeviceStatus;
   client: HubClient;
-  canWrite?: () => boolean;
+  canWrite?: (codeMode?: boolean) => boolean;
   canReceiveCreated?: () => boolean;
   server: ServerInfo;
 }
@@ -26,8 +27,8 @@ interface Submission {
   created: boolean;
 }
 
-export function canCreateOn(device: NewPmDevice): boolean {
-  return device.status === "online" && device.canWrite?.() !== false;
+export function canCreateOn(device: NewPmDevice, codeMode = false): boolean {
+  return device.status === "online" && (!codeMode || (device.server.pmCodeMode === "bootId" && !!device.bootId)) && device.canWrite?.(codeMode) !== false;
 }
 
 export function useNewPmDevice(devices: readonly NewPmDevice[], defaultDevice: DeviceKey) {
@@ -47,7 +48,7 @@ export function useNewPmDevice(devices: readonly NewPmDevice[], defaultDevice: D
 export function useNewPmDraft({ mobile, switching, canWrite, onCreated, failure = errorText, folderFailure = errorText }: {
   mobile: boolean;
   switching: boolean;
-  canWrite: () => boolean;
+  canWrite: (codeMode?: boolean) => boolean;
   onCreated: (conversationId: ConversationId) => void;
   failure?: (reason: unknown) => ErrorLike;
   folderFailure?: (reason: unknown) => ErrorLike;
@@ -107,8 +108,8 @@ export function useNewPmDraft({ mobile, switching, canWrite, onCreated, failure 
   };
 
   const sending = useRef(false);
-  const submit = async () => {
-    if (sending.current || cleanName === null || !canSubmit || !agentResult.ok || !canWrite()) return;
+  const submit = async (claudeCodeModeBootId?: string) => {
+    if (sending.current || cleanName === null || !canSubmit || !agentResult.ok || !canWrite(claudeCodeModeBootId !== undefined)) return;
     sending.current = true;
     const draft = { name, folder, persona };
     setSubmitted({ ...draft, created: false });
@@ -117,6 +118,7 @@ export function useNewPmDraft({ mobile, switching, canWrite, onCreated, failure 
       const { vendor, model, effort } = agentResult.setting;
       const mainFolder = folder.trim();
       const res = await client.postCreatePm({
+        ...(claudeCodeModeBootId !== undefined ? { claudeCodeModeBootId } : {}),
         name: cleanName,
         vendor,
         ...(model !== null ? { defaultModel: model } : {}),
@@ -147,6 +149,6 @@ export function useNewPmDraft({ mobile, switching, canWrite, onCreated, failure 
   return {
     name, setName, folder, setFolder, persona, setPersona, agent, setAgent, agentCatalog, agentResult, allCatalogs,
     dirty, protectEdits, submitted, locked, nameProblem, personaTooLong, providerNotice, writable, canSubmit,
-    pickFolder, picking, pickError, setPickError, canPick, submit, error, resetComputer,
+    pickFolder, picking, pickError, setPickError, canPick, submit, error, clearError: () => setError(null), resetComputer,
   };
 }

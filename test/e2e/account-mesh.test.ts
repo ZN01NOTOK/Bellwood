@@ -343,8 +343,11 @@ describe("全账号一个飞书机器人（假飞书传输层）", () => {
     relayDb = join(scratch, "relay.sqlite");
     github = await startFakeGithub();
     feishuHub = await startFakeFeishuHub();
+    // Keep pairing in the preceding relay control window, then use wall time from priority selection onward.
+    let pairing = true;
     relay = await startNodeRelay({
       port: 0,
+      now: () => Date.now() - (pairing ? 1_000 : 0),
       dbFile: relayDb,
       githubApiOrigin: github.origin,
       debugFrames: true,
@@ -370,6 +373,11 @@ describe("全账号一个飞书机器人（假飞书传输层）", () => {
     await approveJoiner(botA, botB);
     await approveJoiner(botA, botC);
 
+    await waitUntil("all three bots see each other online", async () => {
+      const accounts = await Promise.all([botA, botB, botC].map((bot) => accountOf(bot.client)));
+      return accounts.every((s) => s.state === "signed_in" && s.devices.length === 3 && s.devices.every((d) => d.online)) ? true : undefined;
+    });
+    pairing = false;
     expect((await botA.client.putJson(API_PATHS.accountPriority, { priority: [botA.id, botB.id, botC.id] })).status).toBe(200);
   }, 40_000);
 
@@ -420,6 +428,7 @@ describe("全账号一个飞书机器人（假飞书传输层）", () => {
 
     const pmIdB = snapB.pms[0]!.id;
     const sentCountBeforePolicy = feishuHub.fake.sent.length;
+    const policyDeadline = Date.now() + 10_000;
     feishuHub.pushEvent(groupMsg(chatB, "om_e2e_b_policy", "/群设置"));
     const policyCardMsg = await waitUntil("botB posts policy card to chatB", () => {
       return feishuHub.fake.sent.slice(sentCountBeforePolicy).find((s) => {
@@ -433,6 +442,10 @@ describe("全账号一个飞书机器人（假飞书传输层）", () => {
         return cardId !== undefined && (feishuHub.fake.cards.get(cardId)?.includes("群设置") ?? false);
       });
     }, 10_000);
+    // The card is visible before botB has stored its message id, and the pin request goes out only after that.
+    await waitUntil(`botB asks to pin policy card ${policyCardMsg.messageId}`, () =>
+      feishuHub.fake.callsOf("pin.create").some((c) => c.message_id === policyCardMsg.messageId) ? true : undefined, policyDeadline - Date.now());
+    const logs = Object.entries({ botA, botB, botC }).map(([name, { daemon }]) => ({ name, daemon, start: daemon.stderr().length }));
     const clickRes = await feishuHub.pushCardAction({
       token: "tok_e2e_policy",
       messageId: policyCardMsg.messageId,
@@ -441,7 +454,9 @@ describe("全账号一个飞书机器人（假飞书传输层）", () => {
       value: { fusa: 1, kind: "set_policy", pmId: pmIdB, guestTier: "collaborator" },
       formValue: null,
     });
-    expect(clickRes.toast?.type).toBe("success");
+    const errors = logs.flatMap(({ name, daemon, start }) => daemon.stderr().slice(start).split("\n")
+      .filter((line) => /rate_limited|转卡片点击/.test(line)).map((line) => `${name}: ${line}`));
+    expect(clickRes.toast?.type, [`policy card click answered ${JSON.stringify(clickRes)}`, ...errors].join("\n")).toBe("success");
     await waitUntil("botB updates guestTier to collaborator", async () => {
       const st = await feishuOf(botB.client);
       return st.chats.find((c) => c.chatId === chatB)?.guestTier === "collaborator" ? true : undefined;

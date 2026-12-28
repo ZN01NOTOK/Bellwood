@@ -8,7 +8,7 @@ import type { Message } from "../../../shared/index.ts";
 import { agentTextOf, MESSAGE_PAGE_SIZE, sentFileUrl } from "../../../shared/index.ts";
 import type { TurnSummary } from "../../../shared/turn.ts";
 import { cardAnswers } from "../../card-answers.ts";
-import { localClient } from "../../client.ts";
+import { ApiError, localClient } from "../../client.ts";
 import { startShell } from "../../desktop-start.ts";
 import { PlaybackRecovery } from "../../playback-recovery.ts";
 import { revokeReadScope } from "../../read-scope.ts";
@@ -552,10 +552,49 @@ describe("the reader's place", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(loadOlder).toHaveBeenCalledTimes(2);
     view.show({ ...empty, older: "loading" });
-    view.show(sourceOf(talk(40, 1, 41), { hasMore: true, loadOlder }));
+    const newer = sourceOf(talk(40, 1, 41), { hasMore: true, loadOlder });
+    view.show(newer);
     expect(loadOlder).toHaveBeenCalledTimes(3);
+    view.show({ ...newer, older: "loading" });
+    await settle();
+    expect(log().querySelector("[data-message-id]")).toBeNull();
+    view.show({ ...newer, older: "error" });
+    view.show(b);
+    view.show({ ...newer, older: "error" });
+    await settle();
+    expect(log().scrollTop).toBe(0);
+    expect(loadOlder).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(loadOlder).toHaveBeenCalledTimes(4);
     view.show(a);
     await settle();
+    expect(topOf(21)).toBe(-50);
+  });
+
+  it.each(["retry", "leave"])("restores a distant PM place after %s without walking the live pages", async (action) => {
+    const fetch = vi.spyOn(localClient, "fetchOlderMessages");
+    if (action === "retry") fetch.mockRejectedValueOnce(new ApiError(500, { text: "Busy", code: null, raw: "Busy" }));
+    else fetch.mockImplementationOnce(() => new Promise(() => {}));
+    fetch.mockResolvedValue({ messages: talk(70), hasMore: false });
+    const view = show(a);
+    await settle();
+    await read(21, -50);
+    view.show(b);
+    const loadOlder = vi.fn();
+    const live = sourceOf(talk(100, 1, 221), { hasMore: true, loadOlder });
+    view.show(live);
+    await settle();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    if (action === "retry") {
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    } else {
+      view.show(b);
+      view.show(live);
+    }
+    await settle();
+    expect(fetch.mock.calls.map(([, before]) => before)).toEqual([71, 71]);
+    expect(loadOlder).not.toHaveBeenCalled();
     expect(topOf(21)).toBe(-50);
   });
 

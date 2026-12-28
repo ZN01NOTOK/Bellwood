@@ -76,17 +76,13 @@ export function useMessageMark(id: MessageId): (node: HTMLElement | null) => voi
 export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, streaming, hasMore, older, onLoadOlder, onLoadNewer, onFollowingChange, onReturnToLive, onCancelJump, focus, onFocusDone }: MessageLogOptions) {
   const [opening] = useState(() => (focus?.top === undefined ? -1 : rowIndexOf(items, focus.id)));
   const [seeking, setSeeking] = useState<MessageId | null>(() => (opening < 0 ? null : focus!.id));
-  const [openedEmpty] = useState(focus?.top !== undefined && firstId === undefined && hasMore);
-  const beforeHead = focus?.top !== undefined && hasMore && (firstId === undefined || focus.id < firstId);
-  // Keep the visit's target until paging reaches it, including while the reader can retry.
-  const waiting = openedEmpty && beforeHead;
-  const mayCome = beforeHead && (openedEmpty || older !== "error");
-  const isGone = focus?.top !== undefined && !mayCome && rowIndexOf(items, focus.id) < 0;
+  const waiting = focus?.top !== undefined && hasMore && (firstId === undefined || focus.id < firstId);
+  const isGone = focus?.top !== undefined && !waiting && rowIndexOf(items, focus.id) < 0;
   const isPlacing = seeking !== null || focus?.top !== undefined;
   const cancelSeek = useCallback(() => {
     setSeeking(null);
     if (waiting) onFocusDone();
-    onCancelJump?.();
+    else onCancelJump?.();
   }, [waiting, onFocusDone, onCancelJump]);
   const stick = useStickToBottom({
     lastKey,
@@ -104,7 +100,8 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     onFollowingChange?.(following && !onLoadNewer && !focus && seeking === null);
   }, [onFollowingChange, following, onLoadNewer, focus, seeking]);
 
-  const count = items.length + pending.length;
+  // Keep the loading or retry row in place until the saved page arrives or the reader takes over.
+  const count = waiting ? 0 : items.length + pending.length;
   const getItemKey = useCallback(
     (index: number) => {
       const item = items[index];
@@ -124,16 +121,10 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     scrollRef: logRef, virtualizer, virtualFocus: !!onReturnToLive, focus: waiting || isGone ? null : focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder,
   });
   useLayoutEffect(() => {
-    if (isGone) {
-      onFocusDone();
-      if (onReturnToLive) onReturnToLive();
-      else if (openedEmpty) scrollToBottom();
-    } else if (waiting && older === "error" && logRef.current?.scrollTop) {
-      // A later page can fail with the retry button above a full viewport.
-      disengage();
-      logRef.current.scrollTop = 0;
-    }
-  }, [isGone, onFocusDone, onReturnToLive, openedEmpty, scrollToBottom, waiting, older, logRef, disengage]);
+    if (!isGone) return;
+    onFocusDone();
+    onReturnToLive?.();
+  }, [isGone, onFocusDone, onReturnToLive]);
 
   // Without a way to ask for more, a log shorter than its view would never reach the top that loads it.
   useEffect(() => {

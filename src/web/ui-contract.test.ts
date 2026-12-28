@@ -1062,9 +1062,13 @@ function evaluateZeroTolerance(hits: readonly ContractHit[]): string[] {
 }
 
 const TARGET_CONTRAST: readonly { ink: TargetColor; on: readonly TargetColor[]; minRatio: number }[] = [
-  { ink: "ink", on: ["base", "side", "own", "hover", "selected", "selectedRow"], minRatio: 7 },
-  { ink: "body", on: ["base", "side", "own"], minRatio: 7 },
-  { ink: "soft", on: ["base", "side", "own", "hover", "selected"], minRatio: 4.5 },
+  { ink: "ink", on: ["base", "side", "raised", "own", "hover", "selected", "selectedRow", "press"], minRatio: 7 },
+  { ink: "body", on: ["base", "side", "raised", "own", "hover", "selected", "selectedRow", "press"], minRatio: 7 },
+  { ink: "soft", on: ["base", "side", "raised", "own", "hover"], minRatio: 7 },
+  { ink: "softSelected", on: ["selected", "selectedRow"], minRatio: 7 },
+  { ink: "softPress", on: ["press"], minRatio: 7 },
+  { ink: "onAction", on: ["button", "buttonHover"], minRatio: 7 },
+  { ink: "onNeedsYou", on: ["badge"], minRatio: 7 },
   { ink: "disabled", on: ["base", "side"], minRatio: 3 },
   { ink: "needsYou", on: ["base", "side", "hover", "selected"], minRatio: 3 },
   { ink: "onNeedsYou", on: ["needsYou"], minRatio: 4.5 },
@@ -1197,7 +1201,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
   });
 
   it("keeps ui-target.ts readable, on the 2px grid and in step with the part files", () => {
-    for (const palette of Object.values(UI_TARGET.colors)) expect(checkTargetContrast(palette)).toEqual([]);
+    for (const palette of [...Object.values(UI_TARGET.colors), { ...UI_TARGET.colors.dark, ...UI_TARGET.pictureColors }]) expect(checkTargetContrast(palette)).toEqual([]);
     for (const [part, sizes] of Object.entries(UI_TARGET.rhythmRem)) {
       for (const [name, value] of Object.entries(sizes)) expect(Number.isInteger(value * 8), `${part}.${name}`).toBe(true);
     }
@@ -1473,7 +1477,8 @@ describe("UI TypeScript contract and enforcement guards", () => {
     });
 
     it("ui-target.ts negative controls: catches unreadable text, a missing part, a part that is already built and an unlisted part", () => {
-      expect(checkTargetContrast({ ...UI_TARGET.colors.light, soft: "#9a9a9a" })).toContain("soft on base is below 4.5:1 or not a #rrggbb color");
+      expect(checkTargetContrast({ ...UI_TARGET.colors.light, soft: "#666666" })).toContain("soft on base is below 7:1 or not a #rrggbb color");
+      expect(checkTargetContrast({ ...UI_TARGET.colors.dark, softPress: "#c0c0c0" })).toContain("softPress on press is below 7:1 or not a #rrggbb color");
       const files = new Set(["src/web/ui/button.tsx", "src/web/ui/toast.tsx", "src/web/ui/extra.tsx"]);
       expect(
         checkPartFiles({
@@ -1490,7 +1495,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
     });
 
     it.each(["#aaa", "#9a9a9", "#69696980", "rgb(105 105 105)", "gray", ""])("contrast negative control: reports %j, which cannot be measured", (color) => {
-      expect(checkTargetContrast({ ...UI_TARGET.colors.light, soft: color })).toContain("soft on base is below 4.5:1 or not a #rrggbb color");
+      expect(checkTargetContrast({ ...UI_TARGET.colors.light, soft: color })).toContain("soft on base is below 7:1 or not a #rrggbb color");
       const pair: ContrastPair = { fg: "--foreground", bg: "--background", minRatio: 4.5, scope: "text" };
       expect(checkContrastPairs({ ...SOLID_COLOR_TOKENS, "--foreground": color }, [pair])).toHaveLength(1);
       expect(checkContrastPairs({ ...SOLID_COLOR_TOKENS, "--background": color }, [pair])).toHaveLength(1);

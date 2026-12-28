@@ -11,7 +11,7 @@ import { useResolvedTheme } from "../ui-theme.ts";
 import { TargetTerminal } from "./terminal.tsx";
 
 interface FakeTerminal {
-  options: { theme: ITheme; fontSize: number; lineHeight?: number; disableStdin?: boolean };
+  options: { minimumContrastRatio: number; theme: ITheme; fontSize: number; lineHeight?: number; disableStdin?: boolean };
   written: string[];
   lineHeights: number[];
   type: (text: string) => void;
@@ -112,6 +112,7 @@ describe("target terminal look", () => {
     setup();
     await drawn();
     const { theme } = last().options;
+    expect(last().options.minimumContrastRatio).toBe(7);
     const { base, ink, selected } = UI_TARGET.colors[name];
     expect(theme).toMatchObject({ background: base, foreground: ink, cursor: ink, cursorAccent: base, selectionBackground: selected });
     const words = Object.entries(theme).filter(([key]) => !["background", "selectionBackground", "cursorAccent"].includes(key));
@@ -156,7 +157,7 @@ describe("target terminal look", () => {
   it("leaves the terminal of the current desktop and the phone as it was", () => {
     render(<TerminalSurface id="example" buffer={new TerminalInputBuffer(vi.fn())} requestSeq={1} onInputReady={vi.fn()} dispatch={vi.fn()} />);
     fake.resize();
-    expect(last().options).toMatchObject({ theme: terminalThemeOf("light"), fontSize: 13 });
+    expect(last().options).toMatchObject({ theme: terminalThemeOf("light"), minimumContrastRatio: 4.5, fontSize: 13 });
     expect(last().options.theme).not.toHaveProperty("cursorAccent");
     expect(last().lineHeights).toEqual([]);
   });

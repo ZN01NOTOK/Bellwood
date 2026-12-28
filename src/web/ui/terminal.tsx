@@ -8,6 +8,7 @@ import type { TerminalInput, TerminalLook, TerminalScreenProps, useTerminalScree
 import { Loader } from "./loader.tsx";
 
 const LOOK: TerminalLook = {
+  minimumContrastRatio: 7,
   // Programs in the shell pick from the sixteen colors, so those keep their meaning.
   themeOf: (theme) => {
     const { base, ink, selected } = UI_TARGET.colors[theme];

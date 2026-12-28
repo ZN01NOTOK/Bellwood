@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_PATHS } from "../shared/index.ts";
 import { App } from "./App.tsx";
+import { pointerClick } from "./test-pointer.ts";
 import {
   FakeApi,
   FakeWebSocket,
@@ -244,7 +245,7 @@ describe("弹出列表走真接口地址", () => {
       return base(input, init);
     });
     await user.type(box(), "/");
-    await user.click(await screen.findByRole("option", { name: /compact/ }));
+    await pointerClick(await screen.findByRole("option", { name: /compact/ }));
     expect(asked).toContain(API_PATHS.commands(1));
     expect(box().value).toBe("/compact ");
   });

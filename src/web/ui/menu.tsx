@@ -1,6 +1,7 @@
 import * as MenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type * as React from "react";
+import { flushSync } from "react-dom";
 import { UI_TARGET } from "../../shared/ui-target.ts";
 import { readRootRemPx, useMobileShell } from "../shell-layout.ts";
 import { usePopupNavigation } from "../use-popup-navigation.ts";
@@ -186,6 +187,7 @@ export function MenuLine() {
 
 export interface CommandItem {
   id: string;
+  actionId?: string;
   name: string;
   icon?: Icon;
 }
@@ -219,7 +221,8 @@ export function CommandList({ id, label, items, active, onActive, onPick, fileSt
   const scroll = useScrollArea(list);
   const area = useRef<HTMLDivElement>(null);
   const height = useRef(0);
-  const guard = usePressScope(fileState ?? "");
+  const entry = useRef<{ pointerId: number; clientX: number; clientY: number } | null>(null);
+  const guard = usePressScope(fileState ?? JSON.stringify(items.map((item) => item.actionId ?? item.id)));
   useLayoutEffect(() => {
     const el = area.current!;
     // A tap meant for the old list must not reach the conversation underneath.
@@ -237,7 +240,7 @@ export function CommandList({ id, label, items, active, onActive, onPick, fileSt
     return <div key="waiting" ref={area} aria-hidden="true" onPointerDown={(event) => event.preventDefault()} {...guard} />;
   }
   return (
-    <div ref={area} id={listId} role="listbox" aria-label={label} className="t-float t-menu" data-wide="" {...(fileState === "ready" ? guard : {})}>
+    <div ref={area} id={listId} role="listbox" aria-label={label} className="t-float t-menu" data-wide="" {...guard}>
       <div ref={scroll}>
         {items.length === 0 && <div className="t-menu-none" role="status">No matches</div>}
         {items.map((item) => (
@@ -247,8 +250,15 @@ export function CommandList({ id, label, items, active, onActive, onPick, fileSt
             role="option"
             aria-selected={item.id === active}
             className="t-menu-row"
-            onPointerMove={() => {
-              if (item.id !== active) onActive(item.id);
+            onPointerEnter={({ pointerId, clientX, clientY }) => {
+              entry.current = { pointerId, clientX, clientY };
+            }}
+            onPointerMove={({ pointerId, clientX, clientY, pointerType, buttons }) => {
+              const start = entry.current;
+              entry.current = null;
+              // Opening or scrolling under a still pointer fires enter without a move at that point.
+              if (start?.pointerId !== pointerId || start.clientX !== clientX || start.clientY !== clientY || pointerType === "touch" || buttons) return;
+              if (item.id !== active) flushSync(() => onActive(item.id));
             }}
             // The text box must not lose the focus to the list.
             onPointerDown={(event) => event.preventDefault()}

@@ -1445,7 +1445,7 @@ describe("时间流：指令回合", () => {
 
     // 1. 输入 @ 唤起跨设备候选菜单，选中远端 tokyo-core：指令经入口本机的 /api/router/commands 落库，带显式目标
     await user.type(input, "@tokyo");
-    await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /tokyo-core/ }));
+    await pointerClick(within(await screen.findByRole("listbox")).getByRole("option", { name: /tokyo-core/ }));
     await user.type(input, "把健康检查间隔改成 10 秒{Enter}");
     await waitFor(() => expect(commandCalls()).toHaveLength(1));
     expect(commandCalls()[0]?.body).toMatchObject({ text: "把健康检查间隔改成 10 秒", target: { deviceId: TOKYO_ID, pmId: 2, projectId: 20 } });
@@ -1459,7 +1459,7 @@ describe("时间流：指令回合", () => {
 
     // 2. 本机目标也显式携带真实 DeviceId（确保远端 Router Host 不会误判为 Host 自身）
     await user.type(input, "@agent");
-    await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /agent-hub/ }));
+    await pointerClick(within(await screen.findByRole("listbox")).getByRole("option", { name: /agent-hub/ }));
     await user.type(input, "跑一遍全量测试{Enter}");
     await waitFor(() => expect(commandCalls()).toHaveLength(2));
     expect((commandCalls()[1]!.body as { target: unknown }).target).toEqual({
@@ -1602,7 +1602,7 @@ describe("a Router message for a project on another computer", () => {
     const uploads = () => localApi.callsTo("POST", /^\/api\/uploads/);
     const finishUpload = hold(localApi, "POST", "/api/uploads");
     await user.type(input(), "@tokyo");
-    await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /tokyo-core/ }));
+    await pointerClick(within(await screen.findByRole("listbox")).getByRole("option", { name: /tokyo-core/ }));
     await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["demo"], "spec.txt", { type: "text/plain" }));
     await user.type(input(), "deploy this");
     await pressSettled(screen.getByRole("button", { name: "Send" }));
@@ -1674,7 +1674,7 @@ describe("a Router message for a project on another computer", () => {
       const user = userEvent.setup();
       await openRouter();
       await user.type(input(), "@tokyo");
-      await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /tokyo-core/ }));
+      await pointerClick(within(await screen.findByRole("listbox")).getByRole("option", { name: /tokyo-core/ }));
       return { ...fleet, tokyoApi: fleet.tokyoApi!, user, commands: () => fleet.localApi.callsTo("POST", /^\/api\/router\/commands$/).map(({ body }) => body) };
     }
 
@@ -1698,7 +1698,7 @@ describe("a Router message for a project on another computer", () => {
       await user.type(input(), "deploy this");
       await replaceProject(tokyoApi);
       await user.type(input(), " @hub");
-      await user.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /agent-hub/ }));
+      await pointerClick(within(await screen.findByRole("listbox")).getByRole("option", { name: /agent-hub/ }));
       await settle();
       expect(commands()).toEqual([]);
       await pressSettled(screen.getByRole("button", { name: "Send" }));

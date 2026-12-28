@@ -453,7 +453,7 @@ describe("layout switch acceptance", () => {
     const isPm = hash.startsWith("#/c");
     if (isPm) {
       await user.type(input, "/hub:worker claude opus hi");
-      await user.click(await screen.findByRole("option", { name: "High" }));
+      await pointerClick(await screen.findByRole("option", { name: "High" }));
     }
     await user.type(input, "Draft with attachment");
     const file = new File(["notes"], "draft.txt", { type: "text/plain" });

@@ -195,6 +195,71 @@ describe("the lists", () => {
     expect(commands.send).not.toHaveBeenCalled();
   });
 
+  it.each(["Enter", "Tab"])("commits a crossing before pointermove returns and lets the keyboard take over with %s", async (key) => {
+    const { commands } = show();
+    box().focus();
+    type("/");
+    await flush();
+    const compact = screen.getByRole("option", { name: "/compact" });
+    const worker = screen.getByRole("option", { name: "/hub:worker" });
+    const selected = () => [compact.ariaSelected, box().getAttribute("aria-activedescendant")];
+    const observe = vi.fn(selected);
+    document.addEventListener("pointermove", observe, { once: true });
+    fireEvent.pointerEnter(compact);
+    fireEvent.pointerMove(compact);
+    expect(observe.mock.results[0]?.value).toEqual(["true", compact.id]);
+    press("ArrowUp");
+    fireEvent.pointerMove(compact);
+    expect(selected()).toEqual(["false", worker.id]);
+    fireEvent.pointerLeave(compact);
+    fireEvent.pointerEnter(compact);
+    fireEvent.pointerMove(compact);
+    expect(selected()).toEqual(["true", compact.id]);
+    press(key, { isComposing: true });
+    expect(box()).toHaveValue("/");
+    press(key);
+    expect(box().value).toMatch(/^\/compact ?$/);
+    expect(box()).toHaveFocus();
+    expect(commands.send).not.toHaveBeenCalled();
+  });
+
+  it("keeps the arrow selection when the list opened under a stationary pointer", async () => {
+    const { commands } = show();
+    box().focus();
+    type("/");
+    await flush();
+    const worker = screen.getByRole("option", { name: "/hub:worker" });
+    const compact = screen.getByRole("option", { name: "/compact" });
+    fireEvent.pointerEnter(worker, { clientX: 40 });
+    press("ArrowDown");
+    fireEvent.pointerMove(worker, { clientX: 41 });
+    expect(box()).toHaveAttribute("aria-activedescendant", compact.id);
+    expect(compact).toHaveAttribute("aria-selected", "true");
+    press("Enter");
+    expect(box().value).toMatch(/^\/compact ?$/);
+    expect(commands.send).not.toHaveBeenCalled();
+  });
+
+  it("ignores a press that began on another command in the same slot", async () => {
+    const { commands } = show();
+    type("/com");
+    await flush();
+    const old = screen.getByRole("option", { name: "/compact" });
+    const mouse = { pointerType: "mouse", pointerId: 1, button: 0 };
+    fireEvent.pointerDown(old, mouse);
+    type("/hub");
+    await flush();
+    const next = screen.getByRole("option", { name: "/hub:worker" });
+    fireEvent.pointerUp(next, mouse);
+    fireEvent.click(next, { detail: 1 });
+    expect(box()).toHaveValue("/hub");
+    fireEvent.pointerDown(next, mouse);
+    fireEvent.pointerUp(next, mouse);
+    fireEvent.click(next, { detail: 1 });
+    expect(box()).toHaveValue("/hub:worker ");
+    expect(commands.send).not.toHaveBeenCalled();
+  });
+
   it("tells two files with one name apart, and puts the picked one where you were", async () => {
     show();
     type("Look at @index");

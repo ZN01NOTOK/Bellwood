@@ -63,6 +63,11 @@ describe("target look", () => {
   const styles = (selector: string) => Object.fromEntries(blocks.filter((block) => block.header === selector)
     .flatMap((block) => block.declarations.map(({ prop, value }) => [prop, value])));
 
+  it("switches desktop line button fills immediately and preserves the default tint", () => {
+    expect(styles(".t-button").transition).toBe("background-color var(--t-motion-tint)");
+    expect(styles(':root[data-start-shell="desktop"] .t-button[data-kind="line"]').transition).toBe("none");
+  });
+
   it("draws the neutral line beside expanded steps", () => {
     expect(styles(".t-steps")["border-left"]).toBe("1.5px solid var(--t-hairline)");
   });

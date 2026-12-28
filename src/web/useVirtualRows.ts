@@ -182,8 +182,11 @@ export function useFocusMessage({ scrollRef, virtualizer, virtualFocus, focus, d
     }
     onFocusDone?.();
   });
+  useLayoutEffect(() => {
+    if (focus?.top !== undefined) jump(focus);
+  }, [focus]);
   useEffect(() => {
-    if (focus) jump(focus);
+    if (focus && focus.top === undefined) jump(focus);
   }, [focus]);
 
   useLayoutEffect(() => {

@@ -537,6 +537,41 @@ describe("the reader's place", () => {
     expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
   });
 
+  it("keeps a return place through an empty snapshot, retry and a newer page", async () => {
+    const view = show(a);
+    await settle();
+    await read(21, -50);
+    view.show(b);
+    const loadOlder = vi.fn();
+    const empty = sourceOf([], { hasMore: true, loadOlder });
+    view.show(empty);
+    expect(loadOlder).toHaveBeenCalledTimes(1);
+    view.show({ ...empty, older: "error" });
+    await settle();
+    expect(loadOlder).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(loadOlder).toHaveBeenCalledTimes(2);
+    view.show({ ...empty, older: "loading" });
+    view.show(sourceOf(talk(40, 1, 41), { hasMore: true, loadOlder }));
+    expect(loadOlder).toHaveBeenCalledTimes(3);
+    view.show(a);
+    await settle();
+    expect(topOf(21)).toBe(-50);
+  });
+
+  it.each(["scroll", "revocation"])("drops a pending return on %s before the first page arrives", async (reason) => {
+    const view = show(a);
+    await settle();
+    await read(21, -50);
+    view.show(b);
+    view.show(sourceOf([], { hasMore: true, older: "loading" }));
+    if (reason === "scroll") fireEvent.wheel(log(), { deltaY: -50 });
+    else act(() => revokeReadScope({ kind: "conversation", device: "", pmId: 1, conversationId: 1 }));
+    view.show(a);
+    await settle();
+    expect(log().scrollTop).toBe(log().scrollHeight - VIEW_PX);
+  });
+
   it("belongs to one computer", async () => {
     const view = show(a);
     await settle();

@@ -134,7 +134,7 @@ export function LogRows({ source, place = "main", end = null, answers, readerRef
   const loadEarlier = useCallback(() => loadOlder(id), [loadOlder, id]);
   const log = useMessageLog({
     items: rows,
-    firstId: messages[0]?.id,
+    firstId: loaded[0]?.id,
     pending,
     ownCount: answers,
     lastKey: `${messages.findLast(addsRow)?.id ?? 0}:${pending.length}:${isBusy}:${after !== null}`,
@@ -199,14 +199,14 @@ export function ChatVisit({ device, source, place = "main", end, focus: asked = 
   const { conversation } = source.view;
   const [owner] = useState(() => ({ device, pmId: conversation.pmId, conversationId: conversation.id }));
   const [kept] = useState(() => chatPlaceOf(owner));
+  const [start, setStart] = useState(() => (asked || !kept ? null : { id: kept.id, n: RETURN_VISIT }));
   const readerRef = useRef<() => LogPlace | null>(() => kept);
   const readPlace = useCallback(() => readerRef.current(), []);
   useLayoutEffect(() => {
-    const leave = visitChat(owner);
+    const leave = visitChat(owner, () => setStart(null));
     return () => leave(readPlace());
   }, [owner, readPlace]);
 
-  const [start, setStart] = useState(() => (asked || !kept ? null : { id: kept.id, n: RETURN_VISIT }));
   const wanted = useMemo(() => (asked ? { id: asked.messageId, n: asked.n } : start), [asked, start]);
   const onFocusDone = useCallback(() => {
     setStart(null);

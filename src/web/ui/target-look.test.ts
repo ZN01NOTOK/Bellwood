@@ -71,6 +71,20 @@ describe("target look", () => {
     expect([title, message, text, note, smallTitle].map(({ size }) => size * 16)).toEqual([15, 14, 13, 12, 11]);
   });
 
+  it("gives desktop prose links a blue color and preserves underlines and keyboard focus", () => {
+    expect(styles(".t-link")).toMatchObject({ color: "var(--t-ink)", "text-decoration": "underline" });
+    expect(styles(':root[data-start-shell="desktop"] .t-link')).toEqual({ color: "var(--t-link)" });
+    const focus = blocks.find(({ header }) => header.split(/,\s*/).includes(".t-link:focus-visible"));
+    expect(styles(focus!.header).outline).toBe("2px solid var(--t-focus, var(--t-ink))");
+    for (const { link } of Object.values(UI_TARGET.colors)) {
+      const red = Number.parseInt(link.slice(1, 3), 16);
+      const green = Number.parseInt(link.slice(3, 5), 16);
+      const blue = Number.parseInt(link.slice(5), 16);
+      expect(blue).toBeGreaterThan(green);
+      expect(green).toBeGreaterThan(red);
+    }
+  });
+
   it("keeps selection and actions distinct and image controls readable", () => {
     const picture = { ...UI_TARGET.colors.dark, ...UI_TARGET.pictureColors };
     for (const c of [...Object.values(UI_TARGET.colors), picture]) {

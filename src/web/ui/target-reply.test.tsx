@@ -30,7 +30,8 @@ describe("prose", () => {
 
   it("opens an address in a new tab, an owned link in the app, and leaves only the words of an unsafe one", async () => {
     const open = vi.fn();
-    render(<TargetProse text={"[Docs](https://example.com) [plan.md](/files/plan.md) [bad](javascript:alert(1))"} opens={({ url }) => (url.startsWith("/files/") ? open : undefined)} />);
+    const { container } = render(<TargetProse text={"[Docs](https://example.com) [plan.md](/files/plan.md) [bad](javascript:alert(1))"} opens={({ url }) => (url.startsWith("/files/") ? open : undefined)} />);
+    expect([...container.querySelectorAll(".t-link")]).toEqual([screen.getByRole("link", { name: "Docs" }), screen.getByRole("button", { name: "plan.md" })]);
     expect(screen.getByRole("link", { name: "Docs" })).toHaveAttribute("rel", "noopener noreferrer");
     expect(screen.getByRole("link", { name: "Docs" })).toHaveAttribute("target", "_blank");
     await userEvent.click(screen.getByRole("button", { name: "plan.md" }));
@@ -42,6 +43,7 @@ describe("prose", () => {
   it.each([["a message or a file", messagePlugins([], (path) => path)], ["a report", REPORT_PLUGINS]])("ends a bare address in %s at full-width punctuation", (_name, plugins) => {
     const text = "See https://github.com/a/b/pull/838，then hub/88、https://x.com/1。Done";
     const { container } = render(<TargetProse text={text} remarkPlugins={plugins} />);
+    for (const link of screen.getAllByRole("link")) expect(link).toHaveClass("t-link");
     expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["https://github.com/a/b/pull/838", "https://x.com/1"]);
     expect(container.querySelector("p")).toHaveTextContent(text);
   });

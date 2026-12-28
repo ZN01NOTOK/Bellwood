@@ -107,6 +107,7 @@
   --t-lightbox: #0c0c0c;
   --t-ink: #171717;
   --t-body: #282828;
+  --t-link: #1852ac;
   --t-soft: #505050;
   --t-soft-selected: #4c4c4c;
   --t-soft-press: #464646;
@@ -142,6 +143,7 @@
     --t-lightbox: #0c0c0c;
     --t-ink: #efefef;
     --t-body: #e4e4e4;
+    --t-link: #91b8ff;
     --t-soft: #c2c2c2;
     --t-soft-selected: #cbcbcb;
     --t-soft-press: #d8d8d8;
@@ -1091,6 +1093,7 @@ button.t-quiet:not([data-bare]) > .t-quiet-main[data-marked] { margin-right: 0.3
 .t-prose strong { font: var(--t-type-message-strong); }
 .t-prose :not(pre) > code { font: var(--t-type-code); }
 .t-link { display: inline; color: var(--t-ink); font: inherit; text-align: inherit; text-decoration: underline; text-underline-offset: 0.1875rem; cursor: pointer; }
+:root[data-start-shell="desktop"] .t-link { color: var(--t-link); }
 .t-table { overflow-x: auto; }
 .t-table > table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .t-table :is(th, td) { padding: 0.5625rem 0; border-bottom: 1px solid var(--t-hairline); overflow-wrap: normal; text-align: right; }

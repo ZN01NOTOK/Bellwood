@@ -7,8 +7,8 @@ const sameBusiness = (a: Row, b: Row) => sameOrder(a, b) && sameRequest(a, b);
 export const acceptedAt = (a: Row) => "accepted" in a ? a.accepted : a.at;
 type End = { row: Row; at: number; status: "done" | "cancelled" };
 
-export function matchesCancellation(t: Record<string, unknown>, e: Event) {
-  return t.session === e.session && t.cancelled === e.key && t.receipt === e.receipt;
+export function matchesCancellation(t: Record<string, unknown>, e: Row) {
+  return !!e.receipt && t.session === e.session && t.cancelled === e.key && t.receipt === e.receipt;
 }
 
 function observations<T>(items: T[], row: (item: T) => Row, time: (item: T) => number) {

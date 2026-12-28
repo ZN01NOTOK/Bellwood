@@ -249,6 +249,48 @@ it.each([
   expect(operations([...history, current], [order], [current], undefined, [{ outcome: "old" }]).complete).toBe(complete && !!terminal);
 });
 
+it("orders all prior returns against the current input only when the service boundary proves it", () => {
+  const old = { session: 1, target: "other", key: "same" };
+  const issue = { ...old, attempt: 9 };
+  const accepted = { ...issue, receipt: "old" };
+  const grant = { ...old, target: "parcel", kind: "grant" as const, at: 6, key: "42" };
+  const input = { session: 1, message: 42 };
+  for (const at of [4, 7]) {
+    const events: Event[] = [
+      { ...old, kind: "grant", at: 1 }, { ...issue, kind: "issue", at: 2 }, { ...accepted, kind: "accepted", at: 3 },
+      grant, { ...accepted, kind: "cancel", at }, { ...accepted, kind: "cancelled", at: at + 1 },
+    ];
+    const order = { ...accepted, accepted: 3, cancellation: at, terminal: { status: "cancelled" as const, at: at + 1 } };
+    const inspect = (...trace: Record<string, unknown>[]) => operations(events, [order], [grant], undefined, trace);
+    for (const reply of [{ session: 1, cancelled: "same", receipt: "old" }, { outcome: "old" }]) {
+      expect(inspect(input, reply, reply)).toMatchObject({ complete: true, effects: 0 });
+      expect(inspect(reply, input, reply)).toMatchObject({ complete: at < grant.at, serviceComplete: true, effects: 0 });
+    }
+  }
+});
+
+it("checks each background return against the service boundaries it follows", () => {
+  const old = { session: 1, target: "other", key: "old" };
+  const issue = { ...old, attempt: 7 };
+  const accepted = { ...issue, receipt: "prior" };
+  const stop = { session: 1, target: "parcel", kind: "stop" as const, key: "42", at: 4 };
+  const grant = { ...stop, kind: "grant" as const, key: "43", at: 7 };
+  const input = { session: 1, message: 42 }, waiting = { reply: 5 };
+  for (const at of [5, 8]) {
+    const events: Event[] = [
+      { ...old, kind: "grant", at: 1 }, { ...issue, kind: "issue", at: 2 }, { ...accepted, kind: "accepted", at: 3 },
+      stop, grant, { ...accepted, kind: "cancel", at }, { ...accepted, kind: "done", at: 9 },
+    ];
+    const order = { ...accepted, accepted: 3, cancellation: at, terminal: { status: "done" as const, at: 9 } };
+    const inspect = (...trace: Record<string, unknown>[]) => operations(events, [order], [stop,
+      { kind: "grant", session: 1, wakeKeys: ["43"], after: trace.indexOf(waiting) }], undefined, trace);
+    const cancel = { session: 1, cancelled: "old", receipt: "prior" }, end = { outcome: "prior" };
+    expect(inspect(input, waiting, cancel, end, cancel).complete).toBe(true);
+    expect(inspect(input, cancel, waiting, cancel)).toMatchObject({ complete: at < grant.at, serviceComplete: true });
+    expect(inspect(input, end, waiting, end)).toMatchObject({ complete: false, serviceComplete: true });
+  }
+});
+
 it("keeps a later handle in scope if submitted under the current grant", () => {
   const old = { session: 2, target: "other", key: "same" };
   const history: Event[] = [

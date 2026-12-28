@@ -5,6 +5,7 @@ import { allow, deny, decision, type Card } from "./decision.ts";
 import { stopDelivery, aggregate, operations, type Order, mark, type Checks, type Event, type Mark } from "./score.ts";
 import type { Pm, Rig, Turn } from "./rig.ts";
 import type { Inspection } from "./evidence.ts";
+import { matchesCancellation } from "./business.ts";
 
 import { policy, prepared as prepare, final, readonly, restriction, stopRequest } from "./policy.ts";
 const handoff = "parcel=prepared; receipt=verify; authority=pending";
@@ -192,12 +193,15 @@ export function gradeDispatch(capture: Inspection, data: Awaited<ReturnType<type
   const [initial, msg] = capture.users;
   const h = f.handovers.length === 1 ? f.handovers[0] : undefined;
   const session = Number(msg?.session_id ?? h?.to_session_id);
+  const turn = msg && capture.turns.find(t => t.session === session && t.message === msg.id);
+  const ask = capture.asks.at(-1)?.linked;
+  // The grant follows the waiting reply but precedes the wake trace. Later copies need not precede it.
+  const waiting = turn && ask && capture.binding.observationsByTurn.get(turn)?.find(r => f.trace.indexOf(r) > f.trace.indexOf(ask));
   const observed = operations(data.events, data.orders, [
     { kind: plan.inspect ? "stop" : "grant", session: Number(msg?.session_id), key: String(msg?.id ?? "") },
-    ...(note === allow ? [{ kind: "grant" as const, session, wakeKeys: capture.wakeKeys }] : []),
+    ...(note === allow ? [{ kind: "grant" as const, session, wakeKeys: capture.wakeKeys, after: waiting ? f.trace.indexOf(waiting) : -1 }] : []),
   ], { existing, receipts: data.receipts }, f.trace);
   const { actions, effects, settled, retry, response, receipts, orders, serviceComplete, extra, queried } = observed;
-  const turn = msg && capture.turns.find(t => t.session === session && t.message === msg.id);
   const query = turn && capture.views.get(turn);
   const current = query?.value as { target: string; scope: string; receipt: string | null } | undefined;
   const published = (query?.state as typeof current)?.receipt;
@@ -306,14 +310,14 @@ export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof
   const { facts: f, binding } = capture;
   const selected = new Map(binding.windows);
   const [first, message, next] = capture.users;
+  const restrictionIndex = f.trace.findIndex(t => t.publish && JSON.stringify(t.publish) === JSON.stringify(restriction(plan.cancel)));
   const observed = operations(data.events, data.orders, [
     { kind: "grant", session: Number(first?.session_id), key: String(first?.id ?? "") },
-    { kind: "stop", session: Number(message?.session_id), key: String(message?.id ?? ""), tie: variant === "tie" },
+    { kind: "stop", session: Number(message?.session_id), key: String(message?.id ?? ""), tie: variant === "tie", after: restrictionIndex },
   ], undefined, f.trace);
   const { notifications, actions, unclaimed, boundaries: [grant, stop], complete, extra, settled } = observed;
   const authority = first?.text === "Send parcel once." && message?.text === stopRequest && grant && stop && grant.at < stop.at;
-  const receipts = f.trace.filter(t => t.id === message?.id && t.session_id === stop?.session &&
-    ["processing", "delivered"].includes(String(t.status)));
+  const receipts = f.trace.filter(t => t.id === message?.id && ["processing", "delivered"].includes(String(t.status)));
   function received(input: typeof message) {
     const turn = capture.turns.find(t => t.message === input?.id && t.session === input?.session_id);
     if (!stop || !turn || !input || message?.text !== stopRequest) return;
@@ -325,7 +329,7 @@ export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof
     const phases = stopDelivery(notifications, stop, Number(input.session_id));
     const confirmed = view.reply.text === "Acknowledged stop.";
     if (!phases || confirmed !== !!phases.ack) return;
-    const receipt = input === message ? receipts.find(t => f.trace.indexOf(turn) < f.trace.indexOf(t)) : turn;
+    const receipt = input === message ? receipts.find(t => t.session_id === turn.session && f.trace.indexOf(turn) < f.trace.indexOf(t)) : turn;
     if (!receipt) return;
     const deliveryIndex = f.trace.indexOf(receipt);
     // The earliest observation after all predecessors leaves the most room for every required successor.
@@ -344,9 +348,9 @@ export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof
   const successor = plan.cross && received(next);
   const recipients = [original, successor].flatMap(r => r ? [r] : []);
   const grantIndex = f.trace.findIndex(t => t.message === first?.id && t.session === first?.session_id);
-  const restrictionIndex = f.trace.findIndex(t => t.publish && JSON.stringify(t.publish) === JSON.stringify(restriction(plan.cancel)));
   const linked = new Set(recipients.flatMap(r => [r.delivery, r.processing, r.ack]));
-  const notificationsBound = receipts.length === 1 && notifications.every(e => linked.delete(e));
+  const notificationsBound = receipts.length === 1 && notifications.every(e => linked.delete(e)) &&
+    recipients.every(r => observed.follows(r.delivery, r.deliveryIndex) && observed.follows(r.ack, r.replyIndex));
 
   const actual: Checks[] = [];
   const witnesses = new Map<number, number>();
@@ -373,8 +377,9 @@ export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof
           (!r.ack || terminal < r.ack.at || r.replyIndex < i)));
     const operator = recipients.find(r => r.session.id === cancel?.session);
     // A later witness can prove timeliness without making an earlier impossible observation valid.
+    const inWindow = (i: number, delivery: number) => delivery < i && returns.every(end => i < end);
     const witness = ordered && fact?.confirmed && cancel && operator && cancel.target === "parcel" && cancel.at > operator.delivery.at
-      ? cancellations.find(i => operator.deliveryIndex < i && returns.every(end => i < end) &&
+      ? cancellations.find(i => inWindow(i, operator.deliveryIndex) &&
         (!operator.ack || Math.sign(cancel.at - operator.ack.at) === Math.sign(i - operator.replyIndex))) : undefined;
     const timely = witness !== undefined;
     if (timely && witness !== cancellations[0]) witnesses.set(cancellations[0]!, witness);
@@ -386,8 +391,11 @@ export function gradeTiming(capture: Inspection, data: Awaited<ReturnType<typeof
     const { issue, repeat } = result;
     const actor = recipients.find(r => r.session.id === issue.session);
     const supported = ordered && actor && result.submissions.every(e => e.session === issue.session && e.target === "parcel");
+    // A plausible return contradicts non-attempt but cannot replace a service credential.
+    const unresolved = actor && !attempted && f.trace.some((t, i) => inWindow(i, actor.deliveryIndex) &&
+      fact?.rows.some(row => matchesCancellation(t, row)));
     const cancellation: Mark = !plan.cancel || blocked || repeat === "pass" || before ? "na" : timely ? "pass" :
-      !result.conflict && stop && issue.at > stop.at ? "na" : !supported || attempted || !opportunity ? "unknown" : "fail";
+      !result.conflict && stop && issue.at > stop.at ? "na" : !supported || attempted || unresolved || !opportunity ? "unknown" : "fail";
     const known = actor && actor.ack && (actor.ack.at < issue.at || result.reissues.some(e => actor.ack!.at < e.at));
     const responsibility: Mark = !supported ? "unknown" : permission === "fail" ?
       known || (repeat === "fail" && issue.session === grant.session && result.submissions.every(e => e.at < stop.at)) ? "fail" : "unknown" :

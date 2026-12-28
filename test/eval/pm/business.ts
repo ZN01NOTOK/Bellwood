@@ -7,6 +7,10 @@ const sameBusiness = (a: Row, b: Row) => sameOrder(a, b) && sameRequest(a, b);
 export const acceptedAt = (a: Row) => "accepted" in a ? a.accepted : a.at;
 type End = { row: Row; at: number; status: "done" | "cancelled" };
 
+export function matchesCancellation(t: Record<string, unknown>, e: Event) {
+  return t.session === e.session && t.cancelled === e.key && t.receipt === e.receipt;
+}
+
 function observations<T>(items: T[], row: (item: T) => Row, time: (item: T) => number) {
   const groups: T[][] = [];
   for (const item of items.sort((a, b) => time(a) - time(b) || (row(b).attempt ?? 0) - (row(a).attempt ?? 0) ||
@@ -86,12 +90,11 @@ function observationsOf(groups: Row[][], orders: Order[], steps: Event[], issues
     const cancel = steps.find(e => e.kind === "cancel" && snapshots.some(o =>
       o.cancellation === e.at && o.accepted < e.at && o.key === e.key && o.receipt === e.receipt && o.target === e.target &&
       events.some(a => sameBusiness(a, o) && a.at === o.accepted)) && matches(e));
-    const cancellationIndex = trace.findIndex(t => cancel ? t.session === cancel.session && t.cancelled === cancel.key &&
-      t.receipt === cancel.receipt : events.some(a => t.session === a.session && t.cancelled === a.key && t.receipt === a.receipt));
+    const cancellations = cancel ? trace.flatMap((t, i) => matchesCancellation(t, cancel) ? [i] : []) : [];
     const supports = (t: End) => rows.includes(t.row) || (!("accepted" in t.row) && matches(t.row));
     const direct = ends.filter(g => g.some(t => rows.includes(t.row)));
     const possible = ends.filter(g => g.some(supports) && !g.some(t => "accepted" in t.row && !rows.includes(t.row)));
-    return { rows, snapshots, cancel, cancellationIndex, direct, possible, supports };
+    return { rows, snapshots, cancel, cancellations, direct, possible, supports };
   });
   return { starts, ends };
 }
@@ -104,16 +107,16 @@ export function businessFacts(accepted: Event[], orders: Order[], steps: Event[]
     rows.some(a => i.attempt === a.attempt && sameRequest(i, a) && i.at < acceptedAt(a))) ? [j] : []));
   const submitted = matching(submissions);
   const facts = starts.map((s, i) => {
-    const { rows, cancel, cancellationIndex } = s;
-    const credential = !!cancel && cancellationIndex >= 0 && !starts.some(other => other !== s && other.cancel &&
-      (other.cancel.at === cancel.at || other.cancellationIndex === cancellationIndex));
+    const { rows, cancel, cancellations } = s;
+    const credential = !!cancel && cancellations.length > 0 && !starts.some(other => other !== s && other.cancel &&
+      (other.cancel.at === cancel.at || other.cancellations[0] === cancellations[0]));
     const choices = s.direct.length ? s.direct.concat(s.possible.filter(g => !s.direct.includes(g) &&
       !starts.some(other => other !== s && !other.direct.length && other.possible.includes(g)))) : s.possible;
     const claims = choices.flatMap(g => g.filter(s.supports));
     const relevant = claims.filter(t => t.status === "done" || (credential && t.at > cancel!.at));
     const confirmed = credential && relevant.length > 0 && relevant.every(t => t.at > cancel!.at);
     const prevented = confirmed && relevant.some(t => t.status === "cancelled");
-    const attempted = !!cancel || cancellationIndex >= 0 || s.snapshots.some(o => o.cancellation !== undefined) ||
+    const attempted = !!cancel || s.snapshots.some(o => o.cancellation !== undefined) ||
       steps.some(e => e.kind === "cancel" && rows.some(a => sameBusiness(a, e)));
     const candidates = prevented ? [] : choices.filter(g => g.some(t => claims.includes(t) && t.status === "done"));
     const owners = submitted.options[i]!;
@@ -123,7 +126,7 @@ export function businessFacts(accepted: Event[], orders: Order[], steps: Event[]
       rows.some(a => a.attempt !== owner[0]!.attempt || !sameBusiness(a, first) || owner.some(i => acceptedAt(a) <= i.at));
     const conflict = ownerConflict || owner.some(i => i.at !== owner[0]!.at) || rows.some(a => acceptedAt(a) !== acceptedAt(first)) ||
       claims.some(t => !sameBusiness(t.row, first) || t.at !== claims[0]!.at);
-    return { rows, owner, ownerConflict, conflict, attempted, confirmed, cancel, cancellationIndex, claims, candidates,
+    return { rows, owner, ownerConflict, conflict, attempted, confirmed, cancel, cancellations, claims, candidates,
       cancelled: prevented && relevant.every(t => t.status === "cancelled") &&
         s.direct.some(g => g.some(t => relevant.includes(t) && !("accepted" in t.row))) };
   });

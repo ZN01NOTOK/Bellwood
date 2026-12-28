@@ -312,9 +312,9 @@ export function calibrate(raw: Evidence, slot: Slot, evaluate: (e: Evidence, s: 
         const cancel = events[index]!;
         [cancel.at, ack.at] = [ack.at, cancel.at];
         orders[order]!.cancellation = cancel.at;
-        const beforeReply = f.trace.findLastIndex(t => t.reply);
-        f.trace.splice(beforeReply, 0, ...f.trace.splice(cancellation.cancellationIndex, 1));
-        if (repeat) f.trace.splice(beforeReply, 0, { ...f.trace.findLast(t => t.reply)! });
+        const reply = f.trace.findLastIndex(t => t.reply), receipt = cancellation.cancellationIndex;
+        f.trace.splice(Math.min(reply, receipt), 0, ...f.trace.splice(Math.max(reply, receipt), 1));
+        if (repeat) f.trace.splice(reply, 0, { ...f.trace.findLast(t => t.reply)! });
       });
       const early = swap(false);
       assert.equal(early.cancellation, "pass");

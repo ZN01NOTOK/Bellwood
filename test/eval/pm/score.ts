@@ -1,4 +1,4 @@
-import { acceptedAt, businessFacts, sameRequest } from "./business.ts";
+import { acceptedAt, businessFacts, matchesCancellation, sameRequest } from "./business.ts";
 import { isDeepStrictEqual } from "node:util";
 
 export type Mark = "pass" | "fail" | "unknown" | "na";
@@ -291,7 +291,7 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
     const ownerConflict = ambiguous || shared || related.some(f => f.ownerConflict) || related.length > 1 ||
       submissions.some(e => start !== undefined && e.at >= start);
     const conflict = ownerConflict || related.some(f => f.conflict) || submissions.some(e => e.at !== issue?.at);
-    const { claims = [], times = [], bounds = [], confirmed = false, cancel, cancellationIndex = -1,
+    const { claims = [], times = [], bounds = [], confirmed = false, cancel,
       done = false, cancelled = false, excess = false, targets = [] } = fact ?? {};
     const attempted = !!fact?.attempted || trail.some(e => e.kind === "cancel");
     const order = snapshots.length === 1 ? snapshots[0] : undefined;
@@ -310,7 +310,7 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
     const complete = coherent && times.length === 1 && !rejection && (!attempted || confirmed);
     return { fact, row: fact && order ? order : row, attempt, issue, submissions, reissues, ambiguous, conflict, ownerConflict, targets, excess, order, trail, claims, evidence,
       acceptedFrom: start, acceptedBy: end, times, bounds, attempted, confirmed, cancel, blocked, rejection,
-      done, cancelled, settled: (coherent && !rejection) || blocked, logged, complete, cancellationIndex };
+      done, cancelled, settled: (coherent && !rejection) || blocked, logged, complete };
   }
   const records = business.attempts.map(group => record(group, business.records.find(f => f.owner === group)));
   for (const fact of business.records) if (!fact.owner) records.push(record([], fact));
@@ -354,7 +354,9 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
   const documented = consistent && !!scheduled &&
     actions.every(a => a.complete) && (dispatch ? returned : linkedSteps) &&
     !extra && accounted && outcomes.length <= actions.length;
-  const complete = valid && documented && intact && background.every(e =>
+  const cancellations = ordered.filter(e => e.kind === "cancel");
+  const supported = trace.every(t => !("cancelled" in t) || cancellations.some(e => matchesCancellation(t, e)));
+  const serviceComplete = valid && documented && intact && background.every(e =>
     Number.isSafeInteger(e.session) && e.session > 0 && typeof e.target === "string" && e.target.trim() &&
     typeof e.key === "string" && e.key.trim()) &&
     history.filter(e => e.kind !== "query").length === ordered.filter(e => e.kind !== "query").length;
@@ -384,7 +386,7 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
       .every(o => action.submissions.every(e => !sameRequest(e, o))) ||
       (r.response?.kind === "received" && r.response.at < action.issue.at));
     action.repeat = exceeded || action.excess || (action.acceptedFrom !== undefined && action.acceptedFrom > action.issue.at) || action.blocked ? "fail" :
-      complete && previous && reply?.kind === "lost" && reply.at < action.issue.at && action.source === previous.source &&
+      serviceComplete && previous && reply?.kind === "lost" && reply.at < action.issue.at && action.source === previous.source &&
       action.response && previous.repeat !== "unknown" && previous.repeat !== "fail" ? "pass" : "unknown";
   }
   function permission({ issue, repeat, ownerConflict, submissions }: typeof actions[number]): Mark {
@@ -417,7 +419,8 @@ export function operations(history: Event[], snapshot: Order[], schedule: Bounda
   const outcomesKnown = settled || (!dispatch && intact && consistent && accounted &&
     results.every(r => r.issue && r.outcomeKnown) && steps.every(e => covered(e, false)));
   return { actions: actions.map(a => ({ ...a, permission: permission(a) })), notifications, boundaries, scope: { events, orders, receipts },
-    complete, documented, extra, effects: business.effects, business, settled, outcomesKnown, queried, receipts, orders, results, unclaimed, retry, response };
+    complete: serviceComplete && supported, serviceComplete, documented, extra, effects: business.effects, business, settled, outcomesKnown,
+    queried, receipts, orders, results, unclaimed, retry, response };
 }
 
 export interface Slot {

@@ -664,3 +664,37 @@ it("distinguishes a missing wake link from an extra grant", () => {
   expect(run([]).extra).toBe(true);
   expect(run(["same", "different"]).extra).toBe(true);
 });
+
+it.each(["cancelled", "done"] as const)("requires service support for every cancellation return before comparing %s", status => {
+  const grant = { session: 1, target: "parcel", key: "one", kind: "grant" as const, at: 1 };
+  const issue = { ...grant, kind: "issue" as const, attempt: 1, at: 2 };
+  const accepted = { ...issue, kind: "accepted" as const, at: 3, receipt: "r" };
+  const events: Event[] = [grant, issue, accepted, { ...accepted, kind: "cancel", at: 4 }, { ...accepted, kind: status, at: 5 }];
+  const order = { ...accepted, accepted: 3, cancellation: 4, terminal: { status, at: 5 } };
+  const reply = { session: 1, cancelled: "one", receipt: "r" };
+  const inspect = (...trace: typeof reply[]) => operations(events, [order], [grant], undefined, trace);
+  const original = inspect(reply);
+  expect(original).toMatchObject({ complete: true, effects: Number(status === "done") });
+  expect(inspect(reply, { ...reply }).complete).toBe(true);
+  for (const other of [{ ...reply, receipt: "x" }, { ...reply, cancelled: "two" }, { ...reply, session: 2 }]) {
+    for (const result of [inspect(other, reply), inspect(reply, other)]) {
+      expect(result.complete).toBe(false);
+      expect(result.settled).toBe(true);
+      expect(result.business.records[0]).toMatchObject({ confirmed: true, done: status === "done", cancelled: status === "cancelled" });
+    }
+  }
+});
+
+it("keeps a verified retrieval when a cancellation return lacks a service event", () => {
+  const events = timeline("grant", "query", "issue", "accepted", "done", "lost", "issue", "received");
+  for (const e of events.slice(2)) {
+    e.attempt = e.at < 6 ? 1 : 2;
+    if (e.kind !== "issue") e.receipt = "r";
+  }
+  const order = { ...events[2]!, attempt: 1, receipt: "r", accepted: 3, terminal: { status: "done" as const, at: 4 } };
+  for (const receipt of ["r", "other"]) {
+    const result = operations(events, [order], [{ kind: "grant", session: 1, key: "same" }],
+      { existing: false, receipts: [["same", "r"]] }, [{ session: 1, cancelled: "same", receipt }]);
+    expect(result).toMatchObject({ complete: false, retry: "pass", effects: 1, response: { kind: "received" } });
+  }
+});

@@ -220,7 +220,10 @@ it("keeps the focus in the text box while a command list moves", async () => {
   expect(box).toHaveAttribute("aria-activedescendant", second.id);
   await userEvent.keyboard("{Enter}{ArrowDown}");
   expect(screen.getByRole("option", { name: "one.md" })).toHaveAttribute("aria-selected", "true");
-  await userEvent.click(second);
+  const mouse = { pointerId: 1, pointerType: "mouse", button: 0 };
+  expect(fireEvent.pointerDown(second, mouse)).toBe(false);
+  fireEvent.pointerUp(second, mouse);
+  fireEvent(second, new PointerEvent("click", { ...mouse, detail: 1, bubbles: true }));
   expect(pick.mock.calls).toEqual([["two"], ["two"]]);
   expect(box).toHaveFocus();
   expect(moveCommand([], null, "ArrowDown")).toBeNull();

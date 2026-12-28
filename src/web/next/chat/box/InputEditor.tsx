@@ -45,7 +45,7 @@ const rowsOf = (kind: MenuKind, items: readonly MenuItem[]): CommandItem[] =>
   items.flatMap((item, index) => {
     if (item.disabled) return [];
     const name = kind === "file" && item.detail !== "" ? `${item.detail}/${item.label}` : item.label;
-    return [{ id: kind === "target" ? item.id : String(index), name, ...(kind === "file" ? { icon: item.id.endsWith("/") ? Folder : FileText } : {}) }];
+    return [{ id: kind === "target" ? item.id : String(index), actionId: item.id, name, ...(kind === "file" ? { icon: item.id.endsWith("/") ? Folder : FileText } : {}) }];
   });
 
 /** What Router's box has instead of a conversation. */

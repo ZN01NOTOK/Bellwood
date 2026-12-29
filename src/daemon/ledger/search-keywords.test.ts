@@ -54,6 +54,35 @@ it("ranks alternatives, symbols, code and scripts within the reader's corpus", (
   } finally { close(); }
 });
 
+it("drops a question only when its answer covers every term at equal or greater strength", () => {
+  const { ledger, lin, clock, close } = createPmFrictionFixture();
+  try {
+    const card = ledger.hubCall(lin.sessionId, "ask", { text: "runs" }).data;
+    const notice = ledger.resolveRouterItem(card.item!.id, { clientId: "reply", note: "running blue" }).messageId!;
+    ledger.applyDriverEvent(lin.sessionId, { type: "message.delivered", messageIds: [notice], at: ++clock.now });
+    const search = (...keywords: string[]) => ledger.hubCall(lin.sessionId, "search", { keywords }).data;
+    const question = { messageId: card.messageId, snippet: expect.stringContaining("runs") };
+    const answer = { messageId: card.messageId, answer: true };
+    expect(search("runs")).toMatchObject({ direct: 1, hits: [question, answer] });
+    const both = search("runs", "blue");
+    expect(both).toMatchObject({ total: 2, direct: 2, counts: [2, 1], hits: [answer, question] });
+    expect(search("blue", "runs")).toEqual({ ...both, counts: [1, 2] });
+    expect(search("runs", "running", "blue")).toMatchObject({ total: 2, direct: 2, counts: [2, 2, 1] });
+    for (const word of ["run", "running"]) {
+      expect(search(word, "blue")).toMatchObject({ total: 1, direct: 1, counts: [1, 1], hits: [answer] });
+    }
+    const keywords = ["runs", "blue"];
+    const first = ledger.hubCall(lin.sessionId, "search", { keywords, limit: 1 }).data;
+    expect(first).toMatchObject({ total: 2, hits: [answer], truncated: true });
+    const next = () => ledger.hubCall(lin.sessionId, "search", { cursor: first.cursor! }).data;
+    const second = next();
+    expect(second).toMatchObject({ direct: 2, counts: [2, 1], hits: [question], truncated: false });
+    expect(next()).toEqual(second);
+    expect(ledger.hubCall(lin.sessionId, "search", { keywords, scope: "user" }).data)
+      .toMatchObject({ total: 0, direct: 0, counts: [0, 0], hits: [] });
+  } finally { close(); }
+});
+
 it("reuses the index through the API and rechecks the snapshot after silent mutations", async () => {
   const { ledger, db, lin, close } = createPmFrictionFixture();
   const tokens = createSessionTokens();

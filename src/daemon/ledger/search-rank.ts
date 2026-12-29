@@ -59,7 +59,7 @@ function build() {
       CREATE VIRTUAL TABLE docs USING fts5(chars, words, content='', contentless_delete=1, tokenize='porter ascii');
       CREATE VIRTUAL TABLE hints USING fts5(chars, words, content='', tokenize='porter ascii');
       CREATE TABLE refs(worker, id, field, hash, at, anchor, seen, UNIQUE(worker,id,field));
-      CREATE TABLE hits(doc INTEGER PRIMARY KEY, mask, exact, score);`);
+      CREATE TABLE hits(doc INTEGER PRIMARY KEY, mask, direct_mask, score);`);
   } catch (error) {
     db.close();
     throw error;
@@ -103,25 +103,26 @@ function build() {
     let uncertain = false;
     db.transaction(() => keywords.forEach((word, i) => {
       const bit = 1 << i;
-      const match = (phrase: string, exact: number) => {
+      const match = (phrase: string, direct: boolean) => {
         uncertain ||= !!db.get("SELECT 1 FROM hints WHERE hints MATCH ? LIMIT 1", phrase);
         db.run(
           `INSERT INTO hits SELECT rowid, ?, ?, bm25(docs) FROM docs WHERE docs MATCH ?
-           ON CONFLICT(doc) DO UPDATE SET mask=mask|excluded.mask, exact=max(exact,excluded.exact),
-             score=score+CASE WHEN (mask & excluded.mask)=0 THEN excluded.score ELSE 0 END`, bit, exact, phrase);
+           ON CONFLICT(doc) DO UPDATE SET mask=mask|excluded.mask, direct_mask=direct_mask|excluded.direct_mask,
+             score=score+CASE WHEN (mask & excluded.mask)=0 THEN excluded.score ELSE 0 END`, bit, direct ? bit : 0, phrase);
       };
-      match('chars:"' + literal(normalize(word)) + '"', 1);
+      match('chars:"' + literal(normalize(word)) + '"', true);
       const expanded = alternatives(word);
-      if (expanded) match(expanded.match, 0);
+      if (expanded) match(expanded.match, false);
     }));
     db.exec(`DELETE FROM hits WHERE doc IN (
       SELECT q.rowid FROM refs a JOIN hits reply ON reply.doc=a.rowid
       JOIN refs q ON q.worker=0 AND q.id=a.id AND q.field='body' JOIN hits question ON question.doc=q.rowid
-      WHERE a.field='answer' AND (reply.mask & question.mask)=question.mask AND reply.exact>=question.exact)`);
+      WHERE a.field='answer' AND (reply.mask & question.mask)=question.mask
+        AND (reply.direct_mask & question.direct_mask)=question.direct_mask)`);
     const counts = keywords.map((_, i) => db.get<{ n: number }>("SELECT count(*) n FROM hits WHERE mask & ?", 1 << i)!.n);
-    const stats = db.get<{ total: number; direct: number }>("SELECT count(*) total, coalesce(sum(exact),0) direct FROM hits")!;
+    const stats = db.get<{ total: number; direct: number }>("SELECT count(*) total, count(*) FILTER (WHERE direct_mask<>0) direct FROM hits")!;
     const matches = db.all<Ranked["matches"][number]>(
-      `SELECT worker,id,field,hash,exact,mask FROM hits JOIN refs ON refs.rowid=doc
+      `SELECT worker,id,field,hash,direct_mask<>0 AS exact,mask FROM hits JOIN refs ON refs.rowid=doc
        ORDER BY exact DESC,score,at DESC,anchor DESC,worker DESC,id DESC,field LIMIT ? OFFSET ?`, limit, offset);
     return { version, uncertain, counts, matches, ...stats };
   }

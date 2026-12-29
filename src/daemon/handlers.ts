@@ -63,7 +63,7 @@ export interface HandlerDeps {
     | "workerHandoffNavTarget"
     | "enrichWorkerHandoffNav"
     | "deliveryOf"
-  > & Partial<Pick<SqliteLedger, "pmPlan" | "pmNoticeExtraChars">>;
+  > & Partial<Pick<SqliteLedger, "pmPlan" | "pmNotice">>;
   sessions: Pick<SessionStore, "get">;
   observedQuota?: ActiveQuotaReader;
   defaultModelId?: (vendor: AgentVendor) => string | null;
@@ -205,29 +205,34 @@ async function maybeEnrichWorkerHandoffNav(
   return recheckAfterAwait(deps, sessionId, messageId);
 }
 
-function pmInput(deps: HandlerDeps, message: Message, session: number, busy: boolean) {
-  const plan = deps.ledger.pmPlan?.(session, message.id, busy, true);
+function pmInput(deps: HandlerDeps, message: Message, session: number, busy: boolean, replay: boolean) {
+  const plan = replay ? undefined : deps.ledger.pmPlan?.(session, message.id, busy, true);
   const messageIds = [message.id];
-  const parts = deps.ledger.deliveryOf(message);
-  if (!plan || plan.priority === 0) return { ...parts, messageIds, user: plan?.priority === 0, delay: 0, admitNotice: undefined, firstNotice: undefined };
-  const extra = (m: Message) => m.kind === "worker" ? deps.ledger.pmNoticeExtraChars?.(session, m.id) ?? 0 : 0;
-  const chunks = [[...parts.prefixes, parts.text].join("\n")];
-  let size = chunks[0]!.length + `【消息 #${message.id}】\n`.length;
-  if (plan.following.length) size += extra(message);
+  const project = (m: Message) => {
+    const parts = deps.ledger.deliveryOf(m);
+    const notice = deps.ledger.pmNotice?.(session, m.id, !!plan?.following.length && m.kind === "worker");
+    const label = `【消息 #${m.id}${notice?.pending ? "，待跟进" : ""}】`;
+    const chunk = [label, ...parts.prefixes, parts.text].join("\n");
+    const single = notice?.pending ? { prefixes: [], text: chunk } : parts;
+    return { single, chunk, size: chunk.length + (notice?.extra ?? 0) };
+  };
+  const first = project(message);
+  if (!plan || plan.priority === 0) return { ...first.single, messageIds, user: plan?.priority === 0, delay: 0, admitNotice: undefined, firstNotice: undefined };
+  const chunks = [first.chunk];
+  let size = first.size;
   for (const id of plan.following) {
     const next = deps.ledger.getMessage(id);
     if (next?.status !== "queued" || next.sessionId !== session || stopStaleNotice(deps.ledger, next)) continue;
     if (deps.ledger.graphDeliveryProbeTarget?.(id) || deps.ledger.waitsForHandover(id)) break;
-    const { prefixes, text } = deps.ledger.deliveryOf(next);
-    const chunk = [...prefixes, text].join("\n");
-    size += 2 + chunk.length + `【消息 #${id}】\n`.length + extra(next);
+    const item = project(next);
+    size += 2 + item.size;
     if (size > PM_NOTICE_BATCH_CHARS) break;
-    chunks.push(chunk);
+    chunks.push(item.chunk);
     messageIds.push(id);
   }
   return {
-    ...(chunks.length === 1 ? parts : { prefixes: [], text: chunks.map((text, i) => `【消息 #${messageIds[i]}】\n${text}`).join("\n\n") }),
-    messageIds, user: false, delay: plan.delay, firstNotice: chunks.length > 1 ? parts : undefined,
+    ...(chunks.length === 1 ? first.single : { prefixes: [], text: chunks.join("\n\n") }),
+    messageIds, user: false, delay: plan.delay, firstNotice: chunks.length > 1 ? first.single : undefined,
     admitNotice: () => !deps.shutdownSignal?.aborted && deps.ledger.pmPlan?.(session, message.id, busy)?.delay === 0,
   };
 }
@@ -339,8 +344,8 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     if (!canSendTo(message, sessionId)) return { kind: "done", skipped: true };
     if (stopStaleNotice(deps.ledger, message)) return { kind: "done", skipped: true };
     let result;
-    const input = source === "system" && !resend && !recovery
-      ? pmInput(deps, message, sessionId, !!deps.driver.isBusy?.(sessionId)) : undefined;
+    const input = source === "system" || message.sender === "system"
+      ? pmInput(deps, message, sessionId, !!deps.driver.isBusy?.(sessionId), !!(resend || recovery || source !== "system")) : undefined;
     if (input?.delay) return { kind: "later", delayMs: input.delay, reason: "pm_notice" };
     const interruptIfBusy = input?.user ? "decision" : (source === "user" && message.sender !== "system" && !resend && !recovery);
     const { prefixes, text } = input ?? deps.ledger.deliveryOf(message);

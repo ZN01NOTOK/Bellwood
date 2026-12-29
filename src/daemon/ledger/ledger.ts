@@ -87,7 +87,7 @@ import { installWorkerKindGuards } from "./workers/kind.ts";
 import type { EndedWorktreeCandidate } from "./workers.ts";
 
 export interface SqliteLedger extends Ledger {
-  pmNoticeExtraChars(session: number, id: MessageId): number;
+  pmNotice: ReturnType<typeof createPmDelivery>["pmNotice"];
   pmPlan(session: number, id: number, busy: boolean, collect?: boolean): ReturnType<typeof pmPlan>;
   readonly appApprovals: ReturnType<typeof createLedgerWorkers>["appApprovals"];
   archivePm(pmId: PmId): Pm;
@@ -907,7 +907,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     recheckUserBlocker: userBlockers.recheck, decideSandboxApproval: workers.decide, getSandboxApproval: workers.getById,
     appApprovals: workers.appApprovals, decideAppApproval: workers.decideAppApproval, userBlockerVendor: userBlockers.vendorOf,
     deliveryOf: pmDelivery.deliveryOf,
-    pmNoticeExtraChars: pmDelivery.pmNoticeExtraChars,
+    pmNotice: pmDelivery.pmNotice,
     deliverySuffix: pmDelivery.deliverySuffix,
     archiveAllRouterReports: router.archiveAllReports,
     updateRouterSettings: router.updateSettings,

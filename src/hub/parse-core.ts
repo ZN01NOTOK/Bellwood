@@ -26,7 +26,7 @@ export function parseCoreCommand({ group, action, rest, positionals, values, env
   }
   if (group === "ack") {
     allowOnly(values, [], "ack");
-    const messageIds = positionals.slice(1).map(raw => idOf(raw, "ack", "消息编号"));
+    const messageIds = positionals.slice(1).map(raw => idOf(raw, "ack", "消息"));
     if (!messageIds.length) throw new UsageError("ack 需要消息编号");
     return { command: "ack", body: { messageIds }, textSource: null };
   }

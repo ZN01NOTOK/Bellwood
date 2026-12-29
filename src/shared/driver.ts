@@ -114,7 +114,7 @@ export interface SessionStartedEvent extends DriverEventBase {
   tools: string[];
 }
 
-export type WrittenAgendaFooter = Extract<AgendaFooter, { kind: "snapshot" | "quiet" }>;
+export type WrittenAgendaFooter = Exclude<AgendaFooter, { kind: "none" }>;
 
 export interface DeliveredMemoryReminderOwner {
   readonly ownerKey: MemoryOwnerKey;

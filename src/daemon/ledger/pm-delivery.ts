@@ -1,3 +1,4 @@
+import { pendingResult } from "./pm-results.ts";
 import { PM_PRIORITY } from "./pm-delivery-class.ts";
 import type { AgendaFooter } from "../../shared/pm-agenda.ts";
 import { pendingGroupReminder } from "./group-status.ts";
@@ -8,7 +9,7 @@ import { workerEventOf, workerMessageDedupeKey, type MessageId, type SessionId }
 import type { DeliverySuffix, DriverEvent } from "../../shared/driver.ts";
 import type { Ledger } from "../../shared/ledger.ts";
 import { deliveryParts, projectDeliveredWorkerReport } from "../../shared/worker.ts";
-import { workerRoleMemoryDirNote } from "../prompt.ts";
+import { PM_RESULT_HINT, workerRoleMemoryDirNote } from "../prompt.ts";
 import type { Db } from "../store/index.ts";
 import type { LedgerContext } from "./context.ts";
 import {
@@ -17,6 +18,12 @@ import {
   rollbackMemoryReminderIn,
 } from "./memory-audit-loop.ts";
 import { invalidateReclaimedAgendaIn, pmAgendaFooterFor, recordAgendaDeliveredIn } from "./pm-agenda.ts";
+
+function withResultHint(footer: AgendaFooter, resultHint: AgendaFooter["resultHint"]): AgendaFooter {
+  if (!resultHint) return footer;
+  if (footer.kind === "none") return { kind: "hint", resultHint, text: PM_RESULT_HINT };
+  return { ...footer, resultHint, text: [PM_RESULT_HINT, footer.text].filter(Boolean).join("\n") };
+}
 
 function roleMemoryDirLineFor(
   db: Db,
@@ -82,13 +89,16 @@ function reportNumber(db: Db, workerId: number, id: MessageId) {
 }
 
 function noticeSuffix(db: Db, session: number, ids: readonly number[], now: () => number, labelled = ids.length > 1) {
+  const candidates: number[] = [];
   const lines: string[] = [];
   let required = false;
   const receipts = [];
-  for (const { id, event } of db.all<{ id: number; event: string }>(
-    `SELECT id, meta->>'$.event' event FROM messages WHERE id IN (SELECT value FROM json_each(?))
-      AND session_id=? AND sender='system' AND kind='worker' AND json_valid(meta) ORDER BY id`, JSON.stringify(ids), session,
+  for (const { id, event, kind } of db.all<{ id: number; event: string; kind: string }>(
+    `SELECT id, kind, meta->>'$.event' event FROM messages WHERE id IN (SELECT value FROM json_each(?))
+      AND session_id=? AND sender='system' AND json_valid(meta) ORDER BY id`, JSON.stringify(ids), session,
   )) {
+    if (kind === "worker" || event === "trigger.fire") candidates.push(id);
+    if (kind !== "worker") continue;
     const result = event === "report" || event === "turn_failed" ? resultSuffix(db, id, now) : undefined;
     const priority = event === "ended" || event === "worktree_failed" ? pendingGroupReminder(db, id, session) : result?.priority;
     if (priority) {
@@ -99,6 +109,7 @@ function noticeSuffix(db: Db, session: number, ids: readonly number[], now: () =
   }
   const last = receipts.pop();
   return {
+    candidates,
     ...(lines.length && { priority: { text: lines.join("\n\n"), required } }),
     ...(last && { triggerReminders: {
       ...last, ...(receipts.length && { earlier: Object.fromEntries(receipts.map(r => [r.messageId, r.runIds])) }),
@@ -128,11 +139,13 @@ export function createPmDelivery(
     const main = messageIds.at(-1);
     if (main === undefined) return { text: "" };
     const t = now();
-    const footer = withQuietUpdates(db, sessionId, main, pmAgendaFooterFor(db, sessionId, t, preamble));
+    const { candidates, ...notice } = noticeSuffix(db, sessionId, messageIds, now);
+    const agenda = pmAgendaFooterFor(db, sessionId, candidates, t, preamble);
+    const footer = withResultHint(withQuietUpdates(db, sessionId, main, agenda), agenda.resultHint);
     const memory = memoryAuditReminderFor(db, sessionId, t);
     const roleMemoryDir = roleMemoryDirLineFor(db, sessionId, messageIds, options?.roleMemoryDirOf);
     return {
-      ...noticeSuffix(db, sessionId, messageIds, now),
+      ...notice,
       text: [
         memory?.text ?? "",
         roleMemoryDir ?? "",
@@ -163,19 +176,17 @@ export function createPmDelivery(
       invalidateReclaimedAgendaIn(db, sessionId, event.messageIds);
       rollbackMemoryReminderIn(db, sessionId, event.messageIds, t);
     } else if (event.type === "message.delivered") {
-      if (event.agenda !== undefined && event.messageIds.includes(event.agenda.messageId)) {
-        recordAgendaDeliveredIn(db, sessionId, event.agenda.messageId, event.agenda.footer, t);
-      }
+      recordAgendaDeliveredIn(db, sessionId, event, t);
       if (event.memoryReminder !== undefined && event.messageIds.includes(event.memoryReminder.messageId)) {
         recordMemoryReminderDeliveredIn(db, event.memoryReminder.messageId, event.memoryReminder.owners, t);
       }
     }
   }
 
-  function pmNoticeExtraChars(session: number, id: MessageId) {
-    const priority = noticeSuffix(db, session, [id], now, true).priority;
-    return priority ? 2 + priority.text.length : 0;
+  function pmNotice(session: number, id: MessageId, measure: boolean) {
+    const priority = measure ? noticeSuffix(db, session, [id], now, true).priority : undefined;
+    return { pending: pendingResult(db, session, [id]) !== undefined, extra: priority ? 2 + priority.text.length : 0 };
   }
 
-  return { deliveryOf, deliverySuffix, pmNoticeExtraChars, recordEventIn };
+  return { deliveryOf, deliverySuffix, pmNotice, recordEventIn };
 }

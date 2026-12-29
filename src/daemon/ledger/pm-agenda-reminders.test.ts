@@ -155,6 +155,8 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     expect(notice!.text).toContain(`图 #${ready}`);
     expect(notice!.text).toContain(`图 #${braked.id}`);
     expect(notice!.text).toContain(`Worker #${solo.id}`);
+    expect(notice!.text).toContain("hub ack <消息号>");
+    expect(notice!.text).not.toMatch(/hub ack #?\d/u);
     expect(notice!.text).not.toContain("要不要发版");
     expect(notice!.text).not.toContain("等用户");
     const event = systemEventOf(notice!);

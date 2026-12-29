@@ -65,8 +65,16 @@ describe("target look", () => {
   });
 
   it("keeps scroll fades outside the desktop draft", () => {
-    expect(styles("[data-scrolls]")["mask-image"]).toContain("var(--more-bottom");
+    expect(styles("[data-scrolls]")["mask-image"]).toContain("var(--bottom-stops)");
     expect(styles(".t-box-body > textarea.t-input")["mask-image"]).toBe("none");
+  });
+
+  it("scales the quadratic midpoint with the remaining chat fade and resets nested scrollers to linear", () => {
+    const area = styles("[data-scrolls]");
+    const log = styles('[data-area="chat"] [role="log"][data-scrolls]');
+    expect(area["--bottom-fade"]).toBe("calc(var(--more-bottom, 0) * var(--t-scroll-fade))");
+    expect(area["--bottom-stops"]).toBe("black var(--bottom-fade)");
+    expect(log["--bottom-stops"]).toBe("calc(0.7071 * var(--bottom-fade)), black var(--bottom-fade)");
   });
 
   it("ends the conversation fade at the outer edge of the message box rim", () => {

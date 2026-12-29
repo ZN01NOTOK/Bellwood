@@ -528,13 +528,17 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  --bottom-fade: calc(var(--more-bottom, 0) * var(--t-scroll-fade));
+  --bottom-stops: black var(--bottom-fade);
   mask-image:
-    linear-gradient(to bottom, transparent, black calc(var(--more-top, 0) * var(--fade-top, var(--t-scroll-fade))), black calc(100% - var(--more-bottom, 0) * var(--t-scroll-fade)), transparent),
+    linear-gradient(to top, transparent, var(--bottom-stops), black calc(100% - var(--more-top, 0) * var(--fade-top, var(--t-scroll-fade))), transparent),
     linear-gradient(to right, transparent, black calc(var(--more-left, 0) * var(--t-scroll-fade)), black calc(100% - var(--more-right, 0) * var(--t-scroll-fade)), transparent);
   mask-composite: intersect;
 }
-/* The message box shadow draws its rim 1px into the log. */
 [data-area="chat"] [role="log"][data-scrolls] {
+  /* Half opacity at sqrt(0.5) gives a quadratic fade from the rim. */
+  --bottom-stops: calc(0.7071 * var(--bottom-fade)), black var(--bottom-fade);
+  /* The message box shadow draws its rim 1px into the log. */
   mask-size: 100% calc(100% - var(--more-bottom, 0) * 1px);
   mask-repeat: no-repeat;
 }

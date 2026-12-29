@@ -66,11 +66,11 @@ function auditHubManual(manual: readonly HubCapability[], helpOnlyCommands: Read
 
     const listedGroups = new Set([...seen].map(commandGroup));
     const mutatingGroups = new Set(
-      HUB_COMMANDS.filter((command) => seatMayCall(seat, command) && !READ_ONLY_COMMAND.test(command)).map(commandGroup),
+      // A PM's resume needs the number that only the stop notice gives, and that notice carries the command.
+      HUB_COMMANDS.filter((command) => seatMayCall(seat, command) && !READ_ONLY_COMMAND.test(command) && !(seat === "pm" && command === "resume")).map(commandGroup),
     );
     for (const group of mutatingGroups) {
-      // A resume needs the number that only the stop notice gives, and that notice carries the command.
-      if (!listedGroups.has(group) && group !== "resume") issues.push(`hidden-group:${seat}:${group}`);
+      if (!listedGroups.has(group)) issues.push(`hidden-group:${seat}:${group}`);
     }
   }
 

@@ -18,7 +18,10 @@ export function groupReceiptFixture() {
       f.end(w.id);
       f.ledger.endWorkerConversation(w.workerConversationId);
     }
-    return f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND sender='system' AND status='queued'", w.id)!.id;
+    return f.db.get<{ id: number }>(
+      "SELECT id FROM messages WHERE worker_id=? AND sender='system' AND status='queued' AND meta->>'event'=?",
+      w.id, failure ? "worktree_failed" : "ended",
+    )!.id;
   }
 
   function restart() {

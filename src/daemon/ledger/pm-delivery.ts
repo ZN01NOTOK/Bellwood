@@ -1,4 +1,6 @@
 import { pendingGroupReminder } from "./group-status.ts";
+import { workerResult } from "./notice-currency.ts";
+import { HUB_COMMAND } from "../../shared/names.ts";
 import { triggerReminderText } from "./trigger-delivery.ts";
 import { workerEventOf, type MessageId, type PmId, type SessionId } from "../../shared/domain.ts";
 import type { DeliverySuffix, DriverEvent } from "../../shared/driver.ts";
@@ -43,6 +45,29 @@ function roleMemoryDirLineFor(
   return dir === null ? null : workerRoleMemoryDirNote(dir);
 }
 
+// A follow-up can arrive while the driver is holding the original message.
+function resultSuffix(db: Db, id: MessageId, now: () => number) {
+  const result = workerResult(db, id);
+  if (!result?.independent) return;
+  const { workerId, conversation, ended, reminders } = result;
+  const later = db.get(
+    "SELECT 1 FROM messages WHERE worker_id=? AND conversation_id=? AND id>? AND sender='pm' LIMIT 1", workerId, conversation, id,
+  );
+  if (ended || later) {
+    const when = later ? "这条写在你上次给它发话之前。" : "";
+    const status = ended ? "该 Worker 已收工。" : "";
+    const report = db.get<{ n: number }>(
+      `SELECT count(*) n FROM messages WHERE worker_id=? AND id<=? AND kind='worker'
+        AND json_valid(meta) AND meta->>'$.event'='report' HAVING max(id)=?`, workerId, id, id,
+    );
+    const full = report ? `本轮全文用 ${HUB_COMMAND} worker show ${workerId} --report ${report.n}。` : "";
+    return { required: true, text: `【系统】以上是 Worker #${workerId} 先前那轮的结果。${when}${status}上面的续发和收工提示只适用于当时。${full}` };
+  }
+  if (!reminders) return;
+  const text = triggerReminderText(db, { id, sender: "system", meta: { triggerReminders: JSON.parse(reminders) } }, now).trimStart();
+  return text ? { text, required: true } : undefined;
+}
+
 export function createPmDelivery(
   { db, now }: Pick<LedgerContext, "db" | "now">,
   options?: { readonly roleMemoryDirOf?: (sessionId: SessionId) => string | null },
@@ -51,14 +76,15 @@ export function createPmDelivery(
     const main = messageIds.at(-1);
     if (main === undefined) return { text: "" };
     const t = now();
-    const { busy, worker } = db.get<{ busy: number; worker: number }>(
+    const { busy, worker } = db.get<{ busy: number; worker: string | null }>(
       `SELECT EXISTS(SELECT 1 FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND session_id=?
          AND sender='user' AND json_valid(meta) AND meta -> '$.sentWhileBusy' = 'true') busy,
-       EXISTS(SELECT 1 FROM messages WHERE id=? AND sender='system' AND kind='worker'
-         AND json_valid(meta) AND meta ->> '$.event' IN ('ended','worktree_failed')) worker`,
-      JSON.stringify(messageIds), sessionId, main,
+       (SELECT meta->>'$.event' FROM messages WHERE id=? AND session_id=? AND sender='system' AND kind='worker'
+         AND json_valid(meta)) worker`,
+      JSON.stringify(messageIds), sessionId, main, sessionId,
     )!;
-    const priority = worker ? pendingGroupReminder(db, main, sessionId) : undefined;
+    const priority = worker === "report" || worker === "turn_failed" ? resultSuffix(db, main, now)
+      : worker === "ended" || worker === "worktree_failed" ? pendingGroupReminder(db, main, sessionId) : undefined;
     const footer = pmAgendaFooterFor(db, sessionId, t, preamble);
     const memory = memoryAuditReminderFor(db, sessionId, t);
     const roleMemoryDir = roleMemoryDirLineFor(db, sessionId, messageIds, options?.roleMemoryDirOf);
@@ -87,6 +113,7 @@ export function createPmDelivery(
       if (event?.event === "report") {
         parts.text = projectDeliveredWorkerReport(parts.text, { id: event.workerId, title: event.title });
       }
+      if (message.meta?.triggerReminders && message.id && workerResult(db, message.id)?.independent) return parts;
     }
     parts.text += triggerReminderText(db, message, now);
     return parts;

@@ -58,18 +58,18 @@ function wake(item: TriggerEventReminder, options?: Parameters<typeof enqueueTri
 }
 
 const run = (item: TriggerEventReminder) => recentTriggerEventRuns(f.db, item.triggerId, f.now()).find(r => r.id === item.runId)!;
-const delivered = (id: number) => f.ledger.deliveryOf(f.ledger.getMessage(id)!).text;
+const delivered = (id: number) => f.deliveryText(id);
 const pause = (item: TriggerEventReminder) => f.db.run("UPDATE triggers SET revision=revision+1,enabled=0 WHERE id=?", item.triggerId);
 
 function start(title: string) {
   return f.hub("worker.start", { title, task: "Investigate", noWorktree: true }).data.worker.id;
 }
 
-function report(title: string) {
+function report(title: string, summary = title) {
   const workerId = start(title);
   f.begin(workerId);
   f.emit(workerId, { type: "agent.text", uuid: title, at: f.now(),
-    text: `${REPORT_START}\n状态: 做完了\n摘要: ${title}\n${REPORT_END}` });
+    text: `${REPORT_START}\n状态: 做完了\n摘要: ${summary}\n${REPORT_END}` });
   f.end(workerId);
   return f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report'", workerId)!.id;
 }
@@ -88,7 +88,7 @@ function sender(t: ReturnType<typeof makeHarness>) {
 it("keeps a reminder on its first queued report through priority and retries", async () => {
   const waitFile = join(f.root, "release");
   const t = makeHarness({ script: { turns: [{ steps: [{ waitFile }] }] },
-    driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger) } });
+    driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
   try {
     const { sessionId } = f.pm;
     t.addSession({ id: sessionId });
@@ -117,7 +117,46 @@ it("keeps a reminder on its first queued report through priority and retries", a
     expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[999], [post], [a], [live], [b]]);
     expect(run(cancelled).status).toBe("cancelled");
     expect(t.stdinTexts().join("")).not.toContain("too late");
-    expect(t.stdinTexts()).toEqual(["busy", "priority", expect.stringContaining("reminder A"), expect.stringContaining("live wake"), expect.stringContaining("Beta")]);
+    expect(t.stdinTexts()).toEqual(["busy", expect.stringMatching(/^priority\b/), expect.stringContaining("reminder A"), expect.stringContaining("live wake"), expect.stringContaining("Beta")]);
+  } finally {
+    writeFileSync(waitFile, "");
+    await t.cleanup();
+  }
+});
+
+it("marks an earlier report at write time and drops only its expired reminders", async () => {
+  const risk = "空值被写成零，先不要发布。";
+  const id = report("Check", risk);
+  const attached = reminder(id, "Expired instruction");
+  bind(id, attached);
+  const wakeId = wake(reminder(id, "Expired wake", true))!;
+  const workerId = attached.workerId!;
+  const waitFile = join(f.root, "release");
+  const t = makeHarness({ script: { turns: [{ steps: [{ waitFile }] }] },
+    driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
+  try {
+    t.addSession({ id: f.pm.sessionId });
+    await t.driver.send(f.pm.sessionId, { source: "user", messageIds: [999], text: "busy" });
+    const send = sender(t);
+    expect(await send(id)).toMatchObject({ kind: "later" });
+    f.hub("worker.send", { workerId, text: "Keep compatibility" });
+    f.begin(workerId);
+    f.emit(workerId, { type: "agent.text", uuid: "next", text: "已兼容旧版。", at: f.now() });
+    f.end(workerId);
+    const next = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report' AND id>?", workerId, id)!.id;
+    expect(await send(wakeId)).toMatchObject({ skipped: true });
+    await send(id);
+    await send(next);
+    writeFileSync(waitFile, "");
+    await t.waitFor("turn.ended", () => true, 2);
+    expect(t.stdinTexts()[1]).toContain(risk);
+    await t.waitFor("turn.ended", () => true, 3);
+    expect(t.stdinTexts()).toEqual([expect.stringMatching(/^busy\b/), expect.stringContaining("这条写在你上次给它发话之前"), expect.stringContaining("已兼容旧版。")]);
+    expect(t.stdinTexts()[1]).not.toContain("Expired");
+    expect(t.stdinTexts()[1]).toContain("--report 1");
+    expect(t.stdinTexts()[2]).not.toContain("先前");
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[999], [id], [next]]);
+    expect(run(attached).status).toBe("cancelled");
   } finally {
     writeFileSync(waitFile, "");
     await t.cleanup();
@@ -432,7 +471,7 @@ it("rolls back both a wake and its send action if reserving its receipt fails", 
 });
 
 it("sends the report with its fixed reminder while a check is held and confirms the later wake separately", async () => {
-  const t = makeHarness({ driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger) } });
+  const t = makeHarness({ driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
   const { sessionId } = f.pm;
   type Result = { result: "match"; evidence: string };
   let resolve!: (result: Result) => void;

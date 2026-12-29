@@ -149,7 +149,7 @@ it("distinguishes failures from a user stop even if a vendor sends the same word
   expect(facts.slice(1)).toMatchObject([{ kind: "turn-failed", workerId, groupId: worker.taskGroup!.id }]);
   const failure = facts[1]!;
   expect(failure.sourceMessageId).toBe(Number(failure.sourceId));
-  expect(f.ledger.deliveryOf(f.ledger.getMessage(failure.messageId)!).text).toContain("Investigate failure");
+  expect(f.deliveryText(failure.messageId)).toContain("Investigate failure");
   expect(sends(failure.sourceMessageId!)).toMatchObject([{ params: { sessionId: f.pm.sessionId } }]);
   f.hub("worker.send", { workerId, text: "retry" });
   f.begin(workerId);
@@ -263,7 +263,7 @@ it("publishes one verified verdict with the original report group and cutoff aft
   f.ledger.onReviewVerified(params, result);
   f.ledger.onReviewVerified(params, result);
   expect(f.hub("trigger.show", { triggerId: rule.id }).data.runs).toHaveLength(1);
-  expect(f.ledger.deliveryOf(f.ledger.getMessage(id)!).text).toContain("依据：任务组 #" + groupId + "，FAIL\nCheck verdict");
+  expect(f.deliveryText(id)).toContain("依据：任务组 #" + groupId + "，FAIL\nCheck verdict");
   expect(facts.slice(1)).toMatchObject([{
     kind: "review-result", workerId, groupId, sourceId: String(id), sourceMessageId: id, reportedVerdict: "FAIL", reportedCommit: sha,
   }]);
@@ -352,7 +352,7 @@ it.each([
   else f.emit(id, { type: "session.exited", reason, exitCode: 1, signal: null, hadResult: false, messageIds: [], at: f.now() });
   const rows = f.db.all<{ id: number }>("SELECT id FROM messages WHERE json_extract(meta,'$.event')='turn_failed'");
   expect(rows).toHaveLength(1);
-  const notice = f.ledger.deliveryOf(f.ledger.getMessage(rows[0]!.id)!).text;
+  const notice = f.deliveryText(rows[0]!.id);
   expect(notice).toContain("Checked");
   expect.soft(notice.includes("用户亲手停了这一轮")).toBe(stopped);
   expect.soft(notice.includes("要它接着做")).toBe(!stopped);
@@ -392,7 +392,7 @@ it.each(["report", "review-result"] as const)("uses the trusted %s status for ch
   expect(input.history.items).toMatchObject(kind === "report" ? [{ kind, status: "done" }] : []);
   expect(facts.at(-1)?.reportedVerdict).toBe(kind === "report" ? undefined : "FAIL");
   const message = f.ledger.getMessage(input.event.messageId)!;
-  expect.soft(f.ledger.deliveryOf(message).text).toContain(expected + "\nInspect");
+  expect.soft(f.deliveryText(message.id)).toContain(expected + "\nInspect");
   expect.soft(recentTriggerEventRuns(f.db, rule, f.now())[0]?.reason).toContain(expected);
   expect(f.hub("trigger.show", { triggerId: other }).data.runs).toHaveLength(0);
   expect(testTriggerHistory(f.db, f.pm.pm.id, event)).toMatchObject({ matched: 1, unknown: 0 });

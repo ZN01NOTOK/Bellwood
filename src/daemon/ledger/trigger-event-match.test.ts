@@ -18,7 +18,7 @@ const start = () => f.hub("worker.start", job).data.worker.id;
 const add = (body: string, event: TriggerEventInput = { kind: "report" }) =>
   f.hub("trigger.add", { name: body, body, event }).data.trigger.id;
 const run = (id: number) => recentTriggerEventRuns(f.db, id, f.now())[0];
-const text = (id: number) => f.ledger.deliveryOf(f.ledger.getMessage(id)!).text;
+const text = (id: number) => f.deliveryText(id);
 const show = (triggerId: number) => f.hub("trigger.show", { triggerId }).data.trigger;
 const status = (id: number) => f.ledger.getMessage(id)?.status;
 const wake = { kind: "report", wake: true } as const;

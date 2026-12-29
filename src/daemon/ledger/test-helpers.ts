@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { hubPath, type HubArgs, type HubCommand } from "../../shared/hub.ts";
 import type { WorkerId } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
+import { appendDeliverySuffix } from "../../shared/pm-agenda.ts";
 import { createSessionTokens } from "../agent-api/tokens.ts";
 import { createAgentApi, type AgentApiOptions } from "../agent-api/server.ts";
 import { openTestDb } from "../store/test-helpers.ts";
@@ -41,6 +42,11 @@ export function workerOpsFixture(extra: Partial<LedgerOptions> = {}, db = openTe
   let app: FastifyInstance | undefined;
   return {
     db, ledger, pm, project, root, folder, hub, sessionOf, messageOf, advance, emit, begin, end, now: () => now,
+    deliveryText(id: number) {
+      const message = ledger.getMessage(id)!;
+      const priority = message.sessionId === null ? undefined : ledger.deliverySuffix!(message.sessionId, [id]).priority;
+      return appendDeliverySuffix(ledger.deliveryOf(message).text, priority?.text ?? "");
+    },
     api(options: Partial<AgentApiOptions> = {}) {
       const tokens = createSessionTokens();
       const token = tokens.issue(pm.sessionId);

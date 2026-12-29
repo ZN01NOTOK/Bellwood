@@ -75,7 +75,9 @@ it("keeps a reported Worker on duty and sends only the PM a reminder after actua
   expect(() => change(a.taskGroup!.id, "closed", "early")).toThrow(/在岗/);
   expect(notices()).toEqual([]);
   f.ledger.endWorkerConversation(a.workerConversationId);
-  const [notice] = notices();
+  const queued = notices();
+  expect(queued.map(m => m.meta?.event).sort()).toEqual(["ended", "report"]);
+  const notice = queued.find(m => m.meta?.event === "ended");
   expect(notice?.text).not.toContain("--status");
   expect(notice?.sessionId).toBe(f.pm.sessionId);
   expect(f.db.all("SELECT id FROM actions WHERE type='session.send' AND json_extract(params,'$.messageId')=?", notice!.id)).toHaveLength(1);

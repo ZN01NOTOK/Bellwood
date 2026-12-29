@@ -194,6 +194,14 @@ export function enqueueFixedWakesIn(ctx: Context, p: Pending, items: TriggerEven
   if (items.length) isolate(ctx.db, p, items, ctx.now, null, () => wakeIn(ctx, p, items));
 }
 
+export function cancelAttachedRemindersIn(db: Db, p: Pending, message: Message, at: number) {
+  const changed: number[] = [];
+  for (const item of bound(message)) recordReceipt(db, () => {
+    if (cancel(db, item.runId, at, "来源已失效")) changed.push(item.runId);
+  });
+  recordReceipt(db, () => publishTriggerResultsIn(db, p, changed));
+}
+
 export function settleTriggerDeliveryIn(db: Db, p: Pending, message: Message) {
   if (!message.meta?.triggerReminders && !message.meta?.internal) return;
   const event = systemEventOf(message);

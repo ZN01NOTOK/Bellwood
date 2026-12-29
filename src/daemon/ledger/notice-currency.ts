@@ -1,4 +1,5 @@
-import { pendingGroupReminder } from "./group-status.ts";
+import { graphWorkerSql, pendingGroupReminder } from "./group-status.ts";
+import { userStoppedSql } from "./trigger-history-read.ts";
 import type { MessageId, WorkerId } from "../../shared/domain.ts";
 import type { InternalFire } from "../../shared/trigger-delivery.ts";
 import type { TriggerEventKey } from "../../shared/trigger-event.ts";
@@ -25,6 +26,20 @@ interface NoticeRow {
   source: string | null;
   ref: string | null;
   subject_json: string | null;
+}
+
+export function workerResult(db: Db, messageId: MessageId) {
+  return db.get<{ independent: number; workerId: number; conversation: number; ended: number; reminders: string | null }>(
+    `SELECT w.id workerId, w.worker_conversation_id conversation, w.status='ended' ended, m.meta->'$.triggerReminders' reminders,
+       w.review_json IS NULL AND NOT ${graphWorkerSql("w")} AND m.meta->'$.reviewFact' IS NULL
+       AND (m.meta->>'$.event'='report' OR (${userStoppedSql})=0) independent
+     FROM messages m JOIN workers w ON w.id=m.worker_id AND w.pm_conversation_id=m.conversation_id
+     JOIN agent_sessions s ON s.id=m.session_id AND s.conversation_id=m.conversation_id AND s.pm_id=w.pm_id
+     WHERE m.id=? AND m.sender='system' AND m.kind='worker' AND w.kind='task' AND s.role='pm'
+       AND m.meta->>'$.event' IN ('report','turn_failed')
+       AND m.meta->'$.workerId'=CAST(w.id AS TEXT) AND m.meta->'$.workerConversationId'=CAST(w.worker_conversation_id AS TEXT)
+       AND NOT EXISTS(SELECT 1 FROM pm_archives WHERE pm_id=w.pm_id)`, messageId,
+  );
 }
 
 export function isSystemMessageCurrent(
@@ -70,6 +85,11 @@ export function isSystemMessageCurrent(
     return notice.worker_id !== null && isTimeoutCurrent(db, notice, now) && isInFlight(notice.worker_id);
   }
   if (notice.event === "worker.background_wait") return isBackgroundReminderCurrent(messageId);
+  if (notice.event === "report" || notice.event === "turn_failed") {
+    const result = workerResult(db, messageId);
+    if (!result) return false;
+    if (result.independent) return true;
+  }
   if (notice.worker_id === null || isWorkerNoticeCurrent(db, messageId)) return true;
   return notice.event === "ended" && notice.session_id !== null && pendingGroupReminder(db, messageId, notice.session_id)?.required === true;
 }

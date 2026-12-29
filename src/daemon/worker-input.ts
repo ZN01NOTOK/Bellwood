@@ -43,7 +43,7 @@ export const workerSchemas = {
     type: "object",
     additionalProperties: false,
     required: ["workerId", "text"],
-    properties: { workerId: workerIdField, text: taskField, requestId: groupTarget.requestId, turnId: workerIdField, maxTimeMs: { type: "integer" } },
+    properties: { workerId: workerIdField, text: taskField, requestId: groupTarget.requestId, turnId: workerIdField, maxTimeMs: { type: "integer" }, resume: workerIdField },
   },
   "worker.max-time": {
     type: "object",

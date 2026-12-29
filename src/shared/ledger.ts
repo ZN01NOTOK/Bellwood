@@ -335,6 +335,8 @@ export interface StopEvent {
   readonly conversationId: ConversationId;
   readonly sessionId: SessionId;
   readonly stopId?: StopId;
+  /** Stopped by hand: background commands go too, or the vendor would start a turn when one ends. */
+  readonly manual?: true;
 }
 
 export interface StopSettlementState {

@@ -4,6 +4,7 @@ import { ordinaryWorker } from "./worker-coverage.ts";
 import { readReport, reportFiles, reportOwner, reportRows } from "./worker-report-read.ts";
 import { deliverablesFromText } from "../deliverables.ts";
 import { extractReportPrUrl } from "../../shared/markdown.ts";
+import { activeStop } from "./manual-stop.ts";
 import { workerProgress } from "./worker-progress.ts";
 import { currentGroup } from "./task-groups.ts";
 import { queueEntryOf, queueStateOf, queueStateText, queueWaitingLabel } from "./workers/queue-state.ts";
@@ -112,6 +113,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
       return count === 0 ? "后台命令已结束，正在等模型继续" : `模型已回复，正在等 ${count} 个后台命令跑完再汇报`;
     }
     if (current === null && live.activity === "idle") {
+      if (activeStop(db, worker.worker_conversation_id) !== null) return "没在干活，等用户说继续";
       if (lastEnded === null) return "没在干活，等项目经理（或用户）发话";
       if (lastEnded.outcome === "ok") return "没在干活，等项目经理验收或发下一条";
       if (lastEnded.outcome === "interrupted") return "没在干活：上一轮被打断了，等项目经理（或用户）发话";
@@ -193,7 +195,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const state = queue?.waiting ? queueWaitingLabel(queue, worker.id, showGroups) : formatWorkerState({
       status: worker.status, sandboxApprovalPending: awaitingSandbox, notStarted: notStarted(worker), live,
       lastTurnOutcome: lastEnded?.outcome ?? null, runningTurn: current !== null,
-      lastEventAt: session.lastEventAt, now: t,
+      lastEventAt: session.lastEventAt, now: t, stop: activeStop(db, worker.worker_conversation_id),
     });
     const setting = agentSettingOf(ctx, session);
     const lines: string[] = [];

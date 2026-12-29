@@ -10,6 +10,7 @@ import { isAgentVendor, vendorLabel } from "../../../shared/vendors.ts";
 import { checkWorkerRoleName, normalizeWorkerRoleName } from "../../../shared/worker-role-name.ts";
 import { readWorkerCapabilities } from "../capability-rows.ts";
 import { fail } from "../context.ts";
+import { activeStop } from "../manual-stop.ts";
 import { formatWorkerState, latestTurnsBySession } from "../worker-state.ts";
 import { toWorkerRecord } from "../rows.ts";
 import type { WorkerDbRow } from "../rows.ts";
@@ -95,7 +96,7 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
     const state = queue?.waiting ? queueWaitingLabel(queue, x.id, showGroups) : formatWorkerState({
       status: x.status, notStarted: notStarted(x), live: w.sessions.liveOf(session.id),
       sandboxApprovalPending: x.status !== "ended" && w.sandboxApprovals.isPendingForWorker(x.id),
-      lastTurnOutcome: turns.get(session.id)?.outcome ?? null, runningTurn: turns.get(session.id)?.status === "running", lastEventAt: session.lastEventAt, now,
+      lastTurnOutcome: turns.get(session.id)?.outcome ?? null, runningTurn: turns.get(session.id)?.status === "running", lastEventAt: session.lastEventAt, now, stop: activeStop(w.db, x.worker_conversation_id),
     }, { includeIdleDuration: true });
     const shown = agentSettingOf(w.ctx, session);
     const setting = `厂商 ${vendorLabel(session.vendor)}，模型 ${shown.model}，思考程度 ${shown.effort}`;

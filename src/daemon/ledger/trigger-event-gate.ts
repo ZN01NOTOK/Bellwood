@@ -5,5 +5,5 @@ export function triggerEventsEnabled(): boolean {
 }
 
 export function workCapabilities(): WorkCapabilities {
-  return { ...WORK_CAPABILITIES, triggerDelivery: true, ...(triggerEventsEnabled() && { triggerEvents: true }) };
+  return { ...WORK_CAPABILITIES, triggerDelivery: true, manualResume: true, ...(triggerEventsEnabled() && { triggerEvents: true }) };
 }

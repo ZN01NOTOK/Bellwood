@@ -47,8 +47,7 @@ import type { HubFileArg } from "../../shared/deliverables.ts";
 import { GIT_PROBE_TIMEOUT_MS, HUB_SHUTDOWN_PREPARE_GRACE_MS, TASK_GROUP_CURSOR_MAX } from "../../shared/limits.ts";
 import { AGENT_VENDORS, isAgentVendor, type AgentVendor, type ModelCatalog } from "../../shared/vendors.ts";
 import { prepareModelQuotas, type AgentApiQuotaOptions } from "./model-quotas.ts";
-import { vendorTranscriptPath } from "../driver/transcript.ts";
-import type { TranscriptRef } from "../driver/transcript.ts";
+import { vendorTranscriptPath, type TranscriptRef } from "../driver/transcript.ts";
 import { hasUncommittedChanges, probePr as defaultProbePr, probePrByUrl as defaultProbePrByUrl, probeWorkspace as defaultProbeWorkspace } from "../git/index.ts";
 import { WORKTREE_DIRTY_NOTE } from "../ledger/workers/text.ts";
 import type { WorkerExit } from "../worker-exit.ts";
@@ -126,6 +125,7 @@ const triggerIdOnly = { type: "object", additionalProperties: false, required: [
 const BODY_SCHEMAS: Record<HubCommand, object> = {
   status: { ...noArgs, properties: { after: workerIdField } },
   ack: { ...noArgs, required: ["messageIds"], properties: { messageIds: groupIds } },
+  resume: { ...noArgs, required: ["stopId"], properties: { stopId: workerIdField } },
   checklist: { type: "object" },
   search: searchBodySchema,
   "project.create": {

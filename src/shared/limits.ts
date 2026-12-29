@@ -246,6 +246,7 @@ export const WORKSPACE_LIST_TIMEOUT_MS = 10_000;
 
 export const STALE_POLL_MS = 50;
 export const QUEUED_RECHECK_MS = 1_000;
+export const STOPPED_RECHECK_MS = 60_000;
 export const WORKER_FIRST_TURN_RECHECK_MS = 2_000;
 export const RATE_LIMIT_RECHECK_MAX_MS = 5 * 60_000;
 export const RATE_LIMIT_RECHECK_PAD_MS = 1_000;

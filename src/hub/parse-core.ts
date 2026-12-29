@@ -31,6 +31,11 @@ export function parseCoreCommand({ group, action, rest, positionals, values, env
     if (!messageIds.length) throw new UsageError("ack 需要消息编号");
     return { command: "ack", body: { messageIds }, textSource: null };
   }
+  if (group === "resume") {
+    allowOnly(values, [], "resume");
+    expectPositionals(positionals.slice(1), 1, "resume");
+    return { command: "resume", body: { stopId: idOf(positionals[1], "resume", "停止") }, textSource: null };
+  }
   if (group === "search") {
     allowOnly(values, [...SEARCH_FLAGS], "search");
     const keywords = positionals.slice(1);

@@ -129,9 +129,10 @@ export abstract class BaseSessionDriver<
   protected markMidTurnBatchesStopped?(st: TState): void;
   abstract send(sessionId: SessionId, input: DriverSendInput): Promise<DriverSendResult>;
 
-  async interrupt(sessionId: SessionId): Promise<void> {
+  async interrupt(sessionId: SessionId, options?: { dropBackground?: boolean }): Promise<void> {
     const st = this.sessions.get(sessionId);
     if (!st) return;
+    st.dropBackground = options?.dropBackground === true;
     await coordinateSessionInterrupt<TProc, TBatch, TState>(st, {
       dropPendingUsers: (s) => this.dropPendingUsers(s),
       stopIdleBackgroundTasks: (s, p) => this.stopIdleBackgroundTasks(s, p),
@@ -502,6 +503,7 @@ export abstract class BaseSessionDriver<
       if (st.starting === promise) {
         st.starting = null;
         this.#pendingLaunchAuth.delete(st.id);
+        if (st.proc && !st.proc.closing && !this.busy(st) && this.hasPendingTurn(st)) void this.pump(st).catch(() => {}); // The turn can end before its start settles.
       }
       this.#notifyIfQuiescent(st);
     });
@@ -578,7 +580,8 @@ export abstract class BaseSessionDriver<
   protected afterTurn(st: TState, proc: TProc, options?: { afterUserStop?: boolean }): void {
     if (options?.afterUserStop) this.dropPendingUsers(st, st.stopEpoch);
     if (st.proc !== proc || proc.closing || this.shuttingDown || st.ended || this.busy(st)) return;
-    if (this.hasPendingTurn(st)) void this.deliverNext(st, proc).catch(() => {});
+    if (options?.afterUserStop && st.dropBackground && this.stopIdleBackgroundTasks(st, proc)) void this.pump(st).catch(() => {});
+    else if (this.hasPendingTurn(st)) void this.deliverNext(st, proc).catch(() => {});
     else if (!st.background.active && this.#isProcStale(proc)) {
       this.clearTimer(st, "idleTimer");
       this.#softClose(st, proc, "auth_refresh");

@@ -4,6 +4,7 @@ import type { TurnId } from "../../../shared/turn.ts";
 import { MAX_NODE_ARTIFACT_COMMIT_CHARS } from "../../../shared/limits.ts";
 import { deliveryFiles, expectsPlainText, hasPendingQuestion, missingBody, quietDirect, quietReply } from "./natural-return.ts";
 import { assignmentForDelivery, ordinaryWorker } from "../worker-coverage.ts";
+import { activeStop } from "../manual-stop.ts";
 import { currentGroup } from "../task-groups.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { parseReviewTarget, reviewReportProblem, type ReviewVerifyResult } from "../../../shared/review.ts";
@@ -36,8 +37,11 @@ export function insertTurnFailed(
   options: { detail?: string; turnId?: TurnId | null; heldReply?: ReportMessage | null; partial?: ReportMessage | null; stoppedByUser?: boolean } = {},
 ): void {
   const { detail, turnId = null, heldReply = null, stoppedByUser = false } = options;
+  const stop = stoppedByUser ? activeStop(w.db, worker.worker_conversation_id) : null;
   const failureBody = detail ?? (
-    stoppedByUser
+    stop !== null
+      ? `用户亲手停了这一轮，停止编号 ${stop}。先告诉用户它停了、现在是什么状态。用户明确说继续后，用 ${HUB_COMMAND} worker send ${worker.id} --resume ${stop} --stdin；不要了用 ${HUB_COMMAND} worker end ${worker.id}。`
+      : stoppedByUser
       ? `用户亲手停了这一轮，它现在是停着的。用户没有明确说继续之前，不要用 ${HUB_COMMAND} worker send 叫醒它；先告诉用户它停了、现在是什么状态，由用户决定继续还是 ${HUB_COMMAND} worker end。`
       : `这一轮没做完：${reason}。要它接着做用 ${HUB_COMMAND} worker send ${worker.id} --stdin，不要了用 ${HUB_COMMAND} worker end ${worker.id}。`);
   const partial = options.partial ? `\n\n【系统】出错前的正文：\n\n${options.partial.text}` : "";

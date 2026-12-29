@@ -1,5 +1,6 @@
 import { handoverThreshold } from "./handover-threshold.ts";
 import { pmPlan } from "./pm-delivery-class.ts";
+import { waitsForResume } from "./manual-stop.ts";
 import { openGroupSnapshot } from "./group-status.ts";
 import type { BeforeWorkerStart } from "./workers/before-start.ts";
 import { retireObsolete, retireInterrupted } from "./workers/stale-input.ts";
@@ -92,6 +93,7 @@ import type { EndedWorktreeCandidate } from "./workers.ts";
 
 export interface SqliteLedger extends Ledger {
   pmNotice: ReturnType<typeof createPmDelivery>["pmNotice"];
+  waitsForResume(sessionId: SessionId, messageId: MessageId): boolean;
   pmPlan(session: number, id: number, busy: boolean, collect?: boolean): ReturnType<typeof pmPlan>;
   readonly appApprovals: ReturnType<typeof createLedgerWorkers>["appApprovals"];
   archivePm(pmId: PmId): Pm;
@@ -914,7 +916,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     recheckUserBlocker: userBlockers.recheck, decideSandboxApproval: workers.decide, getSandboxApproval: workers.getById,
     appApprovals: workers.appApprovals, decideAppApproval: workers.decideAppApproval, userBlockerVendor: userBlockers.vendorOf,
     deliveryOf: pmDelivery.deliveryOf,
-    pmNotice: pmDelivery.pmNotice,
+    pmNotice: pmDelivery.pmNotice, waitsForResume: (id, messageId) => waitsForResume(db, id, messageId),
     deliverySuffix: pmDelivery.deliverySuffix,
     archiveAllRouterReports: router.archiveAllReports,
     updateRouterSettings: router.updateSettings,

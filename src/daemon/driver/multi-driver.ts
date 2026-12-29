@@ -53,14 +53,14 @@ export function createMultiVendorDriver(options: MultiVendorDriverOptions): Driv
       }
     },
 
-    async interrupt(sessionId: SessionId): Promise<void> {
+    async interrupt(sessionId: SessionId, options?: { dropBackground?: boolean }): Promise<void> {
       const row = store.get(sessionId);
       if (row) {
         const driver = drivers[row.vendor as AgentVendor];
-        if (driver) await driver.interrupt(sessionId);
+        if (driver) await driver.interrupt(sessionId, options);
         return;
       }
-      await Promise.all(registeredDrivers().map((d) => d.interrupt(sessionId).catch(() => {})));
+      await Promise.all(registeredDrivers().map((d) => d.interrupt(sessionId, options).catch(() => {})));
     },
 
     async end(sessionId: SessionId, stale?: () => boolean): Promise<void> {

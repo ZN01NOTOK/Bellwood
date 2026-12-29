@@ -8,6 +8,7 @@ import { formatDurationShort } from "../../../shared/schedule.ts";
 import type { Pending } from "../context.ts";
 import { toMessage } from "../rows.ts";
 import type { MessageDbRow, WorkerDbRow } from "../rows.ts";
+import { activeStop } from "../manual-stop.ts";
 import { workerRow } from "./ctx.ts";
 import { isWorkerInFlight } from "./lines.ts";
 import { notStarted } from "./text.ts";
@@ -131,7 +132,8 @@ function armTimer(w: WorkersCtx, worker: TimedWorker, maxTimeMs: number, deadlin
 }
 
 export function startMaxTime(w: WorkersCtx, worker: TimedWorker, maxTimeMs: number = DEFAULT_WORKER_MAX_TIME_MS, pending?: Pending): void {
-  if (isSideChatWorkerRow(w.db, worker.id)) return;
+  // Nothing runs for a stopped Worker until the resume, which arms the timer itself.
+  if (isSideChatWorkerRow(w.db, worker.id) || activeStop(w.db, worker.worker_conversation_id) !== null) return;
   const deadline = w.now() + maxTimeMs;
   w.db.run(
     `INSERT INTO worker_turn_timeouts (worker_id, max_time_ms, deadline_at, notified) VALUES (?, ?, ?, 0)

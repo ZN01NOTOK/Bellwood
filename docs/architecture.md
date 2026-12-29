@@ -63,6 +63,23 @@ Eight coding-agent CLIs run behind one plugin contract so shared layers stay ven
 - **Providers setup and union sync**: `src/daemon/provider-manager/` handles installs, `state/provider-secrets.json` (`0600`), and OAuth/device-code login (6 SSRF checks in `loopback-callback.ts`). `src/daemon/vendor-sync/` previews and atomically syncs union MCP configs and skills with backups in `backups/`.
 - **Adding a vendor**: Create `src/vendors/<id>/{spec,daemon}.ts`, register in `VENDOR_LIST`, document `AGENT_HUB_<UPPER_ID>`, and run `contract.test.ts`, `vendor-guard.test.ts`, `write-scope.test.ts`, and `pnpm verify`.
 
+## Stops by hand
+
+- **Stop record.** Pressing stop on a PM or an open task Worker writes a `stopped` system message in that conversation. Its message ID is the stop number. The stop belongs to the PM or Worker, so a new session, compaction, restart or upgrade leaves it in force until `resumedBy` is written. Turns also record `stop_source='user'` when the user only steers, so never infer a stop from them.
+- **Resume.** `hub resume <stop>` resumes a PM and `hub worker send <worker> --resume <stop> --stdin` resumes a Worker. Only the latest stop number works, once. Repeating the same request returns its receipt until the next stop. Everything except the user's own messages stays queued meanwhile. The CLI requires `workCapabilities.manualResume`.
+- **Upgrade.** `0094_manual_stops.sql` records a stop for each PM and open task Worker whose last turn was stopped as `user`.
+- **Rollback.** Earlier code opens the ledger only with the upgraded migration directory intact, ignores stop records and releases what waits. Stop the daemon and run this read-only query first. Do not roll back until it returns no rows: the user decides whether each one resumes or ends.
+
+```sql
+SELECT c.id AS conversation_id, c.kind, c.title, w.id AS worker_id, s.id AS stop_id
+FROM conversations c
+JOIN messages s ON s.id = (
+  SELECT max(id) FROM messages
+  WHERE dedupe_key > 'system:' || c.id || ':stopped:' AND dedupe_key < 'system:' || c.id || ':stopped;')
+LEFT JOIN workers w ON w.worker_conversation_id = c.id
+WHERE s.meta ->> '$.resumedBy' IS NULL AND (w.id IS NULL OR w.status = 'open');
+```
+
 ## External capabilities
 
 External capabilities (`skill:<name>`, `mcp:<name>`, `connector:<vendor>:<id>`) control optional context-bearing extras scanned by `src/daemon/pm-capabilities/inventory.ts` and stay strictly orthogonal to `--readonly` and OS sandboxes (`src/shared/pm-capabilities.ts`).

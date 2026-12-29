@@ -51,6 +51,7 @@ export const STDIN_SHELL_NOTE = `bash、zsh 用 \`--stdin <<'EOF'\`（引号不�
 export const HUB_COMMANDS = [
   "status",
   "ack",
+  "resume",
   "checklist",
   "search",
   "project.create",
@@ -108,6 +109,7 @@ export type TerminalHubKey = (typeof TERMINAL_HUB_KEYS)[number];
 export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]>> = {
   status: ["pm", "worker"],
   ack: ["pm"],
+  resume: ["pm"],
   checklist: ["pm", "worker"],
   search: ["pm"],
   "project.create": ["pm"],
@@ -163,6 +165,7 @@ export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]
  * Each value is the hint printed in the output where the PM needs that command; the producer of that output must print it verbatim.
  */
 export const HUB_HELP_ONLY_COMMANDS = {
+  resume: `用户明确说继续后，运行 ${HUB_COMMAND} resume`,
   caps: `查看可用外接能力：${HUB_COMMAND} caps`,
   "ask.list": `看全部在等用户的卡：${HUB_COMMAND} ask list`,
   "ask.show": `看全文：${HUB_COMMAND} ask show <编号>`,
@@ -191,6 +194,7 @@ export type SearchScope = (typeof SEARCH_SCOPES)[number];
 export interface HubArgsMap {
   status: { after?: MessageId };
   ack: { messageIds: MessageId[] };
+  resume: { stopId: MessageId };
   checklist: HubChecklistRequest;
   search:
     | { keywords: string[]; scope?: SearchScope; limit?: number }
@@ -228,7 +232,7 @@ export interface HubArgsMap {
     node?: TaskNodeKey;
     graphId?: TaskGraphId;
   };
-  "worker.send": { requestId?: string; turnId?: number; workerId: WorkerId; text: string; maxTimeMs?: number };
+  "worker.send": { requestId?: string; turnId?: number; workerId: WorkerId; text: string; maxTimeMs?: number; resume?: MessageId };
   "worker.max-time": { workerId: WorkerId; maxTimeMs: number };
   "worker.end": EndProtection & { turnId?: number; workerId: WorkerId };
   "worker.list": { vendor?: AgentVendor; role?: string };
@@ -591,6 +595,7 @@ export type WorkerQueryResult = WorkerRecord & { progress?: WorkerProgress };
 
 interface HubDataMap {
   ack: { messageIds: MessageId[] };
+  resume: { stopId: MessageId };
   status: PmHubStatus | WorkerHubStatus;
   checklist: null;
   search:

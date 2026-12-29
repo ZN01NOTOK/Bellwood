@@ -112,7 +112,7 @@ describe("createMultiVendorDriver：多厂商驱动分发", () => {
     expect(codex.send).toHaveBeenCalledWith(3, input);
 
     await multi.interrupt(2);
-    expect(agy.interrupt).toHaveBeenCalledWith(2);
+    expect(agy.interrupt).toHaveBeenCalledWith(2, undefined);
 
     expect(await multi.queryCommands(3)).toEqual([{ name: "cmd-codex", description: "" }]);
 
@@ -144,7 +144,7 @@ describe("createMultiVendorDriver：多厂商驱动分发", () => {
 
     // interrupt / end 在会话不存在时不抛错
     await expect(multi.interrupt(99)).resolves.toBeUndefined();
-    expect(agy.interrupt).toHaveBeenCalledWith(99);
+    expect(agy.interrupt).toHaveBeenCalledWith(99, undefined);
     await expect(multi.end(99)).resolves.toBeUndefined();
     expect(multi.isRunning?.(99)).toBe(false);
   });

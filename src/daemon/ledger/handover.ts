@@ -1,6 +1,8 @@
 import { createHandoverPolicy, SETTING_CHANGED } from "./handover-threshold.ts";
 import { dropAgendaCursorIn } from "./pm-agenda.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
+import { STOPPED_SQL } from "./manual-stop.ts";
+import { PM_PRIORITY } from "./pm-delivery-class.ts";
 // Handover runs in the background on a fork of the PM session and swaps sessions between two turns, so the user keeps chatting throughout.
 import { describeFailure } from "../../shared/errors.ts";
 import { systemEventOf, systemMessageDedupeKey } from "../../shared/domain.ts";
@@ -222,7 +224,8 @@ export function createLedgerHandover(
   };
 
   const hasPendingConversationWork = (conversationId: ConversationId): boolean =>
-    db.get(`SELECT 1 AS x FROM messages WHERE conversation_id = ? AND status IN ('queued', 'delivered', 'processing') AND NOT ${CHECKLIST_REMINDER_SQL} LIMIT 1`, conversationId) !== undefined;
+    db.get(`SELECT 1 AS x FROM messages m WHERE conversation_id = ? AND status IN ('queued', 'delivered', 'processing') AND NOT ${CHECKLIST_REMINDER_SQL}
+      AND NOT (status = 'queued' AND coalesce(${PM_PRIORITY}, 0) > 0 AND ${STOPPED_SQL("m.conversation_id")}) LIMIT 1`, conversationId) !== undefined;
 
   const isQuiescent = (session: AgentSessionRow, opts?: { allowBackgroundTasks?: boolean }): boolean => {
     const live = liveOf(session.id);

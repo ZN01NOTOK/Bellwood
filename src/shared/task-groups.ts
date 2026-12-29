@@ -8,6 +8,7 @@ export interface WorkCapabilities {
   review?: boolean;
   triggerEvents?: boolean;
   triggerDelivery?: boolean;
+  manualResume?: boolean;
   takeover?: boolean;
   resourceClaims?: boolean;
   workerQueue?: boolean;

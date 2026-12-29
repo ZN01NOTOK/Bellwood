@@ -16,6 +16,7 @@ import { OVERDUE_AGENDA_REF_PREFIX, isPmNoticeSubject } from "../../shared/pm-no
 import type { Db } from "../store/index.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
 import type { LedgerContext } from "./context.ts";
+import { STOPPED_SQL } from "./manual-stop.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
 import { enqueuePmNoticeIn } from "./pm-notices.ts";
 import { systemWakeupKey } from "./system-wakeups.ts";
@@ -59,6 +60,7 @@ const IDLE_PMS_SQL = `SELECT p.id AS pmId, c.id AS conversationId, s.id AS sessi
    AND s.generation = (SELECT max(n.generation) FROM agent_sessions n WHERE n.conversation_id = c.id)
  WHERE s.status <> 'ended'
    AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = p.id)
+   AND NOT ${STOPPED_SQL("c.id")}
    AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.conversation_id = c.id AND t.status = 'running')
    AND NOT EXISTS (
      SELECT 1 FROM messages m

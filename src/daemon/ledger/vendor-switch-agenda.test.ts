@@ -40,7 +40,7 @@ describe("S4: the graph is done, accept it, meets a handover", () => {
     expect(SYSTEM_EVENT_IN_SWITCH_LOG["worker_role.changed"]).toBe(false);
     expect(SYSTEM_EVENT_IN_SWITCH_LOG["turn.steer_interrupted"]).toBe(false);
     expect(SYSTEM_EVENT_IN_SWITCH_LOG["turn.continued"]).toBe(false);
-    expect(Object.keys(SYSTEM_EVENT_IN_SWITCH_LOG).length).toBe(21);
+    expect(Object.keys(SYSTEM_EVENT_IN_SWITCH_LOG).length).toBe(22);
   });
 
   describe("with a ledger", () => {

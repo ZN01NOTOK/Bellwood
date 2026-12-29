@@ -391,7 +391,7 @@ export type DriverEventListener = (sessionId: SessionId, event: DriverEvent) => 
 export interface Driver {
   start(sessionId: SessionId, executionId?: string): Promise<void>;
   send(sessionId: SessionId, input: DriverSendInput): Promise<DriverSendResult>;
-  interrupt(sessionId: SessionId): Promise<void>;
+  interrupt(sessionId: SessionId, options?: { dropBackground?: boolean }): Promise<void>;
   // end() marks the session ending synchronously before its first await, so later start/send throw session_ended.
   end(sessionId: SessionId, stale?: () => boolean): Promise<void>;
   shutdown(): Promise<void>;

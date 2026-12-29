@@ -1,5 +1,5 @@
 import { toolActivityMode } from "../../shared/step-labels.ts";
-import { activitySnapshot, createActivities, type ActivityBook } from "./tool-activity.ts";
+import { activitySnapshot, createActivities, settleActivity, type ActivityBook } from "./tool-activity.ts";
 import { createStreamChannel } from "./stream-channel.ts";
 import { sanitizeAgentText } from "../../shared/agent-text.ts";
 import type { StopSource, TurnId } from "../../shared/turn.ts";
@@ -154,7 +154,7 @@ export const clearStreaming = (l: LiveSession) => {
 };
 
 export const idle = (l: LiveSession) => {
-  if (l.book) l.book = { version: l.book.version + 1, calls: l.activity === "stopping" ? [] : l.book.calls.filter(c => c.background || c.command) };
+  if (l.book) l.book = settleActivity(l.book, l.activity === "stopping");
   if (l.stopId != null) {
     l.settledStopId = l.settledStopId === undefined ? l.stopId : Math.max(l.settledStopId, l.stopId);
   }

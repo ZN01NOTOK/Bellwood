@@ -222,7 +222,7 @@ it("keeps case and language only from the registered file action and strips pre-
   expect(parseMessageMeta("tool", JSON.stringify(old))).toEqual({ activity: { outcome: "failed" } });
 });
 
-it.for(["notification first", "result first", "stop after result"])("keeps a matched cancellation with %s", (order, { onTestFinished }) => {
+it.for(["notification first", "result first", "stop after result", "after idle"])("keeps a matched cancellation with %s", (order, { onTestFinished }) => {
   const s = scenario("claude");
   onTestFinished(s.close);
   s.start("a", "Bash");
@@ -232,7 +232,13 @@ it.for(["notification first", "result first", "stop after result"])("keeps a mat
   const fail = () => s.send({ type: "agent.tool_result", at: Date.now(), toolUseIds: ["a"], outcomes: { a: "failed" } });
   if (order === "stop after result") fail();
   expect(s.stop()).not.toBeNull();
-  if (order === "result first") fail();
+  if (order === "result first" || order === "after idle") fail();
+  if (order === "after idle") {
+    s.send({ type: "turn.ended", ok: false, interrupted: true, messageIds: [], durationMs: 1, at: Date.now() });
+    expect(s.live()).toBeUndefined();
+    expect(s.history()[0]).toHaveProperty("outcome", "failed");
+    s.changes.length = 0;
+  }
   notify("stopped", "other");
   expect(s.history()[0]).not.toHaveProperty("outcome", "cancelled");
   notify("stopped");
@@ -241,6 +247,33 @@ it.for(["notification first", "result first", "stop after result"])("keeps a mat
   s.send(claudeUpdate({ ...task, subtype: "task_progress", usage: { tool_uses: 3 } }, Date.now())!);
   expect(s.live()).toBeUndefined();
   expect(s.history()).toEqual([{ fact: { action: "command" }, outcome: "cancelled" }]);
+  if (order === "after idle") expect(s.changes.map(c => c.type)).toEqual(["tool.updated"]);
+});
+
+it("corrects only the old task when a new turn reuses an unbound call ID", ({ onTestFinished }) => {
+  const s = scenario("claude");
+  onTestFinished(s.close);
+  const task = (id: string) => ({ type: "agent.tool_update", toolUseId: id, taskId: "task-" + id, at: Date.now() } as const);
+  for (const id of ["a", "b"]) {
+    s.start(id, "Bash");
+    s.send(task(id));
+  }
+  s.stop();
+  s.send({ type: "agent.tool_result", toolUseIds: ["a", "b"], outcomes: { a: "failed", b: "failed" }, at: Date.now() });
+  s.send({ ...task("b"), outcome: "failed" });
+  s.send({ type: "turn.ended", ok: false, interrupted: true, messageIds: [], durationMs: 1, at: Date.now() });
+  s.next();
+  s.send({ type: "agent.tool", name: "Bash", toolUseId: "a", uuid: "next", input: {}, at: Date.now() });
+  const live = s.live();
+  expect(live?.items).toHaveLength(1);
+  s.send({ ...task("a"), outcome: "cancelled" });
+  s.send({ ...task("b"), outcome: "cancelled" });
+  expect(s.live()).toEqual(live);
+  expect(s.history()).toEqual([
+    { fact: { action: "command" }, outcome: "cancelled" },
+    { fact: { action: "command" }, outcome: "failed" },
+    { fact: { action: "command" } },
+  ]);
 });
 
 it("does not infer cancellation for a failed sibling or a command without results", ({ onTestFinished }) => {

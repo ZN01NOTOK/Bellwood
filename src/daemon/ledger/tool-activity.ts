@@ -24,13 +24,23 @@ interface Call {
 }
 
 type Identity = Pick<Call, "toolUseId" | "parent" | "executionId" | "taskId" | "runId">;
-type Receipt = Identity & Partial<Pick<Call, "fact" | "id">> & { outcome: Outcome; confirmed?: true };
+type Receipt = Identity & Partial<Pick<Call, "fact" | "id">> & { outcome: Outcome; confirmed?: true; priorTurn?: true };
 
 export interface ActivityBook {
   calls: readonly Call[];
   version: number;
   overflow?: TurnId;
   ended?: readonly Receipt[];
+}
+
+export function settleActivity(book: ActivityBook, stopping: boolean): ActivityBook {
+  const ended: Receipt[] = [];
+  for (const receipt of book.ended ?? []) {
+    const { id, fact, outcome, toolUseId, parent, executionId, taskId, runId } = receipt;
+    if (receipt.confirmed || outcome !== "failed" || !taskId || !id || !fact) continue;
+    ended.push({ id, fact, outcome, toolUseId, parent, executionId, taskId, runId, priorTurn: true });
+  }
+  return { version: book.version + 1, calls: stopping ? [] : book.calls.filter(c => c.background || c.command), ended };
 }
 
 function describeCall(event: AgentToolEvent, actions: Readonly<Record<string, string>>): ToolFact {
@@ -123,7 +133,7 @@ export function createActivities(
     if (l.activity === "stopping") return;
     const calls = l.book?.calls ?? [];
     if (calls.some(c => c.toolUseId === event.toolUseId && c.parent === event.parentToolUseId && c.executionId === event.executionId)) return;
-    const closed = l.book?.ended?.find(c => c.toolUseId === event.toolUseId && c.executionId === event.executionId && c.parent === event.parentToolUseId);
+    const closed = l.book?.ended?.find(c => !c.priorTurn && c.toolUseId === event.toolUseId && c.executionId === event.executionId && c.parent === event.parentToolUseId);
     if (closed) {
       save(ctx, p, session.id, { id, toolUseId: event.toolUseId }, { fact: closed.fact ?? fact, outcome: closed.outcome });
       return;
@@ -155,7 +165,7 @@ export function createActivities(
       return false;
     });
     for (const toolUseId of ids) {
-      if (!ended.some(c => c.toolUseId === toolUseId && c.parent === event.parentToolUseId && c.executionId === event.executionId)) ended.push({
+      if (!ended.some(c => !c.priorTurn && c.toolUseId === toolUseId && c.parent === event.parentToolUseId && c.executionId === event.executionId)) ended.push({
         toolUseId, parent: event.parentToolUseId, executionId: event.executionId,
         outcome: outcomeOf(toolUseId), fact: event.fact && publicFact(event.fact),
       });
@@ -170,7 +180,10 @@ export function createActivities(
     if (!l || !calls || (l.activity === "stopping" && !event.outcome)) return;
     const call = match(calls, event);
     const outcome = event.outcome;
-    if (!call) {
+    // An explicit task binding takes precedence over an unbound call in a later turn.
+    const prior = call && !call.taskId && event.taskId && l.book?.ended?.some(c => c.priorTurn &&
+      c.taskId === event.taskId && c.toolUseId === event.toolUseId && c.executionId === event.executionId);
+    if (!call || prior) {
       if (!outcome) return;
       const closed = match(l.book?.ended ?? [], event);
       if (!closed?.id || !closed.fact || closed.confirmed) return;

@@ -2,14 +2,24 @@ import { UI_TARGET } from "../shared/ui-target.ts";
 import { ACTIVITY_HEIGHT_RATIO, ACTIVITY_HEIGHT_REM } from "./limits.ts";
 import { readRootRemPx } from "./shell-layout.ts";
 
-export function measureActivity(area: HTMLElement, log: HTMLElement) {
-  const rem = readRootRemPx();
+export function activityBounds(log: HTMLElement) {
+  const box = log.getBoundingClientRect();
   const column = getComputedStyle(log.firstElementChild!);
-  const available = log.clientHeight - parseFloat(column.paddingBottom) - parseFloat(column.paddingTop) - UI_TARGET.rhythmRem.scroll.fade * rem;
+  const top = box.top + parseFloat(column.paddingTop);
+  // The scrollport can extend under the rounded composer.
+  const bottom = box.bottom - (parseFloat(getComputedStyle(log).paddingBottom) || 0) - parseFloat(column.paddingBottom);
+  return { top, bottom };
+}
+
+export function measureActivity(area: HTMLElement, log: HTMLElement, heldTop?: number, reveal = false) {
+  const rem = readRootRemPx();
+  const { top, bottom } = activityBounds(log);
+  const available = bottom - top - UI_TARGET.rhythmRem.scroll.fade * rem;
   const list = area.parentElement?.previousElementSibling;
   const reserved = list?.matches('[data-work="list"]') ? list.clientHeight : 0;
   const line = parseFloat(getComputedStyle(area.querySelector(".t-step") ?? area).lineHeight) || rem;
-  const limit = Math.min(ACTIVITY_HEIGHT_REM * rem, available * ACTIVITY_HEIGHT_RATIO, Math.max(line, available - reserved - 4 * line));
+  const room = heldTop === undefined || reveal ? available : Math.floor(bottom - heldTop);
+  const limit = Math.min(ACTIVITY_HEIGHT_REM * rem, available * ACTIVITY_HEIGHT_RATIO, Math.max(line, Math.min(room, available - reserved - 4 * line)));
   if (!(limit > 0)) return;
   let height = limit;
   if (area.firstElementChild?.matches(".t-steps") && area.childElementCount === 1) {
@@ -23,5 +33,6 @@ export function measureActivity(area: HTMLElement, log: HTMLElement) {
     }
   }
   area.style.maxHeight = height + "px";
+  if (heldTop !== undefined) return Math.min(heldTop, bottom - area.clientHeight);
 }
 

@@ -80,11 +80,16 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
   const isGone = focus?.top !== undefined && !mayCome && rowIndexOf(items, focus.id) < 0;
   const isPlacing = seeking !== null || focus?.top !== undefined;
   const [readingActivity, setReadingActivity] = useState<object | null>(null);
-  const cancelSeek = useCallback(() => {
+  const navigation = useRef(Symbol());
+  const navigate = useCallback(() => {
+    navigation.current = Symbol();
     setReadingActivity(null);
+  }, []);
+  const cancelSeek = useCallback(() => {
+    navigate();
     setSeeking(null);
     onCancelJump?.();
-  }, [onCancelJump]);
+  }, [navigate, onCancelJump]);
   const stick = useStickToBottom({
     lastKey,
     streaming,
@@ -118,7 +123,8 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     prepending: !!onReturnToLive && older === "loading" && seeking === null, startIndex: opening, direct: true,
   });
   useFocusMessage({
-    scrollRef: logRef, virtualizer, virtualFocus: !!onReturnToLive, focus: isGone ? null : focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder,
+    scrollRef: logRef, virtualizer, virtualFocus: !!onReturnToLive, focus: isGone ? null : focus,
+    disengage: () => { navigate(); disengage(); }, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder,
   });
   useEffect(() => {
     if (!isGone) return;
@@ -152,7 +158,10 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     return ref;
   }, [rowRefs, virtualizer]);
   const toEnd = () => {
-    (onReturnToLive ?? scrollToBottom)();
+    if (onReturnToLive) {
+      navigate();
+      onReturnToLive();
+    } else scrollToBottom();
     // The button that was pressed goes away.
     logRef.current?.focus({ preventScroll: true });
   };
@@ -177,7 +186,7 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     fit();
     if (held && logRef.current && scrollBackTo(held, logRef.current, virtualizer)) disengage();
   }, [logRef, virtualizer, fit, disengage]);
-  return { logRef, contentRef, listRef, rowRef, rows: virtualizer.getVirtualItems(), following, away: !readingActivity && (away || !!onLoadNewer), toEnd, loadOlder, place, fit, hold, disengage, scrollToBottom, navigation: stick.navigation, setReadingActivity };
+  return { logRef, contentRef, listRef, rowRef, rows: virtualizer.getVirtualItems(), following, away: !readingActivity && (away || !!onLoadNewer), toEnd, loadOlder, place, fit, hold, disengage, scrollToBottom, navigation, setReadingActivity };
 }
 
 function useLogFocus(logRef: RefObject<HTMLDivElement | null>, list: RefObject<HTMLDivElement | null>, onFocus: (event: FocusEvent) => void, onBlur: (event: FocusEvent) => void) {

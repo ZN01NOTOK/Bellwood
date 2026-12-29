@@ -42,7 +42,7 @@ export function EndedStep({ step, reader }: { step: ChecklistStepView; reader: R
     <>
       <ChecklistRow state={item.status === "completed" ? "done" : undefined}>{canOpen ? (
         <span className="nc-step-name">
-          <QuietLine onOpen={() => reader.toggleGroup(item.id)} expanded={isOpen}>{item.title}</QuietLine>
+          <QuietLine onOpen={() => reader.toggleGroup(step)} expanded={isOpen}>{item.title}</QuietLine>
           <span />
         </span>
       ) : item.title}</ChecklistRow>

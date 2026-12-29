@@ -9,14 +9,17 @@ import type { ChatFile } from "./files.ts";
 import { replyReader } from "./reply-parts.ts";
 
 export class Reading {
-  anchor?: { id: number; offset: number };
-  held?: { top: number; navigation: number; resume: boolean };
-  running?: boolean;
+  anchor?: { id: number; offset?: number };
+  held?: { top: number; navigation: symbol; resume: boolean };
   groups?: ReadonlySet<string>;
 
-  update(running: boolean, groups: ReadonlySet<string>) {
-    this.running = running;
-    if (!running) this.groups = groups;
+  saveGroups(groups: ReadonlySet<string>) {
+    this.groups = groups;
+  }
+
+  select(id?: number) {
+    if (id === undefined) delete this.anchor;
+    else this.anchor = { id };
   }
 
   align(top: number) {

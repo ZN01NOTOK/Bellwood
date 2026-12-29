@@ -2,7 +2,7 @@ import { createContext, useContext, useId, useLayoutEffect, useMemo, useReducer,
 import type { KeyboardEvent } from "react";
 import { MESSAGE_PAGE_SIZE } from "../../../../shared/index.ts";
 import type { Message } from "../../../../shared/index.ts";
-import { measureActivity } from "../../../activity-scroll.ts";
+import { activityBounds, measureActivity } from "../../../activity-scroll.ts";
 import { ACTIVITY_WINDOW_SIZE, SCROLL_ROUNDING_PX } from "../../../limits.ts";
 import { scrollRange } from "../../../scroll-ends.ts";
 import type { ChecklistStepView } from "../../../turn-progress.ts";
@@ -41,15 +41,20 @@ function remember(area: HTMLElement, reading: Reading) {
   const row = rows.find((el) => {
     const box = el.getBoundingClientRect();
     return box.top >= top - SCROLL_ROUNDING_PX && box.bottom <= bottom + SCROLL_ROUNDING_PX;
-  }) ?? rows.find((el) => el.getBoundingClientRect().bottom > top);
+  }) ?? rows.find((el) => el.getBoundingClientRect().bottom > top && el.getBoundingClientRect().top < bottom);
   if (row) reading.anchor = { id: Number(row.dataset.activity), offset: row.getBoundingClientRect().top - top };
+  else delete reading.anchor;
 }
 
 function restore(area: HTMLElement, reading: Reading, running: boolean) {
   const anchor = reading.anchor;
   const row = anchor && area.querySelector(`[data-activity="${anchor.id}"]`);
-  if (row && (!running || reading.held)) area.scrollTop += row.getBoundingClientRect().top - area.getBoundingClientRect().top - anchor.offset;
-  else if (running) area.scrollTop = area.scrollHeight;
+  if (row && (!running || reading.held)) {
+    const top = row.getBoundingClientRect().top;
+    const heading = row.closest(".nc-step-work")?.previousElementSibling?.querySelector("button");
+    const offset = anchor.offset ?? top - (heading?.getBoundingClientRect().top ?? top);
+    area.scrollTop += top - area.getBoundingClientRect().top - offset;
+  } else if (running) area.scrollTop = area.scrollHeight;
   remember(area, reading);
 }
 
@@ -67,33 +72,60 @@ function release(reading: Reading, log: Log) {
   if (held?.resume && held.navigation === log.navigation.current) log.scrollToBottom();
 }
 
+const CLOSED = new Set<string>();
+
+function activityPage(sections: readonly (readonly Message[])[], start: number, size: number) {
+  let offset = 0;
+  const page = new Map<readonly Message[], ReturnType<typeof lines>>();
+  function lines(rows: readonly Message[]) {
+    return rows.map((message) => ({ id: message.id, ...stepLineOf(message) }));
+  }
+  for (const rows of sections) {
+    const from = Math.max(0, Math.min(rows.length - 1, start - offset));
+    const to = Math.max(from + 1, start + size - offset);
+    page.set(rows, lines(rows.slice(from, to)));
+    offset += rows.length;
+  }
+  return page;
+}
+
 function useActivityWindow(reading: Reading | undefined, running: boolean, unassigned: readonly Message[], steps?: readonly ChecklistStepView[] | null) {
-  const expanded = !!reading;
-  const [groups, setGroups] = useState(() => {
-    if (reading?.groups) return reading.groups;
-    const group = reading?.running && steps?.find((step) => step.process.some((row) => row.id === reading.anchor?.id));
-    return new Set(group ? [group.item.id] : []);
-  });
-  const work = useMemo(() => !steps || !expanded ? unassigned : [...steps.flatMap((step) => groups.has(step.item.id) ? step.process : []), ...unassigned], [steps, expanded, groups, unassigned]);
+  const anchor = reading && (reading.held || !running) ? reading.anchor?.id : undefined;
+  const owner = anchor === undefined ? undefined : steps?.find((step) => step.process.some((row) => row.id === anchor));
+  const opened = reading?.groups ?? CLOSED;
+  const groups = useMemo(() => owner && !opened.has(owner.item.id) ? new Set(opened).add(owner.item.id) : opened, [opened, owner]);
+  const sections = useMemo(() => {
+    if (!reading) return [];
+    const lists = steps?.filter((step) => groups.has(step.item.id)).map((step) => step.process) ?? [];
+    if (unassigned.length) lists.push(unassigned);
+    return lists;
+  }, [reading, groups, steps, unassigned]);
+  const work = useMemo(() => sections.length === 1 ? sections[0]! : sections.flat(), [sections]);
   const [, recenter] = useReducer((n: number) => n + 1, 0);
-  const index = reading?.anchor && (reading.held || !running) ? work.findIndex((row) => row.id === reading.anchor?.id) : -1;
+  const index = anchor === undefined ? -1 : work.findIndex((row) => row.id === anchor);
   const center = index >= 0 ? index : running ? work.length : 0;
-  const start = Math.max(0, Math.min(work.length - ACTIVITY_WINDOW_SIZE, center - MESSAGE_PAGE_SIZE));
-  const page = useMemo(() => {
-    if (!expanded) return [];
-    return work.slice(start, start + ACTIVITY_WINDOW_SIZE).map((message) => ({ id: message.id, ...stepLineOf(message) }));
-  }, [work, start, expanded]);
-  const visible = (rows: readonly Message[]) => {
-    if (rows === work) return page;
-    const ids = new Set(rows.map((row) => row.id));
-    return page.filter((row) => ids.has(row.id));
-  };
-  const toggleGroup = (key: string) => {
+  // Reserve an edge row for each other open group so keyboard navigation can enter it directly.
+  const size = ACTIVITY_WINDOW_SIZE - Math.max(0, sections.length - 1);
+  const start = Math.max(0, Math.min(work.length - size, center - MESSAGE_PAGE_SIZE));
+  const more = start + size < work.length;
+  const page = useMemo(() => activityPage(sections, start, size), [sections, start, size]);
+  const visible = (rows: readonly Message[]) => page.get(rows) ?? [];
+  const toggleGroup = ({ item, process }: ChecklistStepView) => {
     const next = new Set(groups);
-    if (!next.delete(key)) next.add(key);
-    setGroups(next);
+    const opening = !next.delete(item.id);
+    if (opening) next.add(item.id);
+    reading?.select(opening ? process[0]?.id : undefined);
+    reading?.saveGroups(next);
+    recenter();
   };
-  return { groups, toggleGroup, visible, start, more: start + ACTIVITY_WINDOW_SIZE < work.length, recenter, page };
+  const atEdge = (area: HTMLElement, up: boolean) => {
+    if (up ? !start : !more) return false;
+    const edge = work[up ? start : start + size - 1];
+    const row = area.querySelector(`[data-activity="${edge?.id}"]`)?.getBoundingClientRect();
+    const view = area.getBoundingClientRect();
+    return row && (up ? row.top >= view.top - SCROLL_ROUNDING_PX : row.bottom <= view.bottom + SCROLL_ROUNDING_PX);
+  };
+  return { groups, toggleGroup, visible, start, more, recenter, page, atEdge };
 }
 
 export function useProcessReader(id: string, running: boolean, unassigned: readonly Message[], steps?: readonly ChecklistStepView[] | null) {
@@ -103,10 +135,11 @@ export function useProcessReader(id: string, running: boolean, unassigned: reado
   const controls = disclosure?.controls;
   const header = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const { groups, toggleGroup, visible, start, more, recenter, page } = useActivityWindow(reading, running, unassigned, steps);
+  const { groups, toggleGroup, visible, start, more, recenter, page, atEdge } = useActivityWindow(reading, running, unassigned, steps);
   const previous = useRef(reading);
+  const [revealTail, setRevealTail] = useState(false);
   const restored = useRef(0);
-  const opening = useRef<{ navigation: number; top: number } | null>(null);
+  const opening = useRef<{ navigation: symbol; top: number } | null>(null);
   const setReadingActivity = log?.setReadingActivity;
   const navigation = log?.navigation;
   useLayoutEffect(() => {
@@ -144,20 +177,23 @@ export function useProcessReader(id: string, running: boolean, unassigned: reado
       }
       return;
     }
-    reading.update(running, groups);
+    if (!running) reading.saveGroups(groups);
     const layout = () => {
-      measureActivity(area, outer);
+      const held = reading.held;
+      const reveal = revealTail || (!!reading.anchor && reading.anchor.offset === undefined);
+      const top = measureActivity(area, outer, held?.navigation === log.navigation.current ? held.top : undefined, reveal);
       restore(area, reading, running);
       restored.current = area.scrollTop;
       log.fit();
-      const held = reading.held;
-      if (held && held.navigation === log.navigation.current) outer.scrollTop += area.getBoundingClientRect().top - held.top;
+      if (top !== undefined) {
+        reading.align(top);
+        outer.scrollTop += area.getBoundingClientRect().top - top;
+      }
     };
     layout();
     if (!old && opening.current && !start && !scrollRange(area) && log.earlier?.key === id) log.earlier.load();
-    const top = outer.getBoundingClientRect().top + parseFloat(getComputedStyle(outer.firstElementChild!).paddingTop);
+    const { top, bottom } = activityBounds(outer);
     if (!old && !log.following && opening.current) {
-      const bottom = outer.getBoundingClientRect().bottom - parseFloat(getComputedStyle(outer.firstElementChild!).paddingBottom);
       outer.scrollTop += Math.max(0, area.getBoundingClientRect().bottom - bottom);
     }
     const engaged = button.matches(":focus") || area.matches(":focus");
@@ -170,19 +206,27 @@ export function useProcessReader(id: string, running: boolean, unassigned: reado
     sizes.observe(outer);
     sizes.observe(area.closest(".nc-parts")!);
     return () => sizes.disconnect();
-  }, [reading, log, running, page, groups, start, id]);
+  }, [reading, log, running, page, groups, start, id, revealTail]);
 
   function onScroll() {
     const area = panel.current;
     if (!area || !reading || !log || restored.current === area.scrollTop) return;
+    const up = area.scrollTop < restored.current;
     restored.current = area.scrollTop;
+    const heading = area.querySelector("button:focus-visible")?.getBoundingClientRect();
+    const view = area.getBoundingClientRect();
+    if (heading && heading.bottom > view.top && heading.top < view.bottom) {
+      reading.select();
+      return;
+    }
     remember(area, reading);
     const top = area.scrollTop <= SCROLL_ROUNDING_PX;
     const bottom = scrollRange(area) - area.scrollTop <= SCROLL_ROUNDING_PX;
+    if (!running) setRevealTail(bottom && !more && (reading.anchor?.offset ?? 0) < -SCROLL_ROUNDING_PX);
     if (bottom && !more && running) release(reading, log);
     else hold(area, reading, log);
-    if ((top && start) || (bottom && more)) recenter();
-    else if (top && !bottom && log.earlier?.key === id) log.earlier.load();
+    if (reading.anchor && atEdge(area, up)) recenter();
+    else if (top && !start && !bottom && log.earlier?.key === id) log.earlier.load();
   }
 
   function onKeyDown(event: KeyboardEvent) {

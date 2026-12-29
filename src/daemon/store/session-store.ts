@@ -185,6 +185,12 @@ function mergePersistedRateLimit(
   };
 }
 
+const activityRows = new WeakMap<Db, number>();
+
+export function sessionActivityRows(db: Db) {
+  return activityRows.get(db) ?? 0;
+}
+
 export function createSessionStore(db: Db, options: SessionStoreOptions = {}): SessionStore {
   const now = options.now ?? Date.now;
   return {
@@ -204,7 +210,8 @@ export function createSessionStore(db: Db, options: SessionStoreOptions = {}): S
       }
       const sets: string[] = [];
       const values: SqlValue[] = [];
-      for (const key of Object.keys(effectivePatch) as (keyof AgentSessionPatch)[]) {
+      const keys = Object.keys(effectivePatch) as (keyof AgentSessionPatch)[];
+      for (const key of keys) {
         if (key === "personaRevision") continue;
         const toColumn = PATCH_COLUMNS[key] as ((v: unknown) => [string, SqlValue]) | undefined;
         if (toColumn === undefined || effectivePatch[key] === undefined) continue;
@@ -212,10 +219,15 @@ export function createSessionStore(db: Db, options: SessionStoreOptions = {}): S
         sets.push(`${column} = ?`);
         values.push(value);
       }
+      const activityOnly = sets.length > 0 && keys.every(key => key === "lastEventAt" || key === "usage");
       sets.push("updated_at = ?");
       values.push(nowMs);
       const { changes } = db.run(`UPDATE agent_sessions SET ${sets.join(", ")} WHERE id = ?`, ...values, id);
       if (changes === 0) throw new Error(`agent session ${id} not found`);
+      // An outer transaction can still roll back or change search-visible data.
+      if (activityOnly && !db.inTransaction) {
+        activityRows.set(db, sessionActivityRows(db) + changes);
+      }
       if (effectivePatch.personaRevision != null) {
         db.run(
           "INSERT INTO session_persona_seen (session_id, revision) VALUES (?, ?) ON CONFLICT (session_id) DO UPDATE SET revision = excluded.revision",

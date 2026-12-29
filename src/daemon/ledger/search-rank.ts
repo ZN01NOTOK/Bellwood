@@ -37,7 +37,7 @@ export function digest(doc: Document) {
 }
 
 export type Request =
-  | { start: string; corpus: string }
+  | { start: string; corpus: string; appendTo?: string }
   | { batch: Source[] }
   | { keywords: string[]; limit: number; offset: number };
 export type Ranked = {
@@ -51,7 +51,9 @@ const SQLITE_FULL = 13, SQLITE_CORRUPT = 11, SQLITE_NOTADB = 26;
 function build() {
   const db = openDatabase(":memory:");
   let hash = createHash("sha256");
+  let workers = createHash("sha256");
   let generation = 0;
+  let reconcile = false;
   let version = "";
   try {
     db.exec(`PRAGMA temp_store=MEMORY;
@@ -65,11 +67,14 @@ function build() {
     throw error;
   }
 
-  function begin() {
+  function begin(append: boolean) {
+    version = "";
+    reconcile = !append && generation > 0;
+    if (append) return;
     hash = createHash("sha256");
+    workers = createHash("sha256");
     generation++;
     if (generation > 1) db.exec("INSERT INTO hints(hints) VALUES('delete-all')");
-    version = "";
   }
 
   function add(batch: Source[]) {
@@ -81,11 +86,11 @@ function build() {
           continue;
         }
         const fingerprint = digest(doc);
-        hash.update(fingerprint);
         const { worker, id, field } = doc.ref;
-        if (generation > 1 && db.run("UPDATE refs SET seen=? WHERE worker=? AND id=? AND field=? AND hash=?",
+        (worker ? workers : hash).update(fingerprint);
+        if (reconcile && db.run("UPDATE refs SET seen=? WHERE worker=? AND id=? AND field=? AND hash=?",
           generation, worker, id, field, fingerprint).changes) continue;
-        if (generation > 1) db.run("DELETE FROM docs WHERE rowid=(SELECT rowid FROM refs WHERE worker=? AND id=? AND field=?)", worker, id, field);
+        if (reconcile) db.run("DELETE FROM docs WHERE rowid=(SELECT rowid FROM refs WHERE worker=? AND id=? AND field=?)", worker, id, field);
         const { lastInsertRowid } = db.run("INSERT OR REPLACE INTO refs VALUES(?,?,?,?,?,?,?)",
           worker, id, field, fingerprint, doc.hit.createdAt, doc.anchor, generation);
         db.run("INSERT INTO docs(rowid,chars,words) VALUES(?,?,?)", lastInsertRowid, literal(normalize(doc.text)), identifierText(doc.text));
@@ -95,9 +100,12 @@ function build() {
 
   function rank(keywords: string[], limit: number, offset: number): Ranked {
     if (!version) {
-      db.run("DELETE FROM docs WHERE rowid IN (SELECT rowid FROM refs WHERE seen!=?)", generation);
-      db.run("DELETE FROM refs WHERE seen!=?", generation);
-      version = hash.digest("base64url");
+      if (reconcile) {
+        db.run("DELETE FROM docs WHERE rowid IN (SELECT rowid FROM refs WHERE seen!=?)", generation);
+        db.run("DELETE FROM refs WHERE seen!=?", generation);
+      }
+      // Appending chat after workers must give the same cursor version as a cold build.
+      version = hash.copy().update(workers.copy().digest()).digest("base64url");
     }
     db.exec("DELETE FROM hits");
     let uncertain = false;
@@ -146,11 +154,12 @@ export function ranker() {
       full = undefined;
       if (request.start === key) return "ready";
       if (corpus !== request.corpus) close();
+      if (request.appendTo !== undefined && request.appendTo !== key) throw new Error("Index base changed");
       corpus = request.corpus;
       building = request.start;
       key = undefined;
       current ??= build();
-      current.begin();
+      current.begin(request.appendTo !== undefined);
       return "build";
     }
     if (!current) throw new Error("No active index");

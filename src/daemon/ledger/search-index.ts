@@ -3,12 +3,12 @@ import {
   HUB_REQUEST_TIMEOUT_MS, HUB_SEARCH_INDEX_IDLE_MS, HUB_SEARCH_QUEUE, HUB_SEARCH_READ_BATCH, HUB_SEARCH_READ_BYTES,
 } from "../../shared/limits.ts";
 import { fail, type LedgerContext } from "./context.ts";
-import type { KeywordWindow, Reader } from "./search-cursor.ts";
+import { searchChanges, searchRevision, type KeywordWindow, type Reader } from "./search-cursor.ts";
 import { ranker, type Request, type Response } from "./search-rank.ts";
 import { scanLiteral } from "./search-scan.ts";
 import { sources, type Source } from "./search-sources.ts";
 
-function channel() {
+function channel(): Port & { close(): void; readonly closed: boolean } {
   const worker = new Worker(new URL("./search-thread.ts", import.meta.url), { execArgv: [] });
   let pending: ((res?: Response) => void) | undefined;
   let closed = false;
@@ -59,19 +59,50 @@ export function clearIndex(ctx: LedgerContext, session?: number) {
   }
 }
 
-type Send = (request: Request) => Generator<void | Promise<void>, Response>;
+type Base = ReturnType<typeof checkpoint>;
+type Port = { send(request: Request): Generator<void | Promise<void>, Response>; base?: Base };
 
-function* indexed(ctx: LedgerContext, reader: Reader, state: KeywordWindow, key: string, send: Send) {
-  const start = yield* send({ start: key, corpus: JSON.stringify([reader, state.scope]) });
+function checkpoint(ctx: LedgerContext, corpus: string, key: string, state: KeywordWindow) {
+  const { ceiling, worker, offset } = state;
+  const { changes: total, messages, last, other } = ctx.db.get<{ changes: number; messages: number; last: number; other: number }>(
+    `SELECT total_changes() changes, (SELECT count(*) FROM messages) messages,
+       (SELECT coalesce(max(id),0) FROM messages) last, (SELECT count(*) FROM actions)+(SELECT count(*) FROM hub_calls) other`)!;
+  const changes = searchChanges(ctx, total);
+  return { corpus, key, ceiling, worker, last, messages, extendable: !offset,
+    net: changes - ctx.committedOutputRows(), balance: changes - messages - other };
+}
+
+function canAppend(ctx: LedgerContext, base: Base, next: Base) {
+  if (!base.extendable || base.corpus !== next.corpus || base.worker !== next.worker || base.ceiling > next.ceiling) return false;
+  if (base.net === next.net) return true;
+  // On the exclusive connection, only pure inserts can grow row counts by the entire change count.
+  if (base.balance !== next.balance) return false;
+  const tail = ctx.db.get<{ n: number }>(
+    `SELECT count(*) n FROM messages WHERE id>? AND sender IN ('user','agent') AND kind='text'
+       AND worker_id IS NULL AND meta IS NULL`, base.last)!;
+  return tail.n === next.messages - base.messages;
+}
+
+function* indexed(ctx: LedgerContext, reader: Reader, state: KeywordWindow, port: Port) {
+  const { send, base } = port;
+  const { scope, worker, ceiling } = state;
+  const corpus = JSON.stringify([reader, scope === "all" && !worker ? "chat" : scope]);
+  const key = JSON.stringify([corpus, ceiling, worker, searchRevision(ctx, reader.conversation, ceiling)]);
+  const next = base?.key === key ? base : checkpoint(ctx, corpus, key, state);
+  const append = base && base !== next && canAppend(ctx, base, next) ? base : undefined;
+  const start = yield* send({ start: key, corpus, appendTo: append?.key });
+  port.base = undefined;
   if (start !== "ready") {
     if (start !== "build") return start;
     let batch: Source[] = [];
     let bytes = 0;
-    for (const doc of sources(ctx.db, reader, state)) {
+    for (const doc of sources(ctx.db, reader, state, append?.ceiling)) {
       if (!doc) {
         yield;
         continue;
       }
+      // A backdated append can move an older answer whose anchor was inferred from time.
+      if ("floating" in doc) next.extendable = false;
       const size = Buffer.byteLength(doc.text);
       if (batch.length && (batch.length >= HUB_SEARCH_READ_BATCH || bytes + size > HUB_SEARCH_READ_BYTES)) {
         const status = yield* send({ batch });
@@ -82,16 +113,20 @@ function* indexed(ctx: LedgerContext, reader: Reader, state: KeywordWindow, key:
       batch.push(doc);
       bytes += size;
     }
-    const status = yield* send({ batch });
-    if (status !== "added") return status;
+    if (batch.length) {
+      const status = yield* send({ batch });
+      if (status !== "added") return status;
+    }
   }
   const { keywords, limit, offset } = state;
-  return yield* send({ keywords, limit, offset });
+  const result = yield* send({ keywords, limit, offset });
+  if (typeof result !== "string") port.base = start === "ready" ? base : next;
+  return result;
 }
 
-function* fill(ctx: LedgerContext, reader: Reader, state: KeywordWindow, key: string, send: Send) {
+function* fill(ctx: LedgerContext, reader: Reader, state: KeywordWindow, port: Port) {
   if (!state.literalOnly) {
-    const result = yield* indexed(ctx, reader, state, key, send);
+    const result = yield* indexed(ctx, reader, state, port);
     if (typeof result !== "string") return result;
     if (result === "corrupt") throw fail("conflict", "全文索引损坏，已丢弃，请重试");
     if (result !== "full") throw fail("conflict", "索引状态有变化，请重试");
@@ -101,14 +136,14 @@ function* fill(ctx: LedgerContext, reader: Reader, state: KeywordWindow, key: st
   return yield* scanLiteral(sources(ctx.db, reader, state), state);
 }
 
-export function* ranked(ctx: LedgerContext, reader: Reader, state: KeywordWindow, key: string, threaded: boolean) {
+export function* ranked(ctx: LedgerContext, reader: Reader, state: KeywordWindow, threaded: boolean) {
   if (!threaded) {
     const local = ranker();
     try {
-      return yield* fill(ctx, reader, state, key, function* (request) {
+      return yield* fill(ctx, reader, state, { *send(request) {
         yield;
         return local.run(request);
-      });
+      } });
     } finally { local.close(); }
   }
   let lane = lanes.get(ctx);
@@ -134,7 +169,7 @@ export function* ranked(ctx: LedgerContext, reader: Reader, state: KeywordWindow
     if (!lane.port || lane.port.closed) lane.port = channel();
     const port = lane.port;
     lane.idle = setTimeout(port.close, HUB_REQUEST_TIMEOUT_MS).unref();
-    const result = yield* fill(ctx, reader, state, key, port.send);
+    const result = yield* fill(ctx, reader, state, port);
     completed = true;
     return result;
   } finally {

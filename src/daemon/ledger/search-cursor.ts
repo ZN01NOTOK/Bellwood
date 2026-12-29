@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { HubArgs } from "../../shared/hub.ts";
 import { HUB_SEARCH_CURSOR_TTL_MS, HUB_SEARCH_MAX_WINDOWS, HUB_SEARCH_VIEWS } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
+import { sessionActivityRows } from "../store/session-store.ts";
 import { fail, type LedgerContext } from "./context.ts";
 
 export type ReadQuery = Exclude<HubArgs<"search">, { keywords: string[] } | { cursor: string }>;
@@ -66,12 +67,15 @@ export function forgetSearch(ctx: LedgerContext, session?: number) {
   }
 }
 
-// Auto-incremented appends advance their own conversation only. Every unaccounted change invalidates all views.
-export function searchRevision(ctx: LedgerContext, conversation: number, ownerCeiling?: number) {
+export function searchChanges(ctx: LedgerContext, total: number) {
+  return total - sessionActivityRows(ctx.db);
+}
+
+// Known output appends cannot change a fixed window. Every unaccounted write invalidates all views.
+export function searchRevision(ctx: LedgerContext, conversation: number, ceiling?: number) {
   const row = ctx.db.get<{ n: number; last: number }>(
     "SELECT total_changes() AS n, coalesce(max(id), 0) AS last FROM messages WHERE conversation_id=?", conversation)!;
-  // Only agent output appends are accounted for. They cannot change a fixed owner window.
-  return `${row.n - ctx.committedOutputRows()}:${Math.min(row.last, ownerCeiling ?? row.last)}`;
+  return `${searchChanges(ctx, row.n) - ctx.committedOutputRows()}:${Math.min(row.last, ceiling ?? row.last)}`;
 }
 
 export function pagination(ctx: LedgerContext, reader: Reader) {

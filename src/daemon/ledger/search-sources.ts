@@ -12,6 +12,7 @@ export type Document = {
   ref: Ref;
   text: string;
   anchor: number;
+  floating?: true;
   hit: HubSearchHit;
 };
 
@@ -34,6 +35,7 @@ function* chat(db: Db, reader: Reader, state: KeywordWindow, rows: MessageDbRow[
     const reply = answerRow(row, owner);
     yield {
       ref: { worker: 0, id, field: "answer" }, anchor: replyPosition(db, reader.conversation, row, state.ceiling)[0],
+      ...(answer.anchor === undefined && answer.at !== undefined && { floating: true as const }),
       text: reply.text,
       hit: { kind: "message", messageId: id, where: reply.where, label: answer.label, createdAt: reply.createdAt, answer: true, snippet: "" },
     } satisfies Document;
@@ -67,14 +69,15 @@ function* workers(db: Db, reader: Reader, state: KeywordWindow, ref?: Ref) {
   }
 }
 
-export function* sources(db: Db, reader: Reader, state: KeywordWindow): Generator<Source | undefined> {
+export function* sources(db: Db, reader: Reader, state: KeywordWindow, after?: number): Generator<Source | undefined> {
   if (state.scope !== "workers") {
-    for (const rows of scan(db, reader, 1, state.ceiling, false, 1, state.scope === "user")) {
+    const first = (after ?? 0) + 1;
+    for (const rows of scan(db, reader, first, state.ceiling, false, first, state.scope === "user")) {
       yield* chat(db, reader, state, rows);
       yield;
     }
   }
-  if (state.scope === "workers" || state.scope === "all") yield* workers(db, reader, state);
+  if (after === undefined && (state.scope === "workers" || state.scope === "all")) yield* workers(db, reader, state);
 }
 
 export function* current(db: Db, reader: Reader, state: KeywordWindow, ref: Ref): Generator<void, Document | undefined> {

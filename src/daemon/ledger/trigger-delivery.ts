@@ -206,10 +206,17 @@ export function cancelAttachedRemindersIn(db: Db, p: Pending, message: Message, 
   settleBoundIn(db, p, message, item => cancel(db, item.runId, at, "来源已失效"));
 }
 
-function settleResultReminder(db: Db, message: Message, item: TriggerEventReminder, at: number, written?: readonly number[]) {
-  const included = written?.includes(item.runId);
-  const status = included === undefined ? "unknown" : included ? "sent" : "cancelled";
-  const reason = included === undefined ? "无法确认随消息写出的提醒" : included ? null : "写出时提醒已失效";
+type Receipt = "sent" | "unknown" | "cancelled";
+type Delivery = { written?: readonly number[] };
+
+function mergeEvidence(prior: unknown, delivery: Delivery | undefined, runId: number): Receipt | undefined {
+  if (prior === "sent" || delivery?.written?.includes(runId)) return "sent";
+  if (prior === "unknown" || (delivery && !delivery.written)) return "unknown";
+  if (prior === "cancelled" || delivery) return "cancelled";
+}
+
+function settleResultReminder(db: Db, message: Message, item: TriggerEventReminder, at: number, status: Receipt) {
+  const reason = status === "unknown" ? "无法确认随消息写出的提醒" : status === "sent" ? null : "写出时提醒已失效";
   // Any confirmed inclusion wins across attempts. An omission cannot resolve an earlier uncertain write.
   return db.run(
     `UPDATE trigger_event_runs SET status=?, detail=CASE
@@ -225,15 +232,63 @@ function settleResultReminder(db: Db, message: Message, item: TriggerEventRemind
   ).changes === 1;
 }
 
+function mergeResultReceiptsIn(db: Db, p: Pending, message: Message, at: number, delivery?: Delivery) {
+  const saved = message.meta?.pendingTriggerReceipts as { sessionId: number; runs: Record<number, unknown> } | undefined;
+  const taken = message.status === "processing" || message.status === "replied";
+  const pending: Record<number, Receipt> = {};
+  settleBoundIn(db, p, message, item => {
+    const prior = saved?.sessionId === message.sessionId ? saved.runs?.[item.runId] : undefined;
+    const evidence = mergeEvidence(prior, delivery, item.runId);
+    // A taken input proves nothing about inclusion if even the fallback write failed.
+    if (!evidence && !(taken && db.get("SELECT 1 FROM trigger_event_runs WHERE id=? AND status='prepared'", item.runId))) return false;
+    // Only a failed statement leaves evidence here, at most one fact per bound reminder.
+    const status = evidence ?? "unknown";
+    pending[item.runId] = status;
+    const changed = settleResultReminder(db, message, item, at, status);
+    delete pending[item.runId];
+    return changed;
+  });
+  const next = Object.keys(pending).length ? { sessionId: message.sessionId, runs: pending } : null;
+  if (saved || next) recordReceipt(db, () => {
+    db.run("UPDATE messages SET meta=json_patch(json_remove(meta,'$.pendingTriggerReceipts'),?) WHERE id=?",
+      JSON.stringify({ pendingTriggerReceipts: next }), message.id);
+    if (next) message.meta!.pendingTriggerReceipts = next;
+    else delete message.meta!.pendingTriggerReceipts;
+  });
+}
+
 export function recordResultReceiptIn(db: Db, p: Pending, message: Message, at: number, written?: readonly number[]) {
   if (!message.status || message.status === "stopped" || message.status === "cancelled" || !workerResult(db, message.id)?.independent) return;
-  settleBoundIn(db, p, message, item => settleResultReminder(db, message, item, at, written));
+  mergeResultReceiptsIn(db, p, message, at, { written });
+}
+
+export function recoverResultReceiptsIn(ctx: LedgerContext, p: Pending, messages: Pick<LedgerMessages, "getMessage">) {
+  let cursor = 0;
+  for (;;) {
+    const row = ctx.db.get<{ id: number }>(
+      `SELECT m.id FROM messages m WHERE m.kind='worker' AND m.id>? AND json_valid(m.meta)
+         AND (m.meta->'$.pendingTriggerReceipts' IS NOT NULL OR
+           (m.status IN ('processing','replied') AND EXISTS (
+             SELECT 1 FROM json_each(m.meta,'$.triggerReminders') j CROSS JOIN trigger_event_runs r
+              WHERE r.id=CASE WHEN j.type='object' THEN j.value->>'$.runId' END AND r.status='prepared'
+           ))) ORDER BY m.id LIMIT 1`, cursor,
+    );
+    if (!row) return;
+    cursor = row.id;
+    const message = messages.getMessage(cursor);
+    if (message && workerResult(ctx.db, cursor)?.independent) mergeResultReceiptsIn(ctx.db, p, message, ctx.now());
+  }
 }
 
 export function settleTriggerDeliveryIn(db: Db, p: Pending, message: Message) {
   if (!message.meta?.triggerReminders && !message.meta?.internal) return;
-  if ((message.status === "delivered" || message.status === "processing") && message.kind === "worker" &&
-      message.meta.triggerReminders && workerResult(db, message.id)?.independent !== 0) return;
+  if (message.kind === "worker" && message.meta.triggerReminders) {
+    const result = workerResult(db, message.id);
+    if (result?.independent && (message.meta.pendingTriggerReceipts || message.status === "processing" || message.status === "replied")) {
+      mergeResultReceiptsIn(db, p, message, message.updatedAt);
+    }
+    if ((message.status === "delivered" || message.status === "processing") && result?.independent !== 0) return;
+  }
   const event = systemEventOf(message);
   const items = event?.event === "trigger.fire" && event.internal ? event.internal.bundle ?? [event.internal] : bound(message);
   const changed: number[] = [];

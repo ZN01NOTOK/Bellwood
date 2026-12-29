@@ -591,6 +591,48 @@ it("retracts only a selected rule revision while preserving its source and concu
   expect([source, id, other].map(key => f.ledger.getMessage(key)?.status)).toEqual(["queued", "stopped", "queued"]);
 });
 
+it.each(["first", "resend", "late", "missing", "both blocked"])("settles a failed receipt without retrying its report (%s)", async mode => {
+  const id = report("Risk"), a = reminder(id, "First"), b = reminder(id, "Second");
+  bind(id, a, b);
+  const { ledger, db, pm: { sessionId } } = f;
+  const delivery = { type: "message.delivered" as const, messageIds: [id], at: f.now() };
+  const { triggerReminders } = ledger.deliverySuffix!(sessionId, [id]);
+  expect(triggerReminders?.runIds).toEqual([a.runId, b.runId]);
+  if (mode === "resend" || mode === "late") {
+    ledger.applyDriverEvent(sessionId, delivery);
+    expect(ledger.recoverAfterRestart().resentMessageIds).toContain(id);
+  }
+  const finish = async () => {
+    ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [id], at: f.now() });
+    ledger.applyDriverEvent(sessionId, { type: "turn.ended", messageIds: [id], ok: true, interrupted: false, at: f.now(), durationMs: 1 });
+    await ledger.settleDriverEvents();
+  };
+  if (mode === "late") await finish();
+  db.exec(`CREATE TEMP TRIGGER reject_receipt BEFORE UPDATE ON trigger_event_runs WHEN NEW.id=${a.runId}
+    BEGIN SELECT RAISE(ABORT,'simulated failure'); END`);
+  if (mode === "both blocked") db.exec(`CREATE TEMP TRIGGER reject_backup BEFORE UPDATE OF meta ON messages
+    WHEN NEW.meta->'pendingTriggerReceipts' IS NOT NULL BEGIN SELECT RAISE(ABORT,'simulated failure'); END`);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    ledger.applyDriverEvent(sessionId, mode === "missing" ? delivery : { ...delivery, triggerReminders });
+    expect(error).toHaveBeenCalled();
+    expect(run(b).status).toBe(mode === "missing" ? "unknown" : "sent");
+    if (mode === "both blocked") await finish();
+  } finally {
+    db.exec("DROP TRIGGER reject_receipt; DROP TRIGGER IF EXISTS reject_backup");
+    error.mockRestore();
+  }
+  const expected = mode === "missing" || mode === "both blocked" ? "unknown" : "sent";
+  if (mode !== "late" && mode !== "both blocked") {
+    await finish();
+    expect(run(a).status).toBe(expected);
+  }
+  expect(ledger.getMessage(id)?.status).toBe("replied");
+  expect(ledger.recoverAfterRestart().resentMessageIds).not.toContain(id);
+  expect([run(a).status, run(b).status]).toEqual([expected, mode === "missing" ? "unknown" : "sent"]);
+  expect(ledger.getMessage(id)?.meta?.pendingTriggerReceipts).toBeUndefined();
+});
+
 it("rolls back a failed attachment without losing the report or its send action", () => {
   const id = report("Original");
   const item = reminder(id, "never bound");

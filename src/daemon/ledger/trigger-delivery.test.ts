@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  PM_NOTICE_BUSY_MS, PM_NOTICE_IDLE_MS, PM_ARCHIVE_RETENTION_MS, PM_DELIVERED_WORKER_REPORT_MAX_CHARS, TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_RUNS_MAX, TRIGGER_EVENT_WAKE_CHAIN_MAX,
+  PM_NOTICE_BATCH_CHARS, PM_NOTICE_BUSY_MS, PM_NOTICE_IDLE_MS, PM_ARCHIVE_RETENTION_MS, PM_DELIVERED_WORKER_REPORT_MAX_CHARS, TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_RUNS_MAX, TRIGGER_EVENT_WAKE_CHAIN_MAX,
   TRIGGER_EVENT_WAKE_PER_PM_HOUR, TRIGGER_RATE_WINDOW_MS,
 } from "../../shared/limits.ts";
 import type { TriggerEventReminder } from "../../shared/trigger-event.ts";
@@ -874,6 +874,99 @@ it("leaves overdue notices in the ledger when a busy driver cannot steer", async
     expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[start], [user], [notice]]);
   } finally {
     writeFileSync(waitFile, "");
+    await t.cleanup();
+  }
+});
+
+it("does not rewrite a delivered prefix when a new report arrives before its receipt", async () => {
+  const { sessionId } = f.pm;
+  const waitFile = join(f.root, "release");
+  const t = makeHarness({ script: {
+    capabilities: ["interrupt_receipt_v1", "interrupt_cancel_queued_v1", "msg_lifecycle_v1"],
+    turns: [{ steps: [{ text: "working" }, { waitFile }] }],
+  } });
+  try {
+    t.addSession({ id: sessionId });
+    const send = sender(t);
+    const a = report("Alpha"), b = report("Beta");
+    f.advance(PM_NOTICE_IDLE_MS);
+    expect(await send(a)).toMatchObject({ kind: "later" });
+    await t.waitFor("agent.text");
+    const c = report("Gamma");
+    f.advance(PM_NOTICE_BUSY_MS);
+    await send(a);
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[a, b]]);
+    f.ledger.applyDriverEvent(sessionId, t.of("message.delivered")[0]!);
+    await send(a);
+    await send(b);
+    await send(c);
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[a, b], [c]]);
+  } finally {
+    writeFileSync(waitFile, "");
+    await t.cleanup();
+  }
+});
+
+it("counts required multibyte report reminders in the PM batch budget", async () => {
+  const { sessionId } = f.pm;
+  const body = "🚦".repeat(1400);
+  f.hub("trigger.add", { name: "Risk", event: { kind: "report" }, body, maxPerHour: 60 });
+  const ids = Array.from({ length: 30 }, (_, n) => report("Report " + n));
+  f.advance(PM_NOTICE_IDLE_MS);
+  const t = makeHarness({ driver: { deliverySuffix: f.ledger.deliverySuffix } });
+  try {
+    t.addSession({ id: sessionId });
+    t.driver.onEvent((sid, event) => f.ledger.applyDriverEvent(sid, event));
+    const send = sender(t);
+    let turns = 0;
+    for (const id of ids) {
+      if (f.ledger.getMessage(id)?.status !== "queued") continue;
+      await send(id);
+      await t.waitFor("turn.ended", () => true, ++turns);
+      await f.ledger.settleDriverEvents();
+    }
+    const writes = t.stdinTexts();
+    expect(writes.map(text => text.split(body).length - 1).reduce((a, b) => a + b)).toBe(30);
+    expect(t.of("message.delivered").flatMap(e => e.messageIds)).toEqual(ids);
+    expect(Math.max(...writes.map(text => text.length))).toBeLessThanOrEqual(PM_NOTICE_BATCH_CHARS);
+    expect(f.db.get("SELECT count(*) n FROM trigger_event_runs WHERE status='sent'")).toEqual({ n: 30 });
+  } finally {
+    await t.cleanup();
+  }
+});
+
+it.each(["pause", "expire"])("rebuilds the batch without a stale middle wake during startup (%s)", async change => {
+  const { sessionId } = f.pm;
+  const first = report("First risk");
+  const item = reminder(first, "Obsolete", true);
+  const middle = wake(item)!;
+  const last = report("Second risk");
+  const promptFile = join(f.root, "prompt");
+  writeFileSync(promptFile, "Review");
+  f.advance(PM_NOTICE_IDLE_MS);
+  const t = makeHarness({ driver: {
+    canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger),
+    deliverySuffix: f.ledger.deliverySuffix,
+    prepareLaunch: async () => {
+      if (change === "pause") pause(item);
+      else f.db.run("UPDATE triggers SET expires_at=? WHERE id=?", f.now(), item.triggerId);
+      return { promptFile, fingerprint: "", env: {} };
+    },
+  } });
+  try {
+    t.addSession({ id: sessionId });
+    t.driver.onEvent((session, event) => f.ledger.applyDriverEvent(session, event));
+    const send = sender(t);
+    expect(await send(first)).toMatchObject({ kind: "later" });
+    expect(f.ledger.getMessage(middle)?.status).toBe("stopped");
+    expect(t.of("message.delivered")).toHaveLength(0);
+    await send(first);
+    await t.waitFor("turn.ended");
+    await f.ledger.settleDriverEvents();
+    await send(last);
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[first, last]]);
+    expect(t.stdinTexts()[0]).not.toContain("Obsolete");
+  } finally {
     await t.cleanup();
   }
 });

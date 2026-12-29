@@ -14,13 +14,16 @@ function emit(id: number, type: "message.delivered" | "message.requeued" | "mess
 
 const priority = (...ids: number[]) => f.ledger.deliverySuffix!(f.pm.sessionId, ids).priority;
 
-it("allows only the authentic current primary and the frozen pre-upgrade end", () => {
+it("allows only the authentic current group notice and the frozen pre-upgrade end", () => {
   const id = f.finish();
   const { db, ledger, pm } = f;
   expect(priority(id)?.required).toBe(true);
   const report = db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=1 AND meta->>'event'='report'")!;
-  expect(priority(id, report.id)?.text).toContain("先前");
-  expect(priority(id, report.id)?.text).not.toContain(hint);
+  expect(priority(report.id)?.text).toContain("先前");
+  expect(priority(report.id)?.text).not.toContain(hint);
+  const batch = priority(report.id, id)?.text;
+  expect(batch).toContain(`【消息 #${report.id} 的补充】`);
+  expect(batch?.split(`【消息 #${id} 的补充】`)[1]).toContain(hint);
   expect(ledger.deliverySuffix!(pm.sessionId + 1, [id]).priority).toBeUndefined();
   expect(ledger.deliveryOf(ledger.getMessage(id)!).text).not.toContain(hint);
   f.hub("group.set", { groupId: 1, name: "Renamed" });

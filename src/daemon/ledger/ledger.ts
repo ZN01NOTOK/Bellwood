@@ -88,6 +88,7 @@ import { installWorkerKindGuards } from "./workers/kind.ts";
 import type { EndedWorktreeCandidate } from "./workers.ts";
 
 export interface SqliteLedger extends Ledger {
+  pmNoticeExtraChars(session: number, id: MessageId): number;
   pmPlan(session: number, id: number, busy: boolean, collect?: boolean): ReturnType<typeof pmPlan>;
   readonly appApprovals: ReturnType<typeof createLedgerWorkers>["appApprovals"];
   archivePm(pmId: PmId): Pm;
@@ -646,6 +647,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     });
   const branches = createLedgerBranchSync(ctx, taskGraphs.publishBranchChange, closing.signal, options.worktreeBranchProbe);
   const pmDelivery = createPmDelivery(ctx, { roleMemoryDirOf: options.roleMemoryDirOf });
+  const noticeCurrent = (id: MessageId) => isSystemMessageCurrent(db, id, ctx.now(), workers.isWorkerInFlight, workers.backgroundWaits.isReminderCurrent);
   const applyDriverEventNow = (sessionId: SessionId, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null) => {
     if (ctx.workerExit?.gate.original(sessionId, event.executionId) === false) return;
     if (event.type === "agent.text_delta" || event.type === "agent.tool_preview") {
@@ -801,7 +803,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
 
     getMessage: messages.getMessage,
-    pmPlan: (session, id, busy, collect) => pmPlan(db, session, id, ctx.now(), busy, collect),
+    pmPlan: (session, id, busy, collect) => pmPlan(db, session, id, ctx.now(), busy, noticeCurrent, collect),
     turnReplyOf: messages.turnReplyOf,
     sentFileAllows(sessionId, realPath) {
       const session = getAgentSession(db, sessionId);
@@ -856,7 +858,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     reviewForShow: (sessionId, workerId) => workers.reviewForShow(getAgentSession(db, sessionId), workerId),
     workerTranscriptTarget: (sessionId, workerId) => workers.workerTranscriptTarget(getAgentSession(db, sessionId), workerId),
     ...branches,
-    isSystemMessageCurrent: (id) => isSystemMessageCurrent(db, id, ctx.now(), workers.isWorkerInFlight, workers.backgroundWaits.isReminderCurrent),
+    isSystemMessageCurrent: noticeCurrent,
     retireStaleSystemMessage: messages.retireStaleSystemMessage,
     graphPrTargets: (sessionId, graphId) => taskGraphs.graphPrTargets(getAgentSession(db, sessionId), graphId),
     graphNeedsCapabilityInventory: (sessionId, command, body) =>
@@ -892,6 +894,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     recheckUserBlocker: userBlockers.recheck, decideSandboxApproval: workers.decide, getSandboxApproval: workers.getById,
     appApprovals: workers.appApprovals, decideAppApproval: workers.decideAppApproval, userBlockerVendor: userBlockers.vendorOf,
     deliveryOf: pmDelivery.deliveryOf,
+    pmNoticeExtraChars: pmDelivery.pmNoticeExtraChars,
     deliverySuffix: pmDelivery.deliverySuffix,
     archiveAllRouterReports: router.archiveAllReports,
     updateRouterSettings: router.updateSettings,

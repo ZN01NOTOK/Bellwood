@@ -27,7 +27,9 @@ export interface PmPlan {
 
 type Candidate = { id: number; priority: number; created: number };
 
-export function pmPlan(db: Db, session: number, id: number, now: number, busy: boolean, collect = false): PmPlan | undefined {
+export function pmPlan(
+  db: Db, session: number, id: number, now: number, busy: boolean, isCurrent: (id: number) => boolean, collect = false,
+): PmPlan | undefined {
   const current = db.get<Candidate>(
     `SELECT m.id, m.created_at created, ${PM_PRIORITY} priority FROM messages m
        JOIN agent_sessions s ON s.id=m.session_id WHERE m.id=? AND s.id=? AND s.role='pm' AND m.status='queued'`,
@@ -37,11 +39,16 @@ export function pmPlan(db: Db, session: number, id: number, now: number, busy: b
   const { priority, created } = current;
   const plan = { priority, delay: 0, following: [] as number[] };
   if (!priority) return plan;
-  const ahead = db.get(
-    `SELECT 1 FROM messages m WHERE m.session_id=? AND m.status='queued'
-      AND (${PM_PRIORITY}, m.id) < (?, ?) LIMIT 1`, session, priority, id,
-  );
-  if (ahead) return { ...plan, delay: QUEUED_RECHECK_MS };
+  let after = 0;
+  for (;;) {
+    const ahead = db.get<{ id: number; sender: string }>(
+      `SELECT m.id, m.sender FROM messages m WHERE m.session_id=? AND m.status='queued' AND m.id>?
+        AND (${PM_PRIORITY}, m.id) < (?, ?) ORDER BY m.id LIMIT 1`, session, after, priority, id,
+    );
+    if (!ahead) break;
+    if (ahead.sender === "user" || isCurrent(ahead.id)) return { ...plan, delay: QUEUED_RECHECK_MS };
+    after = ahead.id;
+  }
   if (priority === 1) return plan;
   const ended = !busy && db.get(
     "SELECT 1 FROM (SELECT ended_at FROM turns WHERE session_id=? AND status='ended' ORDER BY id DESC LIMIT 1) WHERE ended_at>=?", session, created,

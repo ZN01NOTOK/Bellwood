@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 import { runHub } from "../../hub/cli.ts";
 import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT } from "../../shared/hub.ts";
-import { WORKER_RETENTION_MS } from "../../shared/limits.ts";
+import { PM_NOTICE_IDLE_MS, WORKER_RETENTION_MS } from "../../shared/limits.ts";
 import { resolveHubPaths } from "../../shared/paths.ts";
 import { createSessionTokens } from "../agent-api/tokens.ts";
 import { startAgentApi } from "../agent-api/server.ts";
@@ -483,6 +483,7 @@ const wakeups = () => f.db.all<{ id: number; ref: string; text: string; status: 
   "SELECT id,json_extract(meta,'$.ref') ref,text,status FROM messages WHERE json_extract(meta,'$.source')='worker_review' ORDER BY id");
 
 function deliver(messageId: number) {
+  f.advance(PM_NOTICE_IDLE_MS);
   const send = vi.fn(async () => ({ kind: "written" as const }));
   const handler = createSessionSendHandler({
     ledger: f.ledger, driver: { send, start: vi.fn(), end: vi.fn() }, sessions: createSessionStore(f.db), tokens: { revoke: vi.fn() }, now: f.now,

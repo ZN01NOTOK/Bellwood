@@ -6,6 +6,7 @@ import {
   RESEND_NOTE,
   type AgentSessionRow,
   type DriverEvent,
+  type DriverSendInput,
   type LaunchCapabilityCheck,
   type LaunchFiles,
   type MessageId,
@@ -23,8 +24,7 @@ import {
 } from "./proc-lifecycle.ts";
 import { TurnUsage } from "./usage.ts";
 
-export interface PendingEntry {
-  admitNotice?: () => boolean;
+export interface PendingEntry extends Pick<DriverSendInput, "admitNotice" | "firstNotice"> {
   messageIds: MessageId[];
   source: MessageSource;
   text: string;

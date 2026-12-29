@@ -2667,3 +2667,26 @@ it("drops a preamble-only agenda receipt after shortening the opening brief", as
   expect(h.logs().find(e => e.event === "session/prompt")!.blocks).toEqual(["short\n\n" + body + "\n\nKeep"]);
   expect(h.of("message.delivered")[0]?.agenda).toBeUndefined();
 });
+
+it.each(["agy", "deepseek"] as const)("rechecks the actual ACP byte budget on %s and keeps required suffixes", async vendor => {
+  const body = "提示".repeat(1000);
+  const tail = "🚦".repeat(19000);
+  const h = track(makeAcpHarness({
+    config: { vendor, session: { systemPromptInjection: "never" } },
+    driverOptions: { deliverySuffix: (_, ids) => ({
+      text: "", priority: { required: true, text: tail.repeat(ids.length) },
+      triggerReminders: { messageId: ids.at(-1)!, runIds: [...ids] },
+    }) },
+  }));
+  const { id } = h.addSession({ vendor, role: "pm" });
+  const input = { source: "system" as const, text: body + body, messageIds: [41, 42], admitNotice: () => true,
+    firstNotice: { text: body, prefixes: [] } };
+  await h.driver.send(id, input);
+  expect(h.of("driver.error")).toEqual([]);
+  await h.waitFor("turn.ended");
+  await h.driver.send(id, { source: "system", messageIds: [42], text: body, admitNotice: () => true });
+  await h.waitFor("turn.ended", () => true, 2);
+  expect(h.of("message.delivered").map(e => e.messageIds)).toEqual([[41], [42]]);
+  expect(h.of("message.delivered").map(e => e.triggerReminders?.runIds)).toEqual([[41], [42]]);
+  expect(h.logs().filter(e => e.event === "session/prompt").map(e => e.blocks)).toEqual([[body + "\n\n" + tail], [body + "\n\n" + tail]]);
+});

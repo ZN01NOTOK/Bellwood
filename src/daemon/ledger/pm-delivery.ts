@@ -82,7 +82,7 @@ function reportNumber(db: Db, workerId: number, id: MessageId) {
   )?.n;
 }
 
-function noticeSuffix(db: Db, session: number, ids: readonly number[], now: () => number) {
+function noticeSuffix(db: Db, session: number, ids: readonly number[], now: () => number, labelled = ids.length > 1) {
   const lines: string[] = [];
   let required = false;
   const receipts = [];
@@ -93,7 +93,7 @@ function noticeSuffix(db: Db, session: number, ids: readonly number[], now: () =
     const result = event === "report" || event === "turn_failed" ? resultSuffix(db, id, now) : undefined;
     const priority = event === "ended" || event === "worktree_failed" ? pendingGroupReminder(db, id, session) : result?.priority;
     if (priority) {
-      lines.push(ids.length === 1 ? priority.text : `【消息 #${id} 的补充】\n${priority.text}`);
+      lines.push(labelled ? `【消息 #${id} 的补充】\n${priority.text}` : priority.text);
       required ||= priority.required;
     }
     if (result?.triggerReminders) receipts.push(result.triggerReminders);
@@ -170,5 +170,10 @@ export function createPmDelivery(
     }
   }
 
-  return { deliveryOf, deliverySuffix, recordEventIn };
+  function pmNoticeExtraChars(session: number, id: MessageId) {
+    const priority = noticeSuffix(db, session, [id], now, true).priority;
+    return priority ? 2 + priority.text.length : 0;
+  }
+
+  return { deliveryOf, deliverySuffix, pmNoticeExtraChars, recordEventIn };
 }

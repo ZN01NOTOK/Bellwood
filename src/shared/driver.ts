@@ -29,6 +29,7 @@ export type MessageSource = "user" | "system";
 
 export interface DriverSendInput {
   admitNotice?: () => boolean;
+  firstNotice?: { text: string; prefixes: string[] };
   executionId?: string;
   messageIds: MessageId[];
   source: MessageSource;

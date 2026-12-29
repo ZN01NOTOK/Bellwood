@@ -333,9 +333,9 @@ export abstract class BaseSessionDriver<
   }
 
   protected isPending(st: TState, ids: MessageId[]): boolean {
-    const covers = (batchIds: MessageId[]) => ids.every((id) => batchIds.includes(id));
-    if (st.inFlight.some((b) => covers(b.messageIds))) return true;
-    return st.pending.some((e) => covers(e.messageIds));
+    // A retry may have gained or lost members while the original receipts are still pending.
+    const overlaps = (batch: { messageIds: MessageId[] }) => ids.some(id => batch.messageIds.includes(id));
+    return ids.some(id => st.written.has(id)) || st.inFlight.some(overlaps) || st.pending.some(overlaps);
   }
 
   protected takePendingEntryBatch(st: TState): PendingBatchParts | null {

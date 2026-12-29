@@ -63,7 +63,7 @@ export interface HandlerDeps {
     | "workerHandoffNavTarget"
     | "enrichWorkerHandoffNav"
     | "deliveryOf"
-  > & Partial<Pick<SqliteLedger, "pmPlan">>;
+  > & Partial<Pick<SqliteLedger, "pmPlan" | "pmNoticeExtraChars">>;
   sessions: Pick<SessionStore, "get">;
   observedQuota?: ActiveQuotaReader;
   defaultModelId?: (vendor: AgentVendor) => string | null;
@@ -209,23 +209,25 @@ function pmInput(deps: HandlerDeps, message: Message, session: number, busy: boo
   const plan = deps.ledger.pmPlan?.(session, message.id, busy, true);
   const messageIds = [message.id];
   const parts = deps.ledger.deliveryOf(message);
-  if (!plan || plan.priority === 0) return { ...parts, messageIds, user: plan?.priority === 0, delay: 0, admitNotice: undefined };
+  if (!plan || plan.priority === 0) return { ...parts, messageIds, user: plan?.priority === 0, delay: 0, admitNotice: undefined, firstNotice: undefined };
+  const extra = (m: Message) => m.kind === "worker" ? deps.ledger.pmNoticeExtraChars?.(session, m.id) ?? 0 : 0;
   const chunks = [[...parts.prefixes, parts.text].join("\n")];
   let size = chunks[0]!.length + `【消息 #${message.id}】\n`.length;
+  if (plan.following.length) size += extra(message);
   for (const id of plan.following) {
     const next = deps.ledger.getMessage(id);
     if (next?.status !== "queued" || next.sessionId !== session || stopStaleNotice(deps.ledger, next)) continue;
     if (deps.ledger.graphDeliveryProbeTarget?.(id) || deps.ledger.waitsForHandover(id)) break;
     const { prefixes, text } = deps.ledger.deliveryOf(next);
     const chunk = [...prefixes, text].join("\n");
-    size += 2 + chunk.length + `【消息 #${id}】\n`.length;
+    size += 2 + chunk.length + `【消息 #${id}】\n`.length + extra(next);
     if (size > PM_NOTICE_BATCH_CHARS) break;
     chunks.push(chunk);
     messageIds.push(id);
   }
   return {
     ...(chunks.length === 1 ? parts : { prefixes: [], text: chunks.map((text, i) => `【消息 #${messageIds[i]}】\n${text}`).join("\n\n") }),
-    messageIds, user: false, delay: plan.delay,
+    messageIds, user: false, delay: plan.delay, firstNotice: chunks.length > 1 ? parts : undefined,
     admitNotice: () => !deps.shutdownSignal?.aborted && deps.ledger.pmPlan?.(session, message.id, busy)?.delay === 0,
   };
 }
@@ -349,6 +351,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
         ...(action.params.executionId ? { executionId: action.params.executionId } : {}),
         messageIds: input?.messageIds ?? [messageId],
         ...(input?.admitNotice && { admitNotice: input.admitNotice }),
+        ...(input?.firstNotice && { firstNotice: input.firstNotice }),
         source,
         text,
         ...(prefixes.length > 0 ? { prefixes } : {}),

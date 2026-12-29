@@ -83,6 +83,9 @@ export function syncWorktreeBranchIn(
     `UPDATE workers AS w SET branch = ? WHERE ${ON_WORKTREE} AND worktree_path = ? AND branch IS NOT ? RETURNING id`,
     actualBranch, worktreePath, actualBranch,
   );
+  for (const row of rows) db.run(
+    "UPDATE messages SET meta=json_remove(meta,'$.branchResult') WHERE dedupe_key=? AND meta->'$.branchResult' IS NOT NULL",
+    `pm:worker:${row.id}:task`);
   const updatedGraphIds = [...new Set(steps.map(({ graph_id }) => graph_id))];
   for (const graphId of updatedGraphIds) {
     db.run("UPDATE task_graphs SET updated_at = ? WHERE id = ?", t, graphId);
@@ -137,6 +140,8 @@ const BRANCH_COMMANDS = new Set<HubCommand>([
   "graph.patch", "graph.done", "graph.decide", "graph.skip", "graph.finish",
 ]);
 
+type ObserveHead = (path: string, branch: string, head: string, signal: AbortSignal, stillCurrent: () => Promise<boolean>) => Promise<void>;
+
 export function createLedgerBranchSync(
   ctx: Pick<LedgerContext, "db" | "now" | "write">, publishGraph: PublishGraph, closing: AbortSignal,
   probe: WorktreeBranchProbe = createWorktreeBranchProbe(),
@@ -149,7 +154,7 @@ export function createLedgerBranchSync(
     if (commit === "" || !needsWorktreeCommitSync(db, path, commit)) return;
     write((p) => syncWorktreeCommitIn(db, p, now, path, commit, publishGraph));
   };
-  const reconcile = (scope: WorktreeBranchScope, callerSignal?: AbortSignal): Promise<void> | null => {
+  const reconcile = (scope: WorktreeBranchScope, callerSignal?: AbortSignal, observe?: ObserveHead): Promise<void> | null => {
     const signal = callerSignal === undefined ? closing : AbortSignal.any([closing, callerSignal]);
     if (signal.aborted) return null;
     const targets = list(scope);
@@ -160,13 +165,21 @@ export function createLedgerBranchSync(
         probe.readHead?.(worktreePath, signal) ?? Promise.resolve(null),
       ]);
       if (signal.aborted) return;
-      if (branch !== null && branch !== previous) {
+      const syncChanged = (expected: string | null, actual: string | null) => {
+        if (actual === null || actual === expected) return;
         const current = db.get<{ branch: string | null }>(
           `SELECT w.branch FROM workers w WHERE ${TRACKED} AND w.worktree_path = ? ORDER BY w.id DESC LIMIT 1`, worktreePath,
         );
-        if (current?.branch === previous) sync(worktreePath, branch);
-      }
+        if (current?.branch === expected) sync(worktreePath, actual);
+      };
+      syncChanged(previous, branch);
       if (headCommit !== null) syncCommit(worktreePath, headCommit);
+      if (headCommit && branch && observe) await observe(worktreePath, branch, headCommit, signal, async () => {
+        const actual = await probe.readBranch(worktreePath);
+        if (signal.aborted) return false;
+        syncChanged(branch, actual);
+        return actual === branch;
+      });
     })).then(() => undefined);
   };
   return {
@@ -186,10 +199,10 @@ export function createLedgerBranchSync(
       const graphId = typeof body.graphId === "number" ? body.graphId : undefined;
       return reconcile({ pmId: session.pmId, workerId, graphId }, signal);
     },
-    reconcileWorkerGraph(workerId: WorkerId, signal?: AbortSignal) {
+    reconcileWorkerGraph(workerId: WorkerId, signal?: AbortSignal, observe?: ObserveHead) {
       if (closing.aborted || signal?.aborted) return null;
       const graphId = graphIdForWorker(db, workerId);
-      return reconcile(graphId === undefined ? { workerId } : { graphId }, signal);
+      return reconcile(graphId === undefined ? { workerId } : { graphId }, signal, graphId === undefined ? observe : undefined);
     },
   };
 }

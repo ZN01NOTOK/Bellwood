@@ -1,6 +1,7 @@
 import { consumeGroupReminder } from "./group-status.ts";
 import { recordResultReceiptIn, settleTriggerDeliveryIn } from "./trigger-delivery.ts";
 import { resumesAfterShutdown } from "./workers/kind.ts";
+import { toolCategory } from "../../shared/step-labels.ts";
 import { normalizeAgentText } from "../../shared/agent-text.ts";
 import { isAgentVendor } from "../../shared/vendors.ts";
 import { APP_APPROVAL_SETTLED_LABELS } from "../../shared/app-approval.ts";
@@ -554,7 +555,7 @@ export function createLedgerMessages(
         const id = insertAgentMessage(ctx, p, session, {
           kind: "tool",
           text: summarizeToolCall(event.name, displayInput(session.vendor, event.input)),
-          meta: { toolUseId: event.toolUseId, name: event.name, ...(description && { activity: { fact: description.fact } }) },
+          meta: { toolUseId: event.toolUseId, name: event.name, ...(session.role === "worker" && { toolCategory: toolCategory(event.name) ?? "other" }), ...(description && { activity: { fact: description.fact } }) },
           dedupeKey: agentMessageDedupeKey(sessionId, event.uuid, event.toolUseId),
         });
         const inserted = id !== null;

@@ -35,8 +35,7 @@ it("uses the actual reply to a compact turn and exempts only maintenance inputs"
     } else {
       if (mode === "tool") f.emit(id, { type: "agent.tool", uuid: "tool", toolUseId: "tool", name: "Bash", input: {}, at: f.now() });
       f.end(id, { messageIds: ids });
-      if (mode === "tool") expect(currentWorkerResult(f.db, id).plain).toBe("empty");
-      else expect(currentWorkerResult(f.db, id).outcome).toBe("cancelled");
+      expect(currentWorkerResult(f.db, id).outcome).toBe("cancelled");
     }
   }
 });
@@ -84,6 +83,8 @@ it("keeps an open result at the turn cap and lets new work supersede it", () => 
   const fill = (n: number) => f.db.run(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<?)
     INSERT INTO turns(session_id,conversation_id,cause,status,outcome,started_at,ended_at,duration_ms,updated_at)
     SELECT ?,?,'self','ended','ok',?,?,0,? FROM seq`, n, f.sessionOf(id), workerConversationId, f.now(), f.now(), f.now());
+  f.db.run(`UPDATE messages SET dedupe_key=substr(dedupe_key,1,instr(dedupe_key,':turn:')-1),meta=json_remove(meta,'$.resultTurn')
+    WHERE meta->>'$.event'='report' AND meta->>'$.resultTurn' IS NOT NULL`);
   f.db.run("UPDATE messages SET meta=json_remove(meta,'$.answeredPmInput') WHERE meta->>'$.event'='report'");
   fill(TURN_HISTORY_MAX_PER_CONV - 1);
   f.ledger.purgeGrowingTables(f.now());

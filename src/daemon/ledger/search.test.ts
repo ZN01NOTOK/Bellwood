@@ -686,6 +686,9 @@ it("keeps original round numbers when an earlier report is hidden", () => {
   const workerId = startTask("处理", "任务");
   const id = reportTurn(workerId, reportBlock("旧记录"));
   reportTurn(workerId, "【任务图 #8 等你处理】自然文本\n\n正文");
+  db.run(`UPDATE messages SET meta=json_remove(meta,'$.resultTurn','$.turnMessageId','$.answeredPmInput'),
+    dedupe_key=substr(dedupe_key,1,instr(dedupe_key,':turn:')-1) WHERE id=?`, id);
+  expect(ledger.hubCall(lin.sessionId, "worker.show", { workerId, report: 1 }, {}).text).toContain("旧记录");
   expect(workerHits("旧记录")).toHaveLength(1);
   db.run("UPDATE messages SET status='cancelled' WHERE id=?", id);
   expect(workerHits("旧记录")).toEqual([]);
@@ -722,6 +725,7 @@ it("drops expired send receipts but retains the independently delivered report a
 
 it.each([
   "sender='agent'", "dedupe_key='imitation'", "status='cancelled'", "meta=json_set(meta,'$.rewound',json('true'))",
+  "meta=json_set(meta,'$.resultTurn',999)", "meta=json_set(meta,'$.turnMessageId',999)", "meta=json_remove(meta,'$.resultTurn')",
   "meta=json_set(meta,'$.workerConversationId',0)", "meta=json_set(meta,'$.workerId',0)",
   "session_id=(SELECT max(id) FROM agent_sessions WHERE role='worker')",
   "conversation_id=(SELECT max(id) FROM conversations WHERE kind='pm')",
@@ -734,6 +738,7 @@ it.each([
   expect(workerHits("正文信号")).toHaveLength(1);
   db.run(`UPDATE messages SET ${change} WHERE id=?`, id);
   expect(workerHits("信号")).toEqual([]);
+  expectLedgerError(() => ledger.hubCall(lin.sessionId, "worker.show", { workerId, report: 1 }, {}), "invalid", /来源/);
 });
 
 it("does not recover an unsaved excerpt from raw messages or the command log", () => {

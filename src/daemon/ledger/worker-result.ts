@@ -1,3 +1,5 @@
+import { workerReportSource } from "../../shared/worker-result-key.ts";
+import { reviewPrNumber } from "../git/pr.ts";
 import type { WorkerMessageMeta } from "../../shared/domain.ts";
 import type { WorkerEndOutcome, WorkerFailure } from "../../shared/task-groups.ts";
 import { plainReportOf, type PlainReport } from "../../shared/worker.ts";
@@ -25,6 +27,7 @@ interface WorkerResult {
   report?: WorkerMessageMeta;
   id?: number;
   plain?: PlainReport;
+  observedPr?: string | null;
 }
 
 type ResultMeta = WorkerMessageMeta & { answeredPmInput?: Attribution };
@@ -45,6 +48,12 @@ function resultRow(db: Db, workerId: number) {
      WHERE w.id=?`, workerId)!;
 }
 
+export function observedReportPr(line: WorkerMessageMeta) {
+  return line.status === "unformatted" && line.resultTurn != null &&
+    line.sourceMessageId === (line.observedPrSourceId ?? null) &&
+    typeof line.prUrl === "string" && reviewPrNumber(line.prUrl) !== null ? line.prUrl : null;
+}
+
 function classify(db: Db, workerId: number, row: ResultRow): WorkerResult {
   const { conversation, ordinary, retained, id, meta } = row;
   const unknown = { outcome: "ended" } as const;
@@ -54,6 +63,9 @@ function classify(db: Db, workerId: number, row: ResultRow): WorkerResult {
   if (id === null || !meta) return cancelled;
   const line = JSON.parse(meta) as ResultMeta;
   if (line.workerId !== workerId || line.workerConversationId !== conversation) return unknown;
+  if (ordinary && line.event === "report" && (line.resultTurn !== undefined || line.answeredPmInput !== undefined) && !workerReportSource({
+    worker_id: workerId, worker_conversation_id: conversation, ordinary, dedupe_key: row.key ?? "",
+  }, line)) return unknown;
   if (line.event === "worktree_failed") return { id, outcome: "failed", failure: line.event };
   if (ordinary && (line.reviewFact || line.completedStep || (row.ending !== null && id >= row.ending))) return unknown;
   if (line.event === "turn_failed" && row.stopped === -1 && retained === null && line.answeredPmInput === undefined) return unknown;
@@ -64,7 +76,8 @@ function classify(db: Db, workerId: number, row: ResultRow): WorkerResult {
       const answered = line.answeredPmInput === undefined ? legacyCoverage(db, line, row.key) : line.answeredPmInput;
       if (answered === "unknown" || assignment === undefined) return unknown;
       if (answered !== assignment || db.get(`SELECT 1 FROM messages WHERE conversation_id=? AND sender='pm'
-        AND status IN ('queued','delivered','processing') LIMIT 1`, conversation)) return cancelled;
+        AND (status IN ('queued','delivered','processing') OR (id=? AND meta->>'$.pendingTurn'>=?)) LIMIT 1`,
+      conversation, assignment, line.resultTurn ?? 0)) return cancelled;
     }
   }
   if (line.event === "turn_failed") {
@@ -76,7 +89,7 @@ function classify(db: Db, workerId: number, row: ResultRow): WorkerResult {
   if (review?.replaced || review?.verification === "superseded") return unknown;
   const outcome = line.status === "gave_up" || line.reportedVerdict === "FAIL" ? "failed"
     : line.status === "done" && (!review || review.verification === "verified") ? "done" : "ended";
-  return { id, outcome, report: line, plain };
+  return { id, outcome, report: line, plain, observedPr: ordinary ? observedReportPr(line) : null };
 }
 
 export function currentWorkerResult(db: Db, workerId: number): WorkerResult {

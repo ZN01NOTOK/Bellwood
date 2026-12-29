@@ -34,11 +34,12 @@ const newerWorkerSource = `EXISTS (SELECT 1 FROM messages n WHERE n.worker_id=w.
 export function workerResult(db: Db, messageId: MessageId) {
   return db.get<{
     independent: number; workerId: number; conversation: number; ended: number; reminders: string | null;
-    reminderCurrent: number; event: "report" | "turn_failed"; dedupeKey: string | null;
+    reminderCurrent: number; event: "report" | "turn_failed"; dedupeKey: string | null; resultTurn: number | null; turnMessageId: number | null;
   }>(
     `SELECT w.id workerId, w.worker_conversation_id conversation, w.status='ended' ended, m.meta->'$.triggerReminders' reminders,
        w.status='open' AND NOT ${newerWorkerSource} reminderCurrent,
        m.meta->>'$.event' event, m.dedupe_key dedupeKey,
+       m.meta->>'$.resultTurn' resultTurn, m.meta->>'$.turnMessageId' turnMessageId,
        w.review_json IS NULL AND NOT ${graphWorkerSql("w")} AND m.meta->'$.reviewFact' IS NULL
        AND (m.meta->>'$.event'='report' OR (${userStoppedSql})=0) independent
      FROM messages m JOIN workers w ON w.id=m.worker_id AND w.pm_conversation_id=m.conversation_id

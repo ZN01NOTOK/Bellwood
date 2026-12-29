@@ -1,10 +1,11 @@
-import { workerMessageDedupeKey, type Message, type WorkerMessageMeta } from "../../shared/domain.ts";
+import { workerReportSource } from "../../shared/worker-result-key.ts";
+import type { Message, WorkerMessageMeta } from "../../shared/domain.ts";
 import { HUB_SEARCH_MAX_LIMIT, HUB_SEARCH_SCAN_MAX_MESSAGES, HUB_SEARCH_SCAN_MAX_WORKERS } from "../../shared/limits.ts";
 import type { Db } from "../store/index.ts";
 import { ordinaryWorkerSql } from "./group-status.ts";
 import { parseMessageMeta, type MessageDbRow, type WorkerDbRow } from "./rows.ts";
 import { delivered, searchableAttachmentText } from "./search-chat.ts";
-import { readReport, reportRows } from "./worker-report-read.ts";
+import { readReport, reportOwner, reportRows } from "./worker-report-read.ts";
 
 const tasks = `FROM workers
   WHERE pm_id=? AND kind='task' AND EXISTS (SELECT 1 FROM conversations c
@@ -35,14 +36,6 @@ export function* matchingTasks(db: Db, pmId: number, patterns: readonly string[]
   }
 }
 
-function reportSource(row: Entry, meta: WorkerMessageMeta) {
-  const turn = Number(row.dedupe_key.split(":").at(-1));
-  return meta.workerId === row.worker_id && meta.workerConversationId === row.worker_conversation_id &&
-    meta.workerKind !== "side_chat" && Number.isSafeInteger(turn) && turn > 0 &&
-    (meta.turnMessageId == null || meta.turnMessageId === turn) &&
-    row.dedupe_key === workerMessageDedupeKey(row.worker_id, "report", turn);
-}
-
 function excerpt(value: unknown) {
   if (typeof value !== "string") return;
   const [heading, ...lines] = value.split("\n");
@@ -62,7 +55,7 @@ function project(row: Entry) {
     return;
   }
   const report = meta as WorkerMessageMeta;
-  if (!reportSource(row, report)) return;
+  if (!workerReportSource(row, report)) return;
   const { body } = readReport({ id: row.worker_id, title: row.title }, row.text, report, row.ordinary === 1);
   return { body: searchableAttachmentText(body), direct: delivered({ status: row.status, meta }) ? excerpt(meta.directChatSummary) : undefined };
 }
@@ -85,9 +78,7 @@ export function* matchingWorkerMessages(db: Db, pmId: number, patterns: readonly
      )
      SELECT m.id AS id,r.report,w.id worker_id,m.created_at AS created_at FROM rounds r
      CROSS JOIN messages m ON m.id=r.id CROSS JOIN tasks w ON w.id=r.worker_id
-     WHERE m.sender='system' AND m.conversation_id=w.pm_conversation_id
-       AND ((m.session_id IS NULL AND m.status IS NULL) OR EXISTS (SELECT 1 FROM agent_sessions s
-         WHERE s.id=m.session_id AND s.pm_id=w.pm_id AND s.role='pm' AND s.conversation_id=m.conversation_id))
+     WHERE ${reportOwner}
        AND ((${like("m.text", patterns.length)}) OR (${like("json_extract(m.meta,'$.directChatSummary')", patterns.length)}))
      ${receipts}
      ORDER BY created_at DESC, worker_id DESC, 1 DESC LIMIT ?`,

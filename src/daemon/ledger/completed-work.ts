@@ -158,7 +158,8 @@ function graphDetailsOf(
 
 function workerPr(db: Db, result: ReturnType<typeof currentWorkerResult>): string | null {
   const { report, id } = result;
-  if (!report || report.status === "unformatted" || !id) return null;
+  if (!report || !id) return null;
+  if (report.status === "unformatted") return result.observedPr ?? null;
   if (typeof report.prUrl === "string" && report.prUrl.trim()) return extractReportPrUrl(report.prUrl);
   const parsed = parseWorkerReport(db.get<{ text: string }>("SELECT text FROM messages WHERE id=?", id)!.text);
   return parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : null;

@@ -92,7 +92,7 @@ function collapseWhitespace(text: string): string {
   return text.replace(/\s+/gu, " ").trim();
 }
 
-function firstLineSummary(text: string): string {
+export function firstLineSummary(text: string): string {
   const line = text.split("\n").find((l) => l.trim() !== "") ?? "";
   return truncateChars(collapseWhitespace(line), WORKER_LINE_SUMMARY_CHARS);
 }

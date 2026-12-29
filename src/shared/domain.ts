@@ -309,7 +309,7 @@ export type SystemMessageMeta =
   | { event: "turn.continued"; sessionId: SessionId; turnId: TurnId }
   | { event: typeof CHECKLIST_REMINDER_EVENT; sessionId: SessionId; uuid: string; toolUseId: string };
 
-export const PM_WAKEUP_SOURCES = ["task_graph", "router", "app_approval", "worker_queue", "worker_review", "background_restart"] as const;
+export const PM_WAKEUP_SOURCES = ["task_graph", "router", "app_approval", "worker_queue", "worker_review", "background_restart", "report_upgrade"] as const;
 export type PmWakeupSource = (typeof PM_WAKEUP_SOURCES)[number];
 
 export interface GateRef {
@@ -577,6 +577,8 @@ export type WorkerMessageMeta = SideChatMessageMeta & import("./task-groups.ts")
   readonly: boolean;
   event: WorkerEvent;
   trackedResult?: true;
+  resultTurn?: number;
+  observedPrSourceId?: MessageId;
   quiet?: true;
   toldIn?: MessageId;
   endPurpose?: "empty_group" | "sandbox_rejected";
@@ -592,15 +594,7 @@ export function workerEventOf(message: Pick<Message, "kind" | "meta">): WorkerMe
   if (message.kind !== WORKER_MESSAGE_KIND || message.meta === null) return null;
   return isOneOf(WORKER_EVENTS, message.meta.event) ? (message.meta as WorkerMessageMeta) : null;
 }
-export function workerMessageDedupeKey(workerId: WorkerId, event: Exclude<WorkerEvent, "user_message">, turnMessageId: MessageId | null, turnId: number | null = null): string {
-  if (event === "report" || event === "turn_failed" || event === "side_chat_returned") {
-    if (turnMessageId !== null) return `worker:${workerId}:${event}:${turnMessageId}`;
-    if (event === "turn_failed" && turnId !== null) return `worker:${workerId}:turn_failed:turn:${turnId}`;
-    throw new Error(`workerMessageDedupeKey: ${event} needs the turn's message id`);
-  }
-  return `worker:${workerId}:${event}`;
-}
-
+export { workerMessageDedupeKey, workerResultAnchor } from "./worker-result-key.ts";
 export function normalizeName(raw: string, maxChars: number = MAX_NAME_CHARS): string | null {
   const name = raw.trim();
   if (name === "" || [...name].length > maxChars || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(name)) return null;

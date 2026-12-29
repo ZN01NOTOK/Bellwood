@@ -1,3 +1,4 @@
+import { ordinaryWorker } from "../worker-coverage.ts";
 import { lastGroupEndIn } from "../task-groups.ts";
 import type { AnyActionRow, ReviewVerifyParams } from "../../../shared/actions.ts";
 import type { MessageId, SessionId, WorkerId } from "../../../shared/domain.ts";
@@ -359,7 +360,7 @@ export function actionFailedIn(w: WorkersCtx, p: Pending, action: AnyActionRow, 
   if (message === undefined || message.session_id !== action.params.sessionId || message.worker_id === null) return;
   const worker = workerRow(w, message.worker_id);
   if (worker === null) return;
-  if (message.sender === "pm") {
+  if (message.sender === "pm" || (message.sender === "user" && ordinaryWorker(w.db, worker.id))) {
     clearMaxTime(w, worker.worker_conversation_id);
     if (worker.status === "ended") return;
     insertTurnFailed(w, p, worker, message.id, [message.id], error);

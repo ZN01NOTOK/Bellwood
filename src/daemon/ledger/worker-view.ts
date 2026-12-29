@@ -1,7 +1,8 @@
+import { observedReportPr } from "./worker-result.ts";
+import { workerReportSource } from "../../shared/worker-result-key.ts";
 import { ordinaryWorker } from "./worker-coverage.ts";
-import { readReport, reportRows } from "./worker-report-read.ts";
+import { readReport, reportFiles, reportOwner, reportRows } from "./worker-report-read.ts";
 import { deliverablesFromText } from "../deliverables.ts";
-import { sentFilesOf } from "../../shared/sent-files.ts";
 import { extractReportPrUrl } from "../../shared/markdown.ts";
 import { workerProgress } from "./worker-progress.ts";
 import { currentGroup } from "./task-groups.ts";
@@ -23,7 +24,7 @@ import type { AgentVendor } from "../../shared/vendors.ts";
 import { assertHubLimitAmount, fail } from "./context.ts";
 import type { LedgerContext } from "./context.ts";
 import type { WorkerDbRow } from "./rows.ts";
-import { parseMessageMeta, toWorkerRecord } from "./rows.ts";
+import { toWorkerRecord } from "./rows.ts";
 import { sandboxApprovalPending } from "./sandbox-approvals.ts";
 import { formatBackgroundTasksSummary, formatWorkerState } from "./worker-state.ts";
 import { workerStatsLines } from "./worker-stats.ts";
@@ -60,30 +61,34 @@ export interface WorkerViewDeps {
   isWorktreeCleaned?: (worker: WorkerDbRow) => boolean;
 }
 
-function reportText(db: LedgerContext["db"], worker: WorkerDbRow, n: number | "latest", pr: WorkerPrProbeResult | undefined) {
+function reportText(db: LedgerContext["db"], worker: WorkerDbRow, n: number | "latest") {
   if (n !== "latest" && (!Number.isSafeInteger(n) || n < 1)) throw fail("invalid", "--report 的 N 要写正整数（第几轮汇报，和 search 里的“汇报 #N”一致）");
   const where = `FROM messages WHERE worker_id=? AND ${reportRows}`;
-  const row = db.get<{ id: number; text: string; meta: string }>(
-    `SELECT id,text,meta ${where} ORDER BY id ${n === "latest" ? "DESC" : "ASC"} LIMIT 1 OFFSET ?`, worker.id, n === "latest" ? 0 : n - 1);
+  const row = db.get<{ id: number; text: string; meta: string; dedupe_key: string; valid: number }>(
+    `SELECT m.id,m.text,m.meta,m.dedupe_key,(${reportOwner} AND m.status IS NOT 'cancelled' AND m.meta->>'$.rewound' IS NOT 1) valid
+       FROM messages m JOIN workers w ON w.id=m.worker_id
+      WHERE m.id=(SELECT id ${where} ORDER BY id ${n === "latest" ? "DESC" : "ASC"} LIMIT 1 OFFSET ?)`,
+    worker.id, n === "latest" ? 0 : n - 1);
   if (!row) {
     const count = db.get<{ n: number }>(`SELECT count(*) n ${where}`, worker.id)!.n;
     if (!count) throw fail("invalid", `Worker #${worker.id}“${worker.title}”还没有汇报过`);
     throw fail("invalid", `Worker #${worker.id}“${worker.title}”只汇报过 ${count} 次，没有第 ${n} 轮`);
   }
   const meta = JSON.parse(row.meta) as WorkerMessageMeta;
-  const { ordinary, natural, body } = readReport(worker, row.text, meta, ordinaryWorker(db, worker.id));
+  const isOrdinary = ordinaryWorker(db, worker.id);
+  if (!row.valid || !workerReportSource({
+    worker_id: worker.id, worker_conversation_id: worker.worker_conversation_id, ordinary: Number(isOrdinary), dedupe_key: row.dedupe_key,
+  }, meta)) throw fail("invalid", `Worker #${worker.id} 的这轮汇报已撤回或无法核实来源`);
+  const { ordinary, natural, body } = readReport(worker, row.text, meta, isOrdinary);
   const text = meta.directChatSummary == null ? body : `${meta.directChatSummary}\n\n${body}`;
   if (!ordinary) return { id: row.id, text };
-  const source = meta.sourceMessageId && db.get<{ id: number; meta: string | null }>(
-    "SELECT id,meta FROM messages WHERE id=? AND conversation_id=? AND sender='agent' AND kind='text'",
-    meta.sourceMessageId, worker.worker_conversation_id);
+  const source = reportFiles(db, row.id, meta, body);
   const parsed = natural ? null : parseWorkerReport(body);
   const report = parsed?.kind === "ok" ? parsed.report : null;
   const links = natural ? body : report?.files ?? "";
-  const files = source ? sentFilesOf({ meta: parseMessageMeta("text", source.meta) }) : [];
-  const deliverables = source && files.length ? deliverablesFromText(links, files, source.id, DELIVERABLES_PER_STEP_MAX) : [];
+  const deliverables = source?.files.length ? deliverablesFromText(links, source.files, source.id, DELIVERABLES_PER_STEP_MAX) : [];
   const recorded = typeof meta.prUrl === "string" ? meta.prUrl : report?.pr;
-  const prUrl = pr && "url" in pr ? pr.url : natural ? null : extractReportPrUrl(recorded);
+  const prUrl = natural ? observedReportPr(meta) : extractReportPrUrl(recorded);
   return { id: row.id, text, evidence: { ...(deliverables.length ? { deliverables } : {}), ...(prUrl ? { prUrl } : {}) } };
 }
 
@@ -162,7 +167,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     if (group) baseRecord.taskGroup = group;
     const workerRecord: WorkerQueryResult = roleName === undefined ? baseRecord : { ...baseRecord, roleName };
     if (args.task === true && args.report !== undefined) throw fail("invalid", "--task 和 --report 只能用一个");
-    const report = args.report === undefined ? null : reportText(db, worker, args.report, context.pr);
+    const report = args.report === undefined ? null : reportText(db, worker, args.report);
     const result = workerRecord.review?.independent ? reviewEvidence(db, worker.id, report?.id) : undefined;
     const observed = context.currentReview;
     const review = workerRecord.review?.independent ? {

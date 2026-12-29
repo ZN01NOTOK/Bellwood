@@ -3,11 +3,9 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import {
-  REPORT_END,
-  REPORT_START,
-  type AgentVendor,
-} from "../../src/shared/index.ts";
+import { expect } from "vitest";
+import type { AgentVendor, WorkerMessageMeta } from "../../src/shared/index.ts";
+import { readDbSingle } from "./real-cli-fixture.ts";
 import { resolveSpawn } from "../../src/daemon/platform/index.ts";
 import {
   buildInitializeRequest,
@@ -42,15 +40,17 @@ export function shellToolTurn(
   });
 }
 
-export function buildWorkerReport(summary: string, body = "worker-completed"): string {
-  return [
-    body,
-    "",
-    REPORT_START,
-    "状态: 做完了",
-    `摘要: ${summary}`,
-    REPORT_END,
-  ].join("\n");
+export function expectWorkerReport(
+  dbPath: string, event: WorkerMessageMeta, worker: { id: number; worker_conversation_id: number }, text: string, readonly: boolean,
+) {
+  expect(event).toMatchObject({
+    event: "report", status: "unformatted", summary: text, readonly, workerId: worker.id, workerConversationId: worker.worker_conversation_id,
+  });
+  const source = readDbSingle<{ text: string }>(dbPath,
+    `SELECT m.text FROM turns t JOIN messages m ON m.id=t.reply_message_id AND m.session_id=t.session_id
+      WHERE t.id=? AND t.conversation_id=? AND m.id=? AND m.conversation_id=t.conversation_id AND m.sender='agent' AND m.kind='text'`,
+    event.resultTurn ?? -1, worker.worker_conversation_id, event.sourceMessageId ?? -1);
+  expect(source?.text.trim()).toBe(text);
 }
 
 export function initGitWorkRepo(options: {

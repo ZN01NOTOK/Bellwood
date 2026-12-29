@@ -301,9 +301,10 @@ type PanelTitlePress =
 export const PanelNotice = createContext<{ side: boolean; notice: ReactNode } | null>(null);
 
 /** Target look: a column or a page with its name at the top. The body scrolls, unless the caller fills it. */
-export function TargetPanel({ title, hideHeading, titlePopup, onTitle, titleMenu, titleMenuRef, state, place = "side", mode = "scroll", terminal, onBack, backKey, backLabel = "Back", onClose, closeLabel = "Close", actions, strip, hasNotice = !!strip, foot, bodyRef, children }: {
+export function TargetPanel({ title, subtitle, hideHeading, titlePopup, onTitle, titleMenu, titleMenuRef, state, place = "side", mode = "scroll", terminal, onBack, backKey, backLabel = "Back", onClose, closeLabel = "Close", actions, strip, hasNotice = !!strip, foot, bodyRef, children }: {
   hideHeading?: boolean;
   title: string;
+  subtitle?: { name: string; open: () => void } | undefined;
   titlePopup?: ((trigger: ReactNode) => ReactNode) | undefined;
   titleMenuRef?: Ref<HTMLButtonElement>;
   /** The state of the Worker that the panel is about. */
@@ -347,7 +348,9 @@ export function TargetPanel({ title, hideHeading, titlePopup, onTitle, titleMenu
         {actions}
         {place !== "side" && onClose && <TargetIconButton quiet aria-label={closeLabel} onClick={onClose}><TargetX /></TargetIconButton>}
       </header>}
+      {hideHeading && actions && <div className="t-panel-tools">{actions}</div>}
       {!hasNotice && fallback && place === (fallback.side ? "side" : "chat") && fallback.notice}
+      {subtitle && <button type="button" className="t-panel-group" onClick={subtitle.open}>{subtitle.name}</button>}
       {strip}
       <div ref={mode === "fill" ? bodyRef : scroll} className="t-panel-body" data-mode={mode}>{children}</div>
       {foot && <div className="t-panel-foot">{foot}</div>}

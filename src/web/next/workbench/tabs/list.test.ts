@@ -23,6 +23,19 @@ it("preserves every open place and accepts the overflow tab only after one is cl
   expect(list.tabs.has("w:501")).toBe(false);
 });
 
+it("restores group order around unknown keys and never moves an existing member", () => {
+  const owner = ownerOf("here", 1, 20);
+  const keys = ["work", "g:12", "future:1", "g:0", "g:23", "w:41", "g:34"];
+  sessionStorage.setItem("bellwood.panel-tabs", JSON.stringify([{ device: "here", pmId: 1, createdAt: 20, keys, recent: keys.slice().reverse() }]));
+  const list = readLists().get(owner)!;
+  expect(list.recent).toEqual(["g:34", "w:41", "g:23", "g:12", "work"]);
+  activate(list, "w:42", undefined, true, "g:12");
+  activate(list, "w:41", undefined, true, "w:42");
+  expect([...list.tabs.keys()]).toEqual(["work", "g:12", "w:42", "g:23", "w:41", "g:34"]);
+  expect(saveLists(new Map([[owner, list]]))).toBe(true);
+  expect([...readLists().get(owner)!.tabs.keys()]).toEqual([...list.tabs.keys()]);
+});
+
 it("keeps only portable keys under their original owner and detects failed writes", () => {
   const list = newList("there", 1, 20);
   for (const key of ["terminal", "f:private", "p:memory", "draft"]) activate(list, key);

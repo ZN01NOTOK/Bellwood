@@ -93,7 +93,7 @@ void it("keeps Clear and End as separate targets on touch tablets", async (t) =>
   const pane = page.locator("#panel:has([data-terminal-surface])");
   await pane.locator('button[aria-label="End terminal"]:enabled').waitFor();
   const failures: Record<string, string[]> = {};
-  for (const name of ["Clear terminal", "End terminal", "Hide side panel"]) {
+  for (const name of ["Clear terminal", "End terminal", "Hide side panel", "All tabs", "Close Terminal"]) {
     const button = pane.getByRole("button", { name, exact: true });
     await button.scrollIntoViewIfNeeded();
     const box = await button.boundingBox();
@@ -111,6 +111,9 @@ void it("keeps Clear and End as separate targets on touch tablets", async (t) =>
     if (misses.length) failures[name] = misses;
   }
   assert.deepEqual(failures, {}, "Each action must own a 44px touch target");
+  const tab = await pane.getByRole("tab", { name: "Terminal", exact: true }).boundingBox();
+  const close = await pane.getByRole("button", { name: "Close Terminal", exact: true }).boundingBox();
+  assert.ok(tab && close && tab.width >= 44 && tab.height >= 44 && tab.x + tab.width <= close.x);
   const taps = await pane.evaluateHandle(el => {
     const names: string[] = [];
     el.addEventListener("click", (event: { target: typeof el; stopPropagation(): void }) => {
@@ -120,11 +123,12 @@ void it("keeps Clear and End as separate targets on touch tablets", async (t) =>
     return names;
   });
   const edges = [["Clear terminal", -21], ["Clear terminal", 21], ["End terminal", -21], ["End terminal", 21],
-    ["Hide side panel", -21], ["Close Terminal", -11], ["Close Terminal", 11]] as const;
-  for (const [name, dx] of edges) {
+    ["Hide side panel", -21], ["Hide side panel", -21, 21], ["Hide side panel", 0, 21],
+    ["Close Terminal", -11], ["Close Terminal", 11]] as const;
+  for (const [name, dx, dy = 0] of edges) {
     const box = await pane.getByRole("button", { name, exact: true }).boundingBox();
     assert.ok(box);
-    await page.touchscreen.tap(box.x + box.width / 2 + dx, box.y + box.height / 2);
+    await page.touchscreen.tap(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy);
   }
   assert.deepEqual(await taps.jsonValue(), edges.map(([name]) => name));
 });

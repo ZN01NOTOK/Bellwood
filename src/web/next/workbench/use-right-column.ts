@@ -1,7 +1,8 @@
-import { useCallback, useLayoutEffect } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import type { ConversationId, MessageId } from "../../../shared/index.ts";
 import type { ShellContent, ShellModel } from "../../components/WorkPanelShell.tsx";
 import { isDeviceWritable } from "../../devices.ts";
+import { activate } from "./tabs/list.ts";
 import { useTabs } from "./tabs/use-tabs.ts";
 import { usePanelVisits } from "../../panel-visits.ts";
 import { openCard } from "../../kept-cards.ts";
@@ -27,11 +28,11 @@ export function useRightColumn(model: ShellModel, c: ShellContent, compact = fal
   const { railOpen, toggleRail, openWorkerConversation, openAsk } = c;
   const { guard } = useUnsavedGuard();
   const tabs = useTabs(model, c, compact);
-  const { host, position, visits, key, show } = tabs;
+  const { host, position, key, show } = tabs;
   const sideChat = useSideDraft(model, c, tabs);
-  const { open, files, remember, work } = usePanelVisits(model, c, host, null, position, visits, tabs.list.tabs.get("work"));
+  const { open, files, remember, work } = usePanelVisits(model, c, host, null, tabs);
   useLayoutEffect(() => {
-    if (key === "work" && work) position.rememberWork(work.visit);
+    if ((key === "work" || key.startsWith("g:")) && work && !work.denied) position.rememberWork(work.visit);
   }, [key, work, position]);
   const content = availableOf(panelContentOf({ route, railOpen, terminal: key === "terminal", preview: host.activePreview, draft: sideChat.draft }), model, c, files !== null);
   const close = useCallback((onClosed?: () => void) => guard(() => {
@@ -51,10 +52,21 @@ export function useRightColumn(model: ShellModel, c: ShellContent, compact = fal
   const openFiles = (folderId?: number) => {
     if (pmId !== undefined) guard(() => folderId === undefined ? tabs.show("files") : open(pmId, folderId));
   };
+  const workers = useRef(c.railWorkers);
+  useLayoutEffect(() => { workers.current = c.railWorkers; }, [c.railWorkers]);
   const openWorker = useCallback((id: ConversationId) => guard(() => {
+    if (key.startsWith("g:")) {
+      const keys = [...tabs.list.tabs.keys()];
+      let after = key;
+      for (const k of keys.slice(keys.indexOf(key) + 1)) {
+        if (!k.startsWith("w:") || workers.current.find(w => w.conversationId === Number(k.slice(2)))?.taskGroup?.id !== Number(key.slice(2))) break;
+        after = k;
+      }
+      activate(tabs.list, "w:" + id, undefined, false, after);
+    }
     toggleRail(true);
     openWorkerConversation(id);
-  }), [guard, toggleRail, openWorkerConversation]);
+  }), [guard, toggleRail, openWorkerConversation, key, tabs.list]);
   const openInChat = useCallback((id: MessageId | null, isCovered: boolean, card?: string) => guard(() => {
     if (isCovered) {
       work?.reveal?.();

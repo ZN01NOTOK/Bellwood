@@ -7,7 +7,7 @@ import { getSimplePaths } from "xstate/graph";
 import { SETTLE_MS } from "../../src/web/limits.ts";
 import { WORKER_RETENTION_MS } from "../../src/shared/limits.ts";
 import type { StateSnapshot } from "../../src/shared/api.ts";
-import { offGraphDoneTail, workerReportHeader } from "../../src/shared/worker.ts";
+import { workerReportHeader } from "../../src/shared/worker.ts";
 import { COMPUTER_USE, COMPUTER_USE_INVENTORY, COMPUTER_USE_PLUGIN_KEY } from "../sandbox-approval-fixture.ts";
 import { seedScenario, workerReport } from "../ui-polish/seed.ts";
 import { startSideChatServer } from "./side-chat-server.ts";
@@ -55,7 +55,7 @@ async function seed(t: TestContext, dir: string, options: { reportSize?: number;
     const review = (verdict: string, pr = "") => "Inspect quoted fields\n=== 汇报 ===\n状态: 做完了\n摘要: Quotes missing\n结论: " + verdict +
       "\n验证提交: " + "a".repeat(40) + pr + "\n=== 汇报结束 ===";
     const tail = "\n\n" + workerReport("做完了", "All rows checked");
-    const report = options.reportSize ? "".padEnd(options.reportSize - workerReportHeader(c.id, c.title).length - 4 - tail.length - offGraphDoneTail(c.id).length, "Quoted field ") + tail : review("FAIL");
+    const report = options.reportSize ? "".padEnd(options.reportSize - workerReportHeader(c.id, c.title).length - 2 - tail.length, "Quoted field ") + tail : review("FAIL");
     s.reply({ sessionId: s.sessionOf(c.workerConversationId) }, msg.id, [report]);
     s.ledger.hubCall(pm.sessionId, "worker.end", { workerId: c.id });
     s.ids.second = s.ledger.hubCall(pm.sessionId, "worker.start", { ...job, title: "Export receipts", newGroup: "Invoice export", requestId: "d" }).data.worker.taskGroup!.id;
@@ -107,8 +107,9 @@ const row = (page: Page, key: string) => {
   return panel(page).locator('[data-work-row^="conversation:"], [data-work-row^="worker:"]').getByRole("button", { name: new RegExp("#" + id + "\\b") });
 };
 const details = (page: Page, id: number) => row(page, "group:" + id);
-const back = (page: Page) => new URL(page.url()).hash.startsWith("#/w/")
-  ? page.getByRole("tab", { name: "Work" }).click() : button(page, "Back").click();
+const groupTab = (page: Page, id: number) => page.getByRole("tab", { name: new RegExp(" G" + id + "$") });
+const workTab = (page: Page) => page.getByRole("tab", { name: "Work", exact: true });
+const back = (page: Page) => button(page, "Back").click();
 const search = (page: Page) => page.getByLabel("Search work history");
 const offset = (page: Page, key: string) => row(page, key).evaluate(el => el.getBoundingClientRect().top - el.closest(".t-panel-body")!.getBoundingClientRect().top);
 const mark = (item: Locator, state: string) => item.locator('[data-mark="' + state + '"]').waitFor();
@@ -175,16 +176,18 @@ async function checkPath(page: Page, ids: Record<string, number>, path: string[]
         assert.match(await panel(page).innerText(), /Quotes missing/);
         break;
       case "back": {
-        await back(page);
+        if (returns + 1 === path.filter(a => a === "back").length) await workTab(page).click();
+        else if (path.includes("worker")) await groupTab(page, ids.group!).click();
+        else await back(page);
         returns++;
         if (returns === path.filter(a => a === "back").length) {
           await entryButton.and(page.locator(":focus")).waitFor();
           assert.ok(Math.abs(await offset(page, group) - entry) <= 1);
           if (path.includes("history")) assert.equal(await search(page).inputValue(), "Invoice export");
         } else if (path.includes("worker")) {
-          await row(page, worker).and(page.locator(":focus")).waitFor();
+          await focused(groupTab(page, ids.group!));
           assert.ok(Math.abs(await offset(page, worker) - member) <= 1);
-        } else if (returns === 1) await panel(page).getByRole("heading", { name: /Group activity/ }).waitFor();
+        } else if (returns === 1) await panel(page).getByRole("heading", { name: /Activity/ }).waitFor();
         else {
           await row(page, worker).waitFor();
           await panel(page).getByRole("button", { name: "Group activity" }).and(page.locator(":focus")).waitFor();
@@ -235,6 +238,62 @@ export function registerGroupTests(browser: () => Browser, root: string) {
   void it("desktop group changes", { timeout: 30000 }, async t => changes(t, browser(), join(root, "changes")));
   void it("desktop group stale and denied", { timeout: 30000 }, async t => races(t, browser(), join(root, "races")));
   if (process.env.WORK_SCREENSHOTS) void it("group visual matrix", async t => matrix(t, browser(), join(root, "matrix")));
+  void it("reveals the recently used group after closing the last tab in an overflowing panel", async t => {
+    const f = await seed(t, join(root, "overflow-tabs"));
+    for (let i = 0; i < 4; i++) {
+      f.server.ledger.hubCall(f.ids.session!, "worker.start", {
+        task: "Check", title: "Review " + i, newGroup: "Batch " + i, requestId: "batch" + i, noWorktree: true,
+      });
+    }
+    const page = await open(t, browser(), f);
+    const first = groupTab(page, f.ids.group!);
+    await details(page, f.ids.group!).click();
+    for (let i = 0; i < 4; i++) {
+      await workTab(page).click();
+      await button(page, new RegExp("Batch " + i)).click();
+    }
+    const pick = async (name: RegExp) => {
+      await page.getByRole("button", { name: "All tabs" }).click();
+      await page.getByRole("menuitemradio", { name }).click();
+    };
+    await pick(new RegExp(" G" + f.ids.group + "$"));
+    await pick(/Batch 3/);
+    const inView = () => first.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return el.contains(el.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    });
+    assert.equal(await inView(), false);
+    await page.getByRole("button", { name: /^Close Batch 3/ }).click();
+    await focused(first);
+    await row(page, "worker:" + f.ids.c).waitFor();
+    assert.equal(await inView(), true);
+  });
+  void it("reopens a closed group from history and keeps reports out of Work", async t => {
+    const f = await seed(t, join(root, "group-tabs"));
+    const page = await open(t, browser(), f);
+    const { group, c } = f.ids;
+    const tab = groupTab(page, group!);
+    const selected = tab.and(page.locator("[aria-selected=true]"));
+    await details(page, group!).click();
+    await selected.waitFor();
+    await row(page, "worker:" + c).click();
+    await pressStrip(reports(page));
+    await selected.waitFor();
+    await back(page);
+    await reports(page).waitFor();
+    await page.goBack();
+    await selected.waitFor();
+    await page.getByRole("button", { name: "Close Invoice export G" + group }).click();
+    await reports(page).waitFor();
+    assert.equal(await tab.count(), 0);
+    await page.goBack();
+    await selected.waitFor();
+    await panel(page).getByRole("heading", { name: "Reports" }).waitFor();
+    await back(page);
+    await button(page, "Invoice export G" + group).click();
+    await row(page, "worker:" + c).waitFor();
+    assert.equal(await tab.count(), 1);
+  });
   void it("desktop group visits", async t => {
     const f = await seed(t, join(root, "visits"));
     for (const path of paths) {
@@ -282,7 +341,7 @@ async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark
   await live.press("Enter");
   await page.waitForURL(url => url.hash === "#/w/" + ids.conversation);
   await mark(panel(page).locator("header"), "waiting");
-  await back(page);
+  await workTab(page).click();
   await focused(live);
   const group = server.ledger.hubCall(ids.session!, "group.set", {
     newGroup: "Browser trials", requestId: "group", add: [ids.live!, ids.prior!],
@@ -294,8 +353,8 @@ async function flags(t: TestContext, browser: Browser, dir: string, theme: "dark
   await prior.click();
   await panel(page).getByText("Needs a test profile").waitFor();
   await panel(page).getByText("Question: Which profile?").waitFor();
-  await back(page);
-  await back(page);
+  await groupTab(page, group.id).click();
+  await workTab(page).click();
   await done(page).click();
   await search(page).fill("trial");
   await mark(live, "waiting");
@@ -363,7 +422,7 @@ async function liveEvidence(t: TestContext, browser: Browser, dir: string) {
   await old.close();
   await worker(approval).click();
   await mark(panel(page).locator("header"), "needsYou");
-  await back(page);
+  await workTab(page).click();
   await done(page).click();
   await search(page).fill("Check");
   await members();
@@ -392,7 +451,7 @@ async function liveEvidence(t: TestContext, browser: Browser, dir: string) {
   ledger.decideSandboxApproval!(card.id, { decision: "approve", clientId: "approved" });
   await status(approval, "working");
   await status(ids.failed!, "error");
-  await back(page);
+  await workTab(page).click();
   await status(single, "needsYou");
   await scan(page, "live-resolved");
 }
@@ -413,7 +472,7 @@ async function disclosure(t: TestContext, browser: Browser, dir: string) {
   await other.press("Space");
   await button(page, /Export receipts/).waitFor();
   assert.equal(await member.count(), 0);
-  await back(page);
+  await workTab(page).click();
   await focused(other);
   reads.length = 0;
   await group.press("Enter");
@@ -426,11 +485,11 @@ async function disclosure(t: TestContext, browser: Browser, dir: string) {
   await button(page, /Late addition/).waitFor();
   await member.press("Enter");
   await page.waitForURL(url => url.hash === "#/w/" + ids.bConversation);
-  await back(page);
-  await focused(member);
+  await groupTab(page, ids.group!).click();
+  await focused(groupTab(page, ids.group!));
   server.ledger.hubCall(ids.session!, "group.set", { groupId: ids.group!, remove: [added.id] });
   await button(page, /Late addition/).waitFor({ state: "detached" });
-  await back(page);
+  await workTab(page).click();
   await focused(group);
   await button(page, /Late addition/).waitFor();
 }
@@ -625,15 +684,15 @@ async function changes(t: TestContext, browser: Browser, dir: string) {
   await focused(prior);
   await back(page);
   await reports(page).waitFor();
-  await back(page);
-  await focused(a);
-  await back(page);
+  await groupTab(page, groupId).click();
+  await focused(groupTab(page, groupId));
+  await workTab(page).click();
   await done(page).click();
   await search(page).fill("Invoice export");
   await group.click();
   await reviewer.waitFor();
   ledger.hubCall(session, "group.set", { groupId, name: "CSV fields" });
-  await panel(page).getByRole("heading", { name: /CSV fields/ }).waitFor();
+  await page.getByRole("tab", { name: /CSV fields/ }).waitFor();
   await reviewer.click();
   await reports(page).waitFor();
   const records = ledger.taskGroupPage(pmId, { groupId, workerId: ids.c });
@@ -643,12 +702,13 @@ async function changes(t: TestContext, browser: Browser, dir: string) {
   ledger.hubCall(session, "group.set", { groupId: ids.second!, fromGroupId: groupId, add: [ids.c!] });
   await changed;
   await pressStrip(reports(page));
-  await panel(page).getByRole("heading", { name: new RegExp("reports G" + ids.second) }).waitFor();
+  await groupTab(page, ids.second!).and(page.locator("[aria-selected=true]")).waitFor();
+  await panel(page).getByRole("heading", { name: "Reports" }).waitFor();
   await back(page);
-  await back(page);
+  await groupTab(page, groupId).click();
   await a.waitFor();
   await reviewer.waitFor({ state: "detached" });
-  await back(page);
+  await workTab(page).click();
   await focused(group);
   assert.match(await group.innerText(), /Was Invoice export/);
   await group.click();
@@ -664,7 +724,7 @@ async function changes(t: TestContext, browser: Browser, dir: string) {
   await page.getByRole("button", { name: "Show side panel" }).click();
   await back(page);
   await back(page);
-  await back(page);
+  await workTab(page).click();
   await back(page);
   await group.waitFor();
   assert.equal(await search(page).count(), 0);
@@ -676,6 +736,7 @@ async function changes(t: TestContext, browser: Browser, dir: string) {
   for (const type of ["message.delivered", "message.processing"] as const) {
     ledger.applyDriverEvent(workerSession.sessionId, { type, messageIds, at: Date.now() });
   }
+  await page.waitForTimeout(SETTLE_MS);
   await b.click();
   const draft = panel(page).getByRole("textbox", { name: "Message" });
   await draft.fill("Keep my unsent text");
@@ -684,10 +745,10 @@ async function changes(t: TestContext, browser: Browser, dir: string) {
   assert.equal(await draft.count(), 0);
   assert.match(await panel(page).innerText(), /Keep my unsent text/);
   await shot(page, "draft");
-  await back(page);
-  await focused(b);
-  assert.equal(await panel(page).getByRole("region", { name: "Active" }).count(), 0);
-  await back(page);
+  await groupTab(page, groupId).click();
+  await focused(groupTab(page, groupId));
+  assert.equal(await panel(page).getByRole("region", { name: "Active" }).getByRole("listitem").count(), 0);
+  await workTab(page).click();
   await done(page).waitFor();
   await group.getByText("0 active").waitFor();
   ledger.hubCall(session, "group.set", { groupId, status: "closed", requestId: "finish" });
@@ -698,7 +759,7 @@ async function changes(t: TestContext, browser: Browser, dir: string) {
   await old.getByText("Cancelled").waitFor();
   await old.click();
   await panel(page).getByText(/^Ended /).first().waitFor();
-  await back(page);
+  await workTab(page).click();
   await focused(old);
   await search(page).fill("Legacy checks");
   const matches = panel(page).getByRole("region", { name: "Workers" });
@@ -812,7 +873,7 @@ async function readOldHistory(page: Page, ids: Record<string, number>, name: str
   await shot(page, name);
   await old.click();
   await page.waitForURL("**/#/w/" + ids.worker);
-  await back(page);
+  await workTab(page).click();
   await focused(old);
   await back(page);
   await focused(done(page));
@@ -831,8 +892,8 @@ async function recover(t: TestContext, browser: Browser, dir: string, input: "ke
   const page = await open(t, browser, f, 600, "xl", "dark");
   await details(page, groupId).click();
   const active = panel(page).getByRole("region", { name: "Active" });
-  await active.getByRole("button").nth(23).waitFor();
-  assert.equal(await active.getByRole("button").count(), 24);
+  await active.getByRole("listitem").nth(23).waitFor();
+  assert.equal(await active.getByRole("listitem").count(), 24);
   const review = button(page, /Review failed/);
   const events = panel(page).getByRole("listitem");
   const cursors: string[] = [];
@@ -890,7 +951,7 @@ async function scan(page: Page, name: string) {
   assert.ok(result.visible >= 1, name);
   assert.equal(result.missed, 0);
   assert.equal(result.size, 2 * result.root);
-  assert.equal(result.header, 3.5 * result.root);
+  assert.equal(result.header, 2.75 * result.root);
   console.log(JSON.stringify({ name, ...result }));
   await shot(page, name);
 }
@@ -941,8 +1002,8 @@ async function matrix(t: TestContext, browser: Browser, dir: string) {
     await review.click();
     await panel(page).getByRole("button", { name: "View reports" }).waitFor();
     await scan(page, "worker-" + suffix);
-    await back(page);
-    await review.and(page.locator(":focus")).waitFor();
+    await groupTab(page, ids.group!).click();
+    await review.waitFor();
     const after = await offset(page, "worker:" + ids.c);
     assert.ok(Math.abs(before - after) <= 1, JSON.stringify({ suffix, before, after }));
     await button(page, "Group activity").click();
@@ -984,7 +1045,7 @@ async function coexist(t: TestContext, browser: Browser, dir: string) {
   assert.equal(await panel(page).getByRole("region", { name: "Needs you" }).getByRole("button").count(), 1);
   await details(page, ids.group!).click();
   await row(page, "worker:" + ids.c).waitFor();
-  await back(page);
+  await workTab(page).click();
   await done(page).click();
   const prior = panel(page).locator('[data-work-row="graph:' + graphId + '"] button');
   await mark(prior, "done");
@@ -1040,8 +1101,8 @@ async function longHistory(t: TestContext, browser: Browser, dir: string) {
   assert.ok(Math.abs(await offset(page, target) - before) <= 1);
   await a.click();
   await panel(page).getByRole("button", { name: "View reports" }).waitFor();
-  await back(page);
-  await a.and(page.locator(":focus")).waitFor();
+  await workTab(page).click();
+  await focused(a);
   assert.ok(Math.abs(await offset(page, target) - before) <= 1);
   await shot(page, "row-423");
   await body(page).evaluate(el => { el.scrollTop = 0; });
@@ -1093,9 +1154,9 @@ async function retained(t: TestContext, browser: Browser, dir: string) {
   await panel(page).getByText("This Worker left the group").waitFor();
   await back(page);
   await panel(page).getByText(/Older messages were cleared/).waitFor();
-  await back(page);
+  await groupTab(page, groupId).click();
   await panel(page).getByText("No members").waitFor();
-  await panel(page).getByRole("heading", { name: /Invoice export/ }).waitFor();
+  await page.getByRole("tab", { name: /Invoice export/ }).waitFor();
   await shot(page, "empty");
   await panel(page).getByRole("button", { name: "Group activity" }).click();
   await panel(page).getByRole("listitem").filter({ hasText: new RegExp("#" + workerId + ".*Left") }).waitFor();
@@ -1172,7 +1233,7 @@ async function devices(t: TestContext, browser: Browser, dir: string) {
   assert.equal(await panel(page).getByRole("alert").count(), 0);
   await shot(page, "offline");
   offline = false;
-  await panel(page).getByText(/Remote invoices/).first().waitFor({ timeout: 10000 });
+  await page.getByRole("tab", { name: /Remote invoices/ }).waitFor({ timeout: 10000 });
   await visit(prefix + "/w/" + ids.worker);
   await panel(page).getByRole("button", { name: "View reports" }).waitFor();
   old = true;
@@ -1182,7 +1243,7 @@ async function devices(t: TestContext, browser: Browser, dir: string) {
   assert.deepEqual(reads, []);
   assert.equal(await panel(page).getByRole("button", { name: "View reports" }).count(), 0);
   await visit("/c/" + ids["c.primary"]);
-  await panel(page).getByText(/Invoice export/).first().waitFor();
+  await page.getByRole("tab", { name: /Invoice export/ }).waitFor();
   assert.equal(await panel(page).getByText(/Remote invoices/).count(), 0);
 }
 
@@ -1226,6 +1287,7 @@ async function coldWorker(t: TestContext, browser: Browser, dir: string) {
 
 const textOf = (page: Page) => panel(page).locator(".t-prose");
 async function readMore(page: Page) {
+  await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
   const loaded = page.waitForResponse("**/task-groups?*cursor=*");
   await body(page).evaluate(el => { el.scrollTop = el.scrollHeight; });
   await loaded;
@@ -1248,13 +1310,16 @@ async function originalReturn(t: TestContext, browser: Browser, dir: string, tou
   for (const length of [8000, 8025]) {
     await readMore(page);
     await page.waitForFunction("document.querySelector('[data-place=side] .t-prose')?.textContent?.length > 7700");
-    if (length === 8025) await page.waitForFunction("!document.querySelector('[data-place=side] .t-prose')?.textContent?.includes('【系统】')");
+    if (length === 8025) await panel(page).getByText(/All rows checked/).waitFor();
     await worker.focus();
     await body(page).evaluate((el, top) => { el.scrollTop = top; }, touch ? 10 : 40);
     const before = await read();
-    await activate(worker);
+    if (touch) {
+      const box = (await worker.boundingBox())!;
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    } else await activate(worker);
     await reports(page).waitFor();
-    await activate(page.getByRole("tab", { name: "Work" }));
+    await activate(groupTab(page, f.ids.group!));
     await focused(worker);
     await shot(page, (touch ? "touch-report-" : "report-") + length);
     assert.deepEqual(await read(), before);
@@ -1275,14 +1340,14 @@ async function originalReturn(t: TestContext, browser: Browser, dir: string, tou
   await focused(same);
   await back(page);
   await reports(page).waitFor();
-  await back(page);
+  await groupTab(page, f.ids.group!).click();
   await focused(worker);
   assert.equal((await read()).text, full.text);
   for (const status of [404, 403]) {
     await worker.click();
     await reports(page).waitFor();
     await page.route("**/task-groups?*messageId=*", route => route.fulfill({ status, json: {} }), { times: 1 });
-    await back(page);
+    await groupTab(page, f.ids.group!).click();
     await panel(page).getByText(status === 404 ? "This report is gone" : "Work isn’t available").waitFor();
     assert.equal(await textOf(page).count(), 0);
     if (status === 404) {
@@ -1322,7 +1387,7 @@ async function legacyEvidence(t: TestContext, browser: Browser, dir: string) {
   await page.setViewportSize({ width: 960, height: 560 });
   await legacy(0).click();
   await panel(page).getByText(/Quotes missing/).first().waitFor();
-  await back(page);
+  await workTab(page).click();
   await focused(legacy(0));
   await search(page).fill("Validate totals");
   await panel(page).getByRole("region", { name: "Workers" }).waitFor();
@@ -1355,7 +1420,7 @@ async function reportWindow(t: TestContext, browser: Browser, dir: string) {
   await worker.press("Enter");
   await reports.waitFor();
   cursors.length = 0;
-  await back(page);
+  await groupTab(page, f.ids.group!).click();
   await focused(worker);
   assert.deepEqual(cursors.slice(0, 8), lastWindow);
   await page.waitForFunction("document.querySelector('[data-place=side] .t-prose')?.textContent?.startsWith('Quoted field')");
@@ -1371,7 +1436,7 @@ async function reportWindow(t: TestContext, browser: Browser, dir: string) {
   await reports.waitFor();
   await page.route("**/task-groups?*cursor=*", route => route.fulfill({ status: 400, json: {} }), { times: 1 });
   cursors.length = 0;
-  await back(page);
+  await groupTab(page, f.ids.group!).click();
   await textOf(page).waitFor();
   assert.deepEqual(cursors, [lastWindow[0], null]);
   assert.match((await textOf(page).textContent())!, /^Quoted field/);
@@ -1410,7 +1475,7 @@ async function finalEnd(t: TestContext, browser: Browser, dir: string) {
   await page.unroute(match);
   await page.keyboard.press("Enter");
   await row(page, "worker:" + f.ids.b).waitFor();
-  await back(page);
+  await workTab(page).click();
   await focused(group);
 }
 
@@ -1455,14 +1520,14 @@ async function retryGroup(t: TestContext, browser: Browser, dir: string, input: 
   assert.ok(await original.evaluate(el => el.isConnected && el.matches(":focus")));
   await checkReturn(target);
   await page.keyboard.press("Enter");
-  await panel(page).getByRole("heading", { name: new RegExp("G" + ids.group + "$") }).waitFor();
+  await page.getByRole("tab", { name: new RegExp("G" + ids.group + "$") }).waitFor();
 }
 
 async function fullWindow(t: TestContext, browser: Browser, dir: string) {
   const { page, ledger, ids } = await idleCases(t, browser, dir, 160);
   const last = ids.second! + 160;
   for (let i = 2; i <= 8; i++) {
-    await readMore(page);
+    if (!await details(page, last - 20 * i + 1).count()) await readMore(page);
     await details(page, last - 20 * i + 1).waitFor();
   }
   const id = last - 19;
@@ -1483,7 +1548,7 @@ async function fullWindow(t: TestContext, browser: Browser, dir: string) {
     assert.ok(await original.evaluate(el => el.isConnected && el.matches(":focus")));
     await checkReturn(target);
     await page.keyboard.press("Enter");
-    await panel(page).getByRole("heading", { name: new RegExp("G" + id + "$") }).waitFor();
+    await page.getByRole("tab", { name: new RegExp("G" + id + "$") }).waitFor();
   } finally { release.resolve(); }
 }
 
@@ -1521,7 +1586,7 @@ async function focusedEnd(t: TestContext, browser: Browser, dir: string, count: 
   await page.keyboard.press("Enter");
   if (mode === "worker") return panel(page).getByRole("heading", { name: /Translate column names/ }).waitFor();
   await row(page, "worker:" + ids.b).waitFor();
-  await back(page);
+  await workTab(page).click();
   await focused(group);
   await checkReturn(group);
 }

@@ -168,14 +168,15 @@ export function MenuDownload({ name, file }: { name: string; file: { readonly ur
 }
 
 /** A row of a menu that picks one of several. */
-export function MenuChoice({ checked, name, icon, end, title, disabled = false, onSelect }: MenuRowProps & {
+export function MenuChoice({ checked, name, icon, end, title, wrap, disabled = false, onSelect }: MenuRowProps & {
   checked: boolean;
+  wrap?: boolean;
   /** More about it, under the pointer. */
   title?: string | undefined;
 }) {
   const phone = useMobileShell();
   return (
-    <MenuPrimitive.CheckboxItem className="t-menu-row" role="menuitemradio" title={title} data-phone={phone || undefined} checked={checked} disabled={disabled} onSelect={onSelect}>
+    <MenuPrimitive.CheckboxItem className="t-menu-row" role="menuitemradio" data-wrap={wrap || undefined} title={title} data-phone={phone || undefined} checked={checked} disabled={disabled} onSelect={onSelect}>
       <RowParts icon={icon} name={name} end={end} checked={checked} />
     </MenuPrimitive.CheckboxItem>
   );

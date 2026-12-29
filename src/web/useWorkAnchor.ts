@@ -155,7 +155,7 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
     if (!ready && (!live || !focus)) return;
     pending.current = ready ? undefined : anchor;
     // Rows replaced later under a reader who is already here must not take the focus from another field.
-    const mayFocus = placed.current !== visit || document.activeElement === null || document.activeElement === document.body;
+    const mayFocus = !(visit.target.view === "group" && document.activeElement?.matches('[role="tab"]')) && (placed.current !== visit || document.activeElement === null || document.activeElement === document.body);
     if (ready) placed.current = visit;
     const { row, target } = placeOf(body, anchor, !!list?.newer, visit.target.view === "original");
     held.current = undefined;

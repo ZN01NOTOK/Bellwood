@@ -42,12 +42,11 @@ function useActivityButton(access: WorkAccess) {
 }
 
 /** Everybody in a group: who is still at work, in one order, and who has finished. */
-export function GroupMembers({ access, groupId, workers, deviceName, onBack, onClose, onOpenWorker }: {
+export function GroupMembers({ access, groupId, workers, deviceName, onClose, onOpenWorker }: {
   access: WorkAccess;
   groupId: number;
   workers: readonly WorkerEntry[];
   deviceName: string;
-  onBack: (() => void) | undefined;
   onClose: () => void;
   onOpenWorker: (conversationId: number) => void;
 }) {
@@ -86,9 +85,8 @@ export function GroupMembers({ access, groupId, workers, deviceName, onBack, onC
     <TargetPanel
       title={title}
       bodyRef={bodyRef}
-      onBack={onBack}
+      hideHeading
       onClose={onClose}
-      actions={<TargetIconButton ref={activityButton} aria-label="Group activity" onClick={openActivity}><History /></TargetIconButton>}
       strip={notice && (
         <div ref={stripRef}>
           <Strip id={notice.id} action={{ label: "Try again", onClick: notice.retry, busy: notice.busy }} onDismiss={notice.dismiss}>Couldn’t refresh this group</Strip>
@@ -96,20 +94,18 @@ export function GroupMembers({ access, groupId, workers, deviceName, onBack, onC
       )}
     >
       {!shown && <WorkUnread online={access.online} deviceName={deviceName} failed={active.failed || history.failed ? "Can’t load this group" : null} onRetry={retry} />}
+      <section aria-label="Active">
+        <GroupTitle flush name="Active" end={String(working.length)} action={<TargetIconButton ref={activityButton} aria-label="Group activity" onClick={openActivity}><History /></TargetIconButton>} />
+        <ul>
+          {working.map(({ key, name, conversationId, fact }) => (
+            <MemberRow key={key} name={name} state={fact.state} end={fact.end} timed={fact.timed} conversationId={conversationId} markRow={rowRef(key)} onOpenWorker={onOpenWorker} />
+          ))}
+        </ul>
+      </section>
       {shown && working.length === 0 && ended.length === 0 && <Empty>No members</Empty>}
-      {working.length > 0 && (
-        <section aria-label="Active">
-          <GroupTitle flush name="Active" end={String(working.length)} />
-          <ul>
-            {working.map(({ key, name, conversationId, fact }) => (
-              <MemberRow key={key} name={name} state={fact.state} end={fact.end} timed={fact.timed} conversationId={conversationId} markRow={rowRef(key)} onOpenWorker={onOpenWorker} />
-            ))}
-          </ul>
-        </section>
-      )}
       {shown && ended.length > 0 && (
         <section aria-label="History">
-          <GroupTitle flush={working.length === 0} name="History" end={shown.history.first?.total?.toString()} />
+          <GroupTitle name="History" end={shown.history.first?.total?.toString()} />
           <MoreFailed list={shown.history} side="previous" />
           <ul>
             {ended.map(({ key, name, conversationId, fact }) => (

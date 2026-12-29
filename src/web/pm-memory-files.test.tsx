@@ -216,6 +216,17 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     const box = await editMemory();
     await user.type(box, "\n- [[rule] Unsaved edit");
 
+    const all = screen.getByRole("button", { name: "All tabs" });
+    await user.click(all);
+    await user.click(screen.getByRole("menuitemradio", { name: "Memory" }));
+    await waitFor(() => expect(all).toHaveFocus());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "MEMORY.md" })).toBe(box);
+    await user.click(all);
+    await user.click(screen.getByRole("menuitemradio", { name: "Work" }));
+    const switchDialog = await screen.findByRole("alertdialog", { name: "Discard" });
+    await pointerClick(within(switchDialog).getByRole("button", { name: "Keep editing" }));
+
     await user.click(screen.getByRole("button", { name: "Back" }));
     const backDialog = await screen.findByRole("alertdialog", { name: "Discard" });
     await pointerClick(within(backDialog).getByRole("button", { name: "Keep editing" }));

@@ -78,6 +78,7 @@ function* keywordsPage(
   const hits: HubSearchHit[] = [];
   const labels = keywords.map((w, i) => `“${w}”${counts[i]} 处`).join("、");
   const header = [
+    state.literalOnly && "索引容量不足，按来源顺序分批做字面匹配，不含分词和词形扩展。",
     uncertain && "另有决定人未确认的拍板记录，请用 --scope chat 核实。",
     total ? `搜到 ${total} 处（直接 ${direct}，扩展 ${total - direct}）。${labels}` : `没有搜到匹配记录。${labels}`,
     scope !== "workers" && `按号核对：${HUB_COMMAND} search --at <编号>。浏览：${HUB_COMMAND} search --scope ${scope === "user" ? "user" : "chat"}`,
@@ -108,7 +109,8 @@ function* keywordsPage(
   state.offset += hits.length;
   const cursor = state.offset < total ? pages.encode(state) : undefined;
   if (cursor) lines.push(more + cursor);
-  return { text: lines.join("\n"), data: { mode: "search", scope, total, direct, counts, hits, truncated: !!cursor, cursor } };
+  return { text: lines.join("\n"), data: { mode: "search", scope, total, direct, counts, hits, truncated: !!cursor, cursor,
+    ...(state.literalOnly && { literalOnly: true }) } };
 }
 
 export function* runLedgerSearch(

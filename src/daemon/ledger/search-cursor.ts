@@ -8,6 +8,7 @@ import { fail, type LedgerContext } from "./context.ts";
 
 export type ReadQuery = Exclude<HubArgs<"search">, { keywords: string[] } | { cursor: string }>;
 export interface KeywordWindow {
+  literalOnly?: true;
   keywords: string[]; scope: import("../../shared/hub.ts").SearchScope; limit: number;
   ceiling: number; worker: number; offset: number; expires: number; version: string;
 }

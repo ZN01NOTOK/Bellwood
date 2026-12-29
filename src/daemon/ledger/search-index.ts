@@ -5,6 +5,7 @@ import {
 import { fail, type LedgerContext } from "./context.ts";
 import type { KeywordWindow, Reader } from "./search-cursor.ts";
 import { ranker, type Request, type Response } from "./search-rank.ts";
+import { scanLiteral } from "./search-scan.ts";
 import { sources, type Source } from "./search-sources.ts";
 
 function channel() {
@@ -58,8 +59,12 @@ export function clearIndex(ctx: LedgerContext, session?: number) {
   }
 }
 
-function* fill(ctx: LedgerContext, reader: Reader, state: KeywordWindow, key: string, send: (request: Request) => Generator<void | Promise<void>, Response>) {
-  if ((yield* send({ start: key, corpus: JSON.stringify([reader, state.scope]) })) === "build") {
+type Send = (request: Request) => Generator<void | Promise<void>, Response>;
+
+function* indexed(ctx: LedgerContext, reader: Reader, state: KeywordWindow, key: string, send: Send) {
+  const start = yield* send({ start: key, corpus: JSON.stringify([reader, state.scope]) });
+  if (start !== "ready") {
+    if (start !== "build") return start;
     let batch: Source[] = [];
     let bytes = 0;
     for (const doc of sources(ctx.db, reader, state)) {
@@ -69,19 +74,31 @@ function* fill(ctx: LedgerContext, reader: Reader, state: KeywordWindow, key: st
       }
       const size = Buffer.byteLength(doc.text);
       if (batch.length && (batch.length >= HUB_SEARCH_READ_BATCH || bytes + size > HUB_SEARCH_READ_BYTES)) {
-        yield* send({ batch });
+        const status = yield* send({ batch });
+        if (status !== "added") return status;
         batch = [];
         bytes = 0;
       }
       batch.push(doc);
       bytes += size;
     }
-    yield* send({ batch });
+    const status = yield* send({ batch });
+    if (status !== "added") return status;
   }
   const { keywords, limit, offset } = state;
-  const result = yield* send({ keywords, limit, offset });
-  if (typeof result === "string") throw fail("conflict", "索引状态有变化，请重试");
-  return result;
+  return yield* send({ keywords, limit, offset });
+}
+
+function* fill(ctx: LedgerContext, reader: Reader, state: KeywordWindow, key: string, send: Send) {
+  if (!state.literalOnly) {
+    const result = yield* indexed(ctx, reader, state, key, send);
+    if (typeof result !== "string") return result;
+    if (result === "corrupt") throw fail("conflict", "全文索引损坏，已丢弃，请重试");
+    if (result !== "full") throw fail("conflict", "索引状态有变化，请重试");
+    if (state.offset) throw fail("conflict", "索引容量不足，排序已变化，请重新运行原关键词查询");
+    state.literalOnly = true;
+  }
+  return yield* scanLiteral(sources(ctx.db, reader, state), state);
 }
 
 export function* ranked(ctx: LedgerContext, reader: Reader, state: KeywordWindow, key: string, threaded: boolean) {

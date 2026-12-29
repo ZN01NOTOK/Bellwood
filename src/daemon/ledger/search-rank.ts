@@ -44,7 +44,9 @@ export type Ranked = {
   version: string; uncertain: boolean; total: number; direct: number; counts: number[];
   matches: (Ref & { hash: string; exact: number; mask: number })[];
 };
-export type Response = Ranked | "ready" | "build" | "added";
+export type Response = Ranked | "ready" | "build" | "added" | "full" | "corrupt";
+
+const SQLITE_FULL = 13, SQLITE_CORRUPT = 11, SQLITE_NOTADB = 26;
 
 function build() {
   const db = openDatabase(":memory:");
@@ -136,8 +138,11 @@ export function ranker() {
   }
   let building: string;
   let corpus: string;
-  function run(request: Request): Response {
+  let full: string | undefined;
+  function execute(request: Request): Response {
     if ("start" in request) {
+      if (request.start === full) return "full";
+      full = undefined;
       if (request.start === key) return "ready";
       if (corpus !== request.corpus) close();
       corpus = request.corpus;
@@ -155,6 +160,25 @@ export function ranker() {
     const result = current.rank(request.keywords, request.limit, request.offset);
     key = building;
     return result;
+  }
+
+  function run(request: Request): Response {
+    try {
+      return execute(request);
+    } catch (error) {
+      close();
+      const code = (error as { errcode?: number } | null)?.errcode;
+      if (typeof code !== "number") throw error;
+      switch (code & 0xff) {
+        case SQLITE_FULL:
+          if (!("keywords" in request)) full = building;
+          return "full";
+        case SQLITE_CORRUPT:
+        case SQLITE_NOTADB:
+          return "corrupt";
+        default: throw error;
+      }
+    }
   }
   return { run, close };
 }

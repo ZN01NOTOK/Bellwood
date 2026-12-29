@@ -98,9 +98,9 @@ export const API_PATHS = {
   customizedCapabilities: "/api/capabilities/customized",
   projectSetupCommand: (projectId: ProjectId) => `/api/projects/${projectId}/setup-command`,
   projectRoles: (projectId: ProjectId, includeArchived?: boolean) =>
-    `/api/projects/${projectId}/roles${includeArchived ? "?includeArchived=1" : ""}`,
-  projectRole: (projectId: ProjectId, roleId: WorkerRoleId) => `/api/projects/${projectId}/roles/${roleId}`,
-  projectRoleRestore: (projectId: ProjectId, roleId: WorkerRoleId) => `/api/projects/${projectId}/roles/${roleId}/restore`,
+    `/api/projects/${projectId}/roles?v=2${includeArchived ? "&includeArchived=1" : ""}`,
+  projectRole: (projectId: ProjectId, roleId: WorkerRoleId) => `/api/projects/${projectId}/roles/${roleId}?v=2`,
+  projectRoleRestore: (projectId: ProjectId, roleId: WorkerRoleId) => `/api/projects/${projectId}/roles/${roleId}/restore?v=2`,
   memoryFiles: (owner: MemoryOwner) => `/api/memory/${memoryOwnerKey(owner)}/files`,
   memoryFile: (owner: MemoryOwner, path: string) =>
     `/api/memory/${memoryOwnerKey(owner)}/files/${path.split("/").map(encodeURIComponent).join("/")}`,

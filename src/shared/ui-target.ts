@@ -8,6 +8,7 @@ const rem = (px: number): number => px / 16;
 // hairline sits between rows, rim outlines controls and cards, and edge marks a field in use, a switch that is off and an open step.
 const LIGHT = {
   lightbox: "#0c0c0c",
+  uploadShimmer: "rgb(224 224 224 / 0.55)",
   ink: "#171717",
   body: "#282828",
   link: "#1852ac",
@@ -42,6 +43,7 @@ export type TargetColor = keyof typeof LIGHT;
 
 const DARK = {
   lightbox: "#0c0c0c",
+  uploadShimmer: "rgb(224 224 224 / 0.55)",
   ink: "#efefef",
   body: "#e4e4e4",
   link: "#91b8ff",

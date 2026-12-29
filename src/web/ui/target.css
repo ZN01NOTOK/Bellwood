@@ -106,6 +106,7 @@
   --t-ease-settle: cubic-bezier(0.42, 0, 0.58, 1);
 
   --t-lightbox: #0c0c0c;
+  --t-upload-shimmer: rgb(224 224 224 / 0.55);
   --t-ink: #171717;
   --t-body: #282828;
   --t-link: #1852ac;
@@ -142,6 +143,7 @@
   & .t-window[data-width="image"],
   &[data-ui-theme="dark"] {
     --t-lightbox: #0c0c0c;
+    --t-upload-shimmer: rgb(224 224 224 / 0.55);
     --t-ink: #efefef;
     --t-body: #e4e4e4;
     --t-link: #91b8ff;
@@ -1189,7 +1191,7 @@ iframe.t-inline-file[sandbox] { color-scheme: light; background: Canvas; }
 .t-image:is([data-size="reply"], [data-size="own"], [data-size="small"]) { border: 1px solid var(--t-rim); }
 .t-image:is([data-size="own"], [data-size="small"], [data-state="failed"], [data-state="again"]) { background: var(--t-own); }
 .t-image[data-size="thumb"] { position: relative; width: 2.25rem; height: 2.25rem; border-radius: var(--t-radius-attachment); }
-.t-image .status-shimmer-mask { background: rgb(224 224 224 / 0.55); }
+.t-image .status-shimmer-mask { background: var(--t-upload-shimmer); }
 .t-image > img { width: 100%; max-width: none; height: 100%; object-fit: cover; }
 .t-image:is([data-size="own"], [data-size="small"]) > img { object-fit: scale-down; }
 /* A picture that comes at once does not flash gray first, and no browser writes its name into the frame. */

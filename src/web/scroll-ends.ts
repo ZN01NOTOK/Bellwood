@@ -4,6 +4,9 @@ type View = Pick<Element, "scrollTop" | "scrollHeight" | "clientHeight">;
 
 export const scrollRange = (view: Pick<View, "scrollHeight" | "clientHeight">): number => Math.max(0, view.scrollHeight - view.clientHeight);
 
+/** The desktop log extends behind the composer by its bottom padding. */
+export const readableHeight = (log: HTMLElement): number => log.clientHeight - (parseFloat(getComputedStyle(log).paddingBottom) || 0);
+
 /** WebKit reports positions past both ends while a view bounces. This is the one where it comes to rest. */
 export const restingTop = (view: View): number => Math.max(0, Math.min(view.scrollTop, scrollRange(view)));
 

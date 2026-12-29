@@ -115,16 +115,18 @@ describe("MessageList virtual rows", () => {
     expect(screen.getByText(sent.text).closest("[data-index]")).toBe(measured);
   });
 
-  it("jumping to an unmounted message scrolls its row into the window, then centers the message itself and highlights it", () => {
+  it.each([0, 20])("centers and highlights an unmounted message with %ipx of the log behind the composer", (overlap) => {
     const messages = conversation(300);
     const view = render(list(messages));
+    const log = screen.getByRole("log");
+    log.style.paddingBottom = `${overlap}px`;
     expect(document.querySelector('[data-message-id="150"]')).toBeNull();
     view.rerender(list(messages, { id: 150, n: 1 }));
     const target = document.querySelector('[data-message-id="150"]');
     expect(target).not.toBeNull();
     expect(target).toHaveAttribute("data-highlighted", "true");
     const rowTop = Number.parseFloat(/translateY\((.+)px\)/.exec(target!.closest<HTMLElement>("[data-index]")!.style.transform)![1]!);
-    expect(rowTop - screen.getByRole("log").scrollTop).toBe(viewportPx / 2);
+    expect(rowTop - log.scrollTop).toBe((viewportPx - overlap) / 2);
   });
 
   it("centers the first unmounted ask after the earlier page shifts its row index", () => {

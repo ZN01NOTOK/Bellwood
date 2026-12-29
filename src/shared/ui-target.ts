@@ -372,8 +372,8 @@ export const TARGET_RULES = [
   },
   {
     id: "target:scrolling",
-    rule: "Everything that scrolls takes useScrollArea. Its bar shows while it moves and goes away soon after, without a track. The desktop message editor stays clear at both edges. Other content fades over scroll.fade at each edge that it goes on past, and stays whole at an edge where it ends. scroll.fade is shorter than a line of text, so no line is gray as a whole. What scrolls ends right at what stands over or under it. At the bottom of a conversation, opacity rises quadratically from zero at the outer rim of the message box to full over the same distance, and the space over the box belongs to the end of the content. The body of a panel goes up into its header by header.under.",
-    never: ["A scroll bar that stays", "Content cut hard at an edge", "An empty band between the fade and what it meets", "Overflow that a screen sets for itself"],
+    rule: "Everything that scrolls takes useScrollArea. Its bar shows while it moves and goes away soon after, without a track. The desktop message editor stays clear at both edges. Conversations scroll at full opacity behind the rounded top of the message box and keep the last line above it. At other edges, content fades over scroll.fade if it continues past the edge and stays whole if it ends there. scroll.fade is shorter than a line of text, so no line is gray as a whole. Fades meet the surfaces above and below the content. The body of a panel goes up into its header by header.under.",
+    never: ["A scroll bar that stays", "Content cut hard at an edge that should fade", "An empty band between the fade and what it meets", "Overflow that a screen sets for itself"],
     retires: [],
   },
   {

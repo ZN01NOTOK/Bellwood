@@ -81,7 +81,7 @@ export function snippetOf(text: string, keywords: readonly string[], size = HUB_
   return `${from > 0 ? "…" : ""}${chars.slice(from, to).join("").trim()}${to < chars.length ? "…" : ""}`;
 }
 
-function pmConversationIdOf(ctx: LedgerContext, pmId: PmId): ConversationId | null {
+export function pmConversationIdOf(ctx: LedgerContext, pmId: PmId): ConversationId | null {
   return ctx.db.get<{ id: ConversationId }>("SELECT id FROM conversations WHERE kind = 'pm' AND pm_id = ? ORDER BY id LIMIT 1", pmId)?.id ?? null;
 }
 
@@ -406,11 +406,11 @@ function searchByKeywords(
   };
 }
 
-export function runLedgerSearch(
+export function* runLedgerSearch(
   ctx: LedgerContext,
   caller: { id: number; generation: number; pmId: PmId; role: AgentRole },
   args: HubArgs<"search">,
-): HubResult<"search"> {
+): Generator<void, HubResult<"search">> {
   const pm = caller.role === "pm";
   if ("keywords" in args) {
     if (Object.keys(args).some(k => !["keywords", "scope", "limit"].includes(k))) {
@@ -419,6 +419,13 @@ export function runLedgerSearch(
     return searchByKeywords(ctx, caller.pmId, pm, args);
   }
   const conversation = pmConversationIdOf(ctx, caller.pmId);
+  if (!ctx.db.get(
+    `SELECT 1 FROM agent_sessions s LEFT JOIN workers w ON w.id=s.worker_id
+     WHERE s.id=? AND s.status!='ended' AND (s.worker_id IS NULL OR w.status!='ended')
+       AND NOT EXISTS (SELECT 1 FROM agent_sessions WHERE conversation_id=s.conversation_id AND generation>s.generation)
+       AND NOT EXISTS (SELECT 1 FROM pm_archives WHERE pm_id=?)`, caller.id, caller.pmId)) {
+    throw fail("forbidden", "当前会话不可查阅或续页");
+  }
   if (conversation === null) throw fail("not_found", "当前对话不可查阅");
-  return readSearch(ctx, { started: performance.now(), session: caller.id, generation: caller.generation, conversation, pm }, args);
+  return yield* readSearch(ctx, { session: caller.id, generation: caller.generation, conversation, pm }, args);
 }

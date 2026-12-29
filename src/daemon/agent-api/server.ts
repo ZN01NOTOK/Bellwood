@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { searchBodySchema } from "../../shared/search-input.ts";
 import { validateTriggerEvent } from "../../shared/trigger-event.ts";
 import { checkWorkerInput, groupIds, groupTarget, nameField, taskField, workerIdField, workerSchemas } from "../worker-input.ts";
@@ -59,6 +60,7 @@ export interface AgentApiOptions {
   ledger: Pick<
     Ledger,
     | "hubCall"
+    | "searchBatches"
     | "resolveTerminalHubTarget"
     | "reconcileHubBranches"
     | "sessionRole"
@@ -783,6 +785,19 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
       if (context === null || closing.signal.aborted) return shuttingDown(reply);
       // Prepares (large copies, git probes) take time, so check the token again before calling the ledger.
       if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
+      if (command === "search" && !("keywords" in body) && ledger.searchBatches) {
+        const read = ledger.searchBatches(auth.sessionId, body as never);
+        let step = read.next();
+        while (!step.done) {
+          await setImmediate();
+          if (closing.signal.aborted) return shuttingDown(reply);
+          if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
+          step = read.next();
+        }
+        if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
+        reportHealth(null);
+        return send(reply, { ok: true, ...step.value });
+      }
       const result = ledger.hubCall(auth.sessionId, command, body as never, context);
       // Status can run repository filters. Only probe after the Worker and its execution have committed.
       if (opts.workerExit?.enroll && command === "worker.start" && context.workspace?.kind === "ok" &&

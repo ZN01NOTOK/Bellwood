@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { HUB_REQUEST_TIMEOUT_MS, HUB_SEARCH_DEFAULT_AROUND, HUB_SEARCH_READ_BATCH, HUB_SEARCH_WINDOW_CARDS } from "../../shared/limits.ts";
+import { HUB_SEARCH_DEFAULT_AROUND, HUB_SEARCH_READ_BATCH, HUB_SEARCH_READ_BYTES, HUB_SEARCH_PAGE_BYTES, HUB_SEARCH_VIEW_MESSAGES, HUB_SEARCH_VIEW_REPLIES } from "../../shared/limits.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
 import type { MessageDbRow } from "./rows.ts";
 import { searchChatPage, type SearchChat } from "./search-chat.ts";
-import { restart, type Position, type Reader, type SearchWindow } from "./search-cursor.ts";
+import { restart, type Position, type Reader, type SearchView, type SearchWindow } from "./search-cursor.ts";
 
 export interface ReadEvent {
   position: Position;
@@ -24,43 +24,32 @@ function lookup(db: Db, reader: Reader, id: number) {
   return row;
 }
 
-function* scan(db: Db, reader: Reader, lo: number, hi: number, reverse = false, source: "chat" | "cards" | "user" = "chat") {
-  const filter = source === "cards" ? `AND meta IS NOT NULL AND (
-    (sender='agent' AND instr(meta,'needsUser')) OR (sender='system' AND instr(meta,'router')) OR instr(meta,'\\u'))` :
-    source === "user" ? "AND sender='user'" : "";
+function* scan(db: Db, reader: Reader, lo: number, hi: number, reverse = false, ordinaryFrom = lo, owner = false) {
+  const order = reverse ? "DESC" : "ASC";
   while (lo <= hi) {
-    const rows = db.all<MessageDbRow>(
-      `SELECT * FROM messages WHERE conversation_id=? AND kind='text' AND id BETWEEN ? AND ?
-       ${filter}
-       ORDER BY id ${reverse ? "DESC" : "ASC"} LIMIT ?`, reader.conversation, lo, hi, HUB_SEARCH_READ_BATCH);
-    if (performance.now() - reader.started > HUB_REQUEST_TIMEOUT_MS) {
-      throw fail("conflict", "查询时间过长，请重试或用 --at 缩小范围");
+    const page = db.all<{ id: number; sender: string; decision: number; size: number | null }>(
+      `SELECT id, sender, CASE WHEN kind='text' AND status IS NOT 'cancelled'
+         THEN octet_length(text)+coalesce(octet_length(meta),0) END AS size,
+         CASE WHEN sender!='user' AND meta IS NOT NULL AND kind='text'
+         THEN instr(meta,'needsUser') OR instr(meta,'router') OR instr(meta,'\\u') ELSE 0 END AS decision
+       FROM messages WHERE conversation_id=? AND id BETWEEN ? AND ? ORDER BY id ${order} LIMIT ?`,
+      reader.conversation, lo, hi, HUB_SEARCH_READ_BATCH);
+    if (!page.length) return;
+    let bytes = 0;
+    const ids: number[] = [];
+    for (const { id, size, sender, decision } of page) {
+      if (size !== null && (decision || (id >= ordinaryFrom && (!owner || sender === "user")))) {
+        if (ids.length && bytes + size > HUB_SEARCH_READ_BYTES) break;
+        bytes += size;
+        ids.push(id);
+      }
+      if (reverse) hi = id - 1;
+      else lo = id + 1;
     }
-    yield* searchChatPage(db, rows, reader.pm);
-    if (rows.length < HUB_SEARCH_READ_BATCH) break;
-    if (reverse) hi = rows.at(-1)!.id - 1;
-    else lo = rows.at(-1)!.id + 1;
+    yield ids.length ? db.all<MessageDbRow>(
+      `SELECT * FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND conversation_id=? ORDER BY id ${order}`,
+      JSON.stringify(ids), reader.conversation) : [];
   }
-}
-
-function* cards(db: Db, reader: Reader, state: SearchWindow) {
-  if (state.cardIds) {
-    for (let i = 0; i < state.cardIds.length; i += HUB_SEARCH_READ_BATCH) {
-      const ids = state.cardIds.slice(i, i + HUB_SEARCH_READ_BATCH);
-      const rows = db.all<MessageDbRow>(
-        "SELECT * FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND conversation_id=? ORDER BY id",
-        JSON.stringify(ids), reader.conversation);
-      yield* searchChatPage(db, rows, reader.pm);
-    }
-    return;
-  }
-  const ids: number[] = [];
-  for (const row of scan(db, reader, 1, state.ceiling, false, "cards")) {
-    if (!row.label || row.where !== "pm") continue;
-    if (ids.length <= HUB_SEARCH_WINDOW_CARDS) ids.push(row.id);
-    yield row;
-  }
-  if (ids.length <= HUB_SEARCH_WINDOW_CARDS) state.cardIds = ids;
 }
 
 function verify(state: SearchWindow, version: string) {
@@ -76,35 +65,40 @@ function answerRow(row: SearchChat, owner: boolean): SearchChat {
   };
 }
 
-export function contextEvents(db: Db, reader: Reader, state: SearchWindow, at: number, answer = false, around = HUB_SEARCH_DEFAULT_AROUND) {
+export function* contextEvents(db: Db, reader: Reader, state: SearchWindow, at: number, answer = false, around = HUB_SEARCH_DEFAULT_AROUND) {
   const card = lookup(db, reader, at);
   if (answer && !card.answer) throw fail("not_found", "该消息不可查阅");
   const target = answer ? answerRow(card, false) : card;
   const anchor = answer ? replyPosition(db, reader.conversation, card, state.ceiling) : undefined;
   const center = anchor && anchor[1] !== 2 ? anchor[0] : at;
-  function neighbors(before: boolean) {
+  function* neighbors(before: boolean) {
     const items: SearchChat[] = [];
     if (around) {
       const left = anchor?.[1] === 1 ? center : center - 1;
-      for (const row of scan(db, reader, before ? 1 : center + 1, before ? left : state.ceiling, before)) {
-        if (row.id === card.noticeId) continue;
-        if (answer && row.id === at) row.answer = undefined;
-        items.push(row);
-        if (items.length === around) break;
+      for (const batch of scan(db, reader, before ? 1 : center + 1, before ? left : state.ceiling, before)) {
+        for (const row of searchChatPage(db, batch, reader.pm)) {
+          if (row.id === card.noticeId) continue;
+          if (answer && row.id === at) row.answer = undefined;
+          items.push(row);
+          if (items.length === around) return items;
+        }
+        yield;
       }
     }
     return items;
   }
-  const rows = [target, ...neighbors(true).reverse(), ...neighbors(false)];
+  const rows = [target, ...(yield* neighbors(true)).reverse(), ...(yield* neighbors(false))];
   const linked = new Set(rows.map(row => row.original?.id));
   const hash = createHash("sha256");
-  const events = rows.map((row, i) => {
+  const events: ReadEvent[] = [];
+  for (const [i, row] of rows.entries()) {
     if (linked.has(row.id)) row.answer = undefined;
     const text = [row.text, row.answer?.label, row.answer?.text].filter(Boolean).join("\n");
     const event: ReadEvent = { row: { ...row, text }, target: !i, reply: !i && answer, position: [i, 0, 0, 0] };
-    hash.update(JSON.stringify(event));
-    return event;
-  });
+    hash.update(JSON.stringify([row.id, row.createdAt, row.where, row.label, row.lookup, text]));
+    events.push(event);
+    if (rows.length > 1) yield;
+  }
   verify(state, hash.digest("base64url"));
   return events.slice(state.position?.[0] ?? 0);
 }
@@ -118,51 +112,104 @@ function replyPosition(db: Db, conversation: number, row: SearchChat, ceiling: n
   return [Math.max(row.id, earlier?.id ?? 0), 1, at, row.id];
 }
 
-export function timeline(db: Db, reader: Reader, state: SearchWindow, limit: number) {
-  const { query, position, ceiling } = state;
+function messagePosition(id: number): Position {
+  return [id, 0, 0, id];
+}
+
+function trim(positions: Position[], resume: Position, max: number) {
+  positions.sort(compare);
+  const start = positions.findIndex(p => compare(p, resume) >= 0);
+  positions.splice(0, start === -1 ? positions.length : start);
+  positions.splice(max);
+}
+
+export function checkBounds(db: Db, reader: Reader, query: SearchWindow["query"]) {
+  if ("at" in query) {
+    lookup(db, reader, query.at);
+    lookup(db, reader, query.end!);
+  } else if (query.after) lookup(db, reader, query.after);
+}
+
+function messageStart(ids: number[], position: Position) {
+  return ids.findIndex(id => id > position[0] || (id === position[0] && !position[1] && id === position[3]));
+}
+
+export function* buildView(db: Db, reader: Reader, state: SearchWindow, revision: string, limit: number) {
+  const { query, ceiling } = state;
   const owner = "scope" in query && query.scope === "user";
   const start = "at" in query ? query.at : query.after ?? 0;
   const end = "at" in query ? query.end : undefined;
-  if (start) lookup(db, reader, start);
-  if (end) lookup(db, reader, end);
-  const events: ReadEvent[] = [];
-  const version = createHash("sha256");
-  const sort = () => events.sort((a, b) => compare(a.position, b.position));
-  const resume = position ?? [start, "at" in query ? 0 : 1, 0, 0];
-  for (const row of scan(db, reader, resume[0], ceiling, false, owner ? "user" : "chat")) {
-    if (row.original || (owner && !row.userText)) continue;
-    const key: Position = [row.id, 0, 0, row.id];
-    if (compare(key, resume) < 0) continue;
-    events.push({ row, position: key });
-    if (events.length > limit) break;
-  }
-  // Answers can originate on any older card, including cards before the lower bound.
+  const resume = state.position ?? messagePosition(0);
+  const ids: number[] = [];
+  const replies: Position[] = [];
+  const hash = createHash("sha256");
   let uncertain = false;
-  for (const row of cards(db, reader, state)) {
-    if (!owner && row.id >= start) version.update(JSON.stringify(row));
-    if (owner && row.noticeId === row.id && !row.original && row.id > start) uncertain = true;
-    if (!row.answer) continue;
-    const key = replyPosition(db, reader.conversation, row, ceiling);
-    if (key[1] !== 2 && (key[0] < start || (end && (key[0] > end || (key[0] === end && key[1] > 0))))) continue;
-    if (owner && row.answer.by === "unknown") uncertain = true;
-    if (owner && (row.answer.by !== "user" || !row.answer.words)) continue;
-    const reply = answerRow(row, owner);
-    if (key[1] === 2) reply.label = "区间归属待核实，" + reply.label;
-    const event = { row: reply, position: key, reply: true };
-    version.update(JSON.stringify(event));
-    if (compare(key, resume) < 0) continue;
-    events.push(event);
-    if (events.length > 2 * (limit + 1)) sort().splice(limit + 1);
+  let overflow = false;
+  let partial = false;
+  // An earlier question can still have a reply in this interval.
+  const ordinaryFrom = "at" in query ? start : start + 1;
+  for (const rows of scan(db, reader, 1, ceiling, false, ordinaryFrom, owner)) {
+    for (const row of searchChatPage(db, rows, reader.pm)) {
+      const included = "at" in query ? row.id >= start : row.id > start;
+      if (included && !row.original && (!owner || row.userText)) {
+        hash.update(JSON.stringify([row.id, row.createdAt, row.where, row.label, row.text]));
+        if (ids.length === HUB_SEARCH_VIEW_MESSAGES) {
+          partial = true;
+          const i = messageStart(ids, resume);
+          ids.splice(0, i < 0 ? ids.length : i);
+          ids.splice(limit + 1);
+        }
+        if (!partial || (ids.length <= limit && compare(messagePosition(row.id), resume) >= 0)) ids.push(row.id);
+      }
+      if (owner && row.noticeId === row.id && !row.original && included) uncertain = true;
+      if (!row.answer) continue;
+      const key = replyPosition(db, reader.conversation, row, ceiling);
+      if (key[1] !== 2 && (key[0] < start || (key[0] === start && !end && !key[1]) ||
+          (end && (key[0] > end || (key[0] === end && key[1] > 0))))) continue;
+      if (owner && row.answer.by === "unknown") uncertain = true;
+      if (owner && (row.answer.by !== "user" || !row.answer.words)) continue;
+      hash.update(JSON.stringify([key, answerRow(row, owner)]));
+      replies.push(key);
+      if (replies.length > HUB_SEARCH_VIEW_REPLIES) {
+        overflow = true;
+        trim(replies, resume, limit + 1);
+      }
+    }
+    yield;
   }
-  verify(state, version.digest("base64url"));
-  return { events: sort().slice(0, limit + 1), uncertain };
+  const view: SearchView = { session: reader.session, revision, version: hash.digest("base64url"), ids, replies, uncertain };
+  return { view, cacheable: !partial && !overflow };
 }
 
-export function hasUpdates(db: Db, reader: Reader, state: SearchWindow) {
-  const { query, ceiling } = state;
-  if ("at" in query) return false;
-  for (const row of scan(db, reader, ceiling + 1, Number.MAX_SAFE_INTEGER)) {
-    if (query.scope === "chat" || row.userText || row.answer?.by === "user") return true;
+export function* timeline(db: Db, reader: Reader, state: SearchWindow, limit: number, view: SearchView) {
+  verify(state, view.version);
+  const { query, position = messagePosition(0) } = state;
+  const positions = [...view.replies];
+  const start = messageStart(view.ids, position);
+  if (start >= 0) positions.push(...view.ids.slice(start, start + limit + 1).map(messagePosition));
+  trim(positions, position, limit + 1);
+  const events: ReadEvent[] = [];
+  let bytes = 0;
+  for (const key of positions) {
+    const row = lookup(db, reader, key[3]);
+    if (key[1] || key[0] !== key[3]) {
+      if (!row.answer) restart(query);
+      const reply = answerRow(row, "scope" in query && query.scope === "user");
+      if (key[1] === 2) reply.label = "区间归属待核实，" + reply.label;
+      events.push({ row: reply, position: key, reply: true });
+    } else events.push({ row, position: key });
+    bytes += Buffer.byteLength(events.at(-1)!.row.text) - (events.length === 1 ? state.offset : 0);
+    if (bytes >= HUB_SEARCH_PAGE_BYTES || events.length === limit + 1) break;
+    yield;
   }
-  return false;
+  return { events, uncertain: view.uncertain };
+}
+
+export function* hasUpdates(db: Db, reader: Reader, state: SearchWindow) {
+  const { query } = state;
+  if ("at" in query) return false;
+  for (const rows of scan(db, reader, state.ceiling + 1, Number.MAX_SAFE_INTEGER)) {
+    if (searchChatPage(db, rows, reader.pm).some(row => query.scope === "chat" || row.userText || row.answer?.by === "user")) return true;
+    yield;
+  }
 }

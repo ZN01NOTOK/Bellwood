@@ -41,6 +41,7 @@ import { createResolveFolder, writeFileAtomic as defaultWriteFileAtomic } from "
 import { createLedgerHandover } from "./handover.ts";
 import type { HandoverOptions } from "./handover.ts";
 import { createLedgerHubCommands } from "./hub-commands.ts";
+import { forgetSearch } from "./search-cursor.ts";
 import { createLedgerLaunchContext } from "./launch-context.ts";
 import { createLedgerLoadedSkills } from "./loaded-skills.ts";
 import { createLedgerMessages } from "./messages.ts";
@@ -543,7 +544,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     hasPendingTurnCompletions: (id) => completions.blocksSend(id),
     settleNow: (id, stopId) => settleStoppedSession(ctx, { sessions, messages, turns, workers }, id, stopId),
   });
-  const sessions = createLedgerSessions(ctx, (id) => { messages.checklist.forget(id); stopSettlement.forget(id); workers.forgetRoleDispatchReminder(id); }, (id) => turns.runningTurnOf(id)?.id ?? null, options.onStopSettled);
+  const sessions = createLedgerSessions(ctx, (id) => { forgetSearch(ctx, id); messages.checklist.forget(id); stopSettlement.forget(id); workers.forgetRoleDispatchReminder(id); }, (id) => turns.runningTurnOf(id)?.id ?? null, options.onStopSettled);
   const { sessionState } = sessions;
   const sentFiles = createLedgerSentFiles(db, {
     sentFilesDir: options.sentFilesDir ?? join(dataHome, "sent-files"),
@@ -688,10 +689,10 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       const result = messages.applyEvent(p, session, scoped, textMeta, exited);
       if (result === "blank_text") return;
       turns.recordOutputIn(p, session, scoped);
-      if (scoped.type === "agent.thinking" || scoped.type === "agent.text") steps.afterDriverEvent(session, scoped);
+      if (scoped.type === "agent.thinking" || scoped.type === "agent.text") steps.afterDriverEvent(p, session, scoped);
       if (scoped.type === "agent.tool_result" || scoped.type === "agent.tool_running" || (scoped.type === "agent.tool" && result !== "duplicate_tool")) {
         const turnId = scoped.type === "agent.tool_result" ? null : turns.runningTurnOf(session.id)?.id ?? null;
-        tools.afterDriverEvent(session, turnId, scoped);
+        tools.afterDriverEvent(p, session, turnId, scoped);
       }
       loadedSkills.afterDriverEvent(session, scoped);
       workers.afterDriverEvent(p, session, scoped, stopSource);
@@ -865,6 +866,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     uncleanedHandovers: handover.uncleanedHandovers,
 
     ...hub,
+    searchBatches: (id, args) => hub.searchBatches(id, args, closing.signal),
     sessionRole: (sessionId) => sessionRoleOf(db, sessionId),
     workerStartFolder: (sessionId) => workers.workerStartFolder(getAgentSession(db, sessionId)),
     workerPrTarget: (sessionId, workerId) => workers.workerPrTarget(getAgentSession(db, sessionId), workerId),
@@ -939,7 +941,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     clearVendorRateLimitRejections: sessions.clearVendorRateLimitRejections,
     close(): void {
       void triggerChecks.stop();
-      closing.abort(); ctx.workerExit?.stopLaunching(); stopSettlement.close(); driverEvents.close(); completions.close(); workers.closeLifecycles();
+      closing.abort(); forgetSearch(ctx); ctx.workerExit?.stopLaunching(); stopSettlement.close(); driverEvents.close(); completions.close(); workers.closeLifecycles();
     },
   };
 }

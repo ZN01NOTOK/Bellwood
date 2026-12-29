@@ -8,8 +8,8 @@ import {
 } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { assertHubLimitAmount, fail, type LedgerContext } from "./context.ts";
-import { pagination, type Reader, type ReadQuery, type SearchWindow } from "./search-cursor.ts";
-import { contextEvents, hasUpdates, timeline, type ReadEvent } from "./search-timeline.ts";
+import { pagination, restart, searchRevision, type Reader, type ReadQuery, type SearchWindow } from "./search-cursor.ts";
+import { buildView, checkBounds, contextEvents, hasUpdates, timeline, type ReadEvent } from "./search-timeline.ts";
 
 function validate(query: ReadQuery) {
   const id = (n: number) => Number.isSafeInteger(n) && n > 0;
@@ -56,9 +56,9 @@ function format(event: ReadEvent, offset: number, budget: number) {
   return { entry, end, block: prefix + text };
 }
 
-export function readSearch(
+export function* readSearch(
   ctx: LedgerContext, reader: Reader, args: Exclude<HubArgs<"search">, { keywords: string[] }>,
-): HubResult<"search"> {
+): Generator<void, HubResult<"search">> {
   const { db } = ctx;
   const pages = pagination(ctx, reader);
   let state: SearchWindow;
@@ -69,18 +69,31 @@ export function readSearch(
     validate(args);
     const ceiling = ("at" in args && args.end) || db.get<{ id: number }>(
       "SELECT id FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 1", reader.conversation)?.id || 0;
-    state = { query: args, ceiling, expires: ctx.now() + HUB_SEARCH_CURSOR_TTL_MS, version: "", offset: 0 };
+    state = { query: { ...args }, ceiling, expires: ctx.now() + HUB_SEARCH_CURSOR_TTL_MS, version: "", offset: 0 };
   }
   const { query } = state;
   const single = "at" in query && !query.end;
   const limit = single ? HUB_SEARCH_MAX_LIMIT : "at" in query ? HUB_SEARCH_DEFAULT_LIMIT : query.limit ?? HUB_SEARCH_DEFAULT_LIMIT;
-  if (!single && !state.position) state.cardIds = pages.candidates(state.ceiling);
-  const { events, uncertain } = single
-    ? { events: contextEvents(db, reader, state, query.at, query.answer, query.around), uncertain: false }
-    : timeline(db, reader, state, limit);
+  let events: ReadEvent[];
+  let uncertain = false;
+  if (single) {
+    events = yield* contextEvents(db, reader, state, query.at, query.answer, query.around);
+  } else {
+    checkBounds(db, reader, query);
+    const key = JSON.stringify([pages.owner, query, state.ceiling]);
+    const revision = searchRevision(ctx, reader.conversation);
+    let view = pages.views.get(key);
+    if (!view || view.revision !== revision) {
+      const built = yield* buildView(db, reader, state, revision, limit);
+      view = built.view;
+      if (built.cacheable) pages.views.set(key, view);
+    }
+    ({ events, uncertain } = yield* timeline(db, reader, state, limit, view));
+  }
   const warning = uncertain ? "另有决定人未确认的拍板记录，请用 --scope chat 核实。\n" : "";
   const hint = "此后有新增记录，请重新查询查看更新。\n";
-  const update = hasUpdates(db, reader, state) ? hint : "";
+  const update = (yield* hasUpdates(db, reader, state)) ? hint : "";
+  if (ctx.now() >= state.expires) restart(query);
   const parts: { entry: HubSearchAtEntry; block: string }[] = [];
   const more = `本页已按输出上限截断，继续：${HUB_COMMAND} search --cursor `;
   let budget = HUB_SEARCH_PAGE_BYTES - Buffer.byteLength(warning + hint + more + "\n") - HUB_SEARCH_CURSOR_LENGTH;

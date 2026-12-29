@@ -18,7 +18,7 @@ import { ASK_CARD_TELL_USER, ASK_CARD_WHERE, hubCommandAllowed } from "../../sha
 import { HUB_CHECKLIST_COMMAND, HUB_CHECKLIST_USAGE, hubChecklistRequestSchema } from "../../shared/hub-checklist.ts";
 import type { HubArgs, HubBucketQuota, HubCommand, HubModelQuota, HubResult, HubVendorModels, ProjectCard, WorkerStartQueuedResult } from "../../shared/hub.ts";
 import { LedgerRequestError, type HubCallContext, type ResolvedTerminalHubTarget } from "../../shared/ledger.ts";
-import { HUB_CALL_RESULT_MAX_BYTES } from "../../shared/limits.ts";
+import { HUB_CALL_RESULT_MAX_BYTES, HUB_REQUEST_TIMEOUT_MS, HUB_SEARCH_BATCH_MS } from "../../shared/limits.ts";
 import type { HubFileArg } from "../../shared/deliverables.ts";
 import type { SentFile } from "../../shared/sent-files.ts";
 import { deliverablesOfFileArgs, fileArgsProblem } from "../deliverables.ts";
@@ -26,7 +26,7 @@ import { HUB_COMMAND, LOG_PREFIX } from "../../shared/names.ts";
 import { AGENT_VENDORS, WILDCARD_QUOTA_BUCKET, bundledModelCatalog, effortLabel, effortsFor, isAgentVendor, resolveQuotaBucket } from "../../shared/vendors.ts";
 import type { AgentVendor, ModelCatalog } from "../../shared/vendors.ts";
 import { getAgentSession } from "../store/index.ts";
-import { assertHubLimit, fail } from "./context.ts";
+import { assertHubLimit, countOutputRows, fail } from "./context.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { summarizeArgs, truncateField } from "./files.ts";
 import type { LedgerMessages } from "./messages.ts";
@@ -38,7 +38,8 @@ import type { LedgerTriggers } from "./triggers.ts";
 import type { LedgerTaskGraphs } from "./task-graphs.ts";
 import type { LedgerWorkerRoles } from "./worker-roles.ts";
 import { runRoleHubCommand } from "./hub-role-commands.ts";
-import { runLedgerSearch } from "./search.ts";
+import { pmConversationIdOf, runLedgerSearch } from "./search.ts";
+import { searchRevision } from "./search-cursor.ts";
 import type { createLedgerWorkerView } from "./worker-view.ts";
 import type { LedgerWorkers } from "./workers.ts";
 import { formatHubCapabilities } from "../../shared/hub-caps.ts";
@@ -354,6 +355,69 @@ function attachGraphManual(taskGraphManual: PmStatusDeps["taskGraphManual"]) {
   };
 }
 
+function recordHubCall(ctx: LedgerContext, p: Pending, sessionId: SessionId, command: string, args: unknown, ok: boolean, errorCode: string | null, result: string) {
+  const { db, now } = ctx;
+  const { changes } = db.run(
+    "INSERT INTO hub_calls (session_id, command, args, ok, error_code, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    sessionId,
+    command,
+    JSON.stringify(hubAuditArgs(command, args)),
+    ok ? 1 : 0,
+    errorCode,
+    command === "search" ? "[search]" : truncateField(result, HUB_CALL_RESULT_MAX_BYTES),
+    now(),
+  );
+  if (command === "search") countOutputRows(p, changes);
+}
+
+function* runSearchBatches(
+  ctx: LedgerContext, sessionId: SessionId, args: HubArgs<"search">, signal: AbortSignal,
+  resolve: () => AgentSessionRow & { pmId: PmId },
+): Generator<void, HubResult<"search">> {
+  const { db, write } = ctx;
+  const deadline = performance.now() + HUB_REQUEST_TIMEOUT_MS;
+  signal.throwIfAborted();
+  try {
+    const caller = resolve();
+    const conversation = pmConversationIdOf(ctx, caller.pmId);
+    if (conversation === null) throw fail("not_found", "当前对话不可查阅");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const revision = searchRevision(ctx, conversation);
+      let firstBatch = true;
+      const read = runLedgerSearch(ctx, caller, args);
+      let start = performance.now();
+      let step = read.next();
+      while (!step.done) {
+        if (firstBatch || performance.now() - start >= HUB_SEARCH_BATCH_MS) {
+          firstBatch = false;
+          yield;
+          signal.throwIfAborted();
+          start = performance.now();
+          if (start >= deadline) throw fail("conflict", "查询时间过长，请重试或用 --at 缩小范围");
+          if (revision !== searchRevision(ctx, conversation)) break;
+        }
+        step = read.next();
+      }
+      const current = resolve();
+      if (current.generation !== caller.generation || current.role !== caller.role || current.pmId !== caller.pmId) {
+        throw fail("forbidden", "当前会话已变化，请重新查询");
+      }
+      if (!step.done) continue;
+      write(p => recordHubCall(ctx, p, sessionId, "search", args, true, null, ""));
+      if (revision !== searchRevision(ctx, conversation)) throw fail("conflict", "查询结束时资料发生变化，请重试");
+      return step.value;
+    }
+    throw fail("conflict", "查询期间账本持续变化，请重试");
+  } catch (error) {
+    signal.throwIfAborted();
+    if (getAgentSession(db, sessionId)) {
+      const code = error instanceof LedgerRequestError ? error.code : "internal";
+      write(p => recordHubCall(ctx, p, sessionId, "search", args, false, code, ""));
+    }
+    throw error;
+  }
+}
+
 export function createLedgerHubCommands(
   ctx: LedgerContext,
   persona: LedgerPersona,
@@ -385,8 +449,12 @@ export function createLedgerHubCommands(
         return pmStatusIn({ persona, projects, db, now: now(), taskGraphManual }, caller, context, (args as HubArgs<"status">).after);
       case "ack":
         return ackResults(db, caller.pmId, (args as HubArgs<"ack">).messageIds);
-      case "search":
-        return runLedgerSearch(ctx, caller, args as HubArgs<"search">);
+      case "search": {
+        const read = runLedgerSearch(ctx, caller, args as HubArgs<"search">);
+        let step = read.next();
+        while (!step.done) step = read.next();
+        return step.value;
+      }
       case "project.create": {
         const a = projectCreateArgsSchema.parse(args);
         const { project, mainFolder } = createProjectIn(p, {
@@ -557,13 +625,7 @@ export function createLedgerHubCommands(
     return null;
   };
 
-  const dispatch = (
-    p: Pending,
-    session: AgentSessionRow | null,
-    command: HubCommand,
-    args: unknown,
-    context: HubCallContext,
-  ): HubResult<HubCommand> | WorkerStartQueuedResult => {
+  const authorize = (session: AgentSessionRow | null, command: HubCommand, args: unknown) => {
     if (session === null || (session.role !== "pm" && session.role !== "worker")) {
       throw fail("forbidden", "这个会话不是项目经理或 Worker 的会话，不能用 hub");
     }
@@ -576,6 +638,32 @@ export function createLedgerHubCommands(
     if (session.role === "worker" && session.workerId === null) {
       throw fail("forbidden", "这个 Worker 会话没有对应的 Worker，不能用 hub");
     }
+    return { session, sideChat };
+  };
+
+  const callerOf = (session: AgentSessionRow, command: HubCommand, args: unknown) => {
+    if (session.role === "worker") {
+      const owner = db.get<{ pmId: number }>("SELECT pm_id AS pmId FROM workers WHERE id = ?", session.workerId!);
+      if (!owner) throw fail("forbidden", "Unknown side chat owner");
+      return { ...session, pmId: owner.pmId };
+    }
+    const caller = pmSession(session.id);
+    if (caller === null) throw fail("forbidden", "这个会话不是项目经理的会话，不能用 hub");
+    const access = command === "worker.start" && needsStartReceipt(args as HubArgs<"worker.start">) ? "group.set" : command;
+    const guestBlock = guestTurnBlockReason(session, access);
+    if (guestBlock !== null) throw fail("forbidden", guestBlock);
+    if (access === "group.set" || access === "ack") assertWorkCaller(db, caller);
+    return caller;
+  };
+
+  const dispatch = (
+    p: Pending,
+    input: AgentSessionRow | null,
+    command: HubCommand,
+    args: unknown,
+    context: HubCallContext,
+  ): HubResult<HubCommand> | WorkerStartQueuedResult => {
+    const { session, sideChat } = authorize(input, command, args);
     if (command === "checklist") {
       const request = hubChecklistRequestSchema.safeParse(args);
       if (!request.success) throw fail("invalid", `进度清单参数不对。\n用法：\n${HUB_CHECKLIST_USAGE}`);
@@ -585,31 +673,15 @@ export function createLedgerHubCommands(
     if (session.role === "worker") {
       if (!sideChat) return workers.status(session);
       if (command === "status") return workers.sideChats.status(session);
-      const owner = db.get<{ pmId: number }>("SELECT pm_id AS pmId FROM workers WHERE id = ?", session.workerId!);
-      if (!owner) throw fail("forbidden", "Unknown side chat owner");
-      return runHub(p, { ...session, pmId: owner.pmId }, command, args, context);
     }
-    const caller = pmSession(session.id);
-    if (caller === null) throw fail("forbidden", "这个会话不是项目经理的会话，不能用 hub");
-    const access = command === "worker.start" && needsStartReceipt(args as HubArgs<"worker.start">) ? "group.set" : command;
-    const guestBlock = guestTurnBlockReason(session, access);
-    if (guestBlock !== null) throw fail("forbidden", guestBlock);
-    if (access === "group.set" || access === "ack") assertWorkCaller(db, caller);
-    return runHub(p, caller, command, args, context);
+    return runHub(p, callerOf(session, command, args), command, args, context);
   };
 
-  const recordHubCall = (sessionId: SessionId, command: string, args: unknown, ok: boolean, errorCode: string | null, result: string) => {
-    db.run(
-      "INSERT INTO hub_calls (session_id, command, args, ok, error_code, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      sessionId,
-      command,
-      JSON.stringify(hubAuditArgs(command, args)),
-      ok ? 1 : 0,
-      errorCode,
-      command === "search" ? "[search]" : truncateField(result, HUB_CALL_RESULT_MAX_BYTES),
-      now(),
-    );
-  };
+  const searchBatches = (id: SessionId, args: HubArgs<"search">, signal: AbortSignal) =>
+    runSearchBatches(ctx, id, args, signal, () => {
+      const { session } = authorize(getAgentSession(db, id), "search", args);
+      return callerOf(session, "search", args);
+    });
 
   const hubCall = <C extends HubCommand>(sessionId: SessionId, command: C, args: HubArgs<C>, context: HubCallContext = {}): HubResult<C> => {
     const session = getAgentSession(db, sessionId);
@@ -617,7 +689,7 @@ export function createLedgerHubCommands(
       return write((p) => {
         const result = dispatch(p, session, command, args, context);
         const redact = command === "trigger.show" && (result as HubResult<"trigger.show">).data.trigger.event?.check;
-        recordHubCall(sessionId, command, args, true, null, redact ? "[event]" : result.text);
+        recordHubCall(ctx, p, sessionId, command, args, true, null, redact ? "[event]" : result.text);
         return result as HubResult<C>;
       });
     } catch (error) {
@@ -625,7 +697,7 @@ export function createLedgerHubCommands(
         const code = error instanceof LedgerRequestError ? error.code : "internal";
         const message = error instanceof Error ? error.message : String(error);
         try {
-          write(p => recordHubCall(sessionId, command, args, false, code, error instanceof WorkerStartReminder ? error.auditIn(db, p) : message));
+          write(p => recordHubCall(ctx, p, sessionId, command, args, false, code, error instanceof WorkerStartReminder ? error.auditIn(db, p) : message));
         } catch (recordError) {
           console.error(`${LOG_PREFIX} 记 hub_calls 失败:`, recordError);
         }
@@ -639,5 +711,5 @@ export function createLedgerHubCommands(
 
   const inspectDispatch = (id: SessionId, args: HubArgs<"worker.start">) =>
     needsStartReceipt(args) ? inspectWorkStart({ db, persona, projects }, guestTurnBlockReason, id, args) : undefined;
-  return { hubCall, resolveTerminalHubTarget, inspectDispatch };
+  return { hubCall, searchBatches, resolveTerminalHubTarget, inspectDispatch };
 }

@@ -27,11 +27,17 @@ export type { StopEvent };
 
 /** Side effects collected inside a transaction; dropped entirely on rollback. */
 export interface Pending {
+  outputRows?: number;
   changes: ChangeInput[];
   actions: AnyActionRow[];
   stops: StopEvent[];
   pushed: Map<SessionId, string>;
   after: (() => void)[];
+}
+
+// Count only confirmed row changes outside history or message appends covered by the conversation high-water mark.
+export function countOutputRows(p: Pending, rows: number) {
+  p.outputRows = (p.outputRows ?? 0) + rows;
 }
 
 const CHANGE_RANK: Readonly<Record<ChangeType, number>> = {
@@ -104,6 +110,7 @@ export interface LedgerContext {
   notifyRouterConfigChanged(p: Pending): void;
   /** Monotonic write-transaction generation used to invalidate derived snapshots such as DeviceRouterDigest. */
   writeGeneration(): number;
+  committedOutputRows(): number;
 }
 
 export interface LedgerFiles {
@@ -153,6 +160,7 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
   const commitListeners = new Set<() => void>();
   const pushed = new Map<SessionId, string>();
   let generation = 0;
+  let outputRows = 0;
   let active: Pending | null = null;
 
   const subscribe = <T>(listeners: Set<T>, listener: T) => {
@@ -178,6 +186,7 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
       active = null;
     }
     generation++;
+    outputRows += pending.outputRows ?? 0;
     for (const after of pending.after) {
       try {
         after();
@@ -280,6 +289,7 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
       if (options.onRouterConfigChanged) p.after.push(options.onRouterConfigChanged);
     },
     writeGeneration: () => generation,
+    committedOutputRows: () => outputRows,
   };
   return context;
 }

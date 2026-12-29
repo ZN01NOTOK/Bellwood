@@ -361,21 +361,48 @@ it.each([true, false])("keeps a current failure reminder when a mid-turn input w
   expect(run(item).status).toBe("sent");
 });
 
-it("moves the original through handover", () => {
-  const id = report("Alpha");
-  const fixed = reminder(id, "handover reminder");
-  bind(id, fixed);
-  const first = wake(reminder(id, "earlier", true))!;
+function handover() {
   f.ledger.renewSession(f.pm.pm.id);
   const { handoverId } = f.ledger.claimHandover()!;
   f.ledger.handoverForked(handoverId, { kind: "native", ref: { forker: "codex", handle: { forkId: "fake" } } });
   f.ledger.handoverWritten(handoverId, {
     text: "handover", usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, context: 0 },
   });
+}
+
+it("moves the original through handover", () => {
+  const id = report("Alpha");
+  const fixed = reminder(id, "handover reminder");
+  bind(id, fixed);
+  const first = wake(reminder(id, "earlier", true))!;
+  handover();
   const later = wake(reminder(id, "later", true))!;
   expect(delivered(id)).toContain("handover reminder");
   for (const other of [first, later]) expect(f.ledger.getMessage(other)?.sessionId).toBe(f.ledger.getMessage(id)?.sessionId);
   expect(f.ledger.getMessage(id)?.sessionId).not.toBe(f.pm.sessionId);
+});
+
+it("carries only the outgoing session's saved receipts and rejects its late events", () => {
+  const { db, ledger, pm: { sessionId } } = f;
+  const id = report("Risk"), other = report("Other");
+  const a = reminder(id, "Check"), b = reminder(other, "Unrelated");
+  for (const [messageId, item, owner] of [[id, a, sessionId], [other, b, f.sessionOf(b.workerId!)]] as const) {
+    bind(messageId, item);
+    const saved = { sessionId: owner, runs: { [item.runId]: "sent" } };
+    db.run("UPDATE messages SET meta=json_set(meta,'$.pendingTriggerReceipts',json(?)) WHERE id=?", JSON.stringify(saved), messageId);
+  }
+  const { triggerReminders } = ledger.deliverySuffix!(sessionId, [other]);
+  expect(triggerReminders?.runIds).toEqual([b.runId]);
+  handover();
+  const next = ledger.getMessage(id)!.sessionId!;
+  expect(next).not.toBe(sessionId);
+  expect(ledger.getMessage(other)?.sessionId).toBe(next);
+  ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [other], triggerReminders, at: f.now() });
+  ledger.recoverAfterRestart();
+  expect([run(a).status, run(b).status]).toEqual(["sent", "prepared"]);
+  pause(a);
+  ledger.applyDriverEvent(next, { type: "message.delivered", messageIds: [id], triggerReminders: { messageId: id, runIds: [] }, at: f.now() });
+  expect(run(a).status).toBe("sent");
 });
 
 it("delivers the initial brief through the real handler without altering the stored task or follow-ups", async () => {

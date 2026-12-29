@@ -411,7 +411,13 @@ export function createLedgerHandover(
     const held = db.all<MessageDbRow>(HELD_MESSAGES_SQL, conversationId, old.id);
     for (const message of held) {
       deletePendingSessionSend(db, old.id, message.id);
-      db.run("UPDATE messages SET session_id = ?, updated_at = ? WHERE id = ?", next.id, now(), message.id);
+      db.run(
+        `UPDATE messages SET session_id=?, updated_at=?, meta=CASE
+           WHEN kind='worker' AND sender='system' AND json_valid(meta)
+             AND meta->'$.pendingTriggerReceipts.sessionId'=CAST(session_id AS TEXT)
+           THEN json_set(meta,'$.pendingTriggerReceipts.sessionId',CAST(? AS INTEGER)) ELSE meta END
+         WHERE id=? AND session_id=?`, next.id, now(), next.id, message.id, old.id,
+      );
       enqueue(p, { type: "session.send", params: { sessionId: next.id, messageId: message.id, source: message.sender === "user" || message.sender === "pm" ? "user" : "system" } });
       p.changes.push({ type: "message.updated", data: { message: getMessage(message.id)! } });
     }

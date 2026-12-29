@@ -38,8 +38,7 @@ import type { LedgerTriggers } from "./triggers.ts";
 import type { LedgerTaskGraphs } from "./task-graphs.ts";
 import type { LedgerWorkerRoles } from "./worker-roles.ts";
 import { runRoleHubCommand } from "./hub-role-commands.ts";
-import { pmConversationIdOf, runLedgerSearch } from "./search.ts";
-import { searchRevision } from "./search-cursor.ts";
+import { runLedgerSearch } from "./search.ts";
 import type { createLedgerWorkerView } from "./worker-view.ts";
 import type { LedgerWorkers } from "./workers.ts";
 import { formatHubCapabilities } from "../../shared/hub-caps.ts";
@@ -379,12 +378,10 @@ function* runSearchBatches(
   signal.throwIfAborted();
   try {
     const caller = resolve();
-    const conversation = pmConversationIdOf(ctx, caller.pmId);
-    if (conversation === null) throw fail("not_found", "当前对话不可查阅");
     for (let attempt = 0; attempt < 2; attempt++) {
-      const revision = searchRevision(ctx, conversation);
+      const { read, revision } = runLedgerSearch(ctx, caller, args, true);
+      const before = revision();
       let firstBatch = true;
-      const read = runLedgerSearch(ctx, caller, args, true);
       let start = performance.now();
       try {
         let step = read.next();
@@ -395,7 +392,7 @@ function* runSearchBatches(
             signal.throwIfAborted();
             start = performance.now();
             if (start >= deadline) throw fail("conflict", "查询时间过长，请重试或用 --at 缩小范围");
-            if (revision !== searchRevision(ctx, conversation)) break;
+            if (before !== revision()) break;
           }
           step = read.next();
         }
@@ -405,7 +402,7 @@ function* runSearchBatches(
         }
         if (!step.done) continue;
         write(p => recordHubCall(ctx, p, sessionId, "search", args, true, null, ""));
-        if (revision !== searchRevision(ctx, conversation)) throw fail("conflict", "查询结束时资料发生变化，请重试");
+        if (before !== revision()) throw fail("conflict", "查询结束时资料发生变化，请重试");
         return step.value;
       } finally { read.return(undefined as never); }
     }
@@ -452,7 +449,7 @@ export function createLedgerHubCommands(
       case "ack":
         return ackResults(db, caller.pmId, (args as HubArgs<"ack">).messageIds);
       case "search": {
-        const read = runLedgerSearch(ctx, caller, args as HubArgs<"search">);
+        const { read } = runLedgerSearch(ctx, caller, args as HubArgs<"search">);
         let step = read.next();
         while (!step.done) step = read.next();
         return step.value;

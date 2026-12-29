@@ -7,14 +7,15 @@ import {
 import { localDayFromMs } from "../../shared/memory.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { assertHubLimit, assertHubLimitAmount, fail, type LedgerContext } from "./context.ts";
-import { pagination, searchRevision, type KeywordWindow, type Reader } from "./search-cursor.ts";
+import { pagination, searchRevision, type KeywordWindow, type Reader, type SearchWindow } from "./search-cursor.ts";
 import { ranked } from "./search-index.ts";
 import { snippetOf } from "./search-snippet.ts";
 import { digest } from "./search-rank.ts";
 import { readSearch, startRead } from "./search-read.ts";
 import { current } from "./search-sources.ts";
+import { hasUpdates } from "./search-timeline.ts";
 
-export function pmConversationIdOf(ctx: LedgerContext, pmId: PmId): ConversationId | null {
+function pmConversationIdOf(ctx: LedgerContext, pmId: PmId): ConversationId | null {
   return ctx.db.get<{ id: ConversationId }>("SELECT id FROM conversations WHERE kind = 'pm' AND pm_id = ? ORDER BY id LIMIT 1", pmId)?.id ?? null;
 }
 
@@ -102,7 +103,9 @@ function* keywordsPage(
   }
   if (matches.length && !hits.length) throw fail("conflict", "单条结果过长，请缩短关键词后重试");
   if (ctx.now() >= state.expires) throw changed();
-  if (state.offset) {
+  if (state.offset && scope === "user") {
+    if (yield* hasUpdates(ctx.db, reader, ceiling, true)) lines.push(update);
+  } else if (state.offset) {
     const latest = boundary(ctx, reader, scope === "all" || scope === "workers");
     if (latest.worker > worker || latest.ceiling > ceiling) lines.push(update);
   }
@@ -113,12 +116,12 @@ function* keywordsPage(
     ...(state.literalOnly && { literalOnly: true }) } };
 }
 
-export function* runLedgerSearch(
+export function runLedgerSearch(
   ctx: LedgerContext,
   caller: { id: number; generation: number; pmId: PmId; role: AgentRole },
   args: HubArgs<"search">,
   threaded = false,
-): Generator<void | Promise<void>, HubResult<"search">> {
+) {
   const pm = caller.role === "pm";
   const conversation = pmConversationIdOf(ctx, caller.pmId);
   if (!ctx.db.get(
@@ -131,10 +134,15 @@ export function* runLedgerSearch(
   if (conversation === null) throw fail("not_found", "当前对话不可查阅");
   const reader = { session: caller.id, generation: caller.generation, conversation, pm };
   const pages = pagination(ctx, reader);
-  if ("keywords" in args) return yield* keywordsPage(ctx, reader, start(ctx, reader, args), pages, threaded);
-  if ("at" in args || "scope" in args) return yield* readSearch(ctx, reader, startRead(ctx, reader, args), pages);
-  if (Object.keys(args).length !== 1 || typeof args.cursor !== "string") throw fail("invalid", "--cursor 要单独使用");
-  const saved = pages.decode(args.cursor);
-  if ("keywords" in saved) return yield* keywordsPage(ctx, reader, saved, pages, threaded);
-  return yield* readSearch(ctx, reader, saved, pages);
+  let state: KeywordWindow | SearchWindow;
+  if ("keywords" in args) state = start(ctx, reader, args);
+  else if ("at" in args || "scope" in args) state = startRead(ctx, reader, args);
+  else {
+    if (Object.keys(args).length !== 1 || typeof args.cursor !== "string") throw fail("invalid", "--cursor 要单独使用");
+    state = pages.decode(args.cursor);
+  }
+  const query = "query" in state ? state.query : state;
+  const ownerCeiling = "scope" in query && query.scope === "user" ? state.ceiling : undefined;
+  const read = "keywords" in state ? keywordsPage(ctx, reader, state, pages, threaded) : readSearch(ctx, reader, state, pages);
+  return { read, revision: () => searchRevision(ctx, conversation, ownerCeiling) };
 }

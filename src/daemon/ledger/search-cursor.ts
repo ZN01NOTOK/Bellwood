@@ -67,10 +67,11 @@ export function forgetSearch(ctx: LedgerContext, session?: number) {
 }
 
 // Auto-incremented appends advance their own conversation only. Every unaccounted change invalidates all views.
-export function searchRevision(ctx: LedgerContext, conversation: number) {
+export function searchRevision(ctx: LedgerContext, conversation: number, ownerCeiling?: number) {
   const row = ctx.db.get<{ n: number; last: number }>(
     "SELECT total_changes() AS n, coalesce(max(id), 0) AS last FROM messages WHERE conversation_id=?", conversation)!;
-  return `${row.n - ctx.committedOutputRows()}:${row.last}`;
+  // Only agent output appends are accounted for. They cannot change a fixed owner window.
+  return `${row.n - ctx.committedOutputRows()}:${Math.min(row.last, ownerCeiling ?? row.last)}`;
 }
 
 export function pagination(ctx: LedgerContext, reader: Reader) {

@@ -205,11 +205,11 @@ export function* timeline(db: Db, reader: Reader, state: SearchWindow, limit: nu
   return { events, uncertain: view.uncertain };
 }
 
-export function* hasUpdates(db: Db, reader: Reader, state: SearchWindow) {
-  const { query } = state;
-  if ("at" in query) return false;
-  for (const rows of scan(db, reader, state.ceiling + 1, Number.MAX_SAFE_INTEGER)) {
-    if (searchChatPage(db, rows, reader.pm).some(row => query.scope === "chat" || row.userText || row.answer?.by === "user")) return true;
+export function* hasUpdates(db: Db, reader: Reader, ceiling: number, owner: boolean) {
+  const last = db.get<{ id: number }>(
+    "SELECT id FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 1", reader.conversation)?.id ?? 0;
+  for (const rows of scan(db, reader, ceiling + 1, last, false, ceiling + 1, owner)) {
+    if (searchChatPage(db, rows, reader.pm).some(row => !owner || row.userText || row.answer?.by === "user")) return true;
     yield;
   }
 }

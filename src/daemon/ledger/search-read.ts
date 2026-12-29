@@ -88,7 +88,7 @@ export function* readSearch(
   }
   const warning = uncertain ? "另有决定人未确认的拍板记录，请用 --scope chat 核实。\n" : "";
   const hint = "此后有新增记录，请重新查询查看更新。\n";
-  const update = (yield* hasUpdates(db, reader, state)) ? hint : "";
+  const update = "scope" in query && (yield* hasUpdates(db, reader, state.ceiling, query.scope === "user")) ? hint : "";
   if (ctx.now() >= state.expires) restart(query);
   const parts: { entry: HubSearchAtEntry; block: string }[] = [];
   const more = `本页已按输出上限截断，继续：${HUB_COMMAND} search --cursor `;

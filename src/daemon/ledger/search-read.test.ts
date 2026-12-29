@@ -423,3 +423,49 @@ it("loads only in-range owner candidates and independent decisions before projec
     expect(fetched.size).toBe(2);
   } finally { close(); }
 });
+
+it("finishes fixed owner searches and cursors under continuous PM text and tools but rejects mixed edits", async () => {
+  const { ledger, db, lin, post, close, clock } = fixture();
+  try {
+    const after = post("boundary");
+    const first = post("match A");
+    const last = post("match B");
+    for (const type of ["message.delivered", "message.processing"] as const) {
+      ledger.applyDriverEvent(lin.sessionId, { type, messageIds: [last], at: ++clock.now });
+    }
+    const progress = () => {
+      const id = String(++clock.now);
+      ledger.applyDriverEvent(lin.sessionId, { type: "agent.text", text: "match private", uuid: id, at: clock.now });
+      ledger.applyDriverEvent(lin.sessionId, {
+        type: "agent.tool", name: "Read", input: { file_path: "a" }, uuid: id, toolUseId: id, at: ++clock.now,
+      });
+      ledger.applyDriverEvent(lin.sessionId, { type: "agent.tool_result", toolUseIds: [id], at: ++clock.now });
+    };
+    const run = async (query: HubArgs<"search">) => {
+      const gen = ledger.searchBatches!(lin.sessionId, query);
+      let step = gen.next();
+      expect(step.done).toBe(false);
+      while (!step.done) {
+        await step.value;
+        progress();
+        step = gen.next();
+      }
+      expect(step.value.text).not.toMatch(/private|有新增/u);
+      return step.value.data;
+    };
+    const page = await run({ scope: "user", after, limit: 1 });
+    expect(page).toMatchObject({ entries: [{ messageId: first }] });
+    expect(await run({ cursor: page.cursor! })).toMatchObject({ entries: [{ messageId: last }] });
+    const keyword = await run({ scope: "user", keywords: ["match"], limit: 1 });
+    expect(keyword).toMatchObject({ total: 2, hits: [{ messageId: last }] });
+    expect(await run({ cursor: keyword.cursor! })).toMatchObject({ hits: [{ messageId: first }] });
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementationOnce(fn => transaction(() => {
+      const result = fn();
+      db.run("UPDATE messages SET text='changed' WHERE id=?", first);
+      return result;
+    }));
+    await expect(run({ cursor: keyword.cursor! })).rejects.toThrow(/变化/);
+    await expect(run({ scope: "chat", limit: 1 })).rejects.toThrow(/重试/);
+  } finally { close(); }
+});

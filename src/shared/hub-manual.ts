@@ -37,7 +37,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     seats: ["pm"],
     usage: () => `\`${HUB} worker start --title <标题> [--role <角色>] [--readonly] --stdin\`、\`${HUB} worker send <编号> --stdin\`（续发）、\`${HUB} worker end <编号>\`（收工）、\`${HUB} worker show|log <编号>\`、\`${HUB} worker list|max-time\``,
     what: "开一个独立会话干一件事。",
-    when: `默认同一家厂商，时限 ${DEFAULT_WORKER_MAX_TIME_MS / 60_000} 分钟。每轮干完你收到 \`【Worker #编号（标题）的汇报】\`。`,
+    when: `默认同一家厂商，时限 ${DEFAULT_WORKER_MAX_TIME_MS / 60_000} 分钟。交办结果看 \`【Worker #编号（标题）的汇报】\`，普通直聊未必单独汇报。`,
     visible: "一张能直接聊的卡片。",
   },
   {

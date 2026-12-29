@@ -19,7 +19,7 @@ export interface RowProps extends Omit<React.ComponentProps<"button">, "type" | 
   selected?: boolean;
   /** The left column, where a selected row is lifted from the gray. */
   rail?: boolean;
-  project?: boolean;
+  project?: "plain" | "with-device";
   /** Already over: gray text. */
   over?: boolean;
 }
@@ -40,7 +40,7 @@ export function Row({ name, state, icon: RowIcon, end, actions, selected = false
       data-phone={phone || undefined}
       data-selected={selected || undefined}
       data-rail={rail || undefined}
-      data-project={project || undefined}
+      data-project={project}
       data-over={over || undefined}
       data-needs-you={state === "needsYou" || undefined}
     >

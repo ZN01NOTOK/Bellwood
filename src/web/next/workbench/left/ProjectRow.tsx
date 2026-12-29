@@ -36,7 +36,7 @@ export const ProjectRow = memo(function ProjectRow({ item, selected, floating, d
   return (
     <li ref={(node) => register(item, node)}>
       <Row
-        project
+        project={duplicate ? "with-device" : "plain"}
         name={name}
         state={state}
         selected={selected}

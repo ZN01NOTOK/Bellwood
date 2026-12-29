@@ -484,7 +484,7 @@ button.t-row-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
 @media (hover: hover) {
   .t-row:not([data-selected]):hover button.t-row-main:not(:active, [aria-disabled="true"]) { background: var(--t-hover); }
   .t-row:not([data-phone], :hover, :has(:focus-visible, [aria-expanded="true"])) .t-row-actions { clip-path: inset(50%); }
-  .t-row:not([data-phone]):is(:hover, :has(:focus-visible, [aria-expanded="true"])):has(.t-row-actions) .t-row-end { visibility: hidden; }
+  .t-row:not([data-phone]):where(:hover, :has(:focus-visible, [aria-expanded="true"])):has(.t-row-actions) .t-row-end { visibility: hidden; }
 }
 .t-row[data-phone] .t-row-actions { grid-column: 4; margin-left: 0; }
 @media (hover: none) {
@@ -494,6 +494,9 @@ button.t-row-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
   :is(.t-row[data-project], .t-group[data-small]) { --t-icon-button-row: max(44px, 2.75rem); }
   .t-group[data-small] { height: var(--t-icon-button-row); }
   .t-row[data-project] .t-row-actions { grid-column: 4; margin-left: 0; clip-path: none; }
+  /* The name track also includes the wider gap after the status slot. */
+  .t-row[data-project="with-device"] { grid-template-columns: auto minmax(0, 4fr) minmax(0, 3fr) auto; }
+  .t-row[data-project="with-device"] .t-row-main .t-row-end { min-width: 0; margin-left: 0.25rem; justify-content: flex-end; visibility: visible; }
 }
 
 .t-failed { display: flex; min-width: 0; flex: 1; align-items: center; }

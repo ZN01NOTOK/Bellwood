@@ -9,6 +9,7 @@ import { SPACE_REM, UI_SCALE_ROOT_PX } from "../../src/shared/ui-tokens.ts";
 import { authCookieForContext, startWorkbench } from "../e2e/workbench-browser.ts";
 import { guardedClick } from "../ui-polish/screen-actions.ts";
 import { checkOutline, outlineChanges } from "./hig-outline.ts";
+import { checkDuplicateProjectTouch } from "./project-touch.ts";
 import { desktopSpec } from "../ui-polish/scan-spec.ts";
 import { runMachineChecks } from "../ui-polish/checks.ts";
 import { inPage } from "../ui-polish/in-page-api.ts";
@@ -101,6 +102,7 @@ void it("keeps project list labels and group icons still while hovering a pinned
   }
 });
 
+void it("keeps duplicate pinned names and their actions visible on a narrow touch desktop", checkDuplicateProjectTouch);
 void it("keeps touch actions separate across the gap between project groups", async (t) => {
   const bench = await startWorkbench();
   t.after(() => bench.close());

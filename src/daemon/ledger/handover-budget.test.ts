@@ -482,10 +482,10 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
   });
 
   describe("user-words lossless lane, ask chosenOption formatting, and rewind filtering", () => {
-    it("carries chronological dated cross-generation user words before recent history, references >600-char single messages with #id, excludes rewound messages, and preserves ask chosenOption", () => {
+    it("carries chronological dated cross-generation user words before recent history, quotes recent messages once, excludes rewound messages, and preserves ask chosenOption", () => {
       now = Date.UTC(2026, 11, 10, 4, 0, 0);
       const earlyUserId = completeUserTurn(firstSession, "第一代核心规矩：永远保持简洁", "甲".repeat(25_000));
-      const longUserId = completeUserTurn(firstSession, `长需求头_${"字".repeat(700)}_TAIL_SHOULD_TRUNCATE`, "乙".repeat(15_000));
+      completeUserTurn(firstSession, `长需求头_${"字".repeat(700)}_TAIL_SHOULD_TRUNCATE`, "乙".repeat(15_000));
       // Seed a rewound user message that must be excluded across every handover path.
       const rewoundId = ledger.postUserMessage({ conversationId, clientId: "c-rewound", text: "已撤回的误发指令" }).messageId;
       db.run(
@@ -504,7 +504,7 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
         now + 5,
         now + 5,
       );
-      const latestUserId = completeUserTurn(firstSession, "第二条关键约束：不准改迁移", "好的");
+      completeUserTurn(firstSession, "第二条关键约束：不准改迁移", "好的");
 
       const g2 = manualRenew("第一代交接摘要");
       const preamble = ledger.sessionPreamble(g2)!;
@@ -518,10 +518,8 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
       expect(userWordsSection).toContain(`#${earlyUserId}] 第一代核心规矩：永远保持简洁`);
       expect(userWordsSection).not.toContain("长需求头_");
       expect(userWordsSection).not.toContain("_TAIL_SHOULD_TRUNCATE");
-      expect(userWordsSection).toContain(`#${longUserId}] （长消息已省略，回查用 \`hub search --at ${longUserId}\``);
-      expect(userWordsSection).toContain(`#${latestUserId}] 第二条关键约束：不准改迁移`);
-      expect(userWordsSection.indexOf(`#${earlyUserId}`)).toBeLessThan(userWordsSection.indexOf(`#${longUserId}`));
-      expect(userWordsSection.indexOf(`#${longUserId}`)).toBeLessThan(userWordsSection.indexOf(`#${latestUserId}`));
+      expect(preamble.split("第二条关键约束：不准改迁移")).toHaveLength(2);
+      expect(preamble.split("长需求头_")).toHaveLength(2);
       expect(preamble).not.toContain("已撤回的误发指令");
 
       const recentSection = preamble.slice(recentIdx);

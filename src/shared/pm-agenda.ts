@@ -1,7 +1,5 @@
 import { truncateChars } from "./domain.ts";
 import {
-  PM_AGENDA_DELTA_LINES_MAX,
-  PM_AGENDA_DELTAS_PER_SNAPSHOT,
   PM_AGENDA_GRAPHS_MAX,
   PM_AGENDA_LABEL_MAX_CHARS,
   PM_AGENDA_QUIET_END_HOUR,
@@ -44,10 +42,11 @@ export interface AgendaGraphBlock {
 
 export type AgendaOutsideItem =
   | {
-    kind: "worker_report"; workerId: WorkerId; title: string; outcome: "done" | "problem" | "gave_up" | "unparsed" | "turn_failed"; since: number;
+    kind: "worker_report"; messageId: number; taken: boolean; workerId: WorkerId; title: string; outcome: "done" | "problem" | "gave_up" | "unparsed" | "turn_failed"; since: number;
     /** A trigger linked to this Worker: the report waits on it, not on the PM. */
     triggerId?: TriggerId;
   }
+  | { kind: "trigger_result"; messageId: number; taken: boolean; title: string; since: number }
   | { kind: "worker_running"; workerId: WorkerId; title: string; since: number }
   /** A one-time trigger still waiting for its event; repeating ones are standing rules, not work in progress. */
   | { kind: "trigger"; triggerId: TriggerId; name: string; since: number; graphId: TaskGraphId | null; workerId: WorkerId | null };
@@ -59,10 +58,10 @@ export interface PmAgenda {
   graphs: AgendaGraphBlock[];
   omittedGraphs: number;
   outside: AgendaOutsideItem[];
+  moreResults?: string;
   userCards: number;
 }
 
-/** One line the PM reads, keyed for diffing. `ref` is stable per item and includes when its current state began. */
 export interface AgendaLine {
   ref: string;
   needsPm: boolean;
@@ -78,28 +77,13 @@ export interface AgendaCounts {
   oldestNeedsPmSince: number | null;
 }
 
-export type AgendaChange =
-  | { op: "add"; line: AgendaLine }
-  | { op: "change"; before: AgendaLine; after: AgendaLine }
-  | { op: "remove"; line: AgendaLine };
-
-/** What one PM session has already received; advanced only after the driver reports the message written. */
-export interface AgendaCursor {
-  version: number;
-  lines: AgendaLine[];
-  deltasSinceSnapshot: number;
-  deliveredAt: number;
-}
-
 export type AgendaFooter =
   | { kind: "none" }
-  | { kind: "snapshot"; version: number; lines: AgendaLine[]; text: string; compactionId?: number }
-  | { kind: "delta"; version: number; lines: AgendaLine[]; changes: AgendaChange[]; text: string; compactionId?: number }
-  | { kind: "unchanged"; version: number; lines: AgendaLine[]; text: string };
+  | { kind: "quiet"; quiet: number[]; text: string }
+  | { kind: "snapshot"; quiet?: number[]; version: number; lines: AgendaLine[]; text: string; compactionId?: number };
 
 export const PM_AGENDA_PREAMBLE_HEADING = "## 该你做的（账本实时状态；和上面的交接或记录冲突时以这里为准）";
 
-export const PM_AGENDA_BUSY_LINE = "【用户在你还在干活时发来这条；回复的最后一段直接回答它】";
 
 const timeOf = (at: number): string => {
   const d = new Date(at);
@@ -167,14 +151,17 @@ function outsideLine(item: AgendaOutsideItem): AgendaLine {
       text: `Worker #${item.workerId}「${agendaLabel(item.title)}」在跑${atSince(item.since)}`,
     };
   }
+  const ref = `result:${item.messageId}@${item.since}`;
+  const label = `消息 #${item.messageId}${item.taken ? "" : "（未收下）"}`;
+  if (item.kind === "trigger_result") return { ref, needsPm: true, text: `${label} 触发器「${agendaLabel(item.title)}」` };
   const outcome = {
     done: "汇报做完了，等你验收", problem: "汇报有问题，等你处理", gave_up: "汇报放弃了，等你处理",
     unparsed: "汇报没按格式，等你处理", turn_failed: "本轮失败，等你处理",
   }[item.outcome];
   const waiting = item.triggerId === undefined ? "" : `，在等触发器 #${item.triggerId}`;
   return {
-    ref: `worker:${item.workerId}@${item.since}`, needsPm: isOutsideWorkerNeedsPm(item),
-    text: `Worker #${item.workerId}「${agendaLabel(item.title)}」${outcome}${waiting}${atSince(item.since)}`,
+    ref, needsPm: isOutsideWorkerNeedsPm(item),
+    text: `${label} Worker #${item.workerId}「${agendaLabel(item.title)}」${outcome}${waiting}${atSince(item.since)}`,
   };
 }
 
@@ -224,113 +211,9 @@ export function agendaCountsOf(agenda: PmAgenda): AgendaCounts {
   for (const item of agenda.outside) {
     if (item.kind === "trigger") counts.triggers++;
     else if (item.kind === "worker_running") counts.running++;
-    else if (isOutsideWorkerNeedsPm(item)) wait(item.since);
+    else if (item.kind === "trigger_result" || isOutsideWorkerNeedsPm(item)) wait(item.since);
   }
   return counts;
-}
-
-export function diffAgendaLines(before: readonly AgendaLine[], after: readonly AgendaLine[]): AgendaChange[] {
-  const previous = new Map(before.map((line) => [line.ref, line]));
-  const changes: AgendaChange[] = [];
-  for (const line of after) {
-    const old = previous.get(line.ref);
-    if (old === undefined) changes.push({ op: "add", line });
-    else if (old.text !== line.text || old.needsPm !== line.needsPm) changes.push({ op: "change", before: old, after: line });
-    previous.delete(line.ref);
-  }
-  for (const line of previous.values()) changes.push({ op: "remove", line });
-  return changes;
-}
-
-function countsText(counts: AgendaCounts, compact: boolean): string {
-  const main = `要你处理 ${counts.needsPm}${counts.oldestNeedsPmSince === null ? "" : `（最早 ${timeOf(counts.oldestNeedsPmSince)} 起）`}`;
-  return [
-    main, `在跑 ${counts.running}`,
-    ...(!compact || counts.queued > 0 ? [`排队 ${counts.queued}`] : []),
-    ...(!compact || counts.triggers > 0 ? [`等触发 ${counts.triggers}`] : []),
-    `等用户 ${counts.userCards} 张卡`,
-  ].join("，");
-}
-
-function changeLine(change: AgendaChange): string {
-  switch (change.op) {
-    case "add": return `+ ${change.line.text}`;
-    case "change": {
-      const titleEnd = change.after.text.indexOf("」");
-      const prefix = change.after.text.indexOf("：", titleEnd < 0 ? 0 : titleEnd + 1);
-      if (prefix < 0 || !change.before.text.startsWith(change.after.text.slice(0, prefix + 1))) return `~ ${change.after.text}`;
-      return `~ ${change.after.text.slice(0, prefix + 1)}${change.before.text.slice(prefix + 1)} → ${change.after.text.slice(prefix + 1)}`;
-    }
-    case "remove": return `- ${change.line.text} → 已不在清单`;
-  }
-}
-
-const agendaItemKey = (ref: string) =>
-  /^(graph:\d+:step:.+):[^:@]+@\d+$/u.exec(ref)?.[1]
-  ?? /^(graph:\d+):ready@\d+$/u.exec(ref)?.[1]
-  ?? /^(worker:\d+)(?::running)?@\d+$/u.exec(ref)?.[1]
-  ?? ref;
-
-function changesForFooter(changes: readonly AgendaChange[], agenda: PmAgenda): AgendaChange[] {
-  const removed = new Map<string, AgendaLine>();
-  const added = new Set<string>();
-  const done = new Map<string, AgendaLine>();
-  for (const graph of agenda.graphs) {
-    for (const key of graph.doneKeys ?? []) {
-      const ref = `graph:${graph.graphId}:step:${key}`;
-      done.set(ref, { ref, needsPm: false, text: `图 #${graph.graphId}「${agendaLabel(graph.title)}」${key}：完了` });
-    }
-  }
-  for (const change of changes) {
-    if (change.op === "remove") removed.set(agendaItemKey(change.line.ref), change.line);
-    if (change.op === "add") added.add(agendaItemKey(change.line.ref));
-  }
-  const result: AgendaChange[] = [];
-  for (const change of changes) {
-    if (change.op === "change") {
-      result.push(change);
-      continue;
-    }
-    const key = agendaItemKey(change.line.ref);
-    if (change.op === "add") {
-      const before = removed.get(key);
-      result.push(before === undefined ? change : { op: "change", before, after: change.line });
-    } else if (!added.has(key)) {
-      const after = done.get(key);
-      result.push(after === undefined ? change : { op: "change", before: change.line, after });
-    }
-  }
-  return result;
-}
-
-function changeGroup(change: AgendaChange): string {
-  const line = change.op === "change" ? change.after : change.line;
-  return /^(?:graph|worker):\d+(?=[:@]|$)/u.exec(line.ref)?.[0] ?? line.ref;
-}
-
-export function nextAgendaFooter(
-  cursor: AgendaCursor | null,
-  agenda: PmAgenda,
-  { now, compactedSinceCursor }: { now: number; compactedSinceCursor: boolean },
-): AgendaFooter {
-  const lines = agendaLinesOf(agenda);
-  const diff = diffAgendaLines(cursor?.lines ?? [], lines);
-  if (lines.length === 0 && diff.length === 0 && !compactedSinceCursor) return { kind: "none" };
-  const version = (cursor?.version ?? 0) + 1;
-  const time = timeOf(now);
-  const counts = agendaCountsOf(agenda);
-  if (cursor !== null && !compactedSinceCursor && diff.length === 0) {
-    return { kind: "unchanged", version: cursor.version, lines, text: `【清单 v${cursor.version} 没变，${time}】${countsText(counts, true)}` };
-  }
-  const snapshot = { kind: "snapshot" as const, version, lines, text: `【清单 v${version}，${time}】\n${formatPmAgenda(agenda, now)}` };
-  if (cursor === null || compactedSinceCursor || cursor.deltasSinceSnapshot >= PM_AGENDA_DELTAS_PER_SNAPSHOT) return snapshot;
-  const changes = changesForFooter(diff, agenda);
-  const status = `现在：${countsText(counts, false)}；全文 ${HUB_COMMAND} status`;
-  const text = [`【清单 v${version}，${time}，比 v${cursor.version} 变了 ${changes.length} 处】`, ...changes.map(changeLine), status].join("\n");
-  if (changes.length > PM_AGENDA_DELTA_LINES_MAX || (text.length > snapshot.text.length && new Set(changes.map(changeGroup)).size > 1)) {
-    return snapshot;
-  }
-  return { kind: "delta", version, lines, changes, text };
 }
 
 export function formatPmAgenda(agenda: PmAgenda, _now: number): string {
@@ -345,11 +228,13 @@ export function formatPmAgenda(agenda: PmAgenda, _now: number): string {
     if (omittedSteps > 0) lines.push(`  另有 ${omittedSteps} 个步骤`);
   }
   if (omitted > 0) lines.push(`另有 ${omitted} 张图`);
-  if (agenda.outside.length > 0 || agenda.userCards > 0) {
-    lines.push("图外：");
-    for (const item of agenda.outside) lines.push(`- ${outsideLine(item).text}`);
-    if (agenda.userCards > 0) lines.push(`- 等用户：${agenda.userCards} 张卡（${HUB_COMMAND} ask list）`);
-  }
+  const results = agenda.outside.filter(item => "messageId" in item);
+  if (results.length) lines.push("没了结：", ...results.map(item => "- " + outsideLine(item).text));
+  if (agenda.moreResults) lines.push(agenda.moreResults);
+  const other = agenda.outside.filter(item => !("messageId" in item));
+  if (other.length || agenda.userCards) lines.push("图外：");
+  for (const item of other) lines.push(`- ${outsideLine(item).text}`);
+  if (agenda.userCards) lines.push(`- 等用户：${agenda.userCards} 张卡（${HUB_COMMAND} ask list）`);
   return lines.join("\n");
 }
 
@@ -386,6 +271,7 @@ export function overdueAgendaNoticeText(agenda: PmAgenda, refs: readonly string[
       const age = since === null ? "" : `，已等 ${waitedAgeText(now - since)}`;
       return `- ${line.text}${age}`;
     });
+  if (agenda.moreResults) lines.push(agenda.moreResults);
   return [`【这些事等你处理超过 ${waitMinutes} 分钟了】`, ...lines].join("\n");
 }
 

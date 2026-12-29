@@ -44,6 +44,7 @@ function shortTempDir(): string {
 
 const VALID_ARGS: { [C in HubCommand]: HubArgsMap[C] } = {
   status: {},
+  ack: { messageIds: [1] },
   checklist: { kind: "set", titles: ["Read settings", "Compare settings"] },
   search: { keywords: ["登录", "bug"], scope: "all", limit: 5 },
   "project.create": { folder: "/x", name: "foo", description: "一个项目" },

@@ -80,7 +80,10 @@ export function isPmNoticeCurrent(db: Db, subject: PmNoticeSubject, conversation
           AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = c.pm_id)`,
       conversationId,
     );
-    return pm !== undefined && subject.refs.some((ref) => isPmAgendaItemOpen(db, pm.pm_id, ref));
+    if (!pm) return false;
+    const open = (ref: string) => isPmAgendaItemOpen(db, pm.pm_id, ref);
+    // Retire mixed stale batches so the next tick rebuilds only the remaining reminders.
+    return subject.trigger === "overdue" ? subject.refs.every(open) : subject.refs.some(open);
   }
   const graph = getGraphRow(db, subject.graphId);
   if (graph?.conversation_id !== conversationId) return false;

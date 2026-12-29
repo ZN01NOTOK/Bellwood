@@ -9,7 +9,6 @@ import { askOf } from "../../shared/domain.ts";
 import { ASK_CARD_TELL_USER, ASK_CARD_WHERE } from "../../shared/hub.ts";
 import type { ConversationId, MessageId, PmId, SessionId } from "../../shared/domain.ts";
 import { ASK_MAX_OPTION_CHARS, ROUTER_QUESTION_MAX_CHARS } from "../../shared/limits.ts";
-import { HUB_COMMAND } from "../../shared/names.ts";
 import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { openDatabase } from "../store/db.ts";
 import type { Db } from "../store/index.ts";
@@ -120,22 +119,13 @@ describe("一张卡只在用户回答这张卡时关掉", () => {
   });
 });
 
-describe("项目经理收到用户消息时带着账本里当前还在等的卡", () => {
-  it("两张卡都在等：原文前面带一块说明，列编号和问题前一段，原文不变", () => {
-    const a = ask("要不要发版？");
-    const b = ask("用 A 还是 B？\n\nA 快，B 稳");
+describe("项目经理收到用户消息时保留原文", () => {
+  it("两张卡都在等时也不附说明", () => {
+    ask("要不要发版？");
+    ask("用 A 还是 B？");
     const id = post(lin.conversationId, "现在的工具调用支持多工具同步调用吗");
     expect(receivedBy(id)).toEqual({
-      prefixes: [
-        [
-          "【系统：账本里现在还在等用户回答的卡有 2 张。这条消息不一定在回答它们；用户在对话里回答了哪张，用 `" + HUB_COMMAND + " ask close <编号>`（步骤卡用 `" + HUB_COMMAND + " ask close --message <消息编号>`）关掉那张，没回答的留着：",
-          `- #${itemOf(a).id}「要不要发版？」，已等 不到 1 分钟`,
-          `- #${itemOf(b).id}「用 A 还是 B？」，已等 不到 1 分钟`,
-          `看全部在等用户的卡：${HUB_COMMAND} ask list`,
-          `看全文：${HUB_COMMAND} ask show <编号>`,
-          "】",
-        ].join("\n"),
-      ],
+      prefixes: [],
       text: "现在的工具调用支持多工具同步调用吗",
     });
   });
@@ -147,12 +137,11 @@ describe("项目经理收到用户消息时带着账本里当前还在等的卡"
     expect(receivedBy(post(lin.conversationId, "再说一句")).prefixes).toEqual([]);
   });
 
-  it("消息排队着还没送到时某张卡被回答了：送出去的说明按送出那一刻的账本，不带已回答的", () => {
+  it("消息排队着还没送到时某张卡被回答了：状态查当前账本，不带已回答的", () => {
     const a = ask("问 A");
     const b = ask("问 B");
-    const id = post(lin.conversationId, "随便说");
     answerCard(a, "好");
-    const note = receivedBy(id).prefixes[0]!;
+    const note = ledger.hubCall(lin.sessionId, "status", {}).text;
     expect(note).toContain("有 1 张");
     expect(note).toContain(`#${itemOf(b).id}「问 B」`);
     expect(note).not.toContain("问 A");
@@ -160,7 +149,7 @@ describe("项目经理收到用户消息时带着账本里当前还在等的卡"
 
   it("问题很长只留前一段；卡很多只列前几张，其余写个数", () => {
     for (let i = 1; i <= 12; i++) ask(`第${i}问`.padEnd(ROUTER_QUESTION_MAX_CHARS, "长"));
-    const note = receivedBy(post(lin.conversationId, "回")).prefixes[0]!;
+    const note = ledger.hubCall(lin.sessionId, "status", {}).text;
     expect(note).toContain("有 12 张");
     expect(note).toContain("「第1问");
     expect(note).toContain("「第10问");
@@ -203,7 +192,7 @@ describe("项目经理自己关掉卡（hub ask close）", () => {
     expect(result.text).toContain(`已关掉卡 #${itemOf(a).id}`);
     expect([statusOf(a), statusOf(b)]).toEqual(["superseded", "pending"]);
     expect([answered(a), answered(b)]).toEqual([true, false]);
-    const note = receivedBy(post(lin.conversationId, "好")).prefixes[0]!;
+    const note = ledger.hubCall(lin.sessionId, "status", {}).text;
     expect(note).toContain("有 1 张");
     expect(note).toContain("问 B");
   });

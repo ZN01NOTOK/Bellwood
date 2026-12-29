@@ -72,6 +72,8 @@ export function createTriggerOnceIn(db: Db, pmId: PmId, clientId: string, args: 
 }
 
 export function deleteTriggerIn(db: Db, id: TriggerId, now: number) {
+  db.run(`UPDATE messages SET meta=json_set(meta,'$.once',json('true')) WHERE id IN
+    (SELECT last_message_id FROM triggers WHERE id=? AND once=1) AND meta->>'$.event'='trigger.fire'`, id);
   db.run("DELETE FROM triggers WHERE id = ?", id);
   const receipt = db.get<{ pm_id: number }>("UPDATE trigger_create_requests SET removed_at = ? WHERE trigger_id = ? RETURNING pm_id", now, id);
   if (receipt) trimRemovedReceipts(db, receipt.pm_id);
@@ -182,7 +184,7 @@ export function isTriggerFireCurrent(db: Db, triggerId: TriggerId): boolean {
        LEFT JOIN task_graphs g ON g.id = t.graph_id
        LEFT JOIN workers k ON k.id = t.worker_id
       WHERE t.id = ? AND t.status <> 'closed'
-        AND (t.graph_id IS NULL OR g.status = 'active') AND (t.worker_id IS NULL OR k.status = 'open')`,
+        AND (t.graph_id IS NULL OR g.status = 'active') AND (t.worker_id IS NULL OR k.status = 'open' OR (t.once=1 AND t.status='completed'))`,
     triggerId,
   ) !== undefined;
 }

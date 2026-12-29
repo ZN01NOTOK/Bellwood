@@ -552,6 +552,7 @@ describe("M2：agent 接口", () => {
   it("命令、路径、环境变量", () => {
     expect(HUB_COMMANDS).toEqual([
       "status",
+      "ack",
       "checklist",
       "search",
       "project.create",
@@ -874,6 +875,7 @@ describe("M3：hub 命令按角色放行", () => {
   it("allows Workers to read status and update their checklist", () => {
     expect(HUB_COMMAND_ROLES).toEqual({
       status: ["pm", "worker"],
+      ack: ["pm"],
       checklist: ["pm", "worker"],
       search: ["pm"],
       "project.create": ["pm"],

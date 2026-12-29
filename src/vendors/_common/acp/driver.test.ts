@@ -2609,7 +2609,7 @@ describe.each([["agy", 120], ["deepseek", 160]] as const)("priority suffix on %s
       config: { vendor, session: { systemPromptInjection: "never" } },
       driverOptions: {
         deliverySuffix: () => ({
-          text, priority: { text: priority, required: true },
+          text: "", priority: { text: priority, required: true },
           agenda: { kind: "snapshot", version: 1, lines: [], text },
           memoryReminder: [{ ownerKey: "pm:1", digest: "a" }],
         }),
@@ -2619,10 +2619,10 @@ describe.each([["agy", 120], ["deepseek", 160]] as const)("priority suffix on %s
     await h.driver.send(row.id, { messageIds: [7], source: "system", text: body });
     await h.waitFor("turn.ended");
     const wire = h.logs().find(e => e.event === "session/prompt")!.blocks as string[];
-    expect(wire).toEqual([offset > 0 ? base : base + "\n\n" + text]);
+    expect(wire).toEqual([offset > 0 ? base : text + "\n\n" + base]);
     const [event] = h.of("message.delivered");
     expect(!!event?.agenda).toBe(offset <= 0);
-    expect(!!event?.memoryReminder).toBe(offset <= 0);
+    expect(!!event?.memoryReminder).toBe(true);
   });
 
   it.each([true, false])("counts the system block when priority alone overflows (required=%s)", async required => {

@@ -1,9 +1,11 @@
-import { z } from "zod";
+import { resultPage } from "./pm-results.ts";
+import { HUB_COMMAND } from "../../shared/names.ts";
+import { pendingAsksSection } from "../../shared/pending-asks.ts";
 import { systemMessageDedupeKey, type ConversationId, type MessageId, type PmId, type SessionId, type TaskGraphId } from "../../shared/domain.ts";
-import { PM_AGENDA_GRAPHS_MAX, PM_AGENDA_OUTSIDE_WORKERS_MAX } from "../../shared/limits.ts";
+import { HANDOVER_USER_WORDS_ENTRY_MAX_CHARS, PM_AGENDA_GRAPHS_MAX, PM_RECENT_REQUESTS, PM_AGENDA_OUTSIDE_WORKERS_MAX } from "../../shared/limits.ts";
 import {
   isGraphBlockNeedsPm, isGraphReadyNeedsPm, isOutsideWorkerNeedsPm,
-  nextAgendaFooter, preambleAgendaSection, readyAgendaRef,
+  preambleAgendaSection, readyAgendaRef,
   type AgendaFooter, type AgendaGraphBlock, type AgendaOutsideItem, type AgendaStepLine, type PmAgenda,
 } from "../../shared/pm-agenda.ts";
 import type { Db } from "../store/index.ts";
@@ -12,7 +14,7 @@ import { pendingAsksOfPm } from "./pending-asks.ts";
 import { WORKER_REPORT_STATUS_LABELS, parseWorkerReport } from "../../shared/worker.ts";
 import { lastWorkerIdOf, parseJsonOr, readStoredArtifact } from "./task-graphs/rows.ts";
 import { slotViewsOf, type StepSlotView } from "./task-graphs/slots.ts";
-import { GRAPH_TRIGGER_SQL, WORKER_TRIGGER_SQL, graphTriggersOf, waitingTriggersOf, workerTriggersOf } from "./trigger-store.ts";
+import { GRAPH_TRIGGER_SQL, graphTriggersOf, waitingTriggersOf } from "./trigger-store.ts";
 import type { TriggerId } from "../../shared/trigger.ts";
 import { QUEUE_WAITING_SQL } from "./workers/queue-state.ts";
 
@@ -121,18 +123,6 @@ function graphBlockOf(db: Db, row: GraphSummaryRow, triggerId: TriggerId | null)
   };
 }
 
-type WorkerOutcome = Extract<AgendaOutsideItem, { kind: "worker_report" }>["outcome"];
-
-function workerOutcome(event: string | null, status: string | null): WorkerOutcome {
-  if (event === "turn_failed") return "turn_failed";
-  switch (status) {
-    case "done": return "done";
-    case "problem": return "problem";
-    case "gave_up": return "gave_up";
-    default: return "unparsed";
-  }
-}
-
 const OUTSIDE_WORKER_RUNNING_SQL =
   `NOT EXISTS (SELECT 1 FROM worker_sandbox_approvals a WHERE a.worker_id = w.id AND a.status = 'pending')
    AND (
@@ -147,58 +137,15 @@ const OUTSIDE_WORKER_RUNNING_SQL =
      )
    )`;
 
-interface OpenWorkerRow {
-  id: number;
-  title: string;
-  since: number;
-  running: number;
-  event: string | null;
-  status: string | null;
-}
-
-function openWorkerItems(db: Db, pmId: PmId, workerId: number | null = null): AgendaOutsideItem[] {
-  const awaited = workerTriggersOf(db, pmId);
-  return db.all<OpenWorkerRow>(
-    `SELECT id, title, since, running, event, status
-       FROM (
-         SELECT w.id, w.title, coalesce(latest.created_at, w.created_at) AS since,
-                (${OUTSIDE_WORKER_RUNNING_SQL}) AS running,
-                latest.sender AS latest_sender,
-                latest.meta ->> '$.event' AS event, latest.meta ->> '$.status' AS status,
-                (${WORKER_TRIGGER_SQL}) AS awaited
-           FROM workers w
-           LEFT JOIN messages latest ON latest.id = (
-             SELECT m.id FROM messages m
-              WHERE m.worker_id = w.id AND ((m.conversation_id = w.pm_conversation_id AND m.kind = 'worker'
-                   AND json_valid(m.meta) AND m.meta ->> '$.event' IN ('report', 'turn_failed'))
-                 OR (m.conversation_id = w.worker_conversation_id AND m.sender IN ('pm', 'user')))
-              ORDER BY m.id DESC LIMIT 1
-           )
-          WHERE w.pm_id = ? AND w.status = 'open'
-            AND NOT EXISTS (SELECT 1 FROM worker_side_chats sc WHERE sc.worker_id = w.id)
-            AND NOT EXISTS (SELECT 1 FROM task_graph_steps s WHERE s.active_worker_id = w.id)
-            AND NOT ${QUEUE_WAITING_SQL("w.id")}
-            ${workerId === null ? "" : "AND w.id = ?"}
-       )
-      WHERE running = 1 OR latest_sender = 'system'
-      ORDER BY CASE
-                 WHEN running = 0 AND awaited = 0 THEN 0
-                 WHEN running = 0 THEN 1
-                 ELSE 2
-               END,
-               since, id
-      LIMIT ?`,
-    pmId, ...(workerId === null ? [] : [workerId]), PM_AGENDA_OUTSIDE_WORKERS_MAX,
-  ).map((row) => {
-    if (row.running === 1) {
-      return { kind: "worker_running", workerId: row.id, title: row.title, since: row.since };
-    }
-    const triggerId = awaited.get(row.id);
-    return {
-      kind: "worker_report", workerId: row.id, title: row.title, outcome: workerOutcome(row.event, row.status), since: row.since,
-      ...(triggerId === undefined ? {} : { triggerId }),
-    };
-  });
+function runningWorkers(db: Db, pmId: PmId): AgendaOutsideItem[] {
+  return db.all<{ workerId: number; title: string; since: number }>(
+    `SELECT w.id workerId, w.title, coalesce((SELECT max(created_at) FROM messages
+       WHERE worker_id=w.id AND sender IN ('pm','user')), w.created_at) since FROM workers w
+      WHERE w.pm_id=? AND w.status='open' AND ${OUTSIDE_WORKER_RUNNING_SQL}
+        AND NOT EXISTS (SELECT 1 FROM worker_side_chats sc WHERE sc.worker_id=w.id)
+        AND NOT EXISTS (SELECT 1 FROM task_graph_steps s WHERE s.active_worker_id=w.id)
+        AND NOT ${QUEUE_WAITING_SQL("w.id")} ORDER BY since, w.id LIMIT ?`, pmId, PM_AGENDA_OUTSIDE_WORKERS_MAX,
+  ).map(row => ({ kind: "worker_running", ...row }));
 }
 
 function triggerItems(db: Db, pmId: PmId): AgendaOutsideItem[] {
@@ -207,7 +154,7 @@ function triggerItems(db: Db, pmId: PmId): AgendaOutsideItem[] {
   }));
 }
 
-export function pmAgendaOf(db: Db, pmId: PmId, now: number): PmAgenda {
+export function pmAgendaOf(db: Db, pmId: PmId, now: number, after = 0): PmAgenda {
   const rows = db.all<GraphSummaryRow & { graph_count: number }>(
     `SELECT count(*) OVER () AS graph_count, ${graphSummaryColumns},
             json_group_array(s.node_key) FILTER (WHERE s.status = 'done') AS done_keys
@@ -219,10 +166,12 @@ export function pmAgendaOf(db: Db, pmId: PmId, now: number): PmAgenda {
       LIMIT ?`,
     pmId, PM_AGENDA_GRAPHS_MAX,
   );
+  const page = resultPage(db, pmId, after);
   const triggers = graphTriggersOf(db, rows.map((row) => row.id));
   return {
     pmId, at: now, graphs: rows.map((row) => graphBlockOf(db, row, triggers.get(row.id)?.triggerId ?? null)),
-    omittedGraphs: (rows[0]?.graph_count ?? 0) - rows.length, outside: [...openWorkerItems(db, pmId), ...triggerItems(db, pmId)],
+    omittedGraphs: (rows[0]?.graph_count ?? 0) - rows.length, outside: [...page.items, ...triggerItems(db, pmId), ...runningWorkers(db, pmId)],
+    moreResults: page.remaining ? `还有 ${page.remaining} 条，用 ${HUB_COMMAND} status --after ${page.last} 看` : undefined,
     userCards: pendingAsksOfPm(db, pmId).length,
   };
 }
@@ -250,21 +199,17 @@ export function isPmAgendaItemOpen(db: Db, pmId: PmId, ref: string): boolean {
       Number(step[1]), pmId, step[2]!, Number(step[3]),
     ) !== undefined;
   }
-  const worker = /^worker:(\d+)@(\d+)$/u.exec(ref);
-  return worker !== null && openWorkerItems(db, pmId, Number(worker[1])).some(
-    (item) => item.kind === "worker_report" && item.since === Number(worker[2]) && isOutsideWorkerNeedsPm(item),
-  );
+  const result = /^result:(\d+)@(\d+)$/u.exec(ref);
+  if (!result) return false;
+  const item = resultPage(db, pmId, 0, Number(result[1])).items[0];
+  return item?.since === Number(result[2]) && (item.kind === "trigger_result" ||
+    (item.kind === "worker_report" && isOutsideWorkerNeedsPm(item)));
 }
-
-const cursorLines = z.array(z.object({ ref: z.string(), needsPm: z.boolean(), text: z.string() }));
 
 interface CursorRow {
   version: number;
-  lines_json: string;
-  deltas_since_snapshot: number;
   last_message_id: MessageId | null;
   compaction_id: number;
-  delivered_at: number;
 }
 
 /** `preamble` is the opening brief written in the same input; when it already shows the whole list, the first snapshot is recorded without repeating it. */
@@ -272,34 +217,47 @@ export function pmAgendaFooterFor(db: Db, sessionId: SessionId, now: number, pre
   const session = db.get<{ pm_id: PmId; conversation_id: ConversationId }>("SELECT pm_id, conversation_id FROM agent_sessions WHERE id = ? AND role = 'pm' AND pm_id IS NOT NULL AND conversation_id IS NOT NULL", sessionId);
   if (session === undefined) return { kind: "none" };
   const row = db.get<CursorRow>("SELECT * FROM pm_agenda_cursors WHERE session_id = ?", sessionId);
-  const parsed = cursorLines.safeParse(parseJsonOr<unknown>(row?.lines_json ?? null, null));
-  const cursor = row === undefined || !parsed.success ? null : {
-    version: row.version, lines: parsed.data, deltasSinceSnapshot: row.deltas_since_snapshot, deliveredAt: row.delivered_at,
-  };
   const compactionKey = systemMessageDedupeKey(session.conversation_id, { event: "context.compacted", sessionId, uuid: "*", trigger: null });
   const compactionId = db.get<{ id: MessageId | null }>("SELECT max(id) AS id FROM messages WHERE dedupe_key GLOB ?", compactionKey)?.id ?? 0;
+  if (row && row.last_message_id !== null && compactionId <= row.compaction_id) return { kind: "none" };
+  if (!row && !compactionId && !db.get("SELECT 1 FROM agent_sessions WHERE conversation_id=? AND id<?", session.conversation_id, sessionId)) return { kind: "none" };
   const agenda = pmAgendaOf(db, session.pm_id, now);
-  const footer = nextAgendaFooter(cursor, agenda, {
-    now,
-    compactedSinceCursor: row !== undefined && (compactionId > row.compaction_id || row.last_message_id === null),
-  });
-  if (footer.kind === "snapshot" && preamble?.includes(preambleAgendaSection(agenda, now)) === true) return { ...footer, text: "", compactionId };
-  return footer.kind === "snapshot" || footer.kind === "delta" ? { ...footer, compactionId } : footer;
+  const lines: string[] = [];
+  const section = preambleAgendaSection(agenda, now);
+  if ((agenda.graphs.length || agenda.outside.length) && !preamble?.includes(section)) lines.push(section);
+  if (agenda.userCards) {
+    const cards = pendingAsksSection(pendingAsksOfPm(db, session.pm_id), now);
+    if (!preamble?.includes(cards)) lines.push(cards);
+  }
+  if (!preamble) {
+    const recent = db.all<{ id: number; text: string | null }>(`SELECT id, CASE WHEN length(text)<=? THEN text END text
+      FROM messages WHERE conversation_id=?
+      AND sender='user' AND status IN ('replied','failed','stopped') AND coalesce(meta->>'$.rewound',0)=0 ORDER BY id DESC LIMIT ?`,
+      HANDOVER_USER_WORDS_ENTRY_MAX_CHARS, session.conversation_id, PM_RECENT_REQUESTS);
+    if (recent.length) lines.push("最近的用户要求：", ...recent.reverse().map(row => row.text === null
+      ? `长消息 #${row.id}，用 ${HUB_COMMAND} search --at ${row.id} 查原文` : JSON.stringify(row.text)));
+  }
+  return { kind: "snapshot", version: (row?.version ?? 0) + 1, lines: [], text: lines.join("\n"), compactionId };
 }
 
 export function invalidateReclaimedAgendaIn(db: Db, sessionId: SessionId, messageIds: readonly MessageId[]): void {
+  db.run(`UPDATE messages SET meta=json_remove(meta,'$.toldIn') WHERE conversation_id=(SELECT conversation_id FROM agent_sessions WHERE id=?)
+    AND kind='worker' AND meta->>'$.quiet'=1 AND meta->>'$.toldIn' IN (SELECT value FROM json_each(?))`, sessionId, JSON.stringify(messageIds));
   db.run(
     `UPDATE pm_agenda_cursors SET last_message_id = NULL
       WHERE session_id = ? AND EXISTS (
         SELECT 1 FROM messages m WHERE m.id IN (SELECT value FROM json_each(?))
-          AND m.session_id = ? AND m.status = 'delivered' AND m.id <= pm_agenda_cursors.last_message_id
+          AND m.session_id = ? AND m.status = 'delivered' AND m.id = pm_agenda_cursors.last_message_id
       )`,
     sessionId, JSON.stringify(messageIds), sessionId,
   );
 }
 
 export function recordAgendaDeliveredIn(db: Db, sessionId: SessionId, messageId: MessageId, footer: AgendaFooter, now: number): void {
-  if (footer.kind !== "snapshot" && footer.kind !== "delta") return;
+  if (footer.kind === "none") return;
+  if (footer.quiet) db.run(`UPDATE messages SET meta=json_set(meta,'$.toldIn',CAST(? AS INTEGER))
+    WHERE id IN (SELECT value FROM json_each(?)) AND meta->>'$.quiet'=1`, messageId, JSON.stringify(footer.quiet));
+  if (footer.kind !== "snapshot") return;
   // A late write to a superseded session must not recreate the row the switch deleted.
   db.run(
     `INSERT INTO pm_agenda_cursors (session_id, version, lines_json, deltas_since_snapshot, last_message_id, delivered_at, compaction_id)
@@ -308,10 +266,10 @@ export function recordAgendaDeliveredIn(db: Db, sessionId: SessionId, messageId:
         WHERE s.id = ?
      )
      ON CONFLICT (session_id) DO UPDATE SET version = excluded.version, lines_json = excluded.lines_json,
-       deltas_since_snapshot = CASE WHEN ? THEN pm_agenda_cursors.deltas_since_snapshot + 1 ELSE 0 END,
+       deltas_since_snapshot = 0,
        last_message_id = excluded.last_message_id, delivered_at = excluded.delivered_at, compaction_id = excluded.compaction_id
      WHERE pm_agenda_cursors.version < excluded.version`,
-    sessionId, footer.version, JSON.stringify(footer.lines), messageId, now, footer.compactionId ?? 0, sessionId, footer.kind === "delta" ? 1 : 0,
+    sessionId, footer.version, JSON.stringify(footer.lines), messageId, now, footer.compactionId ?? 0, sessionId,
   );
 }
 

@@ -24,14 +24,14 @@ it("keeps empty groups until explicit closure and rejects stale starts and dupli
   expect(notices()).toHaveLength(0);
   expect(() => change(groupId, "closed", "close")).toThrow(/在岗/);
   expect(idle()).toEqual([]);
-  end(two.id);
-  end(two.id);
-  expect(notices()).toHaveLength(1);
+  expect(end(two.id).text).toContain("G1 最后一名 Worker 已收工，组仍未收工。");
+  expect(end(two.id).text).not.toContain("G1");
+  expect(notices()).toHaveLength(0);
   expect(idle()).toEqual([one.taskGroup]);
   const next = start("c", groupId);
   expect(notices()).toHaveLength(0);
   expect(idle()).toEqual([]);
-  end(next.id);
+  f.ledger.endWorkerConversation(next.workerConversationId);
   expect(notices()).toHaveLength(1);
   expect(change(groupId, "closed", "close").data.changed).toBe(true);
   expect(idle()).toEqual([]);
@@ -45,11 +45,11 @@ it("keeps empty groups until explicit closure and rejects stale starts and dupli
   expect(start("d", groupId).taskGroup).toEqual(one.taskGroup);
 });
 
-it("reminds the PM once when moving the last live member, without ending it", () => {
+it("stays silent when moving the last live member, without ending it", () => {
   const a = start("a");
   const b = start("b");
   const args = { groupId: b.taskGroup!.id, add: [a.id], fromGroupId: a.taskGroup!.id };
-  expect(f.hub("group.set", args).text).toContain("group set 1 --status closed");
+  expect(f.hub("group.set", args).text).not.toContain("G1");
   expect(f.hub("group.set", args).text).not.toContain("--status closed");
   expect(idle()).toEqual([a.taskGroup]);
   expect(f.hub("worker.show", { workerId: a.id }).data.worker.status).toBe("open");
@@ -120,4 +120,23 @@ it("publishes idle placement before the first event that retires the live row", 
   });
   end(worker.id);
   expect(events).toEqual(["idle", "message.created", "worker.ended"]);
+});
+
+it("keeps idle groups out of status and delivers user closures on background batches only", () => {
+  const a = start("a");
+  const b = start("b", a.taskGroup!.id);
+  f.ledger.endWorkerConversation(a.workerConversationId);
+  expect(notices()).toHaveLength(0);
+  const user = f.ledger.postUserMessage({ conversationId: f.pm.conversation.id, clientId: "user", text: "进展" });
+  expect(f.ledger.deliverySuffix!(f.pm.sessionId, [user.messageId]).agenda).toBeUndefined();
+  f.ledger.endWorkerConversation(b.workerConversationId);
+  const messageId = notices()[0]!.id;
+  const batch = () => f.ledger.deliverySuffix!(f.pm.sessionId, [messageId]);
+  const footer = batch().agenda!;
+  expect(footer.text).toContain(`用户已收工 Worker #${a.id}`);
+  expect(batch().priority?.text.trim()).toBe("G1 最后一名 Worker 已收工，组仍未收工。");
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [messageId], at: f.now(), agenda: { messageId, footer } });
+  expect(batch().agenda).toBeUndefined();
+  expect(idle()).toEqual([a.taskGroup]);
+  expect(f.hub("status", {}).text).not.toMatch(/G1|Export|任务组/);
 });

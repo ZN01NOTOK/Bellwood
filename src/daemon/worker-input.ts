@@ -43,7 +43,7 @@ export const workerSchemas = {
     type: "object",
     additionalProperties: false,
     required: ["workerId", "text"],
-    properties: { workerId: workerIdField, text: taskField, maxTimeMs: { type: "integer" } },
+    properties: { workerId: workerIdField, text: taskField, requestId: groupTarget.requestId, turnId: workerIdField, maxTimeMs: { type: "integer" } },
   },
   "worker.max-time": {
     type: "object",
@@ -55,7 +55,7 @@ export const workerSchemas = {
     type: "object",
     additionalProperties: false,
     required: ["workerId"],
-    properties: { workerId: workerIdField, keepWorktree: {}, requestId: groupTarget.requestId },
+    properties: { workerId: workerIdField, keepWorktree: {}, turnId: workerIdField, requestId: groupTarget.requestId },
   },
   "worker.list": { type: "object", additionalProperties: false, properties: { vendor: { type: "string", enum: [...AGENT_VENDORS] }, role: nameField } },
   "worker.show": {

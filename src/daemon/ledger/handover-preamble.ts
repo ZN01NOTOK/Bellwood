@@ -194,12 +194,12 @@ export function buildBudgetedSessionPreamble(input: {
         : getAgentSession(db, renewedMeta.fromSessionId);
   const cut = handoverRow !== undefined ? (handoverRow.cut_message_id ?? 0) : (renewedMeta?.turnStartId ?? renewedRow.id);
   const upTo = handoverRow !== undefined ? Number.MAX_SAFE_INTEGER - 1 : cut;
+  const { picked, omittedId } = pickRecent(recentRowsOf(db, session.conversationId, upTo, session.id), cut, HANDOVER_RECENT_CHARS);
   const userWordsEntriesNewestFirst = pickUserWordsEntriesNewestFirst(
-    recentRowsOf(db, session.conversationId, upTo, session.id, "user"),
+    recentRowsOf(db, session.conversationId, (picked[0]?.id ?? (upTo + 1)) - 1, session.id, "user"),
     HANDOVER_USER_WORDS_CHARS,
     HANDOVER_USER_WORDS_ENTRY_MAX_CHARS,
   );
-  const { picked, omittedId } = pickRecent(recentRowsOf(db, session.conversationId, upTo, session.id), cut, HANDOVER_RECENT_CHARS);
   const history = recentEntriesNewestFirst(picked);
   if (omittedId !== undefined) history.push(`（更早的消息已省略，回查用 \`${HUB_COMMAND} search --at ${omittedId}\`）`);
   const handoverText = handoverRow?.text ?? renewedRow.text;

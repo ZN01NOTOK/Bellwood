@@ -224,12 +224,11 @@ function findTurnReply(
   return { request, ...(vendor ? { vendor } : {}), reply: reply?.conversationId === request.conversationId && reply.sender === "agent" && reply.kind === "text" ? reply : null };
 }
 
-function userMessageMetaOf(input: PostUserMessageInput, sentWhileBusy: boolean): UserMessageMeta | null {
+function userMessageMetaOf(input: PostUserMessageInput): UserMessageMeta | null {
   const meta: UserMessageMeta = {
     ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     ...(input.workerPick !== undefined ? { workerPick: input.workerPick } : {}),
     ...(input.origin !== undefined ? { origin: input.origin } : {}),
-    ...(sentWhileBusy ? { sentWhileBusy: true } : {}),
   };
   return Object.keys(meta).length === 0 ? null : meta;
 }
@@ -666,9 +665,7 @@ export function createLedgerMessages(
     if (blocked !== null) throw fail("invalid", blocked);
     const executionId = ctx.workerExit?.admit(p, session.id);
     const t = now();
-    const activity = liveOf(session.id).activity;
-    const sentWhileBusy = session.role === "pm" && (activity === "working" || activity === "background");
-    const meta = userMessageMetaOf(input, sentWhileBusy);
+    const meta = userMessageMetaOf(input);
     const row = db.get<MessageDbRow>(
       `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
        VALUES (?, ?, ?, 'user', 'text', ?, ?, ?, 'queued', ?, ?) RETURNING *`,

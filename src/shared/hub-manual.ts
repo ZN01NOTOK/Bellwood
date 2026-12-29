@@ -189,6 +189,16 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     when: "命令要等外部浏览器登录回调、交互确认，或要跨对话轮次保活时；普通短命令直接用自带 shell 工具。",
     visible: "对话底部的终端栏亮绿点，用户点开就能实时看输出并直接输入接管。",
   },
+  {
+    id: "ack",
+    title: "结果跟进",
+    commands: ["ack"],
+    seats: ["pm"],
+    usage: () => `\`${HUB} ack <消息编号…>\``,
+    what: "只停止提醒，不代表验收。续发和收工通常会自动跟进。",
+    when: "收工后才到的结果、一次性触发器结果等需要单独确认时。没了结的结果可用 hub status [--after <消息编号>] 查。",
+    visible: "原消息保留。",
+  },
 ];
 
 function manualIntro(seat: AgentSeatKind): string {

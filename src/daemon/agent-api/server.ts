@@ -122,7 +122,8 @@ const fileArgsField = {
 const triggerIdOnly = { type: "object", additionalProperties: false, required: ["triggerId"], properties: { triggerId: workerIdField } };
 
 const BODY_SCHEMAS: Record<HubCommand, object> = {
-  status: noArgs,
+  status: { ...noArgs, properties: { after: workerIdField } },
+  ack: { ...noArgs, required: ["messageIds"], properties: { messageIds: groupIds } },
   checklist: { type: "object" },
   search: {
     type: "object",

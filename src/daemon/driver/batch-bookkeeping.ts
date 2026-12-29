@@ -150,6 +150,11 @@ export function takeBatchDeliverySuffix<
   return { priority, text: priority ? appendDeliverySuffix(priority.text, text) : text };
 }
 
+export function renderBatchText(text: string, batch: BaseBatch, suffix: string) {
+  const prefix = batch.agenda?.footer.text;
+  return appendDeliverySuffix(prefix ? appendDeliverySuffix(prefix, text) : text, suffix);
+}
+
 export function markBatchDelivered<
   TProc extends BaseProc<any>,
   TBatch extends BaseBatch,

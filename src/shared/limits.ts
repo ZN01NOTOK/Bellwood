@@ -882,11 +882,10 @@ export const WS_FRAME_BUDGET_MS = 16;
 
 export const PM_AGENDA_GRAPHS_MAX = 20;
 export const PM_AGENDA_OUTSIDE_WORKERS_MAX = 32;
+export const PM_RESULTS_PAGE_MAX = 16;
 export const PM_AGENDA_LABEL_MAX_CHARS = 64;
 export const PM_AGENDA_STEP_LINES_MAX = 8;
-export const PM_AGENDA_DELTA_LINES_MAX = 8;
-// A model rebuilding state from a long chain of changes drifts, so a snapshot replaces the chain this often.
-export const PM_AGENDA_DELTAS_PER_SNAPSHOT = 20;
+export const PM_RECENT_REQUESTS = 3;
 export const STEP_SLOT_NAME_MAX_CHARS = 32, WORKER_QUEUE_NAME_MAX_CHARS = 32;
 export const HUB_CAPS_LIST_MAX = 100;
 export const SELF_RELOAD_BUSY_ITEMS_MAX = 10;
@@ -911,7 +910,7 @@ export const TRIGGER_MAX_PER_HOUR_DEFAULT = 12, TRIGGER_MAX_PER_HOUR_CAP = 60, T
 export const TRIGGER_CRASH_BACKOFF_MIN_MS = 5_000, TRIGGER_CRASH_BACKOFF_MAX_MS = 5 * 60_000, TRIGGER_CRASH_STABLE_MS = 60_000, TRIGGER_CRASH_MAX_STREAK = 5;
 
 export const PM_AGENDA_REMIND_AFTER_MS = 15 * 60_000;
-export const PM_AGENDA_REMINDERS_MAX = 4;
+export const PM_AGENDA_LEGACY_ROUNDS = 4;
 export const PM_AGENDA_REMINDER_TICK_MS = 60_000;
 export const PM_AGENDA_QUIET_START_HOUR = 23;
 export const PM_AGENDA_QUIET_END_HOUR = 8;

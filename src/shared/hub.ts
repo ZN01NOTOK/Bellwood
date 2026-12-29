@@ -49,6 +49,7 @@ export const STDIN_SHELL_NOTE = `bash、zsh 用 \`--stdin <<'EOF'\`（引号不�
 
 export const HUB_COMMANDS = [
   "status",
+  "ack",
   "checklist",
   "search",
   "project.create",
@@ -105,6 +106,7 @@ export type TerminalHubKey = (typeof TERMINAL_HUB_KEYS)[number];
 
 export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]>> = {
   status: ["pm", "worker"],
+  ack: ["pm"],
   checklist: ["pm", "worker"],
   search: ["pm"],
   "project.create": ["pm"],
@@ -186,7 +188,8 @@ export const SEARCH_SCOPES = ["all", "user", "chat", "workers"] as const;
 export type SearchScope = (typeof SEARCH_SCOPES)[number];
 
 export interface HubArgsMap {
-  status: Record<string, never>;
+  status: { after?: MessageId };
+  ack: { messageIds: MessageId[] };
   checklist: HubChecklistRequest;
   search:
     | { keywords: string[]; scope?: SearchScope; limit?: number }
@@ -222,9 +225,9 @@ export interface HubArgsMap {
     node?: TaskNodeKey;
     graphId?: TaskGraphId;
   };
-  "worker.send": { workerId: WorkerId; text: string; maxTimeMs?: number };
+  "worker.send": { requestId?: string; turnId?: number; workerId: WorkerId; text: string; maxTimeMs?: number };
   "worker.max-time": { workerId: WorkerId; maxTimeMs: number };
-  "worker.end": EndProtection & { workerId: WorkerId };
+  "worker.end": EndProtection & { turnId?: number; workerId: WorkerId };
   "worker.list": { vendor?: AgentVendor; role?: string };
   "worker.show": { workerId: WorkerId; workspace?: true; task?: boolean; report?: number | "latest" };
   "worker.log": { workerId: WorkerId; last?: number; stats?: boolean };
@@ -433,6 +436,7 @@ export interface PmActiveGraphSummary {
 }
 
 interface PmHubStatus {
+  turnId?: number | null;
   workCapabilities?: WorkCapabilities;
   role: "pm";
   pm: { id: PmId; name: string };
@@ -575,6 +579,7 @@ export interface HubVendorModels {
 }
 
 interface HubDataMap {
+  ack: { messageIds: MessageId[] };
   status: PmHubStatus | WorkerHubStatus;
   checklist: null;
   search:

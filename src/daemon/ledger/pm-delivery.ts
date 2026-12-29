@@ -1,12 +1,12 @@
+import { PM_PRIORITY } from "./pm-delivery-class.ts";
+import type { AgendaFooter } from "../../shared/pm-agenda.ts";
 import { pendingGroupReminder } from "./group-status.ts";
 import { workerResult } from "./notice-currency.ts";
-import { PM_DELIVERED_WORKER_REPORT_MAX_CHARS } from "../../shared/limits.ts";
+import { PM_AGENDA_OUTSIDE_WORKERS_MAX, PM_DELIVERED_WORKER_REPORT_MAX_CHARS } from "../../shared/limits.ts";
 import { renderTriggerReminders } from "./trigger-delivery.ts";
-import { workerEventOf, workerMessageDedupeKey, type MessageId, type PmId, type SessionId } from "../../shared/domain.ts";
+import { workerEventOf, workerMessageDedupeKey, type MessageId, type SessionId } from "../../shared/domain.ts";
 import type { DeliverySuffix, DriverEvent } from "../../shared/driver.ts";
 import type { Ledger } from "../../shared/ledger.ts";
-import { pendingAsksNote } from "../../shared/pending-asks.ts";
-import { PM_AGENDA_BUSY_LINE } from "../../shared/pm-agenda.ts";
 import { deliveryParts, projectDeliveredWorkerReport } from "../../shared/worker.ts";
 import { workerRoleMemoryDirNote } from "../prompt.ts";
 import type { Db } from "../store/index.ts";
@@ -16,7 +16,6 @@ import {
   recordMemoryReminderDeliveredIn,
   rollbackMemoryReminderIn,
 } from "./memory-audit-loop.ts";
-import { pendingAsksOfPm } from "./pending-asks.ts";
 import { invalidateReclaimedAgendaIn, pmAgendaFooterFor, recordAgendaDeliveredIn } from "./pm-agenda.ts";
 
 function roleMemoryDirLineFor(
@@ -107,6 +106,20 @@ function noticeSuffix(db: Db, session: number, ids: readonly number[], now: () =
   };
 }
 
+function withQuietUpdates(db: Db, session: number, id: number, footer: AgendaFooter): AgendaFooter {
+  const rows = db.all<{ id: number; worker: number }>(
+    `SELECT q.id,q.worker_id worker FROM messages m JOIN agent_sessions s ON s.id=m.session_id
+      JOIN messages q ON q.conversation_id=m.conversation_id
+      WHERE m.id=? AND s.id=? AND s.role='pm' AND (${PM_PRIORITY})>0
+        AND q.kind='worker' AND q.sender='system' AND q.meta->>'$.quiet'=1
+        AND q.meta->>'$.toldIn' IS NULL ORDER BY q.id LIMIT ?`, id, session, PM_AGENDA_OUTSIDE_WORKERS_MAX);
+  if (!rows.length) return footer;
+  const quiet = rows.map(row => row.id);
+  const note = `用户已收工 Worker #${rows.map(row => row.worker).join("、#")}。`;
+  return footer.kind === "snapshot" ? { ...footer, quiet, text: [footer.text, note].filter(Boolean).join("\n") }
+    : { kind: "quiet", quiet, text: note };
+}
+
 export function createPmDelivery(
   { db, now }: Pick<LedgerContext, "db" | "now">,
   options?: { readonly roleMemoryDirOf?: (sessionId: SessionId) => string | null },
@@ -115,33 +128,22 @@ export function createPmDelivery(
     const main = messageIds.at(-1);
     if (main === undefined) return { text: "" };
     const t = now();
-    const busy = db.get(
-      `SELECT 1 FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND session_id=?
-        AND sender='user' AND json_valid(meta) AND meta -> '$.sentWhileBusy' = 'true' LIMIT 1`, JSON.stringify(messageIds), sessionId,
-    );
-    const footer = pmAgendaFooterFor(db, sessionId, t, preamble);
+    const footer = withQuietUpdates(db, sessionId, main, pmAgendaFooterFor(db, sessionId, t, preamble));
     const memory = memoryAuditReminderFor(db, sessionId, t);
     const roleMemoryDir = roleMemoryDirLineFor(db, sessionId, messageIds, options?.roleMemoryDirOf);
     return {
       ...noticeSuffix(db, sessionId, messageIds, now),
       text: [
-        busy ? PM_AGENDA_BUSY_LINE : "",
-        footer.kind === "none" ? "" : footer.text,
         memory?.text ?? "",
         roleMemoryDir ?? "",
       ].filter(Boolean).join("\n"),
-      ...(footer.kind === "snapshot" || footer.kind === "delta" ? { agenda: footer } : {}),
+      ...(footer.kind !== "none" ? { agenda: footer } : {}),
       ...(memory !== null ? { memoryReminder: memory.owners } : {}),
     };
   };
 
   const deliveryOf: Ledger["deliveryOf"] = (message) => {
     const parts = deliveryParts(message);
-    if (message.sender === "user" && message.workerId === null) {
-      const pmId = db.get<{ pm_id: PmId | null }>("SELECT pm_id FROM conversations WHERE id = ? AND kind = 'pm'", message.conversationId)?.pm_id;
-      const note = pmId == null ? null : pendingAsksNote(pendingAsksOfPm(db, pmId), now());
-      if (note !== null) parts.prefixes = [...parts.prefixes, note];
-    }
     if (message.sender === "system" && message.kind === "worker") {
       const event = workerEventOf(message);
       if (event?.event === "report") {

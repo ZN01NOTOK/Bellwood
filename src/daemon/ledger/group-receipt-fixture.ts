@@ -3,7 +3,7 @@ import { listActions } from "../actions/index.ts";
 import { createLedger } from "./index.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
-export const groupHint = "group set 1 --status closed";
+export const groupHint = "G1 最后一名 Worker 已收工，组仍未收工。";
 
 export function groupReceiptFixture() {
   const f = workerOpsFixture({ workerPlatform: "darwin" });

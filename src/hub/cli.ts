@@ -45,7 +45,7 @@ function line(text: string): string {
 }
 
 function retryHint(io: HubIo, id: unknown) {
-  if (id) io.stderr.write(`请先查询任务组，同一次操作重试请保留原参数和 --request-id ${id}\n`);
+  if (id) io.stderr.write(`同一次操作重试请保留原参数和 --request-id ${id}\n`);
 }
 
 function memoryStdout(text: string): string {
@@ -54,7 +54,7 @@ function memoryStdout(text: string): string {
   return text + (text.endsWith("\r") ? "\r\n" : "\n");
 }
 
-async function probeWorkCapabilities(io: HubIo, target: HubEndpointTarget, token: string): Promise<number | { capabilities?: WorkCapabilities }> {
+async function probeWorkCapabilities(io: HubIo, target: HubEndpointTarget, token: string): Promise<number | { capabilities?: WorkCapabilities; turnId?: number | null }> {
   const reply = await post(target, hubPath("status"), token, "{}", io.timeoutMs ?? HUB_CLI_TIMEOUT_MS);
   if (reply.kind !== "response") {
     io.stderr.write("无法确认目标设备能力，未发送操作请求。\n");
@@ -66,7 +66,7 @@ async function probeWorkCapabilities(io: HubIo, target: HubEndpointTarget, token
       io.stderr.write(line(status.message));
       return HUB_EXIT.rejected;
     }
-    if (reply.status === 200 && status?.ok === true && status.data?.role === "pm") return { capabilities: status.data.workCapabilities };
+    if (reply.status === 200 && status?.ok === true && status.data?.role === "pm") return { capabilities: status.data.workCapabilities, turnId: status.data.turnId };
   } catch {
     // Missing or unreadable device capabilities must keep the operation disabled.
   }
@@ -148,7 +148,10 @@ export async function runHub(io: HubIo): Promise<number> {
     (parsed.command === "worker.start" && parsed.body.confirmStart !== undefined);
   const queue = parsed.body.queue !== undefined;
   const triggerDelivery = parsed.body.immediate !== undefined;
-  if (required.length || queue || triggerDelivery || triggerEvents) {
+  const body: Record<string, unknown> = { ...parsed.body };
+  const follow = parsed.command === "worker.send" || parsed.command === "worker.end";
+  const results = parsed.command === "ack" || (parsed.command === "status" && body.after !== undefined);
+  if (follow || results || required.length || queue || triggerDelivery || triggerEvents) {
     const probed = await probeWorkCapabilities(io, endpointTarget, token);
     if (typeof probed === "number") return probed;
     const refusal = capabilityRefusal(required, probed.capabilities, { triggerEvents, triggerDelivery, queue });
@@ -156,8 +159,12 @@ export async function runHub(io: HubIo): Promise<number> {
       io.stderr.write(refusal);
       return HUB_EXIT.rejected;
     }
+    if ((follow || results) && probed.turnId === undefined) {
+      io.stderr.write("目标设备不支持结果跟进，请升级后重试。未发送操作请求。\n");
+      return HUB_EXIT.rejected;
+    }
+    if (follow && probed.turnId != null) body.turnId = probed.turnId;
   }
-  const body: Record<string, unknown> = { ...parsed.body };
   if (parsed.textSource !== null && parsed.textField !== undefined) {
     let text: string;
     try {

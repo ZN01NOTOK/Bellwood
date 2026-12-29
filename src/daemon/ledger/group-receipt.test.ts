@@ -68,7 +68,7 @@ it("does not consume on write or let a late take clear a newer end", () => {
   expect(priority(id)).toBeDefined();
   emit(id, "message.delivered");
   const w = f.hub("worker.start", { title: "Again", task: "Check", groupId: 1, requestId: "two", noWorktree: true }).data.worker;
-  f.hub("worker.end", { workerId: w.id });
+  f.ledger.endWorkerConversation(w.workerConversationId);
   emit(id, "message.processing");
   expect(priority(id)).toBeUndefined();
   const next = f.db.get<{ id: number }>("SELECT id FROM messages WHERE dedupe_key='worker:2:ended'")!;

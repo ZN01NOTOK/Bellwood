@@ -26,15 +26,12 @@ import { formatAppApprovalCardText } from "./shared/app-approval.ts";
 import type { ConversationId, PmId, ProjectId, TaskGraph, TaskNode } from "./shared/domain.ts";
 import { feishuDeliveryPrefixes, type FeishuOpenId } from "./shared/feishu.ts";
 import { PM_AGENDA_GRAPHS_MAX, PM_AGENDA_STEP_LINES_MAX } from "./shared/limits.ts";
-import { formatAskDetail, formatPendingAskList, pendingAsksNote } from "./shared/pending-asks.ts";
+import { formatAskDetail, formatPendingAskList, pendingAsksSection } from "./shared/pending-asks.ts";
 import {
   agendaRefSince,
-  diffAgendaLines,
   formatPmAgenda,
-  nextAgendaFooter,
   overdueAgendaNoticeText,
   readyAgendaRef,
-  type AgendaCursor,
   type PmAgenda,
 } from "./shared/pm-agenda.ts";
 import type { TriggerRecord } from "./shared/trigger.ts";
@@ -115,32 +112,16 @@ function makeAgenda(overrides: Partial<PmAgenda> = {}): PmAgenda {
 }
 
 describe("new behavior: remove U+00B7 separators and enforce repository hygiene guard (expected to fail before implementation)", () => {
-  it("A1: consecutive PM turns (snapshot, unchanged, delta, overdue) and PM prompts emit zero U+00B7", () => {
+  it("A1: PM status and overdue notices and PM prompts emit zero U+00B7", () => {
     const agenda = makeAgenda();
     const t1 = 1_700_000_000_000;
-    const snap = nextAgendaFooter(null, agenda, { now: t1, compactedSinceCursor: false });
-    expect(snap.kind).toBe("snapshot");
-    if (snap.kind !== "snapshot") throw new Error("expected snapshot");
-    expect(snap.text).not.toContain(MIDDLE_DOT);
-
-    const cursor: AgendaCursor = { version: snap.version, lines: snap.lines, deltasSinceSnapshot: 0, deliveredAt: t1 };
-    const unchanged = nextAgendaFooter(cursor, agenda, { now: t1 + 60_000, compactedSinceCursor: false });
-    expect(unchanged.kind).toBe("unchanged");
-    if (unchanged.kind !== "unchanged") throw new Error("expected unchanged");
-    expect(unchanged.text).not.toContain(MIDDLE_DOT);
-
-    const updated = makeAgenda({ userCards: 2 });
-    const delta = nextAgendaFooter(cursor, updated, { now: t1 + 120_000, compactedSinceCursor: false });
-    expect(delta.kind).toBe("delta");
-    if (delta.kind !== "delta") throw new Error("expected delta");
-    expect(delta.text).not.toContain(MIDDLE_DOT);
-
+    expect(formatPmAgenda(agenda, t1)).not.toContain(MIDDLE_DOT);
     const overdue = overdueAgendaNoticeText(agenda, [readyAgendaRef(141, 1_699_999_000_000)], t1 + 1_800_000);
     expect(overdue).not.toContain(MIDDLE_DOT);
     expect(systemPromptOf(projectContext(), "/nonexistent")).not.toContain(MIDDLE_DOT);
   });
 
-  it("A2: restart/upgrade keeps legacy Worker report headers and legacy agenda cursors readable while emitting zero U+00B7", () => {
+  it("A2: restart/upgrade keeps legacy Worker report headers readable while emitting zero U+00B7", () => {
     const newHeader = workerReportHeader(7, "修 X");
     expect(newHeader).not.toContain(MIDDLE_DOT);
     expect(newHeader).toBe("【Worker #7（修 X）的汇报】");
@@ -148,18 +129,6 @@ describe("new behavior: remove U+00B7 separators and enforce repository hygiene 
 
     const legacyHeader = `【Worker #7 ${MIDDLE_DOT} 修 X 的汇报】`;
     expect(unwrapWorkerReportText({ id: 7, title: "修 X" }, `${legacyHeader}\n\n历史汇报正文`)).toBe("历史汇报正文");
-
-    const agenda = makeAgenda();
-    const legacyCursor: AgendaCursor = {
-      version: 3,
-      lines: [{ ref: readyAgendaRef(141, 1_699_999_000_000), needsPm: true, text: `图 #141「取消残留」2 个步骤 ${MIDDLE_DOT} 全部做完，等你验收交付` }],
-      deltasSinceSnapshot: 0,
-      deliveredAt: 1_699_999_900_000,
-    };
-    const next = nextAgendaFooter(legacyCursor, agenda, { now: 1_700_000_000_000, compactedSinceCursor: false });
-    expect(next.kind === "delta" || next.kind === "snapshot").toBe(true);
-    if (next.kind === "none") throw new Error("expected non-empty footer");
-    expect(next.text).not.toContain(MIDDLE_DOT);
   });
 
   it("A3: Task Graph handoff, takeover, step-agent config, and graph show output emit zero U+00B7", () => {
@@ -323,7 +292,7 @@ describe("new behavior: remove U+00B7 separators and enforce repository hygiene 
     const now = 1_700_000_000_000;
     const asks = [{ source: { kind: "ask" as const, itemId: 1 }, messageId: 10, question: "发版吗？", askedAt: now - 120_000 }];
     expect(formatPendingAskList(asks, now)).not.toContain(MIDDLE_DOT);
-    expect(pendingAsksNote(asks, now)).not.toContain(MIDDLE_DOT);
+    expect(pendingAsksSection(asks, now)).not.toContain(MIDDLE_DOT);
     expect(
       formatAskDetail(
         { ...asks[0]!, text: "是否发版", options: ["发版", "暂缓"], recommended: "发版", deliverables: [], status: { state: "waiting" } },
@@ -511,15 +480,9 @@ describe("regression: unchanged parser, quota, hygiene, and docs contracts (expe
     expect(userBlockerKindOfFailure(authErr, "claude")).toBe("vendor_signed_out");
   });
 
-  it("R2: pm-agenda ref encoding and diffAgendaLines stay intact", () => {
+  it("R2: pm-agenda ref encoding stay intact", () => {
     const ref = readyAgendaRef(42, 1_700_000_000_000);
     expect(agendaRefSince(ref)).toBe(1_700_000_000_000);
-    const changes = diffAgendaLines(
-      [{ ref, needsPm: true, text: "before" }],
-      [{ ref, needsPm: true, text: "after" }],
-    );
-    expect(changes).toHaveLength(1);
-    expect(changes[0]?.op).toBe("change");
   });
 
   it("R3: unwrapWorkerReportText handles legacy persisted report headers and task-graph wait envelopes", () => {

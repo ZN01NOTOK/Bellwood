@@ -19,9 +19,16 @@ const hub = HUB_COMMAND;
 
 export function parseCoreCommand({ group, action, rest, positionals, values, env, cwd }: GroupArgs): Parsed | undefined {
   if (group === "status") {
-    allowOnly(values, [], "status");
+    allowOnly(values, ["after"], "status");
     expectPositionals(positionals.slice(1), 0, "status");
-    return { command: "status", body: {}, textSource: null };
+    const body = values.after === undefined ? {} : { after: idOf(values.after, "status", "--after") };
+    return { command: "status", body, textSource: null };
+  }
+  if (group === "ack") {
+    allowOnly(values, [], "ack");
+    const messageIds = positionals.slice(1).map(raw => idOf(raw, "ack", "消息编号"));
+    if (!messageIds.length) throw new UsageError("ack 需要消息编号");
+    return { command: "ack", body: { messageIds }, textSource: null };
   }
   if (group === "search") {
     allowOnly(values, ["scope", "limit", "at", "around"], "search");

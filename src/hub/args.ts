@@ -85,6 +85,7 @@ export type Options = {
   file?: string[];
   link?: string[];
   all?: boolean;
+  after?: string;
   status?: string;
   recommended?: string;
   commit?: string;
@@ -189,6 +190,7 @@ export const HUB_ARG_OPTIONS = {
   file: { type: "string", multiple: true },
   link: { type: "string", multiple: true },
   all: { type: "boolean" },
+  after: { type: "string" },
   status: { type: "string" },
   recommended: { type: "string" },
   commit: { type: "string" },

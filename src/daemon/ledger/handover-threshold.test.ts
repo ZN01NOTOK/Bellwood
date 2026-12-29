@@ -225,3 +225,20 @@ it("keeps the default boundary after explicitly restoring it and restarting", ()
   expect(a.point()).toBe(400000);
   expect(a.queued()).toBe(true);
 });
+
+it("surfaces a missing settings table on an upgraded ledger", () => {
+  const w = setup();
+  w.project("current");
+  w.db.exec("DROP TABLE claude_handover_setting");
+  expect(() => w.ledger.snapshot()).toThrow(/no such table: claude_handover_setting/);
+  expect(() => w.restart()).toThrow(/no such table: claude_handover_setting/);
+});
+
+it("reports failed settings writes and preserves the last saved threshold", () => {
+  const w = setup();
+  w.save(750001);
+  w.db.exec(`CREATE TEMP TRIGGER reject_setting BEFORE UPDATE ON claude_handover_setting
+    BEGIN SELECT RAISE(ABORT, 'setting write failed'); END`);
+  expect(() => w.save(800000)).toThrow("setting write failed");
+  expect(w.ledger.snapshot().handoverThreshold).toBe(750001);
+});

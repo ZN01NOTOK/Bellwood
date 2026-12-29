@@ -7,13 +7,14 @@ import type { LedgerSessions } from "./sessions.ts";
 
 export const SETTING_CHANGED = "setting_changed";
 
-export function handoverThreshold(db: Db) {
+export function handoverThreshold({ db, schemaVersion }: LedgerContext) {
+  if (schemaVersion > 0 && schemaVersion < 93) return HANDOVER_TOKEN_THRESHOLD;
   return db.get<{ tokens: number }>("SELECT tokens FROM claude_handover_setting WHERE id = 1")?.tokens ?? HANDOVER_TOKEN_THRESHOLD;
 }
 
-export function handoverPoint(db: Db, vendor: string, eligible?: boolean): number | null {
+export function handoverPoint(ctx: LedgerContext, vendor: string, eligible?: boolean): number | null {
   if (vendor !== HANDOVER_SETTING_VENDOR.id) return handoverTokenThresholdOf(vendor);
-  const tokens = handoverThreshold(db);
+  const tokens = handoverThreshold(ctx);
   if (tokens === HANDOVER_TOKEN_THRESHOLD || eligible === false) return HANDOVER_TOKEN_THRESHOLD;
   return eligible ? tokens : null;
 }
@@ -32,12 +33,12 @@ export function handoverEligibility(db: Db, session: AgentSessionRow, startedAt:
 
 export function createHandoverPolicy(ctx: LedgerContext, sessions: LedgerSessions, dropQueued: (id: ConversationId) => void, override: () => number | undefined) {
   const { db, now, write } = ctx;
-  const point = (session: AgentSessionRow) => override() ?? handoverPoint(db, session.vendor, sessions.liveOf(session.id).handoverEligible);
+  const point = (session: AgentSessionRow) => override() ?? handoverPoint(ctx, session.vendor, sessions.liveOf(session.id).handoverEligible);
   const reached = (session: AgentSessionRow) => session.usage.context >= (point(session) ?? Infinity);
 
   function setHandoverThreshold(tokens: number) {
     if (!Number.isInteger(tokens) || tokens < HANDOVER_SETTING.min || tokens > HANDOVER_SETTING.max) throw fail("invalid", "Use 256k to 800k");
-    if (tokens === handoverThreshold(db)) return tokens;
+    if (tokens === handoverThreshold(ctx)) return tokens;
     return write(p => {
       const at = now();
       db.run(`INSERT INTO claude_handover_setting (id, tokens, updated_at) VALUES (1, ?, ?)
@@ -69,7 +70,7 @@ export function createHandoverPolicy(ctx: LedgerContext, sessions: LedgerSession
        LEFT JOIN pm_archives a ON a.pm_id = s.pm_id
        WHERE s.role = 'pm' AND s.conversation_id IS NOT NULL AND s.status NOT IN ('ended', 'broken') AND a.pm_id IS NULL`,
   )) {
-    if ((row.context ?? 0) >= (override() ?? handoverPoint(db, row.vendor) ?? Infinity)) queue.add(row.id);
+    if ((row.context ?? 0) >= (override() ?? handoverPoint(ctx, row.vendor) ?? Infinity)) queue.add(row.id);
   }
   return { queue, reached, setHandoverThreshold };
 }

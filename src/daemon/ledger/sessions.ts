@@ -317,7 +317,7 @@ export function createLedgerSessions(
     const turnId = activeTurnIdOf?.(row.id) ?? null;
     return {
       sessionId: row.id,
-      ...(row.role === "pm" && row.vendor === HANDOVER_SETTING_VENDOR.id ? { handoverAt: handoverPoint(db, row.vendor, l.handoverEligible) } : {}),
+      ...(row.role === "pm" && row.vendor === HANDOVER_SETTING_VENDOR.id ? { handoverAt: handoverPoint(ctx, row.vendor, l.handoverEligible) } : {}),
       conversationId: row.conversationId,
       pmId: row.pmId,
       generation: row.generation,

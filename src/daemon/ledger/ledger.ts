@@ -755,7 +755,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
            WHERE f.removed_at IS NULL AND p.status = 'active' ORDER BY f.id`,
         ).map(toProjectFolder),
         conversations, sessions, health: db.all<HealthDbRow>("SELECT * FROM health ORDER BY module, vendor").map(toHealth),
-        triggers: triggers.all(), schedules: [], fallback: fallback.getDefaultFallback(), handoverThreshold: handoverThreshold(db), activeTaskGraphs, ...workers.waitingSnapshot(router.snapshotSlice()),
+        triggers: triggers.all(), schedules: [], fallback: fallback.getDefaultFallback(), handoverThreshold: handoverThreshold(ctx), activeTaskGraphs, ...workers.waitingSnapshot(router.snapshotSlice()),
       };
     },
 

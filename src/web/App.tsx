@@ -31,6 +31,7 @@ import { useResourcesAttention } from "./resources-model.ts";
 import { quotaUsage } from "./selectors.ts";
 import type { HubState } from "./state.ts";
 import { useMobileShell } from "./shell-layout.ts";
+import { useDesktopFileDrops } from "./useFileDrop.ts";
 import { useSideChatNavigation } from "./use-side-chat.ts";
 import { workPanelOf } from "./side-panel.ts";
 import { useShellModel } from "./shell-model.ts";
@@ -357,6 +358,7 @@ function NextViews({ model, gate }: DesktopProps) {
 }
 
 function Desktop({ model, gate }: DesktopProps) {
+  useDesktopFileDrops();
   return (
     <div className="shell-surface flex h-full w-full min-w-0 flex-col overflow-hidden">
       <UnsavedGuardProvider confirm={({ open, onKeep, onDiscard }) => (

@@ -1,3 +1,4 @@
+import { createStore, type StoreApi } from "zustand/vanilla";
 import type { AppApprovalId, DecideAppApprovalRequest, DecideAppApprovalResponse } from "../shared/app-approval.ts";
 import type { TurnId } from "../shared/turn.ts";
 import type { DecideSandboxApprovalRequest, DecideSandboxApprovalResponse, SandboxApprovalId } from "../shared/index.ts";
@@ -369,6 +370,17 @@ function providerRoutes(at: (path: string) => string) {
   };
 }
 
+// Queued files and cached answers never reach postUpload.
+const uploads = new WeakMap<Blob, StoreApi<number>>();
+export function activeUploads(file: Blob) {
+  let count = uploads.get(file);
+  if (!count) {
+    count = createStore(() => 0);
+    uploads.set(file, count);
+  }
+  return count;
+}
+
 export function createClient(device: DeviceId | null) {
   const at = (path: string) => devicePath(device, path);
   return {
@@ -405,6 +417,8 @@ export function createClient(device: DeviceId | null) {
     /** The address names only the computer, so `held` says whether whoever the file is for is still there. */
     postUpload: async (file: Blob, name: string, held: () => boolean): Promise<Attachment> => {
       if (!held()) throw accessRevoked();
+      const active = activeUploads(file);
+      active.setState(n => n + 1);
       try {
         return await request<Attachment>(
           `${at(API_PATHS.uploads)}?name=${encodeURIComponent(name)}`,
@@ -418,6 +432,8 @@ export function createClient(device: DeviceId | null) {
       } catch (err) {
         if (err instanceof ApiError && err.status === 413) throw new ApiError(413, { code: "too_large", text: UPLOAD_TOO_LARGE_MESSAGE, raw: err.raw });
         throw err;
+      } finally {
+        active.setState(n => n - 1);
       }
     },
     postStop: (conversationId: ConversationId) => postJson<StopConversationResponse | void>(at(API_PATHS.stop(conversationId))),

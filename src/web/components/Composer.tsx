@@ -626,22 +626,27 @@ export const DraftComposer = memo(function DraftComposer({
 type TargetBoxEdge = { question?: ReactNode; notice?: undefined } | { question?: undefined; notice?: ReactNode };
 
 /** Target look: the one box that everything is written in. A question or a notice sits on its top edge, one at a time. */
-export function TargetMessageBox({ question, notice, attachments, editor, actions }: TargetBoxEdge & {
+export function TargetMessageBox({ question, notice, attachments, editor, addFiles, dropping, actions }: TargetBoxEdge & {
   /** File cards and pictures on their way in, above the text. */
   attachments?: ReactNode;
   /** The text field. */
   editor: ReactNode;
-  /** Add files at the start, then the model and Send at the end. */
+  addFiles?: ReactNode;
+  dropping?: boolean;
   actions: ReactNode;
 }) {
   const files = useScrollArea<HTMLDivElement>();
   return (
-    <div className="t-box">
+    <div className="t-box" data-dropping={dropping || undefined}>
       {question ?? notice}
       <div className="t-box-body" data-files={attachments ? "" : undefined}>
         {attachments && <div ref={files} className="t-box-files">{attachments}</div>}
         {editor}
-        <div className="t-box-actions">{actions}</div>
+        <div className="t-box-actions">
+          {addFiles}
+          {dropping && <span className="t-box-drop">Drop to add files</span>}
+          {actions}
+        </div>
       </div>
     </div>
   );

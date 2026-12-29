@@ -29,7 +29,6 @@
 [data-look="new"][data-area="chat"] .nc-pictures { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 [data-look="new"][data-area="chat"] .nc-input { position: relative; }
 [data-look="new"][data-area="chat"] .nc-suggest { position: absolute; right: 0; bottom: calc(100% + 0.5rem); left: 0; z-index: 10; }
-[data-look="new"][data-area="chat"] .nc-drop { position: absolute; inset: 0; z-index: 10; display: grid; }
 [data-look="new"][data-area="chat"] .nc-worker { margin: 0 calc(0rem - 0.75rem); }
 [data-look="new"][data-area="chat"] .nc-workers { margin: calc(0rem - 0.375rem) calc(0rem - 0.75rem); }
 [data-look="new"][data-area="chat"] .nc-title { margin-left: calc(0rem - var(--t-row-pad-x)); }

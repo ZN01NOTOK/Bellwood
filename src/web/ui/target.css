@@ -1047,7 +1047,10 @@ button.t-set-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
 .nc-input { border-radius: var(--t-radius-message-box); }
 [data-area="chat"] :is(.t-box, .t-end-bar) { position: relative; }
 .t-box { overflow: hidden; border-radius: var(--t-radius-message-box); background: var(--t-raised); color: var(--t-ink); box-shadow: 0 0 0 1px var(--t-rim), var(--t-shadow-message-box); }
-.t-box:has(.t-box-body textarea:focus) { box-shadow: 0 0 0 1px var(--t-edge), var(--t-shadow-message-box); }
+.t-box:not([data-dropping]):has(.t-box-body textarea:focus) { box-shadow: 0 0 0 1px var(--t-edge), var(--t-shadow-message-box); }
+.t-box[data-dropping] { outline: 1.5px dashed var(--t-ink); box-shadow: none; }
+.t-box[data-dropping] .t-select { display: none; }
+.t-box-drop { flex: 1; font: var(--t-type-message); }
 .t-box-body { display: flex; flex-direction: column; gap: var(--t-message-box-gap); padding: var(--t-message-box-pad-top) var(--t-message-box-pad-end) 0.75rem var(--t-message-box-pad-start); }
 /* Reserve the header, bottom inset and one conversation row even with a question above the draft. */
 .t-box:has(.t-box-files) { display: flex; max-height: calc(100dvh - var(--t-header-height) - 1.25rem - var(--t-row-height)); flex-direction: column; }
@@ -1185,7 +1188,8 @@ iframe.t-inline-file[sandbox] { color-scheme: light; background: Canvas; }
 .t-image[data-size="small"] { width: 4.5rem; height: 4.5rem; border-radius: var(--t-radius-attachment); }
 .t-image:is([data-size="reply"], [data-size="own"], [data-size="small"]) { border: 1px solid var(--t-rim); }
 .t-image:is([data-size="own"], [data-size="small"], [data-state="failed"], [data-state="again"]) { background: var(--t-own); }
-.t-image[data-size="thumb"] { width: 2.25rem; height: 2.25rem; border-radius: var(--t-radius-attachment); }
+.t-image[data-size="thumb"] { position: relative; width: 2.25rem; height: 2.25rem; border-radius: var(--t-radius-attachment); }
+.t-image .status-shimmer-mask { background: rgb(224 224 224 / 0.55); }
 .t-image > img { width: 100%; max-width: none; height: 100%; object-fit: cover; }
 .t-image:is([data-size="own"], [data-size="small"]) > img { object-fit: scale-down; }
 /* A picture that comes at once does not flash gray first, and no browser writes its name into the frame. */

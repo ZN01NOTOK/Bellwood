@@ -15,6 +15,7 @@ import type { ReadsStore } from "../../../read-view.ts";
 import type { PendingMessage } from "../../../state.ts";
 import { FakeApi, fakeDropData, fakeFileEntry, fakeFolderEntry, makeConversation, makeMessage, makePm, makeSession, makeSnapshot, makeUserMessage, makeWorkerConversation } from "../../../test-utils.ts";
 import { useDraftStore, useStagingStore } from "../../../upload.ts";
+import { useDesktopFileDrops } from "../../../useFileDrop.ts";
 import { ChatInput } from "../index.tsx";
 import type { ChatInputProps, InputCommands, InputSource } from "../index.tsx";
 
@@ -42,6 +43,7 @@ function show(source: InputSource = sourceOf(), props: Props = {}, first: Device
   const commands = { send: vi.fn<InputCommands["send"]>(), stop: vi.fn<InputCommands["stop"]>(() => new Promise(() => {})), rewind: vi.fn<InputCommands["rewind"]>(() => null), retrySend: vi.fn<InputCommands["retrySend"]>(), actions: { retry: {}, onRetryMessage: vi.fn() } };
   const kept = {} as { drafts: ReturnType<typeof useDraftStore<string>>; staging: ReturnType<typeof useStagingStore<string>> };
   function Shell({ now, more }: { now: InputSource | null; more: Props }) {
+    useDesktopFileDrops();
     kept.drafts = useDraftStore<string>(false);
     kept.staging = useStagingStore<string>();
     if (!now) return null;
@@ -514,6 +516,47 @@ describe("files", () => {
 
   const names = () => within(screen.getByRole("list", { name: "Files to send" })).getAllByRole("listitem").map((row) => row.textContent);
 
+  it("rejects external files outside the conversation even when the last message vanished", () => {
+    const { commands, device } = show(sourceOf(), { dropZone: zone });
+    const message = zone.current!.appendChild(document.createElement("p"));
+    const dataTransfer = { ...fakeDropData([text("one.txt")]), dropEffect: "none" };
+    const hint = () => screen.queryByText("Drop to add files");
+    fireEvent.dragEnter(message, { dataTransfer });
+    expect(hint()).toBeInTheDocument();
+    expect(dataTransfer.dropEffect).toBe("copy");
+    message.remove();
+    expect(fireEvent.dragOver(document.body, { dataTransfer })).toBe(false);
+    expect(hint()).toBeNull();
+    expect(dataTransfer.dropEffect).toBe("none");
+    expect(fireEvent.drop(document.body, { dataTransfer })).toBe(false);
+    fireEvent.dragOver(box(), { dataTransfer });
+    expect(hint()).toBeInTheDocument();
+    fireEvent.blur(window);
+    expect(hint()).toBeNull();
+    fireEvent.dragOver(box(), { dataTransfer });
+    device(RECONNECTING);
+    expect(hint()).toBeNull();
+    fireEvent.drop(box(), { dataTransfer });
+    expect(screen.queryByRole("list", { name: "Files to send" })).toBeNull();
+    expect(commands.send).not.toHaveBeenCalled();
+  });
+
+  it("leaves text, links, local drags and drops claimed by a child alone", () => {
+    show(sourceOf(), { dropZone: zone });
+    for (const type of ["text/plain", "text/uri-list"]) {
+      expect(fireEvent.drop(box(), { dataTransfer: { types: [type] } })).toBe(true);
+    }
+    const dataTransfer = fakeDropData([text("one.txt")]);
+    fireEvent.dragStart(box(), { dataTransfer });
+    expect(fireEvent.drop(box(), { dataTransfer })).toBe(true);
+    fireEvent.dragEnd(box());
+    box().addEventListener("drop", event => event.preventDefault(), { once: true });
+    fireEvent.drop(box(), { dataTransfer });
+    expect(screen.queryByRole("list", { name: "Files to send" })).toBeNull();
+    fireEvent.drop(box(), { dataTransfer });
+    expect(names()).toEqual(["one.txt"]);
+  });
+
   it("takes them from the clipboard, from the whole conversation and from the file window", () => {
     show(sourceOf(), { dropZone: zone });
     fireEvent.paste(box(), { clipboardData: fakeDropData([text("a.txt")]) });
@@ -763,7 +806,7 @@ describe("the model", () => {
     show(sourceOf({ session: working }));
     fireEvent.click(button(/^Model: /));
     await flush();
-    expect(screen.getByText("Applies after this turn")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Change model" }).querySelector(".t-model-line")).toBeNull();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await flush();

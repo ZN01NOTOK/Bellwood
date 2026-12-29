@@ -47,7 +47,6 @@ function Picker({ id, trigger, ...place }: Pick<ModelPickerProps, "id" | "side" 
     <ModelPicker id={id} {...place} open={open} onOpenChange={setOpen} trigger={trigger(value.model ?? "Default")} value={value} catalogs={CATALOGS} onSave={save}
       onSignIn={(vendor) => log.push(`sign in ${labelOf(vendor)}`)} onManageProviders={() => log.push("manage")}
       {...(state === "limit" && { unavailable: { [FIRST]: "Until 15:05" } })}
-      {...(state === "working" && { note: "Applies after this turn" })}
       {...(state === "switching" && { switchingTo: SECOND })}
     />
   );

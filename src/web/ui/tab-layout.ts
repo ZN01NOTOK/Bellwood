@@ -55,6 +55,20 @@ export function useSlots(items: readonly TabItem[], selected: string) {
   });
   useLayoutEffect(() => retain(), [order]);
 
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const root = bar.current!;
+    const observer = new ResizeObserver(([size]) => {
+      const available = Math.round(size?.contentRect.width ?? 0);
+      if (!available || available === state.current.available) return;
+      state.current.available = 0;
+      root.getAnimations?.({ subtree: true }).forEach(a => a.cancel());
+      resize(-1);
+    });
+    observer.observe(root.querySelector(".t-tabs-track")!);
+    return () => observer.disconnect();
+  }, []);
+
   const layout = useEffectEvent(() => {
     const root = bar.current!;
     const strip = root.querySelector<HTMLElement>(".t-tabs-scroll")!;
@@ -66,7 +80,8 @@ export function useSlots(items: readonly TabItem[], selected: string) {
     const available = track.clientWidth;
     if (!available) return;
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    const capacity = Math.max(1, Math.floor(available / (6 * rem)));
+    const minimum = window.matchMedia?.("(pointer: coarse)").matches ? 7 : 6;
+    const capacity = Math.max(1, Math.floor(available / (minimum * rem)));
     const closing = count < last.count && last.available === available && root.matches(":hover");
     const growing = count > last.count;
     const lock = closing || (last.frozen && !growing && available === last.available);
@@ -98,13 +113,6 @@ export function useSlots(items: readonly TabItem[], selected: string) {
     };
     const timer = lock ? setTimeout(release, TAB_RELEASE_MS) : undefined;
     if (lock) document.addEventListener("pointermove", move);
-    const observer = new ResizeObserver(([size]) => {
-      if (!size || Math.round(size.contentRect.width) === last.available) return;
-      last.available = 0;
-      root.getAnimations?.({ subtree: true }).forEach(a => a.cancel());
-      resize(-1);
-    });
-    observer.observe(track);
     const scroll = () => { last.scroll = strip.scrollLeft; };
     strip.addEventListener("scroll", scroll);
     const settle = () => { if (!lock) strip.scrollLeft = left; };
@@ -113,7 +121,6 @@ export function useSlots(items: readonly TabItem[], selected: string) {
       strip.removeEventListener("transitionend", settle);
       clearTimeout(timer);
       document.removeEventListener("pointermove", move);
-      observer.disconnect();
       strip.removeEventListener("scroll", scroll);
     };
   });

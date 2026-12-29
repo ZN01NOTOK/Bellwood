@@ -147,6 +147,7 @@ export const UI_TARGET = {
   },
   // thinPx is the line of Copy under a reply and in the head of code. smallRem is Copy under a reply, which leaves some of its grid free and so shows 12px.
   icon: { gridRem: rem(16), strokePx: 1.5, thinPx: 1.25, smallRem: rem(13.75) },
+  touchActionSpacePx: 52,
   rhythmRem: {
     // between is the slit that keeps the fills of two neighbors apart. It is part of height, so lists keep their pitch.
     row: { height: rem(32), padX: rem(12), gap: rem(10), between: rem(2) },
@@ -351,7 +352,7 @@ export interface TargetRule {
 export const TARGET_RULES = [
   {
     id: "target:panel-tabs",
-    rule: "On tabBar, connect the selected sheet to the panel. Keep Work fixed, distribute whole slots, separate inactive tabs with tabLine and use tabHover on hover. Slide the sheet and open or close slots over motionMs.turn.",
+    rule: "On tabBar, connect the selected sheet to the panel. Keep Work fixed, distribute whole slots, separate inactive tabs with tabLine and use tabHover on hover. Slide the sheet and open or close slots over motionMs.turn. On touch screens, keep each tab bar action's 44px target inside the bar and separate from the actions below.",
     never: ["Two headings for one group", "Moving text on selection"],
     retires: [],
   },

@@ -26,6 +26,7 @@ function expected() {
     ...Object.entries(motionMs).map(([name, value]): [string, string] => [`--t-motion-${kebab(name)}`, `${value}ms`]),
     ["--t-icon-small", rem(icon.smallRem)],
     ["--t-icon-thin", `${icon.thinPx}px`],
+    ["--t-touch-action-space", `${UI_TARGET.touchActionSpacePx}px`],
   ]);
   const themed = (theme: "light" | "dark") => new Map<string, string>([
     ...Object.entries(colors[theme]).map(([name, value]): [string, string] => [`--t-${kebab(name)}`, value]),

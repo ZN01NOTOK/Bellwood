@@ -17,7 +17,7 @@ import type { UserMessageMeta } from "../../shared/attachments.ts";
 import { mergeDeliverables, type Deliverable, type HubFileArg } from "../../shared/deliverables.ts";
 import { agentMessageDedupeKey, canTransitionMessage, formatSteerInterruptedNotice, isChecklistReminder, normalizeHealthVendor, systemMessageDedupeKey, userMessageDedupeKey } from "../../shared/domain.ts";
 import type { AgentRole, AgentSessionRow, AskMeta, BlockerRef, ConversationId, GateRef, Message, MessageId, MessageStatus, SessionId, SystemMessageMeta } from "../../shared/domain.ts";
-import type { AgentChecklistEvent, BackgroundChangedEvent, DriverEvent, SessionExitedEvent } from "../../shared/driver.ts";
+import type { AgentChecklistEvent, BackgroundChangedEvent, DriverEvent, SessionExitedEvent, WrittenTriggerReminders } from "../../shared/driver.ts";
 import type { HubChecklistRequest } from "../../shared/hub-checklist.ts";
 import { ConversationNotFoundError } from "../../shared/ledger.ts";
 import type { ComposerTarget, PostUserMessageInput, PostUserMessageResult, StopId } from "../../shared/ledger.ts";
@@ -189,7 +189,10 @@ function insertAgentMessage(
   return true;
 }
 
-function setInputStatus({ db, now }: LedgerContext, p: Pending, id: MessageId, status: MessageStatus, reason: string | null, replyId?: MessageId) {
+function setInputStatus(
+  { db, now }: LedgerContext, p: Pending, id: MessageId, status: MessageStatus, reason: string | null,
+  replyId?: MessageId, written?: WrittenTriggerReminders,
+) {
   const row = db.get<MessageDbRow>(
     `UPDATE messages SET status = ?, failure_reason = ?, updated_at = ?,
        meta = CASE WHEN ? IS NOT NULL AND (meta IS NULL OR json_valid(meta)) THEN
@@ -205,7 +208,7 @@ function setInputStatus({ db, now }: LedgerContext, p: Pending, id: MessageId, s
   if (row === undefined) return;
   const updated = toMessage(row);
   if (status === "processing") consumeGroupReminder(db, updated);
-  settleTriggerDeliveryIn(db, p, updated);
+  settleTriggerDeliveryIn(db, p, updated, written?.messageId === id ? written.runIds : undefined);
   if (!isChecklistReminder(updated)) p.changes.push({ type: "message.updated", data: { message: updated } });
   return updated;
 }
@@ -315,11 +318,11 @@ export function createLedgerMessages(
   const projectInputStatus = (p: Pending, id: MessageId, status: MessageStatus, reason: string | null, replyId?: MessageId) =>
     setInputStatus(ctx, p, id, status, reason, replyId);
 
-  const transition = (p: Pending, id: MessageId, to: MessageStatus, reason: string | null = null, ownerSessionId?: SessionId) => {
+  const transition = (p: Pending, id: MessageId, to: MessageStatus, reason: string | null = null, ownerSessionId?: SessionId, written?: WrittenTriggerReminders) => {
     const message = getMessage(id);
     if (message?.status == null || !canTransitionMessage(message.status, to) || options.ownsInput?.(id)) return;
     if (ownerSessionId !== undefined && message.sessionId !== ownerSessionId) return;
-    return projectInputStatus(p, id, to, reason);
+    return setInputStatus(ctx, p, id, to, reason, undefined, written);
   };
 
   const insertAskMessage = (
@@ -476,7 +479,7 @@ export function createLedgerMessages(
         let transitioned = 0;
         if (event.type === "message.delivered") {
           for (const id of event.messageIds) {
-            const updated = transition(p, id, "delivered", null, sessionId);
+            const updated = transition(p, id, "delivered", null, sessionId, event.triggerReminders);
             if (updated !== undefined) transitioned++;
             onlyWaitingInputs &&= updated !== undefined && (isVisibleSystemInput(updated) || isChecklistReminder(updated));
           }

@@ -122,7 +122,13 @@ export interface DeliveredMemoryReminderOwner {
   readonly digest: string;
 }
 
+export interface WrittenTriggerReminders {
+  readonly messageId: MessageId;
+  readonly runIds: readonly number[];
+}
+
 export interface DeliverySuffix {
+  triggerReminders?: WrittenTriggerReminders;
   priority?: { text: string; required: boolean };
   text: string;
   agenda?: WrittenAgendaFooter;
@@ -132,6 +138,7 @@ export interface DeliverySuffix {
 interface MessageDeliveredEvent extends DriverEventBase {
   type: "message.delivered";
   messageIds: MessageId[];
+  triggerReminders?: WrittenTriggerReminders;
   agenda?: { messageId: MessageId; footer: WrittenAgendaFooter };
   memoryReminder?: { messageId: MessageId; owners: readonly DeliveredMemoryReminderOwner[] };
   midTurn?: true;

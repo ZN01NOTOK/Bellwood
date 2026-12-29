@@ -120,14 +120,14 @@ function bound(message: Carrier): TriggerEventReminder[] {
   return items.slice(0, TRIGGER_EVENT_ATTACH_MAX).filter(item => item?.sourceMessageId === message.id && typeof item.body === "string");
 }
 
-export function triggerReminderText(db: Db, message: Carrier, now: () => number): string {
-  if (!message.meta?.triggerReminders) return "";
+export function renderTriggerReminders(db: Db, message: Carrier, now: () => number) {
+  if (!message.meta?.triggerReminders) return;
   try {
     const at = now();
-    return bound(message).filter(item => currentTriggerVersion(db, item, at)).map(reminderText).join("");
+    const included = bound(message).filter(item => currentTriggerVersion(db, item, at));
+    return { text: included.map(reminderText).join(""), runIds: included.map(item => item.runId) };
   } catch (error) {
     console.error("Cannot check trigger attachments", error);
-    return "";
   }
 }
 
@@ -194,19 +194,41 @@ export function enqueueFixedWakesIn(ctx: Context, p: Pending, items: TriggerEven
   if (items.length) isolate(ctx.db, p, items, ctx.now, null, () => wakeIn(ctx, p, items));
 }
 
-export function cancelAttachedRemindersIn(db: Db, p: Pending, message: Message, at: number) {
+function settleBoundIn(db: Db, p: Pending, message: Message, settle: (item: TriggerEventReminder) => boolean) {
   const changed: number[] = [];
   for (const item of bound(message)) recordReceipt(db, () => {
-    if (cancel(db, item.runId, at, "来源已失效")) changed.push(item.runId);
+    if (settle(item)) changed.push(item.runId);
   });
   recordReceipt(db, () => publishTriggerResultsIn(db, p, changed));
 }
 
-export function settleTriggerDeliveryIn(db: Db, p: Pending, message: Message) {
+export function cancelAttachedRemindersIn(db: Db, p: Pending, message: Message, at: number) {
+  settleBoundIn(db, p, message, item => cancel(db, item.runId, at, "来源已失效"));
+}
+
+function settleResultReminder(db: Db, message: Message, item: TriggerEventReminder, written?: readonly number[]) {
+  const included = written?.includes(item.runId);
+  const status = included === undefined ? "unknown" : included ? "sent" : "cancelled";
+  const reason = included === undefined ? "无法确认随消息写出的提醒" : included ? null : "写出时提醒已失效";
+  // A positive write receipt can arrive after a follow-up or rule edit cancelled this exact run.
+  return db.run(
+    `UPDATE trigger_event_runs SET status=?, detail=CASE
+       WHEN status='prepared' AND ?='sent' THEN json_set(detail,'$.updatedAt',?)
+       WHEN detail IS NOT NULL THEN json_patch(detail,?) END
+     WHERE id=? AND trigger_id=? AND revision=? AND kind=? AND source_id=? AND wake=0
+       AND (status='prepared' OR (?='sent' AND status IN ('cancelled','failed','unknown')))
+       AND (detail IS NULL OR detail->>'$.messageId'=? AND detail->>'$.workerId'=?)
+       AND EXISTS (SELECT 1 FROM triggers WHERE id=? AND pm_id=?)`,
+    status, status, message.updatedAt, JSON.stringify({ updatedAt: message.updatedAt, reason }), item.runId, item.triggerId, item.revision, item.kind,
+    String(message.id), status, message.id, message.workerId, item.triggerId, item.pmId,
+  ).changes === 1;
+}
+
+export function settleTriggerDeliveryIn(db: Db, p: Pending, message: Message, written?: readonly number[]) {
   if (!message.meta?.triggerReminders && !message.meta?.internal) return;
-  if (message.kind === "worker" && message.meta.triggerReminders) {
-    const result = workerResult(db, message.id);
-    if (result?.independent && !result.reminderCurrent) return cancelAttachedRemindersIn(db, p, message, message.updatedAt);
+  if ((message.status === "delivered" || message.status === "processing") && message.kind === "worker" &&
+      message.meta.triggerReminders && workerResult(db, message.id)?.independent) {
+    return settleBoundIn(db, p, message, item => settleResultReminder(db, message, item, written));
   }
   const event = systemEventOf(message);
   const items = event?.event === "trigger.fire" && event.internal ? event.internal.bundle ?? [event.internal] : bound(message);

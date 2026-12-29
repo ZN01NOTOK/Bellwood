@@ -207,6 +207,80 @@ it.each(["follow-up", "mid-turn", "direct", "self"])("checks a held report at wr
   }
 });
 
+it.each(["before", "after", "resume", "close", "revision"])("settles only the reminders in the actual write (%s)", async change => {
+  const id = report("Alpha");
+  const a = reminder(id, "First instruction"), b = reminder(id, "Second instruction");
+  bind(id, a, b);
+  const workerId = a.workerId!;
+  const { sessionId } = f.pm;
+  const t = makeHarness({ driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
+  try {
+    t.addSession({ id: sessionId });
+    if (change === "before") nextResult(workerId, "self", null);
+    if (change === "revision") pause(b);
+    await sender(t)(id);
+    await t.waitFor("turn.ended");
+    const [wire] = t.stdinTexts();
+    expect(wire).toContain("Alpha");
+    expect(wire!.includes(a.body)).toBe(change !== "before");
+    expect(wire!.includes(b.body)).toBe(change !== "before" && change !== "revision");
+    if (change === "after") nextResult(workerId, "self", null);
+    if (change === "resume") followUp(workerId);
+    if (change === "close") f.hub("worker.end", { workerId });
+    if (change === "revision") pause(a);
+    const [receipt] = t.of("message.delivered");
+    expect(f.ledger.getMessage(id)?.status).toBe("queued");
+    f.ledger.applyDriverEvent(sessionId, receipt!);
+    f.ledger.applyDriverEvent(sessionId, receipt!);
+    expect([a, b].map(item => run(item).status)).toEqual([a, b].map(item => wire!.includes(item.body) ? "sent" : "cancelled"));
+  } finally {
+    await t.cleanup();
+  }
+});
+
+it("uses only the successful attempt when a rejected resume retries with a different payload", async () => {
+  const id = report("Retry");
+  const a = reminder(id, "Keep"), b = reminder(id, "Drop");
+  bind(id, a, b);
+  const { sessionId } = f.pm;
+  const attempts: string[] = [];
+  const t = makeHarness({ driver: { deliverySuffix: (...args) => {
+    const suffix = f.ledger.deliverySuffix!(...args);
+    attempts.push(suffix.priority!.text);
+    if (attempts.length === 1) pause(b);
+    return suffix;
+  } } });
+  try {
+    t.addSession({ id: sessionId, hasCompletedTurn: true });
+    t.driver.onEvent((sid, event) => f.ledger.applyDriverEvent(sid, event));
+    await sender(t)(id);
+    await t.waitFor("turn.ended");
+    await f.ledger.settleDriverEvents();
+    expect(attempts.map(text => text.includes(b.body))).toEqual([true, false]);
+    expect(t.stdinTexts()).toEqual([expect.stringContaining(a.body)]);
+    expect(t.stdinTexts()[0]).not.toContain(b.body);
+    expect([run(a).status, run(b).status]).toEqual(["sent", "cancelled"]);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+it("does not count a preview as a write or infer the payload of an unitemized receipt", () => {
+  const id = report("Alpha"), other = report("Beta");
+  const a = reminder(id, "First"), b = reminder(other, "Other");
+  bind(id, a);
+  bind(other, b);
+  const { sessionId } = f.pm;
+  const preview = f.ledger.deliverySuffix!(sessionId, [id]);
+  expect(preview.priority?.text).toContain(a.body);
+  expect(run(a).status).toBe("prepared");
+  const action = listActions(f.db).find(row => row.type === "session.send" && row.params.messageId === id)!;
+  f.ledger.onActionFailed(action, "write failed");
+  expect(run(a).status).toBe("failed");
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [other], triggerReminders: preview.triggerReminders, at: f.now() });
+  expect([run(a).status, run(b).status]).toEqual(["failed", "unknown"]);
+});
+
 it.each([true, false])("keeps a current failure reminder when a mid-turn input was taken=%s", taken => {
   const workerId = start("Check");
   const first = f.begin(workerId);
@@ -220,7 +294,8 @@ it.each([true, false])("keeps a current failure reminder when a mid-turn input w
   const text = delivered(id);
   expect(text.includes("先前")).toBe(!taken);
   expect(text).toContain("Inspect failure");
-  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [id], at: f.now() });
+  const { triggerReminders } = f.ledger.deliverySuffix!(f.pm.sessionId, [id]);
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [id], triggerReminders, at: f.now() });
   expect(run(item).status).toBe("sent");
 });
 
@@ -283,7 +358,8 @@ it("limits and orders distinct reminders after projection and filters obsolete v
   expect(delivered(id)).not.toContain("second");
   expect(delivered(id)).toContain("third");
   expect(f.ledger.getMessage(id)?.text).toBe(original);
-  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [id], at: f.now() });
+  const { triggerReminders } = f.ledger.deliverySuffix!(f.pm.sessionId, [id]);
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [id], triggerReminders, at: f.now() });
   expect([run(a).status, run(b).status, run(c).status]).toEqual(["sent", "cancelled", "sent"]);
 });
 

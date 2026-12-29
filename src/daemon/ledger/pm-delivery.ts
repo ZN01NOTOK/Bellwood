@@ -1,7 +1,7 @@
 import { pendingGroupReminder } from "./group-status.ts";
 import { workerResult } from "./notice-currency.ts";
 import { PM_DELIVERED_WORKER_REPORT_MAX_CHARS } from "../../shared/limits.ts";
-import { triggerReminderText } from "./trigger-delivery.ts";
+import { renderTriggerReminders } from "./trigger-delivery.ts";
 import { workerEventOf, workerMessageDedupeKey, type MessageId, type PmId, type SessionId } from "../../shared/domain.ts";
 import type { DeliverySuffix, DriverEvent } from "../../shared/driver.ts";
 import type { Ledger } from "../../shared/ledger.ts";
@@ -65,11 +65,13 @@ function resultSuffix(db: Db, id: MessageId, now: () => number) {
     const status = ended ? "该 Worker 已收工。" : "";
     lines.push(`【系统】以上是 Worker #${workerId} 先前那轮的结果。${when}${status}上面的续发和收工提示只适用于当时。`);
   }
-  if (reminderCurrent && reminders) {
-    const text = triggerReminderText(db, { id, sender: "system", meta: { triggerReminders: JSON.parse(reminders) } }, now);
-    if (text) lines.push(text.trimStart());
-  }
-  return lines.length ? { text: lines.join("\n\n"), required: true } : undefined;
+  const included = reminderCurrent && reminders
+    ? renderTriggerReminders(db, { id, sender: "system", meta: { triggerReminders: JSON.parse(reminders) } }, now) : undefined;
+  if (included?.text) lines.push(included.text.trimStart());
+  return {
+    ...(lines.length && { priority: { text: lines.join("\n\n"), required: true } }),
+    ...(reminders && { triggerReminders: { messageId: id, runIds: included?.runIds ?? [] } }),
+  };
 }
 
 function reportNumber(db: Db, workerId: number, id: MessageId) {
@@ -95,12 +97,13 @@ export function createPmDelivery(
          AND json_valid(meta)) worker`,
       JSON.stringify(messageIds), sessionId, main, sessionId,
     )!;
-    const priority = worker === "report" || worker === "turn_failed" ? resultSuffix(db, main, now)
-      : worker === "ended" || worker === "worktree_failed" ? pendingGroupReminder(db, main, sessionId) : undefined;
+    const result = worker === "report" || worker === "turn_failed" ? resultSuffix(db, main, now) : undefined;
+    const priority = worker === "ended" || worker === "worktree_failed" ? pendingGroupReminder(db, main, sessionId) : undefined;
     const footer = pmAgendaFooterFor(db, sessionId, t, preamble);
     const memory = memoryAuditReminderFor(db, sessionId, t);
     const roleMemoryDir = roleMemoryDirLineFor(db, sessionId, messageIds, options?.roleMemoryDirOf);
     return {
+      ...result,
       ...(priority ? { priority } : {}),
       text: [
         busy ? PM_AGENDA_BUSY_LINE : "",
@@ -129,7 +132,7 @@ export function createPmDelivery(
       }
       if (message.meta?.triggerReminders && message.id && workerResult(db, message.id)?.independent) return parts;
     }
-    parts.text += triggerReminderText(db, message, now);
+    parts.text += renderTriggerReminders(db, message, now)?.text ?? "";
     return parts;
   };
 

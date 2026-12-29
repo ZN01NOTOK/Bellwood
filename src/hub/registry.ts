@@ -43,6 +43,7 @@ import {
 import { HUB_COMMAND, PRODUCT_ID } from "../shared/names.ts";
 import { CAPABILITY_KINDS } from "../shared/pm-capabilities.ts";
 import { formatDurationShort } from "../shared/schedule.ts";
+import { SEARCH_FLAGS } from "../shared/search-input.ts";
 import { TASK_GRAPH_MANUAL_SUMMARY } from "../shared/task-graph-skill.ts";
 import { AGENT_VENDORS, ALL_EFFORTS } from "../shared/vendors.ts";
 import { DISPATCH_CLI_ENTRIES } from "./registry-dispatch.ts";
@@ -133,16 +134,17 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     maxPositionals: null,
   }),
   cmdEntry({
-    id: "search",
-    category: "core",
-    group: "search",
-    cli: "search",
+    id: "search", category: "core", group: "search", cli: "search",
     summary: "搜索对话原话、历代交接和 Worker 记录，或按消息号查上下文",
     usage: `  ${hub} search <关键词…> [--scope ${SEARCH_SCOPES.join("|")}] [--limit N]
-                                                          在本对话原话、历代交接和所有 Worker（含已收工）的标题、任务说明、汇报里搜：
+                                                          在近期对话原话、交接和 Worker（含已收工）的标题、任务说明、汇报里搜：
                                                           关键词都要包含，中文按子串、英文不分大小写；最新的在前（默认 ${HUB_SEARCH_DEFAULT_LIMIT} 条）
-  ${hub} search --at <消息号> [--around N]                  按消息号看该条正文及前后各 N 条上下文（默认前后各 ${HUB_SEARCH_DEFAULT_AROUND} 条；0 只看该条）`,
-    allowedFlags: ["scope", "limit", "at", "around"],
+  ${hub} search --at <消息号> [--around N]                  按消息号看该条正文及前后各 N 条上下文（默认前后各 ${HUB_SEARCH_DEFAULT_AROUND} 条；0 只看该条）
+  ${hub} search --at a<消息号> [--around N]                 定位答复
+  ${hub} search --at <起始消息号>-<结束消息号>              按时间列出两端及其间记录
+  ${hub} search --scope user|chat [--after 消息号] [--limit N]  从早到晚浏览主人原话或对话
+  ${hub} search --cursor <续页码>                           继续上次浏览或原文（单独使用）`,
+    allowedFlags: SEARCH_FLAGS,
     minPositionals: 0,
     maxPositionals: null,
     positionalHint: "<关键词…>",

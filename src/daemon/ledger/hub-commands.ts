@@ -77,6 +77,7 @@ const fileArgsSchema = z.array(z.object({ label: z.string().nullable(), path: z.
 const recordArgsSchema = z.record(z.string(), z.unknown());
 
 function hubAuditArgs(command: string, args: unknown) {
+  if (command === "search") return {};
   const parsedArgs = recordArgsSchema.safeParse(args);
   if (!parsedArgs.success) return {};
   if (command === "worker.start") delete parsedArgs.data.confirmStart;
@@ -605,7 +606,7 @@ export function createLedgerHubCommands(
       JSON.stringify(hubAuditArgs(command, args)),
       ok ? 1 : 0,
       errorCode,
-      truncateField(result, HUB_CALL_RESULT_MAX_BYTES),
+      command === "search" ? "[search]" : truncateField(result, HUB_CALL_RESULT_MAX_BYTES),
       now(),
     );
   };

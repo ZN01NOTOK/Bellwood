@@ -2,21 +2,17 @@ import {
   type AgentRole,
   utf8Bytes,
   type ConversationId,
-  type MessageId,
   type PmId,
 } from "../../shared/domain.ts";
 import {
   SEARCH_SCOPES,
   type HubArgs,
   type HubResult,
-  type HubSearchAtEntry,
   type HubSearchHit,
   type SearchScope,
 } from "../../shared/hub.ts";
 import { hubLimitMaximum } from "../../shared/hub-limits.ts";
 import {
-  HUB_SEARCH_AT_ENTRY_MAX_CHARS,
-  HUB_SEARCH_DEFAULT_AROUND,
   HUB_SEARCH_DEFAULT_LIMIT,
   HUB_SEARCH_MAX_LIMIT,
   HUB_SEARCH_MAX_OUTPUT_BYTES,
@@ -25,7 +21,7 @@ import {
   HUB_SEARCH_SNIPPET_CHARS,
 } from "../../shared/limits.ts";
 import { localDayFromMs } from "../../shared/memory.ts";
-import { HUB_COMMAND } from "../../shared/names.ts";
+import { readSearch } from "./search-read.ts";
 import { matchingTasks, matchingWorkerMessages } from "./search-workers.ts";
 import { assertHubLimit, assertHubLimitAmount, fail, type LedgerContext } from "./context.ts";
 import type { MessageDbRow } from "./rows.ts";
@@ -33,7 +29,6 @@ import { systemWakeupKey } from "./system-wakeups.ts";
 import { cardLiteral, searchChatPage, type SearchChat } from "./search-chat.ts";
 
 const CHAT_PAGE_SIZE = HUB_SEARCH_MAX_LIMIT + 1;
-const AROUND_PAGE_SIZE = 50;
 
 interface RankedHit {
   anchor?: number;
@@ -411,167 +406,19 @@ function searchByKeywords(
   };
 }
 
-function collectAroundMessages(
+export function runLedgerSearch(
   ctx: LedgerContext,
-  conversationId: ConversationId,
-  at: MessageId,
-  pm: boolean,
-  direction: "before" | "after",
-  count: number,
-  skipId?: number,
-): SearchChat[] {
-  if (count <= 0) return [];
-  const collected: SearchChat[] = [];
-  let cursor = at;
-  let scanned = 0;
-  const op = direction === "before" ? "<" : ">";
-  const order = direction === "before" ? "DESC" : "ASC";
-
-  while (collected.length < count && scanned < HUB_SEARCH_SCAN_MAX_MESSAGES) {
-    const pageLimit = Math.min(AROUND_PAGE_SIZE, HUB_SEARCH_SCAN_MAX_MESSAGES - scanned);
-    const rows = ctx.db.all<MessageDbRow>(
-      `SELECT * FROM messages
-       WHERE conversation_id = ? AND kind = 'text' AND id ${op} ?
-       ORDER BY id ${order}
-       LIMIT ?`,
-      conversationId,
-      cursor,
-      pageLimit,
-    );
-    if (rows.length === 0) break;
-    scanned += rows.length;
-    for (const classified of searchChatPage(ctx.db, rows, pm)) {
-      if (classified.id === skipId) continue;
-      collected.push(classified);
-      if (collected.length >= count) break;
-    }
-    if (rows.length < pageLimit) break;
-    cursor = rows.at(-1)!.id;
-  }
-  return collected;
-}
-
-function formatAtEntryBlock(
-  item: SearchChat,
-  isTarget: boolean,
-  maxBytes: number,
-): { entry: HubSearchAtEntry; block: string; truncated: boolean } {
-  const prefix = `[${localDayFromMs(item.createdAt)} #${item.id}] ${item.label ?? chatWhereLabel(item.where)}${isTarget ? "（目标）" : ""}：`;
-  const suffix = isTarget
-    ? "…（已按输出上限截断）"
-    : `…（已截断，单独查看用 \`${HUB_COMMAND} search --at ${item.id} --around 0\`）`;
-  const text = [item.lookup && `详情：\`${item.lookup}\``, item.text, item.answer?.label, item.answer?.text].filter(Boolean).join("\n");
-  const prefixBytes = utf8Bytes(prefix);
-  const fullBody = clipByCharsAndBytes(text, HUB_SEARCH_AT_ENTRY_MAX_CHARS, Math.max(0, maxBytes - prefixBytes));
-  if (!fullBody.truncated) {
-    return {
-      entry: {
-        messageId: item.id,
-        where: item.where,
-        createdAt: item.createdAt,
-        text: fullBody.text,
-        ...(isTarget ? { target: true } : {}),
-      },
-      block: `${prefix}${fullBody.text}`,
-      truncated: false,
-    };
-  }
-  const clipped = clipByCharsAndBytes(
-    text,
-    HUB_SEARCH_AT_ENTRY_MAX_CHARS,
-    Math.max(0, maxBytes - prefixBytes - utf8Bytes(suffix)),
-  );
-  return {
-    entry: {
-      messageId: item.id,
-      where: item.where,
-      createdAt: item.createdAt,
-      text: clipped.text,
-      ...(isTarget ? { target: true } : {}),
-      truncated: true,
-    },
-    block: `${prefix}${clipped.text}${suffix}`,
-    truncated: true,
-  };
-}
-
-function searchAtMessage(
-  ctx: LedgerContext,
-  pmId: PmId,
-  pm: boolean,
-  args: { at: MessageId; around?: number },
+  caller: { id: number; generation: number; pmId: PmId; role: AgentRole },
+  args: HubArgs<"search">,
 ): HubResult<"search"> {
-  const { at, around = HUB_SEARCH_DEFAULT_AROUND } = args;
-  if (!Number.isSafeInteger(at) || at < 1) throw fail("invalid", "--at 要写正整数消息号");
-  if (!Number.isSafeInteger(around) || around < 0) throw fail("invalid", "--around 要写非负整数");
-  assertHubLimitAmount("search.around", around);
-
-  const conversationId = pmConversationIdOf(ctx, pmId);
-  if (conversationId === null) throw fail("not_found", `找不到消息 #${at}（可能不存在或不属于当前对话）`);
-  const row = ctx.db.get<MessageDbRow>("SELECT * FROM messages WHERE id = ? AND conversation_id = ?", at, conversationId);
-  if (row === undefined) throw fail("not_found", `找不到消息 #${at}（可能不存在或不属于当前对话）`);
-  const [target] = searchChatPage(ctx.db, [row], pm);
-  if (!target) throw fail("not_found", `消息 #${at} 不可查阅（可能已撤回、属于内部交接轮次或非正文消息）`);
-
-  const before = collectAroundMessages(ctx, conversationId, at, pm, "before", around);
-  const after = collectAroundMessages(ctx, conversationId, at, pm, "after", around, target.noticeId);
-
-  const neighbors = [...before, ...after];
-  const shown = new Set([target, ...neighbors].map(row => row.original?.id));
-  for (const row of neighbors) {
-    if (shown.has(row.id)) row.answer = undefined;
-  }
-
-  const worstHeader = `消息 #${at} 上下文（共 ${around * 2 + 1} 条，部分内容已按输出上限截断或省略）：\n`;
-  const budget = Math.max(256, HUB_SEARCH_MAX_OUTPUT_BYTES - utf8Bytes(worstHeader));
-  const targetBlock = formatAtEntryBlock(target, true, budget);
-  const kept: Array<{ id: MessageId; entry: HubSearchAtEntry; block: string }> = [
-    { id: target.id, entry: targetBlock.entry, block: targetBlock.block },
-  ];
-  let usedBytes = utf8Bytes(targetBlock.block);
-  let truncated = targetBlock.truncated;
-
-  // Expand symmetrically from the target so the target and its closest neighbors survive byte caps.
-  for (let d = 0; d < around; d++) {
-    for (const neighbor of [before[d], after[d]]) {
-      if (neighbor === undefined) continue;
-      const remaining = budget - usedBytes - 2;
-      if (remaining < 128) {
-        truncated = true;
-        continue;
-      }
-      const formatted = formatAtEntryBlock(neighbor, false, remaining);
-      const addedBytes = 2 + utf8Bytes(formatted.block);
-      if (usedBytes + addedBytes > budget) {
-        truncated = true;
-        continue;
-      }
-      kept.push({ id: neighbor.id, entry: formatted.entry, block: formatted.block });
-      usedBytes += addedBytes;
-      if (formatted.truncated) truncated = true;
+  const pm = caller.role === "pm";
+  if ("keywords" in args) {
+    if (Object.keys(args).some(k => !["keywords", "scope", "limit"].includes(k))) {
+      throw fail("invalid", "关键词只能搭配 --scope 和 --limit");
     }
+    return searchByKeywords(ctx, caller.pmId, pm, args);
   }
-
-  kept.sort((a, b) => a.id - b.id);
-  const header = `消息 #${at} 上下文（共 ${kept.length} 条${truncated ? "，部分内容已按输出上限截断或省略" : ""}）：`;
-  return {
-    text: `${header}\n${kept.map((item) => item.block).join("\n\n")}`,
-    data: { mode: "at", messageId: at, truncated, entries: kept.map((item) => item.entry) },
-  };
-}
-
-export function runLedgerSearch(ctx: LedgerContext, caller: { pmId: PmId; role: AgentRole }, rawArgs: HubArgs<"search">): HubResult<"search"> {
-  const args = rawArgs as Record<string, unknown>;
-  const hasAt = args.at !== undefined;
-  const hasKeywords = args.keywords !== undefined;
-  if (hasAt && (hasKeywords || args.scope !== undefined || args.limit !== undefined)) {
-    throw fail("invalid", "--at 不能和关键词、--scope 或 --limit 同时用");
-  }
-  if (!hasAt && args.around !== undefined) {
-    throw fail("invalid", "--around 要配合 --at <消息号> 一起用");
-  }
-  if (hasAt) {
-    return searchAtMessage(ctx, caller.pmId, caller.role === "pm", rawArgs as { at: MessageId; around?: number });
-  }
-  return searchByKeywords(ctx, caller.pmId, caller.role === "pm", rawArgs as { keywords: string[]; scope?: SearchScope; limit?: number });
+  const conversation = pmConversationIdOf(ctx, caller.pmId);
+  if (conversation === null) throw fail("not_found", "当前对话不可查阅");
+  return readSearch(ctx, { started: performance.now(), session: caller.id, generation: caller.generation, conversation, pm }, args);
 }

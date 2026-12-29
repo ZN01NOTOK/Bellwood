@@ -1,3 +1,4 @@
+import { searchBodySchema } from "../../shared/search-input.ts";
 import { validateTriggerEvent } from "../../shared/trigger-event.ts";
 import { checkWorkerInput, groupIds, groupTarget, nameField, taskField, workerIdField, workerSchemas } from "../worker-input.ts";
 import { requireReviewMatch, resolveReviewTarget, verifyReviewRefs } from "../git/review-target.ts";
@@ -16,7 +17,6 @@ import {
   MAX_NAME_CHARS,
   MAX_MODEL_CHARS,
   ROUTER_DISPATCH_AGENT_PATH,
-  SEARCH_SCOPES,
   SELF_RELOAD_AGENT_PATH,
   SELF_RELOAD_UNSUPPORTED_MESSAGE,
   TASK_GRAPH_STATUSES,
@@ -125,21 +125,7 @@ const BODY_SCHEMAS: Record<HubCommand, object> = {
   status: { ...noArgs, properties: { after: workerIdField } },
   ack: { ...noArgs, required: ["messageIds"], properties: { messageIds: groupIds } },
   checklist: { type: "object" },
-  search: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      keywords: { type: "array", items: { type: "string" } },
-      scope: { type: "string", enum: [...SEARCH_SCOPES] },
-      limit: { type: "integer" },
-      at: workerIdField,
-      around: { type: "integer" },
-    },
-    oneOf: [
-      { required: ["keywords"], not: { anyOf: [{ required: ["at"] }, { required: ["around"] }] } },
-      { required: ["at"], not: { anyOf: [{ required: ["keywords"] }, { required: ["scope"] }, { required: ["limit"] }] } },
-    ],
-  },
+  search: searchBodySchema,
   "project.create": {
     type: "object",
     additionalProperties: false,

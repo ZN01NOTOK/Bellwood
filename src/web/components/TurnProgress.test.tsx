@@ -274,7 +274,7 @@ describe("TurnProgress", () => {
       expect(mark).toHaveAttribute("data-status", iconStatus);
       expect(mark).toHaveAttribute("aria-hidden", "true");
       if (st === "cancelled") expect(mark).toHaveAttribute("stroke", "var(--graph-failed-ink)");
-      else if (st === "in_progress") expect(mark.querySelector("path")).toHaveClass("motion-safe:animate-spin");
+      else if (st === "in_progress") expect(mark).toHaveClass("loading-ring");
       else if (st === "pending") expect(mark.querySelector("circle")).toHaveAttribute("stroke-dasharray", "2.3 2.4");
       else expect(mark).toHaveAttribute("stroke", "var(--graph-done-ink)");
     }

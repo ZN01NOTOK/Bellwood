@@ -52,13 +52,11 @@ describe("WorkStatusIcon", () => {
     const running = render(<WorkStatusIcon status="running" />).container.firstElementChild!;
     expect(running).toHaveClass("loading-ring");
     expect(running).not.toHaveClass("motion-safe:animate-spin");
-    expect(running.querySelector("path")).toHaveClass("origin-center", "motion-safe:animate-spin");
-    expect(running.querySelector("circle")).not.toHaveClass("motion-safe:animate-spin");
     expect(running.querySelector("circle")).toHaveAttribute("stroke", "var(--border-strong)");
-    expect(running.querySelector("path")).toHaveAttribute("d", "M8 1.5A6.5 6.5 0 0 1 14.5 8");
+    expect(running.querySelector(":scope > path")).toHaveAttribute("d", "M8 1.5A6.5 6.5 0 0 1 14.5 8");
 
     const pending = render(<WorkStatusIcon status="pending" />).container.firstElementChild!;
-    expect(pending).not.toHaveClass("motion-safe:animate-spin");
+    expect(pending).not.toHaveClass("loading-ring");
     expect(pending.querySelector("circle")).toHaveAttribute("stroke-dasharray", "2.3 2.4");
   });
 
@@ -82,7 +80,7 @@ describe("WorkStatusIcon", () => {
   it("uses the running glyph as the busy spinner at the default 16px size", () => {
     const busy = render(<BusyIcon />).container.querySelector("svg")!;
     expect(busy).toHaveClass("loading-ring", "size-4");
-    expect(busy.querySelector("path")).toHaveClass("origin-center", "motion-safe:animate-spin");
+    expect(busy.querySelector(":scope > path")).not.toBeNull();
     expect(busy).toHaveAttribute("stroke", INK.running);
     expect(busy).toHaveAttribute("aria-hidden", "true");
   });

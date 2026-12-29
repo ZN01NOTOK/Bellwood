@@ -50,7 +50,7 @@ function ShapeMarks({ shape }: { shape: GlyphShape }): React.ReactElement {
     case "clock":
       return <>{ring}<path d="M8 4.7v3.5l2.3 1.4" /></>;
     case "arc":
-      return <><circle cx={CENTER} cy={CENTER} r={RADIUS} stroke={TRACK} /><path className="origin-center motion-safe:animate-spin" d="M8 1.5A6.5 6.5 0 0 1 14.5 8" /></>;
+      return <><circle cx={CENTER} cy={CENTER} r={RADIUS} stroke={TRACK} /><path d="M8 1.5A6.5 6.5 0 0 1 14.5 8" /></>;
     case "check":
       return <>{ring}<path d="M5.3 8.2 7.2 10l3.5-3.8" /></>;
     case "dashed":

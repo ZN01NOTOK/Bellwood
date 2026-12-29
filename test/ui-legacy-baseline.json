@@ -1228,7 +1228,6 @@
   "src/web/ui/status-glyphs.tsx#legacy-mobile:appearance:\"var(--graph-pm-ink)\"": 1,
   "src/web/ui/status-glyphs.tsx#legacy-mobile:appearance:\"var(--graph-failed-ink)\"": 1,
   "src/web/ui/status-glyphs.tsx#legacy-mobile:appearance:\"var(--muted-foreground)\"": 1,
-  "src/web/ui/status-glyphs.tsx#legacy-mobile:appearance:\"origin-center motion-safe:animate-spin\"": 1,
   "src/web/ui/status-glyphs.tsx#legacy-mobile:svg:role={labeled ? \"img\" : undefined}": 1,
   "src/web/ui/status-glyphs.tsx#legacy-mobile:dynamic-class:className={cn(shape === \"arc\" && \"loading-ring\", className)}": 1,
   "src/web/ui/status-glyphs.tsx#legacy-mobile:spread:{...props}": 2,

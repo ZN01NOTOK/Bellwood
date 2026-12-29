@@ -148,6 +148,10 @@ describe("target look", () => {
     expect(overrides.map(({ header }) => header)).toEqual([desktop + ":is(.t-answer, .t-form-label, .t-input)"]);
     expect(styles(overrides[0]!.header)["--t-disabled"]).toBe("var(--t-soft)");
     expect(styles(".t-select:disabled").color).toBe("var(--t-disabled)");
+    expect(styles(".t-file-main:is(:disabled, [data-disabled])")).toMatchObject({
+      color: "var(--t-disabled)",
+      "--file-mark-ink": "currentColor",
+    });
     const labels = blocks.filter(({ header }) => header.startsWith(desktop) && styles(header).color === "var(--t-soft)");
     const { getByRole } = render(createElement(TargetSelect, { label: "Host computer", value: "Office", options: [], disabled: true, onValueChange: () => {} }));
     const trigger = getByRole("combobox");

@@ -37,6 +37,7 @@ it("opens a shared CSV through the file handler", () => {
   const acts = { device: "", player: idlePlayer, opened: createOpened(), onOpenFile };
   const message = makeMessage({ id: 5, text: "See [results](/work/data.csv).", meta: { files: [file] } });
   render(<ChatActsContext.Provider value={acts}><Said message={message} /></ChatActsContext.Provider>);
+  expect(screen.getByRole("button", { name: "data.csv" }).querySelector("svg")).toHaveAttribute("data-icon", "csv");
   fireEvent.click(screen.getByRole("button", { name: "results" }));
   expect(onOpenFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ url: sentFileUrl(file), sent: { messageId: 5, index: 0 } }));
 });

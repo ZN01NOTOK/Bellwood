@@ -3,10 +3,11 @@ import { cn } from "../lib/utils.ts";
 import { useMobileShell } from "../shell-layout.ts";
 import { TargetButton, TargetIconButton } from "./button.tsx";
 import type { Icon } from "./icons.ts";
+import { FileMark } from "./file-mark.tsx";
 import { Loader } from "./loader.tsx";
 import { useScrollArea } from "./scroll-area.ts";
 import { StateMark, type TargetState } from "./status-glyphs.tsx";
-import { ChevronDown, ChevronRight, ChevronUp, FileText, X } from "./target-icons.ts";
+import { ChevronDown, ChevronRight, ChevronUp, X } from "./target-icons.ts";
 import { TruncatedText } from "./truncated-text.tsx";
 
 export interface RowProps extends Omit<React.ComponentProps<"button">, "type" | "name" | "children"> {
@@ -128,17 +129,17 @@ export function GroupTitle({ name, icon: TitleIcon, end, action, columns, open, 
 }
 
 /** A file as one button. reply is in a message, and attachment is on its way into one and can be removed. */
-export function TargetFileCard({ kind = "reply", name, icon: FileIcon = FileText, onOpen, onRemove, busy = false, disabled = false }: {
+export function TargetFileCard({ kind = "reply", name, mime, onOpen, onRemove, busy = false, disabled = false }: {
   kind?: "reply" | "attachment";
   name: string;
-  icon?: Icon;
+  mime?: string;
   onOpen?: () => void;
   onRemove?: () => void;
   /** The loader stands in for the icon while the file uploads. */
   busy?: boolean;
   disabled?: boolean;
 }) {
-  const inside = <>{busy ? <Loader label="Uploading" /> : <FileIcon />}<TruncatedText>{name}</TruncatedText></>;
+  const inside = <>{busy ? <Loader label="Uploading" /> : <FileMark name={name} mime={mime} />}<TruncatedText>{name}</TruncatedText></>;
   return (
     <span className="t-file" data-kind={kind}>
       {onOpen ? <button type="button" className="t-file-main" disabled={disabled} onClick={onOpen}>{inside}</button> : <span className="t-file-main" data-disabled={disabled || undefined}>{inside}</span>}

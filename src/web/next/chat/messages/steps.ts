@@ -1,16 +1,45 @@
-import type { ToolRecord } from "../../../../shared/tool-activity.ts";
-import { activityFile, toolIdentifier } from "../../../../shared/tool-activity.ts";
+import type { LiveActivity, ToolFact, ToolRecord } from "../../../../shared/tool-activity.ts";
+import { activityFile, publicFact, toolIdentifier, toolUseCount } from "../../../../shared/tool-activity.ts";
 import { systemNoticeText, workerEventOf } from "../../../../shared/index.ts";
 import type { Message } from "../../../../shared/index.ts";
 import { workerLineParts } from "../../../format.ts";
-import { toolAction } from "../../../step-labels.ts";
+import { describeStep, toolAction } from "../../../step-labels.ts";
 
 export interface StepLine {
   readonly text: string;
   readonly code?: boolean;
 }
 
-const outcomes = { completed: "Completed", failed: "Failed", cancelled: "Cancelled", received: "Result received" };
+const outcomes = { completed: "Completed", failed: "Failed", cancelled: "Cancelled" };
+
+function actionText(fact: ToolFact, history: boolean) {
+  const { action, target, name, server, tool } = publicFact(fact);
+  switch (action) {
+    case "read": return (history ? "Read " : "Reading ") + (target ?? "file");
+    case "edit": return (history ? "Edit " : "Editing ") + (target ?? "file");
+    case "write": return (history ? "Write " : "Writing ") + (target ?? "file");
+    case "list": return history ? "List files" : "Listing files";
+    case "search": return history ? "Search files" : "Searching files";
+    case "web": return history ? "Web activity" : "Working with the web";
+    case "query": return history ? "Web search" : "Searching the web";
+    case "open": return (history ? "Open " : "Opening ") + (target ?? "web page");
+    case "find": return (history ? "Find text on " : "Finding text on ") + (target ?? "page");
+    case "command": return history ? "Command" : "Running command";
+    case "tool": {
+      if (!name) return history ? "Tool call" : "Using tool";
+      const text = describeStep({ type: "tool_use", name, input: { server, tool } });
+      if (!history) return text;
+      if (text.startsWith("Calling ")) return "Call " + text.slice(8);
+      return name;
+    }
+  }
+}
+
+export function liveText(item: LiveActivity) {
+  const count = toolUseCount(item.toolUses);
+  const label = actionText(item.fact, false);
+  return count === null ? label : label + " (" + count + (count === 1 ? " tool call)" : " tool calls)");
+}
 
 export function stepLineOf(message: Message): StepLine {
   const line = workerEventOf(message);
@@ -21,9 +50,11 @@ export function stepLineOf(message: Message): StepLine {
   if (message.sender === "system") return { text: systemNoticeText(message) };
   if (message.kind !== "tool") return { text: message.text };
   const record = message.meta?.["activity"] as ToolRecord | undefined;
-  if (typeof record?.label === "string") {
-    const status = record.outcome ? outcomes[record.outcome] : "Unconfirmed";
-    return { text: record.label + " (" + status + ")" };
+  if (record) {
+    const text = actionText(record.fact, true);
+    if (record.outcome === "received") return { text };
+    const status = record.outcome && Object.hasOwn(outcomes, record.outcome) ? outcomes[record.outcome] : "Unconfirmed";
+    return { text: text + " (" + status + ")" };
   }
   const name = toolIdentifier(message.meta?.["name"]);
   if (!name) return { text: "Tool call" };

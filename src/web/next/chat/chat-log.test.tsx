@@ -354,7 +354,7 @@ describe("a piece of work", () => {
     const live = (turnId?: number) => sourceOf(work.slice(0, 2), {
       turns: [turnOf(1, [2], runningTurn)],
       session: { ...held, toolActivity: turnId === undefined ? undefined : {
-        turnId, version: 1, total: 1, background: 0, items: [{ id: 2, startedAt: 1000, label: "Reading current.ts", background: false }],
+        turnId, version: 1, total: 1, background: 0, items: [{ id: 2, startedAt: 1000, fact: { action: "read", target: "current.ts" }, background: false }],
       } },
     });
     const view = show(live());

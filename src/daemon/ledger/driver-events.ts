@@ -21,6 +21,7 @@ interface Queue {
   applying: boolean;
   waiting: boolean;
   offline: boolean;
+  lostOutcomes?: true;
   plainLinks: boolean;
   done: Promise<void>;
   finish(): void;
@@ -34,6 +35,7 @@ interface DriverEventDrainOptions {
   localLinks(text: string): LocalLink[];
   textMetaFor(sessionId: SessionId, event: OrdinaryEvent, links: LocalLink[], signal: AbortSignal): Promise<AgentTextMeta | null>;
   onOverflow(sessionId: SessionId): void;
+  onActivityLoss?(sessionId: SessionId): void;
   onSessionDrained?(sessionId: SessionId): void;
   onQueueEmpty?(sessionId: SessionId): void;
 }
@@ -46,7 +48,7 @@ const HANDOVER_TRIGGER_EVENTS = new Set<DriverEvent["type"]>([
 ]);
 
 function intermediate(event: ToolUpdate): boolean {
-  return !event.outcome && !event.historyOnly && !event.taskId && event.background === undefined && event.title !== null;
+  return !event.outcome && event.background === undefined && (!event.taskId || event.toolUses !== undefined) && event.toolUses !== null;
 }
 
 function sameUpdate(a: ToolUpdate, b: ToolUpdate): boolean {
@@ -160,6 +162,7 @@ export function createDriverEventDrain(options: DriverEventDrainOptions) {
     if (queues.get(sessionId) === queue) queues.delete(sessionId);
     queue.finish();
     try {
+      if (queue.lostOutcomes) options.onActivityLoss?.(sessionId);
       options.onQueueEmpty?.(sessionId);
     } catch (error) {
       console.error(`${LOG_PREFIX} driver event queue empty callback (session ${sessionId}):`, error);
@@ -185,7 +188,8 @@ export function createDriverEventDrain(options: DriverEventDrainOptions) {
     if (event.type === "agent.tool_update" && queue && intermediate(event)) {
       const tail = queue.items.at(-1);
       if (tail && "event" in tail && tail.event.type === event.type && intermediate(tail.event) && sameUpdate(tail.event, event)) {
-        if (event.at >= tail.event.at) tail.event = { ...tail.event, ...event, startedAt: tail.event.startedAt ?? event.startedAt };
+        const regresses = event.toolUses != null && tail.event.toolUses != null && event.toolUses < tail.event.toolUses;
+        if (!regresses && event.at >= tail.event.at) tail.event = { ...tail.event, ...event, startedAt: tail.event.startedAt ?? event.startedAt };
         return;
       }
       if (queue.items.length >= MAX_PENDING_DRIVER_EVENTS_PER_SESSION - 1) return;
@@ -197,14 +201,14 @@ export function createDriverEventDrain(options: DriverEventDrainOptions) {
       }
       if (queue && queue.items.length >= MAX_PENDING_DRIVER_EVENTS_PER_SESSION) {
         // While SQLite retries a receipt, keep a bounded tail for final updates in arrival order.
-        if (event.type === "agent.tool_update" && (event.outcome || event.historyOnly)) {
-          const duplicate = event.outcome && queue.items.some(item => "event" in item && item.event.type === event.type &&
-            sameUpdate(item.event, event) && item.event.outcome === event.outcome && item.event.title === event.title);
+        if (event.type === "agent.tool_update" && event.outcome) {
+          const duplicate = queue.items.some(item => "event" in item && item.event.type === event.type &&
+            sameUpdate(item.event, event) && item.event.outcome === event.outcome);
           if (duplicate) return;
           if (queue.items.length < MAX_PENDING_DRIVER_EVENTS_PER_SESSION + SESSION_STEPS_KEEP) {
             queue.items.push({ event, links: [] });
-            return;
-          }
+          } else queue.lostOutcomes = true;
+          return;
         }
         if (!queue.offline) {
           queue.offline = true;

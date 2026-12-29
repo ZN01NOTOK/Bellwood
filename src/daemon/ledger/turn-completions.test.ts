@@ -1,3 +1,4 @@
+import { claudeUpdate } from "../../vendors/claude/activity.ts";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import type { Change } from "../../shared/api.ts";
 import { systemEventOf } from "../../shared/domain.ts";
 import type { ConversationId, MessageId, SessionId } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
-import { MAX_PENDING_DRIVER_EVENTS_PER_SESSION, TURN_COMPLETION_RETRY_BATCH_SIZE, TURN_COMPLETION_RETRY_MAX_MS } from "../../shared/limits.ts";
+import { SESSION_STEPS_KEEP, MAX_PENDING_DRIVER_EVENTS_PER_SESSION, TURN_COMPLETION_RETRY_BATCH_SIZE, TURN_COMPLETION_RETRY_MAX_MS } from "../../shared/limits.ts";
 import { replyIdOf } from "../../shared/turn-reply.ts";
 import { listActions } from "../actions/index.ts";
 import { createSessionSendHandler } from "../handlers.ts";
@@ -207,14 +208,14 @@ describe("turn completion receipts", () => {
     expect(receipts()).toBe(0);
   });
 
-  it("settles a background outcome after a blocked turn receipt even when the queue cannot flush", async () => {
+  it.each(["history", "outcomes", "duplicates"])("bounds a blocked receipt flooded with %s and clears the original activity", async flood => {
     const id = post("Check");
     startTurn(id);
     const toolUseId = "probe";
     const task = { type: "agent.tool_update", toolUseId, taskId: "background", runId: "run", at: now } as const;
     ev({ type: "agent.tool", toolUseId, uuid: "probe-start", name: "Bash", input: {}, at: now });
     const tool = agentReply();
-    ev({ ...task, title: "Checking old data", background: true });
+    ev({ ...task, background: true });
     ev({ type: "agent.tool_result", toolUseIds: [toolUseId], at: now });
     failReplied(id);
     end([id]);
@@ -222,14 +223,24 @@ describe("turn completion receipts", () => {
     for (let i = 1; i < MAX_PENDING_DRIVER_EVENTS_PER_SESSION; i++) {
       ev({ type: "agent.text_delta", parentToolUseId: "other", delta: "", at: now });
     }
+    for (let i = 0; i < SESSION_STEPS_KEEP; i++) {
+      if (flood === "history") {
+        const entry = claudeUpdate({ type: "tool_use_summary", preceding_tool_use_ids: ["other" + i], summary: "Checking data" }, now);
+        if (entry) ev(entry);
+      } else ev({ type: "agent.tool_update", toolUseId: flood === "duplicates" ? "duplicate" : "other" + i, outcome: "failed", at: now });
+    }
     ev({ ...task, outcome: "completed" });
     expect(updatesOf(tool)).toHaveLength(0);
     drop("fail_replied");
     tick();
     await ledger.settleDriverEvents();
     expect(statusOf(id)).toBe("replied");
-    expect(updatesOf(tool)).toHaveLength(1);
-    expect(ledger.getMessage(tool)?.meta?.activity).toEqual({ label: "Checking old data", outcome: "completed" });
+    ev({ type: "turn.started", at: now });
+    expect(ledger.snapshot().sessions.find(s => s.sessionId === sessionId)?.toolActivity?.background ?? 0).toBe(0);
+    expect(updatesOf(tool)).toHaveLength(flood === "outcomes" ? 0 : 1);
+    expect(ledger.getMessage(tool)?.meta?.activity).toEqual({
+      fact: { action: "command" }, ...(flood !== "outcomes" && { outcome: "completed" }),
+    });
   });
 
   it("settles after one SQLite abort on the replied transition without sending the request again", () => {

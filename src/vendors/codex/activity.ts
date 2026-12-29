@@ -1,7 +1,10 @@
-import { activityFile, activitySite, type Outcome, type ToolFact } from "../../shared/tool-activity.ts";
+import { activityFile, activitySite, toolIdentifier, type Outcome, type ToolFact } from "../../shared/tool-activity.ts";
 import { asObject } from "./driver-state.ts";
 
 export function codexFact(item: Record<string, unknown>): ToolFact | undefined {
+  if (item.type === "mcpToolCall" && ("server" in item || "tool" in item)) {
+    return { action: "tool", name: "mcpToolCall", server: toolIdentifier(item.server), tool: toolIdentifier(item.tool) };
+  }
   if (item.type === "commandExecution" && Array.isArray(item.commandActions)) {
     const action = item.commandActions.length === 1 ? asObject(item.commandActions[0]) : null;
     if (action?.type === "read") return { action: "read", target: activityFile(action.path) };

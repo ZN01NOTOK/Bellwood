@@ -1,3 +1,4 @@
+import { liveText } from "./steps.ts";
 import type { LiveActivity } from "../../../../shared/tool-activity.ts";
 import { useLayoutEffect, useMemo, useState } from "react";
 import type { SessionState } from "../../../../shared/index.ts";
@@ -48,9 +49,10 @@ export function runningLineOf(session: SessionState | null, promoted?: number | 
   const first = items?.[0];
   const selected = promoted === undefined || first?.startedAt === null ? first : items?.find(c => c.id === promoted);
   if (selected && (!selected.background || session.activity === "background" || session.step?.type === "tool_use")) {
+    const label = liveText(selected);
     const parallel = snapshot && snapshot.total > 1 ? " and " + (snapshot.total - 1) + (snapshot.more ? "+" : "") + " more" : "";
-    const text = selected.startedAt === null ? preparing(selected.label) :
-      selected.background ? selected.label + " in background" : selected.label + parallel;
+    const text = selected.startedAt === null ? preparing(label) :
+      selected.background ? label + " in background" : label + parallel;
     return { ...line, text, items, startedAt: selected.startedAt };
   }
   if (session.activity === "background") return { ...line, items, text: STEP_TEXT.background };

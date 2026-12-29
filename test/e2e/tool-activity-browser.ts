@@ -1,3 +1,4 @@
+import { claudeUpdate } from "../../src/vendors/claude/activity.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +13,7 @@ void it("shows only safe progress and holds the reading position while a tool ch
   const dir = mkdtempSync(join(tmpdir(), "activity-browser-"));
   const home = join(dir, "home");
   const { ids } = await seedScenario({ home, projectsDir: join(dir, "projects"), scenario(s) {
-    const pm = s.pm("report", "Reports", undefined, { vendor: "codex" });
+    const pm = s.pm("report", "Reports", undefined, { vendor: "claude" });
     s.turn(pm, "Is the export ready?", ["The first draft is ready for review."]);
   } });
   const server = await startSideChatServer(home);
@@ -35,9 +36,13 @@ void it("shows only safe progress and holds the reading position while a tool ch
     send({ type: "agent.tool_result", toolUseIds: [toolUseId], at: Date.now() });
   }
   const toolUseId = "compare";
-  const startedAt = Date.now() - 20_000;
-  send({ type: "agent.tool", name: "mcpToolCall", input: { server: "reports", tool: "compare", command: "echo sensitive" }, startedAt, uuid: toolUseId, toolUseId, at: Date.now() });
-  const progress = (n: number) => send({ type: "agent.tool_update", toolUseId, title: `Comparing snapshot ${n} of 12`, at: Date.now() });
+  send({ type: "agent.tool", name: "Agent", input: { description: "Reading payroll for alice" }, uuid: toolUseId, toolUseId, at: Date.now() });
+  send(claudeUpdate({ type: "tool_progress", tool_use_id: toolUseId, elapsed_time_seconds: 20 }, Date.now())!);
+  const progress = (count: number | null) => send(claudeUpdate({
+    type: "system", subtype: "task_progress", task_id: "report", tool_use_id: toolUseId,
+    summary: count === null ? "Reading payroll for alice" : "Running git status", usage: { tool_uses: count },
+  }, Date.now())!);
+  const label = (count: number) => "Running subagent (" + count + (count === 1 ? " tool call)" : " tool calls)");
   progress(1);
   const external: string[] = [];
   const evidence = process.env.ACTIVITY_EVIDENCE;
@@ -56,11 +61,11 @@ void it("shows only safe progress and holds the reading position while a tool ch
     await page.getByText("Compare the two exports.").waitFor();
     const line = page.locator('[data-work="now"] button');
     if (width !== 390) {
-      await line.filter({ hasText: "Comparing snapshot " + n }).waitFor();
+      await line.filter({ hasText: label(n) }).waitFor();
       if (evidence) await page.screenshot({ path: join(evidence, width + "-closed.png") });
       await line.click();
       const panel = page.getByRole("region", { name: "Activity" });
-      await panel.getByText("Reading example30.ts", { exact: false }).waitFor();
+      await panel.getByText("Read example30.ts", { exact: false }).waitFor();
       await panel.evaluate(el => { el.scrollTop -= 180; });
       const anchor = () => panel.evaluate(el => {
         const top = el.getBoundingClientRect().top;
@@ -75,25 +80,25 @@ void it("shows only safe progress and holds the reading position while a tool ch
       const [id, top] = await anchor();
       await checkClock();
       progress(n + 1);
-      await line.filter({ hasText: "Comparing snapshot " + (n + 1) }).waitFor();
+      await line.filter({ hasText: label(n + 1) }).waitFor();
       const [after, y] = await anchor();
       await checkClock();
       assert.equal(after, id);
       assert.ok(Math.abs(y - top) <= 1);
-      assert.doesNotMatch(await page.getByRole("log").ariaSnapshot(), /sensitive/);
-      assert.equal(await page.locator('[title*="sensitive"]').count(), 0);
+      assert.doesNotMatch(await page.getByRole("log").ariaSnapshot(), /sensitive|payroll|git status|Result received/);
+      assert.equal(await page.locator('[title*="sensitive"], [title*="payroll"], [title*="git status"]').count(), 0);
       console.log({ width, id, top, y });
     } else {
-      await page.getByText(/Calling Reports/).waitFor();
-      assert.equal(await page.getByText(/Comparing snapshot/).count(), 0);
+      await page.getByText(/Running subagent/).waitFor();
+      assert.equal(await page.getByText(/tool calls/).count(), 0);
     }
     if (evidence) await page.screenshot({ path: join(evidence, width + ".png") });
     if (width === 1440) {
-      send({ type: "agent.tool_update", toolUseId, title: "Checking /sensitive/folder", at: Date.now() });
-      await line.filter({ hasText: "Calling Reports" }).waitFor();
-      assert.doesNotMatch(await page.getByRole("log").ariaSnapshot(), /sensitive/);
+      progress(null);
+      await line.getByText("Running subagent", { exact: true }).waitFor();
+      assert.doesNotMatch(await page.getByRole("log").ariaSnapshot(), /sensitive|payroll|git status|Result received/);
       progress(n + 1);
-      await line.filter({ hasText: "Comparing snapshot " + (n + 1) }).waitFor();
+      await line.filter({ hasText: label(n + 1) }).waitFor();
     }
     await page.close();
   }

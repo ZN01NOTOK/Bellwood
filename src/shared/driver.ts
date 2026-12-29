@@ -195,12 +195,11 @@ export interface AgentThinkingDoneEvent extends DriverEventBase, SubtaskField {
 
 export interface ToolUpdate extends DriverEventBase, SubtaskField {
   type: "agent.tool_update";
-  historyOnly?: true;
   startedAt?: number;
   toolUseId?: string;
   taskId?: string;
   runId?: string;
-  title?: string | null;
+  toolUses?: number | null;
   background?: boolean;
   outcome?: Outcome;
 }

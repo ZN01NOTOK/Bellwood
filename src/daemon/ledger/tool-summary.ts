@@ -1,5 +1,5 @@
 import type { AgentStep } from "../../shared/domain.ts";
-import { pickStepInput, STEP_INPUT_KEYS, toolAction } from "../../shared/step-labels.ts";
+import { pickStepInput, STEP_INPUT_KEYS, toolAction, toolActivityMode } from "../../shared/step-labels.ts";
 import { containsTriggerCheck } from "./redact.ts";
 
 const MAX_SUMMARY_CHARS = 200;
@@ -39,6 +39,13 @@ function hasCheckInput(input: unknown): boolean {
 export function toolForHistory<T extends { name: string; input?: unknown }>(tool: T): T {
   if (!containsTriggerCheck(tool.name) && !hasCheckInput(tool.input)) return tool;
   return { ...tool, name: toolAction(tool.name) === undefined ? "shell" : tool.name, input: {} };
+}
+
+export function displayInput(vendor: string, input: unknown) {
+  if (!toolActivityMode(vendor) || !input || typeof input !== "object" || Array.isArray(input)) return input;
+  if (!("description" in input || "prompt" in input)) return input;
+  const { description: _description, prompt: _prompt, ...rest } = input as Record<string, unknown>;
+  return rest;
 }
 
 export function summarizeToolCall(rawName: string, rawInput: unknown): string {

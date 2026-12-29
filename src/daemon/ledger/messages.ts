@@ -36,7 +36,7 @@ import { getAgentSession, getSessionVendor, type Db } from "../store/index.ts";
 import type { LedgerSessions, LiveSession } from "./sessions.ts";
 import { replyIdOf, type TurnReplyView } from "../../shared/turn-reply.ts";
 import type { StopSource } from "../../shared/turn.ts";
-import { stepOfTool, summarizeToolCall } from "./tool-summary.ts";
+import { displayInput, stepOfTool, summarizeToolCall } from "./tool-summary.ts";
 
 export type AskSettlement = { by: "answer"; chosenOption?: string; note?: string } | { by: "close" };
 
@@ -555,18 +555,18 @@ export function createLedgerMessages(
         return;
       }
       case "agent.tool": {
-        const label = sessions.activities.describe(session, event);
+        const description = sessions.activities.describe(session, event);
         const id = insertAgentMessage(ctx, p, session, {
           kind: "tool",
-          text: summarizeToolCall(event.name, event.input),
-          meta: { toolUseId: event.toolUseId, name: event.name, ...(label && { activity: { label: label.title ?? label.base } }) },
+          text: summarizeToolCall(event.name, displayInput(session.vendor, event.input)),
+          meta: { toolUseId: event.toolUseId, name: event.name, ...(description && { activity: { fact: description.fact } }) },
           dedupeKey: agentMessageDedupeKey(sessionId, event.uuid, event.toolUseId),
         });
         const inserted = id !== null;
         if (inserted && event.parentToolUseId === undefined) checklist.noteTool(p, session, event.toolUseId);
         if (session.status !== "ended" && shouldApplyLiveToolStart(inserted, liveOf(sessionId).activity)) {
           updateLive(p, sessionId, (l) => {
-            if (inserted && label) sessions.activities.start(p, l, session, event, id, label);
+            if (inserted && description) sessions.activities.start(p, l, session, event, id, description);
             if (event.parentToolUseId === undefined) {
               clearStreaming(l);
               l.thinkingActive = false;

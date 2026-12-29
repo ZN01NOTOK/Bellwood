@@ -227,9 +227,10 @@ export function parseMessageMeta(kind: string, raw: string | null): Record<strin
     delete parsed.unconfirmedAppGrant;
     if (!Object.keys(parsed).length) return null;
   }
-  if (kind === "tool" && "input" in parsed) {
-    const { input: _input, ...rest } = parsed;
-    return rest;
+  if (kind === "tool") {
+    delete parsed.input;
+    const activity = parsed.activity;
+    if (activity && typeof activity === "object" && "label" in activity) delete activity.label;
   }
   return parsed;
 }

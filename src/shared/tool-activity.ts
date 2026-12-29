@@ -1,18 +1,22 @@
 import type { TurnId } from "./turn.ts";
-import { TOOL_ACTIVITY_NAME, TOOL_ACTIVITY_TEXT } from "./limits.ts";
+import { TOOL_ACTIVITY_NAME } from "./limits.ts";
 
 export type Outcome = "completed" | "failed" | "cancelled" | "received";
 export interface ToolFact {
   action: "read" | "list" | "search" | "web" | "open" | "find" | "query" | "command" | "edit" | "write" | "tool";
   target?: string;
+  name?: string;
+  server?: string;
+  tool?: string;
 }
 export interface ToolRecord {
-  label: string;
+  fact: ToolFact;
   outcome?: Outcome;
 }
 export interface LiveActivity {
   id: number;
-  label: string;
+  fact: ToolFact;
+  toolUses?: number;
   startedAt: number | null;
   background: boolean;
 }
@@ -47,11 +51,28 @@ export function activitySite(value: unknown): string | undefined {
   if (publicSites.has(host)) return host;
 }
 
-// Accept short activity phrases only from native display fields, never from output or arbitrary arguments.
-export function activityTitle(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > TOOL_ACTIVITY_TEXT || privateText.test(value)) return null;
-  if (!/^[A-Z][a-z]+ing(?: [a-z]+){1,8}(?: \d+ of \d+)?$/.test(value)) return null;
-  const count = /(\d+) of (\d+)$/.exec(value);
-  if (count && (!Number(count[2]) || Number(count[1]) > Number(count[2]))) return null;
-  return value;
+export function toolUseCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+export function publicFact(fact: ToolFact): ToolFact {
+  switch (fact?.action) {
+    case "read":
+    case "write":
+    case "edit":
+      return { action: fact.action, target: activityFile(fact.target) };
+    case "open":
+    case "find":
+      return { action: fact.action, target: fact.target && publicSites.has(fact.target) ? fact.target : undefined };
+    case "query":
+    case "web":
+    case "command":
+    case "list":
+    case "search":
+      return { action: fact.action };
+    case "tool":
+      return { action: "tool", name: toolIdentifier(fact.name), server: toolIdentifier(fact.server), tool: toolIdentifier(fact.tool) };
+    default:
+      return { action: "tool" };
+  }
 }

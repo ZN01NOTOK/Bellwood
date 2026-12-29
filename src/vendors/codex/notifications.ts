@@ -1,5 +1,4 @@
 import { codexFact, codexOutcome } from "./activity.ts";
-import { activityTitle } from "../../shared/tool-activity.ts";
 import { onCodexServerRequestResolved } from "./app-approval.ts";
 import { randomUUID } from "node:crypto";
 import { codexChecklistFromPlanUpdated, codexItemStartedAt } from "./checklist.ts";
@@ -64,8 +63,8 @@ export function onNotification(
     case "item/mcpToolCall/progress": {
       const id = nonEmptyString(params.itemId);
       const toolUseId = id && codexToolUseId(st, params, id);
-      if (toolUseId && params.threadId === proc.threadId && params.turnId === st.activeTurnId && "message" in params) {
-        host.emit(st, { type: "agent.tool_update", toolUseId, title: activityTitle(params.message), at });
+      if (toolUseId && params.threadId === proc.threadId && params.turnId === st.activeTurnId && typeof params.message === "string") {
+        host.emit(st, { type: "agent.tool_update", toolUseId, at });
       }
       return;
     }

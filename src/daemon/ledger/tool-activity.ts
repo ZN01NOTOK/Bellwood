@@ -1,8 +1,8 @@
 import type { AgentSessionRow, SessionId } from "../../shared/domain.ts";
 import type { AgentToolEvent, AgentToolResultEvent, ToolUpdate } from "../../shared/driver.ts";
 import { SESSION_STEPS_KEEP, TOOL_ACTIVITY_INTERVAL_MS, TOOL_ACTIVITY_LIMIT, TOOL_ACTIVITY_MAX_BYTES } from "../../shared/limits.ts";
-import { describeStep, filePathOf, pickStepInput, toolAction, toolActivityMode } from "../../shared/step-labels.ts";
-import { activityFile, activitySite, activityTitle, toolIdentifier, type ActivitySnapshot, type Outcome, type ToolFact, type ToolRecord } from "../../shared/tool-activity.ts";
+import { isAgentVendor, vendorSpec } from "../../shared/vendors.ts";
+import { activityFile, activitySite, publicFact, toolIdentifier, toolUseCount, type ActivitySnapshot, type Outcome, type ToolFact, type ToolRecord } from "../../shared/tool-activity.ts";
 import type { TurnId } from "../../shared/turn.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { toMessage, type MessageDbRow } from "./rows.ts";
@@ -19,8 +19,8 @@ interface Call {
   background: boolean;
   startedAt: number | null;
   updatedAt: number;
-  base: string;
-  title?: string | null;
+  fact: ToolFact;
+  toolUses?: number;
   command: boolean;
 }
 
@@ -28,38 +28,21 @@ export interface ActivityBook {
   calls: readonly Call[];
   version: number;
   overflow?: TurnId;
-  ended?: readonly { toolUseId: string; executionId?: string; parent?: string; outcome: Outcome; label?: string; id?: number }[];
+  ended?: readonly { toolUseId: string; executionId?: string; parent?: string; outcome: Outcome; fact?: ToolFact; id?: number }[];
 }
 
-function factLabel({ action, target }: ToolFact) {
-  switch (action) {
-    case "read": return `Reading ${target ?? "file"}`;
-    case "edit": return `Editing ${target ?? "file"}`;
-    case "write": return `Writing ${target ?? "file"}`;
-    case "list": return "Listing files";
-    case "search": return "Searching files";
-    case "web": return "Working with the web";
-    case "query": return "Searching the web";
-    case "open": return `Opening ${target ?? "web page"}`;
-    case "find": return target ? `Finding text on ${target}` : "Finding text on page";
-    case "command": return "Running command";
-    case "tool": return "Using tool";
-  }
-}
-
-function describeCall(event: AgentToolEvent) {
+function describeCall(event: AgentToolEvent, actions: Readonly<Record<string, string>>): ToolFact {
+  if (event.fact) return publicFact(event.fact);
   const name = toolIdentifier(event.name);
-  const input = pickStepInput(event.input);
-  const args = event.input as Record<string, unknown> | null;
-  const action = name && toolAction(name);
-  const title = name === "Bash" || name === "Agent" ? activityTitle(args?.description) : null;
-  if (event.fact) return { base: factLabel(event.fact), title };
-  if (name === "webSearch") return { base: "Working with the web", title };
-  if (name === "WebFetch") return { base: factLabel({ action: "open", target: activitySite(args?.url) }), title };
-  const file = action === "read" || action === "edit" || action === "write" ? activityFile(filePathOf(input)) : undefined;
-  const safe = { file_path: file, server: toolIdentifier(input.server), tool: toolIdentifier(input.tool) };
-  const base = name ? describeStep({ type: "tool_use", name, input: safe }) : "Using tool";
-  return { base, title };
+  const input = event.input as Record<string, unknown> | null;
+  const action = name && Object.hasOwn(actions, name) ? actions[name] : undefined;
+  if (action === "read" || action === "edit" || action === "write") {
+    return { action, target: activityFile(input?.file_path ?? input?.notebook_path) };
+  }
+  if (action === "command" || action === "search") return { action };
+  if (action === "web_search") return { action: name === "webSearch" ? "web" : "query" };
+  if (action === "web_fetch") return { action: "open", target: activitySite(input?.url) };
+  return { action: "tool", name };
 }
 
 export function activitySnapshot(l: LiveSession, turnId: TurnId | null): ActivitySnapshot | undefined {
@@ -72,7 +55,7 @@ export function activitySnapshot(l: LiveSession, turnId: TurnId | null): Activit
   const primary = running.at(-1) ?? current.findLast(c => !c.background) ?? current.at(-1);
   const ordered = primary ? [primary, ...current.toReversed().filter(c => c !== primary)] : [];
   const items = ordered.slice(0, TOOL_ACTIVITY_LIMIT).map(c => ({
-    id: c.id, label: c.title ?? c.base, startedAt: c.startedAt, background: c.background,
+    id: c.id, fact: c.fact, toolUses: c.toolUses, startedAt: c.startedAt, background: c.background,
   }));
   const snapshot: ActivitySnapshot = { turnId, version: book.version, items, total: running.length, background, ...(book.overflow === turnId && { more: true }) };
   while (items.length > 1 && Buffer.byteLength(JSON.stringify(snapshot)) > TOOL_ACTIVITY_MAX_BYTES) items.pop();
@@ -117,21 +100,29 @@ export function createActivities(
     timers.delete(id);
   }
 
-  function describe(session: AgentSessionRow, event: AgentToolEvent) {
-    const mode = toolActivityMode(session.vendor);
-    if (!mode) return null;
-    const turnId = activeTurn?.(session.id);
-    return turnId && event.toolUseId ? { ...describeCall(event), turnId, mode } : null;
+  function invalidate(id: SessionId) {
+    const current = live.get(id);
+    if (!current?.book?.calls.length) return;
+    forget(id);
+    replace(current, []);
+    flush(id);
   }
 
-  function start(p: Pending, l: LiveSession, session: AgentSessionRow, event: AgentToolEvent, id: number, label: NonNullable<ReturnType<typeof describe>>) {
-    const { turnId, mode, ...description } = label;
+  function describe(session: AgentSessionRow, event: AgentToolEvent) {
+    const tools = isAgentVendor(session.vendor) ? vendorSpec(session.vendor).tools : undefined;
+    if (!tools?.activity) return null;
+    const turnId = activeTurn?.(session.id);
+    return turnId && event.toolUseId ? { fact: describeCall(event, tools.actions), turnId, mode: tools.activity } : null;
+  }
+
+  function start(p: Pending, l: LiveSession, session: AgentSessionRow, event: AgentToolEvent, id: number, description: NonNullable<ReturnType<typeof describe>>) {
+    const { turnId, mode, fact } = description;
     if (l.activity === "stopping") return;
     const calls = l.book?.calls ?? [];
     if (calls.some(c => c.toolUseId === event.toolUseId && c.parent === event.parentToolUseId && c.executionId === event.executionId)) return;
     const closed = l.book?.ended?.find(c => c.toolUseId === event.toolUseId && c.executionId === event.executionId && c.parent === event.parentToolUseId);
     if (closed) {
-      save(ctx, p, session.id, { id, toolUseId: event.toolUseId }, { label: closed.label ?? label.title ?? label.base, outcome: closed.outcome });
+      save(ctx, p, session.id, { id, toolUseId: event.toolUseId }, { fact: closed.fact ?? fact, outcome: closed.outcome });
       return;
     }
     const parent = calls.find(c => c.toolUseId === event.parentToolUseId && c.executionId === event.executionId);
@@ -140,7 +131,7 @@ export function createActivities(
       id, turnId: parent?.turnId ?? turnId, toolUseId: event.toolUseId, executionId: event.executionId,
       parent: event.parentToolUseId, background: parent?.background ?? false, updatedAt: event.at,
       startedAt: event.pending || mode === "proposed" ? null : event.startedAt ?? event.at,
-      command: event.name === "commandExecution", ...description,
+      command: event.name === "commandExecution", fact,
     };
     replace(l, [...calls, call].slice(-SESSION_STEPS_KEEP), calls.length >= SESSION_STEPS_KEEP ? turnId : l.book?.overflow);
   }
@@ -154,16 +145,16 @@ export function createActivities(
       if (!ids.has(c.toolUseId) || c.executionId !== event.executionId || c.parent !== event.parentToolUseId) return true;
       ids.delete(c.toolUseId);
       if (c.background && c.taskId) return true;
-      const label = event.fact ? factLabel(event.fact) : c.title ?? c.base;
+      const fact = event.fact ? publicFact(event.fact) : c.fact;
       const outcome = outcomeOf(c.toolUseId);
-      save(ctx, p, id, c, { label, outcome });
-      ended.push({ toolUseId: c.toolUseId, executionId: c.executionId, parent: c.parent, outcome, label, id: c.id });
+      save(ctx, p, id, c, { fact, outcome });
+      ended.push({ toolUseId: c.toolUseId, executionId: c.executionId, parent: c.parent, outcome, fact, id: c.id });
       return false;
     });
     for (const toolUseId of ids) {
       if (!ended.some(c => c.toolUseId === toolUseId && c.parent === event.parentToolUseId && c.executionId === event.executionId)) ended.push({
         toolUseId, parent: event.parentToolUseId, executionId: event.executionId,
-        outcome: outcomeOf(toolUseId), label: event.fact && factLabel(event.fact),
+        outcome: outcomeOf(toolUseId), fact: event.fact && publicFact(event.fact),
       });
     }
     if (remaining.length !== calls.length) replace(l, remaining);
@@ -175,43 +166,33 @@ export function createActivities(
     const calls = l?.book?.calls;
     if (!l || !calls || l.activity === "stopping") return;
     const call = match(calls, event);
-    if (!call || (event.historyOnly && !event.outcome)) {
+    const outcome = event.outcome;
+    if (!call) {
       const closed = l.book?.ended?.find(c => c.toolUseId === event.toolUseId && c.executionId === event.executionId && c.parent === event.parentToolUseId);
-      if (closed?.id && event.historyOnly && !event.outcome && event.title && closed.label !== event.title) {
-        const { id: messageId, toolUseId, outcome } = closed;
-        const label = activityTitle(event.title);
-        if (label) {
-          ctx.write(p => save(ctx, p, id, { id: messageId, toolUseId }, { label, outcome }));
-          closed.label = label;
-        }
-      } else if (closed?.id && closed.label && closed.outcome === "received" && event.outcome) {
-        const outcome = event.outcome;
-        const { id: messageId, toolUseId, label } = closed;
-        ctx.write(p => save(ctx, p, id, { id: messageId, toolUseId }, { label, outcome }));
+      if (closed?.id && closed.fact && closed.outcome === "received" && outcome) {
+        const { id: messageId, toolUseId, fact } = closed;
+        ctx.write(p => save(ctx, p, id, { id: messageId, toolUseId }, { fact, outcome }));
         closed.outcome = outcome;
       }
       return;
     }
-    if (event.outcome !== undefined) {
-      const label = event.title === undefined || event.at < call.updatedAt ? call.title : activityTitle(event.title);
+    if (outcome) {
       ctx.write(p => {
-        save(ctx, p, id, call, { label: label ?? call.base, outcome: event.outcome });
+        save(ctx, p, id, call, { fact: call.fact, outcome });
         updateLive(p, id, next => replace(next, calls.filter(c => c !== call && (c.background || c.parent !== call.toolUseId || c.executionId !== call.executionId))));
       });
       return;
     }
     if (event.at < call.updatedAt) return;
-    const title = event.title === undefined ? call.title : activityTitle(event.title);
-    const prior = call.title?.match(/^(.*) (\d+) of (\d+)$/);
-    const count = title?.match(/^(.*) (\d+) of (\d+)$/);
-    if (prior && count && prior[1] === count[1] && prior[3] === count[3] && Number(count[2]) < Number(prior[2])) return;
+    const toolUses = event.toolUses === undefined ? call.toolUses : toolUseCount(event.toolUses) ?? undefined;
+    if (toolUses !== undefined && call.toolUses !== undefined && toolUses < call.toolUses) return;
     const next = { ...call, updatedAt: event.at, startedAt: call.startedAt ?? event.startedAt ?? event.at,
       taskId: event.taskId ?? call.taskId, runId: event.runId ?? call.runId,
-      background: event.background ?? (call.background || l.backgroundTaskList?.some(t => t.id === event.taskId) === true), title };
-    if (next.title === call.title && next.background === call.background && next.startedAt === call.startedAt &&
+      background: event.background ?? (call.background || l.backgroundTaskList?.some(t => t.id === event.taskId) === true), toolUses };
+    if (next.toolUses === call.toolUses && next.background === call.background && next.startedAt === call.startedAt &&
         next.taskId === call.taskId && next.runId === call.runId) return;
     replace(l, calls.map(c => c === call ? next : c));
-    if (title === null && call.title != null || next.background !== call.background) {
+    if (toolUses === undefined && call.toolUses !== undefined || next.background !== call.background) {
       forget(id);
       flush(id);
     } else if (!timers.has(id)) {
@@ -221,5 +202,5 @@ export function createActivities(
       }, TOOL_ACTIVITY_INTERVAL_MS));
     }
   }
-  return { describe, start, finish, progress, forget, close: () => { for (const id of timers.keys()) forget(id); } };
+  return { describe, start, finish, progress, forget, invalidate, close: () => { for (const id of timers.keys()) forget(id); } };
 }

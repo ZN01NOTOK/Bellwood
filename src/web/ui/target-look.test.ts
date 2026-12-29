@@ -235,7 +235,7 @@ describe("target look", () => {
     expect(blocks.filter(({ header, declarations }) => header.includes("t-loader") && declarations.some(({ prop }) => prop === "color")).map(({ header }) => header)).toEqual([".t-loader-page"]);
   });
 
-  it("turns the loader evenly, also when it comes in late, and holds it still with reduced motion", () => {
+  it("turns only the arc around the viewBox center, keeping delayed visibility on the stationary loader", () => {
     const late = "t-late var(--t-motion-tint) var(--t-motion-wait) backwards";
     const turn = "t-loading var(--t-motion-loading) linear infinite";
     const animations = (list: typeof blocks) => Object.fromEntries(list.filter(({ header }) => header.includes("t-loader"))
@@ -244,7 +244,8 @@ describe("target look", () => {
     const media = (header: string) => top.filter((block) => block.header === header).flatMap((block) => [...block.blocks]);
     expect(UI_TARGET.motionMs.loading).toBe(1000);
     expect(animations(top.filter(({ header }) => !header.startsWith("@")))).toEqual({ ".t-loader-page, .t-loader[data-late]": late });
-    expect(animations(media("@media (prefers-reduced-motion: no-preference)"))).toEqual({ ".t-loader": turn, ".t-loader[data-late]": `${turn}, ${late}` });
+    expect(animations(media("@media (prefers-reduced-motion: no-preference)"))).toEqual({ ".t-loader > path": turn });
+    expect(styles(".t-loader > path")["transform-origin"]).toBe("center");
     expect(animations(media("@media (prefers-reduced-motion: reduce)"))).toEqual({});
   });
 

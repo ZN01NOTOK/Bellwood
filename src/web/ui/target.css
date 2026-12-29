@@ -529,18 +529,17 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
   overflow: auto;
   overscroll-behavior: contain;
   --bottom-fade: calc(var(--more-bottom, 0) * var(--t-scroll-fade));
-  --bottom-stops: black var(--bottom-fade);
   mask-image:
-    linear-gradient(to top, transparent, var(--bottom-stops), black calc(100% - var(--more-top, 0) * var(--fade-top, var(--t-scroll-fade))), transparent),
+    linear-gradient(to top, transparent, black var(--bottom-fade), black calc(100% - var(--more-top, 0) * var(--fade-top, var(--t-scroll-fade))), transparent),
     linear-gradient(to right, transparent, black calc(var(--more-left, 0) * var(--t-scroll-fade)), black calc(100% - var(--more-right, 0) * var(--t-scroll-fade)), transparent);
   mask-composite: intersect;
 }
 [data-area="chat"] [role="log"][data-scrolls] {
-  /* Half opacity at sqrt(0.5) gives a quadratic fade from the rim. */
-  --bottom-stops: calc(0.7071 * var(--bottom-fade)), black var(--bottom-fade);
-  /* The message box shadow draws its rim 1px into the log. */
-  mask-size: 100% calc(100% - var(--more-bottom, 0) * 1px);
-  mask-repeat: no-repeat;
+  --bottom-fade: 0px;
+  /* Extend the scrollport under the curve without moving the last line. */
+  margin-bottom: calc(0px - var(--t-radius-message-box));
+  padding-bottom: var(--t-radius-message-box);
+  scroll-padding-bottom: var(--t-radius-message-box);
 }
 /* The wheel over code or a chart still moves what it stands in. */
 [data-scrolls] [data-scrolls] { overscroll-behavior: auto; }
@@ -1020,6 +1019,9 @@ button.t-set-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
 }
 
 /* Composer.tsx */
+/* Match the wrapper hit area to the box so links outside its corners stay reachable. */
+.nc-input { border-radius: var(--t-radius-message-box); }
+[data-area="chat"] :is(.t-box, .t-end-bar) { position: relative; }
 .t-box { overflow: hidden; border-radius: var(--t-radius-message-box); background: var(--t-raised); color: var(--t-ink); box-shadow: 0 0 0 1px var(--t-rim), var(--t-shadow-message-box); }
 .t-box:has(.t-box-body textarea:focus) { box-shadow: 0 0 0 1px var(--t-edge), var(--t-shadow-message-box); }
 .t-box-body { display: flex; flex-direction: column; gap: var(--t-message-box-gap); padding: var(--t-message-box-pad-top) var(--t-message-box-pad-end) 0.75rem var(--t-message-box-pad-start); }

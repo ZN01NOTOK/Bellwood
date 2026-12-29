@@ -64,24 +64,24 @@ describe("target look", () => {
     expect(styles(".t-steps")["border-left"]).toBe("1.5px solid var(--t-hairline)");
   });
 
-  it("keeps scroll fades outside the desktop draft", () => {
-    expect(styles("[data-scrolls]")["mask-image"]).toContain("var(--bottom-stops)");
+  it("keeps the draft and the bottom of the conversation clear without changing nested scroll edges", () => {
+    const area = styles("[data-scrolls]");
+    expect(area["mask-image"]).toContain("black var(--bottom-fade)");
+    expect(area["--bottom-fade"]).toBe("calc(var(--more-bottom, 0) * var(--t-scroll-fade))");
+    expect(styles('[data-area="chat"] [role="log"][data-scrolls]')["--bottom-fade"]).toBe("0px");
     expect(styles(".t-box-body > textarea.t-input")["mask-image"]).toBe("none");
   });
 
-  it("scales the quadratic midpoint with the remaining chat fade and resets nested scrollers to linear", () => {
-    const area = styles("[data-scrolls]");
+  it("scrolls behind both top corners while keeping the last line above the box", () => {
     const log = styles('[data-area="chat"] [role="log"][data-scrolls]');
-    expect(area["--bottom-fade"]).toBe("calc(var(--more-bottom, 0) * var(--t-scroll-fade))");
-    expect(area["--bottom-stops"]).toBe("black var(--bottom-fade)");
-    expect(log["--bottom-stops"]).toBe("calc(0.7071 * var(--bottom-fade)), black var(--bottom-fade)");
-  });
-
-  it("ends the conversation fade at the outer edge of the message box rim", () => {
-    const log = styles('[data-area="chat"] [role="log"][data-scrolls]');
+    const radius = styles(".t-box")["border-radius"];
+    expect(radius).toBe("var(--t-radius-message-box)");
     expect(styles(".t-box")["box-shadow"]).toContain("0 0 0 1px");
-    expect(log["mask-size"]).toBe("100% calc(100% - var(--more-bottom, 0) * 1px)");
-    expect(log["mask-repeat"]).toBe("no-repeat");
+    expect(log["margin-bottom"]).toBe(`calc(0px - ${radius})`);
+    expect(log["padding-bottom"]).toBe(radius);
+    expect(log["scroll-padding-bottom"]).toBe(radius);
+    expect(styles(".nc-input")["border-radius"]).toBe(radius);
+    expect(styles('[data-area="chat"] :is(.t-box, .t-end-bar)').position).toBe("relative");
   });
 
   it("hands the wheel on from code and charts to the conversation around them", () => {

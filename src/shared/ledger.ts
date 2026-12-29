@@ -427,7 +427,7 @@ export interface Ledger extends LedgerHandoverWork {
   waitsForHandover(messageId: MessageId): boolean;
 
   hubCall<C extends HubCommand>(sessionId: SessionId, command: C, args: HubArgs<C>, context?: HubCallContext): HubResult<C>;
-  searchBatches?(sessionId: SessionId, args: HubArgs<"search">): Generator<void, HubResult<"search">>;
+  searchBatches?(sessionId: SessionId, args: HubArgs<"search">): Generator<void | Promise<void>, HubResult<"search">>;
   resolveTerminalHubTarget?(sessionId: SessionId, command: HubCommand, folder?: string): ResolvedTerminalHubTarget;
   sessionWorkerKind?(sessionId: SessionId): import("./domain.ts").WorkerKind;
   sessionRole(sessionId: SessionId): AgentRole | null;

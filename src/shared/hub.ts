@@ -484,6 +484,8 @@ export interface WorkerHubStatus {
 export type HubSearchHit =
   | {
       kind: "message";
+      label?: string;
+      answer?: true;
       messageId: MessageId;
       where: "user" | "pm" | "handover";
       createdAt: number;
@@ -592,7 +594,7 @@ interface HubDataMap {
   status: PmHubStatus | WorkerHubStatus;
   checklist: null;
   search:
-    | { mode: "search"; scope: SearchScope; total: number; truncated: boolean; hits: HubSearchHit[] }
+    | { mode: "search"; scope: SearchScope; total: number; truncated: boolean; hits: HubSearchHit[]; cursor?: string; counts: number[]; direct: number; literalOnly?: true }
     | { mode: "at"; messageId: MessageId; truncated: boolean; entries: HubSearchAtEntry[]; cursor?: string }
     | { mode: "browse"; truncated: boolean; entries: HubSearchAtEntry[]; cursor?: string };
   "project.create": { project: Project; mainFolder: ProjectFolder };

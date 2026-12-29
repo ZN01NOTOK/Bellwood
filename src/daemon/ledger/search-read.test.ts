@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { createAgentApi } from "../agent-api/server.ts";
 import { createSessionTokens } from "../agent-api/tokens.ts";
 import { createLedger } from "./index.ts";
-import { HUB_SEARCH_CURSOR_TTL_MS, HUB_SEARCH_SCAN_MAX_MESSAGES, HUB_SEARCH_PAGE_BYTES, ROUTER_ITEM_RETENTION_MS } from "../../shared/limits.ts";
+import { HUB_SEARCH_CURSOR_TTL_MS, HUB_SEARCH_PAGE_BYTES, ROUTER_ITEM_RETENTION_MS } from "../../shared/limits.ts";
 import type { HubArgs } from "../../shared/hub.ts";
 import { createPmFrictionFixture } from "./pm-friction-fixture.ts";
 
@@ -137,8 +137,8 @@ it("keeps a linked notice in the answer slot across cleanup and does not give PM
   } finally { close(); }
 });
 
-it("walks beyond the keyword scan cap with an owner-only filter and no skipped UTF-8 tails", () => {
-  const { read, post, db, lin, close } = fixture();
+it("walks beyond the former keyword scan cap with an owner-only filter and no skipped UTF-8 tails", () => {
+  const { read, post, db, lin, ledger, close } = fixture();
   try {
     const early = post("early");
     const guest = post("guest");
@@ -146,7 +146,8 @@ it("walks beyond the keyword scan cap with an owner-only filter and no skipped U
     db.run("UPDATE messages SET meta=? WHERE id=?", JSON.stringify({ origin }), guest);
     db.run(`WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i < ?)
             INSERT INTO messages (conversation_id,sender,kind,text,dedupe_key,created_at,updated_at)
-            SELECT ?, 'agent','text','fill','fill'||i,1,1 FROM n`, HUB_SEARCH_SCAN_MAX_MESSAGES + 1, lin.conversationId);
+            SELECT ?, 'agent','text','fill','fill'||i,1,1 FROM n`, 30_000 + 1, lin.conversationId);
+    expect(ledger.hubCall(lin.sessionId, "search", { keywords: ["early"] }).data).toMatchObject({ hits: [{ messageId: early }] });
     const long = post("last");
     const source = "👁️‍🗨️".repeat(900) + "\n\r\n";
     db.run("UPDATE messages SET text=? WHERE id=?", source, long);
@@ -211,11 +212,36 @@ it("keeps user pages stable across excluded edits and unrelated notice delivery"
   } finally { close(); }
 });
 
-function finish<T>(read: Generator<void, T>) {
+function finish<T>(read: Generator<void | Promise<void>, T>) {
   let step = read.next();
   while (!step.done) step = read.next();
   return step.value;
 }
+
+it("ignores concurrent Worker status audits during a cold read but invalidates a withdrawn continuation", () => {
+  const { ledger, lin, post, db, close } = fixture();
+  try {
+    const after = post("before");
+    post("first");
+    const last = post("second");
+    const workers = ["A", "B"].map(title => {
+      const { worker } = ledger.hubCall(lin.sessionId, "worker.start", { title, task: title, noWorktree: true }).data;
+      return db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id=?", worker.id)!.id;
+    });
+    const read = ledger.searchBatches!(lin.sessionId, { scope: "user", after, limit: 1 });
+    let step = read.next();
+    expect(step.done).toBe(false);
+    while (!step.done) {
+      for (const id of workers) ledger.hubCall(id, "status", {});
+      step = read.next();
+    }
+    const { cursor } = step.value.data;
+    expect(cursor).toBeTruthy();
+    expect(finish(ledger.searchBatches!(lin.sessionId, { cursor: cursor! })).text).toContain("second");
+    db.run("UPDATE messages SET status='cancelled' WHERE id=?", last);
+    expect(() => finish(ledger.searchBatches!(lin.sessionId, { cursor: cursor! }))).toThrow(/重新/);
+  } finally { close(); }
+});
 
 it("checks for edits, cleanup without notifications, and withdrawal across read batches", () => {
   const { ledger, lin, db, post, read, close, clock } = fixture();
@@ -395,5 +421,51 @@ it("loads only in-range owner candidates and independent decisions before projec
     expect(fetched.has(before)).toBe(false);
     expect(fetched.has(after)).toBe(false);
     expect(fetched.size).toBe(2);
+  } finally { close(); }
+});
+
+it("finishes fixed owner searches and cursors under continuous PM text and tools but rejects mixed edits", async () => {
+  const { ledger, db, lin, post, close, clock } = fixture();
+  try {
+    const after = post("boundary");
+    const first = post("match A");
+    const last = post("match B");
+    for (const type of ["message.delivered", "message.processing"] as const) {
+      ledger.applyDriverEvent(lin.sessionId, { type, messageIds: [last], at: ++clock.now });
+    }
+    const progress = () => {
+      const id = String(++clock.now);
+      ledger.applyDriverEvent(lin.sessionId, { type: "agent.text", text: "match private", uuid: id, at: clock.now });
+      ledger.applyDriverEvent(lin.sessionId, {
+        type: "agent.tool", name: "Read", input: { file_path: "a" }, uuid: id, toolUseId: id, at: ++clock.now,
+      });
+      ledger.applyDriverEvent(lin.sessionId, { type: "agent.tool_result", toolUseIds: [id], at: ++clock.now });
+    };
+    const run = async (query: HubArgs<"search">) => {
+      const gen = ledger.searchBatches!(lin.sessionId, query);
+      let step = gen.next();
+      expect(step.done).toBe(false);
+      while (!step.done) {
+        await step.value;
+        progress();
+        step = gen.next();
+      }
+      expect(step.value.text).not.toMatch(/private|有新增/u);
+      return step.value.data;
+    };
+    const page = await run({ scope: "user", after, limit: 1 });
+    expect(page).toMatchObject({ entries: [{ messageId: first }] });
+    expect(await run({ cursor: page.cursor! })).toMatchObject({ entries: [{ messageId: last }] });
+    const keyword = await run({ scope: "user", keywords: ["match"], limit: 1 });
+    expect(keyword).toMatchObject({ total: 2, hits: [{ messageId: last }] });
+    expect(await run({ cursor: keyword.cursor! })).toMatchObject({ hits: [{ messageId: first }] });
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementationOnce(fn => transaction(() => {
+      const result = fn();
+      db.run("UPDATE messages SET text='changed' WHERE id=?", first);
+      return result;
+    }));
+    await expect(run({ cursor: keyword.cursor! })).rejects.toThrow(/变化/);
+    await expect(run({ scope: "chat", limit: 1 })).rejects.toThrow(/重试/);
   } finally { close(); }
 });

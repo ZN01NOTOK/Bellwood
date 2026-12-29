@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import type { Browser, Locator, Page } from "playwright";
+import sharp from "sharp";
 import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
 import { SETTLE_MS } from "../../src/web/limits.ts";
@@ -197,6 +198,31 @@ async function checkPath(page: Page, ids: Record<string, number>, path: string[]
   }
 }
 
+async function checkTabJoin(page: Page) {
+  const head = page.locator(".t-tabs-head");
+  const bounds = await head.boundingBox();
+  const active = await head.getByRole("tab", { selected: true }).boundingBox();
+  const work = await workTab(page).boundingBox();
+  assert.ok(bounds && active && work);
+  const { data, info } = await sharp(await head.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const pixel = (x: number, y: number) => {
+    const start = (y * info.width + Math.round((x - bounds.x) * 2)) * info.channels;
+    return data.subarray(start, start + info.channels).toString("hex");
+  };
+  const bottom = info.height - 1;
+  const sheet = pixel(active.x + 10, bottom);
+  for (const x of [active.x - 2, active.x + active.width + 2]) {
+    assert.equal(pixel(x, bottom - 1), sheet, "Both lower curves extend beyond the selected tab");
+    assert.notEqual(pixel(x, bottom - 16), sheet);
+  }
+  const edge = work.x + work.width - 0.5;
+  const bar = pixel(edge, 2);
+  assert.equal(pixel(edge - 12, bottom), bar, "No rule below the tabs");
+  assert.equal(pixel(edge, Math.floor(info.height / 2)) === bar, Math.abs(active.x - work.x - work.width) < 1,
+    "Work has a short separator only next to another inactive tab");
+  assert.ok(bounds.height <= 35);
+}
+
 export function registerGroupTests(browser: () => Browser, root: string) {
   void it("desktop group navigation stays local through updates and Worker visits", t => disclosure(t, browser(), join(root, "disclosure")));
   void it("desktop group keeps the visible Worker during live removals", t => readingPosition(t, browser(), join(root, "reading")));
@@ -257,7 +283,10 @@ export function registerGroupTests(browser: () => Browser, root: string) {
       await page.getByRole("menuitemradio", { name }).click();
     };
     await pick(new RegExp(" G" + f.ids.group + "$"));
+    await checkTabJoin(page);
+    await page.emulateMedia({ colorScheme: "dark" });
     await pick(/Batch 3/);
+    await checkTabJoin(page);
     const inView = () => first.evaluate(el => {
       const box = el.getBoundingClientRect();
       return el.contains(el.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));

@@ -164,6 +164,7 @@ export const UI_TARGET = {
     switch: { width: rem(44), height: rem(26) },
     // under is the space below the name that the content scrolls into. It ends where the buttons of the header do.
     header: { height: rem(56), padEnd: rem(12), under: rem(12) },
+    tab: { height: rem(34), curve: rem(8) },
     strip: { minHeight: rem(56), padStart: rem(20), padEnd: rem(12), gap: rem(8) },
     toast: { minHeight: rem(44), padStart: rem(20), padEnd: rem(8), gap: rem(8) },
     messageBox: { padTop: rem(16), padStart: rem(20), padEnd: rem(12), gap: rem(10) },

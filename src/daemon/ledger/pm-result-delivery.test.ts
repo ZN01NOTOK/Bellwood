@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { EMPTY_TOKEN_USAGE } from "../../shared/domain.ts";
 import { PM_NOTICE_BUSY_MS } from "../../shared/limits.ts";
-import { appendDeliverySuffix } from "../../shared/pm-agenda.ts";
+import { markBatchDelivered, renderBatchText, takeBatchDeliverySuffix } from "../driver/batch-bookkeeping.ts";
+import { createBaseSessionState, NO_NOTES, type BaseBatch } from "../driver/driver-helpers.ts";
+import { takeSessionPreamble } from "../driver/session-preamble.ts";
 import { createSessionSendHandler } from "../handlers.ts";
 import { createSessionStore } from "../store/index.ts";
 import { formatTriggerWakeMessage } from "../triggers/events.ts";
@@ -10,9 +13,9 @@ let f: PmFrictionFixture;
 beforeEach(() => { f = createPmFrictionFixture(); });
 afterEach(() => f.close());
 
-function fire(once: boolean, message = "检查") {
-  const { ledger, lin, clock } = f;
-  const { trigger } = ledger.hubCall(lin.sessionId, "trigger.add", { name: "检查", on: "watch", body: "查", once }).data;
+function fire(once: boolean, message = "检查", session = f.lin.sessionId) {
+  const { ledger, clock } = f;
+  const { trigger } = ledger.hubCall(session, "trigger.add", { name: "检查", on: "watch", body: "查", once }).data;
   ledger.triggers.commit(ledger.triggers.load().find(rule => rule.id === trigger.id)!, {
     message, lastFireAt: ++clock.now, ...(once && { status: "completed" }),
   });
@@ -39,11 +42,13 @@ async function send(id: number, mode?: "split" | "drop" | "resend") {
         const split = mode === "split" ? input.firstNotice : undefined;
         const messageIds = split ? [id] : input.messageIds;
         const body = split ?? input;
-        const suffix = ledger.deliverySuffix!(session, messageIds);
-        const footer = mode === "drop" ? undefined : suffix.agenda;
-        text = [footer?.text, ...body.prefixes ?? [], appendDeliverySuffix(body.text, suffix.text)].filter(Boolean).join("\n");
-        ledger.applyDriverEvent(session, { type: "message.delivered", messageIds, at: ++clock.now,
-          ...(footer && { agenda: { messageId: messageIds.at(-1)!, footer } }) });
+        const state = createBaseSessionState(session);
+        const preamble = takeSessionPreamble(ledger.sessionPreamble, session, state, error => { throw error; });
+        const batch: BaseBatch = { messageIds, source: input.source, notes: { ...NO_NOTES, preamble }, delivered: false, processing: false };
+        const suffix = takeBatchDeliverySuffix(state, batch, ledger.deliverySuffix);
+        if (mode === "drop") delete batch.agenda;
+        text = [preamble?.note, ...body.prefixes ?? [], renderBatchText(body.text, batch, suffix.text)].filter(Boolean).join("\n");
+        markBatchDelivered(state, batch, ledger.applyDriverEvent);
         return { kind: "written" };
       },
     },
@@ -55,6 +60,44 @@ async function send(id: number, mode?: "split" | "drop" | "resend") {
 const mark = (id: number) => `【消息 #${id}，待跟进】`;
 const hint = "hub ack <消息号>";
 const take = (...messageIds: number[]) => f.ledger.applyDriverEvent(f.lin.sessionId, { type: "message.processing", messageIds, at: ++f.clock.now });
+const compact = () => f.ledger.applyDriverEvent(f.lin.sessionId, {
+  type: "context.compacted", uuid: "c", trigger: "auto", preTokens: 5000, postTokens: 100, at: ++f.clock.now,
+});
+const post = (text: string) => f.ledger.postUserMessage({ conversationId: f.lin.conversationId, clientId: text, text }).messageId;
+
+it("leaves the first user input untouched after compaction when the result was acknowledged", async () => {
+  const id = report();
+  f.pmReplyTo(id, "已处理");
+  f.ledger.hubCall(f.lin.sessionId, "ack", { messageIds: [id] });
+  compact();
+  expect(await send(post("继续"))).toBe("继续");
+});
+
+it.each(["handover", "compaction"])("credits the inherited result hint to the first user input after %s", async mode => {
+  const { ledger, lin, clock } = f;
+  const inherited = report();
+  f.pmReplyTo(inherited, "稍后处理");
+  if (mode === "handover") {
+    const { handoverId } = ledger.renewSession(lin.pmId);
+    ledger.claimHandover();
+    ledger.handoverForked(handoverId, { kind: "native", ref: { forker: "test", handle: { forkId: "test" } } });
+    ledger.handoverWritten(handoverId, { text: "继续核对", usage: EMPTY_TOKEN_USAGE });
+  } else compact();
+  const id = post("进展如何");
+  const session = ledger.getMessage(id)!.sessionId!;
+  expect(session !== lin.sessionId).toBe(mode === "handover");
+  for (const retry of [false, true]) {
+    const input = await send(id, retry ? "resend" : undefined);
+    expect(input).toContain(`消息 #${inherited} Worker`);
+    expect(input.endsWith("进展如何")).toBe(true);
+    expect(input.split(hint)).toHaveLength(2);
+    if (!retry) ledger.applyDriverEvent(session, { type: "message.requeued", messageIds: [id], at: ++clock.now });
+  }
+  ledger.applyDriverEvent(session, { type: "message.processing", messageIds: [id], preamble: mode === "handover" ? true : undefined, at: ++clock.now });
+  expect(await send(post("继续"))).toBe("继续");
+  const next = fire(true, "完成", session);
+  expect(await send(next)).toBe(mark(next) + "\n完成");
+});
 
 it("labels identical bodies by origin, preserves the fence and rejects mixed acknowledgements atomically", async () => {
   const body = formatTriggerWakeMessage({ id: 7, name: "检查", body: "查" },
@@ -89,9 +132,7 @@ it("teaches on the retained head, retries a reclaimed write and repeats after co
   take(a);
   expect(await send(b)).toBe(mark(b) + "\n检查");
   take(b);
-  f.ledger.applyDriverEvent(f.lin.sessionId, {
-    type: "context.compacted", uuid: "c", trigger: "auto", preTokens: 5000, postTokens: 100, at: ++f.clock.now,
-  });
+  compact();
   const c = fire(true);
   expect(await send(c, "drop")).not.toContain(hint);
   take(c);

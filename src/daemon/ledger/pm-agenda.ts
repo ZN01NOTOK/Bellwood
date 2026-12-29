@@ -227,17 +227,24 @@ function hintInContext(db: Db, session: number, compactionId: number, ids: reado
 }
 
 /** `preamble` is the opening brief written in the same input; when it already shows the whole list, the first snapshot is recorded without repeating it. */
-export function pmAgendaFooterFor(db: Db, sessionId: SessionId, ids: readonly number[], now: number, preamble?: string): AgendaFooter {
+export function pmAgendaFooterFor(db: Db, sessionId: SessionId, ids: readonly number[], hasCandidates: boolean, now: number, preamble?: string): AgendaFooter {
   const session = db.get<{ pm_id: PmId; conversation_id: ConversationId }>("SELECT pm_id, conversation_id FROM agent_sessions WHERE id = ? AND role = 'pm' AND pm_id IS NOT NULL AND conversation_id IS NOT NULL", sessionId);
   if (session === undefined) return { kind: "none" };
   const row = db.get<CursorRow>("SELECT * FROM pm_agenda_cursors WHERE session_id = ?", sessionId);
   const compactionKey = systemMessageDedupeKey(session.conversation_id, { event: "context.compacted", sessionId, uuid: "*", trigger: null });
   const compactionId = db.get<{ id: MessageId | null }>("SELECT max(id) AS id FROM messages WHERE dedupe_key GLOB ?", compactionKey)?.id ?? 0;
-  const messageId = !ids.length || (row && hintInContext(db, sessionId, compactionId, ids)) ? undefined : pendingResult(db, sessionId, ids);
+  const current = row && row.last_message_id !== null && compactionId <= row.compaction_id;
+  const snapshot = !current && (row?.version || compactionId ||
+    db.get("SELECT 1 FROM agent_sessions WHERE conversation_id=? AND id<?", session.conversation_id, sessionId));
+  const agenda = snapshot ? pmAgendaOf(db, session.pm_id, now) : undefined;
+  const inherited = agenda?.outside.some(item => "messageId" in item);
+  let messageId: MessageId | undefined;
+  if ((inherited || hasCandidates) && !(row && hintInContext(db, sessionId, compactionId, ids))) {
+    // An inherited list travels on this input, even when the result belongs to a previous session.
+    messageId = inherited ? ids.at(-1) : pendingResult(db, sessionId, ids);
+  }
   const hint = messageId === undefined ? {} : { resultHint: { messageId, compactionId } };
-  if (row && row.last_message_id !== null && compactionId <= row.compaction_id) return { kind: "none", ...hint };
-  if (!row?.version && !compactionId && !db.get("SELECT 1 FROM agent_sessions WHERE conversation_id=? AND id<?", session.conversation_id, sessionId)) return { kind: "none", ...hint };
-  const agenda = pmAgendaOf(db, session.pm_id, now);
+  if (!agenda) return { kind: "none", ...hint };
   const lines: string[] = [];
   const section = preambleAgendaSection(agenda, now);
   if ((agenda.graphs.length || agenda.outside.length) && !preamble?.includes(section)) lines.push(section);

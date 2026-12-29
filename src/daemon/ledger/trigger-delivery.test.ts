@@ -11,6 +11,7 @@ import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { listActions } from "../actions/index.ts";
 import { makeHarness } from "../driver/test-helpers.ts";
 import { canDeliverSystemMessage, createSessionSendHandler } from "../handlers.ts";
+import { PM_RESULT_HINT } from "../prompt.ts";
 import { createSessionStore } from "../store/index.ts";
 import { openDatabase } from "../store/db.ts";
 import { createLedgerContext } from "./context.ts";
@@ -198,21 +199,31 @@ it.each(["follow-up", "mid-turn", "direct", "self"])("checks a held report at wr
     await t.waitFor("turn.ended", () => true, 2);
     await f.ledger.settleDriverEvents();
     const wire = t.stdinTexts()[1]!;
-    const [prior, latest] = wire.split(`【消息 #${next}】`);
     expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[busy], expected.slice(1)]);
+    const parts = wire.split(/\n\n(?=【消息 #\d+)/u);
+    expect(parts.map(part => part.split("\n", 1)[0])).toEqual([
+      PM_RESULT_HINT, `【消息 #${id}，待跟进】`,
+      ...(next === undefined ? [] : [
+        `【消息 #${next}，待跟进】`, `【消息 #${expected[3]}】`, `【消息 #${id} 的补充】`, `【消息 #${next} 的补充】`,
+      ]),
+    ]);
+    const [, prior, latest, wakeText, priorNote, latestNote] = parts;
+    const warning = priorNote ?? prior!;
     expect(prior).toContain(risk);
-    expect.soft(wire).toContain("先前");
-    expect.soft(wire?.includes("这条写在你上次给它发话之前")).toBe(mode === "follow-up");
+    expect.soft(warning).toContain("先前");
+    expect.soft(warning.includes("这条写在你上次给它发话之前")).toBe(mode === "follow-up");
     expect.soft(prior).toContain(`已截断，需要看全文运行 hub worker show ${workerId} --report 1）`);
     expect.soft(prior?.match(/--report/g)).toHaveLength(1);
     expect(f.hub("worker.show", { workerId, report: 1 }).text).toContain(body);
     expect.soft(prior).not.toContain("Inspect result");
     expect.soft(receipt(id)?.status).toBe("cancelled");
+    expect(wire.match(/Inspect result/gu) ?? []).toHaveLength(mode === "direct" ? 0 : 1);
     if (mode !== "direct") {
       expect(latest).toContain("已兼容旧版。");
-      expect(latest).toContain(`【消息 #${id} 的补充】`);
       expect(latest).toContain(`hub worker show ${workerId} --report 2）`);
-      expect(latest).toContain("Inspect result");
+      expect(latest?.match(/--report/gu)).toHaveLength(1);
+      expect(wakeText).toContain(`来源：Worker #${workerId} 的汇报（消息 #${next}）`);
+      expect(latestNote).toContain("Inspect result");
       expect(receipt(next!)?.status).toBe("sent");
     }
   } finally {

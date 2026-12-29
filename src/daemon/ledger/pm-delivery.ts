@@ -89,7 +89,7 @@ function reportNumber(db: Db, workerId: number, id: MessageId) {
 }
 
 function noticeSuffix(db: Db, session: number, ids: readonly number[], now: () => number, labelled = ids.length > 1) {
-  const candidates: number[] = [];
+  let hasCandidates = false;
   const lines: string[] = [];
   let required = false;
   const receipts = [];
@@ -97,7 +97,7 @@ function noticeSuffix(db: Db, session: number, ids: readonly number[], now: () =
     `SELECT id, kind, meta->>'$.event' event FROM messages WHERE id IN (SELECT value FROM json_each(?))
       AND session_id=? AND sender='system' AND json_valid(meta) ORDER BY id`, JSON.stringify(ids), session,
   )) {
-    if (kind === "worker" || event === "trigger.fire") candidates.push(id);
+    if (kind === "worker" || event === "trigger.fire") hasCandidates = true;
     if (kind !== "worker") continue;
     const result = event === "report" || event === "turn_failed" ? resultSuffix(db, id, now) : undefined;
     const priority = event === "ended" || event === "worktree_failed" ? pendingGroupReminder(db, id, session) : result?.priority;
@@ -109,7 +109,7 @@ function noticeSuffix(db: Db, session: number, ids: readonly number[], now: () =
   }
   const last = receipts.pop();
   return {
-    candidates,
+    hasCandidates,
     ...(lines.length && { priority: { text: lines.join("\n\n"), required } }),
     ...(last && { triggerReminders: {
       ...last, ...(receipts.length && { earlier: Object.fromEntries(receipts.map(r => [r.messageId, r.runIds])) }),
@@ -139,8 +139,8 @@ export function createPmDelivery(
     const main = messageIds.at(-1);
     if (main === undefined) return { text: "" };
     const t = now();
-    const { candidates, ...notice } = noticeSuffix(db, sessionId, messageIds, now);
-    const agenda = pmAgendaFooterFor(db, sessionId, candidates, t, preamble);
+    const { hasCandidates, ...notice } = noticeSuffix(db, sessionId, messageIds, now);
+    const agenda = pmAgendaFooterFor(db, sessionId, messageIds, hasCandidates, t, preamble);
     const footer = withResultHint(withQuietUpdates(db, sessionId, main, agenda), agenda.resultHint);
     const memory = memoryAuditReminderFor(db, sessionId, t);
     const roleMemoryDir = roleMemoryDirLineFor(db, sessionId, messageIds, options?.roleMemoryDirOf);

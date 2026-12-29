@@ -528,6 +528,7 @@ export function createClient(device: DeviceId | null) {
     postUnarchivePm: (pmId: PmId) => postJson<ArchivePmResponse>(at(API_PATHS.unarchivePm(pmId))),
     postRetryMessage: (messageId: MessageId, body?: RetryMessageRequest) => postJson<RetryMessageResponse>(at(API_PATHS.retryMessage(messageId)), body),
     postContinueTurn: (turnId: TurnId, body?: ContinueTurnRequest) => postJson<ContinueTurnResponse>(at(API_PATHS.continueTurn(turnId)), body),
+    putHandoverThreshold: (tokens: number) => putJson<{ tokens: number }>(at(API_PATHS.handoverThreshold), { tokens }),
     putFallback: (body: PutFallbackRequest) => putJson<PutFallbackResponse>(at(API_PATHS.fallback), body),
     putPmFallback: (pmId: PmId, body: PutPmFallbackRequest) => putJson<PutPmFallbackResponse>(at(API_PATHS.pmFallback(pmId)), body),
     postDecideAppApproval: (id: AppApprovalId, body: DecideAppApprovalRequest) =>

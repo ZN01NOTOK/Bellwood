@@ -89,6 +89,7 @@ export const HANDOVER_READY_MAX_MS = 30 * 60_000;
 export const HANDOVER_CONCURRENCY = 2;
 export const HANDOVER_STOP_GRACE_MS = 3_000;
 export const HANDOVER_TOKEN_THRESHOLD = 400_000;
+export const HANDOVER_SETTING = { min: 256_000, max: 800_000, requiredWindow: 1_000_000 } as const;
 export const PM_AUTO_COMPACT_WINDOW = 1_000_000;
 export const CODEX_CONTEXT_WINDOW_TOKENS = 500_000;
 export const AUTO_RENEW_CONTEXT_TOKENS = HANDOVER_TOKEN_THRESHOLD;

@@ -1,3 +1,4 @@
+import { HandoverSetting } from "./HandoverSetting.tsx";
 import { AGENT_VENDORS, vendorLabel } from "../../../shared/index.ts";
 import type { AgentVendor, FallbackChoice, ProviderStatusItem } from "../../../shared/index.ts";
 import { TargetSettingsRow } from "../../components/SettingsList.tsx";
@@ -27,14 +28,16 @@ export function ProviderList({ computers, model, unknown, off, onOpen, restoreFo
 }) {
   const fallback = useProviderFallback(model);
   const { status, deviceKey } = model;
+  const device = computers.find(d => d.key === deviceKey);
   const git = status?.gitJob;
   return (
     <>
       <div>
-        <ComputerSelect target={{ deviceKey, device: computers.find(d => d.key === deviceKey) ?? null, selectableComputers: computers, selectDevice: model.selectDevice }} />
+        <ComputerSelect target={{ deviceKey, device: device ?? null, selectableComputers: computers, selectDevice: model.selectDevice }} />
         <TargetSettingsRow label="Fallback" unknown={unknown} error={fallback.error && errorLine(fallback.error)}
           control={<TargetSelect label="Fallback" value={fallback.shown} options={fallback.options} disabled={off || fallback.busy}
             onOpenChange={open => { if (open) fallback.open(); }} onValueChange={v => fallback.change(v as FallbackChoice)} />} />
+        {device?.handoverThreshold !== undefined && <HandoverSetting key={deviceKey} tokens={device.handoverThreshold} off={off} client={model.targetClient} />}
         {status && ((!status.gitInstalled && (status.canInstallGit || git?.phase === "failed")) || git?.phase === "running") &&
           <ProviderJob item={null} model={model} off={off} />}
       </div>

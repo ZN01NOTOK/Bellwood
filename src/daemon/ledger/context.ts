@@ -11,6 +11,7 @@ import { modelLabel, modelShortLabel, type AgentVendor, type ModelCatalog, type 
 import { LOG_PREFIX } from "../../shared/names.ts";
 import { enqueueAction } from "../actions/index.ts";
 import type { Db } from "../store/index.ts";
+import { userVersion } from "../store/migrate.ts";
 import { createChangeLog } from "./change-log.ts";
 import type { ChangeInput, ChangeLog } from "./change-log.ts";
 import { notifyLedgerListeners } from "./notify-listeners.ts";
@@ -59,6 +60,7 @@ const CHANGE_RANK: Readonly<Record<ChangeType, number>> = {
   "router.settings.updated": 6,
   "router.capabilities.updated": 6,
   "fallback.updated": 6,
+  "handover.threshold.updated": 6,
   "router.item.created": 6,
   "router.item.updated": 6,
   "router.reports.archived_all": 6,
@@ -75,6 +77,7 @@ const CHANGE_RANK: Readonly<Record<ChangeType, number>> = {
 export const fail = (code: LedgerErrorCode, message: string) => new LedgerRequestError(code, message);
 
 export interface LedgerContext {
+  readonly schemaVersion: number;
   beforeCommit?: (p: Pending) => void;
   workerExit?: import("../worker-exit.ts").WorkerExit;
   db: Db;
@@ -256,6 +259,7 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
   const commandBlockReason = (session: Pick<AgentSessionRow, "vendor" | "cwd" | "addDirs">, text: string) =>
     composerBaseOf(session.vendor)?.blockReason(text, options.knownCommands?.(session) ?? null) ?? null;
   const context: LedgerContext = {
+    schemaVersion: userVersion(db),
     db,
     now,
     log,

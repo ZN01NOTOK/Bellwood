@@ -1,3 +1,4 @@
+import { HANDOVER_SETTING } from "../../shared/limits.ts";
 import { z } from "zod";
 import {
   AGENT_VENDORS,
@@ -73,6 +74,9 @@ export function parsePmPinBody(body: unknown): PmPinRequest {
 
 const fallbackChoiceSchema: z.ZodType<FallbackChoice> = z.union([vendorSchema, z.literal("off")]);
 const pmFallbackChoiceSchema: z.ZodType<PmFallbackChoice> = z.union([vendorSchema, z.literal("off"), z.literal("default")]);
+const thresholdSchema = z.object({ tokens: z.number().int().min(HANDOVER_SETTING.min).max(HANDOVER_SETTING.max) }).strict();
+export const parseHandoverThreshold = (body: unknown) => parseWithSchema(thresholdSchema, body);
+
 const putFallbackBodySchema = z.object({ vendor: fallbackChoiceSchema }).strict();
 const putPmFallbackBodySchema = z.object({ vendor: pmFallbackChoiceSchema }).strict();
 const turnResumeBodySchema = z.object({ vendor: vendorSchema.optional() }).strict();

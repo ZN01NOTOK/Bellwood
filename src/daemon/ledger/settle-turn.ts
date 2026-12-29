@@ -1,3 +1,4 @@
+import { handoverEligibility } from "./handover-threshold.ts";
 import type { AnyActionRow } from "../../shared/actions.ts";
 import type { MessageId, SessionId } from "../../shared/domain.ts";
 import { isAgentVendor } from "../../shared/vendors.ts";
@@ -42,8 +43,9 @@ export function createTurnReceiptSettlement(db: Db, deps: SettlementDeps): TurnC
       return;
     }
     const event = { ...receipt.event, messageIds: settled.inputs.map((input) => input.messageId) };
+    const eligible = previousRun ? undefined : handoverEligibility(db, session, settled.turn.startedAt, event.mainWindow);
     messages.recordSteerInterrupted(p, session, event);
-    messages.settleTurn(p, session);
+    messages.settleTurn(p, session, eligible);
     workers.settleTurn(p, session, event, facts.worker, previousRun, settled);
     if (previousRun) workers.backgroundWaits.recoverSessionIn(p, session.id);
     handover.afterDriverEvent(p, session, event);

@@ -411,6 +411,7 @@ export interface Ledger extends LedgerHandoverWork {
    * Postcondition: pinned=true keeps an existing pinnedAt or records now(); pinned=false clears it; returns the PM and emits pm.updated only when the pin changed.
    */
   setPmPinned(pmId: PmId, pinned: boolean): Pm;
+  setHandoverThreshold(tokens: number): number;
   setDefaultFallback(vendor: FallbackChoice): FallbackChoice;
   setPmFallback(pmId: PmId, vendor: PmFallbackChoice): Pm;
   pmProjectMainFolder(pmId: PmId): string | null;

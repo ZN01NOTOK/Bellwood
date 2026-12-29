@@ -425,7 +425,7 @@ export function createLedgerPersona(
         for (const { id } of changed) {
           // A quota hit on the old model does not apply to the new one, so clear it.
           if (next.agent.model !== agentBefore.model) dropRateLimitRejection(p, id);
-          updateLive(p, id, () => {});
+          updateLive(p, id, live => { if (next.agent.model !== agentBefore.model || next.agent.vendor !== agentBefore.vendor) delete live.handoverEligible; });
         }
       }
       if (conversationId !== undefined) hooks.clearVendorSwitchIn?.(conversationId);

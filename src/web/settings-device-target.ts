@@ -4,7 +4,7 @@ import { createClient, localClient, type HubClient } from "./client.ts";
 import { LOCAL_DEVICE, isReadOnly, type DeviceKey, type DeviceView } from "./devices.ts";
 
 /** What Settings needs from a computer; omitting its live state keeps background pulses from re-rendering Settings. */
-export type SettingsComputer = Pick<DeviceView, "key" | "info" | "status"> & { fallback?: FallbackChoice };
+export type SettingsComputer = Pick<DeviceView, "key" | "info" | "status"> & { fallback?: FallbackChoice; handoverThreshold?: number };
 
 export interface SettingsDeviceTarget {
   /** This computer plus every remote one not offline, when that makes two or more; empty hides the Computer row. */

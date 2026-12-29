@@ -272,7 +272,7 @@ function isPositiveInteger(value: unknown): value is number {
 
 export function mainModelWindow(result: Record<string, unknown>, model: string): number | undefined {
   // Streaming totals can retain old aliases and windows. Never mix the two snapshots.
-  const { model_usage_since_last_result: modelUsage = result.modelUsage } = result;
+  const { model_usage_since_last_result: modelUsage } = result;
   if (!modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return;
   const exact = Object.hasOwn(modelUsage, model);
   let minimum: number | undefined;

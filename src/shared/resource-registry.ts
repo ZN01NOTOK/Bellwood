@@ -422,6 +422,7 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
     limit("ROUTER_SYNC_META_MAX_ROWS", ROUTER_SYNC_META_MAX_ROWS, "rows"),
   ]),
   table("fallback_default", "bounded_config", "src/daemon/ledger/fallback.ts", "src/daemon/ledger/fallback.ts", "overwrite"),
+  table("claude_handover_setting", "bounded_config", "src/daemon/ledger/handover-threshold.ts", "src/daemon/ledger/handover-threshold.ts", "overwrite"),
   table("pm_fallbacks", "bounded_config", "src/daemon/ledger/fallback.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
   table("default_capability_policies", "bounded_config", "src/daemon/ledger/pm-capabilities.ts", "src/daemon/ledger/pm-capabilities.ts", "overwrite"),
   table("default_capability_overrides", "bounded_config", "src/daemon/ledger/pm-capabilities.ts", "src/daemon/ledger/pm-capabilities.ts", "overwrite"),

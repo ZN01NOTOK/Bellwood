@@ -1,3 +1,4 @@
+import { handoverFact } from "../../handover-threshold.ts";
 import { useNow } from "../../useNow.ts";
 import { MINUTE_TICK_MS } from "../../limits.ts";
 import type { ReactNode } from "react";
@@ -87,6 +88,7 @@ export function ProjectRows({ props, select, onFiles, children }: {
     <>
       {load.phase === "error" && <Strip id="profile" action={{ label: "Try again", onClick: retry }}>Couldn’t load {pm.name}</Strip>}
       <MenuFacts rows={[{ label: "Model", value: persona ? formatModelSummary(persona, catalog) : "…" },
+        ...(!archived ? handoverFact(props.handoverThreshold, props.handoverAt) : []),
         ...(archived ? [{ label: "Archived", value: remaining ?? "" }] : [])]} />
       <MenuLine />
       <MenuBranches label="Project">

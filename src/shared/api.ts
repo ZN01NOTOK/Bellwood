@@ -93,6 +93,7 @@ export const API_PATHS = {
   pmPin: (pmId: PmId) => `/api/pms/${pmId}/pin`,
   pmFallback: (pmId: PmId) => `/api/pms/${pmId}/fallback`,
   fallback: "/api/fallback",
+  handoverThreshold: "/api/handover-threshold",
   pmCapabilities: (pmId: PmId) => `/api/pms/${pmId}/capabilities`,
   routerCapabilities: "/api/router/capabilities",
   defaultCapabilities: "/api/defaults/capabilities",
@@ -263,6 +264,7 @@ export interface StateSnapshot {
   schedules: never[];
   router: RouterSlice;
   fallback?: FallbackChoice;
+  handoverThreshold?: number;
   activeTaskGraphs: TaskGraph[];
   pendingSandboxApprovals?: SandboxApprovalSummary[];
   pendingAppApprovals?: AppApprovalSummary[];
@@ -575,6 +577,7 @@ export const CHANGE_TYPES = [
   "router.settings.updated",
   "router.capabilities.updated",
   "fallback.updated",
+  "handover.threshold.updated",
   "router.item.created",
   "router.item.updated",
   "router.reports.archived_all",
@@ -615,6 +618,7 @@ export interface ChangeDataMap {
   "router.settings.updated": { settings: RouterSettings };
   "router.capabilities.updated": { rev: number; writer: string; updatedAt: number };
   "fallback.updated": { vendor: FallbackChoice };
+  "handover.threshold.updated": { tokens: number };
   "router.item.created": { item: RouterItem };
   "router.item.updated": { item: RouterItem };
   "router.reports.archived_all": { archivedIds: RouterItemId[]; updatedAt: number };

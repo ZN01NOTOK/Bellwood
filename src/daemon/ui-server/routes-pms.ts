@@ -35,6 +35,7 @@ import {
   parsePmLookBody,
   parsePmPinBody,
   parsePutFallbackBody,
+  parseHandoverThreshold,
   parsePutMemoryEnvBody,
   parsePutPmFallbackBody,
   parseTurnResumeBody,
@@ -82,6 +83,7 @@ function registerPersonaRoutes(routes: FastifyInstance, c: UiCtx): void {
     return { pm, bootId: c.instanceId, seq: ledger.currentChangeSeq() };
   });
 
+  routes.put(API_PATHS.handoverThreshold, async (req) => ({ tokens: ledger.setHandoverThreshold(parseHandoverThreshold(req.body).tokens) }));
   routes.put(API_PATHS.fallback, async (req): Promise<PutFallbackResponse> => {
     return { vendor: ledger.setDefaultFallback(parsePutFallbackBody(req.body).vendor) };
   });

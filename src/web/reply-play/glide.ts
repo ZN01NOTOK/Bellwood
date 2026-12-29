@@ -34,6 +34,7 @@ export interface Tempo { readonly time: string; readonly ease: string }
 
 interface Before {
   readonly readingWork: Element | null;
+  readonly activity: HTMLElement | null;
   readonly tops: ReadonlyMap<string | Element, number>;
   /** The lines and the Copy of work that was done before. */
   readonly settled: ReadonlySet<Element>;
@@ -59,11 +60,16 @@ function look(log: HTMLElement, place: LogPlace | null, owner: string | undefine
   const tops = new Map(all(log, `${ROWS}, ${PARTS}`).map((el) => [nameOf(el), topIn(log, el)]));
   const now = log.querySelector<HTMLElement>('[data-work="now"]');
   const area = now?.nextElementSibling;
-  const box = now?.getBoundingClientRect();
   const view = activityBounds(log);
+  const visible = (el: Element) => {
+    const box = el.getBoundingClientRect();
+    return box.bottom > view.top && box.top < view.bottom;
+  };
+  const panel = owner && log.ownerDocument.getElementById(owner);
+  const activity = panel && log.contains(panel) && visible(panel) ? panel : null;
   const reading = owner ? area?.id === owner : now?.matches(":focus-within") || area?.matches('[role="region"]:focus-within');
-  const readingWork = now && box && box.bottom > view.top && box.top < view.bottom && reading ? now.closest(ROWS) : null;
-  return { readingWork, tops, settled: new Set(all(log, '[data-work="done"], [data-work="late"]')), place: place && steadyPlace(log, place, tops) };
+  const readingWork = now && reading && visible(now) ? now.closest(ROWS) : null;
+  return { readingWork, activity, tops, settled: new Set(all(log, '[data-work="done"], [data-work="late"]')), place: place && steadyPlace(log, place, tops) };
 }
 
 /** Something new waits this share of the time, until what was in its place has made way. */
@@ -143,7 +149,9 @@ export function useGlide(log: { readonly activity: { readonly current: string | 
     for (const stop of moving.current.splice(0)) stop();
     const el = log.logRef.current;
     const done = taken.readingWork?.querySelector('[data-work="done"]');
-    log.hold(done ? null : taken.place);
+    // The activity reader already holds the log. A second adjustment for the reply would displace it.
+    const held = taken.activity && el.contains(taken.activity) && taken.activity.id === log.activity.current;
+    log.hold(done || held ? null : taken.place);
     if (done) revealWork(el, done, log.disengage);
     if (stage.wasAway || document.hidden || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     moving.current = play(el, taken, stage.message, tempo);

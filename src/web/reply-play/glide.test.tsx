@@ -17,16 +17,17 @@ const OVER: Stage = { ...RUNNING, line: null, message: null, isPlaying: false };
 const START: Look = { isDone: false, rowY: 10, saidY: 200, lineY: 300 };
 const END: Look = { isDone: true, rowY: -40, saidY: 190, lineY: 150 };
 
-function Log({ look, stage, reader = null }: { look: Look; stage: Stage; reader?: LogPlace | null }) {
+function Log({ look, stage, reader = null, owner, activityY }: { look: Look; stage: Stage; reader?: LogPlace | null; owner?: string; activityY?: number }) {
   const logRef = useRef<HTMLDivElement>(null);
   const place = useRef(() => reader);
   const [now, done, late, oldDone] = [useWorkMark("now"), useWorkMark("done"), useWorkMark("late"), useWorkMark("done")];
-  useGlide({ activity: { current: undefined }, logRef, place, hold, disengage }, stage, { time: "--time", ease: "--ease" });
+  useGlide({ activity: { current: owner }, logRef, place, hold, disengage }, stage, { time: "--time", ease: "--ease" });
   return (
     <div ref={logRef} style={{ "--time": "440ms" } as CSSProperties} data-y={0} data-name="log">
       <div>
         <div data-index={0} data-name="old row" data-y={look.rowY}>
           <div ref={oldDone} data-name="old line" data-y={look.rowY} />
+          {activityY !== undefined && <div id="earlier" role="region" aria-label="Activity" data-y={activityY} />}
           <div data-message-id={1} data-name="old text" data-y={look.rowY + 30} />
         </div>
         <div data-index={1} data-name="row" data-y={150}>
@@ -114,6 +115,28 @@ it("keeps the message in the middle of the view for a reader who scrolled up", (
   expect(show({ id: 1, top: 40 })).toEqual({ id: 2, top: 240 });
   // The log has not come yet to the place that it was asked for.
   expect(show({ id: 1, top: 5 })).toEqual({ id: 1, top: 5 });
+});
+
+it.each([
+  ["visible", 80, "earlier", true],
+  ["partially visible", -10, "earlier", true],
+  ["released", 80, undefined, false],
+  ["above the log", -20, "earlier", false],
+  ["behind the composer", 480, "earlier", false],
+  ["unmounted", undefined, "earlier", false],
+] as const)("respects an earlier activity over a later reply crossing the midpoint (%s)", (_, activityY, owner, held) => {
+  const props = { reader: { id: 1, top: 40 }, activityY, owner };
+  const view = render(<Log {...props} look={{ ...START, saidY: 240 }} stage={RUNNING} />);
+  view.container.querySelector<HTMLElement>('[data-name="log"]')!.style.paddingBottom = "26px";
+  view.rerender(<Log {...props} look={END} stage={OVER} />);
+  expect(hold).toHaveBeenCalledWith(held ? null : { id: 2, top: 240 });
+});
+
+it("falls back to the reply if the earlier activity disappears during completion", () => {
+  const props = { reader: { id: 1, top: 40 }, owner: "earlier" };
+  const view = render(<Log {...props} activityY={80} look={{ ...START, saidY: 240 }} stage={RUNNING} />);
+  view.rerender(<Log {...props} look={END} stage={OVER} />);
+  expect(hold).toHaveBeenCalledWith({ id: 2, top: 240 });
 });
 
 it("only puts everything in its place after an absence, and with reduced motion", () => {

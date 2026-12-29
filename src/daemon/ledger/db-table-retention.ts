@@ -1,3 +1,5 @@
+import { retainLegacyMaintenance } from "./worker-coverage.ts";
+import { retainWorkerResult } from "./worker-result.ts";
 import { pruneAppApprovalsIn } from "./app-approvals.ts";
 import { PROCESS_MESSAGE_KINDS_SQL } from "./checklist.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
@@ -503,7 +505,15 @@ function purgeTurnHistoryIn(db: Db, now: number, budget: number): TableRetention
      ORDER BY t.ended_at, t.id LIMIT ?`,
     now - TURN_HISTORY_RETENTION_DAYS * 24 * 60 * 60 * 1_000, TURN_HISTORY_MAX_PER_CONV, budget + 1,
   );
-  return { rows: deleteByIds(db, "turns", rows.slice(0, budget).map((row) => row.id)), more: rows.length > budget };
+  const ids = rows.slice(0, budget).map(row => row.id);
+  if (ids.length) {
+    const selected = JSON.stringify(ids);
+    retainLegacyMaintenance(db, selected);
+    const workers = db.all<{ id: number }>(`SELECT DISTINCT w.id FROM turns t JOIN workers w ON w.worker_conversation_id=t.conversation_id
+      WHERE t.id IN (SELECT value FROM json_each(?))`, selected);
+    for (const worker of workers) retainWorkerResult(db, worker.id);
+  }
+  return { rows: deleteByIds(db, "turns", ids), more: rows.length > budget };
 }
 
 /**

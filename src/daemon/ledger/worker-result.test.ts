@@ -30,6 +30,7 @@ function finish(title: string, again: boolean) {
 it("retains only the result that still applied at close, even across partial purges", () => {
   const completed = finish("compact", false);
   const cancelled = finish("again", true);
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.finalResult','$.answeredPmInput','$.maintenanceOnly') WHERE worker_id=?", completed);
   const page = () => f.ledger.completedWork(f.pm.pm.id, null, 10).items;
   const check = () => expect(page()).toMatchObject([
     { workerId: cancelled, outcome: "cancelled", prUrl: null },
@@ -44,10 +45,9 @@ it("retains only the result that still applied at close, even across partial pur
   const original = f.hub("worker.show", { workerId: cancelled, report: 1 });
   expect(original.text).toContain(pr);
   const other = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'$.event'='report'", cancelled)!;
-  f.db.run("UPDATE messages SET meta=json_set(meta,'$.coveredResultMessageId',CAST(? AS INTEGER)) WHERE worker_id=? AND meta->>'$.event'='ended'", other.id, completed);
+  f.db.run("UPDATE messages SET meta=json_set(meta,'$.finalResult',CAST(? AS INTEGER)) WHERE worker_id=? AND meta->>'$.event'='ended'", other.id, completed);
   expect(page()[1]).toMatchObject({ outcome: "ended", prUrl: null });
-  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.coveredResultMessageId') WHERE meta->>'$.event'='ended'");
-  f.db.run("UPDATE messages SET meta=json_set(meta,'$.resultMessageId',CAST(? AS INTEGER)) WHERE worker_id=? AND meta->>'$.event'='ended'", other.id, cancelled);
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.finalResult') WHERE meta->>'$.event'='ended'");
   expect(page().map(i => [i.outcome, i.prUrl])).toEqual([["ended", null], ["ended", null]]);
 });
 

@@ -1,3 +1,4 @@
+import { linkedUpdate } from "../search-proof.ts";
 import { systemWakeupKey } from "../system-wakeups.ts";
 import { stepSource } from "../ask-history.ts";
 import { CONFIRM_PASS_OPTION, CONFIRM_REJECT_OPTION } from "../../../shared/domain.ts";
@@ -119,10 +120,10 @@ function passCheckpointIn(g: TaskGraphCtx, p: Pending, run: DecisionRun): Decisi
   const endedWid = node.active_worker_id;
   const cleanedArtifactJson = artifactWithoutCheckpoint(node);
   settleAnsweredIn(g, p, run, CONFIRM_PASS_OPTION);
-  g.db.run(
+  g.db.get(
     `UPDATE task_graph_steps
         SET status = 'done', waiting_for = NULL, active_worker_id = NULL, artifact_json = ?, decision_json = ?, updated_at = ?
-      WHERE id = ?`,
+      WHERE id = ? RETURNING id`,
     cleanedArtifactJson,
     JSON.stringify(decisionFor(run, CONFIRM_PASS_OPTION)),
     t,
@@ -155,12 +156,12 @@ function rejectCheckpointIn(g: TaskGraphCtx, p: Pending, run: DecisionRun): Deci
   const resumed = delivered !== null && targetWid !== null;
   const checkpointRejectionClientId = resumed ? undefined : input.clientId;
   const { artifact } = readStoredArtifact(node.artifact_json);
-  g.db.run(
+  linkedUpdate(g.db, "task_graph_steps", node.id,
     `UPDATE task_graph_steps
         SET status = ?, waiting_for = ?, ${resumed ? "" : "active_worker_id = NULL,"} artifact_json = ?,
             gate_question = NULL, gate_options_json = NULL, gate_summary_md = NULL, gate_recommended = NULL,
             gate_ask_message_id = NULL, decision_json = NULL, updated_at = ?
-      WHERE id = ?`,
+      WHERE id = ? RETURNING id`,
     resumed ? "running" : "waiting",
     resumed ? null : "pm",
     serializeArtifact(artifact, false, checkpointRejectionClientId),
@@ -191,8 +192,8 @@ function sendToWorkerIn(g: TaskGraphCtx, p: Pending, run: DecisionRun, questionT
     maxTimeMs: node.max_time_ms,
   });
   if (delivered === null) return null;
-  g.db.run(
-    "UPDATE task_graph_steps SET status = 'running', waiting_for = NULL, artifact_json = ?, decision_json = ?, updated_at = ? WHERE id = ?",
+  g.db.get(
+    "UPDATE task_graph_steps SET status = 'running', waiting_for = NULL, artifact_json = ?, decision_json = ?, updated_at = ? WHERE id = ? RETURNING id",
     artifactWithoutWaitReason(node),
     JSON.stringify(decisionFor(run, input.choice)),
     t,
@@ -206,8 +207,8 @@ function sendToWorkerIn(g: TaskGraphCtx, p: Pending, run: DecisionRun, questionT
 
 function handBackToPmIn(g: TaskGraphCtx, p: Pending, run: DecisionRun, questionText: string): DecisionResult {
   const { graphRow, node, input, t } = run;
-  g.db.run(
-    "UPDATE task_graph_steps SET status = 'waiting', waiting_for = 'pm', active_worker_id = NULL, artifact_json = ?, decision_json = ?, updated_at = ? WHERE id = ?",
+  g.db.get(
+    "UPDATE task_graph_steps SET status = 'waiting', waiting_for = 'pm', active_worker_id = NULL, artifact_json = ?, decision_json = ?, updated_at = ? WHERE id = ? RETURNING id",
     artifactWithoutWaitReason(node),
     JSON.stringify(decisionFor(run, input.choice)),
     t,
@@ -255,8 +256,8 @@ function settleStepIn(g: TaskGraphCtx, p: Pending, run: DecisionRun, upsDone: bo
   const { graphRow, node, input, t } = run;
   const wasAllSettled = isGraphAllSettled(g.db, graphRow.id);
   const nextStatus: TaskNodeStatus = !upsDone || hasText(node.brief) ? "pending" : "done";
-  g.db.run(
-    "UPDATE task_graph_steps SET status = ?, waiting_for = NULL, active_worker_id = NULL, artifact_json = ?, decision_json = ?, updated_at = ? WHERE id = ?",
+  g.db.get(
+    "UPDATE task_graph_steps SET status = ?, waiting_for = NULL, active_worker_id = NULL, artifact_json = ?, decision_json = ?, updated_at = ? WHERE id = ? RETURNING id",
     nextStatus,
     artifactWithoutWaitReason(node),
     JSON.stringify(decisionFor(run, input.choice)),

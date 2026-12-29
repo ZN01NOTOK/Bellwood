@@ -1,3 +1,4 @@
+import { linkedUpdate } from "../search-proof.ts";
 import { sandboxApprovalPendingForStep } from "../sandbox-approvals.ts";
 import type { DecideTaskNodeRequest, DecideTaskNodeResponse } from "../../../shared/api.ts";
 import { CONFIRM_CHECKPOINT_OPTIONS, CONFIRM_PASS_OPTION, CONFIRM_REJECT_OPTION, askOf, taskNodeStatusText, truncateChars } from "../../../shared/domain.ts";
@@ -130,11 +131,11 @@ export function askOnStepIn(g: TaskGraphCtx, p: Pending, caller: PmCaller, args:
     args.fileArgs === undefined
       ? null
       : mergeDeliverables([askOf(askMsg)?.deliverables ?? [], prevArtifact?.deliverables ?? []], DELIVERABLES_PER_STEP_MAX);
-  g.db.run(
+  linkedUpdate(g.db, "task_graph_steps", node.id,
     `UPDATE task_graph_steps
         SET gate_question = ?, gate_options_json = ?, gate_summary_md = ?, gate_recommended = ?, gate_ask_message_id = ?,
             decision_json = NULL, artifact_json = ?, status = 'waiting', waiting_for = 'user', updated_at = ?
-      WHERE id = ?`,
+      WHERE id = ? RETURNING id`,
     gate.question,
     gateOptionsJson,
     gate.summaryMd,

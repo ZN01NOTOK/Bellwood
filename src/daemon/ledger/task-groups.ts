@@ -10,17 +10,27 @@ import { toProject, toWorkerRecord, type ProjectDbRow } from "./rows.ts";
 import { workerRow } from "./workers/ctx.ts";
 import type { WorkersCtx } from "./workers/types.ts";
 
-// A graph can age out while its Workers still exist.
-export function installGraphEvidence(db: Db) {
-  for (const [key, event] of [["insert", "INSERT"], ["update", "UPDATE OF active_worker_id,worker_ids_json"]] as const) {
-    const name = CODE_TRIGGER_PREFIX + "graph_evidence_" + key;
-    db.exec(`DROP TRIGGER IF EXISTS ${name};
-      CREATE TRIGGER ${name} AFTER ${event} ON task_graph_steps BEGIN
+const events = ["INSERT", "UPDATE OF active_worker_id,worker_ids_json"] as const;
+const definitions = events.map(event => {
+  const name = CODE_TRIGGER_PREFIX + "graph_evidence_" + (event === "INSERT" ? "insert" : "update");
+  const sql = `CREATE TRIGGER ${name} AFTER ${event} ON task_graph_steps BEGIN
         INSERT OR IGNORE INTO graph_worker_evidence(worker_id)
         SELECT id FROM workers WHERE id=NEW.active_worker_id OR id IN
           (SELECT value FROM json_each(CASE WHEN json_valid(NEW.worker_ids_json) THEN NEW.worker_ids_json ELSE '[]' END));
-      END;`);
-  }
+      END`;
+  return { name, sql };
+});
+
+// A graph can age out while its Workers still exist.
+export function installGraphEvidence(db: Db) {
+  for (const { name, sql } of definitions) db.exec(`DROP TRIGGER IF EXISTS ${name};\n      ${sql};`);
+}
+
+export function emptyGraphEvidence(db: Db, stepId: number, source: string) {
+  const definition = definitions.find(d => d.name === source);
+  return !!definition && !!db.get(
+    `SELECT 1 FROM task_graph_steps WHERE id=? AND active_worker_id IS NULL AND worker_ids_json='[]'
+       AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name=? AND sql=?)`, stepId, source, definition.sql);
 }
 
 export function requireGroup(db: Db, pmId: number, id: number, withStatus = false) {

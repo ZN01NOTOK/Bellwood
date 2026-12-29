@@ -1,8 +1,9 @@
 import { LRUCache } from "lru-cache";
 import { HUB_SEARCH_DIAGNOSTIC_MS, HUB_SEARCH_INDEX_IDLE_MS, HUB_SEARCH_PROJECTS } from "../../shared/limits.ts";
-import type { Db, Execution } from "../store/db.ts";
+import type { Db, Execution, SqlValue } from "../store/db.ts";
 import { environment, statementAccess, type Compiler } from "../store/statement-access.ts";
-import { locate, outside } from "./search-owner.ts";
+import { locate, outside, priorRow, type Prior } from "./search-owner.ts";
+import { emptyGraphEvidence } from "./task-groups.ts";
 
 type Stamp = { serial: number; hash?: string; indirect: boolean; located: boolean };
 type Stamps = Map<string, Stamp>;
@@ -27,6 +28,7 @@ function monitor(db: Db) {
   const projects = new LRUCache<number, Project>({ max: HUB_SEARCH_PROJECTS, dispose: invalidate });
   let compiler: Compiler | undefined;
   let collecting: Proof | undefined;
+  let prior: Prior | undefined;
   let detach: (() => void) | undefined;
   let idle: NodeJS.Timeout | undefined;
   let closed = false;
@@ -54,17 +56,19 @@ function monitor(db: Db) {
           UNION ALL SELECT 1 FROM sqlite_temp_schema WHERE type='trigger' AND tbl_name='hub_calls'`)) return;
       return invalidate();
     }
-    const rows = locate(db, compiler, event, access, changed);
+    const rows = locate(db, compiler, event, access, changed, prior)?.filter(row => {
+      const project = projects.peek(row.owner);
+      return row.table !== "messages" || (project && !outside(db, row, project.ceiling, access, prior));
+    });
     const sequence = ++serial;
-    for (const { table, column, indirect } of access.writes) {
+    for (const { table, column, via } of access.writes) {
+      const indirect = via !== null;
+      if (indirect && table === "graph_worker_evidence" && rows?.[0]?.table === "task_graph_steps" &&
+          !access.writes.some(w => w.via !== null && w.table === "task_graph_steps") && emptyGraphEvidence(db, rows[0].id, via)) continue;
       const key = table + "." + column;
       const stamp = { serial: sequence, hash: access.hash, indirect, located: !indirect && !!rows };
       if (indirect || !rows) shared.set(key, stamp);
-      else for (const row of rows) {
-        const project = projects.peek(row.owner);
-        if (!project || (table === "messages" && outside(db, row, project.ceiling, column))) continue;
-        project.stamps.set(key, stamp);
-      }
+      else for (const row of rows) projects.peek(row.owner)?.stamps.set(key, stamp);
     }
   }
 
@@ -131,6 +135,10 @@ function monitor(db: Db) {
 
   return {
     prepare, proof, valid, check, close,
+    update<T>(table: Prior["table"], id: number, sql: string, params: SqlValue[]) {
+      try { prior = priorRow(db, table, id); } catch { invalidate(); }
+      try { return db.get<T>(sql, ...params); } finally { prior = undefined; }
+    },
     acquire() { clearTimeout(idle); users++; },
     release() { if (!--users && !closed) idle = setTimeout(close, HUB_SEARCH_INDEX_IDLE_MS).unref(); },
     reason: () => cause,
@@ -139,6 +147,12 @@ function monitor(db: Db) {
       try { return fn(); } finally { collecting = undefined; }
     },
   };
+}
+
+export function linkedUpdate<T>(db: Db, table: Prior["table"], id: number, sql: string, ...params: SqlValue[]) {
+  const watch = monitors.get(db);
+  if (!watch || !db.inTransaction) return db.get<T>(sql, ...params);
+  return watch.update<T>(table, id, sql, params);
 }
 
 export function observeSearch(db: Db) {

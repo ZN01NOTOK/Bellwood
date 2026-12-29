@@ -4,7 +4,7 @@ import { constants as C, DatabaseSync, type StatementColumnMetadata } from "node
 import { HUB_SEARCH_BATCH_MS, HUB_SEARCH_STATEMENTS } from "../../shared/limits.ts";
 import type { Db } from "./db.ts";
 
-export type Write = { table: string; column: string; op: number; indirect: boolean };
+export type Write = { table: string; column: string; op: number; via: string | null };
 export type Access = {
   reads: Set<string>;
   hash?: string;
@@ -63,7 +63,7 @@ export function* statementAccess(db: Db) {
       if (op === C.SQLITE_READ && table) { current.reads.add(table + ".*"); if (col) current.reads.add(table + "." + col); }
       else if (table && (op === C.SQLITE_INSERT || op === C.SQLITE_DELETE || op === C.SQLITE_UPDATE)) {
         const whole = op !== C.SQLITE_UPDATE || !col || col === "ROWID" || unique.has(table + "." + col) || unique.has(table + ".*");
-        current.writes.push({ table, column: whole ? "*" : col, op, indirect: via !== null });
+        current.writes.push({ table, column: whole ? "*" : col, op, via });
       } else if (op === C.SQLITE_SELECT) {
         if (!via) current.subquery = true;
       } else if (op !== C.SQLITE_FUNCTION && op !== C.SQLITE_RECURSIVE) return C.SQLITE_DENY;

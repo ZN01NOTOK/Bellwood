@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { HubArgs } from "../../shared/hub.ts";
 import { HUB_SEARCH_CURSOR_TTL_MS, HUB_SEARCH_MAX_WINDOWS, HUB_SEARCH_VIEWS } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
-import { sessionActivityRows } from "../store/session-store.ts";
+import { standaloneActivityRows } from "../store/search-activity.ts";
 import { fail, type LedgerContext } from "./context.ts";
 
 export type ReadQuery = Exclude<HubArgs<"search">, { keywords: string[] } | { cursor: string }>;
@@ -68,7 +68,7 @@ export function forgetSearch(ctx: LedgerContext, session?: number) {
 }
 
 export function searchChanges(ctx: LedgerContext, total: number) {
-  return total - sessionActivityRows(ctx.db);
+  return total - standaloneActivityRows(ctx.db);
 }
 
 // Known output appends cannot change a fixed window. Every unaccounted write invalidates all views.

@@ -4,7 +4,8 @@ import { expect, it, vi } from "vitest";
 import { EMPTY_TOKEN_USAGE } from "../../shared/domain.ts";
 import type { HubArgs } from "../../shared/hub.ts";
 import { migrate, openDatabase } from "../store/index.ts";
-import { createSessionStore, sessionActivityRows } from "../store/session-store.ts";
+import { standaloneActivityRows } from "../store/search-activity.ts";
+import { createSessionStore } from "../store/session-store.ts";
 import { insertTestSession } from "../store/test-helpers.ts";
 import { createPmFrictionFixture } from "./pm-friction-fixture.ts";
 
@@ -19,7 +20,7 @@ it("counts only successful standalone session activity updates on the same conne
     a.update(id, { lastEventAt: 1 });
     b.update(id, { usage: EMPTY_TOKEN_USAGE });
     a.update(id, { lastEventAt: 2, usage: EMPTY_TOKEN_USAGE });
-    expect(sessionActivityRows(db)).toBe(3);
+    expect(standaloneActivityRows(db)).toBe(3);
     expect(() => b.update(id + 1, { lastEventAt: 3 })).toThrow(/not found/);
     db.exec("PRAGMA query_only = ON");
     expect(() => a.update(id, { lastEventAt: 3 })).toThrow(/readonly/);
@@ -32,12 +33,12 @@ it("counts only successful standalone session activity updates on the same conne
       throw new Error("rollback");
     })).toThrow("rollback");
     expect(a.get(id)?.lastEventAt).toBe(5);
-    expect(sessionActivityRows(db)).toBe(3);
+    expect(standaloneActivityRows(db)).toBe(3);
     db.close();
     db = openDatabase(path);
-    expect(sessionActivityRows(db)).toBe(0);
+    expect(standaloneActivityRows(db)).toBe(0);
     createSessionStore(db).update(id, { lastEventAt: 7 });
-    expect(sessionActivityRows(db)).toBe(1);
+    expect(standaloneActivityRows(db)).toBe(1);
   } finally { db.close(); close(); }
 });
 

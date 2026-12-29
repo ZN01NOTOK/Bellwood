@@ -7,6 +7,7 @@ import { listActions } from "../../actions/index.ts";
 import { makeHarness } from "../../driver/test-helpers.ts";
 import { canDeliverSystemMessage, createSessionSendHandler } from "../../handlers.ts";
 import { createSessionStore } from "../../store/index.ts";
+import { activeStop } from "../manual-stop.ts";
 import { workerOpsFixture } from "../test-helpers.ts";
 
 function latch() {
@@ -242,18 +243,20 @@ describe("PM notices from superseded Workers", () => {
     const workerId = worker.id;
     f.begin(workerId);
     f.end(workerId, { ok: false, error: { subtype: "failed", message: "被停止了" } });
-    const followUp = () => {
+    const followUp = (resume?: number) => {
       if (version === "legacy") f.db.run(`UPDATE messages SET
         dedupe_key=substr(dedupe_key,1,instr(dedupe_key,':turn:')-1),
         meta=json_remove(meta,'$.triggerKind','$.triggerGroupId','$.resultTurn','$.turnMessageId','$.answeredPmInput')
         WHERE meta->>'$.event'='turn_failed' AND meta->>'$.resultTurn' IS NOT NULL`);
-      f.hub("worker.send", { workerId, text: "Continue" });
+      f.hub("worker.send", { workerId, text: "Continue", ...(resume ? { resume } : {}) });
     };
     followUp();
     f.begin(workerId);
     f.ledger.requestStop(worker.workerConversationId);
     f.end(workerId, { ok: false, interrupted: true });
-    followUp();
+    const stop = activeStop(f.db, worker.workerConversationId)!;
+    expect(() => followUp()).toThrow(`--resume ${stop}`);
+    followUp(stop);
     expect(notices(workerId).filter(n => n.event === "turn_failed").map(n => n.status)).toEqual(["queued", "stopped"]);
   });
 

@@ -587,6 +587,23 @@ describe("空闲、只剩后台任务时停止：关掉进程（后台任务一�
     }
   });
 
+  it("一轮已经结束、但它的启动步骤还没收尾时来的消息，照样送到", async () => {
+    const t = harness([{ steps: [{ text: "一" }] }, { steps: [{ text: "二" }] }]);
+    const s = t.addSession();
+    let sent = () => {};
+    const settle = new Promise<void>((resolve) => { sent = resolve; });
+    const driver = t.driver as unknown as { startup(...args: unknown[]): Promise<void> };
+    const startup = driver.startup.bind(driver);
+    driver.startup = async (...args) => { await startup(...args); await settle; };
+    const first = t.driver.send(s.id, user(1, "一"));
+    await t.waitFor("turn.ended");
+    await t.driver.send(s.id, user(2, "二"));
+    sent();
+    await first;
+    await t.waitFor("turn.ended", (e) => e.messageIds.includes(2));
+    expect(t.stdinTexts()).toEqual(["一", "二"]);
+  });
+
   it("空闲、没有后台任务：停止什么也不做", async () => {
     const t = harness([{ steps: [{ text: "好" }] }], { idleCloseMs: 60_000, backgroundHoldMaxMs: 60_000 });
     const s = t.addSession();

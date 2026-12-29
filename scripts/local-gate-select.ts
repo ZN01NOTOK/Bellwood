@@ -268,6 +268,10 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: ["migrations/**"],
   },
   {
+    testFile: "src/daemon/store/manual-stops-migration.test.ts",
+    include: ["migrations/**", "docs/architecture.md"],
+  },
+  {
     testFile: "src/shared/hub-manual.test.ts",
     include: ["src/shared/hub.ts", "src/shared/side-chat.ts"],
   },

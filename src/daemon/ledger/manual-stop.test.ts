@@ -1,7 +1,11 @@
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ActionRow } from "../../shared/actions.ts";
 import type { MessageId, SessionId, WorkerId } from "../../shared/domain.ts";
 import { DEFAULT_WORKER_MAX_TIME_MS, STOPPED_RECHECK_MS } from "../../shared/limits.ts";
 import { createSessionSendHandler } from "../handlers.ts";
+import { createSetupRunner } from "../setup/index.ts";
+import { wireSessionStopHandler } from "../stop-handler.ts";
 import { createSessionStore } from "../store/index.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
 import { activeStop } from "./manual-stop.ts";
@@ -38,13 +42,16 @@ function fire(message: string): MessageId {
   return f.pmMessages().find(m => m.meta?.event === "trigger.fire" && m.meta.triggerId === trigger.id)!.id;
 }
 
+const sendAction = (sessionId: SessionId, messageId: MessageId): ActionRow<"session.send"> =>
+  ({ id: 1, type: "session.send", dedupeKey: "k", params: { sessionId, messageId, source: "system" }, status: "running", attempts: 0, nextAttemptAt: 0, lastError: null, createdAt: 0, updatedAt: 0 });
+
 /** Runs the real send handler for one queued message; `null` when it stays in the queue. */
 async function deliver(session: SessionId, messageId: MessageId, ledger = f.ledger): Promise<string | null> {
   const sent = vi.fn(async (_id: SessionId, _input: { text: string }) => ({ kind: "written" as const }));
   const result = await createSessionSendHandler({
     ledger, sessions: createSessionStore(f.db), tokens: { revoke: vi.fn() }, now: () => f.clock.now,
     driver: { start: vi.fn(), end: vi.fn(), isBusy: () => false, send: sent },
-  })({ id: 1, type: "session.send", dedupeKey: "k", params: { sessionId: session, messageId, source: "system" }, status: "running", attempts: 0, nextAttemptAt: 0, lastError: null, createdAt: 0, updatedAt: 0 });
+  })(sendAction(session, messageId));
   if (sent.mock.calls.length) return sent.mock.calls[0]![1].text;
   expect(result).toMatchObject({ kind: "later", delayMs: STOPPED_RECHECK_MS, reason: "stopped_by_user" });
   return null;
@@ -244,6 +251,93 @@ describe("a Worker stopped by hand", () => {
     expect(await deliver(row.id, first)).toBeNull();
     hub(pm(), "worker.send", { workerId: id, text: "开始吧", resume: stop });
     expect(await deliver(row.id, first)).toContain("写代码");
+  });
+
+  describe("whose assignment is still unread after the preparation", () => {
+    const graphSpec = { title: "Export", steps: [{ key: "export", title: "Export", brief: "写代码" }] };
+    /** Stops during a real setup command, the way the daemon wires it, and waits until the preparation has settled. */
+    async function prepare(graph: boolean) {
+      const id = graph ? f.createGraph(graphSpec).data.graph.nodes[0]!.activeWorkerId!
+        : hub(pm(), "worker.start", { title: "写", task: "写代码" }, { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } }).data.worker.id;
+      const { id: session, conversation_id: conversation } = f.workerSessionOf(id);
+      const brief = f.db.get<{ id: number }>("SELECT id FROM messages WHERE conversation_id=? AND sender='pm'", conversation)!.id;
+      const setup = createSetupRunner({ log: () => {} });
+      const { id: ran } = await new Promise<{ id: string }>(resolve => {
+        const unwire = wireSessionStopHandler({ ledger: f.ledger, setup, driver: { interrupt: async () => {} } as never, isClosing: () => false, log: () => {} });
+        f.ledger.onSetupStarted(id);
+        setup.start({ workerId: id, sessionId: session, command: "sleep 30", cwd: f.repoDir, rootPath: f.repoDir, logPath: join(f.root, "setup.log"),
+          onDone: outcome => { unwire(); f.ledger.onWorktreeCreated(id, "c0ffee", outcome); resolve({ id: outcome.kind }); } });
+        f.ledger.requestStop(conversation);
+      });
+      expect(ran).toBe("stopped");
+      return { id, session, conversation, brief, stop: stopOf(conversation)! };
+    }
+
+    it.each([false, true])("answers the user, releases nothing else, and sends the assignment first and once on resume (graph step: %s)", async graph => {
+      const { id, session, conversation, brief, stop } = await prepare(graph);
+      expect(f.ledger.getMessage(brief)!.status).toBe("queued");
+      const pmBefore = f.pmMessages().length;
+
+      const chat = post("现在什么状态", conversation);
+      expect(await deliver(session, chat)).toBe("现在什么状态");
+      expect(await deliver(session, brief)).toBeNull();
+      run(session, chat);
+      f.ledger.applyDriverEvent(session, { type: "agent.text", uuid: "status", text: "还没开始", at: ++f.clock.now });
+      finish(session, false, chat);
+
+      expect(stopOf(conversation)).toBe(stop);
+      expect(f.ledger.getMessage(brief)!.status).toBe("queued");
+      // The PM may read the chat, but nothing credits it to the assignment or closes the step.
+      expect(f.pmMessages().slice(pmBefore).map(m => m.meta)).toMatchObject(graph ? [] : [{ event: "report", status: "unformatted", answeredPmInput: "unknown" }]);
+      expect(f.db.get("SELECT status FROM workers WHERE id=?", id)).toEqual({ status: "open" });
+      expect(hub(pm(), "worker.show", { workerId: id }).text).toContain(`停止编号 ${stop}`);
+      if (graph) expect(f.showGraph().nodes[0]).toMatchObject({ status: "running", activeWorkerId: id });
+
+      const sent = hub(pm(), "worker.send", { workerId: id, text: "开始吧", resume: stop }).data.messageId;
+      expect(f.ledger.waitsForFirstTurn(session, sent)).toBe(true);
+      expect(await deliver(session, brief)).toContain("写代码");
+      run(session, brief);
+      expect(f.ledger.waitsForFirstTurn(session, sent)).toBe(false);
+      expect(f.db.all("SELECT id FROM messages WHERE conversation_id=? AND text LIKE '%写代码%'", conversation)).toEqual([{ id: brief }]);
+    });
+
+    it("keeps the assignment through another stop during the chat, and checks again after an await", async () => {
+      const { id, session, conversation, brief, stop } = await prepare(false);
+      const chat = post("现在什么状态", conversation);
+      run(session, chat);
+      f.ledger.requestStop(conversation);
+      finish(session, true, chat);
+      const next = stopOf(conversation)!;
+      expect(next).toBeGreaterThan(stop);
+      expect(f.ledger.getMessage(brief)!.status).toBe("queued");
+
+      const late = post("还在吗", conversation);
+      const sent = vi.fn(async () => ({ kind: "written" as const }));
+      const ledger = { ...f.ledger, graphDeliveryProbeTarget: () => ({ graphId: 1, repoFolder: null, branches: [] }) as never,
+        reconcileWorktreeBranches: async () => { hub(pm(), "worker.send", { workerId: id, text: "开始吧", resume: next }); } };
+      const result = await createSessionSendHandler({
+        ledger: ledger as never, sessions: createSessionStore(f.db), tokens: { revoke: vi.fn() }, now: () => f.clock.now,
+        driver: { start: vi.fn(), end: vi.fn(), isBusy: () => false, send: sent },
+      })(sendAction(session, late));
+      expect(result).toMatchObject({ kind: "later", reason: "worker_not_started" });
+      expect(sent).not.toHaveBeenCalled();
+      expect(await deliver(session, brief)).toContain("写代码");
+    });
+
+    it("still makes everything wait for the assignment when nobody stopped the Worker", async () => {
+      const { id } = hub(pm(), "worker.start", { title: "写", task: "写代码" }, { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } }).data.worker;
+      await f.startWorktree(id);
+      const { id: session, conversation_id: conversation } = f.workerSessionOf(id);
+      expect(f.ledger.waitsForFirstTurn(session, post("现在什么状态", conversation))).toBe(true);
+    });
+
+    it("still refuses the user while the workspace is not ready", () => {
+      const { id } = hub(pm(), "worker.start", { title: "写", task: "写代码" }, { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } }).data.worker;
+      const { id: session, conversation_id: conversation } = f.workerSessionOf(id);
+      f.ledger.requestStop(conversation);
+      expect(() => post("现在什么状态", conversation)).toThrow("还在准备");
+      expect(f.ledger.waitsForFirstTurn(session, 9_999)).toBe(true);
+    });
   });
 
   it("holds a step decision for a stopped Worker, tells the PM, and sends it ahead of the resume", async () => {

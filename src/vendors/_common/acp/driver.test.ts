@@ -1,5 +1,6 @@
 import { listActions, setActionStatus } from "../../../daemon/actions/index.ts";
 import { canDeliverSystemMessage, createSessionSendHandler } from "../../../daemon/handlers.ts";
+import { activeStop } from "../../../daemon/ledger/manual-stop.ts";
 import { workerOpsFixture } from "../../../daemon/ledger/test-helpers.ts";
 import { createSessionStore } from "../../../daemon/store/index.ts";
 import { PM_NOTICE_IDLE_MS } from "../../../shared/limits.ts";
@@ -2759,7 +2760,13 @@ it.each(["steer", "forced steer", "crash", "stop", "forced stop"])("respects the
       expect(ledger.pmPlan(session, next, false)?.delay).toBeGreaterThan(0);
       await send(first);
       expect(ledger.getMessage(first)?.status).not.toBe("queued");
-    } else await send(next);
+    } else {
+      const stopId = activeStop(db, pm.conversation.id)!;
+      expect(await send(next)).toMatchObject({ kind: "later" });
+      expect(ledger.getMessage(next)?.status).toBe("queued");
+      f.hub("resume", { stopId });
+      await send(next);
+    }
     await h.waitFor("turn.ended", e => e.messageIds.includes(next));
     expect(ledger.getMessage(next)?.status).toBe("replied");
     expect(ledger.getMessage(first)?.status).toBe(retry ? "replied" : "stopped");

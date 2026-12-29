@@ -4,6 +4,7 @@ import { PassThrough } from "node:stream";
 import { expect, it } from "vitest";
 import { probeWorkspace } from "./git/git.ts";
 import { createLedger } from "./ledger/index.ts";
+import { activeStop } from "./ledger/manual-stop.ts";
 import { ClaudeDriver } from "../vendors/claude/driver.ts";
 import { listActions } from "./actions/index.ts";
 import { createSessionEndHandler, createSessionStartHandler } from "./handlers.ts";
@@ -200,7 +201,10 @@ it("settles a stopped preparation without sending the brief, even on a late succ
     expect.soft(f.ledger.getMessage(message)?.status).toBe("stopped");
     const sends = () => listActions(db).filter((a) => a.type === "session.send" && a.params.sessionId === sid);
     expect.soft(sends()).toHaveLength(0);
-    f.hub("worker.send", { workerId: worker.id, text: "Continue" });
+    const stop = activeStop(db, worker.workerConversationId)!;
+    expect(() => f.hub("worker.send", { workerId: worker.id, text: "Continue" })).toThrow(`--resume ${stop}`);
+    expect(sends()).toHaveLength(0);
+    f.hub("worker.send", { workerId: worker.id, text: "Continue", resume: stop });
     expect(sends()).toHaveLength(1);
   } finally {
     await f.close();

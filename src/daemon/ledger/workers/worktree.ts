@@ -1,3 +1,4 @@
+import { activeStop } from "../manual-stop.ts";
 import { ordinaryWorker } from "../worker-coverage.ts";
 import { lastGroupEndIn } from "../task-groups.ts";
 import type { AnyActionRow, ReviewVerifyParams } from "../../../shared/actions.ts";
@@ -212,7 +213,8 @@ export function waitsForFirstTurn(w: WorkersCtx, sessionId: SessionId, messageId
   if (notStarted(worker) || w.sandboxApprovals.isPendingForWorker(worker.id) || queueWaiting(w.db, worker.id)) return true;
   if (worktreeBusyByOthers(w, worker)) return true;
   const task = w.db.get<{ id: number; status: string }>("SELECT id, status FROM messages WHERE dedupe_key = ?", taskDedupeKey(worker.id));
-  return task !== undefined && task.status === "queued" && task.id !== messageId;
+  // A stopped Worker keeps its brief for the resume. Only the user gets past waitsForResume then, and must not wait behind it.
+  return task !== undefined && task.status === "queued" && task.id !== messageId && activeStop(w.db, worker.worker_conversation_id) === null;
 }
 
 /** Commit the checkout and settle its queued brief in one transaction. */

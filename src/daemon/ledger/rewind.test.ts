@@ -13,6 +13,7 @@ import { createUiServer } from "../ui-server/server.ts";
 import { FakeLedger, makeMessage as makeFakeMessage } from "../ui-server/fake-ledger.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger } from "./index.ts";
+import { activeStop } from "./manual-stop.ts";
 import type { LedgerOptions, SqliteLedger } from "./index.ts";
 
 let root: string;
@@ -185,7 +186,10 @@ describe("ledger.rewindLastUserMessage", () => {
     const u2 = post(workerConvId, "再改一下间距");
     deliverAndProcess(workerSession.id, [u2]);
     ledger.applyDriverEvent(workerSession.id, { type: "turn.ended", ok: false, interrupted: true, durationMs: 50, messageIds: [u2], at: ++now });
-    ledger.hubCall(lin.sessionId, "worker.send", { workerId: worker.id, text: "先别改间距" });
+    const send = (resume?: number) => ledger.hubCall(lin.sessionId, "worker.send", { workerId: worker.id, text: "先别改间距", ...(resume ? { resume } : {}) });
+    const stop = activeStop(db, workerConvId)!;
+    expect(() => send()).toThrow(`--resume ${stop}`);
+    send(stop);
     expect(ledger.rewindLastUserMessage(workerConvId)).toBeNull();
 
     // Worker 收工后调回退抛 conflict；不存在的对话抛 ConversationNotFoundError

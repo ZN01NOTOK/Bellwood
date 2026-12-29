@@ -503,6 +503,7 @@ export abstract class BaseSessionDriver<
       if (st.starting === promise) {
         st.starting = null;
         this.#pendingLaunchAuth.delete(st.id);
+        if (st.proc && !st.proc.closing && !this.busy(st) && this.hasPendingTurn(st)) void this.pump(st).catch(() => {}); // The turn can end before its start settles.
       }
       this.#notifyIfQuiescent(st);
     });

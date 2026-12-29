@@ -10,7 +10,7 @@ import { replyReader } from "./reply-parts.ts";
 
 export class Reading {
   anchor?: { id: number; offset?: number };
-  held?: { top: number; navigation: symbol; resume: boolean };
+  paused = false;
   groups?: ReadonlySet<string>;
 
   saveGroups(groups: ReadonlySet<string>) {
@@ -22,8 +22,8 @@ export class Reading {
     else this.anchor = { id };
   }
 
-  align(top: number) {
-    if (this.held) this.held.top = top;
+  pause(paused: boolean) {
+    this.paused = paused;
   }
 }
 

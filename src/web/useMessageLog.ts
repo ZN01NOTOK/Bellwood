@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { userMessageDedupeKey, type MessageId } from "../shared/index.ts";
+import { createActivityNavigation } from "./activity-scroll.ts";
 import { isBouncing } from "./scroll-ends.ts";
 import type { OlderState, PendingMessage } from "./state.ts";
 import type { DisplayRow } from "./system-events.ts";
@@ -79,12 +80,9 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
   const mayCome = hasMore && older !== "error" && firstId !== undefined && focus !== null && focus.id < firstId;
   const isGone = focus?.top !== undefined && !mayCome && rowIndexOf(items, focus.id) < 0;
   const isPlacing = seeking !== null || focus?.top !== undefined;
-  const [readingActivity, setReadingActivity] = useState<string | null>(null);
-  const navigation = useRef(Symbol());
-  const navigate = useCallback(() => {
-    navigation.current = Symbol();
-    setReadingActivity(null);
-  }, []);
+  const [readingActivity, setReadingActivity] = useState(false);
+  const [activity] = useState(() => createActivityNavigation(setReadingActivity));
+  const { navigate } = activity;
   const cancelSeek = useCallback(() => {
     navigate();
     setSeeking(null);
@@ -141,14 +139,15 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
   useLogFocus(logRef, list, onFocus, onBlur);
   useLayoutEffect(() => {
     const log = logRef.current;
-    if (!log || !readingActivity) return;
+    if (!log) return;
     const enter = ({ target }: FocusEvent) => {
-      if (!(target instanceof Element)) return;
-      if (target.closest('[role="region"]')?.id === readingActivity || target.closest("[aria-controls]")?.getAttribute("aria-controls") === readingActivity) return;
+      const current = activity.current;
+      if (!current || activity.restoring || !(target instanceof Element)) return;
+      if (target.closest('[role="region"]')?.id === current || target.closest("[aria-controls]")?.getAttribute("aria-controls") === current) return;
       navigate();
     };
     const leave = ({ relatedTarget }: FocusEvent) => {
-      if (relatedTarget instanceof Node && !log.contains(relatedTarget)) navigate();
+      if (activity.current && relatedTarget instanceof Node && !log.contains(relatedTarget)) navigate();
     };
     // Release the old reader before another activity takes focus in the same log.
     log.addEventListener("focusin", enter, true);
@@ -157,7 +156,7 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
       log.removeEventListener("focusin", enter, true);
       log.removeEventListener("focusout", leave);
     };
-  }, [logRef, readingActivity, navigate]);
+  }, [logRef, activity, navigate]);
   useLineAcrossScales(logRef, list, virtualizer, following);
 
   const { containerRef } = virtualizer;
@@ -205,7 +204,7 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     fit();
     if (held && logRef.current && scrollBackTo(held, logRef.current, virtualizer)) disengage();
   }, [logRef, virtualizer, fit, disengage]);
-  return { logRef, contentRef, listRef, rowRef, rows: virtualizer.getVirtualItems(), following, away: !readingActivity && (away || !!onLoadNewer), toEnd, loadOlder, place, fit, hold, disengage, scrollToBottom, navigation, setReadingActivity };
+  return { logRef, contentRef, listRef, rowRef, rows: virtualizer.getVirtualItems(), following, away: !readingActivity && (away || !!onLoadNewer), toEnd, loadOlder, place, fit, hold, disengage, scrollToBottom, activity };
 }
 
 function useLogFocus(logRef: RefObject<HTMLDivElement | null>, list: RefObject<HTMLDivElement | null>, onFocus: (event: FocusEvent) => void, onBlur: (event: FocusEvent) => void) {

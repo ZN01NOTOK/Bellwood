@@ -21,7 +21,7 @@ function Log({ look, stage, reader = null }: { look: Look; stage: Stage; reader?
   const logRef = useRef<HTMLDivElement>(null);
   const place = useRef(() => reader);
   const [now, done, late, oldDone] = [useWorkMark("now"), useWorkMark("done"), useWorkMark("late"), useWorkMark("done")];
-  useGlide({ logRef, place, hold, disengage }, stage, { time: "--time", ease: "--ease" });
+  useGlide({ activity: { current: undefined }, logRef, place, hold, disengage }, stage, { time: "--time", ease: "--ease" });
   return (
     <div ref={logRef} style={{ "--time": "440ms" } as CSSProperties} data-y={0} data-name="log">
       <div>
@@ -87,9 +87,10 @@ it("does not wait with the line when nothing has to make way for it", () => {
   expect(moved.mock.calls.filter(([name]) => name === "done").map(([, frames, { delay }]) => [frames, delay])).toEqual([[{ opacity: [0, 1] }, 0]]);
 });
 
-it.each([300, 800])("only prioritizes a focused activity still in view at y=%i", (lineY) => {
+it.each([300, 480, 800])("only prioritizes a focused activity still in view at y=%i", (lineY) => {
   const reader = { id: 1, top: 5 };
   const view = render(<Log look={{ ...START, lineY }} stage={RUNNING} reader={reader} />);
+  view.getByRole("button").closest<HTMLElement>('[data-name="log"]')!.style.paddingBottom = "26px";
   view.getByRole("button").focus();
   view.rerender(<Log look={{ ...END, lineY: -800 }} stage={OVER} reader={reader} />);
   expect(hold).toHaveBeenCalledWith(lineY === 300 ? null : reader);

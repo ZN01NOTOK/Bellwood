@@ -1,7 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
-import { SCROLL_ROUNDING_PX } from "../limits.ts";
-import { scrollRange } from "../scroll-ends.ts";
+import { activityBounds } from "../activity-scroll.ts";
 import type { LogPlace } from "../useMessageLog.ts";
 import type { ReplyKey } from "./run.ts";
 
@@ -56,15 +55,14 @@ function steadyPlace(log: HTMLElement, place: LogPlace, tops: Before["tops"]): L
   return read ? { id: read.id, top: read.box.top - top } : place;
 }
 
-function look(log: HTMLElement, place: LogPlace | null): Before {
+function look(log: HTMLElement, place: LogPlace | null, owner: string | undefined): Before {
   const tops = new Map(all(log, `${ROWS}, ${PARTS}`).map((el) => [nameOf(el), topIn(log, el)]));
   const now = log.querySelector<HTMLElement>('[data-work="now"]');
   const area = now?.nextElementSibling;
   const box = now?.getBoundingClientRect();
-  const view = log.getBoundingClientRect();
-  const reading = area instanceof HTMLElement && area.matches('[role="region"]') &&
-    (area.matches(":focus-within") || area.scrollTop < scrollRange(area) - SCROLL_ROUNDING_PX);
-  const readingWork = now && box && box.bottom > view.top && box.top < view.bottom && (reading || now.matches(":focus-within")) ? now.closest(ROWS) : null;
+  const view = activityBounds(log);
+  const reading = owner ? area?.id === owner : now?.matches(":focus-within") || area?.matches('[role="region"]:focus-within');
+  const readingWork = now && box && box.bottom > view.top && box.top < view.bottom && reading ? now.closest(ROWS) : null;
   return { readingWork, tops, settled: new Set(all(log, '[data-work="done"], [data-work="late"]')), place: place && steadyPlace(log, place, tops) };
 }
 
@@ -125,7 +123,7 @@ function revealWork(log: HTMLElement, done: Element, disengage: () => void) {
 }
 
 /** Moves what a finished reply rearranges from where it was. What the reader looks at keeps its place, and the page never scrolls away. */
-export function useGlide(log: { readonly logRef: RefObject<HTMLElement | null>; readonly place: RefObject<() => LogPlace | null>; readonly hold: (place: LogPlace | null) => void; readonly disengage: () => void }, stage: Stage, tempo: Tempo): void {
+export function useGlide(log: { readonly activity: { readonly current: string | undefined }; readonly logRef: RefObject<HTMLElement | null>; readonly place: RefObject<() => LogPlace | null>; readonly hold: (place: LogPlace | null) => void; readonly disengage: () => void }, stage: Stage, tempo: Tempo): void {
   const last = useRef(stage);
   const before = useRef<Before | null>(null);
   const moving = useRef<(() => void)[]>([]);
@@ -135,7 +133,7 @@ export function useGlide(log: { readonly logRef: RefObject<HTMLElement | null>; 
     const isOver = (was.line !== null && was.line !== stage.line) || (was.isPlaying && was.message !== null && was.message !== stage.message) || (was.line !== null && was.news !== stage.news);
     // Only here is the page still as it was. The update that is being drawn follows at once.
     const recovering = stage.wasAway && !was.wasAway;
-    before.current = (isOver || recovering) && was.rev === stage.rev && log.logRef.current ? look(log.logRef.current, log.place.current()) : null;
+    before.current = (isOver || recovering) && was.rev === stage.rev && log.logRef.current ? look(log.logRef.current, log.place.current(), log.activity.current) : null;
   }
   useLayoutEffect(() => {
     const taken = before.current;

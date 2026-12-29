@@ -158,12 +158,12 @@ export function LogRows({ source, place = "main", end = null, answers, readerRef
   useGlide(log, { line: line && (liveKey ?? "next"), message: play.message, isPlaying: play.isBusy, news, rev: source.snapshotRev, wasAway: play.wasAway }, SETTLE);
 
   const scroll = useScrollArea(log.logRef);
-  const { following, disengage, navigation, scrollToBottom, setReadingActivity, loadOlder: load } = log;
+  const { following, disengage, activity, scrollToBottom, loadOlder: load } = log;
   const first = messages[0]?.id;
   const partial = hasMore && first !== undefined && turns?.find((turn) => turn.firstOutputId != null && turn.firstOutputId < first && (turn.lastOutputId ?? 0) >= first);
   const partialKey = partial && rows.find((row) => row.kind === "turn" && row.turnId === partial.id);
   const earlier = useMemo(() => partialKey && partialKey.kind === "turn" && older === undefined ? { key: partialKey.key, load } : null, [partialKey, older, load]);
-  const processLog = useMemo(() => ({ following, disengage, navigation, scrollToBottom, setReadingActivity, fit, earlier }), [following, disengage, navigation, scrollToBottom, setReadingActivity, fit, earlier]);
+  const processLog = useMemo(() => ({ following, disengage, activity, scrollToBottom, fit, earlier }), [following, disengage, activity, scrollToBottom, fit, earlier]);
   const count = rows.length + pending.length;
   return (
     <div className="nc-log">

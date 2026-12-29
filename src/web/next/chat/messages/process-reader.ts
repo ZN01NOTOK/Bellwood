@@ -11,11 +11,13 @@ import { useOpened } from "./chat-acts.ts";
 import type { Reading } from "./chat-acts.ts";
 import { stepLineOf } from "./steps.ts";
 
-type Log = Pick<ReturnType<typeof useMessageLog>, "fit" | "following" | "disengage" | "navigation" | "scrollToBottom" | "setReadingActivity">;
+type Log = Pick<ReturnType<typeof useMessageLog>, "fit" | "following" | "disengage" | "activity" | "scrollToBottom">;
 export const ProcessLog = createContext<(Log & { earlier: { key: string; load: () => void } | null }) | null>(null);
 
 export function useDisclosure() {
   const controls = useId();
+  const activity = useContext(ProcessLog)?.activity;
+  useLayoutEffect(() => () => { activity?.release(controls); }, [activity, controls]);
   const focus = useRef<"button" | "region" | null>(null);
   return useMemo(() => {
     return {
@@ -25,12 +27,13 @@ export function useDisclosure() {
       },
       restore(button: HTMLElement | null | undefined, region: HTMLElement | null) {
         if (focus.current && document.activeElement === document.body) {
-          (focus.current === "button" ? button : region)?.focus({ preventScroll: true });
+          const target = focus.current === "button" ? button : region;
+          if (target) activity?.restoreFocus(target);
         }
         focus.current = null;
       },
     };
-  }, [controls]);
+  }, [controls, activity]);
 }
 
 export const Disclosure = createContext<ReturnType<typeof useDisclosure> | null>(null);
@@ -49,7 +52,7 @@ function remember(area: HTMLElement, reading: Reading) {
 function restore(area: HTMLElement, reading: Reading, running: boolean) {
   const anchor = reading.anchor;
   const row = anchor && area.querySelector(`[data-activity="${anchor.id}"]`);
-  if (row && (!running || reading.held)) {
+  if (row && (!running || reading.paused)) {
     const top = row.getBoundingClientRect().top;
     const heading = row.closest(".nc-step-work")?.previousElementSibling?.querySelector("button");
     const offset = anchor.offset ?? top - (heading?.getBoundingClientRect().top ?? top);
@@ -59,18 +62,10 @@ function restore(area: HTMLElement, reading: Reading, running: boolean) {
 }
 
 function hold(area: HTMLElement, reading: Reading, log: Log) {
-  if (reading.held?.navigation === log.navigation.current) return;
-  reading.held = { top: area.getBoundingClientRect().top, navigation: log.navigation.current, resume: log.following };
-  log.setReadingActivity(area.id);
+  reading.pause(true);
+  if (log.activity.current === area.id) return;
+  log.activity.hold(area, log.following);
   log.disengage();
-}
-
-function release(reading: Reading, log: Log) {
-  const held = reading.held;
-  delete reading.held;
-  if (held?.navigation !== log.navigation.current) return;
-  log.setReadingActivity(null);
-  if (held.resume) log.scrollToBottom();
 }
 
 const CLOSED = new Set<string>();
@@ -91,7 +86,7 @@ function activityPage(sections: readonly (readonly Message[])[], start: number, 
 }
 
 function useActivityWindow(reading: Reading | undefined, running: boolean, unassigned: readonly Message[], steps?: readonly ChecklistStepView[] | null) {
-  const anchor = reading && (reading.held || !running) ? reading.anchor?.id : undefined;
+  const anchor = reading && (reading.paused || !running) ? reading.anchor?.id : undefined;
   const owner = anchor === undefined ? undefined : steps?.find((step) => step.process.some((row) => row.id === anchor));
   const opened = reading?.groups ?? CLOSED;
   const groups = useMemo(() => owner && !opened.has(owner.item.id) ? new Set(opened).add(owner.item.id) : opened, [opened, owner]);
@@ -111,11 +106,11 @@ function useActivityWindow(reading: Reading | undefined, running: boolean, unass
   const more = start + size < work.length;
   const page = useMemo(() => activityPage(sections, start, size), [sections, start, size]);
   const visible = (rows: readonly Message[]) => page.get(rows) ?? [];
-  const toggleGroup = ({ item, process }: ChecklistStepView) => {
+  const toggleGroup = ({ item, process: tools }: ChecklistStepView) => {
     const next = new Set(groups);
     const opening = !next.delete(item.id);
     if (opening) next.add(item.id);
-    reading?.select(opening ? process[0]?.id : undefined);
+    reading?.select(opening ? tools[0]?.id : undefined);
     reading?.saveGroups(next);
     recenter();
   };
@@ -141,16 +136,9 @@ export function useProcessReader(id: string, running: boolean, unassigned: reado
   const [revealTail, setRevealTail] = useState(false);
   const restored = useRef(0);
   const opening = useRef<{ navigation: symbol; top: number } | null>(null);
-  const setReadingActivity = log?.setReadingActivity;
-  const navigation = log?.navigation;
-  useLayoutEffect(() => {
-    if (!reading || !controls || !setReadingActivity || !navigation) return;
-    if (reading.held?.navigation === navigation.current) setReadingActivity(controls);
-    return () => setReadingActivity((current) => current === controls ? null : current);
-  }, [reading, controls, setReadingActivity, navigation]);
   function onToggle() {
     const button = header.current?.querySelector("button");
-    if (!expanded && button && log) opening.current = { navigation: log.navigation.current, top: button.getBoundingClientRect().top };
+    if (!expanded && button && log) opening.current = { navigation: log.activity.generation, top: button.getBoundingClientRect().top };
     toggle();
   }
   useLayoutEffect(() => {
@@ -169,9 +157,9 @@ export function useProcessReader(id: string, running: boolean, unassigned: reado
     if (!reading || !area || !outer || !button || !log) {
       if (old && log) {
         log.fit();
-        if (running || !button?.matches(":focus")) release(old, log);
+        if (controls && log.activity.release(controls) && (running || !button?.matches(":focus"))) log.scrollToBottom();
         const before = opening.current;
-        if (before && button && outer && before.navigation === log.navigation.current && !log.following) {
+        if (before && button && outer && before.navigation === log.activity.generation && !log.following) {
           outer.scrollTop += button.getBoundingClientRect().top - before.top;
         }
         opening.current = null;
@@ -180,14 +168,13 @@ export function useProcessReader(id: string, running: boolean, unassigned: reado
     }
     if (!running) reading.saveGroups(groups);
     const layout = () => {
-      const held = reading.held;
       const reveal = revealTail || (!!reading.anchor && reading.anchor.offset === undefined);
-      const top = measureActivity(area, outer, held?.navigation === log.navigation.current ? held.top : undefined, reveal);
+      const top = measureActivity(area, outer, log.activity.top(area.id), reveal);
       restore(area, reading, running);
       restored.current = area.scrollTop;
       log.fit();
       if (top !== undefined) {
-        reading.align(top);
+        log.activity.align(area.id, top);
         outer.scrollTop += area.getBoundingClientRect().top - top;
       }
     };
@@ -198,28 +185,33 @@ export function useProcessReader(id: string, running: boolean, unassigned: reado
       outer.scrollTop += Math.max(0, area.getBoundingClientRect().bottom - bottom);
     }
     const engaged = button.matches(":focus") || area.matches(":focus");
-    if (!old && engaged && button.getBoundingClientRect().top < top) {
+    if (!old && engaged && (!log.activity.current || log.activity.current === area.id) && button.getBoundingClientRect().top < top) {
       hold(area, reading, log);
       outer.scrollTop += button.getBoundingClientRect().top - top;
-      reading.align(area.getBoundingClientRect().top);
+      log.activity.align(area.id, area.getBoundingClientRect().top);
     }
     const sizes = new ResizeObserver(layout);
     sizes.observe(outer);
     sizes.observe(area.closest(".nc-parts")!);
     const stop = observeActivityEntry(button, area, () => {
-      if (reading.held) hold(area, reading, log);
+      if (reading.paused) hold(area, reading, log);
     });
     return () => {
       sizes.disconnect();
       stop();
     };
-  }, [reading, log, running, page, groups, start, id, revealTail]);
+  }, [reading, log, running, page, groups, start, id, controls, revealTail]);
 
   function onScroll() {
     const area = panel.current;
     if (!area || !reading || !log || restored.current === area.scrollTop) return;
     const up = area.scrollTop < restored.current;
     restored.current = area.scrollTop;
+    const bottom = scrollRange(area) - area.scrollTop <= SCROLL_ROUNDING_PX;
+    if (bottom && !more && running) {
+      reading.pause(false);
+      if (log.activity.release(area.id)) log.scrollToBottom();
+    } else hold(area, reading, log);
     const heading = area.querySelector("button:focus-visible")?.getBoundingClientRect();
     const view = area.getBoundingClientRect();
     if (heading && heading.bottom > view.top && heading.top < view.bottom) {
@@ -228,10 +220,7 @@ export function useProcessReader(id: string, running: boolean, unassigned: reado
     }
     remember(area, reading);
     const top = area.scrollTop <= SCROLL_ROUNDING_PX;
-    const bottom = scrollRange(area) - area.scrollTop <= SCROLL_ROUNDING_PX;
     if (!running) setRevealTail(bottom && !more && (reading.anchor?.offset ?? 0) < -SCROLL_ROUNDING_PX);
-    if (bottom && !more && running) release(reading, log);
-    else hold(area, reading, log);
     if (reading.anchor && atEdge(area, up)) recenter();
     else if (top && !start && !bottom && log.earlier?.key === id) log.earlier.load();
   }

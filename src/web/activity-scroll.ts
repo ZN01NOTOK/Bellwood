@@ -2,6 +2,46 @@ import { UI_TARGET } from "../shared/ui-target.ts";
 import { ACTIVITY_HEIGHT_RATIO, ACTIVITY_HEIGHT_REM } from "./limits.ts";
 import { readRootRemPx } from "./shell-layout.ts";
 
+export function createActivityNavigation(setReading: (active: boolean) => void) {
+  let owner: { id: string; top: number; resume: boolean } | null = null;
+  let generation = Symbol();
+  let restoring = false;
+  function navigate() {
+    generation = Symbol();
+    owner = null;
+    setReading(false);
+  }
+  return {
+    navigate,
+    get generation() { return generation; },
+    get current() { return owner?.id; },
+    get restoring() { return restoring; },
+    restoreFocus(target: HTMLElement) {
+      restoring = true;
+      try { target.focus({ preventScroll: true }); }
+      finally { restoring = false; }
+    },
+    hold(area: HTMLElement, following: boolean) {
+      if (owner?.id === area.id) return;
+      generation = Symbol();
+      owner = { id: area.id, top: area.getBoundingClientRect().top, resume: owner?.resume ?? following };
+      setReading(true);
+    },
+    top(id: string) {
+      return owner?.id === id ? owner.top : undefined;
+    },
+    align(id: string, top: number) {
+      if (owner?.id === id) owner.top = top;
+    },
+    release(id: string) {
+      if (owner?.id !== id) return false;
+      const { resume } = owner;
+      navigate();
+      return resume;
+    },
+  };
+}
+
 export function observeActivityEntry(button: HTMLElement, area: HTMLElement, resume: () => void) {
   button.addEventListener("focusin", resume);
   area.addEventListener("focusin", resume);
@@ -14,9 +54,9 @@ export function observeActivityEntry(button: HTMLElement, area: HTMLElement, res
 export function activityBounds(log: HTMLElement) {
   const box = log.getBoundingClientRect();
   const column = getComputedStyle(log.firstElementChild!);
-  const top = box.top + parseFloat(column.paddingTop);
+  const top = box.top + (parseFloat(column.paddingTop) || 0);
   // The scrollport can extend under the rounded composer.
-  const bottom = box.bottom - (parseFloat(getComputedStyle(log).paddingBottom) || 0) - parseFloat(column.paddingBottom);
+  const bottom = box.bottom - (parseFloat(getComputedStyle(log).paddingBottom) || 0) - (parseFloat(column.paddingBottom) || 0);
   return { top, bottom };
 }
 

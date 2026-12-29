@@ -492,7 +492,8 @@ export type HubSearchHit =
       workerId: WorkerId;
       title: string;
       status: string;
-      where: "title" | "task" | "report";
+      where: "title" | "task" | "report" | "direct";
+      messageId?: MessageId;
       report?: number;
       createdAt: number;
       snippet: string;

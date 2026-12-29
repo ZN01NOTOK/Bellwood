@@ -66,7 +66,7 @@ export function ReportOriginal({ access, groupId, messageId, workerId, workers, 
   const commit = report && commitOf(report);
   const isGone = list.status === 404;
   return (
-    <TargetPanel title={`Report G${groupId}`} bodyRef={bodyRef} onBack={onBack} onClose={onClose}>
+    <TargetPanel title="Report" bodyRef={bodyRef} onBack={onBack} onClose={onClose}>
       {!report && (
         <WorkUnread online={access.online} deviceName={deviceName} failed={isGone ? "This report is gone" : list.failed ? "Can’t load this report" : null} onRetry={isGone ? undefined : list.retry} />
       )}

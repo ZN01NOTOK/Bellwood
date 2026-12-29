@@ -22,14 +22,13 @@ import {
   HUB_SEARCH_MAX_OUTPUT_BYTES,
   HUB_SEARCH_SCAN_BATCH,
   HUB_SEARCH_SCAN_MAX_MESSAGES,
-  HUB_SEARCH_SCAN_MAX_WORKERS,
   HUB_SEARCH_SNIPPET_CHARS,
 } from "../../shared/limits.ts";
 import { localDayFromMs } from "../../shared/memory.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
-import { unwrapWorkerReportText } from "../../shared/worker.ts";
+import { matchingTasks, matchingWorkerMessages } from "./search-workers.ts";
 import { assertHubLimit, assertHubLimitAmount, fail, type LedgerContext } from "./context.ts";
-import type { MessageDbRow, WorkerDbRow } from "./rows.ts";
+import type { MessageDbRow } from "./rows.ts";
 import { systemWakeupKey } from "./system-wakeups.ts";
 import { cardLiteral, searchChatPage, type SearchChat } from "./search-chat.ts";
 
@@ -45,22 +44,8 @@ interface RankedHit {
   hit: HubSearchHit;
 }
 
-interface ReportSearchRow {
-  worker_id: number;
-  id: number;
-  text: string;
-  created_at: number;
-  title: string;
-  status: WorkerDbRow["status"];
-  report_num: number;
-}
-
 function escapeLikePattern(keyword: string): string {
   return `%${keyword.replace(/[\\%_]/g, "\\$&")}%`;
-}
-
-function likeClauses(column: string, count: number): string {
-  return Array.from({ length: count }, () => `${column} LIKE ? ESCAPE '\\'`).join(" AND ");
 }
 
 function matchesAll(text: string, words: readonly string[]): boolean {
@@ -114,7 +99,8 @@ function formatHitLine({ hit, label }: RankedHit): string {
   if (hit.kind === "message") {
     return `[${hit.createdAt === 0 ? "时间待核实" : day} #${hit.messageId}] ${label ?? chatWhereLabel(hit.where)}：${hit.snippet}`;
   }
-  const where = hit.where === "title" ? "标题" : hit.where === "task" ? "任务" : `汇报 #${hit.report}`;
+  const where = hit.where === "direct" ? (hit.report ? `汇报 #${hit.report} 的直聊节选` : `追发回执 #${hit.messageId} 的直聊节选`) :
+    hit.where === "title" ? "标题" : hit.where === "task" ? "任务" : `汇报 #${hit.report}`;
   return `[${day}] Worker #${hit.workerId}“${hit.title}”，${hit.status}，${where}：${hit.snippet}`;
 }
 
@@ -278,31 +264,13 @@ function searchWorkerHits(
   pmId: PmId,
   words: readonly string[],
   patterns: readonly string[],
+  pm: boolean,
 ): { hits: RankedHit[]; overflow: boolean } {
-  const titleWhere = likeClauses("w.title", patterns.length);
-  const taskWhere = likeClauses("w.task", patterns.length);
-  const reportWhere = likeClauses("r.text", patterns.length);
   const targetCount = HUB_SEARCH_MAX_LIMIT + 1;
   const found: RankedHit[] = [];
 
-  const workers = ctx.db.all<Pick<WorkerDbRow, "id" | "title" | "task" | "status" | "created_at">>(
-    `SELECT * FROM (
-       SELECT id, title, task, status, created_at FROM workers
-       WHERE pm_id = ?
-       ORDER BY id DESC
-       LIMIT ?
-     ) w
-     WHERE (${titleWhere}) OR (${taskWhere})
-     ORDER BY w.created_at DESC, w.id DESC
-     LIMIT ?`,
-    pmId,
-    HUB_SEARCH_SCAN_MAX_WORKERS,
-    ...patterns,
-    ...patterns,
-    targetCount,
-  );
-
-  for (const w of workers) {
+  for (const w of matchingTasks(ctx.db, pmId, patterns)) {
+    if (found.length >= targetCount) break;
     const status = w.status === "ended" ? "已收工" : "进行中";
     if (matchesAll(w.title, words)) {
       found.push({
@@ -322,42 +290,25 @@ function searchWorkerHits(
     }
   }
 
-  const reports = ctx.db.all<ReportSearchRow>(
-    `SELECT * FROM (
-       SELECT m.worker_id, m.id, m.text, m.created_at, w.title, w.status,
-              ROW_NUMBER() OVER (PARTITION BY m.worker_id ORDER BY m.id) AS report_num
-       FROM messages m
-       JOIN (
-         SELECT id, title, status FROM workers WHERE pm_id = ? ORDER BY id DESC LIMIT ?
-       ) w ON w.id = m.worker_id
-       WHERE m.kind = 'worker' AND json_extract(m.meta, '$.event') = 'report'
-     ) r
-     WHERE ${reportWhere}
-     ORDER BY r.created_at DESC, r.worker_id DESC, r.report_num DESC
-     LIMIT ?`,
-    pmId,
-    HUB_SEARCH_SCAN_MAX_WORKERS,
-    ...patterns,
-    HUB_SEARCH_SCAN_MAX_MESSAGES,
-  );
-
   let reportMatched = 0;
-  for (const r of reports) {
-    const body = unwrapWorkerReportText({ id: r.worker_id, title: r.title }, r.text);
-    if (!matchesAll(body, words)) continue;
+  for (const { row: r, report, body, direct } of matchingWorkerMessages(ctx.db, pmId, patterns, pm)) {
+    const inBody = body && matchesAll(body, words);
+    const text = inBody ? body : direct;
+    if (!text || (!inBody && !matchesAll(text, words))) continue;
     found.push({
       at: r.created_at,
       tieId: r.worker_id,
-      order: 1 + r.report_num,
+      order: 1 + r.id,
       hit: {
         kind: "worker",
         workerId: r.worker_id,
         title: r.title,
-        status: r.status === "ended" ? "已收工" : "进行中",
-        where: "report",
-        report: r.report_num,
+        status: r.worker_status === "ended" ? "已收工" : "进行中",
+        where: inBody ? "report" : "direct",
+        messageId: r.id,
+        ...(report === null ? {} : { report }),
         createdAt: r.created_at,
-        snippet: snippetOf(body, words),
+        snippet: snippetOf(text, words),
       },
     });
     reportMatched += 1;
@@ -402,7 +353,7 @@ function searchByKeywords(
     }
   }
   if (scope === "all" || scope === "workers") {
-    const workers = searchWorkerHits(ctx, pmId, words, patterns);
+    const workers = searchWorkerHits(ctx, pmId, words, patterns, pm);
     let next = 0;
     for (const worker of workers.hits) {
       while (next < merged.length && merged[next]!.at >= worker.at) next++;

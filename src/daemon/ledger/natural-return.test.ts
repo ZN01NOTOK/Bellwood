@@ -32,6 +32,12 @@ it("delivers two turns taking the same input, but never a duplicate receipt", ()
   f.end(id);
   expect(f.db.all("SELECT turn_id FROM turn_inputs WHERE message_id=?", input)).toHaveLength(2);
   expect(reports().map(r => r.text.split("\n").at(-1))).toEqual(["first", "second"]);
+  for (const [index, word] of ["first", "second"].entries()) {
+    const { data } = f.hub("search", { scope: "workers", keywords: [word] });
+    if (data.mode !== "search") throw new Error("expected hit list");
+    expect(data.hits).toMatchObject([{ where: "report", workerId: id, report: index + 1 }]);
+    expect(f.hub("worker.show", { workerId: id, report: index + 1 }).text).toBe(word);
+  }
   expect(currentWorkerResult(f.db, id).outcome).toBe("ended");
 });
 
@@ -250,7 +256,8 @@ it("retains an observed branch PR in numbered reports and completed history afte
   f.db.run("UPDATE messages SET meta=json_set(meta,'$.prUrl',?) " + key, "See " + prUrl);
   check(null);
   f.db.run("UPDATE messages SET meta=json_set(meta,'$.prUrl',?,'$.resultTurn',999) " + key, prUrl);
-  check(null);
+  expect(() => f.hub("worker.show", { workerId: id, report: 1 })).toThrow(/来源/);
+  expect(f.ledger.completedWork(f.pm.pm.id, null, 1).items[0]?.prUrl).toBeNull();
   f.db.run("UPDATE messages SET meta=json_remove(meta,'$.resultTurn'),dedupe_key=substr(dedupe_key,1,instr(dedupe_key,':turn:')-1) " + key);
   check(null);
 });

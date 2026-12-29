@@ -79,7 +79,7 @@ async function open(windows = true, over: Partial<StateSnapshot> = {}, setup?: (
 const page = (name: string) => screen.findByRole("region", { name });
 const back = async (user: ReturnType<typeof userEvent.setup>, name: string) => user.click(within(await page(name)).getByRole("button", { name: "Back" }));
 
-it("goes from Work into a group and its pages, and Back leads through each of them to Work", async () => {
+it("keeps Back inside a group tab and returns to Work through its own tab", async () => {
   const { user } = await open();
   const home = await page("Work");
   expect(within(home).queryByRole("button", { name: "Back" })).toBeNull();
@@ -87,21 +87,22 @@ it("goes from Work into a group and its pages, and Back leads through each of th
   await user.click(within(home).getByRole("button", { name: /Payment fixes ?G12/ }));
   await within(await page("Payment fixes G12")).findByRole("button", { name: /#3 Task 3/ });
   await user.click(screen.getByRole("button", { name: "Group activity" }));
-  await user.click(await within(await page("Group activity G12")).findByRole("button", { name: /#3 Task 3/ }));
-  expect(await within(await page("Report G12")).findByText("Refunds are charged once.")).toBeInTheDocument();
-  await back(user, "Report G12");
-  await back(user, "Group activity G12");
-  await back(user, "Payment fixes G12");
+  await user.click(await within(await page("Activity")).findByRole("button", { name: /#3 Task 3/ }));
+  expect(await within(await page("Report")).findByText("Refunds are charged once.")).toBeInTheDocument();
+  await back(user, "Report");
+  await back(user, "Activity");
+  await user.click(screen.getByRole("tab", { name: "Work" }));
   expect(within(await page("Work")).queryByRole("button", { name: "Back" })).toBeNull();
 });
 
-it("opens a Worker of a group and comes back to its row", async () => {
+it("returns to the group with focus on its tab", async () => {
   const { user } = await open();
   await user.click(within(await page("Work")).getByRole("button", { name: /Payment fixes ?G12/ }));
   await user.click(await within(await page("Payment fixes G12")).findByRole("button", { name: /#2 Task 2/ }));
-  await user.click(screen.getByRole("tab", { name: "Work" }));
+  await user.click(screen.getByRole("tab", { name: "Payment fixes G12" }));
   const row = await within(await page("Payment fixes G12")).findByRole("button", { name: /#2 Task 2/ });
-  await waitFor(() => expect(row).toHaveFocus());
+  expect(row).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Payment fixes G12" })).toHaveFocus();
 });
 
 /** A question that waits in the conversation of the project. */

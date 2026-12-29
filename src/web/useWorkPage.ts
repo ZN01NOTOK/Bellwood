@@ -143,6 +143,12 @@ export function useWorkPage(access: WorkAccess | null, filter: WorkQuery | null,
     data: pagesRead, dataUpdatedAt: checkedAt ?? query.dataUpdatedAt, error: query.error, isFetching, refetch: recheck,
   });
   const pages = view.data ?? NO_PAGES;
+  const first = pages[0];
+  useLayoutEffect(() => {
+    if (access && "groupId" in access.visit.target && first && "group" in first && first.group.id === access.visit.target.groupId) {
+      access.nameGroup?.(first.group.name);
+    }
+  }, [access, first]);
   const { visit } = access ?? {};
   useLayoutEffect(() => {
     if (wanted?.messageId && query.data && enabled) visit?.rememberOriginal(query.data.pageParams);

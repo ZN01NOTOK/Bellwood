@@ -13,6 +13,7 @@ import { onReadScopeRemoved, scopeCovers } from "./read-scope.ts";
 
 export interface PanelVisit {
   work?: WorkVisit;
+  returnTo?: WorkVisit;
   workerId?: number;
   tab?: string;
   device: string;
@@ -34,6 +35,8 @@ function canRestore(preview: WorkPanelPreview, c: ShellContent, model: ShellMode
       target?.kind === "upload" && attachmentsOf(message).some(file => file.id === target.id)));
 }
 
+type DesktopTabs = Pick<ReturnType<typeof import("./next/workbench/tabs/use-tabs.ts").useTabs>,
+  "key" | "list" | "visits" | "position" | "refresh" | "revokeGroups">;
 type MobilePanel = { drawerOpen: boolean; showMobileList: (routeChanges: boolean) => void } | null;
 
 function usePanelDisplay(visits: LRUCache<string, PanelVisit>, model: ShellModel, c: ShellContent, host: FilePreviewHostApi, mobile: MobilePanel) {
@@ -71,10 +74,10 @@ function filesOwner(device: ShellModel["routedDevice"], pmId: number | null) {
     entry.pm?.id === pmId && entry.pm.archivedAt == null && entry.project !== null);
 }
 
-export function usePanelVisits(model: ShellModel, c: ShellContent, host: FilePreviewHostApi, mobile: MobilePanel, position?: import("./next/workbench/tabs/list.ts").Place, external?: LRUCache<string, PanelVisit>, workPlace = position) {
+export function usePanelVisits(model: ShellModel, c: ShellContent, host: FilePreviewHostApi, mobile: MobilePanel, tabs?: DesktopTabs) {
   const { route, current, routedDevice, navigation, fleet, navigate } = model;
   const [local] = useState(() => new LRUCache<string, PanelVisit>({ max: PROJECT_FILES_VISITS_MAX }));
-  const visits = external ?? local;
+  const { visits = local, position } = tabs ?? {};
   usePanelDisplay(visits, model, c, host, mobile);
   const device = current.key;
   const key = navigation.nav.filesVisit;
@@ -116,11 +119,15 @@ export function usePanelVisits(model: ShellModel, c: ShellContent, host: FilePre
   const folders = useMemo(() => owner?.folders.filter(f => f.removedAt == null) ?? [], [owner?.folders]);
   const files = owner && key && pmId !== null
     ? { key: [device, pmId, owner.pm?.createdAt, key].join("/"), pmId, initial, folders } : null;
-  const work = useWorkVisits(visits, model, c, mobile !== null, workPlace);
+  const work = useWorkVisits(visits, model, c, mobile !== null, tabs);
   return { open, files, remember, work, visits };
 }
 
-function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, c: ShellContent, mobile: boolean, workPlace?: import("./next/workbench/tabs/list.ts").Place): WorkAccess | null {
+function rootVisit(tab: string) {
+  return new WorkVisit(tab === "work" ? { view: "overview" } : { view: "group", groupId: Number(tab.slice(2)) });
+}
+
+function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, c: ShellContent, mobile: boolean, tabs?: DesktopTabs): WorkAccess | null {
   const { current, navigation, navigate } = model;
   const { state } = current;
   const { pageId, settings } = navigation.nav;
@@ -137,20 +144,23 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
   const online = reachable && !denied;
   const enabled = !mobile;
   const workerId = model.route?.view === "worker" ? model.route.id : undefined;
+  const { list, refresh, revokeGroups } = tabs ?? {};
+  const tab = tabs?.key.startsWith("g:") ? tabs.key : "work";
+  const workPlace = tab === "work" ? list?.tabs.get(tab) : tabs?.position;
   const initial = workPlace?.work;
   const completedOnly = !state.groupsEnabled || unsupported === scope;
   const hasOpenGroups = !completedOnly && !!pmId && c.active?.pm?.archivedAt == null && !!state.openGroupPmIds?.includes(pmId);
   const idleRevision = hasOpenGroups ? state.idleRevisions?.[pmId!] : undefined;
   const visit = useMemo<WorkVisit>(() => {
     const item = pageId ? visits.peek(pageId) : undefined;
-    const saved = enabled && !denied && item?.device === device && item.pmId === pmId ? item.work ?? initial : denied ? undefined : initial;
+    const saved = enabled && !denied && item?.device === device && item.pmId === pmId && (item.tab ?? "work") === tab ? item.work ?? initial : denied ? undefined : initial;
     if (saved && (!completedOnly || ["overview", "history", "graph", "running", "step"].includes(saved.target.view))) return saved;
-    return new WorkVisit({ view: "overview" });
-  }, [device, pmId, pageId, visits, enabled, denied, completedOnly, initial]);
+    return rootVisit(tab);
+  }, [device, pmId, pageId, visits, enabled, denied, completedOnly, initial, tab]);
   useLayoutEffect(() => {
-    if (!enabled || !pageId || !pmId || denied) return;
+    if (!enabled || !pageId || !pmId || denied || (completedOnly && visits.peek(pageId)?.tab?.startsWith("g:"))) return;
     visits.set(pageId, { ...visits.peek(pageId), device, pmId, ...(workerId ? { workerId } : {}), work: visit });
-  }, [enabled, pageId, pmId, device, visit, visits, denied, workerId]);
+  }, [enabled, pageId, pmId, device, visit, visits, denied, workerId, completedOnly]);
   return useMemo(() => {
     if (!enabled || !pageId || !pmId || !pmConversationId) return null;
     const parent = { view: "conversation", id: pmConversationId, ...routeDeviceOf(device) } as const;
@@ -158,21 +168,38 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
     return {
       pageId, visit, pmId, pmConversationId, revision, online, denied, completedOnly, hasOpenGroups, idleRevision, visible: !settings,
       reset,
+      nameGroup(name) {
+        if (refresh && workPlace && tab !== "work" && workPlace.groupName !== name) {
+          workPlace.nameGroup(name);
+          refresh();
+        }
+      },
       reveal() {
         const id = newClientId();
         visits.set(id, { device, pmId, display: { open: false, tab: c.workTab, preview: null, drawer: false } });
         navigate(parent, false, undefined, id);
       },
       revoke(status) {
+        revokeGroups?.(status);
         if (status === 501) return setUnsupported(scope);
-        for (const item of visits.values()) if (item.device === device && item.pmId === pmId) delete item.work;
+        for (const item of visits.values()) if (item.device === device && item.pmId === pmId) {
+          delete item.work;
+          delete item.returnTo;
+          if (item.tab?.startsWith("g:")) delete item.tab;
+        }
         reset();
         setDenied(scope);
       },
       open(target) {
         if (denied) return;
         const id = newClientId();
-        visits.set(id, { device, pmId, work: new WorkVisit(target, pageId),
+        const key = "groupId" in target ? "g:" + target.groupId : "work";
+        const next = new WorkVisit(target, pageId);
+        if (workerId && target.view === "reports") {
+          const prior = visits.get(pageId);
+          if (prior) prior.returnTo = list?.tabs.get(key)?.work;
+        }
+        visits.set(id, { device, pmId, tab: key, work: next,
           display: { open: true, tab: c.workTab, preview: null, drawer: false } });
         toggleRail(true);
         navigate(parent, false, undefined, id);
@@ -180,14 +207,14 @@ function useWorkVisits(visits: LRUCache<string, PanelVisit>, model: ShellModel, 
       back() {
         const prior = visit.from && visits.peek(visit.from);
         if (prior && prior.device === device && prior.pmId === pmId && prior.workerId) {
-          if (workPlace && prior.work) workPlace.rememberWork(prior.work);
+          workPlace?.rememberWork(prior.returnTo ?? rootVisit(tab));
           return navigate({ view: "worker", id: prior.workerId, ...routeDeviceOf(device) });
         }
-        if (prior && prior.device === device && prior.pmId === pmId) return navigate(parent, false, undefined, visit.from);
+        if (prior && prior.device === device && prior.pmId === pmId && (prior.tab ?? "work") === tab) return navigate(parent, false, undefined, visit.from);
         const id = newClientId();
-        visits.set(id, { device, pmId, work: new WorkVisit({ view: "overview" }) });
+        visits.set(id, { device, pmId, tab, work: rootVisit(tab) });
         navigate(parent, false, undefined, id);
       },
     };
-  }, [device, enabled, completedOnly, hasOpenGroups, idleRevision, online, pmId, pmConversationId, pageId, revision, settings, visit, visits, denied, scope, c.workTab, toggleRail, navigate, workPlace]);
+  }, [device, enabled, completedOnly, hasOpenGroups, idleRevision, online, pmId, pmConversationId, pageId, revision, settings, visit, visits, denied, scope, c.workTab, toggleRail, navigate, workPlace, list, refresh, revokeGroups, workerId, tab]);
 }

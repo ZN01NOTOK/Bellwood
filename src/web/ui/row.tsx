@@ -11,6 +11,7 @@ import { ChevronDown, ChevronRight, ChevronUp, X } from "./target-icons.ts";
 import { TruncatedText } from "./truncated-text.tsx";
 
 export interface RowProps extends Omit<React.ComponentProps<"button">, "type" | "name" | "children"> {
+  groupId?: number;
   name: string;
   state?: TargetState;
   icon?: Icon;
@@ -27,7 +28,7 @@ export interface RowProps extends Omit<React.ComponentProps<"button">, "type" | 
 }
 
 /** One line of any list. Without onClick it is only shown. */
-export function Row({ name, state, icon: RowIcon, end, actions, selected = false, rail = false, project, over = false, disabled = false, className, onClick, ...props }: RowProps) {
+export function Row({ name, groupId, state, icon: RowIcon, end, actions, selected = false, rail = false, project, over = false, disabled = false, className, onClick, ...props }: RowProps) {
   const phone = useMobileShell();
   const inside = (
     <>
@@ -51,6 +52,7 @@ export function Row({ name, state, icon: RowIcon, end, actions, selected = false
       ) : (
         <button
           className="t-row-main"
+          data-rise={groupId}
           aria-current={selected || undefined}
           {...props}
           type="button"

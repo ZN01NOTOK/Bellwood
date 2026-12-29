@@ -34,6 +34,7 @@
   --t-icon-button-tiny: 1.5rem;
   --t-icon-button-row: 1.75rem;
   --t-icon-button-large: 2.25rem;
+  --t-touch-action-space: 52px;
   --t-field-height: 2rem;
   --t-field-pad-x: 0.875rem;
   --t-field-gap: 0.5rem;
@@ -88,6 +89,7 @@
   --t-radius-own-message: 20px;
   --t-radius-menu: 14px;
   --t-radius-menu-row: 8px;
+  --t-radius-tab: 10px;
   --t-radius-code: 18px;
   --t-radius-file: 16px;
   --t-radius-settings-row: 16px;
@@ -118,6 +120,9 @@
   --t-badge: #1852ac;
   --t-disabled: #8c8c8c;
   --t-base: #ffffff;
+  --t-tab-bar: #ebebeb;
+  --t-tab-hover: #dedede;
+  --t-tab-line: #cbcbcb;
   --t-side: #f6f6f6;
   --t-side-edge: #ffffff;
   --t-raised: #ffffff;
@@ -166,6 +171,9 @@
     --t-badge: #7ba5f7;
     --t-disabled: #909090;
     --t-base: #191919;
+    --t-tab-bar: #0f0f0f;
+    --t-tab-hover: #2a2a2a;
+    --t-tab-line: #3d3d3d;
     --t-side: #202020;
     --t-side-edge: #2c2c2c;
     --t-raised: #2a2a2a;
@@ -647,6 +655,7 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
   :root[data-input="pointer"] .t-menu-list > .t-menu-row:hover:not(:active, [data-disabled], [aria-disabled="true"], :disabled) { --t-soft: var(--t-soft-selected); background: var(--t-selected); }
 }
 .t-menu-name { flex: 1; }
+.t-menu-row[data-wrap] .t-menu-name { white-space: normal; overflow-wrap: anywhere; padding-block: 0.25rem; }
 .t-menu-end { flex: none; color: var(--t-soft); }
 .t-menu-row:is([data-disabled], [aria-disabled="true"], :disabled) > :is(.t-menu-end, .t-menu-turn) { color: inherit; }
 /* A row that opens its choices beside it. They start level with it and show about eight, and half a row says that there are more. */
@@ -1241,8 +1250,9 @@ button.t-image[data-state="failed"] { cursor: pointer; }
 .t-chart-wait { position: absolute; inset: 0; }
 
 @media (pointer: coarse) {
-  .t-panel[data-place="side"] > .t-panel-head[data-terminal] { min-height: max(46px, 2.75rem); }
-  .t-panel-head[data-terminal], .t-tabs-head {
+  /* Touch adjustment can redirect corner taps to the next row even outside its bounds. */
+  .t-panel[data-place="side"] > .t-panel-head[data-terminal], .t-tabs-head, .t-panel-tools { min-height: max(var(--t-touch-action-space), 2.75rem); }
+  .t-panel-head[data-terminal], .t-tabs-head, .t-panel-tools {
     /* Leave one pixel between hit areas so fractional taps cannot land on the next action. */
     gap: calc(max(0.5rem, 44px - var(--t-icon-button-size)) + 1px);
     & > .t-icon-button::after { min-width: 44px; min-height: 44px; }
@@ -1272,22 +1282,6 @@ button.t-image[data-state="failed"] { cursor: pointer; }
 .t-qr rect { fill: white; }
 .t-qr path { fill: black; }
 
-.t-tabs-head { padding-left: 0.75rem; }
-.t-tabs, .t-tabs-scroll { display: flex; align-items: center; gap: 0.25rem; flex: 1; min-width: 0; height: 100%; }
-.t-tabs-scroll { overflow-x: auto; scrollbar-width: none; }
-.t-tab { border-radius: var(--t-radius-menu-row); min-width: 4.5rem; height: 2rem; color: var(--t-soft); font: var(--t-type-text); flex: 0 2 auto; display: flex; position: relative; }
-.t-tab[data-on] { min-width: 6rem; color: var(--t-ink); background: var(--t-raised); box-shadow: inset 0 0 0 1px var(--t-rim); flex-shrink: 1; }
-.t-tab > [role="tab"] { border-radius: inherit; cursor: pointer; flex: 1; align-items: center; gap: 0.375rem; min-width: 0; max-width: 9rem; padding: 0 0.125rem 0 0.5rem; display: flex; }
-.t-tab > [role="tab"]:focus-visible { outline: 2px solid var(--t-ink); outline-offset: -2px; }
-.t-tab .t-cut { text-overflow: clip; padding-right: 0.5rem; mask: linear-gradient(270deg, transparent, black 0.5rem); }
-.t-tab[data-on]:not([data-fixed]) > [role="tab"] { max-width: 11rem; padding-right: 1.75rem; }
-.t-tab > button:last-child:not(:first-child) { position: absolute; top: calc(50% - 12px); right: 0.25rem; width: 24px; height: 24px; }
-.t-tab:not([data-on]):active { background: var(--t-press); color: var(--t-ink); }
-@media (hover: hover) {
-  .t-tab:not([data-on]):hover:not(:active) { background: var(--t-hover); color: var(--t-ink); }
-}
-.t-tab[data-fixed] { flex: none; min-width: 0; }
-.t-tab[data-fixed] > [role="tab"] { padding-left: 0.625rem; }
 .t-panel[data-place="side"] > .t-panel-head { height: auto; min-height: 2.75rem; overflow-wrap: anywhere; }
 .t-panel[data-place="side"] > .t-panel-body { --t-header-under: 0rem; }
 
@@ -1298,3 +1292,84 @@ button.t-image[data-state="failed"] { cursor: pointer; }
 .t-float:has(.t-menu-facts) > [data-scrolls] { padding: var(--t-menu-pad); }
 .t-float:has(.t-menu-facts) .t-menu-end { flex: 1; text-align: right; }
 .t-float:has(.t-menu-facts) .t-menu-name { flex: none; }
+
+.t-panel-group { align-self: start; max-width: 100%; padding: 0 1.25rem 0.5rem; font: var(--t-type-text); color: var(--t-soft); cursor: pointer; overflow-wrap: anywhere; text-align: left; }
+.t-panel-group:hover { color: var(--t-ink); }
+.t-panel-tools { display: flex; justify-content: end; padding: 0.25rem var(--t-header-pad-end) 0; }
+.t-tabs-head { height: 2.75rem; padding: 0 0.5rem; background: var(--t-tab-bar); }
+.t-tabs, .t-tabs-track { display: flex; min-width: 0; flex: 1; height: 100%; align-items: end; }
+.t-tabs-scroll { display: flex; }
+.t-tabs-scroll[data-overflow] { overflow-x: auto; scrollbar-width: none; scroll-snap-type: x mandatory; }
+.t-tabs-scroll::after { content: ""; flex: none; width: var(--tail); }
+.t-tab, .t-rising { position: relative; flex: none; width: var(--slot); height: 2.25rem; font: var(--t-type-text); color: var(--t-body); scroll-snap-align: start; }
+.t-tab[data-fixed] { width: auto; }
+@media not (pointer: coarse) {
+  .t-tabs-head > .t-icon-button { align-self: end; margin-bottom: 0.125rem; }
+}
+.t-tab[data-on], .t-rising { color: var(--t-ink); }
+.t-sheet { position: absolute; inset: 0; border-radius: var(--t-radius-tab) var(--t-radius-tab) 0 0; pointer-events: none; }
+.t-tab[data-on] .t-sheet, .t-tabs:has([data-landing]) .t-tab[data-fixed] .t-sheet { background: var(--t-base); }
+.t-tab[data-on] .t-sheet::before, .t-tab[data-on] .t-sheet::after { position: absolute; bottom: 0; content: ""; width: 0.5rem; height: 0.5rem; }
+.t-tab[data-on] .t-sheet::before { right: 100%; border-bottom-right-radius: var(--t-radius-pill); box-shadow: 0.25rem 0.25rem var(--t-base); }
+.t-tab[data-on] .t-sheet::after { left: 100%; border-bottom-left-radius: var(--t-radius-pill); box-shadow: -0.25rem 0.25rem var(--t-base); }
+.t-tab:not([data-on]):has(+ .t-tab:not([data-on]))::after { position: absolute; right: 0; top: 25%; height: 50%; width: 1px; content: ""; background: var(--t-tab-line); }
+:is(.t-tab, .t-rising) > [role="tab"] { position: relative; display: flex; width: 100%; height: 100%; gap: 0.375rem; align-items: center; padding: 0 1.75rem 0 0.625rem; cursor: pointer; overflow: hidden; }
+.t-tab[data-fixed] > [role="tab"] { padding-inline: 0.75rem; }
+.t-tab > [role="tab"]:focus-visible { outline: 2px solid var(--t-ink); outline-offset: -2px; border-radius: var(--t-radius-tab); }
+.t-tab-name { white-space: nowrap; overflow: hidden; padding-right: 0.5rem; mask: linear-gradient(270deg, transparent, black 0.5rem); }
+.t-tab-name:has(> span) { display: flex; flex-wrap: wrap; height: 1.25rem; }
+.t-tab-name > span { white-space: pre; color: var(--t-soft-press); }
+.t-tab[data-fixed] .t-tab-name { padding-right: 0; mask: none; }
+.t-slot[data-waiting] { position: relative; }
+.t-slot[data-waiting]::after { content: ""; position: absolute; top: 0; right: 0; background: var(--t-badge); width: 0.375rem; height: 0.375rem; border-radius: var(--t-radius-pill); }
+:is(.t-tab, .t-rising) > .t-icon-button { position: absolute; top: calc(50% - 12px); right: 0.25rem; width: 24px; height: 24px; }
+.t-tab:not([data-on]) > .t-icon-button { visibility: hidden; }
+@media (hover: hover) {
+  .t-tab:not([data-on]):hover { background: var(--t-tab-hover); border-radius: var(--t-radius-tab); }
+  .t-tab:hover > .t-icon-button { visibility: visible; }
+}
+@media (pointer: coarse) {
+  .t-tabs-head { padding-inline: max(8px, 0.5rem); }
+  .t-panel-tools { align-items: center; padding-top: 0; }
+  .t-tabs-scroll { height: 100%; align-items: end; }
+  .t-tab, .t-rising { height: 44px; }
+  :is(.t-tab:not([data-fixed]), .t-rising) > [role="tab"] { padding-right: var(--t-touch-action-space); }
+  .t-tab[data-on]:not([data-fixed]) > [role="tab"] {
+    width: calc(100% - var(--t-touch-action-space));
+    margin-right: var(--t-touch-action-space);
+    padding-right: 0;
+  }
+  :is(.t-tab[data-on], .t-rising) > .t-icon-button {
+    width: 44px;
+    height: 44px;
+    inset: auto 4px 4px auto;
+    padding: 8px 0 0 20px;
+  }
+  .t-tab[data-on] > .t-icon-button::after { width: 100%; height: 100%; }
+}
+@media (prefers-color-scheme: dark) {
+  .t-tabs-head { box-shadow: inset 0 -1px var(--t-tab-line); }
+  .t-tab[data-on] .t-sheet { box-shadow: inset 0 1px var(--t-tab-line), inset 1px 0 var(--t-tab-line), inset -1px 0 var(--t-tab-line); }
+}
+.t-tab[inert] { width: 0; overflow: hidden; }
+.t-tab[data-landing="returning"] :is(.t-sheet, .t-icon-button) { visibility: hidden; }
+.t-rising .t-sheet { display: none; }
+.t-tabs[data-rise] .t-tab { transition: none; }
+[role="tabpanel"][data-still] .t-row:hover { --t-hover: transparent; }
+.t-tab-flight, .t-tab-cover, .t-tab-wipe, .t-rising { position: fixed; pointer-events: none; }
+.t-tab-flight { inset: 0; z-index: 4; }
+.t-tab-cover, .t-tab-wipe { background: var(--t-base); overflow: hidden; list-style: none; }
+.t-tab-wipe { box-shadow: 0 0 8px 8px var(--t-base); }
+.t-rising { overflow: hidden; }
+.t-rising .t-tab-name:has(> span) { flex-wrap: nowrap; }
+.t-rising .t-tab-name > span { flex: none; }
+.t-rising .t-tab-name > span:first-of-type:not(:only-of-type) { overflow: hidden; color: inherit; }
+.t-rising .t-tab-name > span:nth-of-type(2):not(:last-child) { display: flex; overflow: hidden; justify-content: end; color: inherit; }
+.t-rising .t-slot:first-child { position: absolute; }
+.t-rising .t-row-end { position: absolute; right: var(--t-row-pad-x); top: 50%; transform: translateY(-50%); }
+@media (prefers-reduced-motion: no-preference) {
+  .t-tabs:not([data-rise], [data-sizing]) .t-tabs-scroll .t-tab:not([data-landing]) { transition: width var(--t-motion-turn); }
+  @starting-style {
+    .t-tabs:not([data-rise], [data-sizing]) .t-tabs-scroll .t-tab:not([data-landing]) { width: 0; overflow: hidden; }
+  }
+}

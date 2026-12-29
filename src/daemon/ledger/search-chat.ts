@@ -1,3 +1,4 @@
+import { win32 } from "node:path";
 import { ATTACHMENTS_HEADING, attachmentsOf, splitAgentText, type Attachment } from "../../shared/attachments.ts";
 import { askOf, isHandoverTraffic, systemEventOf, type AskMeta, type Message, type TaskDecision } from "../../shared/domain.ts";
 import { feishuOriginOf } from "../../shared/feishu.ts";
@@ -5,6 +6,7 @@ import { splitAskCardText } from "../../shared/hub-limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import type { RouterDecisionItem } from "../../shared/router.ts";
 import type { Db } from "../store/index.ts";
+import { UPLOAD_ID } from "../uploads.ts";
 import { approvalLabels, approvalStatusLabel, stepSource } from "./ask-history.ts";
 import { routerAskStatus, stepAskStatus } from "./pending-asks.ts";
 import { routerDecisionText, resolveWakeupRef, toRouterItem, type RouterItemDbRow } from "./router.ts";
@@ -39,9 +41,50 @@ function withNames(text: string, attachments: Attachment[]): string {
   return [text, ...attachments.map(a => a.name.split(/[\\/]/u).at(-1))].filter(Boolean).join("\n");
 }
 
-function readableNote(note: string): string {
-  const { text, attachments } = splitAgentText(note);
-  return withNames(text.split(ATTACHMENTS_HEADING, 1)[0]!, attachments);
+function uploadEntry(line: string) {
+  const raw = line.replace(/^\s*[-*+]\s+/u, "");
+  const fence = /^`+/u.exec(raw)?.[0] ?? "";
+  if (!win32.isAbsolute(raw.slice(fence.length))) return;
+  const [file] = splitAgentText(`${ATTACHMENTS_HEADING}\n${line}`).attachments;
+  const end = fence ? raw.indexOf(fence, fence.length) : -1;
+  const path = file?.path ?? raw.slice(fence.length, end < 0 ? undefined : end);
+  const { dir, base, root } = win32.parse(path);
+  if (!base || dir === root) return;
+  const suffix = file || end < 0 ? "" : raw.slice(end + fence.length);
+  const folder = win32.dirname(dir);
+  return {
+    folder: path.startsWith("/") ? folder : win32.normalize(folder).toLowerCase(),
+    known: !!file || UPLOAD_ID.test(win32.basename(dir)),
+    wrapped: line.startsWith("- `"),
+    text: (file?.name ?? base) + suffix,
+  };
+}
+
+export function searchableAttachmentText(note: string): string {
+  if (!note.includes(ATTACHMENTS_HEADING)) return note;
+  const lines = note.split(/\r?\n/u);
+  const result: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const heading = lines[i]!;
+    if (!heading.trimEnd().endsWith(ATTACHMENTS_HEADING)) {
+      result.push(heading);
+      continue;
+    }
+    const start = i;
+    while (/^\s*(?:[-*+]\s+|`*(?:[a-z]:)?[\\/])/iu.test(lines[i + 1] ?? "")) i++;
+    const entries = lines.slice(start + 1, i + 1).map(uploadEntry);
+    const roots = new Set(entries.flatMap(entry => entry?.known ? [entry.folder] : []));
+    // Without a valid upload id, only the first explicitly wrapped path can establish a root.
+    const first = entries[0];
+    if (!roots.size && first?.wrapped) roots.add(first.folder);
+    if (!roots.size) {
+      result.push(lines.slice(start, i + 1).join("\n"));
+      continue;
+    }
+    const items = entries.map((entry, index) => entry && roots.has(entry.folder) ? entry.text : lines[start + index + 1]);
+    result.push(heading.slice(0, heading.lastIndexOf(ATTACHMENTS_HEADING)) + items.join("\n"));
+  }
+  return result.join("\n");
 }
 
 function visible(m: Message): boolean {
@@ -56,18 +99,12 @@ function noticeRef(m: Message): string | null {
   return event.ref;
 }
 
-function delivered(m: Message): boolean {
+export function delivered(m: Pick<Message, "status" | "meta">): boolean {
   return m.status === "delivered" || m.status === "processing" || m.status === "replied" ||
     (m.status === "stopped" && m.meta?.deliveryConfirmed === true);
 }
 
 const UNKNOWN = "拍板记录，决定人未确认";
-
-function noticeText(m: Message): string {
-  const at = m.text.indexOf(ATTACHMENTS_HEADING);
-  if (at < 0) return m.text;
-  return m.text.slice(0, at) + readableNote(m.text.slice(at));
-}
 
 // Only the delivered text is readable after retention. A legacy question can itself contain note delimiters.
 function verifiedNote(m: Message, ask: AskMeta, notice: Message): string | undefined {
@@ -77,7 +114,7 @@ function verifiedNote(m: Message, ask: AskMeta, notice: Message): string | undef
   const questions = split && split.ok ? [split.card.question, raw] : [raw];
   for (const question of questions) {
     if (notice.text === routerDecisionText(question, ask.chosenOption ?? null, note)) {
-      return readableNote(notice.text.slice(notice.text.length - note.length));
+      return searchableAttachmentText(notice.text.slice(notice.text.length - note.length));
     }
   }
 }
@@ -97,7 +134,7 @@ function plain(m: Message, pm: boolean): SearchChat | null {
   if (m.sender === "agent") return { ...base, where: "pm" };
   if (systemEventOf(m)?.event === "session.renewed") return { ...base, where: "handover" };
   if (pm && delivered(m) && noticeRef(m)) {
-    return { ...base, where: "pm", noticeId: m.id, label: `${UNKNOWN}（原卡关联不可确认，可能重复）`, text: noticeText(m) };
+    return { ...base, where: "pm", noticeId: m.id, label: `${UNKNOWN}（原卡关联不可确认，可能重复）`, text: searchableAttachmentText(m.text) };
   }
   return null;
 }
@@ -220,8 +257,8 @@ function answerOf(card: Card, pm: boolean): SearchChat["answer"] {
   const note = ask.gateRef || item ? status.note : null;
   const shown = pm && notice && delivered(notice) ? notice : undefined;
   const verified = shown && !item ? verifiedNote(m, ask, shown) : undefined;
-  const detail = note && pm ? readableNote(note) : verified ?? "";
-  const unparsed = shown && !item && verified === undefined ? `${cardLabels.raw}：\n${noticeText(shown)}` : "";
+  const detail = note && pm ? searchableAttachmentText(note) : verified ?? "";
+  const unparsed = shown && !item && verified === undefined ? `${cardLabels.raw}：\n${searchableAttachmentText(shown.text)}` : "";
   const hint = !pm && note ? cardLabels.hint :
     !detail && !unparsed && ask.answerNote ? cardLabels.missing : "";
   const source = by === "user" ? "用户答复" : by === "pm" ? "PM 定案" : UNKNOWN;

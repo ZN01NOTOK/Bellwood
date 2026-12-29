@@ -1,3 +1,6 @@
+import { useMemo } from "react";
+import { WorkGroupIcon } from "../../../ui/target-icons.ts";
+import { homeLines } from "../work/group-order.ts";
 import { TabPlace } from "../../../tab-state.ts";
 import type { ReactNode } from "react";
 import type { ShellModel } from "../../../components/WorkPanelShell.tsx";
@@ -22,15 +25,29 @@ const names: Record<string, string> = {
 export function PanelTabs({ tabs, model, leading, children, onHide }: {
   tabs: RightColumnState["tabs"]; model: ShellModel; leading: ReactNode; children: ReactNode; onHide: () => void;
 }) {
+  const groups = useMemo(() => {
+    const map = new Map<number, { title: string; waiting: boolean }>();
+    for (const line of homeLines(tabs.workers, false)) {
+      if (line.kind === "group") map.set(line.groupId, { title: line.name, waiting: line.fact.state === "needsYou" });
+    }
+    return map;
+  }, [tabs.workers]);
   const items = tabs.keys.map(key => {
-    if (!key.startsWith("w:")) return { key, title: names[key] ?? tabs.list.tabs.get(key)?.preview?.file.name ?? tabs.position.preview?.file.name ?? "File" };
+    const place = key === tabs.key ? tabs.position : tabs.list.tabs.get(key);
+    const identity = place?.id ?? key;
+    if (key.startsWith("g:")) {
+      const id = Number(key.slice(2));
+      const group = groups.get(id);
+      return { key, identity, title: group?.title ?? (place?.groupName ?? "Group") + " G" + id, mark: <WorkGroupIcon />, waiting: group?.waiting };
+    }
+    if (!key.startsWith("w:")) return { key, identity, title: names[key] ?? tabs.list.tabs.get(key)?.preview?.file.name ?? tabs.position.preview?.file.name ?? "File" };
     const id = Number(key.slice(2));
     const view = model.state.conversations[id];
     const title = view?.conversation.kind === "worker" && view.conversation.pmId === tabs.list.pmId ? view.conversation.title : "Worker";
-    return { key, title, mark: <Mark device={model.current.key} id={id} /> };
+    return { key, identity, title, mark: <Mark device={model.current.key} id={id} /> };
   });
   return (
-    <TargetTabs items={items} selected={tabs.key} onPick={tabs.open} onRemove={tabs.close} onHide={onHide} leading={leading}>
+    <TargetTabs key={tabs.owner} items={items} selected={tabs.key} onPick={tabs.open} onRemove={tabs.close} onHide={onHide} leading={leading}>
       {tabs.overflow && <Strip>100 tabs open. Close one to keep this tab.</Strip>}
       <TabPlace.Provider key={tabs.owner + tabs.key} value={tabs.position}>{children}</TabPlace.Provider>
     </TargetTabs>

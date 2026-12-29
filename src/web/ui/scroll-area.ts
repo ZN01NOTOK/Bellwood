@@ -17,11 +17,13 @@ function watchEdges(area: HTMLElement): () => void {
     const fade = UI_TARGET.rhythmRem.scroll.fade * readRootRemPx();
     const part = (hidden: number) => String(Math.round(Math.min(Math.max(hidden, 0) / fade, 1) * 100) / 100);
     const top = restingTop(area);
+    const bottom = scrollRange(area) - top;
+    const { scrollLeft, scrollWidth, clientWidth, offsetWidth } = area;
     write("--more-top", part(top));
-    write("--more-bottom", part(scrollRange(area) - top));
-    write("--more-left", part(area.scrollLeft));
-    write("--more-right", part(area.scrollWidth - area.clientWidth - area.scrollLeft));
-    write("--bar", `${area.offsetWidth - area.clientWidth}px`);
+    write("--more-bottom", part(bottom));
+    write("--more-left", part(scrollLeft));
+    write("--more-right", part(scrollWidth - clientWidth - scrollLeft));
+    write("--bar", `${offsetWidth - clientWidth}px`);
   };
   const sizes = new ResizeObserver(mark);
   const watchParts = () => {

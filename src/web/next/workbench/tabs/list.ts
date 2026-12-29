@@ -1,3 +1,4 @@
+import { newClientId } from "../../../format.ts";
 import type { WorkPanelPreview } from "../../../file-preview-host.tsx";
 import type { FilesLocation } from "../../../components/ProjectFilesPanel.tsx";
 import { isInfoPage } from "../../../info-rows.ts";
@@ -8,6 +9,9 @@ import type { PageRoute } from "../../../workbench-nav.ts";
 export class Place {
   readonly preview: WorkPanelPreview | undefined;
   constructor(preview?: WorkPanelPreview) { this.preview = preview; }
+  readonly id = newClientId();
+  groupName?: string;
+  nameGroup(name: string) { this.groupName = name; }
   readonly values = new Map<string, unknown>();
   rememberWork(visit: WorkVisit) { this.work = visit; }
   rememberFiles(location: FilesLocation) { this.files = location; }
@@ -31,9 +35,15 @@ export function newList(device: string, pmId: number, createdAt: number): TabLis
   return { device, pmId, createdAt, tabs: new Map(pmId ? [["work", new Place()]] : []), recent: [] };
 }
 
-export function activate(list: TabList, key: string, place = new Place(), select = true) {
+export function activate(list: TabList, key: string, place = new Place(), select = true, after?: string) {
   if (!list.tabs.has(key) && list.tabs.size >= PANEL_TABS_MAX + Number(!!list.pmId)) return false;
-  if (!list.tabs.has(key)) list.tabs.set(key, place);
+  if (!list.tabs.has(key)) {
+    if (after && list.tabs.has(after)) {
+      const entries = [...list.tabs];
+      entries.splice(entries.findIndex(([k]) => k === after) + 1, 0, [key, place]);
+      list.tabs = new Map(entries);
+    } else list.tabs.set(key, place);
+  }
   if (select && list.recent[0] !== key) list.recent = [key, ...list.recent.filter(k => k !== key)];
   return true;
 }
@@ -52,7 +62,7 @@ export function routeKey(route: PageRoute | null, tab?: string) {
 
 const STORAGE = "bellwood.panel-tabs";
 const valid = (key: string) => typeof key === "string" && (["work", "files", "terminal", "draft"].includes(key) ||
-  /^w:[1-9]\d*$/.test(key) && Number.isSafeInteger(Number(key.slice(2))) ||
+  /^[wg]:[1-9]\d*$/.test(key) && Number.isSafeInteger(Number(key.slice(2))) ||
   key.startsWith("p:") && isInfoPage(key.slice(2)) && !["p:model", "p:persona"].includes(key));
 
 export function readLists() {
@@ -60,9 +70,9 @@ export function readLists() {
   try {
     for (const { device, pmId, createdAt, keys, recent } of JSON.parse(sessionStorage.getItem(STORAGE) ?? "[]")) {
       if (typeof device !== "string" || !Number.isSafeInteger(pmId) || pmId < 1 || !Number.isSafeInteger(createdAt) ||
-        !Array.isArray(keys) || !Array.isArray(recent) || !keys.every(valid) || !recent.every(valid)) return new Map<string, TabList>();
+        !Array.isArray(keys) || !Array.isArray(recent)) continue;
       const list = newList(device, pmId, createdAt);
-      for (const key of keys) activate(list, key);
+      for (const key of keys.filter(valid)) activate(list, key);
       list.recent = [...new Set<string>(recent)].filter(k => list.tabs.has(k));
       all.set(ownerOf(device, pmId, createdAt), list);
     }

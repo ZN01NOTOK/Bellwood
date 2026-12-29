@@ -8,6 +8,7 @@ import { TargetPanel } from "../../../ui/panel.tsx";
 import { GroupTitle, Row } from "../../../ui/row.tsx";
 import { Strip } from "../../../ui/strip.tsx";
 import { useNow } from "../../../useNow.ts";
+import { useUnsavedGuard } from "../../../unsaved-guard.tsx";
 import { useWorkPlace } from "../../../useWorkAnchor.ts";
 import { localMidnight } from "../../../work-panel-model.ts";
 import type { WorkAccess } from "../../../work-visit.ts";
@@ -42,6 +43,7 @@ export function ProjectWorkHome({ access, workers, graphs, deviceName, onClose, 
 export function WorkHome({ access, workers, graphs = [], deviceName, onClose, onOpenWorker, needs }: HomeProps & {
   needs?: ReturnType<typeof useNeedsYou>;
 }) {
+  const { guard } = useUnsavedGuard();
   const recent = useWorkPage(access, access ? { window: "recent", limit: RECENT_WORK_ROWS } : null);
   const groups = useWorkPage(access, access?.hasOpenGroups ? { window: "idle" } : null);
   const list = access?.hasOpenGroups ? groups : undefined;
@@ -102,7 +104,7 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
             ))}
             {lines.map((line) => line.kind === "group" ? (
               <li key={line.key} ref={rowRef(line.key)}>
-                <Row name={line.name} state={line.fact.state} end={line.fact.end || undefined} onClick={access ? () => access.open({ view: "group", groupId: line.groupId }) : undefined} />
+                <Row groupId={line.groupId} name={line.name} state={line.fact.state} end={line.fact.end || undefined} onClick={access ? () => guard(() => access.open({ view: "group", groupId: line.groupId })) : undefined} />
               </li>
             ) : (
               <MemberRow key={line.key} name={line.name} state={line.fact.state} end={line.fact.end} timed={line.fact.timed} conversationId={line.conversationId} markRow={rowRef(line.key)} onOpenWorker={onOpenWorker} />

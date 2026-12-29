@@ -43,7 +43,7 @@ export function GroupActivity({ access, groupId, workers, deviceName, onBack, on
   const { open } = access;
   const openReport = useMemo(() => ({ messageId, workerId }: GroupReport) => open({ view: "original", groupId, messageId, workerId }), [open, groupId]);
   return (
-    <TargetPanel title={`Group activity G${groupId}`} bodyRef={bodyRef} onBack={onBack} onClose={onClose}>
+    <TargetPanel title="Activity" bodyRef={bodyRef} onBack={onBack} onClose={onClose}>
       {!list.first && <WorkUnread online={access.online} deviceName={deviceName} failed={list.failed ? "Can’t load this group" : null} onRetry={list.retry} />}
       {list.first && days.length === 0 && <Empty>No activity</Empty>}
       <MoreFailed list={list} side="previous" />

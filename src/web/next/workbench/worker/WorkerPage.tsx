@@ -44,7 +44,7 @@ function useSubject({ state, current }: ShellModel, c: ShellContent, content: Wo
   const isLookedUp = view !== undefined && access?.pmId === view.conversation.pmId && workerId !== null && !isSideChat && !findBoundTaskNode(c.railGraphs, workerId);
   const records = useWorkPage(access, isLookedUp ? { window: "workers", search: `#${workerId}` } : null);
   const record = isLookedUp && records.first?.kind === "workers" ? records.first.items.find((item) => item.conversationId === id && item.workerId === workerId) : undefined;
-  const group = record?.taskGroup;
+  const group = !isSideChat && !access?.completedOnly && !access?.denied ? meta?.taskGroup ?? record?.taskGroup : undefined;
   const isReadonly = isSideChat || line?.readonly === true;
   const subject: WorkerSubject = {
     key: id === null ? "" : c.keyOf(id),
@@ -72,6 +72,7 @@ function useSubject({ state, current }: ShellModel, c: ShellContent, content: Wo
   return {
     subject,
     retryRecords: isLookedUp && access?.online && records.failed ? records.retry : null,
+    group: group && access ? { name: group.name + " G" + group.id, open: () => access.open({ view: "group", groupId: group.id }) } : undefined,
     openReports: access && group && record?.latestReport ? () => access.open({ view: "reports", groupId: group.id, workerId: record.workerId }) : undefined,
   };
 }
@@ -88,7 +89,7 @@ export function WorkerPage({ content, model, shell, sideChats, onOpenWorker, cha
   const { guard } = useUnsavedGuard();
   const { current, fleet, hub } = model;
   const { writable } = useDeviceRead(current.key);
-  const { subject: found, retryRecords, openReports } = useSubject(model, shell, content);
+  const { subject: found, retryRecords, openReports, group } = useSubject(model, shell, content);
   const subject: WorkerSubject = content.kind === "worker" ? found
     : { ...found, key: sideChatDraftKey(content.draft.deviceKey, content.draft.pmId), kind: "draft", title: "Side chat", state: null };
   const source: WorkerChatSource = content.kind === "side-chat-draft" ? { kind: "draft" }
@@ -97,6 +98,7 @@ export function WorkerPage({ content, model, shell, sideChats, onOpenWorker, cha
   return (
     <WorkerPane
       subject={subject}
+      group={group && { name: group.name, open: () => guard(group.open) }}
       ready={content.kind === "side-chat-draft" || shell.workerView !== undefined}
       retryRecords={retryRecords}
       sideChats={sideChats}

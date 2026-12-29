@@ -49,7 +49,7 @@ export const WorkPage = memo(function WorkPage({ workers, graphs, pmId, onOpenCa
     case "step":
       return <RunningGraph key={pageId} target={target} graphs={graphs ?? []} access={access} workers={workers} deviceName={deviceName} onOpenCard={onOpenCard} onNeedWorkers={onNeedWorkers} onOpenWorker={onOpenWorker} onBack={onBack} onClose={onClose} />;
     case "group":
-      return <GroupMembers key={pageId} access={access} workers={workers} deviceName={deviceName} onBack={onBack} onClose={onClose} groupId={target.groupId} onOpenWorker={onOpenWorker} />;
+      return <GroupMembers key={pageId} access={access} workers={workers} deviceName={deviceName} onClose={onClose} groupId={target.groupId} onOpenWorker={onOpenWorker} />;
     case "activity":
       return <GroupActivity key={pageId} access={access} workers={workers} deviceName={deviceName} onBack={onBack} onClose={onClose} groupId={target.groupId} />;
     case "reports":

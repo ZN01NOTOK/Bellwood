@@ -199,8 +199,10 @@ void it("applies desktop project and Work row fills on the first frame of pointe
   const group = row("Checks G");
   const fill = await checkRowHover(page, group);
   await group.click();
+  await page.getByRole("tab", { name: /^Checks G\d+$/, selected: true }).waitFor();
   await checkRowHover(page, row("First check"));
-  await side.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("tab", { name: "Work", exact: true }).click();
+  assert.equal(await side.getByRole("textbox", { name: "Search work history" }).inputValue(), "Checks");
   assert.equal(await checkRowHover(page, group), fill);
 });
 

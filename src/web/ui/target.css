@@ -14,6 +14,7 @@
   --t-row-between: 0.125rem;
   --t-group-title-height: 1.75rem;
   --t-group-title-above: 0.75rem;
+  --t-group-title-project-above: 0.5rem;
   --t-group-title-fill: 1.5rem;
   --t-settings-row-min-height: 3rem;
   --t-settings-row-pad-x: 0.75rem;
@@ -473,6 +474,11 @@ button.t-row-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
 .t-row[data-selected] .t-row-main { --t-soft: var(--t-soft-selected); background: var(--t-selected); color: var(--t-ink); }
 .t-row[data-selected][data-rail] .t-row-main { background: var(--t-selected-row); box-shadow: var(--t-shadow-selected-row); }
 .t-row-actions { position: relative; display: flex; grid-column: 3 / -1; grid-row: 1; justify-self: end; margin: 0 0.125rem 0 var(--t-row-gap); }
+/* Project actions use the full row, including the gap between fills. */
+.t-row[data-project] { min-height: var(--t-icon-button-row); }
+.t-row[data-project] .t-row-actions { margin-block: calc(var(--t-row-between) / -2); }
+.t-row[data-project] :is([data-icon="Pin"], [data-icon="PinFilled"]) { width: var(--t-icon-small); height: var(--t-icon-small); stroke-width: var(--t-icon-thin); }
+:is(.t-row[data-project], .t-group[data-small]) .t-icon-button::after { content: ""; position: absolute; inset: 0; width: auto; height: auto; transform: none; }
 @media (hover: hover) {
   .t-row:not([data-selected]):hover button.t-row-main:not(:active, [aria-disabled="true"]) { background: var(--t-hover); }
   .t-row:not([data-phone], :hover, :has(:focus-visible, [aria-expanded="true"])) .t-row-actions { clip-path: inset(50%); }
@@ -496,8 +502,8 @@ button.t-row-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
   color: var(--t-ink);
   font: var(--t-type-text);
 }
-.t-group[data-small] { color: var(--t-soft); font: var(--t-type-small-title); }
-.t-group[data-small] .t-slot > svg { width: 0.875rem; height: 0.875rem; }
+.t-group[data-small] { margin-top: var(--t-group-title-project-above); color: var(--t-soft); font: var(--t-type-note); }
+.t-group[data-small] .t-slot > svg { width: var(--t-icon-small); height: var(--t-icon-small); stroke-width: var(--t-icon-thin); }
 .t-group[data-flush] { margin-top: 0; }
 /* The whole line takes the press, and only the name and its chevron are filled. */
 .t-group-toggle {

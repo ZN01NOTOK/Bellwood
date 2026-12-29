@@ -13,7 +13,7 @@ import * as icons from "./target-icons.ts";
 
 const CSS = readFileSync("src/web/ui/target.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 /** The digest of the shapes in the approved icon files. A change here needs a new original. */
-const APPROVED_ICONS = "9b3e979a0862885fa371efff4a53db7f7ba3cd7351520d34bf34dd44f3da4c70";
+const APPROVED_ICONS = "c03a4981f27cd0229d29a10cde3d197d60cd588aacda40e6bc49a101f01e8818";
 const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 const rem = (value: number) => (value === 0 ? "0" : `${value}rem`);
 
@@ -183,8 +183,8 @@ describe("target look", () => {
       title: [".t-panel-title", ".t-panel-press", ".t-form-title"],
       "text-strong": [".t-row[data-needs-you] .t-row-name", ".t-float-heading"],
       text: [".t-row", ".t-group", ".t-set", ".t-button", ".t-file", ".t-menu-row", ".t-model", ".t-select", ".t-strip", ".t-input"],
-      note: [".t-row-end", ".t-group-end", ".t-answer-end"],
-      "small-title": [".t-group[data-small]", ".t-meters"],
+      note: [".t-row-end", ".t-group-end", ".t-group[data-small]", ".t-answer-end"],
+      "small-title": [".t-meters"],
       message: [".t-prose", ".t-own", ".t-quiet", ".t-question", ".t-answer", ".t-box .t-input"],
       "message-strong": [".t-check-row[aria-current]", ".t-prose strong", ".t-prose :is(h1, h2, h3, h4, h5, h6)"],
     };

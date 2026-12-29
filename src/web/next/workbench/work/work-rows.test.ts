@@ -42,6 +42,8 @@ it("follows the live list, unless that says the Worker is over before the group 
 
 it("checks a Worker that says its work is done, and none that gave up, failed or was cancelled", () => {
   const ended = (over: Partial<GroupMember>) => endedFact(memberOf(1, { status: "ended", endedAt: at(24, 14, 32), ...over }), NOW);
+  expect(ended({ latestReport: report, outcome: "ended" })).toEqual({ end: "14:32" });
+  expect(ended({ latestReport: report, outcome: "cancelled" })).toEqual({ end: "Cancelled" });
   expect(ended({ latestReport: report })).toEqual({ state: "done", end: "14:32" });
   expect(ended({ latestReport: { ...report, reportedCommit: "7c1e0f4" } })).toEqual({ state: "done", end: "14:32" });
   expect(ended({ latestReport: { ...report, reportedVerdict: "PASS" } })).toEqual({ state: "done", end: "14:32" });

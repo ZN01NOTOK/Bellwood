@@ -13,7 +13,7 @@ import {
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { isRewoundMessage } from "../../shared/rewind.ts";
 import { ordinaryWorkerSql } from "./group-status.ts";
-import { workerLineText } from "../../shared/worker.ts";
+import { plainReportOf, workerLineText } from "../../shared/worker.ts";
 import { getAgentSession, type Db } from "../store/index.ts";
 import {
   assembleBudgetedPreamble,
@@ -127,8 +127,8 @@ function reportsAfterOf(db: Db, conversationId: ConversationId, cut: MessageId):
     .flatMap((row) => {
       const meta = workerEventOf(toMessage(row));
       if (meta === null) return [];
-      const natural = !!row.ordinary && meta.status === "unformatted" && !meta.reviewFact;
-      const line = workerLineText({ ...meta, natural, summary: null }).replace(/^Worker/, "");
+      const plain = plainReportOf(meta, !!row.ordinary);
+      const line = workerLineText({ ...meta, plain, summary: null }).replace(/^Worker/, "");
       const where = `${HUB_COMMAND} worker show ${meta.workerId}${meta.event === "report" ? " --report" : ""}`;
       return [`- #${meta.workerId}${line}，全文 \`${where}\``];
     });

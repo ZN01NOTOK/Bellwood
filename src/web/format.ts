@@ -1,5 +1,7 @@
 import {
   MAX_NAME_CHARS,
+  plainReportOf,
+  PLAIN_REPORT_LABELS_EN,
   PM_ARCHIVE_RETENTION_MS,
   PRODUCT_NAME,
   truncateChars,
@@ -125,7 +127,9 @@ export function workerLineParts(line: { title: string; event: WorkerEvent; statu
   state: string;
   detail: string;
 } {
-  const state = line.event === "report" ? WORKER_REPORT_LABELS[line.status ?? "unformatted"] : WORKER_EVENT_LABELS[line.event];
+  const plain = plainReportOf(line);
+  const state = line.event !== "report" ? WORKER_EVENT_LABELS[line.event] :
+    plain ? PLAIN_REPORT_LABELS_EN[plain] : WORKER_REPORT_LABELS[line.status ?? "unformatted"];
   const detail = line.summary === null ? "" : truncateChars(line.summary.replace(/\s+/g, " ").trim(), WORKER_LINE_SUMMARY_CHARS);
   return { title: line.title, state: line.event === "started" && line.readonly ? `${state} read-only` : state, detail };
 }

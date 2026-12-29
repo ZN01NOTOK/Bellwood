@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import {
+  PLAIN_REPORT_LABELS_EN,
   checkMemoryEnvEntries,
   checkMemoryEnvKey,
   memoryOwnerKey,
@@ -183,7 +184,7 @@ export function recentWorkerStatusView(worker: WorkerRoleRecentWorker): RecentWo
   if (cached !== undefined) return cached;
   let result: RecentWorkerStatusView;
   if (worker.reportStatus === "unformatted") {
-    result = { iconStatus: null, stateText: worker.natural === false ? "Invalid report" : "Reported", stateTone: "neutral" };
+    result = { iconStatus: null, stateText: PLAIN_REPORT_LABELS_EN[worker.plain ?? "returned"], stateTone: "neutral" };
   } else if (worker.reportStatus === "gave_up") {
     result = { iconStatus: "failed", stateText: "Gave up", stateTone: "danger" };
   } else if (worker.reportStatus === "problem") {

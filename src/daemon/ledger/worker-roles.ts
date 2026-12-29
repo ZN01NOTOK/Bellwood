@@ -1,11 +1,10 @@
-import { latestWorkerResultSql, ordinaryWorkerSql } from "./group-status.ts";
+import { currentWorkerResult } from "./worker-result.ts";
 import { pauseRoleTriggersIn } from "./trigger-event-rules.ts";
 import {
   utf8Bytes,
   type AgentSessionRow,
   type PmId,
   type ProjectId,
-  type WorkerLineStatus,
   type WorkerStatus,
 } from "../../shared/domain.ts";
 import type { LedgerActor } from "../../shared/ledger.ts";
@@ -94,31 +93,30 @@ function recentWorkersOf(db: Db, roleId: WorkerRoleId, limit: number): WorkerRol
     role_revision: number | null;
     created_at: number;
     updated_at: number;
-    ordinary: number;
-    report_status: string | null;
   }>(
-    `SELECT w.id, w.worker_conversation_id, w.title, w.status, wra.role_revision, w.created_at, w.updated_at, ${ordinaryWorkerSql} ordinary,
-            m.meta ->> '$.status' AS report_status
+    `SELECT w.id, w.worker_conversation_id, w.title, w.status, wra.role_revision, w.created_at, w.updated_at
        FROM worker_role_assignments wra
        JOIN workers w ON w.id = wra.worker_id
-       LEFT JOIN messages m ON ${latestWorkerResultSql}
       WHERE wra.role_id = ?
       ORDER BY w.id DESC
       LIMIT ?`,
     roleId,
     limit,
   );
-  return rows.map((r) => ({
-    workerId: r.id,
-    conversationId: r.worker_conversation_id,
-    title: r.title,
-    status: r.status as WorkerStatus,
-    ...(r.report_status === "unformatted" ? { natural: !!r.ordinary } : {}),
-    reportStatus: (r.report_status ?? null) as WorkerLineStatus | null,
-    roleRevision: r.role_revision,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-  }));
+  return rows.map((r) => {
+    const { report, plain } = currentWorkerResult(db, r.id);
+    return {
+      workerId: r.id,
+      conversationId: r.worker_conversation_id,
+      title: r.title,
+      status: r.status as WorkerStatus,
+      plain,
+      reportStatus: report?.status ?? null,
+      roleRevision: r.role_revision,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  });
 }
 
 function missingRoleError(db: Db, projectId: ProjectId, name: string): Error {

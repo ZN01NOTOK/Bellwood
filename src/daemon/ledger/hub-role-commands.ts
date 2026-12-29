@@ -2,7 +2,7 @@ import type { AgentSessionRow, PmId } from "../../shared/domain.ts";
 import type { HubArgs, HubResult } from "../../shared/hub.ts";
 import { formatMemoryFindings } from "../../shared/memory-audit.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
-import { WORKER_REPORT_STATUS_LABELS } from "../../shared/worker.ts";
+import { PLAIN_REPORT_LABELS, WORKER_REPORT_STATUS_LABELS } from "../../shared/worker.ts";
 import type { WorkerRoleDetail, WorkerRoleView } from "../../shared/worker-roles.ts";
 import { fail, type Pending } from "./context.ts";
 import type { LedgerProjects } from "./projects.ts";
@@ -28,7 +28,7 @@ const REPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
 };
 
 function formatRecentWorkerState(w: WorkerRoleView["recentWorkers"][number]): string {
-  if (w.natural) return "已交回";
+  if (w.plain) return PLAIN_REPORT_LABELS[w.plain];
   if (w.reportStatus !== null) return REPORT_STATUS_LABELS[w.reportStatus] ?? w.reportStatus;
   return w.status === "ended" ? "已收工" : "进行中";
 }

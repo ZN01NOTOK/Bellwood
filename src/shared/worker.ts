@@ -34,6 +34,17 @@ export const WORKER_REPORT_STATUS_LABELS: Readonly<Record<WorkerReportStatus, st
 
 export const UNFORMATTED_LABEL = "没按格式";
 
+export type PlainReport = "returned" | "empty" | "invalid";
+
+export function plainReportOf(line: { status: string | null; summary: string | null; reviewFact?: unknown }, ordinary = true): PlainReport | undefined {
+  if (line.status !== "unformatted") return;
+  if (!ordinary || line.reviewFact) return "invalid";
+  return typeof line.summary === "string" && line.summary.trim() ? "returned" : "empty";
+}
+
+export const PLAIN_REPORT_LABELS = { returned: "已交回", empty: "没有留下说明", invalid: UNFORMATTED_LABEL };
+export const PLAIN_REPORT_LABELS_EN = { returned: "Reported", empty: "No reply", invalid: "Invalid report" };
+
 export const WORKER_REPORT_FORMAT = `${REPORT_START}
 状态: 做完了 | 有问题 | 放弃了
 摘要: 一两句概括结果
@@ -463,9 +474,9 @@ export function workerLineText(line: {
   status: WorkerLineStatus | null;
   summary: string | null;
   readonly: boolean;
-  natural?: boolean;
+  plain?: PlainReport;
 }): string {
-  const fallback = line.natural ? "已交回" : UNFORMATTED_LABEL;
+  const fallback = PLAIN_REPORT_LABELS[line.plain ?? "invalid"];
   const state =
     line.event === "report"
       ? line.status === null || line.status === "unformatted"

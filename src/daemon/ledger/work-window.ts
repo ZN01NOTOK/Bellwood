@@ -1,7 +1,7 @@
 import { graphWorkerSql, idleRevision, LIVE_MEMBER } from "./group-status.ts";
 import { z } from "zod";
 import { MAX_WORKER_TITLE_CHARS, TASK_GROUP_CURSOR_MAX, TASK_GROUP_PAGE_BYTES, TASK_GROUP_PAGE_SIZE } from "../../shared/limits.ts";
-import type { GroupCandidate, WorkerFailure, WorkPage, WorkQuery } from "../../shared/task-groups.ts";
+import type { GroupCandidate, WorkPage, WorkQuery } from "../../shared/task-groups.ts";
 import type { Db, SqlValue } from "../store/db.ts";
 import { FEED_CTE, feedItems, type FeedRow } from "./completed-work.ts";
 import { fail } from "./context.ts";
@@ -73,15 +73,6 @@ function source(db: Db, pm: number, q: Query): [string, string, SqlValue[]] {
   }
 }
 
-function failure(db: Db, pm: number, worker: number) {
-  const row = db.get<{ event: WorkerFailure | "report" }>(
-    `SELECT json_extract(meta,'$.event') event FROM messages WHERE worker_id=? AND kind='worker' AND json_valid(meta)
-       AND json_extract(meta,'$.event') IN ('turn_failed','worktree_failed','report')
-       AND conversation_id=(SELECT pm_conversation_id FROM workers WHERE id=? AND pm_id=?) ORDER BY id DESC LIMIT 1`,
-    worker, worker, pm);
-  return row?.event === "report" ? undefined : row?.event;
-}
-
 function latest(db: Db, pm: number, worker: number) {
   const row = db.get<ReportRow>(`SELECT ${reportColumns} FROM messages WHERE worker_id=? AND ${REPORT}
     AND conversation_id=(SELECT pm_conversation_id FROM workers WHERE id=? AND pm_id=?) ORDER BY id DESC LIMIT 1`, worker, worker, pm);
@@ -97,7 +88,7 @@ function hydrate(w: WorkersCtx, q: Query, p: ReturnType<typeof pagination>, rows
   switch (q.window) {
     case "completed": case "recent":
       return { ...base, kind: "completed", items: feedItems(db, rows).map(i => i.kind === "graph" ? i :
-        { ...i, failure: failure(db, pmId, i.workerId), latestReport: latest(db, pmId, i.workerId) }) };
+        { ...i, latestReport: latest(db, pmId, i.workerId) }) };
     case "idle": return { ...base, kind: "groups", items: rows.map(({ id, name }) => ({ id, name })) };
     case "groups":
       return { ...base, kind: "groups", items: rows.map(({ id, name, matchedName }) => ({
@@ -109,11 +100,11 @@ function hydrate(w: WorkersCtx, q: Query, p: ReturnType<typeof pagination>, rows
       return { ...base, kind: "workers", items: rows.map(row => {
         const taskGroup = currentGroup(db, row.workerId);
         const m = member(w, row, taskGroup?.id ?? 0, revision);
-        return { ...m, failure: failure(db, pmId, row.workerId), taskGroup, workerGroup: row.workerGroup ?? undefined, latestReport: taskGroup ? m.latestReport : latest(db, pmId, row.workerId) };
+        return { ...m, taskGroup, workerGroup: row.workerGroup ?? undefined, latestReport: taskGroup ? m.latestReport : latest(db, pmId, row.workerId) };
       }) };
     case "members":
       return { ...base, kind: "members", group: requireGroup(db, pmId, q.groupId!), section: q.section,
-        items: rows.map(row => ({ ...member(w, row, q.groupId!, revision), failure: failure(db, pmId, row.workerId) })) };
+        items: rows.map(row => member(w, row, q.groupId!, revision)) };
     case "activity": case "reports": {
       const group = requireGroup(db, pmId, q.groupId!);
       const page = { ...p, before: rows.length ? rows[0]!.id + 1 : 1 };

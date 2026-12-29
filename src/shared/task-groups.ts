@@ -74,7 +74,9 @@ export interface GroupReport extends Omit<GroupReportMeta, "taskGroupAtReport"> 
   beforeJoin?: boolean;
 }
 export type WorkerFailure = "worktree_failed" | "turn_failed";
+export type WorkerEndOutcome = "done" | "cancelled" | "ended" | "failed";
 export interface GroupMember {
+  outcome?: WorkerEndOutcome;
   failure?: WorkerFailure;
   workerId: number;
   conversationId: number;

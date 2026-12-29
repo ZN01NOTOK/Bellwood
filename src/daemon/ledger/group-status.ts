@@ -42,13 +42,6 @@ export const graphWorkerSql = (alias: "w" | "workers") =>
 
 export const ordinaryWorkerSql = `w.kind='task' AND w.review_json IS NULL AND NOT ${graphWorkerSql("w")}`;
 
-export const latestWorkerResultSql = `m.id=(
-  SELECT id FROM messages WHERE worker_id=w.id AND kind='worker' AND json_valid(meta)
-    AND meta->>'$.event' IN ('report','turn_failed','worktree_failed')
-  ORDER BY id DESC LIMIT 1)
-  AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.conversation_id=w.worker_conversation_id
-    AND n.sender='pm' AND n.id>m.id AND n.status IS NOT 'cancelled')`;
-
 export function pendingGroupReminder(db: Db, messageId: number, sessionId: number) {
   const row = db.get<{
     id: number; event: "ended" | "worktree_failed"; purpose: string | null; rejected: number;

@@ -253,7 +253,7 @@ rl.on("line", (line) => {
     const lastText = blocks[blocks.length - 1] || "";
     if (blocks.join("\\n").includes(${JSON.stringify(WORKER_PROMPT_MARK)})) isWorker = true;
     const reply = isWorker
-      ? "Agy Worker 执行完毕\\n\\n${REPORT_START}\\n状态: 做完了\\n摘要: Agy Worker 顺利完成\\n提交: 无\\n测试: 通过\\n问题: 无\\n${REPORT_END}"
+      ? "Agy Worker 顺利完成"
       : "Agy PM 收到：" + lastText;
     out({
       jsonrpc: "2.0",
@@ -333,7 +333,7 @@ rl.on("line", (line) => {
     const inputText = (req.params?.input || []).map((i) => i.text || "").join("\\n");
     const lastLine = inputText.split("\\n").pop() || "";
     const reply = isWorker
-      ? "Codex Worker 执行完毕\\n\\n${REPORT_START}\\n状态: 做完了\\n摘要: Codex Worker 顺利完成\\n提交: 无\\n测试: 通过\\n问题: 无\\n${REPORT_END}"
+      ? "Codex Worker 顺利完成"
       : "Codex PM 收到：" + lastLine;
     out({ jsonrpc: "2.0", id: req.id, result: { turn: { id: turnId, status: "inProgress", items: [] } } });
     out({ jsonrpc: "2.0", method: "turn/started", params: { threadId, turn: { id: turnId, status: "inProgress", items: [] } } });
@@ -657,12 +657,13 @@ rl.on("line", (line) => {
         const st = await client.state();
         const completed = messagesOf(st, claudeConvId)
           .map((m) => workerEventOf(m))
-          .filter((w) => w !== null && w.event === "report" && w.status === "done");
+          .filter((w) => w !== null && w.event === "report");
         return completed.length >= 2 ? completed : undefined;
       },
       15_000,
     );
 
+    expect(reports.map(r => r!.status)).toEqual(["unformatted", "unformatted"]);
     const summaries = reports.map((r) => r!.summary);
     expect(summaries).toContain("Agy Worker 顺利完成");
     expect(summaries).toContain("Codex Worker 顺利完成");

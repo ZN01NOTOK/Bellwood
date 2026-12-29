@@ -1,3 +1,5 @@
+import { observedReportPr } from "./worker-result.ts";
+import { workerReportSource } from "../../shared/worker-result-key.ts";
 import { ordinaryWorkerSql } from "./group-status.ts";
 import { deliverablesFromText } from "../deliverables.ts";
 import { sentFilesOf } from "../../shared/sent-files.ts";
@@ -61,11 +63,11 @@ export interface WorkerViewDeps {
 
 function reportText(db: LedgerContext["db"], worker: WorkerDbRow, n: number | "latest", pr: WorkerPrProbeResult | undefined) {
   if (n !== "latest" && (!Number.isSafeInteger(n) || n < 1)) throw fail("invalid", "--report 的 N 要写正整数（第几轮汇报，和 search 里的“汇报 #N”一致）");
-  const where = "FROM messages WHERE worker_id=? AND kind='worker' AND json_valid(meta) AND json_extract(meta,'$.event')='report'";
-  const row = db.get<{ id: number; text: string; meta: string }>(
-    `SELECT id,text,meta ${where} ORDER BY id ${n === "latest" ? "DESC" : "ASC"} LIMIT 1 OFFSET ?`, worker.id, n === "latest" ? 0 : n - 1);
+  const where = "FROM messages WHERE worker_id=? AND conversation_id=? AND sender='system' AND kind='worker' AND json_valid(meta) AND meta->>'$.event'='report'";
+  const row = db.get<{ id: number; text: string; meta: string; dedupe_key: string }>(
+    `SELECT id,text,meta,dedupe_key ${where} ORDER BY id ${n === "latest" ? "DESC" : "ASC"} LIMIT 1 OFFSET ?`, worker.id, worker.pm_conversation_id, n === "latest" ? 0 : n - 1);
   if (!row) {
-    const count = db.get<{ n: number }>(`SELECT count(*) n ${where}`, worker.id)!.n;
+    const count = db.get<{ n: number }>(`SELECT count(*) n ${where}`, worker.id, worker.pm_conversation_id)!.n;
     if (!count) throw fail("invalid", `Worker #${worker.id}“${worker.title}”还没有汇报过`);
     throw fail("invalid", `Worker #${worker.id}“${worker.title}”只汇报过 ${count} 次，没有第 ${n} 轮`);
   }
@@ -84,7 +86,10 @@ function reportText(db: LedgerContext["db"], worker: WorkerDbRow, n: number | "l
   const files = source ? sentFilesOf({ meta: parseMessageMeta("text", source.meta) }) : [];
   const deliverables = source && files.length ? deliverablesFromText(links, files, source.id, DELIVERABLES_PER_STEP_MAX) : [];
   const recorded = typeof meta.prUrl === "string" ? meta.prUrl : report?.pr;
-  const prUrl = pr && "url" in pr ? pr.url : natural ? null : extractReportPrUrl(recorded);
+  const observed = natural && workerReportSource({
+    worker_id: worker.id, worker_conversation_id: worker.worker_conversation_id, ordinary: 1, dedupe_key: row.dedupe_key,
+  }, meta) ? observedReportPr(meta) : null;
+  const prUrl = pr && "url" in pr ? pr.url : natural ? observed : extractReportPrUrl(recorded);
   return { id: row.id, text, evidence: { ...(deliverables.length ? { deliverables } : {}), ...(prUrl ? { prUrl } : {}) } };
 }
 

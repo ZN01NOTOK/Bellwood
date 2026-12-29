@@ -243,7 +243,10 @@ describe("PM notices from superseded Workers", () => {
     f.begin(workerId);
     f.end(workerId, { ok: false, error: { subtype: "failed", message: "被停止了" } });
     const followUp = () => {
-      if (version === "legacy") f.db.run("UPDATE messages SET meta=json_remove(meta,'$.triggerKind') WHERE meta->>'event'='turn_failed'");
+      if (version === "legacy") f.db.run(`UPDATE messages SET
+        dedupe_key=substr(dedupe_key,1,instr(dedupe_key,':turn:')-1),
+        meta=json_remove(meta,'$.triggerKind','$.triggerGroupId','$.resultTurn','$.turnMessageId','$.answeredPmInput')
+        WHERE meta->>'$.event'='turn_failed' AND meta->>'$.resultTurn' IS NOT NULL`);
       f.hub("worker.send", { workerId, text: "Continue" });
     };
     followUp();

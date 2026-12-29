@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { ENV_DB_SHARED_ACCESS, HUB_COMMAND, REPORT_END, REPORT_START, RESEND_NOTE, RESTART_RECOVERY_NOTE, systemEventOf, workerEventOf } from "../../src/shared/index.ts";
+import { ENV_DB_SHARED_ACCESS, HUB_COMMAND, RESEND_NOTE, RESTART_RECOVERY_NOTE, systemEventOf, workerEventOf } from "../../src/shared/index.ts";
 import { DESKTOP_CONTRACT } from "../../src/daemon/entry.ts";
 import { osSandboxAvailable } from "../../src/daemon/driver/write-scope.ts";
 import { openDatabase } from "../../src/daemon/store/index.ts";
@@ -32,7 +32,6 @@ afterEach(async () => {
 });
 
 const say = (text: string): FakeTurn => ({ steps: [{ text }] });
-const report = (summary: string) => `${summary}。\n\n${REPORT_START}\n状态: 做完了\n摘要: ${summary}\n提交: 无\n测试: 无\n问题: 无\n${REPORT_END}`;
 const startCmd = (title: string, task: string) => `${hub} worker start --title "${title}" --stdin <<'EOF'\n${task}\nEOF`;
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], { cwd, encoding: "utf8" }).trim();
@@ -95,8 +94,8 @@ describe("热重启等全库空闲有上限", () => {
     const never = join(env.dir, "never");
     const pm: FakeScript = { turns: [{ steps: [{ bash: startCmd("一直忙", "慢慢做") }, { text: "派了" }] }], defaultTurn: say("收到") };
     const worker: FakeScript = {
-      turns: [{ steps: [{ bash: "printf 'half\\n' > half.txt" }, { waitFile: never }, { text: report("不该出现") }] }],
-      defaultTurn: say(report("接着做完了")),
+      turns: [{ steps: [{ bash: "printf 'half\\n' > half.txt" }, { waitFile: never }, { text: "不该出现" }] }],
+      defaultTurn: say("接着做完了。"),
     };
     env.setScript({ sessions: [{ role: "pm", script: pm }, { role: "worker", script: worker }] });
 
@@ -138,7 +137,7 @@ describe("热重启等全库空闲有上限", () => {
       async () => messagesOf(await client2.state(), conversationId).map((m) => workerEventOf(m)).find((meta) => meta?.event === "report"),
       20_000,
     );
-    expect(reportLine).toMatchObject({ summary: "接着做完了" });
+    expect(reportLine).toMatchObject({ status: "unformatted", summary: "接着做完了。", turnMessageId: taskId });
     const workerSessionId = (await client2.state()).sessions.find((s) => s.conversationId === workerConversationId)!.sessionId;
     const procs = env.procsOf(workerSessionId);
     expect(procs).toHaveLength(2);

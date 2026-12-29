@@ -1,3 +1,4 @@
+import { observeBranchResult } from "./workers/branch-result.ts";
 import { workerReportSource } from "../../shared/worker-result-key.ts";
 import type { WorkerMessageMeta } from "../../shared/domain.ts";
 import { writeFileSync } from "node:fs";
@@ -196,4 +197,60 @@ it("preserves the held PM draft across a failed direct reply", () => {
   f.end(id, { messageIds: [] });
   expect(reports()).toHaveLength(1);
   expect(reports()[0]!.text).toContain("Held draft");
+});
+
+it.each(["empty", "pending", "silent"])("reopens the same input after a later %s turn", (mode) => {
+  const worker = fresh();
+  const { id } = worker;
+  const input = f.begin(id);
+  text(id, "First");
+  f.end(id);
+  f.db.run("UPDATE messages SET status='delivered' WHERE id=?", input);
+  f.emit(id, { type: "message.processing", messageIds: [input], at: f.now() });
+  if (mode !== "empty") f.db.run(`INSERT INTO messages(conversation_id,worker_id,sender,kind,text,meta,dedupe_key,created_at,updated_at)
+    VALUES(?,?,'system','text','Choose',?,'question',?,?)`, f.pm.conversation.id, id,
+  JSON.stringify({ event: "question", workerId: id }), f.now(), f.now());
+  if (mode === "pending") text(id, "Waiting");
+  f.end(id);
+  f.db.run("UPDATE messages SET meta=json_set(meta,'$.closed',json('{}')) WHERE dedupe_key='question'");
+  expect(currentWorkerResult(f.db, id).outcome).toBe("cancelled");
+  direct(worker, "Answer");
+  direct(worker, "Just chatting");
+  expect(reports().at(-1)?.text).toContain("Answer");
+  expect(reports()).toHaveLength(mode === "silent" ? 2 : 3);
+  f.hub("worker.end", { workerId: id });
+  f.db.run("DELETE FROM turns");
+  expect(currentWorkerResult(f.db, id).report?.summary).toBe("Answer");
+});
+
+it("retains an observed branch PR in numbered reports and completed history after cleanup", async () => {
+  const { id } = fresh();
+  f.begin(id);
+  const prUrl = "https://example.org/org/repo/pull/42";
+  f.db.run("UPDATE workers SET workspace='worktree', worktree_path=?, branch='feature', base_commit='base' WHERE id=?", f.folder, id);
+  await observeBranchResult(f.db, f.sessionOf(id), f.folder, "feature", "base", new AbortController().signal, async () => prUrl);
+  f.end(id);
+  expect(currentWorkerResult(f.db, id).report?.prUrl).toBe(prUrl);
+  f.hub("worker.end", { workerId: id });
+  f.db.run("DELETE FROM turns");
+  const check = (expected: string | null) => {
+    expect.soft(f.hub("worker.show", { workerId: id, report: 1 }).data.prUrl ?? null).toBe(expected);
+    expect.soft(f.ledger.completedWork(f.pm.pm.id, null, 1).items[0]?.prUrl).toBe(expected);
+  };
+  check(prUrl);
+  const show = (pr: { unavailable: string } | { number: number; state: string; url: string }) =>
+    f.ledger.hubCall(f.pm.sessionId, "worker.show", { workerId: id, report: "latest" }, { pr }).data.prUrl;
+  expect(show({ unavailable: "offline" })).toBe(prUrl);
+  const current = "https://example.org/org/repo/pull/43";
+  expect(show({ number: 43, state: "OPEN", url: current })).toBe(current);
+  const key = "WHERE meta->>'$.event'='report'";
+  f.db.run("UPDATE messages SET meta=json_set(meta,'$.sourceMessageId',1) " + key);
+  check(null);
+  f.db.run("UPDATE messages SET meta=json_set(meta,'$.sourceMessageId',NULL) " + key);
+  f.db.run("UPDATE messages SET meta=json_set(meta,'$.prUrl',?) " + key, "See " + prUrl);
+  check(null);
+  f.db.run("UPDATE messages SET meta=json_set(meta,'$.prUrl',?,'$.resultTurn',999) " + key, prUrl);
+  check(null);
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.resultTurn'),dedupe_key=substr(dedupe_key,1,instr(dedupe_key,':turn:')-1) " + key);
+  check(null);
 });

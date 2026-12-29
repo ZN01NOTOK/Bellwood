@@ -2,7 +2,7 @@ import type { AgentSessionRow, MessageId, SessionId, WorkerLineStatus } from "..
 import type { TurnId } from "../../../shared/turn.ts";
 import { MAX_NODE_ARTIFACT_COMMIT_CHARS } from "../../../shared/limits.ts";
 import { deliveryFiles, expectsPlainText, hasPendingQuestion, missingBody, quietDirect, quietReply } from "./natural-return.ts";
-import { ordinaryWorker } from "../worker-coverage.ts";
+import { assignmentForDelivery, ordinaryWorker } from "../worker-coverage.ts";
 import { currentGroup } from "../task-groups.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { parseReviewTarget, reviewReportProblem, type ReviewVerifyResult } from "../../../shared/review.ts";
@@ -130,7 +130,12 @@ export function insertReport(
   const empty = text.trim() === "" ? missingBody(w.db, worker, opts?.turnId) : undefined;
   const ordinary = !review && ordinaryWorker(w.db, worker.id);
   const pending = ordinary && hasPendingQuestion(w.db, worker);
-  if (pending && empty?.summary === "" && !note && !opts?.infoNote) return;
+  if (pending && opts?.turnId && empty?.summary === "" && !note && !opts.infoNote) {
+    const input = assignmentForDelivery(w.db, worker, opts.turnId, turnMessageId, null, false);
+    if (typeof input === "number") w.db.run(
+      "UPDATE messages SET meta=json_set(coalesce(meta,'{}'),'$.pendingTurn',?) WHERE id=?", opts.turnId, input);
+    return;
+  }
   const parsed = ordinary && expectsPlainText(w.db, worker)
     ? { kind: "unformatted" as const, summary: firstLineSummary(text) } : parseWorkerReport(text, review?.independent);
   const reply = text.trim() === "" ? empty?.text ?? NO_REPLY_TEXT : text;

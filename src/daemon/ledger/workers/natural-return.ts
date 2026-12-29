@@ -1,5 +1,4 @@
-import type { WorkerMessageMeta } from "../../../shared/domain.ts";
-import { workerReportSource } from "../../../shared/worker-result-key.ts";
+import { currentWorkerResult } from "../worker-result.ts";
 import { DELIVERABLES_PER_STEP_MAX } from "../../../shared/limits.ts";
 import { sentFilesOf } from "../../../shared/sent-files.ts";
 import { deliverablesFromText } from "../../deliverables.ts";
@@ -20,15 +19,8 @@ export function hasPendingQuestion(db: Db, worker: WorkerDbRow) {
 }
 
 function pmWaiting(db: Db, worker: WorkerDbRow) {
-  const assignment = effectiveAssignment(db, worker, "current");
-  if (!assignment) return false;
-  const row = db.get<{ dedupe_key: string; meta: string }>(`SELECT dedupe_key,meta FROM messages WHERE worker_id=? AND conversation_id=? AND kind='worker' AND sender='system'
-    AND meta->>'$.event'='report' AND (meta->>'$.status'<>'unformatted' OR length(meta->>'$.summary')>0) AND (meta->>'$.answeredPmInput'=? OR
-      (json_type(meta,'$.answeredPmInput') IS NULL AND meta->>'$.turnMessageId'=?)) ORDER BY id DESC LIMIT 1`,
-  worker.id, worker.pm_conversation_id, assignment, assignment);
-  return !row || !workerReportSource({
-    worker_id: worker.id, worker_conversation_id: worker.worker_conversation_id, ordinary: 1, dedupe_key: row.dedupe_key,
-  }, JSON.parse(row.meta) as WorkerMessageMeta);
+  const result = currentWorkerResult(db, worker.id);
+  return (!result.report || result.plain === "empty") && effectiveAssignment(db, worker, "current") !== undefined;
 }
 
 export function quietDirect(db: Db, worker: WorkerDbRow, reply: ReportMessage | null, held = false) {

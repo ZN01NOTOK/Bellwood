@@ -241,6 +241,21 @@ describe("scrolling through a growing reply", () => {
     expect(button()).toBeVisible();
   });
 
+  it("ignores activity scrolling even at its top edge", () => {
+    const { log, box } = setup(messages, true);
+    log.dataset.scrolls = "";
+    const area = document.createElement("div");
+    area.dataset.scrolls = "";
+    area.setAttribute("role", "region");
+    log.append(area);
+    fireEvent.wheel(area, { deltaY: -35 });
+    fireEvent.keyDown(area, { key: "Home" });
+    box.scrollHeight += 35;
+    resize();
+    frame();
+    expect(log.scrollTop).toBe(635);
+  });
+
   it("releases a pinned viewport before the browser applies an upward wheel step", () => {
     const { log, box } = setup(messages, true);
     fireEvent.wheel(log, { deltaY: -35 });

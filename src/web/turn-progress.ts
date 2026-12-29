@@ -49,10 +49,9 @@ export function resolveTurnProgressView({ progress, running, hasStatus, workedFo
 }
 
 const empty: TurnProgressModel = { steps: null, unassigned: [] };
-const cache = new WeakMap<Message, { work: readonly Message[]; checklists: readonly Message[]; model: TurnProgressModel }>();
 const sameMessages = (a: readonly Message[], b: readonly Message[]) => a === b || (a.length === b.length && a.every((row, i) => row === b[i]));
 
-function buildProgress(work: readonly Message[], checklists: readonly Message[]): TurnProgressModel {
+function buildProgress(work: readonly Message[], checklists: readonly Message[], keepUnassigned: boolean): TurnProgressModel {
   const snapshots = checklists.flatMap((row) => {
     const items = checklistOf(row);
     return items === null ? [] : [{ id: row.id, items, activity: checklistActivityOf(row) }];
@@ -71,14 +70,16 @@ function buildProgress(work: readonly Message[], checklists: readonly Message[])
   const unlisted = new Set<string>();
   let listed: string | null = null;
   let cursor = 0;
-  let owner = steps[0]!;
+  const unassigned: Message[] = [];
+  let owner = keepUnassigned ? undefined : steps[0];
   const settleOwner = () => {
     const active = listed ?? steps.find((step) => unlisted.has(step.item.id))?.item.id;
-    if (active !== undefined) owner = byId.get(active) ?? owner;
+    if (active !== undefined) owner = byId.get(active) ?? (keepUnassigned ? undefined : owner);
   };
   for (const row of work) {
     for (let snap = snapshots[cursor]; snap !== undefined && snap.id < row.id; snap = snapshots[++cursor]) {
       listed = activeChecklistItemId(snap.items);
+      if (keepUnassigned && !snap.items.some((item) => item.id === owner?.item.id)) owner = undefined;
       for (const { stepId } of snap.activity) unlisted.delete(stepId);
       settleOwner();
     }
@@ -88,19 +89,25 @@ function buildProgress(work: readonly Message[], checklists: readonly Message[])
       starts.get(tool)?.forEach((id) => unlisted.add(id));
       settleOwner();
     }
-    owner.process.push(row);
+    (owner?.process ?? unassigned).push(row);
   }
   const done = (step: ChecklistStepView) => step.item.status === "completed";
-  return { steps: [...steps.filter(done), ...steps.filter((step) => !done(step))], unassigned: [] };
+  return { steps: [...steps.filter(done), ...steps.filter((step) => !done(step))], unassigned };
 }
 
 /** Attribute activity by message order while keeping the latest statuses and titles. */
-export function turnProgress(work: readonly Message[], checklists: readonly Message[]): TurnProgressModel {
-  const anchor = work[0] ?? checklists[0];
-  if (!anchor) return empty;
-  const cached = cache.get(anchor);
-  if (cached && sameMessages(cached.work, work) && sameMessages(cached.checklists, checklists)) return cached.model;
-  const model = buildProgress(work, checklists);
-  cache.set(anchor, { work, checklists, model });
-  return model;
+function progressReader(keepUnassigned: boolean) {
+  const cache = new WeakMap<Message, { work: readonly Message[]; checklists: readonly Message[]; model: TurnProgressModel }>();
+  return (work: readonly Message[], checklists: readonly Message[]): TurnProgressModel => {
+    const anchor = work[0] ?? checklists[0];
+    if (!anchor) return empty;
+    const cached = cache.get(anchor);
+    if (cached && sameMessages(cached.work, work) && sameMessages(cached.checklists, checklists)) return cached.model;
+    const model = buildProgress(work, checklists, keepUnassigned);
+    cache.set(anchor, { work, checklists, model });
+    return model;
+  };
 }
+
+export const turnProgress = progressReader(false);
+export const desktopTurnProgress = progressReader(true);

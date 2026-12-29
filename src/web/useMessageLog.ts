@@ -79,7 +79,9 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
   const mayCome = hasMore && older !== "error" && firstId !== undefined && focus !== null && focus.id < firstId;
   const isGone = focus?.top !== undefined && !mayCome && rowIndexOf(items, focus.id) < 0;
   const isPlacing = seeking !== null || focus?.top !== undefined;
+  const [readingActivity, setReadingActivity] = useState<object | null>(null);
   const cancelSeek = useCallback(() => {
+    setReadingActivity(null);
     setSeeking(null);
     onCancelJump?.();
   }, [onCancelJump]);
@@ -175,7 +177,7 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     fit();
     if (held && logRef.current && scrollBackTo(held, logRef.current, virtualizer)) disengage();
   }, [logRef, virtualizer, fit, disengage]);
-  return { logRef, contentRef, listRef, rowRef, rows: virtualizer.getVirtualItems(), following, away: away || !!onLoadNewer, toEnd, loadOlder, place, fit, hold };
+  return { logRef, contentRef, listRef, rowRef, rows: virtualizer.getVirtualItems(), following, away: !readingActivity && (away || !!onLoadNewer), toEnd, loadOlder, place, fit, hold, disengage, scrollToBottom, navigation: stick.navigation, setReadingActivity };
 }
 
 function useLogFocus(logRef: RefObject<HTMLDivElement | null>, list: RefObject<HTMLDivElement | null>, onFocus: (event: FocusEvent) => void, onBlur: (event: FocusEvent) => void) {

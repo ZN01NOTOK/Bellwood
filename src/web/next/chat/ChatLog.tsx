@@ -29,6 +29,7 @@ import { ChatActsContext, createOpened, useChatActs } from "./messages/chat-acts
 import type { ChatActs } from "./messages/chat-acts.ts";
 import { LogRow } from "./messages/LogRow.tsx";
 import { OutgoingMessage } from "./messages/Own.tsx";
+import { ProcessLog } from "./messages/process-reader.ts";
 import { replyReader } from "./messages/reply-parts.ts";
 import { lineAfterWork, useRunningLine } from "./messages/running-line.ts";
 import type { RunningLine } from "./messages/running-line.ts";
@@ -157,13 +158,19 @@ export function LogRows({ source, place = "main", end = null, answers, readerRef
   useGlide(log, { line: line && (liveKey ?? "next"), message: play.message, isPlaying: play.isBusy, news, rev: source.snapshotRev, wasAway: play.wasAway }, SETTLE);
 
   const scroll = useScrollArea(log.logRef);
+  const { following, disengage, navigation, scrollToBottom, setReadingActivity, loadOlder: load } = log;
+  const first = messages[0]?.id;
+  const partial = hasMore && first !== undefined && turns?.find((turn) => turn.firstOutputId != null && turn.firstOutputId < first && (turn.lastOutputId ?? 0) >= first);
+  const partialKey = partial && rows.find((row) => row.kind === "turn" && row.turnId === partial.id);
+  const earlier = useMemo(() => partialKey && partialKey.kind === "turn" && older === undefined ? { key: partialKey.key, load } : null, [partialKey, older, load]);
+  const processLog = useMemo(() => ({ following, disengage, navigation, scrollToBottom, setReadingActivity, fit, earlier }), [following, disengage, navigation, scrollToBottom, setReadingActivity, fit, earlier]);
   const count = rows.length + pending.length;
   return (
     <div className="nc-log">
       <div ref={scroll} role="log" aria-label="Messages" className="nc-scroll">
         <div ref={log.contentRef} className={`nc-column ${place === "panel" ? "nc-panel" : "nc-main"} ${isStreaming ? (log.following ? "nc-follow" : "nc-still") : ""}`}>
           {hasMore && <LogHead older={older} onRetry={log.loadOlder} />}
-          <div ref={log.listRef} className="nc-rows">
+          <ProcessLog.Provider value={processLog}><div ref={log.listRef} className="nc-rows">
             {log.rows.map(({ key, index }) => {
               const row = rows[index];
               const gap = gapBefore(rows, index);
@@ -182,7 +189,7 @@ export function LogRows({ source, place = "main", end = null, answers, readerRef
                 </div>
               );
             })}
-          </div>
+          </div></ProcessLog.Provider>
           {place === "main" && count === 0 && !isBusy && !hasMore && <Empty>No messages yet</Empty>}
           {isBusy && liveKey === null && <div className={count === 0 ? "nc-next" : "nc-next nc-after"}><Turn turn={EMPTY_TURN} summary={undefined} live={live} playing={null} hasReports={false} /></div>}
           {after !== null && <div className={count === 0 ? "nc-next" : "nc-next nc-after"}>{after}</div>}

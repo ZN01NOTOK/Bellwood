@@ -35,6 +35,7 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
   const lastLayout = useRef<ScrollLayout | undefined>(undefined);
   const intent = useRef<ScrollIntent>(null);
   const navigating = useRef(false);
+  const navigation = useRef(0);
   const bouncing = useRef(false);
   const streamingRef = useRef(streaming);
   streamingRef.current = streaming;
@@ -44,6 +45,7 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
   const prevOwnCount = useRef(ownCount);
 
   const scrollToBottom = useCallback(() => {
+    navigation.current++;
     const el = ref.current;
     onNavigate?.();
     navigating.current = false;
@@ -109,7 +111,10 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
     const el = ref.current;
     if (!el) return;
     return observeScrollIntent(el, (direction) => {
-      if (direction) onNavigate?.();
+      if (direction) {
+        navigation.current++;
+        onNavigate?.();
+      }
       intent.current = direction;
       // Only the reader ends it: a write also ends in scrollend, and a wheel keeps turning down while the view already comes back.
       if (direction === "up" || direction === "drag") bouncing.current = false;
@@ -174,7 +179,7 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
     return () => el.removeEventListener("scroll", onScroll);
   }, [canLoadOlder, loadOlder, onLoadNewer, pinIfFollowing]);
 
-  return { ref, contentRef, following: position === "following", away: position === "away", disengage, pin: pinIfFollowing, scrollToBottom, loadOlder };
+  return { ref, contentRef, navigation, following: position === "following", away: position === "away", disengage, pin: pinIfFollowing, scrollToBottom, loadOlder };
 }
 
 function layoutOf(el: HTMLElement): ScrollLayout {

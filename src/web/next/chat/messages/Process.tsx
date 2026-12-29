@@ -4,46 +4,49 @@ import { useWorkMark } from "../../../reply-play/glide.ts";
 import { formatDuration, workedFor } from "../../../step-labels.ts";
 import type { ChecklistStepView, TurnProgressView } from "../../../turn-progress.ts";
 import { TargetReplyFoot } from "../../../ui/prose.tsx";
-import { ChecklistRow, QuietLine, StepLines } from "../../../ui/row.tsx";
+import { ActivityRegion, ChecklistRow, QuietLine, StepLines } from "../../../ui/row.tsx";
 import { useNow } from "../../../useNow.ts";
 import { useOpened } from "./chat-acts.ts";
 import { CopyText } from "./CopyText.tsx";
+import { useProcessReader } from "./process-reader.ts";
 import { runningTextAt, runningTimeAt } from "./running-line.ts";
 import type { RunningLine } from "./running-line.ts";
-import { stepLineOf } from "./steps.ts";
 
-/** What the agent does now, with its time. The steps so far open over it, so that it stays the last line. */
 export function RunningNow({ id, line, steps }: { id: string; line: RunningLine; steps: readonly Message[] }) {
-  const [isOpen, toggle] = useOpened(`${id}:now`);
+  const reader = useProcessReader(id, true, steps);
   const now = useNow(SECOND_TICK_MS, line.startedAt === null ? line.retryAt : Infinity);
   const time = runningTimeAt(line, now);
-  const mark = useWorkMark("now");
+  const mark = useWorkMark("now", reader.header);
   return (
     <>
-      {isOpen && steps.length > 0 && <div className="nc-steps"><StepLines steps={steps.map(stepLineOf)} /></div>}
       <div ref={mark}>
         <TargetReplyFoot>
-          <QuietLine working={line.isWorking} {...(time === undefined ? {} : { time })} {...(steps.length > 0 ? { onOpen: toggle, expanded: isOpen } : {})}>{runningTextAt(line, now)}</QuietLine>
+          <QuietLine working={line.isWorking} time={time} {...(steps.length > 0 ? {
+            controls: reader.controls, expanded: reader.expanded, onOpen: reader.toggle, onKeyDown: reader.onKeyDown,
+          } : {})}>{runningTextAt(line, now)}</QuietLine>
         </TargetReplyFoot>
       </div>
+      {reader.expanded && <ActivityRegion id={reader.controls} panel={reader.panel} onScroll={reader.onScroll} onKeyDown={reader.onKeyDown}>
+        <StepLines steps={reader.visible(steps)} />
+      </ActivityRegion>}
     </>
   );
 }
 
 /** One step of a checklist after the work. Its name opens what was done for it. */
-export function EndedStep({ id, step }: { id: string; step: ChecklistStepView }) {
+export function EndedStep({ step, reader }: { step: ChecklistStepView; reader: ReturnType<typeof useProcessReader> }) {
   const { item, process } = step;
-  const [isOpen, toggle] = useOpened(`${id}:step:${item.id}`);
+  const isOpen = reader.groups.has(item.id);
   const canOpen = process.length > 0;
   return (
     <>
       <ChecklistRow state={item.status === "completed" ? "done" : undefined}>{canOpen ? (
         <span className="nc-step-name">
-          <QuietLine onOpen={toggle} expanded={isOpen}>{item.title}</QuietLine>
+          <QuietLine onOpen={() => reader.toggleGroup(item.id)} expanded={isOpen}>{item.title}</QuietLine>
           <span />
         </span>
       ) : item.title}</ChecklistRow>
-      {isOpen && canOpen && <div className="nc-step-work"><StepLines steps={process.map(stepLineOf)} /></div>}
+      {isOpen && canOpen && <div className="nc-step-work"><StepLines steps={reader.visible(process)} /></div>}
     </>
   );
 }
@@ -77,24 +80,31 @@ export function WorkDone({ id, view, isStopped, failure, isOverText }: {
   failure: string | null;
   isOverText: boolean;
 }) {
-  const [isOpen, toggle] = useOpened(id);
-  const mark = useWorkMark("done");
   const hasSteps = view.kind === "ended_expandable";
+  const reader = useProcessReader(id, false, hasSteps ? view.unassigned : [], hasSteps ? view.steps : null);
+  const mark = useWorkMark("done", reader.header);
+  const unassigned = hasSteps ? reader.visible(view.unassigned) : [];
   const text = isStopped ? `Stopped after ${formatDuration(view.workedForMs)}` : workedFor(view.workedForMs);
   const canOpen = hasSteps || failure !== null;
-  const isOpened = canOpen && isOpen;
+  const isOpened = canOpen && reader.expanded;
   return (
     <>
-      <div ref={mark} className={isOpened || isOverText ? "nc-over" : ""}><QuietLine {...(canOpen ? { onOpen: toggle, expanded: isOpen } : {})}>{text}</QuietLine></div>
-      {isOpened && hasSteps && view.steps && <div>{view.steps.map((step) => <EndedStep key={step.item.id} id={id} step={step} />)}</div>}
-      {isOpened && hasSteps && !view.steps && <div className="nc-raw"><StepLines steps={view.unassigned.map(stepLineOf)} /></div>}
-      {isOpened && failure !== null && <RawFailure text={failure} />}
+      <div ref={mark} className={isOpened || isOverText ? "nc-over" : ""}>
+        <QuietLine {...(canOpen ? {
+          controls: reader.controls, expanded: reader.expanded, onOpen: reader.toggle, onKeyDown: reader.onKeyDown,
+        } : {})}>{text}</QuietLine>
+      </div>
+      {isOpened && <ActivityRegion id={reader.controls} panel={reader.panel} onScroll={reader.onScroll} onKeyDown={reader.onKeyDown}>
+        {hasSteps && view.steps?.map((step) => <EndedStep key={step.item.id} step={step} reader={reader} />)}
+        {unassigned.length > 0 && <StepLines steps={unassigned} />}
+        {failure !== null && <RawFailure text={failure} />}
+      </ActivityRegion>}
     </>
   );
 }
 
 /** What runs now, under everything that the turn has so far: its checklist, then the one line that stays last. */
-export function WorkNow({ id, view, line, isUnderText }: { id: string; view: Extract<TurnProgressView, { kind: "running" }>; line: RunningLine | null; isUnderText: boolean }) {
+export function WorkNow({ id, view, line, steps, isUnderText }: { id: string; view: Extract<TurnProgressView, { kind: "running" }>; line: RunningLine | null; steps: readonly Message[]; isUnderText: boolean }) {
   const mark = useWorkMark("list");
   return (
     <>
@@ -106,7 +116,7 @@ export function WorkNow({ id, view, line, isUnderText }: { id: string; view: Ext
           })}
         </div>
       )}
-      {line && <div className={view.steps || isUnderText ? "nc-near" : ""}><RunningNow id={id} line={line} steps={view.activeProcess} /></div>}
+      {line && <div className={view.steps || isUnderText ? "nc-near" : ""}><RunningNow id={id} line={line} steps={steps} /></div>}
     </>
   );
 }

@@ -1,5 +1,7 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
+import { SCROLL_ROUNDING_PX } from "../limits.ts";
+import { scrollRange } from "../scroll-ends.ts";
 import type { LogPlace } from "../useMessageLog.ts";
 import type { ReplyKey } from "./run.ts";
 
@@ -7,10 +9,11 @@ import type { ReplyKey } from "./run.ts";
 export type WorkMark = "now" | "list" | "done" | "late";
 
 /** Marks an element that a finished piece of work moves, so that the view itself writes no attributes. */
-export function useWorkMark(mark: WorkMark): (node: HTMLElement | null) => void {
+export function useWorkMark(mark: WorkMark, ref?: RefObject<HTMLElement | null>): (node: HTMLElement | null) => void {
   return useCallback((node) => {
+    if (ref) ref.current = node;
     if (node) node.dataset.work = mark;
-  }, [mark]);
+  }, [mark, ref]);
 }
 
 export interface Stage {
@@ -31,6 +34,7 @@ export interface Stage {
 export interface Tempo { readonly time: string; readonly ease: string }
 
 interface Before {
+  readonly readingWork: Element | null;
   readonly tops: ReadonlyMap<string | Element, number>;
   /** The lines and the Copy of work that was done before. */
   readonly settled: ReadonlySet<Element>;
@@ -54,7 +58,14 @@ function steadyPlace(log: HTMLElement, place: LogPlace, tops: Before["tops"]): L
 
 function look(log: HTMLElement, place: LogPlace | null): Before {
   const tops = new Map(all(log, `${ROWS}, ${PARTS}`).map((el) => [nameOf(el), topIn(log, el)]));
-  return { tops, settled: new Set(all(log, '[data-work="done"], [data-work="late"]')), place: place && steadyPlace(log, place, tops) };
+  const now = log.querySelector<HTMLElement>('[data-work="now"]');
+  const area = now?.nextElementSibling;
+  const box = now?.getBoundingClientRect();
+  const view = log.getBoundingClientRect();
+  const reading = area instanceof HTMLElement && area.matches('[role="region"]') &&
+    (area.matches(":focus-within") || area.scrollTop < scrollRange(area) - SCROLL_ROUNDING_PX);
+  const readingWork = now && box && box.bottom > view.top && box.top < view.bottom && (reading || now.matches(":focus-within")) ? now.closest(ROWS) : null;
+  return { readingWork, tops, settled: new Set(all(log, '[data-work="done"], [data-work="late"]')), place: place && steadyPlace(log, place, tops) };
 }
 
 /** Something new waits this share of the time, until what was in its place has made way. */
@@ -67,6 +78,7 @@ export const msOf = (time: string): number => (parseFloat(time) || 0) * (time.tr
 
 /** What moves as one: a row, or each part of a row that is new or in which the work runs or ended just now. */
 function movers(log: HTMLElement, before: Before): HTMLElement[] {
+  if (before.readingWork?.querySelector('[data-work="done"]')) return [];
   const isChanged = (row: HTMLElement) => !before.tops.has(row) || all(row, "[data-work]").some((el) => !before.settled.has(el));
   const rows = all(log, ROWS);
   return [...rows.filter((row) => !isChanged(row)), ...all(log, PARTS).filter((el) => { const row = el.closest<HTMLElement>(ROWS); return row === null || isChanged(row); })];
@@ -104,8 +116,16 @@ function play(log: HTMLElement, before: Before, playing: ReplyKey | null, { time
   return stops;
 }
 
+function revealWork(log: HTMLElement, done: Element, disengage: () => void) {
+  const inset = parseFloat(getComputedStyle(log.firstElementChild!).paddingTop) || 0;
+  const delta = topIn(log, done) - inset;
+  if (delta >= 0) return;
+  disengage();
+  log.scrollTop += delta;
+}
+
 /** Moves what a finished reply rearranges from where it was. What the reader looks at keeps its place, and the page never scrolls away. */
-export function useGlide(log: { readonly logRef: RefObject<HTMLElement | null>; readonly place: RefObject<() => LogPlace | null>; readonly hold: (place: LogPlace | null) => void }, stage: Stage, tempo: Tempo): void {
+export function useGlide(log: { readonly logRef: RefObject<HTMLElement | null>; readonly place: RefObject<() => LogPlace | null>; readonly hold: (place: LogPlace | null) => void; readonly disengage: () => void }, stage: Stage, tempo: Tempo): void {
   const last = useRef(stage);
   const before = useRef<Before | null>(null);
   const moving = useRef<(() => void)[]>([]);
@@ -123,8 +143,11 @@ export function useGlide(log: { readonly logRef: RefObject<HTMLElement | null>; 
     if (!taken || !log.logRef.current) return;
     // Where things are now is known. Where they belong shows only without what still moves them.
     for (const stop of moving.current.splice(0)) stop();
-    log.hold(taken.place);
+    const el = log.logRef.current;
+    const done = taken.readingWork?.querySelector('[data-work="done"]');
+    log.hold(done ? null : taken.place);
+    if (done) revealWork(el, done, log.disengage);
     if (stage.wasAway || document.hidden || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    moving.current = play(log.logRef.current, taken, stage.message, tempo);
+    moving.current = play(el, taken, stage.message, tempo);
   });
 }

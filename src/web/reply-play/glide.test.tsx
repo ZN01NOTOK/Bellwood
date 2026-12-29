@@ -11,6 +11,7 @@ interface Look { readonly isDone: boolean; readonly rowY: number; readonly saidY
 const moved = vi.fn<(name: string, frames: Record<string, unknown>, options: KeyframeAnimationOptions) => void>();
 const cancelled = vi.fn<(name: string) => void>();
 const hold = vi.fn();
+const disengage = vi.fn();
 const RUNNING: Stage = { line: "a", message: 2, isPlaying: true, news: 0, rev: 1, wasAway: false };
 const OVER: Stage = { ...RUNNING, line: null, message: null, isPlaying: false };
 const START: Look = { isDone: false, rowY: 10, saidY: 200, lineY: 300 };
@@ -20,7 +21,7 @@ function Log({ look, stage, reader = null }: { look: Look; stage: Stage; reader?
   const logRef = useRef<HTMLDivElement>(null);
   const place = useRef(() => reader);
   const [now, done, late, oldDone] = [useWorkMark("now"), useWorkMark("done"), useWorkMark("late"), useWorkMark("done")];
-  useGlide({ logRef, place, hold }, stage, { time: "--time", ease: "--ease" });
+  useGlide({ logRef, place, hold, disengage }, stage, { time: "--time", ease: "--ease" });
   return (
     <div ref={logRef} style={{ "--time": "440ms" } as CSSProperties} data-y={0} data-name="log">
       <div>
@@ -31,7 +32,7 @@ function Log({ look, stage, reader = null }: { look: Look; stage: Stage; reader?
         <div data-index={1} data-name="row" data-y={150}>
           {look.isDone && <div ref={done} data-name="done" data-y={look.lineY} />}
           <div data-message-id={2} data-name="text" data-y={look.saidY}>{look.isDone && <div ref={late} data-name="Copy" data-y={260} />}</div>
-          {!look.isDone && <div ref={now} data-name="now" data-y={look.lineY} />}
+          {!look.isDone && <div ref={now} data-name="now" data-y={look.lineY}><button type="button">Thinking</button></div>}
         </div>
       </div>
     </div>
@@ -84,6 +85,15 @@ it("does not wait with the line when nothing has to make way for it", () => {
   const view = render(<Log look={START} stage={RUNNING} />);
   view.rerender(<Log look={{ ...START, isDone: true }} stage={OVER} />);
   expect(moved.mock.calls.filter(([name]) => name === "done").map(([, frames, { delay }]) => [frames, delay])).toEqual([[{ opacity: [0, 1] }, 0]]);
+});
+
+it.each([300, 800])("only prioritizes a focused activity still in view at y=%i", (lineY) => {
+  const reader = { id: 1, top: 5 };
+  const view = render(<Log look={{ ...START, lineY }} stage={RUNNING} reader={reader} />);
+  view.getByRole("button").focus();
+  view.rerender(<Log look={{ ...END, lineY: -800 }} stage={OVER} reader={reader} />);
+  expect(hold).toHaveBeenCalledWith(lineY === 300 ? null : reader);
+  expect(disengage).toHaveBeenCalledTimes(lineY === 300 ? 1 : 0);
 });
 
 it("ends the moves but not the fading when something else changes meanwhile", () => {

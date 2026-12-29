@@ -6,7 +6,7 @@ import type { ReplyKey } from "../../../reply-play/run.ts";
 import { workedForMsOf } from "../../../selectors.ts";
 import type { TurnItem } from "../../../selectors.ts";
 import { isWorkerCard } from "../../../system-events.ts";
-import { resolveTurnProgressView, turnProgress } from "../../../turn-progress.ts";
+import { desktopTurnProgress, resolveTurnProgressView } from "../../../turn-progress.ts";
 import { TargetReply, TargetReplyFoot } from "../../../ui/prose.tsx";
 import { partsUntil } from "../log-rows.ts";
 import { useChatActs } from "./chat-acts.ts";
@@ -14,6 +14,7 @@ import { CopyText } from "./CopyText.tsx";
 import { Notice } from "./Notices.tsx";
 import { OwnMessage } from "./Own.tsx";
 import { WorkDone, WorkNow } from "./Process.tsx";
+import { Disclosure, useDisclosure } from "./process-reader.ts";
 import { GrowingReply } from "./Reply.tsx";
 import type { RunningLine } from "./running-line.ts";
 import { Said } from "./Said.tsx";
@@ -57,17 +58,18 @@ function replyOf(parts: readonly Message[]): { readonly lastId: MessageId; reado
 /** One piece of work: how long it took once it is over, what the agent said, what came in meanwhile, and what runs now. */
 export const Turn = memo(function Turn({ turn, summary, live, playing, hasReports }: TurnProps) {
   const { player } = useChatActs();
+  const disclosure = useDisclosure();
   const isWriting = useSyncExternalStore(player.subscribe, () => live !== null && player.snapshot().live !== null);
   const workedForMs = workedForMsOf(turn);
   const isTracked = turn.turnId !== null;
   const isRunning = live !== null || playing !== null || (isTracked && workedForMs === null);
   const line = live?.line ?? null;
-  const view = resolveTurnProgressView({ progress: turnProgress(turn.work, turn.checklists), running: isRunning, hasStatus: line !== null, workedForMs, showDuration: isTracked });
+  const view = resolveTurnProgressView({ progress: desktopTurnProgress(turn.work, turn.checklists), running: isRunning, hasStatus: line !== null, workedForMs, showDuration: isTracked });
   const parts = partsUntil(turn.parts, playing);
   const reply = isRunning ? null : replyOf(parts);
   const isStopped = summary?.outcome === "interrupted" || summary?.outcome === "failed";
   return (
-    <TargetReply><div className="nc-parts">
+    <Disclosure.Provider value={disclosure}><TargetReply><div className="nc-parts">
       {(view.kind === "ended_summary" || view.kind === "ended_expandable") && <WorkDone id={turn.key} view={view} isStopped={isStopped} failure={summary?.failureReason ?? null} isOverText={isSaid(parts.find((part) => !isBlankAgentTextMessage(part)))} />}
       {partsTogether(parts).map((group) => (
         <div key={group[0]!.id} className={isWorkerCard(group[0]!) ? "nc-workers" : "contents"}>
@@ -79,7 +81,7 @@ export const Turn = memo(function Turn({ turn, summary, live, playing, hasReport
         </div>
       ))}
       {live && <GrowingReply />}
-      {view.kind === "running" && <WorkNow id={turn.key} view={view} line={line} isUnderText={isWriting || parts.at(-1)?.sender === "agent"} />}
-    </div></TargetReply>
+      {view.kind === "running" && <WorkNow id={turn.key} steps={turn.work} view={view} line={line} isUnderText={isWriting || parts.at(-1)?.sender === "agent"} />}
+    </div></TargetReply></Disclosure.Provider>
   );
 }, isSameTurn);

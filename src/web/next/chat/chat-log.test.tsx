@@ -387,6 +387,67 @@ describe("a piece of work", () => {
   const withSteps = (checklist: ReturnType<typeof checklistOf>, turn: Parameters<typeof turnOf>[2], session?: ReturnType<typeof makeSession>) =>
     sourceOf([makeUserMessage({ id: 1 }), makeMessage({ id: 2, kind: "checklist", text: "", collapsed: true, meta: { checklist } })], { turns: [turnOf(1, [2], turn)], ...(session ? { session } : {}) });
   const runningTurn = { status: "running", outcome: null, endedAt: null, durationMs: null } as const;
+  const session = makeSession({ status: "running", activity: "working", activeTurnId: 901 });
+
+  it("opens below the button and keeps focus and the same work through a checklist change and completion", async () => {
+    const list = (id: number, ...states: string[]) => makeMessage({ id, kind: "checklist", text: "", collapsed: true, meta: { checklist: checklistOf(...states) } });
+    const messages = [work[0]!, list(2, "in_progress", "pending", "pending"), work[2]!];
+    const live = () => sourceOf([...messages], { turns: [turnOf(1, [2, messages.length], runningTurn)], session });
+    const view = show(live());
+    const button = document.querySelector<HTMLButtonElement>('[data-work="now"] button')!;
+    await userEvent.click(button);
+    expect(button.compareDocumentPosition(screen.getByText("pnpm test")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    messages.push(list(4, "completed", "in_progress", "pending"));
+    view.show(live());
+    expect(button).toHaveFocus();
+    const region = screen.getByRole("region", { name: "Activity" });
+    expect(button).toHaveAttribute("aria-controls", region.id);
+    act(() => region.focus());
+    view.show(sourceOf(messages, { turns: [turnOf(1, [2, 4])] }));
+    expect(screen.getByText("pnpm test")).toBeInTheDocument();
+    expect(screen.getByRole("region")).toHaveFocus();
+    expect(screen.getByRole("region")).toHaveAttribute("id", region.id);
+    const done = screen.getByRole("button", { name: "Worked for 3m" });
+    expect(done).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("{Escape}");
+    expect(done).toHaveFocus();
+    expect(done).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it.each([false, true])("hands focus to the stopped line with expanded=%s", async (expanded) => {
+    const view = show(sourceOf(work, { turns: [turnOf(1, [2, 4], runningTurn)], session }));
+    const button = document.querySelector<HTMLButtonElement>('[data-work="now"] button')!;
+    if (expanded) await userEvent.click(button);
+    else act(() => button.focus());
+    view.show(sourceOf(work, { turns: [turnOf(1, [2, 4], { outcome: "interrupted" })] }));
+    const stopped = screen.getByRole("button", { name: "Stopped after 3m" });
+    expect(stopped).toHaveFocus();
+    expect(stopped).toHaveAttribute("aria-expanded", String(expanded));
+  });
+
+  it("leaves focus outside the activity and resets disclosure state on a different device", async () => {
+    const source = sourceOf(work, { turns: [turnOf(1, [2, 4], runningTurn)], session });
+    const view = show(source);
+    await userEvent.click(document.querySelector('[data-work="now"] button')!);
+    const log = screen.getByRole("log");
+    act(() => log.focus());
+    view.show(sourceOf(work, { turns: [turnOf(1, [2, 4])] }));
+    expect(log).toHaveFocus();
+    expect(screen.getByRole("region")).toBeInTheDocument();
+    view.show(source, { device: "remote" });
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("bounds the displayed tail and keeps the same activity node on an append", () => {
+    const tools = Array.from({ length: 3 * MESSAGE_PAGE_SIZE }, (_, i) => makeToolMessage({ id: i + 2 }));
+    const live = (count: number) => sourceOf([work[0]!, ...tools.slice(0, count)], { turns: [turnOf(1, [2, count + 1], runningTurn)], session });
+    const view = show(live(tools.length - 1));
+    fireEvent.click(document.querySelector('[data-work="now"] button')!);
+    const last = screen.getByRole("region").querySelectorAll("li");
+    expect(last).toHaveLength(MESSAGE_PAGE_SIZE * 2);
+    view.show(live(tools.length));
+    expect(last[last.length - 1]?.nextElementSibling).toHaveAttribute("data-activity", String(tools.length + 1));
+  });
   const marks = () => ["write", "test", "ship"].map((name) => screen.getByText(name).closest(".t-check-row")!.querySelector("[data-mark]")!.getAttribute("data-mark"));
   const current = () => [...document.querySelectorAll('[aria-current="step"]')].map((row) => row.textContent);
 

@@ -463,7 +463,7 @@ describe("上传过程中", () => {
     expect(addFiles()).toBeEnabled();
     await pointerClick(sendButton());
     await waitFor(() => expect(api.uploads).toHaveLength(1));
-    expect(within(pendingList()!).getByRole("img", { name: /Loading|Uploading/ })).toBeVisible();
+    expect(within(pendingList()!).getByRole("button", { name: "photo.png" })).toHaveAttribute("aria-busy", "true");
     expect(addFiles()).toBeDisabled();
     expect(sendButton()).toHaveAttribute("aria-disabled", "true");
     expect(box()).toHaveValue("慢慢传");
@@ -471,8 +471,9 @@ describe("上传过程中", () => {
     await user.keyboard("{Enter}");
     expect(api.uploads).toHaveLength(1);
     // 传的时候不能再去掉或添加文件
-    const remove = screen.queryByRole("button", { name: "Remove photo.png" });
-    if (remove) await user.click(remove);
+    const remove = screen.getByRole("button", { name: "Remove photo.png" });
+    expect(remove).toBeDisabled();
+    await user.click(remove);
     expect(within(pendingList()!).getAllByRole("listitem")).toHaveLength(1);
     finish();
     await waitFor(() => expect(posts()).toHaveLength(1));

@@ -8,6 +8,7 @@ const rem = (px: number): number => px / 16;
 // hairline sits between rows, rim outlines controls and cards, and edge marks a field in use, a switch that is off and an open step.
 const LIGHT = {
   lightbox: "#0c0c0c",
+  uploadShimmer: "rgb(224 224 224 / 0.55)",
   ink: "#171717",
   body: "#282828",
   link: "#1852ac",
@@ -52,6 +53,7 @@ export type TargetColor = keyof typeof LIGHT;
 
 const DARK = {
   lightbox: "#0c0c0c",
+  uploadShimmer: "rgb(224 224 224 / 0.55)",
   ink: "#efefef",
   body: "#e4e4e4",
   link: "#91b8ff",
@@ -426,7 +428,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:one-message-box",
-    rule: "One message box serves projects, Workers, Router and side chats. It has add files at the start, and the model and Send at the end. Send is a gray circle with nothing to send, blue with something to send and an ink square while work runs. Files sit above the text. Errors and questions share one place on the top edge. For a free place, take the latest failed user action, then the reason work stopped, a permission or the oldest question. Keep the current item until resolved, folded, answered or replaced by a new failed user action. The model picker has three rows, Provider, Model and Effort, each with its value and an arrow. A row opens its choices beside it, about eight at a time around the one in use. Cancel and Save show only once something changed, and a new model applies on Save.",
+    rule: "One message box serves projects, Workers, Router and side chats. It has add files at the start, and the model and Send at the end. Send is a gray circle with nothing to send, blue with something to send and an ink square while work runs. Files sit above the text. While external files are over a writable conversation, outline the unchanged box in dashed ink and show Drop to add files beside Add in place of the model. Dropping stages files only. Each uploading picture shimmers inside its frame without a loader. Errors and questions share one place on the top edge. For a free place, take the latest failed user action, then the reason work stopped, a permission or the oldest question. Keep the current item until resolved, folded, answered or replaced by a new failed user action. The model picker has three rows, Provider, Model and Effort, each with its value and an arrow. A row opens its choices beside it, about eight at a time around the one in use. Cancel and Save show only once something changed, and a new model applies on Save.",
     never: ["A second kind of message box", "A model picker of its own on one screen"],
     retires: [],
   },

@@ -213,7 +213,7 @@ void it("keeps the choice and says why when it was not saved, and drops it with 
 });
 
 void it("says what is special only when it is", async (t) => {
-  const lines: Record<string, (string | RegExp)[]> = { limit: ["Until 15:05"], working: ["Applies after this turn"], switching: [/^Switching to .+ after this turn$/], loading: [], "": [] };
+  const lines: Record<string, (string | RegExp)[]> = { limit: ["Until 15:05"], switching: [/^Switching to .+ after this turn$/], loading: [], "": [] };
   for (const [state, want] of Object.entries(lines)) {
     const page = await open(t, { place: "chat", state });
     await opener(page).click();

@@ -45,6 +45,7 @@ import type {
 import type { AgentSeat, AgentSeatKind, SeatWorkspace } from "../shared/agent-seat.ts";
 import { HUB_CHECKLIST_COMMAND } from "../shared/hub-checklist.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
+import { RESULT_FOLLOW_UP } from "../shared/pm-agenda.ts";
 import type { BranchTipFinding, FastForwardOutcome, WorkspaceCheckoutNote } from "../shared/ledger.ts";
 import { checklistPromptTool } from "../vendors/_common/checklist.ts";
 import { checkReadonlyWorkerSandbox } from "./driver/kernel-readonly.ts";
@@ -52,6 +53,7 @@ import { cleanTerminalText } from "./setup/index.ts";
 import { orchestrationSkillFile, taskGraphSkillFile } from "./task-graph-skill.ts";
 
 export const DEFAULT_PM_NAME = "项目经理";
+export const PM_RESULT_HINT = `【系统】标“待跟进”的结果要有着落。${RESULT_FOLLOW_UP}没标的无需 ack，仍按消息内容处理。`;
 
 export const AGENTS_NOTE = "如果工作目录里有 `AGENTS.md`，开始前先读它。";
 

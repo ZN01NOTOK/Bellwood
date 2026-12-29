@@ -23,6 +23,7 @@ import {
   type WorkerMessageMeta,
 } from "../../src/shared/index.ts";
 import { openDatabase } from "../../src/daemon/store/index.ts";
+import { PM_RESULT_HINT } from "../../src/daemon/prompt.ts";
 import type { FakeScript, FakeTurn } from "../fake-claude/fake-claude.ts";
 import { Client, makeEnv, messagesOf, waitForStatus, waitUntil, type E2eEnv, type RunningDaemon } from "./harness.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
@@ -513,7 +514,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     expect(argValue(last.argv, "--resume")).toBe(argValue(procs[0]!.argv, "--session-id"));
     const [{ text: reportText }] = query<{ text: string; created_at: number }>("SELECT text, created_at FROM messages WHERE id = ?", reportId) as [{ text: string; created_at: number }];
     expect(reportText.startsWith("【Worker #1（快活）的汇报】")).toBe(true);
-    expect(env.stdinTextsOf(last.pid)).toEqual([reportText]);
+    expect(env.stdinTextsOf(last.pid)).toEqual([`${PM_RESULT_HINT}\n\n【消息 #${reportId}，待跟进】\n${reportText}`]);
     const s = await client.state();
     expect(messagesOf(s, pm.conversationId).filter((m) => m.sender === "agent" && m.kind === "text").map((m) => m.text)).toContain("汇报收到，验收通过");
     // 只有一行汇报，没有多出 turn_failed

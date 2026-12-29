@@ -1,4 +1,5 @@
-import { resultPage } from "./pm-results.ts";
+import { pendingResult, resultPage } from "./pm-results.ts";
+import type { DriverEvent } from "../../shared/driver.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { pendingAsksSection } from "../../shared/pending-asks.ts";
 import { systemMessageDedupeKey, type ConversationId, type MessageId, type PmId, type SessionId, type TaskGraphId } from "../../shared/domain.ts";
@@ -212,16 +213,38 @@ interface CursorRow {
   compaction_id: number;
 }
 
+const HINT_TAKEN = `EXISTS (SELECT 1 FROM turn_inputs i JOIN turns t ON t.id=i.turn_id
+  WHERE i.message_id=lines_json->>'$.hint' AND i.turn_id>lines_json->>'$.afterTurn'
+    AND t.session_id=pm_agenda_cursors.session_id AND i.taken_at IS NOT NULL
+    AND (t.status='running' OR t.outcome='ok'))`;
+
+function hintInContext(db: Db, session: number, compactionId: number, ids: readonly number[]) {
+  // Reserve an outstanding write until reclaim, but never suppress its own replay.
+  return db.get(`SELECT 1 FROM pm_agenda_cursors WHERE session_id=? AND lines_json->>'$.epoch'=? AND
+    (${HINT_TAKEN} OR EXISTS (SELECT 1 FROM messages m WHERE m.id=lines_json->>'$.hint'
+      AND m.session_id=pm_agenda_cursors.session_id AND m.status='delivered'
+      AND m.id NOT IN (SELECT value FROM json_each(?))))`, session, compactionId, JSON.stringify(ids));
+}
+
 /** `preamble` is the opening brief written in the same input; when it already shows the whole list, the first snapshot is recorded without repeating it. */
-export function pmAgendaFooterFor(db: Db, sessionId: SessionId, now: number, preamble?: string): AgendaFooter {
+export function pmAgendaFooterFor(db: Db, sessionId: SessionId, ids: readonly number[], hasCandidates: boolean, now: number, preamble?: string): AgendaFooter {
   const session = db.get<{ pm_id: PmId; conversation_id: ConversationId }>("SELECT pm_id, conversation_id FROM agent_sessions WHERE id = ? AND role = 'pm' AND pm_id IS NOT NULL AND conversation_id IS NOT NULL", sessionId);
   if (session === undefined) return { kind: "none" };
   const row = db.get<CursorRow>("SELECT * FROM pm_agenda_cursors WHERE session_id = ?", sessionId);
   const compactionKey = systemMessageDedupeKey(session.conversation_id, { event: "context.compacted", sessionId, uuid: "*", trigger: null });
   const compactionId = db.get<{ id: MessageId | null }>("SELECT max(id) AS id FROM messages WHERE dedupe_key GLOB ?", compactionKey)?.id ?? 0;
-  if (row && row.last_message_id !== null && compactionId <= row.compaction_id) return { kind: "none" };
-  if (!row && !compactionId && !db.get("SELECT 1 FROM agent_sessions WHERE conversation_id=? AND id<?", session.conversation_id, sessionId)) return { kind: "none" };
-  const agenda = pmAgendaOf(db, session.pm_id, now);
+  const current = row && row.last_message_id !== null && compactionId <= row.compaction_id;
+  const snapshot = !current && (row?.version || compactionId ||
+    db.get("SELECT 1 FROM agent_sessions WHERE conversation_id=? AND id<?", session.conversation_id, sessionId));
+  const agenda = snapshot ? pmAgendaOf(db, session.pm_id, now) : undefined;
+  const inherited = agenda?.outside.some(item => "messageId" in item);
+  let messageId: MessageId | undefined;
+  if ((inherited || hasCandidates) && !(row && hintInContext(db, sessionId, compactionId, ids))) {
+    // An inherited list travels on this input, even when the result belongs to a previous session.
+    messageId = inherited ? ids.at(-1) : pendingResult(db, sessionId, ids);
+  }
+  const hint = messageId === undefined ? {} : { resultHint: { messageId, compactionId } };
+  if (!agenda) return { kind: "none", ...hint };
   const lines: string[] = [];
   const section = preambleAgendaSection(agenda, now);
   if ((agenda.graphs.length || agenda.outside.length) && !preamble?.includes(section)) lines.push(section);
@@ -237,7 +260,7 @@ export function pmAgendaFooterFor(db: Db, sessionId: SessionId, now: number, pre
     if (recent.length) lines.push("最近的用户要求：", ...recent.reverse().map(row => row.text === null
       ? `长消息 #${row.id}，用 ${HUB_COMMAND} search --at ${row.id} 查原文` : JSON.stringify(row.text)));
   }
-  return { kind: "snapshot", version: (row?.version ?? 0) + 1, lines: [], text: lines.join("\n"), compactionId };
+  return { ...hint, kind: "snapshot", version: (row?.version ?? 0) + 1, lines: [], text: lines.join("\n"), compactionId };
 }
 
 export function invalidateReclaimedAgendaIn(db: Db, sessionId: SessionId, messageIds: readonly MessageId[]): void {
@@ -253,8 +276,19 @@ export function invalidateReclaimedAgendaIn(db: Db, sessionId: SessionId, messag
   );
 }
 
-export function recordAgendaDeliveredIn(db: Db, sessionId: SessionId, messageId: MessageId, footer: AgendaFooter, now: number): void {
-  if (footer.kind === "none") return;
+export function recordAgendaDeliveredIn(db: Db, sessionId: SessionId, event: Extract<DriverEvent, { type: "message.delivered" }>, now: number): void {
+  const { agenda, messageIds } = event;
+  const written = agenda && messageIds.includes(agenda.messageId) ? agenda : undefined;
+  const receipt = written?.footer.resultHint;
+  if (!receipt || !messageIds.includes(receipt.messageId)) {
+    // A retry can fit the body but omit the prefix from a previous write.
+    db.run(`UPDATE pm_agenda_cursors SET lines_json='[]' WHERE session_id=?
+      AND lines_json->>'$.hint' IN (SELECT value FROM json_each(?)) AND NOT ${HINT_TAKEN}`, sessionId, JSON.stringify(messageIds));
+  } else {
+    recordHintIn(db, sessionId, receipt, now);
+  }
+  if (!written) return;
+  const { messageId, footer } = written;
   if (footer.quiet) db.run(`UPDATE messages SET meta=json_set(meta,'$.toldIn',CAST(? AS INTEGER))
     WHERE id IN (SELECT value FROM json_each(?)) AND meta->>'$.quiet'=1`, messageId, JSON.stringify(footer.quiet));
   if (footer.kind !== "snapshot") return;
@@ -265,12 +299,26 @@ export function recordAgendaDeliveredIn(db: Db, sessionId: SessionId, messageId:
        SELECT 1 FROM agent_sessions s JOIN agent_sessions n ON n.conversation_id = s.conversation_id AND n.generation > s.generation
         WHERE s.id = ?
      )
-     ON CONFLICT (session_id) DO UPDATE SET version = excluded.version, lines_json = excluded.lines_json,
+     ON CONFLICT (session_id) DO UPDATE SET version = excluded.version,
        deltas_since_snapshot = 0,
        last_message_id = excluded.last_message_id, delivered_at = excluded.delivered_at, compaction_id = excluded.compaction_id
      WHERE pm_agenda_cursors.version < excluded.version`,
     sessionId, footer.version, JSON.stringify(footer.lines), messageId, now, footer.compactionId ?? 0, sessionId,
   );
+}
+
+function recordHintIn(db: Db, session: number, receipt: NonNullable<AgendaFooter["resultHint"]>, now: number) {
+  const { messageId: hint, compactionId: epoch } = receipt;
+  // Version zero holds only the hint receipt, independently of the first agenda snapshot.
+  db.run(`INSERT INTO pm_agenda_cursors(session_id,version,lines_json,delivered_at)
+    SELECT s.id,0,json_set(?,'$.afterTurn',coalesce((SELECT max(turn_id) FROM turn_inputs WHERE message_id=m.id),0)),?
+      FROM agent_sessions s JOIN messages m ON m.session_id=s.id
+      WHERE s.id=? AND m.id=? AND NOT EXISTS (
+        SELECT 1 FROM agent_sessions n WHERE n.conversation_id=s.conversation_id AND n.generation>s.generation)
+    ON CONFLICT(session_id) DO UPDATE SET lines_json=excluded.lines_json
+      WHERE coalesce(pm_agenda_cursors.lines_json->>'$.epoch',-1)<? OR
+        (pm_agenda_cursors.lines_json->>'$.epoch'=? AND NOT ${HINT_TAKEN})`,
+    JSON.stringify({ hint, epoch }), now, session, hint, epoch, epoch);
 }
 
 export function dropAgendaCursorIn(db: Db, sessionId: SessionId): void {

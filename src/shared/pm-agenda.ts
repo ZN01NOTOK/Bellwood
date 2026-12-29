@@ -77,10 +77,12 @@ export interface AgendaCounts {
   oldestNeedsPmSince: number | null;
 }
 
-export type AgendaFooter =
+export type AgendaFooter = (
   | { kind: "none" }
+  | { kind: "hint"; quiet?: never; text: string }
   | { kind: "quiet"; quiet: number[]; text: string }
-  | { kind: "snapshot"; quiet?: number[]; version: number; lines: AgendaLine[]; text: string; compactionId?: number };
+  | { kind: "snapshot"; quiet?: number[]; version: number; lines: AgendaLine[]; text: string; compactionId?: number }
+) & { resultHint?: { messageId: number; compactionId: number } };
 
 export const PM_AGENDA_PREAMBLE_HEADING = "## 该你做的（账本实时状态；和上面的交接或记录冲突时以这里为准）";
 
@@ -216,7 +218,9 @@ export function agendaCountsOf(agenda: PmAgenda): AgendaCounts {
   return counts;
 }
 
-export function formatPmAgenda(agenda: PmAgenda, _now: number): string {
+export const RESULT_FOLLOW_UP = `已收下的结果，办完或已成功转交、挂好卡、设好跟进后再停止提醒。一次性触发器用 ${HUB_COMMAND} ack <消息号>。Worker 续发或收工通常会自动记下，本轮中途收到的汇报若仍待跟进，用同一命令补记。ack 不代表验收。还没安排的先留着。`;
+
+export function formatPmAgenda(agenda: PmAgenda, _now: number, guidance = true): string {
   const graphs = agenda.graphs.slice(0, PM_AGENDA_GRAPHS_MAX);
   const omitted = agenda.omittedGraphs + agenda.graphs.length - graphs.length;
   const lines = [`任务图（${graphs.length + omitted} 张，要你动手的排前面）：`];
@@ -230,7 +234,7 @@ export function formatPmAgenda(agenda: PmAgenda, _now: number): string {
   if (omitted > 0) lines.push(`另有 ${omitted} 张图`);
   const results = agenda.outside.filter(item => "messageId" in item);
   if (results.length) lines.push("没了结：", ...results.map(item => "- " + outsideLine(item).text));
-  if (results.some(item => item.taken)) lines.push(`续发或收工通常会自动跟进。只想停止提醒用 ${HUB_COMMAND} ack <消息编号…>，不代表验收。`);
+  if (guidance && results.length) lines.push(RESULT_FOLLOW_UP);
   if (agenda.moreResults) lines.push(agenda.moreResults);
   const other = agenda.outside.filter(item => !("messageId" in item));
   if (other.length || agenda.userCards) lines.push("图外：");
@@ -240,7 +244,7 @@ export function formatPmAgenda(agenda: PmAgenda, _now: number): string {
 }
 
 export const preambleAgendaSection = (agenda: PmAgenda, now: number): string =>
-  `${PM_AGENDA_PREAMBLE_HEADING}\n\n${formatPmAgenda(agenda, now)}`;
+  `${PM_AGENDA_PREAMBLE_HEADING}\n\n${formatPmAgenda(agenda, now, false)}`;
 
 export function isAgendaQuietHours(now: number): boolean {
   const hour = new Date(now).getHours();
@@ -273,6 +277,7 @@ export function overdueAgendaNoticeText(agenda: PmAgenda, refs: readonly string[
       return `- ${line.text}${age}`;
     });
   if (agenda.moreResults) lines.push(agenda.moreResults);
+  if (refs.some(ref => ref.startsWith("result:"))) lines.push(RESULT_FOLLOW_UP);
   return [`【这些事等你处理超过 ${waitMinutes} 分钟了】`, ...lines].join("\n");
 }
 

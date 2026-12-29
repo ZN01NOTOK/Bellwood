@@ -14,13 +14,21 @@ const WORKER_RESULT = `m.kind='worker' AND ${ordinaryWorkerSql}
   AND (m.meta->>'$.event' IN ('report','worktree_failed')
     OR (m.meta->>'$.event'='turn_failed' AND (${userStoppedSql})=0))`;
 // The explicit non-agent predicate lets SQLite use messages_conversation_non_agent.
-const RESULTS = `FROM messages m
-  JOIN conversations c ON c.id=m.conversation_id
+const RESULT_JOINS = `JOIN conversations c ON c.id=m.conversation_id
   LEFT JOIN workers w ON w.id=m.worker_id
-  WHERE c.pm_id=? AND c.kind='pm' AND m.sender!='agent' AND m.sender='system' AND m.status IS NOT NULL AND m.status!='cancelled'
+  WHERE c.kind='pm' AND m.sender!='agent' AND m.sender='system' AND m.status IS NOT NULL AND m.status!='cancelled'
     AND json_valid(m.meta) AND (
       (m.meta->>'$.trackedResult'=1 AND ${WORKER_RESULT})
       OR (m.meta->>'$.once'=1 AND m.meta->>'$.event'='trigger.fire'))`;
+const RESULTS = `FROM messages m ${RESULT_JOINS} AND c.pm_id=?`;
+const PENDING = `${OPEN} AND (${IN_FLIGHT} OR ${TAKEN})`;
+
+export function pendingResult(db: Db, session: number, ids: readonly number[]) {
+  return db.get<{ id: number }>(`SELECT m.id FROM json_each(?) batch CROSS JOIN messages m ON m.id=batch.value
+    ${RESULT_JOINS} AND ${PENDING} AND m.session_id=? AND EXISTS (
+      SELECT 1 FROM agent_sessions s WHERE s.id=m.session_id AND s.role='pm' AND s.pm_id=c.pm_id AND s.conversation_id=c.id)
+    LIMIT 1`, JSON.stringify(ids), session)?.id;
+}
 
 const LEGACY_WAITING = `w.status='open' AND NOT EXISTS (
   SELECT 1 FROM messages n WHERE n.worker_id=w.id AND n.id>m.id
@@ -52,7 +60,7 @@ export function resultPage(db: Db, pmId: number, after: number, only?: number) {
       CASE WHEN m.meta->>'$.event'='report' THEN m.meta->>'$.status' ELSE 'turn_failed' END status,
       m.meta->>'$.summary' summary,
       ${TAKEN} taken, count(*) OVER () total ${RESULTS}
-      AND ${OPEN} AND (${IN_FLIGHT} OR ${TAKEN}) AND m.id<? ${only === undefined ? "" : "AND m.id=?"} ORDER BY m.id DESC LIMIT ?`,
+      AND ${PENDING} AND m.id<? ${only === undefined ? "" : "AND m.id=?"} ORDER BY m.id DESC LIMIT ?`,
     pmId, after || Number.MAX_SAFE_INTEGER, ...(only === undefined ? [] : [only]), PM_RESULTS_PAGE_MAX,
   );
   const awaited = workerTriggersOf(db, pmId);
@@ -70,8 +78,17 @@ export function ackResults(db: Db, pmId: number, ids: number[]) {
   const messageIds = [...new Set(ids)];
   const selected = "m.id IN (SELECT value FROM json_each(?))";
   const params = [pmId, JSON.stringify(messageIds)] as const;
-  const count = db.get<{ n: number }>(`SELECT count(*) n ${RESULTS} AND ${selected} AND ${TAKEN}`, ...params);
-  if (!messageIds.length || count?.n !== messageIds.length) throw fail("invalid", "请只填本项目已收下的结果消息编号");
+  if (!messageIds.length) throw fail("invalid", "一条都没改。请填已收下的结果消息号。");
+  const rows = db.all<{ id: number; taken: number }>(`SELECT m.id, ${TAKEN} taken ${RESULTS} AND ${selected}`, ...params);
+  const taken = new Map(rows.map(row => [row.id, row.taken]));
+  const waiting = messageIds.filter(id => taken.get(id) === 0);
+  const invalid = messageIds.filter(id => !taken.has(id));
+  if (waiting.length || invalid.length) throw fail("invalid", [
+    "一条都没改。",
+    waiting.length ? `还没收下：#${waiting.join("、#")}。` : "",
+    invalid.length ? `不是本项目要跟进的结果：#${invalid.join("、#")}。` : "",
+    "去掉这些消息号再试。",
+  ].join(""));
   db.run(`UPDATE messages SET meta=json_set(meta,'$.followedBy','ack') WHERE id IN
     (SELECT m.id ${RESULTS} AND ${selected} AND ${OPEN})`, ...params);
   return { text: `已停止提醒 ${messageIds.length} 条结果，不代表验收。`, data: { messageIds } };

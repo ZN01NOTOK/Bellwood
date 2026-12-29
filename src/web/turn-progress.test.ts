@@ -1,13 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { makeMessage } from "../daemon/ui-server/fake-ledger.ts";
 import type { ChecklistItem, ChecklistStatus, Message } from "../shared/index.ts";
-import { turnProgress } from "./turn-progress.ts";
+import { desktopTurnProgress, turnProgress } from "./turn-progress.ts";
 
 const item = (id: string, status: ChecklistStatus = "pending", title = id): ChecklistItem => ({ id, title, status, activeTitle: null });
 const snap = (id: number, checklist: ChecklistItem[]): Message => ({ ...makeMessage(id, 1), kind: "checklist", meta: { checklist } });
 const work = (...ids: number[]): Message[] => ids.map((id) => ({ ...makeMessage(id, 1), kind: "tool" }));
 
 describe("turnProgress", () => {
+  it("keeps replaced and unowned desktop activity out of the new checklist", () => {
+    const rows = work(1, 3, 5);
+    const lists = [snap(2, [item("old", "in_progress")]), snap(4, [item("new", "in_progress")])];
+    const progress = desktopTurnProgress(rows, lists);
+    expect(progress.unassigned).toEqual(rows.slice(0, 2));
+    expect(progress.steps?.[0]?.process).toEqual(rows.slice(2));
+    expect(turnProgress(rows, lists).steps?.[0]?.process).toEqual(rows);
+  });
+
   it("preserves process when a turn has no checklist or the checklist was cleared", () => {
     const rows = work(1);
     expect(turnProgress(rows, [])).toEqual({ steps: null, unassigned: rows });

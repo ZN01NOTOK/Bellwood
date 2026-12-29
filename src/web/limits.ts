@@ -1,3 +1,4 @@
+import { MESSAGE_PAGE_SIZE } from "../shared/limits.ts";
 import { SHELL_GEOMETRY_PX } from "../shared/ui-tokens.ts";
 
 export const PROFILE_SAVED_MS = 1_500;
@@ -11,6 +12,9 @@ export const SCROLLBAR_IDLE_HIDE_MS = 900;
 export const LOAD_OLDER_DISTANCE_PX = 40;
 // Conversations of the new desktop that reopen where they were left.
 export const CHAT_PLACES_MAX = 100;
+export const ACTIVITY_HEIGHT_RATIO = 0.4;
+export const ACTIVITY_HEIGHT_REM = 9;
+export const ACTIVITY_WINDOW_SIZE = MESSAGE_PAGE_SIZE * 2;
 // Projects whose questions were folded away and still wait.
 export const FOLDED_PROJECTS_MAX = 200;
 export const ASK_HISTORY_MAX_PAGES = 32;

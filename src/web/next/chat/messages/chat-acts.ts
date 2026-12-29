@@ -8,14 +8,33 @@ import { ReplyPlayer } from "../../../reply-play/player.ts";
 import type { ChatFile } from "./files.ts";
 import { replyReader } from "./reply-parts.ts";
 
+export class Reading {
+  anchor?: { id: number; offset?: number };
+  paused = false;
+  groups?: ReadonlySet<string>;
+
+  saveGroups(groups: ReadonlySet<string>) {
+    this.groups = groups;
+  }
+
+  select(id?: number) {
+    if (id === undefined) delete this.anchor;
+    else this.anchor = { id };
+  }
+
+  pause(paused: boolean) {
+    this.paused = paused;
+  }
+}
+
 interface Opened {
-  readonly keys: ReadonlySet<string>;
+  readonly keys: ReadonlyMap<string, Reading>;
 }
 
 /** What the reader opened in one conversation. It outlives the rows, which leave the page while they are out of view. */
 export type OpenedStore = StoreApi<Opened>;
 
-export const createOpened = (): OpenedStore => createStore(() => ({ keys: new Set<string>() }));
+export const createOpened = (): OpenedStore => createStore(() => ({ keys: new Map<string, Reading>() }));
 
 export interface ChatActs {
   readonly device: DeviceKey;
@@ -36,14 +55,14 @@ export const ChatActsContext = createContext<ChatActs>({ device: LOCAL_DEVICE, o
 
 export const useChatActs = (): ChatActs => useContext(ChatActsContext);
 
-export function useOpened(key: string): readonly [boolean, () => void] {
+export function useOpened(key: string): readonly [boolean, () => void, Reading | undefined] {
   const { opened } = useChatActs();
-  const isOpen = useStore(opened, ({ keys }) => keys.has(key));
+  const reading = useStore(opened, ({ keys }) => keys.get(key));
   const toggle = () =>
     opened.setState(({ keys }) => {
-      const next = new Set(keys);
-      if (!next.delete(key)) next.add(key);
+      const next = new Map(keys);
+      if (!next.delete(key)) next.set(key, new Reading());
       return { keys: next };
     });
-  return [isOpen, toggle];
+  return [!!reading, toggle, reading];
 }

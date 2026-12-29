@@ -15,56 +15,14 @@ import { revokeReadScope } from "../../read-scope.ts";
 import { createLiveStreamStore } from "../../stream-store.ts";
 import { makeAttachment, makeConversation, makeMessage, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine } from "../../test-utils.ts";
 import { DEFAULT_UI_SCALE, saveUiScale } from "../../ui-scale.ts";
+import { heightOf, isLog, layout, listOf, mockChatLayout, paragraphRect, rowTop, VIEW_PX } from "../../chat-log-fixture.ts";
 import { ChatLog } from "./index.tsx";
 import type { ChatLogProps, ChatSource } from "./index.tsx";
 
 const LAYOUT_CSS = readFileSync(join(import.meta.dirname, "layout.css"), "utf8");
-const VIEW_PX = 400;
-let rowPx = 100;
-const sizes = new Set<() => void>();
-const heightOf = (el: Element) => (el.hasAttribute("data-index") ? rowPx : 0);
-const tops = new WeakMap<Element, number>();
-const isLog = (el: Element) => el.getAttribute("role") === "log";
-const listOf = (log: Element) => log.querySelector<HTMLElement>(".nc-rows")!;
-const rowTop = (row: HTMLElement) => Number.parseFloat(/translate(?:Y|3d)\((?:0(?:px)?, )?([\d.]+)px/.exec(row.style.transform)?.[1] ?? "0");
-
-/** Reports a size soon after it is asked for, as the browser does. */
-class Sizes implements ResizeObserver {
-  callback: ResizeObserverCallback;
-  reports: (() => void)[] = [];
-  constructor(callback: ResizeObserverCallback) { this.callback = callback; }
-  observe(target: Element) {
-    const report = () => this.callback([{ target, borderBoxSize: [{ blockSize: (target as HTMLElement).offsetHeight, inlineSize: 680 }] } as unknown as ResizeObserverEntry], this);
-    this.reports.push(report);
-    sizes.add(report);
-    queueMicrotask(report);
-  }
-  unobserve() {}
-  disconnect() { for (const report of this.reports) sizes.delete(report); }
-}
 const settle = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
-beforeEach(() => {
-  rowPx = 100;
-  vi.stubGlobal("ResizeObserver", Sizes);
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return isLog(this) ? VIEW_PX : 0; });
-  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return isLog(this) ? VIEW_PX : heightOf(this); });
-  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) { return isLog(this) ? Number.parseFloat(listOf(this).style.height || "0") : 0; });
-  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) { return Math.max(0, Math.min(tops.get(this) ?? 0, this.scrollHeight - this.clientHeight)); });
-  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, value: number) {
-    tops.set(this, Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)));
-  });
-  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    if (this.matches(".nc-pictures .t-image")) return paragraphRect(this.closest("p")!, 20);
-    const row = this.closest<HTMLElement>("[data-index]");
-    const top = row ? rowTop(row) - row.closest('[role="log"]')!.scrollTop : 0;
-    return DOMRect.fromRect({ y: top, width: 680, height: row ? rowPx : VIEW_PX });
-  });
-  Element.prototype.scrollTo = function (this: Element, options?: ScrollToOptions | number) {
-    if (typeof options === "object" && options.top !== undefined) this.scrollTop = options.top;
-    queueMicrotask(() => act(() => void this.dispatchEvent(new Event("scroll"))));
-  } as Element["scrollTo"];
-});
+beforeEach(mockChatLayout);
 
 afterEach(() => {
   cleanup();
@@ -387,6 +345,139 @@ describe("a piece of work", () => {
   const withSteps = (checklist: ReturnType<typeof checklistOf>, turn: Parameters<typeof turnOf>[2], session?: ReturnType<typeof makeSession>) =>
     sourceOf([makeUserMessage({ id: 1 }), makeMessage({ id: 2, kind: "checklist", text: "", collapsed: true, meta: { checklist } })], { turns: [turnOf(1, [2], turn)], ...(session ? { session } : {}) });
   const runningTurn = { status: "running", outcome: null, endedAt: null, durationMs: null } as const;
+  const session = makeSession({ status: "running", activity: "working", activeTurnId: 901 });
+  const list = (id: number, ...states: string[]) => makeMessage({ id, kind: "checklist", text: "", collapsed: true, meta: { checklist: checklistOf(...states) } });
+
+  it("keeps the visible tool when a history page supplies its checklist and honors a later collapse", async () => {
+    const turn = turnOf(1, [2, 4]);
+    const view = show(sourceOf(work.slice(2), { turns: [turn], hasMore: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Worked for 3m" }));
+    expect(screen.getByText("pnpm test")).toBeVisible();
+    const full = () => sourceOf([work[0]!, list(2, "in_progress", "pending", "pending"), ...work.slice(2)], { turns: [turn] });
+    view.show(full());
+    expect(screen.getByText("pnpm test")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "write" }));
+    view.show(full());
+    expect(screen.queryByText("pnpm test")).toBeNull();
+  });
+
+  it("opens a small group beyond a full activity window with the keyboard", async () => {
+    const many = Array.from({ length: MESSAGE_PAGE_SIZE * 4 }, (_, i) => makeToolMessage({ id: i + 3 }));
+    const next = many.length + 3;
+    const rows = [work[0]!, list(2, "in_progress", "pending", "pending"), ...many,
+      list(next, "completed", "in_progress", "pending"), makeToolMessage({ id: next + 1, text: "Bash: final check" })];
+    show(sourceOf(rows, { turns: [turnOf(1, [2, next + 1])] }));
+    await userEvent.click(screen.getByRole("button", { name: "Worked for 3m" }));
+    await userEvent.click(screen.getByRole("button", { name: "write" }));
+    await userEvent.keyboard("{Tab}{Enter}");
+    expect(screen.getByRole("button", { name: "test" })).toHaveFocus();
+    expect(screen.getByText("final check")).toBeVisible();
+    expect(screen.getByRole("region").querySelectorAll("li").length).toBeLessThanOrEqual(2 * MESSAGE_PAGE_SIZE);
+  });
+
+  it.each(["jump", "backward", "forward"])("follows navigation to a link outside the activity in the same turn (%s)", async (direction) => {
+    layout.rowPx = 900;
+    const ended = direction === "forward";
+    const reply = makeMessage({ id: 4, text: "[Guide](https://example.invalid/guide)" });
+    const live = (extra: Message[] = []) => sourceOf([...work.slice(0, 3), reply, ...extra], {
+      turns: [turnOf(1, [2, 4 + extra.length], ended ? {} : runningTurn)], session: ended ? null : session,
+    });
+    const view = show(live());
+    const button = document.querySelector<HTMLButtonElement>("[data-work] button")!;
+    await userEvent.click(button);
+    await userEvent.tab();
+    const area = screen.getByRole("region");
+    expect(area).toHaveFocus();
+    Object.defineProperty(area, "scrollHeight", { value: 600 });
+    area.scrollTop = 80;
+    fireEvent.scroll(area);
+    if (direction === "jump") {
+      const jump = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => { log().scrollTop = 120; });
+      view.show(live(), { focus: { messageId: 4, n: 1 } });
+      expect(jump).toHaveBeenCalled();
+    } else {
+      if (!ended) {
+        await userEvent.tab({ shift: true });
+        expect(button).toHaveFocus();
+      }
+      await userEvent.tab({ shift: !ended });
+      expect(screen.getByRole("link", { name: "Guide" })).toHaveFocus();
+      log().scrollTop = 120;
+    }
+    expect(log().scrollTop).toBe(120);
+    view.show(live([makeToolMessage({ id: 5 })]));
+    expect(log().scrollTop).toBe(120);
+    expect(area.scrollTop).toBe(80);
+    if (direction === "jump") return;
+    log().scrollTop = 650;
+    if (!ended) await userEvent.tab();
+    await userEvent.tab({ shift: ended });
+    expect(area).toHaveFocus();
+    log().scrollTop = 680;
+    view.show(live([makeToolMessage({ id: 5 }), makeToolMessage({ id: 6 })]));
+    expect(log().scrollTop).toBe(650);
+    await userEvent.keyboard("{Escape}");
+    expect(button).toHaveFocus();
+  });
+
+  it("opens below the button and keeps focus and the same work through a checklist change and completion", async () => {
+    const messages = [work[0]!, list(2, "in_progress", "pending", "pending"), work[2]!];
+    const live = () => sourceOf([...messages], { turns: [turnOf(1, [2, messages.length], runningTurn)], session });
+    const view = show(live());
+    const button = document.querySelector<HTMLButtonElement>('[data-work="now"] button')!;
+    await userEvent.click(button);
+    expect(button.compareDocumentPosition(screen.getByText("pnpm test")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    messages.push(list(4, "completed", "in_progress", "pending"));
+    view.show(live());
+    expect(button).toHaveFocus();
+    const region = screen.getByRole("region", { name: "Activity" });
+    expect(button).toHaveAttribute("aria-controls", region.id);
+    act(() => region.focus());
+    view.show(sourceOf(messages, { turns: [turnOf(1, [2, 4])] }));
+    expect(screen.getByText("pnpm test")).toBeInTheDocument();
+    expect(screen.getByRole("region")).toHaveFocus();
+    expect(screen.getByRole("region")).toHaveAttribute("id", region.id);
+    const done = screen.getByRole("button", { name: "Worked for 3m" });
+    expect(done).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("{Escape}");
+    expect(done).toHaveFocus();
+    expect(done).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it.each([false, true])("hands focus to the stopped line with expanded=%s", async (expanded) => {
+    const view = show(sourceOf(work, { turns: [turnOf(1, [2, 4], runningTurn)], session }));
+    const button = document.querySelector<HTMLButtonElement>('[data-work="now"] button')!;
+    if (expanded) await userEvent.click(button);
+    else act(() => button.focus());
+    view.show(sourceOf(work, { turns: [turnOf(1, [2, 4], { outcome: "interrupted" })] }));
+    const stopped = screen.getByRole("button", { name: "Stopped after 3m" });
+    expect(stopped).toHaveFocus();
+    expect(stopped).toHaveAttribute("aria-expanded", String(expanded));
+  });
+
+  it("leaves focus outside the activity and resets disclosure state on a different device", async () => {
+    const source = sourceOf(work, { turns: [turnOf(1, [2, 4], runningTurn)], session });
+    const view = show(source);
+    await userEvent.click(document.querySelector('[data-work="now"] button')!);
+    const log = screen.getByRole("log");
+    act(() => log.focus());
+    view.show(sourceOf(work, { turns: [turnOf(1, [2, 4])] }));
+    expect(log).toHaveFocus();
+    expect(screen.getByRole("region")).toBeInTheDocument();
+    view.show(source, { device: "remote" });
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("bounds the displayed tail and keeps the same activity node on an append", () => {
+    const tools = Array.from({ length: 3 * MESSAGE_PAGE_SIZE }, (_, i) => makeToolMessage({ id: i + 2 }));
+    const live = (count: number) => sourceOf([work[0]!, ...tools.slice(0, count)], { turns: [turnOf(1, [2, count + 1], runningTurn)], session });
+    const view = show(live(tools.length - 1));
+    fireEvent.click(document.querySelector('[data-work="now"] button')!);
+    const last = screen.getByRole("region").querySelectorAll("li");
+    expect(last).toHaveLength(MESSAGE_PAGE_SIZE * 2);
+    view.show(live(tools.length));
+    expect(last[last.length - 1]?.nextElementSibling).toHaveAttribute("data-activity", String(tools.length + 1));
+  });
   const marks = () => ["write", "test", "ship"].map((name) => screen.getByText(name).closest(".t-check-row")!.querySelector("[data-mark]")!.getAttribute("data-mark"));
   const current = () => [...document.querySelectorAll('[aria-current="step"]')].map((row) => row.textContent);
 
@@ -566,7 +657,7 @@ describe("the reader's place", () => {
     show(a);
     await settle();
     await read(21, -50);
-    rowPx = 120;
+    layout.rowPx = 120;
     act(() => saveUiScale("xl"));
     expect(topOf(21)).toBeCloseTo(-60);
   });
@@ -610,7 +701,7 @@ describe("the reader's place", () => {
       expect(seenTop(41)).toBe(-50);
       for (let i = 0; i < 4; i++) {
         for (const [scale, row, padding] of [["xl", 120, 14], [DEFAULT_UI_SCALE, 100, 12]] as const) {
-          [rowPx, paddingPx] = [row, padding];
+          [layout.rowPx, paddingPx] = [row, padding];
           act(() => saveUiScale(scale));
           await settle();
           expect(seenTop(41)).toBeCloseTo(-row / 2);
@@ -630,11 +721,6 @@ describe("the reader's place", () => {
   });
 });
 
-function paragraphRect(p: Element, width: number) {
-  const index = [...p.parentElement!.children].indexOf(p);
-  return DOMRect.fromRect({ y: p.getBoundingClientRect().top + 24 * index, width, height: 20 });
-}
-
 function revealedHeight(block: HTMLElement) {
   const bands = [...block.style.maskSize.matchAll(/100% ([\d.]+)px/g)];
   return bands.reduce((sum, band) => sum + Number(band[1]), 0);
@@ -642,7 +728,7 @@ function revealedHeight(block: HTMLElement) {
 
 describe("a reply that is being written", () => {
   it("fits the finished reply while mounting the next one without a nested flush", async () => {
-    rowPx = 60;
+    layout.rowPx = 60;
     const footer = 27;
     const errors = vi.spyOn(console, "error");
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
@@ -662,7 +748,7 @@ describe("a reply that is being written", () => {
     expect(screen.getByText("answer 2")).toBeInTheDocument();
     expect(screen.queryByText("answer 4")).toBeNull();
     await screen.findByText("answer 4", undefined, { timeout: 4_000 });
-    expect(listOf(log()).style.height).toBe(`${rowPx * messages.length + footer}px`);
+    expect(listOf(log()).style.height).toBe(`${layout.rowPx * messages.length + footer}px`);
     expect(errors).not.toHaveBeenCalled();
   });
 

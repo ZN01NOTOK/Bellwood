@@ -4,6 +4,7 @@ import { useMobileShell } from "../shell-layout.ts";
 import { TargetButton, TargetIconButton } from "./button.tsx";
 import type { Icon } from "./icons.ts";
 import { Loader } from "./loader.tsx";
+import { useScrollArea } from "./scroll-area.ts";
 import { StateMark, type TargetState } from "./status-glyphs.tsx";
 import { ChevronDown, ChevronRight, ChevronUp, FileText, X } from "./target-icons.ts";
 import { TruncatedText } from "./truncated-text.tsx";
@@ -159,7 +160,7 @@ function RunningWords({ children }: { children: string }) {
 }
 
 /** One gray line in a conversation: what runs now with its time, how long a piece of work took, or a small piece of news. */
-export function QuietLine({ children, working = false, time, onOpen, expanded }: {
+export function QuietLine({ children, working = false, time, onOpen, expanded, controls, onKeyDown }: {
   children: string;
   /** Work runs now, so light passes over the words. */
   working?: boolean;
@@ -167,6 +168,8 @@ export function QuietLine({ children, working = false, time, onOpen, expanded }:
   onOpen?: () => void;
   /** The line folds the steps under it. Leave it out when it opens a panel. */
   expanded?: boolean;
+  controls?: string;
+  onKeyDown?: React.KeyboardEventHandler;
 }) {
   const inside = (
     <span className="t-quiet-main" data-marked={working || undefined}>
@@ -177,18 +180,29 @@ export function QuietLine({ children, working = false, time, onOpen, expanded }:
   );
   if (!onOpen) return <div className="t-quiet">{inside}</div>;
   return (
-    <button type="button" className="t-quiet" data-bare={working && expanded !== true ? "" : undefined} aria-expanded={expanded} onClick={onOpen}>
+    <button type="button" className="t-quiet" data-bare={working && expanded !== true ? "" : undefined} aria-expanded={expanded} aria-controls={expanded ? controls : undefined} onKeyDown={onKeyDown} onClick={onOpen}>
       {inside}
       {expanded === true ? <ChevronUp /> : !working && <ChevronRight />}
     </button>
   );
 }
 
+export function ActivityRegion({ id, panel, onScroll, onKeyDown, children }: {
+  id: string | undefined;
+  panel: React.Ref<HTMLDivElement>;
+  onScroll: () => void;
+  onKeyDown: React.KeyboardEventHandler;
+  children: React.ReactNode;
+}) {
+  const scroll = useScrollArea(panel);
+  return <div ref={scroll} className="t-activity" role="region" aria-label="Activity" id={id} tabIndex={0} onScroll={onScroll} onKeyDown={onKeyDown}>{children}</div>;
+}
+
 /** What a piece of work did, one gray line for each step, under the line that opened them. */
-export function StepLines({ steps }: { steps: readonly { text: string; code?: boolean }[] }) {
+export function StepLines({ steps }: { steps: readonly { id?: number; text: string; code?: boolean }[] }) {
   return (
     <ul className="t-steps">
-      {steps.map((step, i) => <li key={`${i}-${step.text}`} className="t-step" data-code={step.code || undefined}>{step.text}</li>)}
+      {steps.map((step, i) => <li key={step.id ?? i} data-activity={step.id} className="t-step" data-code={step.code || undefined}>{step.text}</li>)}
     </ul>
   );
 }

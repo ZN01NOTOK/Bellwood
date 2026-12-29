@@ -250,7 +250,7 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   chip: { target: ["Chip"] },
   badge: { target: ["Badge"] },
   tabs: { pending: ["TargetTabs"], legacy: ["Tabs", "TabsList", "TabsContent", "TabsTrigger"] },
-  row: { target: ["Row", "FailedRow", "GroupTitle", "TargetFileCard", "QuietLine", "StepLines", "ChecklistRow"] },
+  row: { target: ["Row", "FailedRow", "GroupTitle", "TargetFileCard", "QuietLine", "ActivityRegion", "StepLines", "ChecklistRow"] },
   collapsible: { target: ["TargetCollapsible"], shared: ["Collapsible", "CollapsibleTrigger", "CollapsibleContent"] },
   panes: { target: ["TargetPaneGroup", "TargetPane", "TargetPaneHandle"], shared: ["PaneGroupContext", "usePaneGroup", "usePane", "computePaneLayout"] },
   scrollArea: { target: ["useScrollArea"] },

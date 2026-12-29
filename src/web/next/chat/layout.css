@@ -26,7 +26,6 @@
 [data-look="new"][data-area="chat"] .nc-over { margin-bottom: calc(0.375rem - var(--t-conversation-gap)); }
 [data-look="new"][data-area="chat"] .nc-panel .nc-over { margin-bottom: calc(0.375rem - 1rem); }
 [data-look="new"][data-area="chat"] .nc-playing { overflow-y: clip; }
-[data-look="new"][data-area="chat"] .nc-steps { padding-top: 1rem; }
 [data-look="new"][data-area="chat"] .nc-pictures { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 [data-look="new"][data-area="chat"] .nc-input { position: relative; }
 [data-look="new"][data-area="chat"] .nc-suggest { position: absolute; right: 0; bottom: calc(100% + 0.5rem); left: 0; z-index: 10; }

@@ -65,6 +65,7 @@ export function observeScrollIntent(el: HTMLElement, onInput: (intent: ScrollInt
   let touchY: number | undefined;
   const report = (event: Event, up: boolean) => {
     if (event.defaultPrevented) return;
+    if (event.target instanceof Element && event.target.closest('[data-scrolls][role="region"]')?.parentElement?.closest("[data-scrolls]") === el) return;
     for (let target = event.target; target instanceof HTMLElement && target !== el; target = target.parentElement) {
       if (up && target.scrollTop > 0) return;
     }

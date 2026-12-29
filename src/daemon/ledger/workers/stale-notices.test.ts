@@ -219,6 +219,38 @@ describe("PM notices from superseded Workers", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("keeps an independent failure through closure and recovery but retires its timeout", async () => {
+    vi.useFakeTimers();
+    const { id } = f.hub("worker.start", { title: "Check", task: "Inspect", noWorktree: true, maxTimeMs: MIN_WORKER_MAX_TIME_MS }).data.worker;
+    const { timeout, failure } = failWithTimeout(id);
+    f.hub("worker.end", { workerId: id });
+    const { deliver, send } = deliverThrough();
+    expect(await deliver(timeout.id)).toMatchObject({ skipped: true });
+    expect(await deliver(failure.id)).toEqual({ kind: "done" });
+    expect(send).toHaveBeenCalledOnce();
+    expect(f.ledger.deliverySuffix!(f.pm.sessionId, [failure.id]).priority?.text).toContain("已收工");
+    expect(f.ledger.recoverAfterRestart().resentMessageIds).toEqual([failure.id]);
+    expect(canDeliverSystemMessage(f.ledger, f.pm.sessionId, failure.id)).toBe(true);
+    expect(f.hub("worker.show", { workerId: id }).data.worker.status).toBe("ended");
+  });
+
+  it.each(["current", "legacy"])("distinguishes a %s failure from user stop by its turn", (version) => {
+    const worker = f.hub("worker.start", { title: "Check", task: "Inspect", noWorktree: true }).data.worker;
+    const workerId = worker.id;
+    f.begin(workerId);
+    f.end(workerId, { ok: false, error: { subtype: "failed", message: "被停止了" } });
+    const followUp = () => {
+      if (version === "legacy") f.db.run("UPDATE messages SET meta=json_remove(meta,'$.triggerKind') WHERE meta->>'event'='turn_failed'");
+      f.hub("worker.send", { workerId, text: "Continue" });
+    };
+    followUp();
+    f.begin(workerId);
+    f.ledger.requestStop(worker.workerConversationId);
+    f.end(workerId, { ok: false, interrupted: true });
+    followUp();
+    expect(notices(workerId).filter(n => n.event === "turn_failed").map(n => n.status)).toEqual(["queued", "stopped"]);
+  });
+
   it("preserves delivered notices and unrelated Workers' queued notices when ending a Worker", () => {
     const start = (title: string) => f.hub("worker.start", { title, task: "Investigate", noWorktree: true }).data.worker;
     const first = start("First"), other = start("Other");

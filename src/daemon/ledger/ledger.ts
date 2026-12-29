@@ -7,6 +7,7 @@ import { workCapabilities } from "./trigger-event-gate.ts";
 import { matchTriggerEventIn } from "./trigger-event-match.ts";
 import { publishTriggerResultsIn } from "./trigger-event-summary.ts";
 import { reconcileTriggerWakesIn } from "./trigger-wake-currency.ts";
+import { recoverResultReceiptsIn } from "./trigger-delivery.ts";
 import { installResourceGuard } from "./workers/resources.ts";
 import { installGraphEvidence } from "./task-groups.ts";
 import { createPmDelivery } from "./pm-delivery.ts";
@@ -772,6 +773,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       completions.recover();
       if (ctx.workerExit) write(p => retireInterrupted(ctx, p));
       const recovered = sessions.recoverAfterRestart(turns.recoverAfterRestartIn, (p) => {
+        recoverResultReceiptsIn(ctx, p, messages);
         rollbackRestartMemoryRemindersIn(db, ctx.now());
         settleEndedWorkersAfterRestartIn({ db, now: ctx.now, messages, turns }, p);
         workers.noticeUnresentShutdownTurnsIn(p, turns);

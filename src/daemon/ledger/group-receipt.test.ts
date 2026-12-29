@@ -18,7 +18,9 @@ it("allows only the authentic current primary and the frozen pre-upgrade end", (
   const id = f.finish();
   const { db, ledger, pm } = f;
   expect(priority(id)?.required).toBe(true);
-  expect(priority(id, id - 1)).toBeUndefined();
+  const report = db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=1 AND meta->>'event'='report'")!;
+  expect(priority(id, report.id)?.text).toContain("先前");
+  expect(priority(id, report.id)?.text).not.toContain(hint);
   expect(ledger.deliverySuffix!(pm.sessionId + 1, [id]).priority).toBeUndefined();
   expect(ledger.deliveryOf(ledger.getMessage(id)!).text).not.toContain(hint);
   f.hub("group.set", { groupId: 1, name: "Renamed" });

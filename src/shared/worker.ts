@@ -357,7 +357,7 @@ function sliceChars(text: string, maxChars: number): string {
 }
 
 /** Projects an oversized PM-delivered Worker report to stay bounded without mutating the full report stored in SQLite. */
-export function projectDeliveredWorkerReport(text: string, worker: { id: WorkerId; title: string }): string {
+export function projectDeliveredWorkerReport(text: string, worker: { id: WorkerId; title: string }, reportNumber?: number): string {
   if ([...text].length <= PM_DELIVERED_WORKER_REPORT_MAX_CHARS) return text;
   const { header, waitHead, payload, waitTail } = splitWorkerReportEnvelope(worker, text);
   const headParts = [header, waitHead].filter((part): part is string => part !== null);
@@ -366,10 +366,12 @@ export function projectDeliveredWorkerReport(text: string, worker: { id: WorkerI
     headParts.reduce((n, s) => n + [...s].length + 2, 0) +
     tailParts.reduce((n, s) => n + [...s].length + 2, 0);
   const parsed = parseWorkerReport(payload);
+  const index = reportNumber === undefined ? "" : ` ${reportNumber}`;
+  const readFull = `需要看全文运行 ${HUB_COMMAND} worker show ${worker.id} --report${index}`;
 
   if (parsed.kind !== "ok") {
     const totalChars = [...payload.trim()].length;
-    const hint = `…（正文共 ${totalChars} 字已截断，需要看全文运行 ${HUB_COMMAND} worker show ${worker.id} --report）`;
+    const hint = `…（正文共 ${totalChars} 字已截断，${readFull}）`;
     const budget = Math.min(
       PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS,
       Math.max(0, PM_DELIVERED_WORKER_REPORT_MAX_CHARS - envelopeChars - [...hint].length - 1),
@@ -381,7 +383,6 @@ export function projectDeliveredWorkerReport(text: string, worker: { id: WorkerI
 
   const r = parsed.report;
   const bodyChars = [...r.body].length;
-  const readFull = `需要看全文运行 ${HUB_COMMAND} worker show ${worker.id} --report`;
   const hint = `…（正文共 ${bodyChars} 字已截断，${readFull}）`;
   const budget = PM_DELIVERED_WORKER_REPORT_MAX_CHARS - envelopeChars - [...hint].length - 4;
   const bodyReserve = Math.min(bodyChars, PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS);

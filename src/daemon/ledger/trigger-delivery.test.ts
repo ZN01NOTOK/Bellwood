@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  PM_ARCHIVE_RETENTION_MS, TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_RUNS_MAX, TRIGGER_EVENT_WAKE_CHAIN_MAX,
+  PM_ARCHIVE_RETENTION_MS, PM_DELIVERED_WORKER_REPORT_MAX_CHARS, TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_RUNS_MAX, TRIGGER_EVENT_WAKE_CHAIN_MAX,
   TRIGGER_EVENT_WAKE_PER_PM_HOUR, TRIGGER_RATE_WINDOW_MS,
 } from "../../shared/limits.ts";
 import type { TriggerEventReminder } from "../../shared/trigger-event.ts";
@@ -58,7 +58,7 @@ function wake(item: TriggerEventReminder, options?: Parameters<typeof enqueueTri
 }
 
 const run = (item: TriggerEventReminder) => recentTriggerEventRuns(f.db, item.triggerId, f.now()).find(r => r.id === item.runId)!;
-const delivered = (id: number) => f.ledger.deliveryOf(f.ledger.getMessage(id)!).text;
+const delivered = (id: number) => f.deliveryText(id);
 const pause = (item: TriggerEventReminder) => f.db.run("UPDATE triggers SET revision=revision+1,enabled=0 WHERE id=?", item.triggerId);
 
 function start(title: string) {
@@ -79,7 +79,7 @@ function sender(t: ReturnType<typeof makeHarness>) {
     driver: t.driver, ledger: f.ledger, sessions: createSessionStore(f.db), tokens: { revoke: vi.fn() }, now: f.now,
   });
   return (id: number) => {
-    const action = listActions(f.db).find(a => a.type === "session.send" && a.params.messageId === id);
+    const action = listActions(f.db).findLast(a => a.type === "session.send" && a.params.messageId === id);
     if (action?.type !== "session.send") throw new Error("Missing send action");
     return handle(action);
   };
@@ -88,7 +88,7 @@ function sender(t: ReturnType<typeof makeHarness>) {
 it("keeps a reminder on its first queued report through priority and retries", async () => {
   const waitFile = join(f.root, "release");
   const t = makeHarness({ script: { turns: [{ steps: [{ waitFile }] }] },
-    driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger) } });
+    driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
   try {
     const { sessionId } = f.pm;
     t.addSession({ id: sessionId });
@@ -117,28 +117,292 @@ it("keeps a reminder on its first queued report through priority and retries", a
     expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[999], [post], [a], [live], [b]]);
     expect(run(cancelled).status).toBe("cancelled");
     expect(t.stdinTexts().join("")).not.toContain("too late");
-    expect(t.stdinTexts()).toEqual(["busy", "priority", expect.stringContaining("reminder A"), expect.stringContaining("live wake"), expect.stringContaining("Beta")]);
+    expect(t.stdinTexts()).toEqual(["busy", expect.stringMatching(/^priority\b/), expect.stringContaining("reminder A"), expect.stringContaining("live wake"), expect.stringContaining("Beta")]);
   } finally {
     writeFileSync(waitFile, "");
     await t.cleanup();
   }
 });
 
-it("moves the original through handover", () => {
+function followUp(workerId: number) {
+  return f.hub("worker.send", { workerId, text: "Keep compatibility" }).data.messageId;
+}
+
+function nextResult(workerId: number, mode: string, early: number | null) {
+  if (mode === "direct") {
+    const conversationId = f.hub("worker.show", { workerId }).data.worker.workerConversationId;
+    f.ledger.postUserMessage({ conversationId, clientId: "direct", text: "Check compatibility" });
+    return;
+  }
+  const messageIds: number[] = [];
+  if (mode === "self") f.emit(workerId, { type: "turn.started", at: f.now() });
+  else if (early !== null) {
+    messageIds.push(early);
+    f.emit(workerId, { type: "message.processing", messageIds, at: f.now() });
+  } else {
+    followUp(workerId);
+    messageIds.push(f.begin(workerId));
+  }
+  const body = "已兼容旧版。" + "y".repeat(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+  f.emit(workerId, { type: "agent.text", uuid: "next", at: f.now(),
+    text: `${body}\n\n${REPORT_START}\n状态: 做完了\n摘要: Compatible\n${REPORT_END}` });
+  f.end(workerId, { messageIds });
+  return f.db.get<{ id: number }>(
+    "SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report' ORDER BY id DESC LIMIT 1", workerId,
+  )!.id;
+}
+
+it.each(["follow-up", "mid-turn", "direct", "self"])("checks a held report at write time after %s", async mode => {
+  const risk = "空值被写成零，先不要发布。";
+  const rule = f.hub("trigger.add", { event: { kind: "report" }, name: "Check", body: "Inspect result" }).data.trigger;
+  const receipt = (source: number) => recentTriggerEventRuns(f.db, rule.id, f.now()).find(r => r.sourceMessageId === source);
+  const workerId = start("Check");
+  const first = f.begin(workerId);
+  const early = mode === "mid-turn" ? followUp(workerId) : null;
+  if (early) f.emit(workerId, { type: "message.delivered", messageIds: [early], midTurn: true, at: f.now() });
+  const body = risk + "x".repeat(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+  f.emit(workerId, { type: "agent.text", uuid: "risk", at: f.now(),
+    text: `${body}\n\n${REPORT_START}\n状态: 做完了\n摘要: Check\n${REPORT_END}` });
+  f.end(workerId, { messageIds: [first] });
+  const id = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report'", workerId)!.id;
+  const wakeId = wake(reminder(id, "Expired wake", true))!;
+  const waitFile = join(f.root, "release");
+  const t = makeHarness({ script: { capabilities: [], turns: [{ steps: [{ waitFile }] }] },
+    driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
+  try {
+    t.addSession({ id: f.pm.sessionId });
+    t.driver.onEvent((session, event) => f.ledger.applyDriverEvent(session, event));
+    const busy = f.ledger.postUserMessage({ conversationId: f.project.conversationId, clientId: "busy", text: "busy" }).messageId;
+    const send = sender(t);
+    await send(busy);
+    expect(delivered(id)).toContain("Inspect result");
+    expect(await send(id)).toMatchObject({ kind: "later" });
+    const next = nextResult(workerId, mode, early);
+    const expected = next === undefined ? [busy, id] : [busy, id, next];
+    expect(await send(wakeId)).toMatchObject({ skipped: true });
+    for (const pending of expected.slice(1)) await send(pending);
+    writeFileSync(waitFile, "");
+    await t.waitFor("turn.ended", () => true, expected.length);
+    await f.ledger.settleDriverEvents();
+    const [, prior, latest] = t.stdinTexts();
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual(expected.map(key => [key]));
+    expect(prior).toContain(risk);
+    expect.soft(prior).toContain("先前");
+    expect.soft(prior?.includes("这条写在你上次给它发话之前")).toBe(mode === "follow-up");
+    expect.soft(prior).toContain(`已截断，需要看全文运行 hub worker show ${workerId} --report 1）`);
+    expect.soft(prior?.match(/--report/g)).toHaveLength(1);
+    expect(f.hub("worker.show", { workerId, report: 1 }).text).toContain(body);
+    expect.soft(prior).not.toContain("Inspect result");
+    expect.soft(receipt(id)?.status).toBe("cancelled");
+    if (mode !== "direct") {
+      expect(latest).toContain("已兼容旧版。");
+      expect(latest).not.toContain("先前");
+      expect(latest).toContain(`hub worker show ${workerId} --report 2）`);
+      expect(latest).toContain("Inspect result");
+      expect(receipt(next!)?.status).toBe("sent");
+    }
+  } finally {
+    writeFileSync(waitFile, "");
+    await t.cleanup();
+  }
+});
+
+it.each(["before", "after", "resume", "close", "revision"])("settles only the reminders in the actual write (%s)", async change => {
   const id = report("Alpha");
-  const fixed = reminder(id, "handover reminder");
-  bind(id, fixed);
-  const first = wake(reminder(id, "earlier", true))!;
+  const a = reminder(id, "First instruction"), b = reminder(id, "Second instruction");
+  bind(id, a, b);
+  const workerId = a.workerId!;
+  const { sessionId } = f.pm;
+  const t = makeHarness({ driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
+  try {
+    t.addSession({ id: sessionId });
+    if (change === "before") nextResult(workerId, "self", null);
+    if (change === "revision") pause(b);
+    await sender(t)(id);
+    await t.waitFor("turn.ended");
+    const [wire] = t.stdinTexts();
+    expect(wire).toContain("Alpha");
+    expect(wire!.includes(a.body)).toBe(change !== "before");
+    expect(wire!.includes(b.body)).toBe(change !== "before" && change !== "revision");
+    if (change === "after") nextResult(workerId, "self", null);
+    if (change === "resume") followUp(workerId);
+    if (change === "close") f.hub("worker.end", { workerId });
+    if (change === "revision") pause(a);
+    const [receipt] = t.of("message.delivered");
+    expect(f.ledger.getMessage(id)?.status).toBe("queued");
+    f.ledger.applyDriverEvent(sessionId, receipt!);
+    f.ledger.applyDriverEvent(sessionId, receipt!);
+    expect([a, b].map(item => run(item).status)).toEqual([a, b].map(item => wire!.includes(item.body) ? "sent" : "cancelled"));
+  } finally {
+    await t.cleanup();
+  }
+});
+
+it("uses only the successful attempt when a rejected resume retries with a different payload", async () => {
+  const id = report("Retry");
+  const a = reminder(id, "Keep"), b = reminder(id, "Drop");
+  bind(id, a, b);
+  const { sessionId } = f.pm;
+  const attempts: string[] = [];
+  const t = makeHarness({ driver: { deliverySuffix: (...args) => {
+    const suffix = f.ledger.deliverySuffix!(...args);
+    attempts.push(suffix.priority!.text);
+    if (attempts.length === 1) pause(b);
+    return suffix;
+  } } });
+  try {
+    t.addSession({ id: sessionId, hasCompletedTurn: true });
+    t.driver.onEvent((sid, event) => f.ledger.applyDriverEvent(sid, event));
+    await sender(t)(id);
+    await t.waitFor("turn.ended");
+    await f.ledger.settleDriverEvents();
+    expect(attempts.map(text => text.includes(b.body))).toEqual([true, false]);
+    expect(t.stdinTexts()).toEqual([expect.stringContaining(a.body)]);
+    expect(t.stdinTexts()[0]).not.toContain(b.body);
+    expect([run(a).status, run(b).status]).toEqual(["sent", "cancelled"]);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+it("does not count a preview as a write or infer the payload of an unitemized receipt", () => {
+  const id = report("Alpha"), other = report("Beta");
+  const a = reminder(id, "First"), b = reminder(other, "Other");
+  bind(id, a);
+  bind(other, b);
+  const { sessionId } = f.pm;
+  const preview = f.ledger.deliverySuffix!(sessionId, [id]);
+  expect(preview.priority?.text).toContain(a.body);
+  expect(run(a).status).toBe("prepared");
+  const action = listActions(f.db).find(row => row.type === "session.send" && row.params.messageId === id)!;
+  f.ledger.onActionFailed(action, "write failed");
+  expect(run(a).status).toBe("failed");
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [other], triggerReminders: preview.triggerReminders, at: f.now() });
+  expect([run(a).status, run(b).status]).toEqual(["failed", "unknown"]);
+  pause(a);
+  const retry = f.ledger.deliverySuffix!(sessionId, [id]);
+  expect(retry.triggerReminders?.runIds).toEqual([]);
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [id], triggerReminders: retry.triggerReminders, at: f.now() });
+  expect(run(a).status).toBe("cancelled");
+});
+
+it.each(["delivered", "processing"])("merges recovery receipts without moving a %s report backwards", async status => {
+  const id = report("Risk");
+  const a = reminder(id, "First instruction"), b = reminder(id, "Second instruction");
+  bind(id, a, b);
+  const { sessionId } = f.pm;
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [id], at: f.now() });
+  if (status === "processing") f.ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [id], at: f.now() });
+  pause(b);
+  expect(f.ledger.recoverAfterRestart().resentMessageIds).toContain(id);
+  const t = makeHarness({ driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
+  try {
+    t.addSession({ id: sessionId });
+    await sender(t)(id);
+    await t.waitFor("turn.ended");
+    expect(t.stdinTexts()).toEqual([expect.stringContaining(a.body)]);
+    expect(t.stdinTexts()[0]).not.toContain(b.body);
+    const [receipt] = t.of("message.delivered");
+    f.ledger.applyDriverEvent(f.sessionOf(a.workerId!), receipt!);
+    expect(run(a).status).toBe("unknown");
+    f.ledger.applyDriverEvent(sessionId, receipt!);
+    f.ledger.applyDriverEvent(sessionId, receipt!);
+    f.ledger.applyDriverEvent(sessionId, { ...receipt!, triggerReminders: { messageId: id, runIds: [] } });
+    expect(f.ledger.getMessage(id)?.status).toBe(status);
+    expect([run(a).status, run(b).status]).toEqual(["sent", "unknown"]);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+it.each([true, false])("distinguishes an omitted reminder from an unconfirmed write after supersession (itemized=%s)", itemized => {
+  const id = report("Risk"), a = reminder(id, "Check");
+  bind(id, a);
+  followUp(a.workerId!);
+  expect(run(a).status).toBe("cancelled");
+  const { sessionId } = f.pm;
+  const triggerReminders = itemized ? f.ledger.deliverySuffix!(sessionId, [id]).triggerReminders : undefined;
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [id], triggerReminders, at: f.now() });
+  f.ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [id], at: f.now() });
+  expect(run(a)).toMatchObject(itemized ? { status: "cancelled", reason: "写出时提醒已失效" } : { status: "unknown" });
+});
+
+it.each(["cancel", "archive", "mismatch"])("rejects late itemized evidence after %s", change => {
+  const id = report("Risk"), a = reminder(id, "Check");
+  bind(id, a);
+  const { sessionId } = f.pm;
+  const { triggerReminders } = f.ledger.deliverySuffix!(sessionId, [id]);
+  expect(triggerReminders?.runIds).toEqual([a.runId]);
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [id], at: f.now() });
+  if (change === "cancel") f.ledger.applyDriverEvent(sessionId, { type: "message.cancelled", messageIds: [id], reason: "stop", at: f.now() });
+  if (change === "archive") f.ledger.archivePm(f.pm.pm.id);
+  if (change === "mismatch") f.db.run("UPDATE messages SET meta=json_set(meta,'$.workerId',-1) WHERE id=?", id);
+  const before = f.ledger.getMessage(id)?.status;
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [id], triggerReminders, at: f.now() });
+  expect(f.ledger.getMessage(id)?.status).toBe(before);
+  expect(run(a).status).toBe("unknown");
+});
+
+it.each([true, false])("keeps a current failure reminder when a mid-turn input was taken=%s", taken => {
+  const workerId = start("Check");
+  const first = f.begin(workerId);
+  const second = followUp(workerId);
+  f.emit(workerId, { type: "message.delivered", messageIds: [second], midTurn: true, at: f.now() });
+  if (taken) f.emit(workerId, { type: "message.processing", messageIds: [second], at: f.now() });
+  f.end(workerId, { messageIds: taken ? [first, second] : [first], ok: false, error: { subtype: "failed", message: "Build failed" } });
+  const id = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='turn_failed'", workerId)!.id;
+  const item = reminder(id, "Inspect failure");
+  bind(id, item);
+  const text = delivered(id);
+  expect(text.includes("先前")).toBe(!taken);
+  expect(text).toContain("Inspect failure");
+  const { triggerReminders } = f.ledger.deliverySuffix!(f.pm.sessionId, [id]);
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [id], triggerReminders, at: f.now() });
+  expect(run(item).status).toBe("sent");
+});
+
+function handover() {
   f.ledger.renewSession(f.pm.pm.id);
   const { handoverId } = f.ledger.claimHandover()!;
   f.ledger.handoverForked(handoverId, { kind: "native", ref: { forker: "codex", handle: { forkId: "fake" } } });
   f.ledger.handoverWritten(handoverId, {
     text: "handover", usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, context: 0 },
   });
+}
+
+it("moves the original through handover", () => {
+  const id = report("Alpha");
+  const fixed = reminder(id, "handover reminder");
+  bind(id, fixed);
+  const first = wake(reminder(id, "earlier", true))!;
+  handover();
   const later = wake(reminder(id, "later", true))!;
   expect(delivered(id)).toContain("handover reminder");
   for (const other of [first, later]) expect(f.ledger.getMessage(other)?.sessionId).toBe(f.ledger.getMessage(id)?.sessionId);
   expect(f.ledger.getMessage(id)?.sessionId).not.toBe(f.pm.sessionId);
+});
+
+it("carries only the outgoing session's saved receipts and rejects its late events", () => {
+  const { db, ledger, pm: { sessionId } } = f;
+  const id = report("Risk"), other = report("Other");
+  const a = reminder(id, "Check"), b = reminder(other, "Unrelated");
+  for (const [messageId, item, owner] of [[id, a, sessionId], [other, b, f.sessionOf(b.workerId!)]] as const) {
+    bind(messageId, item);
+    const saved = { sessionId: owner, runs: { [item.runId]: "sent" } };
+    db.run("UPDATE messages SET meta=json_set(meta,'$.pendingTriggerReceipts',json(?)) WHERE id=?", JSON.stringify(saved), messageId);
+  }
+  const { triggerReminders } = ledger.deliverySuffix!(sessionId, [other]);
+  expect(triggerReminders?.runIds).toEqual([b.runId]);
+  handover();
+  const next = ledger.getMessage(id)!.sessionId!;
+  expect(next).not.toBe(sessionId);
+  expect(ledger.getMessage(other)?.sessionId).toBe(next);
+  ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [other], triggerReminders, at: f.now() });
+  ledger.recoverAfterRestart();
+  expect([run(a).status, run(b).status]).toEqual(["sent", "prepared"]);
+  pause(a);
+  ledger.applyDriverEvent(next, { type: "message.delivered", messageIds: [id], triggerReminders: { messageId: id, runIds: [] }, at: f.now() });
+  expect(run(a).status).toBe("sent");
 });
 
 it("delivers the initial brief through the real handler without altering the stored task or follow-ups", async () => {
@@ -183,7 +447,8 @@ it("limits and orders distinct reminders after projection and filters obsolete v
   expect(delivered(id)).not.toContain("second");
   expect(delivered(id)).toContain("third");
   expect(f.ledger.getMessage(id)?.text).toBe(original);
-  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [id], at: f.now() });
+  const { triggerReminders } = f.ledger.deliverySuffix!(f.pm.sessionId, [id]);
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [id], triggerReminders, at: f.now() });
   expect([run(a).status, run(b).status, run(c).status]).toEqual(["sent", "cancelled", "sent"]);
 });
 
@@ -353,6 +618,48 @@ it("retracts only a selected rule revision while preserving its source and concu
   expect([source, id, other].map(key => f.ledger.getMessage(key)?.status)).toEqual(["queued", "stopped", "queued"]);
 });
 
+it.each(["first", "resend", "late", "missing", "both blocked"])("settles a failed receipt without retrying its report (%s)", async mode => {
+  const id = report("Risk"), a = reminder(id, "First"), b = reminder(id, "Second");
+  bind(id, a, b);
+  const { ledger, db, pm: { sessionId } } = f;
+  const delivery = { type: "message.delivered" as const, messageIds: [id], at: f.now() };
+  const { triggerReminders } = ledger.deliverySuffix!(sessionId, [id]);
+  expect(triggerReminders?.runIds).toEqual([a.runId, b.runId]);
+  if (mode === "resend" || mode === "late") {
+    ledger.applyDriverEvent(sessionId, delivery);
+    expect(ledger.recoverAfterRestart().resentMessageIds).toContain(id);
+  }
+  const finish = async () => {
+    ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [id], at: f.now() });
+    ledger.applyDriverEvent(sessionId, { type: "turn.ended", messageIds: [id], ok: true, interrupted: false, at: f.now(), durationMs: 1 });
+    await ledger.settleDriverEvents();
+  };
+  if (mode === "late") await finish();
+  db.exec(`CREATE TEMP TRIGGER reject_receipt BEFORE UPDATE ON trigger_event_runs WHEN NEW.id=${a.runId}
+    BEGIN SELECT RAISE(ABORT,'simulated failure'); END`);
+  if (mode === "both blocked") db.exec(`CREATE TEMP TRIGGER reject_backup BEFORE UPDATE OF meta ON messages
+    WHEN NEW.meta->'pendingTriggerReceipts' IS NOT NULL BEGIN SELECT RAISE(ABORT,'simulated failure'); END`);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    ledger.applyDriverEvent(sessionId, mode === "missing" ? delivery : { ...delivery, triggerReminders });
+    expect(error).toHaveBeenCalled();
+    expect(run(b).status).toBe(mode === "missing" ? "unknown" : "sent");
+    if (mode === "both blocked") await finish();
+  } finally {
+    db.exec("DROP TRIGGER reject_receipt; DROP TRIGGER IF EXISTS reject_backup");
+    error.mockRestore();
+  }
+  const expected = mode === "missing" || mode === "both blocked" ? "unknown" : "sent";
+  if (mode !== "late" && mode !== "both blocked") {
+    await finish();
+    expect(run(a).status).toBe(expected);
+  }
+  expect(ledger.getMessage(id)?.status).toBe("replied");
+  expect(ledger.recoverAfterRestart().resentMessageIds).not.toContain(id);
+  expect([run(a).status, run(b).status]).toEqual([expected, mode === "missing" ? "unknown" : "sent"]);
+  expect(ledger.getMessage(id)?.meta?.pendingTriggerReceipts).toBeUndefined();
+});
+
 it("rolls back a failed attachment without losing the report or its send action", () => {
   const id = report("Original");
   const item = reminder(id, "never bound");
@@ -432,7 +739,7 @@ it("rolls back both a wake and its send action if reserving its receipt fails", 
 });
 
 it("sends the report with its fixed reminder while a check is held and confirms the later wake separately", async () => {
-  const t = makeHarness({ driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger) } });
+  const t = makeHarness({ driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
   const { sessionId } = f.pm;
   type Result = { result: "match"; evidence: string };
   let resolve!: (result: Result) => void;

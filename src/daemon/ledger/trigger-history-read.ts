@@ -66,7 +66,7 @@ const report = `m.id messageId,json_extract(m.meta,'$.status') status,
 const message = `${report},m.session_id IS NULL silent,json_extract(m.meta,'$.event') event,json_extract(m.meta,'$.reviewFact.checkedAt') checkedAt`;
 
 // Vendor errors can have the same wording as a user stop. Only a unique turn proves the source.
-const stopped = `CASE WHEN json_extract(m.meta,'$.triggerKind')='turn-failed' THEN 0
+export const userStoppedSql = `CASE WHEN json_extract(m.meta,'$.triggerKind')='turn-failed' THEN 0
   WHEN json_type(m.meta,'$.triggerKind')='null' THEN 1
   WHEN json_extract(m.meta,'$.event')='turn_failed' THEN (
   SELECT CASE WHEN count(*)=1 THEN coalesce(max(userStop),-1) ELSE -1 END FROM (
@@ -130,7 +130,7 @@ export function messageWindow(db: Db, pmId: number, through: number, workerId?: 
     e.id eventId,e.kind action,NULL dispatch,${audit ? "g.id" : failureGroup} groupId,
     CASE WHEN m.meta->>'event'='turn_failed' THEN json_type(m.meta,'$.triggerGroupId') IS 'null'
       ELSE g.id IS NOT NULL OR (e.id IS NULL AND json_type(m.meta,'$.taskGroupAtReport') IS 'null') END groupKnown,
-    ${role},${audit ? `${report},'report' event,NULL checkedAt,0 stopped` : `${message},${stopped} stopped`}
+    ${role},${audit ? `${report},'report' event,NULL checkedAt,0 stopped` : `${message},${userStoppedSql} stopped`}
     FROM recent s
     LEFT JOIN workers w ON w.id=s.worker_id AND w.pm_id=? AND w.kind='task' AND w.pm_conversation_id=s.conversation_id
     ${roles}

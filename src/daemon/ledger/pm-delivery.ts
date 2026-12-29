@@ -1,6 +1,8 @@
 import { pendingGroupReminder } from "./group-status.ts";
-import { triggerReminderText } from "./trigger-delivery.ts";
-import { workerEventOf, type MessageId, type PmId, type SessionId } from "../../shared/domain.ts";
+import { workerResult } from "./notice-currency.ts";
+import { PM_DELIVERED_WORKER_REPORT_MAX_CHARS } from "../../shared/limits.ts";
+import { renderTriggerReminders } from "./trigger-delivery.ts";
+import { workerEventOf, workerMessageDedupeKey, type MessageId, type PmId, type SessionId } from "../../shared/domain.ts";
 import type { DeliverySuffix, DriverEvent } from "../../shared/driver.ts";
 import type { Ledger } from "../../shared/ledger.ts";
 import { pendingAsksNote } from "../../shared/pending-asks.ts";
@@ -43,6 +45,43 @@ function roleMemoryDirLineFor(
   return dir === null ? null : workerRoleMemoryDirNote(dir);
 }
 
+// A follow-up can arrive while the driver is holding the original message.
+function resultSuffix(db: Db, id: MessageId, now: () => number) {
+  const result = workerResult(db, id);
+  if (!result?.independent) return;
+  const { workerId, conversation, ended, reminders, reminderCurrent, event, dedupeKey } = result;
+  // An input written mid-turn may belong to the next turn even though it predates this result.
+  const anchor = Number(dedupeKey?.split(":").at(-1));
+  const through = Number.isSafeInteger(anchor) && anchor > 0 && anchor < id && dedupeKey === workerMessageDedupeKey(workerId, event, anchor)
+    ? anchor : id;
+  const later = db.get<{ pm: number | null; input: number | null }>(
+    `SELECT max(CASE WHEN sender='pm' THEN id END) pm, max(id) input FROM messages
+      WHERE worker_id=? AND conversation_id=? AND id>? AND sender IN ('pm','user')`, workerId, conversation, through,
+  )!;
+  const lines: string[] = [];
+  if (!reminderCurrent || later.input) {
+    const when = later.pm && later.pm > id ? "这条写在你上次给它发话之前。"
+      : later.input ? "这轮没有处理后来的消息。" : "";
+    const status = ended ? "该 Worker 已收工。" : "";
+    lines.push(`【系统】以上是 Worker #${workerId} 先前那轮的结果。${when}${status}上面的续发和收工提示只适用于当时。`);
+  }
+  const included = reminderCurrent && reminders
+    ? renderTriggerReminders(db, { id, sender: "system", meta: { triggerReminders: JSON.parse(reminders) } }, now) : undefined;
+  if (included?.text) lines.push(included.text.trimStart());
+  return {
+    ...(lines.length && { priority: { text: lines.join("\n\n"), required: true } }),
+    ...(reminders && { triggerReminders: { messageId: id, runIds: included?.runIds ?? [] } }),
+  };
+}
+
+function reportNumber(db: Db, workerId: number, id: MessageId) {
+  if (!workerResult(db, id)?.independent) return;
+  return db.get<{ n: number }>(
+    `SELECT count(*) n FROM messages WHERE worker_id=? AND id<=? AND kind='worker'
+       AND json_valid(meta) AND meta->>'$.event'='report' HAVING max(id)=?`, workerId, id, id,
+  )?.n;
+}
+
 export function createPmDelivery(
   { db, now }: Pick<LedgerContext, "db" | "now">,
   options?: { readonly roleMemoryDirOf?: (sessionId: SessionId) => string | null },
@@ -51,18 +90,20 @@ export function createPmDelivery(
     const main = messageIds.at(-1);
     if (main === undefined) return { text: "" };
     const t = now();
-    const { busy, worker } = db.get<{ busy: number; worker: number }>(
+    const { busy, worker } = db.get<{ busy: number; worker: string | null }>(
       `SELECT EXISTS(SELECT 1 FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND session_id=?
          AND sender='user' AND json_valid(meta) AND meta -> '$.sentWhileBusy' = 'true') busy,
-       EXISTS(SELECT 1 FROM messages WHERE id=? AND sender='system' AND kind='worker'
-         AND json_valid(meta) AND meta ->> '$.event' IN ('ended','worktree_failed')) worker`,
-      JSON.stringify(messageIds), sessionId, main,
+       (SELECT meta->>'$.event' FROM messages WHERE id=? AND session_id=? AND sender='system' AND kind='worker'
+         AND json_valid(meta)) worker`,
+      JSON.stringify(messageIds), sessionId, main, sessionId,
     )!;
-    const priority = worker ? pendingGroupReminder(db, main, sessionId) : undefined;
+    const result = worker === "report" || worker === "turn_failed" ? resultSuffix(db, main, now) : undefined;
+    const priority = worker === "ended" || worker === "worktree_failed" ? pendingGroupReminder(db, main, sessionId) : undefined;
     const footer = pmAgendaFooterFor(db, sessionId, t, preamble);
     const memory = memoryAuditReminderFor(db, sessionId, t);
     const roleMemoryDir = roleMemoryDirLineFor(db, sessionId, messageIds, options?.roleMemoryDirOf);
     return {
+      ...result,
       ...(priority ? { priority } : {}),
       text: [
         busy ? PM_AGENDA_BUSY_LINE : "",
@@ -85,10 +126,13 @@ export function createPmDelivery(
     if (message.sender === "system" && message.kind === "worker") {
       const event = workerEventOf(message);
       if (event?.event === "report") {
-        parts.text = projectDeliveredWorkerReport(parts.text, { id: event.workerId, title: event.title });
+        const number = message.id && parts.text.length > PM_DELIVERED_WORKER_REPORT_MAX_CHARS
+          ? reportNumber(db, event.workerId, message.id) : undefined;
+        parts.text = projectDeliveredWorkerReport(parts.text, { id: event.workerId, title: event.title }, number);
       }
+      if (message.meta?.triggerReminders && message.id && workerResult(db, message.id)?.independent) return parts;
     }
-    parts.text += triggerReminderText(db, message, now);
+    parts.text += renderTriggerReminders(db, message, now)?.text ?? "";
     return parts;
   };
 

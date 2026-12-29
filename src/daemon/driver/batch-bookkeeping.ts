@@ -133,6 +133,7 @@ export function takeBatchDeliverySuffix<
   TBatch extends BaseBatch,
   TState extends BaseSessionState<TProc, TBatch>,
 >(st: TState, batch: TBatch, deliverySuffix: DriverOptions["deliverySuffix"]) {
+  delete batch.triggerReminders;
   const messageId = batch.messageIds.at(-1);
   if (messageId === undefined) return { text: "", priority: undefined };
   const suffix = readBatchFacts(st, batch, () => deliverySuffix?.(st.id, batch.messageIds, batch.notes.preamble?.note ?? undefined));
@@ -141,6 +142,10 @@ export function takeBatchDeliverySuffix<
   if (suffix?.memoryReminder === undefined || suffix.memoryReminder.length === 0) delete batch.memoryReminder;
   else batch.memoryReminder = { messageId, owners: suffix.memoryReminder };
   const priority = batch.source === "system" ? suffix?.priority : undefined;
+  const receipt = suffix?.triggerReminders;
+  if (batch.source === "system" && receipt?.messageId === messageId && (priority?.required || !receipt.runIds.length)) {
+    batch.triggerReminders = receipt;
+  }
   const text = suffix?.text ?? "";
   return { priority, text: priority ? appendDeliverySuffix(priority.text, text) : text };
 }
@@ -157,6 +162,8 @@ export function markBatchDelivered<
   emit(st.id, {
     type: "message.delivered",
     messageIds: batch.messageIds,
+    // An interrupted startup can emit a synthetic delivery before the handshake succeeds.
+    ...(st.proc?.initSeen && batch.triggerReminders && { triggerReminders: batch.triggerReminders }),
     ...(batch.agenda !== undefined ? { agenda: batch.agenda } : {}),
     ...(batch.memoryReminder !== undefined ? { memoryReminder: batch.memoryReminder } : {}),
     ...(batch.midTurn ? { midTurn: true as const } : {}),

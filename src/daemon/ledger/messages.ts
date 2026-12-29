@@ -1,5 +1,5 @@
 import { consumeGroupReminder } from "./group-status.ts";
-import { settleTriggerDeliveryIn } from "./trigger-delivery.ts";
+import { recordResultReceiptIn, settleTriggerDeliveryIn } from "./trigger-delivery.ts";
 import { resumesAfterShutdown } from "./workers/kind.ts";
 import { normalizeAgentText } from "../../shared/agent-text.ts";
 import { isAgentVendor } from "../../shared/vendors.ts";
@@ -189,7 +189,10 @@ function insertAgentMessage(
   return true;
 }
 
-function setInputStatus({ db, now }: LedgerContext, p: Pending, id: MessageId, status: MessageStatus, reason: string | null, replyId?: MessageId) {
+function setInputStatus(
+  { db, now }: LedgerContext, p: Pending, id: MessageId, status: MessageStatus, reason: string | null,
+  replyId?: MessageId,
+) {
   const row = db.get<MessageDbRow>(
     `UPDATE messages SET status = ?, failure_reason = ?, updated_at = ?,
        meta = CASE WHEN ? IS NOT NULL AND (meta IS NULL OR json_valid(meta)) THEN
@@ -319,7 +322,7 @@ export function createLedgerMessages(
     const message = getMessage(id);
     if (message?.status == null || !canTransitionMessage(message.status, to) || options.ownsInput?.(id)) return;
     if (ownerSessionId !== undefined && message.sessionId !== ownerSessionId) return;
-    return projectInputStatus(p, id, to, reason);
+    return setInputStatus(ctx, p, id, to, reason);
   };
 
   const insertAskMessage = (
@@ -477,6 +480,11 @@ export function createLedgerMessages(
         if (event.type === "message.delivered") {
           for (const id of event.messageIds) {
             const updated = transition(p, id, "delivered", null, sessionId);
+            // Recovery can write again without advancing the original input.
+            const message = updated ?? getMessage(id);
+            if (message?.sessionId === sessionId && message.meta?.triggerReminders) {
+              recordResultReceiptIn(db, p, message, now(), event.triggerReminders?.messageId === id ? event.triggerReminders.runIds : undefined);
+            }
             if (updated !== undefined) transitioned++;
             onlyWaitingInputs &&= updated !== undefined && (isVisibleSystemInput(updated) || isChecklistReminder(updated));
           }

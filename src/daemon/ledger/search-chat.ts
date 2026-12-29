@@ -39,7 +39,8 @@ function withNames(text: string, attachments: Attachment[]): string {
   return [text, ...attachments.map(a => a.name.split(/[\\/]/u).at(-1))].filter(Boolean).join("\n");
 }
 
-function readableNote(note: string): string {
+export function searchableAttachmentText(note: string): string {
+  if (!note.includes(ATTACHMENTS_HEADING)) return note;
   const { text, attachments } = splitAgentText(note);
   return withNames(text.split(ATTACHMENTS_HEADING, 1)[0]!, attachments);
 }
@@ -56,7 +57,7 @@ function noticeRef(m: Message): string | null {
   return event.ref;
 }
 
-function delivered(m: Message): boolean {
+export function delivered(m: Pick<Message, "status" | "meta">): boolean {
   return m.status === "delivered" || m.status === "processing" || m.status === "replied" ||
     (m.status === "stopped" && m.meta?.deliveryConfirmed === true);
 }
@@ -66,7 +67,7 @@ const UNKNOWN = "拍板记录，决定人未确认";
 function noticeText(m: Message): string {
   const at = m.text.indexOf(ATTACHMENTS_HEADING);
   if (at < 0) return m.text;
-  return m.text.slice(0, at) + readableNote(m.text.slice(at));
+  return m.text.slice(0, at) + searchableAttachmentText(m.text.slice(at));
 }
 
 // Only the delivered text is readable after retention. A legacy question can itself contain note delimiters.
@@ -77,7 +78,7 @@ function verifiedNote(m: Message, ask: AskMeta, notice: Message): string | undef
   const questions = split && split.ok ? [split.card.question, raw] : [raw];
   for (const question of questions) {
     if (notice.text === routerDecisionText(question, ask.chosenOption ?? null, note)) {
-      return readableNote(notice.text.slice(notice.text.length - note.length));
+      return searchableAttachmentText(notice.text.slice(notice.text.length - note.length));
     }
   }
 }
@@ -220,7 +221,7 @@ function answerOf(card: Card, pm: boolean): SearchChat["answer"] {
   const note = ask.gateRef || item ? status.note : null;
   const shown = pm && notice && delivered(notice) ? notice : undefined;
   const verified = shown && !item ? verifiedNote(m, ask, shown) : undefined;
-  const detail = note && pm ? readableNote(note) : verified ?? "";
+  const detail = note && pm ? searchableAttachmentText(note) : verified ?? "";
   const unparsed = shown && !item && verified === undefined ? `${cardLabels.raw}：\n${noticeText(shown)}` : "";
   const hint = !pm && note ? cardLabels.hint :
     !detail && !unparsed && ask.answerNote ? cardLabels.missing : "";

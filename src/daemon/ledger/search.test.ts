@@ -17,6 +17,7 @@ import {
   HUB_SEARCH_MAX_OUTPUT_BYTES,
   HUB_SEARCH_SCAN_MAX_MESSAGES,
   HUB_SEARCH_SNIPPET_CHARS,
+  WORKER_RETENTION_MS,
 } from "../../shared/limits.ts";
 import { type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
@@ -132,18 +133,19 @@ function startTask(title: string, task: string, caller = lin.sessionId): WorkerI
 const reportBlock = (summary: string, extra = "") =>
   `${extra}\n\n=== 汇报 ===\n状态: 做完了\n摘要: ${summary}\n=== 汇报结束 ===`;
 
-function reportTurn(workerId: WorkerId, text: string, caller = lin.sessionId): void {
+function reportTurn(workerId: WorkerId, text: string, inputId?: number) {
   const first = db.get<{ id: number }>("SELECT id FROM messages WHERE dedupe_key = ?", `pm:worker:${workerId}:task`)!.id;
   const hasReport = db.get<{ n: number }>(
     "SELECT count(*) AS n FROM messages WHERE worker_id = ? AND kind = 'worker' AND json_extract(meta, '$.event') = 'report'",
     workerId,
   )!.n;
-  const id = hasReport === 0 ? first : (ledger.hubCall(caller, "worker.send", { workerId, text: "接着做" }, {}).data as { messageId: number }).messageId;
+  const id = inputId ?? (hasReport === 0 ? first : ledger.hubCall(lin.sessionId, "worker.send", { workerId, text: "接着做" }, {}).data.messageId);
   const sid = workerSessionOf(workerId);
   emit(sid, { type: "message.delivered", messageIds: [id], at: advance() });
   emit(sid, { type: "message.processing", messageIds: [id], at: advance() });
   emit(sid, { type: "agent.text", uuid: `rt-${workerId}-${id}`, text, at: advance() });
   emit(sid, { type: "turn.ended", ok: true, interrupted: false, messageIds: [id], durationMs: 100, at: advance() });
+  return db.get<{ id: number }>("SELECT max(id) id FROM messages WHERE kind='worker' AND worker_id=?", workerId)!.id;
 }
 
 function callSearch(args: HubArgs<"search">, caller = lin.sessionId) {
@@ -611,4 +613,131 @@ it("keeps ambiguous delivered text intact without exposing the unverified stored
   }
   expect(callSearch({ keywords: ["第二段"] }).data).toMatchObject({ total: 1 });
   expect(callSearch({ keywords: ["不可核实的旧字段"] }).data).toMatchObject({ total: 0 });
+});
+
+function directInput(workerId: WorkerId, text: string) {
+  const { workerConversationId: conversationId } = ledger.hubCall(lin.sessionId, "worker.show", { workerId }, {}).data.worker;
+  return ledger.postUserMessage({ conversationId, clientId: `direct-${++msgSeq}`, text }).messageId;
+}
+
+function workerHits(word: string, caller = lin.sessionId) {
+  const { data } = callSearch({ keywords: [word], scope: "workers" }, caller);
+  if (data.mode !== "search") throw new Error("expected hit list");
+  return data.hits;
+}
+
+it("keeps task history separate from side chats and generated launch text", () => {
+  const workerId = startTask("任务标题", "真实任务");
+  ledger.startSideChat({ pmId: lin.pmId, clientId: "private", initialText: "侧聊暗号" });
+  db.run("UPDATE messages SET text='内部开工提示' WHERE dedupe_key=?", `pm:worker:${workerId}:task`);
+  expect(workerHits("真实任务")).toMatchObject([{ workerId, where: "task" }]);
+  expect(workerHits("内部开工提示")).toEqual([]);
+  expect(workerHits("侧聊暗号")).toEqual([]);
+});
+
+it("locates a delivered excerpt by report round without exposing surrounding private text", () => {
+  const workerId = startTask("调查", "任务");
+  reportTurn(workerId, reportBlock("上一轮"));
+  const input = ledger.hubCall(lin.sessionId, "worker.send", { workerId, text: "第二次" }, {}).data.messageId;
+  directInput(workerId, "直聊证据" + "很长".repeat(900) + "截断机密");
+  const id = reportTurn(workerId, reportBlock("第二轮"), input);
+  expect(workerHits("直聊证据")).toEqual([]);
+  emit(lin.sessionId, { type: "message.delivered", messageIds: [id], at: advance() });
+  const show = ledger.hubCall(lin.sessionId, "worker.show", { workerId, report: 2 }, {});
+  expect(show.text).toContain("直聊证据");
+  expect(show.text).not.toContain("截断机密");
+  expect(workerHits("直聊证据")).toMatchObject([{ workerId, report: 2, where: "direct", messageId: id }]);
+  expect(workerHits("直聊证据", zhou.sessionId)).toEqual([]);
+  expect(workerHits("截断机密")).toEqual([]);
+  expect(workerHits("第二轮")[0]?.snippet).not.toContain("直聊证据");
+  db.run("UPDATE messages SET status='stopped' WHERE id=?", id);
+  expect(workerHits("直聊证据")).toHaveLength(1);
+  db.run("UPDATE messages SET meta=json_remove(meta,'$.deliveryConfirmed') WHERE id=?", id);
+  expect(workerHits("直聊证据")).toEqual([]);
+  db.run("UPDATE messages SET status='replied',meta=json_remove(meta,'$.directChatSummary') WHERE id=?", id);
+  expect(workerHits("直聊证据")).toEqual([]);
+  expect(workerHits("第二轮")).toMatchObject([{ report: 2 }]);
+});
+
+it("matches only the saved excerpt of a replayable PM send receipt", () => {
+  const workerId = startTask("派活", "任务");
+  reportTurn(workerId, reportBlock("交付"));
+  directInput(workerId, "追发暗号");
+  const args = { workerId, text: "内部追发", requestId: "retry" };
+  const sent = ledger.hubCall(lin.sessionId, "worker.send", args, {});
+  expect(ledger.hubCall(lin.sessionId, "worker.send", args, {}).text).toContain("追发暗号");
+  expect(workerHits("追发暗号")).toMatchObject([{ workerId, where: "direct", messageId: sent.data.messageId }]);
+  expect(workerHits("内部追发")).toEqual([]);
+  expect(workerHits("追发暗号", zhou.sessionId)).toEqual([]);
+  const side = ledger.startSideChat({ pmId: lin.pmId, clientId: "receipt" });
+  expect(workerHits("追发暗号", workerSessionOf(side.workerId))).toEqual([]);
+  db.run("UPDATE messages SET status='cancelled' WHERE id=?", sent.data.messageId);
+  expect(workerHits("追发暗号")).toEqual([]);
+  db.run("UPDATE messages SET status='queued' WHERE id=?", sent.data.messageId);
+  expect(workerHits("追发暗号")).toHaveLength(1);
+  db.run("DELETE FROM task_group_requests WHERE request_id='retry'");
+  expect(workerHits("追发暗号")).toEqual([]);
+});
+
+it("keeps original round numbers when an earlier report is hidden", () => {
+  const workerId = startTask("处理", "任务");
+  const id = reportTurn(workerId, reportBlock("旧记录"));
+  reportTurn(workerId, "【任务图 #8 等你处理】自然文本\n\n正文");
+  expect(workerHits("旧记录")).toHaveLength(1);
+  db.run("UPDATE messages SET status='cancelled' WHERE id=?", id);
+  expect(workerHits("旧记录")).toEqual([]);
+  expect(workerHits("自然文本")).toMatchObject([{ report: 2, where: "report" }]);
+});
+
+it("searches only attachment names inside a dispatched task and suppresses damaged wrappers", () => {
+  const file = { id: "0123456789abcdef", path: "/secret-dir/0123456789abcdef/图纸.png", name: "图纸.png", size: 2, mime: "image/png" };
+  const task = agentTextOf({ text: "检查 /user/path", meta: { attachments: [file] } });
+  const workerId = startTask("派工附件", task);
+  expect(workerHits("图纸")).toMatchObject([{ where: "task", snippet: "检查 /user/path 图纸.png" }]);
+  expect(workerHits("secret-dir")).toEqual([]);
+  db.run("UPDATE workers SET task=? WHERE id=?", task.replace(file.id, "broken"), workerId);
+  expect(workerHits("secret-dir")).toEqual([]);
+  expect(workerHits("/user/path")).toMatchObject([{ snippet: "检查 /user/path" }]);
+});
+
+it("drops expired send receipts but retains the independently delivered report after cleanup", () => {
+  const workerId = startTask("历史", "派工证据");
+  directInput(workerId, "汇报节选");
+  const id = reportTurn(workerId, reportBlock("结论"));
+  emit(lin.sessionId, { type: "message.delivered", messageIds: [id], at: advance() });
+  directInput(workerId, "短期节选");
+  ledger.hubCall(lin.sessionId, "worker.send", { workerId, text: "继续", requestId: "persist" }, {});
+  expect(workerHits("短期节选")).toHaveLength(1);
+  ledger.hubCall(lin.sessionId, "worker.end", { workerId }, {});
+  db.run("UPDATE agent_sessions SET status='ended',pid=NULL WHERE worker_id=?", workerId);
+  db.run("UPDATE actions SET status='done' WHERE status IN ('pending','running')");
+  expect(ledger.purgeExpiredWorkerConversations(advance(WORKER_RETENTION_MS)).purged).toEqual([workerId]);
+  expect(workerHits("短期节选")).toEqual([]);
+  expect(workerHits("汇报节选")).toMatchObject([{ report: 1, messageId: id }]);
+  expect(workerHits("派工证据")).toHaveLength(1);
+});
+
+it.each([
+  "sender='agent'", "dedupe_key='imitation'", "status='cancelled'", "meta=json_set(meta,'$.rewound',json('true'))",
+  "meta=json_set(meta,'$.workerConversationId',0)", "meta=json_set(meta,'$.workerId',0)",
+  "session_id=(SELECT max(id) FROM agent_sessions WHERE role='worker')",
+  "conversation_id=(SELECT max(id) FROM conversations WHERE kind='pm')",
+])("rejects a withdrawn or misattributed report with %s", (change) => {
+  const workerId = startTask("核对", "任务");
+  directInput(workerId, "节选信号");
+  const id = reportTurn(workerId, reportBlock("正文信号"));
+  emit(lin.sessionId, { type: "message.delivered", messageIds: [id], at: advance() });
+  expect(workerHits("节选信号")).toHaveLength(1);
+  expect(workerHits("正文信号")).toHaveLength(1);
+  db.run(`UPDATE messages SET ${change} WHERE id=?`, id);
+  expect(workerHits("信号")).toEqual([]);
+});
+
+it("does not recover an unsaved excerpt from raw messages or the command log", () => {
+  const workerId = startTask("派工", "任务");
+  reportTurn(workerId, reportBlock("初稿"));
+  directInput(workerId, "临时节选");
+  const result = ledger.hubCall(lin.sessionId, "worker.send", { workerId, text: "继续" }, {});
+  expect(result.text).toContain("临时节选");
+  expect(workerHits("临时节选")).toEqual([]);
 });

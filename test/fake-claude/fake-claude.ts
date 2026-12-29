@@ -73,6 +73,8 @@ export type FakeStep =
 export type BackgroundTaskSpec = string | Record<string, unknown>;
 
 export interface FakeTurn {
+  modelUsage?: Record<string, unknown>;
+  model_usage_since_last_result?: Record<string, unknown>;
   steps?: FakeStep[];
   /** 不给就是 success。 */
   result?: { subtype?: string; isError?: boolean; result?: string; apiErrorStatus?: number };
@@ -458,7 +460,7 @@ function result(
   isError: boolean,
   text: string,
   startedAt: number,
-  usage?: Record<string, number>,
+  turn?: FakeTurn,
   selfStarted = false,
   apiErrorStatus?: number,
 ): void {
@@ -474,7 +476,9 @@ function result(
     result: text,
     session_id: sessionId,
     total_cost_usd: 0.0011,
-    usage: usage ?? { input_tokens: 10, output_tokens: 5 },
+    usage: turn?.usage ?? { input_tokens: 10, output_tokens: 5 },
+    modelUsage: turn?.modelUsage,
+    model_usage_since_last_result: turn?.model_usage_since_last_result,
     permission_denials: [],
     uuid: randomUUID(),
   });
@@ -719,7 +723,7 @@ async function runTurn(content: UserContent[] | null, preselectedTurn?: FakeTurn
     });
   }
   const r = turn.result ?? {};
-  result(r.subtype ?? "success", r.isError ?? false, r.result ?? lastText, startedAt, turn.usage, content === null, r.apiErrorStatus);
+  result(r.subtype ?? "success", r.isError ?? false, r.result ?? lastText, startedAt, turn, content === null, r.apiErrorStatus);
   for (const uuid of turnCommands.splice(0)) emitLifecycle(uuid, "completed");
   for (const ev of turn.backgroundTasksAfter ?? []) schedule(ev.afterMs, ev.waitFile, () => emitBackgroundTasks(ev.tasks));
   const self = turn.selfTurn;

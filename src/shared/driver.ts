@@ -249,6 +249,8 @@ export interface AgentToolPreviewEvent extends DriverEventBase, SubtaskField {
 
 interface TurnEndedEvent extends DriverEventBase {
   type: "turn.ended";
+  // Null means no current main reply. Omission means its window is unknown.
+  mainWindow?: number | null;
   ok: boolean;
   interrupted: boolean;
   shutdown?: true;

@@ -433,8 +433,7 @@ textarea.t-input[data-full] { padding: 0.25rem 1.25rem; min-height: 0; max-heigh
 .t-loader-page, .t-loader[data-late] { animation: t-late var(--t-motion-tint) var(--t-motion-wait) backwards; }
 @media (prefers-reduced-motion: no-preference) {
   .t-mark-dot { animation: t-working var(--t-motion-working) var(--t-ease-working) infinite; }
-  .t-loader { animation: t-loading var(--t-motion-loading) linear infinite; }
-  .t-loader[data-late] { animation: t-loading var(--t-motion-loading) linear infinite, t-late var(--t-motion-tint) var(--t-motion-wait) backwards; }
+  .t-loader > path, .loading-ring > path { transform-origin: center; animation: t-loading var(--t-motion-loading) linear infinite; }
 }
 @media (prefers-reduced-motion: reduce) {
   .t-button, .t-switch, .t-switch-thumb, .t-group-turn, .t-message-foot > .t-icon-button { transition: none; }

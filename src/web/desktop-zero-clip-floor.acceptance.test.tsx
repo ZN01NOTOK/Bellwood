@@ -223,16 +223,16 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(screen.queryByRole("button", { name: /Open projects/ })).toBeNull();
 
     // Opening WorkPanel at 740px auto-collapses ProjectList so Conversation and WorkPanel stay side by side.
-    await user.click(await screen.findByRole("button", { name: /Work/ }));
-    const panel = await screen.findByRole("region", { name: "Work" });
+    await user.click(await screen.findByRole("button", { name: "Show side panel" }));
+    await screen.findByRole("region", { name: "Work" });
     expect(screen.getByRole("separator", { name: "Resize side panel" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Message" }).closest("[inert]")).toBeNull();
     expect(screen.getByRole("main")).toBeVisible();
     expect(rendered.container.querySelector('[data-panel][id="list"]')).toBeNull();
     const listToggle = await screen.findByRole("button", { name: /Open projects/ });
     expect(listToggle).toBeVisible();
-    expect(within(panel).getByRole("heading", { name: "Work" })).toBeVisible();
-    expect(within(panel).getByRole("button", { name: "Close" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Work", selected: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Hide side panel" })).toBeVisible();
     expect(desktopShell.style.minWidth).toBe("");
 
     // Clicking Open projects opens the left drawer on demand and Escape dismisses it.
@@ -251,7 +251,7 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     resizeViewport(608);
     expect(composer.closest("[inert]")).toBeInTheDocument();
     expect(screen.queryByRole("separator", { name: "Resize side panel" })).toBeNull();
-    await user.click(within(panel).getByRole("button", { name: "Open projects" }));
+    await user.click(screen.getByRole("button", { name: "Open projects" }));
     expect(await screen.findByRole("navigation", { name: "Projects" })).toBeVisible();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("navigation", { name: "Projects" })).toBeNull();
@@ -261,7 +261,7 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(screen.getByRole("separator", { name: "Resize side panel" })).toBeVisible();
 
     // Closing WorkPanel restores ProjectList side by side automatically.
-    await user.click(within(panel).getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Hide side panel" }));
     expect(screen.queryByRole("region", { name: "Work" })).toBeNull();
     expect(await screen.findByRole("navigation", { name: "Projects" })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Open projects/ })).toBeNull();
@@ -286,14 +286,14 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(rendered.container.querySelector('[data-area="workbench"]')).not.toBeNull();
     expect(rendered.container.querySelector('[data-shell="mobile"]')).toBeNull();
     expect(rendered.container.querySelector('[data-panel][id="list"]')).toBeNull();
-    await user.click(await screen.findByRole("button", { name: /Work/ }));
+    await user.click(await screen.findByRole("button", { name: "Show side panel" }));
     const sheetPanel = await screen.findByRole("region", { name: "Work" });
     expect(sheetPanel.closest("[inert]")).toBeNull();
     expect(screen.queryByRole("separator", { name: "Resize side panel" })).toBeNull();
     expect(composer.closest("[inert]")).toBeInTheDocument();
-    expect(within(sheetPanel).getByRole("heading", { name: "Work" })).toBeVisible();
-    expect(within(sheetPanel).getByRole("button", { name: "Close" })).toBeVisible();
-    await user.click(within(sheetPanel).getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("tab", { name: "Work", selected: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Hide side panel" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Hide side panel" }));
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft kept across resize");
 
     resizeViewport(480);

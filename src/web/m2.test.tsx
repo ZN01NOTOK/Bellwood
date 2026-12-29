@@ -297,11 +297,12 @@ async function profile() {
   await pointerClick(inNav(/小林/));
   const chat = screen.getByRole("region", { name: "小林" });
   await pointerClick(within(chat).getByRole("button", { name: "小林" }));
-  await screen.findByRole("group", { name: "Model" });
+  await screen.findByRole("menu", { name: "Project" });
   expect(inNav(/小林/)).toHaveAttribute("aria-current", "true");
 }
 
 async function openRow(name: string) {
+  if (name !== "MEMORY.md") return pointerClick(await screen.findByRole("menuitem", { name: new RegExp("^" + name) }));
   const row = await screen.findByRole("group", { name });
   const target = await within(row).findByRole("button");
   await waitFor(() => expect(target).not.toHaveAttribute("aria-disabled", "true"));
@@ -368,20 +369,21 @@ describe("Project info", () => {
     update(11);
     await waitFor(() => expect(box).toHaveValue(text));
     await userEvent.type(box, " draft");
+    const reads = api.callsTo("GET", /persona$/).length;
     text = "third";
     update(12);
-    await waitFor(() => expect(api.callsTo("GET", /persona$/)).toHaveLength(3));
+    await waitFor(() => expect(api.callsTo("GET", /persona$/)).toHaveLength(reads + 1));
     expect(box).toHaveValue("second draft");
     await pointerClick(button("Save"));
     expect(await screen.findByRole("alertdialog")).toHaveTextContent("Save over the newer version?");
     expect(api.callsTo("PUT", /persona$/)).toHaveLength(0);
   });
 
-  it("keeps the selected model through failure, saves once on retry and refreshes the profile", async () => {
+  it("keeps the selected model through failure, saves once on retry and refreshes the composer", async () => {
     await boot();
     api.getPersona = () => ({ status: 200, body: makePersonaView({ model: "opus" }) });
-    await profile();
-    await openRow("Model");
+    await pointerClick(inNav(/小林/));
+    await pointerClick(await screen.findByRole("button", { name: /^Model: / }));
     await pointerClick(await screen.findByRole("menuitem", { name: /^Model: / }));
     await pointerClick(await screen.findByRole("menuitemradio", { name: /sonnet/i }));
     expect(api.callsTo("PUT", /persona$/)).toHaveLength(0);
@@ -390,7 +392,7 @@ describe("Project info", () => {
     expect(await screen.findByText(/Invalid model/)).toBeVisible();
     api.putPersona = () => ({ status: 200, body: { changed: true, persona: makePersonaView({ model: "sonnet" }) } });
     await pointerClick(button("Save"));
-    await waitFor(() => expect(screen.getByRole("group", { name: "Model" })).toHaveTextContent(/sonnet/i));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Model: / })).toHaveTextContent(/sonnet/i));
     const submitted = { vendor: "claude", model: "sonnet", effort: null };
     expect(api.callsTo("PUT", /persona$/).map(c => c.body)).toEqual([submitted, submitted]);
   });
@@ -400,7 +402,8 @@ describe("Project info", () => {
     await profile();
     const path = verb === "Archive" ? /pms\/1\/archive$/ : /pms\/1\/renew-session$/;
     for (const choice of ["Cancel", verb]) {
-      await pointerClick(button(verb));
+      if (!screen.queryByRole("menuitem", { name: verb })) await profile();
+      await pointerClick(screen.getByRole("menuitem", { name: verb }));
       const dialog = await screen.findByRole("alertdialog", { name: verb });
       expect(api.callsTo("POST", path)).toHaveLength(0);
       await settle();

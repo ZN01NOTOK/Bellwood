@@ -65,7 +65,7 @@ function twoPms(lin: Message[], ma: Message[] = [makeUserMessage({ id: 21, conve
 
 const QUESTION = "用 **方案 A** 还是方案 B？\n\n- A：保留三栏\n- B：单栏信息流";
 const rail = () => screen.queryByRole("region", { name: "Work" });
-const toggleButton = () => screen.getByRole("button", { name: "Work" });
+const toggleButton = () => screen.getByRole("button", { name: /^(Show|Hide) side panel$/ });
 const nav = () => screen.getByRole("navigation", { name: "Projects" });
 const row = (name: string) => within(nav()).getByText(name).closest("button")!;
 const hasTag = (name: string) => within(row(name)).queryByRole("img", { name: "Needs you" }) !== null;
@@ -144,12 +144,12 @@ describe("Project questions", () => {
   it("marks the project until both answers arrive and keeps the Work toggle independent", async () => {
     await boot(twoPms([makeUserMessage({ id: 1, text: "普通的话" })]));
     expect(hasTag("小林")).toBe(false);
-    const wasOpen = toggleButton().getAttribute("aria-pressed");
+    const wasOpen = toggleButton().getAttribute("aria-label");
     unmountApp();
 
     const ws = await boot(twoPms([ask({ id: 1, text: QUESTION }), ask({ id: 2, text: "再问一个" })]));
     expect(hasTag("小林")).toBe(true);
-    expect(toggleButton()).toHaveAttribute("aria-pressed", wasOpen);
+    expect(toggleButton()).toHaveAttribute("aria-label", wasOpen);
     expect(question()).toHaveTextContent("1 / 2");
     if (!rail()) fireEvent.click(toggleButton());
     expect(await within(rail()!).findByRole("region", { name: "Needs you" })).toBeInTheDocument();
@@ -243,7 +243,7 @@ describe("Project questions", () => {
       fireEvent.click(row("小林"));
     } else {
       fireEvent.click(within(rail()!).getByRole("button", { name: /修 X/ }));
-      fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+      fireEvent.click(await screen.findByRole("tab", { name: "Work" }));
       await screen.findByRole("region", { name: "Work" });
     }
     expect(screen.queryByRole("group", { name: "Question" })).toBeNull();

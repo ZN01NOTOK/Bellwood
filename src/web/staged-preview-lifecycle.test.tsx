@@ -101,3 +101,15 @@ describe("files still on their way to a draft", () => {
     expect(create).not.toHaveBeenCalled();
   });
 });
+
+it("refuses the next desktop attachment without evicting any other draft", () => {
+  const { result } = renderHook(() => useStagingStore<number>(true));
+  const slot = (n: number) => result.current.of(n);
+  const add = (n: number) => slot(n).add([new File(["x"], n + ".txt")]);
+  act(() => { for (let i = 0; i <= STAGED_SLOTS_MAX; i++) add(i); });
+  expect(slot(STAGED_SLOTS_MAX).notice?.message).toMatch(/Files not added/);
+  expect(slot(STAGED_SLOTS_MAX).files).toHaveLength(0);
+  for (let i = 0; i < STAGED_SLOTS_MAX; i++) expect(slot(i).files[0]?.file.name).toBe(i + ".txt");
+  act(() => { slot(0).remove(slot(0).files[0]!.key); add(STAGED_SLOTS_MAX); });
+  expect(slot(STAGED_SLOTS_MAX).files).toHaveLength(1);
+});

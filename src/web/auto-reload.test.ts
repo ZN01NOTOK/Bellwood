@@ -8,6 +8,7 @@ import {
   registerDraftSource,
   resetAutoReloadForTests,
   saveDrafts,
+  saveEveryDraft,
   takeRestoredDraft,
   trackUpload,
   type DraftValue,
@@ -378,4 +379,23 @@ describe("入口本机 / 别的设备的守护进程重启", () => {
     expect(reload).not.toHaveBeenCalled();
     hub.dispose();
   });
+});
+
+it.each(["", "Keep these words"])("restores the original side-chat request even for a file-only draft (%s)", text => {
+  const key = "side-chat:12";
+  const value = { text, pick: null, target: null, attempt: { id: "attempt-1", files: true } };
+  source({ [key]: value });
+  expect(saveEveryDraft()).toBe(true);
+  resetAutoReloadForTests();
+  expect(takeRestoredDraft(key)).toMatchObject(value);
+});
+
+it("blocks automatic reload if an uncertain side-chat receipt was not written", () => {
+  const key = "side-chat:12";
+  source({ [key]: { text: "Wait", pick: null, target: null, attempt: { id: "receipt", files: false } } });
+  const set = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name: string, value: string) {
+    set.call(this, name, value.replace("receipt", "different"));
+  });
+  expect(saveEveryDraft()).toBe(false);
 });

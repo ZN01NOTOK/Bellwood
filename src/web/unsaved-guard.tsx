@@ -6,6 +6,7 @@ import { Button } from "./ui/button.tsx";
 import { Dialog, DialogContent, DialogFooter } from "./ui/dialog.tsx";
 
 export interface UnsavedGuardValue {
+  dirty?: () => boolean;
   readonly register: (isDirty: () => boolean) => () => void;
   readonly guard: (action: () => void) => void;
 }
@@ -84,7 +85,7 @@ export function UnsavedGuardProvider({
     action();
   }, []);
 
-  const value = useMemo<UnsavedGuardValue>(() => ({ register, guard }), [register, guard]);
+  const value = useMemo<UnsavedGuardValue>(() => ({ register, guard, dirty: () => Array.from(checkersRef.current).some(check => check()) }), [register, guard]);
 
   const keepEditing = useCallback(() => setPendingAction(null), []);
   const confirmDiscard = useCallback(() => {

@@ -89,6 +89,7 @@ export function usePruneStaleDrafts(
     }
     if (pendingCreated !== null) valid.add(conversationKey(pendingCreated.device, pendingCreated.id));
     const keep = (k: string) => {
+      k = k.replace(/^side-chat:/, "");
       if (k === routerDraftKey || valid.has(k)) return true;
       const slash = k.indexOf("/");
       if (slash < 0) return keepLocalAll;

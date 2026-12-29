@@ -64,7 +64,7 @@ it("push 标记 hub，replace 清除标记并支持列表", () => {
   act(() => result.current.openPage({ view: "conversation", id: 1 }));
   expect(history.state).toMatchObject({ hub: true, previous: "" });
   act(() => result.current.replacePage(null));
-  expect(history.state).toBeNull();
+  expect(history.state).toEqual({ panelIndex: 1 });
   expect(location.hash).toBe("");
 });
 

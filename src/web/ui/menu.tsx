@@ -1,5 +1,5 @@
 import * as MenuPrimitive from "@radix-ui/react-dropdown-menu";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type * as React from "react";
 import { flushSync } from "react-dom";
 import { UI_TARGET } from "../../shared/ui-target.ts";
@@ -269,5 +269,19 @@ export function CommandList({ id, label, items, active, onActive, onPick, fileSt
         ))}
       </div>
     </div>
+  );
+}
+
+export function MenuFacts({ rows }: { rows: readonly { label: string; value: string }[] }) {
+  return <dl className="t-menu-facts">{rows.map(({ label, value }) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl>;
+}
+
+export function MenuPress({ name, end, disabled, onSelect, arrow }: MenuRowProps & { arrow?: boolean }) {
+  return (
+    <button type="button" role="menuitem" disabled={disabled} aria-disabled={disabled || undefined} className="t-menu-row" onClick={onSelect}>
+      <span className="t-menu-name">{name}</span>
+      {end && <TruncatedText className="t-menu-end">{end}</TruncatedText>}
+      {arrow && <span className="t-menu-turn"><ChevronRight /></span>}
+    </button>
   );
 }

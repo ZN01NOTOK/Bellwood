@@ -118,14 +118,14 @@ it("opens the current and the earlier Worker of a step, and the steps around it"
   const { user, details } = await open();
   await user.click(screen.getByRole("button", { name: /#4 Build/ }));
   expect(location.hash).toBe("#/w/40");
-  await user.click(screen.getByRole("button", { name: "Back" }));
+  await user.click(screen.getByRole("tab", { name: "Work" }));
   await waitFor(() => expect(screen.getByRole("button", { name: /#4 Build/ })).toHaveFocus());
   const step = within(await details("Build"));
   expect(step.getByRole("region", { name: "Depends on" })).toHaveTextContent("Scope");
   expect(step.getByRole("region", { name: "Needed by" })).toHaveTextContent("PublishNot started");
   await user.click(step.getByRole("button", { name: /#3 First build/ }));
   expect(location.hash).toBe("#/w/30");
-  await user.click(screen.getByRole("button", { name: "Back" }));
+  await user.click(screen.getByRole("tab", { name: "Work" }));
   await user.click(within(await page("Build")).getByRole("button", { name: /Publish/ }));
   expect(within(await page("Publish")).getByRole("region", { name: "Depends on" })).toHaveTextContent("BuildCheckReview failed");
 });

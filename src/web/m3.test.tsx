@@ -100,7 +100,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 
 async function showWorker() {
   window.location.hash = "#/w/30";
-  await screen.findByRole("button", { name: "Close" });
+  await screen.findByRole("button", { name: "Hide side panel" });
   await waitFor(() => expect(screen.queryByRole("region", { name: "Work" })).toBeNull());
 }
 
@@ -126,7 +126,7 @@ describe("那一行", () => {
     expect(location.hash).toBe("#/w/30");
     expect(within(worker()).getByText("任务：修 X")).toBeVisible();
     expect(within(worker()).getByText("已经修好了")).toBeVisible();
-    await pointerClick(button("Close"));
+    await pointerClick(button("Hide side panel"));
     expect(location.hash).toBe("#/c/1");
   });
 
@@ -262,10 +262,10 @@ describe("Worker conversation", () => {
     if (source === "PM report") await user.click(within(log()).getByRole("button", { name: /修 X/ }));
     expect(await screen.findByText("Can’t load this Worker")).toBeInTheDocument();
     expect(api.calls.filter((c) => c.path === "/api/conversations/lookup").map((c) => c.query.get("ids"))).toEqual(["30"]);
-    await pointerClick(screen.getByRole("button", { name: "Close" }));
+    await pointerClick(screen.getByRole("button", { name: "Hide side panel" }));
     expect(screen.queryByRole("region", { name: /修 X/ })).toBeNull();
     await waitFor(() => expect(location.hash).toBe(source === "direct link" ? "#/router" : "#/c/1"));
-    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Hide side panel" })).toBeNull();
     expect(screen.queryByText("Can’t load this Worker")).toBeNull();
   });
 
@@ -296,7 +296,6 @@ describe("Worker conversation", () => {
     );
     await showWorker();
     await user.click(button("More"));
-    await user.click(await screen.findByRole("menuitem", { name: "Details" }));
     expect(await screen.findByText("Read-only")).toBeVisible();
   });
 });
@@ -577,11 +576,10 @@ describe("Work column", () => {
     await pointerClick(within(workerGroup()).getByRole("button", { name: /修 X/ }));
     expect(location.hash).toBe("#/w/30");
     await pointerClick(button("More"));
-    await pointerClick(await screen.findByRole("menuitem", { name: "Details" }));
     expect(await screen.findByText(label)).toBeVisible();
-    await pointerClick(button("Back"));
+    await userEvent.keyboard("{Escape}");
     expect(worker()).toBeVisible();
-    await pointerClick(button("Back"));
+    await pointerClick(screen.getByRole("tab", { name: "Work" }));
     expect(rail()).toBeVisible();
     expect(location.hash).toBe("#/c/1");
   });
@@ -608,8 +606,8 @@ describe("Work column", () => {
   });
 
   const rail = () => screen.queryByRole("region", { name: "Work" });
-  const toggle = () => button("Work");
-  const closeRail = () => within(rail()!).getByRole("button", { name: "Close" });
+  const toggle = () => button("Show side panel");
+  const closeRail = () => button("Hide side panel");
   const workerGroup = () => within(rail()!).getByRole("region", { name: "In progress" });
   const rows = () => within(workerGroup()).getAllByRole("button").map(b => b.querySelector(".t-row-name")!.textContent!.replace(/^#\d+ /, ""));
   /** 小林（对话 1）派了 30 修 X、31 写文档、32 查日志；老马（对话 2）派了 40 老马的活。 */
@@ -669,11 +667,11 @@ describe("Work column", () => {
 
   it("opens an empty list and closes it without changing the conversation", async () => {
     await boot(alone());
-    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    expect(toggle()).toBeVisible();
     const before = chat();
     await pointerClick(toggle());
     expect(await within(rail()!).findByText("Nothing running")).toBeVisible();
-    expect(toggle()).toHaveAttribute("aria-pressed", "true");
+    expect(closeRail()).toBeVisible();
     await pointerClick(closeRail());
     expect(rail()).toBeNull();
     expect(chat()).toBe(before);
@@ -689,7 +687,7 @@ describe("Work column", () => {
       }),
     );
     expect(within(rail()!).queryAllByRole("tab")).toHaveLength(0);
-    expect(within(rail()!).getByRole("heading", { name: "Work" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Work", selected: true })).toBeInTheDocument();
     expect(within(await within(rail()!).findByRole("region", { name: "Needs you" })).getByRole("button", { name: /Needs you\s*用 A 还是 B？/ })).toBeInTheDocument();
     expect(rows()).toEqual(["修 X"]);
     expect(rail()!.textContent).not.toMatch(/\bPieces?\b/i);
@@ -698,7 +696,7 @@ describe("Work column", () => {
   it("手动收起后记住：刷新后还是收着；之后来了新的 Worker 也不自己弹开", async () => {
     const user = userEvent.setup();
     await boot(crowd());
-    await user.click(toggle()!);
+    await user.click(closeRail()!);
     cleanup();
     const ws = await boot(crowd());
     expect(rail()).not.toBeInTheDocument();
@@ -793,7 +791,7 @@ describe("Work column", () => {
       const user = userEvent.setup();
       await boot(onlyEnded());
       expect(rail()).not.toBeInTheDocument();
-      expect(within(header()).getByRole("button", { name: "Work" })).toBeInTheDocument();
+      expect(within(header()).getByRole("button", { name: "Show side panel" })).toBeInTheDocument();
       await user.click(toggle()!);
       expect(rail()).toBeInTheDocument();
       await user.click(closeRail());
@@ -822,7 +820,7 @@ describe("Work column", () => {
       expect(rail()).toBeInTheDocument();
       push(ws, messageChange(12, "message.created", makeWorkerLine({ id: 50, conversationId: 1, line: { workerConversationId: 30, event: "ended" } })));
       expect(rail()).not.toBeInTheDocument();
-      expect(toggle()).toHaveAttribute("aria-pressed", "false");
+      expect(toggle()).toBeVisible();
     });
   });
 
@@ -839,7 +837,7 @@ describe("Work column", () => {
     await showWorker();
     const user = userEvent.setup();
     await user.click(await within(screen.getByRole("main")).findByRole("button", { name: /Layout options/ }));
-    await user.click(await screen.findByRole("button", { name: "Back" }));
+    await user.click(await screen.findByRole("tab", { name: /修 X/ }));
     expect(await screen.findByRole("region", { name: /修 X$/ })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/w/30");
   });
@@ -855,10 +853,10 @@ describe("Work column", () => {
     expect(chat()).toBe(mainBefore);
     await user.click(within(workerGroup()).getByRole("button", { name: /修 X/ }));
     expect(screen.getByRole("region", { name: /修 X$/ })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(screen.getByRole("tab", { name: "Work" }));
     expect(rail()).toBeInTheDocument();
     expect(localStorage.getItem("agent-hub.rightRail")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Hide side panel" }));
     expect(chat()).toBe(mainBefore);
     expect(screen.getByRole("main")).toBeVisible();
     expect(within(mainBefore).getByRole("textbox", { name: "Message" })).toHaveValue("narrow draft");
@@ -1311,7 +1309,7 @@ describe("在 Worker 页面直接对它说话", () => {
   it("草稿按对话分开：Worker 页面打了一半回到项目经理，项目经理的输入框是空的；再回来草稿还在", async () => {
     const { user, box } = await openWorker();
     await user.type(box(), "写了一半");
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Hide side panel" }));
     expect(within(screen.getByRole("region", { name: "小林" })).getByRole("textbox")).toHaveValue("");
     await showWorker();
     expect(box()).toHaveValue("写了一半");
@@ -1339,9 +1337,7 @@ describe("在 Worker 页面直接对它说话", () => {
     push(ws, sessionChange(11, makeSession({ sessionId: 2, conversationId: 30, status: "running", activity: "working" })));
     push(ws, messageChange(12, "message.created", makeWorkerLine({ id: 20, conversationId: 1, line: { event: "ended" } })));
     expect(within(section).queryByRole("textbox")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    // Nothing left running, so the panel may have folded away; the toggle still brings it back.
-    if (screen.queryByRole("region", { name: "Work" }) === null) await user.click(screen.getByRole("button", { name: "Work" }));
+    await user.click(screen.getByRole("tab", { name: "Work" }));
     const aside = await screen.findByRole("region", { name: "Work" });
     expect(within(aside).getByText("Nothing running")).toBeInTheDocument();
   });
@@ -1384,7 +1380,7 @@ describe("在 Worker 页面直接对它说话", () => {
     await user.upload(within(section).getByLabelText("Choose files") as HTMLInputElement, [new File(["内容"], "日志.txt", { type: "text/plain" })]);
     expect(within(within(section).getByRole("list", { name: "Files to send" })).getByText("日志.txt")).toBeInTheDocument();
     // 回到项目经理：它的输入框上没有这份待发文件
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Hide side panel" }));
     expect(within(screen.getByRole("region", { name: "小林" })).queryByRole("list", { name: "Files to send" })).not.toBeInTheDocument();
     await showWorker();
     const again = screen.getByRole("region", { name: /修 X$/ });
@@ -1402,7 +1398,7 @@ describe("在 Worker 页面直接对它说话", () => {
     await user.type(box(), "看这个{Enter}");
     await waitFor(() => expect(api.callsTo("POST", /messages$/)).toHaveLength(1));
     await waitFor(() => expect(within(section).queryByRole("list", { name: "Files to send" })).not.toBeInTheDocument());
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Hide side panel" }));
     const pm = screen.getByRole("region", { name: "小林" });
     expect(within(pm).queryByRole("list", { name: "Files to send" })).not.toBeInTheDocument();
     await user.type(within(pm).getByRole("textbox", { name: "Message" }), "收到了吗{Enter}");

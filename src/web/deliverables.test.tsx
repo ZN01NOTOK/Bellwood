@@ -397,7 +397,7 @@ describe("各处入口", () => {
       await press("Send");
       await waitFor(() => expect(api.callsTo("POST", /\/conversations\/1\/messages$/)).toHaveLength(1));
       expect(answers(60)).toEqual([]);
-      if (!screen.queryByRole("region", { name: "Work" })) await user.click(screen.getByRole("button", { name: "Work" }));
+      if (!screen.queryByRole("region", { name: "Work" })) await user.click(screen.getByRole("button", { name: "Show side panel" }));
       const work = await screen.findByRole("region", { name: "Work" });
       await user.click(await within(work).findByRole("button", { name: /方案好了/ }));
       await expectPlanPending();

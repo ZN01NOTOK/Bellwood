@@ -27,7 +27,7 @@ interface UndoControl {
 }
 
 /** Who changed the memory or the model of one project, by day, and the way back from the latest change. */
-export function ProfileHistory({ pm, persona, readOnly, bodyRef, onPersona, onReload, onBack, onClose }: {
+export function ProfileHistory({ pm, persona, readOnly, bodyRef, onPersona, onReload, onClose }: {
   pm: Pm;
   persona: PersonaView;
   readOnly: boolean;
@@ -35,7 +35,7 @@ export function ProfileHistory({ pm, persona, readOnly, bodyRef, onPersona, onRe
   onPersona: (persona: PersonaView) => void;
   /** Reads the changes again. */
   onReload: () => void;
-  onBack: () => void;
+  onBack?: () => void;
   onClose: () => void;
 }) {
   const { tried, isPending, problem, undo, dismiss } = useUndo(pm.id, persona.changes, onPersona, onReload);
@@ -56,7 +56,6 @@ export function ProfileHistory({ pm, persona, readOnly, bodyRef, onPersona, onRe
       title={infoPageTitle("history")}
       mode={days.length === 0 ? "fill" : "scroll"}
       bodyRef={bodyRef}
-      onBack={onBack}
       onClose={onClose}
       strip={problem !== null && (
         <Strip

@@ -59,7 +59,7 @@ export function GraphPage({ access, graph, workers, deviceName, onOpenCard, onNe
   });
   const cancel = useGraphCancel(graph, online, deviceName);
   const { bodyRef, rowRef } = useWorkPlace(access, true, undefined, { order: steps.map(({ key }) => key).join() });
-  if (needs.denied) return <TargetPanel title="Work" onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
+  if (needs.denied) return <TargetPanel title="Work" hideHeading onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
   const { done, total } = graphProgressOf(graph);
   return (
     <>

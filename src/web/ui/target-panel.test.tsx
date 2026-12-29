@@ -26,20 +26,20 @@ it("names a panel by its title, goes back, closes, and gives its scroller to a l
   expect(within(panel).getByRole("heading", { level: 2 })).toHaveTextContent("Refund rules");
   expect(within(panel).getByRole("img", { name: "Working" })).toBeInTheDocument();
   await userEvent.click(within(panel).getByRole("button", { name: "Back to Work" }));
-  await userEvent.click(within(panel).getByRole("button", { name: "Close" }));
-  expect([back.mock.calls.length, close.mock.calls.length]).toEqual([1, 1]);
+  expect(within(panel).queryByRole("button", { name: "Close" })).toBeNull();
+  expect([back.mock.calls.length, close.mock.calls.length]).toEqual([1, 0]);
   expect(within(body.current!).getAllByRole("listitem")).toHaveLength(2);
   expect(body.current).not.toContainElement(screen.getByRole("alert"));
 });
 
 it("keeps the title plain without a press or a menu", () => {
-  const { rerender } = render(<TargetPanel title="Work">Body</TargetPanel>);
-  const heading = screen.getByRole("heading", { level: 2, name: "Work" });
+  const { rerender } = render(<TargetPanel title="History">Body</TargetPanel>);
+  const heading = screen.getByRole("heading", { level: 2, name: "History" });
   const plain = heading.innerHTML;
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
-  rerender(<TargetPanel title="Work" titleMenu={false}>Body</TargetPanel>);
+  rerender(<TargetPanel title="History" titleMenu={false}>Body</TargetPanel>);
   expect(heading.innerHTML).toBe(plain);
-  rerender(<TargetPanel title="Work" onTitle={undefined}>Body</TargetPanel>);
+  rerender(<TargetPanel title="History" onTitle={undefined}>Body</TargetPanel>);
   expect(heading.innerHTML).toBe(plain);
 });
 

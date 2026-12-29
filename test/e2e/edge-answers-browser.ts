@@ -231,7 +231,7 @@ void it("folds with the cross and Escape, and Work opens it again with its messa
   await page.getByRole("textbox", { name: "Message" }).fill("Half a sentence");
   await question(page).getByRole("button", { name: "Not now" }).click();
   await question(page).waitFor({ state: "detached" });
-  if (await page.getByRole("region", { name: "Work" }).count() === 0) await page.getByRole("button", { name: "Work", exact: true }).click();
+  if (await page.getByRole("region", { name: "Work" }).count() === 0) await page.getByRole("button", { name: "Show side panel", exact: true }).click();
   const need = page.getByRole("region", { name: "Needs you" }).getByRole("button");
   for (let time = 0; time < 2; time++) {
     await need.click();
@@ -390,7 +390,7 @@ for (const theme of ["light", "dark"] as const) void it(`closes all questions wi
   await question(page).getByRole("button", { name: "Not now" }).click();
   await question(page).waitFor({ state: "detached" });
   assert.match((await placeholder(page))!, /^Message Billing/);
-  if (await page.getByRole("region", { name: "Work" }).count() === 0) await page.getByRole("button", { name: "Work", exact: true }).click();
+  if (await page.getByRole("region", { name: "Work" }).count() === 0) await page.getByRole("button", { name: "Show side panel", exact: true }).click();
   const needs = page.getByRole("region", { name: "Needs you" }).getByRole("button");
   await needs.nth(1).waitFor();
   assert.equal(await needs.count(), 2);
@@ -569,7 +569,7 @@ void it("leaves old history for an answer or a message from here, and stays ther
   const end = log.getByText("Batch 260 is through.", { exact: true });
   const mine = (text: string) => log.locator(".t-own").filter({ hasText: text });
   await end.waitFor();
-  if (await page.getByRole("region", { name: "Work" }).count() === 0) await page.getByRole("button", { name: "Work", exact: true }).click();
+  if (await page.getByRole("region", { name: "Work" }).count() === 0) await page.getByRole("button", { name: "Show side panel", exact: true }).click();
   const pick = async (name: string) => {
     await page.getByRole("region", { name: "Needs you" }).getByRole("button").filter({ hasText: name }).click();
     await shown(page, name);

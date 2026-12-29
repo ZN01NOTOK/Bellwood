@@ -102,7 +102,7 @@ describe("a Worker opened from the project files", () => {
       await waitFor(() => expect(api.callsTo("GET", /^\/api\/conversations\/lookup$/)).toHaveLength(1));
     }
     expect(composer()).toHaveAttribute("placeholder", expect.stringContaining("阿青"));
-    await user.click(await screen.findByRole("button", { name: "Back" }));
+    await user.click(await screen.findByRole("tab", { name: "Files" }));
     await waitFor(() => expect(window.location.hash).toBe("#/pm/2/files"));
     if (!settleFirst) await act(async () => { release(); });
     expect(window.location.hash).toBe("#/pm/2/files");
@@ -130,7 +130,7 @@ it.each(["#/pm/999/files", "#/w/1"])("repairs an invalid desktop detail %s witho
 });
 
 describe("a cold direct link to a Worker of the second PM", () => {
-  it.each(["Back", "Close"])("leaves an unresolved Worker with %s without sending a draft when the lookup finishes", async (action) => {
+  it.each(["Hide side panel", "Close Worker"])("leaves an unresolved Worker with %s without sending a draft when the lookup finishes", async (action) => {
     const { api, release } = await boot(found, `#/w/${WORKER}`);
     await waitFor(() => expect(api.callsTo("GET", /^\/api\/conversations\/lookup$/)).toHaveLength(1));
     const user = userEvent.setup();
@@ -152,7 +152,7 @@ describe("a cold direct link to a Worker of the second PM", () => {
     await user.click(within(screen.getByRole("region", { name: "阿青" })).getByRole("button", { name: /Review crawler plan/ }));
     await act(async () => { release(); });
     await screen.findByText("Can’t load this Worker");
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Hide side panel" }));
     await waitFor(() => expect(location.hash).toBe("#/c/2"));
     expect(composer()).toHaveValue("owner draft");
     expect(messagePosts(api)).toEqual([]);
@@ -194,7 +194,7 @@ describe("the Files origin of a Worker", () => {
     const { release } = await boot(found);
     await openFilesThenWorker(user);
     await act(async () => { release(); });
-    expect(await screen.findByRole("button", { name: "Back" })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "Files" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^Router/ }));
     await waitFor(() => expect(window.location.hash).toBe("#/router"));
     act(() => {
@@ -202,7 +202,7 @@ describe("the Files origin of a Worker", () => {
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
     await screen.findByRole("region", { name: "#9 Review crawler plan" });
-    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(screen.getByRole("button", { name: "Hide side panel" }));
     await waitFor(() => expect(location.hash).not.toBe(`#/w/${WORKER}`));
     expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
     expect(mainComposer()).toHaveAttribute("placeholder", expect.stringContaining("阿青"));

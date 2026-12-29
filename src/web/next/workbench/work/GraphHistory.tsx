@@ -34,7 +34,7 @@ export function GraphHistory({ access, item, workers, onNeedWorkers, onOpenWorke
     ids: nodes.flatMap((node) => currentWorkerOf(node) ?? []), workers, onOpenWorker,
     lookup: access.online && !removed ? onNeedWorkers : undefined, scopeKey: removed ? undefined : access.pageId,
   });
-  if (removed) return <TargetPanel title="Work" onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
+  if (removed) return <TargetPanel title="Work" hideHeading onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
   return (
     <TargetPanel title={item.title} bodyRef={bodyRef} onBack={onBack} onClose={onClose}>
       <GroupTitle flush name="Steps" end={String(nodes.length)} />

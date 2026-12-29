@@ -41,6 +41,7 @@ export function Environment({ owner, onChange, readOnly, rev, ...panel }: Props)
   const dirty = draft.key !== (original ?? blank).key || draft.value !== (original ?? blank).value;
   useRegisterUnsaved(dirty);
   const { guard } = useUnsavedGuard();
+  const back = () => dirty ? guard(panel.onBack) : panel.onBack();
   const keyError = !name ? null : duplicate(entries ?? [], name, original?.key) ? name + " is already there" : checkMemoryEnvKey(name);
   const identity = memoryOwnerKey(owner);
   useEffect(() => {
@@ -85,7 +86,7 @@ export function Environment({ owner, onChange, readOnly, rev, ...panel }: Props)
     </div>
   );
   return (
-    <TargetPanel bodyRef={panel.bodyRef} onClose={panel.onClose} onBack={() => dirty ? guard(panel.onBack) : panel.onBack()} title="Environment"
+    <TargetPanel bodyRef={panel.bodyRef} onClose={panel.onClose} onBack={owner.kind === "role" ? back : undefined} title="Environment"
       strip={action.error ? <Strip id="env" onDismiss={action.reset}>{action.error}</Strip> : failed && entries && <Strip id="env-read" action={{ label: "Try again", onClick: () => retry(attempt + 1) }}>Couldn’t load Environment</Strip>}>
       {!entries && <Unread failed={failed && "Couldn’t load Environment"} onRetry={() => retry(attempt + 1)} />}
       {entries?.map(entry => entry.key === original?.key ? <div key={entry.key}>{fields}</div> : (

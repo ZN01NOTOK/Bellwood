@@ -126,8 +126,11 @@ void it("keeps touch actions separate across the gap between project groups", as
 });
 
 async function openWork(page: Page) {
-  const work = page.getByRole("button", { name: "Work", exact: true });
-  if (await work.getAttribute("aria-pressed") !== "true") await work.click();
+  const show = page.getByRole("button", { name: "Show side panel", exact: true });
+  const tab = page.getByRole("tab", { name: "Work", exact: true });
+  await show.or(tab).waitFor();
+  if (await show.isVisible()) await show.click();
+  await tab.waitFor();
 }
 
 async function checkRowHover(page: Page, row: Locator) {
@@ -930,7 +933,7 @@ void it("checks desktop roles in the workbench and locates regressions despite l
       [role=switch][aria-checked=true] { background: black !important }
       main .t-prose p { font: 400 13.5px/20px system-ui !important }
     ` });
-    if (id === "pm") await page.getByRole("button", { name: "Work", exact: true }).evaluate(el => el.remove());
+    if (id === "pm") await page.getByRole("button", { name: /^(Show|Hide) side panel$/ }).evaluate(el => el.remove());
     if (id === "memory") await page.addStyleTag({ content: "textarea { clip-path: inset(0 0 0 50%) !important }" });
   });
   const clean = results.filter(r => r.theme === "light");
@@ -950,7 +953,7 @@ void it("checks desktop roles in the workbench and locates regressions despite l
     ["settings", "Notifications", "fill", "rgb(0, 0, 0)", "rgb(36, 104, 212)"],
     ["settings", "Also delete branch", "fill", "rgb(0, 0, 0)", "rgb(36, 104, 212)"],
     ["pm", "Markdown paragraph", "fontSize", "13.5px", "14px"],
-    ["pm", "Work", "coverage", "missing", "visible"],
+    ["pm", "Side panel", "coverage", "missing", "visible"],
   ]) assert.ok(hits.some(hit => JSON.stringify(hit) === JSON.stringify(expected)), JSON.stringify({ expected, hits }));
   assert.deepEqual(clean.flatMap(result => result.issues), []);
 });

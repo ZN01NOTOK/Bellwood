@@ -11,7 +11,9 @@ export const IMAGE_RETRY_DELAYS_MS: readonly number[] = [500, 2_000, 5_000];
 export const SCROLLBAR_IDLE_HIDE_MS = 900;
 export const LOAD_OLDER_DISTANCE_PX = 40;
 // Conversations of the new desktop that reopen where they were left.
-export const CHAT_PLACES_MAX = 100;
+export const CHAT_PLACES_MAX = 1000;
+export const PANEL_TABS_MAX = 100;
+export const HISTORY_IDLE_MS = 60;
 export const ACTIVITY_HEIGHT_RATIO = 0.4;
 export const ACTIVITY_HEIGHT_REM = 9;
 export const ACTIVITY_WINDOW_SIZE = MESSAGE_PAGE_SIZE * 2;

@@ -1230,7 +1230,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
     const available = Object.values(UI_PART_EXPORTS).flatMap(({ target = [], shared = [], pending = [] }) => [...target, ...shared, ...pending]);
     expect(available).toEqual(expect.arrayContaining(Object.values(UI_ROW_CONTROLS).flat()));
     const waiting = Object.values(UI_PART_EXPORTS).flatMap(({ pending = [] }) => pending);
-    expect(waiting.sort()).toEqual(["TargetDrawer", "TargetTabs"]);
+    expect(waiting.sort()).toEqual(["TargetDrawer"]);
   });
 
   it("matches legacy appearance and escape routes by file, reachability, kind and snippet", () => {

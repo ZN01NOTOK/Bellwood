@@ -1,7 +1,8 @@
+import { ProfilePage } from "./ProfilePage.tsx";
+import { projectDeviceLabel, routeDeviceOf } from "../../devices.ts";
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { UI_TARGET } from "../../../shared/ui-target.ts";
 import type { ShellContent, ShellModel } from "../../components/WorkPanelShell.tsx";
-import { projectDeviceLabel } from "../../devices.ts";
 import { FilePreviewHostProvider } from "../../file-preview-host.tsx";
 import { SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../../limits.ts";
 import { usePaneWidths } from "../../pane-widths.ts";
@@ -10,7 +11,7 @@ import { desktopPanePresentationOf, useDesktopShellFloor, useDesktopViewportFit 
 import { AreaRoot } from "../../ui/area.tsx";
 import { TargetIconButton } from "../../ui/button.tsx";
 import { Popover, PopoverTrigger, TargetPopoverContent } from "../../ui/popover.tsx";
-import { PanelActions } from "../../ui/panel.tsx";
+import { PanelTabs } from "./tabs/PanelTabs.tsx";
 import { PanelLeftOpen } from "../../ui/target-icons.ts";
 import { TargetPane, TargetPaneGroup, TargetPaneHandle } from "../../ui/panes.tsx";
 import { useTerminalShortcut } from "../../use-project-terminal.ts";
@@ -43,11 +44,15 @@ function useColumnFocus(isCovered: boolean, isClosed: boolean) {
   const right = useRef<HTMLDivElement>(null);
   const workButton = useRef<HTMLButtonElement>(null);
   const wasClosedHere = useRef(false);
+  const previouslyClosed = useRef(isClosed);
   useLayoutEffect(() => {
-    if (isCovered && main.current?.contains(document.activeElement)) right.current?.querySelector<HTMLElement>('button:not([aria-haspopup="dialog"])')?.focus({ preventScroll: true });
+    if (isCovered && (document.activeElement === document.body || main.current?.contains(document.activeElement))) right.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
   }, [isCovered]);
   useLayoutEffect(() => {
-    if (!isClosed || !wasClosedHere.current) return;
+    const closing = !previouslyClosed.current && isClosed;
+    previouslyClosed.current = isClosed;
+    if (!closing) return;
+    if (!wasClosedHere.current && document.activeElement !== document.body) return;
     wasClosedHere.current = false;
     workButton.current?.focus({ preventScroll: true });
   }, [isClosed]);
@@ -62,7 +67,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const { dragged, commit, reset } = usePaneWidths((store) => store);
   const { remPx } = useDesktopShellFloor("chat-panel");
   const fit = useDesktopViewportFit(remPx);
-  const column = useRightColumn(model, content);
+  const column = useRightColumn(model, content, fit === "compact");
   const sideChats = useSideChats(model, content, column);
   const { content: shown, close, openInChat } = column;
   const isOpen = shown !== null;
@@ -80,8 +85,14 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const terminal = place.kind === "chat" ? column.terminal : null;
   useTerminalShortcut(toggleTerminal, !terminal?.online || !!model.navigation.nav.settings);
   const floating = !showListColumn;
-  const list = useProjectNavigation(model, content, column.uncover, floating);
+  const list = useProjectNavigation(model, content, column.tabs.pick, floating);
   const pm = content.active?.pm;
+  const legacyMenu = model.route?.view === "profile" && (!content.profilePage || content.profilePage === "model");
+  useLayoutEffect(() => {
+    if (!legacyMenu || !content.activeId || place.kind !== "chat" || model.route?.view !== "profile" || pm?.id !== model.route.pmId) return;
+    if (fit === "compact") content.toggleRail(false);
+    model.replace({ view: "conversation", id: content.activeId, ...routeDeviceOf(model.current.key) });
+  }, [pm?.id, place.kind, legacyMenu, content.activeId, fit, model, content]);
   const { actions, routerRef } = list;
   const { sidebar } = content.pins;
   const { routerSummary, sidebarActiveRef, togglePin, refreshFleet, quotaFetchable } = content;
@@ -144,13 +155,14 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                           sideChats={sideChats}
                           onOpenWorker={column.openWorker}
                           projects={!isCovered && toggle}
-                          onTitle={pm ? () => list.actions.info(model.current.key, pm.id) : undefined}
+                          titlePopup={pm ? trigger => <ProfilePage trigger={trigger} initial={legacyMenu} model={model} shell={content} pm={pm} page={null}
+                            onBrowseFolder={column.openFiles} onFiles={() => column.openFiles()} onClose={() => {}} /> : undefined}
                           name={chatTitle(content, model)}
                           hasFiles={!!pm && pm.archivedAt == null && !!content.active?.folders.some(folder => folder.removedAt == null)}
                           terminal={terminal && { shown: isTerminal, online: terminal.online, toggle: toggleTerminal }}
                           isFilesShown={isFilesShown}
                           onToggleFiles={() => (isFilesShown ? close() : column.openFiles())}
-                          isWorkShown={shown?.kind === "work"}
+                          isWorkShown={isOpen}
                           focus={content.focus}
                           onFocusDone={content.clearFocus}
                           onToggleWork={column.toggleWork}
@@ -171,7 +183,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                       onCommit={(rem) => commit("panel", rem)}
                     >
                       <div ref={right} className="flex min-h-0 min-w-0 flex-1 flex-col">
-                        <PanelActions value={isCovered && toggle}>
+                        <PanelTabs model={model} tabs={column.tabs} onHide={closeColumn} leading={isCovered && toggle}>
                           <RightColumn
                             content={shown}
                             sideChats={sideChats}
@@ -185,10 +197,10 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
                             onOpenWorker={column.openWorker}
                             onOpenMessage={showMessage}
                             onOpenCard={showCard}
-                            onBack={column.canGoBack ? column.back : undefined}
+                            onBack={shown.kind === "work" && column.work?.visit.target.view !== "overview" ? column.back : undefined}
                             onClose={closeColumn}
                           />
-                        </PanelActions>
+                        </PanelTabs>
                       </div>
                     </TargetPane>
                   )}

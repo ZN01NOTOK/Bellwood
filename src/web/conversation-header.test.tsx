@@ -30,18 +30,17 @@ function boot(coarse: boolean, opts: { withProject?: boolean; archived?: boolean
 
 describe("conversation header slots", () => {
   it.each([
-    [{}, ["Side chat", "Terminal", "Files", "Work"]],
-    [{ withProject: false }, ["Side chat", "Terminal", "Work"]],
-    [{ withProject: false, archived: true }, ["Work"]],
+    [{}, ["Side chat", "Terminal", "Files", "Show side panel"]],
+    [{ withProject: false }, ["Side chat", "Terminal", "Show side panel"]],
+    [{ withProject: false, archived: true }, ["Show side panel"]],
   ] as const)("orders the available desktop actions for %j", async (opts, names) => {
     boot(false, opts);
-    const work = await screen.findByRole("button", { name: "Work" });
+    const work = await screen.findByRole("button", { name: "Show side panel" });
     const header = work.closest("header")!;
-    expect(within(header).getAllByRole("button").filter(button => button.hasAttribute("aria-pressed"))
+    expect(within(header).getAllByRole("button").filter(button => button.hasAttribute("aria-label"))
       .map(button => button.getAttribute("aria-label"))).toEqual(names);
-    expect(work).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(work);
-    expect(work).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Hide side panel" })).toBeVisible();
     expect(screen.getByRole("region", { name: "Work" })).toBeVisible();
   });
 

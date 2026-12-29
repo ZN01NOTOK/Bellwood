@@ -1,3 +1,4 @@
+import { useTabState } from "../../tab-state.ts";
 import { useState } from "react";
 import type { TriggerRecord } from "../../../shared/index.ts";
 import { MAX_TASK_BYTES, TRIGGERS_PER_PM_MAX, TRIGGER_EVERY_MAX_MINUTES, TRIGGER_EVERY_MIN_MINUTES, TRIGGER_NAME_MAX_CHARS, parseDailyTime, triggerClockOf, triggerErrorForUi, utf8Bytes } from "../../../shared/index.ts";
@@ -39,9 +40,9 @@ function summary(trigger: TriggerRecord) {
   return trigger.event ? `${eventName(trigger.event)} (failed)` : "Failed";
 }
 
-export function Triggers({ pmId, triggers, readOnly, onBack, onClose, bodyRef }: PageProps & { pmId: number; triggers: readonly TriggerRecord[] }) {
+export function Triggers({ pmId, triggers, readOnly, onClose, bodyRef }: PageProps & { pmId: number; triggers: readonly TriggerRecord[] }) {
   const [adding, add] = useState(false);
-  const [selected, open] = useState<number | null>(null);
+  const [selected, open] = useTabState<number | null>("selected", null);
   const [removing, remove] = useState(false);
   const [intent, setIntent] = useState<{ seen: TriggerRecord; enabled: boolean }>();
   const client = useClient();
@@ -81,7 +82,7 @@ export function Triggers({ pmId, triggers, readOnly, onBack, onClose, bodyRef }:
     </TargetPanel>
   );
   return (
-    <TargetPanel title="Triggers" bodyRef={bodyRef} onBack={onBack} onClose={onClose}
+    <TargetPanel title="Triggers" bodyRef={bodyRef} onClose={onClose}
       actions={<TargetIconButton aria-label="New trigger" disabled={locked || full} onClick={() => add(true)}><Plus /></TargetIconButton>}
       strip={action.error && <Strip id="toggle" onDismiss={action.reset}
         action={!locked && retry && intent && retry.enabled !== intent.enabled ? { label: "Try again", onClick: () => toggle(retry, intent.enabled) } : undefined}>{action.error}</Strip>}>

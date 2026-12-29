@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent } from "react";
 import { AVAILABILITY_LABELS, isAgentVendor, isSelectable, pickableVendorCatalogs, vendorLabel } from "../../../shared/index.ts";
-import type { AgentSetting, FallbackChoice, PersonaView, Pm, PmFallbackChoice, PmId } from "../../../shared/index.ts";
+import type { FallbackChoice, Pm, PmFallbackChoice, PmId } from "../../../shared/index.ts";
 import { useReadMutation } from "../../data-view.ts";
 import { useClient } from "../../device-scope.tsx";
 import { webErrorText } from "../../format.ts";
@@ -10,26 +10,6 @@ import { useHubQueryClient } from "../../query-client.ts";
 
 export const failure = (what: string, error: unknown): string => `${what}: ${webErrorText(error).text}`;
 
-/** Saves what the picker holds. A failure rejects with the sentence that the picker shows. */
-export function useModelSave(pmId: PmId, store: (persona: PersonaView) => void) {
-  const client = useClient();
-  const { mutateAsync } = useReadMutation(
-    {
-      reads: () => personaQueryKey(client.device, pmId),
-      store: () => store,
-      send: async (setting: AgentSetting) => (await client.putPersona(pmId, setting)).persona,
-    },
-    useHubQueryClient(),
-  );
-  return async (setting: AgentSetting | null): Promise<void> => {
-    if (setting === null) return;
-    try {
-      await mutateAsync(setting);
-    } catch (error) {
-      throw new Error(failure("Not saved", error), { cause: error });
-    }
-  };
-}
 
 /** Saves on select. Picks go out one after another, so the last one is what stays. */
 export function useFallback(pm: Pm, defaultFallback: FallbackChoice) {

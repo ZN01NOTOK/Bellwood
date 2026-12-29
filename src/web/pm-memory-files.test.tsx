@@ -64,8 +64,7 @@ async function openProfile(api: FakeApi, snapshot: StateSnapshot) {
   act(() => FakeWebSocket.last.open());
   const chat = await screen.findByRole("log");
   await user.click(within(chat.closest("section")!).getByRole("button", { name: /小林|demo/ }));
-  const row = await screen.findByRole("button", { name: /^Memory/ });
-  return { user, nav: row.closest("section")! };
+  return { user, nav: await screen.findByRole("menu", { name: "Project" }) };
 }
 
 async function editMemory() {
@@ -126,9 +125,9 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
 
     const { user, nav } = await openProfile(api, snapshot);
 
-    const memoryRow = within(nav).getByRole("button", { name: /^Memory/ });
-    const historyRow = within(nav).getByRole("button", { name: /^History/ });
-    expect(within(nav).queryByRole("button", { name: /^Memory files/ })).toBeNull();
+    const memoryRow = within(nav).getByRole("menuitem", { name: /^Memory/ });
+    const historyRow = within(nav).getByRole("menuitem", { name: /^History/ });
+    expect(within(nav).queryByRole("menuitem", { name: /^Memory files/ })).toBeNull();
     expect(memoryRow.compareDocumentPosition(historyRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(api.callsTo("GET", /\/api\/memory\/pm:1\/files$/)).toHaveLength(0);
 
@@ -184,26 +183,26 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(screen.queryByText("architecture.md")).toBeNull();
   });
 
-  it("returns to the remounted Memory row after a keyboard discard", async () => {
+  it("returns focus to Work after a keyboard discard and closing Memory", async () => {
     const snapshot = singlePmSnapshot();
     const api = new FakeApi(snapshot);
     api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId }) });
     api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
     const { user, nav } = await openProfile(api, snapshot);
     const memory = { name: /^Memory/ };
-    within(nav).getByRole("button", memory).focus();
+    within(nav).getByRole("menuitem", memory).focus();
     await user.keyboard("{Enter}");
-    const back = await screen.findByRole("button", { name: "Back" });
-    expect(back).toHaveFocus();
+    expect(await screen.findByRole("tab", { ...memory, selected: true })).toBeVisible();
     await user.type(await editMemory(), "draft");
     screen.getByRole("button", { name: "Back" }).focus();
     await user.keyboard("{Enter}");
     const dialog = await screen.findByRole("alertdialog", { name: "Discard" });
     within(dialog).getByRole("button", { name: "Discard" }).focus();
     await user.keyboard("{Enter}");
-    await user.click(await screen.findByRole("button", { name: "Back" }));
-    const row = await screen.findByRole("button", memory);
-    await waitFor(() => expect(row).toHaveFocus());
+    const tab = await screen.findByRole("tab", { ...memory, selected: true });
+    tab.focus();
+    await user.keyboard("{Delete}");
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Work" })).toHaveFocus());
   });
 
   it("prompts before discarding unsaved Memory edits on Back and Close profile", async () => {
@@ -213,7 +212,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
 
     const { user, nav } = await openProfile(api, snapshot);
-    await user.click(within(nav).getByRole("button", { name: /^Memory/ }));
+    await user.click(within(nav).getByRole("menuitem", { name: /^Memory/ }));
     const box = await editMemory();
     await user.type(box, "\n- [[rule] Unsaved edit");
 
@@ -222,7 +221,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     await pointerClick(within(backDialog).getByRole("button", { name: "Keep editing" }));
     expect(screen.getByRole("textbox", { name: "MEMORY.md" })).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
 
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Close Memory" }));
     const closeDialog = await screen.findByRole("alertdialog", { name: "Discard" });
     await pointerClick(within(closeDialog).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "MEMORY.md" })).not.toBeInTheDocument());
@@ -253,7 +252,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     }
 
     const { user, nav } = await openProfile(api, snapshot);
-    await user.click(within(nav).getByRole("button", { name: /^Memory/ }));
+    await user.click(within(nav).getByRole("menuitem", { name: /^Memory/ }));
     const memoryGroup = await screen.findByRole("region", { name: "Memory" });
     expect(await within(memoryGroup).findByText("topic-1.md")).toBeInTheDocument();
     const newBtn = within(memoryGroup).getByRole("button", { name: /New/ });
@@ -311,13 +310,15 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
     api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
 
-    const { user, nav } = await openProfile(api, snapshot);
+    const { user } = await openProfile(api, snapshot);
+    await user.keyboard("{Escape}");
     const creates = () => api.calls.filter(call => call.method === "POST" && call.path === API_PATHS.pmSideChats(pm.id));
     const chatInput = screen.getByRole("textbox", { name: "Message" });
     await user.type(chatInput, "Main only");
     const image = (name: string) => new File([name], name, { type: "image/png" });
     await user.upload(screen.getByLabelText("Choose files"), image("main.png"));
-    await user.click(within(nav).getByRole("button", { name: /^Memory/ }));
+    await user.click(within(screen.getByRole("region", { name: "小林" })).getByRole("button", { name: "小林" }));
+    await user.click(await screen.findByRole("menuitem", { name: /^Memory/ }));
     const memory = await editMemory();
     await user.type(memory, "\n- [[rule] Unsaved edit");
     expect(screen.queryByRole("button", { name: "Move draft to side chat" })).toBeNull();
@@ -343,7 +344,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
         expect(api.uploads.map(upload => upload.name)).toEqual(["side.png"]);
         expect(creates()[0]?.body).toEqual({ initialText: "Side only", attachmentIds: ["0000000000000001"], clientId: expect.any(String) });
       } else {
-        await pointerClick(pane.getByRole("button", { name: "Back" }));
+        await pointerClick(screen.getByRole("button", { name: "Close Side chat" }));
       }
     }
     if (choice !== "Discard") {
@@ -493,7 +494,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
 
     const { user, nav } = await openProfile(api, snapshot);
-    await user.click(within(nav).getByRole("button", { name: /^Memory/ }));
+    await user.click(within(nav).getByRole("menuitem", { name: /^Memory/ }));
     const memoryBox = await editMemory();
     await user.type(memoryBox, "\n- [[rule] Unsaved edit");
 

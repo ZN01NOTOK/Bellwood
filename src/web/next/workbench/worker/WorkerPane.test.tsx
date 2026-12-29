@@ -40,8 +40,8 @@ function show(subject: WorkerSubject, locked = false) {
     workerKind: "side_chat", conversationId: id, title: id === 99 ? "Questions" : "Refunds",
   }));
   const actions = {
-    onStop: vi.fn((_id: number) => Promise.resolve()), onBack: vi.fn(), onClose: vi.fn(), onOpenWorker: vi.fn(),
-    sideChats: { chats, title: { current: null }, start: vi.fn(), blocked: null, isCurrent: vi.fn(() => true) },
+    onStop: vi.fn((_id: number) => Promise.resolve()), onOpenWorker: vi.fn(),
+    sideChats: { chats, title: { current: null }, start: vi.fn(), blocked: null, finished: vi.fn() },
   };
   const chat = vi.fn((notice: ChatNotice | null) => notice?.text ?? "Conversation");
   const draw = (over: Partial<ComponentProps<typeof WorkerPane>>) => (
@@ -59,33 +59,25 @@ function show(subject: WorkerSubject, locked = false) {
   return { ...actions, user, rename, end, more, notice: () => chat.mock.calls.at(-1)![0]!, change: (over: Partial<ComponentProps<typeof WorkerPane>>) => page.rerender(draw(over)) };
 }
 
-it("keeps ordinary Workers out of Rename and returns from Details to the same Worker", async () => {
-  const { user, onBack, onClose } = show(worker);
+it("keeps ordinary Workers out of Rename and shows facts above the actions", async () => {
+  const { user } = show(worker);
   expect(screen.getByRole("region", { name: "#22 Compare retry delays" })).toBeInTheDocument();
   await user.click(button("More"));
   const menu = await screen.findByRole("menu");
-  expect(within(menu).getAllByRole("menuitem").map(row => row.textContent)).toEqual(["Details", "Stop", "End"]);
-  await user.click(await item("Details"));
+  expect(within(menu).getAllByRole("menuitem").map(row => row.textContent)).toEqual(["Stop", "End"]);
   for (const value of ["researcher r3", "Opus High", "26m", "research/retry-delays", "Read-only"]) expect(screen.getByText(value)).toBeInTheDocument();
   expect(screen.queryByText("Isolation")).toBeNull();
-  await user.click(button("Back"));
-  expect(screen.getByText("Conversation")).toBeInTheDocument();
-  expect(onBack).not.toHaveBeenCalled();
-  await user.click(button("Back"));
-  await user.click(button("Close"));
-  expect(onBack).toHaveBeenCalledOnce();
-  expect(onClose).toHaveBeenCalledOnce();
+  expect(screen.getByRole("dialog")).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(await item("Stop")).toHaveFocus();
 });
 
-it.each(["main", "worktree"] as const)("shows the fallback for a read-only %s and returns one level at a time", async workspace => {
+it.each(["main", "worktree"] as const)("shows the fallback for a read-only %s", async workspace => {
   const isolation = readonlyFallbackNoticeOf(fallback, workspace)!;
-  const { user, more } = show({ ...worker, facts: { ...worker.facts, isolation } });
-  await more("Details");
-  await user.click(screen.getByText(isolation.isolation));
+  const { user } = show({ ...worker, facts: { ...worker.facts, isolation } });
+  await user.click(button("More"));
   expect(screen.getByText(/ProcessContainer unsupported/)).toBeInTheDocument();
-  await user.click(button("Back"));
   expect(screen.getByText("Access")).toBeInTheDocument();
-  await user.click(button("Back"));
   expect(screen.getByText("Conversation")).toBeInTheDocument();
 });
 
@@ -137,8 +129,8 @@ it("retains the title trigger when another side chat is picked and blocks creati
 it("only offers Details while offline", async () => {
   const { user } = show(side, true);
   await user.click(button("More"));
-  expect(await item("Details")).toBeInTheDocument();
-  expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+  expect(await screen.findByRole("dialog")).toBeVisible();
+  expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
 });
 
 it("passes each failed stop to the chat with a fresh id and a dismiss action", async () => {
@@ -156,31 +148,29 @@ it("passes each failed stop to the chat with a fresh id and a dismiss action", a
 });
 
 it.each([worker, side])("retries ending a $kind and only leaves a closed side chat", async subject => {
-  const { more, end, notice, onBack } = show(subject);
+  const { more, end, notice, sideChats } = show(subject);
   const isSide = subject.kind === "side-chat";
   end.mockRejectedValueOnce(timeout);
   await more(isSide ? "Close without sending" : "End");
   await screen.findByText(isSide ? "Couldn’t close it" : "Couldn’t end it");
-  expect(onBack).not.toHaveBeenCalled();
+  expect(sideChats.finished).not.toHaveBeenCalled();
   await act(async () => notice().action!.run());
   await waitFor(() => expect(end).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(queryClient.isMutating()).toBe(0));
-  expect(onBack).toHaveBeenCalledTimes(isSide ? 1 : 0);
+  expect(sideChats.finished).toHaveBeenCalledTimes(isSide ? 1 : 0);
 });
 
 it("does not navigate on a late close after changing conversations", async () => {
-  const { more, end, change, sideChats, onBack, onClose } = show(side);
+  const { more, end, change, sideChats } = show(side);
   let resolve!: () => void;
   const late = new Promise<void>(done => { resolve = done; });
   end.mockReturnValueOnce(late);
   await more("Close without sending");
   await waitFor(() => expect(end).toHaveBeenCalledWith(99));
-  sideChats.isCurrent.mockReturnValue(false);
   change({ subject: { ...side, key: "local:100", conversationId: 100, title: "Refunds" } });
   await act(async () => resolve());
   expect(button("Refunds")).toBeInTheDocument();
-  expect(onBack).not.toHaveBeenCalled();
-  expect(onClose).not.toHaveBeenCalled();
+  expect(sideChats.finished).toHaveBeenCalledWith(99);
 });
 
 it("opens a new side chat from a live title and keeps draft actions read-only", async () => {
@@ -190,8 +180,8 @@ it("opens a new side chat from a live title and keeps draft actions read-only", 
   expect(sideChats.start).toHaveBeenCalledOnce();
   change({ subject: { ...side, key: "draft", kind: "draft", conversationId: null, title: "Side chat", session: null, isRunning: false } });
   await user.click(button("More"));
-  expect(await item("Details")).toBeInTheDocument();
-  expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+  expect(await screen.findByRole("dialog")).toBeVisible();
+  expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
 });
 
 it("does not carry a side chat menu or rename action over to an ended Worker", async () => {
@@ -201,6 +191,6 @@ it("does not carry a side chat menu or rename action over to an ended Worker", a
   change({ subject: { ...worker, key: "local:101", conversationId: 101, isEnded: true } });
   await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   await user.click(button("More"));
-  expect(await item("Details")).toBeInTheDocument();
-  expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+  expect(await screen.findByRole("dialog")).toBeVisible();
+  expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
 });

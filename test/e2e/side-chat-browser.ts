@@ -115,7 +115,7 @@ async function checkSettingsDraft(page: Page, pm: number, memory: boolean) {
     assert.ok(await dialog.locator(":focus").count());
     if (back) await page.goBack();
     else await dialog.getByRole("button", { name: "Close", exact: true }).click();
-    await page.waitForURL(source);
+    await page.waitForURL(url => memory ? url.hash.startsWith("#/c/") : url.href === source);
     await dialog.waitFor({ state: "hidden" });
     assert.ok(await draft.isVisible());
     assert.equal(await draft.getByRole("textbox").inputValue(), "Side only");
@@ -124,8 +124,8 @@ async function checkSettingsDraft(page: Page, pm: number, memory: boolean) {
     assert.deepEqual(writes, []);
   }
   if (memory) {
-    await draft.getByRole("button", { name: "Back", exact: true }).click();
-    await page.getByRole("button", { name: "MEMORY.md" }).waitFor();
+    await page.getByRole("tab", { name: "Memory" }).click();
+    await editor.waitFor();
     assert.equal(await main.inputValue(), "PM only");
     assert.deepEqual(writes, []);
   } else {
@@ -195,7 +195,7 @@ async function runFileVisit(page: Page, pm: number, file: string, name: string, 
       case "open":
       case "reopen":
         await page.getByRole("button", { name: /^Side chat/ }).click();
-        assert.equal(await draft.getByRole("textbox").inputValue(), "");
+        assert.equal(await draft.getByRole("textbox").inputValue(), action === "reopen" ? message : "");
         if (action === "reopen") message = `Revisit ${name}`;
         await draft.getByRole("textbox").fill(message);
         break;
@@ -209,7 +209,7 @@ async function runFileVisit(page: Page, pm: number, file: string, name: string, 
         break;
       case "back":
       case "discard":
-        await panel(page).getByRole("button", { name: "Back", exact: true }).click();
+        await page.getByRole("tab", { name: "Files" }).click();
         await atFiles();
         if (deleted) {
           await reader.getByText("This file was moved or deleted").waitFor();
@@ -224,7 +224,7 @@ async function runFileVisit(page: Page, pm: number, file: string, name: string, 
       case "browse":
         await browse.click();
         await atFiles();
-        await files.getByRole("button", { name: "src", exact: true }).waitFor();
+        await checkPreview();
         break;
       default:
         assert.fail(`Unhandled file action: ${action satisfies never}`);
@@ -351,12 +351,12 @@ await describe("side chat in the workbench", async () => {
     assert.equal(await draft.getByRole("textbox").inputValue(), message);
     await thumbnail.waitFor();
     await screenshot(page, "04-returned-draft");
-    await draft.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: "Close Side chat" }).click();
     await worker.waitFor();
     await screenshot(page, "05-returned-worker");
     await page.getByRole("button", { name: /^Side chat(?:$| \()/ }).click();
-    assert.equal(await draft.getByRole("textbox").inputValue(), "");
-    assert.equal(await thumbnail.count(), 0);
+    assert.equal(await draft.getByRole("textbox").inputValue(), message);
+    assert.equal(await thumbnail.count(), 1);
     assert.equal(creations(), 0);
   });
 
@@ -392,13 +392,13 @@ await describe("side chat in the workbench", async () => {
       await using cleanup = new AsyncDisposableStack();
       if (send) {
         await sendFirstMessage(page, draft, cleanup);
-        const back = page.getByRole("button", { name: "Back", exact: true });
+        const back = page.getByRole("tab", { name: /按厂商配置换会话阈值/ });
         await back.waitFor();
         await screenshot(page, scenario + "-04-created");
         if (scenario === "removed-attachment") await main.getByRole("button", { name: "Remove main.png" }).click();
         await back.click();
       } else {
-        await draft.getByRole("button", { name: "Back", exact: true }).click();
+        await page.getByRole("tab", { name: /按厂商配置换会话阈值/ }).click();
       }
       await page.waitForURL(url => url.hash === origin);
       await worker.waitFor();
@@ -507,9 +507,9 @@ await describe("side chat in the workbench", async () => {
     assert.equal(await side.inputValue(), "Side text");
     assert.ok(await sideImage.isVisible());
     await screenshot(page, "main-sent");
-    await draft.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("tab", { name: "Memory" }).click();
     assert.equal(page.url(), source);
-    await page.getByRole("button", { name: "MEMORY.md" }).waitFor();
+    await page.getByRole("textbox", { name: "MEMORY.md" }).waitFor();
     assert.deepEqual(writes, [API_PATHS.uploads, API_PATHS.uploads, path]);
   });
 
@@ -537,7 +537,7 @@ await describe("side chat in the workbench", async () => {
     const route = await pending;
     await main.getByRole("button", { name: "cert-plan.md" }).click();
     const reader = page.getByRole("region", { name: "cert-plan.md" });
-    const backToDraft = reader.getByRole("button", { name: "Back", exact: true });
+    const backToDraft = page.getByRole("button", { name: "Close cert-plan.md" });
     await backToDraft.waitFor();
     await reader.getByRole("button", { name: "Source", pressed: false }).click();
     const sourceMode = reader.getByRole("button", { name: "Source", pressed: true });
@@ -551,9 +551,9 @@ await describe("side chat in the workbench", async () => {
     assert.equal(creations(), 1);
     await screenshot(page, "reader-created");
     assert.ok(await sourceMode.isVisible());
-    assert.ok(await reader.getByRole("button", { name: "Back", exact: true }).isVisible());
+    assert.ok(await backToDraft.isVisible());
     assert.equal(page.url(), source);
-    await reader.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("tab", { name: "checklist.md" }).click();
     await original.waitFor();
     await screenshot(page, "reader-closed");
     assert.equal(await draft.count(), 0);
@@ -565,7 +565,7 @@ await describe("side chat in the workbench", async () => {
   const senders = process.env.SIDE_CHAT_LEDGER_ONLY === "1" ? ["mobile", "side"] : ["side"];
   for (const sender of senders) {
     const moving = sender === "mobile";
-    const cases = ["covered", "returned", "replaced", "failed", "direct", "text only", ...(moving ? ["alone", "lost reply"] : [])];
+    const cases = ["covered", "returned", "replaced", "failed", "direct", "text only", ...(moving ? ["alone", "lost reply"] : ["lost reply"])];
     for (const when of cases) await it(`create from ${sender} ${when}`, { timeout: 30000 }, async t => {
       await using cleanup = new AsyncDisposableStack();
       const page = await browser.newPage({ hasTouch: moving, isMobile: moving, serviceWorkers: "block", viewport: moving ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: 2 });
@@ -603,14 +603,19 @@ await describe("side chat in the workbench", async () => {
         : draft.getByRole("button", { name: "Send", exact: true });
       const text = moving ? "Main text" : sideText;
       let clientId: string | undefined;
+      const previousFiles: string[] = [];
       async function start() {
         let hold!: (request: Route) => void;
         const pending = new Promise<Route>(resolve => { hold = resolve; });
         await page.route("**/side-chats", hold, { times: 1 });
-        const uploaded = hasImage ? page.waitForResponse(r => new URL(r.url()).pathname === API_PATHS.uploads) : null;
+        const uploaded = hasImage && (moving || !clientId) ? page.waitForResponse(r => new URL(r.url()).pathname === API_PATHS.uploads) : null;
         if (moving) await submit.tap();
+        else if (clientId) {
+          await page.waitForTimeout(SETTLE_MS);
+          await draft.getByRole("button", { name: "Try again" }).click();
+        }
         else await submit.click();
-        const attachmentIds: string[] = [];
+        const attachmentIds: string[] = moving ? [] : previousFiles;
         if (uploaded) {
           const file = await (await uploaded).json();
           assert.equal(file.name, moving ? "main.png" : "side.png");
@@ -657,10 +662,10 @@ await describe("side chat in the workbench", async () => {
             await input.fill("Main text");
             await (await stageImage(main, "new.png", true)).waitFor();
           } else {
-            await draft.getByRole("button", { name: "Close", exact: true }).click();
+            await page.getByRole("button", { name: "Close Side chat" }).click();
             await open.click();
-            await side.fill("New draft");
-            await (await stageImage(draft, "new.png")).waitFor();
+            assert.equal(await side.inputValue(), sideText);
+            assert.ok(await stagedImage(draft, "side.png").isVisible());
           }
         }
       }
@@ -692,7 +697,7 @@ await describe("side chat in the workbench", async () => {
         await page.goBack();
         await page.waitForURL(source);
       }
-      const navigate = !settings || retry;
+      const navigate = !settings || retry || (!moving && !covered);
       if (navigate) {
         await page.waitForURL(url => url.hash === "#/w/" + id);
         if (moving) {
@@ -712,10 +717,6 @@ await describe("side chat in the workbench", async () => {
         await page.getByRole("button", { name: "Side chats, 1 open" }).tap();
         await page.getByRole("list", { name: "Open side chats" }).getByRole("button").tap();
         await page.waitForURL(url => url.hash === "#/w/" + id);
-      } else if (replaced) {
-        assert.ok(await draft.isVisible(), "unsent side draft must stay open");
-        assert.equal(await side.inputValue(), "New draft");
-        assert.ok(await stagedImage(draft, "new.png").isVisible());
       } else {
         await draft.waitFor({ state: "hidden" });
         if (!navigate) await open.click();
@@ -727,7 +728,7 @@ await describe("side chat in the workbench", async () => {
       }
       const attempt = [daemon.origin + API_PATHS.pmSideChats(pm)];
       if (hasImage) attempt.unshift(daemon.origin + API_PATHS.uploads);
-      assert.deepEqual(writes, retry ? [...attempt, ...attempt] : attempt);
+      assert.deepEqual(writes, retry ? [...attempt, ...attempt.slice(moving ? 0 : -1)] : attempt);
       assert.ok(sendLocked, "A pending move must still disable Send after returning from Settings");
     });
   }
@@ -821,8 +822,8 @@ await describe("side chat in the workbench", async () => {
         await newChat(page);
         await draft.getByRole("textbox").fill("Keep this draft");
         await (await stageImage(draft, "new.png")).waitFor();
-        if (action === "end-cancel") await draft.getByRole("button", { name: "Back", exact: true }).click();
-        assert.deepEqual(await page.evaluate("history.state"), visit);
+        if (action === "end-cancel") await page.getByRole("button", { name: "Close Side chat", exact: true }).click();
+        assert.notDeepEqual(await page.evaluate("history.state"), visit);
       } else if (action === "late") {
         await page.getByRole("button", { name: "Files", exact: true }).click();
         await page.getByRole("region", { name: "Files", exact: true }).waitFor();
@@ -836,30 +837,27 @@ await describe("side chat in the workbench", async () => {
       assert.ok(await page.getByRole("region", { name: "Files", exact: true }).isVisible());
     } else {
       await editor.waitFor({ state: "hidden" });
-      if (action === "end") {
-        await page.waitForURL(source);
-        await page.getByRole("region", { name: "按厂商配置换会话阈值" }).waitFor();
-        await page.goForward();
-      }
-      await page.waitForURL(url => url.hash === "#/w/" + id);
       if (action === "end-draft") {
         assert.equal(await draft.getByRole("textbox").inputValue(), "Keep this draft");
         assert.ok(await stagedImage(draft, "new.png").isVisible());
-        await draft.getByRole("button", { name: "Back" }).click();
+        await page.goBack();
+      } else if (end) {
+        await page.waitForURL(source);
+        await page.goBack();
       }
       await panel(page).getByText(/^Ended/).waitFor();
       assert.equal(await offer.count(), 0);
       await panel(page).getByRole("button", { name: "More", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Details" }).waitFor();
+      await page.getByRole("dialog", { name: "Worker information" }).waitFor();
       assert.equal(await page.getByRole("menuitem", { name: "Close without sending" }).count(), 0);
       await page.keyboard.press("Escape");
-      await panel(page).getByRole("button", { name: "Back" }).click();
+      await page.getByRole("tab", { name: /按厂商配置换会话阈值/ }).click();
       await page.waitForURL(source);
       if (cover) {
         await page.getByRole("button", { name: "Side chat", exact: true }).click();
-        assert.equal(await draft.getByRole("textbox").inputValue(), "");
-        assert.equal(await stagedImage(draft, "new.png").count(), 0);
-        await draft.getByRole("button", { name: "Close", exact: true }).click();
+        assert.equal(await draft.getByRole("textbox").inputValue(), "Keep this draft");
+        assert.equal(await stagedImage(draft, "new.png").count(), 1);
+        await page.getByRole("button", { name: "Hide side panel" }).click();
         await page.waitForURL(url => url.hash === "#/c/" + ids["c.lin"]);
         assert.equal(await draft.count(), 0);
       }
@@ -950,7 +948,7 @@ await describe("side chat in the workbench", async () => {
     const first = await startSideChat(page, "First side chat", cleanup);
     const second = await startSideChat(page, "Nested side chat", cleanup, true);
     for (const [from, to] of [[`#/w/${second}`, `#/w/${first}`], [`#/w/${first}`, origin]] as const) {
-      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await page.getByRole("tablist", { name: "Side panel" }).getByRole("button", { name: /^Close / }).click();
       await page.waitForURL(url => url.hash !== from);
       assert.equal(new URL(page.url()).hash, to);
     }

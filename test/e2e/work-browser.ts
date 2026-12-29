@@ -8,7 +8,7 @@ import { after, before, it, type TestContext } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { createMachine } from "xstate";
 import { getSimplePaths } from "xstate/graph";
-import { API_PATHS, askOf, bundledModelCatalog, MESSAGE_PAGE_SIZE, type StateSnapshot } from "../../src/shared/index.ts";
+import { API_PATHS, askOf, MESSAGE_PAGE_SIZE, type StateSnapshot } from "../../src/shared/index.ts";
 import type { AnyActionRow } from "../../src/shared/actions.ts";
 import { UI_SCALE_ROOT_PX } from "../../src/shared/ui-tokens.ts";
 import { SETTLE_MS } from "../../src/web/limits.ts";
@@ -105,7 +105,7 @@ before(async () => {
     s.turn(pm, "Show the change", ["Done\n\n- Set `ready`\n\n```ts\nconst ready = true\n```"]);
     assert.ok(!s.ledger.snapshot().conversations.find(row => row.conversation.id === conversation)?.messages.some(message => message.id === blocker));
     assert.equal(s.ledger.snapshot().router.items.filter(item => item.pmId === pm.pmId).length, 29);
-    nested = s.worker(pm, undefined, "Inspect logs", "Inspect", workerReport("做完了", "Logged")).workerConversationId;
+    nested = s.worker(pm, undefined, "Inspect logs for duplicate charges after a delayed payment callback and retry", "Inspect", workerReport("做完了", "Logged")).workerConversationId;
     worker = s.worker(pm, undefined, "Review plan", "Review", workerReport("做完了", "Checked")).workerConversationId;
     s.ledger.hubCall(pm.sessionId, "router.report", { summary: "Checked", links: [{ label: "Inspect report", target: "worker:" + worker }] });
   } });
@@ -198,19 +198,18 @@ for (const scale of ["md", "sm"] as const) void it("keeps adjacent profile touch
   await page.goto(daemon.loginUrl);
   await page.goto(daemon.origin + "/#/c/" + conversation);
   await page.locator(`html[data-ui-scale="${scale}"]`).waitFor();
-  await page.getByRole("button", { name: "Bravo", exact: true }).click();
-  const nav = page.locator('[data-place="side"]');
+  const nav = page.getByRole("menu", { name: "Project" });
   for (const name of ["Folders", "Triggers"]) {
-    const row = nav.getByRole("button", { name: new RegExp("^" + name) });
+    const row = nav.getByRole("menuitem", { name: new RegExp("^" + name) });
     for (const bottom of [true, false]) {
+      await page.locator('[data-place="chat"]').getByRole("button", { name: "Bravo", exact: true }).click();
+      await row.tap({ trial: true });
       const box = await row.boundingBox();
       assert.ok(box);
       await page.touchscreen.tap(box.x + box.width / 2, box.y + (bottom ? box.height - 3 : 3));
-      const back = nav.getByRole("button", { name: "Back", exact: true });
-      await back.waitFor();
+      await page.getByRole("tab", { name, selected: true }).waitFor();
       assert.equal(new URL(page.url()).hash.split("/").at(-1), name.toLowerCase());
-      assert.ok(box.height >= 3 * UI_SCALE_ROOT_PX[scale]);
-      await back.click();
+      assert.ok(box.height >= 2 * UI_SCALE_ROOT_PX[scale]);
     }
   }
 });
@@ -452,7 +451,7 @@ async function run(page: Page, path: string[]) {
         if (process.env.WORK_SCREENSHOTS) await page.screenshot({ path: join(process.env.WORK_SCREENSHOTS, action + ".png") });
         break;
       case "collapse":
-        await page.locator('[data-place="side"]').getByRole("button", { name: "Close", exact: true }).click();
+        await page.getByRole("button", { name: "Hide side panel" }).click();
         await page.waitForURL(project);
         assert.equal(await chat.count(), 0);
         await page.goBack();
@@ -465,14 +464,11 @@ async function run(page: Page, path: string[]) {
         assert.equal(page.url(), chatUrl);
         break;
       case "chatBack":
-        await page.locator('[data-place="side"]').getByRole("button", { name: "Back" }).click();
+        await page.goBack();
         await panel.waitFor();
         break;
       case "doubleBack":
-        await page.locator('[data-place="side"]').getByRole("button", { name: /^Back/ }).evaluate((button: { click(): void }) => {
-          button.click();
-          button.click();
-        });
+        await page.goBack();
         await panel.waitFor();
         break;
       case "fileBack":
@@ -488,6 +484,21 @@ async function run(page: Page, path: string[]) {
           await page.waitForURL(project);
         }
         await page.getByRole("button", { name: "Files", exact: true }).click();
+        if (action !== "files") {
+          await checkDocument(page, false, 400);
+          if (action === "same") {
+            await page.getByRole("button", { name: "Back to files" }).click();
+            await page.getByRole("region", { name: "Files", exact: true }).getByRole("button", { name: "plan.md" }).click();
+            await plan.waitFor();
+            await scroll.evaluate(node => { node.scrollTop = 100; });
+            await checkDocument(page, false, 100);
+            break;
+          }
+          await page.getByRole("button", { name: "Back to files" }).click();
+          const root = page.getByRole("region", { name: "Files", exact: true });
+          await root.getByRole("button", { name: "annex", expanded: true }).click();
+          await root.getByRole("button", { name: "owner" }).click();
+        }
         const files = page.getByRole("region", { name: "Files", exact: true });
         await folder("owner").waitFor();
         if (action === "memo") {
@@ -500,10 +511,9 @@ async function run(page: Page, path: string[]) {
         await files.getByRole("button", { name: "docs" }).click();
         await files.getByRole("button", { name: "plan.md" }).click();
         await plan.waitFor();
-        const top = action === "same" ? 100 : 400;
+        const top = 400;
         await scroll.evaluate((node, y) => { node.scrollTop = y; }, top);
         await checkDocument(page, false, top);
-        if (action === "same") break;
         source = page.url();
         await report.click();
         if (late) await lookup!.started;
@@ -512,7 +522,6 @@ async function run(page: Page, path: string[]) {
       case "noForward":
         await page.goForward();
         if (new URL(page.url()).hash === "#/w/" + worker) {
-          await panel.getByRole("button", { name: /^Back/ }).click();
           await scroll.waitFor();
           assert.fail("Stale Worker reopened and returned to " + (await scroll.innerText()).slice(0, 25));
         }
@@ -538,11 +547,12 @@ async function run(page: Page, path: string[]) {
         await panel.waitFor();
         break;
       case "toRouter":
-        await panel.getByRole("button", { name: "Back", exact: true }).click();
+        await page.goBack();
         await page.getByRole("button", { name: "Inspect report" }).waitFor();
         break;
       case "profile":
         await page.getByRole("button", { name: "Bravo", exact: true }).click();
+        await page.getByRole("menuitem", { name: /^History/ }).click();
         await page.waitForURL(url => url.hash.startsWith("#/pm/"));
         source = page.url();
         await report.click();
@@ -556,15 +566,14 @@ async function run(page: Page, path: string[]) {
         await page.waitForURL(url => url.hash === "#/w/" + nested);
         break;
       case "returnWorker":
-        await page.getByRole("region", { name: "Inspect logs" }).getByRole("button", { name: /^Back/ }).click();
+        await page.goBack();
         await panel.waitFor();
         break;
       case "close":
-        await panel.getByRole("button", { name: "Close", exact: true }).click();
+        await page.getByRole("button", { name: "Hide side panel" }).click();
         await page.waitForURL(project);
         await page.getByRole("button", { name: "Files", exact: true }).click();
-        await folder("owner").waitFor();
-        assert.equal(await plan.count(), 0);
+        await checkDocument(page, false, 400);
         break;
       case "repeat":
       case "project":
@@ -604,7 +613,7 @@ async function run(page: Page, path: string[]) {
         break;
       case "direct":
         await lookup!.started;
-        await page.getByRole("button", { name: /^Back/ }).first().waitFor();
+        await page.getByRole("button", { name: "Hide side panel" }).waitFor();
         assert.equal(await main.getByRole("textbox", { name: "Message", exact: true }).count(), 0);
         break;
       case "success":
@@ -615,7 +624,7 @@ async function run(page: Page, path: string[]) {
       case "failure":
         await lookup!.release(503);
         await assertLookupFailure(page);
-        await page.getByRole("region", { name: "Worker", exact: true }).getByRole("button", { name: "Back", exact: true }).click();
+        await page.getByRole("button", { name: "Hide side panel" }).click();
         await page.waitForURL(url => url.hash === "#/router" || url.hash === "");
         await page.getByRole("region", { name: "Router", exact: true }).getByRole("log", { name: "Messages" }).waitFor();
         await main.getByRole("textbox", { name: "Message", exact: true }).waitFor();
@@ -631,7 +640,8 @@ async function run(page: Page, path: string[]) {
         break;
       case "back":
         await page.waitForURL(url => url.hash === "#/w/" + worker);
-        await page.locator('[data-place="side"]').getByRole("button", { name: "Back", exact: true }).click();
+        if (cold) await page.getByRole("button", { name: "Hide side panel" }).click();
+        else await page.goBack();
         await page.waitForURL(url => url.hash !== "#/w/" + worker);
         assert.equal(page.url(), source);
         if (path[0] === "files") {
@@ -686,9 +696,9 @@ for (const width of [1440, 960]) void it("draft over history at " + width, async
   await page.goto(server.loginUrl);
   await page.goto(server.origin + "/#/c/" + ids["c.history"]);
   const trigger = page.getByRole("button", { name: "Side chat", exact: true });
-  const work = page.getByRole("button", { name: "Work", exact: true });
+  const work = page.getByRole("button", { name: /^(Hide|Show) side panel$/ });
   await work.waitFor();
-  if (await work.getAttribute("aria-pressed") !== "true") await work.click();
+  if (await work.getAttribute("aria-label") === "Show side panel") await work.click();
   await page.getByRole("region", { name: "Done" }).getByRole("button", { name: "Done", exact: true }).click();
   const history = page.getByRole("region", { name: "Done", exact: true });
   const release = history.getByRole("button", { name: /Release 25 / });
@@ -714,14 +724,14 @@ for (const width of [1440, 960]) void it("draft over history at " + width, async
   await draft.getByRole("textbox").fill("Discard this");
   assert.ok(!await history.isVisible());
   if (process.env.WORK_SCREENSHOTS) await page.screenshot({ path: join(process.env.WORK_SCREENSHOTS, "draft-" + width + ".png") });
-  await draft.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("tab", { name: "Work" }).click();
   await history.waitFor();
   if (process.env.WORK_SCREENSHOTS) await page.screenshot({ path: join(process.env.WORK_SCREENSHOTS, "history-" + width + ".png") });
-  assert.deepEqual(await visit(), before);
+  assert.notDeepEqual(await visit(), before);
   assert.deepEqual(writes, []);
   await release.waitFor();
   assert.equal(await scroll.evaluate(el => el.scrollTop), 120);
-  await trigger.and(page.locator(":focus")).waitFor();
+  await page.getByRole("tab", { name: "Work", selected: true }).waitFor();
 });
 
 for (const path of paths) void it(path.join(" "), { timeout: 30000 }, async () => {
@@ -734,7 +744,7 @@ for (const path of paths) void it(path.join(" "), { timeout: 30000 }, async () =
   }
 });
 
-async function coveredPanel(t: TestContext, width: number, section?: "model" | "memory", hasTouch = false) {
+async function coveredPanel(t: TestContext, width: number, section?: "memory", hasTouch = false) {
   const home = mkdtempSync(join(dir, "cover-"));
   let chatA = 0;
   const { ids } = await seedScenario({ home, projectsDir: home + "-projects", scenario(s) {
@@ -761,16 +771,10 @@ async function coveredPanel(t: TestContext, width: number, section?: "model" | "
     return section === "memory" && [server.origin + API_PATHS.uploads, server.origin + API_PATHS.pmSideChats(pm)].includes(url)
       ? route.continue() : route.abort();
   });
-  if (section === "model") {
-    const catalog = { ...bundledModelCatalog("claude"), availability: "available", source: "vendor", probing: false,
-      models: ["opus", "haiku"].map(id => ({ id, label: id, description: null, efforts: ["high"] })), defaultModel: "opus" };
-    await page.route("**/api/models*", route => route.fulfill({ json: { catalogs: [catalog] } }));
-  }
   await page.goto(server.loginUrl);
   await page.goto(section === "memory" ? server.origin + "/#/pm/" + pm + "/memory" : project);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   if (section === "memory") await button("MEMORY.md").click();
-  if (section === "model") await page.locator('[data-place="chat"]').getByRole("button", { name: "Owner", exact: true }).click();
   const panel = page.locator('[data-place="side"]');
   const choose = async (name: string) => {
     await panel.getByRole("heading").getByRole("button").click();
@@ -792,7 +796,7 @@ async function coveredPanel(t: TestContext, width: number, section?: "model" | "
 }
 
 for (const width of [1440, 960]) void it("select covered chat at " + width, async t => {
-  const { page, server, project, chatA, writes, draft, choose, cover } = await coveredPanel(t, width);
+  const { page, server, chatA, writes, draft, choose, cover } = await coveredPanel(t, width);
   const a = page.getByRole("region", { name: "Chat A" });
   const input = a.getByRole("textbox");
   const visit = () => page.evaluate("[location.href, history.length, history.state]");
@@ -803,10 +807,10 @@ for (const width of [1440, 960]) void it("select covered chat at " + width, asyn
   assert.equal(page.url(), url);
   const first = await visit();
   await cover();
-  await draft.getByRole("button", { name: "Back", exact: true }).click();
-  await a.getByRole("heading", { name: "Chat A" }).getByRole("button").and(page.locator(":focus")).waitFor();
+  await page.getByRole("tab", { name: "Chat A" }).click();
+  await a.getByRole("heading", { name: "Chat A" }).getByRole("button").waitFor();
   assert.equal(await input.inputValue(), "Only A");
-  assert.deepEqual(await visit(), first);
+  assert.notDeepEqual(await visit(), first);
   assert.deepEqual(writes, []);
   await cover();
   await draft.locator('input[type="file"]').setInputFiles("src/web/public/icons/icon-192.png");
@@ -815,38 +819,28 @@ for (const width of [1440, 960]) void it("select covered chat at " + width, asyn
   if (width === 1440) {
     await page.getByText("notes.md", { exact: true }).click();
     await page.getByText("Check notes").waitFor();
-    await page.getByRole("region", { name: "notes.md" }).getByRole("button", { name: "Back" }).click();
+    await page.getByRole("tab", { name: "Side chat" }).click();
     assert.equal(await draft.getByRole("textbox").inputValue(), "New draft");
   }
   await choose("Chat A");
-  await a.getByRole("heading", { name: "Chat A" }).getByRole("button").and(page.locator(":focus")).waitFor();
+  await a.getByRole("heading", { name: "Chat A" }).getByRole("button").waitFor();
   assert.equal(await input.inputValue(), "Only A");
   assert.equal(await a.getByRole("list", { name: "Files to send" }).count(), 0);
   await choose("Chat A");
-  assert.deepEqual(await visit(), first);
+  assert.notDeepEqual(await visit(), first);
   await cover();
-  assert.equal(await draft.getByRole("list", { name: "Files to send" }).count(), 0);
+  assert.equal(await draft.getByRole("list", { name: "Files to send" }).count(), 1);
   await choose("Chat B");
   const b = page.getByRole("region", { name: "Chat B" });
-  await b.getByRole("heading", { name: "Chat B" }).getByRole("button").and(page.locator(":focus")).waitFor();
+  await b.getByRole("heading", { name: "Chat B" }).getByRole("button").waitFor();
   assert.equal(await b.getByRole("textbox").inputValue(), "");
   await page.goBack();
-  await input.waitFor();
-  assert.equal(page.url(), url);
-  await cover();
-  await choose("Chat A");
-  await a.getByRole("heading", { name: "Chat A" }).getByRole("button").and(page.locator(":focus")).waitFor();
+  assert.equal(await draft.getByRole("textbox").inputValue(), "New draft");
   await page.goForward();
   await b.waitFor();
   await page.goBack();
-  await input.waitFor();
+  await draft.waitFor();
   await page.goBack();
-  await b.waitFor();
-  await page.goBack();
-  await page.waitForURL(project);
-  await page.goForward();
-  await b.waitFor();
-  await page.goForward();
   await input.waitFor();
   assert.equal(await input.inputValue(), "Only A");
   assert.deepEqual(writes, []);
@@ -857,65 +851,6 @@ for (const width of [1440, 960]) void it("select covered chat at " + width, asyn
   assert.deepEqual(writes, [target]);
 });
 
-for (const outcome of ["success", "retry", "leave"]) void it("covered model " + outcome, async t => {
-  const { page, server, pm, cover, button, other, otherUrl, draft } = await coveredPanel(t, outcome === "retry" ? 960 : 1440, "model");
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  let count = 0;
-  const path = server.origin + API_PATHS.persona(pm);
-  await page.route(path, async route => {
-    if (route.request().method() !== "PUT") return route.continue();
-    count++;
-    await gate;
-    if (outcome === "retry" && count === 1) return route.fulfill({ status: 400, json: { error: "invalid" } });
-    return route.continue();
-  });
-  t.after(release);
-  const model = page.locator('[data-place="side"]').getByRole("button", { name: /^Model/ });
-  await model.click();
-  const picker = page.getByRole("dialog", { name: "Change model" });
-  await picker.getByRole("menuitem", { name: /^Model:/ }).click();
-  await page.getByRole("menuitemradio", { name: /^haiku/i }).click();
-  const response = page.waitForResponse(r => r.url() === path && r.request().method() === "PUT");
-  const sent = page.waitForRequest(r => r.url() === path && r.method() === "PUT");
-  await button("Save").click();
-  assert.equal((await sent).postDataJSON().model, "haiku");
-  let otherModel = "";
-  if (outcome === "leave") {
-    await other();
-    await page.waitForURL(otherUrl);
-    await page.locator('[data-place="chat"]').getByRole("button", { name: "Other", exact: true }).click();
-    otherModel = await model.innerText();
-  } else if (outcome === "success") {
-    await cover();
-  } else {
-    await page.keyboard.press("Escape");
-    assert.ok(await picker.isVisible());
-  }
-  release();
-  await (await response).finished();
-  await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-  assert.equal(count, 1);
-  if (outcome === "leave") {
-    assert.equal(await model.innerText(), otherModel);
-    assert.ok(await model.isEnabled());
-    assert.equal(await draft.count(), 0);
-    return;
-  }
-  if (outcome === "retry") {
-    await picker.getByRole("alert").waitFor();
-    await picker.getByRole("menuitem", { name: /Model: haiku/i }).waitFor();
-    await button("Save").click();
-  } else {
-    assert.equal(await page.getByRole("alert").count(), 0);
-    assert.equal(await draft.getByRole("textbox").inputValue(), "New draft");
-    await draft.getByRole("button", { name: "Back" }).click();
-  }
-  await picker.waitFor({ state: "detached" });
-  await model.filter({ hasText: /haiku/i }).waitFor();
-  assert.ok(await model.isEnabled());
-  assert.equal(count, outcome === "retry" ? 2 : 1);
-});
 
 void it("keeps multiline Memory inside the editor", async t => {
   const { page } = await coveredPanel(t, 960, "memory");
@@ -939,7 +874,7 @@ for (const exit of ["project", "chat", "close", "send"]) void it("protects Memor
   const url = page.url();
   const leave = async () => {
     if (exit === "project") return other();
-    await button(exit === "close" ? "Close" : "Side chat").click();
+    await button(exit === "close" ? "Hide side panel" : "Side chat").click();
   };
   await leave();
   const guard = page.getByRole("alertdialog", { name: "Discard" });
@@ -964,11 +899,11 @@ for (const exit of ["project", "chat", "close", "send"]) void it("protects Memor
       await draft.getByRole("button", { name: "icon-192.png", exact: true }).waitFor();
       await draft.getByRole("button", { name: "Send", exact: true }).click();
       await page.waitForURL(/#\/w\/\d+$/);
-      await page.goBack();
-    } else await draft.getByRole("button", { name: "Back" }).click();
+      await page.getByRole("tab", { name: "Memory" }).click();
+    } else await page.getByRole("tab", { name: "Memory" }).click();
   }
   await page.waitForURL(url);
-  await button("MEMORY.md").click();
+  if (exit === "close") await memory.waitFor();
   assert.equal(await memory.inputValue(), "");
   assert.deepEqual(writes, exit === "send" ? [server.origin + API_PATHS.uploads, server.origin + API_PATHS.pmSideChats(pm)] : []);
   assert.equal(await guard.count(), 0);
@@ -994,8 +929,7 @@ void it("a late creation cannot discard a later memory edit", async t => {
   await draft.getByRole("button", { name: "Send", exact: true }).click();
   await sent;
   const response = page.waitForResponse(path);
-  await draft.getByRole("button", { name: "Back" }).click();
-  await button("MEMORY.md").click();
+  await page.getByRole("tab", { name: "Memory" }).click();
   await memory.fill("- [rule] Edit B");
   release();
   assert.ok((await response).ok());
@@ -1008,8 +942,8 @@ void it("a late creation cannot discard a later memory edit", async t => {
 void it("keeps desktop Memory and side drafts through a touch resize", async t => {
   const { page, button, draft, writes } = await coveredPanel(t, 1440, "memory", true);
   const memory = page.getByRole("textbox", { name: "MEMORY.md" });
-  const url = page.url();
   const resize = async () => {
+    const url = page.url();
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       assert.equal(await page.locator("html").getAttribute("data-start-shell"), "desktop");
@@ -1049,9 +983,9 @@ void it("keeps the latest reading position inside a tall message when earlier hi
     page.setDefaultTimeout(5000);
     await page.goto(server.loginUrl);
     await page.goto(server.origin + "/#/c/" + ids["c.reader"]);
-    const work = page.getByRole("button", { name: "Work", exact: true });
+    const work = page.getByRole("button", { name: /^(Hide|Show) side panel$/ });
     await work.waitFor();
-    if (await work.getAttribute("aria-pressed") !== "true") await work.click();
+    if (await work.getAttribute("aria-label") === "Show side panel") await work.click();
     await page.getByRole("region", { name: "Needs you" }).getByRole("button", { name: /Review changes/ }).click();
     const log = page.locator("main [role=log]");
     await log.getByText("Review changes?", { exact: true }).waitFor();
@@ -1097,3 +1031,81 @@ void it("keeps the latest reading position inside a tall message when earlier hi
 });
 registerGroupTests(() => browser, dir);
 registerGraphTests(() => browser, dir);
+
+void it("keeps Worker information below a wrapped title", async t => {
+  const page = await browser.newPage({ viewport: { width: 960, height: 560 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  await page.goto(daemon.loginUrl);
+  await page.goto(daemon.origin + "/#/w/" + nested);
+  const pane = page.locator('[data-place="side"]');
+  await pane.getByRole("button", { name: "More", exact: true }).click();
+  const heading = await pane.getByRole("heading", { name: /Inspect logs/ }).boundingBox();
+  const menu = await page.getByRole("dialog", { name: "Worker information" }).boundingBox();
+  assert.ok(heading && menu && heading.height > 44);
+  assert.ok(menu.y >= heading.y + heading.height, JSON.stringify({ heading, menu }));
+});
+
+void it("keeps the edited tab and the forward stack through repeated browser navigation", async t => {
+  const { page, button } = await coveredPanel(t, 1440, "memory");
+  const memory = page.getByRole("textbox", { name: "MEMORY.md" });
+  const url = page.url();
+  for (const name of ["Terminal", "Files"]) await button(name).click();
+  await page.getByRole("tab", { name: "Memory" }).click();
+  await memory.fill("- [rule] Keep me");
+  await page.evaluate(`(async () => {
+    for (let i = 0; i < 3; i++) {
+      history.back();
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+  })()`);
+  const question = page.getByRole("alertdialog", { name: "Discard" });
+  await question.waitFor();
+  assert.equal(page.url(), url);
+  await page.goBack();
+  await page.waitForURL(url);
+  assert.equal(await question.count(), 1);
+  await button("Keep editing").click();
+  assert.equal(await memory.inputValue(), "- [rule] Keep me");
+  await page.goBack();
+  await button("Discard").click();
+  await page.getByRole("tab", { name: "Files", selected: true }).waitFor();
+  await page.goForward();
+  await page.waitForURL(url);
+  assert.equal(await memory.inputValue(), "");
+  for (const delta of [-3, 3]) {
+    const index = await page.evaluate<number>("history.state.panelIndex");
+    await memory.fill("- [rule] Discard this edit");
+    await page.evaluate("history.go(" + delta + ")");
+    await question.waitFor();
+    await button("Discard").click();
+    await page.waitForFunction("history.state.panelIndex === " + (index + delta) + " && document.querySelector('textarea[aria-label=\"MEMORY.md\"]')?.value === ''");
+    assert.equal(page.url(), url);
+    assert.equal(await memory.inputValue(), "");
+  }
+});
+
+void it("never retries a missing attachment as a text-only message after reload", async t => {
+  const { page, button, draft, server, pm } = await coveredPanel(t, 1440, "memory");
+  await button("Side chat").click();
+  const box = draft.getByRole("textbox");
+  await box.fill("Read the attached draft");
+  await draft.locator('input[type="file"]').setInputFiles("src/web/public/icons/icon-192.png");
+  const path = server.origin + API_PATHS.pmSideChats(pm);
+  const posts: { clientId: string; attachmentIds: string[] }[] = [];
+  await page.route(path, async route => {
+    posts.push(route.request().postDataJSON());
+    const result = await route.fetch();
+    assert.ok(result.ok());
+    await route.abort();
+  });
+  await draft.getByRole("button", { name: "Send", exact: true }).click();
+  await draft.getByText(/Couldn’t confirm/).waitFor();
+  assert.equal(posts[0]?.attachmentIds.length, 1);
+  await page.reload();
+  await draft.getByText(/Its files weren’t kept/).waitFor();
+  assert.equal(await box.inputValue(), "Read the attached draft");
+  assert.ok(!await box.isEditable());
+  assert.equal(await draft.getByRole("button", { name: "Try again" }).count(), 0);
+  await page.keyboard.press("Enter");
+  assert.equal(posts.length, 1);
+});

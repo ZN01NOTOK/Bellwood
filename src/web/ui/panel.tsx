@@ -1,3 +1,4 @@
+import { PopoverTrigger } from "./popover.tsx";
 import { StatusShimmer } from "../components/StatusShimmer.tsx";
 import { createContext, forwardRef, use, type ReactNode, type Ref } from "react";
 import type * as React from "react";
@@ -297,13 +298,13 @@ type PanelTitlePress =
       titleMenu?: ReactNode;
     };
 
-/** What comes first among the icon buttons of every panel inside, whichever page it shows. */
-export const PanelActions = createContext<ReactNode>(null);
 export const PanelNotice = createContext<{ side: boolean; notice: ReactNode } | null>(null);
 
 /** Target look: a column or a page with its name at the top. The body scrolls, unless the caller fills it. */
-export function TargetPanel({ title, onTitle, titleMenu, titleMenuRef, state, place = "side", mode = "scroll", terminal, onBack, backKey, backLabel = "Back", onClose, closeLabel = "Close", actions, strip, hasNotice = !!strip, foot, bodyRef, children }: {
+export function TargetPanel({ title, hideHeading, titlePopup, onTitle, titleMenu, titleMenuRef, state, place = "side", mode = "scroll", terminal, onBack, backKey, backLabel = "Back", onClose, closeLabel = "Close", actions, strip, hasNotice = !!strip, foot, bodyRef, children }: {
+  hideHeading?: boolean;
   title: string;
+  titlePopup?: ((trigger: ReactNode) => ReactNode) | undefined;
   titleMenuRef?: Ref<HTMLButtonElement>;
   /** The state of the Worker that the panel is about. */
   state?: TargetState;
@@ -330,24 +331,22 @@ export function TargetPanel({ title, onTitle, titleMenu, titleMenuRef, state, pl
   children: ReactNode;
 } & PanelTitlePress) {
   const scroll = useScrollArea(bodyRef, "list");
-  const first = use(PanelActions);
   const fallback = use(PanelNotice);
-  const name = <>{state && <StateMark state={state} />}<TruncatedText>{title}</TruncatedText></>;
+  const name = <>{state && <StateMark state={state} />}{place === "side" ? title : <TruncatedText>{title}</TruncatedText>}</>;
   return (
     <section aria-label={title} className="t-panel" data-place={place}>
-      <header data-window-drag data-shell-header className="t-panel-head" data-back={onBack ? "" : undefined} data-terminal={terminal || undefined}>
+      {!hideHeading && <header data-window-drag data-shell-header={place === "side" ? undefined : ""} className="t-panel-head" data-back={onBack ? "" : undefined} data-terminal={terminal || undefined}>
         {onBack && <TargetIconButton key={backKey} aria-label={backLabel} onClick={onBack}><TargetArrowLeft /></TargetIconButton>}
         <h2 className="t-panel-title">
-          {titleMenu ? (
+          {titlePopup ? titlePopup(<PopoverTrigger asChild><button type="button" className="t-panel-press">{name}<TargetChevronDown /></button></PopoverTrigger>) : titleMenu ? (
             <Menu align="end" trigger={<button ref={titleMenuRef} type="button" className="t-panel-press">{name}<TargetChevronDown /></button>}>{titleMenu}</Menu>
           ) : onTitle ? (
             <button type="button" className="t-panel-press" onClick={onTitle}>{name}</button>
           ) : name}
         </h2>
-        {first}
         {actions}
-        {onClose && <TargetIconButton quiet aria-label={closeLabel} onClick={onClose}><TargetX /></TargetIconButton>}
-      </header>
+        {place !== "side" && onClose && <TargetIconButton quiet aria-label={closeLabel} onClick={onClose}><TargetX /></TargetIconButton>}
+      </header>}
       {!hasNotice && fallback && place === (fallback.side ? "side" : "chat") && fallback.notice}
       {strip}
       <div ref={mode === "fill" ? bodyRef : scroll} className="t-panel-body" data-mode={mode}>{children}</div>

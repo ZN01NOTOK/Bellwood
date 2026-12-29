@@ -69,7 +69,7 @@ describe("Profile history", () => {
     expect(screen.getByRole("group", { name: "Yesterday" })).toBeInTheDocument();
     expect(rows()).toEqual(["You edited the memory00:05Undo", "Project manager set model to Opus: It is better at long work09:05"]);
     expect(screen.getByText("Project manager set model to Opus: It is better at long work")).toBeInTheDocument();
-    expect(screen.getAllByRole("button").map((item) => item.getAttribute("aria-label") ?? item.textContent)).toEqual(["Back", "Close", "You edited the memory00:05", "Undo"]);
+    expect(screen.getAllByRole("button").map((item) => item.getAttribute("aria-label") ?? item.textContent)).toEqual(["You edited the memory00:05", "Undo"]);
   });
 
   it("opens a change of the memory on the text as it was written, and keeps it open when another change arrives", async () => {
@@ -102,22 +102,12 @@ describe("Profile history", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
-  it("opens from its row, and Back returns the focus", async () => {
-    render(<Column start={null} />);
-    const row = () => within(screen.getByRole("group", { name: "History" })).getByRole("button");
-    await screen.findByRole("group", { name: "History" });
-    row().focus();
-    await userEvent.keyboard("{Enter}");
-    expect(screen.getByRole("button", { name: "Back" })).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
-    expect(row()).toHaveFocus();
-  });
 
-  it("can go back while it could not load, and tries again", async () => {
+  it("retries a failed load", async () => {
     api.getPersona = () => FAILED;
     render(<Column />);
     const again = await screen.findByRole("button", { name: "Try again" });
-    expect(screen.getByRole("region", { name: "History" })).toContainElement(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("region", { name: "History" })).toContainElement(again);
     api.getPersona = () => ({ status: 200, body: view });
     await userEvent.click(again);
     expect(await screen.findByRole("button", { name: "Undo" })).toBeInTheDocument();
@@ -236,7 +226,7 @@ describe("Undo", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  it("keeps an answer that comes after Back, and one that comes after a switch away from the project", async () => {
+  it("keeps an answer that comes after closing the tab, and one that comes after a switch away from the project", async () => {
     let answer!: () => void;
     api.revertPersona = () => new Promise((resolve) => {
       answer = () => resolve({ status: 200, body: { changed: true, persona: undone(view) } });
@@ -244,11 +234,10 @@ describe("Undo", () => {
     const { rerender } = await open();
     await pointerClick(undo());
     await waitFor(() => expect(reverts()).toEqual([5]));
-    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    rerender(<></>);
     await act(async () => answer());
-    await waitFor(() => expect(screen.getByRole("group", { name: "History" })).toHaveTextContent("3"));
-
-    await userEvent.click(within(screen.getByRole("group", { name: "History" })).getByRole("button"));
+    rerender(<Column />);
+    await waitFor(() => expect(rows()).toHaveLength(3));
     await settled();
     await pointerClick(undo());
     await waitFor(() => expect(reverts()).toHaveLength(2));

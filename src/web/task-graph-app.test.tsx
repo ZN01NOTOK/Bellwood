@@ -174,7 +174,7 @@ function workServer(server: WorkWindowServer) {
 
 async function desktop(snapshot = graphSnapshot(), server = new WorkWindowServer()) {
   const result = await bootSingle({ ...snapshot, workCapabilities: { ...WORK_CAPABILITIES, windows: true } }, () => workServer(server));
-  const toggle = await screen.findByRole("button", { name: "Work" });
+  const toggle = await screen.findByRole("button", { name: /^(Show|Hide) side panel$/ });
   if (!screen.queryByRole("region", { name: "Work" })) await pointerClick(toggle);
   await waitFor(work);
   return { ...result, server };
@@ -247,9 +247,10 @@ describe("Desktop Work and conversation decisions", () => {
     await desktop();
     const chat = screen.getByRole("log").closest("section")!;
     await pointerClick(within(chat).getByRole("heading").querySelector("button")!);
-    expect(location.hash).toBe("#/pm/1");
+    await pointerClick(await screen.findByRole("menuitem", { name: /^Memory/ }));
+    expect(location.hash).toBe("#/pm/1/memory");
     expect(screen.queryByRole("region", { name: "Work" })).toBeNull();
-    await pointerClick((await screen.findByRole("button", { name: /^Memory/ })).closest("section")!.querySelector('[aria-label="Close"]')!);
+    await pointerClick(screen.getByRole("button", { name: "Hide side panel" }));
     expect(location.hash).toBe("#/c/1");
   });
 
@@ -289,13 +290,12 @@ describe("Desktop Work and conversation decisions", () => {
 
   it("returns focus to Work when the last graph ends during confirmation", async () => {
     const { ws } = await desktop({ ...plainSnapshot("Billing"), projects: graphSnapshot().projects, activeTaskGraphs: [graph()] });
-    const button = screen.getByRole("button", { name: "Work" });
     await pointerClick(within(work()).getByRole("button", { name: "More actions for 发布流水线" }));
     await pointerClick(await screen.findByRole("menuitem", { name: /Cancel graph/ }));
     await screen.findByRole("alertdialog");
     act(() => ws.push(changeOf(11, "task_graph.updated", { graph: { ...graph(), status: "cancelled", completedAt: 4_000 } })));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    await waitFor(() => expect(button).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Show side panel" })).toHaveFocus());
   });
 
   it.each([true, false])("leaves closed side chats out of recent work but lists them in Done (idle %s)", async idle => {
@@ -362,7 +362,7 @@ describe("Desktop Work and conversation decisions", () => {
     act(() => ws.push(messageChange(11, "message.created", makeWorkerLine({
       id: 101, line: { workerId: 4, workerConversationId: 31, title: "零散的活", event: "ended" },
     }))));
-    await pointerClick(within(worker).getByRole("button", { name: "Back" }));
+    await pointerClick(screen.getByRole("tab", { name: "Work" }));
     expect(await within(done()).findByRole("button", { name: /零散的活/ })).toBeInTheDocument();
     expect(within(within(work()).getByRole("region", { name: "In progress" })).queryByRole("button", { name: /零散的活/ })).toBeNull();
     expect(server.asked("recent")).toHaveLength(2);
@@ -391,14 +391,14 @@ describe("Desktop Work and conversation decisions", () => {
     const history = await screen.findByRole("region", { name: "Cleanup" });
     await pointerClick(within(history).getByRole("button", { name: /Clean artifacts/ }));
     expect(api.callsTo("GET", /^\/api\/conversations\/lookup$/).length).toBeGreaterThan(0);
-    if (choice === "close") await pointerClick(within(history).getByRole("button", { name: "Close" }));
+    if (choice === "close") await pointerClick(screen.getByRole("button", { name: "Hide side panel" }));
     if (choice === "chat") await pointerClick(screen.getByRole("textbox"));
     if (choice === "another Worker") await pointerClick(within(screen.getByRole("log")).getByRole("button", { name: /零散的活/ }));
     await act(async () => gate.resolve());
     const expected = choice === "wait" ? "#/w/504" : choice === "another Worker" ? "#/w/31" : "#/c/1";
     await waitFor(() => expect(location.hash).toBe(expected));
     if (choice === "another Worker") {
-      await pointerClick(within(await screen.findByRole("region", { name: /零散的活/ })).getByRole("button", { name: "Back" }));
+      await pointerClick(screen.getByRole("tab", { name: "Work" }));
       expect(await screen.findByRole("region", { name: "Cleanup" })).toBeInTheDocument();
     }
   });

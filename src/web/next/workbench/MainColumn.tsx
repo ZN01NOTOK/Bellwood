@@ -11,9 +11,9 @@ import type { SideChats } from "./worker/side-chats.ts";
 import { useChatFile } from "./worker/use-chat-file.ts";
 
 /** Router, or the conversation that the address names, under the name of its project. */
-export function MainColumn({ place, autoFocus, router, routerActions, name, projects, onTitle, pmId, sideChats, onOpenWorker, terminal, hasFiles, isFilesShown, onToggleFiles, isWorkShown, focus, onFocusDone, onToggleWork, workButton }: {
+export function MainColumn({ place, autoFocus, router, routerActions, name, projects, titlePopup, pmId, sideChats, onOpenWorker, terminal, hasFiles, isFilesShown, onToggleFiles, isWorkShown, focus, onFocusDone, onToggleWork, workButton }: {
   projects: ReactNode;
-  onTitle: (() => void) | undefined;
+  titlePopup: ((trigger: ReactNode) => ReactNode) | undefined;
   place: ChatPlace;
   autoFocus: boolean;
   /** What stands here while the address names no project. */
@@ -47,7 +47,7 @@ export function MainColumn({ place, autoFocus, router, routerActions, name, proj
       place="chat"
       mode="fill"
       title={name}
-      onTitle={onTitle}
+      titlePopup={titlePopup}
       actions={
         <>
           {projects}
@@ -58,7 +58,7 @@ export function MainColumn({ place, autoFocus, router, routerActions, name, proj
           )}
           {terminal && <TargetIconButton aria-label="Terminal" aria-pressed={terminal.shown} disabled={!terminal.online} onClick={terminal.toggle}><Terminal /></TargetIconButton>}
           {hasFiles && <TargetIconButton aria-label="Files" aria-pressed={isFilesShown} onClick={onToggleFiles}><Folder /></TargetIconButton>}
-          <TargetIconButton ref={workButton} aria-label="Work" aria-pressed={isWorkShown} onClick={onToggleWork}><PanelRight /></TargetIconButton>
+          {!isWorkShown && <TargetIconButton ref={workButton} aria-label="Show side panel" onClick={onToggleWork}><PanelRight /></TargetIconButton>}
         </>
       }
     >

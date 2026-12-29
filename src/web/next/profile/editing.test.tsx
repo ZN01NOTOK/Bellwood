@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SETTLE_MS } from "../../limits.ts";
 import { queryClient } from "../../query-client.ts";
 import { pointerClick } from "../../test-pointer.ts";
+import { UnsavedGuardProvider } from "../../unsaved-guard.tsx";
 import { FakeApi, makeSnapshot, makeWorkerRoleDetail, makeTrigger } from "../../test-utils.ts";
 import { Environment } from "./Environment.tsx";
 import { Memory } from "./Memory.tsx";
@@ -132,6 +133,38 @@ it("archives a desktop role only after confirmation and lets a failed request be
   expect(api.callsTo("DELETE", /^\/api\/projects\/1\/roles\/7$/)).toHaveLength(2);
 });
 
+it.each([true, false])("guards only the environment draft when returning to a role (parent edited %s)", async edited => {
+  const role = makeWorkerRoleDetail({ name: "builder", summary: "original" });
+  api.getWorkerRoles = () => ({ status: 200, body: { roles: [role] } });
+  api.getWorkerRole = () => ({ status: 200, body: role });
+  api.getMemoryEnv = () => ({ status: 200, body: { entries: [{ key: "REGION", value: "example" }] } });
+  const put = vi.spyOn(api, "putMemoryEnv");
+  render(<UnsavedGuardProvider><Roles {...props} projectId={1} /></UnsavedGuardProvider>);
+  await click("builder");
+  if (edited) {
+    await userEvent.click(await screen.findByText("Use when"));
+    change("Use when", "retained summary");
+  }
+  await click("Environment");
+  await userEvent.click(await screen.findByText("REGION"));
+  change("Value", "draft region");
+  await click("Back");
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  await click("Keep editing");
+  expect(screen.getByLabelText("Value")).toHaveValue("draft region");
+  await click("Back");
+  await click("Discard");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await click("Environment");
+  await userEvent.click(await screen.findByText("REGION"));
+  expect(screen.getByLabelText("Value")).toHaveValue("example");
+  await click("Back");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(await button("Environment")).toBeVisible();
+  if (edited) expect(screen.getByLabelText("Use when")).toHaveValue("retained summary");
+  expect(put).not.toHaveBeenCalled();
+});
+
 it("keeps a role draft while saving memory and a memory draft while the role is updated", async () => {
   let role = makeWorkerRoleDetail({ name: "builder", summary: "original", memory: "- [rule] base" });
   api.getWorkerRoles = () => ({ status: 200, body: { roles: [role] } });
@@ -157,6 +190,9 @@ it("keeps a role draft while saving memory and a memory draft while the role is 
   await click("Back");
   expect(screen.getByRole("textbox")).toHaveValue("writing");
   expect(screen.getByText(/Use when changed/)).toBeVisible();
+  await click("Environment");
+  await click("Back");
+  expect(screen.getByRole("textbox")).toHaveValue("writing");
 });
 
 it("shows trigger validation and request failures inside the form and preserves the task across disconnect", async () => {

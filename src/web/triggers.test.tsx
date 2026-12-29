@@ -36,7 +36,7 @@ async function openProfile(triggers = [makeTrigger()]) {
   const user = userEvent.setup();
   const chat = await screen.findByRole("region", { name: "小林" });
   await user.click(within(chat).getByRole("button", { name: "小林" }));
-  await openRow("Triggers");
+  await user.click(await screen.findByRole("menuitem", { name: /^Triggers/ }));
   const group = await screen.findByRole("region", { name: "Triggers" });
   return { user, group };
 }

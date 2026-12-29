@@ -1,3 +1,5 @@
+import { historyGuard } from "./history-guard.ts";
+import type { UnsavedGuardValue } from "./unsaved-guard.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CapabilityScopeChoice } from "./components/CapabilityScopeSwitch.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
@@ -90,6 +92,7 @@ export function sectionForDialogTab(tab: SettingsDialogSection, current: Setting
 }
 
 export interface WorkbenchNavApi {
+  panelGuard?: { current: UnsavedGuardValue | null };
   nav: WorkbenchNav;
   previousPage: PageRoute | null;
   backToPreviousPage: () => boolean;
@@ -106,6 +109,8 @@ export interface WorkbenchNavApi {
 
 function writeHistory(hash: string, state: unknown, replace: boolean) {
   const url = `${window.location.pathname}${window.location.search}${hash}`;
+  const index = window.history.state?.panelIndex;
+  state = { ...(state as object), panelIndex: (Number.isSafeInteger(index) ? index : 0) + (replace ? 0 : 1) };
   if (replace) window.history.replaceState(state, "", url);
   else window.history.pushState(state, "", url);
 }
@@ -152,6 +157,8 @@ function writeSettings(overlay: SettingsOverlay) {
 
 export function useWorkbenchNav(): WorkbenchNavApi {
   const [nav, setNav] = useState(readNav);
+  const panelGuard = useRef<UnsavedGuardValue | null>(null);
+  const [travel] = useState(() => historyGuard((hash, state) => writeHistory(hash, state, false)));
   const pendingBack = useRef(false);
   const latest = useRef(nav);
   latest.current = nav;
@@ -161,6 +168,8 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     pendingBack.current = false;
     const { settings } = latest.current;
     const ask = source instanceof Event && settings !== null && readNav().settings === null ? hold.current : null;
+    if (!ask && source instanceof Event && travel.intercept(panelGuard.current, latest.current.pageId !== readNav().pageId)) return;
+    if (source instanceof Event) travel.numberEntry();
     if (ask) writeSettings(settings!);
     const next = readNav();
     if (source === "repair") next.repaired = true;
@@ -173,21 +182,23 @@ export function useWorkbenchNav(): WorkbenchNavApi {
       writeHistory(window.location.hash, { ...settingsHistory(window.history.state), visit, destination: window.location.hash,
         pageId: next.pageId, filesVisit: next.filesVisit }, true);
     }
+    travel.accept();
     setNav((prev) => prev.pageId === next.pageId && navHash(prev) === navHash(next) &&
       navHash({ page: prev.page, settings: null }) === navHash({ page: next.page, settings: null }) &&
       prev.settings?.device === next.settings?.device &&
       prev.settings?.capabilityScope === next.settings?.capabilityScope ? prev : next);
     ask?.();
-  }, []);
+  }, [travel]);
   useEffect(() => {
     window.addEventListener("popstate", sync);
     window.addEventListener("hashchange", sync);
     sync();
     return () => {
+      travel.cancel();
       window.removeEventListener("popstate", sync);
       window.removeEventListener("hashchange", sync);
     };
-  }, [sync]);
+  }, [sync, travel]);
 
   const openPage = useCallback((page: PageRoute, sibling = false, filesVisit?: string, workVisit?: string) => {
     const hash = routeHash(page);
@@ -251,5 +262,5 @@ export function useWorkbenchNav(): WorkbenchNavApi {
     window.history.back();
     return true;
   }, [nav]);
-  return { nav, previousPage: previousPage(), backToPreviousPage, openPage, replacePage, repairPage, openSettings, showSettingsSection, closeSettings, holdSettings, settingsBack };
+  return { panelGuard, nav, previousPage: previousPage(), backToPreviousPage, openPage, replacePage, repairPage, openSettings, showSettingsSection, closeSettings, holdSettings, settingsBack };
 }

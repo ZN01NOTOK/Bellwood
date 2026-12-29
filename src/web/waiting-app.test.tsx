@@ -63,7 +63,7 @@ const badge = () => within(projects()).getByRole("button", { name: /^Router/ }).
 const dot = () => !!projects().querySelector('[data-needs-you] [aria-current="true"]');
 const project = (name: string) => within(projects()).getByText(name).closest("button")!;
 const showWork = async (user: ReturnType<typeof userEvent.setup>) => {
-  if (!screen.queryByRole("region", { name: "Work" })) await user.click(await screen.findByRole("button", { name: "Work" }));
+  if (!screen.queryByRole("region", { name: "Work" })) await user.click(await screen.findByRole("button", { name: /^(Show|Hide) side panel$/ }));
 };
 async function press(name: string) {
   const button = await screen.findByRole("button", { name });
@@ -353,7 +353,7 @@ describe.each(["desktop", "phone"])("a sandbox approval of an older computer in 
     const meta = open ? {} : { answered: true, ...(end === "closed" && { closed: true }) };
     api.older = () => ({ status: 200, body: { messages: [request(meta)], hasMore: false } });
     if (shell === "desktop") {
-      await screen.findByRole("button", { name: "Work" });
+      await screen.findByRole("button", { name: /^(Show|Hide) side panel$/ });
       const log = screen.getByRole("log");
       fireEvent.scroll(log);
       await waitFor(() => expect(log).toHaveTextContent("credentials"));

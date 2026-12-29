@@ -3,7 +3,6 @@ import type { ActionStatus, AnyActionRow, NewAction } from "../../shared/actions
 import { isOneOf } from "../../shared/domain.ts";
 import type { ActionId, MessageId, SessionId } from "../../shared/domain.ts";
 import type { Db, SqlValue } from "../store/index.ts";
-import { countStandaloneUpdate } from "../store/search-activity.ts";
 
 export interface ActionDbRow {
   id: number;
@@ -92,8 +91,7 @@ export function setActionStatus(db: Db, id: ActionId, patch: ActionStatusPatch, 
     sets.push("last_error = ?");
     values.push(patch.lastError);
   }
-  const { changes } = db.run(`UPDATE actions SET ${sets.join(", ")} WHERE id = ?`, ...values, id);
-  countStandaloneUpdate(db, changes);
+  db.run(`UPDATE actions SET ${sets.join(", ")} WHERE id = ?`, ...values, id);
 }
 
 export function hasRunningSessionAction(db: Db, sessionId: SessionId): boolean {

@@ -33,7 +33,7 @@ export function alternatives(word: string): { match: string; parts?: string[] } 
 }
 
 export function digest(doc: Document) {
-  return createHash("sha256").update(JSON.stringify(doc)).digest("base64url");
+  return createHash("sha256").update(JSON.stringify(doc.hit.kind === "worker" ? { ...doc, hit: { ...doc.hit, status: undefined } } : doc)).digest("base64url");
 }
 
 export type Request =

@@ -1,3 +1,4 @@
+import type { Proof } from "./search-proof.ts";
 import type { AgentRole, ConversationId, PmId } from "../../shared/domain.ts";
 import { SEARCH_SCOPES, type HubArgs, type HubResult, type HubSearchHit } from "../../shared/hub.ts";
 import {
@@ -7,7 +8,7 @@ import {
 import { localDayFromMs } from "../../shared/memory.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { assertHubLimit, assertHubLimitAmount, fail, type LedgerContext } from "./context.ts";
-import { pagination, searchRevision, type KeywordWindow, type Reader, type SearchWindow } from "./search-cursor.ts";
+import { pagination, type KeywordWindow, type Reader, type SearchWindow } from "./search-cursor.ts";
 import { ranked } from "./search-index.ts";
 import { snippetOf } from "./search-snippet.ts";
 import { digest } from "./search-rank.ts";
@@ -68,10 +69,10 @@ function start(ctx: LedgerContext, reader: Reader, args: Extract<HubArgs<"search
 }
 
 function* keywordsPage(
-  ctx: LedgerContext, reader: Reader, state: KeywordWindow, pages: ReturnType<typeof pagination>, threaded: boolean,
+  ctx: LedgerContext, reader: Reader, state: KeywordWindow, pages: ReturnType<typeof pagination>, proof?: Proof,
 ): Generator<void | Promise<void>, HubResult<"search">> {
   const { scope, keywords, ceiling, worker } = state;
-  const { version, matches, counts, direct, total, uncertain } = yield* ranked(ctx, reader, state, threaded);
+  const { version, matches, counts, direct, total, uncertain } = yield* ranked(ctx, reader, state, proof);
   const changed = () => fail("invalid", "记录有变化或续页已过期，请重新运行原关键词查询");
   if (state.version && version !== state.version) throw changed();
   state.version = version;
@@ -119,28 +120,42 @@ export function runLedgerSearch(
   ctx: LedgerContext,
   caller: { id: number; generation: number; pmId: PmId; role: AgentRole },
   args: HubArgs<"search">,
-  threaded = false,
 ) {
-  const pm = caller.role === "pm";
-  const conversation = pmConversationIdOf(ctx, caller.pmId);
-  if (!ctx.db.get(
-    `SELECT 1 FROM agent_sessions s LEFT JOIN workers w ON w.id=s.worker_id
-     WHERE s.id=? AND s.status!='ended' AND (s.worker_id IS NULL OR w.status!='ended')
-       AND NOT EXISTS (SELECT 1 FROM agent_sessions WHERE conversation_id=s.conversation_id AND generation>s.generation)
-       AND NOT EXISTS (SELECT 1 FROM pm_archives WHERE pm_id=?)`, caller.id, caller.pmId)) {
-    throw fail("forbidden", "当前会话不可查阅或续页");
+  function authorize() {
+    const conversation = pmConversationIdOf(ctx, caller.pmId);
+    if (!ctx.db.get(
+      `SELECT 1 FROM agent_sessions s LEFT JOIN workers w ON w.id=s.worker_id
+       WHERE s.id=? AND s.status!='ended' AND (s.worker_id IS NULL OR w.status!='ended')
+         AND NOT EXISTS (SELECT 1 FROM agent_sessions WHERE conversation_id=s.conversation_id AND generation>s.generation)
+         AND NOT EXISTS (SELECT 1 FROM pm_archives WHERE pm_id=?)`, caller.id, caller.pmId)) {
+      throw fail("forbidden", "当前会话不可查阅或续页");
+    }
+    if (conversation === null) throw fail("not_found", "当前对话不可查阅");
+    return conversation;
   }
-  if (conversation === null) throw fail("not_found", "当前对话不可查阅");
+  const pm = caller.role === "pm";
+  const conversation = authorize();
   const reader = { session: caller.id, generation: caller.generation, conversation, pm };
   const pages = pagination(ctx, reader);
   let state: KeywordWindow | SearchWindow;
+  let continuation = false;
   if ("keywords" in args) state = start(ctx, reader, args);
   else if ("at" in args || "scope" in args) state = startRead(ctx, reader, args);
   else {
     if (Object.keys(args).length !== 1 || typeof args.cursor !== "string") throw fail("invalid", "--cursor 要单独使用");
     state = pages.decode(args.cursor);
+    continuation = true;
   }
-  const fixed = "keywords" in state || ("scope" in state.query && state.query.scope === "user");
-  const read = "keywords" in state ? keywordsPage(ctx, reader, state, pages, threaded) : readSearch(ctx, reader, state, pages);
-  return { read, revision: () => searchRevision(ctx, conversation, fixed ? state.ceiling : undefined) };
+  const tail = () => "keywords" in state || ("scope" in state.query && state.query.scope === "user")
+    ? 0 : boundary(ctx, reader, false).ceiling;
+  const read = (proof?: Proof) => "keywords" in state
+    ? keywordsPage(ctx, reader, { ...state }, pages, proof)
+    : readSearch(ctx, reader, { ...state }, pages, proof);
+  return {
+    read, conversation, ceiling: state.ceiling, tail, continuation,
+    mode: "keywords" in state ? "keywords" : "at" in state.query ? "at" : "browse",
+    check() {
+      if (authorize() !== conversation) throw fail("forbidden", "当前对话已变化，请重新查询");
+    },
+  };
 }

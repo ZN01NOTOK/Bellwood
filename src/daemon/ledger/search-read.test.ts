@@ -356,7 +356,7 @@ it("survives a failed search read, then delivers user messages and PM replies", 
 });
 
 it("keeps a page across worker output but rejects a mixed transaction with a silent edit", () => {
-  const { ledger, db, lin, post, read, close, clock, workerSessionOf } = fixture();
+  const { ledger, db, lin, post, close, clock, workerSessionOf } = fixture();
   try {
     const worker = ledger.hubCall(lin.sessionId, "worker.start", { title: "work", task: "task", noWorktree: true }).data.worker;
     const sid = workerSessionOf(worker.id).id;
@@ -366,7 +366,7 @@ it("keeps a page across worker output but rejects a mixed transaction with a sil
     }
     const first = post("first");
     post("last");
-    const cursor = read({ scope: "user", limit: 1 }).cursor!;
+    const cursor = finish(ledger.searchBatches!(lin.sessionId, { scope: "user", limit: 1 })).data.cursor!;
     const next = () => ledger.searchBatches!(lin.sessionId, { cursor });
     const scans = vi.spyOn(db, "all");
     const tool = () => {

@@ -27,7 +27,7 @@ import { HUB_COMMAND, LOG_PREFIX } from "../../shared/names.ts";
 import { AGENT_VENDORS, WILDCARD_QUOTA_BUCKET, bundledModelCatalog, effortLabel, effortsFor, isAgentVendor, resolveQuotaBucket } from "../../shared/vendors.ts";
 import type { AgentVendor, ModelCatalog } from "../../shared/vendors.ts";
 import { getAgentSession } from "../store/index.ts";
-import { assertHubLimit, countOutputRows, fail } from "./context.ts";
+import { assertHubLimit, fail } from "./context.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { summarizeArgs, truncateField } from "./files.ts";
 import type { LedgerMessages } from "./messages.ts";
@@ -40,6 +40,7 @@ import type { LedgerTaskGraphs } from "./task-graphs.ts";
 import type { LedgerWorkerRoles } from "./worker-roles.ts";
 import { runRoleHubCommand } from "./hub-role-commands.ts";
 import { runLedgerSearch } from "./search.ts";
+import { AUDIT_INSERT, observeSearch, searchConflict } from "./search-proof.ts";
 import type { createLedgerWorkerView } from "./worker-view.ts";
 import type { LedgerWorkers } from "./workers.ts";
 import { formatHubCapabilities } from "../../shared/hub-caps.ts";
@@ -357,10 +358,10 @@ function attachGraphManual(taskGraphManual: PmStatusDeps["taskGraphManual"]) {
   };
 }
 
-function recordHubCall(ctx: LedgerContext, p: Pending, sessionId: SessionId, command: string, args: unknown, ok: boolean, errorCode: string | null, result: string) {
+function recordHubCall(ctx: LedgerContext, sessionId: SessionId, command: string, args: unknown, ok: boolean, errorCode: string | null, result: string) {
   const { db, now } = ctx;
-  const { changes } = db.run(
-    "INSERT INTO hub_calls (session_id, command, args, ok, error_code, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  db.run(
+    AUDIT_INSERT,
     sessionId,
     command,
     JSON.stringify(hubAuditArgs(command, args)),
@@ -369,7 +370,6 @@ function recordHubCall(ctx: LedgerContext, p: Pending, sessionId: SessionId, com
     command === "search" ? "[search]" : truncateField(result, HUB_CALL_RESULT_MAX_BYTES),
     now(),
   );
-  countOutputRows(p, changes);
 }
 
 function* runSearchBatches(
@@ -381,40 +381,68 @@ function* runSearchBatches(
   signal.throwIfAborted();
   try {
     const caller = resolve();
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const { read, revision } = runLedgerSearch(ctx, caller, args, true);
-      const before = revision();
-      let firstBatch = true;
-      let start = performance.now();
-      try {
-        let step = read.next();
-        while (!step.done) {
-          if (step.value || firstBatch || performance.now() - start >= HUB_SEARCH_BATCH_MS) {
-            firstBatch = false;
-            yield step.value;
-            signal.throwIfAborted();
-            start = performance.now();
-            if (start >= deadline) throw fail("conflict", "查询时间过长，请重试或用 --at 缩小范围");
-            if (before !== revision()) break;
-          }
-          step = read.next();
-        }
-        const current = resolve();
-        if (current.generation !== caller.generation || current.role !== caller.role || current.pmId !== caller.pmId) {
-          throw fail("forbidden", "当前会话已变化，请重新查询");
-        }
-        if (!step.done) continue;
-        write(p => recordHubCall(ctx, p, sessionId, "search", args, true, null, ""));
-        if (before !== revision()) throw fail("conflict", "查询结束时资料发生变化，请重试");
-        return step.value;
-      } finally { read.return(undefined as never); }
+    const query = runLedgerSearch(ctx, caller, args);
+    const started = performance.now();
+    let batches = 0;
+    function check(attempt: number) {
+      signal.throwIfAborted();
+      if (performance.now() >= deadline) {
+        searchConflict({ reason: "timeout" }, query.mode, query.continuation, attempt, batches, performance.now() - started);
+        throw fail("conflict", "索引尚未完成，请重试");
+      }
+      const current = resolve();
+      if (current.generation !== caller.generation || current.role !== caller.role || current.pmId !== caller.pmId) {
+        throw fail("forbidden", "当前会话已变化，请重新查询");
+      }
+      query.check();
     }
-    throw fail("conflict", "查询期间账本持续变化，请重试");
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const watch = observeSearch(db);
+      try {
+        for (const _ of watch.prepare()) {
+          yield;
+          check(attempt);
+        }
+        if (!watch.check()) continue;
+        const proof = watch.proof(query.conversation, query.ceiling);
+        const last = query.tail();
+        const valid = () => watch.valid(proof) && query.tail() === last;
+        const read = query.read(proof);
+        try {
+          let start = performance.now();
+          let first = true;
+          for (;;) {
+            const step = watch.read(proof, () => read.next());
+            if (step.done) {
+              check(attempt);
+              if (!watch.check() || !valid()) break;
+              write(() => recordHubCall(ctx, sessionId, "search", args, true, null, ""));
+              check(attempt);
+              if (!watch.check() || !valid()) {
+                searchConflict(watch.reason(), query.mode, query.continuation, attempt, batches, performance.now() - started);
+                throw fail("conflict", "查询结束时资料发生变化，请重试");
+              }
+              return step.value;
+            }
+            if (step.value || first || performance.now() - start >= HUB_SEARCH_BATCH_MS) {
+              first = false;
+              batches++;
+              yield step.value;
+              check(attempt);
+              if (!valid()) break;
+              start = performance.now();
+            }
+          }
+          searchConflict(watch.reason(), query.mode, query.continuation, attempt, batches, performance.now() - started);
+        } finally { read.return(undefined as never); }
+      } finally { watch.release(); }
+    }
+    throw fail("conflict", "相关资料持续变化，请稍后重试，或用 --at 核对");
   } catch (error) {
     signal.throwIfAborted();
     if (getAgentSession(db, sessionId)) {
       const code = error instanceof LedgerRequestError ? error.code : "internal";
-      write(p => recordHubCall(ctx, p, sessionId, "search", args, false, code, ""));
+      write(() => recordHubCall(ctx, sessionId, "search", args, false, code, ""));
     }
     throw error;
   }
@@ -453,7 +481,7 @@ export function createLedgerHubCommands(
         return ackResults(db, caller.pmId, (args as HubArgs<"ack">).messageIds);
       case "resume": return resumePmIn(ctx, p, caller, (args as HubArgs<"resume">).stopId);
       case "search": {
-        const { read } = runLedgerSearch(ctx, caller, args as HubArgs<"search">);
+        const read = runLedgerSearch(ctx, caller, args as HubArgs<"search">).read();
         let step = read.next();
         while (!step.done) step = read.next();
         return step.value;
@@ -693,7 +721,7 @@ export function createLedgerHubCommands(
       return write((p) => {
         const result = dispatch(p, session, command, args, context);
         const redact = command === "trigger.show" && (result as HubResult<"trigger.show">).data.trigger.event?.check;
-        recordHubCall(ctx, p, sessionId, command, args, true, null, redact ? "[event]" : result.text);
+        recordHubCall(ctx, sessionId, command, args, true, null, redact ? "[event]" : result.text);
         return result as HubResult<C>;
       });
     } catch (error) {
@@ -701,7 +729,7 @@ export function createLedgerHubCommands(
         const code = error instanceof LedgerRequestError ? error.code : "internal";
         const message = error instanceof Error ? error.message : String(error);
         try {
-          write(p => recordHubCall(ctx, p, sessionId, command, args, false, code, error instanceof WorkerStartReminder ? error.auditIn(db, p) : message));
+          write(p => recordHubCall(ctx, sessionId, command, args, false, code, error instanceof WorkerStartReminder ? error.auditIn(db, p) : message));
         } catch (recordError) {
           console.error(`${LOG_PREFIX} 记 hub_calls 失败:`, recordError);
         }

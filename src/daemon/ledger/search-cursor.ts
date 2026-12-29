@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { HubArgs } from "../../shared/hub.ts";
 import { HUB_SEARCH_CURSOR_TTL_MS, HUB_SEARCH_MAX_WINDOWS, HUB_SEARCH_VIEWS } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
-import { standaloneActivityRows } from "../store/search-activity.ts";
+import { stopSearch, type Proof } from "./search-proof.ts";
 import { fail, type LedgerContext } from "./context.ts";
 
 export type ReadQuery = Exclude<HubArgs<"search">, { keywords: string[] } | { cursor: string }>;
@@ -32,7 +32,7 @@ export function restart(query: ReadQuery): never {
 }
 
 export interface SearchView {
-  revision: string;
+  proof?: Proof;
   session: number;
   version: string;
   ids: number[];
@@ -59,23 +59,15 @@ function cache(ctx: LedgerContext) {
 
 export function forgetSearch(ctx: LedgerContext, session?: number) {
   clearIndex(ctx, session);
-  if (session === undefined) return caches.delete(ctx);
+  if (session === undefined) {
+    stopSearch(ctx.db);
+    return caches.delete(ctx);
+  }
   const value = caches.get(ctx);
   if (!value) return;
   for (const entry of [value.windows, value.views]) {
     for (const [key, saved] of entry) if (saved.session === session) entry.delete(key);
   }
-}
-
-export function searchChanges(ctx: LedgerContext, total: number) {
-  return total - standaloneActivityRows(ctx.db);
-}
-
-// Known output appends cannot change a fixed window. Every unaccounted write invalidates all views.
-export function searchRevision(ctx: LedgerContext, conversation: number, ceiling?: number) {
-  const row = ctx.db.get<{ n: number; last: number }>(
-    "SELECT total_changes() AS n, coalesce(max(id), 0) AS last FROM messages WHERE conversation_id=?", conversation)!;
-  return `${searchChanges(ctx, row.n) - ctx.committedOutputRows()}:${Math.min(row.last, ceiling ?? row.last)}`;
 }
 
 export function pagination(ctx: LedgerContext, reader: Reader) {

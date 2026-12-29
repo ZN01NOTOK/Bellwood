@@ -1,0 +1,175 @@
+import { LRUCache } from "lru-cache";
+import { HUB_SEARCH_DIAGNOSTIC_MS, HUB_SEARCH_INDEX_IDLE_MS, HUB_SEARCH_PROJECTS } from "../../shared/limits.ts";
+import type { Db, Execution } from "../store/db.ts";
+import { environment, statementAccess, type Compiler } from "../store/statement-access.ts";
+import { locate, outside } from "./search-owner.ts";
+
+type Stamp = { serial: number; hash?: string; indirect: boolean; located: boolean };
+type Stamps = Map<string, Stamp>;
+type Cause = { reason: "invalidated" | "timeout" | "boundary" } | { reason: "dependency"; key: string; hash?: string; indirect: boolean; located: boolean };
+type Project = { ceiling: number; stamps: Stamps };
+export interface Proof {
+  epoch: symbol;
+  since: number;
+  owner: number;
+  reads: Set<string>;
+}
+
+export const AUDIT_INSERT = "INSERT INTO hub_calls (session_id, command, args, ok, error_code, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)";
+
+const monitors = new WeakMap<Db, ReturnType<typeof monitor>>();
+
+function monitor(db: Db) {
+  const epoch = Symbol();
+  let serial = 0, all = 0, users = 0;
+  const invalidate = () => { all = ++serial; };
+  const shared: Stamps = new Map();
+  const projects = new LRUCache<number, Project>({ max: HUB_SEARCH_PROJECTS, dispose: invalidate });
+  let compiler: Compiler | undefined;
+  let collecting: Proof | undefined;
+  let detach: (() => void) | undefined;
+  let idle: NodeJS.Timeout | undefined;
+  let closed = false;
+  let inspecting = false;
+  let baseline = environment(db);
+  let build = baseline.precise ? statementAccess(db) : undefined;
+  let total = 0;
+  let cause: Cause = { reason: "boundary" };
+  const counts = () => db.get<{ total: number; changed: number }>("SELECT total_changes() total, changes() changed")!;
+
+  function after(event: Execution) {
+    if (inspecting) return;
+    if (event.method === "exec") return invalidate();
+    const access = compiler?.compile(event.sql);
+    if (access && collecting) for (const read of access.reads) collecting.reads.add(read);
+    if (access && !access.writes.length) return;
+    const { total: now, changed } = counts();
+    const delta = now - total;
+    total = now;
+    if (!delta) return;
+    if (!compiler || !access) {
+      // In coarse mode the search's own audit is safe only if it cannot dispatch any triggers.
+      if (event.sql === AUDIT_INSERT && event.method === "run" && delta === 1 && changed === 1 &&
+        !db.get(`SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name='hub_calls'
+          UNION ALL SELECT 1 FROM sqlite_temp_schema WHERE type='trigger' AND tbl_name='hub_calls'`)) return;
+      return invalidate();
+    }
+    const rows = locate(db, compiler, event, access, changed);
+    const sequence = ++serial;
+    for (const { table, column, indirect } of access.writes) {
+      const key = table + "." + column;
+      const stamp = { serial: sequence, hash: access.hash, indirect, located: !indirect && !!rows };
+      if (indirect || !rows) shared.set(key, stamp);
+      else for (const row of rows) {
+        const project = projects.peek(row.owner);
+        if (!project || (table === "messages" && outside(db, row, project.ceiling, column))) continue;
+        project.stamps.set(key, stamp);
+      }
+    }
+  }
+
+  function* prepare() {
+    while (!closed && !detach) {
+      try {
+        const next = build?.next();
+        if (next && !next.done) { yield; continue; }
+        compiler = next?.value;
+      } catch { compiler = undefined; }
+      build = undefined;
+      total = counts().total;
+      detach = db.observe?.({ after, invalidate });
+      if (!detach) throw new Error("Missing ledger observer");
+    }
+  }
+
+  function proof(owner: number, ceiling: number): Proof {
+    let project = projects.get(owner);
+    if (!project) {
+      project = { ceiling, stamps: new Map() };
+      projects.set(owner, project);
+    }
+    project.ceiling = Math.max(project.ceiling, ceiling);
+    return { epoch, owner, since: serial, reads: new Set() };
+  }
+
+  function valid(p: Proof) {
+    const project = projects.peek(p.owner);
+    if (closed || p.epoch !== epoch || !project || all > p.since) { cause = { reason: "invalidated" }; return false; }
+    for (const key of p.reads) {
+      for (const map of [shared, project.stamps]) {
+        const stamp = map.get(key);
+        if (stamp && stamp.serial > p.since) {
+          cause = { reason: "dependency", key, hash: stamp.hash, indirect: stamp.indirect, located: stamp.located };
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    clearTimeout(idle);
+    monitors.delete(db);
+    detach?.();
+    build?.return(undefined as never);
+    compiler?.close();
+  }
+
+  function check() {
+    if (closed) return false;
+    inspecting = true;
+    try {
+      const state = environment(db);
+      if (state.schema !== baseline.schema) { close(); return false; }
+      if (state.data !== baseline.data) invalidate();
+      baseline = state;
+      return true;
+    } finally { inspecting = false; }
+  }
+
+  return {
+    prepare, proof, valid, check, close,
+    acquire() { clearTimeout(idle); users++; },
+    release() { if (!--users && !closed) idle = setTimeout(close, HUB_SEARCH_INDEX_IDLE_MS).unref(); },
+    reason: () => cause,
+    read<T>(p: Proof, fn: () => T) {
+      collecting = p;
+      try { return fn(); } finally { collecting = undefined; }
+    },
+  };
+}
+
+export function observeSearch(db: Db) {
+  let watch = monitors.get(db);
+  if (!watch?.check()) monitors.set(db, watch = monitor(db));
+  watch.acquire();
+  return watch;
+}
+
+export function stopSearch(db: Db) {
+  monitors.get(db)?.close();
+}
+
+export function restartScan(db: Db, proof: Proof, ceiling: number) {
+  const fresh = monitors.get(db)?.proof(proof.owner, ceiling);
+  if (fresh?.epoch === proof.epoch) Object.assign(proof, fresh);
+}
+
+export function reuse(db: Db, proof: Proof | undefined, base: Proof | undefined) {
+  if (!proof || !base || proof.owner !== base.owner || !monitors.get(db)?.valid(base)) return false;
+  proof.since = Math.min(proof.since, base.since);
+  for (const read of base.reads) proof.reads.add(read);
+  return true;
+}
+
+const reports = new Map<Cause["reason"], { time: number; skipped: number }>();
+export function searchConflict(cause: Cause, query: string, continuation: boolean, attempt: number, batches: number, ms: number) {
+  const now = Date.now();
+  const { reason } = cause;
+  const last = reports.get(reason);
+  if (last && now - last.time < HUB_SEARCH_DIAGNOSTIC_MS) { last.skipped++; return; }
+  reports.set(reason, { time: now, skipped: 0 });
+  console.warn("Search conflict", { ...cause, query, continuation, attempt, batches, ms: Math.round(ms), skipped: last?.skipped ?? 0 });
+}

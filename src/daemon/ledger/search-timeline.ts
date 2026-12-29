@@ -1,3 +1,4 @@
+import type { Proof } from "./search-proof.ts";
 import { createHash } from "node:crypto";
 import { HUB_SEARCH_DEFAULT_AROUND, HUB_SEARCH_READ_BATCH, HUB_SEARCH_READ_BYTES, HUB_SEARCH_PAGE_BYTES, HUB_SEARCH_VIEW_MESSAGES, HUB_SEARCH_VIEW_REPLIES } from "../../shared/limits.ts";
 import type { Db } from "../store/index.ts";
@@ -134,7 +135,7 @@ function messageStart(ids: number[], position: Position) {
   return ids.findIndex(id => id > position[0] || (id === position[0] && !position[1] && id === position[3]));
 }
 
-export function* buildView(db: Db, reader: Reader, state: SearchWindow, revision: string, limit: number) {
+export function* buildView(db: Db, reader: Reader, state: SearchWindow, proof: Proof | undefined, limit: number) {
   const { query, ceiling } = state;
   const owner = "scope" in query && query.scope === "user";
   const start = "at" in query ? query.at : query.after ?? 0;
@@ -177,7 +178,7 @@ export function* buildView(db: Db, reader: Reader, state: SearchWindow, revision
     }
     yield;
   }
-  const view: SearchView = { session: reader.session, revision, version: hash.digest("base64url"), ids, replies, uncertain };
+  const view: SearchView = { session: reader.session, proof, version: hash.digest("base64url"), ids, replies, uncertain };
   return { view, cacheable: !partial && !overflow };
 }
 

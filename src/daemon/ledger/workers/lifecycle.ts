@@ -45,7 +45,7 @@ export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts
   const interrupted = !notStarted(worker) && w.messages.stopIn(p, { ...session, conversationId: worker.worker_conversation_id }, "session_ended");
   clearEndedSessionIn(w, p, session);
   const t = w.now();
-  w.db.run("UPDATE workers SET status = 'ended', updated_at = ? WHERE id = ?", t, worker.id);
+  w.db.get("UPDATE workers SET status = 'ended', updated_at = ? WHERE id = ? RETURNING id", t, worker.id);
   recordWorkerEnded(w.db, { id: worker.id, pmId: worker.pm_id }, t);
   pushWorkerEndedIn(p, worker, t);
   w.sandboxApprovals.revokeForWorkerIn(p, worker.id);
@@ -228,7 +228,7 @@ export function sendIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArg
   const summary = directChatSummary(w, worker, { markSeen: true });
   const receipt = summary === undefined ? confirmed : `${confirmed}\n\n${summary}`;
   request?.commit(null, worker.id);
-  if (request || stop !== undefined) w.db.run("UPDATE messages SET meta=json_set(coalesce(meta,'{}'),'$.receipt',?) WHERE id=?", receipt, message.id);
+  if (request || stop !== undefined) w.db.get("UPDATE messages SET meta=json_set(coalesce(meta,'{}'),'$.receipt',?) WHERE id=? RETURNING id", receipt, message.id);
   if (!routerDeliveryId) followResults(w.db, caller.pmId, caller.id, worker.id, args.turnId, "send");
   return {
     text: receipt,
@@ -292,7 +292,7 @@ export function endIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArgs
   const text = `Worker #${ended.id}“${ended.title}”已收工。${interruptNote}${nodeNote === null ? "" : ` ${nodeNote}`}${cleanup}${queueNote}${ruleNote}${groupNote}`;
   if (request) {
     request.commit(null, worker.id);
-    w.db.run("UPDATE messages SET meta=json_set(meta,'$.receipt',?) WHERE dedupe_key=?", text, key);
+    w.db.get("UPDATE messages SET meta=json_set(meta,'$.receipt',?) WHERE dedupe_key=? RETURNING id", text, key);
   }
   return { text, data: { worker: toWorkerRecord(ended) } };
 }
@@ -327,7 +327,7 @@ export function endOpenWorkersIn(w: WorkersCtx, p: Pending, pmId: PmId): void {
       p.stops.push({ conversationId: worker.worker_conversation_id, sessionId: session.id });
     }
     clearEndedSessionIn(w, p, session);
-    w.db.run("UPDATE workers SET status = 'ended', updated_at = ? WHERE id = ?", t, worker.id);
+    w.db.get("UPDATE workers SET status = 'ended', updated_at = ? WHERE id = ? RETURNING id", t, worker.id);
     recordWorkerEnded(w.db, { id: worker.id, pmId: worker.pm_id }, t);
     pushWorkerEndedIn(p, worker, t);
     w.db.run("UPDATE agent_sessions SET status = 'ended', updated_at = ? WHERE id = ? AND status != 'ended'", t, session.id);

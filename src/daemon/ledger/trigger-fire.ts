@@ -5,7 +5,7 @@ import { describeFailure } from "../../shared/errors.ts";
 import type { TriggerLastStatus } from "../../shared/trigger.ts";
 import { getSessionVendor } from "../store/index.ts";
 import type { ActiveTrigger, TriggerChange } from "../triggers/runner.ts";
-import { countOutputRows, type LedgerContext, type Pending } from "./context.ts";
+import type { LedgerContext, Pending } from "./context.ts";
 import type { LedgerMessages } from "./messages.ts";
 import type { LedgerPersona } from "./persona.ts";
 import { toMessage, type MessageDbRow } from "./rows.ts";
@@ -32,7 +32,6 @@ export function enqueueTriggerFireIn(
     conversationId, sessionId, text, JSON.stringify(meta), systemMessageDedupeKey(conversationId, meta), t, t,
   );
   if (inserted === undefined) return { status: "skipped" };
-  countOutputRows(p, 1);
   p.changes.push({ type: "message.created", data: { message: toMessage(inserted) } });
   enqueue(p, { type: "session.send", params: { sessionId, messageId: inserted.id, source: "system" } });
   return { status: "sent", messageId: inserted.id };
@@ -68,7 +67,7 @@ export function createTriggerFire(
       if (row === undefined) return;
       const lastFireAt = change.lastFireAt ?? row.last_fire_at;
       const delivery = change.message === undefined ? null : deliverIn(p, row, change, change.scheduledAt ?? lastFireAt ?? now());
-      const result = db.run(
+      db.run(
         `UPDATE triggers SET status = ?, enabled = ?, next_fire_at = ?, last_fire_at = ?, last_status = ?, last_error = ?,
            last_message_id = ?, updated_at = ? WHERE id = ?`,
         change.status ?? row.status,
@@ -81,7 +80,6 @@ export function createTriggerFire(
         now(),
         row.id,
       );
-      countOutputRows(p, result.changes);
       pushUpdated(p, row.id);
       if (change.status !== undefined) onTerminal(p, row);
     });

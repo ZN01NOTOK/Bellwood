@@ -10,7 +10,7 @@ import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
 import type { AgentSessionRow, ConversationId, Message, MessageId, MessageStatus, SessionId } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
 import type { StopSource, TurnCause, TurnId, TurnInputRole, TurnOutcome, TurnStatus, TurnSummary } from "../../shared/turn.ts";
-import { countOutputRows, type LedgerContext, type Pending } from "./context.ts";
+import type { LedgerContext, Pending } from "./context.ts";
 import type { LegacyTurnReplyFacts, TurnEndedEvent } from "./turn-completions.ts";
 
 export const SHUTDOWN_INTERRUPTED_REASON = "守护进程关闭打断了这一轮，重启后会重发";
@@ -207,7 +207,6 @@ function recordTurnOutput(db: LedgerContext["db"], p: Pending, session: AgentSes
      WHERE session_id = ? AND status = 'running' RETURNING id`, msg.id, msg.id, reply, at, session.id,
   );
   if (updated !== undefined) {
-    countOutputRows(p, 1);
     publishTurnSummary(db, p, updated.id);
   }
   return true;

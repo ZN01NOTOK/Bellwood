@@ -27,7 +27,7 @@ import { DELIVERABLES_PER_CARD_MAX, MESSAGE_PAGE_SIZE, REWIND_SCAN_LIMIT } from 
 import { findRewindableMessage } from "../../shared/rewind.ts";
 import type { AgentTextMeta, SentFile } from "../../shared/sent-files.ts";
 import { deliverablesOfFileArgs } from "../deliverables.ts";
-import { countOutputRows, fail } from "./context.ts";
+import { fail } from "./context.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { WEB_MESSAGE_COLUMNS, toMessage } from "./rows.ts";
 import type { MessageDbRow } from "./rows.ts";
@@ -194,7 +194,6 @@ function insertAgentMessage(
     t,
   );
   if (row === undefined) return null;
-  countOutputRows(p, 1);
   p.changes.push({ type: "message.created", data: { message: toMessage(row) } });
   return row.id;
 }
@@ -409,7 +408,7 @@ export function createLedgerMessages(
             ...(settlement.note !== undefined && settlement.note !== "" ? { answerNote: settlement.note } : {}),
           };
     if (JSON.stringify(nextMeta) === JSON.stringify(current)) return;
-    db.run("UPDATE messages SET meta = ?, updated_at = ? WHERE id = ?", JSON.stringify(nextMeta), now(), messageId);
+    db.get("UPDATE messages SET meta = ?, updated_at = ? WHERE id = ? RETURNING id", JSON.stringify(nextMeta), now(), messageId);
     p.changes.push({ type: "message.updated", data: { message: getMessage(messageId)! } });
   };
 

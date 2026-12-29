@@ -114,3 +114,22 @@ describe("嵌套事务（SAVEPOINT）", () => {
     expect(xs()).toEqual([5, 6]);
   });
 });
+
+it("isolates observer and invalidation failures without changing or replaying statements", () => {
+  let attempts = 0, failures = 0;
+  const detach = db.observe!({
+    after() {
+      attempts++;
+      db.get("SELECT count(*) FROM t");
+      throw Error("observer");
+    },
+    invalidate() { failures++; throw Error("observer failed"); },
+  });
+  expect(db.run("INSERT INTO t VALUES(1)")).toMatchObject({ changes: 1, lastInsertRowid: 1 });
+  expect(db.get("INSERT INTO t VALUES(2) RETURNING x")).toEqual({ x: 2 });
+  expect(db.all("INSERT INTO t VALUES(3),(4) RETURNING x")).toEqual([{ x: 3 }, { x: 4 }]);
+  expect(() => db.exec("INSERT INTO t VALUES(5); INSERT INTO missing VALUES(6)")).toThrow(/no such table/);
+  detach();
+  expect(xs()).toEqual([1, 2, 3, 4, 5]);
+  expect([attempts, failures]).toEqual([3, 4]);
+});

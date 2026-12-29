@@ -32,6 +32,7 @@ function lastFireText(trigger: TriggerRecord, now: number): string {
 function traits(trigger: TriggerRecord, now: number): string[] {
   const clock = triggerClockOf(trigger.command);
   return [
+    trigger.immediate ? "立即送达" : "排队送达",
     ...(trigger.once && clock?.kind !== "after" ? ["只等一次"] : []),
     ...(clock === null && !trigger.once ? [`每小时最多 ${trigger.maxPerHour} 条`] : []),
     ...(trigger.expiresAt === null || trigger.status !== "active" ? [] : [`${scheduledTimeText(trigger.expiresAt, now)} 到期`]),

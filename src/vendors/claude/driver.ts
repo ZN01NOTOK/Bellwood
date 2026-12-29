@@ -30,6 +30,7 @@ import {
   closingExitReason,
   createBaseSessionState,
   entryParts,
+  canSteerPastPending,
   type PendingEntry,
 } from "../../daemon/driver/base-driver.ts";
 import { ClaudeReadonlyGate } from "./readonly.ts";
@@ -118,6 +119,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     const entry: PendingEntry = {
       messageIds: ids,
       source: input.source,
+      admitNotice: input.admitNotice,
       text: input.text,
       prefixes: input.prefixes ?? [],
       resend: input.resend ?? false,
@@ -139,13 +141,14 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
           const result = await this.#writeMidTurn(st, proc, batch);
           if (result === "retry") {
             this.dropBatch(st, batch);
-            if (!st.ended) st.pending.unshift(entry);
+            if (!st.ended && !entry.admitNotice) st.pending.unshift(entry);
           }
           return result;
         });
         if (outcome === "written") return { kind: "written", midTurn: true };
         if (outcome === "cancelled") return { kind: "cancelled" };
       } else {
+        if (input.admitNotice && this.isBusy(sessionId)) return { kind: "queued" };
         this.enqueuePending(st, entry);
       }
     }
@@ -163,7 +166,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       this.busy(st) &&
       st.starting === null &&
       !st.stopRequested &&
-      st.pending.length === 0 &&
+      canSteerPastPending(st.pending, entry) &&
       !this.composer.isCommand(entry.text)
     );
   }

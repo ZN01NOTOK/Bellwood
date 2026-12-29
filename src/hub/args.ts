@@ -99,6 +99,8 @@ export type Options = {
   wake?: boolean;
   check?: string;
   once?: boolean;
+  now?: boolean;
+  batch?: boolean;
   "max-per-hour"?: string;
   expires?: string;
   last?: string;
@@ -201,6 +203,8 @@ export const HUB_ARG_OPTIONS = {
   wake: { type: "boolean" },
   check: { type: "string" },
   once: { type: "boolean" },
+  now: { type: "boolean" },
+  batch: { type: "boolean" },
   "max-per-hour": { type: "string" },
   expires: { type: "string" },
   last: { type: "string" },

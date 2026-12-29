@@ -649,11 +649,12 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
       ["unformatted", "已推送，在等 CI。"],
       ["done", "CI 过了"],
     ]);
-    // 两份都交给了项目经理（送到它的标准输入），先后顺序对
-    await waitUntil("pm got both reports", () => (env.stdinTexts().filter((t) => t.includes("【Worker #1（盯 CI）的汇报】")).length >= 2 ? true : undefined));
-    const toPm = env.stdinTexts().filter((t) => t.includes("【Worker #1（盯 CI）的汇报】"));
-    expect(toPm[0]).toContain("已推送，在等 CI。");
-    expect(toPm[1]).toContain("CI 过了");
+    const header = "【Worker #1（盯 CI）的汇报】";
+    const toPm = await waitUntil("pm got both reports", () => {
+      const parts = env.stdinTexts().filter(t => t.includes(header)).join("\n").split(header).slice(1);
+      return parts.length >= 2 ? parts : undefined;
+    });
+    expect(toPm).toEqual([expect.stringContaining("已推送，在等 CI。"), expect.stringContaining("CI 过了")]);
     // 项目经理自己开的一轮：回复在对话里
     await waitUntil("pm self-turn text", async () =>
       messagesOf(await client.state(), pm.conversationId).some((m) => m.text === "后台通知到了，我又看了一眼") ? true : undefined,

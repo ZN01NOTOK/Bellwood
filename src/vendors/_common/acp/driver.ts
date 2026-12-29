@@ -188,7 +188,6 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       this.busy(st) &&
       st.starting === null &&
       !st.stopRequested &&
-      entry.source === "user" &&
       !entry.rider &&
       !this.composer.isCommand(entry.text)
     );
@@ -210,6 +209,8 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     const entry: PendingEntry = {
       messageIds: [...ids],
       source: input.source,
+      admitNotice: input.admitNotice,
+      firstNotice: input.firstNotice,
       text: input.text,
       prefixes: [...(input.prefixes ?? [])],
       resend: input.resend ?? false,
@@ -233,12 +234,13 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
         this.invalidInput(st, "ACP pending queue limit exceeded", ids);
         return { kind: "rejected" };
       }
+      if (input.admitNotice && this.isBusy(sessionId)) return { kind: "queued" };
       this.enqueuePending(st, entry);
       if (input.recovery) st.recoveryNote = true;
     }
     const proc = st.proc;
     if (
-      input.interruptIfBusy &&
+      (input.interruptIfBusy === "decision" || (input.interruptIfBusy && entry.source === "user")) &&
       proc &&
       this.#canSteerInterrupt(st, proc, entry) &&
       st.pending.some((e) => e.messageIds.some((id) => ids.includes(id)))
@@ -460,17 +462,30 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       delete batch.agenda;
       delete batch.memoryReminder;
     }
-    const bytes = priority ? blocksBytes(baseBlocks, suffix, systemBlock) : 0;
+    const notice = batch.entries?.find(entry => entry.admitNotice);
+    let bytes = priority || notice ? blocksBytes(baseBlocks, suffix, systemBlock) : 0;
     if (priority && !priority.required && bytes > vendorCap && blocksBytes(baseBlocks, "", systemBlock) <= vendorCap) {
       this.logSession(st.id, `message ${batch.messageIds.at(-1)}: omitted priority suffix (${bytes} bytes exceeds ${vendorCap})`);
       suffix = "";
+      bytes = blocksBytes(baseBlocks, "", systemBlock);
     }
 
     const userBlocks = suffix === "" ? baseBlocks : [...baseBlocks, { type: "text" as const, text: suffix }];
-    const problem = priority && suffix && bytes > vendorCap
+    const problem = bytes > vendorCap
       ? `message exceeds ${vendorCap} bytes (${bytes} bytes)`
       : checkAcpUserBlocks(userBlocks, vendorCap);
     if (problem) {
+      if (notice?.firstNotice && notice.messageIds.length > 1) {
+        // Only the head is retried here. The ledger still owns each remaining send action.
+        this.dropBatch(st, batch);
+        st.pending.unshift(...(batch.riders ?? []), {
+          ...notice, ...notice.firstNotice, messageIds: [notice.messageIds[0]!], firstNotice: undefined,
+        });
+        const single = this.takeBatch(st);
+        if (single) return this.writeBatch(st, proc, single);
+        this.afterTurn(st, proc);
+        return;
+      }
       this.dropBatch(st, batch, { clearSteerNote: true });
       this.invalidInput(st, problem, batch.messageIds);
       this.afterTurn(st, proc);

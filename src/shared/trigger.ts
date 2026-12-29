@@ -24,6 +24,7 @@ export interface TriggerRecord {
   enabled: boolean;
   status: TriggerStatus;
   once: boolean;
+  immediate?: boolean;
   maxPerHour: number;
   expiresAt: number | null;
   nextFireAt: number | null;

@@ -21,6 +21,7 @@ import {
   closingExitReason,
   createBaseSessionState,
   entryParts,
+  canSteerPastPending,
   type PendingEntry,
 } from "../../daemon/driver/base-driver.ts";
 import { personaSeenAtStart } from "../../daemon/driver/persona-note.ts";
@@ -138,6 +139,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
     const entry: PendingEntry = {
       messageIds: ids,
       source: input.source,
+      admitNotice: input.admitNotice,
       text: input.text,
       prefixes: input.prefixes ?? [],
       resend: input.resend ?? false,
@@ -157,6 +159,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
         if (result === "written") return { kind: "written", midTurn: true };
         if (result === "cancelled") return { kind: "cancelled" };
       } else {
+        if (input.admitNotice && this.isBusy(sessionId)) return { kind: "queued" };
         this.enqueuePending(st, entry);
       }
     }
@@ -174,7 +177,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
       !st.awaitingStats &&
       st.starting === null &&
       !st.stopRequested &&
-      st.pending.length === 0 &&
+      canSteerPastPending(st.pending, entry) &&
       !this.composer.isCommand(entry.text)
     );
   }
@@ -213,7 +216,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
       steer.resolve("cancelled");
       return;
     }
-    if (!st.ended) st.pending.unshift(steer.entry);
+    if (!st.ended && !steer.entry.admitNotice) st.pending.unshift(steer.entry);
     steer.resolve("queued");
   }
 

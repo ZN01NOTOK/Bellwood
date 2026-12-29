@@ -4,7 +4,7 @@ import { makeHarness } from "../driver/test-helpers.ts";
 import { canDeliverSystemMessage, createSessionSendHandler } from "../handlers.ts";
 import { createSessionStore } from "../store/index.ts";
 import { join } from "node:path";
-import { TURN_RECOVERY_MAX_ATTEMPTS } from "../../shared/limits.ts";
+import { PM_NOTICE_IDLE_MS, TURN_RECOVERY_MAX_ATTEMPTS } from "../../shared/limits.ts";
 import { AGENT_VENDORS } from "../../shared/vendors.ts";
 import { SHUTDOWN_INTERRUPTED_REASON } from "./turns.ts";
 import { createLedger } from "./ledger.ts";
@@ -21,10 +21,11 @@ const failures = (workerId: number) => f.db.all<{ id: number; text: string; stat
 );
 
 async function receiveFailure(workerId: number, reason: string) {
+  f.advance(PM_NOTICE_IDLE_MS);
   const [notice, duplicate] = failures(workerId);
   expect(duplicate).toBeUndefined();
   expect(notice).toMatchObject({ text: expect.stringContaining(reason), status: "queued" });
-  const action = listActions(f.db).find((a) => a.type === "session.send" && a.params.messageId === notice?.id);
+  const action = listActions(f.db).find((a) => a.type === "session.send" && a.params.sessionId === f.pm.sessionId && f.ledger.getMessage(a.params.messageId)?.status === "queued");
   if (action?.type !== "session.send") throw new Error("Missing PM send action");
   const t = makeHarness({ driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger) } });
   try {

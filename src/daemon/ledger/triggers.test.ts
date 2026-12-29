@@ -1,3 +1,6 @@
+import { createSessionStore } from "../store/index.ts";
+import { createSessionSendHandler } from "../handlers.ts";
+import type { DriverSendInput } from "../../shared/driver.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,10 +11,10 @@ import { feishuGuestTurnBlockReason, type FeishuMessageOrigin, type FeishuOpenId
 import type { HubArgs, HubCommand } from "../../shared/hub.ts";
 import { LedgerRequestError, type LedgerErrorCode } from "../../shared/ledger.ts";
 import {
-  MAX_TASK_BYTES, TRIGGER_AFTER_MAX_MS, TRIGGER_COMMAND_MAX_CHARS, TRIGGER_EXPIRES_MAX_MS, TRIGGER_LATE_MS, TRIGGER_LINK_EXPIRES_DEFAULT_MS,
+  PM_NOTICE_BATCH_CHARS, PM_NOTICE_BUSY_MS, PM_NOTICE_IDLE_MS, MAX_TASK_BYTES, TRIGGER_AFTER_MAX_MS, TRIGGER_COMMAND_MAX_CHARS, TRIGGER_EXPIRES_MAX_MS, TRIGGER_LATE_MS, TRIGGER_LINK_EXPIRES_DEFAULT_MS,
   TRIGGER_NAME_MAX_CHARS, TRIGGER_SHOW_RUNS_MAX, TRIGGERS_PER_PM_MAX, TRIGGERS_RETAIN_MS, TRIGGERS_RETAIN_PER_PM,
 } from "../../shared/limits.ts";
-import { listActions } from "../actions/index.ts";
+import { createActionExecutor, listActions } from "../actions/index.ts";
 import type { Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import type { TriggerExit, TriggerJob } from "../triggers/launch.ts";
@@ -439,7 +442,7 @@ describe("hub trigger commands", () => {
     add({ name: "别人的" }, zhou.sessionId);
     const listed = hub(lin.sessionId, "trigger.list", {});
     expect(listed.data.triggers.map((trigger) => trigger.id)).toEqual([1]);
-    expect(listed.text).toContain("#1 晨报，每隔 2h，下次 10:00，还没触发过");
+    expect(listed.text).toContain("#1 晨报，每隔 2h，下次 10:00，排队送达，还没触发过");
     expect(hub(lin.sessionId, "trigger.show", { triggerId: 1 }).text).toContain("写\n一份日报");
   });
 
@@ -627,4 +630,108 @@ describe("history and retention", () => {
     expect(hub(lin.sessionId, "trigger.list", {}).data.triggers.map((trigger) => trigger.id)).toEqual([unread.id, standing.id]);
     expect(changes).toContainEqual(expect.objectContaining({ type: "trigger.removed", data: { triggerId: finished.id } }));
   });
+});
+
+describe("PM notice scheduling", () => {
+  function delivery(busy = false) {
+    const writes: DriverSendInput[] = [];
+    const handler = createSessionSendHandler({
+      ledger, sessions: createSessionStore(db), tokens: { revoke: vi.fn() }, now: Date.now,
+      driver: {
+        start: vi.fn(), end: vi.fn(), isBusy: () => busy,
+        async send(session, input) {
+          writes.push(input);
+          ledger.applyDriverEvent(session, { type: "message.delivered", messageIds: input.messageIds, at: Date.now() });
+          return { kind: "written" };
+        },
+      },
+    });
+    return { writes, run: (id: number) => handler(sends().find(a => a.params.messageId === id)!) };
+  }
+
+  function notice(name: string, immediate = false) {
+    const trigger = add({ name, immediate });
+    const rule = ledger.triggers.load().find(t => t.id === trigger.id)!;
+    ledger.triggers.commit(rule, { message: name, lastFireAt: Date.now() });
+    return fires().at(-1)!.id;
+  }
+
+  it("claims user actions before an immediate fire and ordinary notices on the same lane", async () => {
+    const first = notice("background");
+    const urgent = notice("urgent", true);
+    const post = ledger.postUserMessage({ conversationId: lin.conversationId, clientId: "user", text: "Stop" }).messageId;
+    const order: number[] = [];
+    const executor = createActionExecutor(db, ledger);
+    executor.register("session.send", action => {
+      order.push(action.params.messageId);
+      return { kind: "done" };
+    });
+    executor.start();
+    await wait(10);
+    await executor.stop();
+    expect(order).toEqual([post, urgent, first]);
+  });
+
+  it("splits by rendered size, keeps the first oversized notice and skips completed siblings", async () => {
+    const { writes, run } = delivery();
+    const ids = ["one", "two", "three", "four"].map(name => notice(name));
+    db.run("UPDATE messages SET text=? WHERE id=?", "x".repeat(PM_NOTICE_BATCH_CHARS + 1), ids[2]!);
+    await wait(PM_NOTICE_IDLE_MS);
+    for (const id of ids) await run(id);
+    expect(writes.map(w => w.messageIds)).toEqual([ids.slice(0, 2), [ids[2]], [ids[3]]]);
+    expect(writes.at(-1)?.text).toBe("four");
+  });
+
+  it("commits an immediate command line without the ordinary coalescing delay", async () => {
+    add({ on: "watch", immediate: true });
+    await wait(0);
+    jobs[0]!.job.onLine("change");
+    await wait(1);
+    expect(fires()).toHaveLength(1);
+    expect(ledger.pmPlan(lin.sessionId, fires()[0]!.id, true)?.delay).toBe(0);
+  });
+
+  it.each([false, true])("uses the first notice even under continuous arrivals, busy=%s", async busy => {
+    const { writes, run } = delivery(busy);
+    const first = notice("first");
+    expect(await run(first)).toMatchObject({ kind: "later" });
+    await wait((busy ? PM_NOTICE_BUSY_MS : PM_NOTICE_IDLE_MS) - 1);
+    const second = notice("second");
+    expect(await run(second)).toMatchObject({ kind: "later" });
+    await wait(1);
+    await run(first);
+    await run(second);
+    expect(writes.map(w => w.messageIds)).toEqual([[first, second]]);
+    expect(writes[0]!.text).toBe(`【消息 #${first}】\nfirst\n\n【消息 #${second}】\nsecond`);
+  });
+
+  it("yields during preparation and sends a card response before an immediate fire", async () => {
+    const { writes, run } = delivery();
+    const first = notice("后台");
+    await wait(4000);
+    const sending = run(first);
+    const urgent = notice("立即", true);
+    const ask = hub(lin.sessionId, "ask", { text: "可以吗？" }).data.messageId;
+    const answer = ledger.answerAsk(ask, { clientId: "click", note: "好" }).messageId!;
+    expect(await sending).toMatchObject({ kind: "later" });
+    await run(urgent);
+    await run(answer);
+    await run(urgent);
+    await run(first);
+    expect(writes.map(w => w.messageIds)).toEqual([[answer], [urgent], [first]]);
+    expect(writes[0]).toMatchObject({ source: "system", interruptIfBusy: "decision" });
+    expect(writes[1]).not.toHaveProperty("interruptIfBusy");
+  });
+});
+
+it.each(["watch", "hub clock --after 5m"])("persists the delivery preference for %s and keeps edits reversible", on => {
+  const { id } = add({ on });
+  const active = () => ledger.triggers.load().find(r => r.id === id)!;
+  expect(active().immediate).toBe(false);
+  hub(lin.sessionId, "trigger.edit", { triggerId: id, immediate: true });
+  ledger.triggers.commit(active(), { message: "wake", lastFireAt: Date.now() });
+  const delay = () => ledger.pmPlan(lin.sessionId, fires()[0]!.id, true)?.delay;
+  expect(delay()).toBe(0);
+  hub(lin.sessionId, "trigger.edit", { triggerId: id, immediate: false });
+  expect(delay()).toBeGreaterThan(0);
 });

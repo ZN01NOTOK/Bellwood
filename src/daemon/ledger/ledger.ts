@@ -1,3 +1,4 @@
+import { pmPlan } from "./pm-delivery-class.ts";
 import { openGroupSnapshot } from "./group-status.ts";
 import type { BeforeWorkerStart } from "./workers/before-start.ts";
 import { retireObsolete, retireInterrupted } from "./workers/stale-input.ts";
@@ -87,6 +88,8 @@ import { installWorkerKindGuards } from "./workers/kind.ts";
 import type { EndedWorktreeCandidate } from "./workers.ts";
 
 export interface SqliteLedger extends Ledger {
+  pmNoticeExtraChars(session: number, id: MessageId): number;
+  pmPlan(session: number, id: number, busy: boolean, collect?: boolean): ReturnType<typeof pmPlan>;
   readonly appApprovals: ReturnType<typeof createLedgerWorkers>["appApprovals"];
   archivePm(pmId: PmId): Pm;
   unarchivePm(pmId: PmId): Pm;
@@ -616,7 +619,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (project !== undefined) projectCatalog.markForcedIn(p, project.id, "handover_switched");
     },
   });
-  const triggers = createLedgerTriggers(ctx, sessions, messages, persona, { publishGraph: taskGraphs.publishBranchChange, isSessionBusy: options.isSessionBusy });
+  const triggers = createLedgerTriggers(ctx, sessions, messages, persona, { publishGraph: taskGraphs.publishBranchChange });
   const turnResume = createLedgerTurnResume(ctx, { sessions, messages, persona, turns, turnTools: tools, assertUserCanPost, afterUserRetry: (p, id) => handover.userPostedIn(p, id) });
   const fallback = createLedgerFallback(ctx, { sessions, messages, persona, turns, turnTools: tools, hasActiveHandoverIn: handover.hasActiveIn });
   const workerRetention = createLedgerWorkerRetention(ctx, files);
@@ -644,6 +647,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     });
   const branches = createLedgerBranchSync(ctx, taskGraphs.publishBranchChange, closing.signal, options.worktreeBranchProbe);
   const pmDelivery = createPmDelivery(ctx, { roleMemoryDirOf: options.roleMemoryDirOf });
+  const noticeCurrent = (id: MessageId) => isSystemMessageCurrent(db, id, ctx.now(), workers.isWorkerInFlight, workers.backgroundWaits.isReminderCurrent);
   const applyDriverEventNow = (sessionId: SessionId, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null) => {
     if (ctx.workerExit?.gate.original(sessionId, event.executionId) === false) return;
     if (event.type === "agent.text_delta" || event.type === "agent.tool_preview") {
@@ -799,6 +803,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
 
     getMessage: messages.getMessage,
+    pmPlan: (session, id, busy, collect) => pmPlan(db, session, id, ctx.now(), busy, noticeCurrent, collect),
     turnReplyOf: messages.turnReplyOf,
     sentFileAllows(sessionId, realPath) {
       const session = getAgentSession(db, sessionId);
@@ -853,7 +858,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     reviewForShow: (sessionId, workerId) => workers.reviewForShow(getAgentSession(db, sessionId), workerId),
     workerTranscriptTarget: (sessionId, workerId) => workers.workerTranscriptTarget(getAgentSession(db, sessionId), workerId),
     ...branches,
-    isSystemMessageCurrent: (id) => isSystemMessageCurrent(db, id, ctx.now(), workers.isWorkerInFlight, workers.backgroundWaits.isReminderCurrent),
+    isSystemMessageCurrent: noticeCurrent,
     retireStaleSystemMessage: messages.retireStaleSystemMessage,
     graphPrTargets: (sessionId, graphId) => taskGraphs.graphPrTargets(getAgentSession(db, sessionId), graphId),
     graphNeedsCapabilityInventory: (sessionId, command, body) =>
@@ -889,6 +894,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     recheckUserBlocker: userBlockers.recheck, decideSandboxApproval: workers.decide, getSandboxApproval: workers.getById,
     appApprovals: workers.appApprovals, decideAppApproval: workers.decideAppApproval, userBlockerVendor: userBlockers.vendorOf,
     deliveryOf: pmDelivery.deliveryOf,
+    pmNoticeExtraChars: pmDelivery.pmNoticeExtraChars,
     deliverySuffix: pmDelivery.deliverySuffix,
     archiveAllRouterReports: router.archiveAllReports,
     updateRouterSettings: router.updateSettings,

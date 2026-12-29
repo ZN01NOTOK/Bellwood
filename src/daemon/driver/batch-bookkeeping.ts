@@ -143,7 +143,7 @@ export function takeBatchDeliverySuffix<
   else batch.memoryReminder = { messageId, owners: suffix.memoryReminder };
   const priority = batch.source === "system" ? suffix?.priority : undefined;
   const receipt = suffix?.triggerReminders;
-  if (batch.source === "system" && receipt?.messageId === messageId && (priority?.required || !receipt.runIds.length)) {
+  if (batch.source === "system" && receipt && batch.messageIds.includes(receipt.messageId) && (priority?.required || !receipt.runIds.length)) {
     batch.triggerReminders = receipt;
   }
   const text = suffix?.text ?? "";

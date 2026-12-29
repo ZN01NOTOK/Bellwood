@@ -720,3 +720,23 @@ it.each([86, 87, 88])("upgrades live and historical groups from v%i through v89 
   expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
   expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
 });
+
+it("upgrades existing triggers as batched and removes an immediate preference with its owner", () => {
+  db = openDatabase(join(dir, "delivery.sqlite"));
+  const previous = releasedMigrations(89);
+  migrate(db, previous);
+  db.exec(`
+    INSERT INTO pms(id,name,created_at) VALUES(1,'Test',1);
+    INSERT INTO triggers(id,pm_id,name,command,body,created_at,updated_at) VALUES(1,1,'Clock','clock','Reminder',1,1);
+  `);
+  const original = db.all("SELECT * FROM triggers");
+  migrate(db);
+  expect(db.all("SELECT * FROM trigger_now")).toEqual([]);
+  db.run("INSERT INTO trigger_now VALUES(1)");
+  expect(() => migrate(db!, previous)).toThrow(/newer/);
+  expect(migrate(db).applied).toEqual([]);
+  expect(db.all("SELECT * FROM triggers")).toEqual(original);
+  db.run("DELETE FROM triggers WHERE id=1");
+  expect(db.all("SELECT * FROM trigger_now")).toEqual([]);
+  expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+});

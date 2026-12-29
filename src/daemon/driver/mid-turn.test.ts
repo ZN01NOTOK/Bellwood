@@ -464,3 +464,18 @@ it.each(["cancelled event", "silent close"])("preserves an untaken Claude messag
   expect(t.of("message.requeued")).toContainEqual(expect.objectContaining({ messageIds: [2] }));
   expect(t.of("message.cancelled")).toEqual([]);
 });
+
+it("lets the user steer past a pending system entry after an earlier write", async () => {
+  const t = harness([]);
+  writeFileSync(join(t.dir, "script.json"), JSON.stringify({ capabilities: CAPS, turns: [toolTurn(t.dir)] }));
+  const { id } = t.addSession();
+  try {
+    await t.driver.send(id, system(1, "already written"));
+    await t.waitFor("agent.text");
+    expect(await t.driver.send(id, system(2, "/help"))).toEqual({ kind: "queued" });
+    expect(await t.driver.send(id, user(3, "Pause"))).toEqual({ kind: "written", midTurn: true });
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[1], [3]]);
+  } finally {
+    await release(t, "go");
+  }
+});

@@ -6,6 +6,7 @@ import {
   RESEND_NOTE,
   type AgentSessionRow,
   type DriverEvent,
+  type DriverSendInput,
   type LaunchCapabilityCheck,
   type LaunchFiles,
   type MessageId,
@@ -23,7 +24,7 @@ import {
 } from "./proc-lifecycle.ts";
 import { TurnUsage } from "./usage.ts";
 
-export interface PendingEntry {
+export interface PendingEntry extends Pick<DriverSendInput, "admitNotice" | "firstNotice"> {
   messageIds: MessageId[];
   source: MessageSource;
   text: string;
@@ -266,7 +267,7 @@ export function takePendingBatch(
       messageIds: entries.flatMap((e) => e.messageIds),
       command,
       source: users.length > 0 ? "user" : "system",
-      ...(riders.length > 0 ? { riders, entries } : {}),
+      ...(riders.length > 0 ? { riders, entries } : main[0]?.admitNotice ? { entries } : {}),
     },
   };
 }
@@ -361,4 +362,8 @@ export function shouldRetireProcessAfterTurn(
   if (error.subtype === "quota_exceeded") return "quota";
   const kind = vendorFailureOf(error.message, vendor)?.kind;
   return kind === "auth" || kind === "account_blocked" || kind === "quota" ? kind : null;
+}
+
+export function canSteerPastPending(pending: PendingEntry[], entry: PendingEntry): boolean {
+  return !pending.length || (entry.source === "user" && pending.every(e => e.source === "system" && !e.rider));
 }

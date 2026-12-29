@@ -31,7 +31,6 @@ function fixture(...rules: ActiveTrigger[]) {
   const options = {
     load: vi.fn<Options["load"]>(() => [...active.values()]),
     log,
-    isTargetBusy: vi.fn<Options["isTargetBusy"]>(() => false),
     hasPendingMessage: vi.fn<Options["hasPendingMessage"]>(() => false),
     cwdOf: vi.fn<Options["cwdOf"]>(() => "/project"),
     commit: vi.fn<Options["commit"]>((item, change) => {
@@ -232,7 +231,7 @@ describe("resident commands", () => {
   it("includes buffered output exactly once in a retried breaker notice", async () => {
     const f = fixture(rule(1));
     f.runner.start();
-    f.options.isTargetBusy.mockReturnValue(true);
+    f.options.hasPendingMessage.mockReturnValue(true);
     f.jobs[0]!.onLine("first held line");
     for (const delay of [5000, 10000, 20000, 40000]) {
       await f.exit();
@@ -329,23 +328,23 @@ describe("resident commands", () => {
     expect(f.commits).toEqual([]);
   });
 
-  it("flushes when the PM goes idle, across a restart of the command, without polling while it is busy", async () => {
+  it("flushes when the previous wake settles, across a restart of the command, without polling while it is busy", async () => {
     const f = fixture(rule(1));
     f.runner.start();
-    f.options.isTargetBusy.mockReturnValue(true);
+    f.options.hasPendingMessage.mockReturnValue(true);
     f.jobs[0]!.onLine("one");
     await f.exit();
     await f.wait(5000);
-    expect(f.options.isTargetBusy).toHaveBeenCalledTimes(1);
+    expect(f.options.hasPendingMessage).toHaveBeenCalledTimes(1);
     f.jobs[1]!.onLine("two");
     await f.wait(HOUR);
-    expect(f.options.isTargetBusy).toHaveBeenCalledTimes(1);
+    expect(f.options.hasPendingMessage).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
-    f.options.isTargetBusy.mockReturnValue(false);
+    f.options.hasPendingMessage.mockReturnValue(false);
     f.options.hasPendingMessage.mockReturnValueOnce(true);
     f.runner.notifyTargetIdle(7);
     await f.wait(0);
-    expect(f.options.hasPendingMessage).not.toHaveBeenCalled();
+    expect(f.options.hasPendingMessage).toHaveBeenCalledTimes(1);
     f.runner.notifyTargetIdle(42);
     await f.wait(0);
     expect(f.commits).toHaveLength(0);

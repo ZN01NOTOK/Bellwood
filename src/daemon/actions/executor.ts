@@ -1,3 +1,4 @@
+import { PM_PRIORITY } from "../ledger/pm-delivery-class.ts";
 import { ACTION_RETRY, retryDelayMs } from "../../shared/actions.ts";
 import { ACTION_CONCURRENCY, ACTION_POLL_INTERVAL_MS } from "../../shared/limits.ts";
 import type {
@@ -34,6 +35,9 @@ ORDER BY CASE
   WHEN type = 'session.start' THEN 0
   WHEN type = 'session.send' AND (CASE WHEN json_valid(params) THEN json_extract(params, '$.rider') END) = 1 THEN 1
   WHEN type = 'session.send' AND (CASE WHEN json_valid(params) THEN json_extract(params, '$.recovery') END) = 1 THEN 2
+  WHEN type = 'session.send' AND json_valid(params) THEN 3 + coalesce((
+    SELECT ${PM_PRIORITY} FROM messages m JOIN agent_sessions s ON s.id=m.session_id
+    WHERE m.id=actions.params->>'$.messageId' AND s.role='pm' AND m.status='queued'), 0)
   ELSE 3
 END, next_attempt_at, id`;
 

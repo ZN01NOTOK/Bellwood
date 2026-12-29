@@ -489,8 +489,9 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     action: "add",
     cli: "trigger add",
     summary: "按时间、外部命令或内部事件提醒",
-    usage: `  ${hub} trigger add --name <名> --on <命令> [--once] [--max-per-hour <次数>] [--expires <时长>] [--graph <图编号> | --worker <编号>] --stdin
-  ${hub} trigger add --name <名> ${EVENT_USAGE} [--max-per-hour <次数>] [--expires <时长>] --stdin
+    usage: `  ${hub} trigger add --name <名> --on <命令> [--once] [--max-per-hour <次数>] [--expires <时长>] [--graph <图编号> | --worker <编号>] [--now | --batch] --stdin
+  ${hub} trigger add --name <名> ${EVENT_USAGE} [--max-per-hour <次数>] [--expires <时长>] [--now | --batch] --stdin
+    默认按批送到项目经理。--now 跳过合批等待，不打断当前轮；--batch 改回排队。随原通知附带的提醒跟原通知一起送。
     内部事件用 --event，不能混用 --on、--once、--graph 或 --worker。正文从标准输入读，提醒不增加授权。
     report 随有效交回提醒项目经理，review-result 随已核验的内部审查结果，turn-failed 随异常通知。原流程静默时不另发，--wake 可单独通知。
     worker-brief 随第一份任务说明提醒新 Worker。before-worker-start 在手动按组派工前返回提醒，尚未派出，重新判断后可按回执继续。
@@ -516,7 +517,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           --max-per-hour 限制外部命令每小时最多叫醒几次（默认 ${TRIGGER_MAX_PER_HOUR_DEFAULT}，可设 1 到 ${TRIGGER_MAX_PER_HOUR_CAP}），超出的不补发，下次叫醒时告诉我略过了几行。
                                                           --expires 是最多等多久，最长 ${formatDurationShort(TRIGGER_EXPIRES_MAX_MS)}；外部命令带 --once 或挂了图、Worker 时默认 ${formatDurationShort(TRIGGER_LINK_EXPIRES_DEFAULT_MS)}，其余不过期。
                                                           --graph / --worker 把它挂到图或 Worker 上：等待期间那一项不算等我处理；图结束或 Worker 收工后它自动结束`,
-    allowedFlags: ["name", "on", "once", "max-per-hour", "expires", "graph", "worker", "stdin", ...TRIGGER_EVENT_FLAGS],
+    allowedFlags: ["name", "on", "now", "batch", "once", "max-per-hour", "expires", "graph", "worker", "stdin", ...TRIGGER_EVENT_FLAGS],
     minPositionals: 0,
     maxPositionals: 0,
   }),
@@ -567,11 +568,11 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     action: "edit",
     cli: "trigger edit",
     summary: "原地修改触发器名称、条件、限制或正文",
-    usage: `  ${hub} trigger edit <编号> [--name <名>] [--on <命令>] [--max-per-hour <次数>] [--expires <时长>] [--stdin]
-  ${hub} trigger edit <编号> [--name <名>] [${EVENT_USAGE}] [--max-per-hour <次数>] [--expires <时长>] [--stdin]
+    usage: `  ${hub} trigger edit <编号> [--name <名>] [--on <命令>] [--max-per-hour <次数>] [--expires <时长>] [--now | --batch] [--stdin]
+  ${hub} trigger edit <编号> [--name <名>] [${EVENT_USAGE}] [--max-per-hour <次数>] [--expires <时长>] [--now | --batch] [--stdin]
     写 --event 会替换整组条件，保留的筛选、--wake 和 --check 也要重写。只改正文用 --stdin，原条件不变。事件与 --on 不能互转。脚本信任与联网风险见 ${hub} help trigger add。
                                                           原地修改（编号、历史记录和暂停状态不变）；至少给一项要改的，改了命令会马上按新命令重来`,
-    allowedFlags: ["name", "on", "max-per-hour", "expires", "stdin", ...TRIGGER_EVENT_FLAGS],
+    allowedFlags: ["name", "on", "now", "batch", "max-per-hour", "expires", "stdin", ...TRIGGER_EVENT_FLAGS],
     minPositionals: 1,
     maxPositionals: 1,
     positionalHint: "<编号>",

@@ -483,7 +483,7 @@ export function createLedgerMessages(
             // Recovery can write again without advancing the original input.
             const message = updated ?? getMessage(id);
             if (message?.sessionId === sessionId && message.meta?.triggerReminders) {
-              recordResultReceiptIn(db, p, message, now(), event.triggerReminders?.messageId === id ? event.triggerReminders.runIds : undefined);
+              recordResultReceiptIn(db, p, message, now(), event.triggerReminders?.messageId === id ? event.triggerReminders.runIds : event.triggerReminders?.earlier?.[id]);
             }
             if (updated !== undefined) transitioned++;
             onlyWaitingInputs &&= updated !== undefined && (isVisibleSystemInput(updated) || isChecklistReminder(updated));

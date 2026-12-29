@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REPORT_END, REPORT_START } from "../../../shared/worker.ts";
-import { MIN_WORKER_MAX_TIME_MS } from "../../../shared/limits.ts";
+import { MIN_WORKER_MAX_TIME_MS, PM_NOTICE_IDLE_MS } from "../../../shared/limits.ts";
 import { listActions } from "../../actions/index.ts";
 import { makeHarness } from "../../driver/test-helpers.ts";
 import { canDeliverSystemMessage, createSessionSendHandler } from "../../handlers.ts";
@@ -127,6 +127,7 @@ describe("PM notices from superseded Workers", () => {
         driver: t.driver, ledger: f.ledger,
         sessions: createSessionStore(f.db), tokens: { revoke: vi.fn() }, now: f.now,
       });
+      f.advance(PM_NOTICE_IDLE_MS);
       const delivery = handle(action);
       await entered.wait;
       const replacement = start();
@@ -171,6 +172,7 @@ describe("PM notices from superseded Workers", () => {
     expect(f.hub("worker.show", { workerId: worker.id }).data.worker.status).toBe("ended");
     expect(f.ledger.isSystemMessageCurrent?.(report.id)).toBe(true);
     const { deliver, send } = deliverThrough();
+    f.advance(PM_NOTICE_IDLE_MS);
     expect(await deliver(report.id)).toEqual({ kind: "done" });
     expect(send).toHaveBeenCalledWith(f.pm.sessionId, expect.objectContaining({ text: expect.stringContaining("Confirm rollout date?") }));
     start();
@@ -226,6 +228,7 @@ describe("PM notices from superseded Workers", () => {
     f.hub("worker.end", { workerId: id });
     const { deliver, send } = deliverThrough();
     expect(await deliver(timeout.id)).toMatchObject({ skipped: true });
+    f.advance(PM_NOTICE_IDLE_MS);
     expect(await deliver(failure.id)).toEqual({ kind: "done" });
     expect(send).toHaveBeenCalledOnce();
     expect(f.ledger.deliverySuffix!(f.pm.sessionId, [failure.id]).priority?.text).toContain("已收工");

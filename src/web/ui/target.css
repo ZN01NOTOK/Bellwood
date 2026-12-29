@@ -14,6 +14,7 @@
   --t-row-between: 0.125rem;
   --t-group-title-height: 1.75rem;
   --t-group-title-above: 0.75rem;
+  --t-group-title-project-above: 0.5rem;
   --t-group-title-fill: 1.5rem;
   --t-settings-row-min-height: 3rem;
   --t-settings-row-pad-x: 0.75rem;
@@ -461,6 +462,8 @@ button.t-row-main { cursor: pointer; }
 :is(button.t-row-main, .t-menu-row)::after { top: 100%; }
 .t-slot { display: grid; width: 1rem; height: 1rem; flex: none; place-items: center; }
 .t-row-name { margin-left: var(--t-row-gap); }
+/* Center the fixed Router label by its capitals, leaving room for overshoot inside the clipping box. */
+.t-slot:has(> [data-icon="Bell"]) + .t-row-name { text-box: trim-both cap alphabetic; padding-block: 0.125rem; }
 .t-row-end { display: flex; max-width: 12rem; align-items: center; margin-left: var(--t-row-gap); color: var(--t-soft); font: var(--t-type-note); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .t-row[data-needs-you] .t-row-name { font: var(--t-type-text-strong); }
 /* What opens nothing, and what is already over. A line that failed keeps its ink. */
@@ -473,14 +476,27 @@ button.t-row-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
 .t-row[data-selected] .t-row-main { --t-soft: var(--t-soft-selected); background: var(--t-selected); color: var(--t-ink); }
 .t-row[data-selected][data-rail] .t-row-main { background: var(--t-selected-row); box-shadow: var(--t-shadow-selected-row); }
 .t-row-actions { position: relative; display: flex; grid-column: 3 / -1; grid-row: 1; justify-self: end; margin: 0 0.125rem 0 var(--t-row-gap); }
+/* Project actions use the full row, including the gap between fills. */
+.t-row[data-project] { min-height: var(--t-icon-button-row); }
+.t-row[data-project] .t-row-actions { margin-block: calc(var(--t-row-between) / -2); }
+.t-row[data-project] :is([data-icon="Pin"], [data-icon="PinFilled"]) { width: var(--t-icon-small); height: var(--t-icon-small); stroke-width: var(--t-icon-thin); }
+:is(.t-row[data-project], .t-group[data-small]) .t-icon-button::after { content: ""; position: absolute; inset: 0; width: auto; height: auto; transform: none; }
 @media (hover: hover) {
   .t-row:not([data-selected]):hover button.t-row-main:not(:active, [aria-disabled="true"]) { background: var(--t-hover); }
   .t-row:not([data-phone], :hover, :has(:focus-visible, [aria-expanded="true"])) .t-row-actions { clip-path: inset(50%); }
-  .t-row:not([data-phone]):is(:hover, :has(:focus-visible, [aria-expanded="true"])):has(.t-row-actions) .t-row-end { visibility: hidden; }
+  .t-row:not([data-phone]):where(:hover, :has(:focus-visible, [aria-expanded="true"])):has(.t-row-actions) .t-row-end { visibility: hidden; }
 }
 .t-row[data-phone] .t-row-actions { grid-column: 4; margin-left: 0; }
 @media (hover: none) {
   .t-row .t-row-actions { grid-column: 4; margin-left: 0; }
+}
+@media (any-pointer: coarse) {
+  :is(.t-row[data-project], .t-group[data-small]) { --t-icon-button-row: max(44px, 2.75rem); }
+  .t-group[data-small] { height: var(--t-icon-button-row); }
+  .t-row[data-project] .t-row-actions { grid-column: 4; margin-left: 0; clip-path: none; }
+  /* The name track also includes the wider gap after the status slot. */
+  .t-row[data-project="with-device"] { grid-template-columns: auto minmax(0, 4fr) minmax(0, 3fr) auto; }
+  .t-row[data-project="with-device"] .t-row-main .t-row-end { min-width: 0; margin-left: 0.25rem; justify-content: flex-end; visibility: visible; }
 }
 
 .t-failed { display: flex; min-width: 0; flex: 1; align-items: center; }
@@ -496,8 +512,8 @@ button.t-row-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
   color: var(--t-ink);
   font: var(--t-type-text);
 }
-.t-group[data-small] { color: var(--t-soft); font: var(--t-type-small-title); }
-.t-group[data-small] .t-slot > svg { width: 0.875rem; height: 0.875rem; }
+.t-group[data-small] { margin-top: var(--t-group-title-project-above); color: var(--t-soft); font: var(--t-type-note); }
+.t-group[data-small] .t-slot > svg { width: var(--t-icon-small); height: var(--t-icon-small); stroke-width: var(--t-icon-thin); }
 .t-group[data-flush] { margin-top: 0; }
 /* The whole line takes the press, and only the name and its chevron are filled. */
 .t-group-toggle {

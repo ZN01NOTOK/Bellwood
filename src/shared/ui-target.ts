@@ -124,7 +124,7 @@ export const UI_TARGET = {
   rhythmRem: {
     // between is the slit that keeps the fills of two neighbors apart. It is part of height, so lists keep their pitch.
     row: { height: rem(32), padX: rem(12), gap: rem(10), between: rem(2) },
-    groupTitle: { height: rem(28), above: rem(12), fill: rem(24) },
+    groupTitle: { height: rem(28), above: rem(12), projectAbove: rem(8), fill: rem(24) },
     settingsRow: { minHeight: rem(48), padX: rem(12), groupGap: rem(24) },
     answerRow: { minHeight: rem(40), padX: rem(12), gap: rem(14) },
     checklistRow: { minHeight: rem(28), gap: rem(10) },
@@ -330,7 +330,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:text-by-role",
-    rule: "Text takes its size and weight from what it is, in the two fonts of FONT_STACKS. UI_TARGET.typeRem has one entry for each role. All text has the medium weight, and only titles, words that stand out and a count are semibold. title is the name of a panel or a window and the strongest text there is. text is everything in lists, columns, menus, fields, buttons, strips, Settings and Profile. textStrong is a row that needs you and the heading of a small window. note is a value at the end of a row and is only one step smaller than the name. smallTitle is a group title in the left column and the line over a usage bar. message is a conversation, a question, a confirmation and the message box. messageStrong is a heading or bold words in a reply and the current step of a checklist. code and badge are for code and a count. Color tells what matters more. ink is for a title, a name, a button, a heading, a question and an error. body is a little softer, for text that is read: a reply, your own message, what you write in the message box, code and the text of a file. soft is for what explains. Keep desktop text at 7:1 or higher on its actual surface, including selection and press. Keep historical information readable even when its control is unavailable. A menu is never larger than the list that it opens over.",
+    rule: "Text takes its size and weight from what it is, in the two fonts of FONT_STACKS. UI_TARGET.typeRem has one entry for each role. All text has the medium weight, and only titles, words that stand out and a count are semibold. title is the name of a panel or a window and the strongest text there is. text is everything in lists, columns, menus, fields, buttons, strips, Settings and Profile. textStrong is a row that needs you and the heading of a small window. note is a project group title or a value at the end of a row, one step smaller than the name. smallTitle is the line over a usage bar. message is a conversation, a question, a confirmation and the message box. messageStrong is a heading or bold words in a reply and the current step of a checklist. code and badge are for code and a count. Color tells what matters more. ink is for a title, a name, a button, a heading, a question and an error. body is a little softer, for text that is read: a reply, your own message, what you write in the message box, code and the text of a file. soft is for what explains. Keep desktop text at 7:1 or higher on its actual surface, including selection and press. Keep historical information readable even when its control is unavailable. A menu is never larger than the list that it opens over.",
     never: ["Regular weight", "A lighter weight for what explains a name", "A large name over small gray text", "A weight between 500 and 600", "A size or a weight for one screen"],
     retires: ["ui:semantic-type-roles"],
   },
@@ -354,7 +354,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:one-icon-set",
-    rule: "Icons are one set, drawn on a 16px grid with a 1.5px line at every size, or icon.thinPx for Copy under a reply and in the head of code, round caps and round joins, in one color. They look equally large side by side, so a round or six-sided shape fills as much of the grid as a tall one. One meaning has one icon on every screen. An icon names a thing or an action. Errors and notices have no icon, except the frame of target:pictures.",
+    rule: "Icons are one set, drawn on a 16px grid with a 1.5px line at every size, or icon.thinPx for project group icons, project pin buttons and Copy under a reply and in the head of code, round caps and round joins, in one color. They look equally large side by side, so a round or six-sided shape fills as much of the grid as a tall one. One meaning has one icon on every screen. An icon names a thing or an action. Errors and notices have no icon, except the frame of target:pictures.",
     never: ["An icon that changes color with a state", "A pattern or a decoration"],
     retires: [],
   },

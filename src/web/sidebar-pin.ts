@@ -60,12 +60,16 @@ export function useSidebarPin(groups: Groups, registry?: Registry) {
     focus.current = null;
     const { pointerType: type, clientX: x, clientY: y } = event;
     pointer.current = { type, blocked: false };
-    const last = guard.current;
-    if (!last || last.type !== type || event.button !== 0) return;
-    const { left, right, top, bottom } = last.rect;
-    if (performance.now() > last.until || x < left || x >= right || y < top || y >= bottom) return clear();
     const button = (event.target as Element).closest("button");
-    if (!button || rowOf(button, registry)?.key === last.row) return;
+    // Browsers can retarget a tap in the group gap to a nearby action.
+    const adjusted = registry && type === "touch" && button?.closest("section") && !button.contains(document.elementFromPoint(x, y));
+    if (!adjusted) {
+      const last = guard.current;
+      if (!last || last.type !== type || event.button !== 0) return;
+      const { left, right, top, bottom } = last.rect;
+      if (performance.now() > last.until || x < left || x >= right || y < top || y >= bottom) return clear();
+      if (!button || rowOf(button, registry)?.key === last.row) return;
+    }
     pointer.current.blocked = true;
     event.preventDefault();
     event.stopPropagation();

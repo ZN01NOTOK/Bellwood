@@ -9,6 +9,7 @@ import { SPACE_REM, UI_SCALE_ROOT_PX } from "../../src/shared/ui-tokens.ts";
 import { authCookieForContext, startWorkbench } from "../e2e/workbench-browser.ts";
 import { guardedClick } from "../ui-polish/screen-actions.ts";
 import { checkOutline, outlineChanges } from "./hig-outline.ts";
+import { checkDuplicateProjectTouch } from "./project-touch.ts";
 import { desktopSpec } from "../ui-polish/scan-spec.ts";
 import { runMachineChecks } from "../ui-polish/checks.ts";
 import { inPage } from "../ui-polish/in-page-api.ts";
@@ -99,6 +100,28 @@ void it("keeps project list labels and group icons still while hovering a pinned
     assert.ok(await list.getByRole("button", { name: "Unpin Pinned example" }).isVisible());
     assert.deepEqual(await sample(), before);
   }
+});
+
+void it("keeps duplicate pinned names and their actions visible on a narrow touch desktop", checkDuplicateProjectTouch);
+void it("keeps touch actions separate across the gap between project groups", async (t) => {
+  const bench = await startWorkbench();
+  t.after(() => bench.close());
+  const { pmId } = await bench.client.createPm({ name: "Touch example", persona: "" });
+  assert.ok((await bench.client.putJson(API_PATHS.pmPin(pmId), { pinned: true })).ok);
+  const page = await bench.browser.newPage({ hasTouch: true });
+  await page.context().addCookies([authCookieForContext(bench.origin, bench.client.cookie)]);
+  await page.goto(bench.origin);
+  const list = page.locator("nav[aria-label=Projects]");
+  const [pin, more, add] = await Promise.all(["Unpin Touch example", "More for Touch example", /New project manager on/]
+    .map(name => list.getByRole("button", { name }).boundingBox()));
+  assert.ok(pin && more && add);
+  for (const box of [pin, more, add]) assert.ok(box.width >= 44 && box.height >= 44);
+  assert.ok(pin.x + pin.width <= more.x && more.y + more.height < add.y);
+  const x = add.x + add.width / 2;
+  await page.touchscreen.tap(x, (more.y + more.height + add.y) / 2);
+  assert.ok(await list.isVisible() && !await page.getByRole("menu").isVisible());
+  await page.touchscreen.tap(x, add.y + 2);
+  await page.getByRole("dialog").waitFor();
 });
 
 async function openWork(page: Page) {

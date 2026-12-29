@@ -19,12 +19,13 @@ export interface RowProps extends Omit<React.ComponentProps<"button">, "type" | 
   selected?: boolean;
   /** The left column, where a selected row is lifted from the gray. */
   rail?: boolean;
+  project?: "plain" | "with-device";
   /** Already over: gray text. */
   over?: boolean;
 }
 
 /** One line of any list. Without onClick it is only shown. */
-export function Row({ name, state, icon: RowIcon, end, actions, selected = false, rail = false, over = false, disabled = false, className, onClick, ...props }: RowProps) {
+export function Row({ name, state, icon: RowIcon, end, actions, selected = false, rail = false, project, over = false, disabled = false, className, onClick, ...props }: RowProps) {
   const phone = useMobileShell();
   const inside = (
     <>
@@ -39,6 +40,7 @@ export function Row({ name, state, icon: RowIcon, end, actions, selected = false
       data-phone={phone || undefined}
       data-selected={selected || undefined}
       data-rail={rail || undefined}
+      data-project={project}
       data-over={over || undefined}
       data-needs-you={state === "needsYou" || undefined}
     >

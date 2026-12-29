@@ -36,6 +36,7 @@ export const ProjectRow = memo(function ProjectRow({ item, selected, floating, d
   return (
     <li ref={(node) => register(item, node)}>
       <Row
+        project={duplicate ? "with-device" : "plain"}
         name={name}
         state={state}
         selected={selected}
@@ -44,7 +45,7 @@ export const ProjectRow = memo(function ProjectRow({ item, selected, floating, d
         onClick={() => onPick({ device: key, id })}
         actions={pm && (
           <>
-            {pin && <TargetIconButton aria-label={`${verb} ${name}`} disabled={pinLocked} onClick={pin}>{pinned ? <PinFilled /> : <Pin />}</TargetIconButton>}
+            {pin && <TargetIconButton quiet={!pinned} aria-label={`${verb} ${name}`} disabled={pinLocked} onClick={pin}>{pinned ? <PinFilled /> : <Pin />}</TargetIconButton>}
             <Menu align="end" trigger={<TargetIconButton aria-label={`More for ${name}`}><MoreHorizontal /></TargetIconButton>}>
               {pin && <MenuItem name={verb} icon={pinned ? PinFilled : Pin} disabled={pinLocked} onSelect={pin} />}
               <MenuItem name="Open info" icon={Info} onSelect={() => onInfo(key, pm.id)} />

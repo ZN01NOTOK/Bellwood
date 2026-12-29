@@ -27,6 +27,7 @@ import type {
   TaskNodeKey,
   WorkerId,
   WorkerKind,
+  WorkerProgress,
   WorkerWorkspace,
 } from "./domain.ts";
 import type {
@@ -238,6 +239,7 @@ export interface ConversationSnapshot {
   workerEnded?: boolean;
   workerLine?: WorkerLineSummary;
   workerBranch?: string | null;
+  progress?: WorkerProgress;
   workerWorkspace?: WorkerWorkspace;
   workerKind?: WorkerKind;
   workerGroup?: string;

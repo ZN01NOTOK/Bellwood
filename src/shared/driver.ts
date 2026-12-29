@@ -39,11 +39,6 @@ export interface DriverSendInput {
   prefixes?: string[];
   resend?: boolean;
   recovery?: boolean;
-  /**
-   * A rider never starts a turn on its own: the driver writes it into the running turn when it can steer now,
-   * otherwise keeps it queued until the next batch the session sends, which then carries it ahead of its own text.
-   */
-  rider?: true;
   /** Non-steer drivers cancel the active turn and continue on the same session with this input. */
   interruptIfBusy?: true | "decision";
 }

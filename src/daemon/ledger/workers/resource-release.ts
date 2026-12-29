@@ -1,7 +1,6 @@
 import type { Driver } from "../../../shared/driver.ts";
 import { MAX_PENDING_WORKER_EXITS, WORKER_RELEASE_RETRY_MS } from "../../../shared/limits.ts";
 import type { Db } from "../../store/index.ts";
-import { CHECKLIST_REMINDER_SQL } from "../checklist-reminders.ts";
 import type { LedgerContext, Pending } from "../context.ts";
 import type { createExitEvidence, Execution } from "./exit-evidence.ts";
 import { tryReleaseIn } from "./resources.ts";
@@ -20,10 +19,7 @@ export function retryRelease(attempt: ReleaseAttempt, recheck: (id: number) => v
 function hasWork(db: Db, e: Execution) {
   return !!db.get(`SELECT 1 FROM actions WHERE status IN ('pending','running') AND json_valid(params) AND (
       (type IN ('worktree.create','worktree.sync') AND json_extract(params,'$.workerId')=?)
-      OR (type IN ('session.start','session.send') AND json_extract(params,'$.sessionId')=?
-        AND NOT (type='session.send' AND json_extract(params,'$.rider') IS 1 AND EXISTS (
-          SELECT 1 FROM messages WHERE id=json_extract(actions.params,'$.messageId') AND session_id=? AND ${CHECKLIST_REMINDER_SQL}
-        )))) LIMIT 1`, e.workerId, e.sessionId, e.sessionId);
+      OR (type IN ('session.start','session.send') AND json_extract(params,'$.sessionId')=?)) LIMIT 1`, e.workerId, e.sessionId);
 }
 
 export function createResourceRelease(db: Db, evidence: Evidence, deps: {

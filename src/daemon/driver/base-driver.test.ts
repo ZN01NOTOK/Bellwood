@@ -1093,14 +1093,14 @@ describe("PM group reminders through the shared delivery queue", () => {
     }
   });
 
-  it.each(["read error", "stale end"])("restores the opening brief and rider after a %s", async mode => {
+  it.each(["read error", "stale end"])("restores the opening brief after a %s", async mode => {
     const id = f.finish();
     const { ledger, pm } = f;
     let fail = mode === "read error";
     const promptFile = join(f.root, "prompt");
     writeFileSync(promptFile, "Check");
     const t = makeHarness({ driver: {
-      canDeliverSystemMessage: (sid, mid) => mid === 999 || canDeliverSystemMessage(ledger, sid, mid),
+      canDeliverSystemMessage: (sid, mid) => canDeliverSystemMessage(ledger, sid, mid),
       prepareLaunch: async () => {
         if (mode === "stale end") f.hub("group.set", { groupId: 1, status: "closed", requestId: "close" });
         return { promptFile, fingerprint: "", env: {} };
@@ -1113,7 +1113,6 @@ describe("PM group reminders through the shared delivery queue", () => {
     } });
     t.addSession({ id: pm.sessionId });
     try {
-      await t.driver.send(pm.sessionId, { source: "system", messageIds: [999], rider: true, text: "RIDER" });
       const input = { source: "system" as const, messageIds: [id], text: ledger.getMessage(id)!.text };
       if (fail) await expect(t.driver.send(pm.sessionId, input)).rejects.toThrow("read failed");
       else await t.driver.send(pm.sessionId, input);
@@ -1124,7 +1123,7 @@ describe("PM group reminders through the shared delivery queue", () => {
       await t.waitFor("turn.ended");
       expect(t.stdinTexts()).toHaveLength(1);
       const wire = t.stdinBlocks().flat().join("\n");
-      for (const part of ["RIDER", "BRIEF"]) expect(wire.split(part)).toHaveLength(2);
+      expect(wire.split("BRIEF")).toHaveLength(2);
       expect(wire.includes(hint)).toBe(mode === "read error");
       expect(wire.includes("CONTROL")).toBe(mode === "stale end");
     } finally { await t.cleanup(); }

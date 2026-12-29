@@ -2,11 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { agentSeatOf } from "../shared/agent-seat.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import type { AgentVendor } from "../shared/vendors.ts";
 import { checklistPromptTool } from "../vendors/_common/checklist.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
-import { checklistReminderNote, checklistRuleSection } from "./prompt.ts";
+import { buildSystemPrompt, checklistRuleSection } from "./prompt.ts";
 import { noProjectContext, systemPromptOf, workerContext } from "./test-helpers.ts";
 
 let dir: string;
@@ -75,18 +76,14 @@ describe(checklistRuleSection.name, () => {
   });
 });
 
-describe(checklistReminderNote.name, () => {
-  it.each(VENDORS)("%s: a system note naming the same tool as the section", (id, spec) => {
-    const note = checklistReminderNote(id);
-    expect(note.startsWith("【系统】")).toBe(true);
-    expect(note).toContain(checklistPromptTool(spec).tool);
-    expect(note).not.toContain("\n");
-    expect(checklistReminderNote(id)).toBe(note);
+it("keeps the native checklist without advertising a socket unavailable to the Linux read-only sandbox", () => {
+  const seat = agentSeatOf(workerContext({ readonly: true }), dir);
+  const prompt = (platform: NodeJS.Platform) => buildSystemPrompt(seat, "claude", {
+    cwd: dir, runtime: { platform, sandbox: { kind: "vendor_native_readonly" }, capabilities: { mode: "none" } },
   });
-
-  it("does not say this turn, because it may arrive with the next message", () => {
-    for (const spec of VENDOR_LIST) expect(checklistReminderNote(spec.id)).not.toContain("这一轮你");
-  });
+  expect(prompt("linux")).toContain(checklistRuleSection("claude"));
+  expect(prompt("linux")).not.toMatch(/`hub(?: |`)/u);
+  expect(prompt("darwin")).toContain("`hub status`");
 });
 
 describe("Antigravity uses its built-in update_steps tool", () => {

@@ -414,7 +414,6 @@ export function createLedgerHandover(
       );
     }
     // Held messages move to the new session; the driver prepends the opening brief to the first one.
-    messages.stopChecklistReminderIn(p, old.id);
     const held = db.all<MessageDbRow>(HELD_MESSAGES_SQL, conversationId, old.id);
     for (const message of held) {
       deletePendingSessionSend(db, old.id, message.id);

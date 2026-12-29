@@ -26,7 +26,7 @@ beforeEach(() => {
   db = openTestDb();
   now = 10_000;
   changes = [];
-  ledger = createLedger(db, { now: () => now, pmHomeRoot: join(dir, "state", "pm-home"), dataHome: join(dir, "state"), userHome: dir });
+  ledger = createLedger(db, { osSandboxed: () => true, now: () => now, pmHomeRoot: join(dir, "state", "pm-home"), dataHome: join(dir, "state"), userHome: dir });
   pm = ledger.createPm({ name: "Checklist test", persona: "" });
   ledger.onChange((change) => changes.push(change));
 });

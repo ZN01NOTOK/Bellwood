@@ -188,7 +188,6 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       this.busy(st) &&
       st.starting === null &&
       !st.stopRequested &&
-      !entry.rider &&
       !this.composer.isCommand(entry.text)
     );
   }
@@ -214,7 +213,6 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       text: input.text,
       prefixes: [...(input.prefixes ?? [])],
       resend: input.resend ?? false,
-      ...(input.rider ? { rider: true } : {}),
     };
     const parts = entryParts(entry);
     const previewBlocks = normalizeAcpUserBlocks(this.composer.buildUserContent(parts.prefixes, parts.text));
@@ -360,8 +358,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       processing: false,
       source: taken.source,
       includeDeliverySuffix: true,
-      riders: taken.riders,
-      entries: taken.entries,
+      notice: taken.notice,
     };
   }
 
@@ -468,7 +465,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       delete batch.agenda;
       delete batch.memoryReminder;
     }
-    const notice = batch.entries?.find(entry => entry.admitNotice);
+    const notice = batch.notice;
     let bytes = priority || notice ? blocksBytes(baseBlocks, suffix, systemBlock) : 0;
     if (priority && !priority.required && bytes > vendorCap && blocksBytes(baseBlocks, "", systemBlock) <= vendorCap) {
       this.logSession(st.id, `message ${batch.messageIds.at(-1)}: omitted priority suffix (${bytes} bytes exceeds ${vendorCap})`);
@@ -484,7 +481,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       if (notice?.firstNotice && notice.messageIds.length > 1) {
         // Only the head is retried here. The ledger still owns each remaining send action.
         this.dropBatch(st, batch);
-        st.pending.unshift(...(batch.riders ?? []), {
+        st.pending.unshift({
           ...notice, ...notice.firstNotice, messageIds: [notice.messageIds[0]!], firstNotice: undefined,
         });
         const single = this.takeBatch(st);

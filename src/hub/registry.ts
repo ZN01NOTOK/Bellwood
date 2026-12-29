@@ -398,7 +398,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     action: "list",
     cli: "worker list",
     summary: "列出未收工和最近收工的 Worker",
-    usage: `  ${hub} worker list [--vendor <厂商>] [--role <角色>]         我派出去的 Worker（未收工的和最近收工的）：状态、角色、在哪干活、厂商、模型和思考程度`,
+    usage: `  ${hub} worker list [--vendor <厂商>] [--role <角色>]         我派出去的 Worker（未收工的和最近收工的）：状态、清单进度、角色、在哪干活、厂商、模型和思考程度`,
     allowedFlags: ["vendor", "role"],
     minPositionals: 0,
     maxPositionals: 0,
@@ -410,7 +410,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     action: "show",
     cli: "worker show",
     summary: "查看单个 Worker 状态、任务或汇报原文",
-    usage: `  ${hub} worker show <编号> [--task | --report [N]]            一个 Worker 现在的情况：状态、在干什么、这一轮和上一轮、进程、分支和 PR；
+    usage: `  ${hub} worker show <编号> [--task | --report [N]]            一个 Worker 现在的情况：状态、在干什么、清单进度、这一轮和上一轮、进程、分支和 PR；
                                                           --task 只出任务说明原文，--report [N] 只出第 N 轮汇报原文（N 同 search 里的“汇报 #N”，不写就是最新一轮）`,
     allowedFlags: ["task", "report"],
     minPositionals: 1,

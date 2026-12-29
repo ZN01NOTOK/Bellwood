@@ -18,8 +18,7 @@ import type { UserMessageMeta } from "../../shared/attachments.ts";
 import { mergeDeliverables, type Deliverable, type HubFileArg } from "../../shared/deliverables.ts";
 import { agentMessageDedupeKey, canTransitionMessage, formatSteerInterruptedNotice, isChecklistReminder, normalizeHealthVendor, systemMessageDedupeKey, userMessageDedupeKey } from "../../shared/domain.ts";
 import type { AgentRole, AgentSessionRow, AskMeta, BlockerRef, ConversationId, GateRef, Message, MessageId, MessageStatus, SessionId, SystemMessageMeta } from "../../shared/domain.ts";
-import type { AgentChecklistEvent, BackgroundChangedEvent, DriverEvent, SessionExitedEvent } from "../../shared/driver.ts";
-import type { HubChecklistRequest } from "../../shared/hub-checklist.ts";
+import type { BackgroundChangedEvent, DriverEvent, SessionExitedEvent } from "../../shared/driver.ts";
 import { ConversationNotFoundError } from "../../shared/ledger.ts";
 import type { ComposerTarget, PostUserMessageInput, PostUserMessageResult, StopId } from "../../shared/ledger.ts";
 import { shouldApplyLiveDelivery, shouldApplyLiveToolStart } from "./stop-settlement.ts";
@@ -158,7 +157,6 @@ export interface LedgerMessagesOptions {
   afterUserStop?: (p: Pending, session: AgentSessionRow) => void;
   nextStopId?: () => StopId;
   turns: () => ChecklistTurns;
-  onHubChecklist?: (p: Pending, session: AgentSessionRow, event: AgentChecklistEvent) => void;
 }
 
 function insertAgentMessage(
@@ -419,18 +417,6 @@ export function createLedgerMessages(
     insertSystemMessageIn(ctx, p, conversationId, meta, text);
 
   const checklist = createLedgerChecklist(ctx, (p, session, fields) => insertAgentMessage(ctx, p, session, fields) !== null, options.turns);
-  const checklistFromHub = (p: Pending, session: AgentSessionRow, request: HubChecklistRequest) => {
-    const event = checklist.fromHub(p, session, request);
-    options.onHubChecklist?.(p, session, event);
-  };
-
-  const stopChecklistReminderIn = (p: Pending, id: SessionId): void => {
-    const rows = db.all<{ id: MessageId }>(
-      `SELECT id FROM messages WHERE session_id = ? AND status IN ('queued', 'delivered', 'processing') AND ${CHECKLIST_REMINDER_SQL}`, id,
-    );
-    for (const row of rows) transition(p, row.id, "stopped");
-  };
-
   const keptAfterShutdown = (session: AgentSessionRow, id: MessageId) => {
     const row = db.get<Pick<MessageDbRow, "sender">>("SELECT sender FROM messages WHERE id = ?", id);
     return row !== undefined && resumesAfterShutdown(db, session, row.sender);
@@ -469,7 +455,7 @@ export function createLedgerMessages(
           transition(p, id, "queued", null, sessionId);
           enqueue(p, {
             type: "session.send",
-            params: { sessionId, messageId: id, executionId: event.executionId, source: message.sender === "system" ? "system" : "user", ...(isChecklistReminder(message) ? { rider: true } : {}) },
+            params: { sessionId, messageId: id, executionId: event.executionId, source: message.sender === "system" ? "system" : "user" },
           });
         }
         return;
@@ -487,7 +473,7 @@ export function createLedgerMessages(
               recordResultReceiptIn(db, p, message, now(), event.triggerReminders?.messageId === id ? event.triggerReminders.runIds : event.triggerReminders?.earlier?.[id]);
             }
             if (updated !== undefined) transitioned++;
-            onlyWaitingInputs &&= updated !== undefined && (isVisibleSystemInput(updated) || isChecklistReminder(updated));
+            onlyWaitingInputs &&= updated !== undefined && isVisibleSystemInput(updated);
           }
           const hasActive = transitioned > 0 || db.get(`SELECT 1 AS x FROM messages WHERE session_id = ? AND status IN ${ACTIVE_MESSAGE_STATUSES} LIMIT 1`, sessionId) !== undefined;
           if (!shouldApplyLiveDelivery(event.messageIds.length, transitioned, hasActive)) return;
@@ -811,8 +797,6 @@ export function createLedgerMessages(
     transition,
     applyEvent,
     checklist,
-    checklistFromHub,
-    stopChecklistReminderIn,
     settleTurn,
     recordSteerInterrupted: recordSteerInterruptedIn.bind(null, ctx),
     insertSystemMessage,

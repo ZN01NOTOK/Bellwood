@@ -578,7 +578,7 @@ export function createLedgerHubCommands(
     if (command === "checklist") {
       const request = hubChecklistRequestSchema.safeParse(args);
       if (!request.success) throw fail("invalid", `进度清单参数不对。\n用法：\n${HUB_CHECKLIST_USAGE}`);
-      messages.checklistFromHub(p, session, request.data);
+      messages.checklist.fromHub(p, session, request.data);
       return { text: "已更新进度清单", data: null };
     }
     if (session.role === "worker") {

@@ -1,7 +1,7 @@
 import { PM_NOTICE_BATCH_CHARS, PM_NOTICE_BUSY_MS, PM_NOTICE_IDLE_MS, QUEUED_RECHECK_MS } from "../../shared/limits.ts";
 import type { Db } from "../store/index.ts";
 
-// Lifecycle inputs and checklist riders have their own admission rules.
+// Lifecycle inputs and legacy checklist reminders have their own admission rules.
 export const PM_PRIORITY = `CASE
   WHEN m.sender='user' THEN 0
   WHEN m.sender!='system' OR NOT json_valid(m.meta) THEN NULL

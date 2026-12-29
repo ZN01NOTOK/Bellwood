@@ -2285,7 +2285,7 @@ describe("AcpSessionDriver steerInterrupt (Cancel-and-Continue)", () => {
     expect((prompts[1]!.blocks as string[]).join("\n")).toContain("打断并续发");
   });
 
-  it("防误伤边界：system、rider、斜杠命令与未设 interruptIfBusy 永不触发 session/cancel", async () => {
+  it("防误伤边界：system、斜杠命令与未设 interruptIfBusy 永不触发 session/cancel", async () => {
     const h = track(
       makeAcpHarness({
         script: {
@@ -2303,7 +2303,6 @@ describe("AcpSessionDriver steerInterrupt (Cancel-and-Continue)", () => {
     await h.waitFor("message.processing");
 
     await h.driver.send(row.id, { messageIds: [652 as never], source: "system", text: "【系统】后台通知", interruptIfBusy: true });
-    await h.driver.send(row.id, { messageIds: [653 as never], source: "system", text: "【系统】清单提醒", rider: true, interruptIfBusy: true });
     await h.driver.send(row.id, { messageIds: [654 as never], source: "user", text: "/compact", interruptIfBusy: true });
     await h.driver.send(row.id, { messageIds: [655 as never], source: "user", text: "不带标记的排队消息" });
 

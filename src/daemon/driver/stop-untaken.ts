@@ -9,7 +9,7 @@ export function untakenReleaseCause(closing: ClosingReason | SessionExitReason |
 }
 
 export function untakenReleaseEvents(
-  items: ReadonlyArray<Pick<BaseBatch, "messageIds" | "source" | "riders">>,
+  items: ReadonlyArray<Pick<BaseBatch, "messageIds" | "source">>,
   cause: UntakenReleaseCause,
   at: number,
 ): DriverEvent[] {
@@ -17,8 +17,7 @@ export function untakenReleaseEvents(
   const requeued: MessageId[] = [];
   for (const item of items) {
     const cancelUser = cause === "user_stop" && item.source === "user";
-    const riders = item.riders?.flatMap((entry) => entry.messageIds) ?? [];
-    for (const id of item.messageIds) (cancelUser && !riders.includes(id) ? cancelled : requeued).push(id);
+    for (const id of item.messageIds) (cancelUser ? cancelled : requeued).push(id);
   }
   return [
     ...(cancelled.length > 0 ? [{ type: "message.cancelled" as const, messageIds: cancelled, reason: "stop" as const, at }] : []),

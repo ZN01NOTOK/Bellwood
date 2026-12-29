@@ -3,7 +3,6 @@ import type { MessageId, SessionId } from "../../shared/domain.ts";
 import { isAgentVendor } from "../../shared/vendors.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { getAgentSession, type Db } from "../store/index.ts";
-import type { createChecklistReminders } from "./checklist-reminders.ts";
 import type { createLedgerHandover } from "./handover.ts";
 import type { LedgerMessages } from "./messages.ts";
 import type { LedgerProjectCatalog } from "./project-catalog.ts";
@@ -17,7 +16,6 @@ interface SettlementDeps {
   reportHealthIn: LedgerContext["reportHealthIn"];
   turns: LedgerTurns;
   messages: LedgerMessages;
-  reminders: ReturnType<typeof createChecklistReminders>;
   workers: LedgerWorkers;
   handover: ReturnType<typeof createLedgerHandover>;
   triggers: Pick<LedgerTriggers, "afterDriverEvent">;
@@ -26,7 +24,7 @@ interface SettlementDeps {
 }
 
 export function createTurnReceiptSettlement(db: Db, deps: SettlementDeps): TurnCompletionEffects["apply"] {
-  const { turns, messages, reminders, workers, handover, triggers, projectCatalog } = deps;
+  const { turns, messages, workers, handover, triggers, projectCatalog } = deps;
   return (p, receipt, facts, previousRun) => {
     if (deps.workerExit?.gate.original(receipt.sessionId, receipt.event.executionId) === false) return;
     const session = getAgentSession(db, receipt.sessionId);
@@ -46,7 +44,6 @@ export function createTurnReceiptSettlement(db: Db, deps: SettlementDeps): TurnC
     const event = { ...receipt.event, messageIds: settled.inputs.map((input) => input.messageId) };
     messages.recordSteerInterrupted(p, session, event);
     messages.settleTurn(p, session);
-    reminders.observe(p, session, event);
     workers.settleTurn(p, session, event, facts.worker, previousRun, settled);
     if (previousRun) workers.backgroundWaits.recoverSessionIn(p, session.id);
     handover.afterDriverEvent(p, session, event);

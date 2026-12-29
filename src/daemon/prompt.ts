@@ -203,11 +203,6 @@ export function checklistRuleSection(vendor: string): string {
 用 \`${HUB_CHECKLIST_COMMAND} set "步骤一" "步骤二"\` 列出整张清单，第一项自动开始。用 \`${HUB_CHECKLIST_COMMAND} start <编号>\` 开始一项，用 \`${HUB_CHECKLIST_COMMAND} done <编号>\` 完成一项，用 \`${HUB_CHECKLIST_COMMAND} cancel <编号>\` 取消一项。编号从 1 开始。`;
 }
 
-export function checklistReminderNote(vendor: string): string {
-  const { tool } = checklistPromptTool(specOf(vendor));
-  return `【系统】刚才改文件或连续跑命令时漏列了进度清单。如果这项工作还在继续，先用 ${tool} 补上整张清单再接着做。接下来如果要改文件或跑多条命令，也先列清单。`;
-}
-
 function identitySection(kind: AgentSeatKind, vendor: AgentVendor): string {
   switch (kind) {
     case "pm":
@@ -314,6 +309,7 @@ export interface RuntimeWorkspaceBoundary {
 }
 
 export interface RuntimeEnvironmentBoundary {
+  readonly platform?: NodeJS.Platform;
   readonly workspace?: RuntimeWorkspaceBoundary;
   readonly sandbox: SandboxBoundary;
   readonly capabilities?: CapabilitiesBoundary;
@@ -466,7 +462,7 @@ function runtimeReadRestrictionLine(seatKind: Exclude<AgentSeatKind, "pm">, sand
   return `- 读取限制：${dataDir}由沙箱策略禁读，不要尝试访问。`;
 }
 
-function runtimeCapabilitiesLine(capabilities: CapabilitiesBoundary, readonly: boolean, vendor?: AgentVendor): string {
+function runtimeCapabilitiesLine(capabilities: CapabilitiesBoundary, readonly: boolean, vendor?: AgentVendor, hubAvailable = true): string {
   if (vendor !== undefined && !vendorSupportsAnyCapabilityIsolation(vendor)) {
     const label = vendorSpec(vendor).label;
     const readonlySuffix = readonly ? "（只读模式下外部 MCP 仅放行只读工具）" : "";
@@ -481,7 +477,7 @@ function runtimeCapabilitiesLine(capabilities: CapabilitiesBoundary, readonly: b
   }
   if (capabilities.mode === "none") {
     const localOps = readonly ? "只读查看、只读命令" : "工作区文件操作、终端";
-    return `- 外接能力：本次未挂载任何外部 MCP、Skill 或连接器（${localOps}与 \`${HUB}\` 照常，不要尝试调用外部 MCP 或外部 Skill）。`;
+    return `- 外接能力：本次未挂载任何外部 MCP、Skill 或连接器（${localOps}${hubAvailable ? `与 \`${HUB}\`` : ""} 照常，不要尝试调用外部 MCP 或外部 Skill）。`;
   }
   if (capabilities.mounted.length === 0) {
     const blockedText = capabilities.blocked.length > 0 ? `（${capabilities.blocked.join("、")}）` : "";
@@ -491,6 +487,10 @@ function runtimeCapabilitiesLine(capabilities: CapabilitiesBoundary, readonly: b
   const readonlySuffix = readonly && hasMcpOrConnector ? "（只读模式下外部 MCP 仅放行只读工具）" : "";
   const blockedNote = capabilities.blocked.length > 0 ? `；${capabilities.blocked.join("、")} 在项目设置中未开启，未挂载` : "";
   return `- 外接能力：仅挂载 ${capabilities.mounted.join("、")}${readonlySuffix}${blockedNote}；其余外部 MCP、Skill 与连接器均未挂载。`;
+}
+
+function workerHubAvailable(kind: AgentSeatKind, vendor: AgentVendor | undefined, runtime?: RuntimeEnvironmentBoundary): boolean {
+  return !(kind === "worker_readonly" && vendor === "claude" && runtime?.sandbox.kind === "vendor_native_readonly" && (runtime.platform ?? process.platform) === "linux");
 }
 
 export function renderRuntimeEnvironmentLines(
@@ -503,7 +503,7 @@ export function renderRuntimeEnvironmentLines(
     runtimeWriteBoundaryLine(runtime.workspace, runtime.sandbox),
     runtimeReadRestrictionLine(seatKind, runtime.sandbox),
     sandboxPlatformLimitLine(runtime.sandbox),
-    runtime.capabilities === undefined ? null : runtimeCapabilitiesLine(runtime.capabilities, readonly, vendor),
+    runtime.capabilities === undefined ? null : runtimeCapabilitiesLine(runtime.capabilities, readonly, vendor, workerHubAvailable(seatKind, vendor, runtime)),
   ].filter((line): line is string => line !== null);
 }
 
@@ -600,9 +600,9 @@ export function formatMemoryListing(paths: string[], truncated: boolean): string
   return lines.join("\n");
 }
 
-/** Sections 1 and 2 depend only on the seat kind and vendor, so every agent of a kind shares them as one cached prefix. */
 export function buildSystemPrompt(seat: AgentSeat, vendor: AgentVendor, env: SystemPromptEnv, listing = ""): string {
-  const sections = [identitySection(seat.kind, vendor), renderHubManual(seat.kind, vendor), workspaceSection(seat, vendor, env), memorySection(seat), listing || null];
+  const manual = workerHubAvailable(seat.kind, vendor, env.runtime) ? renderHubManual(seat.kind, vendor) : null;
+  const sections = [identitySection(seat.kind, vendor), manual, workspaceSection(seat, vendor, env), memorySection(seat), listing || null];
   return sections.filter((s) => s !== null).join("\n\n") + "\n";
 }
 

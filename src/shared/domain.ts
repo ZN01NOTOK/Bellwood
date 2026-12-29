@@ -139,7 +139,16 @@ export type WorkerStatus = (typeof WORKER_STATUSES)[number];
 export const WORKER_WORKSPACES = ["worktree", "main"] as const;
 export type WorkerWorkspace = (typeof WORKER_WORKSPACES)[number];
 
+export interface WorkerProgress {
+  current: string | null;
+  done: number;
+  total: number;
+  updatedAt: number;
+  fromTurn: "current" | "previous";
+}
+
 export interface WorkerRecord {
+  progress?: WorkerProgress;
   id: WorkerId;
   projectId: ProjectId | null;
   pmId: PmId;

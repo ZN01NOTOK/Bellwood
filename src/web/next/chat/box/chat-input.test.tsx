@@ -96,6 +96,69 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("long drafts", () => {
+  it("shows the last line after input and composition, leaving edits in the middle alone", () => {
+    show();
+    const field = box();
+    field.focus();
+    let height = 300;
+    Object.defineProperties(field, { scrollHeight: { get: () => height }, clientHeight: { value: 200 } });
+    type("first\nlast\n");
+    expect(field.scrollTop).toBe(100);
+    fireEvent.compositionStart(field);
+    height = 325;
+    type("first\nlast\n尾");
+    expect(field.scrollTop).toBe(100);
+    fireEvent.compositionEnd(field);
+    expect(field.scrollTop).toBe(125);
+    field.scrollTop = 40;
+    fireEvent.change(field, { target: { value: "first!\nlast\n尾", selectionStart: 6, selectionEnd: 6 } });
+    expect(field.scrollTop).toBe(40);
+    expect(field.selectionStart).toBe(6);
+  });
+
+  it("follows reflow only at the end, even when scrolling up leaves the caret there", () => {
+    type Resize = (entries: { target: Element; contentRect: { width: number; height: number } }[]) => void;
+    const callbacks = new Set<Resize>();
+    vi.stubGlobal("ResizeObserver", class {
+      readonly callback: Resize;
+      constructor(callback: Resize) { this.callback = callback; }
+      observe(node: Element) { if (node instanceof HTMLTextAreaElement) callbacks.add(this.callback); }
+      disconnect() { callbacks.delete(this.callback); }
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    show();
+    const field = box();
+    field.focus();
+    let height = 300;
+    Object.defineProperties(field, { scrollHeight: { get: () => height }, clientHeight: { value: 200 } });
+    type("first\nlast");
+    const resize = (queuedScroll = false) => {
+      height += 50;
+      if (queuedScroll) fireEvent.scroll(field);
+      const entry = { target: field, contentRect: { width: 400, height: 200 } };
+      act(() => { for (const callback of callbacks) callback([entry]); });
+    };
+    field.scrollTop = 100;
+    fireEvent.scroll(field);
+    resize();
+    expect(field.scrollTop).toBe(150);
+    resize(true);
+    expect(field.scrollTop).toBe(200);
+    field.scrollTop = 120;
+    fireEvent.scroll(field);
+    resize();
+    expect(field.selectionStart).toBe(field.value.length);
+    expect(field.scrollTop).toBe(120);
+    field.scrollTop = 250;
+    fireEvent.scroll(field);
+    field.setSelectionRange(2, field.value.length);
+    resize();
+    expect(field.scrollTop).toBe(250);
+    expect(field.selectionStart).toBe(2);
+  });
+});
+
 describe("sending", () => {
   it("sends what is there once, with the spaces around it cut off", () => {
     const { commands } = show();

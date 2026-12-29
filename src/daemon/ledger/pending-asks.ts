@@ -1,7 +1,7 @@
-import { askOf, type MessageId, type PmId, type RouterItemId, type TaskGraphId, type TaskNodeKey } from "../../shared/domain.ts";
+import { askOf, type AskMeta, type MessageId, type PmId, type RouterItemId, type TaskGraphId, type TaskNodeKey } from "../../shared/domain.ts";
 import type { HubArgs, HubResult } from "../../shared/hub.ts";
 import { ASK_LIST_MAX, DELIVERABLES_PER_CARD_MAX, MAX_PENDING_ASKS_PER_PM, WAITING_ASK_QUESTION_CHARS } from "../../shared/limits.ts";
-import { formatAskDetail, formatPendingAskList, type AskDetail, type PendingAsk } from "../../shared/pending-asks.ts";
+import { formatAskDetail, formatPendingAskList, type AskDetail, type AskStatus, type PendingAsk } from "../../shared/pending-asks.ts";
 import type { RouterDecisionItem } from "../../shared/router.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
@@ -87,9 +87,21 @@ function askMessageOf(db: Db, pmId: PmId, messageId: MessageId | null) {
   return row === undefined ? null : { message: row, ask: askOf({ sender: "agent", meta: parseMessageMeta("text", row.meta) }) };
 }
 
+export function routerAskStatus(item: RouterDecisionItem): AskStatus {
+  const resolution = item.resolution;
+  return item.status === "pending" ? { state: "waiting" } : item.status === "resolved"
+      ? { state: "answered", choice: resolution?.chosenOption ?? null, note: resolution?.note || null, at: resolution?.resolvedAt ?? item.updatedAt }
+      : { state: "closed", at: item.updatedAt };
+}
+
+export function stepAskStatus(ask: AskMeta, updatedAt: number): AskStatus {
+  return ask.closed ? { state: "closed", at: updatedAt } : ask.answered
+      ? { state: "answered", choice: ask.chosenOption ?? null, note: ask.answerNote ?? null, at: updatedAt }
+      : { state: "waiting" };
+}
+
 function independentDetailOf(db: Db, pmId: PmId, item: RouterDecisionItem): AskDetail {
   const original = askMessageOf(db, pmId, item.askMessageId);
-  const resolution = item.resolution;
   return {
     source: { kind: "ask", itemId: item.id },
     messageId: original?.message.id ?? null,
@@ -98,9 +110,7 @@ function independentDetailOf(db: Db, pmId: PmId, item: RouterDecisionItem): AskD
     recommended: original?.ask?.recommended ?? null,
     deliverables: (original?.ask?.deliverables ?? item.deliverables ?? []).slice(0, DELIVERABLES_PER_CARD_MAX),
     askedAt: original?.message.created_at ?? item.createdAt,
-    status: item.status === "pending" ? { state: "waiting" } : item.status === "resolved"
-      ? { state: "answered", choice: resolution?.chosenOption ?? null, note: resolution?.note || null, at: resolution?.resolvedAt ?? item.updatedAt }
-      : { state: "closed", at: item.updatedAt },
+    status: routerAskStatus(item),
   };
 }
 
@@ -123,9 +133,7 @@ export function askDetailOf(db: Db, pmId: PmId, ref: HubArgs<"ask.show">): AskDe
     recommended: ask.recommended ?? null,
     deliverables: (ask.deliverables ?? []).slice(0, DELIVERABLES_PER_CARD_MAX),
     askedAt: message.created_at,
-    status: ask.closed ? { state: "closed", at: message.updated_at } : ask.answered
-      ? { state: "answered", choice: ask.chosenOption ?? null, note: ask.answerNote ?? null, at: message.updated_at }
-      : { state: "waiting" },
+    status: stepAskStatus(ask, message.updated_at),
   };
 }
 

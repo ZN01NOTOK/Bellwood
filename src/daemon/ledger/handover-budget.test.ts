@@ -281,14 +281,19 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
       const lookup = (at: number) => ledger.hubCall(session, "search", { at, around: 0 }).text;
       expect(opening.match(/状态：已关闭/gu)).toHaveLength(2);
       for (const card of [replaced, closed]) expect(lookup(card.messageId)).toContain("状态：已关闭");
-      for (const text of [opening, lookup(answered.messageId)]) {
-        expect(text).toContain(`有补充说明，先查 \`hub ask show ${answered.item!.id}\`；已选「同意」`);
-        expect(text).not.toContain("只在甲");
-      }
-      for (const text of [opening, lookup(step.messageId)]) {
-        expect(text).toContain(`有附件，先查 \`hub ask show --message ${step.messageId}\`；已回答，未选择选项`);
-        expect(text).not.toContain("/private/");
-      }
+      expect(opening).toContain(`有补充说明，先查 \`hub ask show ${answered.item!.id}\`；已选「同意」`);
+      expect(opening).toContain(`有附件，先查 \`hub ask show --message ${step.messageId}\`；已回答，未选择选项`);
+      expect(opening).not.toContain("只在甲");
+      expect(opening).not.toContain("/private/");
+      const answer = lookup(answered.messageId);
+      expect(answer).toContain(`hub ask show ${answered.item!.id}`);
+      expect(answer).toContain("已选「同意」");
+      expect(answer).toContain(note);
+      const attachment = lookup(step.messageId);
+      expect(attachment).toContain(`hub ask show --message ${step.messageId}`);
+      expect(attachment).toContain("已回答，未选择选项");
+      expect(attachment).toContain("a.txt");
+      expect(attachment).not.toContain("/private/");
       expect(ledger.hubCall(session, "ask.show", { itemId: answered.item!.id }).text).toContain(note);
       expect(ledger.hubCall(session, "ask.show", { messageId: step.messageId }).text).toContain(file);
     });

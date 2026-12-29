@@ -1,4 +1,5 @@
 import { systemWakeupKey } from "../system-wakeups.ts";
+import { stepSource } from "../ask-history.ts";
 import { CONFIRM_PASS_OPTION, CONFIRM_REJECT_OPTION } from "../../../shared/domain.ts";
 import type {
   AgentSessionRow,
@@ -65,11 +66,17 @@ const decisionFor = (run: DecisionRun, choice: string | null): TaskDecision => (
   ...(run.input.clientId !== undefined ? { clientId: run.input.clientId } : {}),
 });
 
+export function stepEvidence(g: TaskGraphCtx, at: number, by: "pm" | "user", clientId?: string) {
+  const after = g.db.get<{ id: number }>("SELECT max(id) AS id FROM messages")!.id;
+  return { at, by: stepSource(by, clientId), after } as const;
+}
+
 function settleAnsweredIn(g: TaskGraphCtx, p: Pending, run: DecisionRun, chosenOption: string | null): void {
   const { node, input } = run;
   if (node.gate_ask_message_id === null) return;
   g.messages.settleAskIn(p, node.gate_ask_message_id, {
     by: "answer",
+    decision: stepEvidence(g, run.t, input.decidedBy, input.clientId),
     ...(chosenOption !== null ? { chosenOption } : {}),
     ...(input.note !== null ? { note: input.note } : {}),
   });

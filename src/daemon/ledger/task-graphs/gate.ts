@@ -12,7 +12,7 @@ import { HUB_LIMITS, formatHubLimitViolations, splitAskCardText } from "../../..
 import { userBlockerText } from "../../../shared/user-blockers.ts";
 import { parseWorkerReport, unwrapWorkerReportText } from "../../../shared/worker.ts";
 import { assertHubLimit, fail, type Pending } from "../context.ts";
-import { executeStepDecisionIn, gateDecideWakeupKey, workerDecisionDedupeKey, type DecisionResult } from "./decision.ts";
+import { executeStepDecisionIn, gateDecideWakeupKey, stepEvidence, workerDecisionDedupeKey, type DecisionResult } from "./decision.ts";
 import { stopQueuedDeliveryNotesIn } from "./delivery.ts";
 import { artifactWithoutWaitReason, decisionWakeupClientIdOf, gateOptionsOf, isStoredCheckpoint, readStoredArtifact, serializeArtifact, toTaskNode, workerIdsOf } from "./rows.ts";
 import { charLen, gateOptionsJsonOf, validateGateFields, validateNodeKey, type GateFields } from "./spec.ts";
@@ -213,9 +213,11 @@ function settleInactiveCardIn(
   messageId: MessageId,
   choice: string | null,
   note: string | null,
+  clientId?: string,
 ): DecideTaskNodeResponse {
   g.messages.settleAskIn(p, messageId, {
     by: "answer",
+    decision: stepEvidence(g, g.now(), clientId === undefined ? "pm" : "user", clientId?.trim()),
     ...(choice !== null ? { chosenOption: choice } : {}),
     ...(note !== null ? { note } : {}),
   });
@@ -304,7 +306,7 @@ function decideInactiveCardIn(
   }
   if (ask.answered || ask.closed) throw fail("conflict", "这张拍板卡已经被处理过了");
   const { choice, note } = userDecisionOf(input, ask.options ?? []);
-  return settleInactiveCardIn(g, p, graphRow.id, node, messageId, choice ?? (ask.gateRef.checkpoint ? CONFIRM_REJECT_OPTION : null), note);
+  return settleInactiveCardIn(g, p, graphRow.id, node, messageId, choice ?? (ask.gateRef.checkpoint ? CONFIRM_REJECT_OPTION : null), note, input.clientId);
 }
 
 export function decideNode(

@@ -9,7 +9,7 @@ interface WakeupInput {
   text: string;
 }
 
-export type SystemWakeupInput = WakeupInput & { source: Exclude<PmWakeupSource, "task_graph"> };
+export type SystemWakeupInput = WakeupInput & { source: Exclude<PmWakeupSource, "task_graph">; askMessageId?: number };
 type TaskGraphWakeupInput = WakeupInput & { source: "task_graph"; subject: PmNoticeSubject };
 
 export function systemWakeupKey(conversationId: ConversationId, source: PmWakeupSource, ref: string): string {
@@ -30,6 +30,7 @@ export function enqueueSystemWakeupIn(
   const at = now();
   const meta = {
     event: "pm.wakeup", source, ref, ...(source === "task_graph" ? { subject: input.subject } : {}),
+    ...(source === "router" && input.askMessageId && { askMessageId: input.askMessageId }),
   } satisfies SystemMessageMeta;
   const row = db.get<MessageDbRow>(
     `INSERT INTO messages (conversation_id, session_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)

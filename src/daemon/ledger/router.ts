@@ -93,7 +93,7 @@ import type { PmDbRow } from "./rows.ts";
 import type { LedgerSessions } from "./sessions.ts";
 import { pendingStepAskCounts } from "./task-graphs/store.ts";
 
-interface RouterItemDbRow {
+export interface RouterItemDbRow {
   id: number;
   pm_id: number;
   project_id: number | null;
@@ -174,6 +174,13 @@ function routerItemRow(db: Db, id: RouterItemId): RouterItemDbRow | undefined {
 export const resolveWakeupRef = (itemId: RouterItemId, clientId: string): string =>
   `router-resolve:${itemId}:${clientId}`;
 
+export function routerDecisionText(question: string, choice: string | null, note: string): string {
+  const lines = [`【Router 拍板】关于「${question}」`];
+  if (choice !== null) lines.push(`定案：${choice}`);
+  if (note !== "") lines.push(`补充说明：${note}`);
+  return lines.join("\n");
+}
+
 export function readRouterItem(db: Db, id: RouterItemId): RouterItem | null {
   const row = routerItemRow(db, id);
   return row === undefined ? null : toRouterItem(row);
@@ -193,7 +200,7 @@ function parseJsonOr<T>(raw: string | null, fallback: T): T {
   }
 }
 
-function toRouterItem(row: RouterItemDbRow): RouterItem {
+export function toRouterItem(row: RouterItemDbRow): RouterItem {
   if (row.kind === "decision") {
     return {
       id: row.id,
@@ -534,18 +541,19 @@ export function createLedgerRouter(
         row.id,
       );
 
+      const ref = resolveWakeupRef(row.id, clientId);
       if (row.ask_message_id !== null) {
-        messages.settleAskIn(p, row.ask_message_id, { by: "answer", ...(chosenOption !== null ? { chosenOption } : {}), note });
+        messages.settleAskIn(p, row.ask_message_id, {
+          by: "answer", ...(chosenOption !== null ? { chosenOption } : {}), note, decision: { at: t, ref },
+        });
       }
 
-      const wakeLines = [`【Router 拍板】关于「${row.question ?? ""}」`];
-      if (chosenOption !== null) wakeLines.push(`定案：${chosenOption}`);
-      if (note !== "") wakeLines.push(`补充说明：${note}`);
       const wakeMsg = messages.enqueueWakeupIn(p, {
         conversationId: row.conversation_id,
         source: "router",
-        ref: resolveWakeupRef(row.id, clientId),
-        text: wakeLines.join("\n"),
+        ref,
+        askMessageId: row.ask_message_id ?? undefined,
+        text: routerDecisionText(row.question ?? "", chosenOption, note),
       });
 
       const updated = toRouterItem(getItemRow(row.id)!);

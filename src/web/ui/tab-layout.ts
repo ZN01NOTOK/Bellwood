@@ -88,6 +88,16 @@ export function useSlots(items: readonly TabItem[], selected: string) {
     const normal = Math.min(Math.round(rem * 16), Math.floor(available / Math.max(1, Math.min(capacity, count))));
     const tail = closing && last.tail !== items.at(-1)?.key && (count + 1) * last.width <= available;
     const slot = lock && !tail ? last.width : tail && count ? Math.floor((count + 1) * last.width / count) : normal;
+    // The track paints corners clipped by the scrollport, next to the visible tabs only.
+    const tabs = strip.querySelectorAll(".t-tab:not([inert])");
+    const edges = (scroll: number, width: number, view: number) => {
+      strip.querySelector("[data-first]")?.removeAttribute("data-first");
+      strip.querySelector("[data-last]")?.removeAttribute("data-last");
+      const first = Math.round(scroll / width);
+      if (Math.abs(scroll - first * width) >= 1) return;
+      tabs[first]?.setAttribute("data-first", "");
+      tabs[first + Math.round(view / width) - 1]?.setAttribute("data-last", "");
+    };
     const place = (width: number, frozen: boolean) => {
       const shown = Math.max(1, Math.floor(available / width));
       const view = Math.min(available, width * shown);
@@ -101,6 +111,7 @@ export function useSlots(items: readonly TabItem[], selected: string) {
       strip.style.setProperty("--slot", width + "px");
       strip.style.setProperty("--tail", Math.max(0, left + view - count * width) + "px");
       strip.scrollLeft = left;
+      edges(left, width, view);
       root.removeAttribute("data-sizing");
       resize(width);
       Object.assign(last, { tail: items.at(-1)?.key, available, count, width, frozen, scroll: left });
@@ -113,7 +124,10 @@ export function useSlots(items: readonly TabItem[], selected: string) {
     };
     const timer = lock ? setTimeout(release, TAB_RELEASE_MS) : undefined;
     if (lock) document.addEventListener("pointermove", move);
-    const scroll = () => { last.scroll = strip.scrollLeft; };
+    const scroll = () => {
+      last.scroll = strip.scrollLeft;
+      edges(last.scroll, last.width, strip.clientWidth);
+    };
     strip.addEventListener("scroll", scroll);
     const settle = () => { if (!lock) strip.scrollLeft = left; };
     if (growing) strip.addEventListener("transitionend", settle, { once: true });

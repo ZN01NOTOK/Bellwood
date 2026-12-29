@@ -42,7 +42,7 @@ export interface AgendaGraphBlock {
 
 export type AgendaOutsideItem =
   | {
-    kind: "worker_report"; messageId: number; taken: boolean; workerId: WorkerId; title: string; outcome: "done" | "problem" | "gave_up" | "unparsed" | "turn_failed"; since: number;
+    kind: "worker_report"; messageId: number; taken: boolean; workerId: WorkerId; title: string; outcome: "done" | "problem" | "gave_up" | "returned" | "unparsed" | "turn_failed"; since: number;
     /** A trigger linked to this Worker: the report waits on it, not on the PM. */
     triggerId?: TriggerId;
   }
@@ -156,7 +156,7 @@ function outsideLine(item: AgendaOutsideItem): AgendaLine {
   if (item.kind === "trigger_result") return { ref, needsPm: true, text: `${label} 触发器「${agendaLabel(item.title)}」` };
   const outcome = {
     done: "汇报做完了，等你验收", problem: "汇报有问题，等你处理", gave_up: "汇报放弃了，等你处理",
-    unparsed: "汇报没按格式，等你处理", turn_failed: "本轮失败，等你处理",
+    returned: "已交回，等你查看", unparsed: "没有留下说明，等你处理", turn_failed: "本轮失败，等你处理",
   }[item.outcome];
   const waiting = item.triggerId === undefined ? "" : `，在等触发器 #${item.triggerId}`;
   return {

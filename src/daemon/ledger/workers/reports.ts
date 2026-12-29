@@ -119,7 +119,7 @@ export function insertReport(
   turnMessageId: MessageId,
   reportMessage: ReportMessage | null,
   note: string | null = null,
-  opts?: { hasPendingFollowup?: boolean; reviewVerified?: ReviewVerifyResult; infoNote?: string },
+  opts?: { turnId?: TurnId; hasPendingFollowup?: boolean; reviewVerified?: ReviewVerifyResult; infoNote?: string },
 ): void {
   const text = reportMessage?.text ?? "";
   const review = parseReviewTarget(worker.review_json);
@@ -165,7 +165,7 @@ export function insertReport(
   const report = { ...line, reportMeta, trigger: trigger() };
   if (graphHandling?.handled !== true) {
     const deliver = note === null ? body : `${note}\n\n${body}`;
-    insertLine(w, p, worker, { ...report, deliver });
+    insertLine(w, p, worker, { ...report, turnId: opts?.turnId, deliver });
     return;
   }
   if (graphHandling.outcome === "verify") {
@@ -211,7 +211,7 @@ export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundW
   if (release.kind === "process_exited" && release.reason !== "idle") {
     const reason = release.reason === "interrupt" ? interruptReason(release.stopSource) : release.failureReason;
     if (!wait.directChat) insertTurnFailed(w, p, worker, turnMessageId, [], reason, {
-      stoppedByUser: release.stopSource === "user", heldReply: reportMessageOf(w, wait.draftMessageId),
+      stoppedByUser: release.stopSource === "user", turnId: wait.turnId, heldReply: reportMessageOf(w, wait.draftMessageId),
     });
     return;
   }
@@ -222,6 +222,6 @@ export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundW
   const infoNote = release.kind === "restart" && wait.activeCount === 0
     ? "【系统】后台命令已结束，守护进程在模型继续前重启了；下面是模型重启前的回复。" : undefined;
   insertReport(w, p, worker, turnMessageId, reply, note, {
-    hasPendingFollowup: pendingFollowup, ...(infoNote === undefined ? {} : { infoNote }),
+    turnId: wait.turnId, hasPendingFollowup: pendingFollowup, ...(infoNote === undefined ? {} : { infoNote }),
   });
 }

@@ -1,8 +1,8 @@
-import type { GroupEvent, GroupMember, GroupReport, WorkerFailure } from "../../../../shared/task-groups.ts";
+import type { GroupEvent, GroupMember, GroupReport, WorkerEndOutcome, WorkerFailure } from "../../../../shared/task-groups.ts";
 import { cleanWorkerTitle } from "../../../format.ts";
 import type { WorkerEntry } from "../../../selectors.ts";
 import type { TargetState } from "../../../ui/status-glyphs.tsx";
-import { activityFact, reportStatus } from "../../../worker-facts.ts";
+import { activityFact, reportLabel, reportStatus } from "../../../worker-facts.ts";
 import type { WorkStatus } from "../../../work-status.ts";
 import { clockOf, timeOrDay } from "./times.ts";
 
@@ -63,14 +63,15 @@ export function groupFact(workers: readonly WorkerEntry[], status: WorkStatus | 
 }
 
 /** A Worker that is over, wherever it is listed. The check is only for one that says its work is done. */
-export function overFact(report: GroupReport | null | undefined, failure: WorkerFailure | undefined, outcome: "ended" | "done" | "cancelled", time: string): RowFact {
-  if (reportStatus(report, failure, outcome) === "failed") return { state: "error", end: failureOf(report, failure) };
+export function overFact(report: GroupReport | null | undefined, failure: WorkerFailure | undefined, outcome: WorkerEndOutcome | undefined, time: string): RowFact {
+  if (outcome === "ended") return { end: time };
   if (outcome === "cancelled") return { end: "Cancelled" };
+  if (outcome === "failed" || reportStatus(report, failure, outcome) === "failed") return { state: "error", end: failureOf(report, failure) };
   return report?.status === "done" && report.reportedVerdict !== "FAIL" ? { state: "done", end: time } : { end: time };
 }
 
-export const endedFact = ({ latestReport, failure, endedAt }: Pick<GroupMember, "latestReport" | "failure" | "endedAt">, today: number): RowFact =>
-  overFact(latestReport, failure, "ended", endedAt === null ? "" : timeOrDay(endedAt, today));
+export const endedFact = ({ latestReport, failure, endedAt, outcome }: Pick<GroupMember, "latestReport" | "failure" | "endedAt" | "outcome">, today: number): RowFact =>
+  overFact(latestReport, failure, outcome, endedAt === null ? "" : timeOrDay(endedAt, today));
 
 export function eventFact(event: GroupEvent, titleOf: (workerId: number) => string | undefined): EventFact {
   const time = clockOf(event.at);
@@ -86,7 +87,8 @@ export function eventFact(event: GroupEvent, titleOf: (workerId: number) => stri
       if (!report) return { icon: "report", name, end: "Report gone" };
       const status = reportStatus(report);
       if (status === "failed") return { state: "error", name, end: `${failureOf(report)} ${time}`, report };
-      return { icon: "report", name, end: `${status === "flagged" ? "Flagged" : "Reported"} ${time}`, report };
+      const label = report.status === "unformatted" ? reportLabel(report) : status === "flagged" ? "Flagged" : "Reported";
+      return { icon: "report", name, end: `${label} ${time}`, report };
     }
   }
 }

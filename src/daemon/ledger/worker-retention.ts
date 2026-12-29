@@ -10,6 +10,7 @@ import {
 import { cleanupSetupLogs, setupLogPolicy } from "../file-cleanup.ts";
 import { activeResourceSessions } from "../session-tmp.ts";
 import type { LedgerContext, LedgerFiles, Pending } from "./context.ts";
+import { retainWorkerResult } from "./worker-result.ts";
 import { keepReplacedReviewsIn } from "./review-currency.ts";
 
 export interface WorkerPurgeBatch {
@@ -120,6 +121,7 @@ export function createLedgerWorkerRetention(ctx: LedgerContext, files: Pick<Ledg
     db.run(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${where} LIMIT ?)`, ...params, limit).changes;
 
   const purgeOne = (p: Pending, c: Candidate, budget: number, purgedAt: number): { rows: number; finished: boolean } => {
+    retainWorkerResult(db, c.id);
     keepReplacedReviewsIn(db, c.id);
     const sessionIds = sessionIdsOf(c);
     const heavy: Array<{ table: string; where: string; params: number[] }> = [

@@ -149,7 +149,7 @@ export function createPmDelivery(
       if (event?.event === "report") {
         const number = message.id && parts.text.length > PM_DELIVERED_WORKER_REPORT_MAX_CHARS
           ? reportNumber(db, event.workerId, message.id) : undefined;
-        parts.text = projectDeliveredWorkerReport(parts.text, { id: event.workerId, title: event.title }, number);
+        parts.text = projectDeliveredWorkerReport(parts.text, { id: event.workerId, title: event.title, natural: number !== undefined && event.status === "unformatted" }, number);
       }
       if (message.meta?.triggerReminders && message.id && workerResult(db, message.id)?.independent) return parts;
     }

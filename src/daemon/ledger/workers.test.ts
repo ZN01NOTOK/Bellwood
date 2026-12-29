@@ -689,6 +689,7 @@ describe("汇报回到项目经理", () => {
     expect(lines).toHaveLength(1);
     const line = lines[0]!;
     expect(workerEventOf(line)).toEqual({
+      answeredPmInput: taskMessage(worker).id,
       taskGroupAtReport: null, reportedCommit: null, reportedVerdict: null,
       turnMessageId: taskMessage(worker).id, sourceMessageId: messagesIn(worker.workerConversationId).at(-1)!.id,
       workerId: worker.id,

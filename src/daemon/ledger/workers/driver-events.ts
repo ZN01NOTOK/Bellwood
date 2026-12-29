@@ -1,3 +1,4 @@
+import { markMaintenance } from "../worker-coverage.ts";
 import { isSideChatWorkerRow } from "./kind.ts";
 import type { AgentSessionRow, ConversationId, MessageId, SessionId, WorkerId } from "../../../shared/domain.ts";
 import type { DriverEvent } from "../../../shared/driver.ts";
@@ -202,6 +203,7 @@ function onTurnOutcome(
 
   const turnMessageId = completedUpToId ?? reply?.id ?? turn?.lastOutputId ?? waiting?.draftMessageId ??
     (facts === null ? null : lastAgentMessageId(w, session.id, facts.turnStart));
+  const resultTurn = turn?.cause === "self" && waiting && !settlement?.settled.inputs.length ? waiting.turnId : turn?.id;
   if (outcome.event === "turn_failed") {
     if (quiet && directInput && waiting !== null && event.type !== "session.exited") {
       markBackground(w, p, session.id);
@@ -213,13 +215,16 @@ function onTurnOutcome(
     // The PM never saw a draft held across a vendor-started wake turn, so the failure carries it.
     const heldReply = waiting !== null && turn?.cause === "self" ? reportMessageOf(w, waiting.draftMessageId) : null;
     if (!quiet && turnMessageId !== null) insertTurnFailed(w, p, worker, turnMessageId, outcome.messageIds, outcome.reason, {
-      stoppedByUser: stopSource === "user", heldReply,
+      stoppedByUser: stopSource === "user", heldReply, turnId: resultTurn,
     });
     return;
   }
 
   if (turn === undefined || turn.outcome !== "ok" || settlement === undefined) return;
-  if (facts !== null && onlyManualCompact(w, session, facts.turnStart)) return;
+  if (facts !== null && onlyManualCompact(w, session, facts.turnStart)) {
+    markMaintenance(w.db, worker.id, turn.id);
+    return;
+  }
   const background: BackgroundAtReply = facts?.background ?? { activeCount: facts?.waitingForBackground ? 1 : 0, tasks: [] };
   const disposition = w.backgroundWaits.settleReplyIn(p, {
     turn, vendor: session.vendor, draftMessageId: reply?.id ?? null,
@@ -230,7 +235,7 @@ function onTurnOutcome(
   if (completedUpToId === null && (reply?.text ?? "").trim() === "") return;
   const note = settlement.previousRun && background.activeCount > 0 ? backgroundKilledNote("restart") : null;
   insertReport(w, p, worker, turnMessageId, reply, note, {
-    hasPendingFollowup,
+    hasPendingFollowup, turnId: resultTurn,
     ...(disposition.infoNote === undefined ? {} : { infoNote: disposition.infoNote }),
   });
 }

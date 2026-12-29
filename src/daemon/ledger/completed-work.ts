@@ -1,3 +1,4 @@
+import { currentWorkerResult } from "./worker-result.ts";
 import { currentGroup } from "./task-groups.ts";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
@@ -6,7 +7,7 @@ import {
   parseWorkerReport,
   type CompletedCursor,
   type CompletedStep,
-  type CompletedWorkItem,
+  type HistoryItem,
   type CompletedWorkPage,
   type ConversationId,
   type PmId,
@@ -14,7 +15,6 @@ import {
   type TaskEdge,
   type TaskGraphId,
   type WorkerId,
-  type WorkerMessageMeta,
 } from "../../shared/index.ts";
 import { extractReportPrUrl } from "../../shared/markdown.ts";
 import type { Db } from "../store/index.ts";
@@ -57,12 +57,6 @@ interface EdgeRow {
   graph_id: TaskGraphId;
   from_key: string;
   to_key: string;
-}
-
-interface WorkerReportRow {
-  worker_id: WorkerId;
-  meta: string | null;
-  text: string;
 }
 
 const CURSOR_SECRET = randomBytes(32);
@@ -162,46 +156,12 @@ function graphDetailsOf(
   return result;
 }
 
-function workerReportOutcome(row: WorkerReportRow | undefined): { outcome: "done" | "cancelled"; prUrl: string | null } {
-  if (row === undefined) return { outcome: "cancelled", prUrl: null };
-  let meta: Partial<WorkerMessageMeta> | null = null;
-  if (row.meta !== null) {
-    try {
-      meta = JSON.parse(row.meta) as Partial<WorkerMessageMeta>;
-    } catch {
-      meta = null;
-    }
-  }
-  const outcome: "done" | "cancelled" = meta?.status === "done" ? "done" : "cancelled";
-  if (typeof meta?.prUrl === "string" && meta.prUrl.trim() !== "") {
-    return { outcome, prUrl: meta.prUrl.trim() };
-  }
-  const parsed = parseWorkerReport(row.text);
-  const prUrl = parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : null;
-  return { outcome, prUrl };
-}
-
-function workerDetailsOf(db: Db, workerIds: readonly WorkerId[]): Map<WorkerId, { outcome: "done" | "cancelled"; prUrl: string | null }> {
-  const result = new Map<WorkerId, { outcome: "done" | "cancelled"; prUrl: string | null }>();
-  if (workerIds.length === 0) return result;
-  const rows = db.all<WorkerReportRow>(
-    `SELECT m.worker_id, m.meta, m.text
-       FROM messages m
-      WHERE m.kind = 'worker'
-        AND m.worker_id IN (SELECT value FROM json_each(?))
-        AND json_valid(m.meta)
-        AND json_extract(m.meta, '$.event') = 'report'
-        AND m.id = (
-          SELECT MAX(m2.id) FROM messages m2
-           WHERE m2.kind = 'worker'
-             AND m2.worker_id = m.worker_id
-             AND json_valid(m2.meta)
-             AND json_extract(m2.meta, '$.event') = 'report'
-        )`,
-    JSON.stringify(workerIds),
-  );
-  for (const row of rows) result.set(row.worker_id, workerReportOutcome(row));
-  return result;
+function workerPr(db: Db, result: ReturnType<typeof currentWorkerResult>): string | null {
+  const { report, id } = result;
+  if (!report || report.status === "unformatted" || !id) return null;
+  if (typeof report.prUrl === "string" && report.prUrl.trim()) return extractReportPrUrl(report.prUrl);
+  const parsed = parseWorkerReport(db.get<{ text: string }>("SELECT text FROM messages WHERE id=?", id)!.text);
+  return parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : null;
 }
 
 export const FEED_CTE = `
@@ -287,11 +247,9 @@ export function completedWorkPage(db: Db, pmId: PmId, cursor: CompletedCursor | 
 
 export function feedItems(db: Db, shown: FeedRow[]) {
   const graphIds = shown.filter((r) => r.kind === "graph").map((r) => r.id);
-  const workerIds = shown.filter((r) => r.kind === "worker").map((r) => r.id);
   const graphDetails = graphDetailsOf(db, graphIds);
-  const workerDetails = workerDetailsOf(db, workerIds);
 
-  const items: CompletedWorkItem[] = shown.map((row) => {
+  const items: HistoryItem[] = shown.map((row) => {
     if (row.kind === "graph") {
       const detail = graphDetails.get(row.id) ?? { steps: [], edges: [], prUrl: null };
       return {
@@ -305,7 +263,7 @@ export function feedItems(db: Db, shown: FeedRow[]) {
         edges: detail.edges,
       };
     }
-    const detail = workerDetails.get(row.id) ?? { outcome: "cancelled" as const, prUrl: null };
+    const detail = currentWorkerResult(db, row.id);
     const taskGroup = currentGroup(db, row.id);
     return {
       kind: "worker",
@@ -317,7 +275,8 @@ export function feedItems(db: Db, shown: FeedRow[]) {
       title: row.title,
       outcome: row.raw_status === "side_chat" ? "done" : detail.outcome,
       finishedAt: row.finished_at,
-      prUrl: detail.prUrl,
+      ...(detail.failure ? { failure: detail.failure } : {}),
+      prUrl: workerPr(db, detail),
     };
   });
 

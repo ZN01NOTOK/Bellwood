@@ -26,6 +26,7 @@ export interface WorkerRoleRecentWorker {
   conversationId?: ConversationId | null;
   title: string;
   status: WorkerStatus;
+  plain?: import("./worker.ts").PlainReport;
   reportStatus: WorkerLineStatus | null;
   roleRevision: number | null;
   createdAt: number;

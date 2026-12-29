@@ -371,7 +371,7 @@ describe("completedWorkPage", () => {
     ]);
   });
 
-  it("marks a cancelled graph and a Worker that ended without a done report as cancelled", () => {
+  it("distinguishes a problem report from cancellation", () => {
     const f = createFixture();
     insertFinishedGraph(f, {
       title: "Cancelled graph",
@@ -389,7 +389,7 @@ describe("completedWorkPage", () => {
     const page = completedWorkPage(db, f.pmId, null, 10);
     expect(page.items.map((i) => [i.title, i.outcome])).toEqual([
       ["Done worker", "done"],
-      ["Problem worker", "cancelled"],
+      ["Problem worker", "ended"],
       ["No report worker", "cancelled"],
       ["Cancelled graph", "cancelled"],
     ]);

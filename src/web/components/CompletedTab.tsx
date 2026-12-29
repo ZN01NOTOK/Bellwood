@@ -136,13 +136,13 @@ const CompletedItemRow = memo(function CompletedItemRow({
         <button
           type="button"
           aria-expanded={item.kind === "graph" ? isExpanded : undefined}
-          aria-label={`${displayTitle}, ${status}`}
+          aria-label={`${displayTitle}, ${status ?? "ended"}`}
           title={item.title}
           onClick={handleActivate}
           className="work-completed-trigger"
         >
           <WorkStatusIcon status={status} workerId={rowWorkerId} statusSource="completed-row" />
-          {title}{wordShown(status) && <span className="type-meta shrink-0 text-muted-foreground" {...glyphlessStatusData(status, rowWorkerId, "completed-row")}>{WORK_STATUS_META[status].detailLabel}</span>}
+          {title}{status && wordShown(status) && <span className="type-meta shrink-0 text-muted-foreground" {...glyphlessStatusData(status, rowWorkerId, "completed-row")}>{WORK_STATUS_META[status].detailLabel}</span>}
         </button>
         {prLabel !== null && item.prUrl !== null && (
           <a
@@ -197,6 +197,8 @@ export const CompletedGroupRow = memo(function CompletedGroupRow({
   onToggle: (key: string) => void;
 }) {
   const cancelled = items.every((item) => item.outcome === "cancelled");
+  const status = items.some(item => item.outcome === "failed") ? "failed" :
+    items.some(item => item.outcome === "ended") ? null : cancelled ? "cancelled" : "done";
   const count = `${items.length} Workers`;
   const label = `${name}, ${count}`;
   return (
@@ -207,7 +209,7 @@ export const CompletedGroupRow = memo(function CompletedGroupRow({
       }}
     >
       <button type="button" aria-expanded={isExpanded} aria-label={label} title={name} onClick={() => onToggle(groupKey)} className="work-completed-trigger">
-        <WorkStatusIcon status={cancelled ? "cancelled" : "done"} statusSource="completed-row" />
+        <WorkStatusIcon status={status} statusSource="completed-row" />
         <span className={cn("type-row min-w-0 flex-1 truncate text-left", cancelled ? "work-completed-title-cancelled" : "work-completed-title")} title={name}>
           {name}
         </span>

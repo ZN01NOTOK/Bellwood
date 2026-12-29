@@ -40,6 +40,8 @@ export const graphWorkerSql = (alias: "w" | "workers") =>
   `(EXISTS(SELECT 1 FROM graph_worker_evidence WHERE worker_id=${alias}.id)
     OR (${alias}.review_json IS NOT NULL AND NOT EXISTS(SELECT 1 FROM worker_review_requests WHERE worker_id=${alias}.id)))`;
 
+export const ordinaryWorkerSql = `w.kind='task' AND w.review_json IS NULL AND NOT ${graphWorkerSql("w")}`;
+
 export function pendingGroupReminder(db: Db, messageId: number, sessionId: number) {
   const row = db.get<{
     id: number; event: "ended" | "worktree_failed"; purpose: string | null; rejected: number;

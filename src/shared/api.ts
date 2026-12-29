@@ -889,7 +889,7 @@ export type CompletedWorkItem =
       workerGroup?: string;
       taskGroup?: TaskGroup;
       title: string;
-      outcome: "done" | "cancelled";
+      outcome: import("./task-groups.ts").WorkerEndOutcome;
       finishedAt: number;
       prUrl: string | null;
     };

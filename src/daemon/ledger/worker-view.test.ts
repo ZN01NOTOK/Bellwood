@@ -1,6 +1,6 @@
 // hub worker show / log（账本这一半）：三家厂商各造一段事件序列（在跑工具、在思考、一轮成功结束、被打断、出错、已收工、准备中），
 // 看 show、log 讲得对不对；--last、参数截断、遮密钥、只能看自己派的 Worker。
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -769,6 +769,35 @@ const showTask = (workerId: WorkerId, caller = lin.sessionId) => ledger.hubCall(
 const showReport = (workerId: WorkerId, n?: number, caller = lin.sessionId) => ledger.hubCall(caller, "worker.show", { workerId, report: n ?? "latest" }, {});
 
 describe("hub worker show --task / --report", () => {
+  it("only takes saved links from the report's own message, never a PR or verdict from prose", async () => {
+    const w = startTask("Notes", "Read");
+    const path = join(main, "notes.txt").replaceAll("\\", "/");
+    writeFileSync(path, "notes");
+    const text = `PASS 做完了\nPR: https://example.org/pull/1\n[a](<${path}>) [b](<${path}.missing>) \`[c](<${path}>)\``;
+    reportTurn(w, text);
+    await ledger.settleDriverEvents();
+    const shown = showReport(w);
+    expect(shown.text).toBe(text);
+    expect(shown.data.deliverables?.map(d => d.label)).toEqual(["a"]);
+    expect(shown.data.prUrl).toBeUndefined();
+    expect(shown.data.review).toBeUndefined();
+    ledger.hubCall(lin.sessionId, "worker.end", { workerId: w });
+    expect(ledger.completedWork(lin.pmId, null, 1).items[0]).toMatchObject({ outcome: "ended", prUrl: null });
+  });
+
+  it("keeps the old report readable when a later turn fails", () => {
+    const workerId = startTask("Retry", "Run");
+    const first = reportText("First");
+    reportTurn(workerId, first);
+    const { messageId } = ledger.hubCall(lin.sessionId, "worker.send", { workerId, text: "Retry" }).data;
+    emit(workerId, { type: "message.delivered", messageIds: [messageId], ...at() });
+    emit(workerId, { type: "message.processing", messageIds: [messageId], ...at() });
+    endTurn(workerId, { messageIds: [messageId], ok: false, error: { subtype: "error_during_execution", message: "boom" } });
+    ledger.hubCall(lin.sessionId, "worker.end", { workerId });
+    expect(ledger.completedWork(lin.pmId, null, 1).items[0]?.outcome).toBe("failed");
+    expect(showReport(workerId).text).toBe(first);
+  });
+
   it("--task 输出任务说明原文，不加任何别的", () => {
     const task = "第一行\n第二行 `代码`\n  缩进";
     const w = ledger.hubCall(lin.sessionId, "worker.start", { title: "T", group: "发布", task, noWorktree: true }, {}).data.worker.id;

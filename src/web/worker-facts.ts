@@ -1,3 +1,4 @@
+import { plainReportOf, PLAIN_REPORT_LABELS_EN } from "../shared/worker.ts";
 import type { GroupMember, GroupReport, WorkerFailure } from "../shared/task-groups.ts";
 import type { WorkerEntry } from "./selectors.ts";
 import { reviewLabel, reviewSuperseded } from "./worker-status.ts";
@@ -11,7 +12,7 @@ export function reportLabel(report?: GroupReport | null, failure?: WorkerFailure
   if (report?.status === "gave_up") return "Gave up";
   if (report?.status === "problem") return "Flagged for PM";
   if (report?.reportedVerdict === "PASS") return "Review not verified";
-  return report ? "Reported" : "Worker ended";
+  return report ? PLAIN_REPORT_LABELS_EN[plainReportOf(report) ?? "returned"] : "Worker ended";
 }
 
 export function reportStatus(report?: Pick<GroupReport, "status" | "reportedVerdict" | "reportedCommit" | "reviewFact"> | null, failure?: WorkerFailure, completion?: "ended" | "done" | "cancelled"): WorkStatus | null {

@@ -1,15 +1,16 @@
+import { plainReportOf } from "../../shared/worker.ts";
 import { PM_RESULTS_PAGE_MAX } from "../../shared/limits.ts";
 import type { AgendaOutsideItem } from "../../shared/pm-agenda.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
-import { graphWorkerSql } from "./group-status.ts";
+import { ordinaryWorkerSql } from "./group-status.ts";
 import { userStoppedSql } from "./trigger-history-read.ts";
 import { workerTriggersOf } from "./trigger-store.ts";
 
 const IN_FLIGHT = "m.status IN ('queued','delivered','processing')";
 const TAKEN = "EXISTS(SELECT 1 FROM turn_inputs i WHERE i.message_id=m.id AND i.taken_at IS NOT NULL)";
 const OPEN = "m.meta->>'$.followedBy' IS NULL";
-const WORKER_RESULT = `m.kind='worker' AND w.kind='task' AND w.review_json IS NULL AND NOT ${graphWorkerSql("w")}
+const WORKER_RESULT = `m.kind='worker' AND ${ordinaryWorkerSql}
   AND (m.meta->>'$.event' IN ('report','worktree_failed')
     OR (m.meta->>'$.event'='turn_failed' AND (${userStoppedSql})=0))`;
 // The explicit non-agent predicate lets SQLite use messages_conversation_non_agent.
@@ -42,13 +43,14 @@ export function recoverLegacyResults(db: Db) {
 }
 
 type ResultRow = {
-  id: number; worker: number | null; title: string; since: number; outcome: string; taken: number; total: number;
+  id: number; worker: number | null; title: string; since: number; status: string; summary: string | null; taken: number; total: number;
 };
 
 export function resultPage(db: Db, pmId: number, after: number, only?: number) {
   const rows = db.all<ResultRow>(
     `SELECT m.id, m.worker_id worker, coalesce(w.title,m.meta->>'$.name') title, m.created_at since,
-      CASE WHEN m.meta->>'$.event'='report' THEN m.meta->>'$.status' ELSE 'turn_failed' END outcome,
+      CASE WHEN m.meta->>'$.event'='report' THEN m.meta->>'$.status' ELSE 'turn_failed' END status,
+      m.meta->>'$.summary' summary,
       ${TAKEN} taken, count(*) OVER () total ${RESULTS}
       AND ${OPEN} AND (${IN_FLIGHT} OR ${TAKEN}) AND m.id<? ${only === undefined ? "" : "AND m.id=?"} ORDER BY m.id DESC LIMIT ?`,
     pmId, after || Number.MAX_SAFE_INTEGER, ...(only === undefined ? [] : [only]), PM_RESULTS_PAGE_MAX,
@@ -57,9 +59,9 @@ export function resultPage(db: Db, pmId: number, after: number, only?: number) {
   const items = rows.map((row): AgendaOutsideItem => {
     const base = { messageId: row.id, title: row.title, since: row.since, taken: !!row.taken };
     if (row.worker === null) return { ...base, kind: "trigger_result" };
-    const outcome = row.outcome;
+    const outcome = plainReportOf(row) ?? row.status;
     return { ...base, kind: "worker_report", workerId: row.worker, triggerId: awaited.get(row.worker),
-      outcome: outcome === "done" || outcome === "problem" || outcome === "gave_up" || outcome === "turn_failed" ? outcome : "unparsed" };
+      outcome: outcome === "returned" || outcome === "done" || outcome === "problem" || outcome === "gave_up" || outcome === "turn_failed" ? outcome : "unparsed" };
   });
   return { items, remaining: (rows[0]?.total ?? 0) - rows.length, last: rows.at(-1)?.id };
 }

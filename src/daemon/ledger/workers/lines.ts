@@ -1,3 +1,5 @@
+import { resultAtClose } from "../worker-result.ts";
+import { assignmentForDelivery, ordinaryWorker } from "../worker-coverage.ts";
 import { isSideChatWorkerRow } from "./kind.ts";
 import { workerMessageDedupeKey } from "../../../shared/domain.ts";
 import type { AgentSessionRow, MessageId, WorkerEvent, WorkerLineStatus, WorkerMessageMeta } from "../../../shared/domain.ts";
@@ -31,9 +33,18 @@ export type WorkerLine = {
   prUrl?: string | null;
 };
 
+function resultEvidence(w: WorkersCtx, worker: WorkerDbRow, line: WorkerLine) {
+  if (line.event !== "ended" && line.event !== "report" && line.event !== "turn_failed") return;
+  if (!ordinaryWorker(w.db, worker.id)) return;
+  if (line.event === "ended") return { finalResult: resultAtClose(w.db, worker.id) };
+  const source = line.reportMeta?.sourceMessageId ?? null;
+  return { answeredPmInput: assignmentForDelivery(w.db, worker, line.turnId, line.turnMessageId, source, line.event === "turn_failed") };
+}
+
 export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line: WorkerLine): MessageId | undefined {
   if (isSideChatWorkerRow(w.db, worker.id) && line.event !== "side_chat_returned") return;
   const meta: WorkerMessageMeta = {
+    ...resultEvidence(w, worker, line),
     ...line.reportMeta,
     ...(line.event === "report" && !line.reportMeta?.reviewFact || line.event === "turn_failed"
       ? { triggerKind: line.trigger?.kind ?? null } : {}),

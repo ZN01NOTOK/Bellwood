@@ -322,22 +322,19 @@ describe("hub role, --role, task graph step role, and permissions", () => {
     expect(showW1.stdout).toContain("角色：审查 r1");
     expect(showW1.stdout).toContain("事项：界面改版");
 
-    // Simulate a report message on w1 so hub role show prints the report state.
-    const pmConvId = db.get<{ conversation_id: number }>("SELECT conversation_id FROM projects WHERE id = ?", projectAId)!.conversation_id;
-    db.run(
-      `INSERT INTO messages (conversation_id, worker_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
-       VALUES (?, ?, 'system', 'worker', '报告', ?, 'report-w1', 'replied', ?, ?)`,
-      pmConvId,
-      w1Id,
-      JSON.stringify({ event: "report", status: "做完了" }),
-      nowMs,
-      nowMs,
-    );
+    const task = db.get<{ id: number; session: number }>(
+      "SELECT id, session_id session FROM messages WHERE worker_id=? AND sender='pm'", w1Id)!;
+    const input = { messageIds: [task.id], at: nowMs };
+    ledger.applyDriverEvent(task.session, { type: "message.delivered", ...input });
+    ledger.applyDriverEvent(task.session, { type: "message.processing", ...input });
+    ledger.applyDriverEvent(task.session, {
+      type: "agent.text", uuid: "first", at: nowMs, text: "=== 汇报 ===\n状态: 做完了\n摘要: Checked\n=== 汇报结束 ===",
+    });
+    ledger.applyDriverEvent(task.session, { type: "turn.ended", ok: true, interrupted: false, durationMs: 1, ...input });
 
     const roleShow = await callHub(pmASessionId, ["role", "show", "审查"]);
     expect(roleShow.code, roleShow.stderr).toBe(HUB_EXIT.ok);
-    expect(roleShow.stdout).toContain(`#${w1Id}`);
-    expect(roleShow.stdout).toContain("做完了");
+    expect(roleShow.stdout).toContain(`#${w1Id}  做完了`);
   });
 
   it("supports task graph step role on create, patch, auto-dispatch, and fails cleanly when role is archived before dispatch", async () => {

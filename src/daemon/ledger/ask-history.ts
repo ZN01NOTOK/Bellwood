@@ -6,6 +6,12 @@ import type { Db } from "../store/index.ts";
 import { readRouterItem, resolveWakeupRef } from "./router.ts";
 import { systemWakeupKey } from "./system-wakeups.ts";
 
+// Feishu collaborators can answer step cards, but the recorded display name cannot prove ownership.
+export function stepSource(by: "user" | "pm", clientId?: string): "pm" | "user" | "unknown" {
+  if (by === "pm") return "pm";
+  return by === "user" && clientId && !clientId.startsWith("feishu:") ? "user" : "unknown";
+}
+
 function decisionOf(db: Db, message: Message) {
   const row = db.get<{ id: number }>(
     `SELECT i.id FROM router_items i JOIN conversations c ON c.id = i.conversation_id AND c.pm_id = i.pm_id
@@ -23,13 +29,17 @@ function approvalStatus(db: Db | undefined, message: Message, ask: AskMeta): str
     `SELECT status FROM ${table} WHERE id = ? AND worker_id = ? AND conversation_id = ? AND message_id = ?`,
     ref.approvalId, ref.workerId, message.conversationId, message.id,
   );
+  return approvalStatusLabel(ask, row?.status);
+}
+
+export function approvalStatusLabel(ask: AskMeta, status?: string): string {
   if (ask.appApprovalRef && ask.chosenOption === APP_APPROVAL_SETTLED_LABELS.revoked) return "授权已撤销";
-  if (row?.status === "expired") return "已过期";
+  if (status === "expired") return "已过期";
   if (ask.closed) return "已关闭";
-  if (row?.status === "revoked") return "授权已撤销";
-  if (row?.status === "denied" || row?.status === "rejected") return "已拒绝";
-  if (row?.status === "approved" || row?.status === "allowed") return "仅本次运行已批准";
-  return row?.status === "pending" ? "待用户确认" : "授权状态未知";
+  if (status === "revoked") return "授权已撤销";
+  if (status === "denied" || status === "rejected") return "已拒绝";
+  if (status === "approved" || status === "allowed") return "仅本次运行已批准";
+  return status === "pending" ? "待用户确认" : "授权状态未知";
 }
 
 const UNKNOWN_AT_FORK = "分叉时状态未知";

@@ -93,7 +93,7 @@ import type { PmDbRow } from "./rows.ts";
 import type { LedgerSessions } from "./sessions.ts";
 import { pendingStepAskCounts } from "./task-graphs/store.ts";
 
-interface RouterItemDbRow {
+export interface RouterItemDbRow {
   id: number;
   pm_id: number;
   project_id: number | null;
@@ -193,7 +193,7 @@ function parseJsonOr<T>(raw: string | null, fallback: T): T {
   }
 }
 
-function toRouterItem(row: RouterItemDbRow): RouterItem {
+export function toRouterItem(row: RouterItemDbRow): RouterItem {
   if (row.kind === "decision") {
     return {
       id: row.id,
@@ -534,8 +534,11 @@ export function createLedgerRouter(
         row.id,
       );
 
+      const ref = resolveWakeupRef(row.id, clientId);
       if (row.ask_message_id !== null) {
-        messages.settleAskIn(p, row.ask_message_id, { by: "answer", ...(chosenOption !== null ? { chosenOption } : {}), note });
+        messages.settleAskIn(p, row.ask_message_id, {
+          by: "answer", ...(chosenOption !== null ? { chosenOption } : {}), note, decision: { at: t, ref },
+        });
       }
 
       const wakeLines = [`【Router 拍板】关于「${row.question ?? ""}」`];
@@ -544,7 +547,8 @@ export function createLedgerRouter(
       const wakeMsg = messages.enqueueWakeupIn(p, {
         conversationId: row.conversation_id,
         source: "router",
-        ref: resolveWakeupRef(row.id, clientId),
+        ref,
+        askMessageId: row.ask_message_id ?? undefined,
         text: wakeLines.join("\n"),
       });
 

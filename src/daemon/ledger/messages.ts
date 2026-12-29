@@ -38,7 +38,8 @@ import { replyIdOf, type TurnReplyView } from "../../shared/turn-reply.ts";
 import type { StopSource } from "../../shared/turn.ts";
 import { displayInput, stepOfTool, summarizeToolCall } from "./tool-summary.ts";
 
-export type AskSettlement = { by: "answer"; chosenOption?: string; note?: string } | { by: "close" };
+type DecisionEvidence = { at: number; ref: string } | { at: number; by: "pm" | "user" | "unknown"; after: MessageId };
+export type AskSettlement = { by: "answer"; chosenOption?: string; note?: string; decision?: DecisionEvidence } | { by: "close" };
 
 const ACTIVE_MESSAGE_STATUSES = "('delivered', 'processing')";
 const WORKER_PICK_ONLY_PM_MESSAGE = "指定 Worker 用的厂商、模型只能用在项目经理的对话里";
@@ -396,6 +397,7 @@ export function createLedgerMessages(
         : {
             ...current,
             answered: true,
+            ...(settlement.decision && { decision: settlement.decision }),
             ...(settlement.chosenOption !== undefined ? { chosenOption: settlement.chosenOption } : {}),
             ...(settlement.note !== undefined && settlement.note !== "" ? { answerNote: settlement.note } : {}),
           };

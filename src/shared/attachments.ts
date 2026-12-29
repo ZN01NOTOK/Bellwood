@@ -66,7 +66,7 @@ export function attachmentsOf(message: { meta: Record<string, unknown> | null })
   return Array.isArray(list) ? list.filter(isAttachment) : [];
 }
 
-const ATTACHMENTS_HEADING = "用户随消息附了下面的文件，完整路径如下，用读文件的工具按路径读取：";
+export const ATTACHMENTS_HEADING = "用户随消息附了下面的文件，完整路径如下，用读文件的工具按路径读取：";
 
 function quotePath(path: string): string {
   const longestRun = Math.max(0, ...(path.match(/`+/g) ?? []).map((run) => run.length));

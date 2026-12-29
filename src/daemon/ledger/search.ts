@@ -1,10 +1,7 @@
-import { agentTextOf } from "../../shared/attachments.ts";
 import {
-  isHandoverTraffic,
-  systemEventOf,
+  type AgentRole,
   utf8Bytes,
   type ConversationId,
-  type Message,
   type MessageId,
   type PmId,
 } from "../../shared/domain.ts";
@@ -23,31 +20,24 @@ import {
   HUB_SEARCH_DEFAULT_LIMIT,
   HUB_SEARCH_MAX_LIMIT,
   HUB_SEARCH_MAX_OUTPUT_BYTES,
+  HUB_SEARCH_SCAN_BATCH,
   HUB_SEARCH_SCAN_MAX_MESSAGES,
   HUB_SEARCH_SCAN_MAX_WORKERS,
   HUB_SEARCH_SNIPPET_CHARS,
 } from "../../shared/limits.ts";
 import { localDayFromMs } from "../../shared/memory.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
-import { isRewoundMessage } from "../../shared/rewind.ts";
 import { unwrapWorkerReportText } from "../../shared/worker.ts";
 import { assertHubLimit, assertHubLimitAmount, fail, type LedgerContext } from "./context.ts";
-import { toMessage, type MessageDbRow, type WorkerDbRow } from "./rows.ts";
-import { formatPmAgentText } from "./vendor-switch-context.ts";
+import type { MessageDbRow, WorkerDbRow } from "./rows.ts";
+import { searchChatPage, type SearchChat } from "./search-chat.ts";
 
 const CHAT_PAGE_SIZE = 200;
 const AROUND_PAGE_SIZE = 50;
 
-type ChatWhere = "user" | "pm" | "handover";
-
-interface ClassifiedMessage {
-  id: MessageId;
-  where: ChatWhere;
-  createdAt: number;
-  text: string;
-}
-
 interface RankedHit {
+  anchor?: number;
+  label?: string;
   at: number;
   tieId: number;
   order: number;
@@ -109,37 +99,18 @@ export function snippetOf(text: string, keywords: readonly string[]): string {
   return `${from > 0 ? "…" : ""}${chars.slice(from, to).join("").trim()}${to < chars.length ? "…" : ""}`;
 }
 
-/** Single predicate shared by keyword search and --at so rewound and handover-writing messages stay excluded everywhere. */
-function classifySearchableChatMessage(msg: Message, db: LedgerContext["db"]): ClassifiedMessage | null {
-  if (msg.kind !== "text") return null;
-  if (isRewoundMessage(msg) || isHandoverTraffic(msg)) return null;
-  if (msg.sender === "user") {
-    if (msg.status === "cancelled") return null;
-    const text = agentTextOf(msg);
-    return text.trim() === "" ? null : { id: msg.id, where: "user", createdAt: msg.createdAt, text };
-  }
-  if (msg.sender === "agent") {
-    const text = formatPmAgentText(msg, db);
-    return text.trim() === "" ? null : { id: msg.id, where: "pm", createdAt: msg.createdAt, text };
-  }
-  if (msg.sender === "system" && systemEventOf(msg)?.event === "session.renewed") {
-    return msg.text.trim() === "" ? null : { id: msg.id, where: "handover", createdAt: msg.createdAt, text: msg.text };
-  }
-  return null;
-}
-
 function pmConversationIdOf(ctx: LedgerContext, pmId: PmId): ConversationId | null {
   return ctx.db.get<{ id: ConversationId }>("SELECT id FROM conversations WHERE kind = 'pm' AND pm_id = ? ORDER BY id LIMIT 1", pmId)?.id ?? null;
 }
 
-function chatWhereLabel(where: ChatWhere): string {
+function chatWhereLabel(where: SearchChat["where"]): string {
   return where === "user" ? "用户" : where === "pm" ? "你" : "交接";
 }
 
-function formatHitLine(hit: HubSearchHit): string {
+function formatHitLine({ hit, label }: RankedHit): string {
   const day = localDayFromMs(hit.createdAt);
   if (hit.kind === "message") {
-    return `[${day} #${hit.messageId}] ${chatWhereLabel(hit.where)}：${hit.snippet}`;
+    return `[${hit.createdAt === 0 ? "时间待核实" : day} #${hit.messageId}] ${label ?? chatWhereLabel(hit.where)}：${hit.snippet}`;
   }
   const where = hit.where === "title" ? "标题" : hit.where === "task" ? "任务" : `汇报 #${hit.report}`;
   return `[${day}] Worker #${hit.workerId}“${hit.title}”，${hit.status}，${where}：${hit.snippet}`;
@@ -152,65 +123,95 @@ function emptySearchText(scope: SearchScope, label: string): string {
   return `没有搜到同时包含 ${label} 的对话原话、交接或 Worker 记录。`;
 }
 
+function chatOrder(a: RankedHit, b: RankedHit): number {
+  if (a.anchor !== undefined && b.anchor !== undefined) {
+    return b.anchor - a.anchor || b.order - a.order || b.at - a.at || b.tieId - a.tieId;
+  }
+  return b.at - a.at || b.tieId - a.tieId;
+}
+
+function* chatCandidates(ctx: LedgerContext, conversationId: ConversationId, word: string) {
+  const meta = "CASE WHEN json_valid(meta) THEN meta END";
+  const card = `sender = 'agent' AND json_type(${meta}, '$.needsUser') IS 'true'`;
+  const ordinaryWhere = `NOT (${card}) AND (
+    (sender = 'system' AND json_extract(${meta}, '$.event') IN ('session.renewed', 'pm.wakeup'))
+    OR (sender = 'user' AND json_type(${meta}, '$.attachments') = 'array')
+    OR (sender IN ('user','agent') AND instr(casefold(text), ?) > 0))`;
+  const boundaries = [Number.MAX_SAFE_INTEGER];
+  for (let scanned = 0; scanned < HUB_SEARCH_SCAN_MAX_MESSAGES; scanned += HUB_SEARCH_SCAN_BATCH) {
+    const size = Math.min(HUB_SEARCH_SCAN_BATCH, HUB_SEARCH_SCAN_MAX_MESSAGES - scanned);
+    const floor = ctx.db.get<{ id: number }>(
+      "SELECT id FROM messages WHERE conversation_id = ? AND kind = 'text' AND id < ? ORDER BY id DESC LIMIT 1 OFFSET ?",
+      conversationId, boundaries.at(-1)!, size - 1)?.id ?? 0;
+    boundaries.push(floor);
+    if (!floor) break;
+  }
+
+  // An old card can carry the latest reply, so visit all cards before limiting ordinary matches.
+  for (const cards of [true, false]) {
+    for (let i = 1; i < boundaries.length; i++) {
+      let cursor = boundaries[i - 1]!;
+      for (;;) {
+        const rows = ctx.db.all<MessageDbRow>(
+          `SELECT * FROM messages WHERE conversation_id = ? AND kind = 'text' AND id >= ? AND id < ?
+             AND ${cards ? card : ordinaryWhere} ORDER BY id DESC LIMIT ?`,
+          conversationId, boundaries[i]!, cursor, ...(cards ? [] : [word]), CHAT_PAGE_SIZE);
+        if (rows.length) yield { rows, cards };
+        if (rows.length < CHAT_PAGE_SIZE) break;
+        cursor = rows.at(-1)!.id;
+      }
+    }
+  }
+}
+
 function searchChatHits(
   ctx: LedgerContext,
   conversationId: ConversationId,
   scope: Exclude<SearchScope, "workers">,
   words: readonly string[],
-  patterns: readonly string[],
-): { hits: RankedHit[]; overflow: boolean } {
-  const senderFilter =
-    scope === "user"
-      ? "m.sender = 'user'"
-      : "(m.sender IN ('user', 'agent') OR (m.sender = 'system' AND COALESCE(json_extract(CASE WHEN json_valid(m.meta) THEN m.meta END, '$.event'), '') = 'session.renewed'))";
-  const textWhere = likeClauses("m.text", patterns.length);
-  const targetCount = HUB_SEARCH_MAX_LIMIT + 1;
+  pm: boolean,
+): { hits: RankedHit[]; overflow: boolean; uncertain: boolean } {
   const hits: RankedHit[] = [];
-  let before = Number.MAX_SAFE_INTEGER;
-  let fetched = 0;
+  const linked = new Set<number>();
+  let uncertain = false;
 
-  while (hits.length < targetCount && fetched < HUB_SEARCH_SCAN_MAX_MESSAGES) {
-    const pageLimit = Math.min(CHAT_PAGE_SIZE, HUB_SEARCH_SCAN_MAX_MESSAGES - fetched);
-    const rows = ctx.db.all<MessageDbRow>(
-      `SELECT * FROM (
-         SELECT * FROM messages
-         WHERE conversation_id = ? AND kind = 'text'
-         ORDER BY id DESC
-         LIMIT ?
-       ) m
-       WHERE m.id < ? AND ${senderFilter} AND ${textWhere}
-       ORDER BY m.id DESC
-       LIMIT ?`,
-      conversationId,
-      HUB_SEARCH_SCAN_MAX_MESSAGES,
-      before,
-      ...patterns,
-      pageLimit,
-    );
-    if (rows.length === 0) break;
-    fetched += rows.length;
-    for (const row of rows) {
-      const classified = classifySearchableChatMessage(toMessage(row), ctx.db);
-      if (classified === null || !matchesAll(classified.text, words)) continue;
-      hits.push({
-        at: classified.createdAt,
-        tieId: classified.id,
-        order: 0,
-        hit: {
-          kind: "message",
-          messageId: classified.id,
-          where: classified.where,
-          createdAt: classified.createdAt,
-          snippet: snippetOf(classified.text, words),
-        },
-      });
-      if (hits.length >= targetCount) break;
-    }
-    if (rows.length < pageLimit) break;
-    before = rows.at(-1)!.id;
+  function collect(row: SearchChat): void {
+    const { id, answer, noticeId } = row;
+    if (noticeId === id && linked.has(id)) return;
+    if (noticeId !== undefined && noticeId !== id) linked.add(noticeId);
+    if (scope === "user" && !uncertain && ((answer && answer.by === "unknown" && matchesAll(answer.words, words)) ||
+        (noticeId === id && matchesAll(row.text, words)))) uncertain = true;
+    const body = scope === "user" ? row.userText : row.text;
+    const reply = scope === "user" ? answer?.by === "user" ? answer.words : undefined : answer?.text;
+    const inReply = reply && matchesAll(reply, words);
+    const inBody = body && matchesAll(body, words);
+    const text = inReply ? reply : inBody ? body : body && reply ? `${body}\n${reply}` : "";
+    if (!text || (!inReply && !inBody && !matchesAll(text, words))) return;
+
+    const event = !inReply && inBody ? undefined : answer;
+    const at = event ? event.at ?? 0 : row.createdAt;
+    const anchor = event ? event.anchor : id;
+    hits.push({
+      at, anchor, tieId: id, order: event?.afterMessage ? 1 : 0,
+      label: event?.label ?? row.label,
+      hit: { kind: "message", messageId: id, where: event?.by === "user" ? "user" : row.where,
+        createdAt: at, snippet: snippetOf(text, words) },
+    });
   }
 
-  return { hits: hits.slice(0, HUB_SEARCH_MAX_LIMIT), overflow: hits.length > HUB_SEARCH_MAX_LIMIT };
+  let ordinary = 0;
+  for (const { rows, cards } of chatCandidates(ctx, conversationId, words[0]!)) {
+    const previous = hits.length;
+    for (const row of searchChatPage(ctx.db, rows, pm)) collect(row);
+    if (!cards) ordinary += hits.length - previous;
+    if (hits.length > HUB_SEARCH_MAX_LIMIT) {
+      hits.sort(chatOrder);
+      hits.splice(HUB_SEARCH_MAX_LIMIT + 1);
+    }
+    if (ordinary > HUB_SEARCH_MAX_LIMIT) break;
+  }
+  hits.sort(chatOrder);
+  return { hits: hits.slice(0, HUB_SEARCH_MAX_LIMIT), overflow: hits.length > HUB_SEARCH_MAX_LIMIT, uncertain };
 }
 
 function searchWorkerHits(
@@ -311,6 +312,7 @@ function searchWorkerHits(
 function searchByKeywords(
   ctx: LedgerContext,
   pmId: PmId,
+  pm: boolean,
   args: { keywords: string[]; scope?: SearchScope; limit?: number },
 ): HubResult<"search"> {
   const { keywords, scope = "all", limit = HUB_SEARCH_DEFAULT_LIMIT } = args;
@@ -329,30 +331,35 @@ function searchByKeywords(
   const patterns = words.map(escapeLikePattern);
   const merged: RankedHit[] = [];
   let overflow = false;
+  let hint = "";
 
   if (scope !== "workers") {
     const conversationId = pmConversationIdOf(ctx, pmId);
     if (conversationId !== null) {
-      const chat = searchChatHits(ctx, conversationId, scope, words, patterns);
+      const chat = searchChatHits(ctx, conversationId, scope, words, pm);
+      if (chat.uncertain) hint = "另有决定人未确认的拍板记录，请用 --scope chat 核实。\n";
       merged.push(...chat.hits);
       if (chat.overflow) overflow = true;
     }
   }
   if (scope === "all" || scope === "workers") {
     const workers = searchWorkerHits(ctx, pmId, words, patterns);
-    merged.push(...workers.hits);
+    let next = 0;
+    for (const worker of workers.hits) {
+      while (next < merged.length && merged[next]!.at >= worker.at) next++;
+      merged.splice(next++, 0, worker);
+    }
     if (workers.overflow) overflow = true;
   }
 
-  merged.sort((a, b) => b.at - a.at || b.tieId - a.tieId || b.order - a.order);
   if (merged.length > HUB_SEARCH_MAX_LIMIT) overflow = true;
   const capped = merged.slice(0, HUB_SEARCH_MAX_LIMIT);
   const label = keywords.map((k) => `“${k}”`).join(" ");
   if (capped.length === 0) {
-    return { text: emptySearchText(scope, label), data: { mode: "search", scope, total: 0, truncated: false, hits: [] } };
+    return { text: hint + emptySearchText(scope, label), data: { mode: "search", scope, total: 0, truncated: false, hits: [] } };
   }
 
-  const worstHeader = `搜到超过 ${HUB_SEARCH_MAX_LIMIT} 处包含 ${label}，最新的在前（输出已达上限，仅列前 ${HUB_SEARCH_MAX_LIMIT} 处，可加关键词或 --scope 缩小范围）：\n`;
+  const worstHeader = `${hint}搜到超过 ${HUB_SEARCH_MAX_LIMIT} 处包含 ${label}，最新的在前（输出已达上限，仅列前 ${HUB_SEARCH_MAX_LIMIT} 处，可加关键词或 --scope 缩小范围）：\n`;
   const budget = Math.max(256, HUB_SEARCH_MAX_OUTPUT_BYTES - utf8Bytes(worstHeader));
   const hits: HubSearchHit[] = [];
   const lines: string[] = [];
@@ -360,7 +367,7 @@ function searchByKeywords(
   let byteTruncated = false;
 
   for (const item of capped.slice(0, limit)) {
-    const line = formatHitLine(item.hit);
+    const line = formatHitLine(item);
     const addedBytes = (lines.length > 0 ? 1 : 0) + utf8Bytes(line);
     if (lines.length > 0 && usedBytes + addedBytes > budget) {
       byteTruncated = true;
@@ -389,7 +396,7 @@ function searchByKeywords(
   }
 
   return {
-    text: `搜到 ${totalText}包含 ${label}，最新的在前${more}：\n${lines.join("\n")}`,
+    text: `${hint}搜到 ${totalText}包含 ${label}，最新的在前${more}：\n${lines.join("\n")}`,
     data: { mode: "search", scope, total, truncated, hits },
   };
 }
@@ -398,11 +405,13 @@ function collectAroundMessages(
   ctx: LedgerContext,
   conversationId: ConversationId,
   at: MessageId,
+  pm: boolean,
   direction: "before" | "after",
   count: number,
-): ClassifiedMessage[] {
+  skipId?: number,
+): SearchChat[] {
   if (count <= 0) return [];
-  const collected: ClassifiedMessage[] = [];
+  const collected: SearchChat[] = [];
   let cursor = at;
   let scanned = 0;
   const op = direction === "before" ? "<" : ">";
@@ -421,9 +430,8 @@ function collectAroundMessages(
     );
     if (rows.length === 0) break;
     scanned += rows.length;
-    for (const row of rows) {
-      const classified = classifySearchableChatMessage(toMessage(row), ctx.db);
-      if (classified === null) continue;
+    for (const classified of searchChatPage(ctx.db, rows, pm, true)) {
+      if (classified.id === skipId) continue;
       collected.push(classified);
       if (collected.length >= count) break;
     }
@@ -434,16 +442,17 @@ function collectAroundMessages(
 }
 
 function formatAtEntryBlock(
-  item: ClassifiedMessage,
+  item: SearchChat,
   isTarget: boolean,
   maxBytes: number,
 ): { entry: HubSearchAtEntry; block: string; truncated: boolean } {
-  const prefix = `[${localDayFromMs(item.createdAt)} #${item.id}] ${chatWhereLabel(item.where)}${isTarget ? "（目标）" : ""}：`;
+  const prefix = `[${localDayFromMs(item.createdAt)} #${item.id}] ${item.label ?? chatWhereLabel(item.where)}${isTarget ? "（目标）" : ""}：`;
   const suffix = isTarget
     ? "…（已按输出上限截断）"
     : `…（已截断，单独查看用 \`${HUB_COMMAND} search --at ${item.id} --around 0\`）`;
+  const text = item.answer ? [item.text, item.answer.label, item.answer.text].join("\n") : item.text;
   const prefixBytes = utf8Bytes(prefix);
-  const fullBody = clipByCharsAndBytes(item.text, HUB_SEARCH_AT_ENTRY_MAX_CHARS, Math.max(0, maxBytes - prefixBytes));
+  const fullBody = clipByCharsAndBytes(text, HUB_SEARCH_AT_ENTRY_MAX_CHARS, Math.max(0, maxBytes - prefixBytes));
   if (!fullBody.truncated) {
     return {
       entry: {
@@ -458,7 +467,7 @@ function formatAtEntryBlock(
     };
   }
   const clipped = clipByCharsAndBytes(
-    item.text,
+    text,
     HUB_SEARCH_AT_ENTRY_MAX_CHARS,
     Math.max(0, maxBytes - prefixBytes - utf8Bytes(suffix)),
   );
@@ -479,6 +488,7 @@ function formatAtEntryBlock(
 function searchAtMessage(
   ctx: LedgerContext,
   pmId: PmId,
+  pm: boolean,
   args: { at: MessageId; around?: number },
 ): HubResult<"search"> {
   const { at, around = HUB_SEARCH_DEFAULT_AROUND } = args;
@@ -490,11 +500,17 @@ function searchAtMessage(
   if (conversationId === null) throw fail("not_found", `找不到消息 #${at}（可能不存在或不属于当前对话）`);
   const row = ctx.db.get<MessageDbRow>("SELECT * FROM messages WHERE id = ? AND conversation_id = ?", at, conversationId);
   if (row === undefined) throw fail("not_found", `找不到消息 #${at}（可能不存在或不属于当前对话）`);
-  const target = classifySearchableChatMessage(toMessage(row), ctx.db);
-  if (target === null) throw fail("not_found", `消息 #${at} 不可查阅（可能已撤回、属于内部交接轮次或非正文消息）`);
+  const [target] = searchChatPage(ctx.db, [row], pm, true);
+  if (!target) throw fail("not_found", `消息 #${at} 不可查阅（可能已撤回、属于内部交接轮次或非正文消息）`);
 
-  const before = collectAroundMessages(ctx, conversationId, at, "before", around);
-  const after = collectAroundMessages(ctx, conversationId, at, "after", around);
+  const before = collectAroundMessages(ctx, conversationId, at, pm, "before", around);
+  const after = collectAroundMessages(ctx, conversationId, at, pm, "after", around, target.noticeId);
+
+  const neighbors = [...before, ...after];
+  const shown = new Set([target, ...neighbors].map(row => row.originalId));
+  for (const row of neighbors) {
+    if (shown.has(row.id)) row.answer = undefined;
+  }
 
   const worstHeader = `消息 #${at} 上下文（共 ${around * 2 + 1} 条，部分内容已按输出上限截断或省略）：\n`;
   const budget = Math.max(256, HUB_SEARCH_MAX_OUTPUT_BYTES - utf8Bytes(worstHeader));
@@ -534,7 +550,7 @@ function searchAtMessage(
   };
 }
 
-export function runLedgerSearch(ctx: LedgerContext, caller: { pmId: PmId }, rawArgs: HubArgs<"search">): HubResult<"search"> {
+export function runLedgerSearch(ctx: LedgerContext, caller: { pmId: PmId; role: AgentRole }, rawArgs: HubArgs<"search">): HubResult<"search"> {
   const args = rawArgs as Record<string, unknown>;
   const hasAt = args.at !== undefined;
   const hasKeywords = args.keywords !== undefined;
@@ -545,7 +561,7 @@ export function runLedgerSearch(ctx: LedgerContext, caller: { pmId: PmId }, rawA
     throw fail("invalid", "--around 要配合 --at <消息号> 一起用");
   }
   if (hasAt) {
-    return searchAtMessage(ctx, caller.pmId, rawArgs as { at: MessageId; around?: number });
+    return searchAtMessage(ctx, caller.pmId, caller.role === "pm", rawArgs as { at: MessageId; around?: number });
   }
-  return searchByKeywords(ctx, caller.pmId, rawArgs as { keywords: string[]; scope?: SearchScope; limit?: number });
+  return searchByKeywords(ctx, caller.pmId, caller.role === "pm", rawArgs as { keywords: string[]; scope?: SearchScope; limit?: number });
 }

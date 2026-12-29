@@ -367,13 +367,13 @@ function recordHubCall(ctx: LedgerContext, p: Pending, sessionId: SessionId, com
     command === "search" ? "[search]" : truncateField(result, HUB_CALL_RESULT_MAX_BYTES),
     now(),
   );
-  if (command === "search") countOutputRows(p, changes);
+  countOutputRows(p, changes);
 }
 
 function* runSearchBatches(
   ctx: LedgerContext, sessionId: SessionId, args: HubArgs<"search">, signal: AbortSignal,
   resolve: () => AgentSessionRow & { pmId: PmId },
-): Generator<void, HubResult<"search">> {
+): Generator<void | Promise<void>, HubResult<"search">> {
   const { db, write } = ctx;
   const deadline = performance.now() + HUB_REQUEST_TIMEOUT_MS;
   signal.throwIfAborted();
@@ -384,28 +384,30 @@ function* runSearchBatches(
     for (let attempt = 0; attempt < 2; attempt++) {
       const revision = searchRevision(ctx, conversation);
       let firstBatch = true;
-      const read = runLedgerSearch(ctx, caller, args);
+      const read = runLedgerSearch(ctx, caller, args, true);
       let start = performance.now();
-      let step = read.next();
-      while (!step.done) {
-        if (firstBatch || performance.now() - start >= HUB_SEARCH_BATCH_MS) {
-          firstBatch = false;
-          yield;
-          signal.throwIfAborted();
-          start = performance.now();
-          if (start >= deadline) throw fail("conflict", "查询时间过长，请重试或用 --at 缩小范围");
-          if (revision !== searchRevision(ctx, conversation)) break;
+      try {
+        let step = read.next();
+        while (!step.done) {
+          if (step.value || firstBatch || performance.now() - start >= HUB_SEARCH_BATCH_MS) {
+            firstBatch = false;
+            yield step.value;
+            signal.throwIfAborted();
+            start = performance.now();
+            if (start >= deadline) throw fail("conflict", "查询时间过长，请重试或用 --at 缩小范围");
+            if (revision !== searchRevision(ctx, conversation)) break;
+          }
+          step = read.next();
         }
-        step = read.next();
-      }
-      const current = resolve();
-      if (current.generation !== caller.generation || current.role !== caller.role || current.pmId !== caller.pmId) {
-        throw fail("forbidden", "当前会话已变化，请重新查询");
-      }
-      if (!step.done) continue;
-      write(p => recordHubCall(ctx, p, sessionId, "search", args, true, null, ""));
-      if (revision !== searchRevision(ctx, conversation)) throw fail("conflict", "查询结束时资料发生变化，请重试");
-      return step.value;
+        const current = resolve();
+        if (current.generation !== caller.generation || current.role !== caller.role || current.pmId !== caller.pmId) {
+          throw fail("forbidden", "当前会话已变化，请重新查询");
+        }
+        if (!step.done) continue;
+        write(p => recordHubCall(ctx, p, sessionId, "search", args, true, null, ""));
+        if (revision !== searchRevision(ctx, conversation)) throw fail("conflict", "查询结束时资料发生变化，请重试");
+        return step.value;
+      } finally { read.return(undefined as never); }
     }
     throw fail("conflict", "查询期间账本持续变化，请重试");
   } catch (error) {

@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { createAgentApi } from "../agent-api/server.ts";
 import { createSessionTokens } from "../agent-api/tokens.ts";
 import { createLedger } from "./index.ts";
-import { HUB_SEARCH_CURSOR_TTL_MS, HUB_SEARCH_SCAN_MAX_MESSAGES, HUB_SEARCH_PAGE_BYTES, ROUTER_ITEM_RETENTION_MS } from "../../shared/limits.ts";
+import { HUB_SEARCH_CURSOR_TTL_MS, HUB_SEARCH_PAGE_BYTES, ROUTER_ITEM_RETENTION_MS } from "../../shared/limits.ts";
 import type { HubArgs } from "../../shared/hub.ts";
 import { createPmFrictionFixture } from "./pm-friction-fixture.ts";
 
@@ -137,8 +137,8 @@ it("keeps a linked notice in the answer slot across cleanup and does not give PM
   } finally { close(); }
 });
 
-it("walks beyond the keyword scan cap with an owner-only filter and no skipped UTF-8 tails", () => {
-  const { read, post, db, lin, close } = fixture();
+it("walks beyond the former keyword scan cap with an owner-only filter and no skipped UTF-8 tails", () => {
+  const { read, post, db, lin, ledger, close } = fixture();
   try {
     const early = post("early");
     const guest = post("guest");
@@ -146,7 +146,8 @@ it("walks beyond the keyword scan cap with an owner-only filter and no skipped U
     db.run("UPDATE messages SET meta=? WHERE id=?", JSON.stringify({ origin }), guest);
     db.run(`WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i < ?)
             INSERT INTO messages (conversation_id,sender,kind,text,dedupe_key,created_at,updated_at)
-            SELECT ?, 'agent','text','fill','fill'||i,1,1 FROM n`, HUB_SEARCH_SCAN_MAX_MESSAGES + 1, lin.conversationId);
+            SELECT ?, 'agent','text','fill','fill'||i,1,1 FROM n`, 30_000 + 1, lin.conversationId);
+    expect(ledger.hubCall(lin.sessionId, "search", { keywords: ["early"] }).data).toMatchObject({ hits: [{ messageId: early }] });
     const long = post("last");
     const source = "👁️‍🗨️".repeat(900) + "\n\r\n";
     db.run("UPDATE messages SET text=? WHERE id=?", source, long);
@@ -211,11 +212,36 @@ it("keeps user pages stable across excluded edits and unrelated notice delivery"
   } finally { close(); }
 });
 
-function finish<T>(read: Generator<void, T>) {
+function finish<T>(read: Generator<void | Promise<void>, T>) {
   let step = read.next();
   while (!step.done) step = read.next();
   return step.value;
 }
+
+it("ignores concurrent Worker status audits during a cold read but invalidates a withdrawn continuation", () => {
+  const { ledger, lin, post, db, close } = fixture();
+  try {
+    const after = post("before");
+    post("first");
+    const last = post("second");
+    const workers = ["A", "B"].map(title => {
+      const { worker } = ledger.hubCall(lin.sessionId, "worker.start", { title, task: title, noWorktree: true }).data;
+      return db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id=?", worker.id)!.id;
+    });
+    const read = ledger.searchBatches!(lin.sessionId, { scope: "user", after, limit: 1 });
+    let step = read.next();
+    expect(step.done).toBe(false);
+    while (!step.done) {
+      for (const id of workers) ledger.hubCall(id, "status", {});
+      step = read.next();
+    }
+    const { cursor } = step.value.data;
+    expect(cursor).toBeTruthy();
+    expect(finish(ledger.searchBatches!(lin.sessionId, { cursor: cursor! })).text).toContain("second");
+    db.run("UPDATE messages SET status='cancelled' WHERE id=?", last);
+    expect(() => finish(ledger.searchBatches!(lin.sessionId, { cursor: cursor! }))).toThrow(/重新/);
+  } finally { close(); }
+});
 
 it("checks for edits, cleanup without notifications, and withdrawal across read batches", () => {
   const { ledger, lin, db, post, read, close, clock } = fixture();

@@ -24,7 +24,7 @@ function lookup(db: Db, reader: Reader, id: number) {
   return row;
 }
 
-function* scan(db: Db, reader: Reader, lo: number, hi: number, reverse = false, ordinaryFrom = lo, owner = false) {
+export function* scan(db: Db, reader: Reader, lo: number, hi: number, reverse = false, ordinaryFrom = lo, owner = false) {
   const order = reverse ? "DESC" : "ASC";
   while (lo <= hi) {
     const page = db.all<{ id: number; sender: string; decision: number; size: number | null }>(
@@ -57,7 +57,7 @@ function verify(state: SearchWindow, version: string) {
   state.version = version;
 }
 
-function answerRow(row: SearchChat, owner: boolean): SearchChat {
+export function answerRow(row: SearchChat, owner: boolean): SearchChat {
   const answer = row.answer!;
   return {
     id: row.id, where: answer.by === "user" ? "user" : "pm", createdAt: answer.at ?? 0,
@@ -103,7 +103,7 @@ export function* contextEvents(db: Db, reader: Reader, state: SearchWindow, at: 
   return events.slice(state.position?.[0] ?? 0);
 }
 
-function replyPosition(db: Db, conversation: number, row: SearchChat, ceiling: number): Position {
+export function replyPosition(db: Db, conversation: number, row: SearchChat, ceiling: number): Position {
   const { at, anchor, afterMessage } = row.answer!;
   if (anchor !== undefined) return [anchor, afterMessage ? 1 : 0, at ?? 0, row.id];
   if (at === undefined) return [Number.MAX_SAFE_INTEGER, 2, 0, row.id];

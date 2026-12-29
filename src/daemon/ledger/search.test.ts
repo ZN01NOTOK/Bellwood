@@ -15,7 +15,6 @@ import {
   HUB_SEARCH_MAX_KEYWORDS,
   HUB_SEARCH_MAX_LIMIT,
   HUB_SEARCH_MAX_OUTPUT_BYTES,
-  HUB_SEARCH_SCAN_MAX_MESSAGES,
   HUB_SEARCH_SNIPPET_CHARS,
   WORKER_RETENTION_MS,
 } from "../../shared/limits.ts";
@@ -168,14 +167,14 @@ describe("hub search: unified keyword search", () => {
     expect(res.data.truncated).toBe(false);
     expect(res.data.hits).toHaveLength(6);
     expect(res.data.hits.map((h) => (h.kind === "message" ? `${h.where}#${h.messageId}` : `${h.where}#${h.workerId}`))).toEqual([
-      `report#${w}`,
-      `task#${w}`,
       `title#${w}`,
-      `handover#${handoverId}`,
+      `task#${w}`,
       `pm#${replyId}`,
+      `handover#${handoverId}`,
       `user#${userId}`,
+      `report#${w}`,
     ]);
-    expect(res.text).toContain("搜到 6 处包含 “k7-qx”");
+    expect(res.text).toContain("搜到 6 处（直接 6，扩展 0）。“k7-qx”");
     expect(res.text).toContain(`#${userId}] 用户：`);
     expect(res.text).toContain(`#${replyId}] 你：`);
     expect(res.text).toContain(`#${handoverId}] 交接：`);
@@ -185,13 +184,13 @@ describe("hub search: unified keyword search", () => {
     expect(userOnly.data.mode === "search" && userOnly.data.hits).toMatchObject([{ kind: "message", messageId: userId, where: "user" }]);
 
     const chatOnly = callSearch({ keywords: ["K7-QX"], scope: "chat" });
-    expect(chatOnly.data.mode === "search" && chatOnly.data.hits.map((h) => h.where)).toEqual(["handover", "pm", "user"]);
+    expect(chatOnly.data.mode === "search" && chatOnly.data.hits.map((h) => h.where)).toEqual(["pm", "handover", "user"]);
 
     const workersOnly = callSearch({ keywords: ["K7-QX"], scope: "workers" });
-    expect(workersOnly.data.mode === "search" && workersOnly.data.hits.map((h) => h.where)).toEqual(["report", "task", "title"]);
+    expect(workersOnly.data.mode === "search" && workersOnly.data.hits.map((h) => h.where)).toEqual(["title", "task", "report"]);
   });
 
-  it("supports multi-keyword AND, case-insensitive ASCII, Chinese substrings, and literal LIKE wildcards", () => {
+  it("supports multi-keyword OR, case-insensitive ASCII, Chinese substrings, and literal LIKE wildcards", () => {
     const w1 = startTask("A", "修 Login 页面的 Timeout");
     const w2 = startTask("B", "修登录页面");
     postChatTurn(lin, "环境变量 %PATH% 和 foo_bar\\baz 必须原样保留");
@@ -281,7 +280,7 @@ describe("hub search: unified keyword search", () => {
     const def = callSearch({ keywords: ["omega"], scope: "workers" });
     expect(def.data.mode === "search" && def.data.hits).toHaveLength(HUB_SEARCH_DEFAULT_LIMIT);
     expect(def.text).toContain(`搜到 ${HUB_SEARCH_DEFAULT_LIMIT + 3} 处`);
-    expect(def.text).toContain("还有 3 处没列");
+    expect(def.text).toContain("继续：hub search --cursor");
     expect(utf8Bytes(def.text)).toBeLessThanOrEqual(HUB_SEARCH_MAX_OUTPUT_BYTES);
 
     // Output byte cap with 100 verbose CJK worker titles + snippets (each line ~400+ bytes -> > 24 KB total)
@@ -442,7 +441,7 @@ it("ranks a late resolution once and keeps the delivered notice after retention"
   const search = () => callSearch({ keywords: ["对照"] }).data;
   const result = search();
   expect(result.mode === "search" && result.hits).toMatchObject([
-    { messageId: card.messageId, createdAt: at }, { messageId: middle.userId },
+    { messageId: middle.userId }, { messageId: card.messageId, createdAt: at, answer: true },
   ]);
   expect(callSearch({ keywords: ["推荐值"] }).text).toContain("未选");
   expect(callSearch({ keywords: ["实际值"], scope: "user" }).text).toContain("决定人未确认");
@@ -461,7 +460,7 @@ it("ranks a late resolution once and keeps the delivered notice after retention"
 
 it("checks older cards beyond a full page of newer matches before truncating", () => {
   const card = ledger.hubCall(lin.sessionId, "ask", { text: "Early" }).data;
-  for (let i = 0; i <= HUB_SEARCH_MAX_LIMIT; i++) insertRenewedHandover(lin.conversationId, "Évidence");
+  for (let i = 0; i <= HUB_SEARCH_MAX_LIMIT; i++) insertRenewedHandover(lin.conversationId, "Évidence".padEnd(120, "."));
   ledger.resolveRouterItem(card.item!.id, { clientId: "late", note: "évidence late" });
   const result = callSearch({ keywords: ["évidence"], scope: "chat", limit: 2 });
   expect(result.data).toMatchObject({ truncated: true, hits: [{ messageId: card.messageId }, { where: "handover" }] });
@@ -525,11 +524,11 @@ it("retains a confirmed stopped notice but rejects a stop without receipt or a r
   expect(lookup()).toMatchObject({ total: 0 });
 });
 
-it("links an in-window reply without importing the out-of-window question", () => {
+it("keeps a question and its linked answer across batch boundaries", () => {
   const card = ledger.hubCall(lin.sessionId, "ask", { text: "窗外问题", options: ["紫色", "橙色"] }).data;
   db.run(`WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i < ?)
           INSERT INTO messages (conversation_id,sender,kind,text,dedupe_key,created_at,updated_at)
-          SELECT ?, 'user','text','fill','fill'||i,?,? FROM n`, HUB_SEARCH_SCAN_MAX_MESSAGES - 2, lin.conversationId, now, now);
+          SELECT ?, 'user','text','fill','fill'||i,?,? FROM n`, 60, lin.conversationId, now, now);
   const id = ledger.resolveRouterItem(card.item!.id, { clientId: "window", choice: "紫色", note: "窗内答复" }).messageId!;
   emit(lin.sessionId, { type: "message.delivered", messageIds: [id], at: advance() });
   const find = (word: string) => callSearch({ keywords: [word], scope: "chat" });
@@ -540,22 +539,22 @@ it("links an in-window reply without importing the out-of-window question", () =
   for (const retained of [true, false]) {
     if (!retained) db.run("DELETE FROM router_items WHERE id = ?", card.item!.id);
     expect(callSearch({ at: id, around: 0 }).text).toContain(`原消息 #${card.messageId}`);
-    expect(find("窗内答复").text).toContain(`原消息 #${card.messageId}`);
+    expect(find("窗内答复").text).toContain(`#a${card.messageId}`);
     expect(find("窗内答复").data).toMatchObject({ total: 1 });
-    expect(find("窗外问题").data).toMatchObject({ total: 0 });
-    expect(find("未选").data).toMatchObject({ total: 0 });
+    expect(find("窗外问题").data).toMatchObject({ total: 1 });
+    expect(find("未选").data).toMatchObject({ total: 1 });
     for (const term of ["已选", "已选「紫色」"]) {
-      expect(find(term).data).toMatchObject({ hits: [{ messageId: id, where: "pm" }] });
+      expect(find(term).data).toMatchObject({ hits: [{ messageId: card.messageId, answer: true, where: "pm" }] });
     }
     if (retained) {
       db.run("UPDATE router_items SET resolution_json=json_set(resolution_json,'$.note','核定备注') WHERE id=?", card.item!.id);
       expect(callSearch({ at: id, around: 0 }).text).toContain("核定备注");
-      expect(find("核定备注").data).toMatchObject({ hits: [{ messageId: id }] });
+      expect(find("核定备注").data).toMatchObject({ hits: [{ messageId: card.messageId }] });
     }
   }
   expect(callSearch({ keywords: ["已选"], scope: "user" }).data).toMatchObject({ total: 0 });
   db.run("UPDATE messages SET status = 'cancelled' WHERE id = ?", id);
-  expect(find("已选").data).toMatchObject({ total: 0 });
+  expect(find("已选").data).toMatchObject({ total: 1 });
 });
 
 it.each(["", "真实备注\n补充说明：保留原文"])("does not read the legacy question as a note (%s)", note => {
@@ -767,7 +766,7 @@ it("keeps quotes around real attachment lists in tasks, reports, answers and ret
   expect(workerHits("附件.png")).toHaveLength(2);
   expect(workerHits("另一个结论")).toHaveLength(1);
   db.run("UPDATE messages SET text=replace(text,?,'broken') WHERE worker_id=? AND kind='worker'", file.id, workerId);
-  expect(workerHits("附件.png")).toMatchObject([{ where: "report" }, { where: "task" }]);
+  expect(workerHits("附件.png")).toMatchObject([{ where: "task" }, { where: "report" }]);
   expect(workerHits("hidden-dir")).toEqual([]);
   expect(workerHits("另一个结论")).toHaveLength(1);
   const card = ledger.hubCall(lin.sessionId, "ask", { text: "确认" }).data;

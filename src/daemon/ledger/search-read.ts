@@ -1,4 +1,4 @@
-import type { HubArgs, HubResult, HubSearchAtEntry } from "../../shared/hub.ts";
+import type { HubResult, HubSearchAtEntry } from "../../shared/hub.ts";
 import {
   HUB_SEARCH_CURSOR_TTL_MS,
   HUB_SEARCH_CURSOR_LENGTH,
@@ -8,7 +8,7 @@ import {
 } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { assertHubLimitAmount, fail, type LedgerContext } from "./context.ts";
-import { pagination, restart, searchRevision, type Reader, type ReadQuery, type SearchWindow } from "./search-cursor.ts";
+import { restart, searchRevision, type pagination, type Reader, type ReadQuery, type SearchWindow } from "./search-cursor.ts";
 import { buildView, checkBounds, contextEvents, hasUpdates, timeline, type ReadEvent } from "./search-timeline.ts";
 
 function validate(query: ReadQuery) {
@@ -56,21 +56,17 @@ function format(event: ReadEvent, offset: number, budget: number) {
   return { entry, end, block: prefix + text };
 }
 
+export function startRead(ctx: LedgerContext, reader: Reader, args: ReadQuery): SearchWindow {
+  validate(args);
+  const ceiling = ("at" in args && args.end) || ctx.db.get<{ id: number }>(
+    "SELECT id FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 1", reader.conversation)?.id || 0;
+  return { query: { ...args }, ceiling, expires: ctx.now() + HUB_SEARCH_CURSOR_TTL_MS, version: "", offset: 0 };
+}
+
 export function* readSearch(
-  ctx: LedgerContext, reader: Reader, args: Exclude<HubArgs<"search">, { keywords: string[] }>,
+  ctx: LedgerContext, reader: Reader, state: SearchWindow, pages: ReturnType<typeof pagination>,
 ): Generator<void, HubResult<"search">> {
   const { db } = ctx;
-  const pages = pagination(ctx, reader);
-  let state: SearchWindow;
-  if (!("at" in args) && !("scope" in args)) {
-    if (Object.keys(args).length !== 1 || typeof args.cursor !== "string") throw fail("invalid", "--cursor 要单独使用");
-    state = pages.decode(args.cursor);
-  } else {
-    validate(args);
-    const ceiling = ("at" in args && args.end) || db.get<{ id: number }>(
-      "SELECT id FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 1", reader.conversation)?.id || 0;
-    state = { query: { ...args }, ceiling, expires: ctx.now() + HUB_SEARCH_CURSOR_TTL_MS, version: "", offset: 0 };
-  }
   const { query } = state;
   const single = "at" in query && !query.end;
   const limit = single ? HUB_SEARCH_MAX_LIMIT : "at" in query ? HUB_SEARCH_DEFAULT_LIMIT : query.limit ?? HUB_SEARCH_DEFAULT_LIMIT;

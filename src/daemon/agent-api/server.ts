@@ -785,18 +785,20 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
       if (context === null || closing.signal.aborted) return shuttingDown(reply);
       // Prepares (large copies, git probes) take time, so check the token again before calling the ledger.
       if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
-      if (command === "search" && !("keywords" in body) && ledger.searchBatches) {
+      if (command === "search" && ledger.searchBatches) {
         const read = ledger.searchBatches(auth.sessionId, body as never);
-        let step = read.next();
-        while (!step.done) {
-          await setImmediate();
-          if (closing.signal.aborted) return shuttingDown(reply);
+        try {
+          let step = read.next();
+          while (!step.done) {
+            await unlessAborted(step.value ?? setImmediate(), closing.signal, () => {});
+            if (closing.signal.aborted) return shuttingDown(reply);
+            if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
+            step = read.next();
+          }
           if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
-          step = read.next();
-        }
-        if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
-        reportHealth(null);
-        return send(reply, { ok: true, ...step.value });
+          reportHealth(null);
+          return send(reply, { ok: true, ...step.value });
+        } finally { read.return(undefined as never); }
       }
       const result = ledger.hubCall(auth.sessionId, command, body as never, context);
       // Status can run repository filters. Only probe after the Worker and its execution have committed.

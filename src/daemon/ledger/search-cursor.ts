@@ -1,3 +1,4 @@
+import { clearIndex } from "./search-index.ts";
 import { LRUCache } from "lru-cache";
 import { createHash, randomBytes } from "node:crypto";
 import type { HubArgs } from "../../shared/hub.ts";
@@ -6,6 +7,10 @@ import { HUB_COMMAND } from "../../shared/names.ts";
 import { fail, type LedgerContext } from "./context.ts";
 
 export type ReadQuery = Exclude<HubArgs<"search">, { keywords: string[] } | { cursor: string }>;
+export interface KeywordWindow {
+  keywords: string[]; scope: import("../../shared/hub.ts").SearchScope; limit: number;
+  ceiling: number; worker: number; offset: number; expires: number; version: string;
+}
 export type Reader = { session: number; generation: number; conversation: number; pm: boolean };
 export type Position = [anchor: number, order: number, at: number, id: number];
 export interface SearchWindow {
@@ -35,7 +40,7 @@ export interface SearchView {
 
 function createCache() {
   return {
-    windows: new LRUCache<string, { owner: string; session: number; state: SearchWindow }>({
+    windows: new LRUCache<string, { owner: string; session: number; state: SearchWindow | KeywordWindow }>({
       max: HUB_SEARCH_MAX_WINDOWS, ttl: HUB_SEARCH_CURSOR_TTL_MS,
     }),
     views: new LRUCache<string, SearchView>({ max: HUB_SEARCH_VIEWS, ttl: HUB_SEARCH_CURSOR_TTL_MS }),
@@ -51,6 +56,7 @@ function cache(ctx: LedgerContext) {
 }
 
 export function forgetSearch(ctx: LedgerContext, session?: number) {
+  clearIndex(ctx, session);
   if (session === undefined) return caches.delete(ctx);
   const value = caches.get(ctx);
   if (!value) return;
@@ -70,15 +76,18 @@ export function pagination(ctx: LedgerContext, reader: Reader) {
   const { windows, views } = cache(ctx);
   const owner = JSON.stringify(reader);
   let previous: string | undefined;
-  function encode(state: SearchWindow) {
+  function encode(state: SearchWindow | KeywordWindow) {
     const key = "s" + (previous ? createHash("sha256").update(previous).update(JSON.stringify(state)).digest("base64url") : randomBytes(32).toString("base64url"));
     windows.set(key, { owner, session: reader.session, state: { ...state } });
     return key;
   }
-  function decode(cursor: string): SearchWindow {
+  function decode(cursor: string) {
     const entry = windows.get(cursor);
     if (!entry || entry.owner !== owner) throw fail("invalid", `续页码不可用，请重新运行原查询，或用 ${HUB_COMMAND} search --scope chat 浏览`);
-    if (ctx.now() >= entry.state.expires) restart(entry.state.query);
+    if (ctx.now() >= entry.state.expires) {
+      if ("query" in entry.state) restart(entry.state.query);
+      throw fail("invalid", "续页已过期，请重新运行原关键词查询");
+    }
     previous = cursor;
     return { ...entry.state };
   }

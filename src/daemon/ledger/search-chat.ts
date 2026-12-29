@@ -24,7 +24,6 @@ export interface SearchChat {
   noticeId?: number;
   original?: SearchChat;
   lookup?: string;
-  unselected?: string[];
   answer?: {
     text: string;
     source: string;
@@ -237,14 +236,6 @@ const cardLabels = {
   status: "状态",
 } as const;
 
-const generated = [...Object.values(cardLabels), ...Object.values(approvalLabels)].join("\n").toLowerCase();
-
-export function cardLiteral(safe: readonly string[]): string | undefined {
-  // Letter runs cannot straddle the punctuation separating generated labels from stored fields.
-  return safe.flatMap(part => part.match(/\p{L}+/gu) ?? [])
-    .filter(run => !generated.includes(run)).sort((a, b) => b.length - a.length)[0];
-}
-
 function answerOf(card: Card, pm: boolean): SearchChat["answer"] {
   const { m, ask, item, step, notice } = card;
   const status = item ? routerAskStatus(item) : stepAskStatus(ask, m.updatedAt);
@@ -285,10 +276,10 @@ function projectCard(card: Card, pm: boolean): SearchChat {
     return `${i + 1}. ${opt}${flags ? `（${flags}）` : ""}`;
   });
   const lookup = ask.gateRef ? `--message ${m.id}` : item?.id;
+  const rejected = answer && ask.recommended && ask.recommended !== choice ? "，推荐项未选" : "";
   const text = [m.text, ...options, `${cardLabels.status}：${status}`].join("\n");
   return {
-    id: m.id, where: "pm", label: `提问（${new Date(m.createdAt).toISOString()}）`, createdAt: m.createdAt, text, answer,
-    unselected: answer ? values.filter(opt => opt !== choice) : undefined,
+    id: m.id, where: "pm", label: `提问（${new Date(m.createdAt).toISOString()}${rejected}）`, createdAt: m.createdAt, text, answer,
     lookup: answer && lookup !== undefined ? `${HUB_COMMAND} ask show ${lookup}` : undefined,
     noticeId: answer && pm && notice && delivered(notice) ? notice.id : undefined,
   };

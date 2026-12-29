@@ -464,7 +464,6 @@ function deriveLaunchRuntimeBoundary(input: {
   const capabilities = deriveCapabilitiesBoundary(ctx.workerCapabilities ?? INHERIT_WORKER_CAPABILITIES, projectPolicy, inventory, vendor);
   if (ctx.worker?.kind === "side_chat") return { sandbox, capabilities };
   return {
-    platform,
     workspace: {
       kind:
         ctx.worker?.workspace === "worktree"

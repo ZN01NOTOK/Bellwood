@@ -614,7 +614,9 @@ describe("end-to-end Worker dispatch & launch.ts Section 3 boundaries", () => {
       expect(linuxClaudePrompt).toContain("**只读身份**");
       expect(linuxClaudePrompt).toContain("厂商内置只读沙箱");
       expect(linuxClaudePrompt).not.toContain("`bwrap`");
-      expect(linuxClaudePrompt).toContain("本次未挂载任何外部 MCP、Skill 或连接器（只读查看、只读命令与 `hub` 照常");
+      expect(linuxClaudePrompt).toContain("本次未挂载任何外部 MCP、Skill 或连接器（只读查看、只读命令 照常");
+      expect(linuxClaudePrompt).not.toMatch(/`hub(?: |`)/u);
+      expect(linuxClaudePrompt).toContain("`TaskCreate` / `TaskUpdate`");
 
       const linuxAgyRo = linuxFx.ledger.hubCall(
         linuxFx.sessionId,

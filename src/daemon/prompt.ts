@@ -292,7 +292,7 @@ export type BoundaryPlatform = SandboxPlatform | "other";
 export type SandboxBoundary =
   | { readonly kind: "outer_os_sandbox"; readonly mode: "normal" | "readonly"; readonly platform: BoundaryPlatform }
   | { readonly kind: "win32_fusa_fallback" }
-  | { readonly kind: "vendor_native_readonly" }
+  | { readonly kind: "vendor_native_readonly"; readonly hubAvailable: boolean }
   | { readonly kind: "outer_sandbox_disabled_by_approval" }
   | { readonly kind: "host_unsandboxed"; readonly readonly: boolean };
 
@@ -309,7 +309,6 @@ export interface RuntimeWorkspaceBoundary {
 }
 
 export interface RuntimeEnvironmentBoundary {
-  readonly platform?: NodeJS.Platform;
   readonly workspace?: RuntimeWorkspaceBoundary;
   readonly sandbox: SandboxBoundary;
   readonly capabilities?: CapabilitiesBoundary;
@@ -339,7 +338,11 @@ export function deriveSandboxBoundary(input: SandboxBoundaryInput): SandboxBound
       readonlyKernelSandboxed: input.readonlyKernelSandboxed ?? input.osSandboxed,
     });
     if (!check.ok) return { kind: "host_unsandboxed", readonly: true };
-    if (check.enforcement === "vendor_native") return { kind: "vendor_native_readonly" };
+    if (check.enforcement === "vendor_native") {
+      // Settings-based sandbox socket allowlists only apply on macOS.
+      const hubAvailable = platform !== "linux" || vendorSpec(input.vendor).capabilities.readonly !== "settings";
+      return { kind: "vendor_native_readonly", hubAvailable };
+    }
     if (check.enforcement === "win32_fusa_fallback") return { kind: "win32_fusa_fallback" };
     return { kind: "outer_os_sandbox", mode: "readonly", platform };
   }
@@ -489,8 +492,8 @@ function runtimeCapabilitiesLine(capabilities: CapabilitiesBoundary, readonly: b
   return `- 外接能力：仅挂载 ${capabilities.mounted.join("、")}${readonlySuffix}${blockedNote}；其余外部 MCP、Skill 与连接器均未挂载。`;
 }
 
-function workerHubAvailable(kind: AgentSeatKind, vendor: AgentVendor | undefined, runtime?: RuntimeEnvironmentBoundary): boolean {
-  return !(kind === "worker_readonly" && vendor === "claude" && runtime?.sandbox.kind === "vendor_native_readonly" && (runtime.platform ?? process.platform) === "linux");
+function workerHubAvailable(kind: AgentSeatKind, runtime?: RuntimeEnvironmentBoundary): boolean {
+  return kind !== "worker_readonly" || runtime?.sandbox.kind !== "vendor_native_readonly" || runtime.sandbox.hubAvailable;
 }
 
 export function renderRuntimeEnvironmentLines(
@@ -503,7 +506,7 @@ export function renderRuntimeEnvironmentLines(
     runtimeWriteBoundaryLine(runtime.workspace, runtime.sandbox),
     runtimeReadRestrictionLine(seatKind, runtime.sandbox),
     sandboxPlatformLimitLine(runtime.sandbox),
-    runtime.capabilities === undefined ? null : runtimeCapabilitiesLine(runtime.capabilities, readonly, vendor, workerHubAvailable(seatKind, vendor, runtime)),
+    runtime.capabilities === undefined ? null : runtimeCapabilitiesLine(runtime.capabilities, readonly, vendor, workerHubAvailable(seatKind, runtime)),
   ].filter((line): line is string => line !== null);
 }
 
@@ -601,7 +604,7 @@ export function formatMemoryListing(paths: string[], truncated: boolean): string
 }
 
 export function buildSystemPrompt(seat: AgentSeat, vendor: AgentVendor, env: SystemPromptEnv, listing = ""): string {
-  const manual = workerHubAvailable(seat.kind, vendor, env.runtime) ? renderHubManual(seat.kind, vendor) : null;
+  const manual = workerHubAvailable(seat.kind, env.runtime) ? renderHubManual(seat.kind, vendor) : null;
   const sections = [identitySection(seat.kind, vendor), manual, workspaceSection(seat, vendor, env), memorySection(seat), listing || null];
   return sections.filter((s) => s !== null).join("\n\n") + "\n";
 }

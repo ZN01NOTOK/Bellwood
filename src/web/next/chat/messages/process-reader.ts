@@ -2,7 +2,7 @@ import { createContext, useContext, useId, useLayoutEffect, useMemo, useReducer,
 import type { KeyboardEvent } from "react";
 import { MESSAGE_PAGE_SIZE } from "../../../../shared/index.ts";
 import type { Message } from "../../../../shared/index.ts";
-import { activityBounds, measureActivity } from "../../../activity-scroll.ts";
+import { activityBounds, measureActivity, observeActivityEntry } from "../../../activity-scroll.ts";
 import { ACTIVITY_WINDOW_SIZE, SCROLL_ROUNDING_PX } from "../../../limits.ts";
 import { scrollRange } from "../../../scroll-ends.ts";
 import type { ChecklistStepView } from "../../../turn-progress.ts";
@@ -61,15 +61,16 @@ function restore(area: HTMLElement, reading: Reading, running: boolean) {
 function hold(area: HTMLElement, reading: Reading, log: Log) {
   if (reading.held?.navigation === log.navigation.current) return;
   reading.held = { top: area.getBoundingClientRect().top, navigation: log.navigation.current, resume: log.following };
-  log.setReadingActivity(reading);
+  log.setReadingActivity(area.id);
   log.disengage();
 }
 
 function release(reading: Reading, log: Log) {
   const held = reading.held;
   delete reading.held;
-  if (held) log.setReadingActivity((current) => current === reading ? null : current);
-  if (held?.resume && held.navigation === log.navigation.current) log.scrollToBottom();
+  if (held?.navigation !== log.navigation.current) return;
+  log.setReadingActivity(null);
+  if (held.resume) log.scrollToBottom();
 }
 
 const CLOSED = new Set<string>();
@@ -143,10 +144,10 @@ export function useProcessReader(id: string, running: boolean, unassigned: reado
   const setReadingActivity = log?.setReadingActivity;
   const navigation = log?.navigation;
   useLayoutEffect(() => {
-    if (!reading || !setReadingActivity || !navigation) return;
-    if (reading.held?.navigation === navigation.current) setReadingActivity(reading);
-    return () => setReadingActivity((current) => current === reading ? null : current);
-  }, [reading, setReadingActivity, navigation]);
+    if (!reading || !controls || !setReadingActivity || !navigation) return;
+    if (reading.held?.navigation === navigation.current) setReadingActivity(controls);
+    return () => setReadingActivity((current) => current === controls ? null : current);
+  }, [reading, controls, setReadingActivity, navigation]);
   function onToggle() {
     const button = header.current?.querySelector("button");
     if (!expanded && button && log) opening.current = { navigation: log.navigation.current, top: button.getBoundingClientRect().top };
@@ -205,7 +206,13 @@ export function useProcessReader(id: string, running: boolean, unassigned: reado
     const sizes = new ResizeObserver(layout);
     sizes.observe(outer);
     sizes.observe(area.closest(".nc-parts")!);
-    return () => sizes.disconnect();
+    const stop = observeActivityEntry(button, area, () => {
+      if (reading.held) hold(area, reading, log);
+    });
+    return () => {
+      sizes.disconnect();
+      stop();
+    };
   }, [reading, log, running, page, groups, start, id, revealTail]);
 
   function onScroll() {

@@ -375,21 +375,49 @@ describe("a piece of work", () => {
     expect(screen.getByRole("region").querySelectorAll("li").length).toBeLessThanOrEqual(2 * MESSAGE_PAGE_SIZE);
   });
 
-  it("relinquishes the outer position when jumping to an earlier message in the same turn", async () => {
+  it.each(["jump", "backward", "forward"])("follows navigation to a link outside the activity in the same turn (%s)", async (direction) => {
     layout.rowPx = 900;
-    const live = (extra: Message[] = []) => sourceOf([...work, ...extra], { turns: [turnOf(1, [2, 4 + extra.length], runningTurn)], session });
+    const ended = direction === "forward";
+    const reply = makeMessage({ id: 4, text: "[Guide](https://example.invalid/guide)" });
+    const live = (extra: Message[] = []) => sourceOf([...work.slice(0, 3), reply, ...extra], {
+      turns: [turnOf(1, [2, 4 + extra.length], ended ? {} : runningTurn)], session: ended ? null : session,
+    });
     const view = show(live());
-    await userEvent.click(document.querySelector('[data-work="now"] button')!);
+    const button = document.querySelector<HTMLButtonElement>("[data-work] button")!;
+    await userEvent.click(button);
+    await userEvent.tab();
     const area = screen.getByRole("region");
+    expect(area).toHaveFocus();
     Object.defineProperty(area, "scrollHeight", { value: 600 });
     area.scrollTop = 80;
     fireEvent.scroll(area);
-    const jump = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => { log().scrollTop = 120; });
-    view.show(live(), { focus: { messageId: 4, n: 1 } });
-    expect(jump).toHaveBeenCalled();
+    if (direction === "jump") {
+      const jump = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => { log().scrollTop = 120; });
+      view.show(live(), { focus: { messageId: 4, n: 1 } });
+      expect(jump).toHaveBeenCalled();
+    } else {
+      if (!ended) {
+        await userEvent.tab({ shift: true });
+        expect(button).toHaveFocus();
+      }
+      await userEvent.tab({ shift: !ended });
+      expect(screen.getByRole("link", { name: "Guide" })).toHaveFocus();
+      log().scrollTop = 120;
+    }
     expect(log().scrollTop).toBe(120);
     view.show(live([makeToolMessage({ id: 5 })]));
     expect(log().scrollTop).toBe(120);
+    expect(area.scrollTop).toBe(80);
+    if (direction === "jump") return;
+    log().scrollTop = 650;
+    if (!ended) await userEvent.tab();
+    await userEvent.tab({ shift: ended });
+    expect(area).toHaveFocus();
+    log().scrollTop = 680;
+    view.show(live([makeToolMessage({ id: 5 }), makeToolMessage({ id: 6 })]));
+    expect(log().scrollTop).toBe(650);
+    await userEvent.keyboard("{Escape}");
+    expect(button).toHaveFocus();
   });
 
   it("opens below the button and keeps focus and the same work through a checklist change and completion", async () => {

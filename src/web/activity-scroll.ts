@@ -2,6 +2,15 @@ import { UI_TARGET } from "../shared/ui-target.ts";
 import { ACTIVITY_HEIGHT_RATIO, ACTIVITY_HEIGHT_REM } from "./limits.ts";
 import { readRootRemPx } from "./shell-layout.ts";
 
+export function observeActivityEntry(button: HTMLElement, area: HTMLElement, resume: () => void) {
+  button.addEventListener("focusin", resume);
+  area.addEventListener("focusin", resume);
+  return () => {
+    button.removeEventListener("focusin", resume);
+    area.removeEventListener("focusin", resume);
+  };
+}
+
 export function activityBounds(log: HTMLElement) {
   const box = log.getBoundingClientRect();
   const column = getComputedStyle(log.firstElementChild!);

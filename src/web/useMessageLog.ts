@@ -79,7 +79,7 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
   const mayCome = hasMore && older !== "error" && firstId !== undefined && focus !== null && focus.id < firstId;
   const isGone = focus?.top !== undefined && !mayCome && rowIndexOf(items, focus.id) < 0;
   const isPlacing = seeking !== null || focus?.top !== undefined;
-  const [readingActivity, setReadingActivity] = useState<object | null>(null);
+  const [readingActivity, setReadingActivity] = useState<string | null>(null);
   const navigation = useRef(Symbol());
   const navigate = useCallback(() => {
     navigation.current = Symbol();
@@ -139,6 +139,25 @@ export function useMessageLog({ items, firstId, pending, ownCount = 0, lastKey, 
     if (items.length === 0 || (log.clientHeight > 0 && log.scrollHeight <= log.clientHeight)) loadOlder();
   });
   useLogFocus(logRef, list, onFocus, onBlur);
+  useLayoutEffect(() => {
+    const log = logRef.current;
+    if (!log || !readingActivity) return;
+    const enter = ({ target }: FocusEvent) => {
+      if (!(target instanceof Element)) return;
+      if (target.closest('[role="region"]')?.id === readingActivity || target.closest("[aria-controls]")?.getAttribute("aria-controls") === readingActivity) return;
+      navigate();
+    };
+    const leave = ({ relatedTarget }: FocusEvent) => {
+      if (relatedTarget instanceof Node && !log.contains(relatedTarget)) navigate();
+    };
+    // Release the old reader before another activity takes focus in the same log.
+    log.addEventListener("focusin", enter, true);
+    log.addEventListener("focusout", leave);
+    return () => {
+      log.removeEventListener("focusin", enter, true);
+      log.removeEventListener("focusout", leave);
+    };
+  }, [logRef, readingActivity, navigate]);
   useLineAcrossScales(logRef, list, virtualizer, following);
 
   const { containerRef } = virtualizer;

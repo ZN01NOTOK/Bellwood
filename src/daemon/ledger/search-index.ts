@@ -5,7 +5,7 @@ import {
 import { fail, type LedgerContext } from "./context.ts";
 import type { KeywordWindow, Reader } from "./search-cursor.ts";
 import { ranker, type Request, type Response } from "./search-rank.ts";
-import { sources, type Document } from "./search-sources.ts";
+import { sources, type Source } from "./search-sources.ts";
 
 function channel() {
   const worker = new Worker(new URL("./search-thread.ts", import.meta.url), { execArgv: [] });
@@ -60,28 +60,23 @@ export function clearIndex(ctx: LedgerContext, session?: number) {
 
 function* fill(ctx: LedgerContext, reader: Reader, state: KeywordWindow, key: string, send: (request: Request) => Generator<void | Promise<void>, Response>) {
   if ((yield* send({ start: key, corpus: JSON.stringify([reader, state.scope]) })) === "build") {
-    let batch: Document[] = [];
+    let batch: Source[] = [];
     let bytes = 0;
-    let uncertain = false;
     for (const doc of sources(ctx.db, reader, state)) {
       if (!doc) {
         yield;
         continue;
       }
-      if (doc === "uncertain") {
-        uncertain = true;
-        continue;
-      }
       const size = Buffer.byteLength(doc.text);
       if (batch.length && (batch.length >= HUB_SEARCH_READ_BATCH || bytes + size > HUB_SEARCH_READ_BYTES)) {
-        yield* send({ batch, uncertain });
+        yield* send({ batch });
         batch = [];
         bytes = 0;
       }
       batch.push(doc);
       bytes += size;
     }
-    yield* send({ batch, uncertain });
+    yield* send({ batch });
   }
   const { keywords, limit, offset } = state;
   const result = yield* send({ keywords, limit, offset });

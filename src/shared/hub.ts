@@ -484,6 +484,7 @@ export interface WorkerHubStatus {
 export type HubSearchHit =
   | {
       kind: "message";
+      label?: string;
       answer?: true;
       messageId: MessageId;
       where: "user" | "pm" | "handover";

@@ -7,10 +7,10 @@ import { answerRow, replyPosition, scan } from "./search-timeline.ts";
 import { tasks, workerMessages } from "./search-workers.ts";
 
 export type Ref = { worker: number; id: number; field: string };
+export type Source = Document | { hint: true; text: string };
 export type Document = {
   ref: Ref;
   text: string;
-  label?: string;
   anchor: number;
   hit: HubSearchHit;
 };
@@ -22,17 +22,20 @@ function* chat(db: Db, reader: Reader, state: KeywordWindow, rows: MessageDbRow[
     const { id, answer } = row;
     if (!owner || row.userText) {
       yield {
-        ref: { worker: 0, id, field: "body" }, anchor: id, text: row.text, label: row.label,
-        hit: { kind: "message", messageId: id, where: row.where, createdAt: row.createdAt, snippet: "" },
+        ref: { worker: 0, id, field: "body" }, anchor: id, text: row.text,
+        hit: { kind: "message", messageId: id, where: row.where, label: row.label, createdAt: row.createdAt, snippet: "" },
       } satisfies Document;
     }
-    if (owner && (answer?.by === "unknown" || row.noticeId === id)) yield "uncertain";
+    if (owner && reader.pm) {
+      const words = answer?.by === "unknown" ? answer.words : row.noticeId === id ? row.text : undefined;
+      if (words) yield { hint: true as const, text: words };
+    }
     if (!answer || (owner && (answer.by !== "user" || !answer.words))) continue;
     const reply = answerRow(row, owner);
     yield {
       ref: { worker: 0, id, field: "answer" }, anchor: replyPosition(db, reader.conversation, row, state.ceiling)[0],
-      text: reply.text, label: answer.label,
-      hit: { kind: "message", messageId: id, where: reply.where, createdAt: reply.createdAt, answer: true, snippet: "" },
+      text: reply.text,
+      hit: { kind: "message", messageId: id, where: reply.where, label: answer.label, createdAt: reply.createdAt, answer: true, snippet: "" },
     } satisfies Document;
   }
 }
@@ -64,7 +67,7 @@ function* workers(db: Db, reader: Reader, state: KeywordWindow, ref?: Ref) {
   }
 }
 
-export function* sources(db: Db, reader: Reader, state: KeywordWindow): Generator<Document | "uncertain" | undefined> {
+export function* sources(db: Db, reader: Reader, state: KeywordWindow): Generator<Source | undefined> {
   if (state.scope !== "workers") {
     for (const rows of scan(db, reader, 1, state.ceiling, false, 1, state.scope === "user")) {
       yield* chat(db, reader, state, rows);
@@ -78,7 +81,7 @@ export function* current(db: Db, reader: Reader, state: KeywordWindow, ref: Ref)
   const rows = ref.worker ? workers(db, reader, state, ref) : chat(db, reader, state, db.all<MessageDbRow>(
     "SELECT * FROM messages WHERE conversation_id=? AND id=?", reader.conversation, ref.id));
   for (const doc of rows) {
-    if (doc && doc !== "uncertain" && doc.ref.field === ref.field && doc.ref.id === ref.id) return doc;
+    if (doc && !("hint" in doc) && doc.ref.field === ref.field && doc.ref.id === ref.id) return doc;
     yield;
   }
 }

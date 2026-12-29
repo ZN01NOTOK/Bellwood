@@ -4,6 +4,31 @@ import { createAgentApi } from "../agent-api/server.ts";
 import { createSessionTokens } from "../agent-api/tokens.ts";
 import { createPmFrictionFixture } from "./pm-friction-fixture.ts";
 
+it("centers snippets on the original span across compatibility folds, combining marks and whitespace", () => {
+  const { ledger, lin, close } = createPmFrictionFixture();
+  try {
+    const cases = [
+      ["㍿".repeat(32), "决定改成蓝色", "决定改成蓝色"],
+      ["ﬃ".repeat(32), "决定改成红色", "决定改成红色"],
+      ["Ａ".repeat(32), "决定改成绿色", "决定改成绿色"],
+      ["e\u0301".repeat(100), "🦊Cafe\u0301", "🦊café"],
+      ["🦊".repeat(100) + " \n ".repeat(50), "㍿ﬃ", "株式会社ffi"],
+      ["前".repeat(200), "e\u0301".repeat(35), "é".repeat(35)],
+      ["rundown " + "前".repeat(100), "running", "runs"],
+      ["font unrelated " + "前".repeat(100), "fontSize", "font size"],
+    ] as const;
+    for (const [prefix, original, word] of cases) {
+      const text = prefix + original + "。".repeat(200);
+      const id = ledger.postUserMessage({ conversationId: lin.conversationId, clientId: word, text }).messageId;
+      const { data } = ledger.hubCall(lin.sessionId, "search", { keywords: [word] });
+      if (data.mode !== "search") throw new Error("expected hits");
+      const hit = data.hits.find(h => h.messageId === id);
+      expect(hit?.snippet, word).toContain(original);
+      expect(ledger.getMessage(id)!.text).toBe(text);
+    }
+  } finally { close(); }
+});
+
 it("ranks alternatives, symbols, code and scripts within the reader's corpus", () => {
   const { ledger, lin, close, createPm } = createPmFrictionFixture();
   try {
@@ -63,5 +88,15 @@ it("reuses the index through the API and rechecks the snapshot after silent muta
       expect(await query(args)).toMatchObject({ ok: false, code: "conflict" });
     } finally { send.mockRestore(); }
     expect(await query(args)).toMatchObject({ ok: true, data: { total: 2 } });
+    const owner = { keywords: ["match"], scope: "user" };
+    const original = await query(owner);
+    const card = ledger.hubCall(lin.sessionId, "ask", { text: "choice", options: ["match", "alternative"] }).data;
+    ledger.resolveRouterItem(card.item!.id, { clientId: "reply", choice: "match" });
+    const warned = await query(owner);
+    expect(warned.text).toContain("决定人未确认");
+    expect(warned.data).toEqual(original.data);
+    expect((await query({ ...owner, keywords: ["alternative"] })).text).not.toContain("决定人未确认");
+    db.run("UPDATE messages SET status='cancelled' WHERE id=?", card.messageId);
+    expect(await query(owner)).toEqual(original);
   } finally { await app.close(); close(); }
 });

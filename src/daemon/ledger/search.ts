@@ -2,29 +2,17 @@ import type { AgentRole, ConversationId, PmId } from "../../shared/domain.ts";
 import { SEARCH_SCOPES, type HubArgs, type HubResult, type HubSearchHit } from "../../shared/hub.ts";
 import {
   HUB_SEARCH_CURSOR_LENGTH, HUB_SEARCH_CURSOR_TTL_MS, HUB_SEARCH_DEFAULT_LIMIT, HUB_SEARCH_MAX_OUTPUT_BYTES,
-  HUB_SEARCH_PAGE_BYTES, HUB_SEARCH_SNIPPET_CHARS,
+  HUB_SEARCH_PAGE_BYTES,
 } from "../../shared/limits.ts";
 import { localDayFromMs } from "../../shared/memory.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { assertHubLimit, assertHubLimitAmount, fail, type LedgerContext } from "./context.ts";
 import { pagination, searchRevision, type KeywordWindow, type Reader } from "./search-cursor.ts";
 import { ranked } from "./search-index.ts";
-import { digest, normalize } from "./search-rank.ts";
+import { snippetOf } from "./search-snippet.ts";
+import { digest } from "./search-rank.ts";
 import { readSearch, startRead } from "./search-read.ts";
 import { current } from "./search-sources.ts";
-
-export function snippetOf(text: string, keywords: readonly string[], size = HUB_SEARCH_SNIPPET_CHARS): string {
-  const source = text.replace(/\s+/gu, " ");
-  const lower = normalize(source);
-  const words = keywords.map(word => normalize(word).replace(/\s+/gu, " "));
-  const first = (terms: string[]) => terms.map(term => lower.indexOf(term)).filter(i => i >= 0).sort((a, b) => a - b)[0];
-  const at = first(words) ?? first(words.flatMap(word => word.split(/[ _]+/u).map(w => w.slice(0, 3)))) ?? 0;
-  const length = words.find(w => lower.indexOf(w) === at)?.length ?? 0;
-  const center = [...lower.slice(0, at)].length;
-  const chars = [...source];
-  const from = Math.max(0, Math.min(chars.length - size, center - Math.floor(Math.max(0, size - length) / 2)));
-  return (from ? "…" : "") + chars.slice(from, from + size).join("").trim() + (from + size < chars.length ? "…" : "");
-}
 
 export function pmConversationIdOf(ctx: LedgerContext, pmId: PmId): ConversationId | null {
   return ctx.db.get<{ id: ConversationId }>("SELECT id FROM conversations WHERE kind = 'pm' AND pm_id = ? ORDER BY id LIMIT 1", pmId)?.id ?? null;
@@ -34,10 +22,10 @@ function chatWhereLabel(where: string): string {
   return where === "user" ? "用户" : where === "pm" ? "你" : "交接";
 }
 
-function formatHitLine(hit: HubSearchHit, label?: string): string {
+function formatHitLine(hit: HubSearchHit): string {
   const day = localDayFromMs(hit.createdAt);
   if (hit.kind === "message") {
-    return `[${hit.createdAt === 0 ? "时间待核实" : day} #${hit.answer ? "a" : ""}${hit.messageId}] ${label ?? chatWhereLabel(hit.where)}：${hit.snippet}`;
+    return `[${hit.createdAt === 0 ? "时间待核实" : day} #${hit.answer ? "a" : ""}${hit.messageId}] ${hit.label ?? chatWhereLabel(hit.where)}：${hit.snippet}`;
   }
   const where = hit.where === "direct" ? (hit.report ? `汇报 #${hit.report} 的直聊节选` : `追发回执 #${hit.messageId} 的直聊节选`) :
     hit.where === "title" ? "标题" : hit.where === "task" ? "任务" : `汇报 #${hit.report}`;
@@ -103,8 +91,8 @@ function* keywordsPage(
     const doc = yield* current(ctx.db, reader, state, match);
     if (!doc || digest(doc) !== match.hash) throw changed();
     const receipt = doc.hit.kind === "worker" && doc.hit.where === "direct" && !doc.hit.report;
-    doc.hit.snippet = receipt ? doc.text : snippetOf(doc.text, keywords);
-    const line = (match.exact ? "" : "扩展 ") + formatHitLine(doc.hit, doc.label);
+    doc.hit.snippet = receipt ? doc.text : snippetOf(doc.text, keywords.filter((_, i) => match.mask & (1 << i)));
+    const line = (match.exact ? "" : "扩展 ") + formatHitLine(doc.hit);
     budget -= Buffer.byteLength(line) + 1;
     if (budget < 0 && (hits.length || HUB_SEARCH_PAGE_BYTES - budget > HUB_SEARCH_MAX_OUTPUT_BYTES)) break;
     lines.push(line);

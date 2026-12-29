@@ -11,7 +11,7 @@ it("orders step replies at settlement, keeping PM decisions and uncertain actors
       graphId, node, text: "问题信号", options: ["实际信号", "推荐信号" + "候".repeat(80)], recommended: "2",
     }).data.messageId;
     const a = ask("one");
-    ask("two");
+    const pm = ask("two");
     const b = ask("three");
     const post = (clientId: string) => ledger.postUserMessage({ conversationId: lin.conversationId, clientId, text: "实际信号" }).messageId;
     f.clock.now += 1000;
@@ -22,11 +22,24 @@ it("orders step replies at settlement, keeping PM decisions and uncertain actors
     ledger.decideTaskNode(graphId, "three", { clientId: "feishu:external", choice: "实际信号", askMessageId: b, note: "外部意见" });
     const keywords = ["推荐信号", "只改标题"];
     const mixed = ledger.hubCall(lin.sessionId, "search", { keywords });
-    expect(mixed.data).toMatchObject({ hits: [{ where: "pm", createdAt: ledger.getMessage(a)!.createdAt, snippet: expect.stringMatching(/未选.*用户答复.*只改标题/u) }] });
-    expect(mixed.text).toMatch(/提问.*用户答复.*未选.*用户答复.*只改标题/u);
-    expect(ledger.hubCall(lin.sessionId, "search", { keywords, scope: "user" }).data).toMatchObject({ total: 0 });
+    const reply = { messageId: a, where: "user", answer: true, createdAt: f.clock.now,
+      label: expect.stringContaining("用户答复"), snippet: expect.stringContaining("只改标题") };
+    const questions = [b, pm, a].map(messageId => ({
+      messageId, where: "pm", createdAt: ledger.getMessage(messageId)!.createdAt,
+      label: expect.stringContaining("推荐项未选"), snippet: expect.stringMatching(/推荐信号.*…$/u),
+    }));
+    expect(mixed.data).toMatchObject({ total: 4, direct: 4, counts: [3, 1], hits: [reply, ...questions] });
+    expect(mixed.text).toContain(`#a${a}] 用户答复`);
+    for (const { messageId } of questions) {
+      expect(mixed.text.split("\n").find(line => line.includes(`#${messageId}]`))).toMatch(/提问.*推荐项未选.*推荐信号/u);
+    }
+    const owner = ledger.hubCall(lin.sessionId, "search", { keywords, scope: "user" });
+    expect(owner.data).toMatchObject({ total: 1, counts: [0, 1], hits: [reply] });
+    expect(owner.text).not.toContain("推荐项未选");
     const user = (word: string) => ledger.hubCall(lin.sessionId, "search", { keywords: [word], scope: "user" }).data;
-    expect(user("实际信号")).toMatchObject({ hits: [{ messageId: last }, { messageId: a }, { messageId: middle }] });
+    expect(user("实际信号")).toMatchObject({ hits: [
+      { messageId: last }, { messageId: middle }, { messageId: a, answer: true },
+    ] });
     for (const word of ["问题信号", "推荐信号", "经理意见", "外部意见"]) expect(user(word)).toMatchObject({ total: 0 });
     expect(ledger.hubCall(lin.sessionId, "search", { keywords: ["经理意见"] }).text).toContain("PM 定案");
     expect(ledger.hubCall(lin.sessionId, "search", { at: b, around: 0 }).text).toContain("决定人未确认");

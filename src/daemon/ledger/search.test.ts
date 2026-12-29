@@ -23,7 +23,7 @@ import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
 import { searchableAttachmentText } from "./search-chat.ts";
-import { snippetOf } from "./search.ts";
+import { snippetOf } from "./search-snippet.ts";
 
 let db: Db;
 let root: string;
@@ -445,6 +445,9 @@ it("ranks a late resolution once and keeps the delivered notice after retention"
   ]);
   expect(callSearch({ keywords: ["推荐值"] }).text).toContain("未选");
   expect(callSearch({ keywords: ["实际值"], scope: "user" }).text).toContain("决定人未确认");
+  expect(callSearch({ keywords: ["实际值"], scope: "user" }).data).toMatchObject({ total: 0, counts: [0] });
+  expect(callSearch({ keywords: ["推荐值"], scope: "user" }).text).not.toContain("决定人未确认");
+  expect(callSearch({ keywords: ["无关问题"], scope: "user" }).text).not.toContain("决定人未确认");
   expect(callSearch({ at: card.messageId, around: 0 }).text).toContain("补充内容");
   db.run("DELETE FROM router_items WHERE id = ?", card.item!.id);
   expect(search()).toEqual(result);
@@ -719,6 +722,7 @@ it("drops expired send receipts but retains the independently delivered report a
   expect(ledger.purgeExpiredWorkerConversations(advance(WORKER_RETENTION_MS)).purged).toEqual([workerId]);
   expect(workerHits("短期节选")).toEqual([]);
   expect(workerHits("汇报节选")).toMatchObject([{ report: 1, messageId: id }]);
+  expect(ledger.hubCall(lin.sessionId, "worker.show", { workerId, report: 1 }).text).toContain("汇报节选");
   expect(workerHits("派工证据")).toHaveLength(1);
 });
 

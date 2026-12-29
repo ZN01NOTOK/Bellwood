@@ -1,4 +1,3 @@
-// Only this file imports node:sqlite, which is still a release candidate; swapping drivers touches only this file.
 import { DatabaseSync } from "node:sqlite";
 import type { StatementSync } from "node:sqlite";
 import { LRUCache } from "lru-cache";
@@ -12,6 +11,7 @@ interface RunResult {
 }
 
 export interface Db {
+  observe?(observer: StatementObserver): () => void;
   exec(sql: string): void;
   run(sql: string, ...params: SqlValue[]): RunResult;
   get<T = Record<string, unknown>>(sql: string, ...params: SqlValue[]): T | undefined;
@@ -21,6 +21,9 @@ export interface Db {
   readonly inTransaction: boolean;
   close(): void;
 }
+
+export type Execution = { method: "get" | "run" | "all" | "exec"; sql: string; result: unknown };
+export interface StatementObserver { after(event: Execution): void; invalidate(): void }
 
 export interface OpenDatabaseOptions {
   maxStatements?: number;
@@ -86,19 +89,44 @@ export function openDatabase(file: string, options: OpenDatabaseOptions = {}): D
     }
   };
 
+  let observer: StatementObserver | undefined;
+  function observed<T>(watch: StatementObserver, method: Execution["method"], sql: string, execute: () => T): T {
+    observer = undefined;
+    let delivered = false;
+    try {
+      const result = execute();
+      try { watch.after({ method, sql, result }); delivered = true; } catch { /* The statement has already executed. */ }
+      return result;
+    } finally {
+      if (!delivered) {
+        try { watch.invalidate(); } catch { /* Diagnostics cannot veto writes. */ }
+      }
+      observer = watch;
+    }
+  }
+
+  function run(sql: string, params: SqlValue[]) {
+    const result = prepare(sql).run(...params);
+    return { changes: Number(result.changes), lastInsertRowid: Number(result.lastInsertRowid) };
+  }
+
   return {
+    observe(watch) {
+      if (observer) throw new Error("Statement observer already active");
+      observer = watch;
+      return () => { if (observer === watch) observer = undefined; };
+    },
     exec(sql) {
-      raw.exec(sql);
+      return observer ? observed(observer, "exec", sql, () => raw.exec(sql)) : raw.exec(sql);
     },
     run(sql, ...params) {
-      const result = prepare(sql).run(...params);
-      return { changes: Number(result.changes), lastInsertRowid: Number(result.lastInsertRowid) };
+      return observer ? observed(observer, "run", sql, () => run(sql, params)) : run(sql, params);
     },
     get<T>(sql: string, ...params: SqlValue[]) {
-      return prepare(sql).get(...params) as T | undefined;
+      return (observer ? observed(observer, "get", sql, () => prepare(sql).get(...params)) : prepare(sql).get(...params)) as T | undefined;
     },
     all<T>(sql: string, ...params: SqlValue[]) {
-      return prepare(sql).all(...params) as T[];
+      return (observer ? observed(observer, "all", sql, () => prepare(sql).all(...params)) : prepare(sql).all(...params)) as T[];
     },
     transaction(fn) {
       if (depth > 0) return nested(fn);

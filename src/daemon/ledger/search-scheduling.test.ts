@@ -2,9 +2,7 @@ import { expect, it } from "vitest";
 import type { HubArgs } from "../../shared/hub.ts";
 import { setActionStatus } from "../actions/queue.ts";
 import { createSessionStore } from "../store/session-store.ts";
-import { createLedgerContext } from "./context.ts";
-import { createPmFrictionFixture } from "./pm-friction-fixture.ts";
-import { searchRevision } from "./search-cursor.ts";
+import { createPmFrictionFixture, reportBlock } from "./pm-friction-fixture.ts";
 
 it.each(["notice", "action", "quota", "checklist"])("keeps keyword pages stable during repeated %s writes", async kind => {
   const { ledger, lin, db, enqueued, clock, close } = createPmFrictionFixture();
@@ -51,41 +49,62 @@ it.each(["notice", "action", "quota", "checklist"])("keeps keyword pages stable 
   } finally { close(); }
 });
 
-it("accounts for a returned action once even on conflict and never credits failed or transactional updates", () => {
-  const { db, ledger, lin, close } = createPmFrictionFixture();
+it("finishes each page once during cross-project requests, reports and decisions", async () => {
+  const f = createPmFrictionFixture();
+  const { ledger, db, lin, clock } = f;
+  let sequence = 0;
+  const request = () => "req" + ++sequence;
+  const start = (sessionId: number) => ledger.hubCall(sessionId, "worker.start", {
+    title: "match", task: "work", noWorktree: true, newGroup: request(), requestId: request(),
+  }, {}).data.worker.id;
+  const report = (workerId: number) => f.workerTurn(workerId, reportBlock({ status: "做完了", summary: "match " + request() }));
   try {
-    const { messageId } = ledger.postUserMessage({ conversationId: lin.conversationId, clientId: "post", text: "original" });
-    const ctx = createLedgerContext(db, {});
-    const revision = () => searchRevision(ctx, lin.conversationId);
-    const before = revision();
-    const action = { type: "session.send", params: { sessionId: lin.sessionId, messageId: 123, source: "user" } } as const;
-    const enqueue = () => ctx.write(p => {
-      ctx.enqueue(p, action);
-      return p.actions;
-    });
-    const [row] = enqueue();
-    expect(enqueue()).toEqual([]);
-    expect(ctx.committedOutputRows()).toBe(2);
-    expect(revision()).toBe(before);
-    const update = (id = row!.id) => setActionStatus(db, id, { status: "running" }, 1);
-    update();
-    update(-1);
-    db.exec("PRAGMA query_only = ON");
-    expect(() => update()).toThrow(/readonly/);
-    db.exec("PRAGMA query_only = OFF");
-    expect(revision()).toBe(before);
-    db.transaction(() => db.transaction(() => update()));
-    expect(revision()).not.toBe(before);
-    expect(() => ctx.write(p => {
-      ctx.enqueue(p, action);
-      throw new Error("rollback");
-    })).toThrow("rollback");
-    expect(ctx.committedOutputRows()).toBe(2);
-    const prior = revision();
-    ctx.write(p => {
-      ctx.enqueue(p, action);
-      db.run("UPDATE messages SET text='edited' WHERE id=?", messageId);
-    });
-    expect(revision()).not.toBe(prior);
-  } finally { close(); }
+    const pm = f.createPm("Other");
+    const id = pm.sessionId;
+    const store = createSessionStore(db);
+    for (let i = 0; i < 3; i++) {
+      report(start(lin.sessionId));
+      ledger.postUserMessage({ conversationId: lin.conversationId, clientId: request(), text: "match" });
+    }
+    const totals = ledger.hubCall(lin.sessionId, "search", { keywords: ["match"], limit: 1 }).data;
+    let cycles = 0;
+    function traffic() {
+      cycles++;
+      const message = ledger.postUserMessage({ conversationId: pm.conversationId, clientId: request(), text: "outside" });
+      const uuid = request();
+      ledger.applyDriverEvent(id, { type: "agent.tool", name: "read_file", uuid, toolUseId: uuid, input: {}, at: ++clock.now });
+      f.pmReplyTo(message.messageId, "outside", pm);
+      store.update(id, { rateLimit: { status: "allowed", resetsAt: null, windows: {} } });
+      ledger.hubCall(id, "checklist", { kind: "set", titles: [request()] });
+      const workerId = start(id);
+      report(workerId);
+      ledger.hubCall(id, "worker.send", { workerId, text: "again", requestId: request() }, {});
+      report(workerId);
+      ledger.hubCall(id, "worker.end", { workerId, requestId: request() }, {});
+      const ask = ledger.hubCall(id, "ask", { text: request(), options: ["yes", "no"] }).data;
+      const notice = ledger.resolveRouterItem(ask.item!.id, { clientId: request(), choice: "yes" }).messageId!;
+      ledger.applyDriverEvent(id, { type: "message.delivered", messageIds: [notice], at: ++clock.now });
+    }
+    const search = async (args: HubArgs<"search">) => {
+      const gen = ledger.searchBatches!(lin.sessionId, args);
+      let step = gen.next();
+      while (!step.done) {
+        await step.value;
+        traffic();
+        step = gen.next();
+      }
+      return step.value.data;
+    };
+    const first = await search({ keywords: ["match"], limit: 1 });
+    expect(first).toEqual({ ...totals, cursor: expect.any(String) });
+    const more = await search({ keywords: ["work"], scope: "workers", limit: 1 });
+    const owner = await search({ keywords: ["match"], scope: "user", limit: 1 });
+    for (const page of [first, more, owner]) {
+      const args = { cursor: page.cursor! };
+      expect(await search(args)).toEqual(ledger.hubCall(lin.sessionId, "search", args).data);
+    }
+    expect(db.get("SELECT count(*) n FROM task_group_requests WHERE pm_id=?", pm.pmId)).toEqual({ n: cycles * 3 });
+    expect(db.get("SELECT count(*) n FROM messages WHERE conversation_id=? AND kind='worker' AND meta->>'event'='report'", pm.conversationId))
+      .toEqual({ n: cycles * 2 });
+  } finally { f.close(); }
 });

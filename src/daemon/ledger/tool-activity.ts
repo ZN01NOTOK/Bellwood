@@ -4,7 +4,7 @@ import { SESSION_STEPS_KEEP, TOOL_ACTIVITY_INTERVAL_MS, TOOL_ACTIVITY_LIMIT, TOO
 import { isAgentVendor, vendorSpec } from "../../shared/vendors.ts";
 import { activityFile, activitySite, publicFact, toolIdentifier, toolUseCount, type ActivitySnapshot, type Outcome, type ToolFact, type ToolRecord } from "../../shared/tool-activity.ts";
 import type { TurnId } from "../../shared/turn.ts";
-import { countOutputRows, type LedgerContext, type Pending } from "./context.ts";
+import type { LedgerContext, Pending } from "./context.ts";
 import type { LiveSession } from "./sessions.ts";
 
 interface Call {
@@ -93,12 +93,11 @@ function save(ctx: LedgerContext, p: Pending, sessionId: SessionId, call: Pick<C
     const row = ctx.db.get<{ conversationId: number; updatedAt: number }>(
       `UPDATE messages SET meta = json_set(meta, '$.activity', json(?)), updated_at = ?
        WHERE id = ? AND session_id = ? AND kind = 'tool' AND json_extract(meta, '$.toolUseId') = ?
-       RETURNING conversation_id AS conversationId, updated_at AS updatedAt`,
+       RETURNING id, conversation_id AS conversationId, updated_at AS updatedAt`,
       JSON.stringify(record), ctx.now(), call.id, sessionId, call.toolUseId,
     );
     if (!row) return;
-    countOutputRows(p, 1);
-    p.changes.push({ type: "tool.updated", data: { ...row, messageId: call.id, activity: record } });
+    p.changes.push({ type: "tool.updated", data: { conversationId: row.conversationId, updatedAt: row.updatedAt, messageId: call.id, activity: record } });
   } catch {
     return;
   }

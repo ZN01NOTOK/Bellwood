@@ -534,8 +534,8 @@ export function createLedgerRouter(
         resolvedAt: t,
         clientId,
       };
-      db.run(
-        "UPDATE router_items SET status = 'resolved', resolution_json = ?, updated_at = ? WHERE id = ?",
+      db.get(
+        "UPDATE router_items SET status = 'resolved', resolution_json = ?, updated_at = ? WHERE id = ? RETURNING id",
         JSON.stringify(resolution),
         t,
         row.id,

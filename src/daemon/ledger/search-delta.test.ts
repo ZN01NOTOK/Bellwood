@@ -101,3 +101,76 @@ it("rechecks old cards after late answers and notification removal, including ba
     expect(await search(args)).toMatchObject({ total: 0 });
   } finally { close(); }
 });
+
+it("recompiles prepared writes after schema changes and falls back safely with temporary triggers", async () => {
+  const { db, post, search, close } = fixture();
+  try {
+    const id = post("needle");
+    const query = { keywords: ["needle"] };
+    const write = "UPDATE actions SET updated_at=updated_at+1 WHERE id=(SELECT min(id) FROM actions)";
+    expect(await search(query)).toMatchObject({ total: 1 });
+    db.run(write);
+    for (const temp of ["", "TEMP"]) {
+      db.exec(`CREATE ${temp} TRIGGER late AFTER UPDATE OF updated_at ON actions
+        BEGIN UPDATE messages SET text='withdrawn' WHERE id=${id}; END`);
+      expect(await search(query)).toMatchObject({ total: 1 });
+      expect(db.run(write).changes).toBe(1);
+      expect(await search(query)).toMatchObject({ total: 0 });
+      db.exec("DROP TRIGGER late");
+      db.run("UPDATE messages SET text='needle' WHERE id=?", id);
+    }
+  } finally { close(); }
+});
+
+it("rejects repeated cross-batch swaps and reconciles an interrupted build after a single swap", async () => {
+  const { post, db, ledger, lin, close } = fixture();
+  const send = vi.spyOn(Worker.prototype, "postMessage");
+  try {
+    const a = post("signal " + "pad ".repeat(50));
+    for (let i = 0; i < 140; i++) post(i === 40 || i === 41 ? "signal signal" : "padding");
+    const b = post("absent");
+    const args = { keywords: ["signal"], limit: 2 };
+    let reversed = false;
+    function swap() {
+      reversed = !reversed;
+      db.transaction(() => {
+        db.run("UPDATE messages SET text=? WHERE id=?", reversed ? "absent" : "signal", a);
+        db.run("UPDATE messages SET text=? WHERE id=?", reversed ? "signal" : "absent", b);
+      });
+    }
+    async function query(repeat: boolean) {
+      let swaps = 0;
+      const read = ledger.searchBatches!(lin.sessionId, args);
+      let step = read.next();
+      while (!step.done) {
+        await step.value;
+        const sent = send.mock.calls.flatMap(([request]) => request.batch ?? []);
+        if ((repeat || !swaps) && sent.some(doc => doc.ref.id === a)) {
+          expect(sent.some(doc => doc.ref.id === b)).toBe(false);
+          swap();
+          swaps++;
+        }
+        send.mockClear();
+        step = read.next();
+      }
+      expect(swaps).toBe(1);
+      return step.value.data;
+    }
+    await expect(query(true)).rejects.toThrow(/重试/);
+    const actual = await query(false);
+    expect(actual).toMatchObject({ total: 3 });
+    expect(actual).toEqual({ ...ledger.hubCall(lin.sessionId, "search", args).data, cursor: expect.any(String) });
+  } finally { send.mockRestore(); close(); }
+});
+
+it("refreshes worker status without invalidating the continuation", async () => {
+  const { ledger, lin, search, close } = fixture();
+  try {
+    const ids = ["one", "two"].map(name => ledger.hubCall(lin.sessionId, "worker.start", {
+      title: "match " + name, task: "job", noWorktree: true, requestId: name, newGroup: name,
+    }, {}).data.worker.id);
+    const page = await search({ keywords: ["match"], limit: 1, scope: "workers" });
+    for (const workerId of ids) ledger.hubCall(lin.sessionId, "worker.end", { workerId, requestId: "end" + workerId }, {});
+    expect(await search({ cursor: page.cursor! })).toMatchObject({ total: 2, hits: [{ status: "已收工" }] });
+  } finally { close(); }
+});

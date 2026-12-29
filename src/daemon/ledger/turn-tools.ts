@@ -4,7 +4,7 @@ import type { DriverEvent } from "../../shared/driver.ts";
 import { TURN_TOOLS_MAX_PER_SESSION, TURN_TOOL_TARGET_MAX_CHARS } from "../../shared/limits.ts";
 import { describeStep, filePathOf, pickStepInput, toolCategory } from "../../shared/step-labels.ts";
 import type { TurnId } from "../../shared/turn.ts";
-import { countOutputRows, type LedgerContext, type Pending } from "./context.ts";
+import type { LedgerContext, Pending } from "./context.ts";
 import { storedStepSummary } from "./steps.ts";
 import { displayInput, oneLine, stepOfTool } from "./tool-summary.ts";
 
@@ -216,33 +216,31 @@ export function createLedgerTurnTools({ db }: LedgerContext): LedgerTurnTools {
   };
 
   return {
-    afterDriverEvent(p, session, runningTurnId, event) {
+    afterDriverEvent(_p, session, runningTurnId, event) {
       if (event.parentToolUseId !== undefined) return;
       if (event.type === "agent.tool_result") {
         if (event.toolUseIds.length === 0) return;
-        const { changes } = db.run(
+        db.run(
           `UPDATE turn_tools SET status = 'done', ended_at = ?
            WHERE status <> 'done'
              AND EXISTS (SELECT 1 FROM turns WHERE id = turn_tools.turn_id AND session_id = ?)
              AND tool_use_id IN (SELECT value FROM json_each(?))`,
           event.at, session.id, JSON.stringify(event.toolUseIds),
         );
-        countOutputRows(p, changes);
         return;
       }
       if (event.type === "agent.tool_running") {
-        const { changes } = db.run(
+        db.run(
           `UPDATE turn_tools SET status = 'running', started_at = ?
            WHERE EXISTS (SELECT 1 FROM turns WHERE id = turn_tools.turn_id AND session_id = ?)
              AND tool_use_id = ? AND status = 'pending'`,
           event.startedAt ?? event.at, session.id, event.toolUseId,
         );
-        countOutputRows(p, changes);
         return;
       }
       if (runningTurnId === null) return;
       const target = extractTarget(session, event.name, event.input);
-      const { changes } = db.run(
+      db.run(
         `INSERT INTO turn_tools (turn_id, tool_use_id, name, summary, target, status, recorded_at, started_at)
          SELECT ?, ?, ?, ?, ?, ?, ?, ?
          WHERE NOT EXISTS (
@@ -253,7 +251,6 @@ export function createLedgerTurnTools({ db }: LedgerContext): LedgerTurnTools {
         event.pending ? "pending" : "running", event.at, event.pending ? null : event.startedAt ?? event.at,
         session.id, event.toolUseId,
       );
-      countOutputRows(p, changes);
     },
     closeOpen(turnId, at) {
       db.run(`UPDATE turn_tools SET status = 'unconfirmed', ended_at = ? WHERE turn_id = ? AND ${OPEN}`, at, turnId);

@@ -4,7 +4,6 @@ import { EMPTY_TOKEN_USAGE } from "../../shared/domain.ts";
 import type { AgentRole, AgentSessionRow, RateLimitInfo, RateLimitWindow, SessionId, SessionStatus, TokenUsage } from "../../shared/domain.ts";
 import { OBSERVED_QUOTA_FALLBACK_TTL_MS } from "../../shared/limits.ts";
 import type { Db, SqlValue } from "./db.ts";
-import { countStandaloneUpdate } from "./search-activity.ts";
 
 export interface AgentSessionDbRow {
   id: number;
@@ -214,12 +213,10 @@ export function createSessionStore(db: Db, options: SessionStoreOptions = {}): S
         sets.push(`${column} = ?`);
         values.push(value);
       }
-      const activityOnly = sets.length > 0 && keys.every(key => key === "lastEventAt" || key === "usage" || key === "rateLimit");
       sets.push("updated_at = ?");
       values.push(nowMs);
       const { changes } = db.run(`UPDATE agent_sessions SET ${sets.join(", ")} WHERE id = ?`, ...values, id);
       if (changes === 0) throw new Error(`agent session ${id} not found`);
-      if (activityOnly) countStandaloneUpdate(db, changes);
       if (effectivePatch.personaRevision != null) {
         db.run(
           "INSERT INTO session_persona_seen (session_id, revision) VALUES (?, ?) ON CONFLICT (session_id) DO UPDATE SET revision = excluded.revision",

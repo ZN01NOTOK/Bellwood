@@ -1,3 +1,4 @@
+import { reuse, type Proof } from "./search-proof.ts";
 import type { HubResult, HubSearchAtEntry } from "../../shared/hub.ts";
 import {
   HUB_SEARCH_CURSOR_TTL_MS,
@@ -8,7 +9,7 @@ import {
 } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { assertHubLimitAmount, fail, type LedgerContext } from "./context.ts";
-import { restart, searchRevision, type pagination, type Reader, type ReadQuery, type SearchWindow } from "./search-cursor.ts";
+import { restart, type pagination, type Reader, type ReadQuery, type SearchWindow } from "./search-cursor.ts";
 import { buildView, checkBounds, contextEvents, hasUpdates, timeline, type ReadEvent } from "./search-timeline.ts";
 
 function validate(query: ReadQuery) {
@@ -64,7 +65,7 @@ export function startRead(ctx: LedgerContext, reader: Reader, args: ReadQuery): 
 }
 
 export function* readSearch(
-  ctx: LedgerContext, reader: Reader, state: SearchWindow, pages: ReturnType<typeof pagination>,
+  ctx: LedgerContext, reader: Reader, state: SearchWindow, pages: ReturnType<typeof pagination>, proof?: Proof,
 ): Generator<void, HubResult<"search">> {
   const { db } = ctx;
   const { query } = state;
@@ -77,13 +78,13 @@ export function* readSearch(
   } else {
     checkBounds(db, reader, query);
     const key = JSON.stringify([pages.owner, query, state.ceiling]);
-    const revision = searchRevision(ctx, reader.conversation);
-    let view = pages.views.get(key);
-    if (!view || view.revision !== revision) {
-      const built = yield* buildView(db, reader, state, revision, limit);
+    let view = proof && pages.views.get(key);
+    if (!view || !reuse(db, proof, view.proof)) {
+      const built = yield* buildView(db, reader, state, proof, limit);
       view = built.view;
-      if (built.cacheable) pages.views.set(key, view);
+      if (proof && built.cacheable) pages.views.set(key, view);
     }
+    view.proof = proof;
     ({ events, uncertain } = yield* timeline(db, reader, state, limit, view));
   }
   const warning = uncertain ? "另有决定人未确认的拍板记录，请用 --scope chat 核实。\n" : "";

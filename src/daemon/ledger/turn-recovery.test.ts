@@ -1,11 +1,10 @@
-import { PM_NOTICE_IDLE_MS } from "../../shared/limits.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { listActions } from "../actions/index.ts";
 import { makeHarness } from "../driver/test-helpers.ts";
 import { canDeliverSystemMessage, createSessionSendHandler } from "../handlers.ts";
 import { createSessionStore } from "../store/index.ts";
 import { join } from "node:path";
-import { TURN_RECOVERY_MAX_ATTEMPTS } from "../../shared/limits.ts";
+import { PM_NOTICE_IDLE_MS, TURN_RECOVERY_MAX_ATTEMPTS } from "../../shared/limits.ts";
 import { AGENT_VENDORS } from "../../shared/vendors.ts";
 import { SHUTDOWN_INTERRUPTED_REASON } from "./turns.ts";
 import { createLedger } from "./ledger.ts";

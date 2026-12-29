@@ -2080,6 +2080,9 @@ describe("AcpSessionDriver steerInterrupt (Cancel-and-Continue)", () => {
     await h.driver.send(row.id, { messageIds: [601 as never], source: "user", text: "第一轮任务" });
     await h.waitFor("message.processing");
     const firstPid = h.store.get(row.id)!.pid;
+    const held = await h.driver.send(row.id, { messageIds: [603], source: "system", text: "background", admitNotice: () => true });
+    expect(held).toEqual({ kind: "queued" });
+    expect(h.logs().filter(e => e.event === "session/cancel")).toHaveLength(0);
 
     const sendRes = await h.driver.send(row.id, {
       messageIds: [602 as never],

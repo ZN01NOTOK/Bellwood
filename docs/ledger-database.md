@@ -22,11 +22,8 @@ The lock has costs:
 
 Before `migrate()` runs anything, `loadMigrations()` checks the whole directory against the manifest. A missing file, an unlisted file, a renumbered or duplicated version, a gap, or changed file content stops startup, and no migration runs. Without this check, a package that lost `0044_capability_scopes.sql` upgraded a v0.2.0 ledger to version 47, skipped 0044 for good, and the daemon then failed on `no such table: router_capability_policies`.
 
-To add a migration:
-
-1. Run `node scripts/migration-claims.ts --next` from the repository root.
-2. Write `migrations/<next version>_<name>.sql` with the printed number.
-3. From `migrations/`, run `shasum -a 256 <file> >> manifest.sha256`. Startup reports the exact line if it is missing. Replace that line with the new checksum after any edits before merge.
+Run `node scripts/migration-claims.ts --next` at the repository root before writing `migrations/<next version>_<name>.sql`.
+From `migrations/`, run `shasum -a 256 <file> >> manifest.sha256`. Replace that line with the new checksum after any edits before merge.
 
 If two open PRs claim the same version, the `migration-claims` check fails on the PR with the higher PR number. It names the other PR and the next free version. Renumber the migration and update its manifest entry. If a lower migration number is still waiting to merge, the manifest check requires that migration to land first. Never edit, rename, or renumber a migration that is already on `main`: ledgers that ran the old file never run it again. Add a new migration instead.
 
@@ -36,7 +33,8 @@ If two open PRs claim the same version, the `migration-claims` check fails on th
 - **Check failures.** Five consecutive failures in `trigger_events.check_failures` pause the rule. Any valid script result (including unknown) or revision change resets the count. Skipped checks, reminder delivery and history cleanup leave it unchanged. Restart cancels interrupted checks in batches without rerunning them.
 - **Independent reminders.** Each PM can queue 20 per rolling hour. The queue transaction records the original message ID once in `trigger_event_wakes`. Replacing a bundle, deleting a rule or archiving the PM preserves that reservation. Permanent PM deletion removes it.
 - **Preview and edit.** Use `hub trigger test --event report --status done --serial 3` or `hub trigger test <id> --group-id <group>` to check bounded history without running scripts or sending messages. Missing evidence can yield an unknown result. On edit, `--event` replaces all filters, delivery settings and the check command. Omit it to retain the condition.
-- **PM notification delivery.** Clock, command and event rules default to batched delivery. Set `--now` on `hub trigger add` or `hub trigger edit` to skip the PM batching window, or use `--batch` to restore it. Both flags require `workCapabilities.triggerDelivery`. User messages and card answers go first. Immediate delivery never cancels the active turn. A busy session that cannot accept input waits for the turn to end. The `trigger_now` table stores only opted-in rule IDs. To roll back the behavior, ship the earlier code with the upgraded migration directory intact. An older migration directory cannot open the newer database.
+- **PM notification delivery.** Clock, command and event rules default to batching. Use `--now` on `hub trigger add` or `hub trigger edit` to skip batching, or `--batch` to restore it. Both require `workCapabilities.triggerDelivery`. User messages and decisions go first. Immediate notices cannot cancel the active turn.
+- **Delivery rollback.** `trigger_now` stores only opted-in rule IDs. Ship earlier code with the upgraded migration directory intact. An older migration directory cannot open the newer database.
 - **Compatibility and rollback.** The CLI requires `workCapabilities.version=1` and `workCapabilities.triggerEvents=true` for `--event`, `hub trigger test` and `hub worker start --confirm-start`. Never retry events as `--on`. Restart with `AGENT_HUB_DISABLE_TRIGGER_EVENTS=1` to pause internal rules while retaining inspection, deletion, clocks and external commands. Clear it and restart before resuming manually. Paused events stay undelivered and the schema stays upgraded.
 
 ### Cross-device Router config metadata (`router_sync_meta`)

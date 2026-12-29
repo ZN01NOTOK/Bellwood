@@ -41,8 +41,24 @@ function withNames(text: string, attachments: Attachment[]): string {
 
 export function searchableAttachmentText(note: string): string {
   if (!note.includes(ATTACHMENTS_HEADING)) return note;
-  const { text, attachments } = splitAgentText(note);
-  return withNames(text.split(ATTACHMENTS_HEADING, 1)[0]!, attachments);
+  const lines = note.split(/\r?\n/u);
+  const result: string[] = [];
+  const pathLine = /^\s*(?:[-*+]\s*)?(?:[`'"].*|[a-z]:)?[\\/]/iu;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.trimEnd().endsWith(ATTACHMENTS_HEADING) || !pathLine.test(lines[i + 1] ?? "")) {
+      result.push(line);
+      continue;
+    }
+    const prefix = line.slice(0, line.lastIndexOf(ATTACHMENTS_HEADING));
+    const files: Attachment[] = [];
+    // Read each path separately so a damaged entry hides only that path.
+    while (pathLine.test(lines[i + 1] ?? "")) {
+      files.push(...splitAgentText(`${ATTACHMENTS_HEADING}\n${lines[++i]}`).attachments);
+    }
+    result.push(prefix + withNames("", files));
+  }
+  return result.join("\n");
 }
 
 function visible(m: Message): boolean {
@@ -63,12 +79,6 @@ export function delivered(m: Pick<Message, "status" | "meta">): boolean {
 }
 
 const UNKNOWN = "拍板记录，决定人未确认";
-
-function noticeText(m: Message): string {
-  const at = m.text.indexOf(ATTACHMENTS_HEADING);
-  if (at < 0) return m.text;
-  return m.text.slice(0, at) + searchableAttachmentText(m.text.slice(at));
-}
 
 // Only the delivered text is readable after retention. A legacy question can itself contain note delimiters.
 function verifiedNote(m: Message, ask: AskMeta, notice: Message): string | undefined {
@@ -98,7 +108,7 @@ function plain(m: Message, pm: boolean): SearchChat | null {
   if (m.sender === "agent") return { ...base, where: "pm" };
   if (systemEventOf(m)?.event === "session.renewed") return { ...base, where: "handover" };
   if (pm && delivered(m) && noticeRef(m)) {
-    return { ...base, where: "pm", noticeId: m.id, label: `${UNKNOWN}（原卡关联不可确认，可能重复）`, text: noticeText(m) };
+    return { ...base, where: "pm", noticeId: m.id, label: `${UNKNOWN}（原卡关联不可确认，可能重复）`, text: searchableAttachmentText(m.text) };
   }
   return null;
 }
@@ -222,7 +232,7 @@ function answerOf(card: Card, pm: boolean): SearchChat["answer"] {
   const shown = pm && notice && delivered(notice) ? notice : undefined;
   const verified = shown && !item ? verifiedNote(m, ask, shown) : undefined;
   const detail = note && pm ? searchableAttachmentText(note) : verified ?? "";
-  const unparsed = shown && !item && verified === undefined ? `${cardLabels.raw}：\n${noticeText(shown)}` : "";
+  const unparsed = shown && !item && verified === undefined ? `${cardLabels.raw}：\n${searchableAttachmentText(shown.text)}` : "";
   const hint = !pm && note ? cardLabels.hint :
     !detail && !unparsed && ask.answerNote ? cardLabels.missing : "";
   const source = by === "user" ? "用户答复" : by === "pm" ? "PM 定案" : UNKNOWN;

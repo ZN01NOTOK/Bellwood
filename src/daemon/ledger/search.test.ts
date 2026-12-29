@@ -1,4 +1,4 @@
-import { agentTextOf } from "../../shared/attachments.ts";
+import { agentTextOf, ATTACHMENTS_HEADING } from "../../shared/attachments.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -662,6 +662,7 @@ it("locates a delivered excerpt by report round without exposing surrounding pri
 it("matches only the saved excerpt of a replayable PM send receipt", () => {
   const workerId = startTask("派活", "任务");
   reportTurn(workerId, reportBlock("交付"));
+  directInput(workerId, `仅转述“${ATTACHMENTS_HEADING}”`);
   directInput(workerId, "追发暗号");
   const args = { workerId, text: "内部追发", requestId: "retry" };
   const sent = ledger.hubCall(lin.sessionId, "worker.send", args, {});
@@ -740,4 +741,40 @@ it("does not recover an unsaved excerpt from raw messages or the command log", (
   const result = ledger.hubCall(lin.sessionId, "worker.send", { workerId, text: "继续" }, {});
   expect(result.text).toContain("临时节选");
   expect(workerHits("临时节选")).toEqual([]);
+});
+
+it("keeps later findings and direct messages after a quoted attachment heading", () => {
+  const quote = `这次仅转述“${ATTACHMENTS_HEADING}”`;
+  const workerId = startTask("复核", "检查");
+  directInput(workerId, quote);
+  directInput(workerId, "第二条改为绿色");
+  const id = reportTurn(workerId, reportBlock("完成", `${quote}\n最终决定改为绿色`));
+  expect(workerHits("第二条改为绿色")).toEqual([]);
+  emit(lin.sessionId, { type: "message.delivered", messageIds: [id], at: advance() });
+  expect(workerHits("第二条改为绿色")).toMatchObject([{ where: "direct", snippet: expect.stringContaining(quote) }]);
+  expect(workerHits("最终决定")).toMatchObject([{ where: "report", snippet: expect.stringContaining(`${ATTACHMENTS_HEADING}” 最终决定改为绿色`) }]);
+});
+
+it("keeps quotes around real attachment lists in tasks, reports, answers and retained notices", () => {
+  const file = { id: "0123456789abcdef", path: "/hidden-dir/0123456789abcdef/附件.png", name: "附件.png", size: 2, mime: "image/png" };
+  const text = `只引用“${ATTACHMENTS_HEADING}”\n保留结论`;
+  const note = agentTextOf({ text, meta: { attachments: [file] } });
+  const workerId = startTask("附件", note);
+  reportTurn(workerId, reportBlock("完成", note + "\n\n另一个结论"));
+  expect(workerHits("保留结论")).toHaveLength(2);
+  expect(workerHits("附件.png")).toHaveLength(2);
+  expect(workerHits("另一个结论")).toHaveLength(1);
+  db.run("UPDATE messages SET text=replace(text,?,'broken') WHERE worker_id=? AND kind='worker'", file.id, workerId);
+  expect(workerHits("附件.png")).toMatchObject([{ where: "task" }]);
+  expect(workerHits("另一个结论")).toHaveLength(1);
+  const card = ledger.hubCall(lin.sessionId, "ask", { text: "确认" }).data;
+  const id = ledger.resolveRouterItem(card.item!.id, { clientId: "with-quote", note }).messageId!;
+  emit(lin.sessionId, { type: "message.delivered", messageIds: [id], at: advance() });
+  expect(callSearch({ keywords: ["保留结论"], scope: "chat" }).data).toMatchObject({ total: 1 });
+  db.run("DELETE FROM router_items WHERE id=?", card.item!.id);
+  const retained = callSearch({ at: id, around: 0 }).text;
+  expect(retained).toContain(text);
+  expect(retained).toContain(file.name);
+  expect(retained).not.toContain("hidden-dir");
+  expect(callSearch({ keywords: ["hidden-dir"] }).data).toMatchObject({ total: 0 });
 });

@@ -48,7 +48,7 @@ function excerpt(value: unknown) {
   const [heading, ...lines] = value.split("\n");
   if (heading !== "【用户近期直接发给此 Worker 的消息摘要（按发送顺序，最后一条最新）】" ||
       !lines.every((line, i) => line.startsWith("> ") || (i === 0 && line === "…（更早的消息省略）"))) return;
-  return searchableAttachmentText(lines.join("\n"));
+  return lines.join("\n");
 }
 
 function project(row: Entry) {

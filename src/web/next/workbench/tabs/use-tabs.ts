@@ -35,10 +35,12 @@ export function useTabs(model: ShellModel, c: ShellContent, compact: boolean) {
   const owner = ownerOf(device, pmId, created);
   const list = useMemo(() => all.get(owner) ?? newList(device, pmId, created), [all, owner, device, pmId, created]);
   const archived = pm?.archivedAt != null;
-  const visible = (k: string) => !(archived && (k === "terminal" || k === "files"));
+  const [blocked, block] = useState("");
+  const scope = owner + current.state.snapshotRev;
+  const visible = (k: string) => (!k.startsWith("g:") || (!!current.state.groupsEnabled && blocked !== scope)) && !(archived && (k === "terminal" || k === "files"));
   const [temporary] = useState(() => new Map<string, Place>());
   const here = pageId ? visits.peek(pageId) : undefined;
-  const tab = here?.device === device && here.pmId === pmId && here.tab && (list.tabs.has(here.tab) || temporary.has(owner + here.tab)) && visible(here.tab) ? here.tab : undefined;
+  const tab = here?.device === device && here.pmId === pmId && here.tab && (here.tab.startsWith("g:") || list.tabs.has(here.tab) || temporary.has(owner + here.tab)) && visible(here.tab) ? here.tab : undefined;
   const key = routeKey(route, tab) ?? "work";
   const position = list.tabs.get(key) ?? temporary.get(owner + key) ?? new Place();
   const preview = position.preview?.held() ? position.preview : null;
@@ -139,6 +141,13 @@ export function useTabs(model: ShellModel, c: ShellContent, compact: boolean) {
     }
     refresh();
   }), [all, temporary, refresh]);
-  return { key, keys, list, visits, position, overflow, show, open, close, recent, refresh, pick, owner, currentKey,
+  const revokeGroups = useCallback((status: number) => {
+    block(scope);
+    if (status === 501) return;
+    list.tabs.get("work")?.work?.reset();
+    for (const k of list.tabs.keys()) if (k.startsWith("g:")) remove(list, k);
+    refresh();
+  }, [scope, list, refresh]);
+  return { revokeGroups, workers: c.railWorkers, key, keys, list, visits, position, overflow, show, open, close, recent, refresh, pick, owner, currentKey,
     host: { activePreview: preview, openPreview, closePreview: () => close(key) } };
 }

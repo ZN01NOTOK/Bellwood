@@ -80,7 +80,7 @@ it("shows all 60 again to a reader who comes back at #30, with #60 first and as 
   render(computer(server).page(accessOf(visitAt("worker:30")), []));
   await waitFor(() => expect(numbersIn("Active")).toEqual(inOrder(60)));
   expect(server.asked("active")).toEqual(["active top", "active 20", "active 40"]);
-  expect(screen.getByRole("heading").textContent).toBe("Payment fixes G12");
+  expect(screen.getByRole("region", { name: "Payment fixes G12" })).toBeVisible();
 });
 
 it("never shows a part of the group: a page that fails is a failed read, and Try again starts from the top", async () => {
@@ -144,7 +144,7 @@ it("says that the rows could not be refreshed, keeps them through another try, a
   await act(async () => release());
   await waitFor(() => expect(linesIn("Active")).toHaveLength(6));
   expect(notice()).toBeNull();
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Back" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Group activity" }));
 });
 
 it("asks again only for the half that failed, and shows neither half ahead of the other", async () => {
@@ -308,7 +308,7 @@ it("shows nothing of one computer on another, not even an answer that comes late
   await act(async () => release());
   await settled();
   expect(numbersIn("Active")).toEqual([77]);
-  expect(screen.getByRole("heading").textContent).toBe("Elsewhere G12");
+  expect(screen.getByRole("region", { name: "Elsewhere G12" })).toBeVisible();
 });
 
 it("takes a finished Worker to History together with the focus", async () => {
@@ -422,7 +422,7 @@ it("puts reports from before the group under where the Worker was", async () => 
   expect(linesIn("Payment fixes G12")[1]!.textContent).toContain("#19 Flagged for PM");
   expect(linesIn("Before joining G12, Ungrouped")).toHaveLength(1);
   expect(linesIn("Before joining G12, Refunds G9")).toHaveLength(1);
-  expect(screen.getByRole("heading").textContent).toBe("#19 reports G12");
+  expect(screen.getByRole("heading").textContent).toBe("Reports");
 });
 
 it("says that a Worker left the group, which another try cannot change", async () => {

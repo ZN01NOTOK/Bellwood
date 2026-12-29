@@ -21,6 +21,10 @@ export const ACTIVITY_WINDOW_SIZE = MESSAGE_PAGE_SIZE * 2;
 export const FOLDED_PROJECTS_MAX = 200;
 export const ASK_HISTORY_MAX_PAGES = 32;
 // A question, a permission or a strip takes no press that began before it had stood still this long.
+export const TAB_CLOSE_GUARD_MS = 300;
+export const TAB_RELEASE_MS = 2000;
+export const TAB_POINTER_SLOP = 6;
+export const TAB_RELEASE_DISTANCE = 40;
 export const SETTLE_MS = 500;
 export const TOUCH_CLICK_TIMEOUT_MS = 500;
 export const MAX_PENDING_POINTERS = 8;

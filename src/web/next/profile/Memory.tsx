@@ -63,7 +63,7 @@ export function Memory({ owner, resident: text, onSave, onChange, ...page }: Pro
   }
   const full = files.length >= MEMORY_MAX_FILES;
   return (
-    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} onBack={owner.kind === "role" ? page.onBack : undefined} title="Memory" actions={<TargetIconButton aria-label="New file" disabled={!known || page.readOnly || full} onClick={() => change("")}><Plus /></TargetIconButton>}
+    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} onBack={owner.kind === "role" ? page.onBack : undefined} title="Memory" hideHeading={owner.kind !== "role"} actions={<TargetIconButton aria-label="New file" disabled={!known || page.readOnly || full} onClick={() => change("")}><Plus /></TargetIconButton>}
       strip={known && tree.isError && <Strip id="memory-read" action={{ label: "Try again", onClick: () => void tree.refetch(), busy: tree.isFetching }}>Couldn’t load Memory</Strip>}>
       <TargetSettingsRow file label={PM_MEMORY_INDEX_FILE} off={!known} onOpen={() => open(PM_MEMORY_INDEX_FILE)} />
       {!known && <Unread failed={pending?.failed ?? (tree.isError && !tree.data && "Couldn’t load Memory")} busy={pending?.busy ?? tree.isFetching} onRetry={again} />}

@@ -19,6 +19,7 @@ import type { WorkerSubject } from "./subject.ts";
 import { useFinish } from "./use-finish.ts";
 interface PaneProps {
   subject: WorkerSubject;
+  group?: { name: string; open: () => void } | undefined;
   ready: boolean;
   retryRecords: (() => void) | null;
   sideChats: Pick<SideChats, "chats" | "blocked" | "start" | "title" | "finished">;
@@ -120,6 +121,7 @@ export function WorkerPane(props: PaneProps) {
             </TargetPopoverContent>
           </Popover>
         )}
+        subtitle={props.group}
         strip={strip}
         {...(state === null ? {} : { state })}
       >

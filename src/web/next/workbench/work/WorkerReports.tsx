@@ -52,7 +52,7 @@ export function WorkerReports({ access, groupId, workerId, deviceName, onBack, o
   const sections = useMemo(() => sectionsOf(list.pages, groupId), [list.pages, groupId]);
   const hasLeft = list.status === 404;
   return (
-    <TargetPanel title={`#${workerId} reports G${groupId}`} bodyRef={bodyRef} onBack={onBack} onClose={onClose}>
+    <TargetPanel title="Reports" bodyRef={bodyRef} onBack={onBack} onClose={onClose}>
       {!list.first && (hasLeft
         ? <Empty>This Worker left the group</Empty>
         : <WorkUnread online={access.online} deviceName={deviceName} failed={list.failed ? "Can’t load these reports" : null} onRetry={list.retry} />)}

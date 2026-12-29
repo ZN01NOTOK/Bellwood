@@ -92,6 +92,7 @@ export interface WorkAccess {
   online: boolean;
   /** The server refused this project's work, so nothing of it may be shown. */
   denied: boolean;
+  nameGroup?: (name: string) => void;
   reveal?: () => void;
   visible: boolean;
   open: (target: WorkTarget) => void;

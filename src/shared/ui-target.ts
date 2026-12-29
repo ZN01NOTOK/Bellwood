@@ -7,6 +7,7 @@ const rem = (px: number): number => px / 16;
 // base is the columns, side the left column with sideEdge as its faint line, and raised everything that lies on top of a column.
 // hairline sits between rows, rim outlines controls and cards, and edge marks a field in use, a switch that is off and an open step.
 const LIGHT = {
+  tabBar: "#ebebeb", tabHover: "#dedede", tabLine: "#cbcbcb",
   lightbox: "#0c0c0c",
   uploadShimmer: "rgb(224 224 224 / 0.55)",
   ink: "#171717",
@@ -52,6 +53,7 @@ const LIGHT = {
 export type TargetColor = keyof typeof LIGHT;
 
 const DARK = {
+  tabBar: "#0f0f0f", tabHover: "#2a2a2a", tabLine: "#3d3d3d",
   lightbox: "#0c0c0c",
   uploadShimmer: "rgb(224 224 224 / 0.55)",
   ink: "#efefef",
@@ -213,6 +215,8 @@ export const UI_PARTS = {
   chip: "src/web/ui/chip.tsx",
   badge: "src/web/ui/badge.tsx",
   tabs: "src/web/ui/tabs.tsx",
+  tabLayout: "src/web/ui/tab-layout.ts",
+  groupFlight: "src/web/ui/group-flight.ts",
   row: "src/web/ui/row.tsx",
   collapsible: "src/web/ui/collapsible.tsx",
   panes: "src/web/ui/panes.tsx",
@@ -276,6 +280,8 @@ export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PAR
   chip: { target: ["Chip"] },
   badge: { target: ["Badge"] },
   tabs: { target: ["TargetTabs"], legacy: ["Tabs", "TabsList", "TabsContent", "TabsTrigger"] },
+  tabLayout: { target: ["labels", "motion", "useSlots"], legacy: [] },
+  groupFlight: { target: ["capture"], legacy: [] },
   row: { target: ["Row", "FailedRow", "GroupTitle", "TargetFileCard", "QuietLine", "ActivityRegion", "StepLines", "ChecklistRow"] },
   collapsible: { target: ["TargetCollapsible"], shared: ["Collapsible", "CollapsibleTrigger", "CollapsibleContent"] },
   panes: { target: ["TargetPaneGroup", "TargetPane", "TargetPaneHandle"], shared: ["PaneGroupContext", "usePaneGroup", "usePane", "computePaneLayout"] },
@@ -343,6 +349,18 @@ export interface TargetRule {
 
 export const TARGET_RULES = [
   {
+    id: "target:panel-tabs",
+    rule: "On tabBar, connect the selected sheet to the panel. Keep Work fixed, distribute whole slots, separate inactive tabs with tabLine and use tabHover on hover. Slide the sheet and open or close slots over motionMs.turn.",
+    never: ["Two headings for one group", "Moving text on selection"],
+    retires: [],
+  },
+  {
+    id: "target:group-flight",
+    rule: "Only a group in progress rises from its row to the selected tab over motionMs.settle. Reveal the new page below the row immediately. Skip motion for reduced motion.",
+    never: ["Scaling text", "Blocking input during flight"],
+    retires: [],
+  },
+  {
     id: "target:one-file-per-part",
     rule: "Take only target and shared names in UI_PART_EXPORTS from their UI_PARTS file. Pending and legacy names are unavailable. A screen places parts and sets the space between them. It never draws a control, an icon or an error of its own, and never sets a color, a text size, a weight, a corner or a shadow. Use the approved originals. Record gaps before building a missing part or variant.",
     never: ["A bare button, field or svg in a screen", "A second component for a part that exists", "A value that only one screen uses"],
@@ -374,7 +392,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:no-gray-boxes",
-    rule: "File cards use raised and the file shadow at rest and stay in place on hover and press. Other cards, groups, fields, chips and buttons have no fill. Space separates them, and one hairline where space is not enough. What lies on top of a column, such as the message box, a question, a chart, a menu, a window or a toast, has the color raised: white in light, and in dark one step above every column. In dark, hover, selected and press are lighter than raised. A gray fill is only for your own message, hover, selection, the left column, the Settings navigation, the track of a progress bar, a Send button with nothing to send and the frame of target:pictures. A selected row in the left column has the color and shadow of selectedRow, and other selections have the selected fill with ink text. Only a whole row of a list or a menu is filled under the pointer, and a button that has a hairline or an icon alone. Text that is pressed on its own, such as the name of a panel or a value with a chevron, only gets lighter in the dark or darker in the light, with its chevron. A group title is filled around its name and its chevron, not across the line.",
+    rule: "File cards use raised and the file shadow at rest and stay in place on hover and press. Other cards, groups, fields, chips and buttons have no fill. Space separates them, and one hairline where space is not enough. What lies on top of a column, such as the message box, a question, a chart, a menu, a window or a toast, has the color raised: white in light, and in dark one step above every column. In dark, hover, selected and press are lighter than raised. A gray fill is only for your own message, hover, selection, the panel tab bar, the left column, the Settings navigation, the track of a progress bar, a Send button with nothing to send and the frame of target:pictures. A selected row in the left column has the color and shadow of selectedRow, and other selections have the selected fill with ink text. Only a whole row of a list or a menu is filled under the pointer, and a button that has a hairline or an icon alone. Text that is pressed on its own, such as the name of a panel or a value with a chevron, only gets lighter in the dark or darker in the light, with its chevron. A group title is filled around its name and its chevron, not across the line.",
     never: ["A gray card outside file cards, a gray group or field", "A gray button, even a disabled one", "A pill under text that stands alone"],
     retires: ["ui:pill-circle-shapeless"],
   },

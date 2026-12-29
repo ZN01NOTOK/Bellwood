@@ -113,9 +113,9 @@ async function calm(page: Page): Promise<void> {
 
 const APPROVED = {
   group: { title: "Payment fixes G12", shot: "01-group-members" },
-  activity: { title: "Group activity G12", shot: "02-group-activity" },
-  reports: { title: "#19 reports G12", shot: "03-worker-reports" },
-  original: { title: "Report G12", shot: "04-report-original" },
+  activity: { title: "Activity", shot: "02-group-activity" },
+  reports: { title: "Reports", shot: "03-worker-reports" },
+  original: { title: "Report", shot: "04-report-original" },
 } as const;
 
 void it("shows the four approved pages, in light and dark", async (t) => {
@@ -123,7 +123,8 @@ void it("shows the four approved pages, in light and dark", async (t) => {
     for (const theme of ["light", "dark"]) {
       const page = await open(t, { view, theme });
       await calm(page);
-      assert.equal(await page.locator("h2").first().innerText(), title);
+      await page.getByRole("region", { name: title, exact: true }).waitFor();
+      assert.equal(await page.locator(".t-panel-title").count(), view === "group" ? 0 : 1);
       await page.screenshot({ path: join(shots, `${shot}-${theme}.png`) });
     }
   }
@@ -170,12 +171,9 @@ void it("lists the group and the single Workers on the first page as approved, a
   await page.keyboard.press("Enter");
   await lines(page, "Active").first().waitFor();
   await calm(page);
-  assert.equal(await page.locator("h2").first().innerText(), "Payment fixes G12");
-  assert.equal(await focused(page), "Back");
-  await page.keyboard.press("Enter");
-  await lines(page, "In progress").first().waitFor();
-  await calm(page);
-  assert.match(await focused(page), /Payment fixes G12/);
+  await page.getByRole("region", { name: "Payment fixes G12" }).waitFor();
+  assert.equal(await focused(page), "Group activity");
+  assert.equal(await page.getByRole("button", { name: "Back", exact: true }).count(), 0);
   const groups = await open(t, { view: "home", scene: "groups" });
   await calm(groups);
   assert.deepEqual(await texts(lines(groups, "In progress")), [
@@ -212,7 +210,7 @@ void it("says that a group could not be refreshed, over the rows that were read,
     await notice.waitFor({ state: "detached" });
     await calm(page);
     assert.deepEqual(await texts(page.locator("li")), read);
-    assert.equal(await focused(page), "Back");
+    assert.equal(await focused(page), "Group activity");
   }
 });
 

@@ -5,7 +5,7 @@ import type { AgentChecklistEvent, AgentToolResultEvent } from "../../shared/dri
 import { hubChecklistUpdate, type HubChecklistRequest } from "../../shared/hub-checklist.ts";
 import { toolAction } from "../../shared/step-labels.ts";
 import { heldChanges, noteTool, releaseAllCalls, requestCall, routeUpdate, settleCalls, type ChecklistCalls, type ListedChange } from "./checklist-calls.ts";
-import { fail, type LedgerContext, type Pending } from "./context.ts";
+import { countOutputRows, fail, type LedgerContext, type Pending } from "./context.ts";
 import { parseMessageMeta } from "./rows.ts";
 import type { LedgerTurns } from "./turns.ts";
 
@@ -43,14 +43,16 @@ export function createLedgerChecklist({ db, now }: LedgerContext, insert: Insert
     });
     if (inserted) {
       turns().recordChecklistOutputIn(p, session);
-      db.run(
+      const snapshot = db.run(
         `INSERT INTO session_checklists (session_id, snapshot) VALUES (?, ?)
          ON CONFLICT (session_id) DO UPDATE SET snapshot = excluded.snapshot`,
         session.id,
         JSON.stringify({ checklist }),
       );
+      countOutputRows(p, snapshot.changes);
       if (unchanged !== baseline) {
-        db.run("UPDATE session_checklist_turns SET baseline = ? WHERE session_id = ?", JSON.stringify({ checklist: unchanged }), session.id);
+        const result = db.run("UPDATE session_checklist_turns SET baseline = ? WHERE session_id = ?", JSON.stringify({ checklist: unchanged }), session.id);
+        countOutputRows(p, result.changes);
       }
     }
   };

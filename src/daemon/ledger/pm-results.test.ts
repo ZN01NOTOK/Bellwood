@@ -69,6 +69,28 @@ it("requeues interrupted background input once and keeps it actionable after ano
   expect(status()).toContain(`消息 #${id}`);
 });
 
+it("settles a failed batch once and ignores its late exit during the next user turn", () => {
+  const { ledger, lin, clock } = f;
+  const first = report().id, second = report().id, user = post("check"), pending = post("pending");
+  take(first, second, user);
+  const messageIds = [first, second, user, pending];
+  const states = () => messageIds.map(id => ledger.getMessage(id)?.status);
+  ledger.applyDriverEvent(lin.sessionId, { type: "driver.error", code: "internal_error", message: "failed", messageIds, at: ++clock.now });
+  expect(states()).toEqual(["queued", "queued", "failed", "failed"]);
+  const exit = { type: "session.exited", reason: "crash", exitCode: 7, signal: null, hadResult: false, messageIds, at: ++clock.now } as const;
+  ledger.applyDriverEvent(lin.sessionId, exit);
+  expect(ledger.snapshot().sessions.find(s => s.sessionId === lin.sessionId)?.activity).toBe("idle");
+  const next = post("next");
+  take(next);
+  ledger.applyDriverEvent(lin.sessionId, exit);
+  expect(ledger.getMessage(next)?.status).toBe("processing");
+  expect(states()).toEqual(["queued", "queued", "failed", "failed"]);
+  ledger.applyDriverEvent(lin.sessionId, { type: "turn.ended", ok: true, interrupted: false, durationMs: 1, messageIds: [next], at: ++clock.now });
+  take(first, second);
+  ledger.applyDriverEvent(lin.sessionId, { ...exit, messageIds: [first, second], at: ++clock.now });
+  expect(states()).toEqual(["failed", "failed", "failed", "failed"]);
+});
+
 it("replays a send receipt without following newer results or accepting different text", () => {
   const { id, workerId } = report();
   const turnId = take(id);

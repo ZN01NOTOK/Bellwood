@@ -10,6 +10,7 @@ import { wakeForReplacedReviewIn } from "./review-currency.ts";
 import { createLedgerChecklist, type ChecklistTurns } from "./checklist.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
 import type { TurnEndedEvent } from "./turn-completions.ts";
+import type { SettledTurn } from "./turns.ts";
 import { randomUUID } from "node:crypto";
 import type { AnyActionRow } from "../../shared/actions.ts";
 import type { MessagesPage } from "../../shared/api.ts";
@@ -52,6 +53,12 @@ export function exitFailureReason(event: SessionExitedEvent): string {
 }
 
 export type LedgerMessages = ReturnType<typeof createLedgerMessages>;
+
+function unsettledIds(ids: MessageId[], exited: SettledTurn | null) {
+  if (!exited) return ids;
+  const settled = new Set(exited.inputs.map(input => input.messageId));
+  return ids.filter(id => !settled.has(id));
+}
 
 function clearBackgroundTasks(live: LiveSession): void {
   live.book = undefined;
@@ -434,7 +441,7 @@ export function createLedgerMessages(
   };
 
   /** Attachment copies were made before the transaction opened, because the transaction cannot await I/O. */
-  const applyEvent = (p: Pending, session: AgentSessionRow, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null = null) => {
+  const applyEvent = (p: Pending, session: AgentSessionRow, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null, exited: SettledTurn | null) => {
     const sessionId = session.id;
     switch (event.type) {
       case "session.started":
@@ -594,7 +601,7 @@ export function createLedgerMessages(
         });
         return;
       case "session.exited": {
-        for (const id of event.messageIds) {
+        for (const id of unsettledIds(event.messageIds, exited)) {
           if (event.reason === "shutdown" && keptAfterShutdown(session, id)) continue;
           if (event.reason === "interrupt" || event.reason === "shutdown") transition(p, id, "stopped", null, sessionId);
           else if (event.reason === "crash" || event.reason === "startup_failed") transition(p, id, "failed", exitFailureReason(event), sessionId);
@@ -609,7 +616,7 @@ export function createLedgerMessages(
         return;
       }
       case "driver.error":
-        for (const id of event.messageIds ?? []) transition(p, id, "failed", event.message, sessionId);
+        for (const id of unsettledIds(event.messageIds ?? [], exited)) transition(p, id, "failed", event.message, sessionId);
         reportHealthIn(p, "driver", event.message, normalizeHealthVendor("driver", session.vendor));
         return;
       case "driver.warning":

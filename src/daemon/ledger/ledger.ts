@@ -45,7 +45,7 @@ import { createLedgerHubCommands } from "./hub-commands.ts";
 import { createLedgerLaunchContext } from "./launch-context.ts";
 import { createLedgerLoadedSkills } from "./loaded-skills.ts";
 import { createLedgerMessages } from "./messages.ts";
-import { createLedgerTurns, type SettledTurn } from "./turns.ts";
+import { createLedgerTurns, type LedgerTurns, type SettledTurn } from "./turns.ts";
 import { createLedgerTurnTools } from "./turn-tools.ts";
 import { toolForHistory } from "./tool-summary.ts";
 import { createLedgerTurnResume } from "./turn-resume.ts";
@@ -225,6 +225,7 @@ function scopeDriverEvent(
   sessionId: SessionId,
   event: Exclude<DriverEvent, TurnEndedEvent>,
   getMessage: (id: MessageId) => Message | null,
+  runningTurnOf: LedgerTurns["runningTurnOf"],
 ): Exclude<DriverEvent, TurnEndedEvent> | null {
   switch (event.type) {
     case "agent.tool":
@@ -238,11 +239,26 @@ function scopeDriverEvent(
       return owned.length === 0 ? null : { ...event, messageIds: owned };
     }
     case "session.exited":
-      return { ...event, messageIds: event.messageIds.filter((id) => getMessage(id)?.sessionId === sessionId) };
-    case "driver.error":
-      return event.messageIds === undefined
-        ? event
-        : { ...event, messageIds: event.messageIds.filter((id) => getMessage(id)?.sessionId === sessionId) };
+    case "driver.error": {
+      if (!event.messageIds?.length) return event;
+      // Input rejection and startup failure can precede delivery of a new attempt.
+      const beforeDelivery = event.type === "driver.error" ? event.code === "invalid_input" : event.reason === "startup_failed";
+      let staleRetry = false, active = false;
+      const messageIds = event.messageIds.filter(id => {
+        const m = getMessage(id);
+        if (m?.sessionId !== sessionId) return false;
+        const inFlight = m.status === "delivered" || m.status === "processing";
+        if (!beforeDelivery && !inFlight && m.meta?.noticeRetry === true) {
+          staleRetry = true;
+          return false;
+        }
+        active ||= inFlight || m.status === "queued";
+        return true;
+      });
+      // An old exit still clears live state after a driver error, but cannot end a newer turn.
+      if (staleRetry && !active && runningTurnOf(sessionId)) return null;
+      return { ...event, messageIds };
+    }
     default:
       return event;
   }
@@ -667,7 +683,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     const session = getAgentSession(db, sessionId);
     if (session === null || session.role === "assistant") return;
     write((p) => {
-      const scoped = scopeDriverEvent(session.id, event, messages.getMessage);
+      const scoped = scopeDriverEvent(session.id, event, messages.getMessage, turns.runningTurnOf);
       if (scoped === null) return;
       if (scoped.type === "agent.tool" && isChecklistToolCall(scoped.name)) {
         reminders.observe(p, session, scoped);
@@ -677,7 +693,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       const exited = scoped.type === "session.exited" || scoped.type === "driver.error" ? turns.settleExit(p, session, scoped) : null;
       const stopSource = exited?.turn.stopSource ?? (scoped.type === "session.exited" ? sessions.pendingStopSource(session.id) : null);
       if (session.role === "pm") pmDelivery.recordEventIn(session.id, scoped);
-      const result = messages.applyEvent(p, session, scoped, textMeta);
+      const result = messages.applyEvent(p, session, scoped, textMeta, exited);
       if (result === "blank_text") return;
       turns.recordOutputIn(p, session, scoped);
       if (scoped.type === "agent.thinking" || scoped.type === "agent.text") steps.afterDriverEvent(session, scoped);

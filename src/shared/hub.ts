@@ -38,7 +38,7 @@ import { LEDGER_ERROR_HTTP_STATUS } from "./ledger.ts";
 import { HUB_COMMAND } from "./names.ts";
 import type { LedgerErrorCode } from "./ledger.ts";
 import type { MemoryFinding } from "./memory-audit.ts";
-import type { RemoveWorkerRoleResult, SetWorkerRoleResult, WorkerRoleBareBaseline, WorkerRoleDetail, WorkerRoleView } from "./worker-roles.ts";
+import type { RemoveWorkerRoleResult, SetWorkerRoleResult, WorkerRoleDetail, WorkerRoleView } from "./worker-roles.ts";
 
 export { ENV_HUB_SESSION_GRANT, ENV_HUB_SOCK, ENV_HUB_TOKEN } from "./hub-env.ts";
 
@@ -585,7 +585,7 @@ interface HubDataMap {
   "project.setup": { project: Project; setupCommand: string | null };
   "memory.show": { text: string; findings?: readonly MemoryFinding[] };
   "memory.set": { change: PersonaChange | null };
-  "role.list": { roles: WorkerRoleView[]; bareBaseline?: WorkerRoleBareBaseline };
+  "role.list": { roles: WorkerRoleView[] };
   "role.show": { role: WorkerRoleDetail };
   "role.set": SetWorkerRoleResult;
   "role.remove": RemoveWorkerRoleResult;

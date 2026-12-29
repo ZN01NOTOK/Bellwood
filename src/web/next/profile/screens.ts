@@ -5,7 +5,6 @@ export const screens = [
   { file: "Roles.tsx", name: "Roles" },
   { file: "Roles.tsx", name: "RoleForm" },
   { file: "RolePage.tsx", name: "RolePage" },
-  { file: "RolePage.tsx", name: "Score" },
   { file: "Triggers.tsx", name: "Triggers" },
   { file: "Triggers.tsx", name: "NewTrigger" },
   { file: "Memory.tsx", name: "Memory" },

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { API_PATHS, emptyWorkerRoleBareBaseline, type MemoryOwner } from "../../shared/index.ts";
+import { API_PATHS, type MemoryOwner } from "../../shared/index.ts";
 import { pmEnvFilePath, roleEnvFilePath } from "../../shared/paths.ts";
 import { createLedger, type SqliteLedger } from "../ledger/index.ts";
 import type { Db } from "../store/index.ts";
@@ -69,7 +69,7 @@ describe("HTTP /api/projects/:id/roles and /api/memory/:ownerKey/env routes", ()
 
     const empty = await app.inject({ method: "GET", url: API_PATHS.projectRoles(projectId), headers: headers() });
     expect(empty.statusCode).toBe(200);
-    expect(empty.json()).toEqual({ roles: [], bareBaseline: emptyWorkerRoleBareBaseline() });
+    expect(empty.json()).toEqual({ roles: [] });
 
     const badName = await app.inject({
       method: "POST",
@@ -266,36 +266,5 @@ describe("HTTP /api/projects/:id/roles and /api/memory/:ownerKey/env routes", ()
       headers: headers(),
     });
     expect(unknownOwner.statusCode).toBe(404);
-  });
-
-  it("scans worker scorecard tables only once per GET /api/projects/:id/roles request", async () => {
-    const { project } = ledger.createPm({
-      name: "Single Scan PM",
-      persona: "- [rule] Keep queries lean.",
-      folder,
-    });
-    const projectId = project!.id;
-    ledger.setWorkerRole({ kind: "user" }, projectId, "builder", {
-      summary: "Implements changes",
-      text: "- [rule] Add tests.\n",
-    });
-
-    let scorecardWorkerScans = 0;
-    const origAll = db.all.bind(db);
-    db.all = ((sql, ...params) => {
-      if (sql.includes("FROM workers w") && sql.includes("worker_role_assignments")) {
-        scorecardWorkerScans++;
-      }
-      return origAll(sql, ...params);
-    }) as Db["all"];
-
-    try {
-      const res = await app.inject({ method: "GET", url: API_PATHS.projectRoles(projectId), headers: headers() });
-      expect(res.statusCode).toBe(200);
-      expect(res.json().roles).toHaveLength(1);
-      expect(scorecardWorkerScans).toBe(1);
-    } finally {
-      db.all = origAll;
-    }
   });
 });

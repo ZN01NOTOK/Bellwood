@@ -7,11 +7,10 @@ import { useClient } from "../../device-scope.tsx";
 import { useHubQueryClient } from "../../query-client.ts";
 import { TargetButton, TargetIconButton } from "../../ui/button.tsx";
 import { Confirm } from "../../ui/confirm.tsx";
-import { Empty, Unread } from "../../ui/empty.tsx";
+import { Unread } from "../../ui/empty.tsx";
 import { TargetField } from "../../ui/input.tsx";
 import { Menu, MenuItem } from "../../ui/menu.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
-import { GroupTitle } from "../../ui/row.tsx";
 import { Strip } from "../../ui/strip.tsx";
 import { MoreHorizontal } from "../../ui/target-icons.ts";
 import { useUnsavedGuard } from "../../unsaved-guard.tsx";
@@ -27,7 +26,6 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
   const qc = useHubQueryClient();
   const queryKey = workerRoleDetailQueryKey(client.device, projectId, id);
   const detail = useProfileRead(queryKey, workerRoleDetailGenId(client.device, projectId, id), signal => client.fetchWorkerRole(projectId, id, signal), page.rev);
-  // The list already holds the name, the summary and the score. The memory comes with the detail.
   const role = detail.data ?? roles.find(known => known.id === id);
   const memory = detail.data?.memory;
   const [sub, show] = useState<"memory" | "environment" | null>(null);
@@ -90,7 +88,6 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
       ) : <TargetSettingsRow acts label="Use when" value={role.summary} onOpen={locked || archived ? undefined : () => edit(true)} />}
       <TargetSettingsRow label="Memory" unknown={memory !== undefined ? undefined : detail.isError ? "failed" : "loading"} onOpen={() => show("memory")} />
       <TargetSettingsRow label="Environment" onOpen={() => show("environment")} />
-      <Score workerRole={role} />
       {dialog === "rename" && <RoleForm roles={roles} current={role} locked={locked || archived} onClose={close}
         onSubmit={async ({ name }) => { await update({ name }); close(); }} />}
       <Confirm id={String(id)} open={!page.readOnly && (dialog === "archive" || dialog === "overwrite")} busy={action.busy} error={action.error}
@@ -98,20 +95,5 @@ export function RolePage({ projectId, roles, id, onChange, ...page }: RoleProps 
         {dialog === "overwrite" ? "Save over the newer version?" : (archived ? "Restore " : "Archive ") + role.name + "?"}
       </Confirm>
     </TargetPanel>
-  );
-}
-
-export function Score({ workerRole: role }: { workerRole: WorkerRoleView }) {
-  const score = role.scorecard;
-  const rate = ({ count, total }: typeof score.rework) => total ? Math.round(count / total * 100) + "%" : "—";
-  if (!score.uses14d) return <Empty>No runs yet</Empty>;
-  return (
-    <>
-      <GroupTitle name="Last 14 days" />
-      <TargetSettingsRow label="Runs" value={String(score.uses14d)} />
-      <TargetSettingsRow label="Sent back" value={rate(score.rework)} />
-      <TargetSettingsRow label="Timed out" value={rate(score.timeout)} />
-      <TargetSettingsRow label="Had problems" value={rate(score.problem)} />
-    </>
   );
 }

@@ -39,7 +39,6 @@ import type {
   SetWorkerRoleInput,
   SetWorkerRoleResult,
   UpdateWorkerRoleInput,
-  WorkerRoleBareBaseline,
   WorkerRoleChange,
   WorkerRoleDetail,
   WorkerRoleRecentWorker,
@@ -57,7 +56,6 @@ import {
   type WorkerRoleChangeDbRow,
   type WorkerRoleDbRow,
 } from "./rows.ts";
-import { buildProjectScorecardContext, type ProjectScorecardContext } from "./worker-role-scorecard.ts";
 
 export type RoleEditor = { actor: "user" } | { actor: "pm"; session: AgentSessionRow } | { actor: "file" };
 
@@ -232,7 +230,6 @@ function buildRoleView(
   row: WorkerRoleDbRow,
   today: ReturnType<typeof localDayFromMs>,
   sharedFiles: readonly string[] | null,
-  scorecards: ProjectScorecardContext,
 ): WorkerRoleView {
   const tree = safeRoleTree(env.memoryStore, row.id);
   const { findings } = auditMemory({ owner: "role", resident: row.memory, tree, today, sharedFiles });
@@ -249,15 +246,12 @@ function buildRoleView(
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     recentWorkers: recentWorkersOf(env.ctx.db, row.id, ROLE_RECENT_WORKERS),
-    scorecard: scorecards.scorecardFor(row.id, row.revision),
   };
 }
 
 function buildRoleDetail(env: RolesEnv, row: WorkerRoleDbRow): WorkerRoleDetail {
-  const nowMs = env.ctx.now();
-  const today = localDayFromMs(nowMs);
+  const today = localDayFromMs(env.ctx.now());
   const sharedFiles = pmSharedPathsForProject(env.ctx.db, env.memoryStore, row.project_id);
-  const scorecards = buildProjectScorecardContext(env.ctx.db, row.project_id, nowMs);
   const tree = safeRoleTree(env.memoryStore, row.id);
   const { findings } = auditMemory({ owner: "role", resident: row.memory, tree, today, sharedFiles });
   const changes = env.ctx.db
@@ -269,13 +263,12 @@ function buildRoleDetail(env: RolesEnv, row: WorkerRoleDbRow): WorkerRoleDetail 
     .map(toWorkerRoleChange);
   const envKeys = env.hooks.listEnvKeys?.(roleOwner(row.id)) ?? [];
   return {
-    ...buildRoleView(env, row, today, sharedFiles, scorecards),
+    ...buildRoleView(env, row, today, sharedFiles),
     memory: row.memory,
     findings,
     files: tree ?? [],
     changes,
     envKeys,
-    bareBaseline: scorecards.bareBaseline(),
   };
 }
 
@@ -654,28 +647,14 @@ export function createLedgerWorkerRoles(
   const env: RolesEnv = { ctx, messages, persona, memoryStore, hooks };
   const { db, now, write } = ctx;
 
-  const listWithBaseline = (
-    projectId: ProjectId,
-    options?: { includeArchived?: boolean },
-  ): { roles: WorkerRoleView[]; bareBaseline: WorkerRoleBareBaseline } => {
+  const list = (projectId: ProjectId, options?: { includeArchived?: boolean }): WorkerRoleView[] => {
     requireActiveProject(db, projectId);
-    const nowMs = now();
-    const today = localDayFromMs(nowMs);
+    const today = localDayFromMs(now());
     const sharedFiles = pmSharedPathsForProject(db, memoryStore, projectId);
-    const scorecards = buildProjectScorecardContext(db, projectId, nowMs);
     const sql = options?.includeArchived
       ? "SELECT * FROM worker_roles WHERE project_id = ? ORDER BY archived_at IS NOT NULL, id ASC"
       : "SELECT * FROM worker_roles WHERE project_id = ? AND archived_at IS NULL ORDER BY id ASC";
-    const roles = db.all<WorkerRoleDbRow>(sql, projectId).map((row) => buildRoleView(env, row, today, sharedFiles, scorecards));
-    return { roles, bareBaseline: scorecards.bareBaseline() };
-  };
-
-  const list = (projectId: ProjectId, options?: { includeArchived?: boolean }): WorkerRoleView[] =>
-    listWithBaseline(projectId, options).roles;
-
-  const bareBaseline = (projectId: ProjectId): WorkerRoleBareBaseline => {
-    requireActiveProject(db, projectId);
-    return buildProjectScorecardContext(db, projectId, now()).bareBaseline();
+    return db.all<WorkerRoleDbRow>(sql, projectId).map((row) => buildRoleView(env, row, today, sharedFiles));
   };
 
   const show = (projectId: ProjectId, rawName: string, activePending?: Pending): WorkerRoleDetail => {
@@ -785,8 +764,6 @@ export function createLedgerWorkerRoles(
 
   return {
     list,
-    listWithBaseline,
-    bareBaseline,
     show,
     showById,
     setIn,
@@ -804,8 +781,6 @@ export function createLedgerWorkerRoles(
     assertRoleMemoryAccess,
     api: {
       listWorkerRoles: list,
-      listWorkerRolesWithBaseline: listWithBaseline,
-      getWorkerRoleBareBaseline: bareBaseline,
       getWorkerRole: show,
       getWorkerRoleById: showById,
       setWorkerRole: set,

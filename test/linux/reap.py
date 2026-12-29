@@ -1,9 +1,12 @@
 import ctypes
 import json
 import os
+import select
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 PR_SET_CHILD_SUBREAPER = 36
@@ -46,25 +49,71 @@ def prepare_repository():
         raise RuntimeError("unexpected child from git commit")
 
 
-def clean_up():
+def clean_up(owned=False):
     signal.alarm(10)
+    killed = 0
     while True:
         # This single-threaded reaper pins its direct children until waitpid.
         for pid in Path("/proc/thread-self/children").read_text().split():
             try:
-                os.kill(int(pid), signal.SIGKILL)
+                if owned:
+                    fd = os.pidfd_open(int(pid))
+                    try:
+                        if os.waitid(os.P_PIDFD, fd, os.WEXITED | os.WNOWAIT | os.WNOHANG | WALL) is None:
+                            signal.pidfd_send_signal(fd, signal.SIGKILL)
+                            killed += 1
+                    finally:
+                        os.close(fd)
+                else:
+                    os.kill(int(pid), signal.SIGKILL)
             except ProcessLookupError:
                 pass
         try:
-            print("cleanup", os.waitpid(-1, WALL))
+            child = os.waitpid(-1, WALL | (os.WNOHANG if owned else 0))
+            if child[0] and not owned:
+                print("cleanup", child)
         except ChildProcessError:
-            break
+            return killed
+
+
+def offline():
+    timeout, grace = (int(ms) / 1000 for ms in sys.argv[2:4])
+    Path("/proc/thread-self/children").read_text()
+    os.close(os.pidfd_open(os.getpid()))
+    home = tempfile.mkdtemp(prefix="ah-offline-", dir="/tmp")
+    try:
+        payload = sys.stdin.buffer.readline()
+        if not payload:
+            raise RuntimeError("missing trial input")
+        trial = subprocess.Popen(sys.argv[4:], start_new_session=True, stdin=subprocess.PIPE,
+                                 env={"PATH": os.environ["PATH"], "HOME": home, "TMPDIR": home})
+        with trial.stdin:
+            trial.stdin.write(payload)
+        fd = os.pidfd_open(trial.pid)
+        try:
+            ready, _, _ = select.select([fd, sys.stdin], [], [], timeout)
+            if fd not in ready:
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+                select.select([fd], [], [], grace)
+                raise RuntimeError("cancelled" if ready else "timeout")
+            if trial.wait():
+                raise RuntimeError(f"trial exited {trial.returncode}")
+        finally:
+            os.close(fd)
+    finally:
+        killed = clean_up(owned=True)
+        shutil.rmtree(home)
+    if killed:
+        raise RuntimeError("live descendants after trial success")
 
 
 if ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0):
     raise RuntimeError("cannot adopt synthetic orphans")
 signal.signal(signal.SIGTERM, interrupt)
 signal.signal(signal.SIGALRM, interrupt)
+if sys.argv[1] == "offline":
+    offline()
+    sys.exit(0)
 signal.alarm(90)
 exit_code = 0
 try:

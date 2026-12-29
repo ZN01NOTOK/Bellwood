@@ -137,6 +137,8 @@ export interface MakeEnvOptions {
   prefix?: string;
   detached?: boolean;
   isolateUserHome?: boolean;
+  inheritedEnv?: NodeJS.ProcessEnv;
+  delegateCleanup?: boolean;
 }
 
 export interface StartDaemonOptions {
@@ -182,7 +184,7 @@ export interface E2eEnv {
   /** 某个假 claude 进程收到的用户消息的文字。 */
   stdinTextsOf(pid: number): string[];
   /** 用某个假 claude 进程拿到的 HUB_TOKEN、HUB_SOCK 跑一次 run/bin/hub（就像 agent 自己敲的）。 */
-  runHub(pid: number, args: string[], options?: { stdin?: string }): Promise<{ code: number | null; stdout: string; stderr: string }>;
+  runHub(pid: number, args: string[], options?: { stdin?: string; signal?: AbortSignal }): Promise<{ code: number | null; stdout: string; stderr: string }>;
   /** 结束还在的子进程、删掉临时目录；keepDir 时只结束进程、目录留着（编排验证没通过的试跑留现场查）。 */
   cleanup(options?: { keepDir?: boolean }): Promise<void>;
 }
@@ -291,8 +293,9 @@ export function makeEnv(options: MakeEnvOptions = {}): E2eEnv {
   const running = new Map<ChildProcess, { exited: Promise<Exit>; stop?: () => Promise<Exit> }>();
 
   // 在 agent 的会话里（比如 Worker）跑测试时，那家的父会话变量（含 Worker 才有的）会传下去，假 claude 就把项目经理也当成 Worker：去掉
+  const hubPath = (options.inheritedEnv ?? process.env).PATH ?? process.env.Path ?? "";
   const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(
+    Object.entries(options.inheritedEnv ?? process.env).filter(
       ([key]) =>
         !PARENT_SESSION_ENV.includes(key) &&
         !(key in WORKER_ENV) &&
@@ -408,12 +411,13 @@ export function makeEnv(options: MakeEnvOptions = {}): E2eEnv {
     },
     bashRuns: () => log().flatMap((e) => (e.kind === "bash" ? [{ pid: e.pid, command: e.command, exitCode: e.exitCode, output: e.output }] : [])),
     runHub(pid, args, options = {}) {
+      options.signal?.throwIfAborted();
       const entry = log().find((e) => e.kind === "env" && e.pid === pid);
       if (entry?.kind !== "env") throw new Error(`no env logged for fake claude ${pid}`);
       const hubBin = join(home, "run", "bin", process.platform === "win32" ? `${HUB_COMMAND}.exe` : HUB_COMMAND);
       const child = spawn(hubBin, args, {
         env: {
-          PATH: process.env.PATH ?? process.env.Path ?? "",
+          PATH: hubPath,
           [ENV_HUB_TOKEN]: entry.env[ENV_HUB_TOKEN],
           [ENV_HUB_SOCK]: entry.env[ENV_HUB_SOCK],
         },
@@ -425,7 +429,16 @@ export function makeEnv(options: MakeEnvOptions = {}): E2eEnv {
       child.stdout.setEncoding("utf8").on("data", (c: string) => (stdout += c));
       child.stderr.setEncoding("utf8").on("data", (c: string) => (stderr += c));
       child.stdin.end(options.stdin ?? "");
-      return new Promise((resolve) => child.once("close", (code) => resolve({ code, stdout, stderr })));
+      return new Promise((resolve, reject) => {
+        const cancel = () => child.kill("SIGKILL");
+        options.signal?.addEventListener("abort", cancel, { once: true });
+        child.once("error", reject);
+        child.once("close", code => {
+          options.signal?.removeEventListener("abort", cancel);
+          if (options.signal?.aborted) reject(options.signal.reason);
+          else resolve({ code, stdout, stderr });
+        });
+      });
     },
     async cleanup(cleanupOptions = {}) {
       // 守护进程正常关机会停掉 Worker 进程树、等账本落库、关库、放目录锁；到点没关完才 SIGKILL，并等它真的退出
@@ -440,6 +453,7 @@ export function makeEnv(options: MakeEnvOptions = {}): E2eEnv {
           }
         }),
       );
+      if (options.delegateCleanup) return;
       // 万一有假 claude 或假 ACP 进程留下（测试失败、守护进程被 SIGKILL 时），也结束掉，等它们真的没了再删目录
       const seenPids = new Set<number>([...this.argvs().map((a) => a.pid), ...acpLog().map((e) => e.pid)]);
       const leftovers = [...seenPids].flatMap((pid) => {

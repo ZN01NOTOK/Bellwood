@@ -1,3 +1,4 @@
+import { webErrorText } from "../../../format.ts";
 import { useRef } from "react";
 import type { RefObject } from "react";
 import { useChatHost } from "../../../chat-host.tsx";
@@ -35,7 +36,7 @@ export function NewChatInput({ start, dropZone }: { start: SideChatStart; dropZo
       source={{ view: null, draftPmId: pmId, pending: NO_PENDING, pm: null, personaRev: 0, project: "", computer }}
       commands={null}
       onSend={send}
-      sendError={start.error}
+      sendError={start.failure ? webErrorText(start.failure.cause).text : start.error}
       outside={uncertain ? noticeOf({ id, text: uncertain.missing ? "Couldn’t confirm this was sent. Its files weren’t kept. Check your chats before sending again." : "Couldn’t confirm this was sent.",
         ...(!uncertain.missing ? { action: { label: "Try again", run: () => send(text.get().trim(), staging.files.map(item => item.file)) } } : {}), onDismiss: uncertain.dismiss }) : null}
       draft={text}

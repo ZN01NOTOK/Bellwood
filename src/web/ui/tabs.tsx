@@ -42,7 +42,7 @@ export function TargetTabs({ items, selected, onPick, onRemove, onHide, leading,
     const tab = bar.current?.querySelector<HTMLElement>('[aria-selected="true"]');
     if (!tab) return;
     tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    if (focus.current || document.activeElement?.matches('[data-place="chat"] textarea')) queueMicrotask(() => tab.focus({ preventScroll: true }));
+    if (focus.current) queueMicrotask(() => tab.focus({ preventScroll: true }));
     focus.current = false;
   }, [active, selected, items.length]);
   function remove(key: string) {

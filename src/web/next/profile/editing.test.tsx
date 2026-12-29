@@ -157,6 +157,9 @@ it("keeps a role draft while saving memory and a memory draft while the role is 
   await click("Back");
   expect(screen.getByRole("textbox")).toHaveValue("writing");
   expect(screen.getByText(/Use when changed/)).toBeVisible();
+  await click("Environment");
+  await click("Back");
+  expect(screen.getByRole("textbox")).toHaveValue("writing");
 });
 
 it("shows trigger validation and request failures inside the form and preserves the task across disconnect", async () => {

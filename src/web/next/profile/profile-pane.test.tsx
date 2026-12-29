@@ -85,6 +85,30 @@ const ask = async (name: string) => {
 };
 const press = async (dialog: HTMLElement, name: string) => pointerClick(within(dialog).getByRole("button", { name }));
 describe("Project menu", () => {
+  it("shows a single archived folder as a fact", async () => {
+    await open({ pm: makePm({ archivedAt: 1_000 }) });
+    expect(screen.getByText("pay-gateway")).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: /Folder/ })).toBeNull();
+  });
+
+  it.each([false, true])("lists every folder path without granting access on archive (archived %s)", async archived => {
+    const calls = actions();
+    const other = { ...FOLDER, id: 8, isMain: false, path: "/home/me/pay-support" };
+    await open({ ...calls, pm: makePm({ archivedAt: archived ? 1_000 : null }), folders: [FOLDER, other] });
+    await userEvent.click(screen.getByRole("menuitem", { name: /^Folders.*2/ }));
+    const list = within(await screen.findByRole("region", { name: "Folders" }));
+    for (const folder of [FOLDER, other]) {
+      const label = list.getByText(folder.path);
+      expect(label).toBeVisible();
+      await userEvent.click(label);
+      if (!archived) expect(calls.onBrowseFolder).toHaveBeenLastCalledWith(folder.id);
+    }
+    if (archived) {
+      expect(list.queryAllByRole("button")).toHaveLength(0);
+      expect(calls.onBrowseFolder).not.toHaveBeenCalled();
+    }
+  });
+
   it("shows the model as a fact and opens files from the folder row", async () => {
     const calls = actions();
     await open(calls);

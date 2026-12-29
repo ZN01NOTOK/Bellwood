@@ -1241,7 +1241,8 @@ button.t-image[data-state="failed"] { cursor: pointer; }
 .t-chart-wait { position: absolute; inset: 0; }
 
 @media (pointer: coarse) {
-  .t-panel-head[data-terminal] {
+  .t-panel[data-place="side"] > .t-panel-head[data-terminal] { min-height: max(46px, 2.75rem); }
+  .t-panel-head[data-terminal], .t-tabs-head {
     /* Leave one pixel between hit areas so fractional taps cannot land on the next action. */
     gap: calc(max(0.5rem, 44px - var(--t-icon-button-size)) + 1px);
     & > .t-icon-button::after { min-width: 44px; min-height: 44px; }
@@ -1288,6 +1289,7 @@ button.t-image[data-state="failed"] { cursor: pointer; }
 .t-tab[data-fixed] { flex: none; min-width: 0; }
 .t-tab[data-fixed] > [role="tab"] { padding-left: 0.625rem; }
 .t-panel[data-place="side"] > .t-panel-head { height: auto; min-height: 2.75rem; overflow-wrap: anywhere; }
+.t-panel[data-place="side"] > .t-panel-body { --t-header-under: 0rem; }
 
 .t-menu-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 1.25rem; padding: 0.125rem var(--t-menu-row-pad-x); }
 .t-menu-facts > * { padding: 0.25rem 0; }

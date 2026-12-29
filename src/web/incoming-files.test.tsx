@@ -197,16 +197,17 @@ it.each(FOLDERS)("files %s go to the conversation they were given to, not to the
   expect(staged()).toEqual(["old.txt"]);
 });
 
-it.each(WAYS)("files %s for a side chat go with it when it is closed unsent", async (way) => {
+it.each(WAYS)("files %s for a side chat stay with its unsent draft after closing the tab", async (way) => {
   await open(here(FIRST), "#/c/1");
   await openSideChat();
+  if (way === "chosen in a dialog") await add("picked.txt");
   const give = ways[way]("old.txt");
-  press("Back");
+  press("Close Side chat");
   await settle();
-  expect(held()).toEqual([]);
+  expect(held()).toEqual(way === "chosen in a dialog" ? ["files"] : ["reading"]);
   await openSideChat();
   await hand(give);
-  expect([staged(), errors(), held()]).toEqual([[], [], []]);
+  expect([staged(), errors(), held()]).toEqual([[way === "chosen in a dialog" ? "picked.txt" : "old.txt"], [], ["files"]]);
 });
 
 it.each(WAYS)("files %s for Router stay when a project ends, as those already there do", async (way) => {

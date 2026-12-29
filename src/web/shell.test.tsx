@@ -137,11 +137,12 @@ describe("URL", () => {
     expect(title()).toBe("小林");
   });
 
-  it("点顶栏名称打开资料页：网址是 #/pm/<编号>", async () => {
+  it("opens the project menu without leaving the chat", async () => {
     const user = userEvent.setup();
     await boot();
     await user.click(profile());
-    expect(window.location.hash).toBe("#/pm/1");
+    expect(await screen.findByRole("menu", { name: "Project" })).toBeVisible();
+    expect(window.location.hash).toBe("#/c/1");
   });
 });
 
@@ -276,9 +277,10 @@ describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () 
     expect(topBar.nextElementSibling).toBe(nav());
     expect(profile().closest("header")).toHaveAttribute("data-window-drag");
     await user.click(profile());
-    const profilePanel = screen.getAllByRole("region", { name: "小林" }).at(-1)!;
-    expect(profilePanel.closest("#panel")).toBeInTheDocument();
-    expect(profilePanel.querySelector("header")).toHaveAttribute("data-window-drag");
+    await user.click(await screen.findByRole("menuitem", { name: /^Memory/ }));
+    expect(await screen.findByRole("tablist")).toBeVisible();
+    expect(screen.getByRole("tablist").closest("header")).toHaveAttribute("data-window-drag");
+    expect(screen.getByRole("region", { name: "Memory" }).querySelector("header")).toHaveAttribute("data-window-drag");
     act(() => {
       window.history.replaceState(null, "", "/#/w/30");
       window.dispatchEvent(new PopStateEvent("popstate"));

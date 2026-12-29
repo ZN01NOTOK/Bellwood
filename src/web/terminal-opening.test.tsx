@@ -8,6 +8,7 @@ import { ConversationTerminal, ConversationTerminalSlot } from "./components/Con
 import { TerminalPage } from "./next/workbench/terminal/TerminalPage.tsx";
 import { TerminalHistory } from "./next/workbench/terminal/terminal-history.ts";
 import { AreaRoot } from "./ui/area.tsx";
+import { TargetTabs } from "./ui/tabs.tsx";
 import { DeviceHub } from "./device-hub.ts";
 import { queryGenerationOf, resetQueryClient } from "./query-client.ts";
 import { projectTerminalGenId, projectTerminalKey } from "./terminal-model.ts";
@@ -56,7 +57,9 @@ async function openPane(mobile: boolean) {
   const history = new TerminalHistory();
   const desktop = () => {
     const view = render(<AreaRoot area="workbench">
-      <TerminalPage project={{ device: "", pmId: 1, folders, online: true, history }} onBack={undefined} onClose={() => view.unmount()} />
+      <TargetTabs items={[{ key: "terminal", title: "Terminal" }]} selected="terminal" onPick={vi.fn()} onHide={() => view.unmount()} onRemove={() => view.unmount()}>
+        <TerminalPage project={{ device: "", pmId: 1, folders, online: true, history }} onBack={undefined} onClose={() => view.unmount()} />
+      </TargetTabs>
     </AreaRoot>);
   };
   if (mobile) {
@@ -71,7 +74,7 @@ async function openPane(mobile: boolean) {
   }
   await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus());
   return { user, input, async reopen() {
-    await user.click(screen.getByRole("button", { name: mobile ? "Hide terminal" : "Close" }));
+    await user.click(screen.getByRole("button", { name: mobile ? "Hide terminal" : "Close Terminal" }));
     expect(screen.queryByRole("textbox")).toBeNull();
     if (mobile) await user.click(screen.getByRole("button", { name: "Open terminal" }));
     else desktop();

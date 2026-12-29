@@ -83,10 +83,10 @@ void it("keeps Clear and End as separate targets on touch tablets", async (t) =>
   t.after(() => page.close());
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.getByRole("button", { name: "Terminal", exact: true }).tap();
-  const pane = page.locator('section[data-place="side"]:has([data-terminal-surface])');
+  const pane = page.locator("#panel:has([data-terminal-surface])");
   await pane.locator('button[aria-label="End terminal"]:enabled').waitFor();
   const failures: Record<string, string[]> = {};
-  for (const name of ["Clear terminal", "End terminal", "Close"]) {
+  for (const name of ["Clear terminal", "End terminal", "Hide side panel"]) {
     const button = pane.getByRole("button", { name, exact: true });
     await button.scrollIntoViewIfNeeded();
     const box = await button.boundingBox();
@@ -97,7 +97,7 @@ void it("keeps Clear and End as separate targets on touch tablets", async (t) =>
       const missed: string[] = [];
       for (const dx of [-21.5, 0, 21.5]) for (const dy of [-21.5, 0, 21.5]) {
         const hit = el.ownerDocument.elementFromPoint(rect.x + rect.width / 2 + dx, rect.y + rect.height / 2 + dy);
-        if (!el.contains(hit)) missed.push([dx, dy, hit?.getAttribute("aria-label") ?? hit?.tagName].join("/"));
+        if (!el.contains(hit)) missed.push([dx, dy, hit?.getAttribute("aria-label") ?? hit?.className ?? hit?.tagName].join("/"));
       }
       return missed;
     });
@@ -112,12 +112,48 @@ void it("keeps Clear and End as separate targets on touch tablets", async (t) =>
     }, true);
     return names;
   });
-  for (const [name, dx] of [["Clear terminal", 21], ["End terminal", -21], ["End terminal", 21], ["Close", -21]] as const) {
+  const edges = [["Clear terminal", -21], ["Clear terminal", 21], ["End terminal", -21], ["End terminal", 21],
+    ["Hide side panel", -21], ["Close Terminal", -11], ["Close Terminal", 11]] as const;
+  for (const [name, dx] of edges) {
     const box = await pane.getByRole("button", { name, exact: true }).boundingBox();
     assert.ok(box);
     await page.touchscreen.tap(box.x + box.width / 2 + dx, box.y + box.height / 2);
   }
-  assert.deepEqual(await taps.jsonValue(), ["Clear terminal", "End terminal", "End terminal", "Close"]);
+  assert.deepEqual(await taps.jsonValue(), edges.map(([name]) => name));
+});
+
+void it("reconnects to the same shell after hiding and closing its tab until End is tapped", async t => {
+  const page = await openPage(true);
+  t.after(() => page.close());
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const sockets: string[] = [];
+  const endings: string[] = [];
+  page.on("websocket", ws => {
+    if (socketPath.test(ws.url())) sockets.push(new URL(ws.url()).pathname);
+  });
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "DELETE" && path.startsWith("/api/terminals/")) endings.push(path);
+  });
+  const tap = (name: string) => page.getByRole("button", { name, exact: true }).tap();
+  const ready = page.locator('button[aria-label="End terminal"]:enabled');
+  await tap("Terminal");
+  await ready.waitFor();
+  assert.equal(sockets.length, 1);
+  await tap("Clear terminal");
+  await tap("Hide side panel");
+  await tap("Show side panel");
+  await ready.waitFor();
+  await tap("Close Terminal");
+  await page.getByRole("tab", { name: "Work", selected: true }).waitFor();
+  assert.equal(await page.getByRole("tab", { name: "Terminal" }).count(), 0);
+  await tap("Terminal");
+  await ready.waitFor();
+  assert.deepEqual(sockets, Array(3).fill(sockets[0]));
+  assert.deepEqual(endings, []);
+  await tap("End terminal");
+  await page.getByRole("button", { name: "Restart" }).waitFor();
+  assert.deepEqual(endings, [sockets[0]!.slice(0, -3)]);
 });
 
 void it("keeps chat editing in the composer when the terminal module arrives", async (t) => {

@@ -307,7 +307,9 @@ describe("layout switch acceptance", () => {
   it("keeps the PM's unsaved provider, model, and effort", async () => {
     const { resize } = boot("#/pm/1/model", {}, withModelOptions);
     await openConnection();
-    await pointerClick(await waitFor(() => within(screen.getByRole("group", { name: "Model" })).getByRole("button")));
+    await screen.findByRole("menu", { name: "Project" });
+    await userEvent.keyboard("{Escape}");
+    await pointerClick(await screen.findByRole("button", { name: /^Model: / }));
     const choices = [
       ["Provider", "Codex"],
       ["Model", "Example Model"],

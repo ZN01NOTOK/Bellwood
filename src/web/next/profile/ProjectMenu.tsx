@@ -94,7 +94,7 @@ export function ProjectRows({ props, select, onFiles, children }: {
           {fallback.options.map(o => <MenuChoice key={o.value} name={o.label} checked={o.value === fallback.value} disabled={"disabled" in o && o.disabled} onSelect={() => fallback.change(o.value)} />)}
         </MenuBranch>
         {fallback.error && <Strip>{fallback.error}</Strip>}
-        {rows.map(({ page, label, value }) => page === "folders" && archived
+        {rows.map(({ page, label, value }) => page === "folders" && folders.length === 1 && archived
           ? <MenuFacts key={page} rows={[{ label, value: value ?? "" }]} />
           : <MenuPress key={page} name={label} end={value ?? undefined} arrow onSelect={select(page === "capabilities" ? onOpenCapabilities :
             page === "folders" && folders.length === 1 ? onFiles : () => onNavigate(page))} />)}

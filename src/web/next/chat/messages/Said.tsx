@@ -55,14 +55,16 @@ export const Said = memo(function Said({ message, playKey = message.id, hasRepor
   const files = useMemo(() => filesOfReply(message), [message]);
   const parts = useMemo(() => replyPartsOf(message, hasReports), [message, hasReports]);
   const run = useRun(playKey, parts);
-  const { onPicture } = useChatActs();
+  const { onOpenFile, onPicture } = useChatActs();
   const attached = useMemo(() => chatFilesOf(files, message.id, client.url), [files, message.id, client]);
   const cards = useMemo(() => attached.filter((file, i) => !file.isImage || !message.text.includes(files[i]!.href)), [attached, files, message.text]);
   const opens = useCallback(({ kind, url, sentIndex }: ProseTarget) => {
-    if (!onPicture || kind !== "image" || sentIndex === undefined) return;
+    if (sentIndex === undefined) return;
     const file = attached[sentIndex];
-    if (file?.isImage && file.url === url) return () => onPicture(message.id, file);
-  }, [attached, message.id, onPicture]);
+    if (!file || file.url !== url) return;
+    if (file.isImage) return onPicture && (() => onPicture(message.id, file));
+    if (kind === "link" && onOpenFile) return () => onOpenFile(file);
+  }, [attached, message.id, onOpenFile, onPicture]);
   const draw = useCallback((text: string) => <ReplyText text={text} files={files} opens={opens} />, [files, opens]);
   if (isBlankAgentTextMessage(message)) return null;
   const isPlaying = run !== null && !run.finished;

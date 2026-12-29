@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
 import { serverInfoFor } from "../../shared/index.ts";
@@ -8,6 +9,7 @@ import { LOCAL_DEVICE, type DeviceRead } from "../devices.ts";
 import { IMAGE_RETRY_DELAYS_MS } from "../limits.ts";
 import { DeviceReadsProvider } from "../read-view.ts";
 import { TargetImage } from "./image.tsx";
+import { TargetProse } from "./prose.tsx";
 
 const SRC = "/api/uploads/1/refund.png";
 const TRIES = IMAGE_RETRY_DELAYS_MS.length + 1;
@@ -189,4 +191,23 @@ it("starts over when its address changes, whatever the old one still answers", a
   expect(await giveUp()).toBe(TRIES);
   change({ src: "/api/uploads/3/refund.png" });
   expect(state()).toBe("loading");
+});
+
+it.each(["button", "link"] as const)("keeps the %s active when the cover exhausts its retries", async role => {
+  const open = vi.fn();
+  const text = `See [Read report ![cover](${SRC})](https://example.org/report).`;
+  render(<TargetProse text={text} opens={({ kind }) => role === "button" && kind === "link" ? open : undefined} />);
+  const link = screen.getByRole(role, { name: /Read report/ });
+  expect(await giveUp()).toBe(TRIES);
+  expect(link.querySelector("button, a")).toBeNull();
+  vi.useRealTimers();
+  const user = userEvent.setup();
+  await user.tab();
+  expect(link).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(state()).toBe("failed");
+  expect(fireEvent.click(frame(), { detail: 1 })).toBe(true);
+  expect(state()).toBe("failed");
+  expect(link).not.toHaveAccessibleName(/Try again/);
+  expect(open).toHaveBeenCalledTimes(role === "button" ? 2 : 0);
 });

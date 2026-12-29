@@ -633,10 +633,11 @@ export function createLedgerMessages(
     }
   };
 
-  const settleTurn = (p: Pending, session: AgentSessionRow) => {
+  const settleTurn = (p: Pending, session: AgentSessionRow, eligible?: boolean) => {
     checklist.endTurn(session.id);
     updateLive(p, session.id, (l) => {
       idle(l);
+      if (eligible !== undefined) l.handoverEligible = eligible;
       l.rateLimitReported = false;
     });
   };
@@ -799,8 +800,7 @@ export function createLedgerMessages(
     requestTurnStop: options.requestTurnStop,
     turnReplyOf: (id: MessageId) => findTurnReply(db, id, getMessage, isPmConversation),
     transition,
-    applyEvent,
-    checklist,
+    applyEvent, checklist,
     settleTurn,
     recordSteerInterrupted: recordSteerInterruptedIn.bind(null, ctx),
     insertSystemMessage,

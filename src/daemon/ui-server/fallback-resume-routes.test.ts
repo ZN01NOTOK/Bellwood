@@ -95,6 +95,15 @@ describe("Fallback and turn-resume HTTP routes", () => {
     expect((await call("POST", API_PATHS.continueTurn(9))).statusCode).toBe(409);
   });
 
+  it("accepts only integer handover settings in range", async () => {
+    for (const tokens of [255999, 800001, 400000.1, "500000", null]) {
+      expect((await call("PUT", API_PATHS.handoverThreshold, { tokens })).statusCode).toBe(400);
+    }
+    for (const tokens of [256000, 456789, 800000]) {
+      expect((await call("PUT", API_PATHS.handoverThreshold, { tokens })).json()).toEqual({ tokens });
+    }
+  });
+
   it("PUT /api/fallback updates default fallback and GET /api/fallback does not exist", async () => {
     expect((await call("GET", API_PATHS.fallback)).statusCode).toBe(404);
 

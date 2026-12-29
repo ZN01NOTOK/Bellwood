@@ -59,6 +59,7 @@ const CHANGE_RANK: Readonly<Record<ChangeType, number>> = {
   "router.settings.updated": 6,
   "router.capabilities.updated": 6,
   "fallback.updated": 6,
+  "handover.threshold.updated": 6,
   "router.item.created": 6,
   "router.item.updated": 6,
   "router.reports.archived_all": 6,

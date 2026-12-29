@@ -31,7 +31,7 @@ it("reports each main window and logs only the first and changed sizes", async (
     recorded(1),
     recorded(2),
     { steps: [child, synthetic], modelUsage },
-    { steps: [assistant("other"), assistant(custom), child, synthetic], modelUsage },
+    { steps: [assistant("other"), assistant(custom), child, synthetic], model_usage_since_last_result: modelUsage },
     { steps: [assistant("a")], modelUsage: ambiguous, model_usage_since_last_result: ambiguous },
     { steps: [assistant("missing")], modelUsage },
     { steps: [assistant("other"), assistant("")], modelUsage },
@@ -59,7 +59,7 @@ it("reports each main window and logs only the first and changed sizes", async (
 
 it("discards a late result after a model change and requires a fresh reply on return", async () => {
   const modelUsage = { actual: large };
-  const reply = { steps: [assistant("actual")], modelUsage };
+  const reply = { steps: [assistant("actual")], model_usage_since_last_result: modelUsage };
   const h = makeHarness({ script: { turns: [reply, { steps: [], modelUsage }, reply] } });
   try {
     const { id } = h.addSession({ model: "opus" });
@@ -79,8 +79,8 @@ it("discards a late result after a model change and requires a fresh reply on re
 });
 
 it("settles a turn from a closing process without using its window", async () => {
-  const selfTurn = { afterMs: 0, steps: [assistant("actual")], modelUsage: { actual: large } };
-  const turns = [{ steps: [assistant("actual")], modelUsage: { actual: small }, selfTurn }];
+  const selfTurn = { afterMs: 0, steps: [assistant("actual")], model_usage_since_last_result: { actual: large } };
+  const turns = [{ steps: [assistant("actual")], model_usage_since_last_result: { actual: small }, selfTurn }];
   const h = makeHarness({ script: { turns, ignoreStdinEnd: true } });
   try {
     const { id } = h.addSession();
@@ -98,7 +98,7 @@ it("settles a turn from a closing process without using its window", async () =>
 });
 
 it("does not carry an unfinished reply across process replacement", async () => {
-  const turns = [{ steps: [assistant("actual"), { exit: 1 }] }, { steps: [], modelUsage: { actual: large } }];
+  const turns = [{ steps: [assistant("actual"), { exit: 1 }] }, { steps: [], model_usage_since_last_result: { actual: large } }];
   const h = makeHarness({ script: { turns } });
   try {
     const { id } = h.addSession();
@@ -119,8 +119,8 @@ it("treats incomplete canonical matches as unknown unless an exact key wins", ()
     for (const aliases of [{ x, y }, { y, x }]) {
       expect(mainModelWindow({ modelUsage: aliases, model_usage_since_last_result: aliases }, "a")).toBeUndefined();
       expect(mainModelWindow({ modelUsage: aliases }, "a")).toBeUndefined();
-      expect(mainModelWindow({ modelUsage: { ...aliases, a: large } }, "a")).toBe(1_000_000);
-      expect(mainModelWindow({ modelUsage: { a: large, ...aliases } }, "a")).toBe(1_000_000);
+      expect(mainModelWindow({ model_usage_since_last_result: { ...aliases, a: large } }, "a")).toBe(1_000_000);
+      expect(mainModelWindow({ model_usage_since_last_result: { a: large, ...aliases } }, "a")).toBe(1_000_000);
     }
   }
 });
@@ -138,11 +138,11 @@ it("uses the current window and model identity together without filling gaps fro
 it("prefers current exact keys, then the smallest canonical match", () => {
   const aliases = { x: { ...large, canonicalModel: "a" }, y: { ...small, canonicalModel: "a" } };
   const modelUsage = { ...aliases, a: large };
-  expect(mainModelWindow({ modelUsage }, "a")).toBe(1_000_000);
+  expect(mainModelWindow({ modelUsage }, "a")).toBeUndefined();
   expect(mainModelWindow({ modelUsage, model_usage_since_last_result: aliases }, "a")).toBe(200_000);
   expect(mainModelWindow({ modelUsage, model_usage_since_last_result: {} }, "a")).toBeUndefined();
-  expect(mainModelWindow({ modelUsage: aliases }, "a")).toBe(200_000);
+  expect(mainModelWindow({ model_usage_since_last_result: aliases }, "a")).toBe(200_000);
   for (const contextWindow of [0, -1, 1.2, "1000000", null, 2 ** 53]) {
-    expect(mainModelWindow({ modelUsage: { ...aliases, a: { contextWindow } } }, "a")).toBeUndefined();
+    expect(mainModelWindow({ model_usage_since_last_result: { ...aliases, a: { contextWindow } } }, "a")).toBeUndefined();
   }
 });

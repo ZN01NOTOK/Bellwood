@@ -1,3 +1,4 @@
+import { handoverThreshold } from "./handover-threshold.ts";
 import { pmPlan } from "./pm-delivery-class.ts";
 import { openGroupSnapshot } from "./group-status.ts";
 import type { BeforeWorkerStart } from "./workers/before-start.ts";
@@ -636,8 +637,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   });
   const loadedSkills = createLedgerLoadedSkills(ctx, options.skillFiles ?? createSkillFiles({ launchDir: files.launchDir, userHome }));
   const handover = createLedgerHandover(ctx, sessions, messages, persona, loadedSkills, {
-    findTranscript: options.findTranscript, autoRenew: options.autoRenew,
-    log: options.log,
+    findTranscript: options.findTranscript, autoRenew: options.autoRenew, log: options.log,
     onHandoverClaimable: options.onHandoverClaimable, onHandoverAbort: options.onHandoverAbort,
     isSessionBusy: options.isSessionBusy, isSessionExclusiveHeld: options.isSessionExclusiveHeld,
     hasPendingDriverEvents: (sessionId) => driverEvents.hasPending(sessionId),
@@ -755,7 +755,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
            WHERE f.removed_at IS NULL AND p.status = 'active' ORDER BY f.id`,
         ).map(toProjectFolder),
         conversations, sessions, health: db.all<HealthDbRow>("SELECT * FROM health ORDER BY module, vendor").map(toHealth),
-        triggers: triggers.all(), schedules: [], fallback: fallback.getDefaultFallback(), activeTaskGraphs, ...workers.waitingSnapshot(router.snapshotSlice()),
+        triggers: triggers.all(), schedules: [], fallback: fallback.getDefaultFallback(), handoverThreshold: handoverThreshold(db), activeTaskGraphs, ...workers.waitingSnapshot(router.snapshotSlice()),
       };
     },
 
@@ -858,6 +858,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     editPersona: persona.editPersona, revertPersonaChange: persona.revertPersonaChange,
 
     ...turnResume, setDefaultFallback: fallback.setDefaultFallback, setPmFallback: fallback.setPmFallback, fallbackOnHold: fallback.fallbackOnHold,
+    setHandoverThreshold: handover.setHandoverThreshold,
     renewSession: handover.renewSession,
     waitsForHandover: handover.waitsForHandover,
     runAutoRenew: handover.runAutoRenew,

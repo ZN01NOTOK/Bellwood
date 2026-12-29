@@ -3,7 +3,7 @@ import type { Pm } from "../../../shared/index.ts";
 import type { ShellContent, ShellModel } from "../../components/WorkPanelShell.tsx";
 import { isDeviceWritable, isReadOnly } from "../../devices.ts";
 import type { InfoPage } from "../../info-rows.ts";
-import { isRenewing } from "../../selectors.ts";
+import { isRenewing, sessionOf } from "../../selectors.ts";
 import { useUnsavedGuard } from "../../unsaved-guard.tsx";
 import { ProfilePane, ProjectMenu } from "../profile/index.tsx";
 
@@ -35,6 +35,8 @@ export function ProfilePage({ model, shell, pm, page, onBrowseFolder, onClose, t
     pinned: pin?.pinned ?? (pm.pinnedAt != null),
     pinDisabled: !!pin?.locked || !isDeviceWritable(current.status, state),
     defaultFallback: state.fallback ?? "off",
+    handoverThreshold: state.handoverThreshold,
+    handoverAt: entry ? sessionOf(state, entry.id)?.handoverAt : undefined,
     onNavigate: (next) => guard(() => shell.openProfile(pm.id, next ?? undefined)),
     onClose,
     onTogglePin: (pinned) => shell.togglePin(pm.id, pinned, current.key),

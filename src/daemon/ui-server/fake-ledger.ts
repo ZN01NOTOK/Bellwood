@@ -824,6 +824,11 @@ export class FakeLedger {
       setProjectSetupCommand: (id, command) => this.setProjectSetupCommand(id, command),
       setPmLook: (p, look) => this.setPmLook(p, look),
       setPmPinned: (p, pinned) => this.setPmPinned(p, pinned),
+      setHandoverThreshold: (tokens) => {
+        this.snapshotValue = { ...this.snapshotValue, handoverThreshold: tokens };
+        this.emitChange("handover.threshold.updated", { tokens });
+        return tokens;
+      },
       setDefaultFallback: (v) => this.setDefaultFallback(v),
       setPmFallback: (p, v) => this.setPmFallback(p, v),
       pmProjectMainFolder: (p) => this.pmProjectMainFolder(p),

@@ -1095,6 +1095,14 @@ describe("Router 与 TaskGraph 增量状态演进", () => {
     expect(legacyLoaded.router.commandsHasMore).toBe(false);
   });
 
+  it("drops a saved threshold when an older snapshot replaces the current one", () => {
+    const configured = reducer(initialState, { type: "loaded", snapshot: makeSnapshot({ handoverThreshold: 400000 }) });
+    expect(configured.handoverThreshold).toBe(400000);
+    const updated = applyChange(configured, changeOf(configured.seq + 1, "handover.threshold.updated", { tokens: 750001 }));
+    expect(updated.handoverThreshold).toBe(750001);
+    expect(reducer(updated, { type: "loaded", snapshot: makeSnapshot() }).handoverThreshold).toBeUndefined();
+  });
+
   it("hydrates fallback from snapshot (defaulting to off), updates on fallback.updated, and detects failureReason changes in turn.updated", () => {
     const legacy = reducer(initialState, { type: "loaded", snapshot: makeSnapshot() });
     expect(legacy.fallback).toBe("off");

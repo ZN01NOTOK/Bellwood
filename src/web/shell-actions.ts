@@ -167,7 +167,7 @@ export function useStableRailInputs(devices: readonly DeviceView[]): readonly Ra
 
 const NO_PMS: readonly Pm[] = [];
 
-/** Settings read only who and where each computer is and its Fallback, so a message or Worker pulse keeps the same list and entries. */
+/** Settings read only who and where each computer is and its provider preferences, so a message or Worker pulse keeps the same list and entries. */
 export function useStableSettingsComputers(devices: readonly DeviceView[]): readonly SettingsComputer[] {
   const ref = useRef<readonly SettingsComputer[]>([]);
   const prev = ref.current;
@@ -175,7 +175,9 @@ export function useStableSettingsComputers(devices: readonly DeviceView[]): read
   const next = devices.map((d) => {
     const old = byKey.get(d.key);
     const fallback = d.state.fallback ?? "off";
-    return old !== undefined && old.info === d.info && old.status === d.status && old.fallback === fallback ? old : { key: d.key, info: d.info, status: d.status, fallback };
+    const { handoverThreshold } = d.state;
+    return old !== undefined && old.info === d.info && old.status === d.status && old.fallback === fallback && old.handoverThreshold === handoverThreshold
+      ? old : { key: d.key, info: d.info, status: d.status, fallback, handoverThreshold };
   });
   if (next.length !== prev.length || next.some((c, i) => c !== prev[i])) ref.current = next;
   return ref.current;

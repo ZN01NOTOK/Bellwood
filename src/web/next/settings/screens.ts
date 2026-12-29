@@ -11,6 +11,7 @@ export const screens = [
   { file: "ChannelBinding.tsx", name: "ChannelBinding" },
   { file: "ProvidersPage.tsx", name: "ProvidersPage" },
   { file: "ProviderList.tsx", name: "ProviderList" },
+  { file: "HandoverSetting.tsx", name: "HandoverSetting" },
   { file: "ProviderAccount.tsx", name: "ProviderAccount" },
   { file: "ProviderSignIn.tsx", name: "ProviderSignIn" },
   { file: "ProviderJob.tsx", name: "ProviderJob" },

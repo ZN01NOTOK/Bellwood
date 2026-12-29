@@ -3,6 +3,7 @@ import type { FailureKind, VendorSpec, VendorStatusScopeSpec } from "../vendors/
 import { DEFAULT_HANDOVER_MAX_SINGLE_MESSAGE_BYTES, HANDOVER_TOKEN_THRESHOLD, MAX_MODEL_CHARS } from "./limits.ts";
 
 export type { AgentVendor } from "../vendors/registry.ts";
+export { HANDOVER_SETTING_VENDOR } from "../vendors/registry.ts";
 export type { FailureKind, FetchedQuotaSpec, VendorSpec, VendorStatusScopeSpec } from "../vendors/types.ts";
 
 type IdsOf<L extends readonly unknown[]> = { readonly [K in keyof L]: L[K] extends { id: infer Id } ? Id : never };

@@ -532,6 +532,7 @@ describe("M2：界面接口", () => {
       "router.settings.updated",
       "router.capabilities.updated",
       "fallback.updated",
+      "handover.threshold.updated",
       "router.item.created",
       "router.item.updated",
       "router.reports.archived_all",

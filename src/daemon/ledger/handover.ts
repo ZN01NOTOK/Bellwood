@@ -1,3 +1,4 @@
+import { createHandoverPolicy, SETTING_CHANGED } from "./handover-threshold.ts";
 import { dropAgendaCursorIn } from "./pm-agenda.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
 // Handover runs in the background on a fork of the PM session and swaps sessions between two turns, so the user keeps chatting throughout.
@@ -16,7 +17,7 @@ import {
   HANDOVER_RECENT_CHARS,
   HANDOVER_TIMEOUT_MS,
 } from "../../shared/limits.ts";
-import { handoverExclusiveSessionOf, handoverTokenThresholdOf, isAgentVendor, vendorLabel, vendorSpec, type AgentSetting, type AgentVendor } from "../../shared/vendors.ts";
+import { HANDOVER_SETTING_VENDOR, handoverExclusiveSessionOf, isAgentVendor, vendorLabel, vendorSpec, type AgentSetting, type AgentVendor } from "../../shared/vendors.ts";
 import { commandNameOf } from "../../vendors/types.ts";
 import { deletePendingSessionSend, hasRunningSessionAction } from "../actions/index.ts";
 import { getAgentSession, type Db } from "../store/index.ts";
@@ -68,7 +69,7 @@ const HANDOVER_REASONS = {
   stale: "stale",
   postCut: "post_cut",
 } as const;
-const UNCOUNTED: ReadonlySet<string> = new Set([HANDOVER_REASONS.restart, HANDOVER_REASONS.shutdown, HANDOVER_REASONS.userMessage, HANDOVER_REASONS.stale, HANDOVER_REASONS.postCut]);
+const UNCOUNTED: ReadonlySet<string> = new Set([SETTING_CHANGED, HANDOVER_REASONS.restart, HANDOVER_REASONS.shutdown, HANDOVER_REASONS.userMessage, HANDOVER_REASONS.stale, HANDOVER_REASONS.postCut]);
 const ABANDONED: ReadonlySet<string> = new Set([HANDOVER_REASONS.stale, HANDOVER_REASONS.postCut]);
 const reasonKind = (reason: string | null) => (reason ?? "").split(":")[0]!;
 const withDetail = (kind: string, detail: string) => (detail === "" ? kind : `${kind}: ${detail}`);
@@ -179,7 +180,6 @@ export function createLedgerHandover(
   const { getMessage, insertSystemMessage, transition } = messages;
   const { pmRow, requirePm, isPmArchived, assertPmNotArchived, privateConversation } = persona;
   const findTranscript = options.findTranscript ?? (() => null);
-  const thresholdOf = (vendor: string) => options.autoRenew?.contextTokens ?? handoverTokenThresholdOf(vendor);
   const idleMs = options.autoRenew?.idleMs ?? AUTO_RENEW_IDLE_MS;
   const timeoutMs = options.autoRenew?.timeoutMs ?? HANDOVER_TIMEOUT_MS;
   const log = options.log ?? (() => {});
@@ -191,21 +191,12 @@ export function createLedgerHandover(
   const hasPendingTurnCompletions = options.hasPendingTurnCompletions ?? (() => false);
 
   /** Only a cache; the database is the source of truth and a startup query rebuilds it. */
-  const queue = new Set<ConversationId>();
   const busyDeferred = new Set<ConversationId>();
   const dropQueued = (conversationId: ConversationId) => {
     queue.delete(conversationId);
     busyDeferred.delete(conversationId);
   };
-  for (const row of db.all<{ id: number; vendor: string; context: number | null }>(
-    `SELECT s.conversation_id AS id, s.vendor,
-            CASE WHEN json_valid(s.token_usage) THEN json_extract(s.token_usage, '$.context') END AS context
-       FROM agent_sessions s
-       LEFT JOIN pm_archives a ON a.pm_id = s.pm_id
-       WHERE s.role = 'pm' AND s.conversation_id IS NOT NULL AND s.status NOT IN ('ended', 'broken') AND a.pm_id IS NULL`,
-  )) {
-    if ((row.context ?? 0) >= thresholdOf(row.vendor)) queue.add(row.id);
-  }
+  const { queue, reached, setHandoverThreshold } = createHandoverPolicy(ctx, sessions, dropQueued, () => options.autoRenew?.contextTokens);
   for (const { id } of db.all<{ id: number }>(`SELECT conversation_id AS id FROM handovers WHERE ${ACTIVE}`)) {
     queue.add(id);
   }
@@ -294,7 +285,7 @@ export function createLedgerHandover(
   const autoAllowed = (session: AgentSessionRow) =>
     session.role === "pm" &&
     (session.pmId === null || !isPmArchived(session.pmId)) &&
-    session.usage.context >= thresholdOf(session.vendor) &&
+    reached(session) &&
     session.status !== "ended" &&
     session.status !== "broken" &&
     attemptsOf(session.id).counted < AUTO_RENEW_MAX_ATTEMPTS;
@@ -846,6 +837,9 @@ export function createLedgerHandover(
       db.run("INSERT OR IGNORE INTO session_preamble_seen (session_id, seen_at) VALUES (?, ?)", session.id, now());
     }
     if (session.role !== "pm" || session.conversationId === null) return;
+    if (event.type === "context.compacted" && event.trigger === "auto" && session.vendor === HANDOVER_SETTING_VENDOR.id) {
+      updateLive(p, session.id, live => { live.handoverEligible = false; });
+    }
     const conversationId = session.conversationId;
     if (event.type === "message.processing") {
       if (session.generation > 1 && (event.preamble === true || hasNonCommandTurnMessage(session, event.messageIds))) {
@@ -890,7 +884,7 @@ export function createLedgerHandover(
       markPreambleSeenIn(session);
     }
     if (!queue.has(conversationId) && activeOf(conversationId) === undefined &&
-        (event.type !== "turn.ended" || session.usage.context < thresholdOf(session.vendor))) return;
+        (event.type !== "turn.ended" || !reached(session))) return;
     const request = inSessionOf(conversationId) === undefined ? undefined : requestOf(session);
     if (request !== undefined && event.type !== "driver.error") endWriting(request);
     settleInSession(p, conversationId);
@@ -1035,6 +1029,7 @@ export function createLedgerHandover(
   };
 
   return {
+    setHandoverThreshold,
     hasActiveIn: (conversationId: ConversationId) => activeOf(conversationId) !== undefined,
     renewSession,
     cancelHandoverIn,

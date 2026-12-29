@@ -113,6 +113,7 @@ export interface HubState {
   triggers: TriggerRecord[];
   router: RouterSlice;
   fallback?: FallbackChoice;
+  handoverThreshold?: number;
   activeTaskGraphs: TaskGraph[];
   lookups: Record<ConversationId, "loading" | "missing" | "error" | undefined>;
   server: ServerInfo;
@@ -549,6 +550,8 @@ function applyNewChange(state: HubState, change: Change): HubState {
       return { ...next, router: { ...state.router, settings: change.data.settings } };
     case "router.capabilities.updated":
       return next;
+    case "handover.threshold.updated":
+      return { ...next, handoverThreshold: change.data.tokens };
     case "fallback.updated":
       return { ...next, fallback: change.data.vendor };
     case "router.item.created":
@@ -800,6 +803,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     triggers: snapshot.triggers ?? [],
     router: normalizeRouterSlice(snapshot.router),
     fallback: snapshot.fallback ?? "off",
+    handoverThreshold: snapshot.handoverThreshold,
     activeTaskGraphs: normalizeTaskGraphs(snapshot.activeTaskGraphs),
     lookups: {},
     server: snapshot.server,

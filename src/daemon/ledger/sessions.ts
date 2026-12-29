@@ -1,3 +1,4 @@
+import { handoverPoint } from "./handover-threshold.ts";
 import { recoverLegacyResults } from "./pm-results.ts";
 import { enqueueSystemWakeupIn } from "./system-wakeups.ts";
 import { toolActivityMode } from "../../shared/step-labels.ts";
@@ -32,10 +33,11 @@ import { getAgentSession, toAgentSessionRow } from "../store/index.ts";
 import type { AgentSessionDbRow } from "../store/index.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { stepOfTool } from "./tool-summary.ts";
-import type { AgentVendor } from "../../shared/vendors.ts";
+import { HANDOVER_SETTING_VENDOR, type AgentVendor } from "../../shared/vendors.ts";
 import { CHECKLIST_REMINDER_SQL, retireChecklistReminders } from "./checklist-reminders.ts";
 
 export interface LiveSession {
+  handoverEligible?: boolean;
   book?: ActivityBook;
   activity: SessionActivity;
   currentTool: string | null;
@@ -240,6 +242,13 @@ function statusChange(session: SessionState, previous?: string) {
   return { key, input };
 }
 
+function stageStatus(p: Pending, session: SessionState, previous?: string) {
+  const change = statusChange(session, p.pushed.get(session.sessionId) ?? previous);
+  if (!change) return;
+  p.pushed.set(session.sessionId, change.key);
+  p.changes.push(change.input);
+}
+
 function safeSession(db: LedgerContext["db"], id: SessionId) {
   try {
     return getAgentSession(db, id);
@@ -308,6 +317,7 @@ export function createLedgerSessions(
     const turnId = activeTurnIdOf?.(row.id) ?? null;
     return {
       sessionId: row.id,
+      ...(row.role === "pm" && row.vendor === HANDOVER_SETTING_VENDOR.id ? { handoverAt: handoverPoint(db, row.vendor, l.handoverEligible) } : {}),
       conversationId: row.conversationId,
       pmId: row.pmId,
       generation: row.generation,
@@ -346,10 +356,7 @@ export function createLedgerSessions(
       if (stopSettled) onStopSettled?.(sessionId);
       if (stopSettled) ctx.workerExit?.recheck(sessionId);
     });
-    const change = statusChange(sessionState(row, next), p.pushed.get(sessionId) ?? pushed.get(sessionId));
-    if (!change) return;
-    p.pushed.set(sessionId, change.key);
-    p.changes.push(change.input);
+    stageStatus(p, sessionState(row, next), pushed.get(sessionId));
   };
 
   const dropRateLimitRejection = (p: Pending, sessionId: SessionId): boolean => {
@@ -628,6 +635,7 @@ export function createLedgerSessions(
     },
     channel,
     updateLive,
+    publishStatus: (p: Pending, row: AgentSessionRow) => stageStatus(p, sessionState(row)),
     dropRateLimitRejection,
     clearVendorRateLimitRejections,
     applyStreamingDelta,

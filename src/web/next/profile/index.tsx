@@ -43,6 +43,8 @@ export function ProfilePane({ pm, project, folders, triggers, rev, page, readOnl
   pinDisabled: boolean;
   /** What this computer uses when the project is set to Default. */
   defaultFallback: FallbackChoice;
+  handoverThreshold?: number;
+  handoverAt?: number | null;
   onNavigate: (page: InfoPage | null) => void;
   onClose: () => void;
   onTogglePin: (pinned: boolean) => void;

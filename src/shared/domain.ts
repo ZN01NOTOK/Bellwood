@@ -768,6 +768,7 @@ export type SessionActivity = (typeof SESSION_ACTIVITIES)[number];
 export type StopId = number;
 
 export interface SessionState {
+  handoverAt?: number | null;
   toolActivity?: import("./tool-activity.ts").ActivitySnapshot;
   sessionId: SessionId;
   conversationId: ConversationId | null;
@@ -789,7 +790,6 @@ export interface SessionState {
   lastEventAt: number | null;
   /** The session's running turn; null when idle, absent from daemons older than the turn ledger. */
   activeTurnId?: TurnId | null;
-  /** Active stop request id while activity is stopping. */
   stopId?: StopId | null;
   /** Highest stopId already settled for this session. */
   settledStopId?: StopId;

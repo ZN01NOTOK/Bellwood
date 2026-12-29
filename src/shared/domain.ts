@@ -578,6 +578,7 @@ export type WorkerMessageMeta = SideChatMessageMeta & import("./task-groups.ts")
   event: WorkerEvent;
   trackedResult?: true;
   resultTurn?: number;
+  observedPrSourceId?: MessageId;
   quiet?: true;
   toldIn?: MessageId;
   endPurpose?: "empty_group" | "sandbox_rejected";

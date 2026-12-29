@@ -1,3 +1,4 @@
+import { continueBranchResult } from "./branch-result.ts";
 import { missingBody, quietDirect, quietReply } from "./natural-return.ts";
 import { markMaintenance, ordinaryWorker } from "../worker-coverage.ts";
 import { isSideChatWorkerRow } from "./kind.ts";
@@ -241,6 +242,7 @@ function onTurnOutcome(
     directChat, ownReply: (reply?.text ?? "").trim() !== "", quiet, previousRun: settlement.previousRun, ...background,
   });
   if (disposition.kind === "held") {
+    if (ordinary && waiting && reply && resultTurn === waiting.turnId) continueBranchResult(w.db, worker, waiting.turnId, turn.id);
     if (waiting && quiet && ordinary && turn.cause !== "self") quietReply(w.db, reply);
     markBackground(w, p, session.id);
   }

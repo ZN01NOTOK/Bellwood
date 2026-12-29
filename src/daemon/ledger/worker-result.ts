@@ -49,7 +49,8 @@ function resultRow(db: Db, workerId: number) {
 }
 
 export function observedReportPr(line: WorkerMessageMeta) {
-  return line.status === "unformatted" && line.resultTurn != null && line.sourceMessageId === null &&
+  return line.status === "unformatted" && line.resultTurn != null &&
+    line.sourceMessageId === (line.observedPrSourceId ?? null) &&
     typeof line.prUrl === "string" && reviewPrNumber(line.prUrl) !== null ? line.prUrl : null;
 }
 

@@ -61,7 +61,7 @@ export interface WorkerViewDeps {
   isWorktreeCleaned?: (worker: WorkerDbRow) => boolean;
 }
 
-function reportText(db: LedgerContext["db"], worker: WorkerDbRow, n: number | "latest", pr: WorkerPrProbeResult | undefined) {
+function reportText(db: LedgerContext["db"], worker: WorkerDbRow, n: number | "latest") {
   if (n !== "latest" && (!Number.isSafeInteger(n) || n < 1)) throw fail("invalid", "--report 的 N 要写正整数（第几轮汇报，和 search 里的“汇报 #N”一致）");
   const where = `FROM messages WHERE worker_id=? AND ${reportRows}`;
   const row = db.get<{ id: number; text: string; meta: string; dedupe_key: string; valid: number }>(
@@ -88,7 +88,7 @@ function reportText(db: LedgerContext["db"], worker: WorkerDbRow, n: number | "l
   const links = natural ? body : report?.files ?? "";
   const deliverables = source?.files.length ? deliverablesFromText(links, source.files, source.id, DELIVERABLES_PER_STEP_MAX) : [];
   const recorded = typeof meta.prUrl === "string" ? meta.prUrl : report?.pr;
-  const prUrl = pr && "url" in pr ? pr.url : natural ? observedReportPr(meta) : extractReportPrUrl(recorded);
+  const prUrl = natural ? observedReportPr(meta) : extractReportPrUrl(recorded);
   return { id: row.id, text, evidence: { ...(deliverables.length ? { deliverables } : {}), ...(prUrl ? { prUrl } : {}) } };
 }
 
@@ -167,7 +167,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     if (group) baseRecord.taskGroup = group;
     const workerRecord: WorkerQueryResult = roleName === undefined ? baseRecord : { ...baseRecord, roleName };
     if (args.task === true && args.report !== undefined) throw fail("invalid", "--task 和 --report 只能用一个");
-    const report = args.report === undefined ? null : reportText(db, worker, args.report, context.pr);
+    const report = args.report === undefined ? null : reportText(db, worker, args.report);
     const result = workerRecord.review?.independent ? reviewEvidence(db, worker.id, report?.id) : undefined;
     const observed = context.currentReview;
     const review = workerRecord.review?.independent ? {

@@ -1,3 +1,4 @@
+import { branchEvidence } from "./branch-result.ts";
 import { parseWorkerReport, type ParsedWorkerReport } from "../../../shared/worker.ts";
 import { currentWorkerResult } from "../worker-result.ts";
 import { DELIVERABLES_PER_STEP_MAX } from "../../../shared/limits.ts";
@@ -44,9 +45,9 @@ export function quietReply(db: Db, reply: ReportMessage | null) {
   if (reply) db.run("UPDATE messages SET meta=json_set(coalesce(meta,'{}'),'$.quiet',json('true')) WHERE id=?", reply.id);
 }
 
-export function missingBody(db: Db, worker: WorkerDbRow, turnId?: number, releaseWait = false) {
+export function missingBody(db: Db, worker: WorkerDbRow, turnId?: number, releaseWait = false, branch = branchEvidence(db, worker, turnId)) {
   if (!turnId || !ordinaryWorker(db, worker.id)) return;
-  const facts = db.get<{ edited: number; last: string | null; committed: number; pr: string | null }>(
+  const facts = db.get<{ edited: number; last: string | null }>(
     `WITH work AS (
        SELECT t.id,t.session_id,t.first_output_id,t.last_output_id FROM turns base JOIN turns t ON t.session_id=base.session_id AND t.conversation_id=base.conversation_id
        WHERE base.id=? AND base.conversation_id=? AND t.id>=base.id
@@ -56,14 +57,12 @@ export function missingBody(db: Db, worker: WorkerDbRow, turnId?: number, releas
        AND m.id BETWEEN t.first_output_id AND t.last_output_id
        WHERE m.sender='agent' AND m.kind='tool' AND m.meta->>'$.toolCategory'='edit') edited,
        (SELECT m.meta->>'$.toolCategory' FROM work t JOIN messages m ON m.id=t.last_output_id AND m.session_id=t.session_id
-        ORDER BY t.id DESC LIMIT 1) last,
-       b.meta->>'$.branchResult.commit' committed, b.meta->>'$.branchResult.pr' pr
-     FROM (SELECT 1) LEFT JOIN messages b ON b.dedupe_key=? AND b.meta->>'$.branchResult.turn' IN (SELECT id FROM work)`,
-    turnId, worker.worker_conversation_id, Number(releaseWait), `pm:worker:${worker.id}:task`)!;
-  const evidence = [facts.edited && "有文件写入记录", facts.committed && "有新提交", facts.pr && `新建了 PR ${facts.pr}`].filter(Boolean);
+        ORDER BY t.id DESC LIMIT 1) last`,
+    turnId, worker.worker_conversation_id, Number(releaseWait))!;
+  const evidence = [facts.edited && "有文件写入记录", branch?.committed && "有新提交", branch?.pr && `新建了 PR ${branch.pr}`].filter(Boolean);
   if (evidence.length) {
     const text = `没有留下说明。这一轮${evidence.join("，")}，没有交出附件。`;
-    return { text, summary: text, pr: facts.pr };
+    return { text, summary: text };
   }
   const steps: Record<string, string> = { read: "读取", search: "搜索", command: "运行命令", web: "查询网页", other: "调用工具" };
   return { text: `异常：没有文字回复或可确认的结果。最后一步：${steps[facts.last ?? ""] ?? "没有工具记录"}。`, summary: "" };

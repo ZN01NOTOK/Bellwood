@@ -1,3 +1,4 @@
+import { branchEvidence } from "./branch-result.ts";
 import type { AgentSessionRow, MessageId, SessionId, WorkerLineStatus } from "../../../shared/domain.ts";
 import type { TurnId } from "../../../shared/turn.ts";
 import { MAX_NODE_ARTIFACT_COMMIT_CHARS } from "../../../shared/limits.ts";
@@ -124,8 +125,9 @@ export function insertReport(
 ): void {
   const text = reportMessage?.text ?? "";
   const review = parseReviewTarget(worker.review_json);
-  const empty = text.trim() === "" ? missingBody(w.db, worker, opts?.turnId, opts?.wait === "release") : undefined;
   const ordinary = !review && ordinaryWorker(w.db, worker.id);
+  const branch = ordinary && opts?.wait !== "direct" ? branchEvidence(w.db, worker, opts?.turnId) : undefined;
+  const empty = ordinary && text.trim() === "" ? missingBody(w.db, worker, opts?.turnId, opts?.wait === "release", branch) : undefined;
   const pending = ordinary && hasPendingQuestion(w.db, worker);
   if (pending && opts?.turnId && empty?.summary === "" && !note && !opts.infoNote) {
     const input = assignmentForDelivery(w.db, worker, opts.turnId, turnMessageId, null, false);
@@ -140,7 +142,7 @@ export function insertReport(
   const body = opts?.infoNote === undefined ? reply : `${opts.infoNote}\n\n${reply}`;
   const status: WorkerLineStatus = parsed.kind === "ok" ? parsed.report.status : "unformatted";
   const summary = parsed.kind === "ok" ? parsed.report.summary : empty?.summary ?? parsed.summary;
-  const prUrl = parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : empty?.pr ?? null;
+  const prUrl = branch?.pr ?? (parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : null);
   const line = { event: "report" as const, status, summary, turnMessageId, ...(prUrl !== null ? { prUrl } : {}) };
   if (review?.independent) {
     return insertReviewReportIn(w, p, worker, {
@@ -160,6 +162,7 @@ export function insertReport(
   const commit = evidence?.verifiedCommit;
   const reportedCommit = commit && commit.length <= MAX_NODE_ARTIFACT_COMMIT_CHARS ? commit : null;
   const reportMeta = graphHandling?.handled || graphHandling?.graphStep ? { taskGroupAtReport: null } : {
+    ...(branch?.pr && reportMessage ? { observedPrSourceId: reportMessage.id } : {}),
     taskGroupAtReport: currentGroup(w.db, worker.id) ?? null, turnMessageId, sourceMessageId: reportMessage?.id ?? null,
     reportedVerdict: evidence?.verdict ?? null, reportedCommit,
   };

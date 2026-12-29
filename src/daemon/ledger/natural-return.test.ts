@@ -248,7 +248,7 @@ it("retains an observed branch PR in numbered reports and completed history afte
     f.ledger.hubCall(f.pm.sessionId, "worker.show", { workerId: id, report: "latest" }, { pr }).data.prUrl;
   expect(show({ unavailable: "offline" })).toBe(prUrl);
   const current = "https://example.org/org/repo/pull/43";
-  expect(show({ number: 43, state: "OPEN", url: current })).toBe(current);
+  expect(show({ number: 43, state: "OPEN", url: current })).toBe(prUrl);
   const key = "WHERE meta->>'$.event'='report'";
   f.db.run("UPDATE messages SET meta=json_set(meta,'$.sourceMessageId',1) " + key);
   check(null);
@@ -311,4 +311,25 @@ it.each(["edit", "pr", "chat", "both"])("attributes only work in the held turn a
   expect(shown.data.deliverables).toBeUndefined();
   expect(shown.data.prUrl).toBe(mode === "pr" || mode === "both" ? pr : undefined);
   expect(currentWorkerResult(f.db, id).outcome).toBe(mode === "chat" ? "cancelled" : "ended");
+});
+
+it.each(["draft", "wake"])("retains a verified PR with the original %s body across cleanup", async source => {
+  const { id } = fresh();
+  const url = "https://example.org/org/repo/pull/42";
+  f.db.run("UPDATE workers SET workspace='worktree', worktree_path=?, branch='feature', base_commit='base' WHERE id=?", f.folder, id);
+  const observe = () => observeBranchResult(f.db, f.sessionOf(id), f.folder, "feature", "base", new AbortController().signal, async () => url);
+  f.begin(id);
+  f.emit(id, { type: "background.changed", count: 1, at: f.now() });
+  if (source === "draft") text(id, "Original");
+  else await observe();
+  f.end(id);
+  f.emit(id, { type: "background.changed", count: 0, at: f.now() });
+  f.emit(id, { type: "turn.started", at: f.now() });
+  if (source === "wake") text(id, "Original");
+  else await observe();
+  f.end(id, { messageIds: [] });
+  f.hub("worker.end", { workerId: id });
+  f.db.run("DELETE FROM turns");
+  expect(f.hub("worker.show", { workerId: id, report: 1 })).toMatchObject({ text: "Original", data: { prUrl: url } });
+  expect(f.ledger.completedWork(f.pm.pm.id, null, 1).items[0]?.prUrl).toBe(url);
 });

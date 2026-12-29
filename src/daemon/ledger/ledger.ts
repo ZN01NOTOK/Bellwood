@@ -272,7 +272,7 @@ function reconcileTurnWorktree(
   if (options.worktreeBranchProbe === undefined) return null;
   const workerId = getAgentSession(db, id)?.workerId;
   return workerId == null ? null : branches.reconcileWorkerGraph(workerId, signal,
-    (path, branch, head, abort) => observeBranchResult(db, id, path, branch, head, abort, options.newBranchPr));
+    (path, branch, head, abort, stillCurrent) => observeBranchResult(db, id, path, branch, head, abort, options.newBranchPr, stillCurrent));
 }
 
 function sessionRoleOf(db: Db, sessionId: SessionId): SqliteLedger["sessionRole"] extends (id: SessionId) => infer R ? R : never {

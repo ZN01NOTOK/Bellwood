@@ -13,9 +13,11 @@ import { workerOpsFixture } from "../test-helpers.ts";
 describe("linked worktree branch reconciliation", () => {
   let f: ReturnType<typeof workerOpsFixture>;
   let probe: ReturnType<typeof createWorktreeBranchProbe>;
+  const newBranchPr = vi.fn<() => Promise<string | null>>();
   beforeEach(() => {
     probe = createWorktreeBranchProbe();
-    f = workerOpsFixture({ worktreeBranchProbe: probe });
+    newBranchPr.mockReset().mockResolvedValue(null);
+    f = workerOpsFixture({ worktreeBranchProbe: probe, newBranchPr });
   });
   afterEach(() => f.close());
 
@@ -60,6 +62,63 @@ describe("linked worktree branch reconciliation", () => {
     f.end(worker.id);
     await f.ledger.settleDriverEvents();
     expect(latest()).toContain("异常");
+  });
+
+  it.each(["PR first", "commit first", "together"])("keeps both observations for one held report: %s", async order => {
+    prepareRepo();
+    const worker = start("Wait");
+    await checkout(worker.id);
+    const workerId = worker.id;
+    const url = "https://example.org/org/repo/pull/42";
+    const commit = () => git(worker.worktreePath!, "commit", "--allow-empty", "-qm", "Update");
+    f.begin(workerId);
+    f.emit(workerId, { type: "background.changed", count: 1, at: f.now() });
+    if (order !== "PR first") commit();
+    if (order !== "commit first") newBranchPr.mockResolvedValueOnce(url);
+    f.end(workerId);
+    await f.ledger.settleDriverEvents();
+    f.emit(workerId, { type: "background.changed", count: 0, at: f.now() });
+    f.emit(workerId, { type: "turn.started", at: f.now() });
+    if (order === "PR first") commit();
+    if (order === "commit first") newBranchPr.mockResolvedValueOnce(url);
+    else newBranchPr.mockRejectedValueOnce(new Error("offline"));
+    f.end(workerId, { messageIds: [] });
+    await f.ledger.settleDriverEvents();
+    expect(newBranchPr).toHaveBeenCalledTimes(2);
+    const live = vi.fn(async () => ({ number: 43, state: "OPEN", url: "https://example.org/org/repo/pull/43" }));
+    const api = f.api({ probePr: live });
+    const shown = (await api("worker.show", { workerId, report: 1 })).json();
+    expect(shown.text).toContain("有新提交");
+    expect(shown.text).toContain(url);
+    expect(shown.data.prUrl).toBe(url);
+    expect(live).not.toHaveBeenCalled();
+    expect((await api("worker.show", { workerId })).json().text).toContain("/pull/43");
+    expect(live).toHaveBeenCalledOnce();
+    f.hub("worker.end", { workerId });
+    expect(f.ledger.completedWork(f.pm.pm.id, null, 1).items[0]?.prUrl).toBe(url);
+  });
+
+  it("discards a delayed observation across a same-HEAD switch and return", async () => {
+    prepareRepo();
+    const worker = start("Switch");
+    await checkout(worker.id);
+    const cwd = worker.worktreePath!;
+    f.begin(worker.id);
+    f.emit(worker.id, { type: "background.changed", count: 1, at: f.now() });
+    newBranchPr.mockImplementationOnce(async () => {
+      git(cwd, "switch", "-qc", "other");
+      return "https://example.org/org/repo/pull/42";
+    });
+    f.end(worker.id);
+    await f.ledger.settleDriverEvents();
+    git(cwd, "switch", "-q", worker.branch!);
+    f.emit(worker.id, { type: "background.changed", count: 0, at: f.now() });
+    f.emit(worker.id, { type: "turn.started", at: f.now() });
+    f.end(worker.id, { messageIds: [] });
+    await f.ledger.settleDriverEvents();
+    const shown = f.hub("worker.show", { workerId: worker.id, report: "latest" });
+    expect(shown.data.prUrl).toBeUndefined();
+    expect(shown.text).toContain("异常");
   });
 
   const complete = async (worker: WorkerRecord) => {

@@ -632,24 +632,6 @@ it("accepts one report for a turn that merged several inputs and keeps the trans
   });
 });
 
-it("counts only verified conclusions in the reviewer's record", async () => {
-  f.hub("role.set", { name: "auditor", summary: "Audits", text: "- [rule] Audit", reason: "Test" });
-  const rate = () => f.ledger.getWorkerRole(f.project.id, "auditor").bareBaseline.asReviewerFail;
-  const id = await start();
-  await checkout(id);
-  report(id, "FAIL");
-  expect(rate()).toEqual({ count: 0, total: 0 });
-  await verify();
-  expect(rate()).toEqual({ count: 1, total: 1 });
-  const next = await start({ requestId: "next" });
-  await checkout(next);
-  report(next);
-  commit();
-  await verify();
-  expect(result(next)?.verification).toBe("invalid");
-  expect(rate()).toEqual({ count: 1, total: 1 });
-});
-
 const locks = process.platform !== "win32" && process.getuid?.() !== 0;
 it.each([
   ["nothing", "verified"], ["extra file", "invalid"], ["other commit", "invalid"], ["attached branch", "invalid"], ["replaced directory", "invalid"], ["missing directory", "invalid"],

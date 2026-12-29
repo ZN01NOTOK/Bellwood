@@ -1,9 +1,9 @@
 import { normalizeWorkerTitle, type ProjectId, type SessionId, type WorkerRecord } from "../../../shared/domain.ts";
 import {
   ROLE_BARE_DISPATCH_REMIND_THRESHOLD,
+  ROLE_BARE_DISPATCH_REMIND_WINDOW_DAYS,
   ROLE_BARE_DISPATCH_REMIND_WINDOW_MS,
   ROLE_DISPATCH_REMINDER_SESSIONS_MAX,
-  ROLE_SCORECARD_SHORT_WINDOW_DAYS,
   WORKER_ROLES_MAX_PER_PROJECT,
 } from "../../../shared/limits.ts";
 import { localDayFromMs } from "../../../shared/memory.ts";
@@ -94,7 +94,7 @@ export function bareRoleDispatchReminderIn(
 
   if (bareCount < ROLE_BARE_DISPATCH_REMIND_THRESHOLD) return null;
   p.after.push(() => recordReminderDay(w.roleDispatchReminders, sessionId, dayKey));
-  return `近 ${ROLE_SCORECARD_SHORT_WINDOW_DAYS} 天裸派 ${bareCount} 个 Worker；反复出现的同类活可用 \`${HUB_COMMAND} role set\` 沉淀规矩`;
+  return `近 ${ROLE_BARE_DISPATCH_REMIND_WINDOW_DAYS} 天裸派 ${bareCount} 个 Worker；反复出现的同类活可用 \`${HUB_COMMAND} role set\` 沉淀规矩`;
 }
 
 export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchStepInput): WorkerRecord {

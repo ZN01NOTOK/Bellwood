@@ -15,6 +15,29 @@ import {
 
 type RoleRouteParams = { id?: unknown; roleId?: unknown };
 
+function legacyRoleRequest(query: unknown): boolean {
+  return (query as { v?: string } | undefined)?.v === undefined;
+}
+
+// Older mobile lists hide usage only for numeric zero, but details print the counts verbatim.
+const hiddenUsage = { uses14d: 0 };
+const noSamples = { count: 0, total: 0 };
+
+function roleDetail(query: unknown, role: WorkerRoleResponse) {
+  if (!legacyRoleRequest(query)) return role;
+  return {
+    ...role,
+    bareBaseline: hiddenUsage,
+    scorecard: {
+      uses7d: "—", uses14d: "—", lastUsedAt: null,
+      settled14d: 0, firstPass14d: 0,
+      deliveredReviewFail: noSamples, asReviewerFail: noSamples,
+      rework: noSamples, timeout: noSamples, problem: noSamples,
+      revisionCount: role.revision - 1, byRevision: [], revisionComparison: null,
+    },
+  };
+}
+
 function includeArchivedParam(query: unknown): boolean {
   const raw = (query as { includeArchived?: unknown } | undefined)?.includeArchived;
   return raw === "1" || raw === "true";
@@ -31,7 +54,8 @@ export function registerRoleRoutes(routes: FastifyInstance, c: UiCtx): void {
   routes.get("/api/projects/:id/roles", async (req): Promise<WorkerRolesListResponse> => {
     const projectId = idParam(req.params, "project id");
     const includeArchived = includeArchivedParam(req.query);
-    return ledger.listWorkerRolesWithBaseline(projectId, { includeArchived });
+    const roles = ledger.listWorkerRoles(projectId, { includeArchived });
+    return { roles: legacyRoleRequest(req.query) ? roles.map(role => ({ ...role, scorecard: hiddenUsage })) : roles };
   });
 
   routes.post("/api/projects/:id/roles", async (req, reply) => {
@@ -44,7 +68,7 @@ export function registerRoleRoutes(routes: FastifyInstance, c: UiCtx): void {
       createOnly: true,
     });
     const body: WorkerRoleMutationResponse = {
-      role: result.role,
+      role: roleDetail(req.query, result.role),
       changed: result.change !== null,
       created: result.created,
     };
@@ -55,7 +79,7 @@ export function registerRoleRoutes(routes: FastifyInstance, c: UiCtx): void {
     const params = req.params as RoleRouteParams;
     const projectId = parseId(params.id, "project id");
     const roleId = parseId(params.roleId, "role id");
-    return ledger.getWorkerRoleById(projectId, roleId);
+    return roleDetail(req.query, ledger.getWorkerRoleById(projectId, roleId));
   });
 
   routes.put("/api/projects/:id/roles/:roleId", async (req): Promise<WorkerRoleMutationResponse> => {
@@ -64,7 +88,7 @@ export function registerRoleRoutes(routes: FastifyInstance, c: UiCtx): void {
     const roleId = parseId(params.roleId, "role id");
     const raw = parseUpdateWorkerRoleBody(req.body);
     const result = ledger.updateWorkerRoleById({ kind: "user" }, projectId, roleId, raw);
-    return { role: result.role, changed: result.change !== null, created: result.created };
+    return { role: roleDetail(req.query, result.role), changed: result.change !== null, created: result.created };
   });
 
   routes.delete("/api/projects/:id/roles/:roleId", async (req): Promise<RemoveWorkerRoleResponse> => {
@@ -78,6 +102,7 @@ export function registerRoleRoutes(routes: FastifyInstance, c: UiCtx): void {
     const params = req.params as RoleRouteParams;
     const projectId = parseId(params.id, "project id");
     const roleId = parseId(params.roleId, "role id");
-    return ledger.restoreWorkerRole({ kind: "user" }, projectId, roleId, optionalReason(req.body));
+    const role = ledger.restoreWorkerRole({ kind: "user" }, projectId, roleId, optionalReason(req.body));
+    return roleDetail(req.query, role);
   });
 }

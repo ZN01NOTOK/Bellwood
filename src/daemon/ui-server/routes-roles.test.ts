@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { API_PATHS, emptyWorkerRoleBareBaseline, type MemoryOwner } from "../../shared/index.ts";
+import { API_PATHS, type MemoryOwner } from "../../shared/index.ts";
 import { pmEnvFilePath, roleEnvFilePath } from "../../shared/paths.ts";
 import { createLedger, type SqliteLedger } from "../ledger/index.ts";
 import type { Db } from "../store/index.ts";
@@ -59,6 +59,31 @@ describe("HTTP /api/projects/:id/roles and /api/memory/:ownerKey/env routes", ()
 
   const headers = () => ({ host, origin, cookie });
 
+  it("keeps unversioned role responses readable by older desktop and mobile clients", async () => {
+    const { project } = ledger.createPm({ name: "Role PM", persona: "", folder });
+    const url = `/api/projects/${project!.id}/roles`;
+    const created = await app.inject({ method: "POST", url, headers: headers(), payload: { name: "editor", summary: "Edit" } });
+    const role = created.json().role;
+    const item = `${url}/${role.id}`;
+    const list = await app.inject({ method: "GET", url: `${url}?includeArchived=1`, headers: headers() });
+    expect(list.json().roles[0].scorecard.uses14d).toBe(0);
+    const detail = await app.inject({ method: "GET", url: item, headers: headers() });
+    const edit = await app.inject({ method: "PUT", url: item, headers: headers(), payload: { summary: "Edit notes" } });
+    await app.inject({ method: "DELETE", url: item, headers: headers() });
+    const restore = await app.inject({ method: "POST", url: `${item}/restore`, headers: headers() });
+    for (const result of [role, detail.json(), edit.json().role, restore.json()]) {
+      const empty = { total: 0 };
+      expect(result).toMatchObject({
+        bareBaseline: { uses14d: 0 },
+        scorecard: {
+          uses7d: "—", uses14d: "—", settled14d: 0, lastUsedAt: null, byRevision: [], revisionComparison: null,
+          deliveredReviewFail: empty, asReviewerFail: empty, rework: empty, timeout: empty, problem: empty,
+        },
+      });
+    }
+    expect(restore.json().scorecard.revisionCount).toBe(1);
+  });
+
   it("handles role CRUD, duplicate-name 409, archive/restore, role memory files, and PM system notices", async () => {
     const { pm, project, conversation } = ledger.createPm({
       name: "Role Routes PM",
@@ -69,7 +94,7 @@ describe("HTTP /api/projects/:id/roles and /api/memory/:ownerKey/env routes", ()
 
     const empty = await app.inject({ method: "GET", url: API_PATHS.projectRoles(projectId), headers: headers() });
     expect(empty.statusCode).toBe(200);
-    expect(empty.json()).toEqual({ roles: [], bareBaseline: emptyWorkerRoleBareBaseline() });
+    expect(empty.json()).toEqual({ roles: [] });
 
     const badName = await app.inject({
       method: "POST",
@@ -92,6 +117,7 @@ describe("HTTP /api/projects/:id/roles and /api/memory/:ownerKey/env routes", ()
     });
     expect(created.statusCode).toBe(201);
     const createdBody = created.json();
+    expect(createdBody.role).not.toHaveProperty("scorecard");
     expect(createdBody.created).toBe(true);
     expect(createdBody.changed).toBe(true);
     const roleId = createdBody.role.id as number;
@@ -155,6 +181,7 @@ describe("HTTP /api/projects/:id/roles and /api/memory/:ownerKey/env routes", ()
       headers: headers(),
     });
     expect(withArchived.json().roles).toHaveLength(1);
+    expect(withArchived.json().roles[0]).not.toHaveProperty("scorecard");
     expect(withArchived.json().roles[0].archivedAt).not.toBeNull();
 
     const restored = await app.inject({
@@ -164,6 +191,7 @@ describe("HTTP /api/projects/:id/roles and /api/memory/:ownerKey/env routes", ()
     });
     expect(restored.statusCode).toBe(200);
     expect(restored.json().archivedAt).toBeNull();
+    expect(restored.json()).not.toHaveProperty("bareBaseline");
 
     const pmMessages = ledger.messagesAfter(conversation.id, 0, 50);
     const roleNotices = pmMessages.filter((m) => m.meta?.event === "worker_role.changed");
@@ -266,36 +294,5 @@ describe("HTTP /api/projects/:id/roles and /api/memory/:ownerKey/env routes", ()
       headers: headers(),
     });
     expect(unknownOwner.statusCode).toBe(404);
-  });
-
-  it("scans worker scorecard tables only once per GET /api/projects/:id/roles request", async () => {
-    const { project } = ledger.createPm({
-      name: "Single Scan PM",
-      persona: "- [rule] Keep queries lean.",
-      folder,
-    });
-    const projectId = project!.id;
-    ledger.setWorkerRole({ kind: "user" }, projectId, "builder", {
-      summary: "Implements changes",
-      text: "- [rule] Add tests.\n",
-    });
-
-    let scorecardWorkerScans = 0;
-    const origAll = db.all.bind(db);
-    db.all = ((sql, ...params) => {
-      if (sql.includes("FROM workers w") && sql.includes("worker_role_assignments")) {
-        scorecardWorkerScans++;
-      }
-      return origAll(sql, ...params);
-    }) as Db["all"];
-
-    try {
-      const res = await app.inject({ method: "GET", url: API_PATHS.projectRoles(projectId), headers: headers() });
-      expect(res.statusCode).toBe(200);
-      expect(res.json().roles).toHaveLength(1);
-      expect(scorecardWorkerScans).toBe(1);
-    } finally {
-      db.all = origAll;
-    }
   });
 });

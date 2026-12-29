@@ -271,18 +271,16 @@ function isPositiveInteger(value: unknown): value is number {
 }
 
 export function mainModelWindow(result: Record<string, unknown>, model: string): number | undefined {
-  const { modelUsage, model_usage_since_last_result: current } = result;
+  // Streaming totals can retain old aliases and windows. Never mix the two snapshots.
+  const { model_usage_since_last_result: modelUsage = result.modelUsage } = result;
   if (!modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return;
-  // Streaming totals can contain an old exact key alongside the current turn's alias.
-  if (current !== undefined && (!current || typeof current !== "object" || Array.isArray(current))) return;
+  const exact = Object.hasOwn(modelUsage, model);
   let minimum: number | undefined;
   for (const [key, usage] of Object.entries(modelUsage as Record<string, { canonicalModel?: unknown; contextWindow?: unknown }>)) {
-    if (current && !Object.hasOwn(current, key)) continue;
-    if (key !== model && usage?.canonicalModel !== model) continue;
+    if (exact ? key !== model : usage?.canonicalModel !== model) continue;
     const size = usage?.contextWindow;
-    const valid = isPositiveInteger(size) && Number.isSafeInteger(size);
-    if (key === model) return valid ? size : undefined;
-    if (valid && (minimum === undefined || size < minimum)) minimum = size;
+    if (!isPositiveInteger(size) || !Number.isSafeInteger(size)) return;
+    if (minimum === undefined || size < minimum) minimum = size;
   }
   return minimum;
 }

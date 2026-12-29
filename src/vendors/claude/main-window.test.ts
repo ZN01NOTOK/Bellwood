@@ -26,11 +26,13 @@ it("reports each main window and logs only the first and changed sizes", async (
   const child = assistant("other", { parent_tool_use_id: "tool" });
   const synthetic = assistant("<synthetic>");
   const modelUsage = { other: large, [custom]: small, "<synthetic>": large };
+  const ambiguous = { x: { ...large, canonicalModel: "a" }, y: { canonicalModel: "a" } };
   const turns: FakeTurn[] = [
     recorded(1),
     recorded(2),
     { steps: [child, synthetic], modelUsage },
     { steps: [assistant("other"), assistant(custom), child, synthetic], modelUsage },
+    { steps: [assistant("a")], modelUsage: ambiguous, model_usage_since_last_result: ambiguous },
     { steps: [assistant("missing")], modelUsage },
     { steps: [assistant("other"), assistant("")], modelUsage },
     { steps: [assistant("other", { agent_id: "child" }), assistant("other", { isReplay: true })], modelUsage },
@@ -44,7 +46,7 @@ it("reports each main window and logs only the first and changed sizes", async (
       await h.waitFor("turn.ended", e => e.messageIds.includes(i));
     }
     const results = h.of("turn.ended");
-    expect(results.map(e => e.mainWindow)).toEqual([1_000_000, 1_000_000, null, 200_000, undefined, undefined, null, null]);
+    expect(results.map(e => e.mainWindow)).toEqual([1_000_000, 1_000_000, null, 200_000, undefined, undefined, undefined, null, null]);
     expect(results[4]).not.toHaveProperty("mainWindow");
     expect(logs.filter(line => line.includes("mainWindow"))).toEqual([
       `[driver] session ${id}: claude model=claude-sonnet-5-5 mainWindow=1000000 context=21022`,
@@ -108,6 +110,29 @@ it("does not carry an unfinished reply across process replacement", async () => 
   } finally {
     await h.cleanup();
   }
+});
+
+it("treats incomplete canonical matches as unknown unless an exact key wins", () => {
+  const x = { ...large, canonicalModel: "a" };
+  for (const contextWindow of [undefined, null, 0, -1, 1.2, "200000", 2 ** 53]) {
+    const y = { canonicalModel: "a", contextWindow };
+    for (const aliases of [{ x, y }, { y, x }]) {
+      expect(mainModelWindow({ modelUsage: aliases, model_usage_since_last_result: aliases }, "a")).toBeUndefined();
+      expect(mainModelWindow({ modelUsage: aliases }, "a")).toBeUndefined();
+      expect(mainModelWindow({ modelUsage: { ...aliases, a: large } }, "a")).toBe(1_000_000);
+      expect(mainModelWindow({ modelUsage: { a: large, ...aliases } }, "a")).toBe(1_000_000);
+    }
+  }
+});
+
+it("uses the current window and model identity together without filling gaps from history", () => {
+  const modelUsage = { a: large, x: { ...large, canonicalModel: "a" } };
+  const current = (entries: unknown) => mainModelWindow({ modelUsage, model_usage_since_last_result: entries }, "a");
+  expect(current({ a: small })).toBe(200_000);
+  expect(current({ a: {} })).toBeUndefined();
+  expect(current({ x: { ...large, canonicalModel: "b" } })).toBeUndefined();
+  expect(current({ x: modelUsage.x, y: { canonicalModel: "a" } })).toBeUndefined();
+  expect(current(null)).toBeUndefined();
 });
 
 it("prefers current exact keys, then the smallest canonical match", () => {

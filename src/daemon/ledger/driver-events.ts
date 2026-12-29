@@ -173,6 +173,16 @@ export function createDriverEventDrain(options: DriverEventDrainOptions) {
 
   function push(sessionId: SessionId, event: DriverEvent): void {
     let queue = queues.get(sessionId);
+    if (event.type === "agent.tool_update" && queue) {
+      const tail = queue.items.at(-1);
+      if (tail && "event" in tail && tail.event.type === event.type && !tail.event.outcome && !tail.event.historyOnly && !event.historyOnly &&
+          tail.event.toolUseId === event.toolUseId && tail.event.taskId === event.taskId &&
+          tail.event.runId === event.runId && tail.event.executionId === event.executionId) {
+        if (event.at >= tail.event.at) tail.event = { ...tail.event, ...event, startedAt: tail.event.startedAt ?? event.startedAt };
+        return;
+      }
+      if (queue.items.length >= MAX_PENDING_DRIVER_EVENTS_PER_SESSION - 1) return;
+    }
     if (queue !== undefined && queue.items.length >= MAX_PENDING_DRIVER_EVENTS_PER_SESSION && !queue.offline) {
       flush(sessionId, queue);
       queue = queues.get(sessionId);

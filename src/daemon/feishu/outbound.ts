@@ -47,6 +47,7 @@ export function projectFeishuChange(change: Change, ctx: FeishuProjectionContext
     case "router.settings.updated":
       return ctx.routerChat() === null ? [] : [{ kind: "refresh_router_settings_card" }];
     case "session.status": {
+      if (change.data.activityOnly) return [];
       const { conversationId, pmId, streamingText, status, activity, step } = change.data.session;
       if (conversationId === null || pmId === null || ctx.chatOfConversation(conversationId) === null) return [];
       if (typeof streamingText === "string" && streamingText !== "") return [projectStreamPreview(conversationId, streamingText)];

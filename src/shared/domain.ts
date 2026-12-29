@@ -775,6 +775,7 @@ export type SessionActivity = (typeof SESSION_ACTIVITIES)[number];
 export type StopId = number;
 
 export interface SessionState {
+  toolActivity?: import("./tool-activity.ts").ActivitySnapshot;
   sessionId: SessionId;
   conversationId: ConversationId | null;
   pmId: PmId | null;

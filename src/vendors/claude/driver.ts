@@ -1,3 +1,4 @@
+import { claudeUpdate } from "./activity.ts";
 import { writableStandardCaches } from "../../daemon/driver/sandbox-runtime.ts";
 import { untakenReleaseCause } from "../../daemon/driver/stop-untaken.ts";
 import { armPostAckInterruptEscalation } from "../../daemon/driver/stop-coordination.ts";
@@ -440,6 +441,8 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     line: string,
     at: number,
   ): void {
+    const activity = claudeUpdate(obj, at);
+    if (activity) this.emit(st, activity);
     switch (obj.type) {
       case "system":
         if (obj.subtype === "init") this.#onInit(st, proc, obj, at);

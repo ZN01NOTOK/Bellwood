@@ -17,11 +17,16 @@ const NO_PENDING: readonly PendingMessage[] = [];
 export function useChatSource(device: string, id: ConversationId) {
   const { loadOlder, streams } = useChatHost();
   const view = useLiveRead(device, (state) => state?.conversations[id]);
+  const disconnected = useLiveRead(device, state => state?.connection === "reconnecting");
   const running = useLiveRead(device, (state) => (state ? sessionOf(state, id) : null));
   const pending = useLiveRead(device, (state) => (state ? pendingOf(state, id) : NO_PENDING));
   const older = useLiveRead(device, (state) => state?.older[id]);
   const snapshotRev = useLiveRead(device, (state) => state?.snapshotRev ?? 0);
-  const session = useMemo(() => running && view ? visibleSessionOf({ sessions: [running], conversations: { [id]: view }, pending }, id) : null, [running, view, pending, id]);
+  const session = useMemo(() => {
+    if (!running || !view) return null;
+    const current = disconnected && running.toolActivity ? { ...running, toolActivity: undefined } : running;
+    return visibleSessionOf({ sessions: [current], conversations: { [id]: view }, pending }, id);
+  }, [running, view, pending, id, disconnected]);
   return useMemo(() => view && { view, session, pending, older, snapshotRev, streams, loadOlder }, [view, session, pending, older, snapshotRev, streams, loadOlder]);
 }
 

@@ -317,7 +317,8 @@ describe("a piece of work", () => {
     await userEvent.click(line);
     expect(line).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Read retry.ts")).toBeInTheDocument();
-    expect(screen.getByText("pnpm test")).toBeInTheDocument();
+    expect(screen.getByText("Command")).toBeInTheDocument();
+    expect(screen.queryByText("pnpm test")).toBeNull();
     await userEvent.click(line);
     expect(screen.queryByText("Read retry.ts")).toBeNull();
   });
@@ -348,30 +349,47 @@ describe("a piece of work", () => {
   const session = makeSession({ status: "running", activity: "working", activeTurnId: 901 });
   const list = (id: number, ...states: string[]) => makeMessage({ id, kind: "checklist", text: "", collapsed: true, meta: { checklist: checklistOf(...states) } });
 
+  it("never promotes a held tool or another turn's snapshot into current work", () => {
+    const held = makeSession({ ...session, vendor: "codex", step: { type: "tool_use", name: "Read", input: { file_path: "/private/held.ts" } }, stepStartedAt: 1000 });
+    const live = (turnId?: number) => sourceOf(work.slice(0, 2), {
+      turns: [turnOf(1, [2], runningTurn)],
+      session: { ...held, toolActivity: turnId === undefined ? undefined : {
+        turnId, version: 1, total: 1, background: 0, items: [{ id: 2, startedAt: 1000, label: "Reading current.ts", background: false }],
+      } },
+    });
+    const view = show(live());
+    const line = () => document.querySelector('[data-work="now"]');
+    expect(line()).toHaveTextContent("Working");
+    view.show(live(901));
+    expect(line()).toHaveTextContent("Reading current.ts");
+    view.show(live(900));
+    expect(line()).toHaveTextContent(/^Working$/);
+  });
+
   it("keeps the visible tool when a history page supplies its checklist and honors a later collapse", async () => {
     const turn = turnOf(1, [2, 4]);
     const view = show(sourceOf(work.slice(2), { turns: [turn], hasMore: true }));
     await userEvent.click(screen.getByRole("button", { name: "Worked for 3m" }));
-    expect(screen.getByText("pnpm test")).toBeVisible();
+    expect(screen.getByText("Command")).toBeVisible();
     const full = () => sourceOf([work[0]!, list(2, "in_progress", "pending", "pending"), ...work.slice(2)], { turns: [turn] });
     view.show(full());
-    expect(screen.getByText("pnpm test")).toBeVisible();
+    expect(screen.getByText("Command")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "write" }));
     view.show(full());
-    expect(screen.queryByText("pnpm test")).toBeNull();
+    expect(screen.queryByText("Command")).toBeNull();
   });
 
   it("opens a small group beyond a full activity window with the keyboard", async () => {
     const many = Array.from({ length: MESSAGE_PAGE_SIZE * 4 }, (_, i) => makeToolMessage({ id: i + 3 }));
     const next = many.length + 3;
     const rows = [work[0]!, list(2, "in_progress", "pending", "pending"), ...many,
-      list(next, "completed", "in_progress", "pending"), makeToolMessage({ id: next + 1, text: "Bash: final check" })];
+      list(next, "completed", "in_progress", "pending"), makeToolMessage({ id: next + 1, text: "Read: final.ts", meta: { name: "Read" } })];
     show(sourceOf(rows, { turns: [turnOf(1, [2, next + 1])] }));
     await userEvent.click(screen.getByRole("button", { name: "Worked for 3m" }));
     await userEvent.click(screen.getByRole("button", { name: "write" }));
     await userEvent.keyboard("{Tab}{Enter}");
     expect(screen.getByRole("button", { name: "test" })).toHaveFocus();
-    expect(screen.getByText("final check")).toBeVisible();
+    expect(screen.getByText("Read final.ts")).toBeVisible();
     expect(screen.getByRole("region").querySelectorAll("li").length).toBeLessThanOrEqual(2 * MESSAGE_PAGE_SIZE);
   });
 
@@ -426,7 +444,7 @@ describe("a piece of work", () => {
     const view = show(live());
     const button = document.querySelector<HTMLButtonElement>('[data-work="now"] button')!;
     await userEvent.click(button);
-    expect(button.compareDocumentPosition(screen.getByText("pnpm test")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(button.compareDocumentPosition(screen.getByText("Command")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     messages.push(list(4, "completed", "in_progress", "pending"));
     view.show(live());
     expect(button).toHaveFocus();
@@ -434,7 +452,7 @@ describe("a piece of work", () => {
     expect(button).toHaveAttribute("aria-controls", region.id);
     act(() => region.focus());
     view.show(sourceOf(messages, { turns: [turnOf(1, [2, 4])] }));
-    expect(screen.getByText("pnpm test")).toBeInTheDocument();
+    expect(screen.getByText("Command")).toBeInTheDocument();
     expect(screen.getByRole("region")).toHaveFocus();
     expect(screen.getByRole("region")).toHaveAttribute("id", region.id);
     const done = screen.getByRole("button", { name: "Worked for 3m" });

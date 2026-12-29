@@ -1,3 +1,4 @@
+import { activityFile, toolIdentifier, type ToolRecord } from "../../../../shared/tool-activity.ts";
 import { systemNoticeText, workerEventOf } from "../../../../shared/index.ts";
 import type { Message } from "../../../../shared/index.ts";
 import { workerLineParts } from "../../../format.ts";
@@ -8,9 +9,8 @@ export interface StepLine {
   readonly code?: boolean;
 }
 
-const FILE_VERBS: Partial<Record<NonNullable<ReturnType<typeof toolAction>>, string>> = { read: "Read", edit: "Edited", write: "Wrote" };
+const outcomes = { completed: "Completed", failed: "Failed", cancelled: "Cancelled", received: "Result received" };
 
-/** What one step of the work did: a file by its name, a command as it was typed, and anything else as it was recorded. */
 export function stepLineOf(message: Message): StepLine {
   const line = workerEventOf(message);
   if (line) {
@@ -18,12 +18,19 @@ export function stepLineOf(message: Message): StepLine {
     return { text: [title, state, detail].filter(Boolean).join(" ") };
   }
   if (message.sender === "system") return { text: systemNoticeText(message) };
-  const name = message.meta?.["name"];
-  if (typeof name !== "string" || !message.text.startsWith(`${name}: `)) return { text: message.text };
-  const input = message.text.slice(name.length + 2);
+  if (message.kind !== "tool") return { text: message.text };
+  const record = message.meta?.["activity"] as ToolRecord | undefined;
+  if (typeof record?.label === "string") {
+    const status = record.outcome ? outcomes[record.outcome] : "Unconfirmed";
+    return { text: record.label + " (" + status + ")" };
+  }
+  const name = toolIdentifier(message.meta?.["name"]);
+  if (!name) return { text: "Tool call" };
   const action = toolAction(name);
-  if (action === "command") return { text: input, code: true };
-  const verb = action && FILE_VERBS[action];
-  const file = input.split(/[\\/]/).at(-1);
-  return { text: verb && file ? `${verb} ${file}` : message.text };
+  if (action === "command") return { text: "Command" };
+  if (action === "read" || action === "write" || action === "edit") {
+    const file = message.text.startsWith(name + ": ") && activityFile(message.text.slice(name.length + 2));
+    return { text: action[0]!.toUpperCase() + action.slice(1) + " " + (file || "file") };
+  }
+  return { text: name };
 }

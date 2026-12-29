@@ -217,7 +217,8 @@ export function parseToolResults(obj: Record<string, unknown>, at: number): Agen
     p?.type === "tool_result" && typeof p.tool_use_id === "string" && p.tool_use_id !== "" ? [[p.tool_use_id, p] as const] : [],
   );
   if (results.length === 0) return null;
-  return { type: "agent.tool_result", toolUseIds: results.map(([id]) => id), ...toolResultOutputs("claude", results), at, ...subtaskOf(obj) };
+  const outcomes = Object.fromEntries(results.filter(([, part]) => part.is_error === true).map(([id]) => [id, "failed" as const]));
+  return { type: "agent.tool_result", ...(Object.keys(outcomes).length ? { outcomes } : {}), toolUseIds: results.map(([id]) => id), ...toolResultOutputs("claude", results), at, ...subtaskOf(obj) };
 }
 
 function userTexts(obj: Record<string, unknown>): string[] {

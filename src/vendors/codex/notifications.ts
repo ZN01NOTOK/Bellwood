@@ -1,3 +1,5 @@
+import { codexFact, codexOutcome } from "./activity.ts";
+import { activityTitle } from "../../shared/tool-activity.ts";
 import { onCodexServerRequestResolved } from "./app-approval.ts";
 import { randomUUID } from "node:crypto";
 import { codexChecklistFromPlanUpdated, codexItemStartedAt } from "./checklist.ts";
@@ -57,6 +59,14 @@ export function onNotification(
       if (typeof params.turnId === "string" && params.turnId !== st.activeTurnId) return;
       const update = codexChecklistFromPlanUpdated(params);
       if (update) host.emit(st, { type: "agent.checklist", uuid: randomUUID(), update, at });
+      return;
+    }
+    case "item/mcpToolCall/progress": {
+      const id = nonEmptyString(params.itemId);
+      const toolUseId = id && codexToolUseId(st, params, id);
+      if (toolUseId && params.threadId === proc.threadId && params.turnId === st.activeTurnId && "message" in params) {
+        host.emit(st, { type: "agent.tool_update", toolUseId, title: activityTitle(params.message), at });
+      }
       return;
     }
     case "item/started":
@@ -160,6 +170,7 @@ function onItemStarted(
     return;
   }
   if (isCodexToolItemType(item.type)) {
+    if (params.threadId !== proc.threadId || params.turnId !== st.activeTurnId) return;
     const rawId = nonEmptyString(item.id);
     if (item.type === "fileChange" && rawId) {
       const paths = extractFileChangePaths(item);
@@ -168,7 +179,7 @@ function onItemStarted(
     }
     const toolUseId = rawId ? codexToolUseId(st, params, rawId) : null;
     const toolEv = toolUseId ? parseCodexToolStarted(item, at) : null;
-    if (toolEv && toolUseId) host.emit(st, { ...toolEv, uuid: toolUseId, toolUseId });
+    if (toolEv && toolUseId) host.emit(st, { ...toolEv, uuid: toolUseId, toolUseId, fact: codexFact(item) });
   }
 }
 
@@ -225,7 +236,7 @@ function onItemCompleted(host: CodexDriverHost, st: SessionState, proc: Proc, pa
   if (isCodexToolItemType(item.type)) {
     const id = nonEmptyString(item.id);
     const toolUseId = id ? codexToolUseId(st, params, id) : null;
-    if (toolUseId) host.emit(st, { type: "agent.tool_result", toolUseIds: [toolUseId], ...toolResultOutputs(host.vendor, [[toolUseId, item]]), at });
+    if (toolUseId) host.emit(st, { type: "agent.tool_result", toolUseIds: [toolUseId], fact: codexFact(item), outcomes: { [toolUseId]: codexOutcome(item) }, ...toolResultOutputs(host.vendor, [[toolUseId, item]]), at });
   }
 }
 

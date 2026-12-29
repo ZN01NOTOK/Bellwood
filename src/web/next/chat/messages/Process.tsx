@@ -27,7 +27,10 @@ export function RunningNow({ id, line, steps }: { id: string; line: RunningLine;
         </TargetReplyFoot>
       </div>
       {reader.expanded && <ActivityRegion id={reader.controls} panel={reader.panel} onScroll={reader.onScroll} onKeyDown={reader.onKeyDown}>
-        <StepLines steps={reader.visible(steps)} />
+        <StepLines steps={reader.visible(steps).map(row => {
+          const live = line.items?.find(item => item.id === row.id);
+          return live ? { id: row.id, text: live.label + (live.background ? " (background)" : live.startedAt === null ? " (requested)" : "") } : row;
+        })} />
       </ActivityRegion>}
     </>
   );

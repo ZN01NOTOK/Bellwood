@@ -646,6 +646,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   const pmDelivery = createPmDelivery(ctx, { roleMemoryDirOf: options.roleMemoryDirOf });
   const applyDriverEventNow = (sessionId: SessionId, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null) => {
     if (ctx.workerExit?.gate.original(sessionId, event.executionId) === false) return;
+    if (event.type === "agent.tool_update") return sessions.activities.progress(sessionId, event);
     if (event.type === "agent.text_delta" || event.type === "agent.tool_preview") {
       if (event.parentToolUseId !== undefined) return;
       if (event.type === "agent.tool_preview" && isChecklistToolCall(event.name)) return;

@@ -1,12 +1,14 @@
 import type { AgentSessionRow, MessageId, SessionId, WorkerLineStatus } from "../../../shared/domain.ts";
 import type { TurnId } from "../../../shared/turn.ts";
 import { MAX_NODE_ARTIFACT_COMMIT_CHARS } from "../../../shared/limits.ts";
+import { deliveryFiles, expectsPlainText, hasPendingQuestion, missingBody, quietDirect, quietReply } from "./natural-return.ts";
+import { ordinaryWorker } from "../worker-coverage.ts";
 import { currentGroup } from "../task-groups.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { parseReviewTarget, reviewReportProblem, type ReviewVerifyResult } from "../../../shared/review.ts";
 import { userBlockerKindOfFailure } from "../../../shared/user-blockers.ts";
 import { isAgentVendor } from "../../../shared/vendors.ts";
-import { parseWorkerReport } from "../../../shared/worker.ts";
+import { firstLineSummary, parseWorkerReport } from "../../../shared/worker.ts";
 import { extractReportPrUrl } from "../../../shared/markdown.ts";
 import type { Pending } from "../context.ts";
 import { getAgentSession } from "../../store/index.ts";
@@ -15,7 +17,6 @@ import type { BackgroundWaitRecord, WaitRelease } from "../turn-background-waits
 import type { WorkerDbRow } from "../rows.ts";
 import { userBlockedPmNote } from "../user-blockers.ts";
 import { workerRow, workerSession } from "./ctx.ts";
-import { shouldDeliverDirectChatReport } from "./direct-chat.ts";
 import { endWorkerIn } from "./lifecycle.ts";
 import { insertLine } from "./lines.ts";
 import { insertReviewReportIn } from "./review-results.ts";
@@ -31,18 +32,21 @@ export function insertTurnFailed(
   turnMessageId: MessageId | null,
   messageIds: MessageId[],
   reason: string,
-  options: { detail?: string; turnId?: TurnId | null; heldReply?: ReportMessage | null; stoppedByUser?: boolean } = {},
+  options: { detail?: string; turnId?: TurnId | null; heldReply?: ReportMessage | null; partial?: ReportMessage | null; stoppedByUser?: boolean } = {},
 ): void {
   const { detail, turnId = null, heldReply = null, stoppedByUser = false } = options;
   const failureBody = detail ?? (
     stoppedByUser
       ? `用户亲手停了这一轮，它现在是停着的。用户没有明确说继续之前，不要用 ${HUB_COMMAND} worker send 叫醒它；先告诉用户它停了、现在是什么状态，由用户决定继续还是 ${HUB_COMMAND} worker end。`
       : `这一轮没做完：${reason}。要它接着做用 ${HUB_COMMAND} worker send ${worker.id} --stdin，不要了用 ${HUB_COMMAND} worker end ${worker.id}。`);
-  const heldNote = heldReply === null || heldReply.text.trim() === "" ? ""
-    : `\n\n【系统】它上一轮的回复当时因为后台命令还在跑被扣着，没交给你，原样附在下面：\n\n${heldReply.text}`;
+  const partial = options.partial ? `\n\n【系统】出错前的正文：\n\n${options.partial.text}` : "";
+  const heldNote = partial + (heldReply === null || heldReply.text.trim() === "" ? ""
+    : `\n\n【系统】它上一轮的回复当时因为后台命令还在跑被扣着，没交给你，原样附在下面：\n\n${heldReply.text}`);
   const detailBody = failureBody + heldNote;
   const vendor = workerSession(w, worker).vendor;
   const line = {
+    ...(ordinaryWorker(w.db, worker.id) && { files: [...deliveryFiles(options.partial), ...deliveryFiles(heldReply)] }),
+    ...(options.partial && { reportMeta: { sourceMessageId: options.partial.id } }),
     event: "turn_failed" as const, status: null, summary: reason, turnMessageId, turnId,
     trigger: stoppedByUser ? undefined : { kind: "turn-failed" as const },
     ...(isAgentVendor(vendor) ? { vendor } : {}),
@@ -123,12 +127,17 @@ export function insertReport(
 ): void {
   const text = reportMessage?.text ?? "";
   const review = parseReviewTarget(worker.review_json);
-  const parsed = parseWorkerReport(text, review?.independent);
-  const reply = text.trim() === "" ? NO_REPLY_TEXT : text;
+  const empty = text.trim() === "" ? missingBody(w.db, worker, opts?.turnId) : undefined;
+  const ordinary = !review && ordinaryWorker(w.db, worker.id);
+  const pending = ordinary && hasPendingQuestion(w.db, worker);
+  if (pending && empty?.summary === "" && !note && !opts?.infoNote) return;
+  const parsed = ordinary && expectsPlainText(w.db, worker)
+    ? { kind: "unformatted" as const, summary: firstLineSummary(text) } : parseWorkerReport(text, review?.independent);
+  const reply = text.trim() === "" ? empty?.text ?? NO_REPLY_TEXT : text;
   const body = opts?.infoNote === undefined ? reply : `${opts.infoNote}\n\n${reply}`;
   const status: WorkerLineStatus = parsed.kind === "ok" ? parsed.report.status : "unformatted";
-  const summary = parsed.kind === "ok" ? parsed.report.summary : parsed.summary;
-  const prUrl = parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : null;
+  const summary = parsed.kind === "ok" ? parsed.report.summary : empty?.summary ?? parsed.summary;
+  const prUrl = parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : empty?.pr ?? null;
   const line = { event: "report" as const, status, summary, turnMessageId, ...(prUrl !== null ? { prUrl } : {}) };
   if (review?.independent) {
     return insertReviewReportIn(w, p, worker, {
@@ -152,7 +161,11 @@ export function insertReport(
     reportedVerdict: evidence?.verdict ?? null, reportedCommit,
   };
   const trigger = (): WorkerTriggerInput | undefined => {
-    if (!evidence || note !== null) return;
+    if (note !== null) return;
+    if (!evidence) {
+      if (summary && ordinary) return { kind: "report", status, prUrl, groupId: reportMeta.taskGroupAtReport?.id };
+      return;
+    }
     const details = { status: evidence.status, prUrl, reportedCommit };
     if (!review) return { kind: "report", ...details, groupId: reportMeta.taskGroupAtReport?.id };
     if (!graphHandling?.handled || opts?.hasPendingFollowup || evidence.status !== "done" || evidence.deviation) return;
@@ -165,7 +178,8 @@ export function insertReport(
   const report = { ...line, reportMeta, trigger: trigger() };
   if (graphHandling?.handled !== true) {
     const deliver = note === null ? body : `${note}\n\n${body}`;
-    insertLine(w, p, worker, { ...report, turnId: opts?.turnId, deliver });
+    const files = ordinary && !evidence ? deliveryFiles(reportMessage) : undefined;
+    insertLine(w, p, worker, { ...report, turnId: opts?.turnId, deliver, pending, files });
     return;
   }
   if (graphHandling.outcome === "verify") {
@@ -210,13 +224,16 @@ export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundW
   if (release.kind !== "drained" && !pendingFollowup) clearMaxTimeIn(w, p, worker.worker_conversation_id);
   if (release.kind === "process_exited" && release.reason !== "idle") {
     const reason = release.reason === "interrupt" ? interruptReason(release.stopSource) : release.failureReason;
-    if (!wait.directChat) insertTurnFailed(w, p, worker, turnMessageId, [], reason, {
+    if (!wait.directChat || ordinaryWorker(w.db, worker.id)) insertTurnFailed(w, p, worker, turnMessageId, [], reason, {
       stoppedByUser: release.stopSource === "user", turnId: wait.turnId, heldReply: reportMessageOf(w, wait.draftMessageId),
     });
     return;
   }
   const reply = reportMessageOf(w, wait.draftMessageId);
-  if (wait.directChat && !shouldDeliverDirectChatReport(reply?.text ?? "")) return;
+  if (wait.directChat && quietDirect(w.db, worker, reply)) {
+    if (ordinaryWorker(w.db, worker.id)) quietReply(w.db, reply);
+    return;
+  }
   const note = release.kind === "restart" && wait.activeCount > 0 ? backgroundKilledNote("restart")
     : release.kind === "process_exited" && wait.activeCount > 0 ? backgroundKilledNote("idle") : null;
   const infoNote = release.kind === "restart" && wait.activeCount === 0

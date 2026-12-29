@@ -12,8 +12,6 @@ import {
   API_PATHS,
   HUB_COMMAND,
   MESSAGE_STATUSES,
-  REPORT_END,
-  REPORT_START,
   RESEND_NOTE,
   RESTART_RECOVERY_NOTE,
   workerBranchName,
@@ -38,8 +36,6 @@ afterEach(async () => {
 // ---- 剧本 ----
 
 const say = (text: string): FakeTurn => ({ steps: [{ text }] });
-const report = (summary: string, status = "做完了") =>
-  `${summary}。\n\n${REPORT_START}\n状态: ${status}\n摘要: ${summary}\n提交: 无\n测试: 无\n问题: 无\n${REPORT_END}`;
 /** 项目经理在 shell 里派活（任务说明走 heredoc，和提示词里教的写法一样）。 */
 const startCmd = (title: string, task: string, flags = "") => `${hub} worker start --title "${title}"${flags} --stdin <<'EOF'\n${task}\nEOF`;
 /** 在 worktree 里提交（不依赖机器上的 git 用户配置）。 */
@@ -224,12 +220,12 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
                 { bash: `${hub} memory set --reason 试试 --stdin <<'EOF'\n我想改\nEOF` },
                 { bash: `${hub} status` },
                 { bash: `printf 'hello\\n' >> README.md && ${commit("hello")}` },
-                { text: report("加好了") },
+                { text: "加好了" },
               ],
             },
-            { steps: [{ bash: `printf '# demo\\nhi\\n' > README.md && ${commit("hi")}` }, { text: report("改成 hi 了") }] },
+            { steps: [{ bash: `printf '# demo\\nhi\\n' > README.md && ${commit("hi")}` }, { text: "改成 hi 了" }] },
           ],
-          defaultTurn: say(report("没事做")),
+          defaultTurn: say("没事做"),
         },
       ),
     );
@@ -265,8 +261,8 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     const s2 = await client.state();
     expect(workerLines(s2, pm.conversationId).map((l) => [l.event, l.status, l.summary])).toEqual([
       ["started", null, null],
-      ["report", "done", "加好了"],
-      ["report", "done", "改成 hi 了"],
+      ["report", "unformatted", "加好了"],
+      ["report", "unformatted", "改成 hi 了"],
     ]);
     expect(workerLines(s2, pm.conversationId)[0]!.text).toBe("Worker「加 hello」已派出");
     // 项目经理收到了两份汇报原文
@@ -274,7 +270,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
       const texts = env.stdinTexts().filter((t) => t.includes("【Worker #1（加 hello）的汇报】"));
       return texts.length === 2 ? texts : undefined;
     });
-    expect(delivered[0]).toContain(report("加好了"));
+    expect(delivered[0]).toContain("加好了");
     // 只有一个 Worker 会话；任务说明和打回都进了它（同一个 Claude 会话，另起进程的话是 --resume）
     expect(s2.sessions.filter((s) => s.conversationId === worker!.worker_conversation_id)).toHaveLength(1);
     const workerProcs = env.procsOf(workerSession.sessionId);
@@ -325,7 +321,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     env.setScript(
       scripts(
         { turns: [{ steps: [{ bash: startCmd("写笔记", "写一个 notes.txt") }, { text: "派了" }] }], defaultTurn: say("收到") },
-        { defaultTurn: { steps: [{ bash: "printf 'note\\n' > notes.txt" }, { text: report("写好了") }] } },
+        { defaultTurn: { steps: [{ bash: "printf 'note\\n' > notes.txt" }, { text: "写好了" }] } },
       ),
     );
     const { daemon, client } = await boot();
@@ -344,7 +340,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     env.setScript(
       scripts(
         { turns: [{ steps: [{ bash: startCmd("写笔记", "写一个 notes.txt", " --no-worktree") }, { text: "派了" }] }], defaultTurn: say("收到") },
-        { defaultTurn: { steps: [{ bash: "printf 'note\\n' > notes.txt" }, { text: report("写好了") }] } },
+        { defaultTurn: { steps: [{ bash: "printf 'note\\n' > notes.txt" }, { text: "写好了" }] } },
       ),
     );
     const b = await client.createPm({ name: "阿周", persona: "阿周的习惯", folder: gitDir });
@@ -362,7 +358,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     env = makeEnv();
     const dir = repo("many");
     const loop = `for i in 1 2 3 4 5 6 7 8 9 10; do\n${hub} worker start --title "活 $i" --stdin <<EOF || exit 1\n做第 $i 件事\nEOF\ndone`;
-    env.setScript(scripts({ turns: [{ steps: [{ bash: loop }, { text: "十个都派了" }] }], defaultTurn: say("收到") }, { defaultTurn: say(report("做好了")) }));
+    env.setScript(scripts({ turns: [{ steps: [{ bash: loop }, { text: "十个都派了" }] }], defaultTurn: say("收到") }, { defaultTurn: say("做好了") }));
     const { daemon, client } = await boot();
     const pm = await pmWithProject(client, dir);
     await client.post(pm.conversationId, "派十个 Worker");
@@ -385,7 +381,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     env = makeEnv();
     const dir = repo("taken");
     git(dir, "branch", workerBranchName(1, "修 X"));
-    env.setScript(scripts({ turns: [{ steps: [{ bash: startCmd("修 X", "修一下 X") }, { text: "派了" }] }], defaultTurn: say("收到，我看看") }, { defaultTurn: say(report("不该跑")) }));
+    env.setScript(scripts({ turns: [{ steps: [{ bash: startCmd("修 X", "修一下 X") }, { text: "派了" }] }], defaultTurn: say("收到，我看看") }, { defaultTurn: say("不该跑") }));
     const { daemon, client } = await boot();
     const pm = await pmWithProject(client, dir);
     await client.post(pm.conversationId, "派个 Worker 修 X");
@@ -407,7 +403,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     const branch = workerBranchName(1, "修 X");
     // 第一次建会失败（分支被占），关机时动作还在等重试
     git(dir, "branch", branch);
-    env.setScript(scripts({ turns: [{ steps: [{ bash: startCmd("修 X", "修一下 X") }, { text: "派了" }] }], defaultTurn: say("收到") }, { defaultTurn: say(report("修好了")) }));
+    env.setScript(scripts({ turns: [{ steps: [{ bash: startCmd("修 X", "修一下 X") }, { text: "派了" }] }], defaultTurn: say("收到") }, { defaultTurn: say("修好了") }));
     const first = await boot();
     const pm = await pmWithProject(first.client, dir);
     await first.client.post(pm.conversationId, "派个 Worker 修 X");
@@ -436,7 +432,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
       scripts(
         { turns: [{ steps: [{ bash: startCmd("慢活", "慢慢做") }, { text: "派了" }] }], defaultTurn: say("收到") },
         // 第 0 轮做到一半卡住（关机打断）；重启后的那一轮做完
-        { turns: [{ steps: [{ bash: "printf 'half\\n' > half.txt" }, { waitFile: never }, { text: report("不该出现") }] }], defaultTurn: say(report("接着做完了")) },
+        { turns: [{ steps: [{ bash: "printf 'half\\n' > half.txt" }, { waitFile: never }, { text: "不该出现" }] }], defaultTurn: say("接着做完了") },
       ),
     );
     const first = await boot();
@@ -490,7 +486,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
       scripts(
         // 第 0 轮派活；第 1 轮处理汇报时卡住（关机打断）；重启后的那一轮照常回
         { turns: [{ steps: [{ bash: startCmd("快活", "做一件小事") }, { text: "派了" }] }, { steps: [{ text: "我看看汇报" }, { waitFile: never }, { text: "不该出现" }] }], defaultTurn: say("汇报收到，验收通过") },
-        { defaultTurn: say(report("做好了")) },
+        { defaultTurn: say("做好了") },
       ),
     );
     const first = await boot();
@@ -528,7 +524,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     env.setScript(
       scripts(
         { turns: [{ steps: [{ bash: startCmd("长活", "做很久") }, { text: "派了" }] }], defaultTurn: say("收到") },
-        { turns: [{ steps: [{ text: "开始了" }, { waitFile: never }, { text: report("不该出现") }] }], defaultTurn: say(report("又好了")) },
+        { turns: [{ steps: [{ text: "开始了" }, { waitFile: never }, { text: "不该出现" }] }], defaultTurn: say("又好了") },
       ),
     );
     const { daemon, client } = await boot();
@@ -571,7 +567,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     env.setScript(
       scripts(
         { turns: [{ steps: [{ bash: startCmd("写笔记", "写一个 notes.txt") }, { text: "派了" }] }], defaultTurn: say("知道了") },
-        { turns: [say(report("写好了")), say("README 目前只有一行。")], defaultTurn: say(report("复查完了")) },
+        { turns: [say("写好了"), say("README 目前只有一行。")], defaultTurn: say("复查完了") },
       ),
     );
     const { daemon, client } = await boot();
@@ -628,7 +624,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
           ],
           defaultTurn: say("收到"),
         },
-        { turns: [{ steps: [{ text: "已推送，在等 CI。" }], selfTurn: { steps: [{ text: report("CI 过了") }], afterMs: 1500 } }] },
+        { turns: [{ steps: [{ text: "已推送，在等 CI。" }], selfTurn: { steps: [{ text: "CI 过了" }], afterMs: 1500 } }] },
       ),
     );
     const { daemon, client } = await boot();
@@ -637,7 +633,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     const reports = await waitLines(client, pm.conversationId, "report", 2);
     expect(reports.map((r) => [r.status, r.summary])).toEqual([
       ["unformatted", "已推送，在等 CI。"],
-      ["done", "CI 过了"],
+      ["unformatted", "CI 过了"],
     ]);
     const header = "【Worker #1（盯 CI）的汇报】";
     const toPm = await waitUntil("pm got both reports", () => {

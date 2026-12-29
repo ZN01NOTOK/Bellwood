@@ -45,6 +45,23 @@ describe("linked worktree branch reconciliation", () => {
     expect(await handle(action)).toEqual({ kind: "done" });
   };
 
+  it("counts a new commit once on a turn without prose", async () => {
+    prepareRepo();
+    const worker = start("Empty");
+    await checkout(worker.id);
+    f.begin(worker.id);
+    git(worker.worktreePath!, "commit", "--allow-empty", "-qm", "Another");
+    f.end(worker.id);
+    await f.ledger.settleDriverEvents();
+    const latest = () => f.hub("worker.show", { workerId: worker.id, report: "latest" }).text;
+    expect(latest()).toContain("有新提交");
+    f.hub("worker.send", { workerId: worker.id, text: "Again" });
+    f.begin(worker.id);
+    f.end(worker.id);
+    await f.ledger.settleDriverEvents();
+    expect(latest()).toContain("异常");
+  });
+
   const complete = async (worker: WorkerRecord) => {
     f.begin(worker.id);
     f.emit(worker.id, {

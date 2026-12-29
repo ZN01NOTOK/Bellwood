@@ -137,6 +137,8 @@ const BRANCH_COMMANDS = new Set<HubCommand>([
   "graph.patch", "graph.done", "graph.decide", "graph.skip", "graph.finish",
 ]);
 
+type ObserveHead = (path: string, branch: string, head: string, signal: AbortSignal) => Promise<void>;
+
 export function createLedgerBranchSync(
   ctx: Pick<LedgerContext, "db" | "now" | "write">, publishGraph: PublishGraph, closing: AbortSignal,
   probe: WorktreeBranchProbe = createWorktreeBranchProbe(),
@@ -149,7 +151,7 @@ export function createLedgerBranchSync(
     if (commit === "" || !needsWorktreeCommitSync(db, path, commit)) return;
     write((p) => syncWorktreeCommitIn(db, p, now, path, commit, publishGraph));
   };
-  const reconcile = (scope: WorktreeBranchScope, callerSignal?: AbortSignal): Promise<void> | null => {
+  const reconcile = (scope: WorktreeBranchScope, callerSignal?: AbortSignal, observe?: ObserveHead): Promise<void> | null => {
     const signal = callerSignal === undefined ? closing : AbortSignal.any([closing, callerSignal]);
     if (signal.aborted) return null;
     const targets = list(scope);
@@ -167,6 +169,7 @@ export function createLedgerBranchSync(
         if (current?.branch === previous) sync(worktreePath, branch);
       }
       if (headCommit !== null) syncCommit(worktreePath, headCommit);
+      if (headCommit && branch && observe) await observe(worktreePath, branch, headCommit, signal);
     })).then(() => undefined);
   };
   return {
@@ -186,10 +189,10 @@ export function createLedgerBranchSync(
       const graphId = typeof body.graphId === "number" ? body.graphId : undefined;
       return reconcile({ pmId: session.pmId, workerId, graphId }, signal);
     },
-    reconcileWorkerGraph(workerId: WorkerId, signal?: AbortSignal) {
+    reconcileWorkerGraph(workerId: WorkerId, signal?: AbortSignal, observe?: ObserveHead) {
       if (closing.aborted || signal?.aborted) return null;
       const graphId = graphIdForWorker(db, workerId);
-      return reconcile(graphId === undefined ? { workerId } : { graphId }, signal);
+      return reconcile(graphId === undefined ? { workerId } : { graphId }, signal, graphId === undefined ? observe : undefined);
     },
   };
 }

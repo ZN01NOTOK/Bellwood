@@ -236,6 +236,9 @@ export function saveTriggerEventIn(db: Db, id: TriggerId, event: TriggerEvent): 
     JSON.stringify(event), id,
   );
   if (!changes) throw new Error("Invalid event trigger");
+  if (event.kind === "report" && event.status) {
+    db.run("INSERT OR IGNORE INTO report_rule_upgrades(trigger_id,pending) VALUES(?,0)", id);
+  }
 }
 
 export function activeTriggerEvents(db: Db, pmId: PmId, kind: TriggerEventKind, now: number): TriggerEventRule[] {

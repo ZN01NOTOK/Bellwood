@@ -7,7 +7,7 @@ import { inspectWorkStart, needsStartReceipt } from "./task-groups.ts";
 import { formatPmAgenda } from "../../shared/pm-agenda.ts";
 import { ackResults } from "./pm-results.ts";
 import { pendingAsksSection } from "../../shared/pending-asks.ts";
-import { pmAgendaOf } from "./pm-agenda.ts";
+import { chatNote, quietChats, pmAgendaOf } from "./pm-agenda.ts";
 import { formatModelQuotaStatus, formatVendorQuotaStatus } from "../quota/observed-quota.ts";
 import { z } from "zod";
 import { validateAskOptions } from "../../shared/domain.ts";
@@ -244,7 +244,7 @@ function pmStatusIn(deps: PmStatusDeps, caller: AgentSessionRow & { pmId: PmId }
   const selfReload = context.selfReload !== undefined && describeSelfReload(context.selfReload) !== "" ? context.selfReload : undefined;
   const reloadNote = selfReload === undefined ? "" : `\n${describeSelfReload(selfReload)}`;
   return {
-    text: `${formatPmAgenda(agenda, deps.now)}${agenda.userCards ? "\n" + pendingAsksSection(pendingAsksOfPm(deps.db, pm.id), deps.now) : ""}\n\n你是项目经理“${pm.name}”，${describeProject(project)}${describeSetup(project, setupCommand)}${manual === "" ? "" : `\n${manual}`}${reloadNote}`,
+    text: `${[formatPmAgenda(agenda, deps.now), chatNote(quietChats(deps.db, caller.conversationId!))].filter(Boolean).join("\n")}${agenda.userCards ? "\n" + pendingAsksSection(pendingAsksOfPm(deps.db, pm.id), deps.now) : ""}\n\n你是项目经理“${pm.name}”，${describeProject(project)}${describeSetup(project, setupCommand)}${manual === "" ? "" : `\n${manual}`}${reloadNote}`,
     data: {
       role: "pm",
       turnId: deps.db.get<{ id: number }>("SELECT id FROM turns WHERE session_id=? AND status='running'", caller.id)?.id ?? null,

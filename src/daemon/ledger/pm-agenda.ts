@@ -240,9 +240,21 @@ export function pmAgendaFooterFor(db: Db, sessionId: SessionId, now: number, pre
   return { kind: "snapshot", version: (row?.version ?? 0) + 1, lines: [], text: lines.join("\n"), compactionId };
 }
 
+export function quietChats(db: Db, conversation: number) {
+  return db.all<{ id: number; worker: number }>(`SELECT m.id,w.id worker FROM workers w
+    JOIN messages m ON m.conversation_id=w.worker_conversation_id AND m.worker_id=w.id
+    WHERE w.pm_conversation_id=? AND m.sender='agent' AND m.kind='text' AND m.meta->>'$.quiet'=1
+      AND m.meta->>'$.toldIn' IS NULL ORDER BY m.id LIMIT ?`, conversation, PM_AGENDA_OUTSIDE_WORKERS_MAX);
+}
+
+export function chatNote(rows: { worker: number }[]) {
+  return rows.length ? `用户与 Worker #${[...new Set(rows.map(r => r.worker))].join("、#")} 有新直聊。` : "";
+}
+
 export function invalidateReclaimedAgendaIn(db: Db, sessionId: SessionId, messageIds: readonly MessageId[]): void {
-  db.run(`UPDATE messages SET meta=json_remove(meta,'$.toldIn') WHERE conversation_id=(SELECT conversation_id FROM agent_sessions WHERE id=?)
-    AND kind='worker' AND meta->>'$.quiet'=1 AND meta->>'$.toldIn' IN (SELECT value FROM json_each(?))`, sessionId, JSON.stringify(messageIds));
+  db.run(`UPDATE messages SET meta=json_remove(meta,'$.toldIn') WHERE (conversation_id=(SELECT conversation_id FROM agent_sessions WHERE id=?)
+    OR conversation_id IN (SELECT worker_conversation_id FROM workers WHERE pm_conversation_id=(SELECT conversation_id FROM agent_sessions WHERE id=?)))
+    AND meta->>'$.quiet'=1 AND meta->>'$.toldIn' IN (SELECT value FROM json_each(?))`, sessionId, sessionId, JSON.stringify(messageIds));
   db.run(
     `UPDATE pm_agenda_cursors SET last_message_id = NULL
       WHERE session_id = ? AND EXISTS (

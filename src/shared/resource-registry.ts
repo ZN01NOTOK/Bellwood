@@ -404,6 +404,7 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
     limit("TRIGGERS_RETAIN_PER_PM", TRIGGERS_RETAIN_PER_PM, "rows"),
   ]),
   table("trigger_now", "retained_metadata", "src/daemon/ledger/triggers.ts", "migrations/0090_trigger_now.sql", "automatic"),
+  table("report_rule_upgrades", "retained_metadata", "src/daemon/ledger/trigger-event-rules.ts", "migrations/0092_plain_reports.sql", "automatic"),
   table("trigger_events", "retained_metadata", "src/daemon/ledger/trigger-store.ts", "src/daemon/ledger/triggers.ts", "on_archive_or_delete"),
   table("trigger_event_wakes", "growing", "src/daemon/ledger/trigger-delivery.ts", "src/daemon/ledger/trigger-delivery.ts, src/daemon/ledger/db-table-retention.ts", "automatic", [
     limit("TRIGGER_EVENT_WAKE_PER_PM_HOUR", TRIGGER_EVENT_WAKE_PER_PM_HOUR, "rows"),

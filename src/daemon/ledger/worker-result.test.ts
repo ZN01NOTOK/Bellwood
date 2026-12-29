@@ -30,6 +30,8 @@ function finish(title: string, again: boolean) {
 it("retains only the result that still applied at close, even across partial purges", () => {
   const completed = finish("compact", false);
   const cancelled = finish("again", true);
+  f.db.run(`UPDATE messages SET dedupe_key=substr(dedupe_key,1,instr(dedupe_key,':turn:')-1),meta=json_remove(meta,'$.resultTurn')
+    WHERE meta->>'$.event'='report' AND meta->>'$.resultTurn' IS NOT NULL`);
   f.db.run("UPDATE messages SET meta=json_remove(meta,'$.finalResult','$.answeredPmInput','$.maintenanceOnly') WHERE worker_id=?", completed);
   const page = () => f.ledger.completedWork(f.pm.pm.id, null, 10).items;
   const check = () => expect(page()).toMatchObject([
@@ -94,7 +96,7 @@ it("distinguishes a user stop, empty reply, plain report and give-up across hist
     f.end(workerId, { ok: title !== "stop", interrupted: title === "stop" });
     if (title === "superseded") f.hub("worker.send", { workerId, text: "Again" });
     f.hub("worker.end", { workerId });
-    const outcome = title === "gave_up" ? "failed" : title === "empty" || title === "plain" ? "ended" : "cancelled";
+    const outcome = title === "gave_up" ? "failed" : title === "plain" ? "ended" : "cancelled";
     for (const query of [{ window: "completed" }, { window: "workers", search: "#" + workerId },
       { window: "members", groupId, section: "history" }] as const) {
       expect(f.ledger.taskGroupPage(f.pm.pm.id, query).items[0]).toMatchObject({ workerId, outcome });

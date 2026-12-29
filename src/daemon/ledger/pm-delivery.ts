@@ -4,7 +4,7 @@ import { pendingGroupReminder } from "./group-status.ts";
 import { workerResult } from "./notice-currency.ts";
 import { PM_AGENDA_OUTSIDE_WORKERS_MAX, PM_DELIVERED_WORKER_REPORT_MAX_CHARS } from "../../shared/limits.ts";
 import { renderTriggerReminders } from "./trigger-delivery.ts";
-import { workerEventOf, workerMessageDedupeKey, type MessageId, type SessionId } from "../../shared/domain.ts";
+import { workerEventOf, workerResultAnchor, type MessageId, type SessionId } from "../../shared/domain.ts";
 import type { DeliverySuffix, DriverEvent } from "../../shared/driver.ts";
 import type { Ledger } from "../../shared/ledger.ts";
 import { deliveryParts, projectDeliveredWorkerReport } from "../../shared/worker.ts";
@@ -16,7 +16,7 @@ import {
   recordMemoryReminderDeliveredIn,
   rollbackMemoryReminderIn,
 } from "./memory-audit-loop.ts";
-import { invalidateReclaimedAgendaIn, pmAgendaFooterFor, recordAgendaDeliveredIn } from "./pm-agenda.ts";
+import { chatNote, quietChats, invalidateReclaimedAgendaIn, pmAgendaFooterFor, recordAgendaDeliveredIn } from "./pm-agenda.ts";
 
 function roleMemoryDirLineFor(
   db: Db,
@@ -50,9 +50,8 @@ function resultSuffix(db: Db, id: MessageId, now: () => number) {
   if (!result?.independent) return;
   const { workerId, conversation, ended, reminders, reminderCurrent, event, dedupeKey } = result;
   // An input written mid-turn may belong to the next turn even though it predates this result.
-  const anchor = Number(dedupeKey?.split(":").at(-1));
-  const through = Number.isSafeInteger(anchor) && anchor > 0 && anchor < id && dedupeKey === workerMessageDedupeKey(workerId, event, anchor)
-    ? anchor : id;
+  const anchor = workerResultAnchor(workerId, event, dedupeKey, result);
+  const through = anchor && anchor < id ? anchor : id;
   const later = db.get<{ pm: number | null; input: number | null }>(
     `SELECT max(CASE WHEN sender='pm' THEN id END) pm, max(id) input FROM messages
       WHERE worker_id=? AND conversation_id=? AND id>? AND sender IN ('pm','user')`, workerId, conversation, through,
@@ -107,15 +106,16 @@ function noticeSuffix(db: Db, session: number, ids: readonly number[], now: () =
 }
 
 function withQuietUpdates(db: Db, session: number, id: number, footer: AgendaFooter): AgendaFooter {
+  const owner = db.get<{ id: number }>(`SELECT m.conversation_id id FROM messages m JOIN agent_sessions s ON s.id=m.session_id
+    WHERE m.id=? AND s.id=? AND s.role='pm' AND (${PM_PRIORITY})>0`, id, session);
+  if (!owner) return footer;
   const rows = db.all<{ id: number; worker: number }>(
-    `SELECT q.id,q.worker_id worker FROM messages m JOIN agent_sessions s ON s.id=m.session_id
-      JOIN messages q ON q.conversation_id=m.conversation_id
-      WHERE m.id=? AND s.id=? AND s.role='pm' AND (${PM_PRIORITY})>0
-        AND q.kind='worker' AND q.sender='system' AND q.meta->>'$.quiet'=1
-        AND q.meta->>'$.toldIn' IS NULL ORDER BY q.id LIMIT ?`, id, session, PM_AGENDA_OUTSIDE_WORKERS_MAX);
-  if (!rows.length) return footer;
-  const quiet = rows.map(row => row.id);
-  const note = `用户已收工 Worker #${rows.map(row => row.worker).join("、#")}。`;
+    `SELECT id,worker_id worker FROM messages WHERE conversation_id=? AND kind='worker' AND sender='system'
+       AND meta->>'$.quiet'=1 AND meta->>'$.toldIn' IS NULL ORDER BY id LIMIT ?`, owner.id, PM_AGENDA_OUTSIDE_WORKERS_MAX);
+  const chats = quietChats(db, owner.id).slice(0, PM_AGENDA_OUTSIDE_WORKERS_MAX - rows.length);
+  const quiet = [...rows, ...chats].map(row => row.id);
+  if (!quiet.length) return footer;
+  const note = [rows.length && `用户已收工 Worker #${rows.map(row => row.worker).join("、#")}。`, chatNote(chats)].filter(Boolean).join("\n");
   return footer.kind === "snapshot" ? { ...footer, quiet, text: [footer.text, note].filter(Boolean).join("\n") }
     : { kind: "quiet", quiet, text: note };
 }

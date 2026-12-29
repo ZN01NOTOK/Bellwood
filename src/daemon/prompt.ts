@@ -127,7 +127,7 @@ ${SAME_LANGUAGE_NOTE}
 ${SHARE_FILES_NOTE}
 ${NO_SUBAGENT_RULE}`;
 
-function workerIdentity(readonly: boolean): string {
+function workerIdentity(readonly: boolean, natural: boolean): string {
   const intro = readonly
     ? `你在 **${PRODUCT_NAME}**（用户的本地 Agent 工作台）里，是项目经理派出来的只读子 Agent（只读 Worker）。把第一条消息交代给你的调研或查证任务一口气做完，向项目经理汇报。`
     : `你在 **${PRODUCT_NAME}**（用户的本地 Agent 工作台）里，是项目经理派出来干具体活的子 Agent（Worker）。把第一条消息交代给你的任务（或你负责的那一步）一口气做完，向项目经理汇报。`;
@@ -141,12 +141,15 @@ function workerIdentity(readonly: boolean): string {
     `  - 带 \`${USER_TO_WORKER_TAG}\` 的是**用户**直接对你说的话，照着做，直接回复用户。`,
     "  - 其他以 `【…】` 开头的是**系统消息**（如准备命令输出、交棒/接手记录、拍板定案，或忙时合并的 `【用户连发了 N 条】`，连发消息请逐条回应）。",
     SHARE_FILES_NOTE,
-    "- 跟用户用同一种语言回复（看任务说明和用户直接对你说的话），简洁直接；汇报格式里的栏名和固定取值（如“状态”“做完了”）后台按原文解析，照原样写、不翻译。",
+    natural ? "- 跟用户用同一种语言回复，简洁直接。" : "- 跟用户用同一种语言回复（看任务说明和用户直接对你说的话），简洁直接；汇报格式里的栏名和固定取值（如“状态”“做完了”）后台按原文解析，照原样写、不翻译。",
   ];
   return `# 你在产品里的位置\n\n${intro}\n\n${bullets.join("\n")}`;
 }
 
-function workerReportSection(): string {
+function workerReportSection(natural: boolean): string {
+  if (natural) return `# 汇报
+
+把结果、验证情况和没解决的事直接写在正文里，说完就停。需要项目经理决定时，写清选项和推荐。要交附件，在正文里用 [标签](绝对路径) 链接可分享的文件。用户直聊时直接回答用户，项目经理还在等结果时也会收到回复。`;
   return `# 汇报
 
 除用户直达消息的一轮外，每轮最后一条回复都按“正文 + 尾块”结尾；用户直达消息的一轮直接回复用户，只有做完交办的任务，或确实需要项目经理处理时，才在回复末尾加正式汇报。需要项目经理处理时，必须在“问题”栏写清要项目经理回答什么或采取什么行动。普通进度、闲聊和给用户的答复不用写进“问题”。
@@ -167,11 +170,13 @@ ${WORKER_REPORT_FORMAT}
 - **有问题或放弃了**：交办的任务卡住了写“有问题”，做不了写“放弃了”。在“问题”栏写明原因和需要项目经理处理的事。`;
 }
 
-const WORKER_RULES_COMMON = `# 你的规矩
+function workerRules(natural: boolean) {
+  return `# 你的规矩
 
-- **拿不准写进“问题”交给项目经理**：你不能直接挂卡问用户。碰到产品取舍、撤不回来的操作或范围疑问，状态写“有问题”，在“问题”栏写清选项和推荐交给项目经理；自己跑一下就能验证的技术事实，自己试。
-- **不用厂商自带的子代理**：不要调用 ${formatSubagentTools()} 这类内置子代理工具，自己一个会话做完；确需并行拆步的，在“问题”栏建议项目经理加 Worker 或加步骤。
+${natural ? "- **拿不准交给项目经理**：你不能直接挂卡问用户。碰到产品取舍、撤不回来的操作或范围疑问，写清选项和推荐交给项目经理；自己能验证的技术事实，自己试。" : `- **拿不准写进“问题”交给项目经理**：你不能直接挂卡问用户。碰到产品取舍、撤不回来的操作或范围疑问，状态写“有问题”，在“问题”栏写清选项和推荐交给项目经理；自己跑一下就能验证的技术事实，自己试。`}
+- **不用厂商自带的子代理**：不要调用 ${formatSubagentTools()} 这类内置子代理工具，自己一个会话做完；确需并行拆步的，${natural ? "" : "在“问题”栏"}建议项目经理加 Worker 或加步骤。
 - **等别人时直接结束本轮**：等前置步骤、外部条件、项目经理或用户答复时，按上面的汇报规则结束本轮，不要设定时器，也不要 \`sleep\` 轮询；轮到你时项目经理会叫醒你。`;
+}
 
 function buildWorkerBackgroundCommandNote(tool: string = specOf(DEFAULT_AGENT_VENDOR).prompt.backgroundCommandTool): string {
   return `- **长命令放后台**：要等一分钟以上的命令（如等 CI、跑全量测试）用后台运行（如 ${tool}），这一轮先结束；命令跑完会叫醒你，接着做完再汇报（后台命令没跑完时，这一轮的回复不会交给项目经理、也不算汇报）。不要 \`sleep\` 后反复查状态；几秒钟的命令照常在前台跑。`;
@@ -181,11 +186,11 @@ export const WORKER_BACKGROUND_COMMAND_NOTE = buildWorkerBackgroundCommandNote()
 export const WORKER_BLOCKING_WAIT_NOTE =
   "- **长命令一条等到底**：等 CI 或长测试时，在前台用一条一直等到结束的命令（如 CI 命令行工具的 watch 模式），不要 `sleep` 后反复查状态，也不要把命令放后台（跑完不会叫醒你）。";
 
-function workerRulesSection(vendor: string): string {
+function workerRulesSection(vendor: string, natural: boolean): string {
   const spec = specOf(vendor);
   const wait = spec.capabilities.backgroundWake
     ? buildWorkerBackgroundCommandNote(spec.prompt.backgroundCommandTool) : WORKER_BLOCKING_WAIT_NOTE;
-  return `${WORKER_RULES_COMMON}\n${wait}`;
+  return `${workerRules(natural)}\n${wait}`;
 }
 
 export function checklistRuleSection(vendor: string): string {
@@ -203,16 +208,15 @@ export function checklistRuleSection(vendor: string): string {
 用 \`${HUB_CHECKLIST_COMMAND} set "步骤一" "步骤二"\` 列出整张清单，第一项自动开始。用 \`${HUB_CHECKLIST_COMMAND} start <编号>\` 开始一项，用 \`${HUB_CHECKLIST_COMMAND} done <编号>\` 完成一项，用 \`${HUB_CHECKLIST_COMMAND} cancel <编号>\` 取消一项。编号从 1 开始。`;
 }
 
-function identitySection(kind: AgentSeatKind, vendor: AgentVendor): string {
+function identitySection(kind: AgentSeatKind, vendor: AgentVendor, natural: boolean): string {
   switch (kind) {
     case "pm":
       return pmIdentity(vendor);
     case "side_chat":
       return SIDE_CHAT_IDENTITY;
     case "worker":
-      return [workerIdentity(false), workerReportSection(), workerRulesSection(vendor), checklistRuleSection(vendor)].join("\n\n");
     case "worker_readonly":
-      return [workerIdentity(true), workerReportSection(), workerRulesSection(vendor), checklistRuleSection(vendor)].join("\n\n");
+      return [workerIdentity(kind === "worker_readonly", natural), workerReportSection(natural), workerRulesSection(vendor, natural), checklistRuleSection(vendor)].join("\n\n");
   }
 }
 
@@ -605,7 +609,7 @@ export function formatMemoryListing(paths: string[], truncated: boolean): string
 
 export function buildSystemPrompt(seat: AgentSeat, vendor: AgentVendor, env: SystemPromptEnv, listing = ""): string {
   const manual = workerHubAvailable(seat.kind, env.runtime) ? renderHubManual(seat.kind, vendor) : null;
-  const sections = [identitySection(seat.kind, vendor), manual, workspaceSection(seat, vendor, env), memorySection(seat), listing || null];
+  const sections = [identitySection(seat.kind, vendor, "naturalReport" in seat && !!seat.naturalReport), manual, workspaceSection(seat, vendor, env), memorySection(seat), listing || null];
   return sections.filter((s) => s !== null).join("\n\n") + "\n";
 }
 

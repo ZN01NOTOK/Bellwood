@@ -1,4 +1,4 @@
-import { workerMessageDedupeKey, type WorkerMessageMeta } from "../../shared/domain.ts";
+import { workerResultAnchor, type WorkerMessageMeta } from "../../shared/domain.ts";
 import { MAX_COMMAND_HINT_CHARS } from "../../shared/limits.ts";
 import type { Db } from "../store/index.ts";
 import { composerBaseOf } from "../vendors/index.ts";
@@ -86,8 +86,8 @@ export function legacyCoverage(db: Db, line: WorkerMessageMeta, key: string | nu
   const worker = { id: line.workerId, worker_conversation_id: line.workerConversationId };
   const source = line.sourceMessageId ?? null;
   const failed = line.event === "turn_failed";
-  const anchor = failed ? Number(key?.split(":").at(-1)) : line.turnMessageId;
-  if (failed && (!anchor || !Number.isSafeInteger(anchor) || workerMessageDedupeKey(line.workerId, "turn_failed", anchor) !== key)) return "unknown";
+  const anchor = workerResultAnchor(line.workerId, failed ? "turn_failed" : "report", key, line);
+  if (!anchor || line.resultTurn != null) return "unknown";
   if (!failed && !source && line.status !== "unformatted") return "unknown";
   const turn = source ? db.get<{ id: number; continued: number }>(
     `SELECT t.id,t.cause='self' OR EXISTS(

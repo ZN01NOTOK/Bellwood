@@ -4,6 +4,8 @@ import type { BeforeWorkerStart } from "./workers/before-start.ts";
 import { retireObsolete, retireInterrupted } from "./workers/stale-input.ts";
 import { finishResourceRecovery, recoveringResources } from "./workers/resource-readiness.ts";
 import { prepareResources } from "./task-graphs/resource-recovery.ts";
+import { observeBranchResult } from "./workers/branch-result.ts";
+import { upgradeReportTriggers } from "./trigger-event-rules.ts";
 import { workCapabilities } from "./trigger-event-gate.ts";
 import { matchTriggerEventIn } from "./trigger-event-match.ts";
 import { publishTriggerResultsIn } from "./trigger-event-summary.ts";
@@ -142,6 +144,7 @@ export interface SqliteLedger extends Ledger {
 export interface LedgerOptions {
   workerExit?: LedgerContextOptions["workerExit"];
   worktreeBranchProbe?: WorktreeBranchProbe;
+  newBranchPr?: typeof import("../git/pr.ts").newBranchPr;
   now?: () => number;
   deviceId?: LedgerContextOptions["deviceId"];
   deviceName?: () => string;
@@ -264,11 +267,12 @@ function scopeDriverEvent(
 }
 
 function reconcileTurnWorktree(
-  db: Db, id: SessionId, probe: WorktreeBranchProbe | undefined, branches: ReturnType<typeof createLedgerBranchSync>, signal: AbortSignal,
+  db: Db, id: SessionId, options: LedgerOptions, branches: ReturnType<typeof createLedgerBranchSync>, signal: AbortSignal,
 ) {
-  if (probe === undefined) return null;
+  if (options.worktreeBranchProbe === undefined) return null;
   const workerId = getAgentSession(db, id)?.workerId;
-  return workerId == null ? null : branches.reconcileWorkerGraph(workerId, signal);
+  return workerId == null ? null : branches.reconcileWorkerGraph(workerId, signal,
+    (path, branch, head, abort) => observeBranchResult(db, id, path, branch, head, abort, options.newBranchPr));
 }
 
 function sessionRoleOf(db: Db, sessionId: SessionId): SqliteLedger["sessionRole"] extends (id: SessionId) => infer R ? R : never {
@@ -694,7 +698,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
         tools.afterDriverEvent(session, turnId, scoped);
       }
       loadedSkills.afterDriverEvent(session, scoped);
-      workers.afterDriverEvent(p, session, scoped, stopSource);
+      workers.afterDriverEvent(p, session, scoped, stopSource, exited);
       handover.afterDriverEvent(p, session, scoped);
       if (scoped.type === "session.exited" || scoped.type === "driver.error") fallback.maybeFallbackIn(p, session.id, failedExitMessageIds(exited, scoped));
       triggers.afterDriverEvent(p, session, scoped);
@@ -709,8 +713,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     onOverflow: (sessionId) => onTurnCompletionOverflow(ctx, sessionId),
   });
   const driverEvents = createDriverEventDrain({
-    completions,
-    beforeTurn: (id, signal) => reconcileTurnWorktree(db, id, options.worktreeBranchProbe, branches, signal),
+    completions, beforeTurn: (id, signal) => reconcileTurnWorktree(db, id, options, branches, signal),
     factsFor(sessionId, event) { return { worker: workers.turnFactsOf(getAgentSession(db, sessionId)!, event) }; },
     apply: applyDriverEventNow,
     localLinks: sentFiles.localLinks, textMetaFor: (id, event, links, signal) => driverTextMeta(db, sentFiles, id, event, links, signal),
@@ -787,6 +790,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
     refreshSessionState: createSessionStateRefresh(ctx, { messages, sessions, turns, workers }),
     recoverAfterRestart() {
+      write(p => upgradeReportTriggers(ctx, p, sessions, persona));
       completions.recover();
       if (ctx.workerExit) write(p => retireInterrupted(ctx, p));
       const recovered = sessions.recoverAfterRestart(turns.recoverAfterRestartIn, (p) => {

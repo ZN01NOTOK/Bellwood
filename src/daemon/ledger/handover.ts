@@ -159,6 +159,13 @@ function uncleanedHandoversOf(db: Db): HandoverCleanJob[] {
 const HELD_MESSAGES_SQL =
   "SELECT * FROM messages WHERE conversation_id = ? AND session_id = ? AND status = 'queued' ORDER BY CASE WHEN sender = 'system' AND json_valid(meta) AND json_extract(meta, '$.event') = 'turn.continued' THEN 0 ELSE 1 END, id";
 
+const MOVE_HELD_MESSAGE_SQL =
+  `UPDATE messages SET session_id=?, updated_at=?, meta=CASE
+     WHEN kind='worker' AND sender='system' AND json_valid(meta)
+       AND meta->'$.pendingTriggerReceipts.sessionId'=CAST(session_id AS TEXT)
+     THEN json_set(meta,'$.pendingTriggerReceipts.sessionId',CAST(? AS INTEGER)) ELSE meta END
+   WHERE id=? AND session_id=?`;
+
 export function createLedgerHandover(
   ctx: LedgerContext,
   sessions: LedgerSessions,
@@ -411,13 +418,7 @@ export function createLedgerHandover(
     const held = db.all<MessageDbRow>(HELD_MESSAGES_SQL, conversationId, old.id);
     for (const message of held) {
       deletePendingSessionSend(db, old.id, message.id);
-      db.run(
-        `UPDATE messages SET session_id=?, updated_at=?, meta=CASE
-           WHEN kind='worker' AND sender='system' AND json_valid(meta)
-             AND meta->'$.pendingTriggerReceipts.sessionId'=CAST(session_id AS TEXT)
-           THEN json_set(meta,'$.pendingTriggerReceipts.sessionId',CAST(? AS INTEGER)) ELSE meta END
-         WHERE id=? AND session_id=?`, next.id, now(), next.id, message.id, old.id,
-      );
+      db.run(MOVE_HELD_MESSAGE_SQL, next.id, now(), next.id, message.id, old.id);
       enqueue(p, { type: "session.send", params: { sessionId: next.id, messageId: message.id, source: message.sender === "user" || message.sender === "pm" ? "user" : "system" } });
       p.changes.push({ type: "message.updated", data: { message: getMessage(message.id)! } });
     }

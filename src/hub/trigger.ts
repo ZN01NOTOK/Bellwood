@@ -9,7 +9,9 @@ import { TRIGGER_EVENT_FLAGS } from "./registry.ts";
 const hub = HUB_COMMAND;
 
 function limitsOf(values: Options): Record<string, unknown> {
-  const body: { maxPerHour?: number; expiresMs?: number } = {};
+  if (values.now && values.batch) throw new UsageError("--now 和 --batch 只能选一个");
+  const body: { immediate?: boolean; maxPerHour?: number; expiresMs?: number } = {};
+  if (values.now || values.batch) body.immediate = !!values.now;
   if (values["max-per-hour"] !== undefined) {
     if (!/^[1-9][0-9]{0,5}$/u.test(values["max-per-hour"])) throw new UsageError("--max-per-hour 要写正整数");
     body.maxPerHour = Number(values["max-per-hour"]);
@@ -77,7 +79,7 @@ function parseTest(rest: string[], values: Options): Parsed {
 
 function parseAdd(rest: string[], values: Options): Parsed {
   const what = "trigger add";
-  allowOnly(values, ["name", "on", "once", "max-per-hour", "expires", "graph", "worker", "stdin", ...TRIGGER_EVENT_FLAGS], what);
+  allowOnly(values, ["name", "on", "now", "batch", "once", "max-per-hour", "expires", "graph", "worker", "stdin", ...TRIGGER_EVENT_FLAGS], what);
   expectPositionals(rest, 0, what);
   if (values.name === undefined) throw new UsageError(`${hub} ${what} 要 --name <名>`);
   if (values.on === undefined && values.event === undefined) throw new UsageError(`${hub} ${what} 要 --event <事件> 或 --on <命令>，定时例如 --on "${hub} clock --daily 09:00"`);
@@ -98,7 +100,7 @@ function parseAdd(rest: string[], values: Options): Parsed {
 
 function parseEdit(rest: string[], values: Options): Parsed {
   const what = "trigger edit";
-  allowOnly(values, ["name", "on", "max-per-hour", "expires", "stdin", ...TRIGGER_EVENT_FLAGS], what);
+  allowOnly(values, ["name", "on", "now", "batch", "max-per-hour", "expires", "stdin", ...TRIGGER_EVENT_FLAGS], what);
   expectPositionals(rest, 1, what);
   const changes = {
     ...(values.name !== undefined ? { name: values.name } : {}),
@@ -106,7 +108,7 @@ function parseEdit(rest: string[], values: Options): Parsed {
     ...limitsOf(values),
   };
   if (Object.keys(changes).length === 0 && values.stdin !== true) {
-    throw new UsageError(`${hub} ${what} 至少要给一项要改的：--name、--event、--on、--max-per-hour、--expires 或 --stdin`);
+    throw new UsageError(`${hub} ${what} 至少要给一项要改的：--now、--batch、--name、--event、--on、--max-per-hour、--expires 或 --stdin`);
   }
   const body = { triggerId: idOf(rest[0], what, "触发器"), ...changes };
   return values.stdin === true

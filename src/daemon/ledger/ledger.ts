@@ -1,3 +1,4 @@
+import { pmPlan } from "./pm-delivery-class.ts";
 import { openGroupSnapshot } from "./group-status.ts";
 import type { BeforeWorkerStart } from "./workers/before-start.ts";
 import { retireObsolete, retireInterrupted } from "./workers/stale-input.ts";
@@ -87,6 +88,7 @@ import { installWorkerKindGuards } from "./workers/kind.ts";
 import type { EndedWorktreeCandidate } from "./workers.ts";
 
 export interface SqliteLedger extends Ledger {
+  pmPlan(session: number, id: number, busy: boolean, collect?: boolean): ReturnType<typeof pmPlan>;
   readonly appApprovals: ReturnType<typeof createLedgerWorkers>["appApprovals"];
   archivePm(pmId: PmId): Pm;
   unarchivePm(pmId: PmId): Pm;
@@ -616,7 +618,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (project !== undefined) projectCatalog.markForcedIn(p, project.id, "handover_switched");
     },
   });
-  const triggers = createLedgerTriggers(ctx, sessions, messages, persona, { publishGraph: taskGraphs.publishBranchChange, isSessionBusy: options.isSessionBusy });
+  const triggers = createLedgerTriggers(ctx, sessions, messages, persona, { publishGraph: taskGraphs.publishBranchChange });
   const turnResume = createLedgerTurnResume(ctx, { sessions, messages, persona, turns, turnTools: tools, assertUserCanPost, afterUserRetry: (p, id) => handover.userPostedIn(p, id) });
   const fallback = createLedgerFallback(ctx, { sessions, messages, persona, turns, turnTools: tools, hasActiveHandoverIn: handover.hasActiveIn });
   const workerRetention = createLedgerWorkerRetention(ctx, files);
@@ -799,6 +801,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
 
     getMessage: messages.getMessage,
+    pmPlan: (session, id, busy, collect) => pmPlan(db, session, id, ctx.now(), busy, collect),
     turnReplyOf: messages.turnReplyOf,
     sentFileAllows(sessionId, realPath) {
       const session = getAgentSession(db, sessionId);

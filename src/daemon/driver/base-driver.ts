@@ -49,7 +49,7 @@ import { applyProcTransition, runHandshakeTransition, runsTurnWhileClosing, type
 import { errorMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within, type BaseBatch, type BaseProc, type BaseSessionState, type BatchNotes, type DriverHealthSnapshot, type PendingBatchParts, type PendingEntry, type StartupOutcome } from "./driver-helpers.ts";
 import { cancelThrottledUsage, flushThrottledUsage, pushThrottledUsage } from "./usage.ts";
 
-export { NO_NOTES, classifyStartupDriverError, classifyTurnErrorMessage, closingExitReason, createBaseSessionState, entryParts, errorMessage, flatEntryText, formatStartupExitDetail, isSessionPoisonedMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within } from "./driver-helpers.ts";
+export { NO_NOTES, canSteerPastPending, classifyStartupDriverError, classifyTurnErrorMessage, closingExitReason, createBaseSessionState, entryParts, errorMessage, flatEntryText, formatStartupExitDetail, isSessionPoisonedMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within } from "./driver-helpers.ts";
 export type { BaseBatch, BaseProc, BaseSessionState, BatchNotes, DriverHealthSnapshot, PendingBatchParts, PendingEntry, SoftCloseReason, StartupOutcome } from "./driver-helpers.ts";
 export { USAGE_THROTTLE_MS } from "./usage.ts";
 
@@ -350,10 +350,10 @@ export abstract class BaseSessionDriver<
     return st.pending.some((entry) => !entry.rider);
   }
 
-  private systemBatchCurrent(st: TState, batch: Pick<BaseBatch, "source" | "messageIds">): boolean {
+  private systemBatchCurrent(st: TState, batch: Pick<PendingEntry, "source" | "messageIds" | "admitNotice">): boolean {
     if (st.executionId && !this.opts.workerExit?.allowed(st.id, "model", st.executionId)) return false;
     const validate = this.opts.canDeliverSystemMessage;
-    return batch.source !== "system" || validate === undefined || batch.messageIds.every((id) => validate(st.id, id));
+    return batch.admitNotice?.() !== false && (batch.source !== "system" || !validate || batch.messageIds.every(id => validate(st.id, id)));
   }
 
   protected discardStaleSystemBatch(st: TState, proc: TProc, batch: TBatch): boolean {
@@ -421,18 +421,18 @@ export abstract class BaseSessionDriver<
     const check = proc.capabilityCheck;
     if (this.opts.workerExit?.allowed(st.id, "model", st.executionId) === false) return null;
     if (!check) return this.systemBatchCurrent(st, entry) ? send() : null;
-    st.pending.push(entry);
+    if (!entry.admitNotice) st.pending.push(entry);
     try {
       if (await check.currentFingerprint() !== check.fingerprint) return null;
     } catch (error) {
       this.internalError(st.id, `could not check capabilities before steering: ${errorMessage(error)}`);
       return null;
     }
-    if (st.ended || st.proc !== proc || st.pending.length !== 1 || st.pending[0] !== entry) return null;
-    st.pending.shift();
+    if (st.ended || st.proc !== proc || (!entry.admitNotice && !st.pending.includes(entry))) return null;
+    if (!entry.admitNotice) st.pending.splice(st.pending.indexOf(entry), 1);
     if (!this.systemBatchCurrent(st, entry)) return null;
     if (this.opts.workerExit?.allowed(st.id, "model", st.executionId) !== false && canSteer()) return send();
-    st.pending.unshift(entry);
+    if (!entry.admitNotice) st.pending.unshift(entry);
     return null;
   }
 

@@ -28,6 +28,7 @@ export type { AgentStep } from "./domain.ts";
 export type MessageSource = "user" | "system";
 
 export interface DriverSendInput {
+  admitNotice?: () => boolean;
   executionId?: string;
   messageIds: MessageId[];
   source: MessageSource;
@@ -41,7 +42,7 @@ export interface DriverSendInput {
    */
   rider?: true;
   /** Non-steer drivers cancel the active turn and continue on the same session with this input. */
-  interruptIfBusy?: true;
+  interruptIfBusy?: true | "decision";
 }
 
 export type DriverSendResult = { kind: "written"; midTurn?: true } | { kind: "queued" } | { kind: "cancelled" } | { kind: "rejected" };
@@ -123,6 +124,7 @@ export interface DeliveredMemoryReminderOwner {
 }
 
 export interface WrittenTriggerReminders {
+  readonly earlier?: Readonly<Record<number, readonly number[]>>;
   readonly messageId: MessageId;
   readonly runIds: readonly number[];
 }

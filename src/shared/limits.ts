@@ -993,3 +993,7 @@ export const SYSTEM_PROXY_RETRY_MS = 5_000;
 export const SYSTEM_PROXY_PROBE_TIMEOUT_MS = 2_000;
 export const SYSTEM_PROXY_MAX_RETIRED_AGENTS = 64;
 export const PROXY_FETCH_MAX_REDIRECTS = 20;
+
+export const PM_NOTICE_IDLE_MS = 3_000;
+export const PM_NOTICE_BUSY_MS = 60_000;
+export const PM_NOTICE_BATCH_CHARS = 12_000;

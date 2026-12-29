@@ -218,6 +218,10 @@ describe("hub trigger against a running daemon", () => {
     const body = "汇报昨天的进展\n用 $HOME 别展开";
     const added = await invoke(["trigger", "add", "--name", "日报", "--on", "hub clock --daily 09:00", "--stdin"], body, env);
     expect(added).toMatchObject({ code: HUB_EXIT.ok, stdout: expect.stringContaining("已建触发器 #1") });
+    expect((await invoke(["trigger", "edit", "1", "--now"], "", env)).stdout).toContain("立即送达");
+    expect(ledger.triggers.load()[0]?.immediate).toBe(true);
+    expect((await invoke(["trigger", "edit", "1", "--batch"], "", env)).stdout).toContain("排队送达");
+    expect(ledger.triggers.load()[0]?.immediate).toBe(false);
     expect((await invoke(["trigger", "edit", "1", "--on", "hub clock --every 2h"], "", env)).code).toBe(HUB_EXIT.ok);
     expect((await invoke(["trigger", "pause", "1"], "", env)).code).toBe(HUB_EXIT.ok);
     expect(ledger.snapshot().triggers).toEqual([expect.objectContaining({ id: 1, body, command: "hub clock --every 2h", enabled: false })]);
@@ -242,4 +246,10 @@ describe("hub trigger against a running daemon", () => {
     }
     expect(ledger.snapshot().triggers).toEqual([]);
   });
+});
+
+it("supports either delivery mode independently of the trigger source", () => {
+  expect(parse("edit", "7", "--batch").body).toEqual({ triggerId: 7, immediate: false });
+  expect(parse("edit", "7", "--now").body).toEqual({ triggerId: 7, immediate: true });
+  expect(() => parse("edit", "7", "--now", "--batch")).toThrow();
 });

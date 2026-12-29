@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { systemMessageDedupeKey, type SystemMessageMeta } from "../../shared/domain.ts";
-import { MIN_WORKER_MAX_TIME_MS } from "../../shared/limits.ts";
+import { MIN_WORKER_MAX_TIME_MS, PM_NOTICE_IDLE_MS } from "../../shared/limits.ts";
 import { listActions, setActionStatus } from "../actions/index.ts";
 import { canDeliverSystemMessage, createSessionSendHandler } from "../handlers.ts";
 import { createSessionStore } from "../store/index.ts";
@@ -20,6 +20,7 @@ const pmEvent = (type: "message.delivered" | "message.requeued" | "message.proce
   f.ledger.applyDriverEvent(f.pm.sessionId, { type, messageIds: [id], at: f.now() });
 
 async function deliver(id: number, settleAction = false) {
+  f.advance(PM_NOTICE_IDLE_MS);
   const action = listActions(f.db).find((a) => a.type === "session.send" && a.params.messageId === id);
   if (action?.type !== "session.send") throw new Error("Missing send action");
   const send = vi.fn(async (_sessionId: number, input: { messageIds: number[] }) => {
@@ -189,7 +190,8 @@ it("keeps the current timeout and drops the reclaimed notice from the previous t
   expect(latest).not.toBe(id);
   pmEvent("message.requeued", id);
   expect(await deliver(id)).toBe(0);
-  expect(await deliver(latest)).toBe(1);
+  expect(await deliver(notice("report"))).toBe(1);
+  expect(f.ledger.getMessage(latest)?.status).toBe("delivered");
 });
 
 it("checks older notices without a stored deadline against the running turn", async () => {

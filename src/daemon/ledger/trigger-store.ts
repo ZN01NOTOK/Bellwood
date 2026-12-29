@@ -13,6 +13,7 @@ import { requestDigest } from "./work-requests.ts";
 // armed clock must not outlive the write, so a late result of an older revision changes nothing.
 
 export interface TriggerDbRow {
+  immediate?: number;
   dispatch_status?: "unknown" | "suppressed" | null;
   event_json?: string | null;
   id: number;
@@ -40,6 +41,7 @@ export interface TriggerDbRow {
 export function toTrigger(row: TriggerDbRow): TriggerRecord {
   const event = row.event_json == null ? null : JSON.parse(row.event_json) as TriggerEvent;
   return {
+    ...(row.immediate === 1 && { immediate: true }),
     id: row.id, pmId: row.pm_id, revision: row.revision, name: row.name, command: row.command, body: row.body,
     ...(event === null ? {} : { event, command: `[event: ${event.kind}]` }),
     enabled: row.enabled === 1, status: row.status as TriggerStatus, once: row.once === 1, maxPerHour: row.max_per_hour,
@@ -164,7 +166,7 @@ export function workerTriggersOf(db: Db, pmId: PmId): Map<WorkerId, TriggerId> {
 }
 
 export function waitingTriggersOf(db: Db, pmId: PmId): TriggerRecord[] {
-  return db.all<TriggerDbRow>("SELECT * FROM triggers WHERE pm_id = ? AND enabled = 1 AND once = 1 ORDER BY id", pmId).map(toTrigger);
+  return db.all<TriggerDbRow>(`${TRIGGER_SELECT} WHERE t.pm_id = ? AND t.enabled = 1 AND t.once = 1 ORDER BY t.id`, pmId).map(toTrigger);
 }
 
 const IN_FLIGHT_SQL = "EXISTS (SELECT 1 FROM messages m WHERE m.id = t.last_message_id AND m.status IN ('queued', 'delivered', 'processing'))";
@@ -223,7 +225,7 @@ export function expireEventTriggersIn(db: Db, p: Pending, now: number, limit: nu
 }
 
 // The legacy last_status column folds both synchronous dispatch outcomes into skipped.
-export const TRIGGER_SELECT = `SELECT t.*, e.event_json,
+export const TRIGGER_SELECT = `SELECT t.*, e.event_json, EXISTS(SELECT 1 FROM trigger_now WHERE trigger_id=t.id) AS immediate,
   CASE WHEN t.last_status='skipped' AND e.event_json->>'$.kind'='before-worker-start' THEN (
     SELECT CASE WHEN r.fired_at=t.last_fire_at AND r.status IN ('unknown','suppressed') THEN r.status END
     FROM trigger_event_runs r WHERE r.trigger_id=t.id ORDER BY r.id DESC LIMIT 1

@@ -18,6 +18,7 @@ export interface ActiveTrigger {
   name: string;
   command: string;
   body: string;
+  immediate?: boolean;
   once: boolean;
   expiresAt: number | null;
   nextFireAt: number | null;
@@ -47,7 +48,6 @@ interface RunnerOptions {
   load(): readonly ActiveTrigger[];
   /** Atomically enqueues to rule.pmId and updates only the still-active revision, throwing on storage failure. */
   commit(rule: ActiveTrigger, change: TriggerChange): void;
-  isTargetBusy(pmId: number): boolean;
   hasPendingMessage(id: number): boolean;
   cwdOf(pmId: number): string | null;
   run(job: TriggerJob): Promise<TriggerExit>;
@@ -203,7 +203,7 @@ export function createTriggerRunner(options: RunnerOptions) {
     if (expired(entry.rule, at)) return pump();
     if (!entry.rule.once) {
       const due = entry.batch.dueAt();
-      entry.batch.push(line, at);
+      entry.batch.push(line, at, entry.rule.immediate);
       if (entry.batch.dueAt() !== due) arm();
       return;
     }
@@ -278,7 +278,7 @@ export function createTriggerRunner(options: RunnerOptions) {
       return;
     }
     if (!entry.blocked) {
-      const busy = () => (entry.blocked = options.isTargetBusy(rule.pmId) || options.hasPendingMessage(rule.id));
+      const busy = () => (entry.blocked = options.hasPendingMessage(rule.id));
       entry.batch.flush(at, busy, (batch) => {
         commit(entry, { lastFireAt: fireTime(rule, at), message: formatTriggerWakeMessage(rule, { kind: "output", batch }) });
       });

@@ -24,6 +24,7 @@ import {
   closingExitReason,
   createBaseSessionState,
   entryParts,
+  canSteerPastPending,
   type PendingEntry,
   type StartupOutcome,
 } from "../../daemon/driver/base-driver.ts";
@@ -131,6 +132,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
     const entry: PendingEntry = {
       messageIds: ids,
       source: input.source,
+      admitNotice: input.admitNotice,
       text: input.text,
       prefixes: input.prefixes ?? [],
       resend: input.resend ?? false,
@@ -154,6 +156,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
         if (outcome === "written") return { kind: "written", midTurn: true };
         if (outcome === "cancelled") return { kind: "cancelled" };
       } else {
+        if (input.admitNotice && this.isBusy(sessionId)) return { kind: "queued" };
         this.enqueuePending(st, entry);
       }
     }
@@ -171,7 +174,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       this.busy(st) &&
       st.starting === null &&
       !st.stopRequested &&
-      st.pending.length === 0 &&
+      canSteerPastPending(st.pending, entry) &&
       !this.composer.isCommand(entry.text)
     );
   }
@@ -210,7 +213,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       steer.resolve("cancelled");
       return;
     }
-    if (!st.ended) st.pending.unshift(steer.entry);
+    if (!st.ended && !steer.entry.admitNotice) st.pending.unshift(steer.entry);
     steer.resolve("queued");
   }
 

@@ -2065,7 +2065,7 @@ it("ACP cold-start first_message with a 32 KiB persona system prompt keeps total
 });
 
 describe("AcpSessionDriver steerInterrupt (Cancel-and-Continue)", () => {
-  it("忙时 interruptIfBusy：发 session/cancel -> supersededBySteer 静默结束 Turn 1 -> 同进程立刻续发并带打断前缀", async () => {
+  it.each(["user", "system"] as const)("cancels and continues on the same process for a %s decision", async source => {
     const h = track(
       makeAcpHarness({
         script: {
@@ -2083,9 +2083,9 @@ describe("AcpSessionDriver steerInterrupt (Cancel-and-Continue)", () => {
 
     const sendRes = await h.driver.send(row.id, {
       messageIds: [602 as never],
-      source: "user",
+      source,
       text: "停，改做新方案",
-      interruptIfBusy: true,
+      interruptIfBusy: source === "user" ? true : "decision",
     });
     expect(sendRes).toEqual({ kind: "queued" });
 

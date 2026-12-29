@@ -82,6 +82,31 @@ function reportNumber(db: Db, workerId: number, id: MessageId) {
   )?.n;
 }
 
+function noticeSuffix(db: Db, session: number, ids: readonly number[], now: () => number) {
+  const lines: string[] = [];
+  let required = false;
+  const receipts = [];
+  for (const { id, event } of db.all<{ id: number; event: string }>(
+    `SELECT id, meta->>'$.event' event FROM messages WHERE id IN (SELECT value FROM json_each(?))
+      AND session_id=? AND sender='system' AND kind='worker' AND json_valid(meta) ORDER BY id`, JSON.stringify(ids), session,
+  )) {
+    const result = event === "report" || event === "turn_failed" ? resultSuffix(db, id, now) : undefined;
+    const priority = event === "ended" || event === "worktree_failed" ? pendingGroupReminder(db, id, session) : result?.priority;
+    if (priority) {
+      lines.push(ids.length === 1 ? priority.text : `【消息 #${id} 的补充】\n${priority.text}`);
+      required ||= priority.required;
+    }
+    if (result?.triggerReminders) receipts.push(result.triggerReminders);
+  }
+  const last = receipts.pop();
+  return {
+    ...(lines.length && { priority: { text: lines.join("\n\n"), required } }),
+    ...(last && { triggerReminders: {
+      ...last, ...(receipts.length && { earlier: Object.fromEntries(receipts.map(r => [r.messageId, r.runIds])) }),
+    } }),
+  };
+}
+
 export function createPmDelivery(
   { db, now }: Pick<LedgerContext, "db" | "now">,
   options?: { readonly roleMemoryDirOf?: (sessionId: SessionId) => string | null },
@@ -90,21 +115,15 @@ export function createPmDelivery(
     const main = messageIds.at(-1);
     if (main === undefined) return { text: "" };
     const t = now();
-    const { busy, worker } = db.get<{ busy: number; worker: string | null }>(
-      `SELECT EXISTS(SELECT 1 FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND session_id=?
-         AND sender='user' AND json_valid(meta) AND meta -> '$.sentWhileBusy' = 'true') busy,
-       (SELECT meta->>'$.event' FROM messages WHERE id=? AND session_id=? AND sender='system' AND kind='worker'
-         AND json_valid(meta)) worker`,
-      JSON.stringify(messageIds), sessionId, main, sessionId,
-    )!;
-    const result = worker === "report" || worker === "turn_failed" ? resultSuffix(db, main, now) : undefined;
-    const priority = worker === "ended" || worker === "worktree_failed" ? pendingGroupReminder(db, main, sessionId) : undefined;
+    const busy = db.get(
+      `SELECT 1 FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND session_id=?
+        AND sender='user' AND json_valid(meta) AND meta -> '$.sentWhileBusy' = 'true' LIMIT 1`, JSON.stringify(messageIds), sessionId,
+    );
     const footer = pmAgendaFooterFor(db, sessionId, t, preamble);
     const memory = memoryAuditReminderFor(db, sessionId, t);
     const roleMemoryDir = roleMemoryDirLineFor(db, sessionId, messageIds, options?.roleMemoryDirOf);
     return {
-      ...result,
-      ...(priority ? { priority } : {}),
+      ...noticeSuffix(db, sessionId, messageIds, now),
       text: [
         busy ? PM_AGENDA_BUSY_LINE : "",
         footer.kind === "none" ? "" : footer.text,

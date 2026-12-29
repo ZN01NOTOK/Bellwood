@@ -248,6 +248,7 @@ export interface HubArgsMap {
     event?: TriggerEventInput;
     body: string;
     once?: boolean;
+    immediate?: boolean;
     maxPerHour?: number;
     expiresMs?: number;
     graphId?: TaskGraphId;
@@ -256,7 +257,7 @@ export interface HubArgsMap {
   "trigger.list": Record<string, never>;
   "trigger.show": { triggerId: TriggerId };
   "trigger.test": TriggerEventTestArgs;
-  "trigger.edit": { triggerId: TriggerId; event?: TriggerEventInput; name?: string; on?: string; body?: string; maxPerHour?: number; expiresMs?: number };
+  "trigger.edit": { triggerId: TriggerId; immediate?: boolean; event?: TriggerEventInput; name?: string; on?: string; body?: string; maxPerHour?: number; expiresMs?: number };
   "trigger.pause": { triggerId: TriggerId };
   "trigger.resume": { triggerId: TriggerId };
   "trigger.remove": { triggerId: TriggerId };

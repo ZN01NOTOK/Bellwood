@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  PM_ARCHIVE_RETENTION_MS, PM_DELIVERED_WORKER_REPORT_MAX_CHARS, TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_RUNS_MAX, TRIGGER_EVENT_WAKE_CHAIN_MAX,
+  PM_NOTICE_BUSY_MS, PM_NOTICE_IDLE_MS, PM_ARCHIVE_RETENTION_MS, PM_DELIVERED_WORKER_REPORT_MAX_CHARS, TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_RUNS_MAX, TRIGGER_EVENT_WAKE_CHAIN_MAX,
   TRIGGER_EVENT_WAKE_PER_PM_HOUR, TRIGGER_RATE_WINDOW_MS,
 } from "../../shared/limits.ts";
 import type { TriggerEventReminder } from "../../shared/trigger-event.ts";
@@ -92,6 +92,7 @@ it("keeps a reminder on its first queued report through priority and retries", a
   try {
     const { sessionId } = f.pm;
     t.addSession({ id: sessionId });
+    t.driver.onEvent((session, event) => { if (!("messageIds" in event && event.messageIds?.includes(999))) f.ledger.applyDriverEvent(session, event); });
     await t.driver.send(sessionId, { source: "user", messageIds: [999], text: "busy" });
     f.hub("trigger.add", { event: { kind: "report" }, name: "alpha", body: "reminder A", maxPerHour: 1 });
     const a = report("Alpha");
@@ -113,11 +114,17 @@ it("keeps a reminder on its first queued report through priority and retries", a
     await send(post);
     await send(b);
     writeFileSync(waitFile, "");
-    await t.waitFor("turn.ended", () => true, 5);
-    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[999], [post], [a], [live], [b]]);
+    await t.waitFor("turn.ended", () => true, 2);
+    await f.ledger.settleDriverEvents();
+    f.advance(PM_NOTICE_IDLE_MS);
+    await send(a);
+    await t.waitFor("turn.ended", () => true, 3);
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[999], [post], [a, b, live]]);
     expect(run(cancelled).status).toBe("cancelled");
     expect(t.stdinTexts().join("")).not.toContain("too late");
-    expect(t.stdinTexts()).toEqual(["busy", expect.stringMatching(/^priority\b/), expect.stringContaining("reminder A"), expect.stringContaining("live wake"), expect.stringContaining("Beta")]);
+    expect(t.stdinTexts()).toEqual(["busy", expect.stringMatching(/^priority\b/), expect.stringContaining("reminder A")]);
+    expect(t.stdinTexts()[2]).toContain("Beta");
+    expect(t.stdinTexts()[2]).toContain("live wake");
   } finally {
     writeFileSync(waitFile, "");
     await t.cleanup();
@@ -178,17 +185,24 @@ it.each(["follow-up", "mid-turn", "direct", "self"])("checks a held report at wr
     expect(delivered(id)).toContain("Inspect result");
     expect(await send(id)).toMatchObject({ kind: "later" });
     const next = nextResult(workerId, mode, early);
-    const expected = next === undefined ? [busy, id] : [busy, id, next];
+    const expected = next === undefined ? [busy, id] : [busy, id, next, f.db.get<{ id: number }>(
+      "SELECT id FROM messages WHERE session_id=? AND meta->>'event'='trigger.fire' AND status='queued'", f.pm.sessionId,
+    )!.id];
     expect(await send(wakeId)).toMatchObject({ skipped: true });
     for (const pending of expected.slice(1)) await send(pending);
     writeFileSync(waitFile, "");
-    await t.waitFor("turn.ended", () => true, expected.length);
+    await t.waitFor("turn.ended");
     await f.ledger.settleDriverEvents();
-    const [, prior, latest] = t.stdinTexts();
-    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual(expected.map(key => [key]));
+    f.advance(PM_NOTICE_IDLE_MS);
+    await send(id);
+    await t.waitFor("turn.ended", () => true, 2);
+    await f.ledger.settleDriverEvents();
+    const wire = t.stdinTexts()[1]!;
+    const [prior, latest] = wire.split(`【消息 #${next}】`);
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[busy], expected.slice(1)]);
     expect(prior).toContain(risk);
-    expect.soft(prior).toContain("先前");
-    expect.soft(prior?.includes("这条写在你上次给它发话之前")).toBe(mode === "follow-up");
+    expect.soft(wire).toContain("先前");
+    expect.soft(wire?.includes("这条写在你上次给它发话之前")).toBe(mode === "follow-up");
     expect.soft(prior).toContain(`已截断，需要看全文运行 hub worker show ${workerId} --report 1）`);
     expect.soft(prior?.match(/--report/g)).toHaveLength(1);
     expect(f.hub("worker.show", { workerId, report: 1 }).text).toContain(body);
@@ -196,7 +210,7 @@ it.each(["follow-up", "mid-turn", "direct", "self"])("checks a held report at wr
     expect.soft(receipt(id)?.status).toBe("cancelled");
     if (mode !== "direct") {
       expect(latest).toContain("已兼容旧版。");
-      expect(latest).not.toContain("先前");
+      expect(latest).toContain(`【消息 #${id} 的补充】`);
       expect(latest).toContain(`hub worker show ${workerId} --report 2）`);
       expect(latest).toContain("Inspect result");
       expect(receipt(next!)?.status).toBe("sent");
@@ -216,14 +230,16 @@ it.each(["before", "after", "resume", "close", "revision"])("settles only the re
   const t = makeHarness({ driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
   try {
     t.addSession({ id: sessionId });
-    if (change === "before") nextResult(workerId, "self", null);
+    const later = change === "before" ? nextResult(workerId, "self", null) : undefined;
     if (change === "revision") pause(b);
+    f.advance(PM_NOTICE_IDLE_MS);
     await sender(t)(id);
     await t.waitFor("turn.ended");
     const [wire] = t.stdinTexts();
     expect(wire).toContain("Alpha");
-    expect(wire!.includes(a.body)).toBe(change !== "before");
-    expect(wire!.includes(b.body)).toBe(change !== "before" && change !== "revision");
+    const original = later ? wire!.split(`【消息 #${later} 的补充】`)[0]! : wire!;
+    expect(original.includes(a.body)).toBe(change !== "before");
+    expect(original.includes(b.body)).toBe(change !== "before" && change !== "revision");
     if (change === "after") nextResult(workerId, "self", null);
     if (change === "resume") followUp(workerId);
     if (change === "close") f.hub("worker.end", { workerId });
@@ -232,7 +248,7 @@ it.each(["before", "after", "resume", "close", "revision"])("settles only the re
     expect(f.ledger.getMessage(id)?.status).toBe("queued");
     f.ledger.applyDriverEvent(sessionId, receipt!);
     f.ledger.applyDriverEvent(sessionId, receipt!);
-    expect([a, b].map(item => run(item).status)).toEqual([a, b].map(item => wire!.includes(item.body) ? "sent" : "cancelled"));
+    expect([a, b].map(item => run(item).status)).toEqual([a, b].map(item => original.includes(item.body) ? "sent" : "cancelled"));
   } finally {
     await t.cleanup();
   }
@@ -253,6 +269,7 @@ it("uses only the successful attempt when a rejected resume retries with a diffe
   try {
     t.addSession({ id: sessionId, hasCompletedTurn: true });
     t.driver.onEvent((sid, event) => f.ledger.applyDriverEvent(sid, event));
+    f.advance(PM_NOTICE_IDLE_MS);
     await sender(t)(id);
     await t.waitFor("turn.ended");
     await f.ledger.settleDriverEvents();
@@ -757,6 +774,7 @@ it("sends the report with its fixed reminder while a check is held and confirms 
     const id = report("Original");
     expect(check).not.toHaveBeenCalled();
     expect(latest().status).toBe("checking");
+    f.advance(PM_NOTICE_IDLE_MS);
     await send(id);
     await t.waitFor("turn.ended");
     await f.ledger.settleDriverEvents();
@@ -769,6 +787,7 @@ it("sends the report with its fixed reminder while a check is held and confirms 
     expect(latest()).toMatchObject({ sourceMessageId: id, status: "prepared" });
     expect(summary().lastStatus).toBeNull();
     expect(wakeId).not.toBe(id);
+    f.advance(PM_NOTICE_IDLE_MS);
     await send(wakeId);
     await t.waitFor("turn.ended", () => true, 2);
     await f.ledger.settleDriverEvents();
@@ -781,6 +800,80 @@ it("sends the report with its fixed reminder while a check is held and confirms 
   } finally {
     resolve({ result: "match", evidence: "cleanup" });
     await f.ledger.triggerChecks.stop();
+    await t.cleanup();
+  }
+});
+
+it("returns a cold batch to the ledger when the user speaks during launch", async () => {
+  const { sessionId, conversation } = f.pm;
+  const ids = ["One", "Two", "Three"].map(report);
+  const promptFile = join(f.root, "prompt");
+  writeFileSync(promptFile, "Review results");
+  f.advance(PM_NOTICE_IDLE_MS);
+  let user = 0;
+  const t = makeHarness({ driver: {
+    canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger),
+    prepareLaunch: async () => {
+      user = f.ledger.postUserMessage({ conversationId: conversation.id, clientId: "cold", text: "Pause" }).messageId;
+      return { promptFile, fingerprint: "", env: {} };
+    },
+  } });
+  try {
+    t.addSession({ id: sessionId });
+    t.driver.onEvent((session, event) => f.ledger.applyDriverEvent(session, event));
+    const send = sender(t);
+    expect(await send(ids[0]!)).toMatchObject({ kind: "later" });
+    expect(ids.map(id => f.ledger.getMessage(id)?.status)).toEqual(["queued", "queued", "queued"]);
+    await send(user);
+    await t.waitFor("turn.ended");
+    await f.ledger.settleDriverEvents();
+    await send(ids[0]!);
+    await t.waitFor("turn.ended", () => true, 2);
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[user], ids]);
+    expect(t.stdinTexts()[0]).toBe("Pause");
+  } finally {
+    await t.cleanup();
+  }
+});
+
+it.each([false, true])("applies the event delivery mode to a standalone wake and its edits (immediate=%s)", immediate => {
+  const rule = f.hub("trigger.add", { name: "event", body: "check", immediate, event: { kind: "report", wake: true } }).data.trigger;
+  report("Event");
+  const id = recentTriggerEventRuns(f.db, rule.id, f.now())[0]!.messageId!;
+  const delay = () => f.ledger.pmPlan(f.pm.sessionId, id, true)?.delay;
+  expect(delay() === 0).toBe(immediate);
+  f.hub("trigger.edit", { triggerId: rule.id, immediate: !immediate });
+  expect(delay() === 0).toBe(!immediate);
+  expect(f.ledger.isSystemMessageCurrent!(id)).toBe(true);
+});
+
+it("leaves overdue notices in the ledger when a busy driver cannot steer", async () => {
+  const { sessionId, conversation } = f.pm;
+  const waitFile = join(f.root, "release");
+  const t = makeHarness({ script: { capabilities: [], turns: [{ steps: [{ text: "working" }, { waitFile }] }] } });
+  try {
+    t.addSession({ id: sessionId });
+    t.driver.onEvent((session, event) => f.ledger.applyDriverEvent(session, event));
+    const send = sender(t);
+    const post = (text: string) => f.ledger.postUserMessage({ conversationId: conversation.id, clientId: text, text }).messageId;
+    const start = post("start");
+    await send(start);
+    await t.waitFor("agent.text");
+    const notice = report("Original");
+    f.advance(PM_NOTICE_BUSY_MS);
+    expect(await send(notice)).toMatchObject({ kind: "later", reason: "session_busy" });
+    const user = post("priority");
+    await send(user);
+    writeFileSync(waitFile, "");
+    await t.waitFor("turn.ended", () => true, 2);
+    await f.ledger.settleDriverEvents();
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[start], [user]]);
+    expect(f.ledger.getMessage(notice)?.status).toBe("queued");
+    await send(notice);
+    await t.waitFor("turn.ended", () => true, 3);
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[start], [user], [notice]]);
+  } finally {
+    writeFileSync(waitFile, "");
     await t.cleanup();
   }
 });

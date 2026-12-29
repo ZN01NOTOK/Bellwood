@@ -33,7 +33,6 @@ export interface TriggerRunnerLedger extends Pick<TriggerSignals, "onChanged" | 
   load(): ActiveTrigger[];
   commit(rule: ActiveTrigger, change: TriggerChange): void;
   hasPendingMessage(id: TriggerId): boolean;
-  isTargetBusy(pmId: PmId): boolean;
   cwdOf(pmId: PmId): string | null;
 }
 
@@ -75,28 +74,23 @@ function assertCommandRunnable(ctx: LedgerContext, clock: TriggerClock | null): 
 
 function toActiveRule(row: TriggerDbRow): ActiveTrigger {
   return {
-    id: row.id, revision: row.revision, pmId: row.pm_id, name: row.name, command: row.command, body: row.body, once: row.once === 1,
+    immediate: row.immediate === 1, id: row.id, revision: row.revision, pmId: row.pm_id, name: row.name, command: row.command, body: row.body, once: row.once === 1,
     graphId: row.graph_id, workerId: row.worker_id,
     expiresAt: row.expires_at, nextFireAt: row.next_fire_at, lastFireAt: row.last_fire_at, maxPerHour: row.max_per_hour,
   };
 }
 
 function createTriggerRunnerLedger(
-  ctx: LedgerContext, sessions: LedgerSessions, persona: LedgerPersona, signals: TriggerSignals,
-  commit: TriggerRunnerLedger["commit"], isSessionBusy: ((sessionId: number) => boolean) | undefined,
+  ctx: LedgerContext, signals: TriggerSignals,
+  commit: TriggerRunnerLedger["commit"],
 ): TriggerRunnerLedger {
   const { db } = ctx;
   return {
     commit, onChanged: signals.onChanged, onTargetIdle: signals.onTargetIdle,
     load: () => db.all<TriggerDbRow>(
-      "SELECT * FROM triggers t WHERE enabled = 1 AND NOT EXISTS (SELECT 1 FROM trigger_events WHERE trigger_id = t.id) AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = t.pm_id) ORDER BY id",
+      `${TRIGGER_SELECT} WHERE t.enabled=1 AND e.trigger_id IS NULL AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id=t.pm_id) ORDER BY t.id`,
     ).map(toActiveRule),
     hasPendingMessage: (id) => hasPendingTriggerMessage(db, id),
-    isTargetBusy(pmId) {
-      const conversation = persona.privateConversation(pmId);
-      const session = conversation === null ? null : sessions.currentSession(conversation.id);
-      return session !== null && (sessions.liveOf(session.id).activity !== "idle" || (isSessionBusy?.(session.id) ?? false));
-    },
     cwdOf: (pmId) => db.get<{ path: string }>(
       `SELECT f.path FROM projects p JOIN project_folders f ON f.project_id = p.id AND f.is_main = 1 AND f.removed_at IS NULL
         WHERE p.pm_id = ? AND p.status = 'active' ORDER BY p.id LIMIT 1`,
@@ -105,9 +99,16 @@ function createTriggerRunnerLedger(
   };
 }
 
+function assertRoom(db: LedgerContext["db"], pmId: PmId) {
+  const open = db.get<{ n: number }>(
+    "SELECT count(*) AS n FROM triggers WHERE pm_id = ? AND (status = 'active' OR (status = 'failed' AND once = 0))", pmId,
+  )!.n;
+  assertHubLimitAmount("trigger.count", open + 1, "conflict");
+}
+
 export function createLedgerTriggers(
   ctx: LedgerContext, sessions: LedgerSessions, messages: LedgerMessages, persona: LedgerPersona,
-  hooks: { publishGraph: (p: Pending, graphId: TaskGraphId) => void; isSessionBusy?: (sessionId: number) => boolean },
+  hooks: { publishGraph: (p: Pending, graphId: TaskGraphId) => void },
 ) {
   const { db, now, write } = ctx;
   reconcileTriggerReceipts(db, now());
@@ -144,12 +145,6 @@ export function createLedgerTriggers(
     messages.insertSystemMessage(p, conversation.id, meta, text);
   };
 
-  const assertRoom = (pmId: PmId) => {
-    const open = db.get<{ n: number }>(
-      "SELECT count(*) AS n FROM triggers WHERE pm_id = ? AND (status = 'active' OR (status = 'failed' AND once = 0))", pmId,
-    )!.n;
-    assertHubLimitAmount("trigger.count", open + 1, "conflict");
-  };
 
   const assertLinkOwned = (pmId: PmId, { graphId, workerId }: HubArgs<"trigger.add">) => {
     if (graphId !== undefined && workerId !== undefined) throw fail("invalid", "--graph 和 --worker 只能写一个");
@@ -173,7 +168,7 @@ export function createLedgerTriggers(
     checkLimits(clock, args);
     if (!event) assertCommandRunnable(ctx, clock);
     assertLinkOwned(caller.pmId, args);
-    assertRoom(caller.pmId);
+    assertRoom(db, caller.pmId);
     const t = now();
     const once = args.once === true || clock?.kind === "after";
     const waits = clock === null && (once || args.graphId !== undefined || args.workerId !== undefined);
@@ -186,6 +181,7 @@ export function createLedgerTriggers(
       expiresMs === null ? null : t + expiresMs, clock === null ? null : nextTriggerTime(clock, t),
       args.graphId ?? null, args.workerId ?? null, t, t,
     ).lastInsertRowid;
+    if (args.immediate) db.run("INSERT INTO trigger_now VALUES (?)", id);
     if (event) saveTriggerEventIn(db, id, event);
     const row = triggerRow(db, id)!;
     changedIn(p, row);
@@ -212,8 +208,8 @@ export function createLedgerTriggers(
   const editIn = (p: Pending, caller: Caller, args: HubArgs<"trigger.edit">): HubResult<"trigger.edit"> => {
     persona.assertPmNotArchived(caller.pmId);
     const row = own(caller, args.triggerId);
-    if ([args.name, args.on, args.event, args.body, args.maxPerHour, args.expiresMs].every((value) => value === undefined)) {
-      throw fail("invalid", "至少要改一项：--name、--on、--event、--max-per-hour、--expires 或 --stdin");
+    if ([args.immediate, args.name, args.on, args.event, args.body, args.maxPerHour, args.expiresMs].every((value) => value === undefined)) {
+      throw fail("invalid", "至少要改一项：--now、--batch、--name、--on、--event、--max-per-hour、--expires 或 --stdin");
     }
     if (row.status === "closed") throw fail("conflict", `触发器 #${row.id} 关联的图或 Worker 已经结束，要再用请新建一个`);
     const name = args.name === undefined ? row.name : checked(validateTriggerName(args.name));
@@ -231,15 +227,18 @@ export function createLedgerTriggers(
     const waits = commandChanged && source.clock === null && (row.once === 1 || row.graph_id !== null || row.worker_id !== null);
     const expiresAt = args.expiresMs !== undefined ? t + args.expiresMs : keptExpiry ?? (waits ? t + TRIGGER_LINK_EXPIRES_DEFAULT_MS : null);
     const restart = commandChanged || maxPerHour !== row.max_per_hour || (!!event && JSON.stringify(event) !== row.event_json);
-    if (!restart && name === row.name && body === row.body && expiresAt === row.expires_at) {
+    const changeDelivery = args.immediate !== undefined && args.immediate !== !!row.immediate;
+    const revised = restart || name !== row.name || body !== row.body || expiresAt !== row.expires_at;
+    if (!changeDelivery && !revised) {
       return { text: `触发器 #${row.id}“${row.name}”和现在一样，没有改动。`, data: { trigger: toTrigger(row) } };
     }
     db.run(
       `UPDATE triggers SET name = ?, command = ?, body = ?, once = ?, max_per_hour = ?, expires_at = ?, next_fire_at = ?, revision = ?, updated_at = ? WHERE id = ?`,
       name, source.command, body, source.clock?.kind === "after" ? 1 : row.once, maxPerHour, expiresAt,
       !commandChanged ? row.next_fire_at : source.clock === null ? null : nextTriggerTime(source.clock, t),
-      restart || event ? row.revision + 1 : row.revision, t, row.id,
+      restart || (event && revised) ? row.revision + 1 : row.revision, t, row.id,
     );
+    if (changeDelivery) db.run(args.immediate ? "INSERT INTO trigger_now VALUES (?)" : "DELETE FROM trigger_now WHERE trigger_id=?", row.id);
     if (event) {
       saveTriggerEventIn(db, row.id, event);
       if (args.event) db.run("UPDATE triggers SET last_error = NULL WHERE id = ?", row.id);
@@ -279,7 +278,7 @@ export function createLedgerTriggers(
       if (row.expires_at !== null && row.expires_at <= t) {
         throw fail("conflict", `触发器 #${row.id} 已经过期，先用 ${HUB_COMMAND} trigger edit ${row.id} --expires <时长> 给它新的有效期`);
       }
-      if (row.status !== "active" && !(row.status === "failed" && row.once === 0)) assertRoom(row.pm_id);
+      if (row.status !== "active" && !(row.status === "failed" && row.once === 0)) assertRoom(db, row.pm_id);
       const clock = row.event_json ? null : parseTriggerClock(row.command);
       if (row.event_json) db.run("UPDATE triggers SET last_error = NULL WHERE id = ?", row.id);
       if (!row.event_json) assertCommandRunnable(ctx, clock);
@@ -350,6 +349,6 @@ export function createLedgerTriggers(
     hubIn, userApi, sessionIdle: signals.sessionIdle,
     afterDriverEvent: fire.afterDriverEvent, actionFailedIn: fire.actionFailedIn,
     all: (): TriggerRecord[] => db.all<TriggerDbRow>(`${TRIGGER_SELECT} ORDER BY t.id`).map(toTrigger),
-    runner: createTriggerRunnerLedger(ctx, sessions, persona, signals, fire.commit, hooks.isSessionBusy),
+    runner: createTriggerRunnerLedger(ctx, signals, fire.commit),
   };
 }

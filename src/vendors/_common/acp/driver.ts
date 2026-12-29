@@ -188,7 +188,6 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       this.busy(st) &&
       st.starting === null &&
       !st.stopRequested &&
-      entry.source === "user" &&
       !entry.rider &&
       !this.composer.isCommand(entry.text)
     );
@@ -210,6 +209,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     const entry: PendingEntry = {
       messageIds: [...ids],
       source: input.source,
+      admitNotice: input.admitNotice,
       text: input.text,
       prefixes: [...(input.prefixes ?? [])],
       resend: input.resend ?? false,
@@ -233,12 +233,13 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
         this.invalidInput(st, "ACP pending queue limit exceeded", ids);
         return { kind: "rejected" };
       }
+      if (input.admitNotice && this.isBusy(sessionId)) return { kind: "queued" };
       this.enqueuePending(st, entry);
       if (input.recovery) st.recoveryNote = true;
     }
     const proc = st.proc;
     if (
-      input.interruptIfBusy &&
+      (input.interruptIfBusy === "decision" || (input.interruptIfBusy && entry.source === "user")) &&
       proc &&
       this.#canSteerInterrupt(st, proc, entry) &&
       st.pending.some((e) => e.messageIds.some((id) => ids.includes(id)))

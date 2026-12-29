@@ -7,6 +7,7 @@ export interface WorkCapabilities {
   taskGraphs: "full";
   review?: boolean;
   triggerEvents?: boolean;
+  triggerDelivery?: boolean;
   takeover?: boolean;
   resourceClaims?: boolean;
   workerQueue?: boolean;

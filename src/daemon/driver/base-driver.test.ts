@@ -1,3 +1,4 @@
+import { PM_NOTICE_IDLE_MS } from "../../shared/limits.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { listActions } from "../actions/index.ts";
@@ -1005,6 +1006,13 @@ describe("PM group reminders through the shared delivery queue", () => {
   beforeEach(() => { f = groupReceiptFixture(); });
   afterEach(() => f.close());
 
+  function groupNotice(failure = false) {
+    const id = f.finish(failure);
+    f.db.run("UPDATE messages SET status='replied' WHERE session_id=? AND status='queued' AND id<? AND meta->>'event'='report'", f.pm.sessionId, id);
+    f.advance(PM_NOTICE_IDLE_MS);
+    return id;
+  }
+
   function sendAction(id: number) {
     const action = listActions(f.db).find(a => a.type === "session.send" && a.params.messageId === id);
     if (action?.type !== "session.send") throw new Error("Missing send action");
@@ -1016,7 +1024,7 @@ describe("PM group reminders through the shared delivery queue", () => {
     { failure: true, close: false }, { failure: true, close: true },
   ])("checks the PM's actual input after launch (failure=$failure close=$close)", async ({ failure, close }) => {
     const { ledger, db, pm } = f;
-    const id = f.finish(failure);
+    const id = groupNotice(failure);
     const action = sendAction(id);
     const promptFile = join(f.root, "prompt");
     writeFileSync(promptFile, "Check");
@@ -1055,7 +1063,7 @@ describe("PM group reminders through the shared delivery queue", () => {
 
   it("skips the old action and delivers the same notice with the new PM's opening brief", async () => {
     const { ledger, db, pm } = f;
-    const id = f.finish();
+    const id = groupNotice();
     const old = sendAction(id);
     ledger.renewSession(pm.pm.id);
     const { handoverId } = ledger.claimHandover()!;

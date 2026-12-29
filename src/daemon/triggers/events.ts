@@ -55,14 +55,14 @@ export function triggerBatch(maxPerHour = TRIGGER_MAX_PER_HOUR_DEFAULT) {
   let limited = 0;
   let due = Infinity;
 
-  function push(line: string, now: number) {
+  function push(line: string, now: number, immediate = false) {
     while (sent.length && sent[0]! <= now - TRIGGER_RATE_WINDOW_MS) sent.shift();
     if (sent.length >= maxPerHour) {
       limited++;
       return;
     }
     // Anchor on the first event so continuous output cannot postpone delivery forever.
-    if (due === Infinity) due = now + TRIGGER_COALESCE_WINDOW_MS;
+    if (due === Infinity) due = immediate ? now : now + TRIGGER_COALESCE_WINDOW_MS;
     const length = Buffer.byteLength(line) + (lines.length ? 1 : 0);
     if (lines.length >= TRIGGER_BATCH_MAX_LINES || bytes + length > TRIGGER_BATCH_MAX_BYTES) omitted++;
     else {

@@ -533,6 +533,11 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
     linear-gradient(to right, transparent, black calc(var(--more-left, 0) * var(--t-scroll-fade)), black calc(100% - var(--more-right, 0) * var(--t-scroll-fade)), transparent);
   mask-composite: intersect;
 }
+/* The message box shadow draws its rim 1px into the log. */
+[data-area="chat"] [role="log"][data-scrolls] {
+  mask-size: 100% calc(100% - var(--more-bottom, 0) * 1px);
+  mask-repeat: no-repeat;
+}
 /* The wheel over code or a chart still moves what it stands in. */
 [data-scrolls] [data-scrolls] { overscroll-behavior: auto; }
 /* The bar stands in the space at the end, so rows keep the edge of what is above them. */
@@ -1020,6 +1025,7 @@ button.t-set-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
 .t-box-body[data-files] textarea.t-input { flex-basis: auto; }
 .t-box-files { display: flex; min-height: var(--t-chip-height); max-height: 22dvh; flex-wrap: wrap; gap: 0.5rem; margin-left: -0.5rem; }
 .t-box textarea.t-input { min-height: 1.3125rem; }
+.t-box-body > textarea.t-input { mask-image: none; }
 /* WebKit needs both dimensions to keep keystroke layout inside the textarea. */
 .t-box textarea.t-input[data-single] { flex: none; field-sizing: fixed; width: 100%; height: 1lh; }
 /* WebKit can repaint only the cleared draft's width unless the textarea itself changes color. */

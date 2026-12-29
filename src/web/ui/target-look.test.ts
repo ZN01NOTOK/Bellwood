@@ -64,6 +64,18 @@ describe("target look", () => {
     expect(styles(".t-steps")["border-left"]).toBe("1.5px solid var(--t-hairline)");
   });
 
+  it("keeps scroll fades outside the desktop draft", () => {
+    expect(styles("[data-scrolls]")["mask-image"]).toContain("var(--more-bottom");
+    expect(styles(".t-box-body > textarea.t-input")["mask-image"]).toBe("none");
+  });
+
+  it("ends the conversation fade at the outer edge of the message box rim", () => {
+    const log = styles('[data-area="chat"] [role="log"][data-scrolls]');
+    expect(styles(".t-box")["box-shadow"]).toContain("0 0 0 1px");
+    expect(log["mask-size"]).toBe("100% calc(100% - var(--more-bottom, 0) * 1px)");
+    expect(log["mask-repeat"]).toBe("no-repeat");
+  });
+
   it("hands the wheel on from code and charts to the conversation around them", () => {
     expect(styles("[data-scrolls]")["overscroll-behavior"]).toBe("contain");
     expect(styles("[data-scrolls] [data-scrolls]")["overscroll-behavior"]).toBe("auto");

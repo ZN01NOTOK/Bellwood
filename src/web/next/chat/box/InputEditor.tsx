@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { useStore } from "zustand";
 import { HUB_COMPOSER_COMMANDS, MAX_MESSAGE_BYTES } from "../../../../shared/index.ts";
@@ -9,6 +9,8 @@ import type { ComposerSource, MenuItem, MenuKind } from "../../../composer-sugge
 import { detectComposerTrigger, WORKER_COMMAND } from "../../../composer-trigger.ts";
 import { useClient } from "../../../device-scope.tsx";
 import { ENDED_TARGET } from "../../../draft-owners.ts";
+import { SCROLL_ROUNDING_PX } from "../../../limits.ts";
+import { scrollRange } from "../../../scroll-ends.ts";
 import type { PendingMessage } from "../../../state.ts";
 import { TargetIconButton } from "../../../ui/button.tsx";
 import { TargetTextarea } from "../../../ui/input.tsx";
@@ -70,17 +72,41 @@ function useRefusedWords(pending: readonly PendingMessage[], draft: DraftSlot, i
   }, [pending, draft, isReplying]);
 }
 
+function showLastLine(text: HTMLTextAreaElement): number {
+  const bottom = scrollRange(text);
+  if (text.scrollTop < bottom) text.scrollTop = bottom;
+  return bottom;
+}
+
 function useInputRows(field: RefObject<HTMLTextAreaElement | null>, value: string) {
   const isComposing = useRef(false);
   const [heldSingle, setHeldSingle] = useState<boolean | null>(null);
+  const pinnedTop = useRef<number | null>(null);
+  const onScroll = () => {
+    const text = field.current!;
+    // A scroll from the last resize can arrive after the next reflow during a drag.
+    if (pinnedTop.current !== null && Math.abs(text.scrollTop - pinnedTop.current) <= SCROLL_ROUNDING_PX) return;
+    pinnedTop.current = scrollRange(text) - text.scrollTop <= SCROLL_ROUNDING_PX ? text.scrollTop : null;
+  };
+  const followEnd = useCallback(() => {
+    const text = field.current;
+    if (!text || isComposing.current || text.selectionStart !== text.value.length) return;
+    pinnedTop.current = showLastLine(text);
+  }, [field]);
+  const onResize = useCallback(() => {
+    if (pinnedTop.current !== null) followEnd();
+  }, [followEnd]);
   const hasBreak = value.includes("\n");
-  const wraps = useComposerSoftWrap(field, hasBreak || heldSingle !== null ? "" : value.slice(0, MAX_MESSAGE_BYTES));
+  const wraps = useComposerSoftWrap(field, hasBreak || heldSingle !== null ? "" : value.slice(0, MAX_MESSAGE_BYTES), onResize);
   const single = heldSingle ?? !(hasBreak || wraps);
+  useLayoutEffect(() => {
+    if (!single && heldSingle === null && document.activeElement === field.current) followEnd();
+  }, [field, followEnd, heldSingle, single, value]);
   const composition = (active: boolean) => {
     isComposing.current = active;
     setHeldSingle(active ? single : null);
   };
-  return { isComposing, single, composition };
+  return { isComposing, single, composition, onScroll };
 }
 
 interface InputEditorProps {
@@ -117,7 +143,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const { isComposing, single, composition } = useInputRows(field, value);
+  const { isComposing, single, composition, onScroll } = useInputRows(field, value);
   const caret = useRef<number | null>(null);
   const caretBeforePick = useRef<number | null>(null);
   const isAllSelected = useRef(false);
@@ -207,7 +233,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
       caret.current = null;
       if (mayTakeFocus(text)) text.focus({ preventScroll: true });
       text.setSelectionRange(text.value.length, text.value.length);
-      text.scrollTop = text.scrollHeight;
+      showLastLine(text);
       setCursor(text.value.length);
     } else if (caret.current !== null) {
       text.setSelectionRange(caret.current, caret.current);
@@ -356,6 +382,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
             }}
             onCompositionStart={() => composition(true)}
             onCompositionEnd={() => composition(false)}
+            onScroll={onScroll}
             onBlur={() => composition(false)}
             onPaste={(event) => {
               if (event.clipboardData.files.length === 0) return;

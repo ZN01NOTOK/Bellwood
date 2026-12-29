@@ -8,7 +8,7 @@ interface LineMeasure {
   measure(value: string): number;
 }
 
-export function useComposerSoftWrap(target: RefObject<HTMLElement | null>, value: string): boolean {
+export function useComposerSoftWrap(target: RefObject<HTMLElement | null>, value: string, onResize?: () => void): boolean {
   const [line, setLine] = useState<LineMeasure | null>(null);
   useEffect(() => {
     const node = target.current;
@@ -16,6 +16,7 @@ export function useComposerSoftWrap(target: RefObject<HTMLElement | null>, value
     let context: CanvasRenderingContext2D | null = null;
     const observer = new ResizeObserver(([entry]) => {
       if (!entry || entry.contentRect.width <= 0) return;
+      onResize?.();
       const canvas = context ??= document.createElement("canvas").getContext("2d");
       if (!canvas) return;
       const { fontStyle, fontWeight, fontSize, fontFamily } = getComputedStyle(node);
@@ -24,7 +25,7 @@ export function useComposerSoftWrap(target: RefObject<HTMLElement | null>, value
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [target]);
+  }, [target, onResize]);
   if (line === null || value === "") return false;
   if (value.length > COMPOSER_WRAP_PROBE_CHARS && line.measure(value.slice(0, COMPOSER_WRAP_PROBE_CHARS)) > line.width) return true;
   return line.measure(value) > line.width;

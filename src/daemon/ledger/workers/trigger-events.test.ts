@@ -71,7 +71,7 @@ it("binds the first brief and each valid report once, after the group entry and 
   f.end(workerId);
   const id = f.db.get<{ id: number }>("SELECT message_id id FROM task_group_events WHERE kind='report'")!.id;
   const source = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND sender='agent'", workerId)!;
-  w.write(p => insertReport(w, p, context.workerRow(w, workerId)!, brief, reportMessageOf(w, source.id)));
+  w.write(p => insertReport(w, p, context.workerRow(w, workerId)!, brief, reportMessageOf(w, f.sessionOf(workerId), source.id)));
   expect(facts.slice(1)).toMatchObject([{ ...common, kind: "report", sourceId: String(id), sourceMessageId: id, status: "done", reportedCommit: sha, prUrl }]);
   expect(sends(id)).toMatchObject([{ params: { sessionId: f.pm.sessionId } }]);
   f.hub("worker.send", { workerId, text: "more" });

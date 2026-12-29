@@ -44,8 +44,9 @@ export function insertTurnFailed(
     : `\n\n【系统】它上一轮的回复当时因为后台命令还在跑被扣着，没交给你，原样附在下面：\n\n${heldReply.text}`);
   const detailBody = failureBody + heldNote;
   const vendor = workerSession(w, worker).vendor;
+  const plain = expectsPlainText(w.db, worker);
   const line = {
-    ...(ordinaryWorker(w.db, worker.id) && { files: [...deliveryFiles(options.partial), ...deliveryFiles(heldReply)] }),
+    ...(ordinaryWorker(w.db, worker.id) && { files: [...deliveryFiles(options.partial, plain), ...deliveryFiles(heldReply, plain)] }),
     ...(options.partial && { reportMeta: { sourceMessageId: options.partial.id } }),
     event: "turn_failed" as const, status: null, summary: reason, turnMessageId, turnId,
     trigger: stoppedByUser ? undefined : { kind: "turn-failed" as const },
@@ -94,13 +95,9 @@ export const lastAgentMessageId = (w: WorkersCtx, sessionId: SessionId, turnStar
   )!.id;
 
 export const lastAgentTextMessage = (w: WorkersCtx, sessionId: SessionId, turnStart: number): ReportMessage | null =>
-  toReportMessage(
-    w.db.get<ReportMessageRow>(
-      `SELECT id, text, meta FROM messages WHERE session_id = ? AND sender = 'agent' AND kind = 'text' AND id > ? ORDER BY id DESC LIMIT 1`,
-      sessionId,
-      turnStart,
-    ),
-  );
+  reportMessageOf(w, sessionId, w.db.get<{ id: number | null }>(
+    "SELECT max(id) id FROM messages WHERE session_id=? AND sender='agent' AND kind='text' AND id>?", sessionId, turnStart,
+  )!.id);
 
 function scheduleHeadReconcile(w: WorkersCtx, p: Pending, worker: WorkerDbRow): void {
   if (worker.workspace !== "worktree" || worker.review_json !== null || worker.base_commit === null) return;
@@ -123,11 +120,11 @@ export function insertReport(
   turnMessageId: MessageId,
   reportMessage: ReportMessage | null,
   note: string | null = null,
-  opts?: { turnId?: TurnId; hasPendingFollowup?: boolean; reviewVerified?: ReviewVerifyResult; infoNote?: string },
+  opts?: { turnId?: TurnId; wait?: "direct" | "release"; hasPendingFollowup?: boolean; reviewVerified?: ReviewVerifyResult; infoNote?: string },
 ): void {
   const text = reportMessage?.text ?? "";
   const review = parseReviewTarget(worker.review_json);
-  const empty = text.trim() === "" ? missingBody(w.db, worker, opts?.turnId) : undefined;
+  const empty = text.trim() === "" ? missingBody(w.db, worker, opts?.turnId, opts?.wait === "release") : undefined;
   const ordinary = !review && ordinaryWorker(w.db, worker.id);
   const pending = ordinary && hasPendingQuestion(w.db, worker);
   if (pending && opts?.turnId && empty?.summary === "" && !note && !opts.infoNote) {
@@ -136,7 +133,8 @@ export function insertReport(
       "UPDATE messages SET meta=json_set(coalesce(meta,'{}'),'$.pendingTurn',?) WHERE id=?", opts.turnId, input);
     return;
   }
-  const parsed = ordinary && expectsPlainText(w.db, worker)
+  const plain = ordinary && expectsPlainText(w.db, worker);
+  const parsed = plain
     ? { kind: "unformatted" as const, summary: firstLineSummary(text) } : parseWorkerReport(text, review?.independent);
   const reply = text.trim() === "" ? empty?.text ?? NO_REPLY_TEXT : text;
   const body = opts?.infoNote === undefined ? reply : `${opts.infoNote}\n\n${reply}`;
@@ -183,8 +181,8 @@ export function insertReport(
   const report = { ...line, reportMeta, trigger: trigger() };
   if (graphHandling?.handled !== true) {
     const deliver = note === null ? body : `${note}\n\n${body}`;
-    const files = ordinary && !evidence ? deliveryFiles(reportMessage) : undefined;
-    insertLine(w, p, worker, { ...report, turnId: opts?.turnId, deliver, pending, files });
+    const files = ordinary ? deliveryFiles(reportMessage, plain, parsed) : undefined;
+    insertLine(w, p, worker, { ...report, turnId: opts?.turnId, deliver, pending: pending || opts?.wait === "direct", files });
     return;
   }
   if (graphHandling.outcome === "verify") {
@@ -207,8 +205,10 @@ export function insertReport(
   scheduleHeadReconcile(w, p, worker);
 }
 
-export const reportMessageOf = (w: WorkersCtx, id: MessageId | null): ReportMessage | null =>
-  id === null ? null : toReportMessage(w.db.get<ReportMessageRow>("SELECT id, text, meta FROM messages WHERE id = ?", id));
+export const reportMessageOf = (w: WorkersCtx, sessionId: SessionId, id: MessageId | null): ReportMessage | null =>
+  id === null ? null : toReportMessage(w.db.get<ReportMessageRow>(
+    `SELECT m.id,m.text,m.meta FROM messages m JOIN agent_sessions s ON s.id=m.session_id
+     WHERE m.id=? AND s.id=? AND m.worker_id=s.worker_id AND m.conversation_id=s.conversation_id AND m.sender='agent' AND m.kind='text'`, id, sessionId));
 
 export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundWaitRecord, release: WaitRelease): void {
   const session = getAgentSession(w.db, wait.sessionId);
@@ -230,11 +230,11 @@ export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundW
   if (release.kind === "process_exited" && release.reason !== "idle") {
     const reason = release.reason === "interrupt" ? interruptReason(release.stopSource) : release.failureReason;
     if (!wait.directChat || ordinaryWorker(w.db, worker.id)) insertTurnFailed(w, p, worker, turnMessageId, [], reason, {
-      stoppedByUser: release.stopSource === "user", turnId: wait.turnId, heldReply: reportMessageOf(w, wait.draftMessageId),
+      stoppedByUser: release.stopSource === "user", turnId: wait.turnId, heldReply: reportMessageOf(w, session.id, wait.draftMessageId),
     });
     return;
   }
-  const reply = reportMessageOf(w, wait.draftMessageId);
+  const reply = reportMessageOf(w, session.id, wait.draftMessageId);
   if (wait.directChat && quietDirect(w.db, worker, reply)) {
     if (ordinaryWorker(w.db, worker.id)) quietReply(w.db, reply);
     return;
@@ -244,6 +244,6 @@ export function deliverHeldReportIn(w: WorkersCtx, p: Pending, wait: BackgroundW
   const infoNote = release.kind === "restart" && wait.activeCount === 0
     ? "【系统】后台命令已结束，守护进程在模型继续前重启了；下面是模型重启前的回复。" : undefined;
   insertReport(w, p, worker, turnMessageId, reply, note, {
-    turnId: wait.turnId, hasPendingFollowup: pendingFollowup, ...(infoNote === undefined ? {} : { infoNote }),
+    turnId: wait.turnId, wait: "release", hasPendingFollowup: pendingFollowup, ...(infoNote === undefined ? {} : { infoNote }),
   });
 }

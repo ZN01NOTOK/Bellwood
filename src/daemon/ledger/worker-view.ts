@@ -82,7 +82,7 @@ function reportText(db: LedgerContext["db"], worker: WorkerDbRow, n: number | "l
   const { ordinary, natural, body } = readReport(worker, row.text, meta, isOrdinary);
   const text = meta.directChatSummary == null ? body : `${meta.directChatSummary}\n\n${body}`;
   if (!ordinary) return { id: row.id, text };
-  const source = reportFiles(db, row, meta, natural);
+  const source = reportFiles(db, row.id, meta, body);
   const parsed = natural ? null : parseWorkerReport(body);
   const report = parsed?.kind === "ok" ? parsed.report : null;
   const links = natural ? body : report?.files ?? "";

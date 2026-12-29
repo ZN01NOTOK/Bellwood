@@ -1,4 +1,3 @@
-import { workerResultAnchor } from "../../shared/worker-result-key.ts";
 import { sentFilesOf } from "../../shared/sent-files.ts";
 import type { Db } from "../store/index.ts";
 import type { WorkerMessageMeta } from "../../shared/domain.ts";
@@ -18,19 +17,14 @@ export const reportOwner = `m.sender='system' AND m.conversation_id=w.pm_convers
   AND ((m.session_id IS NULL AND m.status IS NULL) OR EXISTS (SELECT 1 FROM agent_sessions s
     WHERE s.id=m.session_id AND s.pm_id=w.pm_id AND s.role='pm' AND s.conversation_id=m.conversation_id))`;
 
-export function reportFiles(db: Db, receipt: { id: number; dedupe_key: string }, meta: WorkerMessageMeta, natural: boolean) {
-  if (natural && (meta.resultTurn !== undefined || "files" in meta)) {
-    return { id: receipt.id, files: sentFilesOf({ meta }) };
-  }
-  if (!meta.sourceMessageId || meta.sourceMessageId >= receipt.id) return;
-  const input = workerResultAnchor(meta.workerId, "report", receipt.dedupe_key, meta);
-  const source = db.get<{ id: number; meta: string | null }>(
-    `SELECT m.id,m.meta FROM messages m JOIN turns t ON t.reply_message_id=m.id AND t.session_id=m.session_id
-     WHERE m.id=? AND m.worker_id=? AND m.conversation_id=? AND m.sender='agent' AND m.kind='text'
-       AND t.conversation_id=m.conversation_id AND t.outcome='ok'
-       AND (t.id=? OR (? IS NULL AND (m.id=? OR t.id=(
-         SELECT max(i.turn_id) FROM turn_inputs i JOIN turns r ON r.id=i.turn_id
-         WHERE i.message_id=? AND i.taken_at IS NOT NULL AND r.outcome='ok' AND r.reply_message_id<?))))`,
-    meta.sourceMessageId, meta.workerId, meta.workerConversationId, meta.resultTurn ?? null, meta.resultTurn ?? null, input, input, receipt.id);
-  if (source) return { id: source.id, files: sentFilesOf({ meta: parseMessageMeta("text", source.meta) }) };
+export function reportFiles(db: Db, receiptId: number, meta: WorkerMessageMeta, body: string) {
+  if ("files" in meta) return { id: receiptId, files: sentFilesOf({ meta }) };
+  const id = meta.sourceMessageId;
+  if (!id || !Number.isSafeInteger(id) || id >= receiptId) return;
+  const source = db.get<{ text: string; meta: string | null }>(
+    `SELECT text,meta FROM messages WHERE id=? AND worker_id=? AND conversation_id=? AND sender='agent' AND kind='text'`,
+    id, meta.workerId, meta.workerConversationId);
+  // A wake reply can outlive its turn, and the PM receipt can prepend a system note.
+  if (!source || (body !== source.text && !(body.startsWith("【系统】") && body.endsWith(`\n\n${source.text}`)))) return;
+  return { id, files: sentFilesOf({ meta: parseMessageMeta("text", source.meta) }) };
 }

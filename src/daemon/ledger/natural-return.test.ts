@@ -261,3 +261,54 @@ it("retains an observed branch PR in numbered reports and completed history afte
   f.db.run("UPDATE messages SET meta=json_remove(meta,'$.resultTurn'),dedupe_key=substr(dedupe_key,1,instr(dedupe_key,':turn:')-1) " + key);
   check(null);
 });
+
+it("delivers a direct attachment without settling the pending assignment or replacing its draft", async () => {
+  const worker = fresh();
+  const { id } = worker;
+  const path = join(f.folder, "chat.txt").replaceAll("\\", "/");
+  writeFileSync(path, "chat");
+  f.begin(id);
+  f.emit(id, { type: "background.changed", count: 1, at: f.now() });
+  text(id, "Held draft");
+  f.end(id);
+  direct(worker, `[shared](<${path}>)`);
+  await f.ledger.settleDriverEvents();
+  expect(f.hub("worker.show", { workerId: id, report: 1 }).data.deliverables).toMatchObject([{ label: "shared" }]);
+  expect(currentWorkerResult(f.db, id).outcome).toBe("cancelled");
+  expect(f.db.get("SELECT 1 FROM turn_background_waits")).toBeDefined();
+  f.emit(id, { type: "background.changed", count: 0, at: f.now() });
+  f.emit(id, { type: "turn.started", at: f.now() });
+  f.end(id, { messageIds: [] });
+  f.end(id, { messageIds: [] });
+  expect(reports()).toHaveLength(2);
+  expect(currentWorkerResult(f.db, id).report?.summary).toBe("Held draft");
+});
+
+it.each(["edit", "pr", "chat", "both"])("attributes only work in the held turn and its wakes: %s", async mode => {
+  const { id, workerConversationId } = fresh();
+  const pr = "https://example.org/org/repo/pull/42";
+  const observe = (url: string) => observeBranchResult(f.db, f.sessionOf(id), f.folder, "feature", "base", new AbortController().signal, async () => url);
+  f.db.run("UPDATE workers SET workspace='worktree', worktree_path=?, branch='feature', base_commit='base' WHERE id=?", f.folder, id);
+  f.begin(id);
+  if (mode === "both") await observe(pr);
+  f.emit(id, { type: "background.changed", count: 1, at: f.now() });
+  f.end(id);
+  const chat = mode === "chat" || mode === "both";
+  const messageIds = chat ? [f.ledger.postUserMessage({ conversationId: workerConversationId, clientId: "chat", text: "Read" }).messageId] : [];
+  if (messageIds.length) {
+    for (const type of ["message.delivered", "message.processing"] as const) f.emit(id, { type, messageIds, at: f.now() });
+  } else f.emit(id, { type: "turn.started", at: f.now() });
+  if (mode !== "pr") f.emit(id, { type: "agent.tool", uuid: "edit", toolUseId: "edit", name: "Write", input: { file_path: "/hidden" }, at: f.now() });
+  if (mode !== "edit") await observe(chat ? pr + "1" : pr);
+  f.end(id, { messageIds });
+  f.emit(id, { type: "background.changed", count: 0, at: f.now() });
+  f.emit(id, { type: "turn.started", at: f.now() });
+  f.end(id, { messageIds: [] });
+  expect(reports()).toHaveLength(1);
+  const shown = f.hub("worker.show", { workerId: id, report: 1 });
+  expect(shown.text).toContain(mode === "chat" ? "异常" : mode === "edit" ? "有文件写入记录" : pr);
+  expect(shown.text).not.toContain("hidden");
+  expect(shown.data.deliverables).toBeUndefined();
+  expect(shown.data.prUrl).toBe(mode === "pr" || mode === "both" ? pr : undefined);
+  expect(currentWorkerResult(f.db, id).outcome).toBe(mode === "chat" ? "cancelled" : "ended");
+});

@@ -187,12 +187,13 @@ function onTurnOutcome(
   const directInput = isDirectChat(w, worker.worker_conversation_id, ids);
   const directChat = isDirectChatTurn(w, worker, ids) || (ids.length === 0 && waiting?.directChat === true);
   const reply = outcome.event === "report"
-    ? reportMessageOf(w, turn?.replyMessageId ?? null) ??
-      (settlement?.previousRun && facts != null ? lastAgentTextMessage(w, session.id, facts.turnStart) : null)
+    ? reportMessageOf(w, session.id, turn?.replyMessageId ?? null) ??
+      (settlement?.previousRun && turn?.replyMessageId == null && facts != null ? lastAgentTextMessage(w, session.id, facts.turnStart) : null)
     : null;
   const ordinary = ordinaryWorker(w.db, workerId);
+  const duringWait = ordinary && waiting !== null && directInput && directChat;
   const quiet = directChat && (outcome.event === "turn_failed" ? !ordinary || stopSource === "user"
-    : quietDirect(w.db, worker, reply, waiting !== null && turn?.cause !== "self"));
+    : quietDirect(w.db, worker, reply, duringWait));
   if (quiet && event.type === "driver.error") return;
   p.after.push(() => { w.turnStarts.delete(session.id); });
 
@@ -215,10 +216,10 @@ function onTurnOutcome(
       w.backgroundWaits.releaseIn(p, session.id, { kind: "continued" });
     }
     // The PM never saw a draft held across a vendor-started wake turn, so the failure carries it.
-    const heldReply = waiting !== null && turn?.cause === "self" ? reportMessageOf(w, waiting.draftMessageId) : null;
+    const heldReply = waiting !== null && turn?.cause === "self" ? reportMessageOf(w, session.id, waiting.draftMessageId) : null;
     if (!quiet && turnMessageId !== null) insertTurnFailed(w, p, worker, turnMessageId, outcome.messageIds, outcome.reason, {
       stoppedByUser: stopSource === "user", heldReply, turnId: resultTurn,
-      partial: ordinary ? reportMessageOf(w, turn?.replyMessageId ?? null) : null,
+      partial: ordinary ? reportMessageOf(w, session.id, turn?.replyMessageId ?? null) : null,
     });
     return;
   }
@@ -226,6 +227,12 @@ function onTurnOutcome(
   if (turn === undefined || turn.outcome !== "ok" || settlement === undefined) return;
   if (facts !== null && onlyManualCompact(w, session, facts.turnStart)) {
     markMaintenance(w.db, worker.id, turn.id);
+    return;
+  }
+  if (duringWait) {
+    markBackground(w, p, session.id);
+    if (quiet) return quietReply(w.db, reply);
+    if (turnMessageId !== null) insertReport(w, p, worker, turnMessageId, reply, null, { turnId: turn.id, wait: "direct" });
     return;
   }
   const background: BackgroundAtReply = facts?.background ?? { activeCount: facts?.waitingForBackground ? 1 : 0, tasks: [] };

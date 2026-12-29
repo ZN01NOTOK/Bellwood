@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -96,4 +97,33 @@ it.each(["new", "repeated"])("rejects a different file version on a %s input, in
   expect.soft(show(1)).toBeUndefined();
   point(source);
   expect(show(1)?.[0]).toMatchObject({ id: original, origin: { messageId: source, index: 1 } });
+});
+
+it("keeps only structured file-field links from a later wake, including after turns expire", async () => {
+  const { id } = f.hub("worker.start", { title: "Check", task: "Read", noWorktree: true }).data.worker;
+  const path = join(f.folder, "wake.txt").replaceAll("\\", "/");
+  writeFileSync(path, "wake");
+  writeFileSync(path + ".txt", "private");
+  f.begin(id);
+  f.emit(id, { type: "background.changed", count: 1, at: f.now() });
+  f.emit(id, { type: "agent.text", uuid: "draft", text: "Waiting", at: f.now() });
+  f.end(id);
+  f.emit(id, { type: "background.changed", count: 0, at: f.now() });
+  f.emit(id, { type: "turn.started", at: f.now() });
+  const text = `[body](<${path}>) [private](<${path}.txt>)\n\n=== 汇报 ===\n状态: 做完了\n摘要: OK\n文件: [public](<${pathToFileURL(path).href}>)\n=== 汇报结束 ===`;
+  f.emit(id, { type: "agent.text", uuid: "wake", text, at: f.now() });
+  f.end(id, { messageIds: [] });
+  await f.ledger.settleDriverEvents();
+  const result = currentWorkerResult(f.db, id);
+  const receipt = f.ledger.getMessage(result.id!)!;
+  const source = f.ledger.getMessage(result.report!.sourceMessageId!)!;
+  const files = sentFilesOf(source);
+  const index = files.findIndex(file => file.href === pathToFileURL(path).href);
+  expect(index).toBeGreaterThan(0);
+  expect(sentFilesOf(receipt)).toEqual([files[index]]);
+  const show = () => f.hub("worker.show", { workerId: id, report: 1 }).data.deliverables;
+  expect(show()).toMatchObject([{ label: "public", id: files[index]!.id, origin: { messageId: receipt.id, index: 0 } }]);
+  f.db.run("DELETE FROM turns");
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.files') WHERE id=?", receipt.id);
+  expect(show()).toMatchObject([{ label: "public", id: files[index]!.id, origin: { messageId: source.id, index } }]);
 });

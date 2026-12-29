@@ -110,7 +110,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     group: "status",
     cli: "status",
     summary: "查看身份、项目和没了结的结果",
-    usage: `  ${hub} status [--after <消息编号>]                          身份、项目和没了结的结果，按消息编号翻页`,
+    usage: `  ${hub} status [--after <消息编号>]                          身份、项目和没了结的结果，从新到旧翻页`,
     allowedFlags: ["after"],
     minPositionals: 0,
     maxPositionals: 0,
@@ -118,7 +118,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
   cmdEntry({
     id: "ack", category: "core", group: "ack", cli: "ack",
     summary: "停止提醒已收下的结果",
-    usage: `  ${hub} ack <消息编号…>                                    只停止提醒，不代表验收`,
+    usage: `  ${hub} ack <消息编号…>                                    停止提醒已收下的结果，不代表验收。续发或收工通常会自动跟进`,
     allowedFlags: [], minPositionals: 1, maxPositionals: null, positionalHint: "<消息编号…>",
   }),
   cmdEntry({

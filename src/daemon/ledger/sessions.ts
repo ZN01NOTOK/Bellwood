@@ -1,3 +1,4 @@
+import { recoverLegacyResults } from "./pm-results.ts";
 import { enqueueSystemWakeupIn } from "./system-wakeups.ts";
 import { createStreamChannel } from "./stream-channel.ts";
 import { sanitizeAgentText } from "../../shared/agent-text.ts";
@@ -544,6 +545,7 @@ export function createLedgerSessions(
   };
 
   const recoverAfterRestart = (recoverTurns: (p: Pending) => RecoveryResend[], afterResends: (p: Pending) => void) => write((p) => {
+    recoverLegacyResults(db);
     clearBackgroundTasks(ctx, p);
     db.run(`UPDATE pm_agenda_cursors SET last_message_id=NULL WHERE last_message_id IN
       (SELECT id FROM messages WHERE status='delivered')`);

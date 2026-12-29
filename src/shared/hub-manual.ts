@@ -153,9 +153,19 @@ export const HUB_MANUAL: readonly HubCapability[] = [
   },
   {
     id: "status",
+    title: "状态",
+    commands: ["status", "ack"],
+    seats: ["pm"],
+    usage: () => `\`${HUB} status\` / \`${HUB} ack <消息号…>\``,
+    what: "查项目和没了结的结果。",
+    when: "按需确认，停止提醒。",
+    visible: "原文保留。",
+  },
+  {
+    id: "side-chat-status",
     title: "看自己",
     commands: ["status"],
-    seats: ["pm", "side_chat"],
+    seats: ["side_chat"],
     usage: () => `\`${HUB} status\``,
     what: "看你是谁、项目、文件夹和活跃的任务图。",
     when: "系统说设置刚更新过，或拿不准现在的项目和文件夹时。",
@@ -188,16 +198,6 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     what: "在项目底部独立终端里跑命令、读输出、发按键或输入、关终端，不绑在当前对话轮次上。",
     when: "命令要等外部浏览器登录回调、交互确认，或要跨对话轮次保活时；普通短命令直接用自带 shell 工具。",
     visible: "对话底部的终端栏亮绿点，用户点开就能实时看输出并直接输入接管。",
-  },
-  {
-    id: "ack",
-    title: "结果跟进",
-    commands: ["ack"],
-    seats: ["pm"],
-    usage: () => `\`${HUB} ack <消息编号…>\``,
-    what: "只停止提醒，不代表验收。续发和收工通常会自动跟进。",
-    when: "收工后才到的结果、一次性触发器结果等需要单独确认时。没了结的结果可用 hub status [--after <消息编号>] 查。",
-    visible: "原消息保留。",
   },
 ];
 

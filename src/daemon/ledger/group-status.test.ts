@@ -130,13 +130,21 @@ it("keeps idle groups out of status and delivers user closures on background bat
   const user = f.ledger.postUserMessage({ conversationId: f.pm.conversation.id, clientId: "user", text: "进展" });
   expect(f.ledger.deliverySuffix!(f.pm.sessionId, [user.messageId]).agenda).toBeUndefined();
   f.ledger.endWorkerConversation(b.workerConversationId);
-  const messageId = notices()[0]!.id;
-  const batch = () => f.ledger.deliverySuffix!(f.pm.sessionId, [messageId]);
+  const c = start("c");
+  f.ledger.endWorkerConversation(c.workerConversationId);
+  const messageIds = notices().map(m => m.id);
+  expect(messageIds).toHaveLength(2);
+  const messageId = messageIds.at(-1)!;
+  const batch = () => f.ledger.deliverySuffix!(f.pm.sessionId, messageIds);
   const footer = batch().agenda!;
-  expect(footer.text).toContain(`用户已收工 Worker #${a.id}`);
-  expect(batch().priority?.text.trim()).toBe("G1 最后一名 Worker 已收工，组仍未收工。");
-  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [messageId], at: f.now(), agenda: { messageId, footer } });
+  expect(footer.text).toBe(`用户已收工 Worker #${a.id}。`);
+  expect(batch().priority?.text.match(/G\d+ 最后一名 Worker 已收工，组仍未收工。/gu)).toEqual([
+    "G1 最后一名 Worker 已收工，组仍未收工。", "G2 最后一名 Worker 已收工，组仍未收工。",
+  ]);
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds, at: f.now(), agenda: { messageId, footer } });
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.processing", messageIds, at: f.now() });
   expect(batch().agenda).toBeUndefined();
-  expect(idle()).toEqual([a.taskGroup]);
+  expect(batch().priority).toBeUndefined();
+  expect(idle()).toHaveLength(2);
   expect(f.hub("status", {}).text).not.toMatch(/G1|Export|任务组/);
 });

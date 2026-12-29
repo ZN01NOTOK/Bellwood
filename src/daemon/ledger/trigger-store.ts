@@ -72,8 +72,6 @@ export function createTriggerOnceIn(db: Db, pmId: PmId, clientId: string, args: 
 }
 
 export function deleteTriggerIn(db: Db, id: TriggerId, now: number) {
-  db.run(`UPDATE messages SET meta=json_set(meta,'$.once',json('true')) WHERE id IN
-    (SELECT last_message_id FROM triggers WHERE id=? AND once=1) AND meta->>'$.event'='trigger.fire'`, id);
   db.run("DELETE FROM triggers WHERE id = ?", id);
   const receipt = db.get<{ pm_id: number }>("UPDATE trigger_create_requests SET removed_at = ? WHERE trigger_id = ? RETURNING pm_id", now, id);
   if (receipt) trimRemovedReceipts(db, receipt.pm_id);
@@ -145,9 +143,6 @@ END;`);
 
 /** True when an enabled trigger is linked to task graph `g`: its delivery waits on the trigger instead of on the PM. */
 export const GRAPH_TRIGGER_SQL = "EXISTS (SELECT 1 FROM triggers tr WHERE tr.graph_id = g.id AND tr.enabled = 1)";
-
-/** True when an enabled trigger is linked to Worker `w`: its report waits on the trigger instead of on the PM. */
-export const WORKER_TRIGGER_SQL = "EXISTS (SELECT 1 FROM triggers tr WHERE tr.worker_id = w.id AND tr.enabled = 1)";
 
 /** The newest enabled trigger linked to each graph. */
 export function graphTriggersOf(db: Db, graphIds: readonly TaskGraphId[]): Map<TaskGraphId, { triggerId: TriggerId; name: string }> {

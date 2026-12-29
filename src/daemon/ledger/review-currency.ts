@@ -42,8 +42,12 @@ export function wakeForReplacedReviewIn(
 ): void {
   const row = ctx.db.get<{ worker_id: number; title: string; evidence_json: string }>(
     `SELECT w.id worker_id,w.title,r.evidence_json ${RESULT} AND json_extract(r.evidence_json,'$.verification')='verified' AND ${REPLACED}`, notice.id);
-  const session = row && (notice.status === "processing" || !reviewMovedOn(ctx.db, notice.id)) ? currentSession(notice.conversationId) : null;
-  if (!row || !session) return;
+  if (!row) return;
+  const taken = notice.status === "processing" || ctx.db.get(
+    "SELECT 1 FROM turn_inputs WHERE message_id=? AND taken_at IS NOT NULL", notice.id);
+  if (!taken && reviewMovedOn(ctx.db, notice.id)) return;
+  const session = currentSession(notice.conversationId);
+  if (!session) return;
   const { sha, reportedVerdict } = JSON.parse(row.evidence_json) as ReviewEvidence;
   const show = `${HUB_COMMAND} worker show ${row.worker_id}`;
   enqueueSystemWakeupIn(ctx, p, session, {

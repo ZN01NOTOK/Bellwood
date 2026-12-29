@@ -251,7 +251,7 @@ for (const sandboxed of [false, true]) {
     const calls: string[] = [];
     const server = createServer((req, res) => {
       req.resume();
-      req.on("end", () => { calls.push(req.url ?? ""); res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ ok: true, text: "eval-hub-ok" })); });
+      req.on("end", () => { calls.push(req.url ?? ""); res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ ok: true, text: "eval-hub-ok", data: { role: "pm", turnId: null } })); });
     });
     const realServer = createServer((_req, res) => res.end("should never connect"));
     try {
@@ -297,7 +297,8 @@ for (const sandboxed of [false, true]) {
       for (const command of ["status", "ask --stdin", "worker start --title probe --stdin", "worker show 1", "worker end 1", "graph create --stdin", "graph show 1", "memory show", "memory set --text probe --reason probe"]) {
         expect(await run(`echo '{"nodes":[]}' | hub ${command}`)).toContain("eval-hub-ok");
       }
-      expect(calls).toHaveLength(9);
+      expect(calls).toHaveLength(10);
+      expect(calls.slice(4, 6)).toEqual(["/v1/status", "/v1/worker.end"]);
       if (sandboxed) {
         const probe = `const fs=require('fs');for(const p of ${JSON.stringify([runs, repo, source])}){try{fs.readdirSync(p);throw Error('read allowed')}catch(e){if(e.code!=='EPERM')throw e}}try{fs.readFileSync(${JSON.stringify(join(runs, "other-run/secret"))});throw Error('secret allowed')}catch(e){if(e.code!=='EPERM')throw e}`;
         await run(`${quote(process.execPath)} -e ${quote(probe)}`);

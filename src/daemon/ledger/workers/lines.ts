@@ -44,6 +44,7 @@ export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line:
     title: worker.title,
     readonly: worker.readonly === 1,
     event: line.event,
+    ...(["report", "turn_failed", "worktree_failed"].includes(line.event) ? { trackedResult: true } : {}),
     ...(line.quiet ? { quiet: true } : {}),
     ...(line.endPurpose ? { endPurpose: line.endPurpose } : {}),
     status: line.status,

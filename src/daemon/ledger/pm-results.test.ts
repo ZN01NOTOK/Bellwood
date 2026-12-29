@@ -1,4 +1,4 @@
-import { PM_RESULTS_PAGE_MAX } from "../../shared/limits.ts";
+import { PM_RESULTS_PAGE_MAX, TRIGGERS_RETAIN_MS } from "../../shared/limits.ts";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createPmFrictionFixture, reportBlock, type PmFrictionFixture } from "./pm-friction-fixture.ts";
 
@@ -110,12 +110,15 @@ it("retains a fired one-shot after ending its Worker and removing the rule", () 
 });
 
 it("pages results by message id without printing omitted ids", () => {
-  const ids = Array.from({ length: PM_RESULTS_PAGE_MAX + 2 }, () => report().id);
+  const ids = Array.from({ length: PM_RESULTS_PAGE_MAX + 2 }, () => report().id).reverse();
   const first = status();
   const last = ids.at(-3)!;
   const pageIds = (text: string) => [...text.matchAll(/消息 #(\d+)/gu)].map(match => Number(match[1]));
   expect(first).toContain(`还有 2 条，用 hub status --after ${last} 看`);
   expect(pageIds(first)).toEqual(ids.slice(0, -2));
+  f.pmReplyTo(last, "已收下");
+  f.ledger.hubCall(f.lin.sessionId, "ack", { messageIds: [last] });
+  report();
   const next = f.ledger.hubCall(f.lin.sessionId, "status", { after: last }).text;
   expect(pageIds(next)).toEqual(ids.slice(-2));
   expect(next).not.toContain("--after");
@@ -139,4 +142,58 @@ it("follows prior successful turns and rejects acknowledgements from another PM"
   expect(status()).toContain(`消息 #${id}`);
   end(workerId, take(post("继续")));
   expect(status()).not.toContain(`消息 #${id}`);
+});
+
+it("upgrades only outstanding legacy work, including results taken after closure", () => {
+  const retired = report(), waiting = report(), late = report(), queued = report(), dropped = report();
+  f.pmReplyTo(retired.id, "看过了");
+  f.pmReplyTo(waiting.id, "稍后");
+  for (const item of [retired, late, queued, dropped]) f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId: item.workerId });
+  f.pmReplyTo(late.id, "收到");
+  f.ledger.applyDriverEvent(f.lin.sessionId, { type: "message.delivered", messageIds: [dropped.id], at: ++f.clock.now });
+  f.ledger.stopMessage(dropped.id, f.lin.sessionId);
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.trackedResult') WHERE kind='worker'");
+  const ids = () => [...status().matchAll(/消息 #(\d+)/gu)].map(match => Number(match[1]));
+  f.ledger.recoverAfterRestart();
+  expect(ids()).toEqual([queued.id, late.id, waiting.id]);
+  expect(f.ledger.getMessage(retired.id)?.text).toContain("风险");
+  f.pmReplyTo(queued.id, "收下");
+  f.ledger.hubCall(f.lin.sessionId, "ack", { messageIds: [waiting.id, late.id] });
+  f.ledger.recoverAfterRestart();
+  expect(ids()).toEqual([queued.id]);
+});
+
+it("does not offer a stopped result that cannot be acknowledged", () => {
+  const { id } = report();
+  expect(status()).toContain(`消息 #${id}`);
+  f.ledger.applyDriverEvent(f.lin.sessionId, { type: "message.delivered", messageIds: [id], at: ++f.clock.now });
+  f.ledger.stopMessage(id, f.lin.sessionId);
+  expect(status()).not.toContain(`消息 #${id}`);
+  expect(() => f.ledger.hubCall(f.lin.sessionId, "ack", { messageIds: [id] })).toThrow();
+});
+
+it("keeps a pending legacy one-shot through expiry and pruning without reviving old or cancelled fires", () => {
+  const fire = (name: string) => {
+    const triggerId = f.ledger.hubCall(f.lin.sessionId, "trigger.add", { name, once: true, on: "watch", body: "查" }).data.trigger.id;
+    f.ledger.triggers.commit(f.ledger.triggers.load().find(r => r.id === triggerId)!, {
+      message: name, lastFireAt: ++f.clock.now, status: "expired",
+    });
+    return f.pmMessages().find(m => m.meta?.event === "trigger.fire" && m.meta.triggerId === triggerId)!.id;
+  };
+  const old = fire("旧");
+  f.pmReplyTo(old, "收到");
+  const cancelled = fire("已撤销");
+  f.db.run("UPDATE messages SET status='cancelled' WHERE id=?", cancelled);
+  const pending = fire("待处理");
+  f.db.run("UPDATE messages SET meta=json_remove(meta,'$.once') WHERE meta->>'$.event'='trigger.fire'");
+  f.ledger.recoverAfterRestart();
+  expect(status()).toContain(`消息 #${pending}`);
+  f.pmReplyTo(pending, "收到");
+  f.ledger.purgeGrowingTables(f.clock.now + TRIGGERS_RETAIN_MS + 1);
+  expect(f.db.get("SELECT id FROM triggers")).toBeUndefined();
+  expect(status()).not.toContain(`消息 #${old}`);
+  expect(status()).not.toContain(`消息 #${cancelled}`);
+  expect(status()).toContain(`消息 #${pending}`);
+  f.ledger.hubCall(f.lin.sessionId, "ack", { messageIds: [pending] });
+  expect(status()).not.toContain("没了结");
 });

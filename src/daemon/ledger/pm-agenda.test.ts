@@ -346,8 +346,8 @@ describe("off-graph running Workers in hub status", () => {
     const agenda = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
     const workerItems = agenda.outside.filter((item) => item.kind !== "trigger");
     expect(workerItems).toHaveLength(PM_AGENDA_OUTSIDE_WORKERS_MAX + 2);
-    expect(workerItems[1]).toMatchObject({ kind: "worker_report", workerId: urgentReport.id, outcome: "problem" });
-    expect(workerItems[0]).toMatchObject({ kind: "worker_report", workerId: watchedReport.id, outcome: "done", triggerId: expect.any(Number) });
+    expect(workerItems[0]).toMatchObject({ kind: "worker_report", workerId: urgentReport.id, outcome: "problem" });
+    expect(workerItems[1]).toMatchObject({ kind: "worker_report", workerId: watchedReport.id, outcome: "done", triggerId: expect.any(Number) });
     expect(workerItems.slice(2).every((item) => item.kind === "worker_running")).toBe(true);
     expect(workerItems[2]).toMatchObject({ kind: "worker_running", workerId: runningIds[0] });
     expect(agendaCountsOf(agenda)).toMatchObject({ needsPm: 1, running: PM_AGENDA_OUTSIDE_WORKERS_MAX, triggers: 1 });

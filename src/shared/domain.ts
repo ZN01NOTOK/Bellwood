@@ -576,6 +576,7 @@ export type WorkerMessageMeta = SideChatMessageMeta & import("./task-groups.ts")
   title: string;
   readonly: boolean;
   event: WorkerEvent;
+  trackedResult?: true;
   quiet?: true;
   toldIn?: MessageId;
   endPurpose?: "empty_group" | "sandbox_rejected";
@@ -591,7 +592,6 @@ export function workerEventOf(message: Pick<Message, "kind" | "meta">): WorkerMe
   if (message.kind !== WORKER_MESSAGE_KIND || message.meta === null) return null;
   return isOneOf(WORKER_EVENTS, message.meta.event) ? (message.meta as WorkerMessageMeta) : null;
 }
-
 export function workerMessageDedupeKey(workerId: WorkerId, event: Exclude<WorkerEvent, "user_message">, turnMessageId: MessageId | null, turnId: number | null = null): string {
   if (event === "report" || event === "turn_failed" || event === "side_chat_returned") {
     if (turnMessageId !== null) return `worker:${workerId}:${event}:${turnMessageId}`;

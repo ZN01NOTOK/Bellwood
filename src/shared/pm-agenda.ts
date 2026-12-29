@@ -230,6 +230,7 @@ export function formatPmAgenda(agenda: PmAgenda, _now: number): string {
   if (omitted > 0) lines.push(`另有 ${omitted} 张图`);
   const results = agenda.outside.filter(item => "messageId" in item);
   if (results.length) lines.push("没了结：", ...results.map(item => "- " + outsideLine(item).text));
+  if (results.some(item => item.taken)) lines.push(`续发或收工通常会自动跟进。只想停止提醒用 ${HUB_COMMAND} ack <消息编号…>，不代表验收。`);
   if (agenda.moreResults) lines.push(agenda.moreResults);
   const other = agenda.outside.filter(item => !("messageId" in item));
   if (other.length || agenda.userCards) lines.push("图外：");

@@ -366,7 +366,7 @@ export const TARGET_RULES = [
   },
   {
     id: "target:color-has-one-meaning",
-    rule: "Use underlined blue text for clickable links in desktop prose. Blue also marks the one main action in view, a switch that is on, what needs you, and how much of a usage bar is used. Actions that stop, delete, end or archive are filled with ink. Describe errors in words without red, yellow or green. Vendor marks keep their own colors. File marks use color with shape to identify formats.",
+    rule: "Use underlined blue text for clickable links in desktop prose. Blue also marks the one main action in view, a switch that is on, what needs you, and how much of a usage bar is used. Actions that stop, delete, end or archive are filled with ink. Describe errors in words without red, yellow or green. Vendor marks keep their own colors. File marks use color with shape to identify formats. Unavailable files keep their shape in disabled ink and their name in soft.",
     never: ["Red or yellow text, icons, lines or fills outside vendor and file marks", "Two filled blue buttons in one view", "A color that changes with usage"],
     retires: ["ui:neutral-surfaces", "ui:destructive-actions", "ui:primary-actions"],
   },
@@ -379,7 +379,7 @@ export const TARGET_RULES = [
   {
     id: "target:one-icon-set",
     rule: "File cards use distinct colored silhouettes on the same grid. Other icons are one set, drawn on a 16px grid with a 1.5px line at every size, or icon.thinPx for project group icons, project pin buttons and Copy under a reply and in the head of code, round caps and round joins, in one color. They look equally large side by side, so a round or six-sided shape fills as much of the grid as a tall one. One meaning has one icon on every screen. An icon names a thing or an action. Errors and notices have no icon, except the frame of target:pictures.",
-    never: ["An icon that changes color with a state", "A pattern or a decoration"],
+    never: ["An icon that changes color with a state except an unavailable file mark", "A pattern or a decoration"],
     retires: [],
   },
   {

@@ -104,7 +104,7 @@ function kindOf(name: string, mime: string) {
   return mimeTypes.get(type) ?? mimeTypes.get(type.split("/", 1)[0]!);
 }
 
-const color = (hue: Hue) => `var(--t-file-${hue})`;
+const color = (hue: Hue) => `var(--file-mark-ink, var(--t-file-${hue}))`;
 
 export function FileMark({ name, mime = "" }: { name: string; mime?: string }) {
   const kind = kindOf(name, mime);

@@ -24,6 +24,26 @@ it.each([
   expect(mark).toHaveAttribute("aria-hidden", "true");
 });
 
+it.each(["pdf", "csv", "log", "md", "py", "mp4", "unknown"])("lets disabled ink reach every painted part of a %s mark", (ext) => {
+  const name = `sample.${ext}`;
+  const { container } = render(
+    <>
+      <TargetFileCard name={name} disabled />
+      <TargetFileCard name={name} disabled onOpen={() => {}} />
+      <TargetFileCard name={name} kind="attachment" onRemove={() => {}} />
+    </>,
+  );
+  const cards = container.querySelectorAll(".t-file-main");
+  expect(Array.from(cards, (card) => card.matches(":disabled, [data-disabled]"))).toEqual([true, true, false]);
+  const icons = Array.from(cards, (card) => card.querySelector("svg")!);
+  expect(new Set(icons.map((icon) => icon.outerHTML)).size).toBe(1);
+  const paints = [icons[0]!, ...icons[0]!.querySelectorAll("*")]
+    .flatMap((node) => ["fill", "stroke", "color"].map((attr) => node.getAttribute(attr)))
+    .filter((paint) => paint && paint !== "none" && paint !== "currentColor");
+  expect(paints.length > 0).toBe(ext !== "unknown");
+  for (const paint of paints) expect(paint).toMatch(/^var\(--file-mark-ink, var\(--t-file-\w+\)\)$/);
+});
+
 it("distinguishes common formats even without color", () => {
   const formats = "md txt pdf docx xlsx pptx csv js ts jsx tsx py go rs java c cpp cs rb kt vue php swift json yml zip mp4 mp3 sqlite log fig svg ttf dmg".split(" ");
   const { container } = render(<>{formats.map((ext) => <TargetFileCard key={ext} name={`sample.${ext}`} />)}</>);

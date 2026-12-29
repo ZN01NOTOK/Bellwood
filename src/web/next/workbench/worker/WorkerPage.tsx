@@ -57,7 +57,7 @@ function useSubject({ state, current }: ShellModel, c: ShellContent, content: Wo
     session,
     isEnded: id !== null && workerPhaseOf(state, id) === "ended",
     isRunning: session?.activity === "stopping" || session?.status === "running" || session?.activity === "working" || session?.activity === "preparing",
-    role: group && record?.roleName ? `${record.roleName}${record.roleRevision == null ? "" : ` r${record.roleRevision}`}` : null,
+    role: record?.roleName ? `${record.roleName}${record.roleRevision == null ? "" : ` r${record.roleRevision}`}` : null,
     facts: workerMenuFactsOf({
       worker: meta,
       session,
@@ -76,20 +76,13 @@ function useSubject({ state, current }: ShellModel, c: ShellContent, content: Wo
   };
 }
 
-function hasOrigin(content: WorkerContent, { navigation }: ShellModel) {
-  if (content.kind === "side-chat-draft") return content.draft.returnTarget.kind !== "conversation";
-  const from = navigation.previousPage;
-  return from?.view === "worker" || from?.view === "files" || from?.view === "profile";
-}
 
-export function WorkerPage({ content, model, shell, sideChats, onOpenWorker, onBack, onClose, chat }: {
+export function WorkerPage({ content, model, shell, sideChats, onOpenWorker, chat }: {
   content: WorkerContent;
   model: ShellModel;
   shell: ShellContent;
   sideChats: SideChats;
   onOpenWorker: (id: ConversationId) => void;
-  onBack: (() => void) | undefined;
-  onClose: () => void;
   chat: (source: WorkerChatSource, notice: ChatNotice | null) => ReactNode;
 }) {
   const { guard } = useUnsavedGuard();
@@ -111,8 +104,6 @@ export function WorkerPage({ content, model, shell, sideChats, onOpenWorker, onB
       locked={!writable || shell.active?.pm?.archivedAt != null}
       onStop={hub.stop}
       onOpenWorker={onOpenWorker}
-      onBack={subject.kind === "worker" || hasOrigin(content, model) ? onBack : undefined}
-      onClose={onClose}
       chat={notice => chat(source, notice)}
     />
   );

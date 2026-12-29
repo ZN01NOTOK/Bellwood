@@ -344,7 +344,8 @@ const ensureList: ScreenStep[] = [
 const pmRow = (name: string) => `${LIST} >> button:has(.t-row-name:text-is("${name}"))`;
 const openPm = (name: string): ScreenStep[] => [...ensureList, { click: pmRow(name) }, { waitFor: `section[data-place="chat"][aria-label="${name}"] >> ${LOG}` }];
 const openRouter: ScreenStep[] = [...ensureList, { click: `${LIST} >> role=button[name=/^Router/]` }, { waitFor: ROUTER_LOG }];
-const profileScope = (name: string) => `section[data-place="side"][aria-label="${name}"]`;
+const profileScope = (name: string) => `role=dialog[name="${name}"]`;
+const projectAction = (name: string) => `role=menu[name="Project"] >> role=menuitem[name^="${name}"]`;
 const openProfile = (name: string): ScreenStep[] => [...openPm(name), { click: btn(name, 'section[data-place="chat"] >> role=heading') }, { waitFor: profileScope(name) }];
 const SETTINGS_NAV = 'role=navigation[name="Settings sections"]';
 const openSettings = (tab: string): ScreenStep[] => [...ensureList, { click: btn("Settings", LIST) }, { click: `${SETTINGS_NAV} >> role=button[name^="${tab}"]` }, { waitFor: `${DIALOG} >> role=region[name="${tab}"]` }];
@@ -369,7 +370,7 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "shell.loading": [{ patch: "state-pending" }, { waitFor: 'role=img[name="Loading"]' }],
   "shell.signed-out": [{ signOut: true }],
   "shell.load-error": [{ patch: "state-500" }, { waitFor: btn("Try again") }],
-  "shell.work-closed": [storage({ "agent-hub.rightRail": "closed" }), ...openPm("小林"), { waitFor: btn("Work") }, { hidden: RAIL }],
+  "shell.work-closed": [storage({ "agent-hub.rightRail": "closed" }), ...openPm("小林"), { waitFor: btn("Show side panel") }, { hidden: RAIL }],
   "shell.resize-min": [storage({ "agent-hub.paneWidths": '{"list":5,"panel":5}' }), ...openPm("小林")],
   "shell.resize-max": [storage({ "agent-hub.rightRail": "closed", "agent-hub.paneWidths": '{"list":99,"panel":99}' }), ...openPm("小林")],
   "sidebar.normal": [...openPm("小林"), { crop: LIST }],
@@ -398,7 +399,7 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "chat.progress-two-turns": [{ patch: "progress-two-turns" }, ...openPm("小林"), { click: `${LOG} >> role=button[name=/Worked for/] >> nth=-2` }, { click: `${LOG} >> role=button[name=/Worked for/] >> nth=-1` }, stickBottom],
   "chat.progress-unfinished": [{ patch: "progress-unfinished" }, ...openPm("小林"), { click: `${LOG} >> role=button[name=/Worked for/] >> nth=-2` }, { click: `${LOG} >> role=button[name=/Worked for/] >> nth=-1` }, stickBottom],
   "chat.progress-wakeup-waiting": [{ patch: "progress-wakeup-waiting" }, ...openPm("小林"), { waitFor: `${LOG} >> text=看看 Worker 都做到哪了` }, stickBottom],
-  "chat.progress-wakeup-narrow": [{ patch: "progress-wakeup-waiting" }, ...openPm("小林"), { clickIfPresent: 'role=button[name="Work"][pressed=true]' }, { waitFor: `${LOG} >> text=看看 Worker 都做到哪了` }, stickBottom],
+  "chat.progress-wakeup-narrow": [{ patch: "progress-wakeup-waiting" }, ...openPm("小林"), { clickIfPresent: 'role=button[name="Hide side panel"]' }, { waitFor: `${LOG} >> text=看看 Worker 都做到哪了` }, stickBottom],
   "chat.progress-wakeup-idle": [{ patch: "progress-wakeup-idle" }, ...openPm("小林"), { waitFor: `${LOG} >> text=已开始复核交付记录` }, stickBottom],
   "chat.progress-wakeup-open": [{ patch: "progress-wakeup-idle" }, ...openPm("小林"), { click: btn("Worked for", LOG) }, { waitFor: "text=delivery.md" }, stickBottom],
   "chat.progress-done": [{ patch: "progress-done" }, ...openPm("小林"), { waitFor: `${LOG} >> text=已核对完 4b1fb2e2` }, stickBottom],
@@ -481,7 +482,7 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "rail.overview": [...openPm("小林"), { waitFor: RAIL }],
   "rail.overview-dark": [storage({ "agent-hub.uiTheme": "dark" }), ...openPm("小林"), { waitFor: RAIL }],
   "rail.overview-xl": [storage({ "agent-hub.uiScale": "xl" }), ...openPm("小林"), { waitFor: RAIL }],
-  "rail.empty": [...openPm("项目经理"), { click: 'role=button[name="Work"]' }, { waitFor: `${RAIL} >> text=Nothing running` }, { crop: RAIL }],
+  "rail.empty": [...openPm("项目经理"), { click: 'role=button[name="Show side panel"]' }, { waitFor: `${RAIL} >> text=Nothing running` }, { crop: RAIL }],
   "rail.completed": [...openDone, { waitFor: doneGraph }, { scroll: { target: `${SIDE} >> .t-panel-body`, to: "bottom" } }, { crop: SIDE }],
   "rail.blocker": [{ patch: "blocker-checking" }, ...openPm("小周"), { guardedClick: 'section[data-place="chat"] >> role=button[name="Done"]' }, { waitFor: 'section[data-place="chat"] button[aria-busy="true"]' }, { crop: RAIL }],
   "rail.long": [...openPm("阿青"), { crop: RAIL }],
@@ -516,18 +517,18 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "router.model-picker-long": [{ patch: "models-long-names" }, ...openRouter, { click: 'role=button[name^="Model:"]' }, { crop: POPOVER }],
 
   "profile.normal": openProfile("小林"),
-  "profile.capabilities": [...openProfile("小林"), { click: btn("Capabilities", profileScope("小林")) }, { waitFor: 'role=searchbox[name="Search capabilities"]' }],
-  "profile.trigger-form": [...openProfile("阿青"), { click: btn("Triggers", profileScope("阿青")) }, { click: btn("New trigger") }, { type: { into: 'role=dialog >> role=textbox[name="Name"]', text: "x".repeat(41) } }, { waitFor: "role=dialog >> role=alert" }, { crop: DIALOG }],
-  "profile.triggers": [{ patch: "triggers-mixed" }, ...openProfile("阿青"), { click: btn("Triggers", profileScope("阿青")) }, { waitFor: 'role=switch[name="等规则库发版"]' }],
-  "profile.memory-open": [{ patch: "memory-files" }, ...openProfile("小林"), { click: btn("Memory", profileScope("小林")) }, { click: btn("conventions.md") }, { waitFor: 'role=textbox[name="conventions.md"]' }, { crop: 'section[data-place="side"]' }],
-  "profile.history": [...openProfile("阿青"), { click: 'role=button[name^="History"]' }, { crop: 'role=region[name="History"]' }],
-  "profile.folders": [...openProfile("小林"), { click: btn("Folder", profileScope("小林")) }, { waitFor: 'role=region[name="Files"]' }],
-  "profile.history-hover": [...openProfile("阿青"), { click: 'role=button[name^="History"]' }, { hover: 'role=region[name="History"] >> role=button[name="Undo"]' }, { crop: 'role=region[name="History"]' }],
-  "profile.history-empty": [...openProfile("项目经理"), { click: 'role=button[name^="History"]' }, { crop: 'role=region[name="History"]' }],
-  "profile.new-session-confirm": [...openProfile("小林"), { click: 'role=button[name="New session"]' }, { crop: TOP_DIALOG }],
-  "profile.archive-confirm": [...openProfile("小林"), { click: 'role=button[name="Archive"]' }, { crop: TOP_DIALOG }],
+  "profile.capabilities": [...openProfile("小林"), { click: projectAction("Capabilities") }, { waitFor: 'role=searchbox[name="Search capabilities"]' }],
+  "profile.trigger-form": [...openProfile("阿青"), { click: projectAction("Triggers") }, { click: btn("New trigger") }, { type: { into: 'role=dialog >> role=textbox[name="Name"]', text: "x".repeat(41) } }, { waitFor: "role=dialog >> role=alert" }, { crop: DIALOG }],
+  "profile.triggers": [{ patch: "triggers-mixed" }, ...openProfile("阿青"), { click: projectAction("Triggers") }, { waitFor: 'role=switch[name="等规则库发版"]' }],
+  "profile.memory-open": [{ patch: "memory-files" }, ...openProfile("小林"), { click: projectAction("Memory") }, { click: btn("conventions.md") }, { waitFor: 'role=textbox[name="conventions.md"]' }, { crop: 'section[data-place="side"]' }],
+  "profile.history": [...openProfile("阿青"), { click: 'role=menuitem[name^="History"]' }, { crop: 'role=region[name="History"]' }],
+  "profile.folders": [...openProfile("小林"), { click: projectAction("Folder") }, { waitFor: 'role=region[name="Files"]' }],
+  "profile.history-hover": [...openProfile("阿青"), { click: 'role=menuitem[name^="History"]' }, { hover: 'role=region[name="History"] >> role=button[name="Undo"]' }, { crop: 'role=region[name="History"]' }],
+  "profile.history-empty": [...openProfile("项目经理"), { click: 'role=menuitem[name^="History"]' }, { crop: 'role=region[name="History"]' }],
+  "profile.new-session-confirm": [...openProfile("小林"), { click: 'role=menuitem[name="New session"]' }, { crop: TOP_DIALOG }],
+  "profile.archive-confirm": [...openProfile("小林"), { click: 'role=menuitem[name="Archive"]' }, { crop: TOP_DIALOG }],
   "profile.archived": [...ensureList, { click: `${LIST} >> role=button[name=/^Archived/]` }, { click: pmRow("旧博客") }, { waitFor: LOG }, { click: `section[data-place="chat"] >> role=heading >> role=button` }, { waitFor: profileScope("旧博客") }],
-  "profile.vendor-unavailable": [{ patch: "vendors-mixed" }, ...openProfile("老马"), { click: btn("Model", profileScope("老马")) }, { waitFor: 'role=menu[name="Model"]' }],
+  "profile.vendor-unavailable": [{ patch: "vendors-mixed" }, ...openProfile("老马"), { click: '.t-menu-facts >> text=Model' }, { waitFor: '.t-menu-facts' }],
   "profile.long": openProfile("一个名字特别特别长的项目经理用来测试左栏和顶栏会不会被撑开"),
   "new-pm.default": [...ensureList, { click: btn("New project manager on Studio Mac", LIST) }, { crop: DIALOG }],
   "new-pm.more": [...ensureList, { click: btn("New project manager on Studio Mac", LIST) }, { click: btn("Main folder", DIALOG) }, { crop: 'role=dialog[name="Main folder"]' }],

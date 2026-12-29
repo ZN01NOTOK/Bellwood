@@ -36,7 +36,7 @@ export const WorkPage = memo(function WorkPage({ workers, graphs, pmId, onOpenCa
     if (pmId === undefined) return <WorkHome deviceName={deviceName} access={null} workers={workers} onClose={onClose} onOpenWorker={onOpenWorker} />;
     return <ProjectWorkHome deviceName={deviceName} pmId={pmId} onOpenCard={onOpenCard} access={null} workers={workers} onClose={onClose} onOpenWorker={onOpenWorker} />;
   }
-  if (access.denied) return <TargetPanel title="Work" onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
+  if (access.denied) return <TargetPanel title="Work" hideHeading onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
   const { pageId, visit: { target } } = access;
   switch (target.view) {
     case "overview":

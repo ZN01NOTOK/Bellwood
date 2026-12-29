@@ -195,7 +195,7 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     localStorage.setItem("agent-hub.rightRail", "closed");
     const { resizeShell } = bootDesktopWorkbench(1084);
     const composer = await screen.findByRole("textbox", { name: "Message" });
-    await userEvent.click(screen.getByRole("button", { name: "Work" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show side panel" }));
     const panel = await screen.findByRole("region", { name: "Work" });
     for (const width of [1084, 960]) {
       resizeShell(width);

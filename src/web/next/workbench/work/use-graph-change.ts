@@ -17,11 +17,10 @@ function useFocusAfter(asking: boolean) {
     if (!asking || !button) return;
     const row = button.closest("li");
     const panel = button.closest(".t-panel");
-    const work = document.querySelector<HTMLButtonElement>('button[aria-label="Work"][aria-pressed]');
     const here = location.hash;
     return () => queueMicrotask(() => {
       if (button.isConnected || location.hash !== here || document.activeElement !== document.body) return;
-      const next = firstButton(row) ?? firstButton(panel?.querySelector('section[aria-label="Done"]')) ?? firstButton(panel) ?? firstButton(document.querySelector(".t-panel[data-place=side]")) ?? work;
+      const next = firstButton(row) ?? firstButton(panel?.querySelector('section[aria-label="Done"]')) ?? firstButton(panel) ?? firstButton(document.querySelector(".t-panel[data-place=side]")) ?? document.querySelector<HTMLButtonElement>('button[aria-label="Show side panel"]');
       next?.focus({ preventScroll: true });
     });
   }, [asking]);

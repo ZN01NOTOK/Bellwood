@@ -115,8 +115,7 @@ it("falls back to this computer when the sidebar's selected computer is offline"
 
 it("reads a remote project's capabilities from its computer and opens that computer's Project defaults", async () => {
   const { local, remote, user } = await boot(`#/d/${TOKYO}/pm/1`);
-  const group = await screen.findByRole("group", { name: "Capabilities" });
-  await user.click(within(group).getByRole("button"));
+  await user.click(await screen.findByRole("menuitem", { name: /^Capabilities/ }));
   const dialog = await screen.findByRole("dialog", { name: "Settings" });
   expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveTextContent("Tokyo project");
   await waitFor(() => expect(remote.callsTo("GET", /^\/api\/pms\/1\/capabilities$/)).not.toHaveLength(0));

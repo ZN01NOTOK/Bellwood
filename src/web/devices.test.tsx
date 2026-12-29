@@ -655,10 +655,10 @@ it("桌面点 0-PM 或连接中的电脑，随后新来 PM 时自动写入对话
   await waitFor(() => expect(location.hash).toBe("#/c/1"));
   expect(await screen.findByRole("region", { name: "Work" })).toBeInTheDocument();
 
-  await user.click(screen.getByRole("button", { name: "Work" }));
+  await user.click(screen.getByRole("button", { name: "Hide side panel" }));
   expect(screen.queryByRole("region", { name: "Work" })).toBeNull();
 
-  await user.click(screen.getByRole("button", { name: "Work" }));
+  await user.click(screen.getByRole("button", { name: "Show side panel" }));
   expect(screen.getByRole("region", { name: "Work" })).toBeInTheDocument();
 });
 
@@ -921,13 +921,12 @@ it.each([
     conversation: makeConversation({ kind: "pm", id: 50, pmId: 50, title: "Juniper" }),
   })));
   if (path.startsWith("/pm/")) {
-    const panels = await screen.findAllByRole("region", { name: "Juniper" });
-    expect(panels.find(panel => panel.dataset.place === "side")).toBeVisible();
+    expect(await screen.findByRole("dialog", { name: "Juniper" })).toBeVisible();
   } else {
     expect(await screen.findByRole("region", { name: "Juniper" })).toBeVisible();
     expect(composer()).toHaveValue("");
   }
-  expect(location.hash).toBe("#" + path);
+  expect(location.hash).toBe(path.startsWith("/pm/") ? "#/c/50" : "#" + path);
 });
 
 it.each(["/pm/999/files", "/w/1", `/d/${TOKYO}/c/1`])("recovers a stale compact desktop %s link without trapping the list", async (path) => {
@@ -988,9 +987,9 @@ it("disables the sidebar and Info pins during reconnect and leaves the ready sna
   const fleet = new Fleet(onePm("Local PM"), onePm("Remote PM"));
   await boot(fleet);
   const rowPin = () => within(screen.getByRole("region", { name: "东京" })).getByRole("button", { name: "Pin Remote PM" });
-  const infoPin = () => screen.getByRole("button", { name: "Pin" });
+  const infoPin = () => screen.getByRole("menuitem", { name: "Pin" });
   expect(rowPin()).toBeEnabled();
-  expect(infoPin()).toBeEnabled();
+  expect(await screen.findByRole("menuitem", { name: "Pin" })).toBeEnabled();
   act(() => lastSocket("tokyo").drop());
   expect(within(screen.getByRole("region", { name: "东京" })).queryByRole("button", { name: "Pin Remote PM" })).toBeNull();
   expect(infoPin()).toHaveAttribute("aria-disabled", "true");
@@ -1082,11 +1081,14 @@ it.each(["Info", "sidebar"])("moves both desktop controls from %s and restores a
   await boot(fleet);
   const local = within(screen.getByRole("region", { name: "Mac" }));
   const remote = within(screen.getByRole("region", { name: "东京" }));
-  const button = (name: string) => screen.getByRole("button", { name });
+  const button = (name: string) => screen.getByRole(name.endsWith("Same") ? "button" : "menuitem", { name });
+  const open = async () => { if (!screen.queryByRole("menu", { name: "Project" })) await user.click(within(screen.getByRole("log").closest("section")!).getByRole("button", { name: /Same/ })); };
   const user = userEvent.setup();
+  await screen.findByRole("menuitem", { name: "Pin" });
   await user.click(entry === "Info" ? button("Pin") : remote.getByRole("button", { name: "Pin Same" }));
   const pinned = within(screen.getByRole("region", { name: "Pinned" }));
   expect(pinned.getByRole("button", { name: /^Same\s*东京$/ })).toHaveAttribute("aria-current", "true");
+  await open();
   expect(button("Unpin")).toHaveAttribute("aria-disabled", "true");
   expect(button("Unpin Same")).toBeDisabled();
   await user.click(button("Unpin"));
@@ -1097,6 +1099,7 @@ it.each(["Info", "sidebar"])("moves both desktop controls from %s and restores a
   expect(button("Unpin")).toBeEnabled();
   await user.click(button(entry === "Info" ? "Unpin Same" : "Unpin"));
   expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull();
+  await open();
   expect(button("Pin")).toHaveAttribute("aria-disabled", "true");
   await act(async () => finish({ status: 409, body: { code: "conflict" } }));
   expect(button("Unpin Same")).toBeEnabled();
@@ -1106,6 +1109,7 @@ it.each(["Info", "sidebar"])("moves both desktop controls from %s and restores a
   await pointerClick(within(screen.getByRole("alert")).getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByRole("alert")).toBeNull();
   act(() => lastSocket("tokyo").push(changeOf(11, "pm.updated", { pm })));
+  await open();
   expect(button("Unpin")).toBeEnabled();
   expect(fleet.remote.callsTo("GET", /\/state$/)).toHaveLength(2);
   expect(fleet.local.callsTo("PUT", /\/pin$/)).toHaveLength(0);
@@ -1123,6 +1127,8 @@ it("keeps keyboard navigation on the moved project, collapsed device and Info co
   });
   await boot(fleet);
   const user = userEvent.setup();
+  await screen.findByRole("menuitem", { name: "Pin" });
+  await user.keyboard("{Escape}");
   const side = (name: string) => within(rail()).getByRole("button", { name });
   side("Pin Here").focus();
   await user.keyboard("{Enter}");
@@ -1131,9 +1137,10 @@ it("keeps keyboard navigation on the moved project, collapsed device and Info co
   side("Unpin Here").focus();
   await user.keyboard(" ");
   expect(railDevice("Mac")).toHaveFocus();
-  screen.getByRole("button", { name: "Pin" }).focus();
+  await user.click(within(screen.getByRole("log").closest("section")!).getByRole("button", { name: "Here" }));
+  screen.getByRole("menuitem", { name: "Pin" }).focus();
   await user.keyboard("{Enter}");
-  expect(screen.getByRole("button", { name: "Unpin" })).toHaveFocus();
+  await waitFor(() => expect(within(screen.getByRole("log").closest("section")!).getByRole("button", { name: "Here" })).toHaveFocus());
 });
 
 it("keeps keyboard focus on the same row when saving fails after the move", async () => {

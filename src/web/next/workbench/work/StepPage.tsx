@@ -25,7 +25,7 @@ export function StepPage({ access, graph, node, workers, deviceName, onOpenCard,
   });
   const skip = useStepSkip(graph, node, online, deviceName);
   const { bodyRef, rowRef } = useWorkPlace(access, true);
-  if (needs.denied) return <TargetPanel title="Work" onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
+  if (needs.denied) return <TargetPanel title="Work" hideHeading onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
 
   const current = currentWorkerOf(node);
   const earlier = boundWorkerIdsOfNode(node).slice(0, -1).toReversed();

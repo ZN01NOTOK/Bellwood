@@ -1,3 +1,4 @@
+import { useTabState } from "../../tab-state.ts";
 import { useState } from "react";
 import type { CreateWorkerRoleRequest, WorkerRoleView } from "../../../shared/index.ts";
 import { checkWorkerRoleName, checkWorkerRoleSummary, MAX_PERSONA_BYTES, normalizeWorkerRoleName, sameWorkerRoleName, utf8Bytes } from "../../../shared/index.ts";
@@ -25,9 +26,9 @@ export function Roles({ projectId, onChange, ...page }: RoleProps) {
   const qc = useHubQueryClient();
   const key = workerRolesQueryKey(client.device, projectId);
   const list = useProfileRead(key, workerRolesGenId(client.device, projectId), signal => client.fetchWorkerRoles(projectId, { includeArchived: true }, signal), page.rev);
-  const [selected, open] = useState<number | null>(null);
+  const [selected, open] = useTabState<number | null>("selected", null);
   const [adding, add] = useState(false);
-  const [expanded, expand] = useState(false);
+  const [expanded, expand] = useTabState("expanded", false);
   const roles = list.data?.roles ?? [];
   const { active, archived } = partitionWorkerRoles(roles);
   const refresh = () => { void invalidateWorkerRoles(qc, client.device, projectId); onChange(); };
@@ -40,7 +41,7 @@ export function Roles({ projectId, onChange, ...page }: RoleProps) {
   };
   if (selected !== null) return <RolePage bodyRef={page.bodyRef} rev={page.rev} readOnly={page.readOnly} onClose={page.onClose} projectId={projectId} roles={roles} id={selected} onChange={refresh} onBack={() => open(null)} />;
   return (
-    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} onBack={page.onBack} title="Worker roles" actions={<TargetIconButton aria-label="New role" disabled={page.readOnly || !list.data} onClick={() => add(true)}><Plus /></TargetIconButton>}
+    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} title="Worker roles" actions={<TargetIconButton aria-label="New role" disabled={page.readOnly || !list.data} onClick={() => add(true)}><Plus /></TargetIconButton>}
       strip={list.data && list.isError && <Strip id="roles-read" action={{ label: "Try again", onClick: () => void list.refetch(), busy: list.isFetching }}>Couldn’t load roles</Strip>}>
       {!list.data && <Unread failed={list.isError && "Couldn’t load roles"} onRetry={() => void list.refetch()} />}
       {list.data && roles.length === 0 && <Empty>No roles yet</Empty>}

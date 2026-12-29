@@ -253,3 +253,26 @@ describe("the project a Router message is addressed to, on an open page", () => 
     expect(held()).toEqual([["", null]]);
   });
 });
+
+it("keeps an offline side draft and removes its receipt on revocation, across equal conversation IDs", () => {
+  const key = "side-chat:" + KEY;
+  const local = "side-chat:1";
+  const { result, rerender } = renderHook(({ devices }) => {
+    const owners = draftOwners(devices, true, "acct_a");
+    const drafts = useDraftStore<string>(true, owners);
+    usePruneStaleDrafts(devices, true, null, drafts, "router", owners);
+    return drafts;
+  }, { initialProps: { devices: views() } });
+  act(() => {
+    result.current.of(key).set("Tokyo draft");
+    result.current.of(key).attempt!.setState({ id: "receipt", files: true });
+    result.current.of(local).set("Here");
+    saveDrafts();
+  });
+  rerender({ devices: views(initialState) });
+  expect(result.current.of(key).get()).toBe("Tokyo draft");
+  act(() => revokeReadScope({ kind: "device", device: TOKYO }));
+  expect(result.current.of(key).get()).toBe("");
+  expect(result.current.of(local).get()).toBe("Here");
+  expect(sessionStorage.getItem(DRAFTS_STORAGE_KEY)).not.toContain("receipt");
+});

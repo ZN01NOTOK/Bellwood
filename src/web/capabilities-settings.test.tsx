@@ -292,7 +292,7 @@ describe("设置 → Capabilities：Project defaults、总助、单个项目三�
 describe("Profile capabilities", () => {
   it("opens project settings by keyboard and returns to the same profile", async () => {
     const { api, user } = await boot("#/pm/1");
-    const entry = within(await screen.findByRole("group", { name: "Capabilities" })).getByRole("button");
+    const entry = await screen.findByRole("menuitem", { name: /^Capabilities/ });
     entry.focus();
     await user.keyboard("{Enter}");
     const caps = await screen.findByRole("dialog", { name: "Settings" });
@@ -301,8 +301,8 @@ describe("Profile capabilities", () => {
     expect(Array.from(caps.querySelectorAll(".t-group-label"), r => r.textContent)).toEqual(["This project", "Shared", lead, other]);
     expect(api.callsTo("GET", /^\/api\/pms\/1\/capabilities$/).length).toBeGreaterThanOrEqual(1);
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(entry).toHaveFocus());
-    expect(window.location.hash).toBe("#/pm/1");
+    await waitFor(() => expect(location.hash).toBe("#/c/1"));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
   });
 
   it("opens project links on their project and lets users switch to defaults", async () => {
@@ -318,9 +318,9 @@ describe("Profile capabilities", () => {
 
   it.each(["#/pm/3", "#/pm/3/capabilities"])("keeps the archived profile read-only on %s", async hash => {
     await boot(hash);
-    const page = (await screen.findAllByRole("region", { name: "旧项目" })).at(-1)!;
-    await within(page).findByText(/^Archived/);
-    expect(within(page).queryByRole("group", { name: "Capabilities" })).toBeNull();
+    const menu = await screen.findByRole("dialog", { name: "旧项目" });
+    await within(menu).findByText(/^Archived/);
+    expect(within(menu).queryByRole("menuitem", { name: /^Capabilities/ })).toBeNull();
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 

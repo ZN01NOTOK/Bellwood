@@ -90,8 +90,8 @@ async function conversation(p: Probe, id: Scene) {
     return inspect("Inline code", log.locator("p code").filter({ hasText: "hub worker start" }), { ...type(spec.code, spec.codeLine), hit: "yes" }, true);
   }
   if (id === "pm") {
-    const work = button(main, "Work");
-    await inspect("Work", work, { hit: "yes", radius: spec.pill + "px" });
+    const work = page.getByRole("button", { name: /^(Show|Hide) side panel$/ });
+    await inspect("Side panel", work, { hit: "yes", radius: spec.pill + "px" });
   }
   return composer(p, main, id === "pm" ? "PM" : "Router", false, id === "pm");
 }
@@ -235,7 +235,7 @@ export async function measureScene(p: Probe, id: Scene) {
   switch (id) {
     case "new-pm": return newPm(p);
     case "memory":
-      await p.page.getByRole("button", { name: /^Memory/ }).click();
+      await p.page.getByRole("menuitem", { name: /^Memory/ }).click();
       await p.page.getByRole("button", { name: "MEMORY.md" }).click();
       return memory(p, p.page.locator('section[data-place="side"]'), false);
     case "profile": return switches(p, false);

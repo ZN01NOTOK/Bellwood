@@ -35,7 +35,7 @@ export function ProjectWorkHome({ access, workers, graphs, deviceName, onClose, 
   onOpenCard?: OpenCard | undefined;
 }) {
   const needs = useNeedsYou(pmId, access?.online === false ? undefined : onOpenCard);
-  if (needs.denied) return <TargetPanel title="Work" onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
+  if (needs.denied) return <TargetPanel title="Work" hideHeading onClose={onClose}><Empty>Work isn’t available</Empty></TargetPanel>;
   return <WorkHome access={access} workers={workers} graphs={graphs} deviceName={deviceName} onClose={onClose} onOpenWorker={onOpenWorker} needs={needs} />;
 }
 
@@ -72,7 +72,7 @@ export function WorkHome({ access, workers, graphs = [], deviceName, onClose, on
   const empty = !waiting.length && !running && !done.length;
   const idle = empty && !list && !unread && !needs?.loading && (!needs || needs.count === 0);
   return (
-    <TargetPanel title="Work" bodyRef={bodyRef} onClose={onClose} strip={notice && (
+    <TargetPanel title="Work" hideHeading bodyRef={bodyRef} onClose={onClose} strip={notice && (
       <div ref={stripRef}>
         <Strip id={notice.id} action={{ label: "Try again", onClick: notice.retry, busy: notice.busy }} onDismiss={notice.dismiss}>Couldn’t refresh Work</Strip>
       </div>

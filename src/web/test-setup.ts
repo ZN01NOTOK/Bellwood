@@ -12,6 +12,7 @@ afterEach(resetDecisionDrafts);
 afterEach(() => {
   window.history.replaceState(null, "", "/");
   localStorage.removeItem("agent-hub.rightRail");
+  sessionStorage.removeItem("bellwood.panel-tabs");
 });
 
 // jsdom 没有 ResizeObserver，Radix 的单选组要用

@@ -16,6 +16,7 @@ export const DRAFTS_STORAGE_KEY = "agent-hub:drafts:v1";
 const OPEN_DIALOG_SELECTOR = '[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])';
 
 export interface DraftValue {
+  attempt?: { id: string; files: boolean } | undefined;
   text: string;
   pick: WorkerPick | null;
   target: string | null;
@@ -70,21 +71,24 @@ function validPick(raw: unknown): WorkerPick | null | undefined {
 }
 
 const NO_DRAFT: DraftValue = { text: "", pick: null, target: null };
-const isEmptyDraft = ({ text, pick, target }: DraftValue) => text === "" && pick === null && target === null;
+const isEmptyDraft = ({ text, pick, target, attempt }: DraftValue) => !attempt && text === "" && pick === null && target === null;
 
 /** A draft the way a page takes it back, or null when it would not. */
 function readDraft(raw: unknown, now: number): StoredDraft | null {
   if (typeof raw !== "object" || raw === null) return null;
   const item = raw as Record<string, unknown>;
   const { key, text, savedAt } = item;
+  const rawAttempt = item.attempt as DraftValue["attempt"];
+  const attempt = typeof key === "string" && key.startsWith("side-chat:") && typeof rawAttempt?.id === "string" && /^[a-z0-9-]+$/i.test(rawAttempt.id) && typeof rawAttempt.files === "boolean"
+    ? { id: rawAttempt.id, files: rawAttempt.files } : undefined;
   const pick = validPick(item.pick);
   const target = item.target ?? null;
   if (typeof key !== "string" || typeof text !== "string" || typeof savedAt !== "number" || pick === undefined) return null;
   if (target !== null && typeof target !== "string") return null;
-  if (now - savedAt > AUTO_RELOAD_DRAFT_TTL_MS || isEmptyDraft({ text, pick, target })) return null;
+  if (now - savedAt > AUTO_RELOAD_DRAFT_TTL_MS || isEmptyDraft({ text, pick, target, attempt })) return null;
   const start = item.targetStart;
   const range = target === ENDED_TARGET && typeof start === "number" && Number.isSafeInteger(start) && text[start] === "@" ? { targetStart: start } : {};
-  return { key, text, pick, target, savedAt, ...range, owner: storedOwner(item.owner), targetOwner: storedOwner(item.targetOwner) };
+  return { key, text, pick, target, savedAt, attempt, ...range, owner: storedOwner(item.owner), targetOwner: storedOwner(item.targetOwner) };
 }
 
 function readDrafts(store: Storage, now: number): StoredDraft[] {
@@ -140,9 +144,9 @@ export function takeRestoredDraft(key: string, owners?: DraftOwners): OwnedDraft
   restored = all.filter((draft) => !taken.includes(draft));
   const fresh = taken.filter(({ savedAt }) => Date.now() - savedAt <= AUTO_RELOAD_DRAFT_TTL_MS);
   if (fresh.length === 0) return null;
-  const { text, pick, target, targetStart, targetOwner = {} } = fresh.reduceRight<OwnedDraft>(joinDrafts, NO_DRAFT);
+  const { text, pick, target, attempt, targetStart, targetOwner = {} } = fresh.reduceRight<OwnedDraft>(joinDrafts, NO_DRAFT);
   const sure = target === null || owners === undefined || owners.check(target, targetOwner) === true;
-  return { text, pick, target, targetStart, ...(sure ? {} : { targetOwner }) };
+  return { text, pick, target, attempt, targetStart, ...(sure ? {} : { targetOwner }) };
 }
 
 /** Drops waiting drafts that `stays` rules out, and whom their targets were picked for. Returns whether there were any. */
@@ -166,7 +170,7 @@ export function rewriteStoredDrafts(): void {
 export function joinDrafts(earlier: OwnedDraft, current: OwnedDraft): OwnedDraft {
   const text = earlier.text === "" || current.text === earlier.text ? current.text : current.text.trim() === "" ? earlier.text : `${earlier.text}\n${current.text}`;
   const source = current.target === null ? earlier : current;
-  return { text, pick: current.pick ?? earlier.pick, target: source.target, targetOwner: source.targetOwner,
+  return { text, attempt: earlier.text === text ? earlier.attempt ?? current.attempt : current.text === text ? current.attempt : undefined, pick: current.pick ?? earlier.pick, target: source.target, targetOwner: source.targetOwner,
     targetStart: source.text === text ? source.targetStart : undefined };
 }
 

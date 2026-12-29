@@ -253,7 +253,7 @@ describe("网页流式文字渲染与无重影衔接", () => {
     const convSpy = vi.spyOn(Chat, "ChatMessages");
     const viewerSpy = vi.spyOn(Viewer, "FileView");
     const { ws } = await bootApp(snapshot);
-    if (!screen.queryByRole("region", { name: "Work" })) fireEvent.click(screen.getByRole("button", { name: "Work" }));
+    if (!screen.queryByRole("region", { name: "Work" })) fireEvent.click(screen.getByRole("button", { name: /^(Show|Hide) side panel$/ }));
     if (panel === "preview") {
       fireEvent.click(screen.getByRole("button", { name: /notes\.md/ }));
       await screen.findByRole("region", { name: "notes.md" });

@@ -23,7 +23,7 @@ export interface DraftOwners {
 
 /** Reads the key of a composer or of an @ target back. The Router's own key belongs to this computer and to no conversation. */
 export function draftTargetOf(key: string): { readonly device: DeviceKey; readonly conversationId?: ConversationId } {
-  const [, device, id] = /^(?:(.*)[/:])?(\d+)$/.exec(key) ?? [];
+  const [, device, id] = /^(?:(.*)[/:])?(\d+)$/.exec(key.replace(/^side-chat:/, "")) ?? [];
   return { device: device === undefined || device === "local" ? LOCAL_DEVICE : readDevice(device), ...(id === undefined ? {} : { conversationId: Number(id) }) };
 }
 

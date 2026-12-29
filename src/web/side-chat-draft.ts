@@ -17,6 +17,8 @@ export interface SubmitSideChatDraftInput {
   readonly files: readonly File[];
   readonly clientId: string;
   readonly openSideChatCount: number;
+  readonly replay?: boolean;
+  readonly onStart?: (ids: string[]) => void;
   readonly client: Pick<HubClient, "postUpload" | "startSideChat">;
 }
 
@@ -37,8 +39,10 @@ export function activeSideChatDraftFor(draft: SideChatDraftView | null, scope: S
 export async function submitSideChatDraft(input: SubmitSideChatDraftInput): Promise<StartSideChatResponse> {
   const { draft, text, files, clientId, client } = input;
   if (!hasSideChatInitialInput(text, files.length)) throw new Error("Enter a message or attach a file");
-  if (input.openSideChatCount >= MAX_OPEN_SIDE_CHATS_PER_PM) throw new Error("End an open side chat first");
-  return uploadThenSend(files, { client, held: holdRead(sideChatOwner(draft)) }, attachments => client.startSideChat(draft.pmId, {
-    clientId, initialText: text.trim(), attachmentIds: attachments.map(file => file.id),
-  }));
+  if (!input.replay && input.openSideChatCount >= MAX_OPEN_SIDE_CHATS_PER_PM) throw new Error("End an open side chat first");
+  return uploadThenSend(files, { client, held: holdRead(sideChatOwner(draft)) }, attachments => {
+    const attachmentIds = attachments.map(file => file.id);
+    input.onStart?.(attachmentIds);
+    return client.startSideChat(draft.pmId, { clientId, initialText: text.trim(), attachmentIds });
+  });
 }

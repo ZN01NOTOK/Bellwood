@@ -88,9 +88,9 @@ async function open(t: TestContext, browser: Browser, f: Awaited<ReturnType<type
   await page.addInitScript(value => localStorage.setItem("agent-hub.uiScale", value), scale);
   await page.goto(f.server.loginUrl);
   await page.goto(f.server.origin + "/#/c/" + f.ids["c.primary"]);
-  const work = page.getByRole("button", { name: "Work", exact: true });
+  const work = page.getByRole("button", { name: "Show side panel", exact: true });
   await work.or(done(page)).first().waitFor();
-  if (await work.isVisible() && await work.getAttribute("aria-pressed") === "false") await work.click();
+  if (await work.isVisible()) await work.click();
   await done(page).waitFor();
   return page;
 }
@@ -107,7 +107,8 @@ const row = (page: Page, key: string) => {
   return panel(page).locator('[data-work-row^="conversation:"], [data-work-row^="worker:"]').getByRole("button", { name: new RegExp("#" + id + "\\b") });
 };
 const details = (page: Page, id: number) => row(page, "group:" + id);
-const back = (page: Page) => button(page, "Back").click();
+const back = (page: Page) => new URL(page.url()).hash.startsWith("#/w/")
+  ? page.getByRole("tab", { name: "Work" }).click() : button(page, "Back").click();
 const search = (page: Page) => page.getByLabel("Search work history");
 const offset = (page: Page, key: string) => row(page, key).evaluate(el => el.getBoundingClientRect().top - el.closest(".t-panel-body")!.getBoundingClientRect().top);
 const mark = (item: Locator, state: string) => item.locator('[data-mark="' + state + '"]').waitFor();
@@ -650,7 +651,7 @@ async function changes(t: TestContext, browser: Browser, dir: string) {
   await back(page);
   await focused(group);
   assert.match(await group.innerText(), /Was Invoice export/);
-  await page.goForward();
+  await group.click();
   await a.waitFor();
   await button(page, "Group activity").click();
   await panel(page).getByText("Moved to G" + ids.second, { exact: false }).waitFor();
@@ -659,8 +660,12 @@ async function changes(t: TestContext, browser: Browser, dir: string) {
   await field(page, "Original message").click();
   await inChat(page, messageId);
   await shot(page, "original");
-  await button(page, "Close").click();
-  await page.getByRole("button", { name: "Work", exact: true }).click();
+  await page.getByRole("button", { name: "Hide side panel" }).click();
+  await page.getByRole("button", { name: "Show side panel" }).click();
+  await back(page);
+  await back(page);
+  await back(page);
+  await back(page);
   await group.waitFor();
   assert.equal(await search(page).count(), 0);
   await group.click();
@@ -860,15 +865,16 @@ async function recover(t: TestContext, browser: Browser, dir: string, input: "ke
 async function scan(page: Page, name: string) {
   const result = await panel(page).evaluate(el => {
     const body = el.querySelector(".t-panel-body")!;
-    const button = el.querySelector('header button')!;
+    const header = el.closest('[role="tabpanel"]')!.parentElement!.querySelector(".t-tabs-head")!;
+    const button = header.querySelector('button[aria-label="Hide side panel"]')!;
     const rect = button.getBoundingClientRect();
     const root = parseFloat(el.ownerDocument.defaultView.getComputedStyle(el.ownerDocument.documentElement).fontSize);
-    const visible = Array.from(el.querySelectorAll("header button, li button") as ArrayLike<typeof el>).filter(b => {
+    const visible = [button, ...Array.from(el.querySelectorAll("header button, li button") as ArrayLike<typeof el>)].filter(b => {
       const box = b.getBoundingClientRect();
       return b.closest("header") || box.top >= body.getBoundingClientRect().top && box.bottom <= body.getBoundingClientRect().bottom;
     });
     return {
-      root, header: el.querySelector("header")!.getBoundingClientRect().height,
+      root, header: header.getBoundingClientRect().height,
       width: el.clientWidth, overflow: Math.max(el.scrollWidth - el.clientWidth, body.scrollWidth - body.clientWidth),
       size: rect.width, visible: visible.length,
       missingIds: Array.from(el.querySelectorAll(".t-row-name") as ArrayLike<typeof el>).filter(id =>
@@ -1246,7 +1252,7 @@ async function originalReturn(t: TestContext, browser: Browser, dir: string, tou
     const before = await read();
     await activate(worker);
     await reports(page).waitFor();
-    await activate(button(page, "Back"));
+    await activate(page.getByRole("tab", { name: "Work" }));
     await focused(worker);
     await shot(page, (touch ? "touch-report-" : "report-") + length);
     assert.deepEqual(await read(), before);

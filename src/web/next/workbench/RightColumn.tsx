@@ -44,8 +44,6 @@ export function RightColumn({ content, model, shell, sideChats, start, terminal,
         shell={shell}
         sideChats={sideChats}
         onOpenWorker={onOpenWorker}
-        onBack={onBack}
-        onClose={onClose}
         chat={(source, notice) => {
           if (source.kind === "draft") return start && <NewSideChat start={start} />;
           if (source.kind === "side-chat") {

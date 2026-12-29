@@ -5,7 +5,7 @@ import { useUnsavedGuard } from "../../../unsaved-guard.tsx";
 import { takeLostFocus } from "../../../use-kept-scroll.ts";
 import type { ListActions } from "./ProjectList.tsx";
 
-export function useProjectNavigation(model: ShellModel, shell: ShellContent, uncover: () => void, floating: boolean) {
+export function useProjectNavigation(model: ShellModel, shell: ShellContent, picking: { current: boolean }, floating: boolean) {
   const { guard } = useUnsavedGuard();
   const { navigate } = model;
   const { select, routerSummary: { onSelect }, openNewPm, openSettingsSection, accountTarget } = shell;
@@ -22,11 +22,10 @@ export function useProjectNavigation(model: ShellModel, shell: ShellContent, unc
   const visit = useCallback((move: () => void) => {
     setOpen(false);
     guard(() => {
-      uncover();
       move();
     });
-  }, [guard, uncover]);
-  const pick = useCallback<ListActions["pick"]>(ref => visit(() => select(ref)), [visit, select]);
+  }, [guard]);
+  const pick = useCallback<ListActions["pick"]>(ref => visit(() => { picking.current = true; select(ref); }), [visit, select, picking]);
   const info = useCallback<ListActions["info"]>((device, pmId) => {
     visit(() => navigate({ view: "profile", pmId, ...routeDeviceOf(device) }));
   }, [visit, navigate]);

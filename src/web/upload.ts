@@ -203,7 +203,7 @@ interface Slot {
 }
 const EMPTY_SLOT: Slot = { files: [], busy: false, notice: null };
 
-export function useStagingStore<K extends string | number>() {
+export function useStagingStore<K extends string | number>(protect = false) {
   const [, setRevision] = useState(0);
   const slots = useRef(new Map<K, Slot>()).current;
   // Outlives an empty or evicted slot, so files still being read or chosen know whose they are. Only `retain` ends one, which leaves at most one per conversation still known.
@@ -234,11 +234,11 @@ export function useStagingStore<K extends string | number>() {
     slots.delete(key);
     slots.set(key, next);
     if (slots.size > STAGED_SLOTS_MAX) {
-      const idle = [...slots].filter(([, s]) => !s.busy);
-      for (const [expired] of idle.slice(0, Math.max(0, idle.length - STAGED_SLOTS_MAX))) forget(expired);
+      const idle = [...slots].filter(([, s]) => !s.busy && (!protect || !s.files.length));
+      for (const [expired] of idle.slice(0, Math.max(0, (protect ? slots.size : idle.length) - STAGED_SLOTS_MAX - Number(protect)))) forget(expired);
     }
     setRevision(n => n + 1);
-  }, [slots, pool, forget]);
+  }, [slots, pool, forget, protect]);
 
   const of = useCallback(
     (key: K): StagedFiles => {
@@ -252,6 +252,9 @@ export function useStagingStore<K extends string | number>() {
         const current = slots.get(key) ?? EMPTY_SLOT;
         if (current.busy || (files.length === 0 && skipped.length === 0)) return;
         change((s) => {
+          if (protect && !s.files.length && [...slots.values()].filter(item => item.files.length).length >= STAGED_SLOTS_MAX) {
+            return { ...s, notice: { kind: "skipped", message: "Files not added. Send or remove files in another draft first." } };
+          }
           const next = stageFiles(s.files, files, skipped);
           return { ...s, files: next.files.map(item => item.previewUrl !== undefined ? item : { ...item, previewUrl: pool.acquire(item.key, item.file) }), notice: next.notice === null ? null : { message: next.notice, kind: "skipped" } };
         });
@@ -310,7 +313,7 @@ export function useStagingStore<K extends string | number>() {
       if (cache.size > STAGED_SLOTS_MAX) cache.delete(cache.keys().next().value!);
       return staged;
     },
-    [slots, owners, reads, cache, update, pool],
+    [slots, owners, reads, cache, update, pool, protect],
   );
 
   const retain = useCallback((keep: (key: K) => boolean) => {
@@ -340,6 +343,7 @@ export function useNoticeAutoHide({ notice, dismissNotice }: Pick<StagedFiles, "
 }
 
 export interface DraftSlot {
+  attempt?: StoreApi<OwnedDraft["attempt"]>;
   store: StoreApi<string>;
   get: () => string;
   set: (value: string) => void;
@@ -384,6 +388,7 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
     }
     const restored = persist ? takeRestoredDraft(String(key), ownersRef.current) : null;
     const store = createStore<string>(() => restored?.text ?? "");
+    const attempt = createStore<OwnedDraft["attempt"]>(() => restored?.attempt);
     const pick = createStore<WorkerPick | null>(() => restored?.pick ?? null);
     const target = createStore<string | null>(() => restored?.target ?? null);
     let targetStart = restored?.targetStart;
@@ -392,7 +397,7 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
     let subs = 0;
     const gc = () => {
       // One that already took its place stays.
-      if (slotsRef.current.get(key)?.slot === slot && subs === 0 && store.getState() === "" && pick.getState() === null && target.getState() === null) {
+      if (slotsRef.current.get(key)?.slot === slot && subs === 0 && !attempt.getState() && store.getState() === "" && pick.getState() === null && target.getState() === null) {
         slotsRef.current.delete(key);
       }
     };
@@ -408,6 +413,7 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
         };
       };
     store.subscribe = trackSub(store.subscribe);
+    attempt.subscribe = trackSub(attempt.subscribe);
     pick.subscribe = trackSub(pick.subscribe);
     target.subscribe = trackSub(target.subscribe);
     heldTarget.subscribe = trackSub(heldTarget.subscribe);
@@ -419,6 +425,7 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
     const set = (value: string) => {
       if (store.getState() !== value) {
         targetStart = undefined;
+        attempt.setState(undefined, true);
         revisions.set(slot, draftRevision(slot) + 1);
         store.setState(value, true);
       }
@@ -437,10 +444,12 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
     const claim = (earlier: OwnedDraft) => {
       const joined = joinDrafts(earlier, { text: store.getState(), pick: pick.getState(), target: target.getState() });
       set(joined.text);
+      if (joined.attempt) attempt.setState(joined.attempt, true);
       setPick(joined.pick);
       if (target.getState() === null) setTarget(joined.target, joined.targetOwner, joined.targetStart);
     };
     const slot: DraftSlot = {
+      attempt,
       store,
       get: () => store.getState(),
       set,
@@ -479,7 +488,7 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
         [...slotsRef.current].map(([key, { slot }]) => {
           const target = slot.getTarget();
           const ownerOf = (of: string) => ownersRef.current?.of(of);
-          return [String(key), { text: slot.get(), pick: slot.getPick(), target, targetStart: slot.getTargetStart(),
+          return [String(key), { text: slot.get(), attempt: slot.attempt?.getState(), pick: slot.getPick(), target, targetStart: slot.getTargetStart(),
             owner: ownerOf(String(key)), targetOwner: slot.heldTarget.getState() ?? (target === null ? undefined : ownerOf(target)) }] as const;
         }),
       ) : undefined,
@@ -510,6 +519,7 @@ export function useDraftStore<K extends string | number>(persist = true, owners?
       if (keep(key)) continue;
       // An open composer still holds this slot, so emptying it is what clears the screen.
       slot.set("");
+      slot.attempt?.setState(undefined, true);
       slot.setPick(null);
       slot.setTarget(null);
       slotsRef.current.delete(key);

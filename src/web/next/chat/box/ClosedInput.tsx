@@ -13,9 +13,10 @@ import { EdgeStrip } from "./EdgeStrip.tsx";
 import type { EdgeItem } from "./edge.ts";
 
 /** What stands in place of the message box when nobody can write there. It still shows what was not sent. */
-export function ClosedInput({ id, closed, pmId, draft, staging, notice = null, onOpenReports }: {
+export function ClosedInput({ id, closed, pmId, draft, staging, uncertain, notice = null, onOpenReports }: {
   id: string;
   closed: Closed;
+  uncertain?: boolean;
   pmId: number | null;
   draft: DraftSlot;
   staging: StagedFiles;
@@ -43,7 +44,7 @@ export function ClosedInput({ id, closed, pmId, draft, staging, notice = null, o
     : null;
   const sentence = restoring === "failed" ? "Couldn’t restore this project" : closed.text;
   const unsent = [text, ...staging.files.map(({ file }) => file.name)].filter(Boolean).join(", ");
-  const hasUnsent = unsent !== "" && !isFolded;
+  const hasUnsent = (unsent !== "" || uncertain) && !isFolded;
   if (!notice && !hasUnsent) return <EndBar id={`${id}:${closed.kind}:${restoring}`} {...(action ? { action } : {})}>{sentence}</EndBar>;
 
   // A Worker that ended never takes it, but a computer that comes back or a project that is restored still does.
@@ -59,7 +60,7 @@ export function ClosedInput({ id, closed, pmId, draft, staging, notice = null, o
       notice={notice ? <EdgeStrip item={notice} /> : (
         <Strip id={`${id}:draft`} news onDismiss={dismiss}>
           <span className="flex items-start gap-2">
-            <span className="line-clamp-3 min-w-0 flex-1 wrap-anywhere" title={unsent}>Not sent: {unsent}</span>
+            <span className="line-clamp-3 min-w-0 flex-1 wrap-anywhere" title={unsent}>{uncertain ? "Couldn’t confirm this was sent" : "Not sent"}{unsent ? ": " + unsent : ". Its files weren’t kept."}</span>
             {text !== "" && <CopyText text={text} />}
           </span>
         </Strip>

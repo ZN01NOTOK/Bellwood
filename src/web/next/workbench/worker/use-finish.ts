@@ -14,13 +14,14 @@ interface Finish {
   readonly attempt: number;
 }
 
-export function useFinish({ key, kind, conversationId, pmId, isEnded }: WorkerSubject, isCurrent: () => boolean, onLeave: () => void) {
+export function useFinish({ key, kind, conversationId, pmId, isEnded }: WorkerSubject, onFinished: (id: number) => void) {
   const client = useClient();
   const attempt = useRef(0);
   const { mutate, reset, isPending, error, variables } = useReadMutation(
     {
       reads: (finish: Finish) => personaQueryKey(client.device, finish.pmId),
       send: ({ id }: Finish) => client.postEndWorker(id),
+      store: ({ id }) => () => { if (kind === "side-chat") onFinished(id); },
     },
     useHubQueryClient(),
   );
@@ -35,11 +36,7 @@ export function useFinish({ key, kind, conversationId, pmId, isEnded }: WorkerSu
     } : null,
     run: () => {
       if (conversationId === null || pmId === null || isEnded || (isHere && isPending)) return;
-      mutate({ key, id: conversationId, pmId, attempt: ++attempt.current }, {
-        onSuccess: () => {
-          if (kind === "side-chat" && isCurrent()) onLeave();
-        },
-      });
+      mutate({ key, id: conversationId, pmId, attempt: ++attempt.current });
     },
   };
 }

@@ -1,3 +1,4 @@
+import { useTabState } from "../../tab-state.ts";
 import { useRegisterUnsaved, useUnsavedGuard } from "../../unsaved-guard.tsx";
 import { useState } from "react";
 import type { MemoryOwner, MemoryTreeResponse } from "../../../shared/index.ts";
@@ -36,7 +37,7 @@ export function Memory({ owner, resident: text, onSave, onChange, ...page }: Pro
   const known = pending ? undefined : tree.data;
   const rows = known ? memoryTreeNodesOf(known.items, resident, known.sharedRoleRefCounts) : [];
   const files = rows.filter(row => !row.isDir);
-  const [path, open] = useState<string | null>(null);
+  const [path, open] = useTabState<string | null>("path", null);
   const [name, change] = useState<string | null>(null);
   useRegisterUnsaved(!!name);
   const { guard } = useUnsavedGuard();
@@ -62,7 +63,7 @@ export function Memory({ owner, resident: text, onSave, onChange, ...page }: Pro
   }
   const full = files.length >= MEMORY_MAX_FILES;
   return (
-    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} onBack={page.onBack} title="Memory" actions={<TargetIconButton aria-label="New file" disabled={!known || page.readOnly || full} onClick={() => change("")}><Plus /></TargetIconButton>}
+    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} title="Memory" actions={<TargetIconButton aria-label="New file" disabled={!known || page.readOnly || full} onClick={() => change("")}><Plus /></TargetIconButton>}
       strip={known && tree.isError && <Strip id="memory-read" action={{ label: "Try again", onClick: () => void tree.refetch(), busy: tree.isFetching }}>Couldn’t load Memory</Strip>}>
       <TargetSettingsRow file label={PM_MEMORY_INDEX_FILE} off={!known} onOpen={() => open(PM_MEMORY_INDEX_FILE)} />
       {!known && <Unread failed={pending?.failed ?? (tree.isError && !tree.data && "Couldn’t load Memory")} busy={pending?.busy ?? tree.isFetching} onRetry={again} />}

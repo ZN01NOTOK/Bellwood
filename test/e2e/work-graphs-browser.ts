@@ -83,9 +83,9 @@ async function openWork(t: TestContext, browser: Browser, dir: string, width: nu
   };
   await page.goto(server.loginUrl);
   await page.goto(`${server.origin}/#/c/${ids["c.graphs"]}`);
-  const work = page.getByRole("button", { name: "Work", exact: true });
+  const work = page.getByRole("button", { name: /^(Show|Hide) side panel$/ });
   await work.waitFor();
-  if (await work.getAttribute("aria-pressed") === "false") await work.click();
+  if (await work.getAttribute("aria-label") === "Show side panel") await work.click();
   await button(page, /Release 2\.4\s*\d/).waitFor();
   return { page, ids, server, disconnect };
 }
@@ -106,12 +106,12 @@ export function registerGraphTests(browser: () => Browser, dir: string): void {
       await heading(page, "Build the installer");
       await button(page, new RegExp(`#${ids.first}\\b`)).click();
       await page.waitForURL(`**/#/w/${ids.firstChat}`);
-      await button(page, "Back").click();
+      await page.getByRole("tab", { name: "Work" }).click();
       await focused(button(page, new RegExp(`#${ids.first}\\b`)));
       await button(page, "Back").click();
       await step(page, "Build the installer").getByRole("button").first().click();
       await page.waitForURL(`**/#/w/${ids.secondChat}`);
-      await button(page, "Back").click();
+      await page.getByRole("tab", { name: "Work" }).click();
       await focused(step(page, "Build the installer").getByRole("button").first());
       await step(page, "Try it on staging").getByRole("button").first().click();
       await side(page).getByRole("region", { name: "Queue" }).getByText(`Queued for staging, behind #${ids.holder} soak`).waitFor();
@@ -130,7 +130,7 @@ export function registerGraphTests(browser: () => Browser, dir: string): void {
       await button(page, /Release 2\.4\s*\d/).click();
       await step(page, "Build the installer").getByRole("button").first().click();
       await page.waitForURL(`**/#/w/${ids.secondChat}`);
-      await button(page, "Back").click();
+      await page.getByRole("tab", { name: "Work" }).click();
       await step(page, "Approve the release notes").getByRole("button").first().click();
       await focused(question);
       await question.getByText("Are the release notes ready to publish?").waitFor();

@@ -18,6 +18,8 @@ interface SendFailure {
 }
 
 export interface SideChatStart {
+  readonly archivedAt?: number | null | undefined;
+  readonly uncertain?: { missing: boolean; dismiss: () => void };
   readonly draft: SideChatDraftView;
   readonly text: DraftSlot;
   readonly staging: StagedFiles;

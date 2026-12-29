@@ -1,3 +1,5 @@
+import { useTabState } from "../../tab-state.ts";
+import { useKeptScroll } from "../../use-kept-scroll.ts";
 import { useUnsavedGuard } from "../../unsaved-guard.tsx";
 import { useNow } from "../../useNow.ts";
 import { useEffect, useRef, useState } from "react";
@@ -28,6 +30,8 @@ export function MemoryEditor({ owner, path, tree, saved, deletion, retry, onSave
 }) {
   const { guard } = useUnsavedGuard();
   const input = useRef<HTMLTextAreaElement>(null);
+  const [position] = useTabState(path, { top: 0, left: 0 });
+  useKeptScroll(input, position, saved);
   const cursor = useRef(0);
   const draft = useDraft(saved, memoryTreeQueryKey(useClient().device, owner));
   const [ask, setAsk] = useState<"delete" | "save" | null>(null);

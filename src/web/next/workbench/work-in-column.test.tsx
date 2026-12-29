@@ -99,7 +99,7 @@ it("opens a Worker of a group and comes back to its row", async () => {
   const { user } = await open();
   await user.click(within(await page("Work")).getByRole("button", { name: /Payment fixes ?G12/ }));
   await user.click(await within(await page("Payment fixes G12")).findByRole("button", { name: /#2 Task 2/ }));
-  await back(user, "#2 Task 2");
+  await user.click(screen.getByRole("tab", { name: "Work" }));
   const row = await within(await page("Payment fixes G12")).findByRole("button", { name: /#2 Task 2/ });
   await waitFor(() => expect(row).toHaveFocus());
 });
@@ -116,7 +116,7 @@ it.each([["beside the conversation", 1280], ["over the conversation", 600]])("op
   const { user } = await open(true, asking());
   const question = () => screen.queryByRole("group", { name: "Question" });
   for (let time = 0; time < 2; time++) {
-    if (!screen.queryByRole("region", { name: "Work" })) await user.click(screen.getByRole("button", { name: "Work" }));
+    if (!screen.queryByRole("region", { name: "Work" })) await user.click(screen.getByRole("button", { name: "Show side panel" }));
     await user.click(await within(await page("Work")).findByRole("button", { name: /Refund it\?/ }));
     await waitFor(() => expect(question()).toHaveFocus());
     expect(screen.queryByRole("region", { name: "Work" }) !== null).toBe(width === 1280);
@@ -125,13 +125,13 @@ it.each([["beside the conversation", 1280], ["over the conversation", 600]])("op
   }
 });
 
-it("starts at Work again after the column was closed", async () => {
+it("keeps the group after the column was closed", async () => {
   const { user } = await open();
   await user.click(within(await page("Work")).getByRole("button", { name: /Payment fixes ?G12/ }));
-  await user.click(within(await page("Payment fixes G12")).getByRole("button", { name: "Close" }));
+  await user.click(screen.getByRole("button", { name: "Hide side panel" }));
   expect(screen.queryByRole("region", { name: "Payment fixes G12" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Work" }));
-  expect(await page("Work")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Show side panel" }));
+  expect(await page("Payment fixes G12")).toBeInTheDocument();
 });
 
 it("lists every Worker by itself for a computer without task groups", async () => {
@@ -179,7 +179,7 @@ it("does not fall back to the completed feed after a refusal", async () => {
   expect(read).not.toHaveBeenCalled();
 });
 
-it("returns through a graph to Done, then reopens at Work after Close", async () => {
+it("returns through a graph to Done, then reopens at Done after Close", async () => {
   const { user, server } = await open();
   server.completed = [{
     kind: "graph", graphId: 3, title: "Webhook signing", outcome: "done", finishedAt: Date.now(), prUrl: null, edges: [],
@@ -188,15 +188,15 @@ it("returns through a graph to Done, then reopens at Work after Close", async ()
   await user.click(within(await page("Work")).getByRole("button", { name: "Done" }));
   await user.click(await screen.findByRole("button", { name: /Webhook signing/ }));
   await user.click(within(await page("Webhook signing")).getByRole("button", { name: /#2 Check the signature/ }));
-  await back(user, "#2 Task 2");
+  await user.click(screen.getByRole("tab", { name: "Work" }));
   await back(user, "Webhook signing");
   await waitFor(() => expect(screen.getByRole("button", { name: /Webhook signing/ })).toHaveFocus());
-  await user.click(within(await page("Done")).getByRole("button", { name: "Close" }));
-  const work = screen.getByRole("button", { name: "Work" });
+  await user.click(screen.getByRole("button", { name: "Hide side panel" }));
+  const work = screen.getByRole("button", { name: "Show side panel" });
   await waitFor(() => expect(work).toHaveFocus());
   await user.click(work);
-  expect(await page("Work")).toBeInTheDocument();
-  expect(screen.queryByRole("textbox", { name: "Search work history" })).toBeNull();
+  expect(await page("Done")).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Search work history" })).toBeInTheDocument();
 });
 
 it("updates just the matching search result during a retry without rereading the lists", async () => {

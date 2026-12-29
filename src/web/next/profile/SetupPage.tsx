@@ -12,7 +12,7 @@ export function SetupPage({ project, readOnly, ...page }: PageProps & { project:
   useRegisterUnsaved(setup.dirty);
   const error = setup.problem ?? setup.error?.text;
   return (
-    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} onBack={page.onBack} title="Worktree setup" mode="fill" strip={error && <Strip>{error}</Strip>}
+    <TargetPanel bodyRef={page.bodyRef} onClose={page.onClose} title="Worktree setup" mode="fill" strip={error && <Strip>{error}</Strip>}
       foot={!readOnly && <div className="flex justify-end gap-2 px-1">
         <TargetButton off={setup.saving || !setup.dirty} onClick={setup.cancel}>Cancel</TargetButton>
         <TargetButton kind="main" busy={setup.saving} off={!setup.canSave} onClick={setup.save}>Save</TargetButton>

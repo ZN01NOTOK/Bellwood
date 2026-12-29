@@ -105,7 +105,7 @@ describe("Needs you after a reload", () => {
   it("lists a still-pending PM question from outside the loaded chat once, finds it on click, and drops it once answered", async () => {
     const user = userEvent.setup();
     const api = await boot(snapshot());
-    if (!screen.queryByRole("region", { name: "Work" })) await user.click(await screen.findByRole("button", { name: "Work" }));
+    if (!screen.queryByRole("region", { name: "Work" })) await user.click(await screen.findByRole("button", { name: /^(Show|Hide) side panel$/ }));
     const panel = await screen.findByRole("region", { name: "Work" });
     await waitFor(() => expect(rowsOf(panel)).toEqual(["Keep the old schedule?", "Ship it today?"]));
 
@@ -124,7 +124,7 @@ describe("Needs you after a reload", () => {
   it("drops a stored question answered elsewhere before its card was ever loaded", async () => {
     const user = userEvent.setup();
     const api = await boot(snapshot());
-    if (!screen.queryByRole("region", { name: "Work" })) await user.click(await screen.findByRole("button", { name: "Work" }));
+    if (!screen.queryByRole("region", { name: "Work" })) await user.click(await screen.findByRole("button", { name: /^(Show|Hide) side panel$/ }));
     const panel = await screen.findByRole("region", { name: "Work" });
     await waitFor(() => expect(rowsOf(panel)).toHaveLength(2));
     api.waitingCards = () => ({ status: 200, body: { ...listOf(loadedItem), seq: 50 } });
@@ -135,7 +135,7 @@ describe("Needs you after a reload", () => {
   it("keeps the other question through a failed ledger read, and a stale answer to the retry does not bring the answered one back", async () => {
     const user = userEvent.setup();
     const api = await boot(snapshot());
-    if (!screen.queryByRole("region", { name: "Work" })) await user.click(await screen.findByRole("button", { name: "Work" }));
+    if (!screen.queryByRole("region", { name: "Work" })) await user.click(await screen.findByRole("button", { name: /^(Show|Hide) side panel$/ }));
     const panel = await screen.findByRole("region", { name: "Work" });
     await waitFor(() => expect(rowsOf(panel)).toHaveLength(2));
     api.waitingCards = () => ({ status: 503, body: { error: "Unavailable" } });

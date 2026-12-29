@@ -28,10 +28,10 @@ async function boot(options: Parameters<typeof snapshot>[0] = {}, hash = "/#/pm/
   act(() => FakeWebSocket.last.open());
   const user = userEvent.setup();
   if (!hash.endsWith("/worktree")) {
-    const folder = await screen.findByRole("group", { name: "Folder" });
-    const setup = screen.getByRole("group", { name: "Worktree setup" });
+    const folder = await screen.findByRole("menuitem", { name: /^Folder/ });
+    const setup = screen.getByRole("menuitem", { name: /^Worktree setup/ });
     expect(folder.compareDocumentPosition(setup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await user.click(within(setup).getByRole("button"));
+    await user.click(setup);
   }
   const group = await screen.findByRole("region", { name: "Worktree setup" });
   const box = await within(group).findByRole("textbox", { name: "Setup command" });

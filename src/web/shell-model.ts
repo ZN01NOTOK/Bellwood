@@ -186,7 +186,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   const accountId = account === null ? undefined : accountIdOf(account);
   const owners = useMemo(() => draftOwners(fleet.devices, fleet.listed, accountId), [fleet.devices, fleet.listed, accountId]);
   const drafts = useDraftStore<string>(true, owners);
-  const staging = useStagingStore<string>();
+  const staging = useStagingStore<string>(!mobile);
   const [projectSearch, setProjectSearch] = useState("");
   const [creationDevice, setCreationDevice] = useState<DeviceKey>(LOCAL_DEVICE);
   const [creating, setCreating] = useState(false);
@@ -348,7 +348,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     (id: ConversationId, sideChat = false) => {
       if (route?.view === "worker" && route.id === id) return;
       setWorkerSource({ device: current.key, id, entryId: activeId });
-      navigate({ view: "worker", id, ...here }, mobile && route?.view === "worker" && !sideChat && stateRef.current.conversations[id]?.workerKind !== "side_chat");
+      navigate({ view: "worker", id, ...here }, mobile ? route?.view === "worker" && !sideChat && stateRef.current.conversations[id]?.workerKind !== "side_chat" : sideChat);
     },
     [navigate, here, mobile, route, current.key, activeId],
   );
@@ -589,6 +589,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       railComputers,
       railGraphs,
       railOpen,
+      railClosed,
       railProjectId,
       railWorkers,
       reconnecting,

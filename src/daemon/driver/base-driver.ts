@@ -36,7 +36,7 @@ import {
 } from "../../shared/index.ts";
 import type { VendorComposerBase } from "../vendors/types.ts";
 import { idleDelayMs } from "./background-tasks.ts";
-import { renderBatchText, readBatchFacts, forgetBatchWritten, markBatchDelivered, markBatchProcessing, releaseUntakenBatches, restoreDroppedBatch, takeBatchDeliverySuffix, takeBatchNotesPrefixes, type TakeNotesPrefixesOptions } from "./batch-bookkeeping.ts";
+import { alreadyWritten, renderBatchText, readBatchFacts, forgetBatchWritten, markBatchDelivered, markBatchProcessing, releaseUntakenBatches, restoreDroppedBatch, takeBatchDeliverySuffix, takeBatchNotesPrefixes, type TakeNotesPrefixesOptions } from "./batch-bookkeeping.ts";
 import { attachChildStdio, parseOutputLine, reapStaleProcess, spawnDetachedChild } from "./child-io.ts";
 import { withMemoryAddDirs } from "./pm-memory-dirs.ts";
 import { personaSeenAfterCompaction } from "./persona-note.ts";
@@ -331,6 +331,7 @@ export abstract class BaseSessionDriver<
     return st;
   }
 
+  protected alreadyWritten(st: TState, input: DriverSendInput) { return alreadyWritten(st.written, input); }
   protected isPending(st: TState, ids: MessageId[]): boolean {
     // A retry may have gained or lost members while the original receipts are still pending.
     const overlaps = (batch: { messageIds: MessageId[] }) => ids.some(id => batch.messageIds.includes(id));

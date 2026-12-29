@@ -298,10 +298,10 @@ function takeableInputs(db: LedgerContext["db"], sessionId: SessionId, ids: read
 }
 
 function retryPmNotice(ctx: LedgerContext, p: Pending, session: AgentSessionRow, id: number) {
-  const row = ctx.db.get(`SELECT 1 FROM messages m WHERE m.id=?
+  const row = ctx.db.get(`UPDATE messages AS m SET meta=json_set(meta,'$.noticeRetry',json('true')) WHERE m.id=?
     AND m.meta->>'$.followedBy' IS NULL
     AND (SELECT count(*) FROM turn_inputs WHERE message_id=m.id)=1
-    AND NOT EXISTS(SELECT 1 FROM pm_archives WHERE pm_id=?)`, id, session.pmId);
+    AND NOT EXISTS(SELECT 1 FROM pm_archives WHERE pm_id=?) RETURNING id`, id, session.pmId);
   if (!row) return false;
   ctx.enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: id, source: "system" } });
   return true;
@@ -363,7 +363,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
          duration_ms = ?, reply_message_id = ?, updated_at = ? WHERE id = ?`,
       end.outcome, stopSource, reason, endedAt, endedAt - turn.startedAt, reply, endedAt, turn.id,
     );
-    const retryPm = session.role === "pm" && (end.outcome === "failed" || (end.outcome === "interrupted" && !end.stopRequested));
+    const retryPm = session.role === "pm" && turn.stopSource !== "user" && (end.outcome === "failed" || (end.outcome === "interrupted" && !end.stopRequested));
     if (session.role === "pm" && end.outcome !== "ok") {
       db.run(`UPDATE pm_agenda_cursors SET last_message_id=NULL WHERE session_id=?
         AND last_message_id IN (SELECT message_id FROM turn_inputs WHERE turn_id=?)`, session.id, turn.id);

@@ -115,7 +115,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       this.invalidInput(st, "messageIds 是空的", ids);
       return { kind: "rejected" };
     }
-    if (ids.every((id) => st.written.has(id))) return { kind: "written" };
+    if (this.alreadyWritten(st, input)) return { kind: "written" };
     const entry: PendingEntry = {
       messageIds: ids,
       source: input.source,

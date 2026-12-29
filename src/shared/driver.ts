@@ -28,6 +28,7 @@ export type { AgentStep } from "./domain.ts";
 export type MessageSource = "user" | "system";
 
 export interface DriverSendInput {
+  retryNotice?: (id: MessageId) => boolean;
   admitNotice?: () => boolean;
   firstNotice?: { text: string; prefixes: string[] };
   executionId?: string;

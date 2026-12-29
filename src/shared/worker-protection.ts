@@ -38,7 +38,8 @@ export function workerProtections(command: string, body: Record<string, unknown>
   if (command === "worker.show" && has("workspace")) {
     return body.workspace === true && !has("task") && !has("report") ? ["takeover"] : "请单独使用 --workspace";
   }
-  if (command === "worker.end" && (has("keepWorktree") || has("requestId"))) {
+  if (command === "worker.end" && has("requestId") && !requestId.safeParse(body.requestId).success) return "请核对 --request-id";
+  if (command === "worker.end" && has("keepWorktree")) {
     return body.keepWorktree === true && requestId.safeParse(body.requestId).success ? ["takeover"] : "保留目录须同时提供 keepWorktree 和有效请求号";
   }
   if (command !== "worker.start" || !["review", "takeover", "slot"].some(has)) return [];

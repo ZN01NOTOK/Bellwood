@@ -417,7 +417,7 @@ describe("hub cli", () => {
     it.each([
       [["ack", "7", "12"], "ack", { messageIds: [7, 12] }],
       [["status", "--after", "7"], "status", { after: 7 }],
-      [["worker", "end", "3"], "worker.end", { workerId: 3 }],
+      [["worker", "end", "3"], "worker.end", { workerId: 3, requestId: expect.any(String) }],
       [["worker", "list"], "worker.list", {}],
       [["worker", "show", "3"], "worker.show", { workerId: 3 }],
       [["worker", "log", "3"], "worker.log", { workerId: 3 }],
@@ -522,7 +522,7 @@ describe("hub cli", () => {
       expect(ledger.calls).toEqual([
         { sessionId: 42, command: "worker.start", args: { title: "实现 CLI", node: "impl-cli", graphId: 7, task: "做 CLI" } },
         { sessionId: 42, command: "status", args: {} },
-        { sessionId: 42, command: "worker.end", args: { workerId: 3 } },
+        { sessionId: 42, command: "worker.end", args: { workerId: 3, requestId: expect.any(String) } },
       ]);
       ledger.calls.length = 0;
       expect((await hub(["worker", "end", "3", "--incomplete"])).code).toBe(HUB_EXIT.usage);

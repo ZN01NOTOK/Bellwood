@@ -1,3 +1,8 @@
+import { listActions } from "../../../daemon/actions/index.ts";
+import { canDeliverSystemMessage, createSessionSendHandler } from "../../../daemon/handlers.ts";
+import { workerOpsFixture } from "../../../daemon/ledger/test-helpers.ts";
+import { createSessionStore } from "../../../daemon/store/index.ts";
+import { PM_NOTICE_IDLE_MS } from "../../../shared/limits.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2689,4 +2694,64 @@ it.each(["agy", "deepseek"] as const)("rechecks the actual ACP byte budget on %s
   expect(h.of("message.delivered").map(e => e.messageIds)).toEqual([[41], [42]]);
   expect(h.of("message.delivered").map(e => e.triggerReminders?.runIds)).toEqual([[41], [42]]);
   expect(h.logs().filter(e => e.event === "session/prompt").map(e => e.blocks)).toEqual([[body + "\n\n" + tail], [body + "\n\n" + tail]]);
+});
+
+it.each(["steer", "stop"])("respects the ledger's PM notice retry after ACP %s", async mode => {
+  const f = workerOpsFixture();
+  const { ledger, pm, db } = f;
+  const session = pm.sessionId;
+  const h = track(makeAcpHarness({
+    script: { turns: [{ waitForCancel: true, textChunks: ["working"] }, { textChunks: ["ok"] }, { textChunks: ["done"] }] },
+    driverOptions: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, ledger), deliverySuffix: ledger.deliverySuffix },
+  }));
+  h.addSession({ id: session, role: "pm", pmId: pm.pm.id, conversationId: pm.conversation.id });
+  const unsubscribe = h.driver.onEvent((sid, event) => ledger.applyDriverEvent(sid, event));
+  const handle = createSessionSendHandler({ driver: h.driver, ledger, sessions: createSessionStore(db), tokens: { revoke: vi.fn() }, now: f.now });
+  function send(id: number) {
+    const action = listActions(db).find(a => a.type === "session.send" && a.params.messageId === id);
+    if (action?.type !== "session.send") throw Error("missing action");
+    return handle(action);
+  }
+  function fire(name: string) {
+    const { id } = f.hub("trigger.add", { name, on: "watch", once: true, body: name }).data.trigger;
+    ledger.triggers.commit(ledger.triggers.load().find(rule => rule.id === id)!, { message: name, status: "completed", lastFireAt: f.now() });
+    f.advance(PM_NOTICE_IDLE_MS);
+    return db.get<{ id: number }>("SELECT last_message_id id FROM triggers WHERE id=?", id)!.id;
+  }
+  try {
+    const first = fire("RISK_ONE");
+    await send(first);
+    await h.waitFor("message.processing");
+    if (mode === "steer") {
+      const user = ledger.postUserMessage({ conversationId: pm.conversation.id, text: "CHANGE", clientId: "change" }).messageId;
+      await send(user);
+      await h.waitFor("turn.ended", e => e.messageIds.includes(user));
+    } else {
+      ledger.requestStop(pm.conversation.id);
+      await h.driver.interrupt(session);
+    }
+    const ended = await h.waitFor("turn.ended", e => e.messageIds.includes(first));
+    expect(ended.interrupted).toBe(true);
+    expect(ledger.getMessage(first)?.status).toBe(mode === "steer" ? "queued" : "stopped");
+    if (mode === "steer") {
+      await h.driver.send(session, { messageIds: [first], text: "unauthorized replay", source: "system" });
+      expect(ledger.getMessage(first)?.status).toBe("queued");
+    }
+    const next = fire("RISK_TWO");
+    if (mode === "steer") {
+      expect(ledger.pmPlan(session, next, false)?.delay).toBeGreaterThan(0);
+      await send(first);
+      expect(ledger.getMessage(first)?.status).not.toBe("queued");
+    } else await send(next);
+    await h.waitFor("turn.ended", e => e.messageIds.includes(next));
+    expect(ledger.getMessage(next)?.status).toBe("replied");
+    await send(first);
+    const prompts = h.logs().filter(e => e.event === "session/prompt").map(e => (e.blocks as string[]).join("\n"));
+    expect(prompts).toHaveLength(mode === "steer" ? 3 : 2);
+    expect(prompts.filter(t => t.includes("RISK_ONE"))).toHaveLength(mode === "steer" ? 2 : 1);
+    expect(prompts.filter(t => t.includes("RISK_TWO"))).toHaveLength(1);
+  } finally {
+    unsubscribe();
+    await f.close();
+  }
 });

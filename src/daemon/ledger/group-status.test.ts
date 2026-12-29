@@ -148,3 +148,24 @@ it("keeps idle groups out of status and delivers user closures on background bat
   expect(idle()).toHaveLength(2);
   expect(f.hub("status", {}).text).not.toMatch(/G1|Export|任务组/);
 });
+
+it("recovers only the original end receipt after a group changes and a late result arrives", () => {
+  const worker = start("first");
+  f.begin(worker.id);
+  f.emit(worker.id, { type: "agent.text", uuid: "risk", text: "=== 汇报 ===\n状态: 有问题\n摘要: Risk\n=== 汇报结束 ===", at: f.now() });
+  f.end(worker.id);
+  const id = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report'", worker.id)!.id;
+  const args = { workerId: worker.id, requestId: "lost" };
+  const receipt = f.hub("worker.end", args);
+  expect(receipt.text).toContain("G1 最后一名 Worker 已收工");
+  start("second", 1);
+  for (const type of ["message.delivered", "message.processing"] as const) {
+    f.ledger.applyDriverEvent(f.pm.sessionId, { type, messageIds: [id], at: f.now() });
+  }
+  const turnId = f.db.get<{ id: number }>("SELECT id FROM turns WHERE status='running' AND session_id=?", f.pm.sessionId)!.id;
+  expect(f.hub("worker.end", { ...args, turnId }).text).toBe(receipt.text);
+  expect(f.hub("worker.end", { ...args, requestId: "fresh", turnId }).text).not.toContain("G1");
+  expect(f.hub("status", {}).text).toContain(`消息 #${id}`);
+  expect(() => f.hub("worker.end", { workerId: 2, requestId: "lost" })).toThrow(/request-id/);
+  expect(f.hub("worker.show", { workerId: 2 }).data.worker.status).toBe("open");
+});

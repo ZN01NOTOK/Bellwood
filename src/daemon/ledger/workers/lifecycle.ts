@@ -2,7 +2,7 @@ import { loadRequest } from "../work-requests.ts";
 import { followResults } from "../pm-results.ts";
 import { groupReminder } from "../group-status.ts";
 import { tryAutomatic } from "./manual-resume.ts";
-import type { ConversationId, MessageId, PmId, WorkerId } from "../../../shared/domain.ts";
+import { workerMessageDedupeKey, type ConversationId, type MessageId, type PmId, type WorkerId } from "../../../shared/domain.ts";
 import type { HubArgs, HubResult } from "../../../shared/hub.ts";
 import { DEFAULT_WORKER_MAX_TIME_MS, WORKTREE_RETENTION_DAYS } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
@@ -219,6 +219,15 @@ export function maxTimeIn(w: WorkersCtx, _p: Pending, caller: PmCaller, args: Hu
 export function endIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArgs<"worker.end">): HubResult<"worker.end"> {
   w.persona.assertPmNotArchived(caller.pmId);
   const worker = ownWorker(w, caller.pmId, args.workerId);
+  const request = args.requestId ? loadRequest(w.db, caller.pmId, "worker.end", {
+    ...args, requestId: args.requestId, turnId: undefined,
+  }) : undefined;
+  const key = workerMessageDedupeKey(worker.id, "ended", null);
+  if (request?.prior) {
+    const saved = w.db.get<{ text: string | null }>("SELECT meta->>'$.receipt' text FROM messages WHERE dedupe_key=?", key);
+    if (!saved?.text) throw fail("conflict", "收工已执行，回执已清理");
+    return { text: saved.text, data: { worker: toWorkerRecord(worker) } };
+  }
   if (worker.status === "ended") {
     clearMaxTime(w, worker.worker_conversation_id);
     return { text: `Worker #${worker.id}“${worker.title}”已经收工了，什么也没做。`, data: { worker: toWorkerRecord(worker) } };
@@ -240,10 +249,12 @@ export function endIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArgs
   const queueNote = queueNext === null ? "" : queueNext.error === null
     ? ` 同队的 Worker #${queueNext.workerId} 已轮到，按原流程开工。`
     : ` 同队的 Worker #${queueNext.workerId} 轮到时没能开工（${queueNext.error}），它仍在排队、没有开工，需要处理：解决后用 ${HUB_COMMAND} worker end ${queueNext.workerId} 取消，同队下一个会接着开工。`;
-  return {
-    text: `Worker #${ended.id}“${ended.title}”已收工。${interruptNote}${nodeNote === null ? "" : ` ${nodeNote}`}${cleanup}${queueNote}${ruleNote}${groupNote}`,
-    data: { worker: toWorkerRecord(ended) },
-  };
+  const text = `Worker #${ended.id}“${ended.title}”已收工。${interruptNote}${nodeNote === null ? "" : ` ${nodeNote}`}${cleanup}${queueNote}${ruleNote}${groupNote}`;
+  if (request) {
+    request.commit(null, worker.id);
+    w.db.run("UPDATE messages SET meta=json_set(meta,'$.receipt',?) WHERE dedupe_key=?", text, key);
+  }
+  return { text, data: { worker: toWorkerRecord(ended) } };
 }
 
 export function endWorkerConversationIn(w: WorkersCtx, p: Pending, conversationId: ConversationId): void {

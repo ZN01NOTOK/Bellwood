@@ -350,7 +350,13 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
       result = await deps.driver.send(sessionId, {
         ...(action.params.executionId ? { executionId: action.params.executionId } : {}),
         messageIds: input?.messageIds ?? [messageId],
-        ...(input?.admitNotice && { admitNotice: input.admitNotice }),
+        ...(input?.admitNotice && {
+          admitNotice: input.admitNotice,
+          retryNotice: (id: number) => {
+            const queued = deps.ledger.getMessage(id);
+            return queued?.sessionId === sessionId && queued.status === "queued" && queued.meta?.noticeRetry === true;
+          },
+        }),
         ...(input?.firstNotice && { firstNotice: input.firstNotice }),
         source,
         text,

@@ -202,7 +202,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       this.invalidInput(st, "messageIds must not be empty", ids);
       return { kind: "rejected" };
     }
-    if (ids.every((id) => st.written.has(id))) {
+    if (this.alreadyWritten(st, input)) {
       return { kind: "written" };
     }
 

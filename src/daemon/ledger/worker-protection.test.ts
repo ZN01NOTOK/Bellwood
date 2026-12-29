@@ -51,7 +51,7 @@ it("rejects protected and malformed wire requests before probes or writes", asyn
     { slot: "" }, { slot: false }, { slot: "lab", node: "test" }, { review, takeover }, { slotName: "lab" }, { pmId: 10 }]) {
     expect((await call("worker.start", { ...args, ...extra })).json()).toMatchObject({ ok: false, code: "invalid" });
   }
-  for (const extra of [{ keepWorktree: true, requestId: "keep" }, { keepWorktree: false }, { requestId: "bad" }, { keepWorkspace: true }]) {
+  for (const extra of [{ keepWorktree: true, requestId: "keep" }, { keepWorktree: false }, { requestId: "bad id" }, { keepWorkspace: true }]) {
     const body = { workerId: first, ...extra };
     expect((await call("worker.end", body)).json().ok).toBe(false);
     expect(() => f.hub("worker.end", body as never)).toThrow();

@@ -8,6 +8,7 @@ import {
   type AgentSessionRow,
   type DriverEvent,
   type DriverOptions,
+  type DriverSendInput,
   type SessionId,
   type SessionPreambleOptions,
 } from "../../shared/index.ts";
@@ -148,6 +149,18 @@ export function takeBatchDeliverySuffix<
   }
   const text = suffix?.text ?? "";
   return { priority, text: priority ? appendDeliverySuffix(priority.text, text) : text };
+}
+
+export function alreadyWritten(written: Set<number>, input: DriverSendInput) {
+  let complete = true;
+  for (const id of input.messageIds) {
+    if (!written.has(id)) complete = false;
+    else if (input.source === "system" && input.retryNotice?.(id)) {
+      written.delete(id);
+      complete = false;
+    }
+  }
+  return complete;
 }
 
 export function renderBatchText(text: string, batch: BaseBatch, suffix: string) {

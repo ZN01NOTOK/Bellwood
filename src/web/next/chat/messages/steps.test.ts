@@ -20,3 +20,11 @@ it("uses the original filename on the live line and ignores old text-only snapsh
   expect(liveText(item as unknown as Parameters<typeof liveText>[0])).toBe("Using tool");
   expect(stepLineOf(makeToolMessage({ id: 4, meta: { activity: { fact: { action: "tool", name: "mcp__lab__read_probe" }, outcome: "received" } } })).text).toBe("Call Lab: read probe");
 });
+
+it("labels requests without claiming execution", () => {
+  const pending = { id: 1, startedAt: null, background: false };
+  expect(liveText({ ...pending, fact: { action: "command" } })).toBe("Command requested");
+  expect(liveText({ ...pending, fact: { action: "tool", name: "Agent" } })).toBe("Subagent requested");
+  expect(liveText({ ...pending, fact: { action: "read", target: "export.ts" } })).toBe("Preparing to read export.ts");
+  expect(liveText({ ...pending, fact: { action: "tool", name: "mcp__lab__check" } })).toBe("Call Lab: check requested");
+});

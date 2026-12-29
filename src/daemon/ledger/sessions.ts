@@ -213,8 +213,12 @@ function statusChange(session: SessionState, previous?: string) {
   const { toolActivity, ...compat } = session;
   const prefix = JSON.stringify({ ...compat, lastEventAt: null }) + "\n";
   const key = prefix + JSON.stringify(toolActivity);
-  const data = previous?.startsWith(prefix) ? { session, activityOnly: true as const } : { session };
-  return key === previous ? null : { key, data };
+  if (key === previous) return null;
+  const { sessionId, activeTurnId } = session;
+  const input = previous?.startsWith(prefix)
+    ? { type: "session.activity" as const, data: { sessionId, activeTurnId, toolActivity } }
+    : { type: "session.status" as const, data: { session } };
+  return { key, input };
 }
 
 function safeSession(db: LedgerContext["db"], id: SessionId) {
@@ -326,7 +330,7 @@ export function createLedgerSessions(
     const change = statusChange(sessionState(row, next), p.pushed.get(sessionId) ?? pushed.get(sessionId));
     if (!change) return;
     p.pushed.set(sessionId, change.key);
-    p.changes.push({ type: "session.status", data: change.data });
+    p.changes.push(change.input);
   };
 
   const dropRateLimitRejection = (p: Pending, sessionId: SessionId): boolean => {
@@ -370,7 +374,7 @@ export function createLedgerSessions(
     const change = statusChange(sessionState(row), pushed.get(sessionId));
     if (!change) return;
     pushed.set(sessionId, change.key);
-    emitChange({ type: "session.status", data: change.data });
+    emitChange(change.input);
   };
 
   const activities = createActivities(ctx, live, activeTurnIdOf, flushSessionStatusNow, updateLive);

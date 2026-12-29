@@ -5,7 +5,6 @@ import { isAgentVendor, vendorSpec } from "../../shared/vendors.ts";
 import { activityFile, activitySite, publicFact, toolIdentifier, toolUseCount, type ActivitySnapshot, type Outcome, type ToolFact, type ToolRecord } from "../../shared/tool-activity.ts";
 import type { TurnId } from "../../shared/turn.ts";
 import type { LedgerContext, Pending } from "./context.ts";
-import { toMessage, type MessageDbRow } from "./rows.ts";
 import type { LiveSession } from "./sessions.ts";
 
 interface Call {
@@ -24,11 +23,14 @@ interface Call {
   command: boolean;
 }
 
+type Identity = Pick<Call, "toolUseId" | "parent" | "executionId" | "taskId" | "runId">;
+type Receipt = Identity & Partial<Pick<Call, "fact" | "id">> & { outcome: Outcome; confirmed?: true };
+
 export interface ActivityBook {
   calls: readonly Call[];
   version: number;
   overflow?: TurnId;
-  ended?: readonly { toolUseId: string; executionId?: string; parent?: string; outcome: Outcome; fact?: ToolFact; id?: number }[];
+  ended?: readonly Receipt[];
 }
 
 function describeCall(event: AgentToolEvent, actions: Readonly<Record<string, string>>): ToolFact {
@@ -66,7 +68,7 @@ function replace(l: LiveSession, calls: Call[], overflow = l.book?.overflow) {
   l.book = { ended: l.book?.ended, version: (l.book?.version ?? 0) + 1, calls, overflow };
 }
 
-function match(calls: readonly Call[], event: ToolUpdate): Call | undefined {
+function match<T extends Identity>(calls: readonly T[], event: ToolUpdate): T | undefined {
   const matches = calls.filter(c => c.executionId === event.executionId &&
     (c.parent === event.parentToolUseId || (event.parentToolUseId === undefined && !!event.taskId && c.taskId === event.taskId)) &&
     (event.toolUseId ? c.toolUseId === event.toolUseId : !!event.taskId && c.taskId === event.taskId) &&
@@ -78,12 +80,13 @@ function match(calls: readonly Call[], event: ToolUpdate): Call | undefined {
 function save(ctx: LedgerContext, p: Pending, sessionId: SessionId, call: Pick<Call, "id" | "toolUseId">, record: ToolRecord) {
   // A failed display update must not roll back the tool receipt.
   try {
-    const row = ctx.db.get<MessageDbRow>(
+    const row = ctx.db.get<{ conversationId: number; updatedAt: number }>(
       `UPDATE messages SET meta = json_set(meta, '$.activity', json(?)), updated_at = ?
-       WHERE id = ? AND session_id = ? AND kind = 'tool' AND json_extract(meta, '$.toolUseId') = ? RETURNING *`,
+       WHERE id = ? AND session_id = ? AND kind = 'tool' AND json_extract(meta, '$.toolUseId') = ?
+       RETURNING conversation_id AS conversationId, updated_at AS updatedAt`,
       JSON.stringify(record), ctx.now(), call.id, sessionId, call.toolUseId,
     );
-    if (row) p.changes.push({ type: "message.updated", data: { message: toMessage(row) } });
+    if (row) p.changes.push({ type: "tool.updated", data: { ...row, messageId: call.id, activity: record } });
   } catch {
     return;
   }
@@ -148,7 +151,7 @@ export function createActivities(
       const fact = event.fact ? publicFact(event.fact) : c.fact;
       const outcome = outcomeOf(c.toolUseId);
       save(ctx, p, id, c, { fact, outcome });
-      ended.push({ toolUseId: c.toolUseId, executionId: c.executionId, parent: c.parent, outcome, fact, id: c.id });
+      ended.push({ ...c, outcome, fact });
       return false;
     });
     for (const toolUseId of ids) {
@@ -164,22 +167,30 @@ export function createActivities(
   function progress(id: SessionId, event: ToolUpdate) {
     const l = live.get(id);
     const calls = l?.book?.calls;
-    if (!l || !calls || l.activity === "stopping") return;
+    if (!l || !calls || (l.activity === "stopping" && !event.outcome)) return;
     const call = match(calls, event);
     const outcome = event.outcome;
     if (!call) {
-      const closed = l.book?.ended?.find(c => c.toolUseId === event.toolUseId && c.executionId === event.executionId && c.parent === event.parentToolUseId);
-      if (closed?.id && closed.fact && closed.outcome === "received" && outcome) {
-        const { id: messageId, toolUseId, fact } = closed;
-        ctx.write(p => save(ctx, p, id, { id: messageId, toolUseId }, { fact, outcome }));
-        closed.outcome = outcome;
-      }
+      if (!outcome) return;
+      const closed = match(l.book?.ended ?? [], event);
+      if (!closed?.id || !closed.fact || closed.confirmed) return;
+      // A stopped task also returns a generic tool error, in either order.
+      const taskError = closed.outcome === "failed" && closed.taskId && closed.taskId === event.taskId;
+      if (closed.outcome !== "received" && !(taskError && (outcome === "cancelled" || outcome === "failed"))) return;
+      const { id: messageId, toolUseId, fact } = closed;
+      if (closed.outcome !== outcome) ctx.write(p => save(ctx, p, id, { id: messageId, toolUseId }, { fact, outcome }));
+      closed.outcome = outcome;
+      closed.confirmed = true;
       return;
     }
     if (outcome) {
       ctx.write(p => {
         save(ctx, p, id, call, { fact: call.fact, outcome });
-        updateLive(p, id, next => replace(next, calls.filter(c => c !== call && (c.background || c.parent !== call.toolUseId || c.executionId !== call.executionId))));
+        updateLive(p, id, next => {
+          replace(next, calls.filter(c => c !== call && (c.background || c.parent !== call.toolUseId || c.executionId !== call.executionId)));
+          const ended = [...(next.book!.ended ?? []), { ...call, outcome, confirmed: true as const }];
+          next.book!.ended = ended.slice(-SESSION_STEPS_KEEP);
+        });
       });
       return;
     }

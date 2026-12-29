@@ -24,15 +24,6 @@ const STOPPING: RunningLine = { ...WRITING, text: STEP_TEXT.stopping };
 /** What the line says while the text of work that is over still appears. It counts no more, or it would pass the time that the work took. */
 export const lineAfterWork = ({ text }: RunningLine): RunningLine => (text === STOPPING.text ? STOPPING : WRITING);
 
-function preparing(label: string) {
-  if (label.startsWith("Reading ")) return "Preparing to read " + label.slice(8);
-  if (label.startsWith("Editing ")) return "Preparing to edit " + label.slice(8);
-  if (label.startsWith("Writing ")) return "Preparing to write " + label.slice(8);
-  if (label.startsWith("Using ")) return "Preparing to use " + label.slice(6);
-  if (label.startsWith("Opening ")) return "Preparing web request";
-  return label + " (requested)";
-}
-
 /** What the agent does now, or null when it does nothing. */
 export function runningLineOf(session: SessionState | null, promoted?: number | null): RunningLine | null {
   if (session === null || !hasAgentStatus(session)) return null;
@@ -51,7 +42,7 @@ export function runningLineOf(session: SessionState | null, promoted?: number | 
   if (selected && (!selected.background || session.activity === "background" || session.step?.type === "tool_use")) {
     const label = liveText(selected);
     const parallel = snapshot && snapshot.total > 1 ? " and " + (snapshot.total - 1) + (snapshot.more ? "+" : "") + " more" : "";
-    const text = selected.startedAt === null ? preparing(label) :
+    const text = selected.startedAt === null ? label :
       selected.background ? label + " in background" : label + parallel;
     return { ...line, text, items, startedAt: selected.startedAt };
   }

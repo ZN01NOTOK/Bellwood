@@ -582,13 +582,17 @@ export const CHANGE_TYPES = [
   "task_graph.updated",
   "turn.updated",
   "worker.ended",
+  "session.activity",
+  "tool.updated",
 ] as const;
 export type ChangeType = (typeof CHANGE_TYPES)[number];
 
 export interface ChangeDataMap {
   "message.created": { message: Message };
   "message.updated": { message: Message };
-  "session.status": { session: SessionState; activityOnly?: true };
+  "session.status": { session: SessionState };
+  "session.activity": Pick<SessionState, "sessionId" | "activeTurnId" | "toolActivity">;
+  "tool.updated": { conversationId: ConversationId; messageId: MessageId; updatedAt: number; activity: import("./tool-activity.ts").ToolRecord };
   "health.updated": { health: HealthEntry };
   "pm.created": { pm: Pm };
   "pm.updated": { pm: Pm };

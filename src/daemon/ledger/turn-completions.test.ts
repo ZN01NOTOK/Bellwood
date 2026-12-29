@@ -230,14 +230,14 @@ describe("turn completion receipts", () => {
       } else ev({ type: "agent.tool_update", toolUseId: flood === "duplicates" ? "duplicate" : "other" + i, outcome: "failed", at: now });
     }
     ev({ ...task, outcome: "completed" });
-    expect(updatesOf(tool)).toHaveLength(0);
+    expect(changes.filter(c => c.type === "tool.updated" && c.data.messageId === tool)).toHaveLength(0);
     drop("fail_replied");
     tick();
     await ledger.settleDriverEvents();
     expect(statusOf(id)).toBe("replied");
     ev({ type: "turn.started", at: now });
     expect(ledger.snapshot().sessions.find(s => s.sessionId === sessionId)?.toolActivity?.background ?? 0).toBe(0);
-    expect(updatesOf(tool)).toHaveLength(flood === "outcomes" ? 0 : 1);
+    expect(changes.filter(c => c.type === "tool.updated" && c.data.messageId === tool)).toHaveLength(flood === "outcomes" ? 0 : 1);
     expect(ledger.getMessage(tool)?.meta?.activity).toEqual({
       fact: { action: "command" }, ...(flood !== "outcomes" && { outcome: "completed" }),
     });

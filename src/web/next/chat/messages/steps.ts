@@ -36,6 +36,14 @@ function actionText(fact: ToolFact, history: boolean) {
 }
 
 export function liveText(item: LiveActivity) {
+  if (item.startedAt === null) {
+    const fact = publicFact(item.fact);
+    if (fact.action === "read" || fact.action === "write" || fact.action === "edit") {
+      return "Preparing to " + fact.action + " " + (fact.target ?? "file");
+    }
+    if (fact.action === "tool" && fact.name && toolAction(fact.name) === "subagent") return "Subagent requested";
+    return actionText(fact, true) + " requested";
+  }
   const count = toolUseCount(item.toolUses);
   const label = actionText(item.fact, false);
   return count === null ? label : label + " (" + count + (count === 1 ? " tool call)" : " tool calls)");

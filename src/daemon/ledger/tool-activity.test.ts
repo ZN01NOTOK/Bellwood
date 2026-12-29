@@ -30,7 +30,7 @@ function scenario(vendor: "claude" | "codex") {
   const history = () => ledger.messagesBefore(pm.conversation.id, Number.MAX_SAFE_INTEGER).messages.filter(m => m.kind === "tool").map(m => m.meta?.activity);
   const next = () => send({ type: "turn.started", at: Date.now() });
   next();
-  return { send, start, end, live, history, changes, next, snapshot: ledger.snapshot, close() { ledger.close(); db.close(); rmSync(home, { recursive: true, force: true }); } };
+  return { stop: () => ledger.requestStop(pm.conversation.id), send, start, end, live, history, changes, next, snapshot: ledger.snapshot, close() { ledger.close(); db.close(); rmSync(home, { recursive: true, force: true }); } };
 }
 
 it("keeps a request tentative, clocks execution once and settles only the matching background run", ({ onTestFinished }) => {
@@ -78,7 +78,7 @@ it("coalesces progress without new messages, removes corrections and never reviv
   for (let i = 2; i <= 100; i++) update(i);
   update(20);
   vi.advanceTimersByTime(300);
-  expect(s.changes).toMatchObject([{ type: "session.status", data: { activityOnly: true } }]);
+  expect(s.changes).toMatchObject([{ type: "session.activity" }]);
   expect(s.live()).toMatchObject({ total: 2, items: [{ ...initial, toolUses: 100 }, { fact: { name: "snapshot_comparison" } }] });
   update(null);
   expect(s.live()?.items[0]?.toolUses).toBeUndefined();
@@ -100,7 +100,7 @@ it("uses only the actual web action and corrects the same message at completion"
   s.send({ type: "agent.tool_result", toolUseIds: ["a"], fact, at: Date.now() });
   expect(s.history()).toEqual([{ fact: { action: "find", target: "example.com" }, outcome: "received" }]);
   s.end("a");
-  expect(s.changes.filter(c => c.type === "message.updated")).toHaveLength(1);
+  expect(s.changes.filter(c => c.type === "tool.updated")).toHaveLength(1);
   expect(codexFact({ type: "webSearch", action: { type: "search", url: "https://example.com" } })).toEqual({ action: "query" });
   expect(codexFact({ type: "commandExecution", commandActions: [{ type: "read", path: "C:\\private\\notes.ts" }] })).toEqual({ action: "read", target: "notes.ts" });
   expect(codexOutcome({ status: "completed", exitCode: 1 })).toBe("failed");
@@ -220,4 +220,69 @@ it("keeps case and language only from the registered file action and strips pre-
   ]);
   const old = { activity: { label: "Running git status", outcome: "failed" } };
   expect(parseMessageMeta("tool", JSON.stringify(old))).toEqual({ activity: { outcome: "failed" } });
+});
+
+it.for(["notification first", "result first", "stop after result"])("keeps a matched cancellation with %s", (order, { onTestFinished }) => {
+  const s = scenario("claude");
+  onTestFinished(s.close);
+  s.start("a", "Bash");
+  const task = { type: "system", task_id: "job", tool_use_id: "a", run_id: "run" };
+  const notify = (status: string, run_id = "run") => s.send(claudeUpdate({ ...task, subtype: "task_notification", status, run_id }, Date.now())!);
+  s.send(claudeUpdate({ ...task, subtype: "task_started" }, Date.now())!);
+  const fail = () => s.send({ type: "agent.tool_result", at: Date.now(), toolUseIds: ["a"], outcomes: { a: "failed" } });
+  if (order === "stop after result") fail();
+  expect(s.stop()).not.toBeNull();
+  if (order === "result first") fail();
+  notify("stopped", "other");
+  expect(s.history()[0]).not.toHaveProperty("outcome", "cancelled");
+  notify("stopped");
+  if (order === "notification first") fail();
+  notify("failed");
+  s.send(claudeUpdate({ ...task, subtype: "task_progress", usage: { tool_uses: 3 } }, Date.now())!);
+  expect(s.live()).toBeUndefined();
+  expect(s.history()).toEqual([{ fact: { action: "command" }, outcome: "cancelled" }]);
+});
+
+it("does not infer cancellation for a failed sibling or a command without results", ({ onTestFinished }) => {
+  const s = scenario("claude");
+  onTestFinished(s.close);
+  for (const parentToolUseId of ["one", "two"]) {
+    s.start(parentToolUseId, "Agent");
+    s.send({ type: "agent.tool", at: Date.now(), name: "Bash", input: {}, uuid: parentToolUseId, toolUseId: "a", parentToolUseId });
+    s.send({ type: "agent.tool_update", at: Date.now(), toolUseId: "a", parentToolUseId, taskId: parentToolUseId });
+  }
+  s.start("pending", "Bash");
+  s.stop();
+  for (const parentToolUseId of ["one", "two"]) {
+    s.send({ type: "agent.tool_result", at: Date.now(), toolUseIds: ["a"], outcomes: { a: "failed" }, parentToolUseId });
+  }
+  s.send({ type: "agent.tool_update", at: Date.now(), toolUseId: "a", taskId: "two", outcome: "cancelled" });
+  const parent = { fact: { action: "tool", name: "Agent" } };
+  expect(s.history()).toEqual([
+    parent,
+    { fact: { action: "command" }, outcome: "failed" },
+    parent,
+    { fact: { action: "command" }, outcome: "cancelled" },
+    { fact: { action: "command" } },
+  ]);
+});
+
+it("never replays legacy arguments in progress or settlement", ({ onTestFinished }) => {
+  const s = scenario("claude");
+  onTestFinished(s.close);
+  for (const [name, input] of [["Read", { file_path: "/HiddenArg/export.ts" }], ["Bash", { command: "echo HiddenArg" }],
+    ["WebFetch", { url: "https://example.com/?q=HiddenArg" }]] as const) {
+    s.start(name, name, input);
+    expect(JSON.stringify(s.changes)).toContain("HiddenArg");
+    s.changes.length = 0;
+    s.send({ type: "agent.tool_update", at: Date.now(), toolUseId: name, toolUses: 2 });
+    vi.advanceTimersByTime(300);
+    s.end(name);
+    expect(JSON.stringify(s.changes)).not.toContain("HiddenArg");
+    expect(s.changes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "session.activity" }), expect.objectContaining({ type: "tool.updated" }),
+    ]));
+    s.changes.length = 0;
+  }
+  expect(JSON.stringify(s.snapshot())).toContain("HiddenArg");
 });

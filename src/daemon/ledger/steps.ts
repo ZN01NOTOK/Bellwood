@@ -1,7 +1,7 @@
 import type { DriverEvent } from "../../shared/driver.ts";
 import type { AgentSessionRow, SessionId } from "../../shared/domain.ts";
 import { SESSION_STEPS_KEEP, WORKER_STORED_STEP_SUMMARY_MAX_CHARS } from "../../shared/limits.ts";
-import type { LedgerContext } from "./context.ts";
+import { countOutputRows, type LedgerContext, type Pending } from "./context.ts";
 import { redactSecrets } from "./redact.ts";
 import { oneLine } from "./tool-summary.ts";
 
@@ -19,14 +19,15 @@ export function storedStepSummary(text: string): string {
 
 export function createLedgerSteps({ db }: LedgerContext) {
   return {
-    afterDriverEvent(session: AgentSessionRow, event: Extract<DriverEvent, { type: "agent.thinking" | "agent.text" }>) {
+    afterDriverEvent(p: Pending, session: AgentSessionRow, event: Extract<DriverEvent, { type: "agent.thinking" | "agent.text" }>) {
       if (session.role !== "worker" || event.parentToolUseId !== undefined) return;
       const kind = event.type === "agent.text" ? "text" : "thinking";
-      db.run(
+      const { changes } = db.run(
         `INSERT INTO session_steps (session_id, kind, at, summary, dedupe_key)
          VALUES (?, ?, ?, ?, ?) ON CONFLICT (dedupe_key) DO NOTHING`,
         session.id, kind, event.at, event.type === "agent.text" ? storedStepSummary(event.text) : null, `step:${session.id}:${kind}:${event.uuid}`,
       );
+      countOutputRows(p, changes);
     },
     trim(sessionId: SessionId) {
       db.run(

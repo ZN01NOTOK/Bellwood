@@ -194,7 +194,9 @@ export interface HubArgsMap {
   checklist: HubChecklistRequest;
   search:
     | { keywords: string[]; scope?: SearchScope; limit?: number }
-    | { at: MessageId; around?: number };
+    | { at: MessageId; around?: number; answer?: boolean; end?: MessageId }
+    | { scope: "user" | "chat"; after?: MessageId; limit?: number }
+    | { cursor: string };
   "project.create": { folder: string; name?: string; description?: string };
   "project.attach": { folder: string };
   "project.detach": { folder: string };
@@ -500,6 +502,9 @@ export type HubSearchHit =
     };
 
 export interface HubSearchAtEntry {
+  offsetBytes?: number;
+  answer?: boolean;
+  label?: string;
   messageId: MessageId;
   where: "user" | "pm" | "handover";
   createdAt: number;
@@ -588,7 +593,8 @@ interface HubDataMap {
   checklist: null;
   search:
     | { mode: "search"; scope: SearchScope; total: number; truncated: boolean; hits: HubSearchHit[] }
-    | { mode: "at"; messageId: MessageId; truncated: boolean; entries: HubSearchAtEntry[] };
+    | { mode: "at"; messageId: MessageId; truncated: boolean; entries: HubSearchAtEntry[]; cursor?: string }
+    | { mode: "browse"; truncated: boolean; entries: HubSearchAtEntry[]; cursor?: string };
   "project.create": { project: Project; mainFolder: ProjectFolder };
   "project.attach": { project: Project; folder: ProjectFolder };
   "project.detach": { project: Project; folder: ProjectFolder };

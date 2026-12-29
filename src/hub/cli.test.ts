@@ -433,6 +433,11 @@ describe("hub cli", () => {
       [["search", "--at", "42"], "search", { at: 42 }],
       [["search", "--at", "42", "--around", "0"], "search", { at: 42, around: 0 }],
       [["search", "--at", "42", "--around", "10"], "search", { at: 42, around: 10 }],
+      [["search", "--at", "42-60"], "search", { at: 42, end: 60 }],
+      [["search", "--at", "a42"], "search", { at: 42, answer: true }],
+      [["search", "--scope", "user", "--after", "42"], "search", { scope: "user", after: 42 }],
+      [["search", "--scope", "chat", "--limit", "1"], "search", { scope: "chat", limit: 1 }],
+      [["search", "--cursor", "opaque"], "search", { cursor: "opaque" }],
     ] as const)("hub %j → %s", async (argv, command, args) => {
       expect((await hub([...argv])).code).toBe(0);
       expect(ledger.calls.slice(-1)).toEqual([{ sessionId: 42, command, args }]);
@@ -466,6 +471,15 @@ describe("hub cli", () => {
       [["worker", "show", "3", "--report", "2", "3"]],
       [["worker", "search", "x"]],
       [["search"]],
+      [["search", "--scope", "all"]],
+      [["search", "--scope", "workers"]],
+      [["search", "--after", "3"]],
+      [["search", "x", "--after", "3"]],
+      [["search", "--at", "a1-3"]],
+      [["search", "--at", "3-2"]],
+      [["search", "--at", "1-3", "--around", "2"]],
+      [["search", "--cursor", "x", "--limit", "5"]],
+      [["search", "x", "--cursor", "y"]],
       [["search", "x", "--limit", "0"]],
       [["search", "x", "--limit", "101"]],
       [["search", "x", "--limit", "abc"]],

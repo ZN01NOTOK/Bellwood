@@ -10,6 +10,7 @@ import { wakeForReplacedReviewIn } from "./review-currency.ts";
 import { createLedgerChecklist, type ChecklistTurns } from "./checklist.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
 import type { TurnEndedEvent } from "./turn-completions.ts";
+import type { SettledTurn } from "./turns.ts";
 import { randomUUID } from "node:crypto";
 import type { AnyActionRow } from "../../shared/actions.ts";
 import type { MessagesPage } from "../../shared/api.ts";
@@ -52,6 +53,12 @@ export function exitFailureReason(event: SessionExitedEvent): string {
 }
 
 export type LedgerMessages = ReturnType<typeof createLedgerMessages>;
+
+function unsettledIds(ids: MessageId[], exited: SettledTurn | null) {
+  if (!exited) return ids;
+  const settled = new Set(exited.inputs.map(input => input.messageId));
+  return ids.filter(id => !settled.has(id));
+}
 
 function clearBackgroundTasks(live: LiveSession): void {
   live.book = undefined;
@@ -225,12 +232,11 @@ function findTurnReply(
   return { request, ...(vendor ? { vendor } : {}), reply: reply?.conversationId === request.conversationId && reply.sender === "agent" && reply.kind === "text" ? reply : null };
 }
 
-function userMessageMetaOf(input: PostUserMessageInput, sentWhileBusy: boolean): UserMessageMeta | null {
+function userMessageMetaOf(input: PostUserMessageInput): UserMessageMeta | null {
   const meta: UserMessageMeta = {
     ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     ...(input.workerPick !== undefined ? { workerPick: input.workerPick } : {}),
     ...(input.origin !== undefined ? { origin: input.origin } : {}),
-    ...(sentWhileBusy ? { sentWhileBusy: true } : {}),
   };
   return Object.keys(meta).length === 0 ? null : meta;
 }
@@ -435,7 +441,7 @@ export function createLedgerMessages(
   };
 
   /** Attachment copies were made before the transaction opened, because the transaction cannot await I/O. */
-  const applyEvent = (p: Pending, session: AgentSessionRow, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null = null) => {
+  const applyEvent = (p: Pending, session: AgentSessionRow, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null, exited: SettledTurn | null) => {
     const sessionId = session.id;
     switch (event.type) {
       case "session.started":
@@ -595,7 +601,7 @@ export function createLedgerMessages(
         });
         return;
       case "session.exited": {
-        for (const id of event.messageIds) {
+        for (const id of unsettledIds(event.messageIds, exited)) {
           if (event.reason === "shutdown" && keptAfterShutdown(session, id)) continue;
           if (event.reason === "interrupt" || event.reason === "shutdown") transition(p, id, "stopped", null, sessionId);
           else if (event.reason === "crash" || event.reason === "startup_failed") transition(p, id, "failed", exitFailureReason(event), sessionId);
@@ -610,7 +616,7 @@ export function createLedgerMessages(
         return;
       }
       case "driver.error":
-        for (const id of event.messageIds ?? []) transition(p, id, "failed", event.message, sessionId);
+        for (const id of unsettledIds(event.messageIds ?? [], exited)) transition(p, id, "failed", event.message, sessionId);
         reportHealthIn(p, "driver", event.message, normalizeHealthVendor("driver", session.vendor));
         return;
       case "driver.warning":
@@ -662,9 +668,7 @@ export function createLedgerMessages(
     if (blocked !== null) throw fail("invalid", blocked);
     const executionId = ctx.workerExit?.admit(p, session.id);
     const t = now();
-    const activity = liveOf(session.id).activity;
-    const sentWhileBusy = session.role === "pm" && (activity === "working" || activity === "background");
-    const meta = userMessageMetaOf(input, sentWhileBusy);
+    const meta = userMessageMetaOf(input);
     const row = db.get<MessageDbRow>(
       `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
        VALUES (?, ?, ?, 'user', 'text', ?, ?, ?, 'queued', ?, ?) RETURNING *`,

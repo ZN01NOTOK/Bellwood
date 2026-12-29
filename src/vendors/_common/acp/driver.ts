@@ -202,7 +202,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       this.invalidInput(st, "messageIds must not be empty", ids);
       return { kind: "rejected" };
     }
-    if (ids.every((id) => st.written.has(id))) {
+    if (this.alreadyWritten(st, input)) {
       return { kind: "written" };
     }
 
@@ -431,6 +431,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     const priority = delivery?.priority;
     let suffix = delivery?.text ?? "";
     let baseBlocks = batch.userBlocks;
+    const snapshot = batch.agenda?.footer.text;
     const blocksBytes = (blocks: ReadonlyArray<{ type: "text"; text: string }>, tail: string, sys: string | null = null): number =>
       acpMergedBlocksBytes(tail.trim() === "" ? blocks : [...blocks, { type: "text", text: tail }], sys);
 
@@ -457,6 +458,11 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       }
     }
 
+    if (snapshot) {
+      const withSnapshot = [{ type: "text" as const, text: snapshot }, ...baseBlocks];
+      if (blocksBytes(withSnapshot, suffix, systemBlock) <= vendorCap) baseBlocks = withSnapshot;
+      else delete batch.agenda;
+    }
     if (suffix !== "" && blocksBytes(baseBlocks, suffix, systemBlock) > vendorCap && blocksBytes(baseBlocks, "") <= vendorCap) {
       suffix = priority?.text ?? "";
       delete batch.agenda;

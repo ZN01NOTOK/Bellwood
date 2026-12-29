@@ -1,3 +1,5 @@
+import { recoverLegacyResults } from "./pm-results.ts";
+import { enqueueSystemWakeupIn } from "./system-wakeups.ts";
 import { toolActivityMode } from "../../shared/step-labels.ts";
 import { activitySnapshot, createActivities, settleActivity, type ActivityBook } from "./tool-activity.ts";
 import { createStreamChannel } from "./stream-channel.ts";
@@ -199,6 +201,23 @@ function hasRateLimitRejection(info: RateLimitInfo | null | undefined): boolean 
   if (isQuotaExhausted(info)) return true;
   if (typeof info.windows !== "object" || info.windows === null || Array.isArray(info.windows)) return false;
   return Object.values(info.windows).some((w) => w != null && w.status === "rejected");
+}
+
+function clearBackgroundTasks(ctx: LedgerContext, p: Pending) {
+  const { db } = ctx;
+  for (const row of db.all<{ id: number; conversationId: number; count: number }>(
+    `SELECT s.id,s.conversation_id conversationId,sum(b.count) count FROM session_background_tasks b
+     JOIN agent_sessions old ON old.id=b.session_id JOIN agent_sessions s ON s.conversation_id=old.conversation_id
+     WHERE s.role='pm' AND s.id=(SELECT max(id) FROM agent_sessions WHERE conversation_id=s.conversation_id)
+       AND s.status!='ended' AND NOT EXISTS(SELECT 1 FROM pm_archives WHERE pm_id=s.pm_id) GROUP BY s.id`)) {
+    enqueueSystemWakeupIn(ctx, p, row, { conversationId: row.conversationId, source: "background_restart", ref: randomUUID(),
+      text: `重启时有 ${row.count} 个后台命令中断了，还需要的话重新跑。` });
+  }
+  if (ctx.workerExit) {
+    db.run(`DELETE FROM session_background_tasks WHERE session_id NOT IN (
+      SELECT id FROM agent_sessions WHERE worker_id IN (
+        SELECT worker_id FROM worker_launch_guards UNION SELECT worker_id FROM worker_executions))`);
+  } else db.run("DELETE FROM session_background_tasks");
 }
 
 function hiddenSession(db: LedgerContext["db"], session: AgentSessionRow) {
@@ -555,11 +574,10 @@ export function createLedgerSessions(
   };
 
   const recoverAfterRestart = (recoverTurns: (p: Pending) => RecoveryResend[], afterResends: (p: Pending) => void) => write((p) => {
-    if (ctx.workerExit) {
-      db.run(`DELETE FROM session_background_tasks WHERE session_id NOT IN (
-        SELECT id FROM agent_sessions WHERE worker_id IN (
-          SELECT worker_id FROM worker_launch_guards UNION SELECT worker_id FROM worker_executions))`);
-    } else db.run("DELETE FROM session_background_tasks");
+    recoverLegacyResults(db);
+    clearBackgroundTasks(ctx, p);
+    db.run(`UPDATE pm_agenda_cursors SET last_message_id=NULL WHERE last_message_id IN
+      (SELECT id FROM messages WHERE status='delivered')`);
     type Recoverable = { id: MessageId; session_id: SessionId; sender: string; status: string; rider: number };
     const taken = recoverTurns(p).flatMap(({ messageId }) => {
       const row = db.get<Recoverable>(

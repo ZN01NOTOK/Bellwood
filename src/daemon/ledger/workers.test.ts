@@ -696,13 +696,12 @@ describe("汇报回到项目经理", () => {
       title: "修 X",
       readonly: false,
       event: "report",
-      triggerKind: "report",
+      trackedResult: true, triggerKind: "report",
       status: "done",
       summary: "X 修好了",
     });
     expect(line).toMatchObject({ sender: "system", status: "queued", sessionId: lin.sessionId, workerId: worker.id });
-    expect(line.text).toBe(`【Worker #1（修 X）的汇报】\n\n${text}\n\n${offGraphDoneTail(worker.id)}`);
-    expect(line.text).toContain("--review-branch 和 --expect-commit");
+    expect(line.text).toBe(`【Worker #1（修 X）的汇报】\n\n${text}`);
     expect(unwrapWorkerReportText({ id: worker.id, title: "修 X" }, line.text)).toBe(text);
     expect(enqueued.map((a) => [a.type, a.params])).toEqual([["session.send", { sessionId: lin.sessionId, messageId: line.id, source: "system" }]]);
     expect(taskMessage(worker).status).toBe("replied");
@@ -958,7 +957,7 @@ describe("出错、停止", () => {
     ]);
   });
 
-  it("项目经理的会话被关机打断：用户自己发的照 M2 标已停止；交给它的汇报不改状态，重启后重发给同一个会话", () => {
+  it("项目经理的会话被关机打断：用户自己发的照 M2 标已停止；交给它的汇报重新排队，重启后重发给同一个会话", () => {
     const user = ledger.postUserMessage({ conversationId: lin.conversationId, clientId: "c1", text: "在吗" }).messageId;
     runTurn(worker, [taskMessage(worker).id], report("做完了", "好了"));
     const delivered = workerLines().at(-1)!.id;
@@ -967,12 +966,12 @@ describe("出错、停止", () => {
     }
     ledger.applyDriverEvent(lin.sessionId, { type: "turn.ended", ok: false, interrupted: true, shutdown: true, messageIds: [user, delivered], durationMs: 1, at: now });
     expect(ledger.getMessage(user)!.status).toBe("stopped");
-    expect(ledger.getMessage(delivered)!.status).toBe("processing");
+    expect(ledger.getMessage(delivered)!.status).toBe("queued");
     db.run("DELETE FROM actions");
     enqueued = [];
-    expect(ledger.recoverAfterRestart().resentMessageIds).toEqual([delivered]);
+    expect(ledger.recoverAfterRestart().requeuedMessageIds).toEqual([delivered]);
     expect(enqueued.map((a) => [a.type, a.params])).toEqual([
-      ["session.send", { sessionId: lin.sessionId, messageId: delivered, source: "system", resend: true, recovery: true }],
+      ["session.send", { sessionId: lin.sessionId, messageId: delivered, source: "system" }],
     ]);
   });
 

@@ -2,7 +2,6 @@ import type { ConversationId, MessageId, PmId, SessionId, TaskGraphId, WorkerId 
 import {
   PM_AGENDA_REMINDER_HISTORY_MAX_ROWS,
   PM_AGENDA_REMINDER_TICK_MS,
-  PM_AGENDA_REMINDERS_MAX,
   PM_AGENDA_REMIND_AFTER_MS,
 } from "../../shared/limits.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
@@ -43,14 +42,13 @@ interface ReminderCandidate {
 interface ReminderHistory {
   lastPmReminderAt: number | null;
   previousNoticeId: MessageId | undefined;
-  byRef: Map<string, { count: number; lastAt: number }>;
+  byRef: Set<string>;
 }
 
 interface DueReminderPlan extends PmAgendaReminder {
   conversationId: ConversationId;
   sessionId: SessionId;
   agenda: PmAgenda;
-  round: number;
   previousNoticeId: MessageId | undefined;
 }
 
@@ -79,12 +77,12 @@ const IDLE_PMS_SQL = `SELECT p.id AS pmId, c.id AS conversationId, s.id AS sessi
    )
  ORDER BY p.id`;
 
-function refLink(ref: string): { graphId: TaskGraphId | null; workerId: WorkerId | null } {
+function refLink(ref: string, agenda: PmAgenda): { graphId: TaskGraphId | null; workerId: WorkerId | null } {
   const ready = /^graph:(\d+):ready@\d+$/u.exec(ref);
   if (ready !== null) return { graphId: Number(ready[1]), workerId: null };
-  const worker = /^worker:(\d+)@\d+$/u.exec(ref);
-  if (worker !== null) return { graphId: null, workerId: Number(worker[1]) };
-  return { graphId: null, workerId: null };
+
+  const item = agenda.outside.find(i => "messageId" in i && ref.startsWith(`result:${i.messageId}@`));
+  return { graphId: null, workerId: item?.kind === "worker_report" ? item.workerId : null };
 }
 
 function candidatesOf(agenda: PmAgenda): ReminderCandidate[] {
@@ -92,7 +90,7 @@ function candidatesOf(agenda: PmAgenda): ReminderCandidate[] {
   for (const line of needsPmAgendaLinesOf(agenda)) {
     const since = agendaRefSince(line.ref);
     if (since === null) continue;
-    out.push({ ref: line.ref, since, ...refLink(line.ref) });
+    out.push({ ref: line.ref, since, ...refLink(line.ref, agenda) });
   }
   return out;
 }
@@ -130,19 +128,12 @@ function overdueHistoryOf(db: Db, conversationId: ConversationId): ReminderHisto
     PM_AGENDA_REMINDER_HISTORY_MAX_ROWS,
   );
   let lastPmReminderAt: number | null = null;
-  const byRef = new Map<string, { count: number; lastAt: number }>();
+  const byRef = new Set<string>();
   for (const row of rows) {
     if (lastPmReminderAt === null || row.created_at > lastPmReminderAt) lastPmReminderAt = row.created_at;
     const subject = parseJsonOr<unknown>(row.subject_json, null);
     if (!isPmNoticeSubject(subject) || subject.kind !== "pm.agenda" || subject.trigger !== "overdue") continue;
-    for (const ref of subject.refs) {
-      const prev = byRef.get(ref);
-      if (prev === undefined) byRef.set(ref, { count: 1, lastAt: row.created_at });
-      else {
-        prev.count += 1;
-        if (row.created_at > prev.lastAt) prev.lastAt = row.created_at;
-      }
-    }
+    for (const ref of subject.refs) byRef.add(ref);
   }
   return { lastPmReminderAt, previousNoticeId, byRef };
 }
@@ -176,12 +167,6 @@ function triggerEndedAtOf(
   return { byGraph, byWorker };
 }
 
-function nextDueAt(baseAt: number, count: number, lastAt: number | null): number {
-  const milestoneAt = baseAt + PM_AGENDA_REMIND_AFTER_MS * 2 ** count;
-  const backoffAt = lastAt === null ? 0 : lastAt + PM_AGENDA_REMIND_AFTER_MS * 2 ** (count - 1);
-  return Math.max(milestoneAt, backoffAt);
-}
-
 function collectDueAgendaReminders(db: Db, now: number): DueReminderPlan[] {
   if (isAgendaQuietHours(now)) return [];
   const pms = db.all<IdlePmRow>(IDLE_PMS_SQL);
@@ -194,20 +179,16 @@ function collectDueAgendaReminders(db: Db, now: number): DueReminderPlan[] {
     if (history.lastPmReminderAt !== null && now - history.lastPmReminderAt < PM_AGENDA_REMIND_AFTER_MS) continue;
     const triggerEnded = triggerEndedAtOf(db, pm.pmId, candidates);
     const refs: string[] = [];
-    let round = 1;
     for (const item of candidates) {
-      const prev = history.byRef.get(item.ref);
-      const count = prev?.count ?? 0;
-      if (count >= PM_AGENDA_REMINDERS_MAX) continue;
+      if (history.byRef.has(item.ref)) continue;
       const endedAt = item.graphId !== null
         ? triggerEnded.byGraph.get(item.graphId)
         : item.workerId !== null
           ? triggerEnded.byWorker.get(item.workerId)
           : undefined;
       const baseAt = Math.max(item.since, endedAt ?? 0);
-      if (now < nextDueAt(baseAt, count, prev?.lastAt ?? null)) continue;
+      if (now < baseAt + PM_AGENDA_REMIND_AFTER_MS) continue;
       refs.push(item.ref);
-      round = Math.max(round, count + 1);
     }
     if (refs.length > 0) {
       due.push({
@@ -216,7 +197,6 @@ function collectDueAgendaReminders(db: Db, now: number): DueReminderPlan[] {
         sessionId: pm.sessionId,
         agenda,
         refs,
-        round,
         previousNoticeId: history.previousNoticeId,
       });
     }
@@ -224,11 +204,6 @@ function collectDueAgendaReminders(db: Db, now: number): DueReminderPlan[] {
   return due;
 }
 
-/**
- * Postcondition: one reminder per PM whose session is idle with no queued input, outside quiet hours, with agenda
- * lines that need it, have no linked trigger, and whose unchanged ref is due at 15, 30, 60, or 120 minutes after it was
- * first delivered; a ref already reminded `PM_AGENDA_REMINDERS_MAX` times is never due again.
- */
 export function dueAgendaRemindersOf(db: Db, now: number): PmAgendaReminder[] {
   return collectDueAgendaReminders(db, now).map(({ pmId, refs }) => ({ pmId, refs }));
 }
@@ -255,7 +230,6 @@ export function enqueueDueAgendaReminders(
           kind: "pm.agenda",
           trigger: "overdue",
           refs: plan.refs,
-          round: plan.round,
           ...(plan.previousNoticeId === undefined ? {} : { previousNoticeId: plan.previousNoticeId }),
         },
       });

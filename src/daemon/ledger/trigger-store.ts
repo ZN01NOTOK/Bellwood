@@ -144,9 +144,6 @@ END;`);
 /** True when an enabled trigger is linked to task graph `g`: its delivery waits on the trigger instead of on the PM. */
 export const GRAPH_TRIGGER_SQL = "EXISTS (SELECT 1 FROM triggers tr WHERE tr.graph_id = g.id AND tr.enabled = 1)";
 
-/** True when an enabled trigger is linked to Worker `w`: its report waits on the trigger instead of on the PM. */
-export const WORKER_TRIGGER_SQL = "EXISTS (SELECT 1 FROM triggers tr WHERE tr.worker_id = w.id AND tr.enabled = 1)";
-
 /** The newest enabled trigger linked to each graph. */
 export function graphTriggersOf(db: Db, graphIds: readonly TaskGraphId[]): Map<TaskGraphId, { triggerId: TriggerId; name: string }> {
   if (graphIds.length === 0) return new Map();
@@ -182,7 +179,7 @@ export function isTriggerFireCurrent(db: Db, triggerId: TriggerId): boolean {
        LEFT JOIN task_graphs g ON g.id = t.graph_id
        LEFT JOIN workers k ON k.id = t.worker_id
       WHERE t.id = ? AND t.status <> 'closed'
-        AND (t.graph_id IS NULL OR g.status = 'active') AND (t.worker_id IS NULL OR k.status = 'open')`,
+        AND (t.graph_id IS NULL OR g.status = 'active') AND (t.worker_id IS NULL OR k.status = 'open' OR (t.once=1 AND t.status='completed'))`,
     triggerId,
   ) !== undefined;
 }

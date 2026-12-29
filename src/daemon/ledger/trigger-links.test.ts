@@ -51,7 +51,7 @@ describe("triggers linked to a graph or a Worker", () => {
 
     commit(trigger.id, { status: "completed", lastFireAt: f.clock.now, message: "green" });
     expect(f.showGraph(graphId).deliveryTrigger).toBeUndefined();
-    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now)).toMatchObject({ outside: [], graphs: [{ needsPm: true }] });
+    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now)).toMatchObject({ outside: [{ kind: "trigger_result", title: "等检查" }], graphs: [{ needsPm: true }] });
   });
 
   it("ends with its graph or Worker in the same write, and wakes the runner after the commit", async () => {

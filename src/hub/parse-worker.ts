@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { protectionFields, startProtectionFlags } from "./parse-protection.ts";
 import { groupStartFields } from "./parse-group.ts";
-import { startConfirmationError } from "../shared/task-group-input.ts";
+import { requestId, startConfirmationError } from "../shared/task-group-input.ts";
 import { workerQueueConflict } from "../shared/worker-queue.ts";
 import { validateAskOptions } from "../shared/domain.ts";
 import { checkWorkerGroup } from "../shared/worker-group.ts";
@@ -90,10 +90,11 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
     return { command: "worker.start", body, textSource, textField: "task" };
   }
   if (group === "worker" && action === "send") {
-    allowOnly(values, ["max-time", "stdin"], "worker send");
+    allowOnly(values, ["max-time", "stdin", "request-id"], "worker send");
     expectPositionals(rest, 1, "worker send");
     const workerId = workerIdOf(rest[0], "worker send");
-    const body: Record<string, unknown> = { workerId };
+    if (values["request-id"] !== undefined && !requestId.safeParse(values["request-id"]).success) throw new UsageError("请核对 --request-id");
+    const body: Record<string, unknown> = { workerId, requestId: values["request-id"] ?? randomUUID() };
     if (values["max-time"] !== undefined) body.maxTimeMs = maxTimeMsOf(values["max-time"]);
     return { command: "worker.send", body, textSource: requireStdin(values, "worker send"), textField: "text" };
   }
@@ -107,9 +108,10 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
   if (group === "worker" && action === "end") {
     allowOnly(values, ["keep-worktree", "request-id"], "worker end");
     expectPositionals(rest, 1, "worker end");
-    const body: Record<string, unknown> = { workerId: workerIdOf(rest[0], "worker end") };
-    if (values["keep-worktree"]) Object.assign(body, { keepWorktree: true, requestId: values["request-id"] ?? randomUUID() });
-    else if (values["request-id"] !== undefined) throw new UsageError("--request-id 需要和 --keep-worktree 一起使用");
+    const id = values["request-id"] ?? randomUUID();
+    if (!requestId.safeParse(id).success) throw new UsageError("请核对 --request-id");
+    const body: Record<string, unknown> = { workerId: workerIdOf(rest[0], "worker end"), requestId: id };
+    if (values["keep-worktree"]) body.keepWorktree = true;
     return { command: "worker.end", body, textSource: null };
   }
   if (group === "worker" && action === "list") {

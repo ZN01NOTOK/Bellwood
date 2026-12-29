@@ -24,6 +24,7 @@ export type WorkerLine = {
   vendor?: WorkerMessageMeta["vendor"];
   deliver: string | null;
   wakePm?: boolean;
+  quiet?: boolean;
   endPurpose?: WorkerMessageMeta["endPurpose"];
   endAfterSend?: boolean;
   completedStep?: true;
@@ -43,6 +44,8 @@ export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line:
     title: worker.title,
     readonly: worker.readonly === 1,
     event: line.event,
+    ...(["report", "turn_failed", "worktree_failed"].includes(line.event) ? { trackedResult: true } : {}),
+    ...(line.quiet ? { quiet: true } : {}),
     ...(line.endPurpose ? { endPurpose: line.endPurpose } : {}),
     status: line.status,
     summary: line.summary,

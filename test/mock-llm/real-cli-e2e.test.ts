@@ -738,7 +738,6 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
 
         const steeredUserMsg = messageById(finalState, steerRes.messageId);
         expect(steeredUserMsg?.status).toBe("replied");
-        expect(steeredUserMsg?.meta?.sentWhileBusy).toBe(true);
         expect(
           readDbSingle<{ count: number }>(dbPath, "SELECT count FROM session_background_tasks WHERE session_id = ?", finalSession.sessionId),
         ).toBeUndefined();

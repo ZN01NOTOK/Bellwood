@@ -3,9 +3,9 @@ import type { Message, TaskGraphId, TaskNodeKey } from "./domain.ts";
 import {
   MAX_GRAPH_NODES,
   MAX_NODE_KEY_CHARS,
+  PM_AGENDA_LEGACY_ROUNDS,
   PM_AGENDA_GRAPHS_MAX,
   PM_AGENDA_OUTSIDE_WORKERS_MAX,
-  PM_AGENDA_REMINDERS_MAX,
   PM_AGENDA_STEP_LINES_MAX,
 } from "./limits.ts";
 
@@ -24,7 +24,7 @@ const pmAgendaNoticeSubject = z.discriminatedUnion("trigger", [
     kind: z.literal("pm.agenda"),
     trigger: z.literal("overdue"),
     refs: agendaRefs,
-    round: z.int().positive().max(PM_AGENDA_REMINDERS_MAX).optional(),
+    round: z.int().positive().max(PM_AGENDA_LEGACY_ROUNDS).optional(),
     previousNoticeId: z.int().positive().optional(),
   }),
 ]);

@@ -56,7 +56,7 @@ export function createTriggerFire(
     const session = conversation === null ? null : sessions.currentSession(conversation.id);
     if (conversation === null || session === null) return { status: "failed", error: NO_SESSION };
     const meta: SystemMessageMeta = {
-      event: "trigger.fire", triggerId: row.id, name: row.name, firedAt, ...(change.catchUp === undefined ? {} : { catchUp: change.catchUp }),
+      event: "trigger.fire", triggerId: row.id, name: row.name, firedAt, ...(row.once ? { once: true } : {}), ...(change.catchUp === undefined ? {} : { catchUp: change.catchUp }),
     };
     return enqueueTriggerFireIn(ctx, p, conversation.id, session.id, meta, change.message!);
   };

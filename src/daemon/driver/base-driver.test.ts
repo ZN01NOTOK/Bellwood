@@ -1147,7 +1147,7 @@ describe("PM group reminders through the shared delivery queue", () => {
       });
       expect((await send(id)).kind).toBe("queued");
       const next = f.hub("worker.start", { title: "Again", task: "Check", groupId: 1, requestId: "two", noWorktree: true }).data.worker;
-      f.hub("worker.end", { workerId: next.id });
+      f.ledger.endWorkerConversation(next.workerConversationId);
       const fresh = f.db.get<{ id: number }>("SELECT id FROM messages WHERE dedupe_key='worker:2:ended'")!;
       await send(fresh.id);
       writeFileSync(gate, "");

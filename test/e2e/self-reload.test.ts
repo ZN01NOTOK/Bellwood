@@ -231,7 +231,7 @@ describe("热重启等全库空闲有上限", () => {
     const exit = await first.exited;
     expect(exit.code).toBe(DESKTOP_CONTRACT.reloadExitCode);
     expect(first.stderr()).toContain("等全库空闲过了上限");
-    expect(query<{ status: string }>("SELECT status FROM messages WHERE id = ?", run.id)).toEqual([{ status: "processing" }]);
+    expect(query<{ status: string }>("SELECT status FROM messages WHERE id = ?", run.id)).toEqual([{ status: "queued" }]);
 
     const second = await env.start();
     const client2 = client.withPort(second.port);
@@ -239,7 +239,7 @@ describe("热重启等全库空闲有上限", () => {
     const procs = env.procsOf(pmSessionId);
     const last = procs.at(-1)!;
     expect(argValue(last.argv, "--resume")).toBe(argValue(procs[0]!.argv, "--session-id"));
-    expect(env.stdinTextsOf(last.pid)).toEqual([`${RESTART_RECOVERY_NOTE}\n\n${RESEND_NOTE}\n\n${run.text}`]);
+    expect(env.stdinTextsOf(last.pid)).toEqual([run.text]);
     expect(messagesOf(await client2.state(), conversationId).some((m) => m.sender === "agent" && m.text === "接着写完了日报")).toBe(true);
     console.log(
       `[self-reload e2e] 退出码 ${exit.code}；回执：${reload.stdout.trim()}；hub status 末行：${status.stdout.trim().split("\n").at(-1)}；` +

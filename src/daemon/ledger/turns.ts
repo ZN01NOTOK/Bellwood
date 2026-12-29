@@ -1,3 +1,4 @@
+import { PM_PRIORITY } from "./pm-delivery-class.ts";
 import { resumesAfterShutdown } from "./workers/kind.ts";
 import { randomUUID } from "node:crypto";
 import { turnFailureReason } from "../../shared/driver.ts";
@@ -279,6 +280,33 @@ function trackLastWork(runningTurnOf: (id: SessionId) => TurnRecord | null) {
   };
 }
 
+function takeableInputs(db: LedgerContext["db"], sessionId: SessionId, ids: readonly MessageId[]): TakeableInput[] {
+  if (ids.length === 0) return [];
+  return db.all<TakeableInput>(
+    `SELECT m.id, CASE WHEN p.outcome = 'interrupted' AND (p.recovery_boot_id IS NOT NULL OR p.stop_source = 'crash') AND m.status = 'processing'
+                        THEN p.turn_id END AS parentTurnId,
+            CASE WHEN m.status = 'processing' THEN coalesce(p.recovery_attempts, 0) ELSE 0 END AS attempts
+     FROM messages m
+     LEFT JOIN turn_inputs p ON p.message_id = m.id AND p.turn_id = (
+       SELECT max(i.turn_id) FROM turn_inputs i WHERE i.message_id = m.id
+     )
+     WHERE m.session_id = ? AND m.id IN (SELECT value FROM json_each(?))
+       AND (m.status = 'delivered' OR
+            (m.status = 'processing' AND (p.turn_id IS NULL OR (p.outcome = 'interrupted' AND (p.recovery_boot_id IS NOT NULL OR p.stop_source = 'crash')))))
+     ORDER BY m.id`, sessionId, JSON.stringify(ids),
+  );
+}
+
+function retryPmNotice(ctx: LedgerContext, p: Pending, session: AgentSessionRow, id: number) {
+  const row = ctx.db.get(`UPDATE messages AS m SET meta=json_set(meta,'$.noticeRetry',json('true')) WHERE m.id=?
+    AND m.meta->>'$.followedBy' IS NULL
+    AND (SELECT count(*) FROM turn_inputs WHERE message_id=m.id)=1
+    AND NOT EXISTS(SELECT 1 FROM pm_archives WHERE pm_id=?) RETURNING id`, id, session.pmId);
+  if (!row) return false;
+  ctx.enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: id, source: "system" } });
+  return true;
+}
+
 export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTurns {
   const { db, now } = ctx;
   const recoveryBootId = randomUUID();
@@ -305,25 +333,8 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
   const open = (session: AgentSessionRow, cause: TurnCause, at: number, parent: TurnId | null) =>
     openTurn(db, session, cause, at, parent, deps.pendingStopSource(session.id));
 
-  function takeableInputs(sessionId: SessionId, ids: readonly MessageId[]): TakeableInput[] {
-    if (ids.length === 0) return [];
-    return db.all<TakeableInput>(
-      `SELECT m.id, CASE WHEN p.outcome = 'interrupted' AND (p.recovery_boot_id IS NOT NULL OR p.stop_source = 'crash') AND m.status = 'processing'
-                          THEN p.turn_id END AS parentTurnId,
-              CASE WHEN m.status = 'processing' THEN coalesce(p.recovery_attempts, 0) ELSE 0 END AS attempts
-       FROM messages m
-       LEFT JOIN turn_inputs p ON p.message_id = m.id AND p.turn_id = (
-         SELECT max(i.turn_id) FROM turn_inputs i WHERE i.message_id = m.id
-       )
-       WHERE m.session_id = ? AND m.id IN (SELECT value FROM json_each(?))
-         AND (m.status = 'delivered' OR
-              (m.status = 'processing' AND (p.turn_id IS NULL OR (p.outcome = 'interrupted' AND (p.recovery_boot_id IS NOT NULL OR p.stop_source = 'crash')))))
-       ORDER BY m.id`, sessionId, JSON.stringify(ids),
-    );
-  }
-
   function take(p: Pending, session: AgentSessionRow, ids: readonly MessageId[], at: number) {
-    const inputs = takeableInputs(session.id, ids);
+    const inputs = takeableInputs(db, session.id, ids);
     if (inputs.length === 0 || session.conversationId === null) return;
     const running = runningTurnOf(session.id);
     const parent = inputs.find((input) => input.parentTurnId !== null)?.parentTurnId ?? null;
@@ -352,6 +363,11 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
          duration_ms = ?, reply_message_id = ?, updated_at = ? WHERE id = ?`,
       end.outcome, stopSource, reason, endedAt, endedAt - turn.startedAt, reply, endedAt, turn.id,
     );
+    const retryPm = session.role === "pm" && turn.stopSource !== "user" && (end.outcome === "failed" || (end.outcome === "interrupted" && !end.stopRequested));
+    if (session.role === "pm" && end.outcome !== "ok") {
+      db.run(`UPDATE pm_agenda_cursors SET last_message_id=NULL WHERE session_id=?
+        AND last_message_id IN (SELECT message_id FROM turn_inputs WHERE turn_id=?)`, session.id, turn.id);
+    }
     deps.closeTurnActivity(session, turn.id, endedAt);
     clearLastWork(p, session.id);
     const rows = db.all<TurnInputRecord & { ownerId: SessionId | null; sender: Message["sender"]; triggerRun: number }>(
@@ -361,7 +377,9 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
     const inputs: TurnInputRecord[] = [];
     for (const row of rows) {
       const after = row.afterMessageId ?? 0;
-      const resend = end.outcome === "interrupted" && end.stopRequested !== true && isRecoveryStop(stopSource) &&
+      const background = retryPm && row.sender === "system" && row.ownerId === session.id && row.takenAt !== null &&
+        db.get(`SELECT 1 FROM messages m WHERE m.id=? AND (${PM_PRIORITY})>0`, row.messageId);
+      const resend = !background && end.outcome === "interrupted" && end.stopRequested !== true && isRecoveryStop(stopSource) &&
         (stopSource === "crash" || resumesAfterShutdown(db, session, row.sender));
       const hasReply = end.outcome === "failed" && row.takenAt !== null && row.sender === "user" &&
         ((end.finishedWithText ?? 0) > after || legacy?.finishedWithText?.includes(row.messageId) === true);
@@ -371,6 +389,10 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
       db.run("UPDATE turn_inputs SET outcome = ?, stop_source = ? WHERE turn_id = ? AND message_id = ?", outcome, source, turn.id, row.messageId);
       if (row.ownerId !== session.id) continue;
       inputs.push({ ...row, outcome, stopSource: source });
+      if (background && retryPmNotice(ctx, p, session, row.messageId)) {
+        deps.projectInputStatus(p, row.messageId, "queued", null);
+        continue;
+      }
       if (outcome === "interrupted") continue;
       const replyId = outcome === "replied" && row.takenAt !== null && session.role === "pm" && (row.sender === "user" || row.triggerRun === 1)
         && reply !== null && (legacy === undefined ? reply > after : legacy.reply?.requestIds.includes(row.messageId) === true) ? reply : undefined;

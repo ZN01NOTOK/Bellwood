@@ -71,7 +71,8 @@ export function isSystemMessageCurrent(
   }
   if (notice.event === "trigger.fire") {
     if (notice.trigger_id === null) return false;
-    if (notice.internal === null) return isTriggerFireCurrent(db, notice.trigger_id);
+    if (notice.internal === null) return isTriggerFireCurrent(db, notice.trigger_id) ||
+      !!db.get("SELECT 1 FROM messages WHERE id=? AND meta->>'$.once'=1 AND NOT EXISTS(SELECT 1 FROM triggers WHERE id=?)", messageId, notice.trigger_id);
     if (notice.status !== "queued") return notice.status === "delivered" || notice.status === "processing";
     const fire = parseJsonOr<InternalFire | null>(notice.internal, null);
     return fire?.triggerId === notice.trigger_id && (fire.bundle ?? [fire]).every(item => currentTriggerVersion(db, item, now))

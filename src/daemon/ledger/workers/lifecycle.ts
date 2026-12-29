@@ -1,5 +1,8 @@
+import { loadRequest } from "../work-requests.ts";
+import { followResults } from "../pm-results.ts";
+import { groupReminder } from "../group-status.ts";
 import { tryAutomatic } from "./manual-resume.ts";
-import type { ConversationId, MessageId, PmId, WorkerId } from "../../../shared/domain.ts";
+import { workerMessageDedupeKey, type ConversationId, type MessageId, type PmId, type WorkerId } from "../../../shared/domain.ts";
 import type { HubArgs, HubResult } from "../../../shared/hub.ts";
 import { DEFAULT_WORKER_MAX_TIME_MS, WORKTREE_RETENTION_DAYS } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
@@ -26,7 +29,7 @@ import { advanceQueueIn, type QueueHandoff } from "./queue.ts";
 import { queueWaiting, queueWaitingConflict } from "./queue-state.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
 
-export type EndedWorker = { ended: WorkerDbRow; interrupted: boolean; nodeNote: string | null; queueNext: QueueHandoff | null };
+export type EndedWorker = { groupNote: string; ended: WorkerDbRow; interrupted: boolean; nodeNote: string | null; queueNext: QueueHandoff | null };
 
 export function pushWorkerEndedIn(p: Pending, worker: Pick<WorkerDbRow, "id" | "worker_conversation_id" | "pm_id">, endedAt: number): void {
   p.changes.push({
@@ -35,7 +38,7 @@ export function pushWorkerEndedIn(p: Pending, worker: Pick<WorkerDbRow, "id" | "
   });
 }
 
-export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts: { notifyGraph?: boolean; sandboxRejection?: string } & CancelWorkerPmNoticesOptions = {}): EndedWorker {
+export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts: { actor?: "pm" | "user"; notifyGraph?: boolean; sandboxRejection?: string } & CancelWorkerPmNoticesOptions = {}): EndedWorker {
   const session = workerSession(w, worker);
   const interrupted = !notStarted(worker) && w.messages.stopIn(p, { ...session, conversationId: worker.worker_conversation_id }, "session_ended");
   clearEndedSessionIn(w, p, session);
@@ -50,12 +53,15 @@ export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts
   stopQueued(w, p, ended);
   cancelQueuedWorkerPmNoticesIn(w, p, ended, opts);
   const lastInGroup = lastGroupEndIn(w, p, worker.id, worker.pm_id);
+  const groupNote = lastInGroup && opts.actor === "pm" ? groupReminder(lastInGroup) : "";
   insertLine(w, p, ended, { event: "ended", status: null, summary: null, turnMessageId: null,
-    wakePm: lastInGroup || opts.sandboxRejection !== undefined, deliver: opts.sandboxRejection ?? null,
+    quiet: opts.actor === "user" && !lastInGroup,
+    wakePm: (lastInGroup !== null && opts.actor !== "pm") || opts.sandboxRejection !== undefined,
+    deliver: opts.sandboxRejection ?? null,
     endPurpose: opts.sandboxRejection !== undefined ? "sandbox_rejected" : lastInGroup ? "empty_group" : undefined,
   });
   const nodeNote = opts.notifyGraph === false ? null : (w.options.taskGraphs?.onWorkerEndedIn(p, ended.id) ?? null);
-  return { ended, interrupted, nodeNote, queueNext: advanceQueueIn(w, p, ended) };
+  return { ended, interrupted, nodeNote, groupNote, queueNext: advanceQueueIn(w, p, ended) };
 }
 
 export function assertWorktreeFree(w: WorkersCtx, worktreePath: string): void {
@@ -145,10 +151,15 @@ export function sendIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArg
   const maxTimeMs = validMaxTimeMs(args.maxTimeMs);
   const worker = ownWorker(w, caller.pmId, args.workerId);
   if (isSideChatWorkerRow(w.db, worker.id)) throw fail("forbidden", "这是用户的侧聊，不能使用任务 Worker 指令");
-  const dedupeKey = routerDeliveryId === undefined ? sendDedupeKey(worker.id) : routerSendDedupeKey(worker.id, routerDeliveryId);
-  if (routerDeliveryId !== undefined) {
-    const existing = w.db.get<{ id: number }>("SELECT id FROM messages WHERE dedupe_key = ?", dedupeKey);
-    if (existing !== undefined) return { text: "", data: { worker: toWorkerRecord(worker), messageId: existing.id } };
+  const request = args.requestId && !routerDeliveryId
+    ? loadRequest(w.db, caller.pmId, "worker.send", { ...args, requestId: args.requestId, turnId: undefined }) : undefined;
+  const dedupeKey = routerDeliveryId !== undefined ? routerSendDedupeKey(worker.id, routerDeliveryId)
+    : request ? `pm:${caller.pmId}:send:${request.id}` : sendDedupeKey(worker.id);
+  if (request?.prior || routerDeliveryId !== undefined) {
+    const existing = w.db.get<{ id: number; receipt: string | null }>(
+      "SELECT id, meta->>'$.receipt' receipt FROM messages WHERE dedupe_key = ?", dedupeKey);
+    if (existing) return { text: existing.receipt ?? "", data: { worker: toWorkerRecord(worker), messageId: existing.id } };
+    if (request?.prior) throw fail("conflict", "续发已执行，回执已清理");
   }
   if (worker.status === "ended") throw fail("conflict", `Worker #${worker.id} 已经收工了，要接着做请重新派一个`);
   if (w.sandboxApprovals.isPendingForWorker(worker.id)) throw fail("conflict", "Worker 还在等用户确认沙箱，不能发消息");
@@ -173,8 +184,14 @@ export function sendIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArg
     ? `已发给 Worker #${worker.id}“${worker.title}”：这一轮只压缩上下文，不会有汇报，压缩完它就空闲了，不用等。`
     : `已发给 Worker #${worker.id}“${worker.title}”，它会接着做，做完一轮汇报会自动发给你。`;
   const summary = directChatSummary(w, worker, { markSeen: true });
+  const receipt = summary === undefined ? confirmed : `${confirmed}\n\n${summary}`;
+  if (request) {
+    request.commit(null, worker.id);
+    w.db.run("UPDATE messages SET meta=json_set(coalesce(meta,'{}'),'$.receipt',?) WHERE id=?", receipt, message.id);
+  }
+  if (!routerDeliveryId) followResults(w.db, caller.pmId, caller.id, worker.id, args.turnId, "send");
   return {
-    text: summary === undefined ? confirmed : `${confirmed}\n\n${summary}`,
+    text: receipt,
     data: { worker: toWorkerRecord(worker), messageId: message.id },
   };
 }
@@ -202,12 +219,24 @@ export function maxTimeIn(w: WorkersCtx, _p: Pending, caller: PmCaller, args: Hu
 export function endIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArgs<"worker.end">): HubResult<"worker.end"> {
   w.persona.assertPmNotArchived(caller.pmId);
   const worker = ownWorker(w, caller.pmId, args.workerId);
+  const request = args.requestId ? loadRequest(w.db, caller.pmId, "worker.end", {
+    ...args, requestId: args.requestId, turnId: undefined,
+  }) : undefined;
+  const key = workerMessageDedupeKey(worker.id, "ended", null);
+  if (request?.prior) {
+    const saved = w.db.get<{ text: string | null }>("SELECT meta->>'$.receipt' text FROM messages WHERE dedupe_key=?", key);
+    if (!saved?.text) throw fail("conflict", "收工已执行，回执已清理");
+    return { text: saved.text, data: { worker: toWorkerRecord(worker) } };
+  }
   if (worker.status === "ended") {
     clearMaxTime(w, worker.worker_conversation_id);
     return { text: `Worker #${worker.id}“${worker.title}”已经收工了，什么也没做。`, data: { worker: toWorkerRecord(worker) } };
   }
   const neverStarted = queueWaiting(w.db, worker.id);
-  const { ended, interrupted, nodeNote, queueNext } = endWorkerIn(w, p, worker, { notifyGraph: true });
+  const rules = w.db.all<{ name: string }>("SELECT name FROM triggers WHERE worker_id=? AND status='active' AND last_fire_at IS NULL", worker.id);
+  const ruleNote = rules.length ? `未触发的关联规则已关闭：${rules.map(r => r.name).join("、")}。` : "";
+  const { ended, interrupted, nodeNote, queueNext, groupNote } = endWorkerIn(w, p, worker, { notifyGraph: true, actor: "pm" });
+  followResults(w.db, caller.pmId, caller.id, worker.id, args.turnId, "end");
   const cleanup =
     neverStarted
       ? " 它还在排队、从没开工：没建目录或分支，也没调用模型，已取消。"
@@ -220,10 +249,12 @@ export function endIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArgs
   const queueNote = queueNext === null ? "" : queueNext.error === null
     ? ` 同队的 Worker #${queueNext.workerId} 已轮到，按原流程开工。`
     : ` 同队的 Worker #${queueNext.workerId} 轮到时没能开工（${queueNext.error}），它仍在排队、没有开工，需要处理：解决后用 ${HUB_COMMAND} worker end ${queueNext.workerId} 取消，同队下一个会接着开工。`;
-  return {
-    text: `Worker #${ended.id}“${ended.title}”已收工。${interruptNote}${nodeNote === null ? "" : ` ${nodeNote}`}${cleanup}${queueNote}`,
-    data: { worker: toWorkerRecord(ended) },
-  };
+  const text = `Worker #${ended.id}“${ended.title}”已收工。${interruptNote}${nodeNote === null ? "" : ` ${nodeNote}`}${cleanup}${queueNote}${ruleNote}${groupNote}`;
+  if (request) {
+    request.commit(null, worker.id);
+    w.db.run("UPDATE messages SET meta=json_set(meta,'$.receipt',?) WHERE dedupe_key=?", text, key);
+  }
+  return { text, data: { worker: toWorkerRecord(ended) } };
 }
 
 export function endWorkerConversationIn(w: WorkersCtx, p: Pending, conversationId: ConversationId): void {
@@ -237,7 +268,7 @@ export function endWorkerConversationIn(w: WorkersCtx, p: Pending, conversationI
     clearMaxTime(w, conversationId);
     return;
   }
-  endWorkerIn(w, p, worker, { notifyGraph: true });
+  endWorkerIn(w, p, worker, { notifyGraph: true, actor: "user" });
 }
 
 export function endOpenWorkersIn(w: WorkersCtx, p: Pending, pmId: PmId): void {

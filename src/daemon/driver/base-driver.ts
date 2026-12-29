@@ -1,4 +1,3 @@
-import { appendDeliverySuffix } from "../../shared/pm-agenda.ts";
 // Shared session state machine for vendor drivers in src/vendors/<vendor>/driver.ts.
 import type { DriverChild } from "../platform/owned-execution.ts";
 import { existsSync } from "node:fs";
@@ -37,7 +36,7 @@ import {
 } from "../../shared/index.ts";
 import type { VendorComposerBase } from "../vendors/types.ts";
 import { idleDelayMs } from "./background-tasks.ts";
-import { readBatchFacts, forgetBatchWritten, markBatchDelivered, markBatchProcessing, releaseUntakenBatches, restoreDroppedBatch, takeBatchDeliverySuffix, takeBatchNotesPrefixes, type TakeNotesPrefixesOptions } from "./batch-bookkeeping.ts";
+import { alreadyWritten, renderBatchText, readBatchFacts, forgetBatchWritten, markBatchDelivered, markBatchProcessing, releaseUntakenBatches, restoreDroppedBatch, takeBatchDeliverySuffix, takeBatchNotesPrefixes, type TakeNotesPrefixesOptions } from "./batch-bookkeeping.ts";
 import { attachChildStdio, parseOutputLine, reapStaleProcess, spawnDetachedChild } from "./child-io.ts";
 import { withMemoryAddDirs } from "./pm-memory-dirs.ts";
 import { personaSeenAfterCompaction } from "./persona-note.ts";
@@ -332,6 +331,7 @@ export abstract class BaseSessionDriver<
     return st;
   }
 
+  protected alreadyWritten(st: TState, input: DriverSendInput) { return alreadyWritten(st.written, input); }
   protected isPending(st: TState, ids: MessageId[]): boolean {
     // A retry may have gained or lost members while the original receipts are still pending.
     const overlaps = (batch: { messageIds: MessageId[] }) => ids.some(id => batch.messageIds.includes(id));
@@ -572,7 +572,7 @@ export abstract class BaseSessionDriver<
 
   protected runStartup(st: TState, batch: TBatch, existing: TProc | null): Promise<void> { return this.#trackStarting(st, () => this.startup(st, batch, existing, null)); }
   protected takeDeliverySuffix(st: TState, batch: TBatch) { return takeBatchDeliverySuffix(st, batch, this.opts.deliverySuffix); }
-  protected withDeliverySuffix(st: TState, batch: TBatch, text: string): string { return appendDeliverySuffix(text, this.takeDeliverySuffix(st, batch).text); }
+  protected withDeliverySuffix(st: TState, batch: TBatch, text: string): string { return renderBatchText(text, batch, this.takeDeliverySuffix(st, batch).text); }
   protected markDelivered(st: TState, batch: TBatch): void { markBatchDelivered(st, batch, (_id, event) => this.emit(st, event)); }
   protected markProcessing(st: TState, batch: TBatch, at: number, midTurn = batch.midTurn): void { markBatchProcessing(st, batch, at, (_id, event) => this.emit(st, event), midTurn); }
   protected forgetWritten(st: TState, batches: Iterable<TBatch | null | undefined>): void { forgetBatchWritten(st, batches); }

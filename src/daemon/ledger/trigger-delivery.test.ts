@@ -303,7 +303,7 @@ it("does not count a preview as a write or infer the payload of an unitemized re
   expect(run(a).status).toBe("cancelled");
 });
 
-it.each(["delivered", "processing"])("merges recovery receipts without moving a %s report backwards", async status => {
+it.each(["delivered", "processing"])("merges recovery receipts after replaying a %s report", async status => {
   const id = report("Risk");
   const a = reminder(id, "First instruction"), b = reminder(id, "Second instruction");
   bind(id, a, b);
@@ -311,7 +311,9 @@ it.each(["delivered", "processing"])("merges recovery receipts without moving a 
   f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [id], at: f.now() });
   if (status === "processing") f.ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [id], at: f.now() });
   pause(b);
-  expect(f.ledger.recoverAfterRestart().resentMessageIds).toContain(id);
+  const recovered = f.ledger.recoverAfterRestart();
+  if (status === "delivered") expect(recovered.resentMessageIds).toContain(id);
+  else expect(f.ledger.getMessage(id)?.status).toBe("queued");
   const t = makeHarness({ driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
   try {
     t.addSession({ id: sessionId });
@@ -325,7 +327,7 @@ it.each(["delivered", "processing"])("merges recovery receipts without moving a 
     f.ledger.applyDriverEvent(sessionId, receipt!);
     f.ledger.applyDriverEvent(sessionId, receipt!);
     f.ledger.applyDriverEvent(sessionId, { ...receipt!, triggerReminders: { messageId: id, runIds: [] } });
-    expect(f.ledger.getMessage(id)?.status).toBe(status);
+    expect(f.ledger.getMessage(id)?.status).toBe("delivered");
     expect([run(a).status, run(b).status]).toEqual(["sent", "unknown"]);
   } finally {
     await t.cleanup();

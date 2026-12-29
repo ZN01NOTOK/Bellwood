@@ -312,7 +312,7 @@ describe("hub cli", () => {
 
     it("worker send <编号> --stdin sends a numeric workerId and the text", async () => {
       expect((await hub(["worker", "send", "3", "--stdin"], { stdin: stdinOf("再改一下\n") })).code).toBe(0);
-      expect(ledger.calls).toEqual([{ sessionId: 42, command: "worker.send", args: { workerId: 3, text: "再改一下" } }]);
+      expect(ledger.calls).toEqual([{ sessionId: 42, command: "status", args: {} }, { sessionId: 42, command: "worker.send", args: { requestId: expect.any(String), workerId: 3, text: "再改一下" } }]);
     });
 
     it("passes a Worker vendor filter and rejects unknown vendors", async () => {
@@ -332,7 +332,8 @@ describe("hub cli", () => {
       expect((await hub(["worker", "max-time", "3", "45m"])).code).toBe(0);
       expect(ledger.calls.map((c) => ({ command: c.command, args: c.args }))).toEqual([
         { command: "worker.start", args: { title: "修 X", maxTimeMs: 15 * 60_000, task: "任务" } },
-        { command: "worker.send", args: { workerId: 3, maxTimeMs: 90 * 60_000, text: "继续" } },
+        { command: "status", args: {} },
+        { command: "worker.send", args: { requestId: expect.any(String), workerId: 3, maxTimeMs: 90 * 60_000, text: "继续" } },
         { command: "worker.max-time", args: { workerId: 3, maxTimeMs: 45 * 60_000 } },
       ]);
 
@@ -414,7 +415,9 @@ describe("hub cli", () => {
     });
 
     it.each([
-      [["worker", "end", "3"], "worker.end", { workerId: 3 }],
+      [["ack", "7", "12"], "ack", { messageIds: [7, 12] }],
+      [["status", "--after", "7"], "status", { after: 7 }],
+      [["worker", "end", "3"], "worker.end", { workerId: 3, requestId: expect.any(String) }],
       [["worker", "list"], "worker.list", {}],
       [["worker", "show", "3"], "worker.show", { workerId: 3 }],
       [["worker", "log", "3"], "worker.log", { workerId: 3 }],
@@ -432,7 +435,7 @@ describe("hub cli", () => {
       [["search", "--at", "42", "--around", "10"], "search", { at: 42, around: 10 }],
     ] as const)("hub %j → %s", async (argv, command, args) => {
       expect((await hub([...argv])).code).toBe(0);
-      expect(ledger.calls).toEqual([{ sessionId: 42, command, args }]);
+      expect(ledger.calls.slice(-1)).toEqual([{ sessionId: 42, command, args }]);
     });
 
     it.each([
@@ -495,14 +498,14 @@ describe("hub cli", () => {
     it("an empty task from --stdin is a usage error", async () => {
       expect((await hub(["worker", "start", "--title", "修 X", "--stdin"], { stdin: stdinOf("\n") })).code).toBe(2);
       expect((await hub(["worker", "send", "3", "--stdin"], { stdin: stdinOf("  ") })).code).toBe(2);
-      expect(ledger.calls).toHaveLength(0);
+      expect(ledger.calls.map(c => c.command)).toEqual(["status"]);
     });
 
     it("the usage text lists the worker commands", async () => {
       const r = await hub(["help", "--all"]);
       const vendorUnion = AGENT_VENDORS.join("|");
       const effortUnion = ALL_EFFORTS.join("|");
-      for (const usage of [`${cmd} models [--vendor ${vendorUnion}] [--refresh]`, `${cmd} worker start --title`, `--vendor ${vendorUnion}`, `--effort ${effortUnion}`, "--max-time <时长>", "--readonly", "--caps inherit|none|custom [--allow <能力>...]", "--no-worktree", `${cmd} worker send <编号> [--max-time <时长>] --stdin`, `${cmd} worker max-time <编号> <时长>`, `${cmd} worker end <编号>`, `${cmd} worker list`, `${cmd} worker show <编号>`, `${cmd} worker log <编号> [--last N | --stats]`, `${cmd} ask [--node <步骤>] [--graph <图编号>] [--option <选项>...] [--recommended <选项>] [--replace <编号>] [--file [标签=]路径...] --stdin`]) {
+      for (const usage of [`${cmd} models [--vendor ${vendorUnion}] [--refresh]`, `${cmd} worker start --title`, `--vendor ${vendorUnion}`, `--effort ${effortUnion}`, "--max-time <时长>", "--readonly", "--caps inherit|none|custom [--allow <能力>...]", "--no-worktree", `${cmd} worker send <编号> [--request-id <请求号>] [--max-time <时长>] --stdin`, `${cmd} worker max-time <编号> <时长>`, `${cmd} worker end <编号>`, `${cmd} worker list`, `${cmd} worker show <编号>`, `${cmd} worker log <编号> [--last N | --stats]`, `${cmd} ask [--node <步骤>] [--graph <图编号>] [--option <选项>...] [--recommended <选项>] [--replace <编号>] [--file [标签=]路径...] --stdin`]) {
         expect(r.stdout).toContain(usage);
       }
       expect(r.stdout).not.toContain(`${cmd} router ask`);
@@ -518,7 +521,8 @@ describe("hub cli", () => {
       expect((await hub(["worker", "end", "3"])).code).toBe(0);
       expect(ledger.calls).toEqual([
         { sessionId: 42, command: "worker.start", args: { title: "实现 CLI", node: "impl-cli", graphId: 7, task: "做 CLI" } },
-        { sessionId: 42, command: "worker.end", args: { workerId: 3 } },
+        { sessionId: 42, command: "status", args: {} },
+        { sessionId: 42, command: "worker.end", args: { workerId: 3, requestId: expect.any(String) } },
       ]);
       ledger.calls.length = 0;
       expect((await hub(["worker", "end", "3", "--incomplete"])).code).toBe(HUB_EXIT.usage);

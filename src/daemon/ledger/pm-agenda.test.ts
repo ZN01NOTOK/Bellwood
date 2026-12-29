@@ -3,26 +3,17 @@ import { mkdtempSync, readdirSync, rmSync, unlinkSync, cpSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { systemEventOf, type Message, type MessageId } from "../../shared/domain.ts";
+import { systemEventOf } from "../../shared/domain.ts";
 import { hubPath } from "../../shared/hub.ts";
 import { PM_AGENDA_OUTSIDE_WORKERS_MAX, PM_DELIVERED_WORKER_REPORT_MAX_CHARS } from "../../shared/limits.ts";
 import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import {
-  PM_AGENDA_BUSY_LINE,
   agendaCountsOf,
   agendaLinesOf,
-  appendDeliverySuffix,
-  diffAgendaLines,
-  formatPmAgenda,
-  nextAgendaFooter,
   readyAgendaRef,
-  type AgendaCursor,
-  type AgendaLine,
-  type PmAgenda,
 } from "../../shared/pm-agenda.ts";
 import { createAgentApi } from "../agent-api/server.ts";
 import { createSessionTokens } from "../agent-api/tokens.ts";
-import { createSessionStore } from "../store/index.ts";
 import { openDatabase } from "../store/db.ts";
 import { DEFAULT_MIGRATIONS_DIR, migrate } from "../store/migrate.ts";
 import { writeMigrationManifest } from "../store/test-helpers.ts";
@@ -31,17 +22,6 @@ import { isPmAgendaItemOpen, pmAgendaOf } from "./pm-agenda.ts";
 import { createPmFrictionFixture, reportBlock, type PmFrictionFixture } from "./pm-friction-fixture.ts";
 
 const MINUTE = 60_000;
-
-function delivered(f: PmFrictionFixture, messageId: MessageId): string {
-  const message = f.ledger.getMessage(messageId)!;
-  const { prefixes, text } = f.ledger.deliveryOf(message);
-  const suffix = message.sessionId === null ? "" : f.ledger.deliverySuffix!(message.sessionId, [messageId]).text;
-  return [...prefixes, appendDeliverySuffix(text, suffix)].join("\n");
-}
-
-function postUser(f: PmFrictionFixture, text: string): MessageId {
-  return f.ledger.postUserMessage({ conversationId: f.lin.conversationId, clientId: `c-${text}`, text }).messageId;
-}
 
 async function readyGraph(f: PmFrictionFixture, title: string): Promise<number> {
   const graph = f.createGraph({ title, steps: [{ key: "impl", title: "实现", brief: "实现" }] }).data.graph;
@@ -90,7 +70,7 @@ describe("S1 and S2: the per-graph list and the delivery row", () => {
     expect(text).toContain(`图 #${braked}「补测试」1 个步骤，要你处理 1 个`);
     expect(text).toMatch(/fix：等你处理/u);
     expect(text).toContain(`图 #${running.id}「并行审查」2 个步骤，在跑 2 个`);
-    expect(text).toContain("图外：");
+    expect(text).toContain("没了结：");
     expect(text).toContain(`Worker #${solo.id}「修复焦点圈」汇报做完了，等你验收`);
     expect(text.indexOf(`图 #${ready}「`)).toBeLessThan(text.indexOf(`图 #${running.id}「`));
     expect(text.indexOf(`图 #${braked}「`)).toBeLessThan(text.indexOf(`图 #${running.id}「`));
@@ -116,10 +96,10 @@ describe("S1 and S2: the per-graph list and the delivery row", () => {
     const before = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
     expect(before.graphs.map((g) => g.graphId)).toEqual([ready, braked]);
     const readyRef = readyAgendaRef(ready, before.graphs[0]!.oldestNeedsPmSince!);
-    const workerSince = before.outside.find((item) => item.kind === "worker_report")!.since;
+    const workerResult = before.outside.find((item) => item.kind === "worker_report")!;
     const note = f.pmSystemMessages().find(isGraphReadyNotice)!;
     expect(isPmAgendaItemOpen(f.db, f.lin.pmId, readyRef)).toBe(true);
-    expect(isPmAgendaItemOpen(f.db, f.lin.pmId, `worker:${solo.id}@${workerSince}`)).toBe(true);
+    expect(isPmAgendaItemOpen(f.db, f.lin.pmId, `result:${workerResult.messageId}@${workerResult.since}`)).toBe(true);
 
     f.ledger.hubCall(f.lin.sessionId, "trigger.add", { name: "检查通过后交付", on: "check-ready", once: true, graphId: ready, body: "检查通过后交付" });
     f.ledger.hubCall(f.lin.sessionId, "trigger.add", { name: "发布完再验收", on: "check-release", once: true, workerId: solo.id, body: "发布完再验收" });
@@ -127,7 +107,7 @@ describe("S1 and S2: the per-graph list and the delivery row", () => {
     const after = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
     expect(after.graphs.map((g) => g.graphId)).toEqual([braked, ready]);
     expect(isPmAgendaItemOpen(f.db, f.lin.pmId, readyRef)).toBe(false);
-    expect(isPmAgendaItemOpen(f.db, f.lin.pmId, `worker:${solo.id}@${workerSince}`)).toBe(false);
+    expect(isPmAgendaItemOpen(f.db, f.lin.pmId, `result:${workerResult.messageId}@${workerResult.since}`)).toBe(false);
     expect(f.ledger.isSystemMessageCurrent!(note.id)).toBe(false);
   });
 
@@ -154,161 +134,6 @@ describe("S1 and S2: the per-graph list and the delivery row", () => {
     f.workerTurn(wid, reportBlock({ status: "做完了", summary: "实现好了" }));
     expect(f.showGraph(graph.id).nodes.find((n) => n.key === "merge")).toMatchObject({ status: "waiting", waitingFor: "pm" });
     expect(f.pmSystemMessages().filter((m) => systemEventOf(m)?.event === "pm.wakeup")).toHaveLength(1);
-  });
-});
-
-describe("S3: every wake carries the latest state as a snapshot plus changes", () => {
-  let f: PmFrictionFixture;
-
-  beforeEach(() => {
-    f = createPmFrictionFixture();
-  });
-
-  afterEach(() => {
-    f.close();
-  });
-
-  it("S3.1 and S3.2: the first wake of a session carries a snapshot; a later wake with nothing changed carries one not-modified line", async () => {
-    const ready = await readyGraph(f, "等交付");
-    const first = postUser(f, "现在什么情况");
-    const firstText = delivered(f, first);
-    expect(firstText).toContain("【清单 v1");
-    expect(firstText).toContain(`图 #${ready}「等交付」`);
-    expect(firstText.indexOf("【清单 v1")).toBeGreaterThan(firstText.indexOf("现在什么情况"));
-    f.pmReplyTo(first, "在看");
-
-    const second = postUser(f, "还有别的吗");
-    const secondText = delivered(f, second);
-    expect(secondText).toMatch(/【清单 v1 没变/u);
-    expect(secondText).not.toContain(`图 #${ready}「等交付」`);
-  });
-
-  it("S3.3: changes between two wakes arrive as change lines on the next message, system notices included", async () => {
-    await readyGraph(f, "等交付");
-    const first = postUser(f, "看一下");
-    delivered(f, first);
-    f.pmReplyTo(first, "好");
-
-    const braked = await brakedGraph(f, "新停下的");
-    const notice = f.pmMessages().filter((m) => m.sender === "system" && m.kind === "worker").at(-1)!;
-    const noticeText = delivered(f, notice.id);
-    expect(noticeText).toContain("【清单 v2");
-    expect(noticeText).toMatch(new RegExp(`\\+ 图 #${braked}「新停下的」`, "u"));
-    expect(noticeText).not.toContain("「等交付」");
-  });
-
-  it("S3.7: a user message sent while the PM is mid-turn carries the busy line; one sent between turns does not", () => {
-    const idle = postUser(f, "空闲时问的");
-    expect(delivered(f, idle)).not.toContain(PM_AGENDA_BUSY_LINE);
-    f.pmReplyTo(idle, "好");
-    createSessionStore(f.db).update(f.lin.sessionId, { status: "running", pid: 40_001 });
-    const between = postUser(f, "进程还在、这一轮已结束时问的");
-    expect(delivered(f, between)).not.toContain(PM_AGENDA_BUSY_LINE);
-    f.ledger.applyDriverEvent(f.lin.sessionId, { type: "message.processing", messageIds: [between], at: ++f.clock.now });
-    const busy = postUser(f, "忙时问的");
-    expect(delivered(f, busy)).toContain(PM_AGENDA_BUSY_LINE);
-  });
-
-  it("S3.7 (regression): a user message sent while the PM is stopping its turn carries no busy line", () => {
-    const first = postUser(f, "先做这个");
-    f.ledger.applyDriverEvent(f.lin.sessionId, { type: "message.processing", messageIds: [first], at: ++f.clock.now });
-    f.ledger.requestStop(f.lin.conversationId);
-    const after = postUser(f, "停下后问的");
-    expect(delivered(f, after)).not.toContain(PM_AGENDA_BUSY_LINE);
-  });
-
-  it("S3.8 (regression): messages to Worker sessions never carry a footer", async () => {
-    await readyGraph(f, "等交付");
-    const graph = f.createGraph({ title: "在跑", steps: [{ key: "impl", title: "实现", brief: "实现" }] }).data.graph;
-    const wid = f.showGraph(graph.id).nodes[0]!.activeWorkerId!;
-    const workerConv = f.workerSessionOf(wid).conversation_id;
-    const brief = f.pmMessages(workerConv).find((m) => m.sender === "pm" || m.sender === "user") as Message;
-    expect(delivered(f, brief.id)).not.toContain("【清单");
-  });
-});
-
-const agendaWith = (lines: { ref: string; text: string; needsPm: boolean }[], at: number): PmAgenda => ({
-  pmId: 1,
-  at,
-  graphs: lines.map((l, i) => ({
-    graphId: i + 1,
-    title: l.text,
-    stepCount: 1,
-    doneCount: 1,
-    pendingCount: 0,
-    readyToFinish: l.needsPm,
-    steps: [],
-    triggerId: null,
-    needsPm: l.needsPm,
-    oldestNeedsPmSince: l.needsPm ? at - 10 * MINUTE : null,
-  })),
-  omittedGraphs: 0,
-  outside: [],
-  userCards: 0,
-});
-
-describe("S3 and S13: the footer protocol is cheap and never stale", () => {
-  const a: AgendaLine = { ref: "graph:1:ready@1", needsPm: true, text: "图 #1「甲」1 个步骤，全部做完，等你验收交付（14:05 起）" };
-  const b: AgendaLine = { ref: "graph:2:step:fix:waiting_pm@2", needsPm: true, text: "图 #2「乙」fix：等你处理（14:58 起）" };
-  const b2: AgendaLine = { ...b, text: "图 #2「乙」fix：在跑（Worker #9）" };
-
-  it("diffAgendaLines reports additions, state changes, and removals by ref, and nothing for identical lists", () => {
-    expect(diffAgendaLines([a, b], [a, b])).toEqual([]);
-    expect(diffAgendaLines([a], [a, b])).toEqual([{ op: "add", line: b }]);
-    expect(diffAgendaLines([a, b], [a, b2])).toEqual([{ op: "change", before: b, after: b2 }]);
-    expect(diffAgendaLines([a, b], [b])).toEqual([{ op: "remove", line: a }]);
-  });
-
-  it("S3.1, S3.2, S3.6: no cursor gives a snapshot, an unchanged list gives one short line, and a compaction gives a snapshot again", () => {
-    const t = new Date(2026, 10, 26, 15, 40).getTime();
-    const agenda = agendaWith([{ ref: "graph:1:ready@1", text: "甲", needsPm: true }], t);
-    const first = nextAgendaFooter(null, agenda, { now: t, compactedSinceCursor: false });
-    expect(first.kind).toBe("snapshot");
-    if (first.kind !== "snapshot") return;
-    expect(first.version).toBe(1);
-    const cursor: AgendaCursor = { version: 1, lines: first.lines, deltasSinceSnapshot: 0, deliveredAt: t };
-
-    const later = nextAgendaFooter(cursor, { ...agenda, at: t + 10 * MINUTE }, { now: t + 10 * MINUTE, compactedSinceCursor: false });
-    expect(later.kind).toBe("unchanged");
-    if (later.kind !== "unchanged") return;
-    expect(later.version).toBe(1);
-    expect([...later.text].length).toBeLessThanOrEqual(64);
-
-    expect(nextAgendaFooter(cursor, agenda, { now: t, compactedSinceCursor: true }).kind).toBe("snapshot");
-    expect(nextAgendaFooter({ ...cursor, deltasSinceSnapshot: 20 }, agendaWith([{ ref: "graph:9:ready@9", text: "新", needsPm: true }], t), { now: t, compactedSinceCursor: false }).kind).toBe("snapshot");
-  });
-
-  it("S13.1: a one-change footer stays under 160 characters and an empty unchanged list adds nothing", () => {
-    const t = new Date(2026, 10, 26, 15, 46).getTime();
-    const before = agendaWith([{ ref: "graph:1:ready@1", text: "甲", needsPm: true }], t);
-    const first = nextAgendaFooter(null, before, { now: t, compactedSinceCursor: false });
-    if (first.kind !== "snapshot") throw new Error("expected a snapshot");
-    const cursor: AgendaCursor = { version: 1, lines: first.lines, deltasSinceSnapshot: 0, deliveredAt: t };
-    const after = agendaWith(
-      [
-        { ref: "graph:1:ready@1", text: "甲", needsPm: true },
-        { ref: "graph:2:ready@2", text: "乙", needsPm: true },
-      ],
-      t,
-    );
-    const delta = nextAgendaFooter(cursor, after, { now: t, compactedSinceCursor: false });
-    expect(delta.kind).toBe("delta");
-    expect([...(delta.kind === "delta" ? delta.text : "")].length).toBeLessThanOrEqual(160);
-
-    const empty = agendaWith([], t);
-    const emptyCursor: AgendaCursor = { version: 3, lines: [], deltasSinceSnapshot: 1, deliveredAt: t };
-    expect(nextAgendaFooter(emptyCursor, empty, { now: t, compactedSinceCursor: false })).toEqual({ kind: "none" });
-  });
-
-  it("S13.3: twenty changed graphs produce a capped snapshot instead of twenty change lines", () => {
-    const t = new Date(2026, 10, 26, 16, 0).getTime();
-    const cursor: AgendaCursor = { version: 4, lines: [], deltasSinceSnapshot: 2, deliveredAt: t };
-    const many = agendaWith(
-      Array.from({ length: 20 }, (_, i) => ({ ref: `graph:${i + 1}:ready@${i + 1}`, text: `图${i + 1}`, needsPm: true })),
-      t,
-    );
-    expect(nextAgendaFooter(cursor, many, { now: t, compactedSinceCursor: false }).kind).toBe("snapshot");
-    expect(formatPmAgenda(many, t).split("\n").length).toBeLessThanOrEqual(22);
   });
 });
 
@@ -354,7 +179,7 @@ describe("S8.4: migration 0057 backfills when each step entered its state and ke
   });
 });
 
-describe("off-graph running Workers in hub status and 【清单】", () => {
+describe("off-graph running Workers in hub status", () => {
   let f: PmFrictionFixture;
 
   beforeEach(() => {
@@ -401,17 +226,6 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
     expect(statusBefore).toContain(`Worker #${ro.id}「只读排查日志」在跑`);
     expect(statusBefore).not.toContain("\u00b7");
 
-    const msg1 = postUser(f, "现在有哪些在跑");
-    const firstText = delivered(f, msg1);
-    expect(firstText).toContain("【清单 v1");
-    expect(firstText).toContain(`Worker #${wt.id}「查分支：异常」在跑`);
-    expect(firstText).toContain(`Worker #${ro.id}「只读排查日志」在跑`);
-    f.pmReplyTo(msg1, "看着呢");
-
-    const msg2 = postUser(f, "再看一眼");
-    expect(delivered(f, msg2)).toContain("在跑 2");
-    f.pmReplyTo(msg2, "好");
-
     await f.startWorktree(wt.id);
     f.clock.now += MINUTE;
     f.workerTurn(wt.id, reportBlock({ status: "做完了", summary: "查清了" }));
@@ -421,17 +235,13 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
       expect.objectContaining({ kind: "worker_running", workerId: ro.id }),
     ]);
     expect(agendaCountsOf(reportAgenda)).toMatchObject({ needsPm: 1, running: 1 });
-    const reportSince = reportAgenda.outside.find((item) => item.kind === "worker_report")!.since;
-    expect(isPmAgendaItemOpen(f.db, f.lin.pmId, `worker:${wt.id}@${reportSince}`)).toBe(true);
+    const result = reportAgenda.outside.find((item) => item.kind === "worker_report")!;
+    expect(isPmAgendaItemOpen(f.db, f.lin.pmId, `result:${result.messageId}@${result.since}`)).toBe(true);
 
     const reportNotice = f.pmMessages().filter((m) => m.sender === "system" && m.kind === "worker").at(-1)!;
-    const reportDelivery = delivered(f, reportNotice.id);
-    expect(reportDelivery).toContain("比 v1 变了 1 处");
-    expect(reportDelivery).toContain(`~ Worker #${wt.id}「查分支：异常」汇报做完了，等你验收`);
-    expect(reportDelivery).toContain("在跑 1");
-    expect(reportDelivery).not.toContain("已不在清单");
     f.pmReplyTo(reportNotice.id, "追查一步");
 
+    f.ledger.hubCall(f.lin.sessionId, "ack", { messageIds: [reportNotice.id] });
     f.clock.now += MINUTE;
     f.ledger.hubCall(f.lin.sessionId, "worker.send", { workerId: wt.id, text: "再核对一下边界条件" });
     const resumedAgenda = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
@@ -440,14 +250,8 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
       expect.objectContaining({ kind: "worker_running", workerId: wt.id }),
     ]);
     expect(agendaCountsOf(resumedAgenda)).toMatchObject({ needsPm: 0, running: 2 });
-    expect(isPmAgendaItemOpen(f.db, f.lin.pmId, `worker:${wt.id}@${reportSince}`)).toBe(false);
+    expect(isPmAgendaItemOpen(f.db, f.lin.pmId, `result:${result.messageId}@${result.since}`)).toBe(false);
 
-    const msg3 = postUser(f, "追查发出去了吗");
-    const resumedDelivery = delivered(f, msg3);
-    expect(resumedDelivery).toContain("比 v2 变了 1 处");
-    expect(resumedDelivery).toContain(`~ Worker #${wt.id}「查分支：异常」在跑`);
-    expect(resumedDelivery).toContain("在跑 2");
-    f.pmReplyTo(msg3, "发了");
 
     f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId: wt.id });
     f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId: ro.id });
@@ -541,12 +345,12 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
 
     const agenda = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
     const workerItems = agenda.outside.filter((item) => item.kind !== "trigger");
-    expect(workerItems).toHaveLength(PM_AGENDA_OUTSIDE_WORKERS_MAX);
+    expect(workerItems).toHaveLength(PM_AGENDA_OUTSIDE_WORKERS_MAX + 2);
     expect(workerItems[0]).toMatchObject({ kind: "worker_report", workerId: urgentReport.id, outcome: "problem" });
     expect(workerItems[1]).toMatchObject({ kind: "worker_report", workerId: watchedReport.id, outcome: "done", triggerId: expect.any(Number) });
     expect(workerItems.slice(2).every((item) => item.kind === "worker_running")).toBe(true);
     expect(workerItems[2]).toMatchObject({ kind: "worker_running", workerId: runningIds[0] });
-    expect(agendaCountsOf(agenda)).toMatchObject({ needsPm: 1, running: PM_AGENDA_OUTSIDE_WORKERS_MAX - 2, triggers: 1 });
+    expect(agendaCountsOf(agenda)).toMatchObject({ needsPm: 1, running: PM_AGENDA_OUTSIDE_WORKERS_MAX, triggers: 1 });
   });
 
   it("drops open off-graph Workers that became idle after a user-stopped direct chat or a /compact-only turn", () => {
@@ -561,6 +365,7 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
     f.ledger.applyDriverEvent(directSession.id, { type: "message.delivered", messageIds: [userMsgId], at: ++f.clock.now });
     f.ledger.applyDriverEvent(directSession.id, { type: "message.processing", messageIds: [userMsgId], at: ++f.clock.now });
     expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside).toEqual([
+      expect.objectContaining({ kind: "worker_report", workerId: directStop.id }),
       expect.objectContaining({ kind: "worker_running", workerId: directStop.id }),
     ]);
     f.ledger.requestStop(directSession.conversation_id);
@@ -572,7 +377,7 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
       durationMs: 10,
       at: ++f.clock.now,
     });
-    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside).toEqual([]);
+    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside.filter(i => i.kind === "worker_running")).toEqual([]);
     expect(agendaCountsOf(pmAgendaOf(f.db, f.lin.pmId, f.clock.now)).running).toBe(0);
 
     const compactOnly = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
@@ -604,7 +409,7 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
       durationMs: 10,
       at: ++f.clock.now,
     });
-    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside.some((i) => "workerId" in i && i.workerId === compactOnly.id)).toBe(false);
+    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside.some((i) => i.kind === "worker_running" && i.workerId === compactOnly.id)).toBe(false);
   });
 
   it("tracks background waits, pending sandbox approvals, and queued follow-ups accurately", () => {

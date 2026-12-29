@@ -24,14 +24,14 @@ it("keeps empty groups until explicit closure and rejects stale starts and dupli
   expect(notices()).toHaveLength(0);
   expect(() => change(groupId, "closed", "close")).toThrow(/在岗/);
   expect(idle()).toEqual([]);
-  end(two.id);
-  end(two.id);
-  expect(notices()).toHaveLength(1);
+  expect(end(two.id).text).toContain("G1 最后一名 Worker 已收工，组仍未收工。");
+  expect(end(two.id).text).not.toContain("G1");
+  expect(notices()).toHaveLength(0);
   expect(idle()).toEqual([one.taskGroup]);
   const next = start("c", groupId);
   expect(notices()).toHaveLength(0);
   expect(idle()).toEqual([]);
-  end(next.id);
+  f.ledger.endWorkerConversation(next.workerConversationId);
   expect(notices()).toHaveLength(1);
   expect(change(groupId, "closed", "close").data.changed).toBe(true);
   expect(idle()).toEqual([]);
@@ -45,11 +45,11 @@ it("keeps empty groups until explicit closure and rejects stale starts and dupli
   expect(start("d", groupId).taskGroup).toEqual(one.taskGroup);
 });
 
-it("reminds the PM once when moving the last live member, without ending it", () => {
+it("stays silent when moving the last live member, without ending it", () => {
   const a = start("a");
   const b = start("b");
   const args = { groupId: b.taskGroup!.id, add: [a.id], fromGroupId: a.taskGroup!.id };
-  expect(f.hub("group.set", args).text).toContain("group set 1 --status closed");
+  expect(f.hub("group.set", args).text).not.toContain("G1");
   expect(f.hub("group.set", args).text).not.toContain("--status closed");
   expect(idle()).toEqual([a.taskGroup]);
   expect(f.hub("worker.show", { workerId: a.id }).data.worker.status).toBe("open");
@@ -120,4 +120,52 @@ it("publishes idle placement before the first event that retires the live row", 
   });
   end(worker.id);
   expect(events).toEqual(["idle", "message.created", "worker.ended"]);
+});
+
+it("keeps idle groups out of status and delivers user closures on background batches only", () => {
+  const a = start("a");
+  const b = start("b", a.taskGroup!.id);
+  f.ledger.endWorkerConversation(a.workerConversationId);
+  expect(notices()).toHaveLength(0);
+  const user = f.ledger.postUserMessage({ conversationId: f.pm.conversation.id, clientId: "user", text: "进展" });
+  expect(f.ledger.deliverySuffix!(f.pm.sessionId, [user.messageId]).agenda).toBeUndefined();
+  f.ledger.endWorkerConversation(b.workerConversationId);
+  const c = start("c");
+  f.ledger.endWorkerConversation(c.workerConversationId);
+  const messageIds = notices().map(m => m.id);
+  expect(messageIds).toHaveLength(2);
+  const messageId = messageIds.at(-1)!;
+  const batch = () => f.ledger.deliverySuffix!(f.pm.sessionId, messageIds);
+  const footer = batch().agenda!;
+  expect(footer.text).toBe(`用户已收工 Worker #${a.id}。`);
+  expect(batch().priority?.text.match(/G\d+ 最后一名 Worker 已收工，组仍未收工。/gu)).toEqual([
+    "G1 最后一名 Worker 已收工，组仍未收工。", "G2 最后一名 Worker 已收工，组仍未收工。",
+  ]);
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds, at: f.now(), agenda: { messageId, footer } });
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.processing", messageIds, at: f.now() });
+  expect(batch().agenda).toBeUndefined();
+  expect(batch().priority).toBeUndefined();
+  expect(idle()).toHaveLength(2);
+  expect(f.hub("status", {}).text).not.toMatch(/G1|Export|任务组/);
+});
+
+it("recovers only the original end receipt after a group changes and a late result arrives", () => {
+  const worker = start("first");
+  f.begin(worker.id);
+  f.emit(worker.id, { type: "agent.text", uuid: "risk", text: "=== 汇报 ===\n状态: 有问题\n摘要: Risk\n=== 汇报结束 ===", at: f.now() });
+  f.end(worker.id);
+  const id = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report'", worker.id)!.id;
+  const args = { workerId: worker.id, requestId: "lost" };
+  const receipt = f.hub("worker.end", args);
+  expect(receipt.text).toContain("G1 最后一名 Worker 已收工");
+  start("second", 1);
+  for (const type of ["message.delivered", "message.processing"] as const) {
+    f.ledger.applyDriverEvent(f.pm.sessionId, { type, messageIds: [id], at: f.now() });
+  }
+  const turnId = f.db.get<{ id: number }>("SELECT id FROM turns WHERE status='running' AND session_id=?", f.pm.sessionId)!.id;
+  expect(f.hub("worker.end", { ...args, turnId }).text).toBe(receipt.text);
+  expect(f.hub("worker.end", { ...args, requestId: "fresh", turnId }).text).not.toContain("G1");
+  expect(f.hub("status", {}).text).toContain(`消息 #${id}`);
+  expect(() => f.hub("worker.end", { workerId: 2, requestId: "lost" })).toThrow(/request-id/);
+  expect(f.hub("worker.show", { workerId: 2 }).data.worker.status).toBe("open");
 });

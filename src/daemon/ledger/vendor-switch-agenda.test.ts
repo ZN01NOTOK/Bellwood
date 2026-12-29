@@ -109,7 +109,7 @@ describe("S4: the graph is done, accept it, meets a handover", () => {
       f.ledger.applyDriverEvent(next, { type: "turn.ended", ok: true, interrupted: false, messageIds: [firstUser], durationMs: 10, at: ++f.clock.now });
 
       const later = f.ledger.postUserMessage({ conversationId: f.lin.conversationId, clientId: "after-switch", text: "接着说" }).messageId;
-      expect(f.ledger.deliverySuffix!(next, [later]).text).toMatch(/^【清单 v1 没变/u);
+      expect(f.ledger.deliverySuffix!(next, [later]).agenda).toBeUndefined();
       f.ledger.applyDriverEvent(next, { type: "message.delivered", messageIds: [later], at: ++f.clock.now });
       f.ledger.applyDriverEvent(next, { type: "message.processing", messageIds: [later], at: ++f.clock.now });
       f.ledger.applyDriverEvent(next, { type: "turn.ended", ok: true, interrupted: false, messageIds: [later], durationMs: 10, at: ++f.clock.now });
@@ -136,7 +136,7 @@ describe("S4: the graph is done, accept it, meets a handover", () => {
       f.ledger.applyDriverEvent(third, { type: "turn.ended", ok: true, interrupted: false, messageIds: [reportNotice.id], durationMs: 10, at: ++f.clock.now });
 
       const afterReport = f.ledger.postUserMessage({ conversationId: f.lin.conversationId, clientId: "after-report", text: "收到吗" }).messageId;
-      expect(f.ledger.deliverySuffix!(third, [afterReport]).text).toMatch(/^【清单 v1 没变/u);
+      expect(f.ledger.deliverySuffix!(third, [afterReport]).agenda).toBeUndefined();
       f.ledger.applyDriverEvent(third, { type: "message.delivered", messageIds: [afterReport], at: ++f.clock.now });
       f.ledger.applyDriverEvent(third, { type: "message.processing", messageIds: [afterReport], at: ++f.clock.now });
       f.ledger.applyDriverEvent(third, { type: "turn.ended", ok: true, interrupted: false, messageIds: [afterReport], durationMs: 10, at: ++f.clock.now });
@@ -150,13 +150,14 @@ describe("S4: the graph is done, accept it, meets a handover", () => {
       f.ledger.editPersona(f.lin.pmId, { vendor: "codex", model: "gpt-6-luna" }, { kind: "user" });
       const next = pmSessions()[1]!;
       const firstId = f.ledger.postUserMessage({ conversationId: f.lin.conversationId, clientId: "no-preamble", text: "看下状态" }).messageId;
-      expect(f.ledger.deliverySuffix!(next, [firstId]).text).toMatch(/^【清单 v1，/u);
+      expect(f.ledger.deliverySuffix!(next, [firstId]).agenda?.text).toContain(PM_AGENDA_PREAMBLE_HEADING);
     });
 
     it("a handover deletes the old session's list cursor, and a late write to that session does not bring it back", async () => {
       await readGraphAndWait();
       const old = pmSessions()[0]!;
       const cursorRows = (sessionId: number) => f.db.all("SELECT session_id FROM pm_agenda_cursors WHERE session_id = ?", sessionId).length;
+      f.db.run("INSERT INTO pm_agenda_cursors(session_id,version,lines_json,deltas_since_snapshot,delivered_at,compaction_id) VALUES(?,1,'[]',0,?,0)",old,f.clock.now);
       expect(cursorRows(old)).toBe(1);
       const written = f.pmSystemMessages().find(isGraphReadyNotice)!.id;
 

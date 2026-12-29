@@ -5,6 +5,8 @@ import { groupView } from "./task-group-view.ts";
 import { workCapabilities } from "./trigger-event-gate.ts";
 import { inspectWorkStart, needsStartReceipt } from "./task-groups.ts";
 import { formatPmAgenda } from "../../shared/pm-agenda.ts";
+import { ackResults } from "./pm-results.ts";
+import { pendingAsksSection } from "../../shared/pending-asks.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
 import { formatModelQuotaStatus, formatVendorQuotaStatus } from "../quota/observed-quota.ts";
 import { z } from "zod";
@@ -28,7 +30,7 @@ import { assertHubLimit, fail } from "./context.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { summarizeArgs, truncateField } from "./files.ts";
 import type { LedgerMessages } from "./messages.ts";
-import { askListIn, askShowIn } from "./pending-asks.ts";
+import { pendingAsksOfPm, askListIn, askShowIn } from "./pending-asks.ts";
 import type { LedgerPersona } from "./persona.ts";
 import type { LedgerProjects } from "./projects.ts";
 import type { LedgerRouter } from "./router.ts";
@@ -225,12 +227,12 @@ interface PmStatusDeps {
   taskGraphManual: (sessionId: SessionId) => string;
 }
 
-function pmStatusIn(deps: PmStatusDeps, caller: AgentSessionRow & { pmId: PmId }, context: HubCallContext): HubResult<"status"> {
+function pmStatusIn(deps: PmStatusDeps, caller: AgentSessionRow & { pmId: PmId }, context: HubCallContext, after?: number): HubResult<"status"> {
   const pm = deps.persona.pmRow(caller.pmId)!;
   const row = deps.projects.activeProjectOf(pm.id);
   const project = row === null ? null : deps.projects.projectCard(row);
   const setupCommand = row?.setup_command ?? null;
-  const agenda = pmAgendaOf(deps.db, pm.id, deps.now);
+  const agenda = pmAgendaOf(deps.db, pm.id, deps.now, after);
   const summaries = agenda.graphs.map((graph) => ({
     id: graph.graphId, title: graph.title, totalNodes: graph.stepCount, doneCount: graph.doneCount,
     runningCount: graph.steps.filter((step) => step.state.kind === "running").length,
@@ -242,9 +244,10 @@ function pmStatusIn(deps: PmStatusDeps, caller: AgentSessionRow & { pmId: PmId }
   const selfReload = context.selfReload !== undefined && describeSelfReload(context.selfReload) !== "" ? context.selfReload : undefined;
   const reloadNote = selfReload === undefined ? "" : `\n${describeSelfReload(selfReload)}`;
   return {
-    text: `${formatPmAgenda(agenda, deps.now)}\n\n你是项目经理“${pm.name}”，${describeProject(project)}${describeSetup(project, setupCommand)}${manual === "" ? "" : `\n${manual}`}${reloadNote}`,
+    text: `${formatPmAgenda(agenda, deps.now)}${agenda.userCards ? "\n" + pendingAsksSection(pendingAsksOfPm(deps.db, pm.id), deps.now) : ""}\n\n你是项目经理“${pm.name}”，${describeProject(project)}${describeSetup(project, setupCommand)}${manual === "" ? "" : `\n${manual}`}${reloadNote}`,
     data: {
       role: "pm",
+      turnId: deps.db.get<{ id: number }>("SELECT id FROM turns WHERE session_id=? AND status='running'", caller.id)?.id ?? null,
       workCapabilities: workCapabilities(),
       pm: { id: pm.id, name: pm.name },
       sessionId: caller.id,
@@ -337,6 +340,19 @@ function terminalHubResultIn<C extends "terminal.run" | "terminal.read" | "termi
   return { text: outcome.text, data: outcome.data as HubResult<C>["data"] };
 }
 
+function attachGraphManual(taskGraphManual: PmStatusDeps["taskGraphManual"]) {
+  return <T extends { text: string }>(sessionId: SessionId, run: () => T): T => {
+    const note = taskGraphManual(sessionId);
+    try {
+      const result = run();
+      return note === "" ? result : { ...result, text: `${result.text}\n\n${note}` };
+    } catch (error) {
+      if (note !== "" && error instanceof LedgerRequestError) throw new LedgerRequestError(error.code, `${error.message}\n${note}`);
+      throw error;
+    }
+  };
+}
+
 export function createLedgerHubCommands(
   ctx: LedgerContext,
   persona: LedgerPersona,
@@ -352,16 +368,7 @@ export function createLedgerHubCommands(
   workerPlatform: string = process.platform,
 ) {
   const { db, now, write } = ctx;
-  const withManual = <T extends { text: string }>(sessionId: SessionId, run: () => T): T => {
-    const note = taskGraphManual(sessionId);
-    try {
-      const result = run();
-      return note === "" ? result : { ...result, text: `${result.text}\n\n${note}` };
-    } catch (error) {
-      if (note !== "" && error instanceof LedgerRequestError) throw new LedgerRequestError(error.code, `${error.message}\n${note}`);
-      throw error;
-    }
-  };
+  const withManual = attachGraphManual(taskGraphManual);
   const { pmSession, getPersona, editPersonaChecked, assertPmNotArchived } = persona;
   const { createProjectIn, attachIn, detachIn, setupIn } = projects;
 
@@ -374,7 +381,9 @@ export function createLedgerHubCommands(
   ): HubResult<HubCommand> | WorkerStartQueuedResult => {
     switch (command) {
       case "status":
-        return pmStatusIn({ persona, projects, db, now: now(), taskGraphManual }, caller, context);
+        return pmStatusIn({ persona, projects, db, now: now(), taskGraphManual }, caller, context, (args as HubArgs<"status">).after);
+      case "ack":
+        return ackResults(db, caller.pmId, (args as HubArgs<"ack">).messageIds);
       case "search":
         return runLedgerSearch(ctx, caller, args as HubArgs<"search">);
       case "project.create": {
@@ -584,7 +593,7 @@ export function createLedgerHubCommands(
     const access = command === "worker.start" && needsStartReceipt(args as HubArgs<"worker.start">) ? "group.set" : command;
     const guestBlock = guestTurnBlockReason(session, access);
     if (guestBlock !== null) throw fail("forbidden", guestBlock);
-    if (access === "group.set") assertWorkCaller(db, caller);
+    if (access === "group.set" || access === "ack") assertWorkCaller(db, caller);
     return runHub(p, caller, command, args, context);
   };
 

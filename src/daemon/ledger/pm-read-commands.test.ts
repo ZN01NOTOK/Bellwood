@@ -3,9 +3,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { pendingDecisionsOf } from "../../shared/decisions.ts";
 import { truncateChars } from "../../shared/domain.ts";
-import { HUB_HELP_ONLY_COMMANDS } from "../../shared/hub.ts";
 import { ASK_BODY_MAX_CHARS, ASK_LIST_MAX } from "../../shared/limits.ts";
-import { formatAskDetail, formatPendingAskList, pendingAsksNote, pendingAsksSection, type PendingAsk } from "../../shared/pending-asks.ts";
+import { formatAskDetail, formatPendingAskList, pendingAsksSection, type PendingAsk } from "../../shared/pending-asks.ts";
 import { askDetailOf, pendingAsksOfPm } from "./pending-asks.ts";
 import { createPmFrictionFixture, reportBlock, type PmFrictionFixture } from "./pm-friction-fixture.ts";
 
@@ -115,7 +114,7 @@ describe("S7: read a card (hub ask list, ask show, delivery note)", () => {
     expect(shown.text).toContain("先做保守版本");
   });
 
-  it("S7.4: the note placed in front of a user message lists step cards, card ages, and ask.show/ask.list hints", async () => {
+  it("S7.4: status lists pending cards and ages", async () => {
     f.ledger.hubCall(f.lin.sessionId, "ask", { text: "独立卡一", options: ["A", "B"] });
     const graph = f.createGraph({
       title: "步骤卡测试",
@@ -134,12 +133,11 @@ describe("S7: read a card (hub ask list, ask show, delivery note)", () => {
       text: "顺便问下进展",
     });
     const delivered = f.ledger.deliveryOf(f.ledger.getMessage(messageId)!);
-    const joined = delivered.prefixes.join("\n");
+    expect(delivered.prefixes).toEqual([]);
+    const joined = f.ledger.hubCall(f.lin.sessionId, "status", {}).text;
     expect(joined).toContain("独立卡一");
     expect(joined).toContain("plan");
     expect(joined).toMatch(/3\s*天/);
-    expect(joined).toContain(HUB_HELP_ONLY_COMMANDS["ask.show"]);
-    expect(joined).toContain(HUB_HELP_ONLY_COMMANDS["ask.list"]);
   });
 
   it("S7.5: formatPendingAskList caps output at ASK_LIST_MAX and appends remaining count", () => {
@@ -154,9 +152,6 @@ describe("S7: read a card (hub ask list, ask show, delivery note)", () => {
     expect(text).toContain("另有 7 张");
     expect(text).not.toContain(`问题 ${ASK_LIST_MAX + 1}`);
 
-    const note = pendingAsksNote(asks.slice(0, 2), now);
-    expect(note).toContain(HUB_HELP_ONLY_COMMANDS["ask.show"]);
-    expect(note).toContain(HUB_HELP_ONLY_COMMANDS["ask.list"]);
     expect(pendingAsksSection([], now)).not.toBe("");
   });
 

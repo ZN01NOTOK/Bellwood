@@ -170,9 +170,6 @@ describe("ledger live activity transitions for active background tasks", () => {
     now += 20;
     ev({ type: "agent.text", uuid: "msg-1", text: "Open the browser URL to sign in.", at: now });
     expect(sessionOf()).toMatchObject({ activity: "background", step: null });
-
-    const m2 = ledger.postUserMessage({ conversationId, clientId: "bg-2", text: "screenshot" }).messageId;
-    expect(ledger.getMessage(m2)?.meta?.sentWhileBusy).toBe(true);
   });
 
   it("switches back to working on thinking or foreground tool, returns to background after tool finishes, and resumes working when background count drops to 0 mid-turn", () => {

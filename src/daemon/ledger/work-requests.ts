@@ -4,7 +4,7 @@ import type { HubArgs } from "../../shared/hub.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
 
-type WorkCommand = "group.set" | "worker.start" | "worker.end";
+type WorkCommand = "group.set" | "worker.start" | "worker.end" | "worker.send";
 type Receipt = { digest: string; group_id: number | null; worker_id: number | null };
 
 export function assertWorkCaller(db: Db, session: AgentSessionRow) {

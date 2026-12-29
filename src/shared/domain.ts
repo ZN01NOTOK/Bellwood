@@ -298,7 +298,7 @@ export type SystemMessageMeta =
   | { event: "trigger.created"; triggerId: TriggerId; name: string }
   | { event: "trigger.removed"; triggerId: TriggerId; name: string }
   /** `firedAt` is the planned slot for a clock and the delivery time for a command; `catchUp` is set only for clocks. */
-  | { event: "trigger.fire"; triggerId: TriggerId; name: string; firedAt: number; catchUp?: boolean; internal?: InternalFire }
+  | { event: "trigger.fire"; triggerId: TriggerId; name: string; firedAt: number; catchUp?: boolean; once?: true; internal?: InternalFire }
   | { event: "trigger.failed"; triggerId: TriggerId; name: string; messageId: MessageId; rawReason?: string; vendor?: AgentVendor }
   | { event: "context.compacted"; sessionId: SessionId; uuid: string; trigger: string | null }
   | { event: "worker.max_time_exceeded"; workerId: WorkerId; workerConversationId: ConversationId; maxTimeMs: number; deadlineAt?: number }
@@ -309,7 +309,7 @@ export type SystemMessageMeta =
   | { event: "turn.continued"; sessionId: SessionId; turnId: TurnId }
   | { event: typeof CHECKLIST_REMINDER_EVENT; sessionId: SessionId; uuid: string; toolUseId: string };
 
-export const PM_WAKEUP_SOURCES = ["task_graph", "router", "app_approval", "worker_queue", "worker_review"] as const;
+export const PM_WAKEUP_SOURCES = ["task_graph", "router", "app_approval", "worker_queue", "worker_review", "background_restart"] as const;
 export type PmWakeupSource = (typeof PM_WAKEUP_SOURCES)[number];
 
 export interface GateRef {
@@ -576,14 +576,15 @@ export type WorkerMessageMeta = SideChatMessageMeta & import("./task-groups.ts")
   title: string;
   readonly: boolean;
   event: WorkerEvent;
+  trackedResult?: true;
+  quiet?: true;
+  toldIn?: MessageId;
   endPurpose?: "empty_group" | "sandbox_rejected";
   status: WorkerLineStatus | null;
   summary: string | null;
   directChatSummary?: string;
   prUrl?: string;
-  /** The Worker's git branch when running in a worktree. */
   branch?: string;
-  /** The Worker's vendor at the time the line was recorded. */
   vendor?: AgentVendor;
 };
 
@@ -591,7 +592,6 @@ export function workerEventOf(message: Pick<Message, "kind" | "meta">): WorkerMe
   if (message.kind !== WORKER_MESSAGE_KIND || message.meta === null) return null;
   return isOneOf(WORKER_EVENTS, message.meta.event) ? (message.meta as WorkerMessageMeta) : null;
 }
-
 export function workerMessageDedupeKey(workerId: WorkerId, event: Exclude<WorkerEvent, "user_message">, turnMessageId: MessageId | null, turnId: number | null = null): string {
   if (event === "report" || event === "turn_failed" || event === "side_chat_returned") {
     if (turnMessageId !== null) return `worker:${workerId}:${event}:${turnMessageId}`;

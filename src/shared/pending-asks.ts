@@ -86,18 +86,8 @@ export function formatAskDetail(detail: AskDetail, now: number): string {
   ].join("\n");
 }
 
-export function pendingAsksNote(asks: readonly PendingAsk[], now: number): string | null {
-  if (asks.length === 0) return null;
-  return [
-    `【系统：账本里现在还在等用户回答的卡有 ${asks.length} 张。这条消息不一定在回答它们；用户在对话里回答了哪张，用 \`${HUB_COMMAND} ask close <编号>\`（步骤卡用 \`${HUB_COMMAND} ask close --message <消息编号>\`）关掉那张，没回答的留着：`,
-    ...askLines(asks, now, WAITING_ASKS_LISTED_MAX),
-    HUB_HELP_ONLY_COMMANDS["ask.list"],
-    HUB_HELP_ONLY_COMMANDS["ask.show"],
-    "】",
-  ].join("\n");
-}
-
 export function pendingAsksSection(asks: readonly PendingAsk[], now: number): string {
   if (asks.length === 0) return "无：账本里没有在等用户回答的卡。";
-  return [`账本里现在还在等用户回答的卡有 ${asks.length} 张：`, ...askLines(asks, now, WAITING_ASKS_LISTED_MAX)].join("\n");
+  const more = asks.length > WAITING_ASKS_LISTED_MAX ? [HUB_HELP_ONLY_COMMANDS["ask.list"]] : [];
+  return [`账本里现在还在等用户回答的卡有 ${asks.length} 张：`, ...askLines(asks, now, WAITING_ASKS_LISTED_MAX), ...more].join("\n");
 }

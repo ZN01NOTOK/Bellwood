@@ -1,4 +1,4 @@
-import { graphWorkerSql, assertOpen, changeStatus, groupReminder, hasLiveMember, idleChanges, markLastEnd } from "./group-status.ts";
+import { graphWorkerSql, assertOpen, changeStatus, idleChanges, markLastEnd } from "./group-status.ts";
 import { assertWorkCaller, loadRequest, priorReceipt } from "./work-requests.ts";
 import type { AgentSessionRow } from "../../shared/domain.ts";
 import type { GroupEdit, GroupReceipt, TaskGroup } from "../../shared/task-groups.ts";
@@ -140,8 +140,6 @@ export function setGroupIn(w: WorkersCtx, p: Pending, pmId: number, raw: GroupEd
     const data = { group: { ...group, status: row.status }, changed, workerIds: [], replayed: !!request?.prior, requestId: args.requestId };
     return { data, text: `G${group.id} ${group.name}：当前${row.status === "closed" ? "已收工" : "未收工"}，请求号 ${args.requestId}` };
   }
-  const source = args.remove ? group.id : args.fromGroupId;
-  const wasLive = source && hasLiveMember(w.db, source);
   const renamed = args.name !== undefined && args.name !== group.name;
   if (renamed) {
     w.db.run("INSERT INTO task_group_events(group_id,kind,at,previous_name,name) VALUES(?,'renamed',?,?,?)", group.id, w.now(), group.name, args.name!);
@@ -152,8 +150,7 @@ export function setGroupIn(w: WorkersCtx, p: Pending, pmId: number, raw: GroupEd
   if (changed) publish(w, p, plan);
   const data: GroupReceipt = { group, changed, workerIds: plan.changed, replayed: !!request?.prior, requestId: args.requestId };
   const note = changed ? renamed ? "已改名" : `${args.remove ? "已移出" : "已纳入"} #${plan.changed.join("、#")}` : "未重复变更";
-  const reminder = source && wasLive && !hasLiveMember(w.db, source) ? groupReminder(source) : "";
-  return { data, text: `G${group.id} ${group.name}：${note}${reminder}` };
+  return { data, text: `G${group.id} ${group.name}：${note}` };
 }
 
 export function prepareWorkStart(w: WorkersCtx, p: Pending, project: ProjectDbRow, args: HubArgs<"worker.start">) {
@@ -223,9 +220,10 @@ export function inspectWorkStart(
 
 // Project changes reach the desktop before either end signal can remove the live Worker.
 export function lastGroupEndIn(w: WorkersCtx, p: Pending, workerId: number, pmId: number) {
-  if (!markLastEnd(w.db, workerId)) return false;
+  if (!markLastEnd(w.db, workerId)) return null;
   const project = w.projects.activeProjectOf(pmId);
-  if (!project) return false;
-  publish(w, p, { group: currentGroup(w.db, workerId)!, project, changed: [] });
-  return true;
+  if (!project) return null;
+  const group = currentGroup(w.db, workerId)!;
+  publish(w, p, { group, project, changed: [] });
+  return group.id;
 }

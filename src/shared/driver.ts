@@ -29,6 +29,7 @@ export type { AgentStep } from "./domain.ts";
 export type MessageSource = "user" | "system";
 
 export interface DriverSendInput {
+  retryNotice?: (id: MessageId) => boolean;
   admitNotice?: () => boolean;
   firstNotice?: { text: string; prefixes: string[] };
   executionId?: string;
@@ -118,7 +119,7 @@ export interface SessionStartedEvent extends DriverEventBase {
   tools: string[];
 }
 
-export type WrittenAgendaFooter = Extract<AgendaFooter, { kind: "snapshot" | "delta" }>;
+export type WrittenAgendaFooter = Extract<AgendaFooter, { kind: "snapshot" | "quiet" }>;
 
 export interface DeliveredMemoryReminderOwner {
   readonly ownerKey: MemoryOwnerKey;

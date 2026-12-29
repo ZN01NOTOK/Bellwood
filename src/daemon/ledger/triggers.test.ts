@@ -410,6 +410,8 @@ describe("failed runs", () => {
     const { id } = add();
     await at(local(4, 9));
     turn(fires()[0]!.id, { error: 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}' });
+    expect(fires()[0]!.status).toBe("queued");
+    turn(fires()[0]!.id, { error: 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}' });
     const [note] = messagesOf("trigger.failed");
     expect(note!.text).toBe("触发器没跑成：日报：Claude 服务繁忙，稍后重试");
     expect(note!.meta).toMatchObject({ rawReason: expect.stringContaining("overloaded_error") });

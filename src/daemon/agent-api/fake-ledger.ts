@@ -53,7 +53,7 @@ export class FakeHubLedger
     if (!hubCommandAllowed(role, command)) {
       throw new LedgerRequestError("forbidden", `Worker 只能用 hub status 和 ${HUB_CHECKLIST_COMMAND}，不能用 hub ${command.replace(".", " ")}：要做的事写进汇报，交给项目经理`);
     }
-    return { text: `已执行 ${command}（会话 ${sessionId}）`, data: { sessionId } as unknown as HubData<C> };
+    return { text: `已执行 ${command}（会话 ${sessionId}）`, data: { sessionId, ...(command === "status" ? { role, turnId: null } : {}) } as unknown as HubData<C> };
   }
 
   workerStartFolder(_sessionId: SessionId): string | null {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { systemEventOf, type Message } from "../../shared/domain.ts";
-import { PM_AGENDA_REMINDER_HISTORY_MAX_ROWS, PM_AGENDA_REMINDER_TICK_MS, PM_AGENDA_REMINDERS_MAX } from "../../shared/limits.ts";
+import { PM_AGENDA_REMINDER_HISTORY_MAX_ROWS, PM_AGENDA_REMINDER_TICK_MS } from "../../shared/limits.ts";
 import { agendaCountsOf, agendaLinesOf } from "../../shared/pm-agenda.ts";
 import { isGraphReadyNotice, isPmNoticeSubject, OVERDUE_AGENDA_REF_PREFIX, pmNoticeDedupeRef } from "../../shared/pm-notice.ts";
 import { canDeliverSystemMessage } from "../handlers.ts";
@@ -110,10 +110,10 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     expect(active[0]!.id).not.toBe(dropped!.id);
   });
 
-  it("S6.4: reminds at 15, 30, 60, and 120 minutes then stops; a state change starts a fresh schedule", async () => {
+  it("S6.4: reminds at 15 minutes then stops; a state change starts a fresh schedule", async () => {
     const graphId = await readyGraph();
     const t0 = f.clock.now;
-    const milestones = [15, 30, 60, 120];
+    const milestones = [15];
     for (const [index, mins] of milestones.entries()) {
       expect(f.ledger.runDueAgendaReminders(t0 + (mins - 1) * MINUTE)).toBe(0);
       f.clock.now = t0 + mins * MINUTE;
@@ -124,7 +124,7 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     }
     expect(dueAgendaRemindersOf(f.db, t0 + 240 * MINUTE)).toEqual([]);
     expect(f.ledger.runDueAgendaReminders(t0 + 480 * MINUTE)).toBe(0);
-    expect(overdueNotices()).toHaveLength(PM_AGENDA_REMINDERS_MAX);
+    expect(overdueNotices()).toHaveLength(1);
 
     // Patching adds a new step and finishing it creates a new ref with a fresh 15m schedule.
     f.clock.now = t0 + 500 * MINUTE;
@@ -184,13 +184,13 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
       expect(dueAgendaRemindersOf(f.db, t15 + MINUTE)).toEqual([]);
       expect(restarted.runDueAgendaReminders(t15 + MINUTE)).toBe(0);
       expect(overdueNotices()).toHaveLength(1);
-      expect(dueAgendaRemindersOf(f.db, t15 + 15 * MINUTE)).toHaveLength(1);
+      expect(dueAgendaRemindersOf(f.db, t15 + 15 * MINUTE)).toHaveLength(0);
     } finally {
       restarted.close();
     }
   });
 
-  it("S6.6: waits during quiet hours (23:00–08:00 local) and fires once with backoff afterward", async () => {
+  it("S6.6: waits during quiet hours (23:00–08:00 local) and fires once without repeating", async () => {
     f.clock.now = new Date(2026, 10, 20, 22, 50).getTime();
     await readyGraph();
     expect(dueAgendaRemindersOf(f.db, new Date(2026, 10, 20, 23, 10).getTime())).toEqual([]);
@@ -201,7 +201,7 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     expect(f.ledger.runDueAgendaReminders(morning)).toBe(1);
     f.pmReplyTo(overdueNotices().at(-1)!.id, "早上处理");
     expect(dueAgendaRemindersOf(f.db, morning + 5 * MINUTE)).toEqual([]);
-    expect(dueAgendaRemindersOf(f.db, morning + 15 * MINUTE)).toHaveLength(1);
+    expect(dueAgendaRemindersOf(f.db, morning + 15 * MINUTE)).toHaveLength(0);
   });
 
   it("S6.6: suppresses items covered by a waiting trigger and excludes archived PMs", async () => {
@@ -381,10 +381,10 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     expect(f.ledger.getMessage(queuedLegacyId)?.status).toBe("stopped");
   });
 
-  it("regression (Stop interruption): a delivered reminder stopped by the user still counts toward backoff and the 4-round cap", async () => {
+  it("regression (Stop interruption): a delivered reminder stopped by the user still counts toward the cap", async () => {
     await readyGraph();
     const t0 = f.clock.now;
-    const milestones = [15, 30, 60, 120];
+    const milestones = [15];
     for (const [index, mins] of milestones.entries()) {
       const at = t0 + mins * MINUTE;
       f.clock.now = at;
@@ -411,13 +411,13 @@ describe("S6: an idle PM is reminded about work it left open (D-A1 option 1)", (
     }
     expect(dueAgendaRemindersOf(f.db, t0 + 240 * MINUTE)).toEqual([]);
     expect(f.ledger.runDueAgendaReminders(t0 + 240 * MINUTE)).toBe(0);
-    expect(overdueNotices()).toHaveLength(PM_AGENDA_REMINDERS_MAX);
+    expect(overdueNotices()).toHaveLength(1);
   });
 
-  it("regression (month-scale history): a 4-times-capped item stays silent past 200 later reminders and retired stopped rows", async () => {
+  it("regression (month-scale history): a previously reminded item stays silent past 200 later reminders and retired stopped rows", async () => {
     await readyGraph();
     const t0 = f.clock.now;
-    for (const mins of [15, 30, 60, 120]) {
+    for (const mins of [15]) {
       f.clock.now = t0 + mins * MINUTE;
       expect(f.ledger.runDueAgendaReminders(f.clock.now)).toBe(1);
       f.pmReplyTo(overdueNotices().at(-1)!.id, "知道了");

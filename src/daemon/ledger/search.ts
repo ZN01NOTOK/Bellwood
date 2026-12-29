@@ -30,9 +30,10 @@ import { HUB_COMMAND } from "../../shared/names.ts";
 import { unwrapWorkerReportText } from "../../shared/worker.ts";
 import { assertHubLimit, assertHubLimitAmount, fail, type LedgerContext } from "./context.ts";
 import type { MessageDbRow, WorkerDbRow } from "./rows.ts";
+import { systemWakeupKey } from "./system-wakeups.ts";
 import { searchChatPage, type SearchChat } from "./search-chat.ts";
 
-const CHAT_PAGE_SIZE = 200;
+const CHAT_PAGE_SIZE = HUB_SEARCH_MAX_LIMIT + 1;
 const AROUND_PAGE_SIZE = 50;
 
 interface RankedHit {
@@ -85,17 +86,18 @@ function clipByCharsAndBytes(text: string, maxChars: number, maxBytes: number): 
   return { text: chars.slice(0, end).join(""), truncated: end < chars.length };
 }
 
-export function snippetOf(text: string, keywords: readonly string[]): string {
-  const chars = [...text.replace(/\s+/g, " ")];
-  const lower = chars.map((c) => c.toLowerCase()).join("");
+export function snippetOf(text: string, keywords: readonly string[], size = HUB_SEARCH_SNIPPET_CHARS): string {
+  const normalized = text.replace(/\s+/g, " ");
+  const chars = [...normalized];
+  const lower = normalized.toLowerCase();
   const first = keywords.map((k) => lower.indexOf(k)).filter((i) => i >= 0);
   const at = first.length === 0 ? 0 : Math.min(...first);
-  const matchLen = Math.min([...keywords.find((k) => lower.indexOf(k) === at) ?? ""].length, HUB_SEARCH_SNIPPET_CHARS);
+  const matchLen = Math.min([...keywords.find((k) => lower.indexOf(k) === at) ?? ""].length, size);
   const startChar = [...lower.slice(0, at)].length;
-  const room = HUB_SEARCH_SNIPPET_CHARS - matchLen;
+  const room = size - matchLen;
   let from = Math.max(0, startChar - Math.floor(room / 2));
-  const to = Math.min(chars.length, from + HUB_SEARCH_SNIPPET_CHARS);
-  from = Math.max(0, to - HUB_SEARCH_SNIPPET_CHARS);
+  const to = Math.min(chars.length, from + size);
+  from = Math.max(0, to - size);
   return `${from > 0 ? "…" : ""}${chars.slice(from, to).join("").trim()}${to < chars.length ? "…" : ""}`;
 }
 
@@ -130,38 +132,42 @@ function chatOrder(a: RankedHit, b: RankedHit): number {
   return b.at - a.at || b.tieId - a.tieId;
 }
 
-function* chatCandidates(ctx: LedgerContext, conversationId: ConversationId, word: string) {
-  const meta = "CASE WHEN json_valid(meta) THEN meta END";
-  const card = `sender = 'agent' AND json_type(${meta}, '$.needsUser') IS 'true'`;
-  const ordinaryWhere = `NOT (${card}) AND (
-    (sender = 'system' AND json_extract(${meta}, '$.event') IN ('session.renewed', 'pm.wakeup'))
-    OR (sender = 'user' AND json_type(${meta}, '$.attachments') = 'array')
-    OR (sender IN ('user','agent') AND instr(casefold(text), ?) > 0))`;
-  const boundaries = [Number.MAX_SAFE_INTEGER];
-  for (let scanned = 0; scanned < HUB_SEARCH_SCAN_MAX_MESSAGES; scanned += HUB_SEARCH_SCAN_BATCH) {
-    const size = Math.min(HUB_SEARCH_SCAN_BATCH, HUB_SEARCH_SCAN_MAX_MESSAGES - scanned);
-    const floor = ctx.db.get<{ id: number }>(
-      "SELECT id FROM messages WHERE conversation_id = ? AND kind = 'text' AND id < ? ORDER BY id DESC LIMIT 1 OFFSET ?",
-      conversationId, boundaries.at(-1)!, size - 1)?.id ?? 0;
-    boundaries.push(floor);
-    if (!floor) break;
-  }
+function chatFilters(conversationId: ConversationId, words: readonly string[]) {
+  // LIKE folds ASCII only. Kelvin sign and dotted I also lowercase to ASCII, the latter adds a combining dot.
+  const safe = words.flatMap(word => word.split(/[ik]|\u0307|(?![a-z])\p{Cased}/gu));
+  const pattern = safe.sort((a, b) => b.length - a.length)[0];
+  // The generated option numbers and Chinese status labels cannot create ASCII letters.
+  const literal = safe.flatMap(part => part.match(/[a-z]+/g) ?? []).sort((a, b) => b.length - a.length)[0];
+  const cardMatch = literal ? `(meta LIKE ? OR instr(meta, '\\u') OR id IN (
+    SELECT ask_message_id FROM router_items WHERE conversation_id = ? AND kind = 'decision'
+    AND (options_json LIKE ? OR resolution_json LIKE ? OR instr(options_json, '\\u') OR instr(resolution_json, '\\u'))))` : "1";
+  const matchArgs = literal ? [`%${literal}%`, conversationId, `%${literal}%`, `%${literal}%`] : [];
+  // Once full, only an answer on an older card can outrank the retained hits.
+  const late = `sender = 'agent' AND meta IS NOT NULL AND ${cardMatch} AND (
+    instr(meta,'"decision"') OR instr(meta,'"gateRef"') OR instr(meta, '\\u') OR id IN (
+      SELECT ask_message_id FROM router_items WHERE conversation_id = ? AND kind='decision' AND status='resolved')) AND NOT EXISTS (
+        SELECT 1 FROM messages n WHERE n.dedupe_key = ? || json_extract(CASE WHEN json_valid(page.meta) THEN page.meta END, '$.decision.ref')
+          AND n.id < ? AND n.id > page.id AND n.conversation_id = ? AND n.status IS NOT 'cancelled')`;
+  const plain = !pattern ? "instr(casefold(text), ?)" : "text LIKE ? ESCAPE '\\'";
+  const candidates = `${plain} OR (meta IS NOT NULL AND (
+    (sender = 'agent' AND ${cardMatch}) OR instr(meta, '"attachments"') OR instr(meta, '\\u')))`;
+  return {
+    ordinary: { where: candidates, args: [pattern ? escapeLikePattern(pattern) : words[0]!, ...matchArgs] },
+    late: (cursor: number) => ({
+      where: late,
+      args: [...matchArgs, conversationId, systemWakeupKey(conversationId, "router", ""), cursor, conversationId],
+    }),
+  };
+}
 
-  // An old card can carry the latest reply, so visit all cards before limiting ordinary matches.
-  for (const cards of [true, false]) {
-    for (let i = 1; i < boundaries.length; i++) {
-      let cursor = boundaries[i - 1]!;
-      for (;;) {
-        const rows = ctx.db.all<MessageDbRow>(
-          `SELECT * FROM messages WHERE conversation_id = ? AND kind = 'text' AND id >= ? AND id < ?
-             AND ${cards ? card : ordinaryWhere} ORDER BY id DESC LIMIT ?`,
-          conversationId, boundaries[i]!, cursor, ...(cards ? [] : [word]), CHAT_PAGE_SIZE);
-        if (rows.length) yield { rows, cards };
-        if (rows.length < CHAT_PAGE_SIZE) break;
-        cursor = rows.at(-1)!.id;
-      }
-    }
-  }
+function mixedSnippet(row: SearchChat, answer: NonNullable<SearchChat["answer"]>, words: readonly string[]): string {
+  const questionWords = words.filter(w => !answer.text.toLowerCase().includes(w));
+  const replyWords = words.filter(w => !row.text.toLowerCase().includes(w));
+  const unselected = row.unselected?.some(opt => questionWords.some(w => opt.toLowerCase().includes(w)));
+  const prefix = unselected ? "提问（含未选项）：" : "提问：";
+  const separator = ` / ${answer.source}：`;
+  const limit = Math.floor((HUB_SEARCH_SNIPPET_CHARS - prefix.length - separator.length) / 2);
+  return prefix + snippetOf(row.text, questionWords, limit) + separator + snippetOf(answer.text, replyWords, limit);
 }
 
 function searchChatHits(
@@ -172,43 +178,85 @@ function searchChatHits(
   pm: boolean,
 ): { hits: RankedHit[]; overflow: boolean; uncertain: boolean } {
   const hits: RankedHit[] = [];
-  const linked = new Set<number>();
   let uncertain = false;
+  let remaining = HUB_SEARCH_SCAN_MAX_MESSAGES;
+  let floor: number | undefined;
+  const filters = chatFilters(conversationId, words);
+  let cursor = Number.MAX_SAFE_INTEGER;
+  let full = false;
 
   function collect(row: SearchChat): void {
     const { id, answer, noticeId } = row;
-    if (noticeId === id && linked.has(id)) return;
-    if (noticeId !== undefined && noticeId !== id) linked.add(noticeId);
     if (scope === "user" && !uncertain && ((answer && answer.by === "unknown" && matchesAll(answer.words, words)) ||
         (noticeId === id && matchesAll(row.text, words)))) uncertain = true;
     const body = scope === "user" ? row.userText : row.text;
     const reply = scope === "user" ? answer?.by === "user" ? answer.words : undefined : answer?.text;
     const inReply = reply && matchesAll(reply, words);
-    const inBody = body && matchesAll(body, words);
+    if (full && !inReply) return;
+    const inBody = !inReply && body && matchesAll(body, words);
     const text = inReply ? reply : inBody ? body : body && reply ? `${body}\n${reply}` : "";
     if (!text || (!inReply && !inBody && !matchesAll(text, words))) return;
 
-    const event = !inReply && inBody ? undefined : answer;
+    const mixed = !inReply && !inBody && answer;
+    const event = inReply ? answer : undefined;
     const at = event ? event.at ?? 0 : row.createdAt;
     const anchor = event ? event.anchor : id;
     hits.push({
       at, anchor, tieId: id, order: event?.afterMessage ? 1 : 0,
-      label: event?.label ?? row.label,
+      label: mixed ? `${row.label} / ${mixed.label}` : event?.label ?? row.label,
       hit: { kind: "message", messageId: id, where: event?.by === "user" ? "user" : row.where,
-        createdAt: at, snippet: snippetOf(text, words) },
+        createdAt: at, snippet: mixed ? mixedSnippet(row, mixed, words) : snippetOf(text, words) },
     });
   }
 
-  let ordinary = 0;
-  for (const { rows, cards } of chatCandidates(ctx, conversationId, words[0]!)) {
-    const previous = hits.length;
-    for (const row of searchChatPage(ctx.db, rows, pm)) collect(row);
-    if (!cards) ordinary += hits.length - previous;
-    if (hits.length > HUB_SEARCH_MAX_LIMIT) {
-      hits.sort(chatOrder);
-      hits.splice(HUB_SEARCH_MAX_LIMIT + 1);
+  const linked = new Set<number>();
+  const newest = ctx.db.get<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1", conversationId)?.id ?? 0;
+  while (remaining > 0) {
+    const filter = full ? filters.late(cursor) : filters.ordinary;
+    const ids = ctx.db.all<{ id: number }>(
+      `SELECT id FROM (
+         SELECT id, sender, meta${full ? "" : ", text"} FROM messages
+         WHERE conversation_id = ? AND kind = 'text' AND id < ? ORDER BY id DESC LIMIT ?
+       ) page WHERE ${filter.where} LIMIT ?`,
+      conversationId, cursor, remaining, ...filter.args, HUB_SEARCH_SCAN_BATCH);
+    let next = cursor;
+    const wasFull: boolean = full;
+    for (let i = 0; i < ids.length; i += CHAT_PAGE_SIZE) {
+      const page = ids.slice(i, i + CHAT_PAGE_SIZE).map(row => row.id);
+      next = page.at(-1)!;
+      const rows = ctx.db.all<MessageDbRow>(
+        "SELECT * FROM messages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id DESC", JSON.stringify(page));
+      for (const row of searchChatPage(ctx.db, rows, pm)) {
+        if (linked.has(row.id)) continue;
+        if (row.original) {
+          if (newest - row.original.id >= HUB_SEARCH_SCAN_MAX_MESSAGES) {
+            floor ??= ctx.db.get<{ id: number }>(
+              "SELECT id FROM messages WHERE conversation_id = ? AND kind = 'text' ORDER BY id DESC LIMIT 1 OFFSET ?",
+              conversationId, HUB_SEARCH_SCAN_MAX_MESSAGES - 1)?.id ?? 0;
+          }
+          if (row.original.id >= (floor ?? 0)) {
+            linked.add(row.original.id);
+            collect(row.original);
+            continue;
+          }
+        }
+        if (full && !row.answer) continue;
+        collect(row);
+      }
+      if (hits.length > HUB_SEARCH_MAX_LIMIT) {
+        hits.sort(chatOrder);
+        hits.splice(HUB_SEARCH_MAX_LIMIT + 1);
+        if (!full && hits.every(hit => hit.anchor !== undefined && hit.anchor >= next)) {
+          full = true;
+          break;
+        }
+      }
     }
-    if (ordinary > HUB_SEARCH_MAX_LIMIT) break;
+    if (wasFull === full && ids.length < HUB_SEARCH_SCAN_BATCH) break;
+    remaining -= ctx.db.get<{ n: number }>(
+      "SELECT count(*) AS n FROM messages WHERE conversation_id = ? AND kind = 'text' AND id >= ? AND id < ?",
+      conversationId, next, cursor)!.n;
+    cursor = next;
   }
   hits.sort(chatOrder);
   return { hits: hits.slice(0, HUB_SEARCH_MAX_LIMIT), overflow: hits.length > HUB_SEARCH_MAX_LIMIT, uncertain };
@@ -430,7 +478,7 @@ function collectAroundMessages(
     );
     if (rows.length === 0) break;
     scanned += rows.length;
-    for (const classified of searchChatPage(ctx.db, rows, pm, true)) {
+    for (const classified of searchChatPage(ctx.db, rows, pm)) {
       if (classified.id === skipId) continue;
       collected.push(classified);
       if (collected.length >= count) break;
@@ -450,7 +498,7 @@ function formatAtEntryBlock(
   const suffix = isTarget
     ? "…（已按输出上限截断）"
     : `…（已截断，单独查看用 \`${HUB_COMMAND} search --at ${item.id} --around 0\`）`;
-  const text = item.answer ? [item.text, item.answer.label, item.answer.text].join("\n") : item.text;
+  const text = [item.lookup && `详情：\`${item.lookup}\``, item.text, item.answer?.label, item.answer?.text].filter(Boolean).join("\n");
   const prefixBytes = utf8Bytes(prefix);
   const fullBody = clipByCharsAndBytes(text, HUB_SEARCH_AT_ENTRY_MAX_CHARS, Math.max(0, maxBytes - prefixBytes));
   if (!fullBody.truncated) {
@@ -500,14 +548,14 @@ function searchAtMessage(
   if (conversationId === null) throw fail("not_found", `找不到消息 #${at}（可能不存在或不属于当前对话）`);
   const row = ctx.db.get<MessageDbRow>("SELECT * FROM messages WHERE id = ? AND conversation_id = ?", at, conversationId);
   if (row === undefined) throw fail("not_found", `找不到消息 #${at}（可能不存在或不属于当前对话）`);
-  const [target] = searchChatPage(ctx.db, [row], pm, true);
+  const [target] = searchChatPage(ctx.db, [row], pm);
   if (!target) throw fail("not_found", `消息 #${at} 不可查阅（可能已撤回、属于内部交接轮次或非正文消息）`);
 
   const before = collectAroundMessages(ctx, conversationId, at, pm, "before", around);
   const after = collectAroundMessages(ctx, conversationId, at, pm, "after", around, target.noticeId);
 
   const neighbors = [...before, ...after];
-  const shown = new Set([target, ...neighbors].map(row => row.originalId));
+  const shown = new Set([target, ...neighbors].map(row => row.original?.id));
   for (const row of neighbors) {
     if (shown.has(row.id)) row.answer = undefined;
   }

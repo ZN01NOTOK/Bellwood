@@ -8,12 +8,14 @@ import type { DriverEvent } from "../../shared/driver.ts";
 import type { HubArgs } from "../../shared/hub.ts";
 import { LedgerRequestError, type LedgerErrorCode } from "../../shared/ledger.ts";
 import {
+  HUB_SEARCH_AT_ENTRY_MAX_CHARS,
   HUB_SEARCH_DEFAULT_LIMIT,
   HUB_SEARCH_MAX_AROUND,
   HUB_SEARCH_MAX_KEYWORD_CHARS,
   HUB_SEARCH_MAX_KEYWORDS,
   HUB_SEARCH_MAX_LIMIT,
   HUB_SEARCH_MAX_OUTPUT_BYTES,
+  HUB_SEARCH_SCAN_MAX_MESSAGES,
   HUB_SEARCH_SNIPPET_CHARS,
 } from "../../shared/limits.ts";
 import { type Db } from "../store/index.ts";
@@ -498,4 +500,101 @@ it("does not attribute or merge unlinked legacy records or trust lookalike wakeu
   db.run("UPDATE messages SET meta = json_set(meta, '$.source', 'worker_queue') WHERE id = ?", id);
   expectLedgerError(() => callSearch({ at: id }), "not_found");
   expect(callSearch({ keywords: ["旧补充"] }).text).toContain("没有搜到");
+});
+
+it("retains a confirmed stopped notice but rejects a stop without receipt or a rewind", () => {
+  const card = ledger.hubCall(lin.sessionId, "ask", { text: "暂停" }).data;
+  const id = ledger.resolveRouterItem(card.item!.id, { clientId: "stop", note: "收下后暂停" }).messageId!;
+  emit(lin.sessionId, { type: "message.delivered", messageIds: [id], at: advance() });
+  emit(lin.sessionId, { type: "message.processing", messageIds: [id], at: advance() });
+  ledger.requestStop(lin.conversationId);
+  emit(lin.sessionId, { type: "turn.ended", ok: false, interrupted: true, messageIds: [id], durationMs: 10, at: advance() });
+  expect(ledger.getMessage(id)).toMatchObject({ status: "stopped", meta: { deliveryConfirmed: true } });
+  db.run("DELETE FROM router_items WHERE id = ?", card.item!.id);
+  expect(callSearch({ at: id }).text).toContain("收下后暂停");
+  const lookup = () => callSearch({ keywords: ["收下后暂停"] }).data;
+  expect(lookup()).toMatchObject({ total: 1 });
+  db.run("UPDATE messages SET meta=json_set(meta,'$.rewound',json('true')) WHERE id=?", id);
+  expect(lookup()).toMatchObject({ total: 0 });
+  db.run("UPDATE messages SET meta=json_remove(meta,'$.rewound','$.deliveryConfirmed') WHERE id=?", id);
+  expectLedgerError(() => callSearch({ at: id }), "not_found");
+  expect(lookup()).toMatchObject({ total: 0 });
+});
+
+it("links an in-window reply without importing the out-of-window question", () => {
+  const card = ledger.hubCall(lin.sessionId, "ask", { text: "窗外问题" }).data;
+  db.run(`WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i < ?)
+          INSERT INTO messages (conversation_id,sender,kind,text,dedupe_key,created_at,updated_at)
+          SELECT ?, 'user','text','fill','fill'||i,?,? FROM n`, HUB_SEARCH_SCAN_MAX_MESSAGES - 2, lin.conversationId, now, now);
+  const id = ledger.resolveRouterItem(card.item!.id, { clientId: "window", note: "窗内答复" }).messageId!;
+  emit(lin.sessionId, { type: "message.delivered", messageIds: [id], at: advance() });
+  const find = (word: string) => callSearch({ keywords: [word], scope: "chat" });
+  expect(find("窗外问题").data).toMatchObject({ total: 1 });
+  insertRenewedHandover(lin.conversationId, "boundary");
+  for (const retained of [true, false]) {
+    if (!retained) db.run("DELETE FROM router_items WHERE id = ?", card.item!.id);
+    expect(callSearch({ at: id, around: 0 }).text).toContain(`原消息 #${card.messageId}`);
+    expect(find("窗内答复").text).toContain(`原消息 #${card.messageId}`);
+    expect(find("窗内答复").data).toMatchObject({ total: 1 });
+    expect(find("窗外问题").data).toMatchObject({ total: 0 });
+  }
+});
+
+it.each(["", "真实备注\n补充说明：保留原文"])("does not read the legacy question as a note (%s)", note => {
+  const text = "历史问题\n补充说明：提问标志";
+  const card = ledger.hubCall(lin.sessionId, "ask", { text, options: ["允许", "其他"] }).data;
+  db.run("UPDATE router_items SET question = ? WHERE id = ?", text, card.item!.id);
+  const id = ledger.resolveRouterItem(card.item!.id, { clientId: "old", choice: "允许", note }).messageId!;
+  emit(lin.sessionId, { type: "message.delivered", messageIds: [id], at: advance() });
+  for (const retained of [true, false]) {
+    if (!retained) db.run("DELETE FROM router_items WHERE id = ?", card.item!.id);
+    for (const at of [card.messageId, id]) {
+      const reply = callSearch({ at, around: 0 }).text.split("已选「允许」").at(-1)!;
+      expect(reply).not.toContain("提问标志");
+      if (note) expect(reply).toContain(note);
+    }
+    expect(callSearch({ keywords: ["提问标志"] }).text).not.toContain("拍板记录");
+  }
+});
+
+it("puts verified lookup keys before long answers, and removes dead keys after cleanup", () => {
+  const card = ledger.hubCall(lin.sessionId, "ask", { text: "Long" }).data;
+  const notice = ledger.resolveRouterItem(card.item!.id, { clientId: "lookup", note: "短备注" }).messageId!;
+  emit(lin.sessionId, { type: "message.delivered", messageIds: [notice], at: advance() });
+  const note = "长".repeat(HUB_SEARCH_AT_ENTRY_MAX_CHARS) + "尾部";
+  db.run("UPDATE router_items SET resolution_json=json_set(resolution_json, '$.note', ?) WHERE id=?", note, card.item!.id);
+  const lookup = (at: number) => callSearch({ at, around: 0 }).text;
+  const key = `hub ask show ${card.item!.id}`;
+  for (const at of [card.messageId, notice]) {
+    expect(lookup(at)).toContain(key);
+    expect(lookup(at)).toContain("已按输出上限截断");
+    expect(lookup(at)).not.toContain("尾部");
+  }
+  expect(ledger.hubCall(lin.sessionId, "ask.show", { itemId: card.item!.id }).text).toContain("尾部");
+  db.run("DELETE FROM router_items WHERE id=?", card.item!.id);
+  for (const at of [card.messageId, notice]) expect(lookup(at)).not.toContain(key);
+});
+
+it("narrows literal candidates without losing Unicode case mappings", () => {
+  postChatTurn(lin, "Key İtem Σ É");
+  for (const word of ["key", "İtem", "σ", "é"]) {
+    expect(callSearch({ keywords: [word], scope: "user" }).data).toMatchObject({ total: 1 });
+  }
+});
+
+it("keeps ambiguous delivered text intact without exposing the unverified stored note", () => {
+  const card = ledger.hubCall(lin.sessionId, "ask", { text: "旧卡" }).data;
+  const note = "可见的第一段\n补充说明：第二段";
+  const id = ledger.resolveRouterItem(card.item!.id, { clientId: "legacy-body", note }).messageId!;
+  emit(lin.sessionId, { type: "message.delivered", messageIds: [id], at: advance() });
+  db.run("DELETE FROM router_items WHERE id = ?", card.item!.id);
+  db.run("UPDATE messages SET meta=json_set(meta,'$.answerNote','不可核实的旧字段') WHERE id=?", card.messageId);
+  for (const at of [card.messageId, id]) {
+    const text = callSearch({ at, around: 0 }).text;
+    expect(text).toContain("通知原文（未拆分）");
+    expect(text).toContain(note);
+    expect(text).not.toContain("不可核实的旧字段");
+  }
+  expect(callSearch({ keywords: ["第二段"] }).data).toMatchObject({ total: 1 });
+  expect(callSearch({ keywords: ["不可核实的旧字段"] }).data).toMatchObject({ total: 0 });
 });

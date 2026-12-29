@@ -1,12 +1,13 @@
 import { ATTACHMENTS_HEADING, attachmentsOf, splitAgentText, type Attachment } from "../../shared/attachments.ts";
 import { askOf, isHandoverTraffic, systemEventOf, type AskMeta, type Message, type TaskDecision } from "../../shared/domain.ts";
 import { feishuOriginOf } from "../../shared/feishu.ts";
+import { splitAskCardText } from "../../shared/hub-limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import type { RouterDecisionItem } from "../../shared/router.ts";
 import type { Db } from "../store/index.ts";
 import { approvalStatusLabel, stepSource } from "./ask-history.ts";
 import { routerAskStatus, stepAskStatus } from "./pending-asks.ts";
-import { resolveWakeupRef, toRouterItem, type RouterItemDbRow } from "./router.ts";
+import { routerDecisionText, resolveWakeupRef, toRouterItem, type RouterItemDbRow } from "./router.ts";
 import { toMessage, type MessageDbRow } from "./rows.ts";
 import { systemWakeupKey } from "./system-wakeups.ts";
 import { decisionOf } from "./task-graphs/rows.ts";
@@ -19,9 +20,12 @@ export interface SearchChat {
   text: string;
   userText?: string;
   noticeId?: number;
-  originalId?: number;
+  original?: SearchChat;
+  lookup?: string;
+  unselected?: string[];
   answer?: {
     text: string;
+    source: string;
     label: string;
     words: string;
     by: "user" | "pm" | "unknown";
@@ -53,15 +57,29 @@ function noticeRef(m: Message): string | null {
 }
 
 function delivered(m: Message): boolean {
-  return m.status === "delivered" || m.status === "processing" || m.status === "replied";
+  return m.status === "delivered" || m.status === "processing" || m.status === "replied" ||
+    (m.status === "stopped" && m.meta?.deliveryConfirmed === true);
 }
 
 const UNKNOWN = "拍板记录，决定人未确认";
-const NOTE = "\n补充说明：";
 
 function noticeText(m: Message): string {
-  const i = m.text.indexOf(NOTE);
-  return i < 0 ? readableNote(m.text) : m.text.slice(0, i + NOTE.length) + readableNote(m.text.slice(i + NOTE.length));
+  const at = m.text.indexOf(ATTACHMENTS_HEADING);
+  if (at < 0) return m.text;
+  return m.text.slice(0, at) + readableNote(m.text.slice(at));
+}
+
+// Only the delivered text is readable after retention. A legacy question can itself contain note delimiters.
+function verifiedNote(m: Message, ask: AskMeta, notice: Message): string | undefined {
+  const note = ask.answerNote ?? "";
+  const raw = m.text.trim();
+  const split = raw && splitAskCardText(raw, false);
+  const questions = split && split.ok ? [split.card.question, raw] : [raw];
+  for (const question of questions) {
+    if (notice.text === routerDecisionText(question, ask.chosenOption ?? null, note)) {
+      return readableNote(notice.text.slice(notice.text.length - note.length));
+    }
+  }
 }
 
 function plain(m: Message, pm: boolean): SearchChat | null {
@@ -156,9 +174,10 @@ function loadNotices(db: Db, cards: Map<number, Card>, conversationId: number): 
     if (ref) keys.set(systemWakeupKey(conversationId, "router", ref), card);
   }
   if (!keys.size) return;
+  // Drive the unique lookup from the keys so SQLite does not scan the conversation for every batch.
   for (const row of db.all<MessageDbRow>(
-    "SELECT * FROM messages WHERE conversation_id = ? AND dedupe_key IN (SELECT value FROM json_each(?))",
-    conversationId, JSON.stringify([...keys.keys()]))) {
+    `SELECT m.* FROM json_each(?) j CROSS JOIN messages m ON m.dedupe_key = j.value
+     WHERE m.conversation_id = ?`, JSON.stringify([...keys.keys()]), conversationId)) {
     const n = toMessage(row);
     const card = keys.get(n.dedupeKey)!;
     if (n.id > card.m.id && noticeRef(n) && (n.meta?.askMessageId === undefined || n.meta.askMessageId === card.m.id)) {
@@ -178,17 +197,17 @@ function answerOf(card: Card, pm: boolean): SearchChat["answer"] {
   const choice = item?.resolution ? status.choice : ask.chosenOption;
   const note = ask.gateRef || item ? status.note : null;
   const shown = pm && notice && delivered(notice) ? notice : undefined;
-  const extra = shown?.text.indexOf(NOTE) ?? -1;
-  const detail = note && pm ? readableNote(note) : shown && extra >= 0 ? readableNote(shown.text.slice(extra + NOTE.length)) : "";
-  const ref = ask.gateRef ? `--message ${m.id}` : item?.id;
-  const hint = !pm && note ? `有补充说明，先查 \`${HUB_COMMAND} ask show ${ref}\`` :
-    !detail && ask.answerNote ? "补充说明原文当前不可查" : "";
+  const verified = shown && !item ? verifiedNote(m, ask, shown) : undefined;
+  const detail = note && pm ? readableNote(note) : verified ?? "";
+  const unparsed = shown && !item && verified === undefined ? `通知原文（未拆分）：\n${noticeText(shown)}` : "";
+  const hint = !pm && note ? "有补充说明" :
+    !detail && !unparsed && ask.answerNote ? "补充说明原文当前不可查" : "";
   const source = by === "user" ? "用户答复" : by === "pm" ? "PM 定案" : UNKNOWN;
   const time = at === undefined ? "时间待核实" : new Date(at).toISOString();
   const label = `${source}（${time}${shown ? `，通知 #${shown.id}` : ""}）`;
   const outcome = choice ? `已选「${choice}」` : detail || hint ? "已回答，未选择选项" : "已结束，回答内容未知";
-  const text = [outcome, detail && `补充说明：${detail}`, hint].filter(Boolean).join("\n");
-  return { text, label, words: [choice, detail].filter(Boolean).join("\n"), by, at, anchor, afterMessage: ask.gateRef !== undefined };
+  const text = [outcome, detail && `补充说明：${detail}`, hint, unparsed].filter(Boolean).join("\n");
+  return { text, source, label, words: [choice, detail].filter(Boolean).join("\n"), by, at, anchor, afterMessage: ask.gateRef !== undefined };
 }
 
 function projectCard(card: Card, pm: boolean): SearchChat {
@@ -196,23 +215,27 @@ function projectCard(card: Card, pm: boolean): SearchChat {
   const approval = ask.appApprovalRef || ask.sandboxApprovalRef;
   const closed = ask.closed || item?.status === "superseded";
   const answer = approval || ask.blockerRef ? undefined : answerOf(card, pm);
-  const choice = item?.resolution?.chosenOption ?? ask.chosenOption;
+  const choice = item?.resolution ? item.resolution.chosenOption : ask.chosenOption;
   const status = approval ? approvalStatusLabel(ask, card.approval) : closed ? "已关闭" :
     answer || ask.answered ? "已回答" : "待用户确认";
-  const options = (ask.options ?? item?.options ?? []).map((opt, i) => {
+  const values = ask.options ?? item?.options ?? [];
+  const options = values.map((opt, i) => {
     const recommended = opt === ask.recommended ? "推荐" : "";
     const selected = answer && opt !== choice ? "未选" : "";
     const flags = [recommended, selected].filter(Boolean).join("，");
     return `${i + 1}. ${opt}${flags ? `（${flags}）` : ""}`;
   });
+  const lookup = ask.gateRef ? `--message ${m.id}` : item?.id;
   const text = [m.text, ...options, `状态：${status}`].join("\n");
   return {
     id: m.id, where: "pm", label: `提问（${new Date(m.createdAt).toISOString()}）`, createdAt: m.createdAt, text, answer,
+    unselected: answer ? values.filter(opt => opt !== choice) : undefined,
+    lookup: answer && lookup !== undefined ? `${HUB_COMMAND} ask show ${lookup}` : undefined,
     noticeId: answer && pm && notice && delivered(notice) ? notice.id : undefined,
   };
 }
 
-export function searchChatPage(db: Db, rows: MessageDbRow[], pm: boolean, context = false): SearchChat[] {
+export function searchChatPage(db: Db, rows: MessageDbRow[], pm: boolean, resolveLinks = true): SearchChat[] {
   const messages = rows.map(toMessage).filter(visible);
   const cards = new Map<number, Card>();
   for (const m of messages) {
@@ -230,27 +253,34 @@ export function searchChatPage(db: Db, rows: MessageDbRow[], pm: boolean, contex
     const card = cards.get(m.id);
     return (card ? projectCard(card, pm) : plain(m, pm)) ?? [];
   });
-  if (context && pm) linkNotices(db, messages, results);
+  if (resolveLinks && pm) linkNotices(db, messages, results);
   return results;
 }
 
 function linkNotices(db: Db, messages: Message[], results: SearchChat[]): void {
+  const linked = new Map<number, SearchChat>();
+  for (const card of results) {
+    if (card.answer && card.noticeId) linked.set(card.noticeId, card);
+  }
   const refs = messages.flatMap(m => {
+    if (linked.has(m.id)) return [];
     const ref = noticeRef(m);
     return ref && delivered(m) ? [{ id: m.meta?.askMessageId, item: Number(ref.split(":")[1]) }] : [];
   });
-  if (!refs.length) return;
-  const rows = db.all<MessageDbRow>(
+  const rows = !refs.length ? [] : db.all<MessageDbRow>(
     `SELECT DISTINCT m.* FROM json_each(?) j
       LEFT JOIN router_items i ON i.id = j.value ->> 'item' AND i.kind = 'decision'
       JOIN messages m ON m.id = coalesce(j.value ->> 'id', i.ask_message_id)
      WHERE m.conversation_id = ? AND m.sender = 'agent'`,
     JSON.stringify(refs), messages[0]!.conversationId);
-  for (const card of searchChatPage(db, rows, true)) {
-    if (!card.answer || !card.noticeId) continue;
-    const notice = results.find(r => r.id === card.noticeId);
-    if (!notice) continue;
-    notice.originalId = card.id;
+  for (const card of searchChatPage(db, rows, true, false)) {
+    if (card.answer && card.noticeId) linked.set(card.noticeId, card);
+  }
+  for (const notice of results) {
+    const card = linked.get(notice.id);
+    if (!card?.answer) continue;
+    notice.original = card;
+    notice.lookup = card.lookup;
     notice.label = `${UNKNOWN}（原消息 #${card.id}）`;
     notice.text = card.answer.text;
   }

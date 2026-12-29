@@ -23,6 +23,7 @@ import { type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { searchableAttachmentText } from "./search-chat.ts";
 import { snippetOf } from "./search.ts";
 
 let db: Db;
@@ -484,6 +485,7 @@ it("separates guest and attachment evidence from owner words and generated paths
   expect(callSearch({ at: id, around: 0 }).text).toContain("photo.png");
   expect(callSearch({ at: id }).text).not.toContain("private-location");
   db.run("UPDATE messages SET text = replace(text, '0123456789abcdef', 'bad') WHERE id = ?", id);
+  expect(callSearch({ at: id, around: 0 }).text).toContain("photo.png");
   expect(callSearch({ at: id }).text).not.toContain("private-location");
 });
 
@@ -698,7 +700,7 @@ it("searches only attachment names inside a dispatched task and suppresses damag
   expect(workerHits("secret-dir")).toEqual([]);
   db.run("UPDATE workers SET task=? WHERE id=?", task.replace(file.id, "broken"), workerId);
   expect(workerHits("secret-dir")).toEqual([]);
-  expect(workerHits("/user/path")).toMatchObject([{ snippet: "检查 /user/path" }]);
+  expect(workerHits("图纸")).toMatchObject([{ snippet: "检查 /user/path 图纸.png" }]);
 });
 
 it("drops expired send receipts but retains the independently delivered report after cleanup", () => {
@@ -765,7 +767,8 @@ it("keeps quotes around real attachment lists in tasks, reports, answers and ret
   expect(workerHits("附件.png")).toHaveLength(2);
   expect(workerHits("另一个结论")).toHaveLength(1);
   db.run("UPDATE messages SET text=replace(text,?,'broken') WHERE worker_id=? AND kind='worker'", file.id, workerId);
-  expect(workerHits("附件.png")).toMatchObject([{ where: "task" }]);
+  expect(workerHits("附件.png")).toMatchObject([{ where: "report" }, { where: "task" }]);
+  expect(workerHits("hidden-dir")).toEqual([]);
   expect(workerHits("另一个结论")).toHaveLength(1);
   const card = ledger.hubCall(lin.sessionId, "ask", { text: "确认" }).data;
   const id = ledger.resolveRouterItem(card.item!.id, { clientId: "with-quote", note }).messageId!;
@@ -777,4 +780,40 @@ it("keeps quotes around real attachment lists in tasks, reports, answers and ret
   expect(retained).toContain(file.name);
   expect(retained).not.toContain("hidden-dir");
   expect(callSearch({ keywords: ["hidden-dir"] }).data).toMatchObject({ total: 0 });
+});
+
+const uploadList = ATTACHMENTS_HEADING + "\n- `/tmp/不可见/0123456789012345/图.png`";
+
+it.each([
+  "/help 查询帮助", "- /settings 打开设置", "- `docs/intro.md` 结论改为绿色",
+  "- `/settings` 改为红色", "- `src\\web\\entry.ts` 入口", "/help", "https://example.org/docs",
+  "- `/project/src/index.ts`", "- /project/src/第二项.ts", "- `C:\\项目\\src\\文件.ts` 跟随说明",
+])("keeps prose after an upload list: %s", line => {
+  expect(searchableAttachmentText(`${uploadList}\n${line}\n正文`)).toBe(`图.png\n${line}\n正文`);
+});
+
+it("redacts damaged entries without losing later files or list items", () => {
+  const lines = [uploadList, "- `/tmp/不可见/bad/坏.png`", "- `docs/intro.md` 结论改为绿色",
+    "- C:\\不可见\\0123456789012345\\漏引号.png", "- `C:\\不可见\\bad\\漏结尾.png",
+    "- ``C:\\不可见\\0123456789012345\\新`图.png``", "/help 查询帮助"];
+  expect(searchableAttachmentText(lines.join("\r\n"))).toBe([
+    "图.png", "坏.png", "- `docs/intro.md` 结论改为绿色", "漏引号.png", "漏结尾.png", "新`图.png", "/help 查询帮助",
+  ].join("\n"));
+});
+
+it("preserves adjacent project files and comments on both valid and damaged uploads", () => {
+  const body = [uploadList + " 首张图", "- `/project/src/index.ts` 修改入口",
+    "- `/tmp/不可见/unknown/图 2.png` 调整颜色", "- /project/wip/test.ts", "结论"].join("\n");
+  reportTurn(startTask("检查", "需求"), reportBlock("完成", body));
+  expect(workerHits("/project/src/index.ts")[0]?.snippet).toContain("图.png 首张图 - `/project/src/index.ts` 修改入口");
+  expect(workerHits("调整颜色")[0]?.snippet).toContain("图 2.png 调整颜色 - /project/wip/test.ts 结论");
+  expect(workerHits("不可见")).toEqual([]);
+});
+
+it("keeps the scope of a damaged first upload local to its root", () => {
+  const damaged = uploadList.replace("0123456789012345", "invalid");
+  const projectFile = "- `/项目/src/index.ts` 查看代码";
+  expect(searchableAttachmentText(`${damaged} 说明\n${projectFile}`)).toBe(`图.png 说明\n${projectFile}`);
+  const quote = `仅引用“${ATTACHMENTS_HEADING}”\n${projectFile}`;
+  expect(searchableAttachmentText(quote)).toBe(quote);
 });

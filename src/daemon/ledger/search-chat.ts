@@ -1,3 +1,4 @@
+import { win32 } from "node:path";
 import { ATTACHMENTS_HEADING, attachmentsOf, splitAgentText, type Attachment } from "../../shared/attachments.ts";
 import { askOf, isHandoverTraffic, systemEventOf, type AskMeta, type Message, type TaskDecision } from "../../shared/domain.ts";
 import { feishuOriginOf } from "../../shared/feishu.ts";
@@ -5,6 +6,7 @@ import { splitAskCardText } from "../../shared/hub-limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import type { RouterDecisionItem } from "../../shared/router.ts";
 import type { Db } from "../store/index.ts";
+import { UPLOAD_ID } from "../uploads.ts";
 import { approvalLabels, approvalStatusLabel, stepSource } from "./ask-history.ts";
 import { routerAskStatus, stepAskStatus } from "./pending-asks.ts";
 import { routerDecisionText, resolveWakeupRef, toRouterItem, type RouterItemDbRow } from "./router.ts";
@@ -39,24 +41,48 @@ function withNames(text: string, attachments: Attachment[]): string {
   return [text, ...attachments.map(a => a.name.split(/[\\/]/u).at(-1))].filter(Boolean).join("\n");
 }
 
+function uploadEntry(line: string) {
+  const raw = line.replace(/^\s*[-*+]\s+/u, "");
+  const fence = /^`+/u.exec(raw)?.[0] ?? "";
+  if (!win32.isAbsolute(raw.slice(fence.length))) return;
+  const [file] = splitAgentText(`${ATTACHMENTS_HEADING}\n${line}`).attachments;
+  const end = fence ? raw.indexOf(fence, fence.length) : -1;
+  const path = file?.path ?? raw.slice(fence.length, end < 0 ? undefined : end);
+  const { dir, base, root } = win32.parse(path);
+  if (!base || dir === root) return;
+  const suffix = file || end < 0 ? "" : raw.slice(end + fence.length);
+  const folder = win32.dirname(dir);
+  return {
+    folder: path.startsWith("/") ? folder : win32.normalize(folder).toLowerCase(),
+    known: !!file || UPLOAD_ID.test(win32.basename(dir)),
+    wrapped: line.startsWith("- `"),
+    text: (file?.name ?? base) + suffix,
+  };
+}
+
 export function searchableAttachmentText(note: string): string {
   if (!note.includes(ATTACHMENTS_HEADING)) return note;
   const lines = note.split(/\r?\n/u);
   const result: string[] = [];
-  const pathLine = /^\s*(?:[-*+]\s*)?(?:[`'"].*|[a-z]:)?[\\/]/iu;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.trimEnd().endsWith(ATTACHMENTS_HEADING) || !pathLine.test(lines[i + 1] ?? "")) {
-      result.push(line);
+    const heading = lines[i]!;
+    if (!heading.trimEnd().endsWith(ATTACHMENTS_HEADING)) {
+      result.push(heading);
       continue;
     }
-    const prefix = line.slice(0, line.lastIndexOf(ATTACHMENTS_HEADING));
-    const files: Attachment[] = [];
-    // Read each path separately so a damaged entry hides only that path.
-    while (pathLine.test(lines[i + 1] ?? "")) {
-      files.push(...splitAgentText(`${ATTACHMENTS_HEADING}\n${lines[++i]}`).attachments);
+    const start = i;
+    while (/^\s*(?:[-*+]\s+|`*(?:[a-z]:)?[\\/])/iu.test(lines[i + 1] ?? "")) i++;
+    const entries = lines.slice(start + 1, i + 1).map(uploadEntry);
+    const roots = new Set(entries.flatMap(entry => entry?.known ? [entry.folder] : []));
+    // Without a valid upload id, only the first explicitly wrapped path can establish a root.
+    const first = entries[0];
+    if (!roots.size && first?.wrapped) roots.add(first.folder);
+    if (!roots.size) {
+      result.push(lines.slice(start, i + 1).join("\n"));
+      continue;
     }
-    result.push(prefix + withNames("", files));
+    const items = entries.map((entry, index) => entry && roots.has(entry.folder) ? entry.text : lines[start + index + 1]);
+    result.push(heading.slice(0, heading.lastIndexOf(ATTACHMENTS_HEADING)) + items.join("\n"));
   }
   return result.join("\n");
 }

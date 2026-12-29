@@ -24,7 +24,7 @@ import {
 import { agentTexts, cursorOf, isAlive, messageById, messagesOf, waitUntil } from "../e2e/harness.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
 import {
-  buildWorkerReport,
+  expectWorkerReport,
   initGitWorkRepo,
   runCodexWorkspaceWriteTurn,
   shellToolTurn,
@@ -268,7 +268,7 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
       const roStatusId = "tool_ro_status";
       const roWriteProbeId = "tool_ro_write_probe";
       const routerDispatchId = "tool_router_dispatch";
-      const roWorkerReport = buildWorkerReport("readonly-worker-ok", "readonly-worker-done");
+      const roWorkerReport = "readonly-worker-ok";
 
       const handle = await startRealCliDaemon({
         vendor: "codex",
@@ -397,7 +397,7 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
           const events = messagesOf(state, handle.conversationId)
             .map((m) => workerEventOf(m))
             .filter((meta) => meta !== null);
-          const reportEvent = events.find((e) => e.event === "report" && e.summary === "readonly-worker-ok");
+          const reportEvent = events.find((e) => e.event === "report" && e.summary === roWorkerReport);
           if (!reportEvent) return undefined;
           const roWorkerRow = readDbSingle<{ id: number; worker_conversation_id: number }>(
             dbPath,
@@ -415,7 +415,7 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
         MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
       );
 
-      expect(roReported.reportEvent.status).toBe("done");
+      expectWorkerReport(dbPath, roReported.reportEvent, roReported.roWorkerRow, roWorkerReport, true);
       const roReqs = handle.pmRequests();
       expectHubToolSucceeded(roReqs, {
         callId: roStatusId,

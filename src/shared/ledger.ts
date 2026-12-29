@@ -203,6 +203,7 @@ export interface SyncPersonaFilesResult {
 }
 
 export interface LaunchContext {
+  naturalReport?: boolean;
   reviewWorkspace?: import("./review.ts").ReviewWorkspace;
   sessionId: SessionId;
   role: AgentRole;

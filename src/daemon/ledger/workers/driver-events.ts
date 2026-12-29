@@ -1,4 +1,6 @@
-import { markMaintenance } from "../worker-coverage.ts";
+import { continueBranchResult } from "./branch-result.ts";
+import { missingBody, quietDirect, quietReply } from "./natural-return.ts";
+import { markMaintenance, ordinaryWorker } from "../worker-coverage.ts";
 import { isSideChatWorkerRow } from "./kind.ts";
 import type { AgentSessionRow, ConversationId, MessageId, SessionId, WorkerId } from "../../../shared/domain.ts";
 import type { DriverEvent } from "../../../shared/driver.ts";
@@ -11,7 +13,7 @@ import type { SettledTurn } from "../turns.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import type { TurnCompletionFacts, TurnEndedEvent } from "../turn-completions.ts";
 import { workerRow } from "./ctx.ts";
-import { isDirectChat, shouldDeliverDirectChatReport } from "./direct-chat.ts";
+import { isDirectChat } from "./direct-chat.ts";
 import { isWorkerInFlight } from "./lines.ts";
 import {
   insertReport,
@@ -186,10 +188,13 @@ function onTurnOutcome(
   const directInput = isDirectChat(w, worker.worker_conversation_id, ids);
   const directChat = isDirectChatTurn(w, worker, ids) || (ids.length === 0 && waiting?.directChat === true);
   const reply = outcome.event === "report"
-    ? reportMessageOf(w, turn?.replyMessageId ?? null) ??
-      (settlement?.previousRun && facts != null ? lastAgentTextMessage(w, session.id, facts.turnStart) : null)
+    ? reportMessageOf(w, session.id, turn?.replyMessageId ?? null) ??
+      (settlement?.previousRun && turn?.replyMessageId == null && facts != null ? lastAgentTextMessage(w, session.id, facts.turnStart) : null)
     : null;
-  const quiet = directChat && (outcome.event === "turn_failed" || !shouldDeliverDirectChatReport(reply?.text ?? ""));
+  const ordinary = ordinaryWorker(w.db, workerId);
+  const duringWait = ordinary && waiting !== null && directInput && directChat;
+  const quiet = directChat && (outcome.event === "turn_failed" ? !ordinary || stopSource === "user"
+    : quietDirect(w.db, worker, reply, duringWait));
   if (quiet && event.type === "driver.error") return;
   p.after.push(() => { w.turnStarts.delete(session.id); });
 
@@ -205,17 +210,17 @@ function onTurnOutcome(
     (facts === null ? null : lastAgentMessageId(w, session.id, facts.turnStart));
   const resultTurn = turn?.cause === "self" && waiting && !settlement?.settled.inputs.length ? waiting.turnId : turn?.id;
   if (outcome.event === "turn_failed") {
-    if (quiet && directInput && waiting !== null && event.type !== "session.exited") {
+    if (directInput && waiting !== null && event.type !== "session.exited" && (ordinary || quiet)) {
       markBackground(w, p, session.id);
-      return;
-    }
-    if (waiting !== null && turn !== undefined) {
+      if (quiet) return;
+    } else if (waiting !== null && turn !== undefined) {
       w.backgroundWaits.releaseIn(p, session.id, { kind: "continued" });
     }
     // The PM never saw a draft held across a vendor-started wake turn, so the failure carries it.
-    const heldReply = waiting !== null && turn?.cause === "self" ? reportMessageOf(w, waiting.draftMessageId) : null;
+    const heldReply = waiting !== null && turn?.cause === "self" ? reportMessageOf(w, session.id, waiting.draftMessageId) : null;
     if (!quiet && turnMessageId !== null) insertTurnFailed(w, p, worker, turnMessageId, outcome.messageIds, outcome.reason, {
       stoppedByUser: stopSource === "user", heldReply, turnId: resultTurn,
+      partial: ordinary ? reportMessageOf(w, session.id, turn?.replyMessageId ?? null) : null,
     });
     return;
   }
@@ -225,14 +230,26 @@ function onTurnOutcome(
     markMaintenance(w.db, worker.id, turn.id);
     return;
   }
+  if (duringWait) {
+    markBackground(w, p, session.id);
+    if (quiet) return quietReply(w.db, reply);
+    if (turnMessageId !== null) insertReport(w, p, worker, turnMessageId, reply, null, { turnId: turn.id, wait: "direct" });
+    return;
+  }
   const background: BackgroundAtReply = facts?.background ?? { activeCount: facts?.waitingForBackground ? 1 : 0, tasks: [] };
   const disposition = w.backgroundWaits.settleReplyIn(p, {
     turn, vendor: session.vendor, draftMessageId: reply?.id ?? null,
     directChat, ownReply: (reply?.text ?? "").trim() !== "", quiet, previousRun: settlement.previousRun, ...background,
   });
-  if (disposition.kind === "held") markBackground(w, p, session.id);
-  if (disposition.kind !== "deliver" || quiet || turnMessageId === null) return;
-  if (completedUpToId === null && (reply?.text ?? "").trim() === "") return;
+  if (disposition.kind === "held") {
+    if (ordinary && waiting && reply && resultTurn === waiting.turnId) continueBranchResult(w.db, worker, waiting.turnId, turn.id);
+    if (waiting && quiet && ordinary && turn.cause !== "self") quietReply(w.db, reply);
+    markBackground(w, p, session.id);
+  }
+  if (disposition.kind !== "deliver") return;
+  if (quiet && ordinary) return quietReply(w.db, reply);
+  if (quiet || turnMessageId === null) return;
+  if (completedUpToId === null && !reply?.text.trim() && !missingBody(w.db, worker, turn.id)?.summary) return;
   const note = settlement.previousRun && background.activeCount > 0 ? backgroundKilledNote("restart") : null;
   insertReport(w, p, worker, turnMessageId, reply, note, {
     hasPendingFollowup, turnId: resultTurn,
@@ -279,7 +296,7 @@ export function settleTurn(
 }
 
 export function afterDriverEvent(
-  w: WorkersCtx, p: Pending, session: AgentSessionRow, input: Exclude<DriverEvent, TurnEndedEvent>, stopSource: StopSource | null,
+  w: WorkersCtx, p: Pending, session: AgentSessionRow, input: Exclude<DriverEvent, TurnEndedEvent>, stopSource: StopSource | null, exited: SettledTurn | null,
 ): void {
   if (session.role !== "worker" || session.workerId === null || session.conversationId === null || isSideChatWorkerRow(w.db, session.workerId)) return;
   const workerId = session.workerId;
@@ -291,6 +308,9 @@ export function afterDriverEvent(
     return;
   }
   const event = withoutChecklistInputs(w, input);
+  if (event.type === "session.started" && !event.resumed && ordinaryWorker(w.db, workerId)) {
+    w.db.run("UPDATE messages SET meta=json_set(coalesce(meta,'{}'),'$.naturalReport',json('true')) WHERE dedupe_key=?", `pm:worker:${workerId}:task`);
+  }
   if (event.type === "background.changed") {
     w.backgroundWaits.onBackgroundChangedIn(p, session.id, event);
     return;
@@ -346,5 +366,5 @@ export function afterDriverEvent(
   }
   const turnStart = w.turnStarts.get(session.id) ?? outcome.turnMessageId;
   const facts = turnStart === null ? null : { turnStart, waitingForBackground: false };
-  onTurnOutcome(w, p, session, workerId, event, outcome, stopSource, facts);
+  onTurnOutcome(w, p, session, workerId, event, outcome, stopSource, facts, exited ? { settled: exited, previousRun: false } : undefined);
 }

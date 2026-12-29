@@ -16,6 +16,8 @@ import { workerTriggerIn, type WorkerTriggerInput } from "./trigger-events.ts";
 import type { WorkersCtx } from "./types.ts";
 
 export type WorkerLine = {
+  pending?: boolean;
+  files?: import("../../../shared/sent-files.ts").SentFile[];
   trigger?: WorkerTriggerInput;
   reportMeta?: import("../../../shared/task-groups.ts").GroupReportMeta;
   event: Exclude<WorkerEvent, "user_message">;
@@ -37,14 +39,23 @@ function resultEvidence(w: WorkersCtx, worker: WorkerDbRow, line: WorkerLine) {
   if (line.event !== "ended" && line.event !== "report" && line.event !== "turn_failed") return;
   if (!ordinaryWorker(w.db, worker.id)) return;
   if (line.event === "ended") return { finalResult: resultAtClose(w.db, worker.id) };
+  if (line.pending || (line.event === "report" && !line.summary && line.status === "unformatted")) return { answeredPmInput: null };
   const source = line.reportMeta?.sourceMessageId ?? null;
   return { answeredPmInput: assignmentForDelivery(w.db, worker, line.turnId, line.turnMessageId, source, line.event === "turn_failed") };
 }
 
 export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line: WorkerLine): MessageId | undefined {
   if (isSideChatWorkerRow(w.db, worker.id) && line.event !== "side_chat_returned") return;
+  const evidence = resultEvidence(w, worker, line);
+  const resultTurn = evidence && line.turnMessageId !== null ? line.turnId ?? null : null;
+  const key = workerMessageDedupeKey(worker.id, line.event, line.turnMessageId, line.turnMessageId === null ? line.turnId : resultTurn);
+  if (evidence && resultTurn === null && line.turnMessageId !== null && w.db.get(
+    "SELECT 1 FROM messages WHERE dedupe_key GLOB ? AND worker_id=? LIMIT 1", key + ":turn:*", worker.id,
+  )) return;
   const meta: WorkerMessageMeta = {
-    ...resultEvidence(w, worker, line),
+    ...(resultTurn === null ? {} : { resultTurn, turnMessageId: line.turnMessageId }),
+    ...evidence,
+    ...(line.files?.length && { files: line.files }),
     ...line.reportMeta,
     ...(line.event === "report" && !line.reportMeta?.reviewFact || line.event === "turn_failed"
       ? { triggerKind: line.trigger?.kind ?? null } : {}),
@@ -79,7 +90,7 @@ export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line:
     worker.id,
     text,
     JSON.stringify(meta),
-    workerMessageDedupeKey(worker.id, line.event, line.turnMessageId, line.turnId ?? null),
+    key,
     pmSession === null ? null : "queued",
     t,
     t,

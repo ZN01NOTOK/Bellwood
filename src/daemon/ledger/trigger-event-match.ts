@@ -13,6 +13,7 @@ import type { WorkerTriggerFact } from "./workers/types.ts";
 type Schedule = (p: Pending, item: TriggerEventReminder, facts: CheckFacts) => void;
 
 function eventStatus(fact: WorkerTriggerFact) {
+  if (fact.status === "unformatted") return null;
   return fact.kind === "review-result" ? fact.reportedVerdict ?? fact.status : fact.status;
 }
 

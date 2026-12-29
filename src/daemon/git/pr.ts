@@ -72,3 +72,14 @@ export async function probeReviewPr(cwd: string, url: string, timeoutMs = WORKER
   const parsed = reviewPr.safeParse(parseJson(result.stdout));
   return parsed.success ? parsed.data : null;
 }
+
+export async function newBranchPr(cwd: string, branch: string, since: number, signal: AbortSignal): Promise<string | null> {
+  const result = await execGh(cwd, ["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "createdAt,url,headRefName"], {
+    signal, timeoutMs: WORKER_PR_PROBE_TIMEOUT_MS,
+  });
+  if (result.kind !== "ok") return null;
+  const rows = parseJson(result.stdout);
+  const pr = Array.isArray(rows) ? rows[0] : null;
+  return pr?.headRefName === branch && typeof pr.createdAt === "string" && Date.parse(pr.createdAt) >= since
+    && typeof pr.url === "string" && reviewPrNumber(pr.url) !== null ? pr.url : null;
+}

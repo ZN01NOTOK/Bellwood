@@ -109,6 +109,7 @@ import {
   validateAskOptions,
   workerEventOf,
   workerMessageDedupeKey,
+  workerResultAnchor,
 } from "./index.ts";
 import type { WorkerQueueState } from "./worker-queue.ts";
 import { launchFingerprint } from "./launch.ts";
@@ -775,7 +776,21 @@ describe("M3：对话和消息", () => {
     expect(workerMessageDedupeKey(3, "report", 41)).not.toBe(workerMessageDedupeKey(3, "turn_failed", 41));
     expect(workerMessageDedupeKey(3, "report", 42)).not.toBe(workerMessageDedupeKey(3, "report", 41));
     expect(workerMessageDedupeKey(3, "turn_failed", null, 7)).toBe("worker:3:turn_failed:turn:7");
-    expect(workerMessageDedupeKey(3, "turn_failed", 41, 7)).toBe("worker:3:turn_failed:41");
+    expect(workerMessageDedupeKey(3, "turn_failed", 41, 7)).toBe("worker:3:turn_failed:41:turn:7");
+    for (const event of ["report", "turn_failed"] as const) {
+      const old = workerMessageDedupeKey(3, event, 41);
+      const key = workerMessageDedupeKey(3, event, 41, 7);
+      const meta = { turnMessageId: 41, resultTurn: 7 };
+      expect(workerResultAnchor(3, event, old, {})).toBe(41);
+      expect(workerResultAnchor(3, event, key, meta)).toBe(41);
+      expect(workerResultAnchor(4, event, key, meta)).toBeNull();
+      for (const bad of [old, key + ":7", key.replace("41", "041"), key.replace("41", "42"), key.replace("7", "8")]) {
+        expect(workerResultAnchor(3, event, bad, meta)).toBeNull();
+      }
+      for (const bad of [{}, { turnMessageId: 41 }, { resultTurn: 7 }, { ...meta, resultTurn: -1 }]) {
+        expect(workerResultAnchor(3, event, key, bad)).toBeNull();
+      }
+    }
     expect(() => workerMessageDedupeKey(3, "report", null)).toThrow();
     expect(() => workerMessageDedupeKey(3, "report", null, 7)).toThrow();
     expect(() => workerMessageDedupeKey(3, "turn_failed", null)).toThrow();

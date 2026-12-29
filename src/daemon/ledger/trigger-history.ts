@@ -33,8 +33,7 @@ function filter(rule: TriggerEvent, fact: HistoryFact): HistoryMatch {
   const needsGroup = rule.groupId != null || rule.serial != null;
   if (needsGroup && fact.groupId === null) return no;
   if (rule.groupId != null && fact.groupId != null && fact.groupId !== rule.groupId) return no;
-  if (fact.kind === "report" && fact.status === "unformatted") return no;
-  if (fact.kind === "report" && !validStatus(fact.status)) return unknown("status_missing");
+  if (fact.kind === "report" && fact.status !== "unformatted" && !validStatus(fact.status)) return unknown("status_missing");
   if (rule.role && rule.roleId == null) return unknown("role_unresolved");
   if (rule.status != null && fact.kind !== "before-worker-start") {
     if (fact.status == null) return unknown("status_missing");
@@ -43,8 +42,8 @@ function filter(rule: TriggerEvent, fact: HistoryFact): HistoryMatch {
   return needsGroup && fact.groupId === undefined ? unknown("group_missing") : yes;
 }
 
-function ordinary(row: HistoryRow): row is HistoryRow & { workerId: number; messageId: number; status: WorkerReportStatus } {
-  return row.workerId != null && row.messageId != null && row.event === "report" && row.verification == null && validStatus(row.status);
+function ordinary(row: HistoryRow): row is HistoryRow & { workerId: number; messageId: number; status: WorkerLineStatus } {
+  return row.workerId != null && row.messageId != null && row.event === "report" && row.verification == null && (row.status === "unformatted" || validStatus(row.status));
 }
 
 function uncertainReport(row: HistoryRow, rule: TriggerEvent) {
@@ -175,7 +174,7 @@ export function triggerHistory(db: Db, pmId: number, fact: HistoryFact, read = h
       if (scope === "group" && row.action !== "report") continue;
       if (!row.messageId || !row.workerId || !row.status || (row.verification === "report-unconfirmed" && validStatus(row.status))) complete = false;
       if (!ordinary(row) || (fact.messageId != null && row.messageId > fact.messageId)) continue;
-      items.push({ kind: "report" as const, workerId: row.workerId, role: row.role, status: row.status });
+      items.push({ kind: "report" as const, workerId: row.workerId, role: row.role, status: row.status === "unformatted" ? null : row.status });
     }
     return {
       scope, throughEventId: scope === "group" ? fact.throughEventId : null,

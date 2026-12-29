@@ -49,6 +49,7 @@ import { createWorkspaceFiles } from "./workspace-files.ts";
 import { createSessionTokens, installHubShim, startAgentApi, type RunningAgentApi } from "./agent-api/index.ts";
 import { createModelCatalogs, createMultiVendorDriver, type ModelCatalogs } from "./driver/index.ts";
 import { applyWin32DeniedRootAcl, formatWin32MxcLogLine, getWin32MxcSupportStatus } from "./driver/write-scope.ts";
+import { newBranchPr } from "./git/pr.ts";
 import { createRepoLock, createMergeVerdictCache, addWorktree, probeWorkspace, probeDiffNumstat, probeHandoffGitNav, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
 import { createWorktreeBranchProbe } from "./git/worktree-branch.ts";
 import { createDriverQuotaObserver } from "./quota/driver-observer.ts";
@@ -461,7 +462,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.providerManager = providerManager;
     const device = loadOrCreateDevice(paths.deviceFile, defaultDeviceName(hostname()));
     const ledger = createLedger(db, {
-      workerExit, models, observedQuota, worktreeBranchProbe: createWorktreeBranchProbe(),
+      workerExit, models, observedQuota, newBranchPr, worktreeBranchProbe: createWorktreeBranchProbe(),
       deviceId: device.id, deviceName: () => device.name,
       onRouterConfigChanged: () => { if (!closing) parts.routerConfigSync?.onLocalConfigChanged(); },
       knownCommands: (session) => parts.commands?.cached(session) ?? null,

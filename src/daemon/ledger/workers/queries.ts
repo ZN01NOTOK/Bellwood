@@ -2,6 +2,7 @@ import { workerProgress } from "../worker-progress.ts";
 import { currentGroup } from "../task-groups.ts";
 import type { AgentSessionRow, WorkerId, WorkerRecord } from "../../../shared/domain.ts";
 import type { HubArgs, HubResult, WorkerHubStatus, WorkerQueryResult } from "../../../shared/hub.ts";
+import { ordinaryWorker } from "../worker-coverage.ts";
 import type { LaunchContext } from "../../../shared/ledger.ts";
 import { WORKER_LIST_RECENT_ENDED } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
@@ -241,6 +242,7 @@ export function launchContextFor(w: WorkersCtx, session: AgentSessionRow): Launc
   return {
     sessionId: session.id,
     role: "worker",
+    naturalReport: ordinaryWorker(w.db, worker.id),
     conversationId: worker.worker_conversation_id,
     pm: { id: pm.id, name: pm.name, persona: pm.persona ?? "" },
     project: worker.project_id === null ? null : w.projects.projectCard(projectRow(w, worker.project_id)),

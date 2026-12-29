@@ -41,8 +41,8 @@ export type AgentSeat =
       readonly roles?: readonly RoleCatalogLine[];
     }
   | { readonly kind: "side_chat"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly memory: SeatMemory }
-  | { readonly kind: "worker"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly role?: SeatRole | null }
-  | { readonly kind: "worker_readonly"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly role?: SeatRole | null };
+  | { readonly kind: "worker"; readonly naturalReport?: boolean; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly role?: SeatRole | null }
+  | { readonly kind: "worker_readonly"; readonly naturalReport?: boolean; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly role?: SeatRole | null };
 
 export function seatWorkspaceOf(project: ProjectCard | null): SeatWorkspace | null {
   if (project === null) return null;
@@ -51,7 +51,7 @@ export function seatWorkspaceOf(project: ProjectCard | null): SeatWorkspace | nu
 
 /** `memoryDir` is the directory this seat reads memory files from: the PM's own directory, or the side chat's launch copy. */
 export function agentSeatOf(
-  ctx: Pick<LaunchContext, "role" | "pm" | "project" | "worker" | "roles">,
+  ctx: Pick<LaunchContext, "role" | "pm" | "project" | "worker" | "roles" | "naturalReport">,
   memoryDir: string,
   role: SeatRole | null = null,
 ): AgentSeat {
@@ -60,8 +60,7 @@ export function agentSeatOf(
   const memory = { dir: memoryDir, resident: ctx.pm.persona };
   if (ctx.role === "pm") return { kind: "pm", pm, workspace, memory, roles: ctx.roles ?? [] };
   if (ctx.worker?.kind === "side_chat") return { kind: "side_chat", pm, workspace, memory };
-  if (ctx.worker?.readonly) return { kind: "worker_readonly", pm, workspace, role };
-  return { kind: "worker", pm, workspace, role };
+  return { kind: ctx.worker?.readonly ? "worker_readonly" : "worker", pm, workspace, role, naturalReport: ctx.naturalReport };
 }
 
 export function launchVendorOf(ctx: Pick<LaunchContext, "role" | "pm" | "vendor">): AgentVendor {

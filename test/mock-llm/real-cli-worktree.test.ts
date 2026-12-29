@@ -6,7 +6,7 @@ import { createTriggerLauncher } from "../../src/daemon/triggers/launch.ts";
 import { API_PATHS, WIN32_MXC_UNAVAILABLE_PREFIX, workerEventOf, type AgentVendor } from "../../src/shared/index.ts";
 import { messageById, messagesOf, waitUntil } from "../e2e/harness.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
-import { buildWorkerReport, initGitWorkRepo, shellToolTurn } from "./e2e-helpers.ts";
+import { expectWorkerReport, initGitWorkRepo, shellToolTurn } from "./e2e-helpers.ts";
 import { startRealCliDaemon } from "./harness.ts";
 import { MOCK_LLM_CLI_TURN_TIMEOUT_MS } from "./limits.ts";
 import { TOOL_VENDORS, dbPathOf, readDbSingle, registerRealCliCleanup, requireOrSkipVendor } from "./real-cli-fixture.ts";
@@ -28,7 +28,7 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
       const pmStartCallId = `tool_pm_wt_start_${vendor}`;
       const workerStatusCallId = `tool_wt_status_${vendor}`;
       const workerBoundaryCallId = `tool_wt_boundary_${vendor}`;
-      const workerReport = buildWorkerReport("sandbox-worker-ok", "sandbox-worker-completed");
+      const workerReport = "sandbox-worker-ok";
 
       const handle = await startRealCliDaemon({
         vendor,
@@ -82,7 +82,7 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
           const events = messagesOf(state, handle.conversationId)
             .map((m) => workerEventOf(m))
             .filter((meta) => meta !== null);
-          const reportEvent = events.find((e) => e.event === "report" && e.summary === "sandbox-worker-ok");
+          const reportEvent = events.find((e) => e.event === "report" && e.summary === workerReport);
           if (!reportEvent) return undefined;
           const workerConversation = state.conversations.find((c) => c.conversation.kind === "worker");
           if (!workerConversation) return undefined;
@@ -93,15 +93,17 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
         MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
       );
 
-      expect(reported.reportEvent.status).toBe("done");
       const dbPath = dbPathOf(handle);
       const workerRow = readDbSingle<{
         id: number;
         title: string;
+        worker_conversation_id: number;
         workspace: string;
         worktree_path: string | null;
-      }>(dbPath, "SELECT id, title, workspace, worktree_path FROM workers WHERE title = 'e2e-wt' ORDER BY id DESC LIMIT 1");
+      }>(dbPath, "SELECT id, title, worker_conversation_id, workspace, worktree_path FROM workers WHERE title = 'e2e-wt' ORDER BY id DESC LIMIT 1");
       expect(workerRow).toBeDefined();
+      expectWorkerReport(dbPath, reported.reportEvent, workerRow!, workerReport, false);
+      expect(reported.workerConversation.conversation.id).toBe(workerRow!.worker_conversation_id);
       expect(workerRow!.workspace).toBe("worktree");
       expect(workerRow!.worktree_path).toBeTruthy();
 
@@ -261,7 +263,7 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
       const pmStartRoId = `tool_win_fb_start_ro_${vendor}`;
       const roStatusId = `tool_win_fb_ro_status_${vendor}`;
       const roWriteProbeId = `tool_win_fb_ro_write_${vendor}`;
-      const roReport = buildWorkerReport(`win-fb-ro-ok-${vendor}`, "win-fb-ro-done");
+      const roReport = `win-fb-ro-ok-${vendor}`;
       handle.mock.setScript({
         matchers: [
           { whenToolCallIdReturned: roWriteProbeId, turn: { text: roReport } },
@@ -299,7 +301,7 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
           const events = messagesOf(state, handle.conversationId)
             .map((m) => workerEventOf(m))
             .filter((meta) => meta !== null);
-          const reportEvent = events.find((e) => e.event === "report" && e.summary === `win-fb-ro-ok-${vendor}`);
+          const reportEvent = events.find((e) => e.event === "report" && e.summary === roReport);
           if (!reportEvent) return undefined;
           const roWorkerRow = readDbSingle<{
             id: number;
@@ -320,6 +322,7 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
         MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
       );
 
+      expectWorkerReport(dbPath, roReported.reportEvent, roReported.roWorkerRow, roReport, true);
       expect(roReported.roWorkerRow.workspace).toBe("worktree");
       expect(roReported.roWorkerRow.branch).toBeNull();
       expect(roReported.roWorkerRow.readonly).toBe(1);

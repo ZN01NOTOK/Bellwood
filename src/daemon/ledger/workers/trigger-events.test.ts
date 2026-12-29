@@ -71,14 +71,14 @@ it("binds the first brief and each valid report once, after the group entry and 
   f.end(workerId);
   const id = f.db.get<{ id: number }>("SELECT message_id id FROM task_group_events WHERE kind='report'")!.id;
   const source = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND sender='agent'", workerId)!;
-  w.write(p => insertReport(w, p, context.workerRow(w, workerId)!, brief, reportMessageOf(w, source.id)));
+  w.write(p => insertReport(w, p, context.workerRow(w, workerId)!, brief, reportMessageOf(w, f.sessionOf(workerId), source.id)));
   expect(facts.slice(1)).toMatchObject([{ ...common, kind: "report", sourceId: String(id), sourceMessageId: id, status: "done", reportedCommit: sha, prUrl }]);
   expect(sends(id)).toMatchObject([{ params: { sessionId: f.pm.sessionId } }]);
   f.hub("worker.send", { workerId, text: "more" });
   reply(workerId, "unformatted");
   f.hub("worker.send", { workerId, text: "retry" });
   reply(workerId, done().replace("做完了", "有问题"));
-  expect(facts.slice(2)).toMatchObject([{ kind: "report", status: "problem" }]);
+  expect(facts.slice(2)).toMatchObject([{ kind: "report", status: "unformatted" }, { kind: "report", status: "problem" }]);
   expect(facts[2]!.sourceId).not.toBe(String(id));
 });
 
@@ -178,11 +178,11 @@ it("only observes direct replies forwarded as reports and ignores side chats", (
   userTurn(worker.workerConversationId, worker.id, "chat");
   userTurn(worker.workerConversationId, worker.id, "");
   userTurn(worker.workerConversationId, worker.id, done());
-  expect(facts.map(x => x.kind)).toEqual(["worker-brief", "report", "report"]);
+  expect(facts.map(x => x.kind)).toEqual(["worker-brief", "report", "turn-failed", "report"]);
   const side = f.ledger.startSideChat({ pmId: f.pm.pm.id, clientId: "side" });
   userTurn(side.conversationId, side.workerId, done());
   userTurn(side.conversationId, side.workerId, "");
-  expect(facts).toHaveLength(3);
+  expect(facts).toHaveLength(4);
 });
 
 function expectUngroupedGraphReport(fact: WorkerTriggerFact) {

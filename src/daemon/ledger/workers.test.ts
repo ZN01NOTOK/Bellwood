@@ -595,7 +595,7 @@ describe("Worker 的启动上下文", () => {
     const sessionId = workerSessionId(worker.id);
     expect(ledger.getLaunchContext(sessionId)).toEqual({
       sessionId,
-      role: "worker",
+      role: "worker", naturalReport: true,
       conversationId: worker.workerConversationId,
       pm: { id: lin.pmId, name: "小林", persona: "" },
       project: { id: projectId, name: "foo", description: null, mainFolder: main, otherFolders: [] },
@@ -689,7 +689,7 @@ describe("汇报回到项目经理", () => {
     expect(lines).toHaveLength(1);
     const line = lines[0]!;
     expect(workerEventOf(line)).toEqual({
-      answeredPmInput: taskMessage(worker).id,
+      resultTurn: 1, answeredPmInput: taskMessage(worker).id,
       taskGroupAtReport: null, reportedCommit: null, reportedVerdict: null,
       turnMessageId: taskMessage(worker).id, sourceMessageId: messagesIn(worker.workerConversationId).at(-1)!.id,
       workerId: worker.id,
@@ -1456,7 +1456,7 @@ describe("审查后补的（PR #34）", () => {
     const line = workerLines().at(-1)!;
     expect(workerEventOf(line)).toMatchObject({ event: "report", status: "unformatted", summary: "" });
     expect(line.text).not.toContain("第一轮的结论");
-    expect(line.text).toContain("没有文字回复");
+    expect(line.text).toContain("异常：没有文字回复或可确认的结果。最后一步：没有工具记录。");
   });
 
   it("一轮中途送达的话（message.delivered midTurn）不算这一轮的开头：这一轮前面写的汇报照样交给项目经理", () => {
@@ -1490,7 +1490,7 @@ describe("审查后补的（PR #34）", () => {
     ledger.applyDriverEvent(sessionId, { type: "turn.ended", ok: true, interrupted: false, messageIds: [second], durationMs: 1, at: now });
     const reports = workerLines().filter((m) => workerEventOf(m)?.event === "report");
     expect(reports.map((m) => workerEventOf(m)?.summary)).toEqual(["第一轮做完了", ""]);
-    expect(reports[1]!.text).toContain("没有文字回复");
+    expect(reports[1]!.text).toContain("异常：没有文字回复或可确认的结果。最后一步：运行命令。");
   });
 
   it("只做了 /compact、没有文字的一轮：不给项目经理发汇报；Worker 对话里那行“已压缩上下文”照留", () => {
@@ -1534,7 +1534,7 @@ describe("审查后补的（PR #34）", () => {
     ledger.applyDriverEvent(sessionId, { type: "turn.ended", ok: true, interrupted: false, messageIds: [first], durationMs: 10, at: now });
     const line = workerLines().at(-1)!;
     expect(workerEventOf(line)).toMatchObject({ event: "report", status: "unformatted" });
-    expect(line.text).toContain("没有文字回复");
+    expect(line.text).toContain("异常：没有文字回复或可确认的结果。最后一步：运行命令。");
   });
 
   it("自动压缩、这一轮什么 agent 消息都没有：也照常汇报（只有手动 /compact 才跳过）", () => {
@@ -1949,6 +1949,7 @@ describe("Direct user chat with a Worker", () => {
   });
 
   it.each(["next send", "formal report"] as const)("shows the withdrawal after the approval on the PM's %s", (contact) => {
+    runTurn(worker, [taskMessage(worker).id], report("做完了", "First turn"));
     const approval = "You can merge now.";
     const withdrawal = "I withdraw my approval. Do not merge.";
     runTurn(worker, [post(approval)], "Understood.");
@@ -2009,7 +2010,7 @@ describe("Direct user chat with a Worker", () => {
     const line = pmMessages().at(-1)!;
     expect(workerEventOf(line)).toMatchObject({ event: "report", status: "unformatted" });
     expect(deliveryParts(line).prefixes[0]).toContain("Check the README too");
-    expect(line.dedupeKey).toBe(`worker:${worker.id}:report:${fromUser}`);
+    expect(line.dedupeKey).toBe(`worker:${worker.id}:report:${fromUser}:turn:1`);
   });
 
   it.each(["done", "question"] as const)("keeps graph state during chat and handles a formal %s report", (kind) => {
@@ -2043,7 +2044,7 @@ describe("Direct user chat with a Worker", () => {
       .toEqual(kind === "done" ? ["started", "report", "report", "ended"] : ["started", "report", "report"]);
   });
 
-  it("keeps direct turn failures and send failures with the Worker while PM send failures still report", () => {
+  it("reports failed direct turns and sends to the PM", () => {
     const before = pmMessages();
     const id = post("Run a check");
     runTurn(worker, [id], null, { ok: false, error: { subtype: "error_during_execution", message: "Failed" } });
@@ -2052,8 +2053,8 @@ describe("Direct user chat with a Worker", () => {
     const send = actionsOf("session.send").find((a) => a.type === "session.send" && a.params.messageId === notSent)!;
     ledger.onActionFailed(send, "claude_not_found: Missing CLI");
     expect(ledger.getMessage(notSent)?.status).toBe("failed");
-    expect(pmMessages()).toEqual(before);
-    expect(pmSends()).toEqual([]);
+    expect(pmMessages().slice(before.length).map(m => workerEventOf(m)?.event ?? m.meta?.blockerRef)).toEqual(["turn_failed", { blockerId: 1 }, "turn_failed"]);
+    expect(pmSends()).toHaveLength(2);
     const task = taskMessage(worker).id;
     ledger.applyDriverEvent(sessionId, { type: "driver.error", code: "invalid_input", messageIds: [task], message: "Invalid", at: now });
     expect(workerEventOf(pmMessages().at(-1)!)).toMatchObject({ event: "turn_failed" });
@@ -2070,6 +2071,12 @@ describe("Direct user chat with a Worker", () => {
   });
 
   it("resends only the direct message after a restart and keeps the summary for the PM", () => {
+    runTurn(worker, [taskMessage(worker).id], report("做完了", "Prior result"));
+    const prior = pmMessages();
+    const delivered = prior.at(-1)!.id;
+    ledger.applyDriverEvent(lin.sessionId, { type: "message.delivered", messageIds: [delivered], at: now });
+    ledger.applyDriverEvent(lin.sessionId, { type: "message.processing", messageIds: [delivered], at: now });
+    ledger.applyDriverEvent(lin.sessionId, { type: "turn.ended", messageIds: [delivered], ok: true, interrupted: false, durationMs: 1, at: now });
     const before = pmMessages();
     const id = post("Check the README");
     ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [id], at: now });

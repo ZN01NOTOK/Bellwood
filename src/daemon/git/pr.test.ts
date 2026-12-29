@@ -8,7 +8,7 @@ import { createResolveFolder } from "../ledger/files.ts";
 import { createLedger } from "../ledger/index.ts";
 import { removeTreeWithRetry } from "../platform/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
-import { describeGhError, parsePrList, parsePrView, probePr, probePrByUrl, probeReviewPr } from "./pr.ts";
+import { describeGhError, newBranchPr, parsePrList, parsePrView, probePr, probePrByUrl, probeReviewPr } from "./pr.ts";
 
 let root: string;
 beforeEach(() => {
@@ -158,4 +158,14 @@ describe("probePrByUrl（hub graph finish 查 hub graph done --pr 手工补记�
     expect(parsePrView("[]")).toBeNull();
     expect(parsePrView('{"number":"1","state":"OPEN","url":"u"}')).toBeNull();
   });
+});
+
+it("recognizes only a new PR on the observed branch", async () => {
+  const url = "https://github.com/example/repo/pull/4";
+  const at = "2026-01-01T00:00:00Z";
+  fakeGh(`echo '${JSON.stringify([{ url, createdAt: at, headRefName: "feature" }])}'`);
+  const { signal } = new AbortController();
+  expect(await newBranchPr(root, "feature", Date.parse(at) - 1, signal)).toBe(url);
+  expect(await newBranchPr(root, "feature", Date.parse(at) + 1, signal)).toBeNull();
+  expect(await newBranchPr(root, "other", Date.parse(at) - 1, signal)).toBeNull();
 });

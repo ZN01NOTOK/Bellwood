@@ -92,7 +92,7 @@ describe("a self-waking vendor whose model replied while background commands run
 
     const failures = f.ledger.messagesBefore(f.project.conversationId, Number.MAX_SAFE_INTEGER).messages
       .filter((message) => message.workerId === workerId && message.meta?.event === "turn_failed");
-    expect(failures).toEqual([expect.objectContaining({ dedupeKey: workerMessageDedupeKey(workerId, "turn_failed", messageId) })]);
+    expect(failures).toEqual([expect.objectContaining({ dedupeKey: workerMessageDedupeKey(workerId, "turn_failed", messageId, 2) })]);
     expect(reportsOf(workerId)).toEqual([]);
   });
 

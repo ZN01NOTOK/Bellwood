@@ -235,3 +235,58 @@ it("applies trial group overrides only inside the saved scope and current PM", (
   expect(() => hub("trigger.test", { event: { kind: "report" }, groupId: foreign })).toThrow(/任务组/);
   expect(() => hub("trigger.test", { event, triggerId })).toThrow(/选一个/);
 });
+
+it("pauses old filtered reports once, preserving explicit choices across rollback and retry", () => {
+  const all = add({ kind: "report" }).id;
+  const old = add({ kind: "report", status: "done" }).id;
+  const paused = add({ kind: "report", status: "problem" }).id;
+  const review = add({ kind: "review-result", status: "done" }).id;
+  const serial = add({ kind: "before-worker-start", status: "problem", serial: 2 }).id;
+  ledger.setTriggerEnabled(paused, false);
+  const json = () => db.all("SELECT * FROM trigger_events ORDER BY trigger_id");
+  const original = json();
+  db.run("DELETE FROM report_rule_upgrades");
+  const fresh = add({ kind: "report", status: "gave_up" }).id;
+  const notices = () => db.all<{ text: string }>("SELECT text FROM messages WHERE meta->>'$.source'='report_upgrade'");
+  const recover = () => { ledger.close(); ledger = open(); ledger.recoverAfterRestart(); };
+  db.exec(`CREATE TEMP TRIGGER crash BEFORE INSERT ON messages WHEN NEW.meta->>'$.source'='report_upgrade'
+    BEGIN SELECT RAISE(ABORT,'simulated failure'); END`);
+  expect(recover).toThrow("simulated failure");
+  expect(show(old).trigger.enabled).toBe(true);
+  db.exec("DROP TRIGGER crash");
+  recover();
+  expect(json().slice(0, original.length)).toEqual(original);
+  expect(notices()).toHaveLength(1);
+  expect(notices()[0]!.text).toContain(`#${old}，`);
+  expect(notices()[0]!.text).not.toContain(`#${paused}`);
+  for (const id of [all, fresh, review, serial]) expect(show(id).trigger.enabled).toBe(true);
+  for (const id of [old, paused]) expect(show(id).trigger.enabled).toBe(false);
+  ledger.setTriggerEnabled(old, true);
+  hub("trigger.edit", { triggerId: old, event: { kind: "report", status: "problem" } });
+  ledger.setTriggerEnabled(paused, true);
+  recover();
+  expect(show(old).trigger).toMatchObject({ enabled: true, event: { status: "problem" } });
+  expect(show(paused).trigger.enabled).toBe(true);
+  expect(notices()).toHaveLength(1);
+  ledger.removeTrigger(old);
+  expect(db.get("SELECT 1 FROM report_rule_upgrades WHERE trigger_id=?", old)).toBeUndefined();
+});
+
+it("keeps an upgrade notice pending until the PM has an active seat", () => {
+  const id = add({ kind: "report", status: "problem" }).id;
+  db.run("DELETE FROM report_rule_upgrades");
+  const state = () => db.get("SELECT pending FROM report_rule_upgrades WHERE trigger_id=?", id);
+  const recover = () => { ledger.close(); ledger = open(); ledger.recoverAfterRestart(); };
+  const status = db.get<{ status: string }>("SELECT status FROM agent_sessions WHERE id=?", session)!.status;
+  db.run("UPDATE agent_sessions SET status='ended' WHERE id=?", session);
+  recover();
+  expect(state()).toEqual({ pending: 1 });
+  expect(db.get("SELECT enabled FROM triggers WHERE id=?", id)).toEqual({ enabled: 0 });
+  db.run("UPDATE agent_sessions SET status=? WHERE id=?", status, session);
+  ledger.archivePm(pmId);
+  recover();
+  expect(state()).toEqual({ pending: 1 });
+  ledger.unarchivePm(pmId);
+  recover();
+  expect(state()).toEqual({ pending: 0 });
+});

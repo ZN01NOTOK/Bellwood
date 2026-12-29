@@ -58,7 +58,7 @@ function candidate(kind: TriggerEvent["kind"], row: HistoryRow): HistoryFact | u
   if (row.event !== "report" && row.action !== "report") return;
   if (kind === "review-result") {
     if (row.verification !== "verified" && row.verification !== "graph-result" && row.verification !== "unconfirmed") return;
-  } else if ((row.verification != null && row.verification !== "report-unconfirmed") || status === "unformatted") return;
+  } else if (row.verification != null && (row.verification !== "report-unconfirmed" || status === "unformatted")) return;
   return { kind, workerId, roleId, groupId, status, messageId, throughEventId: eventId };
 }
 

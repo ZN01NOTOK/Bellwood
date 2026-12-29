@@ -604,7 +604,7 @@ function createPreparation(opts: AgentApiOptions) {
     if (command === "worker.show") {
       const review = body.task || body.report ? null : ledger.reviewForShow?.(sessionId, body.workerId as number);
       const currentReview = review ? await verifyReviewRefs(review.repo, review.snapshot, signal) : undefined;
-      const target = ledger.workerPrTarget(sessionId, body.workerId as number);
+      const target = body.report ? null : ledger.workerPrTarget(sessionId, body.workerId as number);
       const pr = target === null ? null : await probePr(target.cwd, target.branch);
       if (signal.aborted) return {};
       const ref = ledger.workerTranscriptTarget(sessionId, body.workerId as number);

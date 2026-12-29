@@ -63,7 +63,7 @@ export interface WorkerTriggerFact extends TriggerEventSource {
   workerId: WorkerId;
   roleId: number | null;
   role?: string;
-  status?: WorkerReportStatus;
+  status?: WorkerReportStatus | "unformatted";
   throughEventId?: number;
   prUrl?: string | null;
   reportedCommit?: string | null;

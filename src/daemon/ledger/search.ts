@@ -71,8 +71,7 @@ function* keywordsPage(
   ctx: LedgerContext, reader: Reader, state: KeywordWindow, pages: ReturnType<typeof pagination>, threaded: boolean,
 ): Generator<void | Promise<void>, HubResult<"search">> {
   const { scope, keywords, ceiling, worker } = state;
-  const key = JSON.stringify([pages.owner, scope, ceiling, worker, searchRevision(ctx, reader.conversation)]);
-  const { version, matches, counts, direct, total, uncertain } = yield* ranked(ctx, reader, state, key, threaded);
+  const { version, matches, counts, direct, total, uncertain } = yield* ranked(ctx, reader, state, threaded);
   const changed = () => fail("invalid", "记录有变化或续页已过期，请重新运行原关键词查询");
   if (state.version && version !== state.version) throw changed();
   state.version = version;

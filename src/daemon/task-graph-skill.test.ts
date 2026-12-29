@@ -1,11 +1,6 @@
-// 任务图技能 fusa-task-graph（docs/orchestration-skill-design.md 第 5、6、9.4 节）的守卫：
-// - 正文：从基础提示词搬过来的建图规矩一条不少，全部 hub graph 命令和 JSON 契约都在；大小、说明长度有上限；
-// - 一份文件覆盖六家：各家驱动挂上的都是守护进程写的那一个 SKILL.md（claude 软链、agy 硬链接、codex/pi/deepseek 直接指目录），
-//   cursor 没有原生入口只读文件；只挂给项目经理；
-// - hub help graph 打印同一份正文；回执、hub status 那一行手册路径。
-import { linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HUB_COMMAND_SPECS, runHub } from "../hub/cli.ts";
 import {
@@ -13,6 +8,7 @@ import {
   HUB_COMMANDS,
   isBuiltinProductSkill,
   isInternalSkillCommand,
+  ORCHESTRATION_SECTIONS,
   ORCHESTRATION_SKILL_DESCRIPTION,
   ORCHESTRATION_SKILL_DESCRIPTION_MAX_CHARS,
   ORCHESTRATION_SKILL_MAX_BYTES,
@@ -43,6 +39,7 @@ import { buildClaudeArgs } from "../vendors/claude/protocol.ts";
 import { claudePluginDirOf, ensureClaudeSkillPlugin } from "../vendors/claude/skills.ts";
 import { buildSkillsExtraRootsRequest, readCodexLaunchConfig } from "../vendors/codex/protocol.ts";
 import { buildDeepSeekSkillsPatch } from "../vendors/deepseek/driver.ts";
+import { buildOpenCodeConfigOverride } from "../vendors/opencode/driver.ts";
 import { buildPiArgs } from "../vendors/pi/protocol.ts";
 import { orchestrationSkillFile, removeProductSkills, taskGraphManualNote, taskGraphSkillFile, writeProductSkills } from "./task-graph-skill.ts";
 
@@ -199,7 +196,15 @@ describe("任务图技能正文", () => {
     expect([...ORCHESTRATION_SKILL_DESCRIPTION].length).toBeLessThanOrEqual(ORCHESTRATION_SKILL_DESCRIPTION_MAX_CHARS);
     expect(Buffer.byteLength(md, "utf8")).toBeLessThanOrEqual(ORCHESTRATION_SKILL_MAX_BYTES);
     expect(orchestrationSkillMarkdown()).toBe(md);
-    expect(md).toContain("--review-branch <分支> --expect-commit <完整提交号>");
+    expect(Object.keys(ORCHESTRATION_SECTIONS).sort()).toEqual(["memory.md", "parallel.md", "roles.md", "waiting.md"]);
+    for (const [name, section] of Object.entries(ORCHESTRATION_SECTIONS)) {
+      expect(md).toContain(`\`${name}\``);
+      expect(md).not.toContain(section);
+      expect(section).not.toMatch(/直接派裸 Worker|\/Users\/|\/launch\/|\d{4}-\d{2}-\d{2}/);
+      expect(Buffer.byteLength(section)).toBeLessThanOrEqual(ORCHESTRATION_SKILL_MAX_BYTES);
+      expect(productSkillsCatalogEntry()).not.toContain(section);
+    }
+    expect(ORCHESTRATION_SECTIONS["parallel.md"]).toContain("--review-branch <分支> --expect-commit <完整提交号>");
     expect(md).not.toContain("直接派裸 Worker");
     expect(md).not.toMatch(/\/Users\/|\/launch\/|\d{4}-\d{2}-\d{2}/);
     expect(productSkillsCatalogEntry()).toContain(TASK_GRAPH_SKILL_NAME);
@@ -223,6 +228,11 @@ describe("技能文件：只在项目经理的启动目录里写一份", () => {
     expect(skillsDir).toBe(join(sessionDir, "skills"));
     expect(readFileSync(taskGraphSkillFile(sessionDir), "utf8")).toBe(taskGraphSkillMarkdown());
     expect(readFileSync(orchestrationSkillFile(sessionDir), "utf8")).toBe(orchestrationSkillMarkdown());
+    for (const [name, section] of Object.entries(ORCHESTRATION_SECTIONS)) {
+      const file = join(dirname(orchestrationSkillFile(sessionDir)), name);
+      expect(readFileSync(file, "utf8")).toBe(section);
+      if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+    }
     if (process.platform !== "win32") {
       expect(statSync(taskGraphSkillFile(sessionDir)).mode & 0o777).toBe(0o600);
       expect(statSync(orchestrationSkillFile(sessionDir)).mode & 0o777).toBe(0o600);
@@ -240,7 +250,7 @@ describe("技能文件：只在项目经理的启动目录里写一份", () => {
   });
 });
 
-describe("六家怎么挂（spec 的 capabilities.skills）：挂上的都是同一个文件", () => {
+describe("Built-in PM skill delivery across vendors", () => {
   const prepare = () => {
     const sessionDir = sessionLaunchDir(join(dir, "launch"), 7);
     const skillsDir = writeProductSkills(sessionDir);
@@ -257,7 +267,7 @@ describe("六家怎么挂（spec 的 capabilities.skills）：挂上的都是同
     };
   };
 
-  it("六家有原生入口，cursor 与 kimi 只读文件（cursor 2026-11-12 本机实测，见 docs/orchestration-skill-design.md 附 B；kimi 不读每会话技能目录）", () => {
+  it("uses six native integrations and two file-only fallbacks", () => {
     expect(Object.fromEntries(AGENT_VENDORS.map((v) => [v, vendorSpec(v).capabilities.skills]))).toEqual({
       claude: "native",
       agy: "native",
@@ -279,6 +289,9 @@ describe("六家怎么挂（spec 的 capabilities.skills）：挂上的都是同
     expect(lstatSync(join(pluginDir, "skills")).isSymbolicLink()).toBe(true);
     expect(realpathSync(join(pluginDir, "skills", TASK_GRAPH_SKILL_NAME, "SKILL.md"))).toBe(realpathSync(real));
     expect(realpathSync(join(pluginDir, "skills", ORCHESTRATION_SKILL_NAME, "SKILL.md"))).toBe(realpathSync(realOrchestration));
+    for (const [name, section] of Object.entries(ORCHESTRATION_SECTIONS)) {
+      expect(readFileSync(join(pluginDir, "skills", ORCHESTRATION_SKILL_NAME, name), "utf8")).toBe(section);
+    }
     // 再调一次不出错、不变
     expect(ensureClaudeSkillPlugin(skillsDir)).toBe(pluginDir);
     const args = buildClaudeArgs(row(dir), files, false);
@@ -321,6 +334,33 @@ describe("六家怎么挂（spec 的 capabilities.skills）：挂上的都是同
     expect(() => statSync(join(workspace, ".agents", "skills", ORCHESTRATION_SKILL_NAME))).toThrow();
   });
 
+  it("agy links only built-in sections, drops stale links and picks up repaired sections on retry", () => {
+    const { sessionDir, skillsDir, promptFile, realOrchestration } = prepare();
+    const source = dirname(realOrchestration);
+    writeFileSync(join(source, "private.md"), "unrelated");
+    mkdirSync(join(skillsDir, "other"));
+    writeFileSync(join(skillsDir, "other", "SKILL.md"), "unrelated");
+    const root = join(writeAgyPromptRules(promptFile, skillsDir)!, ".agents", "skills");
+    const target = join(root, ORCHESTRATION_SKILL_NAME);
+    expect(readdirSync(root).sort()).toEqual([ORCHESTRATION_SKILL_NAME, TASK_GRAPH_SKILL_NAME]);
+    expect(readdirSync(target).sort()).toEqual(["SKILL.md", ...Object.keys(ORCHESTRATION_SECTIONS)].sort());
+    for (const [name, text] of Object.entries(ORCHESTRATION_SECTIONS)) {
+      expect(readFileSync(join(target, name), "utf8")).toBe(text);
+      expect(lstatSync(join(target, name)).ino).toBe(statSync(join(source, name)).ino);
+    }
+    const file = join(source, "memory.md");
+    writeFileSync(join(target, "obsolete.md"), "obsolete");
+    rmSync(file);
+    mkdirSync(file);
+    expect(() => writeProductSkills(sessionDir)).toThrow();
+    writeAgyPromptRules(promptFile, skillsDir);
+    expect(readdirSync(target).sort()).toEqual(["SKILL.md", "parallel.md", "roles.md", "waiting.md"]);
+    rmSync(file, { recursive: true });
+    writeProductSkills(sessionDir);
+    writeAgyPromptRules(promptFile, skillsDir);
+    expect(readFileSync(join(target, "memory.md"), "utf8")).toBe(ORCHESTRATION_SECTIONS["memory.md"]);
+  });
+
   it("agy：规则目录里同名位置被别的文件占着（不同 inode）：换成链到守护进程写的那份", () => {
     const { skillsDir, promptFile } = prepare();
     const workspace = writeAgyPromptRules(promptFile, skillsDir)!;
@@ -333,12 +373,14 @@ describe("六家怎么挂（spec 的 capabilities.skills）：挂上的都是同
     expect(readFileSync(linked, "utf8")).toBe(taskGraphSkillMarkdown());
   });
 
-  it("pi：--skill <启动目录>/skills；deepseek：--patch 给 skill-filesystem 设 customSkillDirs（驱动层见 deepseek.test.ts）", () => {
+  it("passes the same PM skill directory to pi, deepseek and opencode", () => {
     const { skillsDir, files } = prepare();
     const piArgs = buildPiArgs({ row: { cwd: dir, addDirs: [], model: null, effort: null }, files, sessionId: "s1" });
     expect(piArgs.join(" ")).toContain(`--skill ${skillsDir}`);
     const { skillsDir: _omit, ...workerFiles } = files;
     expect(buildPiArgs({ row: { cwd: dir, addDirs: [], model: null, effort: null }, files: workerFiles, sessionId: "s1" })).not.toContain(skillsDir);
     expect(buildDeepSeekSkillsPatch(skillsDir)).toEqual([{ id: "skill-filesystem", config: { customSkillDirs: [skillsDir] } }]);
+    expect(buildOpenCodeConfigOverride(files).skills).toEqual([skillsDir]);
+    expect(buildOpenCodeConfigOverride(workerFiles).skills).toBeUndefined();
   });
 });

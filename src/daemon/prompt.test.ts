@@ -25,6 +25,7 @@ import {
 } from "../shared/index.ts";
 import { AGENT_SEAT_KINDS, agentSeatOf, type AgentSeat } from "../shared/agent-seat.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
+import { ORCHESTRATION_SECTIONS } from "../shared/orchestration-skill.ts";
 import { HUB_USAGE } from "../hub/cli.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { ENV_SETUP_ROOT_PATH } from "../shared/limits.ts";
@@ -303,11 +304,24 @@ describe("buildSystemPrompt: four sections in cache order", () => {
     for (const vendor of AGENT_VENDORS) {
       const vendorPrompt = buildSystemPrompt(pmSeat(), vendor, { cwd: dir, launchDir: "/data/state/launch/7" });
       expect(prefixBefore(vendorPrompt, `# ${hub} 能力说明书`), vendor).toContain("**精简记忆**");
+      for (const [file, section] of Object.entries(ORCHESTRATION_SECTIONS)) {
+        expect(renderHubManual("pm", vendor)).toContain(file);
+        expect(vendorPrompt.split(WORKSPACE_HEADING)[1]).toContain(file);
+        expect(vendorPrompt).not.toContain(section);
+      }
+      expect(vendorPrompt).toContain("用户指定的厂商、模型和思考程度要写进每一步");
+      expect(vendorPrompt).toContain("只管这一条消息");
+      expect(vendorPrompt).toContain("派工失败了都不算");
+      expect(vendorPrompt).toContain("没标的不用 `ack`");
+      expect(vendorPrompt).toContain("EXTERNAL_EVENT");
+      expect(vendorPrompt).toContain("$OutputEncoding");
       const spec = vendorSpec(vendor);
       if (spec.capabilities.skills === "native") {
         expect(vendorPrompt, vendor).toContain(`\`${spec.prompt.skillNamePrefix ?? ""}bellwood-orchestration\``);
       } else {
         expect(vendorPrompt, vendor).toContain("可按需读「你的工作区」里的编排参考");
+        expect(vendorPrompt, vendor).not.toContain("先加载");
+        expect(vendorPrompt, vendor).toContain("建图前先读「你的工作区」里的任务图手册");
       }
     }
   });

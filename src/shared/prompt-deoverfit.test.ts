@@ -31,7 +31,7 @@ import {
   type WorkflowOverfitRuleId,
 } from "./prompt-policy.ts";
 import { REVIEW_CHECKLIST, parseReviewVerdict, type StoredReviewVerdict } from "./review.ts";
-import { orchestrationSkillMarkdown } from "./orchestration-skill.ts";
+import { ORCHESTRATION_SECTIONS, orchestrationSkillMarkdown } from "./orchestration-skill.ts";
 import {
   TASK_GRAPH_SKILL_DESCRIPTION,
   taskGraphSkillBody,
@@ -58,6 +58,7 @@ function collectShippedSurfaces(cwd: string): ShippedPromptSurface[] {
     { name: "router system prompt", text: buildRouterSystemPrompt() },
     { name: "project catalog prompt", text: buildCatalogSystemPrompt() },
     { name: "bellwood-orchestration skill", text: orchestrationSkillMarkdown() },
+    ...Object.entries(ORCHESTRATION_SECTIONS).map(([name, text]) => ({ name, text })),
     { name: "task graph skill", text: taskGraphSkillMarkdown() },
     { name: "task graph manual note", text: taskGraphManualNote(undefined, 1) },
     { name: "task graph create json hint", text: TASK_GRAPH_CREATE_JSON_HINT },

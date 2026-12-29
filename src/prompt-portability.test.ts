@@ -24,7 +24,7 @@ import {
 } from "./shared/prompt-policy.ts";
 import { REVIEW_CHECKLIST } from "./shared/review.ts";
 import { SANDBOX_PLATFORMS } from "./shared/sandbox-approval.ts";
-import { orchestrationSkillMarkdown } from "./shared/orchestration-skill.ts";
+import { ORCHESTRATION_SECTIONS, orchestrationSkillMarkdown } from "./shared/orchestration-skill.ts";
 import { taskGraphSkillMarkdown } from "./shared/task-graph-skill.ts";
 import { AGENT_VENDORS } from "./shared/vendors.ts";
 import { WORKER_REPORT_FORMAT } from "./shared/worker.ts";
@@ -253,6 +253,7 @@ function renderedTexts(): Array<{ name: string; text: string }> {
     { name: "router system prompt", text: buildRouterSystemPrompt() },
     { name: "project catalog prompt", text: buildCatalogSystemPrompt() },
     { name: "bellwood-orchestration skill", text: orchestrationSkillMarkdown() },
+    ...Object.entries(ORCHESTRATION_SECTIONS).map(([name, text]) => ({ name, text })),
     { name: "task graph skill", text: taskGraphSkillMarkdown() },
     { name: "task graph manual note", text: taskGraphManualNote(undefined, 1) },
     { name: "task graph create json hint", text: TASK_GRAPH_CREATE_JSON_HINT },

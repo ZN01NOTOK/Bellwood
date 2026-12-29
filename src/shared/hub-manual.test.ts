@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { renderScopedHelp, resolveHelpTarget } from "../hub/registry.ts";
+import { ORCHESTRATION_SECTIONS } from "./orchestration-skill.ts";
 import { AGENT_SEAT_KINDS, type AgentSeatKind } from "./agent-seat.ts";
 import { HUB_COMMANDS, HUB_HELP_ONLY_COMMANDS, hubCommandAllowed, type HubCommand } from "./hub.ts";
 import { HUB_MANUAL, hubManualFor, renderHubManual, type HubCapability } from "./hub-manual.ts";
 import { HUB_COMMAND } from "./names.ts";
+import { taskGraphSkillBody } from "./task-graph-skill.ts";
 import { AGENT_VENDORS } from "./vendors.ts";
 
 const SEATS: readonly AgentSeatKind[] = AGENT_SEAT_KINDS;
@@ -29,6 +32,17 @@ function escapeRegExp(text: string): string {
 function usageNamesCommand(usage: string, capability: HubCapability, command: HubCommand): { hasGroup: boolean; hasAction: boolean } {
   const group = commandGroup(command);
   const groupPrefix = `${HUB_COMMAND} ${group}`;
+  if (usage.includes(`\`${HUB_COMMAND} help ${group}\``)) {
+    const page = resolveHelpTarget(["help", group]);
+    const cli = command.replace(".", " ");
+    if (page?.kind === "graph-manual") {
+      return { hasGroup: true, hasAction: taskGraphSkillBody().includes(`${HUB_COMMAND} ${cli}`) };
+    }
+    if (page?.kind === "entries") {
+      const entry = page.entries.find((item) => item.cli === cli);
+      return { hasGroup: true, hasAction: !!entry && renderScopedHelp([entry]).includes(`${HUB_COMMAND} ${cli}`) };
+    }
+  }
   if (!usage.includes(groupPrefix)) return { hasGroup: false, hasAction: false };
   const action = commandAction(command);
   if (action === null) return { hasGroup: true, hasAction: true };
@@ -145,6 +159,12 @@ describe("HUB_MANUAL completeness", () => {
         : cap,
     );
     expect(auditHubManual(omitActionInUsage, HELP_ONLY_SET)).toContain("missing-action-usage:trigger:codex:trigger.remove");
+    for (const target of ["worker", "unknown"]) {
+      const wrongPage = HUB_MANUAL.map((cap) => cap.id === "role"
+        ? { ...cap, usage: () => `\`${HUB_COMMAND} help ${target}\`` }
+        : cap);
+      expect(auditHubManual(wrongPage, HELP_ONLY_SET)).toContain("missing-group-usage:role:codex:role.set");
+    }
   });
 
   it("the rendered manual is byte-stable and only the graph entry depends on the vendor's skill support", () => {
@@ -164,18 +184,21 @@ describe("HUB_MANUAL completeness", () => {
     }
   });
 
-  it("documents memory tags, resident/entry caps, startup filenames, and role selection in the PM manual", () => {
+  it("documents memory tags, caps and startup filenames in the linked section and keeps role selection in the manual", () => {
     const pmManual = renderHubManual("pm", "claude");
-    expect(pmManual).toContain("8 KB");
-    expect(pmManual).toContain("400 B");
-    expect(pmManual).toContain("常驻正文可为空");
-    expect(pmManual).toContain("更新原条目");
-    expect(pmManual).toContain("`- [rule]`");
-    expect(pmManual).toContain("`- [index]`");
-    expect(pmManual).toContain("`- [until YYYY-MM-DD]`");
+    expect(pmManual).toContain("memory.md");
+    const memory = ORCHESTRATION_SECTIONS["memory.md"];
+    expect(memory).toContain("8 KB");
+    expect(memory).toContain("400 B");
+    expect(memory).toContain("常驻正文可为空");
+    expect(memory).toContain("更新原条目");
+    expect(memory).toContain("`- [rule]`");
+    expect(memory).toContain("`- [index]`");
+    expect(memory).toContain("`- [until YYYY-MM-DD]`");
+    expect(memory).not.toContain("1 文件 1 条目");
     expect(pmManual).not.toContain("1 文件 1 条目");
-    expect(pmManual).toContain("启动时列文件名");
-    expect(pmManual).toContain("与角色共用的参考文件放 `shared/`，角色里用 `shared:<文件>` 引用");
+    expect(memory).toContain("启动时列文件名");
+    expect(memory).toContain("与角色共用的参考文件放 `shared/`，角色里用 `shared:<文件>` 引用");
     expect(pmManual).toContain("有匹配角色时派活传 `--role <名>` 或步骤写 `role`");
     expect(pmManual).not.toContain("上限：");
     expect(pmManual).not.toContain("\u00b7");

@@ -1,7 +1,9 @@
 // agy has no system prompt flag but injects always_on .agents/rules/*.md from each --add-dir into <user_rules>, which survives compaction.
-import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, realpathSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { writeFileAtomicSyncWithRetry } from "../../daemon/platform/index.ts";
+import { ORCHESTRATION_SECTIONS, ORCHESTRATION_SKILL_NAME } from "../../shared/orchestration-skill.ts";
+import { BUILTIN_PRODUCT_SKILL_NAMES } from "../../shared/task-graph-skill.ts";
 import {
   AGY_RULE_FILE_MAX_BYTES,
   AGY_RULE_FILES_MAX,
@@ -72,24 +74,42 @@ export function writeAgyPromptRules(promptFile: string, skillsDir?: string): str
   return workspace;
 }
 
-// agy 1.5.6 skips symlinked skills, so hard link SKILL.md (copy across filesystems).
+// agy 1.5.6 skips symlinks, so hard link built-in files and copy across filesystems.
+function linkAgySkill(source: string, target: string, names: readonly string[]): void {
+  if (!lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) {
+    rmSync(target, { force: true });
+    mkdirSync(target, { recursive: true, mode: 0o700 });
+  }
+  for (const name of readdirSync(target)) {
+    if (!names.includes(name)) rmSync(join(target, name), { recursive: true, force: true });
+  }
+  for (const name of names) {
+    const file = join(source, name);
+    const dest = join(target, name);
+    const src = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    const old = lstatSync(dest, { bigint: true, throwIfNoEntry: false });
+    if (src?.isFile() && old?.isFile() && old.dev === src.dev && old.ino === src.ino) continue;
+    if (old) rmSync(dest, { recursive: true, force: true });
+    if (!src?.isFile()) continue;
+    try {
+      linkSync(file, dest);
+    } catch {
+      copyFileSync(file, dest);
+    }
+  }
+}
+
 function linkAgySkills(workspace: string, skillsDir: string | undefined): void {
   const target = join(workspace, SKILLS_SUBDIR);
   const wanted = new Set<string>();
-  if (skillsDir !== undefined && existsSync(skillsDir)) {
-    for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
-      const source = join(skillsDir, entry.name, "SKILL.md");
-      if (!entry.isDirectory() || !existsSync(source)) continue;
-      wanted.add(entry.name);
-      const dest = join(target, entry.name, "SKILL.md");
-      if (existsSync(dest) && statSync(dest, { bigint: true }).ino === statSync(source, { bigint: true }).ino) continue;
-      mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
-      rmSync(dest, { force: true });
-      try {
-        linkSync(source, dest);
-      } catch {
-        copyFileSync(source, dest);
-      }
+  if (skillsDir) {
+    for (const name of BUILTIN_PRODUCT_SKILL_NAMES) {
+      const source = join(skillsDir, name);
+      if (!lstatSync(source, { throwIfNoEntry: false })?.isDirectory()) continue;
+      if (!lstatSync(join(source, "SKILL.md"), { throwIfNoEntry: false })?.isFile()) continue;
+      wanted.add(name);
+      const sections = name === ORCHESTRATION_SKILL_NAME ? Object.keys(ORCHESTRATION_SECTIONS) : [];
+      linkAgySkill(source, join(target, name), ["SKILL.md", ...sections]);
     }
   }
   if (!existsSync(target)) return;

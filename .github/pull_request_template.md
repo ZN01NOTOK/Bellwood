@@ -16,9 +16,9 @@
 
 ## Verification
 
-<!-- Real commands and their results. -->
+<!-- Real commands and their results. Keep only the CI line that applies. -->
 
-- [ ] `pnpm lint`
-- [ ] `pnpm typecheck`
-- [ ] `pnpm test:related`
+- [ ] Targeted checks for this change passed, with before and after results for a bug fix
+- [ ] With confirmed full CI on a PR to `main`, pushed after the targeted checks
+- [ ] Without confirmed full CI on a PR to `main`, `pnpm lint`, `pnpm typecheck` and `pnpm test:related` passed locally
 - [ ] Every PR check finished green

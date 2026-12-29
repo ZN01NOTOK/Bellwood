@@ -131,6 +131,7 @@ export default defineVendor({
   },
   handover: { transcriptPortable: false, maxSingleMessageBytes: AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES, exclusiveSession: true },
   tools: {
+    activity: "running",
     actions: {
       run_command: "command",
       [AGY_CHECKLIST_TOOL]: "todo",

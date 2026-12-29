@@ -1,3 +1,4 @@
+import { toolPhase } from "../../shared/tool-activity.ts";
 import { codexFact, codexOutcome } from "./activity.ts";
 import { onCodexServerRequestResolved } from "./app-approval.ts";
 import { randomUUID } from "node:crypto";
@@ -64,7 +65,9 @@ export function onNotification(
       const id = nonEmptyString(params.itemId);
       const toolUseId = id && codexToolUseId(st, params, id);
       if (toolUseId && params.threadId === proc.threadId && params.turnId === st.activeTurnId && typeof params.message === "string") {
-        host.emit(st, { type: "agent.tool_update", toolUseId, at });
+        const percent = /^(100|[1-9]?[0-9])%$/.exec(params.message);
+        const phase = toolPhase(params.message);
+        host.emit(st, { type: "agent.tool_update", toolUseId, at, ...(phase && { phase }), ...(percent && { percent: Number(percent[1]) }) });
       }
       return;
     }

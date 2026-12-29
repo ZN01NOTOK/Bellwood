@@ -75,6 +75,7 @@ export default defineVendor({
   },
   handover: { transcriptPortable: false },
   tools: {
+    activity: "running",
     actions: {
       Bash: "command",
       Read: "read",

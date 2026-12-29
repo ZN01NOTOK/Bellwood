@@ -1,3 +1,5 @@
+import { actionFact, toolPercent } from "../../shared/tool-activity.ts";
+import { vendorSpec } from "../../shared/vendors.ts";
 import { lineUuid } from "../../daemon/driver/protocol.ts";
 import { toolResultOutputs } from "../_common/tool-output.ts";
 import type { PiDriverHost, SessionState } from "./driver-state.ts";
@@ -34,17 +36,23 @@ function scopedToolId(st: SessionState, id: string): string {
 
 function emitToolOnce(host: PiDriverHost, st: SessionState, toolId: string, name: string, input: unknown, at: number, pending = true): void {
   const toolUseId = scopedToolId(st, toolId);
+  const actions = vendorSpec("pi").tools!.actions;
+  const fact = actionFact(Object.hasOwn(actions, name) ? actions[name] : undefined, name, input);
   if (st.emittedToolIds.has(toolId)) {
-    if (!pending) host.emit(st, { type: "agent.tool_running", toolUseId, at });
+    if (!pending) {
+      host.emit(st, { type: "agent.tool_running", toolUseId, at });
+      if (name && input) host.emit(st, { type: "agent.tool_update", toolUseId, fact, at });
+    }
     return;
   }
   st.emittedToolIds.add(toolId);
   host.emit(st, {
     type: "agent.tool",
+    fact,
     uuid: toolUseId,
     toolUseId,
     name,
-    input,
+    input: input ?? {},
     ...(pending ? { pending: true } : {}),
     at,
   });
@@ -236,18 +244,27 @@ export function onMessageEnd(host: PiDriverHost, st: SessionState, obj: Record<s
 }
 
 export function onToolExecutionStart(host: PiDriverHost, st: SessionState, obj: Record<string, unknown>, at: number): void {
-  const toolId = typeof obj.toolCallId === "string" && obj.toolCallId !== "" ? obj.toolCallId : null;
-  if (!toolId) return;
+  const toolId = nonEmptyString(obj.toolCallId);
+  if (!toolId || st.completedToolIds.has(toolId)) return;
   const name = typeof obj.toolName === "string" ? obj.toolName : "";
-  emitToolOnce(host, st, toolId, name, obj.args ?? {}, at, false);
+  emitToolOnce(host, st, toolId, name, obj.args, at, false);
+}
+
+export function onToolExecutionUpdate(host: PiDriverHost, st: SessionState, obj: Record<string, unknown>, at: number): void {
+  const toolId = nonEmptyString(obj.toolCallId);
+  if (!toolId || !st.emittedToolIds.has(toolId) || st.completedToolIds.has(toolId)) return;
+  const details = asObject(asObject(obj.partialResult)?.details);
+  const percent = toolPercent(details?.percent);
+  host.emit(st, { type: "agent.tool_update", toolUseId: scopedToolId(st, toolId), ...(percent !== undefined && { percent }), at });
 }
 
 export function onToolExecutionEnd(host: PiDriverHost, st: SessionState, obj: Record<string, unknown>, at: number): void {
-  const toolId = typeof obj.toolCallId === "string" && obj.toolCallId !== "" ? obj.toolCallId : null;
+  const toolId = nonEmptyString(obj.toolCallId);
   if (!toolId || !st.emittedToolIds.has(toolId) || st.completedToolIds.has(toolId)) return;
   st.completedToolIds.add(toolId);
   const toolUseId = scopedToolId(st, toolId);
-  host.emit(st, { type: "agent.tool_result", toolUseIds: [toolUseId], ...toolResultOutputs(host.vendor, [[toolUseId, obj]]), at });
+  const outcome = obj.isError === true ? "failed" : obj.isError === false ? "completed" : "received";
+  host.emit(st, { type: "agent.tool_result", toolUseIds: [toolUseId], outcomes: { [toolUseId]: outcome }, ...toolResultOutputs(host.vendor, [[toolUseId, obj]]), at });
 }
 
 export function onCompactionEnd(

@@ -2,12 +2,16 @@ import type { AgentSessionRow, SessionId } from "../../shared/domain.ts";
 import type { AgentToolEvent, AgentToolResultEvent, ToolUpdate } from "../../shared/driver.ts";
 import { SESSION_STEPS_KEEP, TOOL_ACTIVITY_INTERVAL_MS, TOOL_ACTIVITY_LIMIT, TOOL_ACTIVITY_MAX_BYTES } from "../../shared/limits.ts";
 import { isAgentVendor, vendorSpec } from "../../shared/vendors.ts";
-import { activityFile, activitySite, publicFact, toolIdentifier, toolUseCount, type ActivitySnapshot, type Outcome, type ToolFact, type ToolRecord } from "../../shared/tool-activity.ts";
+import { actionFact, toolPercent, toolPhase, publicFact, toolIdentifier, toolUseCount, type ActivitySnapshot, type Outcome, type ToolFact, type ToolRecord } from "../../shared/tool-activity.ts";
 import type { TurnId } from "../../shared/turn.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import type { LiveSession } from "./sessions.ts";
 
 interface Call {
+  phase?: ToolUpdate["phase"];
+  percent?: number;
+  childSession?: string;
+  delegates?: boolean;
   id: number;
   turnId: TurnId;
   executionId?: string;
@@ -46,15 +50,9 @@ export function settleActivity(book: ActivityBook, stopping: boolean): ActivityB
 function describeCall(event: AgentToolEvent, actions: Readonly<Record<string, string>>): ToolFact {
   if (event.fact) return publicFact(event.fact);
   const name = toolIdentifier(event.name);
-  const input = event.input as Record<string, unknown> | null;
   const action = name && Object.hasOwn(actions, name) ? actions[name] : undefined;
-  if (action === "read" || action === "edit" || action === "write") {
-    return { action, target: activityFile(input?.file_path ?? input?.notebook_path) };
-  }
-  if (action === "command" || action === "search") return { action };
-  if (action === "web_search") return { action: name === "webSearch" ? "web" : "query" };
-  if (action === "web_fetch") return { action: "open", target: activitySite(input?.url) };
-  return { action: "tool", name };
+  const input = event.input as Record<string, unknown> | null;
+  return actionFact(action, name, { file_path: input?.file_path, notebook_path: input?.notebook_path, url: input?.url });
 }
 
 export function activitySnapshot(l: LiveSession, turnId: TurnId | null): ActivitySnapshot | undefined {
@@ -63,13 +61,15 @@ export function activitySnapshot(l: LiveSession, turnId: TurnId | null): Activit
   const current = book.calls.filter(c => c.turnId === turnId);
   const parents = new Set(book.calls.filter(c => c.startedAt !== null).map(c => c.parent));
   const running = current.filter(c => !c.background && c.startedAt !== null && !parents.has(c.toolUseId));
+  const children = new Set(running.flatMap(c => c.childSession ? [c.childSession] : []));
+  const wrappers = Math.min(children.size, running.filter(c => c.delegates).length);
   const background = book.calls.filter(c => c.background && !parents.has(c.toolUseId)).length;
   const primary = running.at(-1) ?? current.findLast(c => !c.background) ?? current.at(-1);
   const ordered = primary ? [primary, ...current.toReversed().filter(c => c !== primary)] : [];
   const items = ordered.slice(0, TOOL_ACTIVITY_LIMIT).map(c => ({
-    id: c.id, fact: c.fact, toolUses: c.toolUses, startedAt: c.startedAt, background: c.background,
+    id: c.id, fact: c.fact, phase: c.phase, percent: c.percent, toolUses: c.toolUses, startedAt: c.startedAt, background: c.background,
   }));
-  const snapshot: ActivitySnapshot = { turnId, version: book.version, items, total: running.length, background, ...(book.overflow === turnId && { more: true }) };
+  const snapshot: ActivitySnapshot = { turnId, version: book.version, items, total: running.length - wrappers, background, ...(book.overflow === turnId && { more: true }) };
   while (items.length > 1 && Buffer.byteLength(JSON.stringify(snapshot)) > TOOL_ACTIVITY_MAX_BYTES) items.pop();
   return snapshot;
 }
@@ -125,7 +125,9 @@ export function createActivities(
     const tools = isAgentVendor(session.vendor) ? vendorSpec(session.vendor).tools : undefined;
     if (!tools?.activity) return null;
     const turnId = activeTurn?.(session.id);
-    return turnId && event.toolUseId ? { fact: describeCall(event, tools.actions), turnId, mode: tools.activity } : null;
+    if (!turnId || !event.toolUseId) return null;
+    const command = event.name === "commandExecution" && tools.actions.commandExecution === "command";
+    return { fact: describeCall(event, tools.actions), turnId, mode: tools.activity, command };
   }
 
   function start(p: Pending, l: LiveSession, session: AgentSessionRow, event: AgentToolEvent, id: number, description: NonNullable<ReturnType<typeof describe>>) {
@@ -141,10 +143,11 @@ export function createActivities(
     const parent = calls.find(c => c.toolUseId === event.parentToolUseId && c.executionId === event.executionId);
     if (event.parentToolUseId && !parent) return;
     const call: Call = {
+      childSession: event.childSession, delegates: event.delegates,
       id, turnId: parent?.turnId ?? turnId, toolUseId: event.toolUseId, executionId: event.executionId,
       parent: event.parentToolUseId, background: parent?.background ?? false, updatedAt: event.at,
       startedAt: event.pending || mode === "proposed" ? null : event.startedAt ?? event.at,
-      command: event.name === "commandExecution", fact,
+      command: description.command, fact,
     };
     replace(l, [...calls, call].slice(-SESSION_STEPS_KEEP), calls.length >= SESSION_STEPS_KEEP ? turnId : l.book?.overflow);
   }
@@ -210,10 +213,14 @@ export function createActivities(
     if (event.at < call.updatedAt) return;
     const toolUses = event.toolUses === undefined ? call.toolUses : toolUseCount(event.toolUses) ?? undefined;
     if (toolUses !== undefined && call.toolUses !== undefined && toolUses < call.toolUses) return;
-    const next = { ...call, updatedAt: event.at, startedAt: call.startedAt ?? event.startedAt ?? event.at,
+    const percent = toolPercent(event.percent);
+    const next = { ...call, updatedAt: event.at, startedAt: call.startedAt ?? (event.proposed ? null : event.startedAt ?? event.at),
+      fact: event.fact ? publicFact(event.fact) : call.fact, phase: toolPhase(event.phase) ?? call.phase,
+      percent: percent === undefined ? call.percent : Math.max(percent, call.percent ?? 0),
       taskId: event.taskId ?? call.taskId, runId: event.runId ?? call.runId,
       background: event.background ?? (call.background || l.backgroundTaskList?.some(t => t.id === event.taskId) === true), toolUses };
-    if (next.toolUses === call.toolUses && next.background === call.background && next.startedAt === call.startedAt &&
+    if (next.fact === call.fact && next.phase === call.phase && next.percent === call.percent &&
+        next.toolUses === call.toolUses && next.background === call.background && next.startedAt === call.startedAt &&
         next.taskId === call.taskId && next.runId === call.runId) return;
     replace(l, calls.map(c => c === call ? next : c));
     if (toolUses === undefined && call.toolUses !== undefined || next.background !== call.background) {

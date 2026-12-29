@@ -1,3 +1,4 @@
+import { acpActivity, childSession } from "./activity.ts";
 import { acpChecklistFromSessionUpdate, acpChecklistFromToolUpdate } from "./checklist.ts";
 import { positiveContextTokens } from "../../../daemon/driver/usage.ts";
 import type { SessionNotification, ToolCall, ToolCallUpdate } from "@agentclientprotocol/sdk/unstable";
@@ -262,7 +263,9 @@ function promoteOpenBackgroundCommands(
     tool.resultEmitted = true;
     tool.backgrounded = true;
     tool.backgroundLabel = label;
-    closedIds.push(scopedUuid(proc, `tool:${tool.toolCallId}`));
+    const toolUseId = scopedUuid(proc, `tool:${tool.toolCallId}`);
+    host.emit(st, { type: "agent.tool_update", toolUseId, background: true, taskId: backgroundTaskIdOf(tool.toolCallId), at });
+    closedIds.push(toolUseId);
     promoted.push({ id: backgroundTaskIdOf(tool.toolCallId), label });
   }
   if (promoted.length === 0) return;
@@ -281,6 +284,12 @@ function promoteOpenBackgroundCommands(
 export function closeOpenTools(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc, at: number): void {
   const unclosed: string[] = [];
   for (const tool of proc.activeTools.values()) {
+    if (tool.backgrounded) {
+      // Keep only the original turn's identity until the asynchronous receipt arrives.
+      const pending = proc.backgroundReceipts ??= new Map<string, string>();
+      pending.set(tool.toolCallId, scopedUuid(proc, `tool:${tool.toolCallId}`));
+      if (pending.size > SESSION_STEPS_KEEP) pending.delete(pending.keys().next().value!);
+    }
     if (!tool.resultEmitted) {
       tool.resultEmitted = true;
       unclosed.push(scopedUuid(proc, `tool:${tool.toolCallId}`));
@@ -313,6 +322,7 @@ function handleToolUpdate(
   const toolCallId = toolCall.toolCallId;
   const toolUseId = scopedUuid(proc, `tool:${toolCallId}`);
   const existing = proc.activeTools.get(toolCallId);
+  if (existing?.resultEmitted && !existing.backgrounded) return;
   const extractor = host.config.extractToolUse ?? defaultExtractAcpToolUse;
   const { name, input } = extractor(toolCall, existing);
 
@@ -333,6 +343,10 @@ function handleToolUpdate(
   }
 
   let tracked = existing;
+  const terminal = toolCall.status === "completed" || toolCall.status === "failed" ? toolCall.status : undefined;
+  // Older Kimi streams arguments as in_progress from the first event.
+  const running = toolCall.status === "in_progress" && (host.vendor !== "kimi" ||
+    (existing?.awaitingArgs === true && toolCall.rawInput != null && typeof toolCall.rawInput === "object" && !Array.isArray(toolCall.rawInput)));
   const rawTitle = typeof toolCall.title === "string" && toolCall.title.trim() !== "" ? toolCall.title.trim() : null;
   if (!tracked) {
     tracked = {
@@ -343,12 +357,16 @@ function handleToolUpdate(
       kind: toolCall.kind ?? null,
       usageAtStart: proc.lastUsageUsed,
       resultEmitted: false,
-      pending: toolCall.status === "pending",
+      pending: !running,
+      awaitingArgs: toolCall.status === "pending",
       ...(nextChecklistJson !== undefined ? { lastChecklistJson: nextChecklistJson } : {}),
     };
     trackToolBounded(proc, tracked);
+    const { fact, phase } = acpActivity(host.vendor, toolCall, tracked);
     host.emit(st, {
       type: "agent.tool",
+      fact,
+      ...(host.vendor === "opencode" && { childSession: childSession(toolCall, proc.acpSessionId), delegates: name === "subagent" || name === "task" }),
       uuid: toolUseId,
       toolUseId,
       name,
@@ -356,6 +374,7 @@ function handleToolUpdate(
       ...(tracked.pending ? { pending: true } : {}),
       at,
     });
+    if (!terminal && phase) host.emit(st, { type: "agent.tool_update", toolUseId, phase, proposed: tracked.pending, at });
   } else {
     const prevSig = toolStepSignature(tracked.name, tracked.input);
     tracked.name = name;
@@ -363,8 +382,11 @@ function handleToolUpdate(
     if (rawTitle !== null) tracked.title = rawTitle;
     if (nextChecklistJson !== undefined) tracked.lastChecklistJson = nextChecklistJson;
     if (toolCall.kind !== undefined) tracked.kind = toolCall.kind;
-    const isTerminal = toolCall.status === "completed" || toolCall.status === "failed";
-    if (!tracked.resultEmitted && !isTerminal && toolStepSignature(name, input) !== prevSig) {
+    const { fact, changed, phase } = acpActivity(host.vendor, toolCall, tracked);
+    if (!terminal && (changed || phase)) {
+      host.emit(st, { type: "agent.tool_update", toolUseId, ...(changed && { fact }), ...(phase && { phase }), proposed: tracked.pending && !running, at });
+    }
+    if (!tracked.resultEmitted && !terminal && toolStepSignature(name, input) !== prevSig) {
       host.emit(st, {
         type: "agent.tool_preview",
         toolUseId,
@@ -375,12 +397,13 @@ function handleToolUpdate(
     }
   }
 
-  if (tracked.pending && !tracked.resultEmitted && toolCall.status === "in_progress") {
+  if (tracked.pending && !tracked.resultEmitted && running) {
     tracked.pending = false;
     host.emit(st, { type: "agent.tool_running", toolUseId, at });
   }
 
-  if (tracked.backgrounded && (toolCall.status === "completed" || toolCall.status === "failed")) {
+  if (tracked.backgrounded && terminal) {
+    host.emit(st, { type: "agent.tool_update", toolUseId, outcome: terminal, at });
     tracked.backgrounded = false;
     if (toolCall.status === "failed" && st.steerInterruptPending && !st.stopRequested) {
       tracked.failedDuringSteerCancel = true;
@@ -398,10 +421,7 @@ function handleToolUpdate(
     return;
   }
 
-  if (
-    !tracked.resultEmitted &&
-    (toolCall.status === "completed" || toolCall.status === "failed")
-  ) {
+  if (!tracked.resultEmitted && terminal) {
     tracked.resultEmitted = true;
     if (toolCall.status === "failed" && st.steerInterruptPending && !st.stopRequested) {
       tracked.failedDuringSteerCancel = true;
@@ -419,6 +439,8 @@ function handleToolUpdate(
     host.emit(st, {
       type: "agent.tool_result",
       toolUseIds: [toolUseId],
+      outcomes: { [toolUseId]: terminal },
+      fact: tracked.fact,
       ...toolResultOutputs(host.vendor, [[toolUseId, resultPayload]]),
       at,
     });
@@ -435,6 +457,17 @@ export function handleSessionUpdate(
   if (st.proc !== proc || proc.streamEnded) return;
   const { update } = notification;
   if (notification.sessionId !== proc.acpSessionId && proc.initSeen) return;
+  if (update.sessionUpdate === "tool_call_update" && host.vendor === "agy" && !proc.swallowingReplay && !proc.activeTools.has(update.toolCallId)) {
+    const toolUseId = proc.backgroundReceipts?.get(update.toolCallId);
+    if (update.status === "completed" || update.status === "failed") {
+      if (toolUseId) {
+        proc.backgroundReceipts?.delete(update.toolCallId);
+        host.emit(st, { type: "agent.tool_update", toolUseId, outcome: update.status, at });
+      }
+      return;
+    }
+    if (toolUseId) return;
+  }
 
   if (
     !shouldProcessTurnSessionUpdate({
@@ -529,6 +562,7 @@ export function handleSessionUpdate(
     }
     case "tool_call":
     case "tool_call_update": {
+      if (update.sessionUpdate === "tool_call") proc.backgroundReceipts?.delete(update.toolCallId);
       handleToolUpdate(host, st, proc, update, at);
       return;
     }

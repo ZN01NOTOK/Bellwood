@@ -1,3 +1,4 @@
+import type { ToolFact } from "../../../shared/tool-activity.ts";
 import type {
   AuthMethod,
   ClientCapabilities,
@@ -223,6 +224,8 @@ export interface AcpStaleProcessConfig {
 }
 
 export interface AcpTrackedToolCall {
+  fact?: ToolFact;
+  awaitingArgs?: boolean;
   toolCallId: string;
   name: string;
   input: unknown;

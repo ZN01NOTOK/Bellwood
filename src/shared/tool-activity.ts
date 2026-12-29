@@ -14,6 +14,8 @@ export interface ToolRecord {
   outcome?: Outcome;
 }
 export interface LiveActivity {
+  phase?: ToolPhase;
+  percent?: number;
   id: number;
   fact: ToolFact;
   toolUses?: number;
@@ -75,4 +77,33 @@ export function publicFact(fact: ToolFact): ToolFact {
     default:
       return { action: "tool" };
   }
+}
+
+const phases = ["Testing", "Validating", "Checking", "Comparing", "Downloading", "Uploading"] as const;
+type ToolPhase = typeof phases[number];
+
+export function toolPhase(value: unknown): ToolPhase | undefined {
+  return phases.find(phase => phase === value);
+}
+
+export function toolPercent(value: unknown) {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100) return value;
+}
+
+export function actionFact(action: string | undefined, name: string | undefined, raw: unknown): ToolFact {
+  const input = raw as Record<string, unknown> | null;
+  if (action === "read" || action === "edit" || action === "write") {
+    const path = input?.file_path ?? input?.notebook_path ?? input?.AbsolutePath ?? input?.TargetFile ??
+      input?.Path ?? input?.path ?? input?.filePath;
+    return { action, target: activityFile(path) };
+  }
+  if (action === "command" || action === "search") return { action };
+  if (action === "web_search") return { action: name === "webSearch" ? "web" : "query" };
+  if (action === "web_fetch") return { action: "open", target: activitySite(input?.url ?? input?.Url) };
+  if (action === "connector") return {
+    action: "tool", name: "mcpToolCall",
+    server: toolIdentifier(input?.server ?? input?.ServerName ?? input?.serverName ?? input?.mcpServer),
+    tool: toolIdentifier(input?.tool ?? input?.ToolName ?? input?.toolName),
+  };
+  return { action: "tool", name: toolIdentifier(name) };
 }

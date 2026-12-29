@@ -28,3 +28,11 @@ it("labels requests without claiming execution", () => {
   expect(liveText({ ...pending, fact: { action: "read", target: "export.ts" } })).toBe("Preparing to read export.ts");
   expect(liveText({ ...pending, fact: { action: "tool", name: "mcp__lab__check" } })).toBe("Call Lab: check requested");
 });
+
+it("keeps destinations out of requests and adds only typed progress to running connectors", () => {
+  const item = { id: 1, startedAt: null, background: false };
+  expect(liveText({ ...item, fact: { action: "open", target: "github.com" } })).toBe("Web access requested");
+  const fact = { action: "tool" as const, name: "mcpToolCall", server: "lab", tool: "check" };
+  expect(liveText({ ...item, startedAt: 1, fact, phase: "Checking", percent: 40 })).toBe("Calling Lab: check (Checking) 40%");
+  expect(liveText({ ...item, startedAt: 1, fact, phase: "payroll" as never, percent: 101 })).toBe("Calling Lab: check");
+});

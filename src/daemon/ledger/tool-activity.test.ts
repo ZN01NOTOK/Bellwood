@@ -1,3 +1,8 @@
+import { closeOpenTools, handleSessionUpdate } from "../../vendors/_common/acp/turn-stream.ts";
+import type { AcpDriverHost, AcpProc, AcpSessionState } from "../../vendors/_common/acp/driver-state.ts";
+import { extractCursorToolUse } from "../../vendors/cursor/driver.ts";
+import { onToolExecutionStart, onToolExecutionUpdate, onToolExecutionEnd } from "../../vendors/pi/events.ts";
+import type { PiDriverHost, SessionState as PiState } from "../../vendors/pi/driver-state.ts";
 import { onNotification } from "../../vendors/codex/notifications.ts";
 import type { CodexDriverHost, Proc, SessionState } from "../../vendors/codex/driver-state.ts";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -14,7 +19,7 @@ import { createLedger } from "./index.ts";
 
 afterEach(() => vi.useRealTimers());
 
-function scenario(vendor: "claude" | "codex") {
+function scenario(vendor: "claude" | "codex" | "agy" | "cursor" | "kimi" | "opencode" | "pi") {
   vi.useFakeTimers();
   const home = mkdtempSync(join(tmpdir(), "activity-"));
   const db = openTestDb();
@@ -131,6 +136,8 @@ it("scopes native progress by thread, turn and item and routes late completion b
   emit("item/started", { item: { id, type: "mcpToolCall", server: "reports", tool: "compare" } });
   const update = (data: object) => emit("item/mcpToolCall/progress", { itemId: id, message: "Reading private data", ...data });
   for (const n of [3, 3, 2]) update({ message: `Comparing snapshot ${n} of 4` });
+  for (const message of ["Validating", "70%", "70%", "20%", "110%", "private 99%"]) update({ message });
+  expect(s.live()?.items[0]).toMatchObject({ phase: "Validating", percent: 70 });
   update({ threadId: "elsewhere" });
   update({ turnId: "first" });
   update({ itemId: "other" });
@@ -318,4 +325,123 @@ it("never replays legacy arguments in progress or settlement", ({ onTestFinished
     s.changes.length = 0;
   }
   expect(JSON.stringify(s.snapshot())).toContain("HiddenArg");
+});
+
+function acp(vendor: "agy" | "cursor" | "kimi" | "opencode") {
+  const s = scenario(vendor);
+  const host = {
+    vendor, onBackgroundTasksChanged: () => {},
+    config: {
+      isBackgroundCommandTool: (name: string) => vendor === "agy" && name === "run_command",
+      extractToolUse: vendor === "cursor" ? extractCursorToolUse : undefined,
+    },
+    busy: () => true, emit: (_: unknown, event: DriverEvent) => s.send(event),
+  } as unknown as AcpDriverHost;
+  const proc = { acpSessionId: "s", activeTools: new Map(), turnSeq: 1, textBuffer: "", deniedPermission: null, bgTextFlushTimer: null } as AcpProc;
+  const st = { proc, inFlight: [], background: { snapshot: () => [] } } as unknown as AcpSessionState;
+  function update(toolCallId: string, data: object, start = false) {
+    const update = { sessionUpdate: start ? "tool_call" : "tool_call_update", toolCallId, ...data };
+    handleSessionUpdate(host, st, proc, { sessionId: "s", update } as Parameters<typeof handleSessionUpdate>[3], Date.now());
+  }
+  return { ...s, update, closeTurn() { closeOpenTools(host, st, proc, Date.now()); proc.turnSeq++; } };
+}
+
+it("changes phase on a title-only update without passing through arbitrary titles or reopening a closed call", ({ onTestFinished }) => {
+  const s = acp("cursor");
+  onTestFinished(s.close);
+  s.update("a", { status: "in_progress", title: "Terminal: git status", kind: "execute" }, true);
+  const startedAt = Date.now();
+  vi.advanceTimersByTime(500);
+  s.update("a", { title: "Testing" });
+  expect(s.live()?.items[0]).toMatchObject({ startedAt, phase: "Testing", fact: { action: "command" } });
+  s.update("a", { title: "Validating" });
+  s.update("a", { title: "Checking payroll" });
+  expect(s.live()?.items[0]?.phase).toBe("Validating");
+  s.update("a", { status: "failed" });
+  s.update("a", { status: "in_progress", title: "Testing" });
+  expect(s.live()?.total).toBe(0);
+  expect(s.history()).toEqual([{ fact: { action: "command" }, outcome: "failed" }]);
+  s.update("b", { title: "payroll" }, true);
+  expect(s.live()?.items[0]).toMatchObject({ startedAt: null, fact: { action: "tool" } });
+  expect(JSON.stringify([s.live(), s.history()])).not.toMatch(/payroll|git status/);
+});
+
+it("keeps the connector identity across sparse updates without copying titles or arguments", ({ onTestFinished }) => {
+  const s = acp("cursor");
+  onTestFinished(s.close);
+  s.update("a", { status: "pending", title: "payroll", _meta: { mcp: { server: "lab", tool: "check" } } }, true);
+  s.update("a", { title: "Checking", rawInput: { tool: "payroll" } });
+  const fact = { action: "tool", name: "mcpToolCall", server: "lab", tool: "check" };
+  expect(s.live()?.items[0]).toMatchObject({ fact, startedAt: null });
+  s.update("a", { status: "in_progress" });
+  expect(s.live()?.items[0]).toMatchObject({ fact, phase: "Checking", startedAt: Date.now() });
+  s.update("a", { status: "completed" });
+  expect(s.history()).toEqual([{ fact, outcome: "completed" }]);
+});
+
+it("requires the structured transition for Kimi and enriches a legacy request only on completion", ({ onTestFinished }) => {
+  const s = acp("kimi");
+  onTestFinished(s.close);
+  const rawInput = { url: "https://github.com/secret" };
+  s.update("old", { title: "FetchURL", status: "in_progress" }, true);
+  s.update("old", { title: "FetchURL https://github.com/secret", status: "in_progress", rawInput });
+  expect(s.live()?.items[0]?.startedAt).toBeNull();
+  s.update("old", { status: "completed" });
+  expect(s.history()).toEqual([{ fact: { action: "open", target: "github.com" }, outcome: "completed" }]);
+  s.update("new", { title: "Read", status: "pending" }, true);
+  s.update("new", { status: "in_progress", rawInput: { path: "/repo/example.ts" } });
+  expect(s.live()?.items[0]).toMatchObject({ startedAt: Date.now(), fact: { action: "read", target: "example.ts" } });
+});
+
+it("counts parallel child calls without their delegation wrappers or a guessed parent ID", ({ onTestFinished }) => {
+  const s = acp("opencode");
+  onTestFinished(s.close);
+  for (const id of ["a", "b"]) {
+    s.update(id, { name: "subagent", status: "in_progress" }, true);
+    s.update(id + ":read", { name: "read", status: "in_progress", _meta: { "opencode/child-session": { id, parentID: "s" } } }, true);
+  }
+  expect(s.live()?.total).toBe(2);
+  s.update("a:read", { status: "completed", locations: [{ path: "/repo/export.ts" }] });
+  expect(s.live()?.total).toBe(2);
+  expect(s.history()[1]).toEqual({ fact: { action: "read", target: "export.ts" }, outcome: "completed" });
+  s.update("a", { status: "completed" });
+  expect(s.live()?.total).toBe(1);
+});
+
+it("projects only bounded Pi progress and ignores partial results for unknown and completed calls", ({ onTestFinished }) => {
+  const s = scenario("pi");
+  onTestFinished(s.close);
+  const host = { vendor: "pi", emit: (_: unknown, event: DriverEvent) => s.send(event) } as unknown as PiDriverHost;
+  const state = { toolScope: "test", turnSeq: 1, emittedToolIds: new Set<string>(), completedToolIds: new Set<string>() } as PiState;
+  const update = (toolCallId: string, percent: number) => onToolExecutionUpdate(host, state, {
+    toolCallId, partialResult: { content: [{ text: "payroll" }], details: { percent, message: "payroll" } },
+  }, Date.now());
+  for (const toolCallId of ["a", "b"]) onToolExecutionStart(host, state, { toolCallId, toolName: "read", args: { path: "sample.ts" } }, Date.now());
+  update("a", 60);
+  update("b", 101);
+  update("unknown", 40);
+  expect(s.live()?.items.map(i => i.percent)).toEqual([undefined, 60]);
+  onToolExecutionEnd(host, state, { toolCallId: "a", isError: true }, Date.now());
+  update("a", 90);
+  expect(s.live()?.items.map(i => i.percent)).toEqual([undefined]);
+  expect(s.history()[0]).toMatchObject({ outcome: "failed" });
+  expect(JSON.stringify([s.changes, s.snapshot()])).not.toContain("payroll");
+});
+
+it("routes an asynchronous receipt to the original turn after another command starts", ({ onTestFinished }) => {
+  const s = acp("agy");
+  onTestFinished(s.close);
+  s.update("a", { name: "run_command", status: "in_progress", rawInput: { toolSummary: "Testing" } }, true);
+  s.update("", { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "hidden" } });
+  expect(s.live()?.items[0]).toMatchObject({ phase: "Testing", background: true });
+  s.closeTurn();
+  s.send({ type: "turn.ended", messageIds: [], ok: true, interrupted: false, durationMs: 100, at: Date.now() });
+  s.next();
+  s.update("b", { name: "run_command", status: "in_progress" }, true);
+  expect(s.live()).toMatchObject({ total: 1, background: 1 });
+  expect(s.history()[0]).toEqual({ fact: { action: "command" } });
+  s.update("a", { status: "failed" });
+  s.update("a", { status: "completed" });
+  expect(s.live()).toMatchObject({ total: 1, background: 0 });
+  expect(s.history()).toEqual([{ fact: { action: "command" }, outcome: "failed" }, { fact: { action: "command" } }]);
 });

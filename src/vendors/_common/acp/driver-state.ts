@@ -68,6 +68,7 @@ export interface AcpProc extends BaseProc<StartupOutcome> {
   textMessageId: string | null;
   inThinkingRun: boolean;
   activeTools: Map<string, AcpTrackedToolCall>;
+  backgroundReceipts?: Map<string, string>;
   bgTextFlushTimer: NodeJS.Timeout | null;
   onPromptWritten: (() => void) | null;
 }

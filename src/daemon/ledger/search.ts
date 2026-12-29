@@ -102,8 +102,8 @@ function* keywordsPage(
   }
   if (matches.length && !hits.length) throw fail("conflict", "单条结果过长，请缩短关键词后重试");
   if (ctx.now() >= state.expires) throw changed();
-  if (state.offset && scope === "user") {
-    if (yield* hasUpdates(ctx.db, reader, ceiling, true)) lines.push(update);
+  if (state.offset ? scope === "user" : scope === "chat" || scope === "all") {
+    if (yield* hasUpdates(ctx.db, reader, ceiling, scope === "user")) lines.push(update);
   } else if (state.offset) {
     const latest = boundary(ctx, reader, scope === "all" || scope === "workers");
     if (latest.worker > worker || latest.ceiling > ceiling) lines.push(update);
@@ -140,8 +140,7 @@ export function runLedgerSearch(
     if (Object.keys(args).length !== 1 || typeof args.cursor !== "string") throw fail("invalid", "--cursor 要单独使用");
     state = pages.decode(args.cursor);
   }
-  const query = "query" in state ? state.query : state;
-  const ownerCeiling = "scope" in query && query.scope === "user" ? state.ceiling : undefined;
+  const fixed = "keywords" in state || ("scope" in state.query && state.query.scope === "user");
   const read = "keywords" in state ? keywordsPage(ctx, reader, state, pages, threaded) : readSearch(ctx, reader, state, pages);
-  return { read, revision: () => searchRevision(ctx, conversation, ownerCeiling) };
+  return { read, revision: () => searchRevision(ctx, conversation, fixed ? state.ceiling : undefined) };
 }

@@ -3,7 +3,7 @@ import {
   HUB_REQUEST_TIMEOUT_MS, HUB_SEARCH_INDEX_IDLE_MS, HUB_SEARCH_QUEUE, HUB_SEARCH_READ_BATCH, HUB_SEARCH_READ_BYTES,
 } from "../../shared/limits.ts";
 import { fail, type LedgerContext } from "./context.ts";
-import { searchRevision, type KeywordWindow, type Reader } from "./search-cursor.ts";
+import { searchChanges, searchRevision, type KeywordWindow, type Reader } from "./search-cursor.ts";
 import { ranker, type Request, type Response } from "./search-rank.ts";
 import { scanLiteral } from "./search-scan.ts";
 import { sources, type Source } from "./search-sources.ts";
@@ -64,9 +64,10 @@ type Port = { send(request: Request): Generator<void | Promise<void>, Response>;
 
 function checkpoint(ctx: LedgerContext, corpus: string, key: string, state: KeywordWindow) {
   const { ceiling, worker, offset } = state;
-  const { changes, messages, last, other } = ctx.db.get<{ changes: number; messages: number; last: number; other: number }>(
+  const { changes: total, messages, last, other } = ctx.db.get<{ changes: number; messages: number; last: number; other: number }>(
     `SELECT total_changes() changes, (SELECT count(*) FROM messages) messages,
        (SELECT coalesce(max(id),0) FROM messages) last, (SELECT count(*) FROM actions)+(SELECT count(*) FROM hub_calls) other`)!;
+  const changes = searchChanges(ctx, total);
   return { corpus, key, ceiling, worker, last, messages, extendable: !offset,
     net: changes - ctx.committedOutputRows(), balance: changes - messages - other };
 }

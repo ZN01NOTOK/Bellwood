@@ -184,6 +184,7 @@ export const UI_TARGET = {
     ownMessage: 20,
     menu: 14,
     menuRow: 8,
+    tab: 10,
     code: 18,
     file: 16,
     settingsRow: 16,

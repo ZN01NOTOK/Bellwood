@@ -73,35 +73,33 @@ export function useSlots(items: readonly TabItem[], selected: string) {
     const normal = Math.min(Math.round(rem * 16), Math.floor(available / Math.max(1, Math.min(capacity, count))));
     const tail = closing && last.tail !== items.at(-1)?.key && (count + 1) * last.width <= available;
     const slot = lock && !tail ? last.width : tail && count ? Math.floor((count + 1) * last.width / count) : normal;
-    const shown = Math.max(1, Math.floor(available / slot));
-    const view = Math.min(available, slot * shown);
-    const offset = Math.round(strip.scrollLeft / slot);
-    const start = index < 0 ? offset : Math.min(index, Math.max(offset, index - shown + 1));
-    const left = lock ? last.scroll : Math.min(start, Math.max(0, count - shown)) * slot;
-    if (resizeOnly) root.setAttribute("data-sizing", "");
-    strip.toggleAttribute("data-overflow", count > shown || left > 0);
-    strip.style.width = view + "px";
-    strip.style.setProperty("--slot", slot + "px");
-    strip.style.setProperty("--tail", Math.max(0, left + view - count * slot) + "px");
-    strip.scrollLeft = left;
-    root.removeAttribute("data-sizing");
-    resize(slot);
-    Object.assign(last, { tail: items.at(-1)?.key, available, count, width: slot, frozen: lock, scroll: left });
-    const release = () => {
-      last.frozen = false;
-      strip.style.setProperty("--tail", "0px");
-      strip.style.width = Math.min(available, normal * capacity) + "px";
-      strip.style.setProperty("--slot", normal + "px");
-      last.width = normal;
-      resize(normal);
+    const place = (width: number, frozen: boolean) => {
+      const shown = Math.max(1, Math.floor(available / width));
+      const view = Math.min(available, width * shown);
+      const offset = Math.round(last.scroll / width);
+      // Keep the close target still only while the newly selected tab stays in view.
+      const start = index < 0 ? offset : Math.min(index, Math.max(offset, index - shown + 1));
+      const left = (frozen ? start : Math.min(start, Math.max(0, count - shown))) * width;
+      if (resizeOnly) root.setAttribute("data-sizing", "");
+      strip.toggleAttribute("data-overflow", count > shown || left > 0);
+      strip.style.width = view + "px";
+      strip.style.setProperty("--slot", width + "px");
+      strip.style.setProperty("--tail", Math.max(0, left + view - count * width) + "px");
+      strip.scrollLeft = left;
+      root.removeAttribute("data-sizing");
+      resize(width);
+      Object.assign(last, { tail: items.at(-1)?.key, available, count, width, frozen, scroll: left });
+      return left;
     };
+    const left = place(slot, lock);
+    const release = () => { if (last.frozen) place(normal, false); };
     const move = (event: PointerEvent) => {
       if (last.frozen && event.clientY > root.getBoundingClientRect().bottom + TAB_RELEASE_DISTANCE) release();
     };
     const timer = lock ? setTimeout(release, TAB_RELEASE_MS) : undefined;
     if (lock) document.addEventListener("pointermove", move);
-    const observer = new ResizeObserver(() => {
-      if (track.clientWidth === last.available) return;
+    const observer = new ResizeObserver(([size]) => {
+      if (!size || Math.round(size.contentRect.width) === last.available) return;
       last.available = 0;
       root.getAnimations?.({ subtree: true }).forEach(a => a.cancel());
       resize(-1);

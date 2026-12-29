@@ -6,8 +6,7 @@ const easing = "cubic-bezier(.42,0,.58,1)";
 const px = (n: number) => n + "px";
 
 // Copy only the visible prefix above the pressed row, even in a long scrolled list.
-function snapshot(body: HTMLElement, row: HTMLElement, top: number, bottom: number) {
-  const left = body.getBoundingClientRect().left;
+function snapshot(body: HTMLElement, row: HTMLElement, { left, top }: DOMRect, bottom: number) {
   const cover = document.createElement("div");
   cover.className = "t-tab-cover";
   cover.inert = true;
@@ -38,6 +37,28 @@ function snapshot(body: HTMLElement, row: HTMLElement, top: number, bottom: numb
   return cover;
 }
 
+function moveTitle(name: HTMLElement, label: string) {
+  const title = label.replace(/ G\d+$/, "");
+  const caption = name.textContent;
+  if (caption === label) return;
+  const suffix = caption.startsWith("…") ? caption.slice(1) : title;
+  if (!title.endsWith(suffix)) return;
+  const number = document.createElement("span");
+  number.textContent = label.slice(title.length);
+  name.replaceChildren(suffix, number);
+  const options = { delay: duration * .32, duration: duration * .48, fill: "both", easing } as const;
+  number.animate({ opacity: [1, 0] }, { ...options, delay: duration * .16, duration: duration * .24 });
+  if (caption === title) return;
+  const lead = document.createElement("span");
+  const hidden = document.createElement("span");
+  hidden.textContent = title.slice(0, title.length - suffix.length);
+  lead.textContent = caption.slice(0, caption.length - suffix.length);
+  name.prepend(lead, hidden);
+  const [from, to] = [hidden.offsetWidth, lead.offsetWidth];
+  lead.animate([{ width: "0px" }, { width: px(to) }], options);
+  hidden.animate([{ width: px(from) }, { width: "0px" }], options);
+}
+
 export function capture(row: HTMLElement, returning: boolean) {
   const body = row.closest<HTMLElement>(".t-panel-body");
   if (!body || !motion()) return;
@@ -45,9 +66,10 @@ export function capture(row: HTMLElement, returning: boolean) {
   const start = row.getBoundingClientRect();
   const icon = row.querySelector(".t-slot")!;
   const text = row.querySelector(".t-row-name")!;
-  const inset = icon.getBoundingClientRect().left - start.left;
-  const gap = text.getBoundingClientRect().left - icon.getBoundingClientRect().right;
-  const cover = snapshot(body, row, viewport.top, start.top);
+  const markBox = icon.getBoundingClientRect();
+  const inset = markBox.left - start.left;
+  const gap = text.getBoundingClientRect().left - markBox.right;
+  const cover = snapshot(body, row, viewport, start.top);
   const label = text.textContent;
   const end = row.querySelector(".t-row-end")?.cloneNode(true);
   const mark = icon.cloneNode(true) as HTMLElement;
@@ -83,7 +105,7 @@ export function capture(row: HTMLElement, returning: boolean) {
     const cropped = Math.max(0, viewport.top - start.top);
     if (cropped) animate(flight, [{ clipPath: "inset(" + px(cropped) + " 0 0)" }, { clipPath: "inset(0)" }], 0, .16);
     animate(flight, [{ left: px(start.left) }, { left: px(finish.left) }], .08, .72);
-    animate(flight, [{ width: px(start.width), borderRadius: px(start.height / 2) }, { width: px(finish.width), borderRadius: "10px 10px 0 0" }], .16, .96);
+    animate(flight, [{ width: px(start.width), borderRadius: px(start.height / 2) }, { width: px(finish.width), borderRadius: "var(--t-radius-tab) var(--t-radius-tab) 0 0" }], .16, .96);
     animate(flight, [{ backgroundColor: "var(--t-hover)" }, { backgroundColor: "var(--t-base)" }], .42, .72);
     animate(button, [{ paddingLeft: px(inset), gap: px(gap), paddingRight: px(inset) }, {}], .16, .96);
     animate(cover, [{ clipPath: "inset(0 0 " + px(viewport.bottom - start.top) + " 0)" }, { clipPath: "inset(0 0 " + px(viewport.bottom - finish.top) + " 0)" }], 0, .88);
@@ -99,20 +121,17 @@ export function capture(row: HTMLElement, returning: boolean) {
     fade(wipe, 1, 0, .55, .81);
     fade(mark, 1, 0, .36, .49);
     fade(next, 0, 1, .36, .49);
-    const final = name.cloneNode(true);
-    name.textContent = label;
-    const change = name.animate([], duration * .68);
-    change.onfinish = () => name.replaceWith(final);
+    moveTitle(name, label);
     if (end instanceof Element) fade(end, 1, 0, 0, .24);
     if (close) fade(close, 0, 1, .75, 1);
     const work = head.querySelector(".t-tab[data-fixed] .t-sheet");
-    const existing = returning && fade(target, 1, 0, .55, .72);
+    const landing = fade(target, returning ? 1 : 0, 0, .55, .72);
     const sink = work && fade(work, 1, 0, .4, .8);
     const timer = layer.animate([], duration);
     const finishFlight = () => {
       if (!layer.isConnected) return;
       sink?.cancel();
-      if (existing) existing.cancel();
+      landing.cancel();
       delete target.dataset.landing;
       layer.remove();
     };

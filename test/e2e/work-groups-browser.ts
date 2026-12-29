@@ -238,6 +238,36 @@ export function registerGroupTests(browser: () => Browser, root: string) {
   void it("desktop group changes", { timeout: 30000 }, async t => changes(t, browser(), join(root, "changes")));
   void it("desktop group stale and denied", { timeout: 30000 }, async t => races(t, browser(), join(root, "races")));
   if (process.env.WORK_SCREENSHOTS) void it("group visual matrix", async t => matrix(t, browser(), join(root, "matrix")));
+  void it("reveals the recently used group after closing the last tab in an overflowing panel", async t => {
+    const f = await seed(t, join(root, "overflow-tabs"));
+    for (let i = 0; i < 4; i++) {
+      f.server.ledger.hubCall(f.ids.session!, "worker.start", {
+        task: "Check", title: "Review " + i, newGroup: "Batch " + i, requestId: "batch" + i, noWorktree: true,
+      });
+    }
+    const page = await open(t, browser(), f);
+    const first = groupTab(page, f.ids.group!);
+    await details(page, f.ids.group!).click();
+    for (let i = 0; i < 4; i++) {
+      await workTab(page).click();
+      await button(page, new RegExp("Batch " + i)).click();
+    }
+    const pick = async (name: RegExp) => {
+      await page.getByRole("button", { name: "All tabs" }).click();
+      await page.getByRole("menuitemradio", { name }).click();
+    };
+    await pick(new RegExp(" G" + f.ids.group + "$"));
+    await pick(/Batch 3/);
+    const inView = () => first.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return el.contains(el.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    });
+    assert.equal(await inView(), false);
+    await page.getByRole("button", { name: /^Close Batch 3/ }).click();
+    await focused(first);
+    await row(page, "worker:" + f.ids.c).waitFor();
+    assert.equal(await inView(), true);
+  });
   void it("reopens a closed group from history and keeps reports out of Work", async t => {
     const f = await seed(t, join(root, "group-tabs"));
     const page = await open(t, browser(), f);

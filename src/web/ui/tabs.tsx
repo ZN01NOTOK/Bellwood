@@ -73,13 +73,13 @@ export function TargetTabs({ items, selected, onPick, onRemove, onHide, leading,
     if (rise && selected.startsWith("g:") && motion()) {
       slide.current?.cancel();
       stopFlight.current?.();
+      const start = root.clientWidth, height = root.clientHeight;
       const stop = rise(slot);
       stopFlight.current = stop;
       root.removeAttribute("data-rise");
-      const observer = new ResizeObserver(entries => {
-        if (entries[0]?.target.clientWidth !== start || root.clientHeight !== height) stop();
+      const observer = new ResizeObserver(([size]) => {
+        if (size && (Math.round(size.contentRect.width) !== start || Math.round(size.contentRect.height) !== height)) stop();
       });
-      const start = root.clientWidth, height = root.clientHeight;
       observer.observe(root);
       return () => {
         observer.disconnect();
@@ -96,6 +96,11 @@ export function TargetTabs({ items, selected, onPick, onRemove, onHide, leading,
       ], { duration: UI_TARGET.motionMs.turn, easing: "ease-in-out" });
     }
   }, [active, selected, items.length, width, bar]);
+  function pick(key: string, pointer = false) {
+    if (selected === key) return;
+    picked.current = { key, at: pointer ? performance.now() : -Infinity };
+    onPick(key);
+  }
   function remove(key: string) {
     if (key === "work") return;
     focus.current = true;
@@ -120,18 +125,14 @@ export function TargetTabs({ items, selected, onPick, onRemove, onHide, leading,
             if (next === undefined) { if (!e.repeat) remove(key); }
             else bar.current?.querySelectorAll<HTMLElement>('.t-tab:not([inert]) [role="tab"]')[(next + items.length) % items.length]?.focus();
           }}
-          onClick={e => {
-            if (on) return;
-            picked.current = { key, at: e.detail ? performance.now() : -Infinity };
-            onPick(key);
-          }}>
+          onClick={e => pick(key, !!e.detail)}>
           {mark && <span className="t-slot" data-waiting={waiting || undefined}>{mark}</span>}
           <span className="t-tab-name">{caption.name}{caption.number && <span> {caption.number}</span>}</span>
         </button>
         {key !== "work" && (
           <TargetIconButton size="tiny" tabIndex={-1} aria-label={`Close ${title}`} onClick={e => {
             const now = performance.now();
-            if (!on && (e.nativeEvent as PointerEvent).pointerType === "touch") return onPick(key);
+            if (!on && (e.nativeEvent as PointerEvent).pointerType === "touch") return pick(key, true);
             if (same(e) && hit.current.closing && now - hit.current.at < TAB_CLOSE_GUARD_MS) return;
             if (e.detail && picked.current.key === key && now - picked.current.at < SETTLE_MS) return;
             record(e, true);
@@ -155,7 +156,7 @@ export function TargetTabs({ items, selected, onPick, onRemove, onHide, leading,
           </div>
         </div>
         <Menu align="end" trigger={<TargetIconButton aria-label="All tabs"><ChevronDown /></TargetIconButton>}>
-          {items.map(({ key, title }) => <MenuChoice wrap key={key} name={title} title={title} checked={key === selected} onSelect={() => onPick(key)} />)}
+          {items.map(({ key, title }) => <MenuChoice wrap key={key} name={title} title={title} checked={key === selected} onSelect={() => pick(key)} />)}
         </Menu>
         <TargetIconButton aria-label="Hide side panel" onClick={onHide}><PanelRight /></TargetIconButton>
       </header>

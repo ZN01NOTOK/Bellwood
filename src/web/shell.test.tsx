@@ -272,15 +272,28 @@ describe("Mac 原生桌面应用适配（docs/ui-standard.md 第 16 条）", () 
     const user = userEvent.setup();
     await boot();
 
+    const windowDrag = vi.fn();
+    window.webkit = { messageHandlers: { windowDrag: { postMessage: windowDrag } } };
     const topBar = document.querySelector(".window-controls-space")!;
     expect(topBar).toHaveAttribute("data-window-drag");
     expect(topBar.nextElementSibling).toBe(nav());
     expect(profile().closest("header")).toHaveAttribute("data-window-drag");
     await user.click(profile());
     await user.click(await screen.findByRole("menuitem", { name: /^Memory/ }));
-    expect(await screen.findByRole("tablist")).toBeVisible();
-    expect(screen.getByRole("tablist").closest("header")).toHaveAttribute("data-window-drag");
-    expect(screen.getByRole("region", { name: "Memory" }).querySelector("header")).toHaveAttribute("data-window-drag");
+    const tabs = await screen.findByRole("tablist", { name: "Side panel" });
+    expect(tabs).toBeVisible();
+    expect(tabs.closest("header")).toHaveAttribute("data-window-drag");
+    const memory = within(screen.getByRole("region", { name: "Memory" }));
+    expect(memory.queryByRole("heading", { name: "Memory" })).toBeNull();
+    const selected = within(tabs).getByRole("tab", { name: "Memory", selected: true });
+    const add = memory.getByRole("button", { name: "New file" });
+    fireEvent.mouseDown(tabs, { button: 0 });
+    expect(windowDrag).toHaveBeenCalledExactlyOnceWith({ doubleClick: false });
+    await user.click(selected);
+    await user.click(add);
+    expect(await screen.findByRole("dialog", { name: "New file" })).toBeVisible();
+    expect(windowDrag).toHaveBeenCalledTimes(1);
+    await user.keyboard("{Escape}");
     act(() => {
       window.history.replaceState(null, "", "/#/w/30");
       window.dispatchEvent(new PopStateEvent("popstate"));

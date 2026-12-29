@@ -3,7 +3,7 @@ import { useImageLoad } from "../use-image-load.ts";
 import { ImageOff } from "./target-icons.ts";
 
 /** A picture in a frame of its own, which keeps its size while the picture loads and when it cannot be opened. */
-export function TargetImage({ src, alt, size = "reply", onOpen, sourceRange }: {
+export function TargetImage({ src, alt, size = "reply", onOpen, sourceRange, linkRetries }: {
   src: string;
   sourceRange?: string | undefined;
   /** What it shows, or its file name. */
@@ -12,6 +12,8 @@ export function TargetImage({ src, alt, size = "reply", onOpen, sourceRange }: {
   size?: "reply" | "own" | "small" | "question" | "thumb";
   /** Opens it at its full size. */
   onOpen?: () => void;
+  /** Inside a link only the link itself can be interactive. */
+  linkRetries?: Map<HTMLElement, () => void> | null;
 }) {
   const { phase, attempt, onLoad, onError, retry } = useImageLoad(src);
   const failed = phase === "failed" || phase === "gone";
@@ -31,17 +33,25 @@ export function TargetImage({ src, alt, size = "reply", onOpen, sourceRange }: {
       {failed && size !== "small" && size !== "thumb" && <span>Can’t open</span>}
     </>
   );
-  const press = phase === "failed" ? retry : phase === "gone" ? undefined : onOpen;
-  if (!press) return <span {...frame} {...(shown ? {} : { role: "img", "aria-label": failed ? words : alt })} title={failed ? words : undefined}>{content}</span>;
+  const press = linkRetries || phase === "gone" ? undefined : phase === "failed" ? retry : onOpen;
+  const retryLabel = `${words}. Try again`;
+  if (!press) {
+    const register = linkRetries && phase === "failed" ? (node: HTMLSpanElement | null) => {
+      if (!node) return;
+      linkRetries.set(node, retry);
+      return () => { linkRetries.delete(node); };
+    } : undefined;
+    const label = register ? retryLabel : failed ? words : alt;
+    return <span {...frame} ref={register} {...(shown ? {} : { role: "img", "aria-label": label })} title={failed ? words : undefined}>{content}</span>;
+  }
   const onClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     // Pointer activation does not focus buttons in every browser.
     event.currentTarget.focus({ preventScroll: true });
     if (failed) {
-      // A picture can stand in a link, which would open as well.
       event.preventDefault();
       event.stopPropagation();
     }
     press();
   };
-  return <button type="button" {...frame} title={failed ? words : alt} aria-label={failed ? `${words}. Try again` : undefined} onClick={onClick}>{content}</button>;
+  return <button type="button" {...frame} title={failed ? words : alt} aria-label={failed ? retryLabel : undefined} onClick={onClick}>{content}</button>;
 }

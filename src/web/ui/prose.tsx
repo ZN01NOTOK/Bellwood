@@ -32,6 +32,7 @@ interface ProseHandlers {
 }
 
 const ProseContext = createContext<ProseHandlers>({});
+const LinkRetries = createContext<Map<HTMLElement, () => void> | null>(null);
 
 type SourceProps = { "data-source"?: string };
 
@@ -41,17 +42,31 @@ const sentTarget = (index: string | undefined) => typeof index === "string" && /
 
 function ProseLink({ href = "", children, [SENT_FILE_ATTR]: index, "data-source": range }: React.ComponentProps<"a"> & SentProps) {
   const open = useContext(ProseContext).opens?.({ kind: "link", url: href, alt: "", ...sentTarget(index) });
-  if (open) return <button type="button" className="t-link" data-source={range} onClick={open}>{children}</button>;
+  const retries = useMemo(() => new Map<HTMLElement, () => void>(), []);
   // A file that is gone and an address that is not safe both arrive empty, and only their words are left.
-  if (href === "") return range ? <span data-source={range}>{children}</span> : <>{children}</>;
-  return <a className="t-link" data-source={range} href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+  if (!open && href === "") return range ? <span data-source={range}>{children}</span> : <>{children}</>;
+  const activate = (event: React.MouseEvent<HTMLElement>) => {
+    for (const [frame, retry] of retries) {
+      // Keyboard activation targets the link itself, while a pointer may hit one of several images.
+      if ((event.detail === 0 && event.target === event.currentTarget) || frame.contains(event.target as Node)) {
+        event.preventDefault();
+        return retry();
+      }
+    }
+    open?.();
+  };
+  const label = <LinkRetries value={retries}>{children}</LinkRetries>;
+  if (open) return <button type="button" className="t-link" data-source={range} onClick={activate}>{label}</button>;
+  return <a className="t-link" data-source={range} href={href} target="_blank" rel="noopener noreferrer" onClick={activate}>{label}</a>;
 }
 
 function ProseImage({ src, alt = "", [SENT_FILE_ATTR]: index, "data-size": size, "data-source": range }: React.ComponentProps<"img"> & SentProps & { "data-size"?: "small" }) {
   const url = typeof src === "string" ? src : "";
-  const open = useContext(ProseContext).opens?.({ kind: "image", url, alt, ...sentTarget(index) });
+  const retries = useContext(LinkRetries);
+  const { opens } = useContext(ProseContext);
+  const open = retries ? undefined : opens?.({ kind: "image", url, alt, ...sentTarget(index) });
   if (url === "") return range ? <span data-source={range}>{alt}</span> : <>{alt}</>;
-  return <TargetImage src={url} alt={alt} sourceRange={range} {...(size ? { size } : {})} {...(open ? { onOpen: open } : {})} />;
+  return <TargetImage src={url} alt={alt} sourceRange={range} linkRetries={retries} {...(size ? { size } : {})} {...(open ? { onOpen: open } : {})} />;
 }
 
 function ProseTable({ children, "data-source": range }: React.ComponentProps<"table"> & SourceProps) {

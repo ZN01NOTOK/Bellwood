@@ -8,6 +8,7 @@ import { LOCAL_DEVICE, type DeviceRead } from "../devices.ts";
 import { IMAGE_RETRY_DELAYS_MS } from "../limits.ts";
 import { DeviceReadsProvider } from "../read-view.ts";
 import { TargetImage } from "./image.tsx";
+import { TargetProse } from "./prose.tsx";
 
 const SRC = "/api/uploads/1/refund.png";
 const TRIES = IMAGE_RETRY_DELAYS_MS.length + 1;
@@ -189,4 +190,25 @@ it("starts over when its address changes, whatever the old one still answers", a
   expect(await giveUp()).toBe(TRIES);
   change({ src: "/api/uploads/3/refund.png" });
   expect(state()).toBe("loading");
+});
+
+it.each(["button", "link"] as const)("retries a failed thumbnail through its %s before following the destination", async role => {
+  const open = vi.fn();
+  const text = `See [![cover](${SRC})](https://example.org/report).`;
+  render(<TargetProse text={text} opens={({ kind }) => role === "button" && kind === "link" ? open : undefined} />);
+  const link = screen.getByRole(role, { name: "cover" });
+  await giveUp();
+  expect(link).toHaveAccessibleName("Can’t open cover. Try again");
+  expect(link.querySelector("button, a")).toBeNull();
+  expect(fireEvent.click(frame(), { detail: 1 })).toBe(false);
+  expect(state()).toBe("again");
+  await fail();
+  expect(fireEvent.click(link)).toBe(false);
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.load(img()!);
+  expect(link).toHaveAccessibleName("cover");
+  if (role === "button") {
+    fireEvent.click(frame());
+    expect(open).toHaveBeenCalledTimes(1);
+  }
 });

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { sentFileUrl, serverInfoFor } from "../../../../shared/index.ts";
+import { sentFileUrl, serverInfoFor, type SentFile } from "../../../../shared/index.ts";
 import { createClient } from "../../../client.ts";
 import { DeviceScope } from "../../../device-scope.tsx";
 import { makeAttachment, makeMessage } from "../../../test-utils.ts";
@@ -61,4 +62,48 @@ it("retains the archive link without a preview handler", () => {
   const message = makeMessage({ id: 1, text: `See [notes](<${first.href}>).`, meta: { files: [first] } });
   render(<Said message={message} />);
   expect(screen.getByRole("link", { name: "notes" })).toHaveAttribute("href", sentFileUrl(notes));
+});
+
+const cover = { ...makeAttachment({ name: "cover.png", mime: "image/png" }), href: "/cover.png", status: "saved", mtime: null };
+const report = { ...notes, href: "/report.md", name: "report.md", status: "saved" } as const;
+
+function linked(text: string, file: SentFile, onOpenFile?: () => void) {
+  const onPicture = vi.fn();
+  const acts = { device: "", player: idlePlayer, opened: createOpened(), onPicture, onOpenFile };
+  const message = makeMessage({ id: 8, text, meta: { files: [file, cover] } });
+  render(<ChatActsContext.Provider value={acts}><Said message={message} /></ChatActsContext.Provider>);
+  return onPicture;
+}
+
+it("gives the linked cover one tab stop and opens only its report by pointer and keyboard", async () => {
+  const user = userEvent.setup();
+  const open = vi.fn();
+  const view = linked("See [![cover](/cover.png)](/report.md).", report, open);
+  const image = screen.getByAltText("cover");
+  fireEvent.load(image);
+  await user.click(image);
+  expect(view).not.toHaveBeenCalled();
+  expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sent: { messageId: 8, index: 0 } }));
+  const link = screen.getByRole("button", { name: "cover" });
+  expect(link.querySelector("button, a")).toBeNull();
+  await user.tab();
+  expect(screen.getByRole("button", { name: report.name })).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(link).toHaveFocus();
+  await user.keyboard("{Enter} ");
+  expect(open).toHaveBeenCalledTimes(3);
+  expect(view).not.toHaveBeenCalled();
+});
+
+it.each(["https://example.org/docs", "/report.md"])("keeps just the anchor when the link opens %s in the browser", href => {
+  linked(`See [**![cover](/cover.png)**](${href}).`, report);
+  const anchor = screen.getByRole("link", { name: "cover" });
+  expect(anchor).toHaveAttribute("href", href === report.href ? sentFileUrl(report) : href);
+  expect(anchor.querySelector("button, a")).toBeNull();
+});
+
+it("keeps the picture available when its outer file is missing", () => {
+  const view = linked("See [![cover](/cover.png)](/report.md).", { ...report, status: "missing", id: null }, vi.fn());
+  fireEvent.click(screen.getByRole("button", { name: "cover" }));
+  expect(view).toHaveBeenCalledExactlyOnceWith(8, expect.objectContaining({ name: cover.name }));
 });

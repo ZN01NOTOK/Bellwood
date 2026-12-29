@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  PM_ARCHIVE_RETENTION_MS, TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_RUNS_MAX, TRIGGER_EVENT_WAKE_CHAIN_MAX,
+  PM_ARCHIVE_RETENTION_MS, PM_DELIVERED_WORKER_REPORT_MAX_CHARS, TRIGGER_EVENT_ATTACH_MAX_CHARS, TRIGGER_EVENT_RUNS_MAX, TRIGGER_EVENT_WAKE_CHAIN_MAX,
   TRIGGER_EVENT_WAKE_PER_PM_HOUR, TRIGGER_RATE_WINDOW_MS,
 } from "../../shared/limits.ts";
 import type { TriggerEventReminder } from "../../shared/trigger-event.ts";
@@ -65,11 +65,11 @@ function start(title: string) {
   return f.hub("worker.start", { title, task: "Investigate", noWorktree: true }).data.worker.id;
 }
 
-function report(title: string, summary = title) {
+function report(title: string) {
   const workerId = start(title);
   f.begin(workerId);
   f.emit(workerId, { type: "agent.text", uuid: title, at: f.now(),
-    text: `${REPORT_START}\n状态: 做完了\n摘要: ${summary}\n${REPORT_END}` });
+    text: `${REPORT_START}\n状态: 做完了\n摘要: ${title}\n${REPORT_END}` });
   f.end(workerId);
   return f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report'", workerId)!.id;
 }
@@ -124,43 +124,104 @@ it("keeps a reminder on its first queued report through priority and retries", a
   }
 });
 
-it("marks an earlier report at write time and drops only its expired reminders", async () => {
+function followUp(workerId: number) {
+  return f.hub("worker.send", { workerId, text: "Keep compatibility" }).data.messageId;
+}
+
+function nextResult(workerId: number, mode: string, early: number | null) {
+  if (mode === "direct") {
+    const conversationId = f.hub("worker.show", { workerId }).data.worker.workerConversationId;
+    f.ledger.postUserMessage({ conversationId, clientId: "direct", text: "Check compatibility" });
+    return;
+  }
+  const messageIds: number[] = [];
+  if (mode === "self") f.emit(workerId, { type: "turn.started", at: f.now() });
+  else if (early !== null) {
+    messageIds.push(early);
+    f.emit(workerId, { type: "message.processing", messageIds, at: f.now() });
+  } else {
+    followUp(workerId);
+    messageIds.push(f.begin(workerId));
+  }
+  const body = "已兼容旧版。" + "y".repeat(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+  f.emit(workerId, { type: "agent.text", uuid: "next", at: f.now(),
+    text: `${body}\n\n${REPORT_START}\n状态: 做完了\n摘要: Compatible\n${REPORT_END}` });
+  f.end(workerId, { messageIds });
+  return f.db.get<{ id: number }>(
+    "SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report' ORDER BY id DESC LIMIT 1", workerId,
+  )!.id;
+}
+
+it.each(["follow-up", "mid-turn", "direct", "self"])("checks a held report at write time after %s", async mode => {
   const risk = "空值被写成零，先不要发布。";
-  const id = report("Check", risk);
-  const attached = reminder(id, "Expired instruction");
-  bind(id, attached);
+  const rule = f.hub("trigger.add", { event: { kind: "report" }, name: "Check", body: "Inspect result" }).data.trigger;
+  const receipt = (source: number) => recentTriggerEventRuns(f.db, rule.id, f.now()).find(r => r.sourceMessageId === source);
+  const workerId = start("Check");
+  const first = f.begin(workerId);
+  const early = mode === "mid-turn" ? followUp(workerId) : null;
+  if (early) f.emit(workerId, { type: "message.delivered", messageIds: [early], midTurn: true, at: f.now() });
+  const body = risk + "x".repeat(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+  f.emit(workerId, { type: "agent.text", uuid: "risk", at: f.now(),
+    text: `${body}\n\n${REPORT_START}\n状态: 做完了\n摘要: Check\n${REPORT_END}` });
+  f.end(workerId, { messageIds: [first] });
+  const id = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report'", workerId)!.id;
   const wakeId = wake(reminder(id, "Expired wake", true))!;
-  const workerId = attached.workerId!;
   const waitFile = join(f.root, "release");
-  const t = makeHarness({ script: { turns: [{ steps: [{ waitFile }] }] },
+  const t = makeHarness({ script: { capabilities: [], turns: [{ steps: [{ waitFile }] }] },
     driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
   try {
     t.addSession({ id: f.pm.sessionId });
-    await t.driver.send(f.pm.sessionId, { source: "user", messageIds: [999], text: "busy" });
+    t.driver.onEvent((session, event) => f.ledger.applyDriverEvent(session, event));
+    const busy = f.ledger.postUserMessage({ conversationId: f.project.conversationId, clientId: "busy", text: "busy" }).messageId;
     const send = sender(t);
+    await send(busy);
+    expect(delivered(id)).toContain("Inspect result");
     expect(await send(id)).toMatchObject({ kind: "later" });
-    f.hub("worker.send", { workerId, text: "Keep compatibility" });
-    f.begin(workerId);
-    f.emit(workerId, { type: "agent.text", uuid: "next", text: "已兼容旧版。", at: f.now() });
-    f.end(workerId);
-    const next = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='report' AND id>?", workerId, id)!.id;
+    const next = nextResult(workerId, mode, early);
+    const expected = next === undefined ? [busy, id] : [busy, id, next];
     expect(await send(wakeId)).toMatchObject({ skipped: true });
-    await send(id);
-    await send(next);
+    for (const pending of expected.slice(1)) await send(pending);
     writeFileSync(waitFile, "");
-    await t.waitFor("turn.ended", () => true, 2);
-    expect(t.stdinTexts()[1]).toContain(risk);
-    await t.waitFor("turn.ended", () => true, 3);
-    expect(t.stdinTexts()).toEqual([expect.stringMatching(/^busy\b/), expect.stringContaining("这条写在你上次给它发话之前"), expect.stringContaining("已兼容旧版。")]);
-    expect(t.stdinTexts()[1]).not.toContain("Expired");
-    expect(t.stdinTexts()[1]).toContain("--report 1");
-    expect(t.stdinTexts()[2]).not.toContain("先前");
-    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual([[999], [id], [next]]);
-    expect(run(attached).status).toBe("cancelled");
+    await t.waitFor("turn.ended", () => true, expected.length);
+    await f.ledger.settleDriverEvents();
+    const [, prior, latest] = t.stdinTexts();
+    expect(t.of("message.delivered").map(e => e.messageIds)).toEqual(expected.map(key => [key]));
+    expect(prior).toContain(risk);
+    expect.soft(prior).toContain("先前");
+    expect.soft(prior?.includes("这条写在你上次给它发话之前")).toBe(mode === "follow-up");
+    expect.soft(prior).toContain(`已截断，需要看全文运行 hub worker show ${workerId} --report 1）`);
+    expect.soft(prior?.match(/--report/g)).toHaveLength(1);
+    expect(f.hub("worker.show", { workerId, report: 1 }).text).toContain(body);
+    expect.soft(prior).not.toContain("Inspect result");
+    expect.soft(receipt(id)?.status).toBe("cancelled");
+    if (mode !== "direct") {
+      expect(latest).toContain("已兼容旧版。");
+      expect(latest).not.toContain("先前");
+      expect(latest).toContain(`hub worker show ${workerId} --report 2）`);
+      expect(latest).toContain("Inspect result");
+      expect(receipt(next!)?.status).toBe("sent");
+    }
   } finally {
     writeFileSync(waitFile, "");
     await t.cleanup();
   }
+});
+
+it.each([true, false])("keeps a current failure reminder when a mid-turn input was taken=%s", taken => {
+  const workerId = start("Check");
+  const first = f.begin(workerId);
+  const second = followUp(workerId);
+  f.emit(workerId, { type: "message.delivered", messageIds: [second], midTurn: true, at: f.now() });
+  if (taken) f.emit(workerId, { type: "message.processing", messageIds: [second], at: f.now() });
+  f.end(workerId, { messageIds: taken ? [first, second] : [first], ok: false, error: { subtype: "failed", message: "Build failed" } });
+  const id = f.db.get<{ id: number }>("SELECT id FROM messages WHERE worker_id=? AND meta->>'event'='turn_failed'", workerId)!.id;
+  const item = reminder(id, "Inspect failure");
+  bind(id, item);
+  const text = delivered(id);
+  expect(text.includes("先前")).toBe(!taken);
+  expect(text).toContain("Inspect failure");
+  f.ledger.applyDriverEvent(f.pm.sessionId, { type: "message.delivered", messageIds: [id], at: f.now() });
+  expect(run(item).status).toBe("sent");
 });
 
 it("moves the original through handover", () => {

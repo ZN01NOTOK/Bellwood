@@ -28,9 +28,17 @@ interface NoticeRow {
   subject_json: string | null;
 }
 
+const newerWorkerSource = `EXISTS (SELECT 1 FROM messages n WHERE n.worker_id=w.id AND n.id>m.id
+  AND (n.sender IN ('pm','user') OR (n.sender='system' AND n.meta->>'$.event' IN ('report','turn_failed'))))`;
+
 export function workerResult(db: Db, messageId: MessageId) {
-  return db.get<{ independent: number; workerId: number; conversation: number; ended: number; reminders: string | null }>(
+  return db.get<{
+    independent: number; workerId: number; conversation: number; ended: number; reminders: string | null;
+    reminderCurrent: number; event: "report" | "turn_failed"; dedupeKey: string | null;
+  }>(
     `SELECT w.id workerId, w.worker_conversation_id conversation, w.status='ended' ended, m.meta->'$.triggerReminders' reminders,
+       w.status='open' AND NOT ${newerWorkerSource} reminderCurrent,
+       m.meta->>'$.event' event, m.dedupe_key dedupeKey,
        w.review_json IS NULL AND NOT ${graphWorkerSql("w")} AND m.meta->'$.reviewFact' IS NULL
        AND (m.meta->>'$.event'='report' OR (${userStoppedSql})=0) independent
      FROM messages m JOIN workers w ON w.id=m.worker_id AND w.pm_conversation_id=m.conversation_id
@@ -166,8 +174,7 @@ export function currentTriggerSource(db: Db, source: TriggerEventKey, conversati
       WHERE m.id=? AND m.conversation_id=? AND w.pm_id=? AND w.id=? AND w.kind='task'
         AND m.sender='system' AND m.kind='worker' AND m.meta->>'$.event'=?
         AND (m.status IS NULL OR m.status NOT IN ('stopped','cancelled'))
-        AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.worker_id=w.id AND n.id>m.id
-          AND (n.sender IN ('pm','user') OR (n.sender='system' AND n.meta->>'$.event' IN ('report','turn_failed'))))`,
+        AND NOT ${newerWorkerSource}`,
     source.sourceMessageId, conversationId, source.pmId, source.workerId, source.kind === "turn-failed" ? "turn_failed" : "report",
   );
   return !!row && (row.review === null || row.review === "verified") && (creating || isWorkerNoticeCurrent(db, source.sourceMessageId));

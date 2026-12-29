@@ -8,7 +8,7 @@ import type { TriggerEventReminder } from "../../shared/trigger-event.ts";
 import type { Db } from "../store/index.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import type { LedgerMessages } from "./messages.ts";
-import { currentTriggerSource, currentTriggerVersion } from "./notice-currency.ts";
+import { currentTriggerSource, currentTriggerVersion, workerResult } from "./notice-currency.ts";
 import { triggerEventRateLimit, updateTriggerEventRunIn } from "./trigger-event-runs.ts";
 import { enqueueTriggerFireIn } from "./trigger-fire.ts";
 
@@ -204,6 +204,10 @@ export function cancelAttachedRemindersIn(db: Db, p: Pending, message: Message, 
 
 export function settleTriggerDeliveryIn(db: Db, p: Pending, message: Message) {
   if (!message.meta?.triggerReminders && !message.meta?.internal) return;
+  if (message.kind === "worker" && message.meta.triggerReminders) {
+    const result = workerResult(db, message.id);
+    if (result?.independent && !result.reminderCurrent) return cancelAttachedRemindersIn(db, p, message, message.updatedAt);
+  }
   const event = systemEventOf(message);
   const items = event?.event === "trigger.fire" && event.internal ? event.internal.bundle ?? [event.internal] : bound(message);
   const changed: number[] = [];

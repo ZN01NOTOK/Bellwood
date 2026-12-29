@@ -1,8 +1,8 @@
 import { pendingGroupReminder } from "./group-status.ts";
 import { workerResult } from "./notice-currency.ts";
-import { HUB_COMMAND } from "../../shared/names.ts";
+import { PM_DELIVERED_WORKER_REPORT_MAX_CHARS } from "../../shared/limits.ts";
 import { triggerReminderText } from "./trigger-delivery.ts";
-import { workerEventOf, type MessageId, type PmId, type SessionId } from "../../shared/domain.ts";
+import { workerEventOf, workerMessageDedupeKey, type MessageId, type PmId, type SessionId } from "../../shared/domain.ts";
 import type { DeliverySuffix, DriverEvent } from "../../shared/driver.ts";
 import type { Ledger } from "../../shared/ledger.ts";
 import { pendingAsksNote } from "../../shared/pending-asks.ts";
@@ -49,23 +49,35 @@ function roleMemoryDirLineFor(
 function resultSuffix(db: Db, id: MessageId, now: () => number) {
   const result = workerResult(db, id);
   if (!result?.independent) return;
-  const { workerId, conversation, ended, reminders } = result;
-  const later = db.get(
-    "SELECT 1 FROM messages WHERE worker_id=? AND conversation_id=? AND id>? AND sender='pm' LIMIT 1", workerId, conversation, id,
-  );
-  if (ended || later) {
-    const when = later ? "这条写在你上次给它发话之前。" : "";
+  const { workerId, conversation, ended, reminders, reminderCurrent, event, dedupeKey } = result;
+  // An input written mid-turn may belong to the next turn even though it predates this result.
+  const anchor = Number(dedupeKey?.split(":").at(-1));
+  const through = Number.isSafeInteger(anchor) && anchor > 0 && anchor < id && dedupeKey === workerMessageDedupeKey(workerId, event, anchor)
+    ? anchor : id;
+  const later = db.get<{ pm: number | null; input: number | null }>(
+    `SELECT max(CASE WHEN sender='pm' THEN id END) pm, max(id) input FROM messages
+      WHERE worker_id=? AND conversation_id=? AND id>? AND sender IN ('pm','user')`, workerId, conversation, through,
+  )!;
+  const lines: string[] = [];
+  if (!reminderCurrent || later.input) {
+    const when = later.pm && later.pm > id ? "这条写在你上次给它发话之前。"
+      : later.input ? "这轮没有处理后来的消息。" : "";
     const status = ended ? "该 Worker 已收工。" : "";
-    const report = db.get<{ n: number }>(
-      `SELECT count(*) n FROM messages WHERE worker_id=? AND id<=? AND kind='worker'
-        AND json_valid(meta) AND meta->>'$.event'='report' HAVING max(id)=?`, workerId, id, id,
-    );
-    const full = report ? `本轮全文用 ${HUB_COMMAND} worker show ${workerId} --report ${report.n}。` : "";
-    return { required: true, text: `【系统】以上是 Worker #${workerId} 先前那轮的结果。${when}${status}上面的续发和收工提示只适用于当时。${full}` };
+    lines.push(`【系统】以上是 Worker #${workerId} 先前那轮的结果。${when}${status}上面的续发和收工提示只适用于当时。`);
   }
-  if (!reminders) return;
-  const text = triggerReminderText(db, { id, sender: "system", meta: { triggerReminders: JSON.parse(reminders) } }, now).trimStart();
-  return text ? { text, required: true } : undefined;
+  if (reminderCurrent && reminders) {
+    const text = triggerReminderText(db, { id, sender: "system", meta: { triggerReminders: JSON.parse(reminders) } }, now);
+    if (text) lines.push(text.trimStart());
+  }
+  return lines.length ? { text: lines.join("\n\n"), required: true } : undefined;
+}
+
+function reportNumber(db: Db, workerId: number, id: MessageId) {
+  if (!workerResult(db, id)?.independent) return;
+  return db.get<{ n: number }>(
+    `SELECT count(*) n FROM messages WHERE worker_id=? AND id<=? AND kind='worker'
+       AND json_valid(meta) AND meta->>'$.event'='report' HAVING max(id)=?`, workerId, id, id,
+  )?.n;
 }
 
 export function createPmDelivery(
@@ -111,7 +123,9 @@ export function createPmDelivery(
     if (message.sender === "system" && message.kind === "worker") {
       const event = workerEventOf(message);
       if (event?.event === "report") {
-        parts.text = projectDeliveredWorkerReport(parts.text, { id: event.workerId, title: event.title });
+        const number = message.id && parts.text.length > PM_DELIVERED_WORKER_REPORT_MAX_CHARS
+          ? reportNumber(db, event.workerId, message.id) : undefined;
+        parts.text = projectDeliveredWorkerReport(parts.text, { id: event.workerId, title: event.title }, number);
       }
       if (message.meta?.triggerReminders && message.id && workerResult(db, message.id)?.independent) return parts;
     }

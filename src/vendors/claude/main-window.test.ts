@@ -1,0 +1,104 @@
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import type { FakeTurn } from "../../../test/fake-claude/fake-claude.ts";
+import { makeHarness } from "../../daemon/driver/test-helpers.ts";
+import { mainModelWindow } from "./protocol.ts";
+
+function recorded(turn: number): FakeTurn {
+  const lines = readFileSync(`test/fixtures/progress/claude-turn-${turn}.live.jsonl`, "utf8").trim().split("\n");
+  const { modelUsage, model_usage_since_last_result, usage } = JSON.parse(lines.pop()!);
+  return { steps: lines.map(raw => ({ raw })), modelUsage, model_usage_since_last_result, usage };
+}
+
+function assistant(model: string, extra = {}) {
+  const content = [{ type: "text", text: "private reply" }];
+  const message = { role: "assistant", model, content, usage: { input_tokens: 20 } };
+  return { raw: JSON.stringify({ type: "assistant", parent_tool_use_id: null, message, ...extra }) };
+}
+
+const large = { contextWindow: 1_000_000 };
+const small = { contextWindow: 200_000 };
+const input = (id: number) => ({ source: "user" as const, messageIds: [id], text: "private prompt" });
+
+it("reports each main window and logs only the first and changed sizes", async () => {
+  const logs: string[] = [];
+  const custom = "/private/account@example.com";
+  const child = assistant("other", { parent_tool_use_id: "tool" });
+  const synthetic = assistant("<synthetic>");
+  const modelUsage = { other: large, [custom]: small, "<synthetic>": large };
+  const turns: FakeTurn[] = [
+    recorded(1),
+    recorded(2),
+    { steps: [child, synthetic], modelUsage },
+    { steps: [assistant("other"), assistant(custom), child, synthetic], modelUsage },
+    { steps: [assistant("missing")], modelUsage },
+    { steps: [assistant("other"), assistant("")], modelUsage },
+    { steps: [assistant("other", { agent_id: "child" }), assistant("other", { isReplay: true })], modelUsage },
+    { steps: [], result: { isError: true }, modelUsage },
+  ];
+  const h = makeHarness({ script: { turns }, driver: { log: line => logs.push(line) } });
+  try {
+    const { id } = h.addSession();
+    for (let i = 1; i <= turns.length; i++) {
+      await h.driver.send(id, input(i));
+      await h.waitFor("turn.ended", e => e.messageIds.includes(i));
+    }
+    const results = h.of("turn.ended");
+    expect(results.map(e => e.mainWindow)).toEqual([1_000_000, 1_000_000, null, 200_000, undefined, undefined, null, null]);
+    expect(results[4]).not.toHaveProperty("mainWindow");
+    expect(logs.filter(line => line.includes("mainWindow"))).toEqual([
+      `[driver] session ${id}: claude model=claude-sonnet-5-5 mainWindow=1000000 context=21022`,
+      `[driver] session ${id}: claude model=custom mainWindow=200000 context=20`,
+    ]);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+it("discards a late result after a model change and requires a fresh reply on return", async () => {
+  const modelUsage = { actual: large };
+  const reply = { steps: [assistant("actual")], modelUsage };
+  const h = makeHarness({ script: { turns: [reply, { steps: [], modelUsage }, reply] } });
+  try {
+    const { id } = h.addSession({ model: "opus" });
+    h.driver.onEvent((_, event) => {
+      if (event.type === "agent.text" && !h.of("turn.ended").length) h.store.set(id, { model: "sonnet" });
+    });
+    await h.driver.send(id, input(1));
+    expect((await h.waitFor("turn.ended")).mainWindow).toBeNull();
+    h.store.set(id, { model: "opus" });
+    await h.driver.send(id, input(2));
+    expect((await h.waitFor("turn.ended", undefined, 2)).mainWindow).toBeNull();
+    await h.driver.send(id, input(3));
+    expect((await h.waitFor("turn.ended", undefined, 3)).mainWindow).toBe(1_000_000);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+it("does not carry an unfinished reply across process replacement", async () => {
+  const turns = [{ steps: [assistant("actual"), { exit: 1 }] }, { steps: [], modelUsage: { actual: large } }];
+  const h = makeHarness({ script: { turns } });
+  try {
+    const { id } = h.addSession();
+    await h.driver.send(id, input(1));
+    await h.waitFor("session.exited");
+    expect(h.of("agent.text")).toHaveLength(1);
+    await h.driver.send(id, input(2));
+    expect((await h.waitFor("turn.ended")).mainWindow).toBeNull();
+  } finally {
+    await h.cleanup();
+  }
+});
+
+it("prefers current exact keys, then the smallest canonical match", () => {
+  const aliases = { x: { ...large, canonicalModel: "a" }, y: { ...small, canonicalModel: "a" } };
+  const modelUsage = { ...aliases, a: large };
+  expect(mainModelWindow({ modelUsage }, "a")).toBe(1_000_000);
+  expect(mainModelWindow({ modelUsage, model_usage_since_last_result: aliases }, "a")).toBe(200_000);
+  expect(mainModelWindow({ modelUsage, model_usage_since_last_result: {} }, "a")).toBeUndefined();
+  expect(mainModelWindow({ modelUsage: aliases }, "a")).toBe(200_000);
+  for (const contextWindow of [0, -1, 1.2, "1000000", null, 2 ** 53]) {
+    expect(mainModelWindow({ modelUsage: { ...aliases, a: { contextWindow } } }, "a")).toBeUndefined();
+  }
+});

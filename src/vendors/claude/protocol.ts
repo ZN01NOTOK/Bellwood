@@ -270,6 +270,23 @@ function isPositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
+export function mainModelWindow(result: Record<string, unknown>, model: string): number | undefined {
+  const { modelUsage, model_usage_since_last_result: current } = result;
+  if (!modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return;
+  // Streaming totals can contain an old exact key alongside the current turn's alias.
+  if (current !== undefined && (!current || typeof current !== "object" || Array.isArray(current))) return;
+  let minimum: number | undefined;
+  for (const [key, usage] of Object.entries(modelUsage as Record<string, { canonicalModel?: unknown; contextWindow?: unknown }>)) {
+    if (current && !Object.hasOwn(current, key)) continue;
+    if (key !== model && usage?.canonicalModel !== model) continue;
+    const size = usage?.contextWindow;
+    const valid = isPositiveInteger(size) && Number.isSafeInteger(size);
+    if (key === model) return valid ? size : undefined;
+    if (valid && (minimum === undefined || size < minimum)) minimum = size;
+  }
+  return minimum;
+}
+
 export const CLAUDE_PERMISSION_PROMPT_TOOL = "stdio";
 
 export function buildClaudeArgs(session: AgentSessionRow, files: LaunchFiles, resume: boolean): string[] {

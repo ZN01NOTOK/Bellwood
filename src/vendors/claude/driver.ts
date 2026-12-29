@@ -48,6 +48,7 @@ import {
 } from "./driver-state.ts";
 import { ensureClaudeSkillPlugin } from "./skills.ts";
 import { personaSeenAtStart } from "../../daemon/driver/persona-note.ts";
+import { assistantContext } from "../../daemon/driver/usage.ts";
 import {
   buildClaudeArgs,
   claudeOfSession,
@@ -58,6 +59,7 @@ import {
   detectArgsConflict,
   interruptCancelled,
   isInterruptMarker,
+  mainModelWindow,
   parseApiRetry,
   parseAssistant,
   parseCapabilities,
@@ -480,6 +482,10 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         return;
       }
       case "assistant": {
+        const model = (obj.message as { model?: unknown } | null)?.model;
+        if (obj.parent_tool_use_id == null && obj.agent_id == null && model !== "<synthetic>" && !obj.isSynthetic && !obj.isReplay) {
+          proc.mainReply = { model: typeof model === "string" && model.trim() ? model : null, context: assistantContext(obj) };
+        }
         // claude emits one assistant event per content block, possibly between streamed tool args or from subagents; do not clear toolPreviews here.
         const row = this.row(st);
         const live = row ? st.turnUsage.observe(obj, row.usage) : null;
@@ -627,6 +633,8 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
   }
 
   #onResult(st: SessionState, proc: Proc, obj: Record<string, unknown>, at: number): void {
+    const reply = proc.mainReply;
+    proc.mainReply = undefined;
     if (!proc.initSeen) return;
     proc.toolPreviews.clear();
     const batches = this.#takeSettled(st, proc);
@@ -653,6 +661,16 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     st.turnInterrupted = false;
     st.stopRequested = false;
     const row = this.row(st);
+    if (!reply || st.proc !== proc || proc.launched.model !== row?.model) event.mainWindow = null;
+    else if (reply.model) {
+      const size = mainModelWindow(obj, reply.model);
+      if (size !== undefined) event.mainWindow = size;
+      if (size !== undefined && size !== st.loggedMainWindow) {
+        st.loggedMainWindow = size;
+        const model = /^claude-(opus|sonnet|haiku|fable)-\d{1,2}(-\d{1,2})?(-\d{8})?$/.test(reply.model) ? reply.model : "custom";
+        this.logSession(st.id, `claude model=${model} mainWindow=${size} context=${reply.context ?? "unknown"}`);
+      }
+    }
     this.cancelUsagePush(st);
     const patch: AgentSessionPatch = { usage: st.turnUsage.finish(row?.usage ?? EMPTY_TOKEN_USAGE, obj.usage) };
     if (event.error?.subtype === "session_poisoned") {

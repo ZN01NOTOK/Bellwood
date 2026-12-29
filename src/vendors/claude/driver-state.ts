@@ -30,12 +30,14 @@ export type MidTurnWrite = "written" | "cancelled" | "retry";
 export type ClaudeStartupOutcome = StartupOutcome<ReturnType<typeof detectArgsConflict>>;
 
 export interface Proc extends BaseProc<ClaudeStartupOutcome> {
+  mainReply?: { model: string | null; context: number | null };
   readonlyGate: ClaudeReadonlyGate | null;
   capabilities: Set<string>;
   toolPreviews: StreamingToolPreviewTracker;
 }
 
 export interface SessionState extends BaseSessionState<Proc, Batch> {
+  loggedMainWindow?: number;
   interruptRequestId: string | null;
   commandQueries: Map<string, (commands: ComposerCommand[] | null) => void>;
 }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { systemEventOf } from "../../shared/domain.ts";
 import { hubPath } from "../../shared/hub.ts";
-import { PM_AGENDA_OUTSIDE_WORKERS_MAX, PM_DELIVERED_WORKER_REPORT_MAX_CHARS } from "../../shared/limits.ts";
+import { PM_AGENDA_OUTSIDE_WORKERS_MAX, PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS, PM_DELIVERED_WORKER_REPORT_MAX_CHARS } from "../../shared/limits.ts";
 import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import {
   agendaCountsOf,
@@ -549,6 +549,25 @@ describe("off-graph running Workers in hub status", () => {
     expect(pmText).toContain("摘要: 调研完成，详见正文");
     expect(pmText).toContain("问题: 是否按方案 A 推进？");
     expect(pmText).toContain(`hub worker show ${solo.id} --report`);
+  });
+
+  it("keeps both ends and the original report number across a change of format", () => {
+    const pm = f.lin.sessionId;
+    const { id } = f.ledger.hubCall(pm, "worker.start", { title: "Notes", task: "Read", noWorktree: true }).data.worker;
+    const raw = "问题 #1234 做完了\n" + "🪴".repeat(3000) + "\nPR: https://example.org/pull/4\nLast finding";
+    f.workerTurn(id, raw);
+    const message = f.pmMessages().find(m => m.meta?.event === "report")!;
+    expect(f.ledger.hubCall(pm, "status", {}).text).toContain("已交回");
+    f.ledger.hubCall(pm, "worker.send", { workerId: id, text: "Continue" });
+    f.workerTurn(id, reportBlock({ status: "做完了", summary: "Old format" }));
+    const preview = f.ledger.deliveryOf(message).text;
+    expect(preview).toContain("问题 #1234 做完了");
+    expect(preview).toContain("Last finding");
+    expect(preview).toContain(`省略 ${[...raw].length - PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS} 字`);
+    expect(preview).toContain(`hub worker show ${id} --report 1`);
+    expect([...preview].length).toBeLessThanOrEqual(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+    expect(f.ledger.hubCall(pm, "worker.show", { workerId: id, report: 1 }).text).toBe(raw);
+    expect(f.ledger.hubCall(pm, "worker.show", { workerId: id, report: "latest" }).text).toContain("摘要: Old format");
   });
 
   it("uses report prose as lastHandoffLine in graph delivery note without duplicating the Worker report header", async () => {

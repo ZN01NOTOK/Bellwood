@@ -12,6 +12,7 @@ import {
 } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { isRewoundMessage } from "../../shared/rewind.ts";
+import { ordinaryWorkerSql } from "./group-status.ts";
 import { workerLineText } from "../../shared/worker.ts";
 import { getAgentSession, type Db } from "../store/index.ts";
 import {
@@ -117,15 +118,17 @@ export function* recentRowsOf(
 
 function reportsAfterOf(db: Db, conversationId: ConversationId, cut: MessageId): string[] {
   return db
-    .all<MessageDbRow>(
-      "SELECT * FROM messages WHERE conversation_id = ? AND id > ? AND kind = 'worker' AND status IS NOT NULL AND status != 'queued' ORDER BY id",
+    .all<MessageDbRow & { ordinary: number }>(
+      `SELECT m.*, ${ordinaryWorkerSql} ordinary FROM messages m LEFT JOIN workers w ON w.id=m.worker_id
+        WHERE m.conversation_id=? AND m.id>? AND m.kind='worker' AND m.status IS NOT NULL AND m.status!='queued' ORDER BY m.id`,
       conversationId,
       cut,
     )
     .flatMap((row) => {
       const meta = workerEventOf(toMessage(row));
       if (meta === null) return [];
-      const line = workerLineText({ ...meta, summary: null }).replace(/^Worker/, "");
+      const natural = !!row.ordinary && meta.status === "unformatted" && !meta.reviewFact;
+      const line = workerLineText({ ...meta, natural, summary: null }).replace(/^Worker/, "");
       const where = `${HUB_COMMAND} worker show ${meta.workerId}${meta.event === "report" ? " --report" : ""}`;
       return [`- #${meta.workerId}${line}，全文 \`${where}\``];
     });

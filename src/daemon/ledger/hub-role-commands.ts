@@ -27,7 +27,8 @@ const REPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
   unformatted: "没按格式",
 };
 
-function formatRecentWorkerState(w: { reportStatus: string | null; status: string }): string {
+function formatRecentWorkerState(w: WorkerRoleView["recentWorkers"][number]): string {
+  if (w.natural) return "已交回";
   if (w.reportStatus !== null) return REPORT_STATUS_LABELS[w.reportStatus] ?? w.reportStatus;
   return w.status === "ended" ? "已收工" : "进行中";
 }

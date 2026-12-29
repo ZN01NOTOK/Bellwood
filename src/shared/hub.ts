@@ -605,7 +605,7 @@ interface HubDataMap {
   "worker.max-time": { worker: WorkerRecord; maxTimeMs: number };
   "worker.end": { worker: WorkerRecord };
   "worker.list": { workers: WorkerQueryResult[] };
-  "worker.show": { worker: WorkerQueryResult; queue?: WorkerQueueState; review?: import("./review.ts").ReviewStart };
+  "worker.show": { worker: WorkerQueryResult; deliverables?: import("./deliverables.ts").Deliverable[]; prUrl?: string; queue?: WorkerQueueState; review?: import("./review.ts").ReviewStart };
   "worker.log": { worker: WorkerRecord; steps: WorkerLogStep[] };
   models: { vendors: HubVendorModels[] };
   caps: HubCapsData;

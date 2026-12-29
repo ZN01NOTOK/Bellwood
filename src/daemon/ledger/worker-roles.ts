@@ -1,3 +1,4 @@
+import { latestWorkerResultSql, ordinaryWorkerSql } from "./group-status.ts";
 import { pauseRoleTriggersIn } from "./trigger-event-rules.ts";
 import {
   utf8Bytes,
@@ -93,18 +94,14 @@ function recentWorkersOf(db: Db, roleId: WorkerRoleId, limit: number): WorkerRol
     role_revision: number | null;
     created_at: number;
     updated_at: number;
+    ordinary: number;
     report_status: string | null;
   }>(
-    `SELECT w.id, w.worker_conversation_id, w.title, w.status, wra.role_revision, w.created_at, w.updated_at,
-            (SELECT m.meta ->> '$.status'
-               FROM messages m
-              WHERE m.worker_id = w.id
-                AND m.kind = 'worker'
-                AND json_valid(m.meta)
-                AND m.meta ->> '$.event' = 'report'
-              ORDER BY m.id DESC LIMIT 1) AS report_status
+    `SELECT w.id, w.worker_conversation_id, w.title, w.status, wra.role_revision, w.created_at, w.updated_at, ${ordinaryWorkerSql} ordinary,
+            m.meta ->> '$.status' AS report_status
        FROM worker_role_assignments wra
        JOIN workers w ON w.id = wra.worker_id
+       LEFT JOIN messages m ON ${latestWorkerResultSql}
       WHERE wra.role_id = ?
       ORDER BY w.id DESC
       LIMIT ?`,
@@ -116,6 +113,7 @@ function recentWorkersOf(db: Db, roleId: WorkerRoleId, limit: number): WorkerRol
     conversationId: r.worker_conversation_id,
     title: r.title,
     status: r.status as WorkerStatus,
+    ...(r.report_status === "unformatted" ? { natural: !!r.ordinary } : {}),
     reportStatus: (r.report_status ?? null) as WorkerLineStatus | null,
     roleRevision: r.role_revision,
     createdAt: r.created_at,

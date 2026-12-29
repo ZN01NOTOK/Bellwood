@@ -6,7 +6,8 @@ function evidence(r: GroupReport): string {
   const source = r.source.kind === "group" ? `G${r.source.group.id} ${r.source.group.name}` : r.source.kind === "unknown" ? "未知" : "未归组";
   const review = r.reviewFact ? "，" + reviewFactText(r.reviewFact, r.reportedVerdict)
     : r.reportedVerdict ? `，自述 ${r.reportedVerdict}，验证提交 ${r.reportedCommit ?? "未知"}（未核验）` : "";
-  return `M${r.messageId} #${r.workerId} ${r.beforeJoin ? "加入前，" : ""}当时${source}，${r.status ?? "未知"} ${r.summary ?? ""}${review}`;
+  const status = r.status === "unformatted" ? r.reviewFact ? "没按格式" : "已交回" : r.status;
+  return `M${r.messageId} #${r.workerId} ${r.beforeJoin ? "加入前，" : ""}当时${source}，${status ?? "未知"} ${r.summary ?? ""}${review}`;
 }
 
 export function groupView(data: GroupPage) {

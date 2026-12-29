@@ -1,3 +1,5 @@
+import { userStoppedSql } from "./trigger-history-read.ts";
+import { latestWorkerResultSql, ordinaryWorkerSql } from "./group-status.ts";
 import { currentGroup } from "./task-groups.ts";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
@@ -59,9 +61,13 @@ interface EdgeRow {
   to_key: string;
 }
 
+type WorkerDetail = Pick<Extract<CompletedWorkItem, { kind: "worker" }>, "outcome" | "prUrl">;
+
 interface WorkerReportRow {
+  ordinary: number;
+  stopped: number;
   worker_id: WorkerId;
-  meta: string | null;
+  meta: string;
   text: string;
 }
 
@@ -162,42 +168,27 @@ function graphDetailsOf(
   return result;
 }
 
-function workerReportOutcome(row: WorkerReportRow | undefined): { outcome: "done" | "cancelled"; prUrl: string | null } {
-  if (row === undefined) return { outcome: "cancelled", prUrl: null };
-  let meta: Partial<WorkerMessageMeta> | null = null;
-  if (row.meta !== null) {
-    try {
-      meta = JSON.parse(row.meta) as Partial<WorkerMessageMeta>;
-    } catch {
-      meta = null;
-    }
+function workerReportOutcome(row: WorkerReportRow): WorkerDetail {
+  const meta = JSON.parse(row.meta) as WorkerMessageMeta;
+  if (meta.event !== "report") {
+    return { outcome: row.stopped === 1 ? "cancelled" : "failed", prUrl: null };
   }
-  const outcome: "done" | "cancelled" = meta?.status === "done" ? "done" : "cancelled";
-  if (typeof meta?.prUrl === "string" && meta.prUrl.trim() !== "") {
-    return { outcome, prUrl: meta.prUrl.trim() };
+  if (meta.status === "unformatted") {
+    return { outcome: row.ordinary && !meta.reviewFact && meta.summary !== "" ? "ended" : "cancelled", prUrl: null };
   }
+  const outcome = meta.status === "done" ? "done" : "cancelled";
+  if (typeof meta.prUrl === "string" && meta.prUrl.trim()) return { outcome, prUrl: extractReportPrUrl(meta.prUrl) };
   const parsed = parseWorkerReport(row.text);
-  const prUrl = parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : null;
-  return { outcome, prUrl };
+  return { outcome, prUrl: parsed.kind === "ok" ? extractReportPrUrl(parsed.report.pr) : null };
 }
 
-function workerDetailsOf(db: Db, workerIds: readonly WorkerId[]): Map<WorkerId, { outcome: "done" | "cancelled"; prUrl: string | null }> {
-  const result = new Map<WorkerId, { outcome: "done" | "cancelled"; prUrl: string | null }>();
+function workerDetailsOf(db: Db, workerIds: readonly WorkerId[]) {
+  const result = new Map<WorkerId, WorkerDetail>();
   if (workerIds.length === 0) return result;
   const rows = db.all<WorkerReportRow>(
-    `SELECT m.worker_id, m.meta, m.text
-       FROM messages m
-      WHERE m.kind = 'worker'
-        AND m.worker_id IN (SELECT value FROM json_each(?))
-        AND json_valid(m.meta)
-        AND json_extract(m.meta, '$.event') = 'report'
-        AND m.id = (
-          SELECT MAX(m2.id) FROM messages m2
-           WHERE m2.kind = 'worker'
-             AND m2.worker_id = m.worker_id
-             AND json_valid(m2.meta)
-             AND json_extract(m2.meta, '$.event') = 'report'
-        )`,
+    `SELECT m.worker_id, m.meta, m.text, ${ordinaryWorkerSql} ordinary, ${userStoppedSql} stopped
+       FROM workers w JOIN messages m ON ${latestWorkerResultSql}
+      WHERE w.id IN (SELECT value FROM json_each(?))`,
     JSON.stringify(workerIds),
   );
   for (const row of rows) result.set(row.worker_id, workerReportOutcome(row));

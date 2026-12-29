@@ -889,7 +889,7 @@ export type CompletedWorkItem =
       workerGroup?: string;
       taskGroup?: TaskGroup;
       title: string;
-      outcome: "done" | "cancelled";
+      outcome: "done" | "cancelled" | "ended" | "failed";
       finishedAt: number;
       prUrl: string | null;
     };

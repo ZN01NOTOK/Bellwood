@@ -30,7 +30,7 @@ export interface RoleMetaSummary {
 }
 
 export interface RecentWorkerStatusView {
-  readonly iconStatus: WorkStatus;
+  readonly iconStatus: WorkStatus | null;
   readonly stateText: string | null;
   readonly stateTone: "neutral" | "warn" | "danger" | "success";
 }
@@ -182,7 +182,9 @@ export function recentWorkerStatusView(worker: WorkerRoleRecentWorker): RecentWo
   const cached = workerStatusCache.get(worker);
   if (cached !== undefined) return cached;
   let result: RecentWorkerStatusView;
-  if (worker.reportStatus === "gave_up") {
+  if (worker.reportStatus === "unformatted") {
+    result = { iconStatus: null, stateText: worker.natural === false ? "Invalid report" : "Reported", stateTone: "neutral" };
+  } else if (worker.reportStatus === "gave_up") {
     result = { iconStatus: "failed", stateText: "Gave up", stateTone: "danger" };
   } else if (worker.reportStatus === "problem") {
     result = { iconStatus: "waiting_pm", stateText: "Problem", stateTone: "warn" };
@@ -195,8 +197,8 @@ export function recentWorkerStatusView(worker: WorkerRoleRecentWorker): RecentWo
     result = { iconStatus: "done", stateText: "Done", stateTone: "success" };
   } else {
     result = {
-      iconStatus: "done",
-      stateText: worker.reportStatus === "unformatted" ? "Reported" : "Ended",
+      iconStatus: null,
+      stateText: "Ended",
       stateTone: "neutral",
     };
   }

@@ -154,8 +154,8 @@ export function findBoundTaskNode(
   return fallback;
 }
 
-export function completedWorkStatusOf(item: Pick<CompletedWorkItem, "outcome">): WorkStatus {
-  return item.outcome === "cancelled" ? "cancelled" : "done";
+export function completedWorkStatusOf(item: Pick<CompletedWorkItem, "outcome">): WorkStatus | null {
+  return item.outcome === "ended" ? null : item.outcome;
 }
 
 export function graphProgressOf(graph: Pick<TaskGraph, "nodes">): GraphProgress {

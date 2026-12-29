@@ -63,8 +63,9 @@ export function groupFact(workers: readonly WorkerEntry[], status: WorkStatus | 
 }
 
 /** A Worker that is over, wherever it is listed. The check is only for one that says its work is done. */
-export function overFact(report: GroupReport | null | undefined, failure: WorkerFailure | undefined, outcome: "ended" | "done" | "cancelled", time: string): RowFact {
-  if (reportStatus(report, failure, outcome) === "failed") return { state: "error", end: failureOf(report, failure) };
+export function overFact(report: GroupReport | null | undefined, failure: WorkerFailure | undefined, outcome: "ended" | "done" | "cancelled" | "failed", time: string): RowFact {
+  if (outcome === "cancelled" && failure) return { end: "Cancelled" };
+  if (outcome === "failed" || reportStatus(report, failure, outcome) === "failed") return { state: "error", end: failureOf(report, failure) };
   if (outcome === "cancelled") return { end: "Cancelled" };
   return report?.status === "done" && report.reportedVerdict !== "FAIL" ? { state: "done", end: time } : { end: time };
 }

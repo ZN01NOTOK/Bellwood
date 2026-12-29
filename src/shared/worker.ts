@@ -235,9 +235,13 @@ function stripOffGraphDoneTail(workerId: WorkerId, body: string): { body: string
   return tail ? { body: body.slice(0, -(tail.length + 2)), tail } : { body, tail: null };
 }
 
-export function unwrapWorkerReportText(worker: { id: WorkerId; title: string }, text: string): string {
+export function reportContent(worker: { id: WorkerId; title: string }, text: string): string {
   const header = reportHeaders(worker.id, worker.title).find((prefix) => text.startsWith(`${prefix}\n\n`));
-  let body = header === undefined ? text : text.slice(header.length + 2);
+  return header === undefined ? text : text.slice(header.length + 2);
+}
+
+export function unwrapWorkerReportText(worker: { id: WorkerId; title: string }, text: string): string {
+  let body = reportContent(worker, text);
   if (GRAPH_WAIT_ENVELOPE_HEAD.test(body)) {
     body = body.replace(GRAPH_WAIT_ENVELOPE_HEAD, "").replace(GRAPH_WAIT_ENVELOPE_TAIL, "");
   }
@@ -357,8 +361,20 @@ function sliceChars(text: string, maxChars: number): string {
 }
 
 /** Projects an oversized PM-delivered Worker report to stay bounded without mutating the full report stored in SQLite. */
-export function projectDeliveredWorkerReport(text: string, worker: { id: WorkerId; title: string }, reportNumber?: number): string {
+export function projectDeliveredWorkerReport(text: string, worker: { id: WorkerId; title: string; natural?: boolean }, reportNumber?: number): string {
   if ([...text].length <= PM_DELIVERED_WORKER_REPORT_MAX_CHARS) return text;
+  const index = reportNumber === undefined ? "" : ` ${reportNumber}`;
+  const readFull = `需要看全文运行 ${HUB_COMMAND} worker show ${worker.id} --report${index}`;
+  if (worker.natural) {
+    const body = reportContent(worker, text);
+    const prefix = text.slice(0, text.length - body.length);
+    const chars = [...body];
+    const hint = (n: number) => `\n…（省略 ${n} 字，${readFull}）…\n`;
+    const space = PM_DELIVERED_WORKER_REPORT_MAX_CHARS - [...prefix + hint(chars.length)].length;
+    const keep = Math.max(0, Math.min(space, PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS));
+    return prefix + chars.slice(0, Math.ceil(keep / 2)).join("") + hint(chars.length - keep)
+      + chars.slice(chars.length - Math.floor(keep / 2)).join("");
+  }
   const { header, waitHead, payload, waitTail } = splitWorkerReportEnvelope(worker, text);
   const headParts = [header, waitHead].filter((part): part is string => part !== null);
   const tailParts = waitTail === null ? [] : [waitTail];
@@ -366,8 +382,6 @@ export function projectDeliveredWorkerReport(text: string, worker: { id: WorkerI
     headParts.reduce((n, s) => n + [...s].length + 2, 0) +
     tailParts.reduce((n, s) => n + [...s].length + 2, 0);
   const parsed = parseWorkerReport(payload);
-  const index = reportNumber === undefined ? "" : ` ${reportNumber}`;
-  const readFull = `需要看全文运行 ${HUB_COMMAND} worker show ${worker.id} --report${index}`;
 
   if (parsed.kind !== "ok") {
     const totalChars = [...payload.trim()].length;
@@ -449,11 +463,13 @@ export function workerLineText(line: {
   status: WorkerLineStatus | null;
   summary: string | null;
   readonly: boolean;
+  natural?: boolean;
 }): string {
+  const fallback = line.natural ? "已交回" : UNFORMATTED_LABEL;
   const state =
     line.event === "report"
       ? line.status === null || line.status === "unformatted"
-        ? UNFORMATTED_LABEL
+        ? fallback
         : WORKER_REPORT_STATUS_LABELS[line.status]
       : EVENT_LABELS[line.event];
   const suffix = line.event === "started" && line.readonly ? "（只读）" : "";

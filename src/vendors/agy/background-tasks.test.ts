@@ -279,6 +279,7 @@ describe("agy 1.5.24 ACP wire lifecycle for background run_command", () => {
     expect(flushed.text).toBe("WAITING");
     const bgState = await h.waitForSession((s) => s.activity === "background");
     expect(bgState.step).toBeNull();
+    expect(bgState.toolActivity).toMatchObject({ background: 1, total: 0, items: [{ fact: { action: "command" }, background: true }] });
 
     writeFileSync(gateFile, "ok", "utf8");
     await h.waitFor("turn.ended");

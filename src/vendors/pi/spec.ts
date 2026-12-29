@@ -107,6 +107,7 @@ export default defineVendor({
   },
   handover: { transcriptPortable: true },
   tools: {
+    activity: "running",
     actions: {
       bash: "command",
       powershell: "command",

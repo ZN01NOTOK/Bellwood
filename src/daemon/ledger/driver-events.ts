@@ -189,7 +189,8 @@ export function createDriverEventDrain(options: DriverEventDrainOptions) {
       const tail = queue.items.at(-1);
       if (tail && "event" in tail && tail.event.type === event.type && intermediate(tail.event) && sameUpdate(tail.event, event)) {
         const regresses = event.toolUses != null && tail.event.toolUses != null && event.toolUses < tail.event.toolUses;
-        if (!regresses && event.at >= tail.event.at) tail.event = { ...tail.event, ...event, startedAt: tail.event.startedAt ?? event.startedAt };
+        if (!regresses && event.at >= tail.event.at) tail.event = { ...tail.event, ...event, startedAt: tail.event.startedAt ?? event.startedAt,
+          ...(tail.event.percent !== undefined && { percent: Math.max(tail.event.percent, event.percent ?? 0) }) };
         return;
       }
       if (queue.items.length >= MAX_PENDING_DRIVER_EVENTS_PER_SESSION - 1) return;

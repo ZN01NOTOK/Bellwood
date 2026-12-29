@@ -123,6 +123,7 @@ export default defineVendor({
   },
   handover: { transcriptPortable: false },
   tools: {
+    activity: "running",
     actions: {
       Bash: "command",
       bash: "command",

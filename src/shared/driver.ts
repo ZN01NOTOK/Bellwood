@@ -1,4 +1,4 @@
-import type { Outcome, ToolFact } from "./tool-activity.ts";
+import type { LiveActivity, Outcome, ToolFact } from "./tool-activity.ts";
 import type { AgendaFooter } from "./pm-agenda.ts";
 import type { MemoryOwnerKey, WorkerRoleId } from "./memory.ts";
 import type { ComposerCommand } from "./api.ts";
@@ -197,6 +197,10 @@ export interface AgentThinkingDoneEvent extends DriverEventBase, SubtaskField {
 }
 
 export interface ToolUpdate extends DriverEventBase, SubtaskField {
+  fact?: ToolFact;
+  proposed?: boolean;
+  phase?: LiveActivity["phase"];
+  percent?: number;
   type: "agent.tool_update";
   startedAt?: number;
   toolUseId?: string;
@@ -218,6 +222,8 @@ export interface AgentToolResultEvent extends DriverEventBase, SubtaskField {
 }
 
 export interface AgentToolEvent extends DriverEventBase, SubtaskField {
+  childSession?: string;
+  delegates?: boolean;
   fact?: ToolFact;
   type: "agent.tool";
   uuid: string;

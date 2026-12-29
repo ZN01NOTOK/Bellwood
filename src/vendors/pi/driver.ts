@@ -51,6 +51,7 @@ import {
   onMessageUpdate,
   onToolExecutionEnd,
   onToolExecutionStart,
+  onToolExecutionUpdate,
 } from "./events.ts";
 import {
   buildAbortLine,
@@ -494,6 +495,9 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
         return;
       case "tool_execution_start":
         onToolExecutionStart(this.#host, st, obj, at);
+        return;
+      case "tool_execution_update":
+        onToolExecutionUpdate(this.#host, st, obj, at);
         return;
       case "tool_execution_end":
         onToolExecutionEnd(this.#host, st, obj, at);

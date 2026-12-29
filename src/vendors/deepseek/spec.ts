@@ -93,6 +93,7 @@ export default defineVendor({
   },
   handover: { transcriptPortable: false },
   tools: {
+    activity: "running",
     actions: {
       bash: "command",
       pwsh: "command",

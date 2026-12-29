@@ -1,5 +1,5 @@
 import type { LiveActivity, ToolFact, ToolRecord } from "../../../../shared/tool-activity.ts";
-import { activityFile, publicFact, toolIdentifier, toolUseCount } from "../../../../shared/tool-activity.ts";
+import { activityFile, publicFact, toolPercent, toolPhase, toolIdentifier, toolUseCount } from "../../../../shared/tool-activity.ts";
 import { systemNoticeText, workerEventOf } from "../../../../shared/index.ts";
 import type { Message } from "../../../../shared/index.ts";
 import { workerLineParts } from "../../../format.ts";
@@ -41,11 +41,16 @@ export function liveText(item: LiveActivity) {
     if (fact.action === "read" || fact.action === "write" || fact.action === "edit") {
       return "Preparing to " + fact.action + " " + (fact.target ?? "file");
     }
+    if (fact.action === "open" || fact.action === "find") return "Web access requested";
     if (fact.action === "tool" && fact.name && toolAction(fact.name) === "subagent") return "Subagent requested";
     return actionText(fact, true) + " requested";
   }
   const count = toolUseCount(item.toolUses);
-  const label = actionText(item.fact, false);
+  const phase = toolPhase(item.phase);
+  const percent = toolPercent(item.percent);
+  const action = actionText(item.fact, false);
+  const label = phase ? action + " (" + phase + ")" : action;
+  if (percent !== undefined) return label + " " + percent + "%";
   return count === null ? label : label + " (" + count + (count === 1 ? " tool call)" : " tool calls)");
 }
 

@@ -47,6 +47,61 @@ describe("Worker inventory from the ledger", () => {
   const start = (title: string, vendor: "claude" | "codex" = "claude") =>
     f.hub("worker.start", { title, task: "Review work", vendor, noWorktree: true }).data.worker.id;
 
+  it("keeps a side chat visible without projecting its checklist as task progress", () => {
+    const { workerId, conversationId } = f.ledger.startSideChat({ pmId: f.pm.pm.id, clientId: "side" });
+    const sessionId = f.sessionOf(workerId);
+    f.emit(workerId, { type: "turn.started", at: f.now() });
+    f.ledger.hubCall(sessionId, "checklist", { kind: "set", titles: ["Private step"] });
+    const chat = f.ledger.snapshot().conversations.find(c => c.conversation.id === conversationId)!;
+    expect(chat.messages.some(message => message.kind === "checklist")).toBe(true);
+    expect(chat).not.toHaveProperty("progress");
+    const show = f.hub("worker.show", { workerId });
+    expect(show.data.worker.kind).toBe("side_chat");
+    expect(show.text).not.toContain("Private step");
+    expect(show.data.worker).not.toHaveProperty("progress");
+    const list = f.hub("worker.list", {});
+    expect(list.data.workers.find(worker => worker.id === workerId)).toMatchObject({ kind: "side_chat" });
+    expect(list.text).not.toContain("1/1");
+    expect(list.data.workers[0]).not.toHaveProperty("progress");
+  });
+
+  it("shows the latest checklist by turn even at identical timestamps", () => {
+    const workerId = start("Check");
+    const show = () => f.hub("worker.show", { workerId });
+    const update = (uuid: string, title: string) => f.emit(workerId, {
+      type: "agent.checklist", uuid, at: f.now(), update: { kind: "replace", items: [
+        { id: "a", status: "completed", title: "First" },
+        { id: "b", status: "in_progress", title },
+      ] },
+    });
+    f.begin(workerId);
+    expect(show().data.worker).not.toHaveProperty("progress");
+    expect(show().text).not.toContain("进度：");
+    update("one", "Old");
+    expect(show().text).toContain("进度：第 2/2 项「Old」");
+    f.end(workerId);
+    expect(show().text).toContain("停在第 2/2 项");
+    f.hub("worker.send", { workerId, text: "Continue" });
+    f.begin(workerId);
+    update("one", "Replay");
+    expect(show().text).toContain("Old」（上一轮留下的）");
+    expect(show().data.worker.progress?.fromTurn).toBe("previous");
+    const previous = f.hub("worker.list", {});
+    expect(previous.text).not.toContain("2/2");
+    expect(previous.data.workers[0]?.progress?.fromTurn).toBe("previous");
+    update("two", "New");
+    update("three", "Latest");
+    const progress = { current: "Latest", done: 0, total: 1, updatedAt: f.now(), fromTurn: "current" };
+    expect(show().data.worker.progress).toEqual(progress);
+    const list = f.hub("worker.list", {});
+    expect(list.data.workers[0]?.progress).toEqual(progress);
+    expect(list.text).toContain("1/1");
+    expect(list.text).not.toContain("Latest");
+    expect(f.ledger.snapshot().conversations.find(c => c.workerId === workerId)?.progress).toEqual(progress);
+    f.hub("worker.end", { workerId });
+    expect(show().text).toContain("停在第 1/1 项「Latest」");
+  });
+
   it("takes the latest finished outcome from each session and omits unstarted sessions", () => {
     const a = start("A"), b = start("B"), c = start("C");
     f.begin(a); f.end(a);

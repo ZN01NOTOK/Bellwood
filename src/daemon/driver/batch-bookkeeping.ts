@@ -124,7 +124,6 @@ export function readBatchFacts<TProc extends BaseProc<any>, TBatch extends BaseB
 ): T {
   try { return read(); } catch (error) {
     restoreDroppedBatch(st, batch);
-    if (batch.riders) st.pending.unshift(...batch.riders);
     throw error;
   }
 }
@@ -240,9 +239,6 @@ export function releaseUntakenBatches<
     const cancelled = cause === "user_stop" && batch.source === "user";
     batch.released = cancelled ? "cancelled" : "requeued";
     if (cancelled) {
-      for (const rider of batch.riders ?? []) {
-        for (const id of rider.messageIds) st.written.delete(id);
-      }
       batch.notes.persona?.restore();
       batch.notes.preamble?.restore();
     } else {

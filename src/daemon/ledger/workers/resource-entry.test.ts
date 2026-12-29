@@ -105,6 +105,7 @@ function endFixture(complete = true) {
   const prepareLaunch = async () => { throw new Error("Unexpected launch"); };
   const options = { workerExit: exit, store, executablePath: "unused", prepareLaunch, onSessionQuiescent: exit.recheck };
   class Driver extends ClaudeDriver {
+    protected override async pump() {}
     closing() {
       const st = this.state(sessionId);
       let finish!: () => void;
@@ -117,7 +118,7 @@ function endFixture(complete = true) {
   const driver = createMultiVendorDriver({ store, drivers: { claude: vendor } });
   exit.setDriver(driver);
   const deliver = (executionId = e.executionId, id = f.messageOf(workerId)) =>
-    driver.send(sessionId, { messageIds: [id], executionId, source: "system", rider: true, text: "reminder" });
+    driver.send(sessionId, { messageIds: [id], executionId, source: "system", text: "pending" });
   const revoke = vi.fn();
   const reap = vi.fn(async () => ({ complete }));
   const sessionTmp = createSessionTmpStore({ ledgerFile: join(f.root, "state", "session-tmp.json"), tmpRoot: f.root });
@@ -922,17 +923,12 @@ it("does not authorize an old checkout or callback with the next execution", asy
   expect(listActions(f.db).filter(a => a.type === "session.start")).toEqual([]);
 });
 
-it("does not carry a rider or unbound input across executions", () => {
+it("does not carry unbound input across executions", () => {
   const e = ready();
-  f.emit(e.workerId, { type: "agent.tool", name: "Edit", uuid: "edit", toolUseId: "edit", input: {}, at: f.now(), executionId: e.executionId });
-  const rider = listActions(f.db).find(a => a.type === "session.send" && a.params.rider);
-  if (rider?.type !== "session.send") throw new Error("Missing rider");
-  expect(rider.params.executionId).toBe(e.executionId);
   const old = entries(e).post();
   f.db.run("UPDATE messages SET meta=NULL WHERE id=?", old);
   release(e);
   const next = entries(e).pm();
-  expect(f.ledger.getMessage(rider.params.messageId)?.status).toBe("stopped");
   expect(f.ledger.getMessage(old)?.status).toBe("stopped");
   expect(f.ledger.getMessage(next)?.status).toBe("queued");
   expect(sendAction(next).params.executionId).not.toBe(e.executionId);
@@ -1341,7 +1337,7 @@ it("waits for competing exclusivity and a real driver before releasing", async (
   expect(exit.read(e).state).toBe("confirmed");
 });
 
-it("allows a checklist rider to expire after an actual turn, even with its send pending", async () => {
+it("releases after an edit without waiting for checklist input", async () => {
   const e = ready(start("first", { vendor: "codex" }));
   connectCodex();
   const id = entries(e).pm();
@@ -1351,14 +1347,11 @@ it("allows a checklist rider to expire after an actual turn, even with its send 
     f.emit(workerId, { type, messageIds: [id], at, executionId });
   }
   f.emit(workerId, { type: "agent.tool", name: "Edit", uuid: "tool", toolUseId: "tool", input: {}, at, executionId });
-  const rider = listActions(f.db).find(a => a.type === "session.send" && a.params.rider);
-  if (rider?.type !== "session.send") throw new Error("Missing reminder");
   f.end(workerId, { executionId });
   await f.ledger.settleDriverEvents!();
   await flush();
   expect(exit.read(e).state).toBe("busy");
   const action = sendAction(id);
-  f.db.run("UPDATE actions SET next_attempt_at=? WHERE id=?", at + 1000, rider.id);
   const executor = createActionExecutor(f.db, f.ledger, { checkAction: exit.gate.checkAction, now: f.now });
   executor.register("session.send", row => {
     expect(row.id).toBe(action.id);
@@ -1373,9 +1366,7 @@ it("allows a checklist rider to expire after an actual turn, even with its send 
     await done;
     await flush();
     expect(exit.read(e).state).toBe("confirmed");
-    expect(f.ledger.getMessage(rider.params.messageId)?.status).toBe("queued");
     const next = entries(e).post();
-    expect(f.ledger.getMessage(rider.params.messageId)?.status).toBe("stopped");
     expect(sendAction(next).params.executionId).not.toBe(e.executionId);
   } finally {
     await executor.stop();

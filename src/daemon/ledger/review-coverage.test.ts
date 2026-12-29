@@ -8,7 +8,6 @@ import { listActions } from "../actions/index.ts";
 import { makeHarness } from "../driver/test-helpers.ts";
 import { addWorktree } from "../git/git.ts";
 import { createReviewVerifyHandler, createWorktreeCreateHandler } from "../handlers.ts";
-import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
 import { createLedger } from "./ledger.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
@@ -61,9 +60,6 @@ function playTurn(workerId: number, steps: string) {
       read.push(...messageIds);
       f.emit(workerId, { type: "message.delivered", messageIds, midTurn: true, at });
       f.emit(workerId, { type: "message.processing", messageIds, midTurn: true, at });
-    } else if (kind === "remind") {
-      for (const call of [uuid, uuid + "b"]) f.emit(workerId, { type: "agent.tool", uuid: call, toolUseId: call, name: "Bash", input: { command: "ls" }, at });
-      sent[name] = f.db.get<{ id: number }>(`SELECT id FROM messages WHERE ${CHECKLIST_REMINDER_SQL}`)!.id;
     } else if (kind === "tool") f.emit(workerId, { type: "agent.tool", uuid, toolUseId: uuid, name: "Read", input: {}, at });
     else if (kind === "checklist") {
       f.emit(workerId, { type: "agent.checklist", uuid, update: { kind: "replace", items: [{ id: "1", title: "Check", status: "completed" }] }, at });
@@ -83,8 +79,6 @@ const reportLines = (workerId: number) => f.db.all<{ id: number; status: string;
 it.each([
   ["PASS", "PASS"],
   ["PASS, tool, checklist", "PASS"],
-  ["remind a, PASS", "PASS"],
-  ["remind a, PASS, read a", "PASS"],
   ["pm a, read a, PASS", "PASS"],
   ["pm a, user b, read a, read b, PASS", "PASS"],
   ["PASS, pm a, read a, FAIL", "FAIL"],

@@ -78,6 +78,7 @@ import type {
   PersonaView,
   LaunchContext,
   WorkerRecord,
+  WorkerProgress,
   WorkerMessageMeta,
   WorktreeCreateParams,
   WorktreeTask,
@@ -944,7 +945,9 @@ describe("M3：hub 命令按角色放行", () => {
 
   it("worker.* 的参数", () => {
     expectTypeOf<HubData<"worker.start">>().toEqualTypeOf<{ worker: WorkerRecord; queue?: WorkerQueueState; dispatch?: { groupId: number; workerId: number; included: number[]; requestId: string; replayed: boolean } }>();
-    expectTypeOf<HubData<"worker.list">>().toEqualTypeOf<{ workers: WorkerRecord[] }>();
+    type QueriedWorker = WorkerRecord & { progress?: WorkerProgress };
+    expectTypeOf<HubData<"worker.list">>().toEqualTypeOf<{ workers: QueriedWorker[] }>();
+    expectTypeOf<HubData<"worker.show">["worker"]>().toEqualTypeOf<QueriedWorker>();
   });
 });
 

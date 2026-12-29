@@ -7,6 +7,14 @@ export type ChecklistStatus = (typeof CHECKLIST_STATUSES)[number];
 
 export const CHECKLIST_MESSAGE_KIND = "checklist" satisfies MessageKind;
 
+export interface WorkerProgress {
+  current: string | null;
+  done: number;
+  total: number;
+  updatedAt: number;
+  fromTurn: "current" | "previous";
+}
+
 export interface ChecklistItem {
   id: string;
   title: string;

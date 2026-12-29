@@ -1,3 +1,4 @@
+import type { WorkerProgress } from "./checklist.ts";
 import type { IdleGroupChange, TaskGroup, WorkQuery, WorkCapabilities } from "./task-groups.ts";
 import type {
   Conversation,
@@ -238,6 +239,7 @@ export interface ConversationSnapshot {
   workerEnded?: boolean;
   workerLine?: WorkerLineSummary;
   workerBranch?: string | null;
+  progress?: WorkerProgress;
   workerWorkspace?: WorkerWorkspace;
   workerKind?: WorkerKind;
   workerGroup?: string;

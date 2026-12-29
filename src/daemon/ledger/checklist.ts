@@ -86,13 +86,11 @@ export function createLedgerChecklist({ db, now }: LedgerContext, insert: Insert
     });
   };
 
-  const fromHub = (p: Pending, session: AgentSessionRow, request: HubChecklistRequest): AgentChecklistEvent => {
+  const fromHub = (p: Pending, session: AgentSessionRow, request: HubChecklistRequest): void => {
     if (!isOpen(session)) throw fail("conflict", "会话已关闭，不能更新进度清单");
     const result = hubChecklistUpdate(request, current(session.id));
     if (!result.ok) throw fail("invalid", result.error);
-    const event: AgentChecklistEvent = { type: "agent.checklist", uuid: randomUUID(), update: result.update, at: now() };
-    apply(p, session, event);
-    return event;
+    apply(p, session, { type: "agent.checklist", uuid: randomUUID(), update: result.update, at: now() });
   };
 
   const endTurn = (sessionId: SessionId): void => {

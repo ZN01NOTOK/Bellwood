@@ -33,7 +33,6 @@ SELECT * FROM actions
 WHERE status = 'pending' AND next_attempt_at <= ?
 ORDER BY CASE
   WHEN type = 'session.start' THEN 0
-  WHEN type = 'session.send' AND (CASE WHEN json_valid(params) THEN json_extract(params, '$.rider') END) = 1 THEN 1
   WHEN type = 'session.send' AND (CASE WHEN json_valid(params) THEN json_extract(params, '$.recovery') END) = 1 THEN 2
   WHEN type = 'session.send' AND json_valid(params) THEN 3 + coalesce((
     SELECT ${PM_PRIORITY} FROM messages m JOIN agent_sessions s ON s.id=m.session_id

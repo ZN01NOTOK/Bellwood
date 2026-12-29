@@ -17,7 +17,6 @@ import { rollbackRestartMemoryRemindersIn, runMemoryAuditTick, syncPmMemoryAudit
 import { createMemoryStore, type MemoryStore } from "../memory/store.ts";
 import { createMemoryEnvStore, type MemoryEnvStore } from "../memory/env-store.ts";
 import { isChecklistToolCall } from "./checklist.ts";
-import { createChecklistReminders } from "./checklist-reminders.ts";
 import type { WorktreeBranchProbe } from "../git/worktree-branch.ts";
 import { createLedgerBranchSync } from "./workers/branch-sync.ts";
 import { isSystemMessageCurrent } from "./notice-currency.ts";
@@ -395,9 +394,8 @@ function settleEndedWorkersAfterRestartIn(deps: EndedSettlementDeps, p: Pending)
 
 function createSessionStateRefresh(
   { db, now, write }: LedgerContext,
-  { messages, reminders, sessions, turns, workers }: {
+  { messages, sessions, turns, workers }: {
     messages: ReturnType<typeof createLedgerMessages>;
-    reminders: ReturnType<typeof createChecklistReminders>;
     sessions: ReturnType<typeof createLedgerSessions>;
     turns: ReturnType<typeof createLedgerTurns>;
     workers: ReturnType<typeof createLedgerWorkers>;
@@ -414,8 +412,7 @@ function createSessionStateRefresh(
         ) ?? null;
     const ended = session !== null && (session.status === "ended" || worker?.status === "ended");
     if (ended) {
-      messages.stopChecklistReminderIn(p, id);
-      p.after.push(() => { reminders.forget(id); messages.checklist.forget(id); workers.forgetRoleDispatchReminder(id); });
+      p.after.push(() => { messages.checklist.forget(id); workers.forgetRoleDispatchReminder(id); });
       if (session.role === "worker") workers.clearEndedSessionIn(p, session);
       else db.run("DELETE FROM session_background_tasks WHERE session_id = ?", id);
       if (session.status === "ended" && session.pid === null) {
@@ -541,13 +538,12 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   const dataHome = options.dataHome ?? dirname(options.pmHomeRoot);
   const files = buildLedgerFiles(options, userHome, dataHome);
   const taskGraphManual = (sessionId: SessionId) => taskGraphManualNote(files.launchDir, sessionId);
-  const reminders = createChecklistReminders(ctx);
   const stopSettlement = createStopSettlement({
     hasPendingDriverEvents: (id) => driverEvents.hasPending(id),
     hasPendingTurnCompletions: (id) => completions.blocksSend(id),
     settleNow: (id, stopId) => settleStoppedSession(ctx, { sessions, messages, turns, workers }, id, stopId),
   });
-  const sessions = createLedgerSessions(ctx, (id) => { reminders.forget(id); messages.checklist.forget(id); stopSettlement.forget(id); workers.forgetRoleDispatchReminder(id); }, (id) => turns.runningTurnOf(id)?.id ?? null, options.onStopSettled);
+  const sessions = createLedgerSessions(ctx, (id) => { messages.checklist.forget(id); stopSettlement.forget(id); workers.forgetRoleDispatchReminder(id); }, (id) => turns.runningTurnOf(id)?.id ?? null, options.onStopSettled);
   const { sessionState } = sessions;
   const sentFiles = createLedgerSentFiles(db, {
     sentFilesDir: options.sentFilesDir ?? join(dataHome, "sent-files"),
@@ -573,7 +569,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     nextStopId: stopSettlement.nextStopId,
     stopTakenInput: (p, id, source) => turns.stopInputIn(p, id, source),
     turns: () => turns,
-    onHubChecklist: (p, session, event) => reminders.observe(p, session, event),
   });
   ctx.beforeCommit = p => reconcileTriggerWakesIn(ctx, messages, p);
   const steps = createLedgerSteps(ctx);
@@ -685,10 +680,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     write((p) => {
       const scoped = scopeDriverEvent(session.id, event, messages.getMessage, turns.runningTurnOf);
       if (scoped === null) return;
-      if (scoped.type === "agent.tool" && isChecklistToolCall(scoped.name)) {
-        reminders.observe(p, session, scoped);
-        return;
-      }
+      if (scoped.type === "agent.tool" && isChecklistToolCall(scoped.name)) return;
       if (scoped.type === "message.processing" || scoped.type === "turn.started" || scoped.type === "session.started") turns.afterDriverEvent(p, session, scoped);
       const exited = scoped.type === "session.exited" || scoped.type === "driver.error" ? turns.settleExit(p, session, scoped) : null;
       const stopSource = exited?.turn.stopSource ?? (scoped.type === "session.exited" ? sessions.pendingStopSource(session.id) : null);
@@ -701,7 +693,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
         const turnId = scoped.type === "agent.tool_result" ? null : turns.runningTurnOf(session.id)?.id ?? null;
         tools.afterDriverEvent(session, turnId, scoped);
       }
-      if (result !== "duplicate_tool") reminders.observe(p, session, scoped);
       loadedSkills.afterDriverEvent(session, scoped);
       workers.afterDriverEvent(p, session, scoped, stopSource);
       handover.afterDriverEvent(p, session, scoped);
@@ -713,7 +704,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   };
 
   const completions = createTurnCompletionLedger(ctx, {
-    apply: createTurnReceiptSettlement(db, { workerExit: ctx.workerExit, reportHealthIn, turns, messages, reminders, workers, handover, triggers, projectCatalog, maybeFallbackIn: fallback.maybeFallbackIn }),
+    apply: createTurnReceiptSettlement(db, { workerExit: ctx.workerExit, reportHealthIn, turns, messages, workers, handover, triggers, projectCatalog, maybeFallbackIn: fallback.maybeFallbackIn }),
     onSettled: (receipt) => { driverEvents.onSettled(receipt); if (!closing.signal.aborted) stopSettlement.onSessionDrained(receipt.sessionId); },
     onOverflow: (sessionId) => onTurnCompletionOverflow(ctx, sessionId),
   });
@@ -794,7 +785,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       const session = getAgentSession(db, sessionId);
       return session === null ? [] : sentFiles.filesForArgs(session, args, signal === undefined ? closing.signal : AbortSignal.any([closing.signal, signal]));
     },
-    refreshSessionState: createSessionStateRefresh(ctx, { messages, reminders, sessions, turns, workers }),
+    refreshSessionState: createSessionStateRefresh(ctx, { messages, sessions, turns, workers }),
     recoverAfterRestart() {
       completions.recover();
       if (ctx.workerExit) write(p => retireInterrupted(ctx, p));
@@ -948,7 +939,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     clearVendorRateLimitRejections: sessions.clearVendorRateLimitRejections,
     close(): void {
       void triggerChecks.stop();
-      closing.abort(); ctx.workerExit?.stopLaunching(); stopSettlement.close(); driverEvents.close(); completions.close(); reminders.close(); workers.closeLifecycles();
+      closing.abort(); ctx.workerExit?.stopLaunching(); stopSettlement.close(); driverEvents.close(); completions.close(); workers.closeLifecycles();
     },
   };
 }

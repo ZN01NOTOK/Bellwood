@@ -29,7 +29,6 @@ export function retireObsolete(ctx: LedgerContext, p: Pending, messages: LedgerM
   return true;
 }
 
-// A rider can still be queued after its execution closes. Never attach it to a later turn.
 export function retirePreviousInputs(db: Db, p: Pending, previous: { sessionId: number; workerId: number }, restart = false) {
   for (const row of db.all<MessageDbRow>(
     `UPDATE messages SET status='stopped', failure_reason=NULL WHERE session_id=?

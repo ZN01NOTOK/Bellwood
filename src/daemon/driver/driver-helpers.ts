@@ -30,7 +30,6 @@ export interface PendingEntry extends Pick<DriverSendInput, "admitNotice" | "fir
   text: string;
   prefixes: string[];
   resend: boolean;
-  rider?: true;
   afterStopEpoch?: number;
 }
 
@@ -94,8 +93,7 @@ export interface BaseBatch {
   processing: boolean;
   midTurn?: boolean;
   source: MessageSource;
-  riders?: PendingEntry[];
-  entries?: PendingEntry[];
+  notice?: PendingEntry;
   stopped?: boolean;
   released?: "cancelled" | "requeued" | null;
 }
@@ -207,7 +205,7 @@ export function createBaseSessionState<TProc extends BaseProc<any>, TBatch exten
   };
 }
 
-export interface PendingBatchParts extends Pick<BaseBatch, "messageIds" | "source" | "riders" | "entries"> {
+export interface PendingBatchParts extends Pick<BaseBatch, "messageIds" | "source" | "notice"> {
   body: { prefixes: string[]; text: string };
   command: boolean;
 }
@@ -218,19 +216,16 @@ export interface DriverHealthSnapshot {
 }
 
 export function entryParts(entry: PendingEntry): { prefixes: string[]; text: string } {
-  return { prefixes: entry.resend && !entry.rider ? [RESEND_NOTE, ...entry.prefixes] : entry.prefixes, text: entry.text };
+  return { prefixes: entry.resend ? [RESEND_NOTE, ...entry.prefixes] : entry.prefixes, text: entry.text };
 }
 
 export function flatEntryText(entry: PendingEntry): string {
   const text = [...entry.prefixes, entry.text].join("\n");
-  return entry.resend && !entry.rider ? `${RESEND_NOTE}\n\n${text}` : text;
+  return entry.resend ? `${RESEND_NOTE}\n\n${text}` : text;
 }
 
 /**
  * Queued user messages merge into one batch, but never across a command so ordering is preserved.
- * Riders never form a batch alone: with only riders pending this returns null. Otherwise every pending rider joins the
- * taken batch that is not a command, its message ids first and its text as a prefix ahead of the batch's own prefixes,
- * and leaves `remaining`. A command batch leaves riders queued for the batch after it.
  */
 export function takePendingBatch(
   pending: PendingEntry[],
@@ -240,7 +235,7 @@ export function takePendingBatch(
   let main: PendingEntry[];
   let command = false;
   let remaining: PendingEntry[];
-  const users = pending.filter((e) => e.source === "user" && !e.rider);
+  const users = pending.filter((e) => e.source === "user");
   if (users.length > 0) {
     const firstCommand = users.findIndex((e) => isCommand(e.text));
     command = firstCommand === 0;
@@ -248,26 +243,20 @@ export function takePendingBatch(
     remaining = pending.filter((e) => !main.includes(e));
     body = main.length === 1 ? entryParts(main[0]!) : mergeUserTexts(main.map(flatEntryText));
   } else {
-    const entry = pending.find((e) => !e.rider);
+    const entry = pending[0];
     if (entry === undefined) return null;
     main = [entry];
-    remaining = pending.filter((e) => e !== entry);
+    remaining = pending.slice(1);
     body = entryParts(entry);
   }
-  const riders = command ? [] : remaining.filter((e) => e.rider);
-  if (riders.length > 0) {
-    remaining = remaining.filter((e) => !e.rider);
-    body = { ...body, prefixes: [...riders.map(flatEntryText), ...body.prefixes] };
-  }
-  const entries = [...riders, ...main];
   return {
     remaining,
     taken: {
       body,
-      messageIds: entries.flatMap((e) => e.messageIds),
+      messageIds: main.flatMap((e) => e.messageIds),
       command,
       source: users.length > 0 ? "user" : "system",
-      ...(riders.length > 0 ? { riders, entries } : main[0]?.admitNotice ? { entries } : {}),
+      ...(main[0]?.admitNotice ? { notice: main[0] } : {}),
     },
   };
 }
@@ -365,5 +354,5 @@ export function shouldRetireProcessAfterTurn(
 }
 
 export function canSteerPastPending(pending: PendingEntry[], entry: PendingEntry): boolean {
-  return !pending.length || (entry.source === "user" && pending.every(e => e.source === "system" && !e.rider));
+  return !pending.length || (entry.source === "user" && pending.every(e => e.source === "system"));
 }

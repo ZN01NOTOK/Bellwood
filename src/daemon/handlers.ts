@@ -134,7 +134,7 @@ function waitsForRateLimitReset(
 }
 
 function canSendTo(message: Message | null, sessionId: number): message is Message {
-  return message !== null && message.sessionId === sessionId &&
+  return message !== null && !isChecklistReminder(message) && message.sessionId === sessionId &&
     (message.status === "queued" || message.status === "delivered" || message.status === "processing");
 }
 
@@ -339,11 +339,10 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     if (!canSendTo(message, sessionId)) return { kind: "done", skipped: true };
     if (stopStaleNotice(deps.ledger, message)) return { kind: "done", skipped: true };
     let result;
-    const rider = isChecklistReminder(message);
-    const input = source === "system" && !resend && !recovery && !rider
+    const input = source === "system" && !resend && !recovery
       ? pmInput(deps, message, sessionId, !!deps.driver.isBusy?.(sessionId)) : undefined;
     if (input?.delay) return { kind: "later", delayMs: input.delay, reason: "pm_notice" };
-    const interruptIfBusy = input?.user ? "decision" : (source === "user" && message.sender !== "system" && !resend && !recovery && !rider);
+    const interruptIfBusy = input?.user ? "decision" : (source === "user" && message.sender !== "system" && !resend && !recovery);
     const { prefixes, text } = input ?? deps.ledger.deliveryOf(message);
     try {
       if (deps.workerExit?.allowed(sessionId, undefined, action.params.executionId) === false) return { kind: "done", skipped: true };
@@ -363,7 +362,6 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
         ...(prefixes.length > 0 ? { prefixes } : {}),
         ...(resend ? { resend: true } : {}),
         ...(recovery ? { recovery: true } : {}),
-        ...(rider ? { rider: true } : {}),
         ...(interruptIfBusy ? { interruptIfBusy } : {}),
       });
     } catch (error) {
@@ -377,7 +375,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
       return { kind: "done", skipped: true };
     }
     if (stale()) return { kind: "done", skipped: true };
-    if (result.kind === "queued") return rider ? { kind: "done", skipped: true } : { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_busy" };
+    if (result.kind === "queued") return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_busy" };
     // The message was reclaimed while send was in flight, so its result is ignored.
     if (result.kind !== "written") return { kind: "done", skipped: true };
     const after = deps.ledger.getMessage(messageId);

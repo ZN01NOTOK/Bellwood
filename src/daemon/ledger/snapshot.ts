@@ -1,3 +1,4 @@
+import { workerProgress } from "./worker-progress.ts";
 import { currentGroup } from "./task-groups.ts";
 import type { ConversationSnapshot, ConversationsLookup } from "../../shared/api.ts";
 import type { AgentSessionRow, ConversationId, MessageKind, PmId, SessionState, TaskGraph, WorkerId, WorkerWorkspace } from "../../shared/domain.ts";
@@ -75,12 +76,15 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
             )
             .map((r) => r.id),
     );
+    const progress = workerProgress(db, workerConvIds);
     return rows.map((row) => {
       const conversation = toConversation(row);
       const workerLine = row.kind === "worker" ? workerLines.get(row.id) : undefined;
       const meta = row.kind === "worker" ? workerMeta.get(row.id) : undefined;
       const taskGroup = meta ? currentGroup(db, meta.workerId) : undefined;
+      const view = progress.get(row.id);
       const summary = {
+        ...(view ? { progress: view.progress } : {}),
         ...(meta !== undefined ? { workerId: meta.workerId } : {}),
         ...(ended.has(row.id) ? { workerEnded: true } : {}),
         ...(sideChats.has(row.id) ? { workerKind: "side_chat" as const } : {}),

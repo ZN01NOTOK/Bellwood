@@ -1,8 +1,9 @@
+import { workerProgress } from "./worker-progress.ts";
 import { currentGroup } from "./task-groups.ts";
 import { queueEntryOf, queueStateOf, queueStateText, queueWaitingLabel } from "./workers/queue-state.ts";
-import type { AgentSessionRow, ConversationId, SessionId, WorkerRecord } from "../../shared/domain.ts";
+import type { AgentSessionRow, ConversationId, SessionId } from "../../shared/domain.ts";
 import { formatCount } from "../../shared/count-format.ts";
-import type { HubArgs, HubResult, WorkerPrProbeResult } from "../../shared/hub.ts";
+import type { HubArgs, HubResult, WorkerPrProbeResult, WorkerQueryResult } from "../../shared/hub.ts";
 import type { HubCallContext } from "../../shared/ledger.ts";
 import { WORKER_LOG_DEFAULT_STEPS, WORKER_RETENTION_DAYS, WORKER_RETENTION_MAX_ENDED, WORKER_STALL_HINT_MS } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
@@ -139,10 +140,10 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
       worker.role_id === null
         ? undefined
         : db.get<{ name: string }>("SELECT name FROM worker_roles WHERE id = ?", worker.role_id)?.name;
-    const baseRecord = toWorkerRecord(worker) as WorkerRecord;
+    const baseRecord = toWorkerRecord(worker);
     const group = showGroups ? currentGroup(db, worker.id) : undefined;
     if (group) baseRecord.taskGroup = group;
-    const workerRecord = roleName === undefined ? baseRecord : { ...baseRecord, roleName };
+    const workerRecord: WorkerQueryResult = roleName === undefined ? baseRecord : { ...baseRecord, roleName };
     if (args.task === true && args.report !== undefined) throw fail("invalid", "--task 和 --report 只能用一个");
     const report = args.report === undefined ? null : reportText(worker, args.report);
     const result = workerRecord.review?.independent ? reviewEvidence(db, worker.id, report?.id) : undefined;
@@ -155,6 +156,8 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const data = { worker: workerRecord, ...(review ? { review } : {}) };
     if (args.task === true) return { text: worker.task, data };
     if (report) return { text: report.text, data };
+    const view = workerProgress(db, [worker.worker_conversation_id]).get(worker.worker_conversation_id);
+    if (view) workerRecord.progress = view.progress;
     const session = workerSession(worker);
     const live = liveOf(session.id);
     const purged = purgedNote(worker);
@@ -182,6 +185,11 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const alive = session.pid !== null;
     const quiet = session.lastEventAt === null ? "还没有过动静" : `最后一次有动静是 ${formatDuration(t - session.lastEventAt)} 前`;
     lines.push(`进程${alive ? "在跑" : "没在跑"}，${quiet}`);
+    if (view) {
+      const previous = view.progress.fromTurn === "previous" ? "（上一轮留下的）" : "";
+      const stopped = worker.status === "ended" || current === null;
+      lines.push(`进度：${stopped ? "停在" : ""}${view.detail}${previous}`);
+    }
 
     const doing = awaitingSandbox || queue?.waiting ? null : doingOf({ worker, live, current, lastEnded, open });
     if (doing !== null) {

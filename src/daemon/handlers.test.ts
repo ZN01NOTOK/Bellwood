@@ -163,7 +163,7 @@ describe("session.send 处理函数", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("方案 U1 interruptIfBusy：仅人工与 PM 新消息为 true，system、pm.wakeup、resend、recovery、rider 一律不传", async () => {
+  it("方案 U1 interruptIfBusy：仅人工与 PM 新消息为 true，system、pm.wakeup、resend、recovery 一律不传", async () => {
     for (const m of [
       message({ sender: "user", workerId: null }),
       message({ sender: "user", workerId: 3 }),
@@ -179,7 +179,6 @@ describe("session.send 处理函数", () => {
       [message({ sender: "system", meta: { event: "pm.wakeup", source: "task_graph", ref: "r1" } }), sendAction()],
       [message({ status: "processing" }), sendAction({ resend: true })],
       [message({ status: "processing" }), action("session.send", { sessionId: 1, messageId: 7, source: "user", resend: true, recovery: true })],
-      [message({ sender: "system", meta: { event: "checklist.reminder", sessionId: 1, uuid: "u1", toolUseId: "t1" } }), action("session.send", { sessionId: 1, messageId: 7, source: "system", rider: true })],
     ] as const) {
       const { d, send } = deps({ message: m });
       await createSessionSendHandler(d)(act);

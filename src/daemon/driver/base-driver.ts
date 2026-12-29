@@ -347,7 +347,7 @@ export abstract class BaseSessionDriver<
   }
 
   protected hasPendingTurn(st: TState): boolean {
-    return st.pending.some((entry) => !entry.rider);
+    return st.pending.length > 0;
   }
 
   private systemBatchCurrent(st: TState, batch: Pick<PendingEntry, "source" | "messageIds" | "admitNotice">): boolean {
@@ -357,11 +357,8 @@ export abstract class BaseSessionDriver<
   }
 
   protected discardStaleSystemBatch(st: TState, proc: TProc, batch: TBatch): boolean {
-    const current = readBatchFacts(st, batch, () => batch.entries
-      ? batch.entries.filter(entry => this.systemBatchCurrent(st, entry)) : this.systemBatchCurrent(st, batch) ? null : []);
-    if (!current || current.length === batch.entries?.length) return false;
+    if (readBatchFacts(st, batch, () => this.systemBatchCurrent(st, batch.notice ?? batch))) return false;
     this.dropBatch(st, batch);
-    st.pending.unshift(...current);
     this.afterTurn(st, proc);
     return true;
   }

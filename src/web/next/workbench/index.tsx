@@ -89,7 +89,7 @@ export function Workbench({ model, content, place }: { model: ShellModel; conten
   const pm = content.active?.pm;
   const legacyMenu = model.route?.view === "profile" && (!content.profilePage || content.profilePage === "model");
   useLayoutEffect(() => {
-    if (!legacyMenu || !content.activeId || place.kind !== "chat" || pm?.id !== model.route?.pmId) return;
+    if (!legacyMenu || !content.activeId || place.kind !== "chat" || model.route?.view !== "profile" || pm?.id !== model.route.pmId) return;
     if (fit === "compact") content.toggleRail(false);
     model.replace({ view: "conversation", id: content.activeId, ...routeDeviceOf(model.current.key) });
   }, [pm?.id, place.kind, legacyMenu, content.activeId, fit, model, content]);

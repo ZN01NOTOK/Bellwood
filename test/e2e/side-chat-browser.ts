@@ -837,7 +837,7 @@ await describe("side chat in the workbench", async () => {
       assert.ok(await page.getByRole("region", { name: "Files", exact: true }).isVisible());
     } else {
       await editor.waitFor({ state: "hidden" });
-      if (cover) {
+      if (action === "end-draft") {
         assert.equal(await draft.getByRole("textbox").inputValue(), "Keep this draft");
         assert.ok(await stagedImage(draft, "new.png").isVisible());
         await page.goBack();

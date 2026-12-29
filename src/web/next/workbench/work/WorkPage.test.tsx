@@ -647,7 +647,7 @@ it("shows only recorded step outcomes, and opens the last bound Worker by conver
   expect(access.open).toHaveBeenCalledWith({ view: "graph", item: graph });
   rerender(page(accessOf(new WorkVisit({ view: "graph", item: graph }), { pageId: "graph" })));
   expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["#2 List", "UpdateSkipped", "PublishCancelled"]);
-  expect(screen.getAllByRole("button")).toHaveLength(3);
+  expect(screen.getAllByRole("button")).toHaveLength(2);
   fireEvent.click(screen.getByText("#2 List"));
   expect(actions.onOpenWorker).toHaveBeenCalledWith(conversationOf(2));
   act(() => revokeReadScope({ kind: "project", device: "", pmId: 1, projectIds: [], conversationIds: [] }));

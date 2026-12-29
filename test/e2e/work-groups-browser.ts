@@ -1049,7 +1049,9 @@ async function longHistory(t: TestContext, browser: Browser, dir: string) {
   await a.click();
   await pressStrip(reports(page));
   await panel(page).getByRole("region", { name: /Before joining/ }).getByRole("button").click();
-  const source = page.locator('[data-message-id="' + report.messageId + '"]');
+  const source = page.locator('[data-place="chat"] [data-message-id="' + report.messageId + '"]');
+  await page.locator('[data-place="chat"] [role="log"]').evaluate(el => { el.scrollTop = 0; });
+  await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
   assert.equal(await source.evaluateAll(nodes => nodes.some(node => {
     const area = node.closest('[role="log"]')!.getBoundingClientRect();
     const box = node.getBoundingClientRect();

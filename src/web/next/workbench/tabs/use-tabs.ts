@@ -102,6 +102,20 @@ export function useTabs(model: ShellModel, c: ShellContent, compact: boolean) {
     setFailed(!saveLists(all));
   });
   useLayoutEffect(() => record(), [pageId, owner, key, confirmed, shown, overflow, navigation.nav.settings]);
+  const { conversations, lookups } = current.state;
+  useLayoutEffect(() => {
+    let removed = false;
+    for (const k of list.tabs.keys()) {
+      if (!k.startsWith("w:") || (shown && k === key)) continue;
+      const id = Number(k.slice(2));
+      const conversation = conversations[id]?.conversation;
+      if (lookups[id] === "missing" || conversation?.purgedAt != null || (conversation && conversation.pmId !== pmId)) {
+        remove(list, k);
+        removed = true;
+      }
+    }
+    if (removed) refresh();
+  }, [conversations, lookups, list, shown, key, pmId, refresh]);
   useLayoutEffect(() => {
     let removed = false;
     for (const [id, saved] of all) {

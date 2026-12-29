@@ -33,6 +33,29 @@ describe("composer drafts", () => {
   const osaka = conversationKey(OSAKA, 12);
   const local = conversationKey(LOCAL_DEVICE, 12);
 
+  it("revokes the side chat receipt, text and files only on the removed device", () => {
+    const result = composers();
+    const first = "side-chat:" + tokyo;
+    const second = "side-chat:" + osaka;
+    const slot = result.current.drafts.of(first);
+    act(() => {
+      for (const key of [first, second]) {
+        const draft = result.current.drafts.of(key);
+        draft.set(key);
+        draft.attempt!.setState({ id: key, files: true });
+        result.current.staging.of(key).add([new File(["x"], "draft.txt")]);
+      }
+    });
+    expect(result.current.staging.of(first).files).toHaveLength(1);
+    act(() => revokeReadScope({ kind: "device", device: TOKYO }));
+    expect(slot.get()).toBe("");
+    expect(slot.attempt!.getState()).toBeUndefined();
+    expect(result.current.staging.of(first).files).toHaveLength(0);
+    expect(result.current.drafts.of(second).get()).toBe(second);
+    expect(result.current.drafts.of(second).attempt!.getState()?.id).toBe(second);
+    expect(result.current.staging.of(second).files).toHaveLength(1);
+  });
+
   function typed() {
     const result = composers();
     act(() => {

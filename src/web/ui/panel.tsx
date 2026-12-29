@@ -298,8 +298,6 @@ type PanelTitlePress =
       titleMenu?: ReactNode;
     };
 
-/** What comes first among the icon buttons of every panel inside, whichever page it shows. */
-export const PanelActions = createContext<ReactNode>(null);
 export const PanelNotice = createContext<{ side: boolean; notice: ReactNode } | null>(null);
 
 /** Target look: a column or a page with its name at the top. The body scrolls, unless the caller fills it. */
@@ -333,7 +331,6 @@ export function TargetPanel({ title, hideHeading, titlePopup, onTitle, titleMenu
   children: ReactNode;
 } & PanelTitlePress) {
   const scroll = useScrollArea(bodyRef, "list");
-  const first = use(PanelActions);
   const fallback = use(PanelNotice);
   const name = <>{state && <StateMark state={state} />}{place === "side" ? title : <TruncatedText>{title}</TruncatedText>}</>;
   return (
@@ -347,7 +344,6 @@ export function TargetPanel({ title, hideHeading, titlePopup, onTitle, titleMenu
             <button type="button" className="t-panel-press" onClick={onTitle}>{name}</button>
           ) : name}
         </h2>
-        {first}
         {actions}
         {place !== "side" && onClose && <TargetIconButton quiet aria-label={closeLabel} onClick={onClose}><TargetX /></TargetIconButton>}
       </header>}

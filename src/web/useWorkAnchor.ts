@@ -35,11 +35,11 @@ function liveGroup(anchor?: WorkAnchor) {
 }
 
 /** The anchor's row, or the closest one left, and where the view rests with it in its place. */
-function placeOf(body: HTMLElement, anchor: WorkAnchor | undefined, hasNewer: boolean) {
+function placeOf(body: HTMLElement, anchor: WorkAnchor | undefined, hasNewer: boolean, original: boolean) {
   const rows = anchor ? rowsIn(body, liveGroup(anchor)) : [];
   const row = anchor && [anchor.key, anchor.next, anchor.prev].map(key => rows.find(el => el.dataset.workRow === key)).find(Boolean);
   const start = row ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
-  const offset = row && anchor?.control
+  const offset = row && anchor?.control && !original
     ? Math.max(0, Math.min(anchor.offset, body.clientHeight - row.offsetHeight)) : anchor?.offset ?? 0;
   const atTop = !row || (anchor!.atTop && !hasNewer && start + row.offsetHeight <= body.clientHeight);
   return { row, target: atTop ? 0 : start - offset };
@@ -157,7 +157,7 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
     // Rows replaced later under a reader who is already here must not take the focus from another field.
     const mayFocus = placed.current !== visit || document.activeElement === null || document.activeElement === document.body;
     if (ready) placed.current = visit;
-    const { row, target } = placeOf(body, anchor, !!list?.newer);
+    const { row, target } = placeOf(body, anchor, !!list?.newer, visit.target.view === "original");
     held.current = undefined;
     if (row && isBouncing(body)) {
       if (target !== (anchor!.end ?? restingTop(body))) {
@@ -204,7 +204,7 @@ function useAnchor(ref: RefObject<HTMLDivElement | null>, access: WorkAccess | n
       const isOver = held.current && !isBouncing(body);
       if (isOver) {
         held.current = undefined;
-        const { row, target } = placeOf(body, visit.anchor, !!list?.newer);
+        const { row, target } = placeOf(body, visit.anchor, !!list?.newer, visit.target.view === "original");
         if (row && target !== body.scrollTop) body.scrollTop = target;
       }
       if (!held.current) {

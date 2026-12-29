@@ -634,6 +634,8 @@ button.t-group-toggle:active > .t-group-label { background: var(--t-press); }
 .t-menu-row[data-phone] { min-height: var(--t-phone-row-height); }
 @media (pointer: coarse) {
   .t-menu-row:not([data-phone]) { min-height: var(--t-row-height); }
+  .t-float:has(.t-menu-facts) .t-menu-row::before,
+  .t-float:has(.t-menu-facts) .t-menu-row::after { display: none; }
 }
 .t-menu-row[data-highlighted],
 .t-menu-row[aria-expanded="true"],

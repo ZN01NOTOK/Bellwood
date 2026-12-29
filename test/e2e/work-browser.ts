@@ -199,16 +199,17 @@ for (const scale of ["md", "sm"] as const) void it("keeps adjacent profile touch
   await page.goto(daemon.origin + "/#/c/" + conversation);
   await page.locator(`html[data-ui-scale="${scale}"]`).waitFor();
   const nav = page.getByRole("menu", { name: "Project" });
-  for (const [entry, name] of [["Folder", "Files"], ["Triggers", "Triggers"]] as const) {
-    const row = nav.getByRole("menuitem", { name: new RegExp("^" + entry) });
+  for (const name of ["Folders", "Triggers"]) {
+    const row = nav.getByRole("menuitem", { name: new RegExp("^" + name) });
     for (const bottom of [true, false]) {
       await page.locator('[data-place="chat"]').getByRole("button", { name: "Bravo", exact: true }).click();
+      await row.tap({ trial: true });
       const box = await row.boundingBox();
       assert.ok(box);
       await page.touchscreen.tap(box.x + box.width / 2, box.y + (bottom ? box.height - 3 : 3));
       await page.getByRole("tab", { name, selected: true }).waitFor();
       assert.equal(new URL(page.url()).hash.split("/").at(-1), name.toLowerCase());
-      assert.ok(box.height >= Math.max(24, 1.75 * UI_SCALE_ROOT_PX[scale]));
+      assert.ok(box.height >= 2 * UI_SCALE_ROOT_PX[scale]);
     }
   }
 });

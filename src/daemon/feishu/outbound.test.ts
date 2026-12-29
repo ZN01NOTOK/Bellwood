@@ -77,6 +77,8 @@ describe("projectFeishuChange", () => {
 
   it("项目经理开轮在干活、还没出正文 → working，带一行状态；Worker、总助的会话不出", () => {
     expect(project(change("session.status", { session: session() }))).toEqual([{ kind: "working", conversationId: PM_CONV, status: "Working…" }]);
+    expect(project(change("session.activity", { sessionId: 1 }))).toEqual([]);
+    expect(project(change("tool.updated", { conversationId: PM_CONV, messageId: 1, updatedAt: 2, activity: { fact: { action: "command" } } }))).toEqual([]);
     expect(project(change("session.status", { session: session({ step: { type: "thinking" } }) }))).toEqual([{ kind: "working", conversationId: PM_CONV, status: "Thinking…" }]);
     expect(project(change("session.status", { session: session({ activity: "stopping" }) }))).toEqual([{ kind: "working", conversationId: PM_CONV, status: "Stopping…" }]);
     expect(project(change("session.status", { session: session({ pmId: null }) }))).toEqual([]);

@@ -22,12 +22,11 @@ export interface WorkStatusGlyphSpec {
   readonly shape: GlyphShape | null;
   /** Whether the status word sits beside the glyph on phone; set where the shared glyph alone cannot tell statuses apart. */
   readonly phoneLabel: boolean;
-  readonly spin?: boolean;
 }
 
 export const WORK_STATUS_GLYPHS: Readonly<Record<WorkStatus, WorkStatusGlyphSpec>> = {
   done: { ink: GREEN, shape: "check", phoneLabel: false },
-  running: { ink: GREEN, shape: "arc", phoneLabel: false, spin: true },
+  running: { ink: GREEN, shape: "arc", phoneLabel: false },
   waiting: { ink: BLUE, shape: "clock", phoneLabel: true },
   waiting_pm: { ink: PURPLE, shape: "clock", phoneLabel: true },
   flagged: { ink: PURPLE, shape: null, phoneLabel: true },
@@ -63,7 +62,9 @@ function ShapeMarks({ shape }: { shape: GlyphShape }): React.ReactElement {
   }
 }
 
-function GlyphSvg({ shape, ink, className, ...props }: React.SVGProps<SVGSVGElement> & { shape: GlyphShape; ink: string }) {
+export function WorkStatusGlyph({ status, className, ...props }: React.SVGProps<SVGSVGElement> & { status: WorkStatus }) {
+  const { shape, ink } = WORK_STATUS_GLYPHS[status];
+  if (shape === null) return null;
   const labeled = props["aria-label"] !== undefined;
   return (
     <svg
@@ -75,18 +76,12 @@ function GlyphSvg({ shape, ink, className, ...props }: React.SVGProps<SVGSVGElem
       strokeWidth={STROKE_WIDTH}
       strokeLinecap="round"
       strokeLinejoin="round"
-      className={className}
+      className={cn(shape === "arc" && "loading-ring", className)}
       {...props}
     >
       <ShapeMarks shape={shape} />
     </svg>
   );
-}
-
-export function WorkStatusGlyph({ status, className, ...props }: React.SVGProps<SVGSVGElement> & { status: WorkStatus }) {
-  const spec = WORK_STATUS_GLYPHS[status];
-  if (spec.shape === null) return null;
-  return <GlyphSvg shape={spec.shape} ink={spec.ink} {...props} className={cn(spec.spin && "loading-ring motion-safe:animate-spin", className)} />;
 }
 
 export function BusyIcon({ className, ...props }: React.SVGProps<SVGSVGElement>) {

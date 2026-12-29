@@ -86,6 +86,7 @@ export default defineVendor({
     rawHintPriority: 1,
   },
   tools: {
+    activity: "running",
     actions: {
       commandExecution: "command",
       exec_command: "command",

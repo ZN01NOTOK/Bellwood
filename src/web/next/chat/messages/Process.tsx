@@ -1,3 +1,4 @@
+import { liveText } from "./steps.ts";
 import type { Message } from "../../../../shared/index.ts";
 import { SECOND_TICK_MS } from "../../../limits.ts";
 import { useWorkMark } from "../../../reply-play/glide.ts";
@@ -27,7 +28,10 @@ export function RunningNow({ id, line, steps }: { id: string; line: RunningLine;
         </TargetReplyFoot>
       </div>
       {reader.expanded && <ActivityRegion id={reader.controls} panel={reader.panel} onScroll={reader.onScroll} onKeyDown={reader.onKeyDown}>
-        <StepLines steps={reader.visible(steps)} />
+        <StepLines steps={reader.visible(steps).map(row => {
+          const live = line.items?.find(item => item.id === row.id);
+          return live ? { id: row.id, text: liveText(live) + (live.background && live.startedAt !== null ? " (background)" : "") } : row;
+        })} />
       </ActivityRegion>}
     </>
   );

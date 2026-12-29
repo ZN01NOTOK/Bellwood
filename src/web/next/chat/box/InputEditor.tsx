@@ -11,7 +11,6 @@ import { useClient } from "../../../device-scope.tsx";
 import { ENDED_TARGET } from "../../../draft-owners.ts";
 import type { PendingMessage } from "../../../state.ts";
 import { TargetIconButton } from "../../../ui/button.tsx";
-import { EndBar } from "../../../ui/empty.tsx";
 import { TargetTextarea } from "../../../ui/input.tsx";
 import { CommandList, commandListProps } from "../../../ui/menu.tsx";
 import type { CommandItem } from "../../../ui/menu.tsx";
@@ -271,7 +270,7 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
     edgeHadFocus.current = false;
   });
 
-  const isDropping = useFileDrop(dropZone ?? box, busy ? null : add);
+  const isDropping = useFileDrop(dropZone ?? box, !canWrite || isLocked ? null : add);
   const showsStop = stop.busy && !hasContent;
   const press: ButtonEvents = showsStop ? { onClick: stop.onStop } : guard("send", submit);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -308,6 +307,8 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
         </div>
       )}
       <TargetMessageBox
+        dropping={isDropping}
+        addFiles={<TargetIconButton size="large" aria-label="Add files" disabled={busy} onClick={() => { put(value); picker.current?.click(); }}><Plus /></TargetIconButton>}
         notice={shown?.card ? (
           <EdgeCardView
             key={`${shown.id}:${edge.focused}`}
@@ -366,9 +367,8 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
         }
         actions={
           <>
-            <TargetIconButton size="large" aria-label="Add files" disabled={busy} onClick={() => { put(value); picker.current?.click(); }}><Plus /></TargetIconButton>
             {router?.model}
-            {showModel && pm && <ModelChoice pm={pm} rev={personaRev} busy={stop.busy} disabled={!canWrite} onManageProviders={onManageProviders} />}
+            {showModel && pm && <ModelChoice pm={pm} rev={personaRev} disabled={!canWrite} onManageProviders={onManageProviders} />}
             <TargetSendButton
               mode={showsStop ? "stop" : "send"}
               name={to.label}
@@ -385,7 +385,6 @@ export function InputEditor({ source, commands, router, onSend, sendError, outsi
           </>
         }
       />
-      {isDropping && <div className="nc-drop"><EndBar id="drop">Drop to add files</EndBar></div>}
       {/* A file window answers the input it was opened from, so the next owner needs one of its own. */}
       <input
         key={staging.owner}

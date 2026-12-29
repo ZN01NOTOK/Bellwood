@@ -162,7 +162,7 @@ export interface VendorSpec<Id extends string = string> {
     exclusiveSession?: boolean;
   };
   // Names are merged across vendors, so one name must map to one action everywhere.
-  tools?: { actions: Readonly<Record<string, ToolAction>> };
+  tools?: { activity?: "proposed" | "running"; actions: Readonly<Record<string, ToolAction>> };
   checklist: VendorChecklistSpec;
   skillSignals: SkillSignals;
   capabilities: VendorCapabilities;

@@ -18,10 +18,9 @@ const ofPersona = ({ vendor, model, effort, switchingToVendor }: PersonaView): C
 const isSame = (a: Choice, b: Choice): boolean => a.vendor === b.vendor && a.model === b.model && a.effort === b.effort;
 
 /** The model of a project manager and the picker that changes it. A change waits for the turn that runs. */
-export const ModelChoice = memo(function ModelChoice({ pm, rev, busy, disabled, onManageProviders }: {
+export const ModelChoice = memo(function ModelChoice({ pm, rev, disabled, onManageProviders }: {
   pm: Pm;
   rev: number;
-  busy: boolean;
   disabled: boolean;
   onManageProviders?: (() => void) | undefined;
 }) {
@@ -64,7 +63,6 @@ export const ModelChoice = memo(function ModelChoice({ pm, rev, busy, disabled, 
       catalogs={catalogs}
       switchingTo={choice.switchingTo}
       onSave={save}
-      {...(busy ? { note: "Applies after this turn" } : {})}
       {...(onManageProviders ? { onManageProviders, onSignIn: onManageProviders } : {})}
     />
   );

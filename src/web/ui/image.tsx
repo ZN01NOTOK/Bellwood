@@ -3,8 +3,9 @@ import { useImageLoad } from "../use-image-load.ts";
 import { ImageOff } from "./target-icons.ts";
 
 /** A picture in a frame of its own, which keeps its size while the picture loads and when it cannot be opened. */
-export function TargetImage({ src, alt, size = "reply", onOpen, sourceRange, linked }: {
+export function TargetImage({ src, alt, size = "reply", uploading, onOpen, sourceRange, linked }: {
   src: string;
+  uploading?: boolean;
   sourceRange?: string | undefined;
   /** What it shows, or its file name. */
   alt: string;
@@ -21,6 +22,7 @@ export function TargetImage({ src, alt, size = "reply", onOpen, sourceRange, lin
   const words = `Can’t open ${alt}`;
   const frame = {
     className: "t-image",
+    "aria-busy": uploading || undefined,
     "data-source": sourceRange,
     "data-source-image": sourceRange ? "" : undefined,
     "data-size": size,
@@ -29,6 +31,7 @@ export function TargetImage({ src, alt, size = "reply", onOpen, sourceRange, lin
   const content = (
     <>
       {shown && <img key={attempt} src={src} alt={alt} loading="lazy" decoding="async" onLoad={onLoad} onError={onError} />}
+      {uploading && <span aria-hidden="true" className="status-shimmer-track"><span className="status-shimmer-mask" /></span>}
       {failed && <ImageOff />}
       {failed && size !== "small" && size !== "thumb" && <span>Can’t open</span>}
     </>

@@ -606,7 +606,14 @@ describe("what is written under a question", () => {
     attach("a.png", "b.txt");
     expect(says()[1]).toBe("Reply");
     enter();
+    const image = button("a.png");
+    expect(image).toHaveAttribute("aria-busy", "true");
+    expect(image.querySelector(".status-shimmer-mask")).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Loading" })).toBeNull();
     await reply(UPLOAD("a.png"), stored("a.png"));
+    expect(image).not.toHaveAttribute("aria-busy", "true");
+    expect(image.querySelector(".status-shimmer-mask")).toBeNull();
+    expect(screen.getByRole("img", { name: "Uploading" })).toBeInTheDocument();
     expect([posts(RESOLVE(5)).length, box().readOnly]).toEqual([0, true]);
     await reply(UPLOAD("b.txt"), stored("b.txt"));
     const note = noteWith("As in these", "a.png", "b.txt");

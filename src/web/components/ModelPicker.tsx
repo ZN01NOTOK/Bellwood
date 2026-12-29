@@ -44,8 +44,6 @@ export interface ModelPickerProps {
   catalogs: readonly ModelCatalog[];
   /** Why a provider cannot be used now, such as "Until 15:05". */
   unavailable?: Partial<Record<AgentVendor, string>>;
-  /** One line above the buttons, such as "Applies after this turn". */
-  note?: string;
   /** A provider change that waits for the turn to end. */
   switchingTo?: AgentVendor | null;
   /** Rejects with a sentence for the user when nothing was saved. */
@@ -91,7 +89,7 @@ export function ModelPicker({ id, trigger, open, onOpenChange, side = "top", ali
   );
 }
 
-function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, switchingTo = null, onSave, onSignIn, onManageProviders, root, saving, onSaving, onClose }: Omit<ModelPickerProps, "id" | "trigger" | "open" | "onOpenChange" | "side" | "align"> & {
+function PickerBody({ value, auto = false, catalogs, unavailable = {}, switchingTo = null, onSave, onSignIn, onManageProviders, root, saving, onSaving, onClose }: Omit<ModelPickerProps, "id" | "trigger" | "open" | "onOpenChange" | "side" | "align"> & {
   root: React.Ref<HTMLDivElement>;
   saving: boolean;
   onSaving: (saving: boolean) => void;
@@ -149,7 +147,7 @@ function PickerBody({ value, auto = false, catalogs, unavailable = {}, note, swi
   const notice = error ?? (edit !== undefined && picked?.modelChoice !== CUSTOM_MODEL ? problem : null);
   const lines = [
     state?.limit,
-    pending ? `Switching to ${vendorLabel(switchingTo)} after this turn` : note,
+    pending ? `Switching to ${vendorLabel(switchingTo)} after this turn` : undefined,
   ].filter((line) => line !== undefined);
   return (
     <div ref={root} className="t-model" {...scope}>

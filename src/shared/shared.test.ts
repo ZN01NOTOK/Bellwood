@@ -539,6 +539,8 @@ describe("M2：界面接口", () => {
       "task_graph.updated",
       "turn.updated",
       "worker.ended",
+      "session.activity",
+      "tool.updated",
     ]);
   });
 

@@ -16,9 +16,9 @@ export function MessageFiles({ source, files, end = false, disabled = false }: {
   const size = files.filter(isShown).length > 1 ? "small" : end ? "own" : "reply";
   for (const file of files) {
     const url = disabled ? null : file.url;
-    if (url === null) cards.push(<TargetFileCard key={file.key} name={file.name} disabled />);
+    if (url === null) cards.push(<TargetFileCard key={file.key} name={file.name} mime={file.mime} disabled />);
     else if (file.isImage) pictures.push(<TargetImage key={file.key} size={size} src={url} alt={file.name} onOpen={() => onPicture?.(source, file)} />);
-    else cards.push(<TargetFileCard key={file.key} name={file.name} onOpen={() => open(file, url)} />);
+    else cards.push(<TargetFileCard key={file.key} name={file.name} mime={file.mime} onOpen={() => open(file, url)} />);
   }
   const line = end ? "flex flex-wrap justify-end gap-2" : "flex flex-wrap gap-2";
   return (

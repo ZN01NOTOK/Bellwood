@@ -106,6 +106,7 @@
   --t-ease-settle: cubic-bezier(0.42, 0, 0.58, 1);
 
   --t-lightbox: #0c0c0c;
+  --t-upload-shimmer: rgb(224 224 224 / 0.55);
   --t-ink: #171717;
   --t-body: #282828;
   --t-link: #1852ac;
@@ -134,6 +135,17 @@
   --t-action: #2468d4;
   --t-action-hover: #1c59bb;
   --t-on-action: #ffffff;
+  --t-file-blue: #3562d6;
+  --t-file-violet: #7550ce;
+  --t-file-rose: #c43e59;
+  --t-file-orange: #b95123;
+  --t-file-gold: #a16909;
+  --t-file-green: #128054;
+  --t-file-teal: #087d84;
+  --t-file-sky: #1373ac;
+  --t-file-pink: #a93f91;
+  --t-file-slate: #596b84;
+  --t-shadow-file: 0 1px 2px rgb(0 0 0 / 0.04), 0 3px 8px rgb(0 0 0 / 0.035);
   --t-shadow-selected-row: 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.08);
   --t-shadow-message-box: 0 4px 20px rgb(0 0 0 / 0.05);
   --t-shadow-floating: 0 0 0 1px rgb(0 0 0 / 0.05), 0 16px 48px rgb(0 0 0 / 0.16);
@@ -142,6 +154,7 @@
   & .t-window[data-width="image"],
   &[data-ui-theme="dark"] {
     --t-lightbox: #0c0c0c;
+    --t-upload-shimmer: rgb(224 224 224 / 0.55);
     --t-ink: #efefef;
     --t-body: #e4e4e4;
     --t-link: #91b8ff;
@@ -170,6 +183,17 @@
     --t-action: #2468d4;
     --t-action-hover: #1c59bb;
     --t-on-action: #ffffff;
+    --t-file-blue: #85b6ff;
+    --t-file-violet: #bba2ff;
+    --t-file-rose: #ff8b99;
+    --t-file-orange: #ff9e70;
+    --t-file-gold: #f5bf5e;
+    --t-file-green: #69d69f;
+    --t-file-teal: #54d4d3;
+    --t-file-sky: #6fcaff;
+    --t-file-pink: #f394d9;
+    --t-file-slate: #a7b8ce;
+    --t-shadow-file: 0 1px 2px rgb(0 0 0 / 0.22), 0 3px 8px rgb(0 0 0 / 0.15);
     --t-shadow-selected-row: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.24);
     --t-shadow-message-box: 0 4px 20px rgb(0 0 0 / 0.05);
     --t-shadow-floating: 0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 48px rgb(0 0 0 / 0.5);
@@ -411,8 +435,7 @@ textarea.t-input[data-full] { padding: 0.25rem 1.25rem; min-height: 0; max-heigh
 .t-loader-page, .t-loader[data-late] { animation: t-late var(--t-motion-tint) var(--t-motion-wait) backwards; }
 @media (prefers-reduced-motion: no-preference) {
   .t-mark-dot { animation: t-working var(--t-motion-working) var(--t-ease-working) infinite; }
-  .t-loader { animation: t-loading var(--t-motion-loading) linear infinite; }
-  .t-loader[data-late] { animation: t-loading var(--t-motion-loading) linear infinite, t-late var(--t-motion-tint) var(--t-motion-wait) backwards; }
+  .t-loader > path, .loading-ring > path { transform-origin: center; animation: t-loading var(--t-motion-loading) linear infinite; }
 }
 @media (prefers-reduced-motion: reduce) {
   .t-button, .t-switch, .t-switch-thumb, .t-group-turn, .t-message-foot > .t-icon-button { transition: none; }
@@ -1047,7 +1070,10 @@ button.t-set-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
 .nc-input { border-radius: var(--t-radius-message-box); }
 [data-area="chat"] :is(.t-box, .t-end-bar) { position: relative; }
 .t-box { overflow: hidden; border-radius: var(--t-radius-message-box); background: var(--t-raised); color: var(--t-ink); box-shadow: 0 0 0 1px var(--t-rim), var(--t-shadow-message-box); }
-.t-box:has(.t-box-body textarea:focus) { box-shadow: 0 0 0 1px var(--t-edge), var(--t-shadow-message-box); }
+.t-box:not([data-dropping]):has(.t-box-body textarea:focus) { box-shadow: 0 0 0 1px var(--t-edge), var(--t-shadow-message-box); }
+.t-box[data-dropping] { outline: 1.5px dashed var(--t-ink); box-shadow: none; }
+.t-box[data-dropping] .t-select { display: none; }
+.t-box-drop { flex: 1; font: var(--t-type-message); }
 .t-box-body { display: flex; flex-direction: column; gap: var(--t-message-box-gap); padding: var(--t-message-box-pad-top) var(--t-message-box-pad-end) 0.75rem var(--t-message-box-pad-start); }
 /* Reserve the header, bottom inset and one conversation row even with a question above the draft. */
 .t-box:has(.t-box-files) { display: flex; max-height: calc(100dvh - var(--t-header-height) - 1.25rem - var(--t-row-height)); flex-direction: column; }
@@ -1091,14 +1117,15 @@ button.t-set-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
 .t-code-page:focus-visible { outline: 2px solid var(--t-focus, var(--t-ink)); outline-offset: -2px; }
 
 /* row.tsx in a conversation */
-.t-file { position: relative; display: inline-flex; max-width: 100%; align-items: center; align-self: flex-start; border-radius: var(--t-radius-file); color: var(--t-ink); font: var(--t-type-text); box-shadow: inset 0 0 0 1px var(--t-hairline); }
+.t-file { position: relative; display: inline-flex; max-width: 100%; align-items: center; align-self: flex-start; border-radius: var(--t-radius-file); color: var(--t-ink); font: var(--t-type-text); background: var(--t-raised); box-shadow: inset 0 0 0 1px var(--t-hairline), var(--t-shadow-file); }
+.t-file-main > svg { flex: none; }
 .t-file-main { display: flex; min-width: 0; height: 3rem; flex: 1; align-items: center; gap: 0.75rem; padding: 0 1.125rem 0 1rem; border-radius: inherit; text-align: left; }
 .t-file[data-kind="reply"]:only-child { min-width: min(16.25rem, 100%); }
 
-.t-file[data-kind="attachment"] { border-radius: var(--t-radius-attachment); box-shadow: inset 0 0 0 1px var(--t-rim); }
+.t-file[data-kind="attachment"] { border-radius: var(--t-radius-attachment); box-shadow: inset 0 0 0 1px var(--t-rim), var(--t-shadow-file); }
 .t-file[data-kind="attachment"] > .t-file-main { height: 2.25rem; gap: 0.5rem; padding: 0 0.5rem 0 0.75rem; }
 .t-file[data-kind="attachment"] > .t-icon-button { margin-right: 0.375rem; }
-.t-file-main:is(:disabled, [data-disabled]) { color: var(--t-disabled); }
+.t-file-main:is(:disabled, [data-disabled]) { color: var(--t-disabled); --file-mark-ink: currentColor; }
 button.t-file-main:not(:disabled) { cursor: pointer; }
 button.t-file-main:active:not(:disabled) { background: var(--t-press); }
 .t-quiet { --status-shimmer-ink: var(--t-ink); display: flex; min-width: 0; max-width: 100%; align-items: center; align-self: flex-start; color: var(--t-soft); font: var(--t-type-message); }
@@ -1185,7 +1212,8 @@ iframe.t-inline-file[sandbox] { color-scheme: light; background: Canvas; }
 .t-image[data-size="small"] { width: 4.5rem; height: 4.5rem; border-radius: var(--t-radius-attachment); }
 .t-image:is([data-size="reply"], [data-size="own"], [data-size="small"]) { border: 1px solid var(--t-rim); }
 .t-image:is([data-size="own"], [data-size="small"], [data-state="failed"], [data-state="again"]) { background: var(--t-own); }
-.t-image[data-size="thumb"] { width: 2.25rem; height: 2.25rem; border-radius: var(--t-radius-attachment); }
+.t-image[data-size="thumb"] { position: relative; width: 2.25rem; height: 2.25rem; border-radius: var(--t-radius-attachment); }
+.t-image .status-shimmer-mask { background: var(--t-upload-shimmer); }
 .t-image > img { width: 100%; max-width: none; height: 100%; object-fit: cover; }
 .t-image:is([data-size="own"], [data-size="small"]) > img { object-fit: scale-down; }
 /* A picture that comes at once does not flash gray first, and no browser writes its name into the frame. */

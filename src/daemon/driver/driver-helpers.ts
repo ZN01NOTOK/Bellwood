@@ -131,6 +131,7 @@ export interface BaseSessionState<TProc extends BaseProc<any>, TBatch extends Ba
   /** A user stop in progress still finishes as a stop even if shutdown arrives. */
   stopRequested: boolean;
   stopEpoch: number;
+  dropBackground: boolean;
   steerInterruptPending: boolean;
   steerNotice: SteerNotice | null;
   pending: PendingEntry[];
@@ -175,6 +176,7 @@ export function createBaseSessionState<TProc extends BaseProc<any>, TBatch exten
     turnInterrupted: false,
     stopRequested: false,
     stopEpoch: 0,
+    dropBackground: false,
     steerInterruptPending: false,
     steerNotice: null,
     pending: [],

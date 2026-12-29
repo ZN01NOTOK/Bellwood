@@ -123,6 +123,12 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     allowedFlags: [], minPositionals: 1, maxPositionals: null, positionalHint: "<消息编号…>",
   }),
   cmdEntry({
+    id: "resume", category: "core", group: "resume", cli: "resume",
+    summary: "解除手动停止",
+    usage: `  ${hub} resume <停止编号>                                  用户手动停下你以后，只有用户明确说继续才能运行。留着的后台通知跟下一批送到`,
+    allowedFlags: [], minPositionals: 1, maxPositionals: 1, positionalHint: "<停止编号>",
+  }),
+  cmdEntry({
     id: "checklist",
     category: "core",
     group: "checklist",
@@ -300,9 +306,9 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     category: "core",
     group: "caps",
     cli: "caps",
-    summary: "查看当前项目可用的外接能力（skill/mcp/connector）及开关状态",
+    summary: "查看外接能力（skill/mcp/connector）及开关状态",
     usage: `  ${hub} caps [--kind ${CAPABILITY_KINDS.join("|")}] [--vendor ${AGENT_VENDORS.join("|")}] [--all]
-                                                          查看当前项目可用的外接能力（skill/mcp/connector）、开关状态、适用厂商及是否支持 --no-outer-sandbox（默认折叠未开启插件，--all 展开全部，只读）`,
+                                                          查看外接能力（skill/mcp/connector）、开关状态、适用厂商及是否支持 --no-outer-sandbox（默认折叠未开启插件，--all 展开全部，只读）`,
     allowedFlags: ["kind", "vendor", "all"],
     minPositionals: 0,
     maxPositionals: 0,
@@ -355,17 +361,12 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     maxPositionals: 0,
   }),
   cmdEntry({
-    id: "worker.send",
-    category: "worker",
-    group: "worker",
-    action: "send",
-    cli: "worker send",
+    id: "worker.send", category: "worker", group: "worker", action: "send", cli: "worker send",
     summary: "打回或回答 Worker 的问题",
-    usage: `  ${hub} worker send <编号> [--request-id <请求号>] [--max-time <时长>] --stdin          打回或回答它的问题，同一个 Worker 接着做（--max-time 重设时间预算，默认 30m）`,
-    allowedFlags: ["max-time", "stdin", "request-id"],
-    minPositionals: 1,
-    maxPositionals: 1,
-    positionalHint: "<编号>",
+    usage: `  ${hub} worker send <编号> [--request-id <请求号>] [--max-time <时长>] [--resume <停止编号>] --stdin
+                                                          打回或回答它的问题，同一个 Worker 接着做（--max-time 重设时间预算，默认 30m）
+                                                          用户手动停下它以后，只有用户明确说继续，才加 --resume 写明是哪一次停止`,
+    allowedFlags: ["max-time", "stdin", "request-id", "resume"], minPositionals: 1, maxPositionals: 1, positionalHint: "<编号>",
   }),
   cmdEntry({
     id: "worker.max-time",
@@ -375,10 +376,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     cli: "worker max-time",
     summary: "给在跑的 Worker 延时/更新时间预算",
     usage: `  ${hub} worker max-time <编号> <时长>                       给正在运行的 Worker 单独延时/更新时间预算（如 15m、30m、1h，从现在重新计时）`,
-    allowedFlags: [],
-    minPositionals: 2,
-    maxPositionals: 2,
-    positionalHint: "<编号> <时长>",
+    allowedFlags: [], minPositionals: 2, maxPositionals: 2, positionalHint: "<编号> <时长>",
   }),
   cmdEntry({
     id: "worker.end",

@@ -26,6 +26,7 @@ import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger } from "./index.ts";
 import type { LedgerOptions, SqliteLedger } from "./index.ts";
+import { activeStop } from "./manual-stop.ts";
 
 let db: Db;
 let root: string;
@@ -799,6 +800,7 @@ describe("出错、停止", () => {
   });
 
   const lastLine = () => workerLines().at(-1)!;
+  const stopId = () => db.get<{ id: number }>("SELECT max(id) id FROM messages WHERE meta->>'$.event'='stopped'")!.id;
   const lastTurnOf = (sessionId: SessionId) => db.get("SELECT outcome, stop_source FROM turns WHERE session_id = ? ORDER BY id DESC LIMIT 1", sessionId);
 
   /** 用户在这一轮进行中点了停止，厂商随后报这一轮被打断。 */
@@ -814,7 +816,7 @@ describe("出错、停止", () => {
     runUserStoppedTurn(worker, [taskMessage(worker).id]);
     expect(workerEventOf(lastLine())).toMatchObject({ event: "turn_failed", summary: "被停止了" });
     expect(lastLine().text.startsWith("【Worker #1（修 X）的汇报】")).toBe(true);
-    expect(lastLine().text).toContain("用户亲手停了这一轮，它现在是停着的。用户没有明确说继续之前，不要用 hub worker send 叫醒它；先告诉用户它停了、现在是什么状态，由用户决定继续还是 hub worker end。");
+    expect(lastLine().text).toContain(`用户亲手停了这一轮，停止编号 ${stopId()}。先告诉用户它停了、现在是什么状态。用户明确说继续后，用 hub worker send 1 --resume ${stopId()} --stdin；不要了用 hub worker end 1。`);
     expect(lastLine().text).not.toContain("要它接着做用");
     expect(enqueued.map((a) => a.params)).toEqual([{ sessionId: lin.sessionId, messageId: lastLine().id, source: "system" }]);
   });
@@ -887,7 +889,7 @@ describe("出错、停止", () => {
   it("用户停止 → 新文字；报错 → 旧文字", () => {
     runUserStoppedTurn(worker, [taskMessage(worker).id]);
     expect(lastLine().text).toBe(
-      "【Worker #1（修 X）的汇报】\n\n用户亲手停了这一轮，它现在是停着的。用户没有明确说继续之前，不要用 hub worker send 叫醒它；先告诉用户它停了、现在是什么状态，由用户决定继续还是 hub worker end。",
+      `【Worker #1（修 X）的汇报】\n\n用户亲手停了这一轮，停止编号 ${stopId()}。先告诉用户它停了、现在是什么状态。用户明确说继续后，用 hub worker send 1 --resume ${stopId()} --stdin；不要了用 hub worker end 1。`,
     );
 
     const worker2 = start().data.worker;
@@ -2847,7 +2849,8 @@ describe("#2616 手动 Stop 边界：取消排队 PM 消息且保留 preparing �
       tokens: { revoke: vi.fn() },
       now: () => now,
     });
-    const m3 = hub(lin.sessionId, "worker.send", { workerId: worker.id, text: "停止期间新排队消息" }).data.messageId;
+    expect(() => hub(lin.sessionId, "worker.send", { workerId: worker.id, text: "停止期间新排队消息" })).toThrow("用户停了它");
+    const m3 = hub(lin.sessionId, "worker.send", { workerId: worker.id, text: "停止期间新排队消息", resume: activeStop(db, worker.workerConversationId)! }).data.messageId;
     const duringStop = await handler({
       id: 1,
       type: "session.send",

@@ -567,6 +567,26 @@ describe("空闲、只剩后台任务时停止：关掉进程（后台任务一�
     expect(t.stdinTexts()).toEqual(["一", `${backgroundTasksKilledNote("stopped", ["等 CI"])}\n\n二`, "三"]);
   });
 
+  it("手停正在跑的一轮：剩下的后台任务一起停，之后用户的话照常送到；不是手停的打断不动后台任务", async () => {
+    for (const dropBackground of [true, false]) {
+      const t = harness([{ steps: [{ backgroundTasks: [{ task_id: "ci", description: "等 CI" }] }, { sleepMs: 20_000 }] }, { steps: [{ text: "二" }] }, { steps: [{ text: "三" }] }], {
+        idleCloseMs: 60_000, backgroundHoldMaxMs: 60_000,
+      });
+      const s = t.addSession();
+      await t.driver.send(s.id, user(1, "一"));
+      await t.waitFor("background.changed", (e) => e.count === 1);
+      const stopping = t.driver.interrupt(s.id, { dropBackground });
+      const next = t.driver.send(s.id, user(2, "二"));
+      await Promise.all([stopping, next]);
+      await t.waitFor("turn.ended", (e) => e.messageIds.includes(2));
+      await t.driver.send(s.id, user(3, "三"));
+      await t.waitFor("turn.ended", (e) => e.messageIds.includes(3));
+      expect(t.of("session.exited").map((e) => e.reason)).toEqual(dropBackground ? ["interrupt"] : []);
+      expect(t.stdinTexts()).toEqual(["一", dropBackground ? `${backgroundTasksKilledNote("stopped", ["等 CI"])}\n\n二` : "二", "三"]);
+      await t.cleanup();
+    }
+  });
+
   it("空闲、没有后台任务：停止什么也不做", async () => {
     const t = harness([{ steps: [{ text: "好" }] }], { idleCloseMs: 60_000, backgroundHoldMaxMs: 60_000 });
     const s = t.addSession();

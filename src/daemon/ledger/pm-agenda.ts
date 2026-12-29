@@ -11,6 +11,7 @@ import {
 } from "../../shared/pm-agenda.ts";
 import type { Db } from "../store/index.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
+import { activeStop, pmStoppedLine } from "./manual-stop.ts";
 import { pendingAsksOfPm } from "./pending-asks.ts";
 import { WORKER_REPORT_STATUS_LABELS, parseWorkerReport } from "../../shared/worker.ts";
 import { lastWorkerIdOf, parseJsonOr, readStoredArtifact } from "./task-graphs/rows.ts";
@@ -233,8 +234,11 @@ export function pmAgendaFooterFor(db: Db, sessionId: SessionId, ids: readonly nu
   const row = db.get<CursorRow>("SELECT * FROM pm_agenda_cursors WHERE session_id = ?", sessionId);
   const compactionKey = systemMessageDedupeKey(session.conversation_id, { event: "context.compacted", sessionId, uuid: "*", trigger: null });
   const compactionId = db.get<{ id: MessageId | null }>("SELECT max(id) AS id FROM messages WHERE dedupe_key GLOB ?", compactionKey)?.id ?? 0;
-  const current = row && row.last_message_id !== null && compactionId <= row.compaction_id;
-  const snapshot = !current && (row?.version || compactionId ||
+  const stop = activeStop(db, session.conversation_id);
+  // Stops and compactions are both messages, so the newest of them dates the list a session has already seen.
+  const listEpoch = Math.max(compactionId, stop ?? 0);
+  const current = row && row.last_message_id !== null && listEpoch <= row.compaction_id;
+  const snapshot = !current && (row?.version || listEpoch ||
     db.get("SELECT 1 FROM agent_sessions WHERE conversation_id=? AND id<?", session.conversation_id, sessionId));
   const agenda = snapshot ? pmAgendaOf(db, session.pm_id, now) : undefined;
   const inherited = agenda?.outside.some(item => "messageId" in item);
@@ -245,7 +249,7 @@ export function pmAgendaFooterFor(db: Db, sessionId: SessionId, ids: readonly nu
   }
   const hint = messageId === undefined ? {} : { resultHint: { messageId, compactionId } };
   if (!agenda) return { kind: "none", ...hint };
-  const lines: string[] = [];
+  const lines = stop === null ? [] : [pmStoppedLine(stop)];
   const section = preambleAgendaSection(agenda, now);
   if ((agenda.graphs.length || agenda.outside.length) && !preamble?.includes(section)) lines.push(section);
   if (agenda.userCards) {
@@ -260,7 +264,7 @@ export function pmAgendaFooterFor(db: Db, sessionId: SessionId, ids: readonly nu
     if (recent.length) lines.push("最近的用户要求：", ...recent.reverse().map(row => row.text === null
       ? `长消息 #${row.id}，用 ${HUB_COMMAND} search --at ${row.id} 查原文` : JSON.stringify(row.text)));
   }
-  return { ...hint, kind: "snapshot", version: (row?.version ?? 0) + 1, lines: [], text: lines.join("\n"), compactionId };
+  return { ...hint, kind: "snapshot", version: (row?.version ?? 0) + 1, lines: [], text: lines.join("\n"), compactionId: listEpoch };
 }
 
 export function quietChats(db: Db, conversation: number) {

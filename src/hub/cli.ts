@@ -73,7 +73,8 @@ async function probeWorkCapabilities(io: HubIo, target: HubEndpointTarget, token
   return {};
 }
 
-function capabilityRefusal(required: Protection[], capabilities: WorkCapabilities | undefined, needs: { triggerEvents: boolean; triggerDelivery: boolean; queue: boolean }): string | null {
+function capabilityRefusal(required: Protection[], capabilities: WorkCapabilities | undefined, needs: { triggerEvents: boolean; triggerDelivery: boolean; queue: boolean; resume: boolean }): string | null {
+  if (needs.resume && (capabilities?.version !== 1 || capabilities.manualResume !== true)) return "目标设备不支持按停止编号恢复，请升级后重试。未发送操作请求。\n";
   if (needs.triggerDelivery && (capabilities?.version !== 1 || capabilities.triggerDelivery !== true)) return "目标设备不支持设置触发器送达方式，请升级后重试。未发送操作请求。\n";
   if (needs.triggerEvents && (capabilities?.version !== 1 || capabilities.triggerEvents !== true)) {
     return "目标设备不支持内部事件触发器或已停用此功能，请检查后台设置或升级后重试。未发送操作请求。\n";
@@ -148,13 +149,14 @@ export async function runHub(io: HubIo): Promise<number> {
     (parsed.command === "worker.start" && parsed.body.confirmStart !== undefined);
   const queue = parsed.body.queue !== undefined;
   const triggerDelivery = parsed.body.immediate !== undefined;
+  const resume = parsed.command === "resume" || parsed.body.resume !== undefined;
   const body: Record<string, unknown> = { ...parsed.body };
   const follow = parsed.command === "worker.send" || parsed.command === "worker.end";
   const results = parsed.command === "ack" || (parsed.command === "status" && body.after !== undefined);
-  if (follow || results || required.length || queue || triggerDelivery || triggerEvents) {
+  if (follow || results || required.length || queue || triggerDelivery || triggerEvents || resume) {
     const probed = await probeWorkCapabilities(io, endpointTarget, token);
     if (typeof probed === "number") return probed;
-    const refusal = capabilityRefusal(required, probed.capabilities, { triggerEvents, triggerDelivery, queue });
+    const refusal = capabilityRefusal(required, probed.capabilities, { triggerEvents, triggerDelivery, queue, resume });
     if (refusal !== null) {
       io.stderr.write(refusal);
       return HUB_EXIT.rejected;

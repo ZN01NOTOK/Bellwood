@@ -90,12 +90,13 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
     return { command: "worker.start", body, textSource, textField: "task" };
   }
   if (group === "worker" && action === "send") {
-    allowOnly(values, ["max-time", "stdin", "request-id"], "worker send");
+    allowOnly(values, ["max-time", "stdin", "request-id", "resume"], "worker send");
     expectPositionals(rest, 1, "worker send");
     const workerId = workerIdOf(rest[0], "worker send");
     if (values["request-id"] !== undefined && !requestId.safeParse(values["request-id"]).success) throw new UsageError("请核对 --request-id");
     const body: Record<string, unknown> = { workerId, requestId: values["request-id"] ?? randomUUID() };
     if (values["max-time"] !== undefined) body.maxTimeMs = maxTimeMsOf(values["max-time"]);
+    if (values.resume !== undefined) body.resume = idOf(values.resume, "worker send", "停止");
     return { command: "worker.send", body, textSource: requireStdin(values, "worker send"), textField: "text" };
   }
   if (group === "worker" && action === "max-time") {

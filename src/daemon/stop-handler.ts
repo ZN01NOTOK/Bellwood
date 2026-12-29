@@ -16,7 +16,7 @@ export interface SessionStopHandlerDeps {
  */
 export function wireSessionStopHandler(deps: SessionStopHandlerDeps): Unsubscribe {
   const { ledger, driver, setup, isClosing, log } = deps;
-  return ledger.onStopRequested(({ sessionId, stopId }) => {
+  return ledger.onStopRequested(({ sessionId, stopId, manual }) => {
     setup.cancel(sessionId);
     const settle = () => {
       if (isClosing() || stopId === undefined) return;
@@ -25,7 +25,7 @@ export function wireSessionStopHandler(deps: SessionStopHandlerDeps): Unsubscrib
         setupActive: setup.isRunning?.(sessionId) ?? false,
       });
     };
-    void driver.interrupt(sessionId).then(settle, (error: unknown) => {
+    void driver.interrupt(sessionId, { dropBackground: manual === true }).then(settle, (error: unknown) => {
       log(`${LOG_PREFIX} 停止失败：${String(error)}`);
       settle();
     });

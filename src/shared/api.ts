@@ -241,6 +241,8 @@ export interface ConversationSnapshot {
   workerLine?: WorkerLineSummary;
   workerBranch?: string | null;
   progress?: WorkerProgress;
+  /** Present only while the user's stop is in force: how many messages wait for the resume. */
+  heldNotices?: number;
   workerWorkspace?: WorkerWorkspace;
   workerKind?: WorkerKind;
   workerGroup?: string;

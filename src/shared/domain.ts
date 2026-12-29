@@ -253,6 +253,7 @@ export function systemMessageDedupeKey(conversationId: ConversationId, meta: Sys
         return meta.ref;
       case "turn.steer_interrupted": return `${meta.sessionId}:${meta.triggerMessageId}`;
       case "turn.continued": return meta.turnId;
+      case "stopped": return meta.seq;
     }
   })();
   return `system:${conversationId}:${meta.event}:${ref}`;
@@ -276,7 +277,7 @@ export const SYSTEM_EVENTS = [
   "worker.max_time_exceeded",
   "worker.background_wait",
   "task_graph.ready_to_finish",
-  "pm.wakeup", "turn.steer_interrupted", "turn.continued", CHECKLIST_REMINDER_EVENT,
+  "pm.wakeup", "turn.steer_interrupted", "turn.continued", "stopped", CHECKLIST_REMINDER_EVENT,
 ] as const;
 
 export type SystemMessageMeta =
@@ -307,6 +308,8 @@ export type SystemMessageMeta =
   | { event: "pm.wakeup"; source: PmWakeupSource; ref: string; subject?: PmNoticeSubject }
   | { event: "turn.steer_interrupted"; sessionId: SessionId; triggerMessageId: MessageId; tools: readonly string[] }
   | { event: "turn.continued"; sessionId: SessionId; turnId: TurnId }
+  /** Its message id is the stop number. `resumedBy` is the message that resumed it, and `receipt` answers a repeated `hub resume`. */
+  | { event: "stopped"; seq: number; workerId?: WorkerId; resumedBy?: MessageId; receipt?: string }
   | { event: typeof CHECKLIST_REMINDER_EVENT; sessionId: SessionId; uuid: string; toolUseId: string };
 
 export const PM_WAKEUP_SOURCES = ["task_graph", "router", "app_approval", "worker_queue", "worker_review", "background_restart", "report_upgrade"] as const;
@@ -517,6 +520,8 @@ export function systemEventOf(message: Pick<Message, "sender" | "meta">): System
   return isOneOf(SYSTEM_EVENTS, message.meta.event) ? (message.meta as SystemMessageMeta) : null;
 }
 
+export const STOPPED_NOTICE = "Stopped by you";
+
 export const SESSION_RENEWED_NOTICE = "Handed off to a new session";
 
 export function formatSteerInterruptedNotice(tools: readonly string[]): string {
@@ -557,7 +562,7 @@ export function isChecklistReminder(message: Pick<Message, "sender" | "meta">): 
 
 export function isSilentTriggerMessage(message: Pick<Message, "sender" | "meta">): boolean {
   const ev = systemEventOf(message)?.event;
-  return ev === "worker.max_time_exceeded" || ev === "task_graph.ready_to_finish" || isGraphReadyNotice(message);
+  return ev === "stopped" || ev === "worker.max_time_exceeded" || ev === "task_graph.ready_to_finish" || isGraphReadyNotice(message);
 }
 
 export function stripSystemPrefix(text: string): string {

@@ -1,4 +1,4 @@
-import type { SessionId } from "../../shared/domain.ts";
+import type { MessageId, SessionId } from "../../shared/domain.ts";
 import type { BackgroundTaskInfo } from "../../shared/driver.ts";
 import { WORKER_LIST_IDLE_HINT_MIN_MS, WORKER_SHOW_BACKGROUND_TASKS_MAX } from "../../shared/limits.ts";
 import { formatDuration } from "../../shared/step-labels.ts";
@@ -15,6 +15,7 @@ export interface WorkerStateInput {
   runningTurn?: boolean;
   lastEventAt: number | null;
   now: number;
+  stop: MessageId | null;
 }
 
 export interface FormatWorkerStateOptions {
@@ -29,7 +30,7 @@ export function formatWorkerState(input: WorkerStateInput, options?: FormatWorke
   if (live.activity === "background") return "在等后台命令";
   if (runningTurn || live.activity !== "idle") return "在干活";
   const labels = { ok: "空闲，等验收", interrupted: "空闲，上一轮被打断了", failed: "空闲，上一轮出错了", empty_recovery: "空闲，重启后重发的这一轮没有产出" };
-  const label = lastTurnOutcome === null ? "空闲，还没开始第一轮" : labels[lastTurnOutcome];
+  const label = input.stop !== null ? `用户停了它（停止编号 ${input.stop}）` : lastTurnOutcome === null ? "空闲，还没开始第一轮" : labels[lastTurnOutcome];
   const elapsed = lastEventAt === null ? 0 : now - lastEventAt;
   return options?.includeIdleDuration && elapsed >= WORKER_LIST_IDLE_HINT_MIN_MS
     ? `${label}（${formatDuration(elapsed)} 前有动静）`

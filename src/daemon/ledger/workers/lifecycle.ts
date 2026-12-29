@@ -2,7 +2,7 @@ import { loadRequest } from "../work-requests.ts";
 import { followResults } from "../pm-results.ts";
 import { groupReminder } from "../group-status.ts";
 import { tryAutomatic } from "./manual-resume.ts";
-import { workerMessageDedupeKey, type ConversationId, type MessageId, type PmId, type WorkerId } from "../../../shared/domain.ts";
+import { workerMessageDedupeKey, type AgentSessionRow, type ConversationId, type MessageId, type PmId, type WorkerId } from "../../../shared/domain.ts";
 import type { HubArgs, HubResult } from "../../../shared/hub.ts";
 import { DEFAULT_WORKER_MAX_TIME_MS, WORKTREE_RETENTION_DAYS } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
@@ -11,6 +11,8 @@ import { userBlockerResumeText, type UserBlocker } from "../../../shared/user-bl
 import { composerBaseOf } from "../../vendors/index.ts";
 import { fail } from "../context.ts";
 import type { Pending } from "../context.ts";
+import { activeStop, latestStop, noSuchStop, resumeStopIn, workerStoppedConflict } from "../manual-stop.ts";
+import { enqueueSystemWakeupIn } from "../system-wakeups.ts";
 import { lastGroupEndIn } from "../task-groups.ts";
 import { recordWorkerEnded } from "../completed-work.ts";
 import { toWorkerRecord } from "../rows.ts";
@@ -23,7 +25,7 @@ import { ownWorker, workerRow, workerSession } from "./ctx.ts";
 import { directChatSummary } from "./direct-chat.ts";
 import { insertLine, insertPmMessage, isWorkerInFlight, stopQueued } from "./lines.ts";
 import { cancelQueuedWorkerPmNoticesIn, type CancelWorkerPmNoticesOptions } from "./stale-notices.ts";
-import { notStarted, notStartedConflict, routerSendDedupeKey, sendDedupeKey, validMaxTimeMs, validTask, worktreeLabel } from "./text.ts";
+import { notStarted, notStartedConflict, routerSendDedupeKey, sendDedupeKey, taskDedupeKey, validMaxTimeMs, validTask, worktreeLabel } from "./text.ts";
 import { clearMaxTime, startMaxTime } from "./timers.ts";
 import { advanceQueueIn, type QueueHandoff } from "./queue.ts";
 import { queueWaiting, queueWaitingConflict } from "./queue-state.ts";
@@ -98,7 +100,43 @@ export function deliverToWorkerIn(w: WorkersCtx, p: Pending, input: DeliverInput
     w.enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: message.id, source: "user", executionId } });
     startMaxTime(w, worker, input.maxTimeMs ?? DEFAULT_WORKER_MAX_TIME_MS, executionId ? p : undefined);
   }
+  notifyHeldIn(w, p, worker, message.id);
   return message.id;
+}
+
+/** A decision for a stopped Worker waits for the resume, and only the PM can send that. */
+function notifyHeldIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, messageId: MessageId): void {
+  const stop = activeStop(w.db, worker.worker_conversation_id);
+  const session = stop === null ? null : w.sessions.currentSession(worker.pm_conversation_id);
+  if (stop === null || session === null) return;
+  enqueueSystemWakeupIn(w.ctx, p, session, {
+    conversationId: worker.pm_conversation_id, source: "worker_queue", ref: `held:${messageId}`,
+    text: `【Worker #${worker.id}（${worker.title}）有一条消息没送出】${workerStoppedConflict(stop)}它会先收到留着的，再收到你的话。`,
+  });
+}
+
+/** Returns the earlier receipt when this resume already happened; throws unless the request names the stop that is in force. */
+function admitResume(w: WorkersCtx, worker: WorkerDbRow, args: HubArgs<"worker.send">) {
+  const stop = latestStop(w.db, worker.worker_conversation_id);
+  if (stop?.resumedBy === null) {
+    if (args.resume !== stop.id) throw fail("conflict", workerStoppedConflict(stop.id));
+    return { stop: stop.id };
+  }
+  if (args.resume === undefined) return {};
+  const sent = stop?.id === args.resume ? w.messages.getMessage(stop.resumedBy!) : null;
+  if (sent?.text !== args.text) throw fail("conflict", noSuchStop(args.resume));
+  return { sent };
+}
+
+/** A stop before the first turn cancels the brief, so the resume sends it again ahead of the PM's words. */
+function resendUnreadBriefIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, session: AgentSessionRow, executionId?: string): void {
+  const brief = w.db.get<{ text: string }>(
+    `SELECT text FROM messages b WHERE dedupe_key=? AND status='cancelled'
+      AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=b.conversation_id AND m.sender='pm' AND m.text=b.text AND m.status!='cancelled')`,
+    taskDedupeKey(worker.id));
+  if (!brief) return;
+  const { id } = insertPmMessage(w, p, worker, session, brief.text, sendDedupeKey(worker.id), executionId);
+  w.enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: id, source: "user", executionId } });
 }
 
 export function resumeUserBlockedWorkerIn(w: WorkersCtx, p: Pending, workerId: WorkerId, messageIds: readonly MessageId[], blocker: UserBlocker): void {
@@ -151,6 +189,8 @@ export function sendIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArg
   const maxTimeMs = validMaxTimeMs(args.maxTimeMs);
   const worker = ownWorker(w, caller.pmId, args.workerId);
   if (isSideChatWorkerRow(w.db, worker.id)) throw fail("forbidden", "这是用户的侧聊，不能使用任务 Worker 指令");
+  const { stop, sent } = worker.status === "ended" ? {} : admitResume(w, worker, args);
+  if (sent) return { text: String(sent.meta?.receipt ?? ""), data: { worker: toWorkerRecord(worker), messageId: sent.id } };
   const request = args.requestId && !routerDeliveryId
     ? loadRequest(w.db, caller.pmId, "worker.send", { ...args, requestId: args.requestId, turnId: undefined }) : undefined;
   const dedupeKey = routerDeliveryId !== undefined ? routerSendDedupeKey(worker.id, routerDeliveryId)
@@ -176,8 +216,10 @@ export function sendIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArg
   cancelQueuedWorkerPmNoticesIn(w, p, worker);
   w.options.taskGraphs?.onWorkerResumedIn(p, worker.id);
   w.sessions.dropRateLimitRejection(p, session.id);
+  if (stop !== undefined) resendUnreadBriefIn(w, p, worker, session, executionId);
   const message = insertPmMessage(w, p, worker, session, text, dedupeKey, executionId);
   w.enqueue(p, { type: "session.send", params: { sessionId: message.session_id!, messageId: message.id, source: "user", executionId } });
+  if (stop !== undefined) resumeStopIn(w.ctx, p, session.id, stop, message.id);
   const compactOnly = composerBaseOf(session.vendor)?.isCompactCommand(text) === true;
   startMaxTime(w, worker, maxTimeMs, executionId ? p : undefined);
   const confirmed = compactOnly
@@ -185,10 +227,8 @@ export function sendIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArg
     : `已发给 Worker #${worker.id}“${worker.title}”，它会接着做，做完一轮汇报会自动发给你。`;
   const summary = directChatSummary(w, worker, { markSeen: true });
   const receipt = summary === undefined ? confirmed : `${confirmed}\n\n${summary}`;
-  if (request) {
-    request.commit(null, worker.id);
-    w.db.run("UPDATE messages SET meta=json_set(coalesce(meta,'{}'),'$.receipt',?) WHERE id=?", receipt, message.id);
-  }
+  request?.commit(null, worker.id);
+  if (request || stop !== undefined) w.db.run("UPDATE messages SET meta=json_set(coalesce(meta,'{}'),'$.receipt',?) WHERE id=?", receipt, message.id);
   if (!routerDeliveryId) followResults(w.db, caller.pmId, caller.id, worker.id, args.turnId, "send");
   return {
     text: receipt,

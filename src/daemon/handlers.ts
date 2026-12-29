@@ -1,7 +1,7 @@
 import {
   DriverError,
   DriverShutdownError,
-  QUEUED_RECHECK_MS,
+  QUEUED_RECHECK_MS, STOPPED_RECHECK_MS,
   RATE_LIMIT_RECHECK_MAX_MS,
   RATE_LIMIT_RECHECK_PAD_MS,
   SessionTokenRevokedError,
@@ -63,7 +63,7 @@ export interface HandlerDeps {
     | "workerHandoffNavTarget"
     | "enrichWorkerHandoffNav"
     | "deliveryOf"
-  > & Partial<Pick<SqliteLedger, "pmPlan" | "pmNotice">>;
+  > & Partial<Pick<SqliteLedger, "pmPlan" | "pmNotice" | "waitsForResume">>;
   sessions: Pick<SessionStore, "get">;
   observedQuota?: ActiveQuotaReader;
   defaultModelId?: (vendor: AgentVendor) => string | null;
@@ -153,6 +153,8 @@ export function canDeliverSystemMessage(
   return canSendTo(message, sessionId) && !stopStaleNotice(ledger, message);
 }
 
+// A resume moves the held inputs forward itself, so this delay only bounds the polling while someone stays stopped.
+const STOPPED_RESULT: ActionResult = { kind: "later", delayMs: STOPPED_RECHECK_MS, reason: "stopped_by_user" };
 const SHUTTING_DOWN_RESULT: ActionResult = { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "shutting_down" };
 
 function recheckAfterAwait(
@@ -167,6 +169,7 @@ function recheckAfterAwait(
   if (deps.ledger.waitsForTurnCompletion(sessionId)) return { ok: false, result: { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "turn_completion" } };
   if (deps.ledger.waitsForFirstTurn(sessionId, messageId)) return { ok: false, result: { kind: "later", delayMs: WORKER_FIRST_TURN_RECHECK_MS, reason: "worker_not_started" } };
   if (deps.ledger.waitsForHandover(messageId)) return { ok: false, result: { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "handover" } };
+  if (deps.ledger.waitsForResume?.(sessionId, messageId)) return { ok: false, result: STOPPED_RESULT };
   return { ok: true, message: refreshed };
 }
 
@@ -233,7 +236,7 @@ function pmInput(deps: HandlerDeps, message: Message, session: number, busy: boo
   return {
     ...(chunks.length === 1 ? first.single : { prefixes: [], text: chunks.join("\n\n") }),
     messageIds, user: false, delay: plan.delay, firstNotice: chunks.length > 1 ? first.single : undefined,
-    admitNotice: () => !deps.shutdownSignal?.aborted && deps.ledger.pmPlan?.(session, message.id, busy)?.delay === 0,
+    admitNotice: () => !deps.shutdownSignal?.aborted && !deps.ledger.waitsForResume?.(session, message.id) && deps.ledger.pmPlan?.(session, message.id, busy)?.delay === 0,
   };
 }
 
@@ -257,6 +260,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     if (deps.ledger.waitsForFirstTurn(sessionId, messageId)) return { kind: "later", delayMs: WORKER_FIRST_TURN_RECHECK_MS, reason: "worker_not_started" };
     // Hold while the PM writes a handover or the new session has not received it yet.
     if (deps.ledger.waitsForHandover(messageId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "handover" };
+    if (deps.ledger.waitsForResume?.(sessionId, messageId)) return STOPPED_RESULT;
     if (waitsForRateLimitReset(action, message)) {
       const wait = rateLimitWaitMs(deps, sessionId);
       if (wait !== null) {

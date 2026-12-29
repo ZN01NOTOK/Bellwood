@@ -67,6 +67,7 @@ export type Options = {
   effort?: string;
   "clear-effort"?: boolean;
   "max-time"?: string;
+  resume?: string;
   readonly?: boolean;
   caps?: string;
   allow?: string[];
@@ -172,6 +173,7 @@ export const HUB_ARG_OPTIONS = {
   effort: { type: "string" },
   "clear-effort": { type: "boolean" },
   "max-time": { type: "string" },
+  resume: { type: "string" },
   readonly: { type: "boolean" },
   caps: { type: "string" },
   allow: { type: "string", multiple: true },

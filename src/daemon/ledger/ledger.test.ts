@@ -836,7 +836,7 @@ describe("requestStop", () => {
     expect(last?.type === "session.status" && last.data.session.activity).toBe("stopping");
   });
 
-  it("没有在跑的会话、也没有排着的消息：什么也不做", () => {
+  it("没有在跑的会话、也没有排着的消息：只留下停止记录，不去停驱动", () => {
     const stops = vi.fn();
     ledger.onStopRequested(stops);
     const id = post();
@@ -844,7 +844,7 @@ describe("requestStop", () => {
     const before = changes.length;
     ledger.requestStop(conversationId);
     expect(stops).not.toHaveBeenCalled();
-    expect(changes).toHaveLength(before);
+    expect(changes.slice(before)).toMatchObject([{ type: "message.created", data: { message: { meta: { event: "stopped" } } } }]);
   });
 
   it("停止时 agent 还没看到的用户消息（排队中）都标已取消；系统消息照常排着；已经在处理的照旧等这一轮的结果", () => {
@@ -885,7 +885,7 @@ describe("requestStop", () => {
     fresh.requestStop(conversationId);
     expect(stops).toHaveBeenCalledTimes(1);
     // 进程不在：只记下停止请求，不把活动状态标成正在停
-    expect(freshChanges).toEqual([]);
+    expect(freshChanges).toMatchObject([{ type: "message.created", data: { message: { meta: { event: "stopped" } } } }]);
     expect(fresh.snapshot().sessions[0]?.activity).toBe("idle");
   });
 

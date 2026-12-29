@@ -436,6 +436,7 @@ describe("M2：系统消息", () => {
       "pm.wakeup",
       "turn.steer_interrupted",
       "turn.continued",
+      "stopped",
       "checklist.reminder",
     ]);
     expect(systemEventOf(msg({ sender: "system", text: "x", meta: { event: "project.reassigned", projectId: 1, handoffId: 1 } }))).toBeNull();
@@ -558,6 +559,7 @@ describe("M2：agent 接口", () => {
     expect(HUB_COMMANDS).toEqual([
       "status",
       "ack",
+      "resume",
       "checklist",
       "search",
       "project.create",
@@ -895,6 +897,7 @@ describe("M3：hub 命令按角色放行", () => {
     expect(HUB_COMMAND_ROLES).toEqual({
       status: ["pm", "worker"],
       ack: ["pm"],
+      resume: ["pm"],
       checklist: ["pm", "worker"],
       search: ["pm"],
       "project.create": ["pm"],

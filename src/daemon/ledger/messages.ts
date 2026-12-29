@@ -32,6 +32,7 @@ import type { LedgerContext, Pending } from "./context.ts";
 import { WEB_MESSAGE_COLUMNS, toMessage } from "./rows.ts";
 import type { MessageDbRow } from "./rows.ts";
 import { backgroundWaiting, clearStreaming, idle, toolRunning, toolStarted, working } from "./sessions.ts";
+import { activeStop, recordStopIn } from "./manual-stop.ts";
 import { isPathInsideOrEqual } from "../platform/index.ts";
 import { getAgentSession, getSessionVendor, type Db } from "../store/index.ts";
 import type { LedgerSessions, LiveSession } from "./sessions.ts";
@@ -245,6 +246,7 @@ function userMessageMetaOf(input: PostUserMessageInput): UserMessageMeta | null 
 function stopSessionIn(
   deps: {
     db: Db;
+    now: () => number;
     sessions: Pick<LedgerSessions, "liveOf" | "updateLive" | "clearStream">;
     transition: (p: Pending, id: MessageId, to: MessageStatus) => unknown;
     options: Pick<LedgerMessagesOptions, "nextStopId" | "requestTurnStop" | "afterUserStop" | "abortHandoverOnStop">;
@@ -252,9 +254,10 @@ function stopSessionIn(
   p: Pending,
   session: AgentSessionRow & { conversationId: ConversationId },
   source: StopSource = "user",
+  manual = false,
 ): { stopped: boolean; stopId: StopId | null } {
   const { db, sessions, transition, options } = deps;
-  const activity = sessions.liveOf(session.id).activity;
+  const { activity, stopSource } = sessions.liveOf(session.id);
   const working = activity !== "idle";
   const leftover =
     !working &&
@@ -271,7 +274,9 @@ function stopSessionIn(
          OR EXISTS (SELECT 1 FROM worker_sandbox_approvals a WHERE a.worker_id = w.id AND a.status = 'pending'))`,
       session.workerId,
     ) !== undefined;
-  const cancelPmQueued = source === "user" && activity !== "preparing" && !workerPreStart;
+  // What a stopped Worker already holds waits for the resume, so another stop must not drop it.
+  const cancelPmQueued = source === "user" && activity !== "preparing" && !workerPreStart && activeStop(db, session.conversationId) === null;
+  if (manual) recordStopIn(deps, p, session, working && !(activity === "stopping" && stopSource === "user"));
   const queued = db.all<{ id: number }>(
     cancelPmQueued
       ? `SELECT id FROM messages WHERE session_id = ? AND sender IN ('user', 'pm') AND status = 'queued'`
@@ -294,7 +299,7 @@ function stopSessionIn(
   }
   options.requestTurnStop?.(p, session.id, source);
   if (source === "user") options.afterUserStop?.(p, session);
-  p.stops.push({ conversationId: session.conversationId, sessionId: session.id, ...(stopId !== undefined ? { stopId } : {}) });
+  p.stops.push({ conversationId: session.conversationId, sessionId: session.id, ...(stopId !== undefined ? { stopId } : {}), ...(manual ? { manual } : {}) });
   return { stopped: true, stopId: working ? (stopId ?? null) : null };
 }
 
@@ -711,7 +716,7 @@ export function createLedgerMessages(
       return inFlight.some((message) => !resumesAfterShutdown(db, session, message.sender)) ? [{ sessionId, role: session.role }] : [];
     });
 
-  const stopDeps = { db, sessions, transition, options };
+  const stopDeps = { db, now, sessions, transition, options };
   const stopIn = (p: Pending, session: AgentSessionRow & { conversationId: ConversationId }, source: StopSource = "user"): boolean =>
     stopSessionIn(stopDeps, p, session, source).stopped;
 
@@ -719,7 +724,7 @@ export function createLedgerMessages(
     if (!conversationExists(conversationId)) throw new ConversationNotFoundError(conversationId);
     const session = currentSession(conversationId);
     if (session === null) return null;
-    return write((p) => stopSessionIn(stopDeps, p, { ...session, conversationId }).stopId);
+    return write((p) => stopSessionIn(stopDeps, p, { ...session, conversationId }, "user", true).stopId);
   };
 
   const rewindLastUserMessage = (conversationId: ConversationId): Message | null => {

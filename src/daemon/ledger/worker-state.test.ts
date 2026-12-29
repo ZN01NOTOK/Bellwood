@@ -4,7 +4,7 @@ import { formatBackgroundTasksSummary, formatWorkerState, latestTurnsBySession, 
 import { workerOpsFixture } from "./test-helpers.ts";
 
 const baseline: WorkerStateInput = {
-  status: "open", notStarted: false, live: { activity: "idle" }, lastTurnOutcome: null, lastEventAt: 0, now: WORKER_LIST_IDLE_HINT_MIN_MS,
+  status: "open", stop: null, notStarted: false, live: { activity: "idle" }, lastTurnOutcome: null, lastEventAt: 0, now: WORKER_LIST_IDLE_HINT_MIN_MS,
 };
 
 describe("Worker lifecycle labels", () => {

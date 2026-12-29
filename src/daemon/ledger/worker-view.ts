@@ -1,4 +1,5 @@
-import { ordinaryWorkerSql } from "./group-status.ts";
+import { ordinaryWorker } from "./worker-coverage.ts";
+import { readReport, reportRows } from "./worker-report-read.ts";
 import { deliverablesFromText } from "../deliverables.ts";
 import { sentFilesOf } from "../../shared/sent-files.ts";
 import { extractReportPrUrl } from "../../shared/markdown.ts";
@@ -14,7 +15,7 @@ import { HUB_COMMAND } from "../../shared/names.ts";
 import { parseReviewTarget, reviewFactText } from "../../shared/review.ts";
 import { reviewEvidence } from "./workers/review-results.ts";
 import { reviewStart } from "./workers/review-start.ts";
-import { parseWorkerReport, reportContent, unwrapWorkerReportText } from "../../shared/worker.ts";
+import { parseWorkerReport } from "../../shared/worker.ts";
 import { formatDurationShort } from "../../shared/schedule.ts";
 import { formatDuration } from "../../shared/step-labels.ts";
 import { agentEffortOf, effortLabel, vendorLabel } from "../../shared/vendors.ts";
@@ -61,7 +62,7 @@ export interface WorkerViewDeps {
 
 function reportText(db: LedgerContext["db"], worker: WorkerDbRow, n: number | "latest", pr: WorkerPrProbeResult | undefined) {
   if (n !== "latest" && (!Number.isSafeInteger(n) || n < 1)) throw fail("invalid", "--report 的 N 要写正整数（第几轮汇报，和 search 里的“汇报 #N”一致）");
-  const where = "FROM messages WHERE worker_id=? AND kind='worker' AND json_valid(meta) AND json_extract(meta,'$.event')='report'";
+  const where = `FROM messages WHERE worker_id=? AND ${reportRows}`;
   const row = db.get<{ id: number; text: string; meta: string }>(
     `SELECT id,text,meta ${where} ORDER BY id ${n === "latest" ? "DESC" : "ASC"} LIMIT 1 OFFSET ?`, worker.id, n === "latest" ? 0 : n - 1);
   if (!row) {
@@ -70,9 +71,7 @@ function reportText(db: LedgerContext["db"], worker: WorkerDbRow, n: number | "l
     throw fail("invalid", `Worker #${worker.id}“${worker.title}”只汇报过 ${count} 次，没有第 ${n} 轮`);
   }
   const meta = JSON.parse(row.meta) as WorkerMessageMeta;
-  const ordinary = !meta.reviewFact && !!db.get(`SELECT 1 FROM workers w WHERE w.id=? AND ${ordinaryWorkerSql}`, worker.id);
-  const natural = ordinary && meta.status === "unformatted";
-  const body = natural ? reportContent(worker, row.text) : unwrapWorkerReportText(worker, row.text);
+  const { ordinary, natural, body } = readReport(worker, row.text, meta, ordinaryWorker(db, worker.id));
   const text = meta.directChatSummary == null ? body : `${meta.directChatSummary}\n\n${body}`;
   if (!ordinary) return { id: row.id, text };
   const source = meta.sourceMessageId && db.get<{ id: number; meta: string | null }>(

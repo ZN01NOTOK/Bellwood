@@ -209,6 +209,18 @@ function buildLedgerFiles(options: LedgerOptions, userHome: string, dataHome: st
   };
 }
 
+function applyPreview(
+  db: Db, sessions: ReturnType<typeof createLedgerSessions>, sessionId: SessionId,
+  event: Extract<DriverEvent, { type: "agent.text_delta" | "agent.tool_preview" }>,
+) {
+  if (event.parentToolUseId !== undefined) return;
+  if (event.type === "agent.tool_preview" && isChecklistToolCall(event.name)) return;
+  const session = getAgentSession(db, sessionId);
+  if (session === null || session.status === "ended") return;
+  if (event.type === "agent.tool_preview") sessions.applyToolPreview(session, toolForHistory(event));
+  else if (session.role !== "assistant") sessions.applyStreamingDelta(session, event);
+}
+
 function scopeDriverEvent(
   sessionId: SessionId,
   event: Exclude<DriverEvent, TurnEndedEvent>,
@@ -650,15 +662,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   const noticeCurrent = (id: MessageId) => isSystemMessageCurrent(db, id, ctx.now(), workers.isWorkerInFlight, workers.backgroundWaits.isReminderCurrent);
   const applyDriverEventNow = (sessionId: SessionId, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null) => {
     if (ctx.workerExit?.gate.original(sessionId, event.executionId) === false) return;
-    if (event.type === "agent.text_delta" || event.type === "agent.tool_preview") {
-      if (event.parentToolUseId !== undefined) return;
-      if (event.type === "agent.tool_preview" && isChecklistToolCall(event.name)) return;
-      const session = getAgentSession(db, sessionId);
-      if (session === null || session.status === "ended") return;
-      if (event.type === "agent.tool_preview") sessions.applyToolPreview(session, toolForHistory(event));
-      else if (session.role !== "assistant") sessions.applyStreamingDelta(session, event);
-      return;
-    }
+    if (event.type === "agent.tool_update") return sessions.activities.progress(sessionId, event);
+    if (event.type === "agent.text_delta" || event.type === "agent.tool_preview") return applyPreview(db, sessions, sessionId, event);
     const session = getAgentSession(db, sessionId);
     if (session === null || session.role === "assistant") return;
     write((p) => {
@@ -704,6 +709,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     localLinks: sentFiles.localLinks, textMetaFor: (id, event, links, signal) => driverTextMeta(db, sentFiles, id, event, links, signal),
     onOverflow: (sessionId) => onTurnCompletionOverflow(ctx, sessionId),
     onSessionDrained: (id) => { if (!closing.signal.aborted) handover.onSessionQuiescent(id); },
+    onActivityLoss: sessions.activities.invalidate,
     onQueueEmpty: (id) => { if (!closing.signal.aborted) { stopSettlement.onSessionDrained(id); ctx.workerExit?.recheck(id); } },
   });
   ctx.workerExit?.setPendingEvents(id => closing.signal.aborted || driverEvents.hasPending(id));

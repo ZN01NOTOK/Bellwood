@@ -1,3 +1,4 @@
+import type { Outcome, ToolFact } from "./tool-activity.ts";
 import type { AgendaFooter } from "./pm-agenda.ts";
 import type { MemoryOwnerKey, WorkerRoleId } from "./memory.ts";
 import type { ComposerCommand } from "./api.ts";
@@ -195,7 +196,20 @@ export interface AgentThinkingDoneEvent extends DriverEventBase, SubtaskField {
   type: "agent.thinking_done";
 }
 
+export interface ToolUpdate extends DriverEventBase, SubtaskField {
+  type: "agent.tool_update";
+  startedAt?: number;
+  toolUseId?: string;
+  taskId?: string;
+  runId?: string;
+  toolUses?: number | null;
+  background?: boolean;
+  outcome?: Outcome;
+}
+
 export interface AgentToolResultEvent extends DriverEventBase, SubtaskField {
+  outcomes?: Readonly<Record<string, Outcome>>;
+  fact?: ToolFact;
   type: "agent.tool_result";
   toolUseIds: string[];
   outputs?: Readonly<Record<string, string>>;
@@ -204,6 +218,7 @@ export interface AgentToolResultEvent extends DriverEventBase, SubtaskField {
 }
 
 export interface AgentToolEvent extends DriverEventBase, SubtaskField {
+  fact?: ToolFact;
   type: "agent.tool";
   uuid: string;
   /** Invocation ID, unique within the session and shared by start and result events. */
@@ -360,6 +375,7 @@ export type DriverEvent =
   | AgentThinkingDoneEvent
   | AgentToolEvent
   | AgentToolRunningEvent
+  | ToolUpdate
   | AgentChecklistEvent
   | AgentToolPreviewEvent
   | AgentToolResultEvent

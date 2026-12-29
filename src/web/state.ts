@@ -447,6 +447,24 @@ function applyNewChange(state: HubState, change: Change): HubState {
     case "message.created":
     case "message.updated":
       return applyMessageChange(state, next, change);
+    case "tool.updated": {
+      const { conversationId, messageId, activity, updatedAt } = change.data;
+      const view = state.conversations[conversationId];
+      if (!view) return next;
+      const index = view.messages.findIndex(m => m.id === messageId);
+      const message = view.messages[index];
+      if (message && message.kind !== "tool") return next;
+      const updated = message
+        ? { ...view, messages: view.messages.with(index, { ...message, meta: { ...message.meta, activity }, updatedAt }) }
+        : { ...view, outsideRev: (view.outsideRev ?? 0) + 1 };
+      return { ...next, conversations: { ...state.conversations, [conversationId]: updated } };
+    }
+    case "session.activity": {
+      const { sessionId, activeTurnId, toolActivity } = change.data;
+      const index = state.sessions.findIndex(s => s.sessionId === sessionId && s.activeTurnId === activeTurnId);
+      const session = state.sessions[index];
+      return session ? { ...next, sessions: state.sessions.with(index, { ...session, toolActivity }) } : next;
+    }
     case "session.status":
       return { ...next, sessions: upsertBy(state.sessions, change.data.session, (a, b) => a.sessionId === b.sessionId) };
     case "health.updated":

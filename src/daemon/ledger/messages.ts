@@ -36,7 +36,7 @@ import { getAgentSession, getSessionVendor, type Db } from "../store/index.ts";
 import type { LedgerSessions, LiveSession } from "./sessions.ts";
 import { replyIdOf, type TurnReplyView } from "../../shared/turn-reply.ts";
 import type { StopSource } from "../../shared/turn.ts";
-import { stepOfTool, summarizeToolCall } from "./tool-summary.ts";
+import { displayInput, stepOfTool, summarizeToolCall } from "./tool-summary.ts";
 
 export type AskSettlement = { by: "answer"; chosenOption?: string; note?: string } | { by: "close" };
 
@@ -54,6 +54,7 @@ export function exitFailureReason(event: SessionExitedEvent): string {
 export type LedgerMessages = ReturnType<typeof createLedgerMessages>;
 
 function clearBackgroundTasks(live: LiveSession): void {
+  live.book = undefined;
   live.backgroundTasks = undefined;
   live.backgroundTaskList = undefined;
 }
@@ -158,8 +159,8 @@ function insertAgentMessage(
   p: Pending,
   session: AgentSessionRow,
   fields: { kind: "text" | "tool" | "checklist"; text: string; meta: Record<string, unknown> | null; dedupeKey: string },
-): boolean {
-  if (session.conversationId === null) return false;
+): MessageId | null {
+  if (session.conversationId === null) return null;
   const t = now();
   const handoverTurn =
     session.role === "pm" &&
@@ -184,9 +185,9 @@ function insertAgentMessage(
     t,
     t,
   );
-  if (row === undefined) return false;
+  if (row === undefined) return null;
   p.changes.push({ type: "message.created", data: { message: toMessage(row) } });
-  return true;
+  return row.id;
 }
 
 function setInputStatus(
@@ -411,13 +412,7 @@ export function createLedgerMessages(
   const insertSystemMessage = (p: Pending, conversationId: ConversationId, meta: SystemMessageMeta, text: string): Message =>
     insertSystemMessageIn(ctx, p, conversationId, meta, text);
 
-  const recordSteerInterrupted = (
-    p: Pending,
-    session: AgentSessionRow,
-    event: { supersededBySteer?: true; interruptedTools?: readonly string[]; messageIds: readonly MessageId[] },
-  ): void => recordSteerInterruptedIn(ctx, p, session, event);
-
-  const checklist = createLedgerChecklist(ctx, (p, session, fields) => insertAgentMessage(ctx, p, session, fields), options.turns);
+  const checklist = createLedgerChecklist(ctx, (p, session, fields) => insertAgentMessage(ctx, p, session, fields) !== null, options.turns);
   const checklistFromHub = (p: Pending, session: AgentSessionRow, request: HubChecklistRequest) => {
     const event = checklist.fromHub(p, session, request);
     options.onHubChecklist?.(p, session, event);
@@ -539,9 +534,7 @@ export function createLedgerMessages(
         return;
       case "agent.tool_result":
         if (event.parentToolUseId === undefined) checklist.settle(p, session, event);
-        if (session.status !== "ended" && event.parentToolUseId === undefined) {
-          sessions.finishTools(p, sessionId, event.toolUseIds, event.at);
-        }
+        if (session.status !== "ended") sessions.finishTools(p, session, event);
         return;
       case "agent.text": {
         const text = normalizeAgentText(event.text);
@@ -555,22 +548,25 @@ export function createLedgerMessages(
         const dedupeKey = agentMessageDedupeKey(sessionId, event.uuid);
         const replayed = db.get("SELECT 1 AS x FROM messages WHERE dedupe_key = ?", dedupeKey) !== undefined;
         const meta = replayed || session.conversationId === null ? null : textMeta;
-        const inserted = insertAgentMessage(ctx, p, session, { kind: "text", text, meta, dedupeKey });
+        const inserted = insertAgentMessage(ctx, p, session, { kind: "text", text, meta, dedupeKey }) !== null;
         if (session.status !== "ended" && shouldApplyLiveToolStart(inserted, liveOf(sessionId).activity)) {
           updateLive(p, sessionId, (l) => applyAgentTextLive(l, event.at, event.parentToolUseId === undefined));
         }
         return;
       }
       case "agent.tool": {
-        const inserted = insertAgentMessage(ctx, p, session, {
+        const description = sessions.activities.describe(session, event);
+        const id = insertAgentMessage(ctx, p, session, {
           kind: "tool",
-          text: summarizeToolCall(event.name, event.input),
-          meta: { toolUseId: event.toolUseId, name: event.name },
+          text: summarizeToolCall(event.name, displayInput(session.vendor, event.input)),
+          meta: { toolUseId: event.toolUseId, name: event.name, ...(description && { activity: { fact: description.fact } }) },
           dedupeKey: agentMessageDedupeKey(sessionId, event.uuid, event.toolUseId),
         });
+        const inserted = id !== null;
         if (inserted && event.parentToolUseId === undefined) checklist.noteTool(p, session, event.toolUseId);
         if (session.status !== "ended" && shouldApplyLiveToolStart(inserted, liveOf(sessionId).activity)) {
           updateLive(p, sessionId, (l) => {
+            if (inserted && description) sessions.activities.start(p, l, session, event, id, description);
             if (event.parentToolUseId === undefined) {
               clearStreaming(l);
               l.thinkingActive = false;
@@ -604,7 +600,7 @@ export function createLedgerMessages(
           if (event.reason === "interrupt" || event.reason === "shutdown") transition(p, id, "stopped", null, sessionId);
           else if (event.reason === "crash" || event.reason === "startup_failed") transition(p, id, "failed", exitFailureReason(event), sessionId);
         }
-        recordSteerInterrupted(p, session, event);
+        recordSteerInterruptedIn(ctx, p, session, event);
         storeBackgroundTasks(db, sessionId, 0);
         updateLive(p, sessionId, (l) => {
           idle(l);
@@ -814,7 +810,7 @@ export function createLedgerMessages(
     checklistFromHub,
     stopChecklistReminderIn,
     settleTurn,
-    recordSteerInterrupted,
+    recordSteerInterrupted: recordSteerInterruptedIn.bind(null, ctx),
     insertSystemMessage,
     insertAskMessage,
     settleAskIn,

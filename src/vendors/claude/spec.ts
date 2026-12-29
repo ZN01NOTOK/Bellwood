@@ -99,6 +99,7 @@ export default defineVendor({
     rawHint: /^claude_not_found\b|\bclaude\b|anthropic/i,
   },
   tools: {
+    activity: "proposed",
     actions: {
       Bash: "command",
       bash: "command",

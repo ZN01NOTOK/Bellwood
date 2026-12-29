@@ -771,10 +771,10 @@ export interface AgentSessionRow {
 
 export const SESSION_ACTIVITIES = ["idle", "working", "stopping", "preparing", "background"] as const;
 export type SessionActivity = (typeof SESSION_ACTIVITIES)[number];
-
 export type StopId = number;
 
 export interface SessionState {
+  toolActivity?: import("./tool-activity.ts").ActivitySnapshot;
   sessionId: SessionId;
   conversationId: ConversationId | null;
   pmId: PmId | null;

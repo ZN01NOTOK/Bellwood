@@ -1115,3 +1115,16 @@ describe("Router 与 TaskGraph 增量状态演进", () => {
     expect(withReason.conversations[1]?.turns?.[0]?.failureReason).toBe("429 rate_limit_error");
   });
 });
+
+it("merges tool activity without replacing legacy details or advancing a different turn", () => {
+  const message = makeToolMessage({ id: 1, text: "Read: /folder/report.ts" });
+  const session = makeSession({ sessionId: 2, activeTurnId: 3, step: { type: "tool_use", name: "Read", input: { file_path: "/folder/report.ts" } } });
+  const state = loaded({ seq: 10, conversations: [makeConvSnapshot([message])], sessions: [session] });
+  const toolActivity = { turnId: 3, version: 1, items: [], total: 0, background: 0 };
+  const live = applyChange(state, changeOf(11, "session.activity", { sessionId: 2, activeTurnId: 3, toolActivity }));
+  expect(live.sessions[0]).toMatchObject({ toolActivity, step: session.step });
+  expect(applyChange(live, changeOf(12, "session.activity", { sessionId: 2, activeTurnId: 4 })).sessions).toBe(live.sessions);
+  const activity = { fact: { action: "read", target: "report.ts" }, outcome: "received" } as const;
+  const updated = applyChange(live, changeOf(13, "tool.updated", { messageId: 1, conversationId: 1, activity, updatedAt: 42 }));
+  expect(updated.conversations[1]?.messages[0]).toEqual({ ...message, updatedAt: 42, meta: { ...message.meta, activity } });
+});

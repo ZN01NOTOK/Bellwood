@@ -1,3 +1,5 @@
+import { toolActivityMode } from "../../shared/step-labels.ts";
+import { activitySnapshot, createActivities, settleActivity, type ActivityBook } from "./tool-activity.ts";
 import { createStreamChannel } from "./stream-channel.ts";
 import { sanitizeAgentText } from "../../shared/agent-text.ts";
 import type { StopSource, TurnId } from "../../shared/turn.ts";
@@ -17,7 +19,7 @@ import type {
   SessionState,
   WorkerId,
 } from "../../shared/domain.ts";
-import type { AgentTextDeltaEvent, BackgroundTaskInfo } from "../../shared/driver.ts";
+import type { AgentTextDeltaEvent, AgentToolResultEvent, BackgroundTaskInfo } from "../../shared/driver.ts";
 import { clearRateLimitRejection, isQuotaExhausted } from "../../shared/domain.ts";
 import {
   MIN_TOOL_STEP_VISIBLE_MS,
@@ -32,6 +34,7 @@ import type { AgentVendor } from "../../shared/vendors.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
 
 export interface LiveSession {
+  book?: ActivityBook;
   activity: SessionActivity;
   currentTool: string | null;
   rateLimit?: RateLimitInfo | null;
@@ -140,6 +143,8 @@ export const toolStarted = (toolUseId: string, step: ToolStep, startedAt: number
 
 export const toolRunning = (toolUseId: string, startedAt: number) => (l: LiveSession): void => {
   const tool = l.openTools?.find((t) => t.toolUseId === toolUseId);
+  if (l.book) l.book = { ...l.book, version: l.book.version + 1, calls: l.book.calls.map(c =>
+    c.toolUseId === toolUseId && c.startedAt === null ? { ...c, startedAt } : c) };
   if (!tool || tool.startedAt !== null) return;
   toolStarted(toolUseId, tool.step, startedAt)(l);
 };
@@ -149,6 +154,7 @@ export const clearStreaming = (l: LiveSession) => {
 };
 
 export const idle = (l: LiveSession) => {
+  if (l.book) l.book = settleActivity(l.book, l.activity === "stopping");
   if (l.stopId != null) {
     l.settledStopId = l.settledStopId === undefined ? l.stopId : Math.max(l.settledStopId, l.stopId);
   }
@@ -195,6 +201,34 @@ function hasRateLimitRejection(info: RateLimitInfo | null | undefined): boolean 
   return Object.values(info.windows).some((w) => w != null && w.status === "rejected");
 }
 
+function hiddenSession(db: LedgerContext["db"], session: AgentSessionRow) {
+  return session.conversationId === null || (session.role === "pm" && db.get(
+    `SELECT 1 AS x FROM messages WHERE session_id = ? AND sender = 'system' AND kind = 'text'
+       AND json_extract(meta, '$.event') = 'handover.requested' AND json_extract(meta, '$.writing') = 1 LIMIT 1`,
+    session.id,
+  ) !== undefined);
+}
+
+function statusChange(session: SessionState, previous?: string) {
+  const { toolActivity, ...compat } = session;
+  const prefix = JSON.stringify({ ...compat, lastEventAt: null }) + "\n";
+  const key = prefix + JSON.stringify(toolActivity);
+  if (key === previous) return null;
+  const { sessionId, activeTurnId } = session;
+  const input = previous?.startsWith(prefix)
+    ? { type: "session.activity" as const, data: { sessionId, activeTurnId, toolActivity } }
+    : { type: "session.status" as const, data: { session } };
+  return { key, input };
+}
+
+function safeSession(db: LedgerContext["db"], id: SessionId) {
+  try {
+    return getAgentSession(db, id);
+  } catch {
+    return null;
+  }
+}
+
 export function createLedgerSessions(
   ctx: LedgerContext,
   onForget?: (id: SessionId) => void,
@@ -205,14 +239,6 @@ export function createLedgerSessions(
   const live = new Map<SessionId, LiveSession>();
   const channel = createStreamChannel({ now });
   const toolHoldTimers = new Map<SessionId, ReturnType<typeof setTimeout>>();
-
-  const safeGetSession = (sessionId: SessionId): AgentSessionRow | null => {
-    try {
-      return getAgentSession(db, sessionId);
-    } catch {
-      return null;
-    }
-  };
 
   const clearStream = channel.clear;
 
@@ -229,6 +255,7 @@ export function createLedgerSessions(
   const forgetSession = (sessionId: SessionId) => {
     clearStream(sessionId);
     cancelToolHoldTimer(sessionId);
+    activities.forget(sessionId);
     live.delete(sessionId);
     pushed.delete(sessionId);
     onForget?.(sessionId);
@@ -236,6 +263,7 @@ export function createLedgerSessions(
 
   const clearAllStreaming = () => {
     channel.close();
+    activities.close();
     for (const timer of toolHoldTimers.values()) clearTimeout(timer);
     toolHoldTimers.clear();
     for (const l of live.values()) {
@@ -258,6 +286,7 @@ export function createLedgerSessions(
   const workingSessionIds = (): SessionId[] => [...live].filter(([, l]) => l.activity !== "idle").map(([id]) => id);
 
   const sessionState = (row: AgentSessionRow, l = liveOf(row.id)): SessionState => {
+    const turnId = activeTurnIdOf?.(row.id) ?? null;
     return {
       sessionId: row.id,
       conversationId: row.conversationId,
@@ -269,7 +298,7 @@ export function createLedgerSessions(
       rateLimit: l.rateLimit !== undefined ? l.rateLimit : row.rateLimit,
       apiRetry: l.apiRetry ?? null,
       usage: row.usage,
-      ...(activeTurnIdOf ? { activeTurnId: activeTurnIdOf(row.id) } : {}),
+      ...(activeTurnIdOf ? { activeTurnId: turnId, toolActivity: activitySnapshot(l, turnId) } : {}),
       vendor: row.vendor,
       model: row.model,
       effort: row.effort,
@@ -298,11 +327,10 @@ export function createLedgerSessions(
       if (stopSettled) onStopSettled?.(sessionId);
       if (stopSettled) ctx.workerExit?.recheck(sessionId);
     });
-    const after = sessionState(row, next);
-    const key = JSON.stringify({ ...after, lastEventAt: null });
-    if ((p.pushed.get(sessionId) ?? pushed.get(sessionId)) === key) return;
-    p.pushed.set(sessionId, key);
-    p.changes.push({ type: "session.status", data: { session: after } });
+    const change = statusChange(sessionState(row, next), p.pushed.get(sessionId) ?? pushed.get(sessionId));
+    if (!change) return;
+    p.pushed.set(sessionId, change.key);
+    p.changes.push(change.input);
   };
 
   const dropRateLimitRejection = (p: Pending, sessionId: SessionId): boolean => {
@@ -340,31 +368,23 @@ export function createLedgerSessions(
       return cleared;
     });
 
-  const isHiddenStreamingSession = (session: AgentSessionRow): boolean =>
-    session.conversationId === null ||
-    (session.role === "pm" &&
-      db.get(
-        `SELECT 1 AS x FROM messages WHERE session_id = ? AND sender = 'system' AND kind = 'text'
-           AND json_extract(meta, '$.event') = 'handover.requested' AND json_extract(meta, '$.writing') = 1 LIMIT 1`,
-        session.id,
-      ) !== undefined);
-
   const flushSessionStatusNow = (sessionId: SessionId, knownRow?: AgentSessionRow) => {
-    const row = knownRow ?? safeGetSession(sessionId);
+    const row = knownRow ?? safeSession(db, sessionId);
     if (row === null) return;
-    const after = sessionState(row);
-    const key = JSON.stringify({ ...after, lastEventAt: null });
-    if (pushed.get(sessionId) === key) return;
-    pushed.set(sessionId, key);
-    emitChange({ type: "session.status", data: { session: after } });
+    const change = statusChange(sessionState(row), pushed.get(sessionId));
+    if (!change) return;
+    pushed.set(sessionId, change.key);
+    emitChange(change.input);
   };
+
+  const activities = createActivities(ctx, live, activeTurnIdOf, flushSessionStatusNow, updateLive);
 
   /** Tool previews only update in-memory state and never write to SQLite. */
   const applyToolPreview = (
     session: AgentSessionRow,
     preview: { toolUseId?: string; name: string; input?: unknown },
   ) => {
-    if (preview.name === "" || isHiddenStreamingSession(session)) return;
+    if (preview.name === "" || hiddenSession(db, session)) return;
     const sessionId = session.id;
     const prev = liveOf(sessionId);
     // Only upgrade a running turn; stopping, preparing and idle stay as they are.
@@ -393,14 +413,22 @@ export function createLedgerSessions(
     flushSessionStatusNow(sessionId, session);
   };
 
-  const finishTools = (p: Pending, sessionId: SessionId, toolUseIds: string[], at: number) => {
+  const finishTools = (p: Pending, session: AgentSessionRow, event: AgentToolResultEvent) => {
+    const sessionId = session.id;
+    const { toolUseIds, at } = event;
+    const tracked = toolActivityMode(session.vendor) !== undefined;
+    const finish = (l: LiveSession) => { if (tracked) activities.finish(p, sessionId, l, event); };
     const prev = liveOf(sessionId);
     const open = prev.openTools ?? [];
     const remaining = open.filter((t) => !toolUseIds.includes(t.toolUseId));
-    if (remaining.length === open.length) return;
+    if (remaining.length === open.length || event.parentToolUseId !== undefined) {
+      if (tracked && (prev.book || activeTurnIdOf?.(sessionId))) updateLive(p, sessionId, finish);
+      return;
+    }
     const tool = shownTool(remaining);
     if (tool) {
       updateLive(p, sessionId, (l) => {
+        finish(l);
         clearStreaming(l);
         l.openTools = remaining;
         showTool(l, tool);
@@ -414,6 +442,7 @@ export function createLedgerSessions(
     if (prev.activity === "working" && prev.step?.type === "tool_use" && elapsed < MIN_TOOL_STEP_VISIBLE_MS) {
       const heldStep = prev.step;
       updateLive(p, sessionId, (l) => {
+        finish(l);
         clearStreaming(l);
         l.openTools = [];
         working(at, l.currentTool, heldStep)(l);
@@ -435,7 +464,7 @@ export function createLedgerSessions(
           ) {
             return;
           }
-          const row = safeGetSession(sessionId);
+          const row = safeSession(db, sessionId);
           if (row === null) return;
           // A dwell timer is not a new event, so other states such as apiRetry stay untouched.
           const next: LiveSession = { ...cur };
@@ -452,8 +481,8 @@ export function createLedgerSessions(
       );
       return;
     }
-
     updateLive(p, sessionId, (l) => {
+      finish(l);
       clearStreaming(l);
       l.openTools = [];
       if ((l.backgroundTasks ?? 0) > 0 && !l.thinkingActive) {
@@ -467,7 +496,7 @@ export function createLedgerSessions(
   const applyStreamingDelta = (session: AgentSessionRow, { delta, reset, startedAt, at }: AgentTextDeltaEvent) => {
     const cleanDelta = sanitizeAgentText(delta);
     if (!cleanDelta && !reset && startedAt === undefined) return;
-    if (session.conversationId === null || isHiddenStreamingSession(session)) return;
+    if (session.conversationId === null || hiddenSession(db, session)) return;
     const prev = liveOf(session.id);
     if (prev.activity === "stopping") return;
     const nextStreaming = cleanDelta.trim() !== "" || (!reset && Boolean(prev.streaming));
@@ -565,6 +594,7 @@ export function createLedgerSessions(
   });
 
   return {
+    activities,
     currentSession,
     liveOf,
     /** Who asked for the stop still in progress on this session, if any. */

@@ -107,6 +107,7 @@ function writeBaselineCodexSchemas(dir: string): void {
             id: { type: "string" },
             type: { type: "string", enum: ["commandExecution"] },
             command: { type: "string" },
+            commandActions: { type: "array" },
             cwd: { type: "string" },
             aggregatedOutput: { type: ["string", "null"] },
           },
@@ -142,6 +143,7 @@ function writeBaselineCodexSchemas(dir: string): void {
             id: { type: "string" },
             type: { type: "string", enum: ["webSearch"] },
             query: { type: "string" },
+            action: { type: ["object", "null"] },
           },
         },
         {
@@ -193,6 +195,9 @@ function writeBaselineCodexSchemas(dir: string): void {
     "item/reasoning/textDelta": { type: "object", properties: { itemId: { type: "string" }, delta: { type: "string" } } },
     "item/reasoning/summaryTextDelta": { type: "object", properties: { itemId: { type: "string" }, delta: { type: "string" } } },
     "item/agentMessage/delta": { type: "object", properties: { itemId: { type: "string" }, delta: { type: "string" } } },
+    "item/mcpToolCall/progress": {
+      type: "object", properties: { threadId: { type: "string" }, turnId: { type: "string" }, itemId: { type: "string" }, message: { type: "string" } },
+    },
     "item/fileChange/patchUpdated": { type: "object", properties: { itemId: { type: "string" }, changes: { type: "array" } } },
     "thread/tokenUsage/updated": {
       type: "object",

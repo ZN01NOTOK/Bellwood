@@ -6,7 +6,7 @@ import { describeStep, filePathOf, pickStepInput, toolCategory } from "../../sha
 import type { TurnId } from "../../shared/turn.ts";
 import type { LedgerContext } from "./context.ts";
 import { storedStepSummary } from "./steps.ts";
-import { oneLine, stepOfTool } from "./tool-summary.ts";
+import { displayInput, oneLine, stepOfTool } from "./tool-summary.ts";
 
 export type TurnToolStatus = "pending" | "running" | "done" | "unconfirmed";
 
@@ -247,7 +247,7 @@ export function createLedgerTurnTools({ db }: LedgerContext): LedgerTurnTools {
            SELECT 1 FROM turn_tools tt JOIN turns t ON t.id = tt.turn_id
            WHERE t.session_id = ? AND tt.tool_use_id = ?
          )`,
-        runningTurnId, event.toolUseId, event.name, storedStepSummary(toolLine(event.name, event.input)), target,
+        runningTurnId, event.toolUseId, event.name, storedStepSummary(toolLine(event.name, displayInput(session.vendor, event.input))), target,
         event.pending ? "pending" : "running", event.at, event.pending ? null : event.startedAt ?? event.at,
         session.id, event.toolUseId,
       );

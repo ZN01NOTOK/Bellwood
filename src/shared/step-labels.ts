@@ -1,3 +1,4 @@
+import { isAgentVendor, vendorSpec } from "./vendors.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
 import type { ToolAction } from "../vendors/types.ts";
 import type { AgentStep, AgentStepInput } from "./domain.ts";
@@ -149,6 +150,10 @@ const ACTION_TEXT: Readonly<Record<Exclude<ToolAction, "todo" | "todo_read">, (i
 };
 
 const TOOL_ACTIONS: Readonly<Record<string, ToolAction>> = Object.assign({}, ...VENDOR_LIST.map((spec) => spec.tools?.actions ?? {}));
+
+export function toolActivityMode(vendor: string | undefined) {
+  return isAgentVendor(vendor) ? vendorSpec(vendor).tools?.activity : undefined;
+}
 
 export function toolAction(name: string): ToolAction | undefined {
   return Object.hasOwn(TOOL_ACTIONS, name) ? TOOL_ACTIONS[name] : undefined;

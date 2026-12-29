@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
 import { serverInfoFor } from "../../shared/index.ts";
@@ -192,23 +193,21 @@ it("starts over when its address changes, whatever the old one still answers", a
   expect(state()).toBe("loading");
 });
 
-it.each(["button", "link"] as const)("retries a failed thumbnail through its %s before following the destination", async role => {
+it.each(["button", "link"] as const)("keeps the %s active when the cover exhausts its retries", async role => {
   const open = vi.fn();
-  const text = `See [![cover](${SRC})](https://example.org/report).`;
+  const text = `See [Read report ![cover](${SRC})](https://example.org/report).`;
   render(<TargetProse text={text} opens={({ kind }) => role === "button" && kind === "link" ? open : undefined} />);
-  const link = screen.getByRole(role, { name: "cover" });
-  await giveUp();
-  expect(link).toHaveAccessibleName("Can’t open cover. Try again");
+  const link = screen.getByRole(role, { name: /Read report/ });
+  expect(await giveUp()).toBe(TRIES);
   expect(link.querySelector("button, a")).toBeNull();
-  expect(fireEvent.click(frame(), { detail: 1 })).toBe(false);
-  expect(state()).toBe("again");
-  await fail();
-  expect(fireEvent.click(link)).toBe(false);
-  expect(open).not.toHaveBeenCalled();
-  fireEvent.load(img()!);
-  expect(link).toHaveAccessibleName("cover");
-  if (role === "button") {
-    fireEvent.click(frame());
-    expect(open).toHaveBeenCalledTimes(1);
-  }
+  vi.useRealTimers();
+  const user = userEvent.setup();
+  await user.tab();
+  expect(link).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(state()).toBe("failed");
+  expect(fireEvent.click(frame(), { detail: 1 })).toBe(true);
+  expect(state()).toBe("failed");
+  expect(link).not.toHaveAccessibleName(/Try again/);
+  expect(open).toHaveBeenCalledTimes(role === "button" ? 2 : 0);
 });

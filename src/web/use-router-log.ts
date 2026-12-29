@@ -1,7 +1,7 @@
 import { useCallback, useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
 import { ROUTER_CARD_TOP_PX } from "./limits.ts";
 import type { RouterStreamEntry } from "./router-stream.ts";
-import { whenSettled } from "./scroll-ends.ts";
+import { readableHeight, whenSettled } from "./scroll-ends.ts";
 import { useStickToBottom } from "./useStickToBottom.ts";
 
 const stampOf = (entry: RouterStreamEntry | undefined): string =>
@@ -60,7 +60,7 @@ export function useShownCards({ logRef, show }: Pick<ReturnType<typeof useRouter
   useLayoutEffect(() => {
     if (isPlaced.current || !hasCards || !list.current || !logRef.current) return;
     isPlaced.current = true;
-    if (list.current.offsetHeight > logRef.current.clientHeight) show(list.current);
+    if (list.current.offsetHeight > readableHeight(logRef.current)) show(list.current);
   }, [hasCards, list, logRef, show]);
   const place = wanted === null ? null : partOf(wanted);
   const goTo = useEffectEvent((id: string) => {

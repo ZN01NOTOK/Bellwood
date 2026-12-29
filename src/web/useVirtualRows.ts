@@ -1,7 +1,7 @@
 import { defaultRangeExtractor, measureElement, observeElementRect, useVirtualizer, type Range, type ReactVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { LOAD_OLDER_DISTANCE_PX } from "./limits.ts";
-import { whenSettled } from "./scroll-ends.ts";
+import { readableHeight, whenSettled } from "./scroll-ends.ts";
 import { useRootRemPx } from "./shell-layout.ts";
 import type { OlderState } from "./state.ts";
 import type { MessageId } from "../shared/index.ts";
@@ -171,7 +171,7 @@ export function useFocusMessage({ scrollRef, virtualizer, virtualFocus, focus, d
     disengage();
     const log = scrollRef.current;
     const box = el?.getBoundingClientRect();
-    const nearHead = log && box && log.scrollTop + box.top - log.getBoundingClientRect().top + (box.height - log.clientHeight) / 2 < LOAD_OLDER_DISTANCE_PX;
+    const nearHead = log && box && log.scrollTop + box.top - log.getBoundingClientRect().top + (box.height - readableHeight(log)) / 2 < LOAD_OLDER_DISTANCE_PX;
     // On a newly mounted history window, initial row measurements can undo a native smooth scroll.
     if (!virtualFocus && top === undefined && el && older !== "loading" && !(hasMore && nearHead)) {
       setSeeking(null);
@@ -197,7 +197,7 @@ export function useFocusMessage({ scrollRef, virtualizer, virtualFocus, focus, d
     if (seekIndex >= 0 && (!el || !row || start === undefined)) return;
     const box = el?.getBoundingClientRect();
     const offset = box && row && start !== undefined
-      ? start + box.top - row.getBoundingClientRect().top + (top === undefined ? (box.height - log.clientHeight) / 2 : -top)
+      ? start + box.top - row.getBoundingClientRect().top + (top === undefined ? (box.height - readableHeight(log)) / 2 : -top)
       : undefined;
     const target = offset === undefined ? undefined : Math.max(0, Math.min(offset, log.scrollHeight - log.clientHeight));
     if (target !== undefined && Math.abs(log.scrollTop - target) > 1) log.scrollTo({ top: target, behavior: "instant" });

@@ -1,7 +1,7 @@
 import { workerProgress } from "../worker-progress.ts";
 import { currentGroup } from "../task-groups.ts";
 import type { AgentSessionRow, WorkerId, WorkerRecord } from "../../../shared/domain.ts";
-import type { HubArgs, HubResult, WorkerHubStatus } from "../../../shared/hub.ts";
+import type { HubArgs, HubResult, WorkerHubStatus, WorkerQueryResult } from "../../../shared/hub.ts";
 import type { LaunchContext } from "../../../shared/ledger.ts";
 import { WORKER_LIST_RECENT_ENDED } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
@@ -104,13 +104,13 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
     const groupTag = group ? `，任务组 G${group.id} ${group.name}` : x.worker_group ? `，事项：${x.worker_group}` : "";
     const queueTag = showGroups && queue && !queue.waiting ? `，队列 ${queue.name}` : "";
     const view = progress.get(x.worker_conversation_id);
-    return `#${x.id} ${x.title}${roleTag}${groupTag}${queueTag}，${state}${view ? `，${view.ratio}` : ""}，${where}，${setting}${x.readonly === 1 ? "，只读" : ""}`;
+    return `#${x.id} ${x.title}${roleTag}${groupTag}${queueTag}，${state}${view?.progress.fromTurn === "current" ? `，${view.ratio}` : ""}，${where}，${setting}${x.readonly === 1 ? "，只读" : ""}`;
   });
   if (hidden > 0) {
     lines.push(`（另有 ${hidden} 个更早收工的 Worker 没列出：用 \`${HUB_COMMAND} search <关键词> --scope workers\` 搜，或 \`${HUB_COMMAND} worker show <编号>\` 看）`);
   }
   const records = rows.map((row, index) => {
-    const rec = toWorkerRecord(row);
+    const rec: WorkerQueryResult = toWorkerRecord(row);
     const view = progress.get(row.worker_conversation_id);
     if (view) rec.progress = view.progress;
     if (groups[index]) rec.taskGroup = groups[index];

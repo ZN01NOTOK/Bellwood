@@ -33,7 +33,7 @@ import type { AgentSessionDbRow } from "../store/index.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { stepOfTool } from "./tool-summary.ts";
 import type { AgentVendor } from "../../shared/vendors.ts";
-import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
+import { CHECKLIST_REMINDER_SQL, retireChecklistReminders } from "./checklist-reminders.ts";
 
 export interface LiveSession {
   book?: ActivityBook;
@@ -574,6 +574,7 @@ export function createLedgerSessions(
   };
 
   const recoverAfterRestart = (recoverTurns: (p: Pending) => RecoveryResend[], afterResends: (p: Pending) => void) => write((p) => {
+    retireChecklistReminders(db);
     recoverLegacyResults(db);
     clearBackgroundTasks(ctx, p);
     db.run(`UPDATE pm_agenda_cursors SET last_message_id=NULL WHERE last_message_id IN

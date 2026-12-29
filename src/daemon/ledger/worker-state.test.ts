@@ -47,6 +47,24 @@ describe("Worker inventory from the ledger", () => {
   const start = (title: string, vendor: "claude" | "codex" = "claude") =>
     f.hub("worker.start", { title, task: "Review work", vendor, noWorktree: true }).data.worker.id;
 
+  it("keeps a side chat visible without projecting its checklist as task progress", () => {
+    const { workerId, conversationId } = f.ledger.startSideChat({ pmId: f.pm.pm.id, clientId: "side" });
+    const sessionId = f.sessionOf(workerId);
+    f.emit(workerId, { type: "turn.started", at: f.now() });
+    f.ledger.hubCall(sessionId, "checklist", { kind: "set", titles: ["Private step"] });
+    const chat = f.ledger.snapshot().conversations.find(c => c.conversation.id === conversationId)!;
+    expect(chat.messages.some(message => message.kind === "checklist")).toBe(true);
+    expect(chat).not.toHaveProperty("progress");
+    const show = f.hub("worker.show", { workerId });
+    expect(show.data.worker.kind).toBe("side_chat");
+    expect(show.text).not.toContain("Private step");
+    expect(show.data.worker).not.toHaveProperty("progress");
+    const list = f.hub("worker.list", {});
+    expect(list.data.workers.find(worker => worker.id === workerId)).toMatchObject({ kind: "side_chat" });
+    expect(list.text).not.toContain("1/1");
+    expect(list.data.workers[0]).not.toHaveProperty("progress");
+  });
+
   it("shows the latest checklist by turn even at identical timestamps", () => {
     const workerId = start("Check");
     const show = () => f.hub("worker.show", { workerId });
@@ -68,6 +86,9 @@ describe("Worker inventory from the ledger", () => {
     update("one", "Replay");
     expect(show().text).toContain("Old」（上一轮留下的）");
     expect(show().data.worker.progress?.fromTurn).toBe("previous");
+    const previous = f.hub("worker.list", {});
+    expect(previous.text).not.toContain("2/2");
+    expect(previous.data.workers[0]?.progress?.fromTurn).toBe("previous");
     update("two", "New");
     update("three", "Latest");
     const progress = { current: "Latest", done: 0, total: 1, updatedAt: f.now(), fromTurn: "current" };

@@ -50,3 +50,21 @@ it("prunes terminal reminder rows by age and count without removing ordinary mes
   expect(f.ledger.getMessage(messageId)?.text).toBe("Ordinary message");
   expect(f.db.get<{ count: number }>(`SELECT count(*) AS count FROM messages WHERE ${CHECKLIST_REMINDER_SQL}`)?.count).toBe(CHECKLIST_REMINDERS_MAX_ROWS - 1);
 });
+
+it("retires reminders written during a rollback even when no migrations are pending", () => {
+  const { sessionId, conversationId } = startWorker();
+  const messageId = f.db.run(
+    `INSERT INTO messages (conversation_id, session_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
+     VALUES (?, ?, 'system', 'text', 'Reminder', ?, 'legacy', 'queued', 1, 1)`,
+    conversationId, sessionId, JSON.stringify({ event: CHECKLIST_REMINDER_EVENT }),
+  ).lastInsertRowid;
+  const action = f.db.run(
+    `INSERT INTO actions (type, dedupe_key, params, next_attempt_at, created_at, updated_at)
+     VALUES ('session.send', 'legacy', ?, 1, 1, 1)`,
+    JSON.stringify({ sessionId, messageId, source: "system", rider: true }),
+  );
+  const recovered = f.ledger.recoverAfterRestart();
+  expect(recovered.requeuedMessageIds).not.toContain(messageId);
+  expect(f.ledger.getMessage(messageId)?.status).toBe("stopped");
+  expect(f.db.get("SELECT status FROM actions WHERE id = ?", action.lastInsertRowid)).toMatchObject({ status: "done" });
+});

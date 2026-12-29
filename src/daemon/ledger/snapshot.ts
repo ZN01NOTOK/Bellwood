@@ -76,7 +76,7 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
             )
             .map((r) => r.id),
     );
-    const progress = workerProgress(db, workerConvIds.filter(id => !sideChats.has(id)));
+    const progress = workerProgress(db, workerConvIds);
     return rows.map((row) => {
       const conversation = toConversation(row);
       const workerLine = row.kind === "worker" ? workerLines.get(row.id) : undefined;

@@ -1,3 +1,4 @@
+import type { WorkerProgress } from "./checklist.ts";
 import type { StartProtection, EndProtection } from "./worker-protection.ts";
 import type { GroupStart, GroupEdit, GroupQuery, GroupReceipt, GroupPage, WorkCapabilities } from "./task-groups.ts";
 import type { WorkerQueueState } from "./worker-queue.ts";
@@ -578,6 +579,8 @@ export interface HubVendorModels {
   models: HubModelEntry[];
 }
 
+export type WorkerQueryResult = WorkerRecord & { progress?: WorkerProgress };
+
 interface HubDataMap {
   ack: { messageIds: MessageId[] };
   status: PmHubStatus | WorkerHubStatus;
@@ -601,8 +604,8 @@ interface HubDataMap {
   "worker.send": { worker: WorkerRecord; messageId: MessageId };
   "worker.max-time": { worker: WorkerRecord; maxTimeMs: number };
   "worker.end": { worker: WorkerRecord };
-  "worker.list": { workers: WorkerRecord[] };
-  "worker.show": { worker: WorkerRecord; queue?: WorkerQueueState; review?: import("./review.ts").ReviewStart };
+  "worker.list": { workers: WorkerQueryResult[] };
+  "worker.show": { worker: WorkerQueryResult; queue?: WorkerQueueState; review?: import("./review.ts").ReviewStart };
   "worker.log": { worker: WorkerRecord; steps: WorkerLogStep[] };
   models: { vendors: HubVendorModels[] };
   caps: HubCapsData;

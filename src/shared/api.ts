@@ -1,3 +1,4 @@
+import type { WorkerProgress } from "./checklist.ts";
 import type { IdleGroupChange, TaskGroup, WorkQuery, WorkCapabilities } from "./task-groups.ts";
 import type {
   Conversation,
@@ -27,7 +28,6 @@ import type {
   TaskNodeKey,
   WorkerId,
   WorkerKind,
-  WorkerProgress,
   WorkerWorkspace,
 } from "./domain.ts";
 import type {

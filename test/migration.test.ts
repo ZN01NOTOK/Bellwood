@@ -1222,6 +1222,7 @@ describe("0011_message_cancelled：从 0010 的库升级", () => {
       db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'messages' AND name NOT LIKE 'sqlite_%' ORDER BY name"),
     ).toEqual([
       { name: "messages_conversation" },
+      { name: "messages_conversation_checklist" },
       { name: "messages_conversation_non_agent" },
       { name: "messages_in_flight" },
       { name: "messages_pm_tools" },

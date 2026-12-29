@@ -1,9 +1,9 @@
 import { workerProgress } from "./worker-progress.ts";
 import { currentGroup } from "./task-groups.ts";
 import { queueEntryOf, queueStateOf, queueStateText, queueWaitingLabel } from "./workers/queue-state.ts";
-import type { AgentSessionRow, ConversationId, SessionId, WorkerRecord } from "../../shared/domain.ts";
+import type { AgentSessionRow, ConversationId, SessionId } from "../../shared/domain.ts";
 import { formatCount } from "../../shared/count-format.ts";
-import type { HubArgs, HubResult, WorkerPrProbeResult } from "../../shared/hub.ts";
+import type { HubArgs, HubResult, WorkerPrProbeResult, WorkerQueryResult } from "../../shared/hub.ts";
 import type { HubCallContext } from "../../shared/ledger.ts";
 import { WORKER_LOG_DEFAULT_STEPS, WORKER_RETENTION_DAYS, WORKER_RETENTION_MAX_ENDED, WORKER_STALL_HINT_MS } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
@@ -140,10 +140,10 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
       worker.role_id === null
         ? undefined
         : db.get<{ name: string }>("SELECT name FROM worker_roles WHERE id = ?", worker.role_id)?.name;
-    const baseRecord = toWorkerRecord(worker) as WorkerRecord;
+    const baseRecord = toWorkerRecord(worker);
     const group = showGroups ? currentGroup(db, worker.id) : undefined;
     if (group) baseRecord.taskGroup = group;
-    const workerRecord = roleName === undefined ? baseRecord : { ...baseRecord, roleName };
+    const workerRecord: WorkerQueryResult = roleName === undefined ? baseRecord : { ...baseRecord, roleName };
     if (args.task === true && args.report !== undefined) throw fail("invalid", "--task 和 --report 只能用一个");
     const report = args.report === undefined ? null : reportText(worker, args.report);
     const result = workerRecord.review?.independent ? reviewEvidence(db, worker.id, report?.id) : undefined;

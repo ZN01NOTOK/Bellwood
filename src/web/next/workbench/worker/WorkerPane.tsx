@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { MINUTE_TICK_MS } from "../../../limits.ts";
 import { useNow } from "../../../useNow.ts";
 import { Popover, PopoverTrigger, TargetPopoverContent } from "../../../ui/popover.tsx";
@@ -56,7 +56,15 @@ export function WorkerPane(props: PaneProps) {
   const { subject, ready, retryRecords, sideChats, computer, onOpenWorker, chat } = props;
   const { key, kind, conversationId, state } = subject;
   const [renaming, rename] = useState<string | null>(null);
-  const [opened, setOpen] = useState<string | null>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const [opened, setOpen] = useState<{ key: string; offset: number } | null>(null);
+  const toggle = (open: boolean) => {
+    const button = more.current;
+    const title = button?.closest("header")?.querySelector("h2");
+    if (!open || !button || !title) return setOpen(null);
+    const extra = title.getBoundingClientRect().bottom - button.getBoundingClientRect().bottom;
+    setOpen({ key, offset: 8 + Math.max(0, extra) });
+  };
   const rows = factRowsOf(subject, useNow(MINUTE_TICK_MS));
   const facts = [...rows, ...(subject.facts.isolation ? [{ label: "Isolation", value: subject.facts.isolation.title }] : [])];
   const select = (action: () => void) => () => { setOpen(null); action(); };
@@ -90,9 +98,9 @@ export function WorkerPane(props: PaneProps) {
           </>
         )}
         actions={ready && (
-          <Popover key={key} open={opened === key} onOpenChange={open => setOpen(open ? key : null)}>
-            <PopoverTrigger asChild><TargetIconButton aria-label="More"><MoreHorizontal /></TargetIconButton></PopoverTrigger>
-            <TargetPopoverContent size="small" align="end" aria-label="Worker information" onOpenAutoFocus={event => { event.preventDefault(); (event.target as HTMLElement).focus(); }}
+          <Popover key={key} open={opened?.key === key} onOpenChange={toggle}>
+            <PopoverTrigger asChild><TargetIconButton ref={more} aria-label="More"><MoreHorizontal /></TargetIconButton></PopoverTrigger>
+            <TargetPopoverContent size="small" align="end" sideOffset={opened?.offset} aria-label="Worker information" onOpenAutoFocus={event => { event.preventDefault(); (event.target as HTMLElement).focus(); }}
               onKeyDown={event => {
                 if (event.target !== event.currentTarget || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
                 event.preventDefault();

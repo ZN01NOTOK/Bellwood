@@ -55,7 +55,7 @@ export function RightColumn({ content, model, shell, sideChats, start, terminal,
     );
   }
   if (content.kind === "profile" && shell.profile !== null) {
-    return <ProfilePage model={model} shell={shell} pm={shell.profile} page={content.page} onBrowseFolder={onBrowseFolder} onClose={onClose} />;
+    return <ProfilePage key={model.navigation.nav.pageId} model={model} shell={shell} pm={shell.profile} page={content.page} onBrowseFolder={onBrowseFolder} onClose={onClose} />;
   }
   if (content.kind === "terminal" && terminal) {
     return <TerminalPage key={`${terminal.device}:${terminal.pmId}`} project={terminal} onBack={onBack} onClose={onClose} />;

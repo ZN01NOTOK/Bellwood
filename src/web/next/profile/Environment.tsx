@@ -11,7 +11,7 @@ import { TargetField } from "../../ui/input.tsx";
 import { TargetPanel } from "../../ui/panel.tsx";
 import { Strip } from "../../ui/strip.tsx";
 import { Eye, EyeOff } from "../../ui/target-icons.ts";
-import { useRegisterUnsaved } from "../../unsaved-guard.tsx";
+import { useRegisterUnsaved, useUnsavedGuard } from "../../unsaved-guard.tsx";
 import { memoryEnvQueryKey } from "../../worker-roles-model.ts";
 import type { PageProps } from "./editing.ts";
 import { useAction } from "./editing.ts";
@@ -40,6 +40,8 @@ export function Environment({ owner, onChange, readOnly, rev, ...panel }: Props)
   const name = draft.key.trim();
   const dirty = draft.key !== (original ?? blank).key || draft.value !== (original ?? blank).value;
   useRegisterUnsaved(dirty);
+  const { guard } = useUnsavedGuard();
+  const back = () => dirty ? guard(panel.onBack) : panel.onBack();
   const keyError = !name ? null : duplicate(entries ?? [], name, original?.key) ? name + " is already there" : checkMemoryEnvKey(name);
   const identity = memoryOwnerKey(owner);
   useEffect(() => {
@@ -84,7 +86,7 @@ export function Environment({ owner, onChange, readOnly, rev, ...panel }: Props)
     </div>
   );
   return (
-    <TargetPanel bodyRef={panel.bodyRef} onClose={panel.onClose} onBack={owner.kind === "role" ? panel.onBack : undefined} title="Environment"
+    <TargetPanel bodyRef={panel.bodyRef} onClose={panel.onClose} onBack={owner.kind === "role" ? back : undefined} title="Environment"
       strip={action.error ? <Strip id="env" onDismiss={action.reset}>{action.error}</Strip> : failed && entries && <Strip id="env-read" action={{ label: "Try again", onClick: () => retry(attempt + 1) }}>Couldn’t load Environment</Strip>}>
       {!entries && <Unread failed={failed && "Couldn’t load Environment"} onRetry={() => retry(attempt + 1)} />}
       {entries?.map(entry => entry.key === original?.key ? <div key={entry.key}>{fields}</div> : (

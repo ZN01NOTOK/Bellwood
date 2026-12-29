@@ -105,7 +105,7 @@ before(async () => {
     s.turn(pm, "Show the change", ["Done\n\n- Set `ready`\n\n```ts\nconst ready = true\n```"]);
     assert.ok(!s.ledger.snapshot().conversations.find(row => row.conversation.id === conversation)?.messages.some(message => message.id === blocker));
     assert.equal(s.ledger.snapshot().router.items.filter(item => item.pmId === pm.pmId).length, 29);
-    nested = s.worker(pm, undefined, "Inspect logs", "Inspect", workerReport("做完了", "Logged")).workerConversationId;
+    nested = s.worker(pm, undefined, "Inspect logs for duplicate charges after a delayed payment callback and retry", "Inspect", workerReport("做完了", "Logged")).workerConversationId;
     worker = s.worker(pm, undefined, "Review plan", "Review", workerReport("做完了", "Checked")).workerConversationId;
     s.ledger.hubCall(pm.sessionId, "router.report", { summary: "Checked", links: [{ label: "Inspect report", target: "worker:" + worker }] });
   } });
@@ -1032,6 +1032,19 @@ void it("keeps the latest reading position inside a tall message when earlier hi
 registerGroupTests(() => browser, dir);
 registerGraphTests(() => browser, dir);
 
+void it("keeps Worker information below a wrapped title", async t => {
+  const page = await browser.newPage({ viewport: { width: 960, height: 560 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  await page.goto(daemon.loginUrl);
+  await page.goto(daemon.origin + "/#/w/" + nested);
+  const pane = page.locator('[data-place="side"]');
+  await pane.getByRole("button", { name: "More", exact: true }).click();
+  const heading = await pane.getByRole("heading", { name: /Inspect logs/ }).boundingBox();
+  const menu = await page.getByRole("dialog", { name: "Worker information" }).boundingBox();
+  assert.ok(heading && menu && heading.height > 44);
+  assert.ok(menu.y >= heading.y + heading.height, JSON.stringify({ heading, menu }));
+});
+
 void it("keeps the edited tab and the forward stack through repeated browser navigation", async t => {
   const { page, button } = await coveredPanel(t, 1440, "memory");
   const memory = page.getByRole("textbox", { name: "MEMORY.md" });
@@ -1059,6 +1072,16 @@ void it("keeps the edited tab and the forward stack through repeated browser nav
   await page.goForward();
   await page.waitForURL(url);
   assert.equal(await memory.inputValue(), "");
+  for (const delta of [-3, 3]) {
+    const index = await page.evaluate<number>("history.state.panelIndex");
+    await memory.fill("- [rule] Discard this edit");
+    await page.evaluate("history.go(" + delta + ")");
+    await question.waitFor();
+    await button("Discard").click();
+    await page.waitForFunction("history.state.panelIndex === " + (index + delta) + " && document.querySelector('textarea[aria-label=\"MEMORY.md\"]')?.value === ''");
+    assert.equal(page.url(), url);
+    assert.equal(await memory.inputValue(), "");
+  }
 });
 
 void it("never retries a missing attachment as a text-only message after reload", async t => {

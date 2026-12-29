@@ -11,19 +11,26 @@ const socketPath = /\/api\/terminals\/[^/]+\/ws$/;
 let app: IsolatedBellwoodHandle;
 let browser: Browser;
 let conversation: string;
+let shellConversation: string;
+
+async function createConversation(page: Page, name: string, folder?: string) {
+  const response = await page.request.post(app.origin + "/api/pms", {
+    headers: { origin: app.origin },
+    data: { name, persona: "Test", folder },
+  });
+  assert.equal(response.ok(), true, await response.text());
+  const { conversationId } = await response.json();
+  return app.origin + "/#/c/" + conversationId;
+}
 
 before(async () => {
   app = await launchIsolatedBellwood({ tempRoot, appVendorMode: { kind: "fake" } });
   browser = await chromium.launch();
   const page = await browser.newPage();
   await page.goto(app.loginUrl);
-  const response = await page.request.post(app.origin + "/api/pms", {
-    headers: { origin: app.origin },
-    data: { name: "Terminal input", persona: "Test", folder: app.sampleProjectDir },
-  });
-  assert.equal(response.ok(), true, await response.text());
-  const { conversationId } = await response.json();
-  conversation = app.origin + "/#/c/" + conversationId;
+  conversation = await createConversation(page, "Terminal input", app.sampleProjectDir);
+  // Folder cleanup can fail on unrelated non-dumpable host processes even after the shell exits.
+  shellConversation = await createConversation(page, "Shell lifecycle");
   await page.close();
 });
 
@@ -36,11 +43,11 @@ after(async () => {
   }
 });
 
-async function openPage(hasTouch = false) {
+async function openPage(hasTouch = false, target = conversation) {
   const page = await browser.newPage({ serviceWorkers: "block", hasTouch });
   page.setDefaultTimeout(5000);
   await page.goto(app.loginUrl);
-  await page.goto(conversation);
+  await page.goto(target);
   return page;
 }
 
@@ -123,7 +130,7 @@ void it("keeps Clear and End as separate targets on touch tablets", async (t) =>
 });
 
 void it("reconnects to the same shell after hiding and closing its tab until End is tapped", async t => {
-  const page = await openPage(true);
+  const page = await openPage(true, shellConversation);
   t.after(() => page.close());
   await page.setViewportSize({ width: 1024, height: 768 });
   const sockets: string[] = [];
@@ -151,9 +158,14 @@ void it("reconnects to the same shell after hiding and closing its tab until End
   await ready.waitFor();
   assert.deepEqual(sockets, Array(3).fill(sockets[0]));
   assert.deepEqual(endings, []);
-  await tap("End terminal");
+  const path = sockets[0]!.slice(0, -3);
+  const [ended] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "DELETE" && new URL(r.url()).pathname === path),
+    tap("End terminal"),
+  ]);
+  assert.equal(ended.status(), 204);
   await page.getByRole("button", { name: "Restart" }).waitFor();
-  assert.deepEqual(endings, [sockets[0]!.slice(0, -3)]);
+  assert.deepEqual(endings, [path]);
 });
 
 void it("keeps chat editing in the composer when the terminal module arrives", async (t) => {

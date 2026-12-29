@@ -79,7 +79,7 @@ function sender(t: ReturnType<typeof makeHarness>) {
     driver: t.driver, ledger: f.ledger, sessions: createSessionStore(f.db), tokens: { revoke: vi.fn() }, now: f.now,
   });
   return (id: number) => {
-    const action = listActions(f.db).find(a => a.type === "session.send" && a.params.messageId === id);
+    const action = listActions(f.db).findLast(a => a.type === "session.send" && a.params.messageId === id);
     if (action?.type !== "session.send") throw new Error("Missing send action");
     return handle(action);
   };
@@ -279,6 +279,68 @@ it("does not count a preview as a write or infer the payload of an unitemized re
   expect(run(a).status).toBe("failed");
   f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [other], triggerReminders: preview.triggerReminders, at: f.now() });
   expect([run(a).status, run(b).status]).toEqual(["failed", "unknown"]);
+  pause(a);
+  const retry = f.ledger.deliverySuffix!(sessionId, [id]);
+  expect(retry.triggerReminders?.runIds).toEqual([]);
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [id], triggerReminders: retry.triggerReminders, at: f.now() });
+  expect(run(a).status).toBe("cancelled");
+});
+
+it.each(["delivered", "processing"])("merges recovery receipts without moving a %s report backwards", async status => {
+  const id = report("Risk");
+  const a = reminder(id, "First instruction"), b = reminder(id, "Second instruction");
+  bind(id, a, b);
+  const { sessionId } = f.pm;
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [id], at: f.now() });
+  if (status === "processing") f.ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [id], at: f.now() });
+  pause(b);
+  expect(f.ledger.recoverAfterRestart().resentMessageIds).toContain(id);
+  const t = makeHarness({ driver: { canDeliverSystemMessage: canDeliverSystemMessage.bind(null, f.ledger), deliverySuffix: f.ledger.deliverySuffix } });
+  try {
+    t.addSession({ id: sessionId });
+    await sender(t)(id);
+    await t.waitFor("turn.ended");
+    expect(t.stdinTexts()).toEqual([expect.stringContaining(a.body)]);
+    expect(t.stdinTexts()[0]).not.toContain(b.body);
+    const [receipt] = t.of("message.delivered");
+    f.ledger.applyDriverEvent(f.sessionOf(a.workerId!), receipt!);
+    expect(run(a).status).toBe("unknown");
+    f.ledger.applyDriverEvent(sessionId, receipt!);
+    f.ledger.applyDriverEvent(sessionId, receipt!);
+    f.ledger.applyDriverEvent(sessionId, { ...receipt!, triggerReminders: { messageId: id, runIds: [] } });
+    expect(f.ledger.getMessage(id)?.status).toBe(status);
+    expect([run(a).status, run(b).status]).toEqual(["sent", "unknown"]);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+it.each([true, false])("distinguishes an omitted reminder from an unconfirmed write after supersession (itemized=%s)", itemized => {
+  const id = report("Risk"), a = reminder(id, "Check");
+  bind(id, a);
+  followUp(a.workerId!);
+  expect(run(a).status).toBe("cancelled");
+  const { sessionId } = f.pm;
+  const triggerReminders = itemized ? f.ledger.deliverySuffix!(sessionId, [id]).triggerReminders : undefined;
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [id], triggerReminders, at: f.now() });
+  f.ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [id], at: f.now() });
+  expect(run(a)).toMatchObject(itemized ? { status: "cancelled", reason: "写出时提醒已失效" } : { status: "unknown" });
+});
+
+it.each(["cancel", "archive", "mismatch"])("rejects late itemized evidence after %s", change => {
+  const id = report("Risk"), a = reminder(id, "Check");
+  bind(id, a);
+  const { sessionId } = f.pm;
+  const { triggerReminders } = f.ledger.deliverySuffix!(sessionId, [id]);
+  expect(triggerReminders?.runIds).toEqual([a.runId]);
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [id], at: f.now() });
+  if (change === "cancel") f.ledger.applyDriverEvent(sessionId, { type: "message.cancelled", messageIds: [id], reason: "stop", at: f.now() });
+  if (change === "archive") f.ledger.archivePm(f.pm.pm.id);
+  if (change === "mismatch") f.db.run("UPDATE messages SET meta=json_set(meta,'$.workerId',-1) WHERE id=?", id);
+  const before = f.ledger.getMessage(id)?.status;
+  f.ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [id], triggerReminders, at: f.now() });
+  expect(f.ledger.getMessage(id)?.status).toBe(before);
+  expect(run(a).status).toBe("unknown");
 });
 
 it.each([true, false])("keeps a current failure reminder when a mid-turn input was taken=%s", taken => {

@@ -36,6 +36,16 @@ const LIGHT = {
   action: "#2468d4",
   actionHover: "#1c59bb",
   onAction: "#ffffff",
+  fileBlue: "#3562d6",
+  fileViolet: "#7550ce",
+  fileRose: "#c43e59",
+  fileOrange: "#b95123",
+  fileGold: "#a16909",
+  fileGreen: "#128054",
+  fileTeal: "#087d84",
+  fileSky: "#1373ac",
+  filePink: "#a93f91",
+  fileSlate: "#596b84",
 } as const;
 
 export type TargetColor = keyof typeof LIGHT;
@@ -70,6 +80,16 @@ const DARK = {
   action: "#2468d4",
   actionHover: "#1c59bb",
   onAction: "#ffffff",
+  fileBlue: "#85b6ff",
+  fileViolet: "#bba2ff",
+  fileRose: "#ff8b99",
+  fileOrange: "#ff9e70",
+  fileGold: "#f5bf5e",
+  fileGreen: "#69d69f",
+  fileTeal: "#54d4d3",
+  fileSky: "#6fcaff",
+  filePink: "#f394d9",
+  fileSlate: "#a7b8ce",
 } as const satisfies Record<TargetColor, string>;
 
 // A picture fills the window on the same black in both themes, so its controls keep their own grays over DARK.
@@ -107,12 +127,14 @@ export const UI_TARGET = {
   pictureColors: PICTURE,
   shadows: {
     light: {
+      file: "0 1px 2px rgb(0 0 0 / 0.04), 0 3px 8px rgb(0 0 0 / 0.035)",
       selectedRow: "0 1px 2px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.08)",
       messageBox: "0 4px 20px rgb(0 0 0 / 0.05)",
       floating: "0 0 0 1px rgb(0 0 0 / 0.05), 0 16px 48px rgb(0 0 0 / 0.16)",
       scrim: "rgb(0 0 0 / 0.28)",
     },
     dark: {
+      file: "0 1px 2px rgb(0 0 0 / 0.22), 0 3px 8px rgb(0 0 0 / 0.15)",
       selectedRow: "0 1px 2px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.24)",
       messageBox: "0 4px 20px rgb(0 0 0 / 0.05)",
       floating: "0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 48px rgb(0 0 0 / 0.5)",
@@ -176,6 +198,7 @@ export const LEGACY_UI_PARTS = {
 export const UI_PARTS = {
   area: "src/web/ui/area.tsx",
   icon: "src/web/ui/target-icons.ts",
+  fileMark: "src/web/ui/file-mark.tsx",
   truncatedText: "src/web/ui/truncated-text.tsx",
   vendorMark: "src/web/ui/vendor-marks.tsx",
   status: "src/web/ui/status-glyphs.tsx",
@@ -223,6 +246,7 @@ type PartExports = Partial<Record<"target" | "shared" | "legacy" | "pending", re
 
 export const UI_PART_EXPORTS: Record<keyof typeof UI_PARTS | keyof typeof UI_PARTS_TO_BUILD, PartExports> = {
   area: { target: ["AreaRoot", "useAreaMark"] },
+  fileMark: { target: ["FileMark"] },
   icon: {
     target: [
       "Archive", "ArrowLeft", "ArrowUp", "Bell", "Blocks", "Bot", "Cable", "CalendarClock", "ChartNetwork",
@@ -342,19 +366,19 @@ export const TARGET_RULES = [
   },
   {
     id: "target:color-has-one-meaning",
-    rule: "Use underlined blue text for clickable links in desktop prose. Blue also marks the one main action in view, a switch that is on, what needs you, and how much of a usage bar is used. Actions that stop, delete, end or archive are filled with ink. Words say what went wrong, so there is no red, yellow or green. Vendor marks keep their own colors.",
-    never: ["Red or yellow text, icons, lines or fills", "Two filled blue buttons in one view", "A color that changes with usage"],
+    rule: "Use underlined blue text for clickable links in desktop prose. Blue also marks the one main action in view, a switch that is on, what needs you, and how much of a usage bar is used. Actions that stop, delete, end or archive are filled with ink. Describe errors in words without red, yellow or green. Vendor marks keep their own colors. File marks use color with shape to identify formats.",
+    never: ["Red or yellow text, icons, lines or fills outside vendor and file marks", "Two filled blue buttons in one view", "A color that changes with usage"],
     retires: ["ui:neutral-surfaces", "ui:destructive-actions", "ui:primary-actions"],
   },
   {
     id: "target:no-gray-boxes",
-    rule: "Cards, groups, fields, chips and buttons have no fill. Space separates them, and one hairline where space is not enough. What lies on top of a column, such as the message box, a question, a chart, a menu, a window or a toast, has the color raised: white in light, and in dark one step above every column. In dark, hover, selected and press are lighter than raised. A gray fill is only for your own message, hover, selection, the left column, the Settings navigation, the track of a progress bar, a Send button with nothing to send and the frame of target:pictures. A selected row in the left column has the color and shadow of selectedRow, and other selections have the selected fill with ink text. Only a whole row of a list or a menu is filled under the pointer, and a button that has a hairline or an icon alone. Text that is pressed on its own, such as the name of a panel or a value with a chevron, only gets lighter in the dark or darker in the light, with its chevron. A group title is filled around its name and its chevron, not across the line.",
-    never: ["A gray card, group or field", "A gray button, even a disabled one", "A pill under text that stands alone"],
+    rule: "File cards use raised and the file shadow at rest and stay in place on hover and press. Other cards, groups, fields, chips and buttons have no fill. Space separates them, and one hairline where space is not enough. What lies on top of a column, such as the message box, a question, a chart, a menu, a window or a toast, has the color raised: white in light, and in dark one step above every column. In dark, hover, selected and press are lighter than raised. A gray fill is only for your own message, hover, selection, the left column, the Settings navigation, the track of a progress bar, a Send button with nothing to send and the frame of target:pictures. A selected row in the left column has the color and shadow of selectedRow, and other selections have the selected fill with ink text. Only a whole row of a list or a menu is filled under the pointer, and a button that has a hairline or an icon alone. Text that is pressed on its own, such as the name of a panel or a value with a chevron, only gets lighter in the dark or darker in the light, with its chevron. A group title is filled around its name and its chevron, not across the line.",
+    never: ["A gray card outside file cards, a gray group or field", "A gray button, even a disabled one", "A pill under text that stands alone"],
     retires: ["ui:pill-circle-shapeless"],
   },
   {
     id: "target:one-icon-set",
-    rule: "Icons are one set, drawn on a 16px grid with a 1.5px line at every size, or icon.thinPx for project group icons, project pin buttons and Copy under a reply and in the head of code, round caps and round joins, in one color. They look equally large side by side, so a round or six-sided shape fills as much of the grid as a tall one. One meaning has one icon on every screen. An icon names a thing or an action. Errors and notices have no icon, except the frame of target:pictures.",
+    rule: "File cards use distinct colored silhouettes on the same grid. Other icons are one set, drawn on a 16px grid with a 1.5px line at every size, or icon.thinPx for project group icons, project pin buttons and Copy under a reply and in the head of code, round caps and round joins, in one color. They look equally large side by side, so a round or six-sided shape fills as much of the grid as a tall one. One meaning has one icon on every screen. An icon names a thing or an action. Errors and notices have no icon, except the frame of target:pictures.",
     never: ["An icon that changes color with a state", "A pattern or a decoration"],
     retires: [],
   },

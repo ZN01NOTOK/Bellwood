@@ -119,10 +119,14 @@ export function priorRow(db: Db, table: Prior["table"], id: number): Prior | und
   return step && { id, table, owner: step.owner };
 }
 
-export function outside(db: Db, row: Located, ceiling: number, access: Access, prior?: Prior) {
+export function messageFloor(db: Db, row: Located, access: Access, prior?: Prior) {
   // A tool timestamp can still anchor a historical answer with no notification.
-  if (row.id <= ceiling) return row.kind === "tool" && !row.insert && !access.writes.some(w => w.column === "created_at");
-  if (row.sender !== "system" || row.kind !== "text") return true;
+  if (row.kind === "tool" && !row.insert && !access.writes.some(w => w.column === "created_at")) return Infinity;
+  if (row.sender !== "system" || row.kind !== "text") return row.id;
+  return ordinaryReminder(db, row, access, prior) ? row.id : -Infinity;
+}
+
+function ordinaryReminder(db: Db, row: Located, access: Access, prior?: Prior) {
   if (row.worker_id !== null) return false;
   if (row.insert) return reminder(db, row.id)?.status === "queued";
   if (prior?.table !== "messages" || prior.id !== row.id ||

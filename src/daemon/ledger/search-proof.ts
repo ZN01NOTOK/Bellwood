@@ -1,18 +1,20 @@
 import { LRUCache } from "lru-cache";
-import { HUB_SEARCH_DIAGNOSTIC_MS, HUB_SEARCH_INDEX_IDLE_MS, HUB_SEARCH_PROJECTS } from "../../shared/limits.ts";
+import { HUB_SEARCH_DIAGNOSTIC_MS, HUB_SEARCH_INDEX_IDLE_MS, HUB_SEARCH_MAX_WINDOWS, HUB_SEARCH_PROJECTS } from "../../shared/limits.ts";
 import type { Db, Execution, SqlValue } from "../store/db.ts";
 import { environment, statementAccess, type Compiler } from "../store/statement-access.ts";
-import { locate, outside, priorRow, type Prior } from "./search-owner.ts";
+import { locate, messageFloor, priorRow, type Prior } from "./search-owner.ts";
 import { emptyGraphEvidence } from "./task-groups.ts";
 
 type Stamp = { serial: number; hash?: string; indirect: boolean; located: boolean };
 type Stamps = Map<string, Stamp>;
 type Cause = { reason: "invalidated" | "timeout" | "boundary" } | { reason: "dependency"; key: string; hash?: string; indirect: boolean; located: boolean };
-type Project = { ceiling: number; stamps: Stamps };
+type Project = { windows: LRUCache<number, Stamps>; stamps: Stamps };
 export interface Proof {
   epoch: symbol;
   since: number;
   owner: number;
+  ceiling: number;
+  messages: Stamps;
   reads: Set<string>;
 }
 
@@ -56,10 +58,17 @@ function monitor(db: Db) {
           UNION ALL SELECT 1 FROM sqlite_temp_schema WHERE type='trigger' AND tbl_name='hub_calls'`)) return;
       return invalidate();
     }
-    const rows = locate(db, compiler, event, access, changed, prior)?.filter(row => {
+    const rows = locate(db, compiler, event, access, changed, prior);
+    const targets = new Set<Stamps>();
+    for (const row of rows ?? []) {
       const project = projects.peek(row.owner);
-      return row.table !== "messages" || (project && !outside(db, row, project.ceiling, access, prior));
-    });
+      if (!project) continue;
+      if (row.table !== "messages") targets.add(project.stamps);
+      else {
+        const floor = messageFloor(db, row, access, prior);
+        for (const [ceiling, stamps] of project.windows) if (ceiling >= floor) targets.add(stamps);
+      }
+    }
     const sequence = ++serial;
     for (const { table, column, via } of access.writes) {
       const indirect = via !== null;
@@ -68,7 +77,7 @@ function monitor(db: Db) {
       const key = table + "." + column;
       const stamp = { serial: sequence, hash: access.hash, indirect, located: !indirect && !!rows };
       if (indirect || !rows) shared.set(key, stamp);
-      else for (const row of rows) projects.peek(row.owner)?.stamps.set(key, stamp);
+      else for (const target of targets) target.set(key, stamp);
     }
   }
 
@@ -89,18 +98,22 @@ function monitor(db: Db) {
   function proof(owner: number, ceiling: number): Proof {
     let project = projects.get(owner);
     if (!project) {
-      project = { ceiling, stamps: new Map() };
+      project = { windows: new LRUCache({ max: HUB_SEARCH_MAX_WINDOWS }), stamps: new Map() };
       projects.set(owner, project);
     }
-    project.ceiling = Math.max(project.ceiling, ceiling);
-    return { epoch, owner, since: serial, reads: new Set() };
+    let messages = project.windows.get(ceiling);
+    if (!messages) project.windows.set(ceiling, messages = new Map());
+    return { epoch, owner, ceiling, messages, since: serial, reads: new Set() };
   }
 
   function valid(p: Proof) {
     const project = projects.peek(p.owner);
-    if (closed || p.epoch !== epoch || !project || all > p.since) { cause = { reason: "invalidated" }; return false; }
+    if (closed || p.epoch !== epoch || project?.windows.peek(p.ceiling) !== p.messages || all > p.since) {
+      cause = { reason: "invalidated" };
+      return false;
+    }
     for (const key of p.reads) {
-      for (const map of [shared, project.stamps]) {
+      for (const map of [shared, project.stamps, p.messages]) {
         const stamp = map.get(key);
         if (stamp && stamp.serial > p.since) {
           cause = { reason: "dependency", key, hash: stamp.hash, indirect: stamp.indirect, located: stamp.located };
@@ -172,7 +185,13 @@ export function restartScan(db: Db, proof: Proof, ceiling: number) {
 }
 
 export function reuse(db: Db, proof: Proof | undefined, base: Proof | undefined) {
-  if (!proof || !base || proof.owner !== base.owner || !monitors.get(db)?.valid(base)) return false;
+  if (!proof || !base || proof.owner !== base.owner || proof.ceiling < base.ceiling || !monitors.get(db)?.valid(base)) return false;
+  // An append can discover a column last written before the larger window existed.
+  if (proof.messages !== base.messages) {
+    for (const [key, stamp] of base.messages) {
+      if ((proof.messages.get(key)?.serial ?? 0) < stamp.serial) proof.messages.set(key, stamp);
+    }
+  }
   proof.since = Math.min(proof.since, base.since);
   for (const read of base.reads) proof.reads.add(read);
   return true;

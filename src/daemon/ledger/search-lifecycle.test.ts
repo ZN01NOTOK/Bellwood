@@ -27,7 +27,7 @@ function fixture() {
   return { ...f, old, other, graph, ask, decide, fire };
 }
 
-it.each(["delivery", "step"])("keeps fixed windows through the full %s lifecycle and rechecks local decisions", async kind => {
+it.each(["delivery", "overlapping delivery", "step"])("keeps fixed windows through the full %s lifecycle and rechecks local decisions", async kind => {
   const { db, ledger, lin, other, close, clock, fire, pmReplyTo, graph, ask, decide, workerTurn } = fixture();
   try {
     const w = ledger.hubCall(lin.sessionId, "worker.start", { title: "work", task: "task", noWorktree: true }, {}).data.worker;
@@ -37,8 +37,13 @@ it.each(["delivery", "step"])("keeps fixed windows through the full %s lifecycle
     let rounds = 0;
     function write() {
       rounds++;
-      if (kind === "delivery") {
+      if (kind !== "step") {
         const id = fire();
+        if (kind === "overlapping delivery") {
+          const newer = ledger.searchBatches!(lin.sessionId, { keywords: ["match"] });
+          expect(newer.next().done).toBe(false);
+          newer.return(undefined as never);
+        }
         pmReplyTo(id, "reply");
         expect(ledger.getMessage(id)).toMatchObject({ status: "replied", meta: { deliveryConfirmed: true, replyId: expect.any(Number) } });
       } else {

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
-import { HUB_SEARCH_PROJECTS } from "../../shared/limits.ts";
+import { HUB_SEARCH_MAX_WINDOWS, HUB_SEARCH_PROJECTS } from "../../shared/limits.ts";
 import { migrate, openDatabase } from "../store/index.ts";
 import { createPmFrictionFixture } from "./pm-friction-fixture.ts";
 import { observeSearch, reuse, stopSearch } from "./search-proof.ts";
@@ -102,6 +102,49 @@ it("retains writes before first read, inherited dependencies, eviction and liste
     stopSearch(db);
     const again = observeSearch(db);
     expect(reuse(db, again.proof(lin.conversationId, local), old)).toBe(false);
+  } finally { close(); }
+});
+
+it("separates overlapping message ranges without hiding earlier edits or reviving evicted proofs", () => {
+  const { db, ledger, lin, watch, local, read, close } = fixture();
+  try {
+    const older = read();
+    const owner = lin.conversationId;
+    const id = ledger.postUserMessage({ conversationId: owner, clientId: "tail", text: "tail" }).messageId;
+    const newer = watch.proof(owner, id);
+    const edit = (key: number) => db.get("UPDATE messages SET text=text||'!' WHERE id=? RETURNING id", key);
+    edit(id);
+    watch.read(newer, () => db.get("SELECT text FROM messages WHERE id=?", id));
+    expect(watch.valid(older)).toBe(true);
+    expect(watch.valid(newer)).toBe(false);
+    const last = watch.proof(owner, id);
+    db.transaction(() => { edit(local); edit(id); });
+    expect(watch.valid(older)).toBe(false);
+    for (let i = 1; i <= HUB_SEARCH_MAX_WINDOWS; i++) watch.proof(owner, id + i);
+    const replacement = watch.proof(owner, id);
+    expect(watch.valid(replacement)).toBe(true);
+    expect(watch.valid(last)).toBe(false);
+    expect(reuse(db, replacement, last)).toBe(false);
+  } finally { close(); }
+});
+
+it("retains unread column changes across appends without replacing a newer stamp", () => {
+  const { db, ledger, lin, watch, local, close } = fixture();
+  try {
+    const start = (id: number) => watch.proof(lin.conversationId, id);
+    const edit = (id: number) => db.get("UPDATE messages SET text=text||'!' WHERE id=? RETURNING id", id);
+    const base = start(local);
+    edit(local);
+    const tail = ledger.postUserMessage({ conversationId: lin.conversationId, clientId: "tail", text: "tail" }).messageId;
+    const append = start(tail);
+    expect(reuse(db, append, base)).toBe(true);
+    watch.read(append, () => db.get("SELECT text FROM messages LIMIT 1"));
+    expect(watch.valid(append)).toBe(false);
+    const previous = start(local), current = start(tail);
+    edit(tail);
+    expect(reuse(db, current, previous)).toBe(true);
+    watch.read(current, () => db.get("SELECT text FROM messages LIMIT 1"));
+    expect(watch.valid(current)).toBe(false);
   } finally { close(); }
 });
 

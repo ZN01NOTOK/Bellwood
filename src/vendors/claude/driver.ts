@@ -661,7 +661,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     st.turnInterrupted = false;
     st.stopRequested = false;
     const row = this.row(st);
-    if (!reply || st.proc !== proc || proc.launched.model !== row?.model) event.mainWindow = null;
+    if (!reply || st.proc !== proc || proc.closing || proc.launched.model !== row?.model) event.mainWindow = null;
     else if (reply.model) {
       const size = mainModelWindow(obj, reply.model);
       if (size !== undefined) event.mainWindow = size;

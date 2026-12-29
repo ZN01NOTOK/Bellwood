@@ -76,6 +76,25 @@ it("discards a late result after a model change and requires a fresh reply on re
   }
 });
 
+it("settles a turn from a closing process without using its window", async () => {
+  const selfTurn = { afterMs: 0, steps: [assistant("actual")], modelUsage: { actual: large } };
+  const turns = [{ steps: [assistant("actual")], modelUsage: { actual: small }, selfTurn }];
+  const h = makeHarness({ script: { turns, ignoreStdinEnd: true } });
+  try {
+    const { id } = h.addSession();
+    h.driver.onEvent((_, event) => {
+      if (event.type === "agent.text") h.driver.invalidateAuth();
+    });
+    await h.driver.send(id, input(1));
+    expect(await h.waitFor("turn.ended")).toMatchObject({ ok: true, mainWindow: 200_000 });
+    const late = await h.waitFor("turn.ended", undefined, 2);
+    expect(late).toMatchObject({ ok: true, interrupted: false, messageIds: [], mainWindow: null });
+    expect(h.store.get(id)?.usage.input).toBe(20);
+  } finally {
+    await h.cleanup();
+  }
+});
+
 it("does not carry an unfinished reply across process replacement", async () => {
   const turns = [{ steps: [assistant("actual"), { exit: 1 }] }, { steps: [], modelUsage: { actual: large } }];
   const h = makeHarness({ script: { turns } });

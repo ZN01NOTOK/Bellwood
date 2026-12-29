@@ -101,6 +101,27 @@ void it("keeps project list labels and group icons still while hovering a pinned
   }
 });
 
+void it("keeps touch actions separate across the gap between project groups", async (t) => {
+  const bench = await startWorkbench();
+  t.after(() => bench.close());
+  const { pmId } = await bench.client.createPm({ name: "Touch example", persona: "" });
+  assert.ok((await bench.client.putJson(API_PATHS.pmPin(pmId), { pinned: true })).ok);
+  const page = await bench.browser.newPage({ hasTouch: true });
+  await page.context().addCookies([authCookieForContext(bench.origin, bench.client.cookie)]);
+  await page.goto(bench.origin);
+  const list = page.locator("nav[aria-label=Projects]");
+  const [pin, more, add] = await Promise.all(["Unpin Touch example", "More for Touch example", /New project manager on/]
+    .map(name => list.getByRole("button", { name }).boundingBox()));
+  assert.ok(pin && more && add);
+  for (const box of [pin, more, add]) assert.ok(box.width >= 44 && box.height >= 44);
+  assert.ok(pin.x + pin.width <= more.x && more.y + more.height < add.y);
+  const x = add.x + add.width / 2;
+  await page.touchscreen.tap(x, (more.y + more.height + add.y) / 2);
+  assert.ok(await list.isVisible() && !await page.getByRole("menu").isVisible());
+  await page.touchscreen.tap(x, add.y + 2);
+  await page.getByRole("dialog").waitFor();
+});
+
 async function openWork(page: Page) {
   const work = page.getByRole("button", { name: "Work", exact: true });
   if (await work.getAttribute("aria-pressed") !== "true") await work.click();

@@ -462,6 +462,8 @@ button.t-row-main { cursor: pointer; }
 :is(button.t-row-main, .t-menu-row)::after { top: 100%; }
 .t-slot { display: grid; width: 1rem; height: 1rem; flex: none; place-items: center; }
 .t-row-name { margin-left: var(--t-row-gap); }
+/* Center the fixed Router label by its capitals, leaving room for overshoot inside the clipping box. */
+.t-slot:has(> [data-icon="Bell"]) + .t-row-name { text-box: trim-both cap alphabetic; padding-block: 0.125rem; }
 .t-row-end { display: flex; max-width: 12rem; align-items: center; margin-left: var(--t-row-gap); color: var(--t-soft); font: var(--t-type-note); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .t-row[data-needs-you] .t-row-name { font: var(--t-type-text-strong); }
 /* What opens nothing, and what is already over. A line that failed keeps its ink. */
@@ -487,6 +489,11 @@ button.t-row-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
 .t-row[data-phone] .t-row-actions { grid-column: 4; margin-left: 0; }
 @media (hover: none) {
   .t-row .t-row-actions { grid-column: 4; margin-left: 0; }
+}
+@media (any-pointer: coarse) {
+  :is(.t-row[data-project], .t-group[data-small]) { --t-icon-button-row: max(44px, 2.75rem); }
+  .t-group[data-small] { height: var(--t-icon-button-row); }
+  .t-row[data-project] .t-row-actions { grid-column: 4; margin-left: 0; clip-path: none; }
 }
 
 .t-failed { display: flex; min-width: 0; flex: 1; align-items: center; }

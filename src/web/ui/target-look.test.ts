@@ -325,6 +325,17 @@ describe("target look", () => {
     expect([...rules.matchAll(/var\((--t-[\w-]+)/g)].map((match) => match[1]!).filter((name) => !known.has(name))).toEqual([]);
   });
 
+  it.each(["Pin", "PinFilled"] as const)("matches the desktop project original for %s", (name) => {
+    const source = readFileSync(`test/fixtures/project-icons/${name}.svg`, "utf8");
+    const original = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+    const drawn = render(createElement(icons[name])).container.querySelector("svg")!;
+    for (const attr of original.attributes) {
+      if (attr.name !== "xmlns") expect(drawn.getAttribute(attr.name)).toBe(attr.value);
+    }
+    expect(drawn.childElementCount).toBe(original.childElementCount);
+    for (const [index, path] of [...original.children].entries()) expect(path.isEqualNode(drawn.children[index]!)).toBe(true);
+  });
+
   it("draws every icon with the approved paths, under its registered name", async () => {
     expect(Object.keys(icons).sort()).toEqual([...UI_PART_EXPORTS.icon.target!].sort());
     const shapes = (svg: Element) => [...svg.children].map((shape) => [shape.tagName, ...["d", "cx", "cy", "r", "x", "y", "width", "height", "rx", "fill"].map((name) => {

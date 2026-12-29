@@ -479,6 +479,14 @@ button.t-row-main:active:not([aria-disabled="true"]) { --t-soft: var(--t-soft-pr
 /* Project actions use the full row, including the gap between fills. */
 .t-row[data-project] { min-height: var(--t-icon-button-row); }
 .t-row[data-project] .t-row-actions { margin-block: calc(var(--t-row-between) / -2); }
+.t-row[data-project]:not([data-phone]) .t-icon-button:enabled {
+  background: transparent;
+  &:is(:active, [aria-expanded="true"]) { color: var(--t-ink); }
+  @media (hover: hover) {
+    &:hover { color: var(--t-ink); }
+    &:active { color: var(--t-soft-press); }
+  }
+}
 .t-row[data-project] :is([data-icon="Pin"], [data-icon="PinFilled"]) { width: var(--t-icon-small); height: var(--t-icon-small); stroke-width: var(--t-icon-thin); }
 :is(.t-row[data-project], .t-group[data-small]) .t-icon-button::after { content: ""; position: absolute; inset: 0; width: auto; height: auto; transform: none; }
 @media (hover: hover) {

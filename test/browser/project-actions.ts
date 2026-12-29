@@ -1,8 +1,45 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
+import type { Locator } from "playwright";
 import { API_PATHS, devicePath, WS_UPSTREAM_OPEN_TEXT } from "../../src/shared/api.ts";
 import { SHELL_LIST_REM } from "../../src/web/limits.ts";
 import { authCookieForContext, startWorkbench } from "../e2e/workbench-browser.ts";
+
+export async function checkProjectActions(list: Locator) {
+  const page = list.page();
+  const pin = list.getByRole("button", { name: "Unpin Pinned example" });
+  const more = list.locator('[aria-label="More for Pinned example"]');
+  const color = async (button: Locator) => {
+    const [ink, fill, shadow] = await button.evaluate(el => {
+      const style = el.ownerDocument.defaultView.getComputedStyle(el);
+      return [style.color, style.backgroundColor, style.boxShadow];
+    });
+    assert.equal(fill, "rgba(0, 0, 0, 0)", button.toString());
+    assert.equal(shadow, "none", button.toString());
+    return ink;
+  };
+  const idlePin = await color(pin);
+  const idleMore = await color(more);
+  await pin.hover();
+  const hover = await color(pin);
+  assert.notEqual(hover, idlePin);
+  assert.equal(await color(more), idleMore);
+  await page.mouse.down();
+  assert.notEqual(await color(pin), hover);
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  await list.locator('[aria-label="Pinned"] .t-row-name').hover();
+  await more.hover();
+  const moreHover = await color(more);
+  assert.notEqual(moreHover, idleMore);
+  assert.equal(await color(pin), idlePin);
+  await page.mouse.down();
+  assert.notEqual(await color(more), moreHover);
+  await page.mouse.up();
+  await page.getByRole("menu").hover();
+  assert.equal(await more.getAttribute("aria-expanded"), "true");
+  assert.notEqual(await color(more), idleMore);
+}
 
 export async function checkDuplicateProjectTouch(t: TestContext) {
   const bench = await startWorkbench();

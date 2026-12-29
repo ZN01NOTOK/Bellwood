@@ -522,14 +522,16 @@ it("retains a confirmed stopped notice but rejects a stop without receipt or a r
 });
 
 it("links an in-window reply without importing the out-of-window question", () => {
-  const card = ledger.hubCall(lin.sessionId, "ask", { text: "窗外问题" }).data;
+  const card = ledger.hubCall(lin.sessionId, "ask", { text: "窗外问题", options: ["紫色", "橙色"] }).data;
   db.run(`WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i < ?)
           INSERT INTO messages (conversation_id,sender,kind,text,dedupe_key,created_at,updated_at)
           SELECT ?, 'user','text','fill','fill'||i,?,? FROM n`, HUB_SEARCH_SCAN_MAX_MESSAGES - 2, lin.conversationId, now, now);
-  const id = ledger.resolveRouterItem(card.item!.id, { clientId: "window", note: "窗内答复" }).messageId!;
+  const id = ledger.resolveRouterItem(card.item!.id, { clientId: "window", choice: "紫色", note: "窗内答复" }).messageId!;
   emit(lin.sessionId, { type: "message.delivered", messageIds: [id], at: advance() });
   const find = (word: string) => callSearch({ keywords: [word], scope: "chat" });
   expect(find("窗外问题").data).toMatchObject({ total: 1 });
+  expect(find("已选").data).toMatchObject({ hits: [{ messageId: card.messageId }] });
+  expect(find("未选").data).toMatchObject({ total: 1 });
   insertRenewedHandover(lin.conversationId, "boundary");
   for (const retained of [true, false]) {
     if (!retained) db.run("DELETE FROM router_items WHERE id = ?", card.item!.id);
@@ -537,7 +539,19 @@ it("links an in-window reply without importing the out-of-window question", () =
     expect(find("窗内答复").text).toContain(`原消息 #${card.messageId}`);
     expect(find("窗内答复").data).toMatchObject({ total: 1 });
     expect(find("窗外问题").data).toMatchObject({ total: 0 });
+    expect(find("未选").data).toMatchObject({ total: 0 });
+    for (const term of ["已选", "已选「紫色」"]) {
+      expect(find(term).data).toMatchObject({ hits: [{ messageId: id, where: "pm" }] });
+    }
+    if (retained) {
+      db.run("UPDATE router_items SET resolution_json=json_set(resolution_json,'$.note','核定备注') WHERE id=?", card.item!.id);
+      expect(callSearch({ at: id, around: 0 }).text).toContain("核定备注");
+      expect(find("核定备注").data).toMatchObject({ hits: [{ messageId: id }] });
+    }
   }
+  expect(callSearch({ keywords: ["已选"], scope: "user" }).data).toMatchObject({ total: 0 });
+  db.run("UPDATE messages SET status = 'cancelled' WHERE id = ?", id);
+  expect(find("已选").data).toMatchObject({ total: 0 });
 });
 
 it.each(["", "真实备注\n补充说明：保留原文"])("does not read the legacy question as a note (%s)", note => {

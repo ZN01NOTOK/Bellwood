@@ -31,7 +31,7 @@ import { unwrapWorkerReportText } from "../../shared/worker.ts";
 import { assertHubLimit, assertHubLimitAmount, fail, type LedgerContext } from "./context.ts";
 import type { MessageDbRow, WorkerDbRow } from "./rows.ts";
 import { systemWakeupKey } from "./system-wakeups.ts";
-import { searchChatPage, type SearchChat } from "./search-chat.ts";
+import { cardLiteral, searchChatPage, type SearchChat } from "./search-chat.ts";
 
 const CHAT_PAGE_SIZE = HUB_SEARCH_MAX_LIMIT + 1;
 const AROUND_PAGE_SIZE = 50;
@@ -132,12 +132,11 @@ function chatOrder(a: RankedHit, b: RankedHit): number {
   return b.at - a.at || b.tieId - a.tieId;
 }
 
-function chatFilters(conversationId: ConversationId, words: readonly string[]) {
+function chatFilters(conversationId: ConversationId, words: readonly string[], pm: boolean, newest: number) {
   // LIKE folds ASCII only. Kelvin sign and dotted I also lowercase to ASCII, the latter adds a combining dot.
   const safe = words.flatMap(word => word.split(/[ik]|\u0307|(?![a-z])\p{Cased}/gu));
-  const pattern = safe.sort((a, b) => b.length - a.length)[0];
-  // The generated option numbers and Chinese status labels cannot create ASCII letters.
-  const literal = safe.flatMap(part => part.match(/[a-z]+/g) ?? []).sort((a, b) => b.length - a.length)[0];
+  const literal = cardLiteral(safe);
+  const pattern = literal ?? safe.sort((a, b) => b.length - a.length)[0];
   const cardMatch = literal ? `(meta LIKE ? OR instr(meta, '\\u') OR id IN (
     SELECT ask_message_id FROM router_items WHERE conversation_id = ? AND kind = 'decision'
     AND (options_json LIKE ? OR resolution_json LIKE ? OR instr(options_json, '\\u') OR instr(resolution_json, '\\u'))))` : "1";
@@ -148,11 +147,23 @@ function chatFilters(conversationId: ConversationId, words: readonly string[]) {
       SELECT ask_message_id FROM router_items WHERE conversation_id = ? AND kind='decision' AND status='resolved')) AND NOT EXISTS (
         SELECT 1 FROM messages n WHERE n.dedupe_key = ? || json_extract(CASE WHEN json_valid(page.meta) THEN page.meta END, '$.decision.ref')
           AND n.id < ? AND n.id > page.id AND n.conversation_id = ? AND n.status IS NOT 'cancelled')`;
-  const plain = !pattern ? "instr(casefold(text), ?)" : "text LIKE ? ESCAPE '\\'";
-  const candidates = `${plain} OR (meta IS NOT NULL AND (
-    (sender = 'agent' AND ${cardMatch}) OR instr(meta, '"attachments"') OR instr(meta, '\\u')))`;
+  const folded = pattern && /\p{Cased}/u.test(pattern);
+  const plain = !pattern ? "instr(casefold(text), ?)" : folded ? "text LIKE ? ESCAPE '\\'" : "instr(text, ?)";
+  // An in-window card is checked independently. Older or unlocated cards may only be found through the notice.
+  const outside = Math.max(0, newest - HUB_SEARCH_SCAN_MAX_MESSAGES);
+  const notice = pm ? `json_extract(meta, '$.source') = 'router' AND
+    (coalesce(json_extract(meta, '$.askMessageId'), 0) <= ? OR ${plain})` : "0";
+  const candidates = `CASE WHEN sender = 'system' THEN
+    CASE json_extract(CASE WHEN json_valid(meta) THEN meta END, '$.event')
+      WHEN 'session.renewed' THEN ${plain}
+      WHEN 'pm.wakeup' THEN ${notice}
+    END
+    ELSE ${plain} OR (meta IS NOT NULL AND (
+      (sender = 'agent' AND ${cardMatch}) OR instr(meta, '"attachments"') OR instr(meta, '\\u')))
+    END`;
+  const arg = folded ? escapeLikePattern(pattern) : pattern || words[0]!;
   return {
-    ordinary: { where: candidates, args: [pattern ? escapeLikePattern(pattern) : words[0]!, ...matchArgs] },
+    ordinary: { where: candidates, args: [arg, ...(pm ? [outside, arg] : []), arg, ...matchArgs] },
     late: (cursor: number) => ({
       where: late,
       args: [...matchArgs, conversationId, systemWakeupKey(conversationId, "router", ""), cursor, conversationId],
@@ -181,7 +192,8 @@ function searchChatHits(
   let uncertain = false;
   let remaining = HUB_SEARCH_SCAN_MAX_MESSAGES;
   let floor: number | undefined;
-  const filters = chatFilters(conversationId, words);
+  const newest = ctx.db.get<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1", conversationId)?.id ?? 0;
+  const filters = chatFilters(conversationId, words, pm, newest);
   let cursor = Number.MAX_SAFE_INTEGER;
   let full = false;
 
@@ -210,7 +222,6 @@ function searchChatHits(
   }
 
   const linked = new Set<number>();
-  const newest = ctx.db.get<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1", conversationId)?.id ?? 0;
   while (remaining > 0) {
     const filter = full ? filters.late(cursor) : filters.ordinary;
     const ids = ctx.db.all<{ id: number }>(

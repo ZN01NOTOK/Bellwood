@@ -5,7 +5,7 @@ import { splitAskCardText } from "../../shared/hub-limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import type { RouterDecisionItem } from "../../shared/router.ts";
 import type { Db } from "../store/index.ts";
-import { approvalStatusLabel, stepSource } from "./ask-history.ts";
+import { approvalLabels, approvalStatusLabel, stepSource } from "./ask-history.ts";
 import { routerAskStatus, stepAskStatus } from "./pending-asks.ts";
 import { routerDecisionText, resolveWakeupRef, toRouterItem, type RouterItemDbRow } from "./router.ts";
 import { toMessage, type MessageDbRow } from "./rows.ts";
@@ -186,6 +186,28 @@ function loadNotices(db: Db, cards: Map<number, Card>, conversationId: number): 
   }
 }
 
+const cardLabels = {
+  raw: "通知原文（未拆分）",
+  hint: "有补充说明",
+  missing: "补充说明原文当前不可查",
+  selected: "已选",
+  custom: "已回答，未选择选项",
+  unknown: "已结束，回答内容未知",
+  note: "补充说明",
+  answered: "已回答",
+  recommended: "推荐",
+  unselected: "未选",
+  status: "状态",
+} as const;
+
+const generated = [...Object.values(cardLabels), ...Object.values(approvalLabels)].join("\n").toLowerCase();
+
+export function cardLiteral(safe: readonly string[]): string | undefined {
+  // Letter runs cannot straddle the punctuation separating generated labels from stored fields.
+  return safe.flatMap(part => part.match(/\p{L}+/gu) ?? [])
+    .filter(run => !generated.includes(run)).sort((a, b) => b.length - a.length)[0];
+}
+
 function answerOf(card: Card, pm: boolean): SearchChat["answer"] {
   const { m, ask, item, step, notice } = card;
   const status = item ? routerAskStatus(item) : stepAskStatus(ask, m.updatedAt);
@@ -199,14 +221,14 @@ function answerOf(card: Card, pm: boolean): SearchChat["answer"] {
   const shown = pm && notice && delivered(notice) ? notice : undefined;
   const verified = shown && !item ? verifiedNote(m, ask, shown) : undefined;
   const detail = note && pm ? readableNote(note) : verified ?? "";
-  const unparsed = shown && !item && verified === undefined ? `通知原文（未拆分）：\n${noticeText(shown)}` : "";
-  const hint = !pm && note ? "有补充说明" :
-    !detail && !unparsed && ask.answerNote ? "补充说明原文当前不可查" : "";
+  const unparsed = shown && !item && verified === undefined ? `${cardLabels.raw}：\n${noticeText(shown)}` : "";
+  const hint = !pm && note ? cardLabels.hint :
+    !detail && !unparsed && ask.answerNote ? cardLabels.missing : "";
   const source = by === "user" ? "用户答复" : by === "pm" ? "PM 定案" : UNKNOWN;
   const time = at === undefined ? "时间待核实" : new Date(at).toISOString();
   const label = `${source}（${time}${shown ? `，通知 #${shown.id}` : ""}）`;
-  const outcome = choice ? `已选「${choice}」` : detail || hint ? "已回答，未选择选项" : "已结束，回答内容未知";
-  const text = [outcome, detail && `补充说明：${detail}`, hint, unparsed].filter(Boolean).join("\n");
+  const outcome = choice ? `${cardLabels.selected}「${choice}」` : detail || hint ? cardLabels.custom : cardLabels.unknown;
+  const text = [outcome, detail && `${cardLabels.note}：${detail}`, hint, unparsed].filter(Boolean).join("\n");
   return { text, source, label, words: [choice, detail].filter(Boolean).join("\n"), by, at, anchor, afterMessage: ask.gateRef !== undefined };
 }
 
@@ -216,17 +238,17 @@ function projectCard(card: Card, pm: boolean): SearchChat {
   const closed = ask.closed || item?.status === "superseded";
   const answer = approval || ask.blockerRef ? undefined : answerOf(card, pm);
   const choice = item?.resolution ? item.resolution.chosenOption : ask.chosenOption;
-  const status = approval ? approvalStatusLabel(ask, card.approval) : closed ? "已关闭" :
-    answer || ask.answered ? "已回答" : "待用户确认";
+  const status = approval ? approvalStatusLabel(ask, card.approval) : closed ? approvalLabels.closed :
+    answer || ask.answered ? cardLabels.answered : approvalLabels.pending;
   const values = ask.options ?? item?.options ?? [];
   const options = values.map((opt, i) => {
-    const recommended = opt === ask.recommended ? "推荐" : "";
-    const selected = answer && opt !== choice ? "未选" : "";
+    const recommended = opt === ask.recommended ? cardLabels.recommended : "";
+    const selected = answer && opt !== choice ? cardLabels.unselected : "";
     const flags = [recommended, selected].filter(Boolean).join("，");
     return `${i + 1}. ${opt}${flags ? `（${flags}）` : ""}`;
   });
   const lookup = ask.gateRef ? `--message ${m.id}` : item?.id;
-  const text = [m.text, ...options, `状态：${status}`].join("\n");
+  const text = [m.text, ...options, `${cardLabels.status}：${status}`].join("\n");
   return {
     id: m.id, where: "pm", label: `提问（${new Date(m.createdAt).toISOString()}）`, createdAt: m.createdAt, text, answer,
     unselected: answer ? values.filter(opt => opt !== choice) : undefined,

@@ -32,14 +32,24 @@ function approvalStatus(db: Db | undefined, message: Message, ask: AskMeta): str
   return approvalStatusLabel(ask, row?.status);
 }
 
+export const approvalLabels = {
+  revoked: "授权已撤销",
+  expired: "已过期",
+  closed: "已关闭",
+  denied: "已拒绝",
+  allowed: "仅本次运行已批准",
+  pending: "待用户确认",
+  unknown: "授权状态未知",
+} as const;
+
 export function approvalStatusLabel(ask: AskMeta, status?: string): string {
-  if (ask.appApprovalRef && ask.chosenOption === APP_APPROVAL_SETTLED_LABELS.revoked) return "授权已撤销";
-  if (status === "expired") return "已过期";
-  if (ask.closed) return "已关闭";
-  if (status === "revoked") return "授权已撤销";
-  if (status === "denied" || status === "rejected") return "已拒绝";
-  if (status === "approved" || status === "allowed") return "仅本次运行已批准";
-  return status === "pending" ? "待用户确认" : "授权状态未知";
+  if (ask.appApprovalRef && ask.chosenOption === APP_APPROVAL_SETTLED_LABELS.revoked) return approvalLabels.revoked;
+  if (status === "expired") return approvalLabels.expired;
+  if (ask.closed) return approvalLabels.closed;
+  if (status === "revoked") return approvalLabels.revoked;
+  if (status === "denied" || status === "rejected") return approvalLabels.denied;
+  if (status === "approved" || status === "allowed") return approvalLabels.allowed;
+  return status === "pending" ? approvalLabels.pending : approvalLabels.unknown;
 }
 
 const UNKNOWN_AT_FORK = "分叉时状态未知";

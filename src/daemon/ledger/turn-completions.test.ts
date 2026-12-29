@@ -7,7 +7,7 @@ import type { Change } from "../../shared/api.ts";
 import { systemEventOf } from "../../shared/domain.ts";
 import type { ConversationId, MessageId, SessionId } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
-import { TURN_COMPLETION_RETRY_BATCH_SIZE, TURN_COMPLETION_RETRY_MAX_MS } from "../../shared/limits.ts";
+import { MAX_PENDING_DRIVER_EVENTS_PER_SESSION, TURN_COMPLETION_RETRY_BATCH_SIZE, TURN_COMPLETION_RETRY_MAX_MS } from "../../shared/limits.ts";
 import { replyIdOf } from "../../shared/turn-reply.ts";
 import { listActions } from "../actions/index.ts";
 import { createSessionSendHandler } from "../handlers.ts";
@@ -205,6 +205,31 @@ describe("turn completion receipts", () => {
     expect(failNext).toBe(false);
     expect(statusOf(id)).toBe("replied");
     expect(receipts()).toBe(0);
+  });
+
+  it("settles a background outcome after a blocked turn receipt even when the queue cannot flush", async () => {
+    const id = post("Check");
+    startTurn(id);
+    const toolUseId = "probe";
+    const task = { type: "agent.tool_update", toolUseId, taskId: "background", runId: "run", at: now } as const;
+    ev({ type: "agent.tool", toolUseId, uuid: "probe-start", name: "Bash", input: {}, at: now });
+    const tool = agentReply();
+    ev({ ...task, title: "Checking old data", background: true });
+    ev({ type: "agent.tool_result", toolUseIds: [toolUseId], at: now });
+    failReplied(id);
+    end([id]);
+    expect(receipts()).toBe(1);
+    for (let i = 1; i < MAX_PENDING_DRIVER_EVENTS_PER_SESSION; i++) {
+      ev({ type: "agent.text_delta", parentToolUseId: "other", delta: "", at: now });
+    }
+    ev({ ...task, outcome: "completed" });
+    expect(updatesOf(tool)).toHaveLength(0);
+    drop("fail_replied");
+    tick();
+    await ledger.settleDriverEvents();
+    expect(statusOf(id)).toBe("replied");
+    expect(updatesOf(tool)).toHaveLength(1);
+    expect(ledger.getMessage(tool)?.meta?.activity).toEqual({ label: "Checking old data", outcome: "completed" });
   });
 
   it("settles after one SQLite abort on the replied transition without sending the request again", () => {

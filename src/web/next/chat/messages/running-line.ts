@@ -1,12 +1,11 @@
-import { TOOL_ACTIVITY_PROMOTE_MS } from "../../../../shared/limits.ts";
 import type { LiveActivity } from "../../../../shared/tool-activity.ts";
-import { useEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import type { SessionState } from "../../../../shared/index.ts";
 import { actionStartedAt, hasAgentStatus } from "../../../components/AgentStatus.tsx";
 import { formatResetTime } from "../../../format.ts";
-import { SECOND_TICK_MS } from "../../../limits.ts";
+import { SECOND_TICK_MS, TOOL_ACTIVITY_PROMOTE_MS } from "../../../limits.ts";
 import { isWaitingForQuota } from "../../../selectors.ts";
-import { describeStep, formatDuration, rateLimitedText, STEP_TEXT } from "../../../step-labels.ts";
+import { describeStep, formatDuration, rateLimitedText, STEP_TEXT, toolActivityMode } from "../../../step-labels.ts";
 
 export interface RunningLine {
   readonly text: string;
@@ -55,7 +54,7 @@ export function runningLineOf(session: SessionState | null, promoted?: number | 
     return { ...line, text, items, startedAt: selected.startedAt };
   }
   if (session.activity === "background") return { ...line, items, text: STEP_TEXT.background };
-  if (session.step?.type === "tool_use" && (!session.vendor || session.vendor === "claude" || session.vendor === "codex")) {
+  if (session.step?.type === "tool_use" && (!session.vendor || toolActivityMode(session.vendor))) {
     return { ...line, items, text: session.stepStartedAt === null ? "Preparing tool" : "Working", startedAt: snapshot ? null : line.startedAt };
   }
   return { ...line, items, text: describeStep(session.step) };
@@ -67,13 +66,14 @@ export function useRunningLine(session: SessionState | null): RunningLine | null
   const id = first?.id;
   const startedAt = first?.startedAt;
   const [ready, setReady] = useState<number | null>(null);
-  const delay = useMemo(() => startedAt == null ? 0 : Math.max(0, Math.min(TOOL_ACTIVITY_PROMOTE_MS, startedAt + TOOL_ACTIVITY_PROMOTE_MS - Date.now())), [startedAt]);
-  useEffect(() => {
-    if (!id || !delay) return;
+  useLayoutEffect(() => {
+    if (!id || startedAt == null) return;
+    const delay = Math.min(TOOL_ACTIVITY_PROMOTE_MS, startedAt + TOOL_ACTIVITY_PROMOTE_MS - Date.now());
+    if (delay <= 0) return setReady(id);
     const timer = setTimeout(() => setReady(id), delay);
     return () => clearTimeout(timer);
-  }, [id, delay]);
-  const { text = null, items, isWorking = false, startedAt: since = null, retryAt = null } = runningLineOf(session, delay ? ready : id) ?? {};
+  }, [id, startedAt]);
+  const { text = null, items, isWorking = false, startedAt: since = null, retryAt = null } = runningLineOf(session, ready) ?? {};
   return useMemo(() => (text === null ? null : { text, items, isWorking, startedAt: since, retryAt }), [text, items, isWorking, since, retryAt]);
 }
 

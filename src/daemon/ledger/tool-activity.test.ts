@@ -164,3 +164,19 @@ it("only applies an unambiguous summary to history", ({ onTestFinished }) => {
   expect(s.live()?.items).toEqual([]);
   expect(s.history()).toEqual([{ label: summary.summary, outcome: "received" }]);
 });
+
+it("settles only the matching parent even when siblings reuse a child id", ({ onTestFinished }) => {
+  const s = scenario("claude");
+  onTestFinished(s.close);
+  for (const parent of ["one", "two"]) {
+    s.start(parent, "Agent");
+    s.send({ type: "agent.tool", parentToolUseId: parent, toolUseId: "child", name: "Read", input: { file_path: parent + ".ts" }, at: Date.now(), uuid: parent + "-read" });
+    s.send(claudeUpdate({ type: "tool_progress", tool_use_id: "child", parent_tool_use_id: parent }, Date.now())!);
+  }
+  expect(s.live()?.total).toBe(2);
+  s.send({ type: "agent.tool_result", parentToolUseId: "two", toolUseIds: ["child"], at: Date.now() });
+  s.send(claudeUpdate({ type: "tool_use_summary", preceding_tool_use_ids: ["child"], parent_tool_use_id: "two", summary: "Checking second file" }, Date.now())!);
+  expect(s.history()[1]).toEqual({ label: "Reading one.ts" });
+  expect(s.history()[3]).toEqual({ label: "Checking second file", outcome: "received" });
+  expect(s.live()?.items[0]?.label).toBe("Reading one.ts");
+});

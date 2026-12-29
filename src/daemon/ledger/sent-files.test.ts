@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DriverEvent } from "../../shared/driver.ts";
 import type { Change } from "../../shared/api.ts";
 import { MAX_PENDING_DRIVER_EVENTS_PER_SESSION } from "../../shared/limits.ts";
 import type { ConversationId, Message, SessionId } from "../../shared/domain.ts";
@@ -243,6 +244,44 @@ describe("关机与排队上限：慢附件不丢已收到的回复", () => {
     ledger.close();
     send(pm.sessionId, "关机后才到");
     expect(agentTexts()).toEqual([]);
+  });
+
+  it.each(["unrelated", "same call", "next turn", "history only"])("preserves final tool updates behind a blocked attachment with %s at capacity", async (kind) => {
+    const { sessionId, conversationId } = pm;
+    const emit = (event: DriverEvent) => ledger.applyDriverEvent(sessionId, event);
+    const live = () => ledger.snapshot().sessions.find(s => s.sessionId === sessionId)?.toolActivity;
+    const activity = () => ledger.messagesBefore(conversationId, Number.MAX_SAFE_INTEGER).messages.filter(m => m.kind === "tool").map(m => m.meta?.activity);
+    const toolUseId = "run";
+    const task = { type: "agent.tool_update", taskId: "task", runId: "run-1", toolUseId } as const;
+    emit({ type: "turn.started", at: 1 });
+    emit({ type: "agent.tool", toolUseId, uuid: "start", name: "Bash", input: {}, at: 2 });
+    emit({ ...task, title: "Checking old data", background: kind !== "history only", at: 3 });
+    emit({ type: "agent.tool_result", toolUseIds: [toolUseId], at: 4 });
+    if (kind === "next turn") {
+      emit({ type: "turn.ended", messageIds: [], ok: true, interrupted: false, durationMs: 5, at: 5 });
+      emit({ type: "turn.started", at: 6 });
+      emit({ type: "agent.tool", toolUseId: "other", uuid: "next", name: "Read", input: { file_path: "next.ts" }, at: 7 });
+    }
+    expect(live()?.background).toBe(kind === "history only" ? 0 : 1);
+    const slow = file(join(main, "slow.txt"));
+    const hold = holdOpen(slow);
+    send(sessionId, `[copy](${slow})`, "head");
+    await hold.opened.promise;
+    const unrelated = { type: "agent.text_delta", parentToolUseId: "other", delta: "", at: 8 } as const;
+    const capacity = MAX_PENDING_DRIVER_EVENTS_PER_SESSION - (kind === "same call" ? 2 : 0);
+    for (let i = 1; i < capacity; i++) emit(unrelated);
+    if (kind === "same call") emit({ ...task, title: "Checking new data", at: 10 });
+    expect(agentTexts().filter(m => m.text.includes("[copy]"))).toEqual([]);
+    if (kind === "history only") emit({ type: "agent.tool_update", toolUseId, historyOnly: true, title: "Comparing snapshots", at: 9 });
+    else emit({ ...task, outcome: "failed", at: 9 });
+    hold.release.resolve();
+    await hold.closed.promise;
+    await ledger.settleDriverEvents();
+    expect(activity()[0]).toEqual(kind === "history only" ? { label: "Comparing snapshots", outcome: "received" } :
+      { label: kind === "same call" ? "Checking new data" : "Checking old data", outcome: "failed" });
+    expect(live()?.background).toBe(0);
+    expect(live()?.items.map(i => i.label)).toEqual(kind === "next turn" ? ["Reading next.ts"] : []);
+    expect(agentTexts().filter(m => m.text.includes("[copy]"))).toHaveLength(1);
   });
 
   it(`同一会话排着的事件到 ${MAX_PENDING_DRIVER_EVENTS_PER_SESSION} 条：不再等附件，排着的按顺序直接落库`, async () => {

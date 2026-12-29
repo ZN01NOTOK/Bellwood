@@ -35,7 +35,8 @@ void it("shows only safe progress and holds the reading position while a tool ch
     send({ type: "agent.tool_result", toolUseIds: [toolUseId], at: Date.now() });
   }
   const toolUseId = "compare";
-  send({ type: "agent.tool", name: "mcpToolCall", input: { server: "reports", tool: "compare", command: "echo sensitive" }, uuid: toolUseId, toolUseId, at: Date.now() });
+  const startedAt = Date.now() - 20_000;
+  send({ type: "agent.tool", name: "mcpToolCall", input: { server: "reports", tool: "compare", command: "echo sensitive" }, startedAt, uuid: toolUseId, toolUseId, at: Date.now() });
   const progress = (n: number) => send({ type: "agent.tool_update", toolUseId, title: `Comparing snapshot ${n} of 12`, at: Date.now() });
   progress(1);
   const external: string[] = [];
@@ -66,10 +67,17 @@ void it("shows only safe progress and holds the reading position while a tool ch
         const row = [...el.querySelectorAll("[data-activity]")].find(r => r.getBoundingClientRect().top >= top)!;
         return [Number(row.getAttribute("data-activity")), row.getBoundingClientRect().top] as const;
       });
+      const checkClock = async () => {
+        const time = await line.locator(".t-quiet-time").innerText();
+        const match = /^(?:(\d+)m ?)?(?:(\d+)s)?$/.exec(time);
+        assert.ok(match && Number(match[1] ?? 0) * 60 + Number(match[2] ?? 0) >= 20, time);
+      };
       const [id, top] = await anchor();
+      await checkClock();
       progress(n + 1);
       await line.filter({ hasText: "Comparing snapshot " + (n + 1) }).waitFor();
       const [after, y] = await anchor();
+      await checkClock();
       assert.equal(after, id);
       assert.ok(Math.abs(y - top) <= 1);
       assert.doesNotMatch(await page.getByRole("log").ariaSnapshot(), /sensitive/);

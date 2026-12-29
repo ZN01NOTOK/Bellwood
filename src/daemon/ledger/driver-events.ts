@@ -1,6 +1,6 @@
 import type { SessionId } from "../../shared/domain.ts";
-import type { DriverEvent } from "../../shared/driver.ts";
-import { MAX_PENDING_DRIVER_EVENTS_PER_SESSION } from "../../shared/limits.ts";
+import type { DriverEvent, ToolUpdate } from "../../shared/driver.ts";
+import { MAX_PENDING_DRIVER_EVENTS_PER_SESSION, SESSION_STEPS_KEEP } from "../../shared/limits.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
 import type { AgentTextMeta } from "../../shared/sent-files.ts";
 import type { LocalLink } from "../sent-files.ts";
@@ -44,6 +44,15 @@ const HANDOVER_TRIGGER_EVENTS = new Set<DriverEvent["type"]>([
   "message.cancelled",
   "background.changed",
 ]);
+
+function intermediate(event: ToolUpdate): boolean {
+  return !event.outcome && !event.historyOnly && !event.taskId && event.background === undefined && event.title !== null;
+}
+
+function sameUpdate(a: ToolUpdate, b: ToolUpdate): boolean {
+  return a.toolUseId === b.toolUseId && a.parentToolUseId === b.parentToolUseId &&
+    a.taskId === b.taskId && a.runId === b.runId && a.executionId === b.executionId;
+}
 
 function isHandoverTrigger(item: QueueItem): boolean {
   return "receipt" in item || HANDOVER_TRIGGER_EVENTS.has(item.event.type);
@@ -173,22 +182,34 @@ export function createDriverEventDrain(options: DriverEventDrainOptions) {
 
   function push(sessionId: SessionId, event: DriverEvent): void {
     let queue = queues.get(sessionId);
-    if (event.type === "agent.tool_update" && queue) {
+    if (event.type === "agent.tool_update" && queue && intermediate(event)) {
       const tail = queue.items.at(-1);
-      if (tail && "event" in tail && tail.event.type === event.type && !tail.event.outcome && !tail.event.historyOnly && !event.historyOnly &&
-          tail.event.toolUseId === event.toolUseId && tail.event.taskId === event.taskId &&
-          tail.event.runId === event.runId && tail.event.executionId === event.executionId) {
+      if (tail && "event" in tail && tail.event.type === event.type && intermediate(tail.event) && sameUpdate(tail.event, event)) {
         if (event.at >= tail.event.at) tail.event = { ...tail.event, ...event, startedAt: tail.event.startedAt ?? event.startedAt };
         return;
       }
       if (queue.items.length >= MAX_PENDING_DRIVER_EVENTS_PER_SESSION - 1) return;
     }
-    if (queue !== undefined && queue.items.length >= MAX_PENDING_DRIVER_EVENTS_PER_SESSION && !queue.offline) {
-      flush(sessionId, queue);
-      queue = queues.get(sessionId);
-      if (queue !== undefined && queue.items.length >= MAX_PENDING_DRIVER_EVENTS_PER_SESSION) {
-        queue.offline = true;
-        options.onOverflow(sessionId);
+    if (queue && queue.items.length >= MAX_PENDING_DRIVER_EVENTS_PER_SESSION) {
+      if (!queue.offline) {
+        flush(sessionId, queue);
+        queue = queues.get(sessionId);
+      }
+      if (queue && queue.items.length >= MAX_PENDING_DRIVER_EVENTS_PER_SESSION) {
+        // While SQLite retries a receipt, keep a bounded tail for final updates in arrival order.
+        if (event.type === "agent.tool_update" && (event.outcome || event.historyOnly)) {
+          const duplicate = event.outcome && queue.items.some(item => "event" in item && item.event.type === event.type &&
+            sameUpdate(item.event, event) && item.event.outcome === event.outcome && item.event.title === event.title);
+          if (duplicate) return;
+          if (queue.items.length < MAX_PENDING_DRIVER_EVENTS_PER_SESSION + SESSION_STEPS_KEEP) {
+            queue.items.push({ event, links: [] });
+            return;
+          }
+        }
+        if (!queue.offline) {
+          queue.offline = true;
+          options.onOverflow(sessionId);
+        }
       }
     }
     if (queue?.offline) {

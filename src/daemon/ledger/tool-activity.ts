@@ -1,7 +1,7 @@
 import type { AgentSessionRow, SessionId } from "../../shared/domain.ts";
 import type { AgentToolEvent, AgentToolResultEvent, ToolUpdate } from "../../shared/driver.ts";
 import { SESSION_STEPS_KEEP, TOOL_ACTIVITY_INTERVAL_MS, TOOL_ACTIVITY_LIMIT, TOOL_ACTIVITY_MAX_BYTES } from "../../shared/limits.ts";
-import { describeStep, filePathOf, pickStepInput, toolAction } from "../../shared/step-labels.ts";
+import { describeStep, filePathOf, pickStepInput, toolAction, toolActivityMode } from "../../shared/step-labels.ts";
 import { activityFile, activitySite, activityTitle, toolIdentifier, type ActivitySnapshot, type Outcome, type ToolFact, type ToolRecord } from "../../shared/tool-activity.ts";
 import type { TurnId } from "../../shared/turn.ts";
 import type { LedgerContext, Pending } from "./context.ts";
@@ -85,10 +85,11 @@ function replace(l: LiveSession, calls: Call[], overflow = l.book?.overflow) {
 
 function match(calls: readonly Call[], event: ToolUpdate): Call | undefined {
   const matches = calls.filter(c => c.executionId === event.executionId &&
+    (c.parent === event.parentToolUseId || (event.parentToolUseId === undefined && !!event.taskId && c.taskId === event.taskId)) &&
     (event.toolUseId ? c.toolUseId === event.toolUseId : !!event.taskId && c.taskId === event.taskId) &&
     (!c.taskId || !event.taskId || c.taskId === event.taskId) &&
     (!c.runId || !event.taskId || c.runId === event.runId));
-  return matches.length === 1 && matches[0]!.updatedAt <= event.at ? matches[0] : undefined;
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function save(ctx: LedgerContext, p: Pending, sessionId: SessionId, call: Pick<Call, "id" | "toolUseId">, record: ToolRecord) {
@@ -117,27 +118,28 @@ export function createActivities(
   }
 
   function describe(session: AgentSessionRow, event: AgentToolEvent) {
-    if (session.vendor !== "claude" && session.vendor !== "codex") return null;
+    const mode = toolActivityMode(session.vendor);
+    if (!mode) return null;
     const turnId = activeTurn?.(session.id);
-    return turnId && event.toolUseId ? { ...describeCall(event), turnId } : null;
+    return turnId && event.toolUseId ? { ...describeCall(event), turnId, mode } : null;
   }
 
   function start(p: Pending, l: LiveSession, session: AgentSessionRow, event: AgentToolEvent, id: number, label: NonNullable<ReturnType<typeof describe>>) {
-    const { turnId, ...description } = label;
+    const { turnId, mode, ...description } = label;
     if (l.activity === "stopping") return;
     const calls = l.book?.calls ?? [];
-    if (calls.some(c => c.toolUseId === event.toolUseId)) return;
+    if (calls.some(c => c.toolUseId === event.toolUseId && c.parent === event.parentToolUseId && c.executionId === event.executionId)) return;
     const closed = l.book?.ended?.find(c => c.toolUseId === event.toolUseId && c.executionId === event.executionId && c.parent === event.parentToolUseId);
     if (closed) {
       save(ctx, p, session.id, { id, toolUseId: event.toolUseId }, { label: closed.label ?? label.title ?? label.base, outcome: closed.outcome });
       return;
     }
-    const parent = calls.find(c => c.toolUseId === event.parentToolUseId);
+    const parent = calls.find(c => c.toolUseId === event.parentToolUseId && c.executionId === event.executionId);
     if (event.parentToolUseId && !parent) return;
     const call: Call = {
       id, turnId: parent?.turnId ?? turnId, toolUseId: event.toolUseId, executionId: event.executionId,
       parent: event.parentToolUseId, background: parent?.background ?? false, updatedAt: event.at,
-      startedAt: event.pending || session.vendor === "claude" ? null : event.startedAt ?? event.at,
+      startedAt: event.pending || mode === "proposed" ? null : event.startedAt ?? event.at,
       command: event.name === "commandExecution", ...description,
     };
     replace(l, [...calls, call].slice(-SESSION_STEPS_KEEP), calls.length >= SESSION_STEPS_KEEP ? turnId : l.book?.overflow);
@@ -159,7 +161,7 @@ export function createActivities(
       return false;
     });
     for (const toolUseId of ids) {
-      if (!ended.some(c => c.toolUseId === toolUseId)) ended.push({
+      if (!ended.some(c => c.toolUseId === toolUseId && c.parent === event.parentToolUseId && c.executionId === event.executionId)) ended.push({
         toolUseId, parent: event.parentToolUseId, executionId: event.executionId,
         outcome: outcomeOf(toolUseId), label: event.fact && factLabel(event.fact),
       });
@@ -173,9 +175,9 @@ export function createActivities(
     const calls = l?.book?.calls;
     if (!l || !calls || l.activity === "stopping") return;
     const call = match(calls, event);
-    if (!call || event.historyOnly) {
-      const closed = l.book?.ended?.find(c => c.toolUseId === event.toolUseId && c.executionId === event.executionId);
-      if (closed?.id && event.historyOnly && event.title && closed.label !== event.title) {
+    if (!call || (event.historyOnly && !event.outcome)) {
+      const closed = l.book?.ended?.find(c => c.toolUseId === event.toolUseId && c.executionId === event.executionId && c.parent === event.parentToolUseId);
+      if (closed?.id && event.historyOnly && !event.outcome && event.title && closed.label !== event.title) {
         const { id: messageId, toolUseId, outcome } = closed;
         const label = activityTitle(event.title);
         if (label) {
@@ -191,13 +193,14 @@ export function createActivities(
       return;
     }
     if (event.outcome !== undefined) {
-      const label = event.title === undefined ? call.title : activityTitle(event.title);
+      const label = event.title === undefined || event.at < call.updatedAt ? call.title : activityTitle(event.title);
       ctx.write(p => {
         save(ctx, p, id, call, { label: label ?? call.base, outcome: event.outcome });
-        updateLive(p, id, next => replace(next, calls.filter(c => c !== call && c.parent !== call.toolUseId)));
+        updateLive(p, id, next => replace(next, calls.filter(c => c !== call && (c.background || c.parent !== call.toolUseId || c.executionId !== call.executionId))));
       });
       return;
     }
+    if (event.at < call.updatedAt) return;
     const title = event.title === undefined ? call.title : activityTitle(event.title);
     const prior = call.title?.match(/^(.*) (\d+) of (\d+)$/);
     const count = title?.match(/^(.*) (\d+) of (\d+)$/);

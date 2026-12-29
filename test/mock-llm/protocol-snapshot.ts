@@ -447,6 +447,8 @@ export const BELLWOOD_CODEX_PROTOCOL_CONTRACT: CodexProtocolContract = {
       { path: "threadId" },
       { path: "turnId" },
       { path: "item[commandExecution].command" },
+      { path: "item[commandExecution].commandActions" },
+      { path: "item[webSearch].action" },
       { path: "item[fileChange].changes" },
       { path: "item[mcpToolCall].server" },
       { path: "item[mcpToolCall].tool" },
@@ -462,6 +464,7 @@ export const BELLWOOD_CODEX_PROTOCOL_CONTRACT: CodexProtocolContract = {
     "item/reasoning/textDelta": [{ path: "itemId" }],
     "item/reasoning/summaryTextDelta": [{ path: "itemId" }],
     "item/agentMessage/delta": [{ path: "itemId" }, { path: "delta" }],
+    "item/mcpToolCall/progress": [{ path: "threadId" }, { path: "turnId" }, { path: "itemId" }, { path: "message" }],
     "item/fileChange/patchUpdated": [{ path: "itemId" }, { path: "changes" }],
     "thread/tokenUsage/updated": [
       { path: "threadId" },

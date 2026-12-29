@@ -1,4 +1,5 @@
-import { activityFile, toolIdentifier, type ToolRecord } from "../../../../shared/tool-activity.ts";
+import type { ToolRecord } from "../../../../shared/tool-activity.ts";
+import { activityFile, toolIdentifier } from "../../../../shared/tool-activity.ts";
 import { systemNoticeText, workerEventOf } from "../../../../shared/index.ts";
 import type { Message } from "../../../../shared/index.ts";
 import { workerLineParts } from "../../../format.ts";

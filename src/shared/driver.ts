@@ -193,7 +193,7 @@ export interface AgentThinkingDoneEvent extends DriverEventBase, SubtaskField {
   type: "agent.thinking_done";
 }
 
-export interface ToolUpdate extends DriverEventBase {
+export interface ToolUpdate extends DriverEventBase, SubtaskField {
   type: "agent.tool_update";
   historyOnly?: true;
   startedAt?: number;

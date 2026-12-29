@@ -1,3 +1,4 @@
+import { toolActivityMode } from "../../shared/step-labels.ts";
 import { activitySnapshot, createActivities, type ActivityBook } from "./tool-activity.ts";
 import { createStreamChannel } from "./stream-channel.ts";
 import { sanitizeAgentText } from "../../shared/agent-text.ts";
@@ -411,7 +412,7 @@ export function createLedgerSessions(
   const finishTools = (p: Pending, session: AgentSessionRow, event: AgentToolResultEvent) => {
     const sessionId = session.id;
     const { toolUseIds, at } = event;
-    const tracked = session.vendor === "claude" || session.vendor === "codex";
+    const tracked = toolActivityMode(session.vendor) !== undefined;
     const finish = (l: LiveSession) => { if (tracked) activities.finish(p, sessionId, l, event); };
     const prev = liveOf(sessionId);
     const open = prev.openTools ?? [];

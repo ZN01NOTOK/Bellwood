@@ -9,16 +9,18 @@ function id(value: unknown) {
 export function claudeUpdate(obj: Record<string, unknown>, at: number): ToolUpdate | null {
   if (obj.isReplay || obj.ambient) return null;
   const toolUseId = id(obj.tool_use_id);
+  const parentToolUseId = id(obj.parent_tool_use_id);
+  if (obj.parent_tool_use_id != null && !parentToolUseId) return null;
   if (obj.type === "tool_progress" && toolUseId) {
     const elapsed = obj.elapsed_time_seconds;
     const startedAt = typeof elapsed === "number" && elapsed >= 0 && elapsed * 1000 < at ? at - Math.round(elapsed * 1000) : at;
-    return { type: "agent.tool_update", at, toolUseId, startedAt };
+    return { type: "agent.tool_update", at, parentToolUseId, toolUseId, startedAt };
   }
   if (obj.type === "tool_use_summary") {
     const ids = obj.preceding_tool_use_ids;
     const single = Array.isArray(ids) && ids.length === 1 ? id(ids[0]) : undefined;
     const title = activityTitle(obj.summary);
-    return single && title ? { type: "agent.tool_update", at, toolUseId: single, historyOnly: true, title } : null;
+    return single && title ? { type: "agent.tool_update", at, parentToolUseId, toolUseId: single, historyOnly: true, title } : null;
   }
   const taskId = id(obj.task_id);
   const runId = id(obj.run_id);
@@ -28,7 +30,7 @@ export function claudeUpdate(obj: Record<string, unknown>, at: number): ToolUpda
   if (!patch || typeof patch !== "object") return null;
   const data = patch as Record<string, unknown>;
   if (data.status === "pending") return null;
-  const update: ToolUpdate = { type: "agent.tool_update", at, toolUseId, taskId, runId };
+  const update: ToolUpdate = { type: "agent.tool_update", at, parentToolUseId, toolUseId, taskId, runId };
   if (typeof data.is_backgrounded === "boolean") update.background = data.is_backgrounded;
   if (data.task_type === "mcp_task") update.background = true;
   if ("description" in data) update.title = activityTitle(data.description);

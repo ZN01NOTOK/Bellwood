@@ -52,7 +52,7 @@ it("checks a Worker that says its work is done, and none that gave up, failed or
   expect(ended({ latestReport: report, failure: "turn_failed" })).toEqual({ state: "error", end: "Turn failed" });
   expect(overFact(report, undefined, "cancelled", "14:32")).toEqual({ end: "Cancelled" });
   expect(ended({})).toEqual({ end: "14:32" });
-  expect(ended({ latestReport: { ...report, status: "gave_up" } })).toEqual({ state: "error", end: "Gave up" });
+  expect(ended({ latestReport: { ...report, status: "gave_up" }, outcome: "failed" })).toEqual({ state: "error", end: "Gave up" });
   expect(ended({ endedAt: at(23, 9, 5) })).toEqual({ end: "Yesterday" });
 });
 

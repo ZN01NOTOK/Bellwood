@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { HUB_SEARCH_INDEX_BYTES } from "../../shared/limits.ts";
-import { openDatabase } from "../store/db.ts";
+import { HUB_SEARCH_INDEX_BYTES, HUB_SEARCH_INDEX_SLOTS } from "../../shared/limits.ts";
+import { IndexFull, SQLITE_FULL, availableBytes, checkDeadline, openIndex, reserveHits, sqliteCode, type IndexStorage } from "./search-budget.ts";
 import type { Document, Ref, Source } from "./search-sources.ts";
 
 export function normalize(text: string) {
@@ -37,35 +37,31 @@ export function digest(doc: Document) {
 }
 
 export type Request =
-  | { start: string; corpus: string; appendTo?: string }
+  | { start: string; corpus: string; base?: string; mode: "reuse" | "append" | "build"; deadline: number }
   | { batch: Source[] }
   | { keywords: string[]; limit: number; offset: number };
 export type Ranked = {
   version: string; uncertain: boolean; total: number; direct: number; counts: number[];
   matches: (Ref & { hash: string; exact: number; mask: number })[];
 };
-export type Response = Ranked | "ready" | "build" | "added" | "full" | "corrupt";
+export type Response = Ranked | "ready" | "append" | "build" | "added" | "full" | "corrupt";
 
-const SQLITE_FULL = 13, SQLITE_CORRUPT = 11, SQLITE_NOTADB = 26;
+export type Reply = { result: Response; evicted: string[] };
 
-function build() {
-  const db = openDatabase(":memory:");
+const SQLITE_CORRUPT = 11, SQLITE_NOTADB = 26;
+
+function build(storage: IndexStorage) {
+  const { db, transaction } = storage;
   let hash = createHash("sha256");
   let workers = createHash("sha256");
   let generation = 0;
   let reconcile = false;
   let version = "";
-  try {
-    db.exec(`PRAGMA temp_store=MEMORY;
-      PRAGMA max_page_count=${Math.floor(HUB_SEARCH_INDEX_BYTES / db.get<{ page_size: number }>("PRAGMA page_size")!.page_size)};
+  db.exec(`PRAGMA temp_store=MEMORY;
       CREATE VIRTUAL TABLE docs USING fts5(chars, words, content='', contentless_delete=1, tokenize='porter ascii');
       CREATE VIRTUAL TABLE hints USING fts5(chars, words, content='', tokenize='porter ascii');
       CREATE TABLE refs(worker, id, field, hash, at, anchor, seen, UNIQUE(worker,id,field));
       CREATE TABLE hits(doc INTEGER PRIMARY KEY, mask, direct_mask, score);`);
-  } catch (error) {
-    db.close();
-    throw error;
-  }
 
   function begin(append: boolean) {
     version = "";
@@ -77,8 +73,9 @@ function build() {
     if (generation > 1) db.exec("INSERT INTO hints(hints) VALUES('delete-all')");
   }
 
-  function add(batch: Source[]) {
-    db.transaction(() => {
+  function add(batch: Source[], recover: () => boolean, shared: boolean) {
+    const saved = shared ? { hash: hash.copy(), workers: workers.copy() } : undefined;
+    transaction(() => {
       for (const doc of batch) {
         // Unknown actors must never affect owner-only BM25 statistics.
         if ("hint" in doc) {
@@ -95,21 +92,16 @@ function build() {
           worker, id, field, fingerprint, doc.hit.createdAt, doc.anchor, generation);
         db.run("INSERT INTO docs(rowid,chars,words) VALUES(?,?,?)", lastInsertRowid, literal(normalize(doc.text)), identifierText(doc.text));
       }
+    }, () => {
+      if (!saved || !recover()) return false;
+      ({ hash, workers } = saved);
+      return true;
     });
   }
 
-  function rank(keywords: string[], limit: number, offset: number): Ranked {
-    if (!version) {
-      if (reconcile) {
-        db.run("DELETE FROM docs WHERE rowid IN (SELECT rowid FROM refs WHERE seen!=?)", generation);
-        db.run("DELETE FROM refs WHERE seen!=?", generation);
-      }
-      // Appending chat after workers must give the same cursor version as a cold build.
-      version = hash.copy().update(workers.copy().digest()).digest("base64url");
-    }
-    db.exec("DELETE FROM hits");
+  function score(keywords: string[]) {
     let uncertain = false;
-    db.transaction(() => keywords.forEach((word, i) => {
+    keywords.forEach((word, i) => {
       const bit = 1 << i;
       const match = (phrase: string, direct: boolean) => {
         uncertain ||= !!db.get("SELECT 1 FROM hints WHERE hints MATCH ? LIMIT 1", phrase);
@@ -121,12 +113,27 @@ function build() {
       match('chars:"' + literal(normalize(word)) + '"', true);
       const expanded = alternatives(word);
       if (expanded) match(expanded.match, false);
-    }));
+    });
     db.exec(`DELETE FROM hits WHERE doc IN (
       SELECT q.rowid FROM refs a JOIN hits reply ON reply.doc=a.rowid
       JOIN refs q ON q.worker=0 AND q.id=a.id AND q.field='body' JOIN hits question ON question.doc=q.rowid
       WHERE a.field='answer' AND (reply.mask & question.mask)=question.mask
         AND (reply.direct_mask & question.direct_mask)=question.direct_mask)`);
+    return uncertain;
+  }
+
+  function rank({ keywords, limit, offset }: Extract<Request, { keywords: string[] }>, reserve: () => void, recover: () => boolean): Ranked {
+    const uncertain = transaction(() => {
+      if (!version && reconcile) {
+        db.run("DELETE FROM docs WHERE rowid IN (SELECT rowid FROM refs WHERE seen!=?)", generation);
+        db.run("DELETE FROM refs WHERE seen!=?", generation);
+      }
+      db.exec("DELETE FROM hits");
+      reserve();
+      return score(keywords);
+    }, recover);
+    // Appending chat after workers must give the same cursor version as a cold build.
+    version ||= hash.copy().update(workers.copy().digest()).digest("base64url");
     const counts = keywords.map((_, i) => db.get<{ n: number }>("SELECT count(*) n FROM hits WHERE mask & ?", 1 << i)!.n);
     const stats = db.get<{ total: number; direct: number }>("SELECT count(*) total, count(*) FILTER (WHERE direct_mask<>0) direct FROM hits")!;
     const matches = db.all<Ranked["matches"][number]>(
@@ -134,60 +141,117 @@ function build() {
        ORDER BY exact DESC,score,at DESC,anchor DESC,worker DESC,id DESC,field LIMIT ? OFFSET ?`, limit, offset);
     return { version, uncertain, counts, matches, ...stats };
   }
-  return { begin, add, rank, close: db.close };
+  return { ...storage, begin, add, rank };
 }
 
+type Slot = ReturnType<typeof build> & { key?: string };
+
 export function ranker() {
-  let current: ReturnType<typeof build> | undefined;
-  let key: string | undefined;
-  function close() {
-    current?.close();
-    current = undefined;
-    key = undefined;
-  }
-  let building: string;
-  let corpus: string;
+  const frozen = new Map<string, Slot>();
+  let current: Slot | undefined;
+  let corpus = "";
+  let building = "";
   let full: string | undefined;
-  function execute(request: Request): Response {
-    if ("start" in request) {
-      if (request.start === full) return "full";
-      full = undefined;
-      if (request.start === key) return "ready";
-      if (corpus !== request.corpus) close();
-      if (request.appendTo !== undefined && request.appendTo !== key) throw new Error("Index base changed");
-      corpus = request.corpus;
-      building = request.start;
-      key = undefined;
-      current ??= build();
-      current.begin(request.appendTo !== undefined);
-      return "build";
+  let deadline = Infinity;
+  let evicted: string[] = [];
+
+  function drop(name: string) {
+    frozen.get(name)!.db.close();
+    frozen.delete(name);
+    evicted.push(name);
+  }
+
+  function releaseFrozen() {
+    for (const name of frozen.keys()) drop(name);
+  }
+
+  function close() {
+    current?.db.close();
+    current = undefined;
+    full = undefined;
+    releaseFrozen();
+  }
+
+  function recover() {
+    checkDeadline(deadline);
+    if (!frozen.size) return false;
+    releaseFrozen();
+    current?.cap(HUB_SEARCH_INDEX_BYTES);
+    return true;
+  }
+
+  function create(): Slot {
+    // Opening an incremental auto-vacuum database already allocates its first page.
+    if (frozen.size && availableBytes(frozen) < frozen.values().next().value!.size) drop(frozen.keys().next().value!);
+    const storage = openIndex();
+    try {
+      storage.cap(availableBytes(frozen));
+      return build(storage);
+    } catch (error) {
+      storage.db.close();
+      if (sqliteCode(error) === SQLITE_FULL && recover()) return create();
+      throw error;
     }
+  }
+
+  function start(request: Extract<Request, { start: string }>): Response {
+    deadline = request.deadline;
+    checkDeadline(deadline);
+    const switched = corpus !== request.corpus;
+    if (switched) {
+      if (current?.key) frozen.set(corpus, current);
+      else current?.db.close();
+      if (full) evicted.push(corpus);
+      corpus = request.corpus;
+      current = frozen.get(corpus);
+      frozen.delete(corpus);
+      if (frozen.size >= HUB_SEARCH_INDEX_SLOTS) drop(frozen.keys().next().value!);
+    } else if (full && request.mode === "reuse" && request.base === full) return "full";
+    full = undefined;
+    building = request.start;
+    if (current && (!current.key || request.base !== current.key || (switched && request.mode === "build"))) {
+      current.db.close();
+      current = undefined;
+    }
+    const append = !!current && request.mode === "append";
+    if (current) {
+      if (request.mode === "build") releaseFrozen();
+      current.cap(availableBytes(frozen));
+      if (request.mode === "reuse") return "ready";
+    } else current = create();
+    current.key = undefined;
+    current.begin(append);
+    return append ? "append" : "build";
+  }
+
+  function execute(request: Request): Response {
+    if ("start" in request) return start(request);
     if (!current) throw new Error("No active index");
+    const index = current;
     if ("batch" in request) {
-      current.add(request.batch);
+      index.add(request.batch, recover, frozen.size > 0);
       return "added";
     }
-    const result = current.rank(request.keywords, request.limit, request.offset);
-    key = building;
+    checkDeadline(deadline);
+    const result = index.rank(request, () => reserveHits(index, frozen, drop), recover);
+    index.key = building;
     return result;
   }
 
-  function run(request: Request): Response {
+  function run(request: Request): Reply {
+    evicted = [];
     try {
-      return execute(request);
+      return { result: execute(request), evicted };
     } catch (error) {
+      const code = sqliteCode(error);
+      const exhausted = error instanceof IndexFull || ("start" in request && code === SQLITE_FULL && !frozen.size);
       close();
-      const code = (error as { errcode?: number } | null)?.errcode;
-      if (typeof code !== "number") throw error;
-      switch (code & 0xff) {
-        case SQLITE_FULL:
-          if (!("keywords" in request)) full = building;
-          return "full";
-        case SQLITE_CORRUPT:
-        case SQLITE_NOTADB:
-          return "corrupt";
-        default: throw error;
+      if (exhausted) {
+        if ("batch" in request) full = building;
+        return { result: "full", evicted };
       }
+      if (code === SQLITE_CORRUPT || code === SQLITE_NOTADB) return { result: "corrupt", evicted };
+      throw error;
     }
   }
   return { run, close };

@@ -69,10 +69,10 @@ function start(ctx: LedgerContext, reader: Reader, args: Extract<HubArgs<"search
 }
 
 function* keywordsPage(
-  ctx: LedgerContext, reader: Reader, state: KeywordWindow, pages: ReturnType<typeof pagination>, proof?: Proof,
+  ctx: LedgerContext, reader: Reader, state: KeywordWindow, pages: ReturnType<typeof pagination>, deadline: number, proof?: Proof,
 ): Generator<void | Promise<void>, HubResult<"search">> {
   const { scope, keywords, ceiling, worker } = state;
-  const { version, matches, counts, direct, total, uncertain } = yield* ranked(ctx, reader, state, proof);
+  const { version, matches, counts, direct, total, uncertain } = yield* ranked(ctx, reader, state, deadline, proof);
   const changed = () => fail("invalid", "记录有变化或续页已过期，请重新运行原关键词查询");
   if (state.version && version !== state.version) throw changed();
   state.version = version;
@@ -120,6 +120,7 @@ export function runLedgerSearch(
   ctx: LedgerContext,
   caller: { id: number; generation: number; pmId: PmId; role: AgentRole },
   args: HubArgs<"search">,
+  deadline = Infinity,
 ) {
   function authorize() {
     const conversation = pmConversationIdOf(ctx, caller.pmId);
@@ -149,7 +150,7 @@ export function runLedgerSearch(
   const tail = () => "keywords" in state || ("scope" in state.query && state.query.scope === "user")
     ? 0 : boundary(ctx, reader, false).ceiling;
   const read = (proof?: Proof) => "keywords" in state
-    ? keywordsPage(ctx, reader, { ...state }, pages, proof)
+    ? keywordsPage(ctx, reader, { ...state }, pages, deadline, proof)
     : readSearch(ctx, reader, { ...state }, pages, proof);
   return {
     read, conversation, ceiling: state.ceiling, tail, continuation,

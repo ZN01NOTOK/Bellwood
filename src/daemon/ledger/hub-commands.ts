@@ -40,6 +40,7 @@ import type { LedgerTaskGraphs } from "./task-graphs.ts";
 import type { LedgerWorkerRoles } from "./worker-roles.ts";
 import { runRoleHubCommand } from "./hub-role-commands.ts";
 import { runLedgerSearch } from "./search.ts";
+import { holdSearch } from "./search-cursor.ts";
 import { AUDIT_INSERT, observeSearch, searchConflict } from "./search-proof.ts";
 import type { createLedgerWorkerView } from "./worker-view.ts";
 import type { LedgerWorkers } from "./workers.ts";
@@ -379,9 +380,10 @@ function* runSearchBatches(
   const { db, write } = ctx;
   const deadline = performance.now() + HUB_REQUEST_TIMEOUT_MS;
   signal.throwIfAborted();
+  const held = holdSearch(ctx, sessionId);
   try {
     const caller = resolve();
-    const query = runLedgerSearch(ctx, caller, args);
+    const query = runLedgerSearch(ctx, caller, args, deadline);
     const started = performance.now();
     let batches = 0;
     function check(attempt: number) {
@@ -391,7 +393,7 @@ function* runSearchBatches(
         throw fail("conflict", "索引尚未完成，请重试");
       }
       const current = resolve();
-      if (current.generation !== caller.generation || current.role !== caller.role || current.pmId !== caller.pmId) {
+      if (!held.valid() || current.generation !== caller.generation || current.role !== caller.role || current.pmId !== caller.pmId) {
         throw fail("forbidden", "当前会话已变化，请重新查询");
       }
       query.check();
@@ -445,7 +447,7 @@ function* runSearchBatches(
       write(() => recordHubCall(ctx, sessionId, "search", args, false, code, ""));
     }
     throw error;
-  }
+  } finally { held.release(); }
 }
 
 export function createLedgerHubCommands(

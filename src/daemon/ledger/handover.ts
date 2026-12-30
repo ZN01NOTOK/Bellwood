@@ -1,3 +1,4 @@
+import { forgetSearch } from "./search-cursor.ts";
 import { createHandoverPolicy, SETTING_CHANGED } from "./handover-threshold.ts";
 import { dropAgendaCursorIn } from "./pm-agenda.ts";
 import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
@@ -399,6 +400,7 @@ export function createLedgerHandover(
     }
     enqueue(p, { type: "session.end", params: { sessionId: old.id, generation: old.generation } });
     dropAgendaCursorIn(db, old.id);
+    p.after.push(() => forgetSearch(ctx, old.id));
     if (!vendorSwitch) {
       insertSystemMessage(
         p,

@@ -27,6 +27,8 @@ export interface StatementObserver { after(event: Execution): void; invalidate()
 
 export interface OpenDatabaseOptions {
   maxStatements?: number;
+  /** Reports failed outer transactions only after SQLite has left transaction mode. */
+  onTransactionFailure?: (error: unknown) => void;
   /** Hold SQLite's file lock from open to close so no other process can read or write the file. */
   exclusive?: boolean;
 }
@@ -138,6 +140,7 @@ export function openDatabase(file: string, options: OpenDatabaseOptions = {}): D
         return result;
       } catch (error) {
         if (raw.isTransaction) raw.exec("ROLLBACK");
+        if (options.onTransactionFailure && !raw.isTransaction) options.onTransactionFailure(error);
         throw error;
       } finally {
         depth--;

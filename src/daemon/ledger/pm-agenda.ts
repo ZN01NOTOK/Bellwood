@@ -279,12 +279,6 @@ export function chatNote(rows: { worker: number }[]) {
 }
 
 export function invalidateReclaimedAgendaIn(db: Db, sessionId: SessionId, messageIds: readonly MessageId[]): void {
-  // Cancellation can include consumed inputs. Only a still-delivered batch was unread.
-  db.run(`UPDATE messages SET meta=json_remove(meta,'$.askHintIn')
-    WHERE id IN (SELECT i.ask_message_id FROM router_items i JOIN agent_sessions s ON s.pm_id=i.pm_id
-      WHERE s.id=? AND i.kind='decision' AND i.status='pending')
-    AND meta->>'$.askHintIn' IN (SELECT id FROM messages WHERE session_id=? AND status='delivered'
-      AND id IN (SELECT value FROM json_each(?)))`, sessionId, sessionId, JSON.stringify(messageIds));
   db.run(`UPDATE messages SET meta=json_remove(meta,'$.toldIn') WHERE (conversation_id=(SELECT conversation_id FROM agent_sessions WHERE id=?)
     OR conversation_id IN (SELECT worker_conversation_id FROM workers WHERE pm_conversation_id=(SELECT conversation_id FROM agent_sessions WHERE id=?)))
     AND meta->>'$.quiet'=1 AND meta->>'$.toldIn' IN (SELECT value FROM json_each(?))`, sessionId, sessionId, JSON.stringify(messageIds));

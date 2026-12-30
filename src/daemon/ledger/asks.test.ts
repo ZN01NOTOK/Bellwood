@@ -1,15 +1,17 @@
 // “等你确定”（hub ask）什么时候算回答了：只有用户在这张卡上回答（点选项、填写），或项目经理自己关掉/替换它。
-// 用户在对话里发的普通消息不关任何卡；项目经理每次收到用户消息，都带着账本里当前还在等的卡。
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Change } from "../../shared/api.ts";
 import { askOf } from "../../shared/domain.ts";
+import { parseFeishuOpenId } from "../../shared/feishu.ts";
 import { ASK_CARD_TELL_USER, ASK_CARD_WHERE } from "../../shared/hub.ts";
 import type { ConversationId, MessageId, PmId, SessionId } from "../../shared/domain.ts";
 import { ASK_MAX_OPTION_CHARS, ROUTER_QUESTION_MAX_CHARS } from "../../shared/limits.ts";
 import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
+import { markBatchDelivered, markBatchProcessing, renderBatchText, takeBatchDeliverySuffix } from "../driver/batch-bookkeeping.ts";
+import { createBaseSessionState, NO_NOTES, type BaseBatch } from "../driver/driver-helpers.ts";
 import { openDatabase } from "../store/db.ts";
 import type { Db } from "../store/index.ts";
 import { migrate } from "../store/migrate.ts";
@@ -342,5 +344,134 @@ describe("回执：提问卡出现在哪", () => {
     expect(text).toContain("卡片显示在对话里，用户直接在卡上点选");
     expect(text).toContain("回答后自动移走");
     expect(text).toContain("别让用户去右栏找");
+  });
+});
+
+describe("pending card receipts on restart", () => {
+  function restart() {
+    ledger.close();
+    db.close();
+    open();
+    return ledger.recoverAfterRestart();
+  }
+
+  function write(messageIds: number[], consume = false) {
+    const session = ledger.getMessage(messageIds[0]!)!.sessionId!;
+    const state = createBaseSessionState(session);
+    const batch: BaseBatch = { messageIds, source: "user", notes: NO_NOTES, delivered: false, processing: false };
+    const suffix = takeBatchDeliverySuffix(state, batch, ledger.deliverySuffix);
+    const text = renderBatchText(messageIds.map(id => receivedBy(id).text).join("\n"), batch, suffix.text);
+    markBatchDelivered(state, batch, ledger.applyDriverEvent);
+    if (consume) markBatchProcessing(state, batch, ++now, ledger.applyDriverEvent);
+    return { text, hints: batch.agenda?.footer.askHints };
+  }
+
+  it("replays an unread reminder exactly once across repeated disk reopens", () => {
+    const card = ask("Keep drafts?");
+    const id = post(lin.conversationId);
+    expect(write([id]).hints).toEqual([card]);
+    expect(ledger.getMessage(id)?.status).toBe("delivered");
+    expect(restart().resentMessageIds).toEqual([id]);
+    expect(ledger.getMessage(id)?.status).toBe("delivered");
+    const replay = write([id], true);
+    expect(replay.hints).toEqual([card]);
+    expect(replay.text.split("Keep drafts?")).toHaveLength(2);
+    expect(restart().resentMessageIds).toEqual([id]);
+    expect(ledger.getMessage(id)?.status).toBe("processing");
+    expect(write([id], true).hints).toBeUndefined();
+    expect(write([post(lin.conversationId)]).hints).toBeUndefined();
+    expect(statusOf(card)).toBe("pending");
+  });
+
+  it("preserves consumed cards and rechecks a split batch against closed and still pending cards", () => {
+    const consumed = ask("Seen?");
+    const first = post(lin.conversationId);
+    expect(write([first], true).hints).toEqual([consumed]);
+    const closed = ask("Closed?");
+    const unread = ask("Unread?");
+    const a = post(lin.conversationId);
+    const b = post(lin.conversationId);
+    expect(write([a, b]).hints).toEqual([closed, unread]);
+    expect(restart().resentMessageIds).toEqual([first, a, b]);
+    ledger.hubCall(lin.sessionId, "ask.close", { itemId: itemOf(closed).id });
+    const replay = write([a]);
+    expect(replay.hints).toEqual([unread]);
+    expect(replay.text).not.toMatch(/Seen\?|Closed\?/);
+    expect(write([b]).hints).toBeUndefined();
+  });
+
+  it.each(["restart", "retry"])("keeps the reminder for a fresh owner after a mixed-source %s", mode => {
+    const card = ask("Private question");
+    const id = post(lin.conversationId);
+    expect(write([id]).hints).toEqual([card]);
+    if (mode === "retry") {
+      ledger.applyDriverEvent(lin.sessionId, { type: "driver.error", code: "invalid_input", message: "failed", messageIds: [id], at: ++now });
+      expect(ledger.getMessage(id)?.status).toBe("failed");
+      restart();
+      ledger.retryMessage(id);
+    } else {
+      expect(restart().resentMessageIds).toEqual([id]);
+    }
+    const guest = ledger.postUserMessage({
+      conversationId: lin.conversationId, clientId: "guest", text: "Guest",
+      origin: { kind: "feishu", role: "guest", name: "Guest", mode: "shared", openId: parseFeishuOpenId("ou_guest")!, guestTier: "chat_only", context: [] },
+    }).messageId;
+    const messageIds = [id, guest];
+    const mixed = write(messageIds, true);
+    expect(mixed.hints).toBeUndefined();
+    expect(mixed.text).not.toContain("Private question");
+    ledger.applyDriverEvent(lin.sessionId, { type: "turn.ended", messageIds, ok: true, interrupted: false, durationMs: 1, at: ++now });
+    expect(write([post(lin.conversationId)]).hints).toEqual([card]);
+  });
+
+  it("does not repeat a consumed reminder when the interrupted turn resumes", () => {
+    const card = ask("Already read?");
+    const id = post(lin.conversationId);
+    expect(write([id], true).hints).toEqual([card]);
+    expect(restart().resentMessageIds).toEqual([id]);
+    expect(ledger.getMessage(id)?.status).toBe("processing");
+    expect(write([id], true).hints).toBeUndefined();
+    expect(write([post(lin.conversationId)]).hints).toBeUndefined();
+  });
+
+  it("rechecks unread cards when the recovered batch is held for native handover", () => {
+    const { handoverId } = ledger.renewSession(lin.pmId);
+    expect(ledger.claimHandover()?.handoverId).toBe(handoverId);
+    ledger.handoverForked(handoverId, { kind: "native", ref: { forker: "fixture", handle: { forkId: "fixture" } } });
+    const card = ask("Before switch?");
+    const id = post(lin.conversationId);
+    expect(write([id]).hints).toEqual([card]);
+    ledger.handoverWritten(handoverId, { text: "Continue", usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, context: 0 } });
+    expect(restart().resentMessageIds).toEqual([id]);
+    ledger.runAutoRenew();
+    expect(ledger.getMessage(id)?.sessionId).toBe(lin.sessionId);
+    ledger.applyDriverEvent(lin.sessionId, { type: "message.requeued", messageIds: [id], at: ++now });
+    const next = ledger.getMessage(id)!.sessionId!;
+    expect(next).not.toBe(lin.sessionId);
+    expect(ledger.getMessage(id)?.status).toBe("queued");
+    expect(write([id], true).hints).toEqual([card]);
+    expect(write([post(lin.conversationId)]).hints).toBeUndefined();
+  });
+
+  it("distinguishes unread exit from a stopped turn that took the input", () => {
+    const card = ask("Unread?");
+    const id = post(lin.conversationId);
+    expect(write([id]).hints).toEqual([card]);
+    ledger.applyDriverEvent(lin.sessionId, { type: "session.exited", reason: "interrupt", exitCode: 0, signal: null, hadResult: false, messageIds: [id], at: ++now });
+    expect(ledger.getMessage(id)?.status).toBe("stopped");
+    restart();
+    expect(write([post(lin.conversationId)]).hints).toEqual([card]);
+  });
+
+  it("keeps a consumed receipt when the same input is retried and restarted before its second take", () => {
+    const card = ask("Once?");
+    const id = post(lin.conversationId);
+    expect(write([id], true).hints).toEqual([card]);
+    ledger.applyDriverEvent(lin.sessionId, { type: "turn.ended", messageIds: [id], ok: false, interrupted: false, durationMs: 1, at: ++now });
+    expect(ledger.getMessage(id)?.status).toBe("failed");
+    ledger.retryMessage(id);
+    expect(write([id]).hints).toBeUndefined();
+    expect(restart().resentMessageIds).toEqual([id]);
+    expect(write([id], true).hints).toBeUndefined();
   });
 });

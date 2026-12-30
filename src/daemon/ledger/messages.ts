@@ -1,3 +1,4 @@
+import { releaseUnreadAskHintsIn } from "./ask-reminder.ts";
 import { linkedUpdate } from "./search-proof.ts";
 import { consumeGroupReminder } from "./group-status.ts";
 import { recordResultReceiptIn, settleTriggerDeliveryIn } from "./trigger-delivery.ts";
@@ -203,6 +204,7 @@ function setInputStatus(
   { db, now }: LedgerContext, p: Pending, id: MessageId, status: MessageStatus, reason: string | null,
   replyId?: MessageId,
 ) {
+  if (status === "queued" || status === "cancelled" || status === "failed" || status === "stopped") releaseUnreadAskHintsIn(db, id);
   const row = linkedUpdate<MessageDbRow>(db, "messages", id,
     `UPDATE messages SET status = ?, failure_reason = ?, updated_at = ?,
        meta = CASE WHEN ? IS NOT NULL AND (meta IS NULL OR json_valid(meta)) THEN

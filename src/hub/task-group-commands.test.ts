@@ -9,6 +9,33 @@ import { createSessionTokens } from "../daemon/agent-api/tokens.ts";
 import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT, hubPath } from "../shared/hub.ts";
 import { resolveHubPaths } from "../shared/paths.ts";
 import { runHub } from "./cli.ts";
+import { parseCommand } from "./parse.ts";
+
+it.each(["1", "G1"])("uses %s as the same numeric group across commands", id => {
+  const body = (...args: string[]) => parseCommand(args, {}, "/tmp").body;
+  expect(body("group", "show", id)).toEqual({ groupId: 1 });
+  expect(body("group", "set", id, "--status", "closed")).toMatchObject({ groupId: 1, status: "closed" });
+  expect(body("group", "set", "2", "--add", "5", "--from", id)).toEqual({ groupId: 2, add: [5], fromGroupId: 1 });
+  expect(body("worker", "start", "--title", "Check", "--stdin", "--group-id", id)).toMatchObject({ groupId: 1 });
+  const event = ["--event", "report", "--group-id", id];
+  for (const args of [["add", "--name", "Check", "--stdin"], ["edit", "2"], ["test"]]) {
+    expect(body("trigger", ...args, ...event)).toMatchObject({ event: { groupId: 1 } });
+  }
+  expect(body("trigger", "test", "2", "--group-id", id)).toEqual({ triggerId: 2, groupId: 1 });
+});
+
+it("keeps the G prefix exclusive to valid task group IDs", () => {
+  const parse = (...args: string[]) => parseCommand(args, {}, "/tmp");
+  for (const id of ["G", "G0", "G01", "GG1", "G-1", "G1x", "G9007199254740992"]) {
+    expect(() => parse("group", "show", id)).toThrow(/正整数/);
+  }
+  for (const flag of ["--worker", "--message", "--limit"]) {
+    expect(() => parse("group", "show", "1", flag, "G1")).toThrow(/正整数/);
+  }
+  expect(() => parse("group", "set", "1", "--add", "G1")).toThrow(/正整数/);
+  expect(() => parse("group", "set", "G1", "--add", "5", "--from", "1")).toThrow(/参数无效/);
+  expect(parse("group", "show", "--name", "G1").body).toEqual({ name: "G1" });
+});
 
 it("dispatches through an isolated CLI socket, reads evidence and rejects stale moves", async () => {
   const f = workerOpsFixture();
@@ -81,7 +108,7 @@ it("dispatches through an isolated CLI socket, reads evidence and rejects stale 
     await call([...next, ...flags, ...flags.slice(2)], HUB_EXIT.usage);
     expect(await call([...next, ...flags])).toContain(`请求号 ${flags[1]}`);
     expect(paths.splice(0)).toEqual([hubPath("status"), hubPath("worker.start")]);
-    expect(await call([...next, ...flags])).toContain("没有重复派工");
+    expect(await call([...start, "--group-id", `G${id}`, ...flags])).toContain("没有重复派工");
     expect(paths.splice(0)).toEqual([hubPath("status"), hubPath("worker.start")]);
     expect(await call([...next, ...flags.slice(0, 2)])).toContain("没有重复派工");
     expect(f.db.all("SELECT id FROM workers")).toHaveLength(workersBefore.length + 1);
@@ -107,7 +134,7 @@ it("dispatches through an isolated CLI socket, reads evidence and rejects stale 
     expect(await call(close, HUB_EXIT.rejected)).toContain("在岗");
     const active = f.db.get<{ worker_id: number }>("SELECT worker_id FROM task_group_events WHERE group_id=? AND kind='joined' AND left_id IS NULL", Number(second))!;
     await call(["worker", "end", String(active.worker_id)]);
-    expect(await call(close)).toContain("当前已收工");
+    expect(await call(["group", "set", `G${second}`, "--status", "closed"])).toContain("当前已收工");
     expect(await call(["group", "show", second])).toContain("（已收工）");
     expect(await call([...start, "--group-id", second], HUB_EXIT.rejected)).toContain("--status open");
     expect(await call(["group", "set", second, "--status", "open"])).toContain("当前未收工");

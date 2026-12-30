@@ -226,6 +226,10 @@ describe("S2: actionable CLI usage errors and recovery suggestions", () => {
     expect(badFlag.code).toBe(HUB_EXIT.usage);
     expect(badFlag.stderr).toContain("--title");
 
+    const searchTypo = await invokeHub(["worker", "start", "--serch"]);
+    expect(searchTypo.code).toBe(HUB_EXIT.usage);
+    expect(searchTypo.stderr).toContain("你是不是想写 --search");
+
     const badAskFlag = await invokeHub(["ask", "--foo"]);
     expect(badAskFlag.code).toBe(HUB_EXIT.usage);
     expect(badAskFlag.stderr).toContain("hub ask ");

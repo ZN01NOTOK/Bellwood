@@ -60,6 +60,8 @@ export function expectOptionalPositional(positionals: string[], what: string): v
 }
 
 export const workerIdOf = (raw: string | undefined, what: string) => idOf(raw, what, " Worker ");
+export const groupIdOf = (raw: string | undefined, what: string) =>
+  raw === undefined ? undefined : idOf(raw.replace(/^G/u, ""), what, "任务组");
 
 export function maxTimeMsOf(raw: string): number {
   const parsed = parseWorkerMaxTime(raw);

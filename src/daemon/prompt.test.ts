@@ -140,7 +140,9 @@ describe("buildSystemPrompt: four sections in cache order", () => {
     expect(prompt).not.toMatch(/task.graph|orchestration|help graph|能力说明书/i);
     expect(prompt).toContain("Verify uploads against the attachment records");
     expect(prompt).toContain("【用户指定：…】");
-    expect(prompt).toContain("hub help worker start");
+    expect(prompt).toContain("You can run commands directly when these instructions show you how.");
+    expect(prompt).toContain("If you're unsure what a command does or how to use it, check `hub help <command>`.");
+    expect(prompt).toContain("Before sending your first Worker, read `hub help worker start`.");
     expect(prompt).toContain("Workers don't see your conversation with the user by default.");
     expect(prompt).toContain("Add `--search` to `hub worker start`");
     expect(prompt).toContain("Never use vendor subagents");

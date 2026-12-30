@@ -3,7 +3,7 @@ import { HUB_COMMAND } from "../shared/names.ts";
 import { formatDurationShort, parseDurationMs } from "../shared/schedule.ts";
 import { validateTriggerName } from "../shared/trigger.ts";
 import { validateTriggerEvent } from "../shared/trigger-event.ts";
-import { UsageError, allowOnly, expectOptionalPositional, expectPositionals, idOf, requireStdin, type GroupArgs, type Options, type Parsed } from "./args.ts";
+import { UsageError, allowOnly, expectOptionalPositional, expectPositionals, groupIdOf, idOf, requireStdin, type GroupArgs, type Options, type Parsed } from "./args.ts";
 import { TRIGGER_EVENT_FLAGS } from "./registry.ts";
 
 const hub = HUB_COMMAND;
@@ -36,7 +36,7 @@ function eventOf(values: Options, what: string) {
     kind: event,
     ...(role !== undefined ? { role } : {}),
     ...(status !== undefined ? { status } : {}),
-    ...(groupId !== undefined ? { groupId: idOf(groupId, what, "任务组") } : {}),
+    ...(groupId !== undefined ? { groupId: groupIdOf(groupId, what) } : {}),
     ...(nth !== undefined ? { nth: idOf(nth, what, "--nth ") } : {}),
     ...(serial !== undefined ? { serial: idOf(serial, what, "--serial ") } : {}),
     ...(wake ? { wake } : {}),
@@ -68,7 +68,7 @@ function parseTest(rest: string[], values: Options): Parsed {
     allowOnly(values, ["group-id"], what);
     const body = {
       triggerId: idOf(rest[0], what, "触发器"),
-      ...(values["group-id"] !== undefined ? { groupId: idOf(values["group-id"], what, "任务组") } : {}),
+      ...(values["group-id"] !== undefined ? { groupId: groupIdOf(values["group-id"], what) } : {}),
     };
     return { command: "trigger.test", body, textSource: null };
   }

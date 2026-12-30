@@ -338,7 +338,7 @@ ${hub} worker start --title "Check heading size" --new-group "Settings typograph
 Use ${hub} search to trace the original heading size decision and any later changes. Quote the wording and message IDs. Flag anything uncertain.
 EOF
   Independent review checks out the exact version read-only and skips setup. Defaults to local with no remote or to the unique remote. Otherwise select explicitly. A PR requires --review-remote. Keep the worktree and outer sandbox. No queue or step binding. Check worker show and --report [N]. Only verified results apply to that commit. Review changed versions again.`,
-    allowedFlags: ["queue", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "title", "group", "new-group", "group-id", "include", "request-id", "confirm-start", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+    allowedFlags: ["search", "queue", "review-branch", "expect-commit", "review-local", "review-remote", "review-pr", "title", "group", "new-group", "group-id", "include", "request-id", "confirm-start", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
     minPositionals: 0,
     maxPositionals: 0,
   }),

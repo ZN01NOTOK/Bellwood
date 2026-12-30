@@ -72,9 +72,10 @@ function* keywordsPage(
   ctx: LedgerContext, reader: Reader, state: KeywordWindow, pages: ReturnType<typeof pagination>, deadline: number, proof?: Proof,
 ): Generator<void | Promise<void>, HubResult<"search">> {
   const { scope, keywords, ceiling, worker } = state;
-  const { version, matches, counts, direct, total, uncertain } = yield* ranked(ctx, reader, state, deadline, proof);
+  const page = yield* ranked(ctx, reader, state, deadline, proof);
   const changed = () => fail("invalid", "记录有变化或续页已过期，请重新运行原关键词查询");
-  if (state.version && version !== state.version) throw changed();
+  if (!page) throw changed();
+  const { version, matches, counts, direct, total, uncertain } = page;
   state.version = version;
   const hits: HubSearchHit[] = [];
   const labels = keywords.map((w, i) => `“${w}”${counts[i]} 处`).join("、");

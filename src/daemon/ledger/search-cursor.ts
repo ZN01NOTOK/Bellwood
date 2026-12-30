@@ -42,6 +42,7 @@ export interface SearchView {
 
 function createCache() {
   return {
+    active: new Map<number, { readers: number }>(),
     windows: new LRUCache<string, { owner: string; session: number; state: SearchWindow | KeywordWindow }>({
       max: HUB_SEARCH_MAX_WINDOWS, ttl: HUB_SEARCH_CURSOR_TTL_MS,
     }),
@@ -57,6 +58,22 @@ function cache(ctx: LedgerContext) {
   return value;
 }
 
+// An archive followed by an immediate restore must still cancel already decoded pages.
+export function holdSearch(ctx: LedgerContext, session: number) {
+  const { active } = cache(ctx);
+  const entry = active.get(session) ?? { readers: 0 };
+  if (!entry.readers) active.set(session, entry);
+  entry.readers++;
+  const valid = () => active.get(session) === entry;
+  return {
+    valid,
+    release() {
+      entry.readers--;
+      if (!entry.readers && valid()) active.delete(session);
+    },
+  };
+}
+
 export function forgetSearch(ctx: LedgerContext, session?: number) {
   clearIndex(ctx, session);
   if (session === undefined) {
@@ -65,6 +82,7 @@ export function forgetSearch(ctx: LedgerContext, session?: number) {
   }
   const value = caches.get(ctx);
   if (!value) return;
+  value.active.delete(session);
   for (const entry of [value.windows, value.views]) {
     for (const [key, saved] of entry) if (saved.session === session) entry.delete(key);
   }

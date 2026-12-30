@@ -401,7 +401,7 @@ function settleEndedWorkersAfterRestartIn(deps: EndedSettlementDeps, p: Pending)
 }
 
 function createSessionStateRefresh(
-  { db, now, write }: LedgerContext,
+  ctx: LedgerContext,
   { messages, sessions, turns, workers }: {
     messages: ReturnType<typeof createLedgerMessages>;
     sessions: ReturnType<typeof createLedgerSessions>;
@@ -409,6 +409,7 @@ function createSessionStateRefresh(
     workers: ReturnType<typeof createLedgerWorkers>;
   },
 ) {
+  const { db, now, write } = ctx;
   const settleDeps: EndedSettlementDeps = { db, now, messages, turns };
   return (id: SessionId) => write((p) => {
     const session = getAgentSession(db, id);
@@ -420,7 +421,7 @@ function createSessionStateRefresh(
         ) ?? null;
     const ended = session !== null && (session.status === "ended" || worker?.status === "ended");
     if (ended) {
-      p.after.push(() => { messages.checklist.forget(id); workers.forgetRoleDispatchReminder(id); });
+      p.after.push(() => { forgetSearch(ctx, id); messages.checklist.forget(id); workers.forgetRoleDispatchReminder(id); });
       if (session.role === "worker") workers.clearEndedSessionIn(p, session);
       else db.run("DELETE FROM session_background_tasks WHERE session_id = ?", id);
       if (session.status === "ended" && session.pid === null) {

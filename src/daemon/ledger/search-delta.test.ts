@@ -174,3 +174,65 @@ it("refreshes worker status without invalidating the continuation", async () => 
     expect(await search({ cursor: page.cursor! })).toMatchObject({ total: 2, hits: [{ status: "已收工" }] });
   } finally { close(); }
 });
+
+it("keeps three proven scopes hot and discards dormant indexes and cursors on archive", async () => {
+  const { ledger, lin, search, post, createPm, close } = fixture();
+  const send = vi.spyOn(Worker.prototype, "postMessage");
+  const batches = () => send.mock.calls.filter(([request]) => request.batch);
+  try {
+    const other = createPm("Other");
+    ledger.hubCall(lin.sessionId, "worker.start", { title: "match", task: "matching", noWorktree: true });
+    const at = post("match one");
+    post("match two");
+    const args = { keywords: ["match"], limit: 1 };
+    const scopes = ["all", "user", "workers"] as const;
+    const pages = [];
+    for (const scope of scopes) pages.push(await search({ ...args, scope }));
+    expect(batches()).toHaveLength(3);
+    send.mockClear();
+    await search({ at, around: 0 });
+    for (const page of pages) expect(await search({ cursor: page.cursor! })).toMatchObject({ hits: [expect.anything()] });
+    expect(batches()).toHaveLength(0);
+    await search(args, other);
+    const waiting = ledger.searchBatches!(lin.sessionId, { cursor: pages[1]!.cursor! });
+    const step = waiting.next();
+    expect(step.done).toBe(false);
+    await step.value;
+    ledger.archivePm(lin.pmId);
+    ledger.unarchivePm(lin.pmId);
+    expect(() => waiting.next()).toThrow(/变化/);
+    await expect(search({ cursor: pages[1]!.cursor! })).rejects.toThrow(/续页/);
+    send.mockClear();
+    await search({ ...args, scope: "workers" });
+    expect(batches()).toHaveLength(1);
+  } finally { send.mockRestore(); close(); }
+});
+
+it("finishes a pending page once when another project's cached session is archived", async () => {
+  const { ledger, db, lin, search, post, createPm, close } = fixture();
+  const send = vi.spyOn(Worker.prototype, "postMessage");
+  try {
+    const other = createPm("Other");
+    const first = post("match first", other);
+    post("match last", other);
+    post("match private");
+    post("match local");
+    const args = { keywords: ["match"], limit: 1 };
+    const page = await search(args, other);
+    const local = await search(args);
+    const audits = () => db.get<{ n: number }>("SELECT count(*) n FROM hub_calls WHERE command='search'")!.n;
+    const before = audits();
+    send.mockClear();
+    const pending = search({ cursor: page.cursor! }, other);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ start: expect.any(String) });
+    ledger.archivePm(lin.pmId);
+    ledger.unarchivePm(lin.pmId);
+    expect(await pending).toMatchObject({ total: 2, hits: [{ messageId: first }] });
+    expect(audits()).toBe(before + 1);
+    expect(send.mock.calls.filter(([r]) => r.start)).toHaveLength(1);
+    await expect(search({ cursor: local.cursor! })).rejects.toThrow(/续页/);
+    send.mockClear();
+    await search(args);
+    expect(send.mock.calls.some(([r]) => r.batch)).toBe(true);
+  } finally { send.mockRestore(); close(); }
+});

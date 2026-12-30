@@ -1,3 +1,4 @@
+import { forgetSearch } from "./search-cursor.ts";
 import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { normalizePathForComparison, unlinkDirectoryLinkSync } from "../platform/index.ts";
@@ -723,6 +724,7 @@ export function createLedgerPersona(
         }
         const session = sessions.currentSession(conv.id);
         if (session !== null) {
+          p.after.push(() => forgetSearch(ctx, session.id));
           const stopped = messages.stopIn(p, { ...session, conversationId: conv.id }, "session_ended");
           if (!stopped && (queued.length > 0 || session.status === "running")) {
             p.stops.push({ conversationId: conv.id, sessionId: session.id });
